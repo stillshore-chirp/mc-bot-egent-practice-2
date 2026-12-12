@@ -24,11 +24,14 @@ flowchart LR
 
 ## 起動
 
-Node.jsは安定版の22.23.4以上（22.x）、24.22.1以上（24.x）、26.12.1以上
-（26.x）に対応します。既定の選択は `.nvmrc` の24.22.1です。nvmを使う場合は
+Node.jsは安定版の22.24.0以上（22.x）、24.24.0以上（24.x）、26.15.0以上
+（26.x）に対応します。既定の選択は `.nvmrc` の24.24.0です。nvmを使う場合は
 `nvm install && nvm use` を実行し、`node --version` で対応versionを確認してから
 `npm ci` を行ってください。通常起動ではMinecraft server、別々のBot/owner
 identity、OpenAI Responses APIの利用資格、書込み可能なSQLite保存先を使います。
+Node.js 22付属のnpm 10を使う場合は、以下の `npm ci` を
+`npm ci --ignore-scripts && npm run postinstall` に置き換えてください。
+詳しくは[依存関係の導入](docs/operations.md#依存関係の導入)を参照してください。
 
 ```bash
 npm ci
@@ -65,7 +68,7 @@ LLMへ渡すのは型付きの状態と必要な会話・記憶だけです。cr
 
 ## 検証
 
-`npm run format:check`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`、`npm run audit:high` を使います。ローカルtest、fake provider、isolated acceptance、実Minecraft / OpenAI評価は別の証拠です。実環境での達成は、PlayerBodyの結果とMinecraft側の観測で確認します。
+`npm run format:check`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`、`npm run audit:moderate` を使います。ローカルtest、fake provider、isolated acceptance、実Minecraft / OpenAI評価は別の証拠です。実環境での達成は、PlayerBodyの結果とMinecraft側の観測で確認します。
 
 - [アーキテクチャ](docs/architecture.md)
 - [自律判断と停止](docs/autonomous-player.md)

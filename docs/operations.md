@@ -2,8 +2,8 @@
 
 ## 設定と起動
 
-Node.jsは安定版の22.23.4以上（22.x）、24.22.1以上（24.x）、26.12.1以上
-（26.x）を使います。既定の選択は `.nvmrc` の24.22.1です。nvmを使う場合は
+Node.jsは安定版の22.24.0以上（22.x）、24.24.0以上（24.x）、26.15.0以上
+（26.x）を使います。既定の選択は `.nvmrc` の24.24.0です。nvmを使う場合は
 `nvm install && nvm use` を実行し、`node --version` で対応versionを確認してから
 `npm ci` を行います。`.npmrc` のengine-strictがinstall時に非対応versionを拒否し、
 起動時guardがBot起動時にも非対応versionを拒否します。
@@ -22,6 +22,23 @@ npm start
 `DASHBOARD_ENABLED` は既定で有効です。loopbackの `DASHBOARD_HOST=127.0.0.1` と `DASHBOARD_PORT=4310` で管理画面を開けます。tokenの有無にかかわらずloopback以外へbindできず、reverse proxy経由の公開もサポートしません。`DASHBOARD_AUTH_TOKEN` はloopback画面のBearer認証に任意で使えます。設定時は32文字以上にし、URLやログへ含めません。詳細は [dashboard](dashboard.md) を参照してください。
 
 接続には `CONNECT_TIMEOUT_MS` と `RECONNECT_*` の上限設定が適用されます。`MEMORY_CONTEXT_LIMIT` は各判断に渡す関連記憶の上限です。設定一覧は `.env.example` と [config schema](../src/config/schema.ts) が正本です。
+
+## 依存関係の導入
+
+既定のNode.js 24.24.0では、`npm ci` は `package.json` の `allowScripts` に
+許可・拒否の指定がない依存先のインストールスクリプトを検出すると停止します。
+更新時は対象の版とスクリプトを確認し、必要なものだけを版指定で許可してください。
+
+Node.js 22付属のnpm 10ではこの制約が効きません。上記の `npm ci` の代わりに
+`npm ci --ignore-scripts && npm run postinstall` を実行します。最後のコマンドは
+プロジェクト側でMineflayerの版とソースを照合し、リスポーン時の補正処理を適用します。
+
+### 認証ライブラリの更新時
+
+Mineflayerの認証経路では、`@azure/msal-node@2.16.3` と `yggdrasil@1.8.0` に限り、
+`overrides` で [修正済みの uuid](https://github.com/advisories/GHSA-w5hq-g745-h8pq) 11.1.1を指定しています。
+両方がCommonJSから使う `v4()` を維持するためです。依存元を更新したら `npm ls uuid` と
+`npm audit --omit=dev` で解決結果を確認し、依存元が修正版を選べるようになった経路から指定を外します。
 
 ## 停止と保存
 

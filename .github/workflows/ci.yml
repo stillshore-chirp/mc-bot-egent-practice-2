@@ -25,7 +25,7 @@ jobs:
       workflow_contract: ${{ steps.classify.outputs.workflow_contract }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -56,18 +56,31 @@ jobs:
         node-version: [22.x, 24.x, 26.x]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
+          check-latest: true
           cache: npm
 
+      - name: Audit moderate and higher vulnerabilities
+        if: matrix.node-version == '24.x'
+        run: npm run audit:moderate
+
       - name: Install dependencies
+        if: matrix.node-version != '22.x'
         run: npm ci
+
+      # npm 10 bundled with Node 22 does not enforce allowScripts.
+      - name: Install without dependency scripts on Node 22
+        if: matrix.node-version == '22.x'
+        run: |
+          npm ci --ignore-scripts
+          npm run postinstall
 
       - name: Check formatting
         if: matrix.node-version == '24.x'
@@ -87,10 +100,6 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Audit high and critical vulnerabilities
-        if: matrix.node-version == '24.x'
-        run: npm run audit:high
-
   governance:
     name: Governance
     needs: verification_scope
@@ -99,17 +108,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+          pip-version: "26.3.1"
 
       - name: Install governance dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-agent-harness.txt
+        run: >-
+          python -m pip install --disable-pip-version-check
+          --only-binary=:all: -r requirements-agent-harness.txt
 
       - name: Validate governance syntax
         run: |
@@ -134,17 +146,20 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+          pip-version: "26.3.1"
 
       - name: Install contract dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-agent-harness.txt
+        run: >-
+          python -m pip install --disable-pip-version-check
+          --only-binary=:all: -r requirements-agent-harness.txt
 
       - name: Verify workflow and classifier contracts
         run: |

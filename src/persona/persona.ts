@@ -16,7 +16,7 @@ const personaText = z
   .min(1)
   .max(MAX_PERSONA_TEXT)
   .refine((value) => !SECRET_LABEL.test(value) && !SECRET_VALUE.test(value), {
-    message: "must not contain credentials or secrets",
+    error: "must not contain credentials or secrets",
   });
 
 export const personaCoreSchema = z

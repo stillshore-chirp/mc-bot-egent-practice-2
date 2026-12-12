@@ -5,7 +5,14 @@ import tseslint from "typescript-eslint";
 
 export default defineConfig(
   {
-    ignores: ["**/dist/**", "coverage/**", "node_modules/**"],
+    ignores: [
+      "**/dist/**",
+      "coverage/**",
+      "node_modules/**",
+      "data/**",
+      "logs/**",
+      "test-results/**",
+    ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

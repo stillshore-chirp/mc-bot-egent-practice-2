@@ -71,7 +71,7 @@ def test_workflow_preserves_product_and_governance_commands() -> None:
         "npm run typecheck",
         "npm test",
         "npm run build",
-        "npm run audit:high",
+        "npm run audit:moderate",
         "python scripts/validate_governance.py",
         "python scripts/verify_task_skills.py",
     ):
@@ -90,9 +90,25 @@ def test_node_22_compatibility_lane_avoids_duplicate_static_checks() -> None:
             "Check formatting",
             "Lint",
             "Type-check",
-            "Audit high and critical vulnerabilities",
+            "Audit moderate and higher vulnerabilities",
         }
     }
 
     assert guarded
     assert set(guarded.values()) == {"matrix.node-version == '24.x'"}
+
+
+def test_product_audits_before_install_and_limits_node_22_scripts() -> None:
+    steps = load_workflow()["jobs"]["product"]["steps"]
+    setup = next(
+        step for step in steps if step.get("uses", "").startswith("actions/setup-node@")
+    )
+    assert setup["with"]["check-latest"] == "true"
+    commands = [step.get("run", "").strip() for step in steps]
+    audit = commands.index("npm run audit:moderate")
+    install = commands.index("npm ci")
+    legacy = commands.index("npm ci --ignore-scripts\nnpm run postinstall")
+    assert audit < min(install, legacy)
+    assert steps[audit]["if"] == "matrix.node-version == '24.x'"
+    assert steps[install]["if"] == "matrix.node-version != '22.x'"
+    assert steps[legacy]["if"] == "matrix.node-version == '22.x'"

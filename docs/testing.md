@@ -3,15 +3,25 @@
 ## 現行ローカル検証
 
 ```bash
+npm run audit:moderate
 npm run format:check
 npm run lint
 npm run typecheck
 npm test
 npm run build
-npm run audit:high
 ```
 
 `npm test` はoffline unit / integration suiteです。`npm run test:e2e` は隔離されたローカルMinecraft server copyを使う確認を起動します。実ゲームでの観測がない場合、これらの結果を実Minecraft / OpenAIの成功証拠として扱いません。
+
+Pythonの検証はCIと同じPython 3.14の仮想環境で実行します。
+同梱のpipには[修正前の版](https://github.com/advisories/GHSA-qwm4-qh6w-59xr)が含まれる場合があるため、先に更新します。
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install --only-binary=:all: --upgrade pip==26.3.1
+.venv/bin/python -m pip install --only-binary=:all: -r requirements-agent-harness.txt
+.venv/bin/python -m pytest -q tests/governance
+```
 
 `npm run preflight:local -- --server-dir <server-dir> --expected-mode survival --expected-difficulty normal` はloopback限定のserver設定とowner profile metadataをread-onlyで検査します。serverやworldを書き換えません。
 
@@ -28,4 +38,4 @@ npm run audit:high
 
 ## CI
 
-変更pathは `scripts/classify_verification_inputs.py` で `product`、`governance`、`workflow_contract` に分類します。不明なpathはfail closedで全gateを選びます。Product gateはformat、lint、typecheck、テスト、build、high/critical dependency auditを実行します。CI成功はコード検証の証拠であり、Minecraft worldの証拠ではありません。
+変更pathは `scripts/classify_verification_inputs.py` で `product`、`governance`、`workflow_contract` に分類します。不明なpathはfail closedで全gateを選びます。Product gateはformat、lint、typecheck、テスト、build、中程度以上の脆弱性の監査を実行します。CI成功はコード検証の証拠であり、Minecraft worldの証拠ではありません。
