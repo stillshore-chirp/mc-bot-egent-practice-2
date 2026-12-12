@@ -160,6 +160,7 @@ const page = `<!doctype html>
             <div class="rule"></div>
             <p class="field-label">成功条件</p>
             <p id="goal-condition" class="detail">—</p>
+            <p id="work-progress" class="footnote"></p>
             <div class="rule"></div>
             <p class="field-label">計画</p>
             <p id="plan-purpose" class="value">—</p>
@@ -304,6 +305,10 @@ const page = `<!doctype html>
           setText("goal-title", goal ? goal.title : "目標なし");
           setText("goal-condition", goal ? goal.successCondition : "現在設定されている目標はありません。");
           setText("plan-purpose", snapshot.plan ? snapshot.plan.purpose : "実行計画はありません。");
+          const work=runtime.work;
+          const stages={active:runtime.stopped?"中断":"作業中",complete:"完了",blocked:"保留"};
+          const projects={camp:"作業場",timber:"木材収集",explore:"探索"};
+          setText("work-progress", work?(projects[work.activity]||"活動")+" · "+(stages[work.status]||"")+" · "+work.phase+" | 操作 "+work.attempts+" 回・進展 "+work.changes+" 回・連続未進展 "+work.idle:"");
           const action = snapshot.activeOperation
             ? { value: snapshot.activeOperation, state: "実行中の操作" }
             : snapshot.plan && snapshot.plan.firstStep

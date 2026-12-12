@@ -213,6 +213,7 @@ function createDashboardSnapshot(
   query: string,
 ): DashboardSnapshot {
   const status = runtime.status();
+  const work = store.work();
   const snapshot = store.snapshot();
   const usage = status.usage ?? {
     requestedModel: null,
@@ -230,6 +231,18 @@ function createDashboardSnapshot(
     generatedAt: new Date().toISOString(),
     connectionState: connection.state,
     runtime: {
+      ...(work
+        ? {
+            work: {
+              activity: work.activity,
+              status: work.status,
+              phase: work.phase,
+              changes: work.changes,
+              attempts: work.attempts,
+              idle: work.idle,
+            },
+          }
+        : {}),
       running: status.running,
       stopped: status.stopped,
       thinking: status.thinking,

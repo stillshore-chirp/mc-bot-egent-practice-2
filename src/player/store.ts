@@ -1,3 +1,4 @@
+import { workSchema, type Work } from "./fieldwork.js";
 import { InferenceBudget, type InferenceLimits } from "./inference-budget.js";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -486,6 +487,9 @@ const memoryUpdateSchema = z
   .strict();
 
 const stateJsonSchema = `
+  CREATE TABLE IF NOT EXISTS companion_work (
+    id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS companion_runtime_state (
     singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
     payload_json TEXT NOT NULL,
@@ -589,6 +593,29 @@ export class CompanionStore {
         "The companion store could not be opened safely.",
       );
     }
+  }
+
+  public work(): Work | null {
+    const row = this.#database
+      .prepare<[], { payload: string }>(
+        "SELECT payload FROM companion_work WHERE id=1",
+      )
+      .get();
+    return row ? workSchema.parse(JSON.parse(row.payload)) : null;
+  }
+
+  public saveWork(work: Work | null, patch: CompanionStatePatch = {}): void {
+    this.#database
+      .transaction(() => {
+        this.save(patch);
+        if (work === null)
+          this.#database.prepare("DELETE FROM companion_work WHERE id=1").run();
+        else
+          this.#database
+            .prepare("INSERT OR REPLACE INTO companion_work VALUES (1,?)")
+            .run(JSON.stringify(workSchema.parse(work)));
+      })
+      .immediate();
   }
 
   public inferenceBudget(limits?: InferenceLimits): InferenceBudget {

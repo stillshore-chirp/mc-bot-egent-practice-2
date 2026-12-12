@@ -1,3 +1,4 @@
+import { InferenceBlocked } from "../../src/player/inference-budget.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -625,6 +626,197 @@ const jump = playerOperationSchema.parse({
   kind: "control",
   controls: { jump: true },
   ticks: 40,
+});
+
+describe("persistent fieldwork", () => {
+  const ground = () => ({ cell: () => null, targets: () => [] });
+  it("keeps working through conversation and rechecks inventory after a durable stop", async () => {
+    vi.useFakeTimers();
+    const { store, path } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    const agent = new FakeAgent([
+      interleavedReplyDecision("了解", "answer_only"),
+    ]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.receiveChat("Guest", "木材を集めて");
+    expect(store.work()).toBeNull();
+    await runtime.receiveChat("Builder", "木材を集めて");
+    expect(body.executed[0]?.kind).toBe("move_to");
+    await runtime.receiveChat("Builder", "進み具合は？");
+    expect(agent.inputs[0]?.work?.activity).toBe("timber");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(body.executed.length).toBeGreaterThan(1);
+    await runtime.stop("Builder");
+    await runtime.shutdown();
+    const db = CompanionStore.open(path);
+    stores.push(db);
+    const other = Object.assign(new FakeBody(db), { worksite: ground });
+    other.observation = makeObservation({
+      inventory: [foodItem("birch_log", 9, 4)],
+    });
+    const resumed = createRuntime(db, other, agent);
+    await resumed.start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(other.executed).toHaveLength(0);
+    expect(db.snapshot().stopped).toBe(true);
+    await resumed.receiveChat("Builder", "再開");
+    expect(db.work()?.status).toBe("complete");
+    expect(other.executed).toHaveLength(0);
+    expect(agent.inputs).toHaveLength(1);
+  });
+  it("chooses a first project without a paid request and responds to local status queries", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({
+        cell: () => null,
+        targets: (kind: string) => [
+          { name: kind, position: { x: 2, y: 64, z: 1 } },
+        ],
+      }),
+    });
+    const agent = new FakeAgent([]);
+    const say = vi.fn(async () => undefined);
+    const runtime = createRuntime(store, body, agent, say);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(store.work()).toMatchObject({
+      activity: "camp",
+      owner: false,
+      status: "active",
+    });
+    await runtime.receiveChat("Builder", "作業状況");
+    expect(say).toHaveBeenCalledWith(expect.stringContaining("進行中"));
+    expect(agent.inputs).toHaveLength(0);
+  });
+
+  it("keeps the original quantity on a repeated order and sees pickups between actions", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    const agent = new FakeAgent([]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.receiveChat("Builder", "木材を集めて");
+    body.observation = makeObservation({
+      inventory: [foodItem("oak_log", 9, 3)],
+    });
+    await runtime.receiveChat("Builder", "木材を集めて");
+    expect(body.executed).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.work()).toMatchObject({ targetLogs: 4, changes: 1 });
+    body.observation = makeObservation({
+      inventory: [foodItem("oak_log", 9, 4)],
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.work()?.status).toBe("complete");
+    expect(agent.inputs).toHaveLength(0);
+  });
+
+  it("approaches a fallen stack when tracking its pickup failed", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    body.observation = makeObservation({
+      nearbyDroppedItems: makeNearbyDroppedItems([droppedItemEntity(31, 3)]),
+    });
+    body.executeHandler = async (op) =>
+      body.result(op, "fake", "failed", body.observation);
+    const runtime = createRuntime(store, body, new FakeAgent([]));
+    await runtime.receiveChat("Builder", "原木を集めて");
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(body.executed).toMatchObject([
+      { kind: "collect_item", entityId: 31 },
+      { kind: "move_to", position: { x: 3.5 } },
+    ]);
+  });
+
+  it("can leave an established home to explore on an exhausted inference budget", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    body.observation = makeObservation({ inventory: [foodItem("apple", 9)] });
+    const agent = new FakeAgent([
+      async () => {
+        throw new InferenceBlocked("day");
+      },
+    ]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(store.work()).toMatchObject({
+      activity: "explore",
+      owner: false,
+      status: "active",
+    });
+    expect(agent.inputs).toHaveLength(1);
+    expect(body.executed.length).toBeGreaterThan(1);
+  });
+
+  it("requires both an outward trip and a return to finish exploration", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    const agent = new FakeAgent([]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.receiveChat("Builder", "探索して");
+    const start = body.observation;
+    body.observation = {
+      ...start,
+      self: { ...start.self, position: { ...start.self.position, x: 26 } },
+    };
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.work()).toMatchObject({ status: "active", returning: true });
+    expect(body.executed.at(-1)).toMatchObject({
+      kind: "move_to",
+      position: { x: 0.5 },
+    });
+    body.observation = start;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.work()?.status).toBe("complete");
+    expect(agent.inputs).toHaveLength(0);
+  });
+  it("changes routes and yields when successful movement fails to deliver any logs", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    const agent = new FakeAgent([]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.receiveChat("Builder", "原木を集めて");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(store.work()).toMatchObject({
+      status: "blocked",
+      changes: 0,
+      attempts: 12,
+    });
+    expect(body.executed[4]).not.toEqual(body.executed[0]);
+    expect(agent.inputs).toHaveLength(0);
+  });
+  it("handles a planning decision locally and skips a failed resource target", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({
+        cell: () => null,
+        targets: () =>
+          [1, 2].map((x) => ({
+            name: "oak_log",
+            position: { x, y: 64, z: 1 },
+          })),
+      }),
+    });
+    body.executeHandler = async (op) =>
+      body.result(op, "fake", "failed", body.observation);
+    body.observation = makeObservation({ inventory: [foodItem("apple", 9)] });
+    const agent = new FakeAgent([{ ...makeDecision(), activity: "camp" }]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(1550);
+    expect(body.executed.slice(0, 2)).toMatchObject([
+      { kind: "dig", position: { x: 1 } },
+      { kind: "dig", position: { x: 2 } },
+    ]);
+    expect(agent.inputs).toHaveLength(1);
+  });
 });
 
 describe("CompanionRuntime", () => {
@@ -1722,7 +1914,7 @@ describe("CompanionRuntime", () => {
     await eventuallyWithFakeTimers(
       () => body.executed.length === 1 && agent.inputs.length === 1,
     );
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(50_000);
     expect(body.executed).toEqual([{ kind: "look_sweep" }]);
 
     const drop = droppedItemEntity(91, 2, "diamond_helmet");

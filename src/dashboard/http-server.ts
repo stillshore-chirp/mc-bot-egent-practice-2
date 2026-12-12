@@ -29,6 +29,14 @@ export interface DashboardUsageSnapshot {
 }
 
 export interface DashboardRuntimeSnapshot {
+  readonly work?: {
+    activity: string;
+    status: string;
+    phase: string;
+    changes: number;
+    attempts: number;
+    idle: number;
+  };
   readonly running: boolean;
   readonly stopped: boolean;
   readonly thinking: boolean;
@@ -434,6 +442,18 @@ function sanitizeSnapshot(snapshot: DashboardSnapshot): DashboardSnapshot {
       ? snapshot.connectionState
       : "failed",
     runtime: {
+      ...(runtime.work
+        ? {
+            work: {
+              activity: safeText(runtime.work.activity, 20) ?? "",
+              status: safeText(runtime.work.status, 20) ?? "",
+              phase: safeText(runtime.work.phase, 80) ?? "",
+              changes: safeCount(runtime.work.changes),
+              attempts: safeCount(runtime.work.attempts),
+              idle: safeCount(runtime.work.idle),
+            },
+          }
+        : {}),
       running: runtime.running,
       stopped: runtime.stopped,
       thinking: runtime.thinking,

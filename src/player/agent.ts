@@ -1,3 +1,4 @@
+import { activitySchema, type Work } from "./fieldwork.js";
 import type { BudgetStatus, InferenceBudget } from "./inference-budget.js";
 import type OpenAI from "openai";
 import { z } from "zod";
@@ -75,6 +76,7 @@ export const companionDecisionSchema = z
       .enum(["answer_only", "update_goal"])
       .nullable()
       .optional(),
+    activity: activitySchema.nullable().optional(),
     goal: goalSchema.nullable(),
     plan: z
       .object({
@@ -104,6 +106,7 @@ export interface CompanionDecisionInput {
         readonly pendingOwnerRequest: string | null;
       }
     | undefined;
+  readonly work?: Work | null;
   readonly registryFollowup?: boolean;
   readonly wakeReason: string;
   readonly messages: readonly CompanionMessage[];
@@ -308,6 +311,7 @@ function buildInstructions(persona: PersonaCore): string {
     "ownerQuoteは、今回のowner発言からそのまま切り出した短い連続部分だけを設定してください。world observationや推測をownerQuoteとして書かないでください。その他の記憶更新は仮説・推測として扱われます。",
     "registry knowledge queryは、行動判断に必要なMinecraft registry情報が観測にない場合だけ、短い検索語で依頼してください。queryと操作計画を同じ応答に含めないでください。",
     "registryKnowledgeに以前の同一queryと回答が含まれる場合は、その回答を使って判断し、同じqueryを繰り返さないでください。",
+    "まとまった活動はactivityで選択してください。campは木材と石を集め屋根付き作業場を1棟建てる、timberは原木4個を追加、exploreは周囲24ブロックの探索です。activityを選ぶときはplanとknowledgeQueryをnullにしてください。作業中の会話はanswer_onlyとし、依頼変更のときだけupdate_goalを返してください。workのstatusとphaseを見て、完了済みの建築や行き詰まった活動の反復を避け、経験・興味・約束に応じて次を選んでください。その他の活動はactivityをnullにしてください。",
     "次の確認時刻はwaitMsで選んでください。安全な待機では短い間隔でポーリングせず、イベントで起きるまで十分に待ってください。",
   ].join("\n");
 }
@@ -336,6 +340,16 @@ function compactInput(input: CompanionDecisionInput): Record<string, unknown> {
   const activeOperation = input.snapshot.activeOperation;
   const lastOutcome = input.snapshot.lastOutcome;
   return {
+    work: input.work
+      ? {
+          activity: input.work.activity,
+          phase: input.work.phase,
+          status: input.work.status,
+          changes: input.work.changes,
+          attempts: input.work.attempts,
+          discoveries: input.work.discoveries,
+        }
+      : null,
     wakeReason: input.wakeReason.slice(0, 180),
     ownerMessage: input.ownerMessage?.slice(0, 2_000) ?? null,
     ownerMessageSequence: input.ownerMessageSequence ?? null,

@@ -1,0 +1,493 @@
+import { z } from "zod";
+import type {
+  PlayerBodyObservation as View,
+  PlayerOperation,
+} from "../minecraft/player-body.js";
+import type { Worksite } from "../minecraft/worksite.js";
+
+const point = z
+  .object({
+    x: z.number(),
+    y: z.number(),
+    z: z.number(),
+  })
+  .strict();
+type Point = z.infer<typeof point>;
+export const activitySchema = z.enum(["camp", "timber", "explore"]);
+export type Activity = z.infer<typeof activitySchema>;
+const counter = z.number().int().nonnegative();
+export const workSchema = z
+  .object({
+    activity: activitySchema,
+    owner: z.boolean(),
+    dimension: z.string().max(128),
+    origin: point,
+    site: point.nullable(),
+    status: z.enum(["active", "complete", "blocked"]),
+    phase: z.string().max(80),
+    attempts: counter,
+    idle: counter,
+    changes: counter,
+    looks: counter.default(0),
+    direction: counter,
+    rejected: z.array(z.string().max(128)).max(12),
+    targetLogs: counter,
+    lastLogs: counter.optional(),
+    lastStone: counter.optional(),
+    failedAttempts: counter.default(0),
+    returning: z.boolean().default(false),
+    discoveries: z.array(z.string().max(64)).max(6).default([]),
+  })
+  .strict();
+export type Work = z.infer<typeof workSchema>;
+
+export const title = {
+  camp: "石と木の屋根付き作業場",
+  timber: "原木を4個集める",
+  explore: "周辺を探索する",
+};
+const success = {
+  camp: "作業台、石の基礎、背面の壁、屋根を現地で確認",
+  timber: "開始時から原木が4個増える",
+  explore: "出発点から24ブロック以上探索し、出発地点の近くまで戻る",
+};
+export function goalFor(w: Work) {
+  return {
+    title: title[w.activity],
+    source: w.owner ? ("owner" as const) : ("self" as const),
+    successCondition: success[w.activity],
+  };
+}
+export function workCommand(text: string): Activity | undefined {
+  if (
+    /^(?:小さな)?(?:拠点|作業場)(?:を)?(?:作って|建てて)[。！!]?$/u.test(text)
+  )
+    return "camp";
+  if (/^(?:木材|原木|木)(?:を)?(?:4個|４個)?集めて[。！!]?$/u.test(text))
+    return "timber";
+  if (/^(?:周辺を)?探索して[。！!]?$/u.test(text)) return "explore";
+  return undefined;
+}
+
+// Use observed needs when no higher-priority commitment is pending.
+// Without a model, do one useful project, then survey the area and return.
+export function initiative(
+  v: View,
+  previous: Work | null,
+  map: Worksite,
+): Activity | null {
+  if (
+    v.window ||
+    v.self.sleeping ||
+    v.self.inWater ||
+    v.self.mountedEntityId !== null ||
+    !v.self.health
+  )
+    return null;
+  if (previous)
+    return previous.status === "complete" && previous.activity !== "explore"
+      ? "explore"
+      : null;
+  const settled = v.perception.blocks.some(
+    (b) =>
+      b.name === "crafting_table" ||
+      b.name.endsWith("_bed") ||
+      b.name === "chest",
+  );
+  if (
+    !settled &&
+    v.self.inventory.length === 0 &&
+    map.targets("log").length > 0
+  )
+    return map.targets("stone").length > 0 ? "camp" : "timber";
+  return "explore";
+}
+
+function count(v: View, name: string) {
+  return v.self.inventory.reduce(
+    (n, i) => n + (i.name === name ? i.count : 0),
+    0,
+  );
+}
+function logs(v: View) {
+  return v.self.inventory.reduce(
+    (n, i) => n + (i.name.endsWith("_log") ? i.count : 0),
+    0,
+  );
+}
+function offset(p: Point, x: number, y: number, z: number): Point {
+  return { x: p.x + x, y: p.y + y, z: p.z + z };
+}
+function floor(p: Point) {
+  return { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
+}
+function same(a: Point, b: Point) {
+  return a.x === b.x && a.y === b.y && a.z === b.z;
+}
+function horizontal(a: Point, b: Point) {
+  return Math.hypot(a.x - b.x, a.z - b.z);
+}
+function key(p: Point) {
+  return [p.x, p.y, p.z].join(",");
+}
+
+export function startWork(activity: Activity, v: View, owner: boolean): Work {
+  return {
+    activity,
+    owner,
+    dimension: v.dimension,
+    origin: floor(v.self.position),
+    site: null,
+    status: "active",
+    phase: "周辺を確認",
+    attempts: 0,
+    idle: 0,
+    changes: 0,
+    looks: 0,
+    direction: 0,
+    rejected: [],
+    targetLogs: logs(v) + 4,
+    lastLogs: logs(v),
+    lastStone: count(v, "cobblestone"),
+    failedAttempts: 0,
+    returning: false,
+    discoveries: [],
+  };
+}
+
+export function blueprint(site: Point) {
+  const cells = [
+    {
+      position: offset(site, -1, 0, 2),
+      item: "crafting_table",
+      face: "up" as const,
+    },
+  ];
+  const wall = [0, 1].flatMap((x) =>
+    [0, 1, 2].map((y) => ({
+      position: offset(site, x, y, 3),
+      item: x === 0 && y === 0 ? "cobblestone" : "planks",
+      face: "up" as const,
+    })),
+  );
+  return [
+    ...cells,
+    ...wall,
+    ...[1, 0].map((x) => ({
+      position: offset(site, x, 2, 2),
+      item: "planks",
+      face: "north" as const,
+    })),
+  ];
+}
+function matches(name: string | null, item: string) {
+  return item === "planks" ? Boolean(name?.endsWith("_planks")) : name === item;
+}
+function siteNear(p: Point, map: Worksite) {
+  for (const dx of [0, -1, 1, -2, 2])
+    for (const dz of [0, -1, 1, -2, 2]) {
+      const site = offset(floor(p), dx, 0, dz);
+      if (
+        !["stone", "grass_block", "dirt", "sand", "gravel", "podzol"].includes(
+          map.cell(offset(site, 0, -1, 0)) ?? "",
+        )
+      )
+        continue;
+      if (
+        blueprint(site).every(({ position }) => map.cell(position) === "air") &&
+        [-1, 0, 1].every((x) =>
+          [2, 3].every(
+            (z) =>
+              [
+                "stone",
+                "grass_block",
+                "dirt",
+                "sand",
+                "gravel",
+                "podzol",
+              ].includes(map.cell(offset(site, x, -1, z)) ?? "") &&
+              [0, 1].every((y) => map.cell(offset(site, x, y, z)) === "air"),
+          ),
+        ) &&
+        [0, 1].every((y) => map.cell(offset(site, 0, y, 0)) === "air")
+      )
+        return site;
+    }
+  return null;
+}
+
+function walk(w: Work, v: View): PlayerOperation {
+  const angle = [0, Math.PI / 2, Math.PI, -Math.PI / 2][w.direction % 4] ?? 0;
+  return {
+    kind: "move_to",
+    position: offset(
+      floor(v.self.position),
+      Math.round(8 * Math.cos(angle)) + 0.5,
+      0,
+      Math.round(8 * Math.sin(angle)) + 0.5,
+    ),
+    range: 2,
+  };
+}
+function go(p: Point, range = 1): PlayerOperation {
+  return { kind: "move_to", position: offset(p, 0.5, 0, 0.5), range };
+}
+function block(w: Work, reason: string): null {
+  w.status = "blocked";
+  w.phase = reason;
+  return null;
+}
+function finish(w: Work): null {
+  w.status = "complete";
+  w.phase = success[w.activity];
+  return null;
+}
+
+function harvest(
+  w: Work,
+  v: View,
+  map: Worksite,
+  kind: "stone" | "log",
+): PlayerOperation {
+  const self = v.self.position;
+  const item = kind === "stone" ? "cobblestone" : "_log";
+  const drops = (
+    v.perception.nearbyDroppedItems?.entities ?? v.perception.entities
+  ).filter((e) => e.droppedItem?.name.endsWith(item) && e.distance <= 12);
+  const drop = drops.find((e) => !w.rejected.includes("drop" + String(e.id)));
+  if (drop) return { kind: "collect_item", entityId: drop.id };
+  const target = map.targets(kind).find(({ position: p }) => {
+    if (w.rejected.includes(key(p)) || p.y > self.y + 4) return false;
+    if (kind === "stone") {
+      if (p.y < Math.floor(self.y) && map.cell(offset(p, 0, -1, 0)) === "air")
+        return false;
+      if (p.y < self.y && horizontal(self, offset(p, 0.5, 0, 0.5)) < 1.45)
+        return false;
+      if (
+        w.site &&
+        p.y < w.site.y &&
+        (same(p, offset(w.site, 0, -1, 0)) ||
+          blueprint(w.site).some((c) => same(offset(c.position, 0, -1, 0), p)))
+      )
+        return false;
+    }
+    return true;
+  });
+  if (!target) {
+    // A drop can still be falling during collect_item, or two stacks can
+    // merge. Approach its freshly observed landing cell for automatic pickup.
+    const loose = drops.find(
+      (e) =>
+        Math.abs(e.position.y - self.y) < 1.8 &&
+        !w.rejected.includes(key(floor(e.position))),
+    );
+    if (loose) {
+      w.phase = "落下した素材を回収";
+      return go(floor(loose.position), 0.5);
+    }
+    w.phase = kind === "log" ? "木を探す" : "露出した石を探す";
+    return walk(w, v);
+  }
+  const p = target.position;
+  if (
+    Math.hypot(
+      p.x + 0.5 - self.x,
+      p.y + 0.5 - self.y - v.self.eyeHeight,
+      p.z + 0.5 - self.z,
+    ) > 4.35
+  )
+    return go({ ...p, y: Math.floor(self.y) }, 2);
+  return { kind: "dig", position: p };
+}
+
+// Select exactly one operation from current observations. No stored operation
+// is replayed after interruption. Completion always rechecks the end state.
+export function nextWork(
+  w: Work,
+  v: View,
+  map: Worksite,
+): PlayerOperation | null {
+  if (w.status !== "active") return null;
+  if (v.dimension !== w.dimension) return block(w, "次元が変化");
+  if (
+    logs(v) > (w.lastLogs ?? logs(v)) ||
+    count(v, "cobblestone") > (w.lastStone ?? count(v, "cobblestone"))
+  ) {
+    w.changes++;
+    w.idle = 0;
+    w.failedAttempts = 0;
+  }
+  w.lastLogs = logs(v);
+  w.lastStone = count(v, "cobblestone");
+  if (w.attempts >= 100 || w.idle >= 12 || w.failedAttempts >= 3)
+    return block(w, "進展がなく作業を保留");
+  if (v.self.health === 0 || v.self.sleeping || v.self.mountedEntityId !== null)
+    return block(w, "作業できない身体状態");
+  if (v.window) return { kind: "window_close" };
+  const pos = v.self.position;
+  if (w.activity === "explore") {
+    for (const b of v.perception.blocks) {
+      if (w.discoveries.length >= 6) break;
+      if (
+        /^(?:[a-z_]+_ore|[a-z_]+_log|water|lava|chest|crafting_table|[a-z_]+_bed)$/.test(
+          b.name,
+        ) &&
+        b.name.length <= 64 &&
+        !w.discoveries.includes(b.name)
+      )
+        w.discoveries.push(b.name);
+    }
+    if (horizontal(pos, w.origin) >= 24) w.returning = true;
+    w.phase = w.returning ? "探索を終えて出発地点に戻る" : "周辺を探索";
+    if (!w.returning) return walk(w, v);
+    if (horizontal(pos, w.origin) <= 2.5 && Math.abs(pos.y - w.origin.y) <= 2)
+      return finish(w);
+    return go(w.origin, 2);
+  }
+  if (w.activity === "timber") {
+    w.phase = "原木を回収";
+    return logs(v) >= w.targetLogs ? finish(w) : harvest(w, v, map, "log");
+  }
+
+  const table = count(v, "crafting_table") > 0;
+  const pick = v.self.inventory.find((i) => i.name.endsWith("_pickaxe"));
+  const planks = v.self.inventory.find((i) => i.name.endsWith("_planks"));
+  const log = v.self.inventory.find((i) => i.name.endsWith("_log"));
+  const stone = count(v, "cobblestone") > 0;
+  const plankCount = v.self.inventory.reduce(
+    (n, i) => n + (i.name.endsWith("_planks") ? i.count : 0),
+    0,
+  );
+  if (!w.site) {
+    const need =
+      7 +
+      (table ? 0 : 4) +
+      (pick || stone ? 0 : 3 + (count(v, "stick") >= 2 ? 0 : 2));
+    if (plankCount + 4 * logs(v) < need) {
+      w.phase = "作業場の木材を集める";
+      return harvest(w, v, map, "log");
+    }
+    w.site = siteNear(pos, map);
+    if (!w.site) {
+      w.phase = "平らな建築場所を探す";
+      return walk(w, v);
+    }
+  }
+  const site = w.site;
+  const atSite =
+    horizontal(pos, offset(site, 0.5, 0, 0.5)) < 0.85 &&
+    Math.abs(pos.y - site.y) < 0.6;
+  const cells = blueprint(site);
+  const missing = cells.filter((c) => !matches(map.cell(c.position), c.item));
+  if (!missing.length) return finish(w);
+  const needStone = missing.some((c) => c.item === "cobblestone") && !stone;
+  const needTable = missing.some((c) => c.item === "crafting_table");
+  const needPlanks =
+    missing.filter((c) => c.item === "planks").length +
+    (needTable && !table ? 4 : 0) +
+    (needStone && !pick ? 3 + (count(v, "stick") >= 2 ? 0 : 2) : 0);
+  // An unknown remote site is not evidence that the table or wall vanished.
+  if (!atSite && cells.some((c) => map.cell(c.position) === null)) {
+    w.phase = "作業場に戻って再確認";
+    return go(site, 0.5);
+  }
+  if (plankCount < needPlanks && (atSite || !stone)) {
+    w.phase = "板材を用意";
+    if (!log) return harvest(w, v, map, "log");
+    return {
+      kind: "craft",
+      item: log.name.replace(/_log$/, "_planks"),
+      count: 4,
+    };
+  }
+  if (needTable && !table && atSite) {
+    w.phase = "作業台を作る";
+    return { kind: "craft", item: "crafting_table", count: 1 };
+  }
+  if (!needTable && needStone) {
+    w.phase = "丸石を入手";
+    if (pick) {
+      if (v.self.equipment.hand?.name !== pick.name)
+        return { kind: "equip", destination: "hand", item: pick.name };
+      return harvest(w, v, map, "stone");
+    }
+    if (atSite) {
+      w.phase = "採掘道具を作る";
+      return count(v, "stick") < 2
+        ? { kind: "craft", item: "stick", count: 4 }
+        : { kind: "craft", item: "wooden_pickaxe", count: 1 };
+    }
+  }
+  if (!atSite) {
+    w.phase = "作業場へ戻る";
+    return go(site, 0.5);
+  }
+  const cell = missing[0];
+  if (!cell) return finish(w);
+  if (map.cell(cell.position) !== "air")
+    return block(w, "建築場所に別のブロック");
+  w.phase =
+    cell.item === "crafting_table"
+      ? "作業台を設置"
+      : `壁と屋根を造る（${cells.length - missing.length}/9）`;
+  const support =
+    cell.face === "up"
+      ? offset(cell.position, 0, -1, 0)
+      : offset(cell.position, 0, 0, 1);
+  if (!v.perception.blocks.some((b) => same(b.position, support))) {
+    if (w.looks >= 2)
+      return block(
+        w,
+        `設置面を確認できない（${cells.length - missing.length}/9）`,
+      );
+    return {
+      kind: "look",
+      target:
+        cell.face === "up" && support.y < site.y
+          ? offset(support, w.looks ? 0.7 : 0.5, 0.99, w.looks ? 0.12 : 0.5)
+          : offset(support, w.looks ? 0.7 : 0.5, 0.5, 0.01),
+    };
+  }
+  const item = cell.item === "planks" ? planks?.name : cell.item;
+  if (!item) return block(w, "板材が不足");
+  return { kind: "place", position: cell.position, item, face: cell.face };
+}
+
+export function recordWork(
+  w: Work,
+  op: PlayerOperation,
+  confirmed: boolean,
+  before: View,
+  after: View,
+) {
+  w.attempts++;
+  w.lastLogs = logs(after);
+  w.lastStone = count(after, "cobblestone");
+  if (confirmed) w.failedAttempts = 0;
+  w.looks = op.kind === "look" ? w.looks + 1 : 0;
+  const material =
+    confirmed && ["craft", "place", "collect_item"].includes(op.kind);
+  const gained =
+    logs(after) > logs(before) ||
+    count(after, "cobblestone") > count(before, "cobblestone");
+  const explored =
+    confirmed &&
+    w.activity === "explore" &&
+    horizontal(after.self.position, w.origin) >
+      horizontal(before.self.position, w.origin) + 1;
+  if (material || gained || explored) {
+    w.changes++;
+    w.idle = 0;
+  } else w.idle++;
+  if (!confirmed) {
+    if (op.kind === "move_to" || op.kind === "dig") {
+      w.rejected.push(key(floor(op.position)));
+      w.direction++;
+    } else if (op.kind === "collect_item")
+      w.rejected.push("drop" + String(op.entityId));
+    w.rejected = w.rejected.slice(-12);
+    if (op.kind === "craft" || op.kind === "place" || w.returning)
+      w.failedAttempts++;
+  }
+  if (w.idle > 0 && w.idle % 4 === 0) w.direction++;
+}
