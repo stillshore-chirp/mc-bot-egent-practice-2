@@ -1,4 +1,5 @@
 import { observeWorksite, type Worksite } from "./worksite.js";
+import { findBlocksByName } from "./block-search.js";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import type { Bot, BotEvents } from "mineflayer";
@@ -683,8 +684,9 @@ function scanLoadedHomePois(bot: Bot, signal: AbortSignal): PlayerHomePoiScan {
   const observedAt = new Date().toISOString();
   const origin = bot.entity.position.clone();
   const center = origin.floored();
-  const rawCandidates = bot.findBlocks({
-    matching: (block) => isBedHeadPoi(block),
+  const rawCandidates = findBlocksByName(bot, {
+    matchesName: (name) => name.endsWith("_bed"),
+    matchesBlock: isBedHeadPoi,
     point: origin,
     // Mineflayer floors point internally; the live-origin filter below enforces the 128-block sphere.
     maxDistance: homePoiSearchRadius + 2,
@@ -769,8 +771,8 @@ function analyzeHomePoi(
     }
   }
 
-  const rawDoorPositions = bot.findBlocks({
-    matching: (block) => isHandOperableDoor(block.name),
+  const rawDoorPositions = findBlocksByName(bot, {
+    matchesName: isHandOperableDoor,
     point: bedHead,
     maxDistance: homePoiDoorSearchRadius,
     count: homePoiDoorSearchSentinel,

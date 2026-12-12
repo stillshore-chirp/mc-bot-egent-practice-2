@@ -7,6 +7,7 @@ import { Vec3 } from "vec3";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import { isHandOperableDoor } from "./navigation-movements.js";
+import { findBlocksByName } from "./block-search.js";
 
 export interface BodyBlockCoordinates {
   readonly x: number;
@@ -1169,8 +1170,8 @@ function visibleBlockCandidates(
     candidates.sort((a, b) => a.distanceTo(origin) - b.distanceTo(origin));
     candidates.splice(blockCandidateLimit);
   } else {
-    const nearbyDoorPositions = bot.findBlocks({
-      matching: (block) => isHandOperableDoor(block.name),
+    const nearbyDoorPositions = findBlocksByName(bot, {
+      matchesName: isHandOperableDoor,
       maxDistance: nearbyDoorInteractionRange,
       count: nearbyDoorCandidateLimit,
     });
@@ -1187,10 +1188,9 @@ function visibleBlockCandidates(
     }
 
     for (let pass = 0; pass < blockCandidateSearchPassLimit; pass += 1) {
-      const searchResults = bot.findBlocks({
-        matching: (block) =>
-          !["air", "cave_air", "void_air"].includes(block.name) &&
-          !excludedNames.has(block.name),
+      const searchResults = findBlocksByName(bot, {
+        matchesName: (name) =>
+          !airBlockNames.has(name) && !excludedNames.has(name),
         maxDistance: maxVisibleDistance,
         count: blockCandidateLimit,
       });
