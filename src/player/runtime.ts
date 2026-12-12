@@ -36,6 +36,17 @@ import type {
   CompanionDecisionInput,
   CompanionAgentStatus,
 } from "./agent.js";
+import {
+  goalFor,
+  initiative,
+  nextWork,
+  recordWork,
+  startWork,
+  title,
+  workCommand,
+  type Work,
+} from "./fieldwork.js";
+import { InferenceBlocked } from "./inference-budget.js";
 import type { CompanionStore } from "./store.js";
 import {
   type EquipmentUpgradeCandidate,
@@ -70,7 +81,7 @@ const ownerDamageObservationFailed =
   "ダメージ対応を優先して元の返答を中断したよ。現在の状態と返答はまだ確認できていないよ。詳しい原因はまだ分からないよ。";
 const equipmentChestReach = 4.5;
 const equipmentSearchRange = 32;
-const equipmentSweepMissCooldownMs = 30_000;
+const equipmentSweepMissCooldownMs = 10 * 60_000;
 const equipmentChestMoveRange = 2.5;
 const equipmentChestSearchLimit = 4;
 const equipmentChestSuppressionLimit = 64;
@@ -200,6 +211,7 @@ export interface CompanionDecisionPort {
     input: CompanionDecisionInput,
     signal?: AbortSignal,
   ): Promise<CompanionDecision>;
+  recordProgress?(): void;
   status?(): CompanionAgentStatus;
 }
 
@@ -301,7 +313,10 @@ export class CompanionRuntime {
     return {
       running: this.#started && !this.#disposed && !stopped,
       stopped,
-      thinking: this.#activeDecision !== undefined,
+      thinking:
+        this.#activeInterleavedOwnerReply !== undefined ||
+        (this.#activeDecision !== undefined &&
+          !(this.#activeBody && this.#store.work()?.status === "active")),
       goal: snapshot.goal,
       relationshipSummary: snapshot.relationshipSummary,
       interests: snapshot.interests,
@@ -392,6 +407,33 @@ export class CompanionRuntime {
       return;
     }
 
+    if (message === "作業状況") {
+      this.#store.recordMessage("owner", message);
+      const work = this.#store.work();
+      await this.#speakControlMessage(
+        work
+          ? `${title[work.activity]}（${work.status === "active" ? "進行中" : work.status === "complete" ? "完了" : "保留"}） ${work.phase}。進展${work.changes}回、操作${work.attempts}回。`
+          : "今は継続作業の記録がないよ。",
+      );
+      return;
+    }
+
+    const repeated = this.#body.worksite && workCommand(message);
+    if (repeated) {
+      const current = this.#store.work();
+      if (current?.status === "active" && current.activity === repeated) {
+        this.#store.recordMessage("owner", message);
+        if (!current.owner)
+          this.#store.saveWork(
+            { ...current, owner: true },
+            { goal: goalFor({ ...current, owner: true }) },
+          );
+        await this.#speakControlMessage(
+          "作業を続けているよ。今は" + current.phase + "。",
+        );
+        return;
+      }
+    }
     if (
       isOwnerFollowCommand(message) ||
       (this.#ownerFollowRequested && isOwnerFollowReminder(message))
@@ -440,7 +482,10 @@ export class CompanionRuntime {
     }
     if (!this.#tryRecordReplyLifecycleEvent(ownerMessageSequence, "received"))
       return;
-    if (this.#hasActiveOwnerTurnContext()) {
+    if (
+      !(this.#body.worksite && workCommand(message)) &&
+      this.#hasActiveOwnerTurnContext()
+    ) {
       await this.#replyDuringGoalTurn(message, ownerMessageSequence);
       return;
     }
@@ -567,6 +612,7 @@ export class CompanionRuntime {
   #hasActiveOwnerTurnContext(): boolean {
     const snapshot = this.#store.snapshot();
     return (
+      this.#store.work()?.status === "active" ||
       this.#runnablePendingOwnerRequest() !== undefined ||
       this.#activeInterleavedOwnerReply !== undefined ||
       this.#activeDecision !== undefined ||
@@ -738,7 +784,9 @@ export class CompanionRuntime {
           "judgment_failed",
         );
         await this.#speakInterleavedOwnerReply(
-          ownerReplyFailed,
+          error instanceof InferenceBlocked
+            ? "今は会話の利用制限がかかっているよ。"
+            : ownerReplyFailed,
           run,
           ownerMessageSequence,
         );
@@ -792,6 +840,7 @@ export class CompanionRuntime {
           ].slice(0, this.#memoryContextLimit);
     return {
       snapshot,
+      work: this.#store.work(),
       observation,
       wakeReason,
       messages: this.#store.recentMessages(24),
@@ -1122,6 +1171,7 @@ export class CompanionRuntime {
       this.#maintenanceObservationInFlight ||
       !this.#started ||
       this.#disposed ||
+      this.#store.work()?.status === "active" ||
       this.#isStopped()
     )
       return;
@@ -1148,6 +1198,7 @@ export class CompanionRuntime {
       const snapshot = this.#store.snapshot();
       this.#refreshWaterRecoveryLatch(observation);
       if (
+        this.#store.work()?.status === "active" ||
         !isSafeForEquipmentUpkeep(observation) ||
         observation.window !== null ||
         this.#maintenanceActionInFlight ||
@@ -1245,6 +1296,11 @@ export class CompanionRuntime {
       if (this.#isStopped() || !this.#isCurrent(generation)) return;
       const observation = await this.#body.observe({
         ownerPositionException: true,
+        ...(this.#store.work()?.status === "active" &&
+        wake.ownerMessage === undefined &&
+        !wake.mode
+          ? { closeRange: true }
+          : {}),
       });
       if (!this.#isCurrent(generation)) return;
       if (
@@ -1256,6 +1312,59 @@ export class CompanionRuntime {
       this.#rememberVisibleBeds(observation);
       this.#refreshAutomaticPickupSuppressions(observation);
       this.#refreshWaterRecoveryLatch(observation);
+      if (this.#body.worksite && wake.mode === undefined) {
+        const saved = this.#store.work();
+        const request =
+          wake.ownerMessage !== undefined
+            ? workCommand(wake.ownerMessage)
+            : undefined;
+        if (
+          !saved &&
+          !wake.ownerMessage &&
+          !snapshot.goal &&
+          !snapshot.plan &&
+          !this.#runnablePendingOwnerRequest() &&
+          observation.self.inventory.length === 0 &&
+          !snapshot.lastOutcome
+        ) {
+          const first = initiative(observation, null, this.#body.worksite());
+          if (first === "camp" || first === "timber") {
+            await this.#stepWork(
+              startWork(first, observation, false),
+              observation,
+              generation,
+            );
+            return;
+          }
+        }
+        const resume =
+          saved?.status === "active" &&
+          (wake.ownerMessage === undefined ||
+            isExplicitResumeCommand(wake.ownerMessage));
+        if (request || resume) {
+          const work = request ? startWork(request, observation, true) : saved;
+          if (!work) return;
+          if (wake.ownerMessageSequence !== undefined) {
+            this.#tryRecordReplyLifecycleEvent(
+              wake.ownerMessageSequence,
+              "generation_started",
+            );
+            this.#tryRecordReplyLifecycleEvent(
+              wake.ownerMessageSequence,
+              "generated",
+            );
+            this.#store.saveWork(work, { goal: goalFor(work), plan: null });
+            await this.#speakDecision(
+              title[work.activity] + "に取りかかるね。",
+              generation,
+              wake.ownerMessageSequence,
+            );
+            this.#finishOwnerReply(generation);
+          }
+          await this.#stepWork(work, observation, generation);
+          return;
+        }
+      }
       const nearbyDroppedItems = visibleDroppedItems(observation);
       const automaticPickupRange =
         observation.perception.nearbyDroppedItems?.maxDistance ??
@@ -1419,6 +1528,7 @@ export class CompanionRuntime {
             decision = await this.#agent.decide(
               {
                 ...input,
+                registryFollowup: true,
                 wakeReason: `${wake.reason}; registry answer available`,
                 knowledge,
               },
@@ -1497,6 +1607,46 @@ export class CompanionRuntime {
             ? {}
             : { ownerMessage: wake.ownerMessage }),
         });
+      }
+      if (
+        this.#body.worksite &&
+        wake.mode === undefined &&
+        decision.knowledgeQuery === null &&
+        !refreshAfterDecision
+      ) {
+        const prior = this.#store.work();
+        const owner = wake.ownerMessage !== undefined;
+        const activity =
+          decision.activity ??
+          (!owner &&
+          !decision.plan &&
+          !decision.goal &&
+          !snapshot.goal &&
+          !this.#runnablePendingOwnerRequest()
+            ? initiative(observation, prior, this.#body.worksite())
+            : null);
+        if (activity && (owner || prior?.activity !== activity)) {
+          const work = startWork(activity, observation, owner);
+          this.#store.saveWork(work, {
+            goal: goalFor(work),
+            plan: null,
+            ...(decision.relationshipSummary === null
+              ? {}
+              : { relationshipSummary: decision.relationshipSummary }),
+          });
+          if (owner) {
+            await this.#speakDecision(
+              title[activity] + "に取りかかるね。",
+              generation,
+              wake.ownerMessageSequence,
+            );
+            this.#finishOwnerReply(generation);
+          }
+          await this.#stepWork(work, observation, generation);
+          return;
+        }
+        if (owner && prior?.status === "active")
+          this.#store.saveWork(null, { plan: null });
       }
       const waitMs = this.#clampWaitMs(decision.waitMs);
       const waitUntil = new Date(Date.now() + waitMs).toISOString();
@@ -1602,6 +1752,44 @@ export class CompanionRuntime {
       );
     } catch (error) {
       if (!controller.signal.aborted && this.#isCurrent(generation)) {
+        if (
+          error instanceof InferenceBlocked &&
+          wake.ownerMessage === undefined
+        ) {
+          const snapshot = this.#store.snapshot();
+          if (
+            this.#body.worksite &&
+            snapshot.goal?.source !== "owner" &&
+            !snapshot.plan &&
+            !this.#runnablePendingOwnerRequest() &&
+            (!snapshot.goal || error.reason === "no_progress")
+          ) {
+            const current = await this.#body.observe().catch(() => null);
+            if (!this.#isBodyDispatchAllowed(generation)) return;
+            if (!current) {
+              this.#scheduleRetry({
+                reason: "fieldwork observation unavailable",
+              });
+              return;
+            }
+            const activity = initiative(
+              current,
+              this.#store.work(),
+              this.#body.worksite(),
+            );
+            if (activity) {
+              await this.#stepWork(
+                startWork(activity, current, false),
+                current,
+                generation,
+              );
+              return;
+            }
+          }
+          if (error.reason !== "no_progress")
+            this.#setWakeTimer(180_000, { reason: "autonomous budget check" });
+          return;
+        }
         this.#logError(error, "Companion judgment failed");
         if (wake.ownerMessageSequence !== undefined)
           this.#tryRecordReplyLifecycleEvent(
@@ -1614,10 +1802,21 @@ export class CompanionRuntime {
         if (wake.ownerMessage !== undefined) this.#finishOwnerReply(generation);
         if (wake.ownerMessage !== undefined)
           await this.#speakDecision(
-            ownerReplyFailed,
+            error instanceof InferenceBlocked
+              ? "今は会話の利用制限がかかっているよ。"
+              : ownerReplyFailed,
             generation,
             wake.ownerMessageSequence,
           );
+        if (error instanceof InferenceBlocked) {
+          if (this.#store.work()?.status === "active")
+            this.#setWakeTimer(
+              500,
+              { reason: "continue fieldwork after chat limit" },
+              true,
+            );
+          return;
+        }
         this.#scheduleRetry({ reason: "Companion judgment failed" });
       }
     } finally {
@@ -1631,6 +1830,71 @@ export class CompanionRuntime {
       if (this.#activeOwnerReplySequence === wake.ownerMessageSequence)
         this.#activeOwnerReplySequence = undefined;
     }
+  }
+
+  async #stepWork(
+    work: Work,
+    view: PlayerBodyObservation,
+    generation: number,
+  ): Promise<void> {
+    if (!this.#isBodyDispatchAllowed(generation) || !this.#body.worksite)
+      return;
+    if (
+      (view.self.food ?? 20) < 14 &&
+      view.self.inventory.some((item) => this.#isRoutineFood(item.name))
+    ) {
+      this.#store.saveWork(work, { goal: goalFor(work), plan: null });
+      const food = await this.#runFoodUpkeep(view, generation);
+      if (!this.#isBodyDispatchAllowed(generation)) return;
+      if (food.handled) {
+        this.#setWakeTimer(500, { reason: "continue after food" }, true);
+        return;
+      }
+      view = food.observation ?? view;
+    }
+    const op = nextWork(work, view, this.#body.worksite());
+    if (!op) {
+      this.#store.saveWork(work, { goal: null, plan: null, waitUntil: null });
+      const summary =
+        title[work.activity] +
+        "　" +
+        (work.status === "complete" ? "完了" : "保留") +
+        "　" +
+        work.phase +
+        (work.discoveries.length ? " 観測 " + work.discoveries.join("、") : "");
+      this.#store.remember([
+        { kind: "episode", content: summary, importance: 4, ownerQuote: null },
+      ]);
+      if (work.status === "complete") this.#agent.recordProgress?.();
+      if (work.owner) await this.#speakDecision(summary, generation);
+      if (this.#isBodyDispatchAllowed(generation))
+        this.#setWakeTimer(work.status === "complete" ? 10_000 : 180000, {
+          reason: "choose next activity after fieldwork",
+        });
+      return;
+    }
+    this.#store.saveWork(work, {
+      goal: goalFor(work),
+      plan: null,
+      waitUntil: null,
+    });
+    const result = await this.#executeLocalAction(
+      op,
+      work.phase,
+      generation,
+      title[work.activity],
+      view,
+    );
+    if (!this.#isBodyDispatchAllowed(generation)) return;
+    recordWork(work, op, result.confirmed, view, result.observation ?? view);
+    // An owner can adopt the current project during an operation.
+    if (!work.owner && this.#store.work()?.owner) work.owner = true;
+    this.#store.saveWork(work, { plan: null, goal: goalFor(work) });
+    this.#setWakeTimer(
+      result.confirmed ? (op.kind === "dig" ? 1000 : 180) : 1200,
+      { reason: "continue fieldwork" },
+      true,
+    );
   }
 
   async #runEquipmentUpkeepFromWake(generation: number): Promise<void> {
@@ -1903,7 +2167,7 @@ export class CompanionRuntime {
           this.#foodChestSuppressed.size,
         )
       : "Consume one ordinary known food item while hunger is below full, then verify the Body result and fresh observation.";
-    const step = await this.#executeUpkeepAction(
+    const step = await this.#executeLocalAction(
       operation,
       expectedOutcome,
       generation,
@@ -2025,7 +2289,7 @@ export class CompanionRuntime {
     if (foodState === undefined) this.#automaticPickupSuppressed.set(key, true);
     else this.#foodPickupSuppressed.add(key);
     const beforeCount = inventoryCount(observation, item.name);
-    const step = await this.#executeUpkeepAction(
+    const step = await this.#executeLocalAction(
       { kind: "collect_item", entityId: current.id },
       "Collect one observed item and confirm its inventory count increased.",
       generation,
@@ -2066,7 +2330,7 @@ export class CompanionRuntime {
     const targetBlock = block;
 
     if (block.distance > equipmentChestReach) {
-      const moved = await this.#executeUpkeepAction(
+      const moved = await this.#executeLocalAction(
         {
           kind: "move_to",
           position: {
@@ -2122,7 +2386,7 @@ export class CompanionRuntime {
       };
 
     try {
-      const opened = await this.#executeUpkeepAction(
+      const opened = await this.#executeLocalAction(
         {
           kind: "open_window",
           target: {
@@ -2156,7 +2420,7 @@ export class CompanionRuntime {
           const candidate = findCandidate(observation);
           if (candidate === null) break;
           const before = observation;
-          const transfer = await this.#executeUpkeepAction(
+          const transfer = await this.#executeLocalAction(
             {
               kind: "window_transfer",
               item: candidate.item.name,
@@ -2249,7 +2513,7 @@ export class CompanionRuntime {
             }
             attemptedGearWork = true;
             const before = observation;
-            const step = await this.#executeUpkeepAction(
+            const step = await this.#executeLocalAction(
               {
                 kind: "equip",
                 item: upgrade.item.name,
@@ -2354,7 +2618,7 @@ export class CompanionRuntime {
         ) {
           swept = true;
           sweepAttempted = true;
-          const sweep = await this.#executeUpkeepAction(
+          const sweep = await this.#executeLocalAction(
             { kind: "look_sweep" },
             "Complete one bounded look sweep before searching its received views for nearby chests.",
             generation,
@@ -2412,7 +2676,7 @@ export class CompanionRuntime {
                 ) {
                   sweepAttempted = true;
                   swept = true;
-                  const sweep = await this.#executeUpkeepAction(
+                  const sweep = await this.#executeLocalAction(
                     { kind: "look_sweep" },
                     "Complete one bounded look sweep for nearby gear while equipment is missing.",
                     generation,
@@ -2459,7 +2723,7 @@ export class CompanionRuntime {
               );
               attemptedSweepChestCandidates.add(candidateKey);
               sweepChestCandidateChecks += 1;
-              const looked = await this.#executeUpkeepAction(
+              const looked = await this.#executeLocalAction(
                 {
                   kind: "look",
                   target: {
@@ -2552,7 +2816,7 @@ export class CompanionRuntime {
                 break;
               }
               const before = observation;
-              const step = await this.#executeUpkeepAction(
+              const step = await this.#executeLocalAction(
                 {
                   kind: "equip",
                   item: upgrade.item.name,
@@ -2657,7 +2921,7 @@ export class CompanionRuntime {
     return handled;
   }
 
-  async #executeUpkeepAction(
+  async #executeLocalAction(
     operationInput: PlayerOperation,
     expectedOutcome: string,
     generation: number,
@@ -2676,7 +2940,7 @@ export class CompanionRuntime {
     try {
       this.#store.save({ plan });
     } catch (error) {
-      this.#logError(error, "Equipment upkeep plan could not be saved");
+      this.#logError(error, "Local action plan could not be saved");
       return { observation: null, confirmed: false };
     }
     const decision: CompanionDecision = {
@@ -2709,7 +2973,7 @@ export class CompanionRuntime {
         beforeObservation,
       );
     } catch (error) {
-      this.#logError(error, "Equipment upkeep step failed");
+      this.#logError(error, "Local action step failed");
     } finally {
       this.#clearTimers(preserveWakeTimer);
     }
@@ -2741,7 +3005,7 @@ export class CompanionRuntime {
     }
     if (observation.window === null) return { observation, confirmed: true };
     if (this.#isCurrent(generation) && !this.#isStopped()) {
-      const closed = await this.#executeUpkeepAction(
+      const closed = await this.#executeLocalAction(
         { kind: "window_close" },
         "Close the chest after equipment inspection and verify the window is gone.",
         generation,
@@ -2773,7 +3037,7 @@ export class CompanionRuntime {
     if (!this.#isBodyDispatchAllowed(generation))
       return { observation: null, confirmed: false };
     if (observation.window === null) return { observation, confirmed: true };
-    return this.#executeUpkeepAction(
+    return this.#executeLocalAction(
       { kind: "window_close" },
       "Close the equipment window after inspection and verify it is gone.",
       generation,
@@ -2986,7 +3250,10 @@ export class CompanionRuntime {
         operation,
         startedAt,
         controller,
-        promise: this.#body.execute(operation, controller.signal),
+        promise:
+          this.#store.work()?.status === "active" && !damageReflex
+            ? this.#body.execute(operation, controller.signal, true)
+            : this.#body.execute(operation, controller.signal),
       };
       this.#activeBody = run;
       let result: PlayerOperationResult;
@@ -3072,6 +3339,9 @@ export class CompanionRuntime {
       try {
         freshObservation = await this.#body.observe({
           ownerPositionException: true,
+          ...(this.#store.work()?.status === "active"
+            ? { closeRange: true }
+            : {}),
         });
       } catch (error) {
         this.#logError(error, "Fresh Body observation failed");
@@ -3116,6 +3386,12 @@ export class CompanionRuntime {
         });
         return;
       }
+      if (
+        operation.kind === "dig" ||
+        operation.kind === "place" ||
+        operation.kind === "craft"
+      )
+        this.#agent.recordProgress?.();
       const next = updated.plan?.steps[0];
       if (next === undefined) {
         if (!this.#maintenanceActionInFlight)
@@ -3466,10 +3742,13 @@ export class CompanionRuntime {
     this.#setWakeTimer(delay, wake);
   }
 
-  #setWakeTimer(delayMs: number, wake: PendingWake): void {
+  #setWakeTimer(delayMs: number, wake: PendingWake, local = false): void {
     if (this.#disposed || this.#isStopped()) return;
     if (this.#waitTimer !== undefined) clearTimeout(this.#waitTimer);
-    const delay = Math.max(this.#minWaitMs, Math.min(maximumWaitMs, delayMs));
+    const delay = Math.max(
+      local ? 150 : this.#minWaitMs,
+      Math.min(maximumWaitMs, delayMs),
+    );
     this.#wakeAt = new Date(Date.now() + delay).toISOString();
     this.#wakeReason = wake.reason;
     this.#waitTimer = setTimeout(() => {

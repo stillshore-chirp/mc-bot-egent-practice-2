@@ -30,6 +30,12 @@ export function loadConfig(
     },
     ownerUsername: env.OWNER_USERNAME,
     openai: {
+      limits: {
+        autonomousHour: env.AUTO_REQUESTS_HOUR,
+        autonomousDay: env.AUTO_REQUESTS_DAY,
+        conversationHour: env.CHAT_REQUESTS_HOUR,
+        conversationDay: env.CHAT_REQUESTS_DAY,
+      },
       apiKey: env.OPENAI_API_KEY,
       model: env.OPENAI_MODEL,
       reasoningEffort: env.OPENAI_REASONING_EFFORT,

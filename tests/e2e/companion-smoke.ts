@@ -23,6 +23,9 @@ import type {
   PlayerBodyObservation,
   PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
+import { CompanionStore } from "../../src/player/store.js";
+import { CompanionRuntime } from "../../src/player/runtime.js";
+
 import { LocalRcon } from "./local-rcon.js";
 
 const startupTimeoutMs = 150_000;
@@ -66,7 +69,17 @@ interface SmokeEvidence {
   droppedItemRemovedByServer: boolean | null;
   craftObservedByBody: boolean | null;
   inventoryMatchesServerReadback: boolean | null;
-  providerCalls: 0;
+  work?: {
+    status: string;
+    attempts: number;
+    changes: number;
+    phase: string;
+    last: string;
+    blocks: number;
+    pick: boolean;
+  };
+  restarted?: boolean;
+  providerCalls: number;
 }
 
 interface CleanupEvidence {
@@ -140,7 +153,9 @@ async function main(): Promise<void> {
       status,
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
-      actions: ["move_to", "collect_item", "craft"],
+      actions: state.evidence.work
+        ? ["fieldwork"]
+        : ["move_to", "collect_item", "craft"],
       evidence: state.evidence,
       cleanup,
     })}\n`,
@@ -180,6 +195,14 @@ async function executeSmoke(state: SmokeState): Promise<void> {
     encoding: "utf8",
     mode: 0o600,
   });
+  const cache = process.env.COMPANION_SMOKE_MOJANG_JAR;
+  if (cache) {
+    const name = cache.split("/").at(-1) ?? "";
+    if (!/^mojang_[0-9.]+\.jar$/.test(name))
+      throw new SmokeError("SERVER_JAR_INVALID");
+    await mkdir(join(serverDirectory, "cache"));
+    await copyFile(cache, join(serverDirectory, "cache", name));
+  }
   const minecraftPort = await unusedLoopbackPort();
   state.minecraftPort = minecraftPort;
   let rconPort = await unusedLoopbackPort();
@@ -269,6 +292,7 @@ async function executeSmoke(state: SmokeState): Promise<void> {
   state.evidence.serverReady = true;
 
   await createFixtureWorld(rcon);
+  await rcon.command("setworldspawn 0 70 0");
   const suffix = randomBytes(5).toString("hex");
   const botName = `Comp${suffix}`;
   const ownerUsername = `Owner${suffix}`;
@@ -278,6 +302,10 @@ async function executeSmoke(state: SmokeState): Promise<void> {
       port: minecraftPort,
       username: botName,
       auth: "offline",
+      ...(process.env.COMPANION_SMOKE_FIELDWORK === "1" ||
+      cache?.endsWith("mojang_1.21.11.jar")
+        ? { version: "1.21.11" }
+        : {}),
     },
     ownerUsername,
   });
@@ -300,6 +328,17 @@ async function executeSmoke(state: SmokeState): Promise<void> {
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
 
+  if (process.env.COMPANION_SMOKE_FIELDWORK === "1") {
+    await verifyFieldwork(
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      state.evidence,
+      join(state.directory, "work.db"),
+    );
+    return;
+  }
   const beforeMoveBody = await body.observe();
   const beforeMoveServer = await readServerPosition(rcon, botName);
   const moveResult = await withTimeout(
@@ -356,13 +395,13 @@ async function executeSmoke(state: SmokeState): Promise<void> {
     botName,
     "oak_log",
     "#inventory",
-    "inventory",
+    "fixture",
   );
   const serverItemPresent = await droppedItemExists(
     rcon,
     "#fixture",
+    "fixture",
     "oak_log",
-    "item",
   );
   state.evidence.itemCollectionObservedByBody =
     successful(collectResult) &&
@@ -390,15 +429,15 @@ async function executeSmoke(state: SmokeState): Promise<void> {
     rcon,
     botName,
     "oak_planks",
-    "#inventory",
-    "planks",
+    "#planks",
+    "fixture",
   );
   const serverLogsAfterCraft = await readInventoryCount(
     rcon,
     botName,
     "oak_log",
-    "#inventory",
-    "logs",
+    "#logs",
+    "fixture",
   );
   state.evidence.craftObservedByBody =
     successful(craftResult) && bodyPlanks === 4 && bodyLogsAfterCraft === 0;
@@ -411,13 +450,162 @@ async function executeSmoke(state: SmokeState): Promise<void> {
   }
 }
 
+async function verifyFieldwork(
+  body: PlayerBody,
+  rcon: LocalRcon,
+  botName: string,
+  ownerUsername: string,
+  evidence: SmokeEvidence,
+  database: string,
+) {
+  if ((await body.observe()).self.inventory.length !== 0)
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const alternate = process.env.COMPANION_SMOKE_BIRCH === "1";
+  const wood = alternate ? "birch" : "oak";
+  const [x, z] = alternate ? [-4, -5] : [6, 0];
+  await expectRconSuccess(rcon, `fill ${x} 70 ${z} ${x} 73 ${z} ${wood}_log`);
+  await expectRconSuccess(
+    rcon,
+    `setblock ${x} 74 ${z} ${wood}_leaves[persistent=true]`,
+  );
+  await delay(500);
+  const restart = process.env.COMPANION_SMOKE_RESTART === "1";
+  let store = CompanionStore.open(database);
+  const makeRuntime = () =>
+    new CompanionRuntime({
+      ownerUsername,
+      body,
+      store,
+      agent: {
+        async decide() {
+          evidence.providerCalls++;
+          throw new Error("Unexpected inference");
+        },
+      },
+      say: async () => undefined,
+    });
+  let runtime = makeRuntime();
+  try {
+    await runtime.start();
+    const end = Date.now() + 180000;
+    let last = -1;
+    while (Date.now() < end) {
+      const work = store.work();
+      if (!work) {
+        if (evidence.providerCalls > 0) break;
+        await delay(500);
+        continue;
+      }
+      if (work.attempts !== last || work.status !== "active") {
+        const result = store.snapshot().lastOutcome;
+        evidence.work = {
+          status: work.status,
+          phase: work.phase,
+          attempts: work.attempts,
+          changes: work.changes,
+          last: (result?.operation.kind ?? "") + "-" + (result?.status ?? ""),
+          blocks: 0,
+          pick: false,
+        };
+        last = work.attempts;
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+          process.stderr.write(JSON.stringify(evidence.work) + "\n");
+      }
+      if (work.status !== "active") break;
+      if (
+        restart &&
+        !evidence.restarted &&
+        work.site &&
+        work.changes >= 6 &&
+        !store.snapshot().activeOperation
+      ) {
+        await runtime.receiveChat(ownerUsername, "作業状況");
+        await runtime.receiveChat(ownerUsername, "緊急停止命令");
+        await runtime.shutdown();
+        store.close();
+        store = CompanionStore.open(database);
+        runtime = makeRuntime();
+        await runtime.start();
+        await delay(900);
+        if (
+          !store.snapshot().stopped ||
+          store.snapshot().activeOperation ||
+          store.work()?.attempts !== work.attempts
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await runtime.receiveChat(ownerUsername, "再開");
+        evidence.restarted = true;
+      }
+      await delay(120);
+    }
+    const work = store.work();
+    if (
+      !work?.site ||
+      work.owner ||
+      work.status !== "complete" ||
+      !evidence.work
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    evidence.work.status = work.status;
+    evidence.work.phase = work.phase;
+    // Independent server oracle, without importing the planner's cell list.
+    const cells: [number, number, number, string][] = [
+      [-1, 0, 2, "crafting_table"],
+      [0, 0, 3, "cobblestone"],
+      [1, 0, 3, wood + "_planks"],
+      [0, 1, 3, wood + "_planks"],
+      [1, 1, 3, wood + "_planks"],
+      [0, 2, 3, wood + "_planks"],
+      [1, 2, 3, wood + "_planks"],
+      [0, 2, 2, wood + "_planks"],
+      [1, 2, 2, wood + "_planks"],
+    ];
+    await rcon.command("scoreboard players set #built fixture 0");
+    for (const [dx, dy, dz, block] of cells) {
+      const x = work.site.x + dx,
+        y = work.site.y + dy,
+        z = work.site.z + dz;
+      await rcon.command(
+        `execute if block ${x} ${y} ${z} minecraft:${block} run scoreboard players add #built fixture 1`,
+      );
+    }
+    evidence.work.blocks = await readScore(rcon, "#built", "fixture");
+    evidence.work.pick =
+      (await readInventoryCount(
+        rcon,
+        botName,
+        "wooden_pickaxe",
+        "#tools",
+        "fixture",
+      )) === 1;
+    if (
+      (restart && !evidence.restarted) ||
+      evidence.work.blocks !== 9 ||
+      !evidence.work.pick ||
+      evidence.providerCalls !== 0
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 async function createFixtureWorld(rcon: LocalRcon): Promise<void> {
   const objective = "fixture";
   const holder = "#fixture";
-  await expectRconSuccess(rcon, "fill -16 69 -16 16 69 16 stone");
+  await rcon.command("forceload add -16 -16 16 16");
+  await delay(1500);
+  await expectRconSuccess(rcon, "fill -16 67 -16 16 69 16 stone");
   await expectRconSuccess(rcon, "setblock 0 69 0 grass_block");
-  await expectRconSuccess(rcon, "gamerule doDaylightCycle false");
-  await expectRconSuccess(rcon, "gamerule doMobSpawning false");
+  for (const [modern, legacy] of [
+    ["advance_time", "doDaylightCycle"],
+    ["spawn_mobs", "doMobSpawning"],
+  ]) {
+    const reply = await rcon.command(`gamerule minecraft:${modern} false`);
+    if (/incorrect|unknown|invalid/i.test(reply))
+      await rcon.command(`gamerule ${legacy} false`);
+  }
   await expectRconSuccess(rcon, "time set noon");
   await expectRconSuccess(rcon, `scoreboard objectives add ${objective} dummy`);
   await expectRconSuccess(
@@ -579,6 +767,7 @@ async function expectRconSuccess(
   command: string,
 ): Promise<void> {
   const reply = (await rcon.command(command)).trim();
+
   if (
     /^(?:Unknown command|Incorrect argument|Expected |No entity was found|Nothing changed)/iu.test(
       reply,
@@ -741,7 +930,9 @@ async function cleanupSmoke(state: SmokeState): Promise<CleanupEvidence> {
 
   if (state.log !== undefined) {
     await new Promise<void>((resolveClose) => {
-      state.log?.end(() => resolveClose());
+      if (state.log?.closed) return resolveClose();
+      state.log?.once("close", resolveClose);
+      state.log?.end();
     });
     cleanup.privateLogClosed = state.log.closed;
   }

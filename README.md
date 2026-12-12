@@ -8,6 +8,8 @@ Minecraft Java Edition の世界で暮らし続ける、一人の日本語AIコ�
 flowchart LR
     Chat["ownerのチャット"] --> Runtime["CompanionRuntime"]
     Events["Body観測・結果"] --> Runtime
+    Runtime --> Work["継続作業の次の一手"]
+    Work --> Runtime
     Runtime --> Agent["CompanionAgent"]
     Agent --> Runtime
     Runtime <--> Store["CompanionStore / SQLite"]
@@ -17,6 +19,8 @@ flowchart LR
 ```
 
 `CompanionAgent` は会話、継続する目標、最大3件の型付き操作を一つの応答で提案します。`CompanionRuntime` はowner認証、停止、永続状態、実行の順序を管理し、`PlayerBody` は操作を検証してMinecraftの観測結果を返します。モデルの発話や操作受付だけから、ゲーム内の成功を断定しません。
+
+作業場づくり、原木収集、周辺探索は[継続作業](docs/autonomous-player.md)として現地の状態から実行します。空の所持品での初回起動時には、指示なしでも木の伐採・採掘・設置を行う場合があります。自律判断と会話の[推論上限](docs/operations.md)は別々に設定できます。
 
 ## 起動
 

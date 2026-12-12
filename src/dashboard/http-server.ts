@@ -8,12 +8,14 @@ import { isIP } from "node:net";
 import type { AddressInfo } from "node:net";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 
+import type { BudgetStatus } from "../player/inference-budget.js";
 import { renderDashboardPage } from "./page.js";
 
 export type DashboardConnectionState =
   "idle" | "connecting" | "connected" | "reconnecting" | "failed" | "stopped";
 
 export interface DashboardUsageSnapshot {
+  readonly budget?: BudgetStatus;
   readonly requestedModel?: string | null;
   readonly requestedReasoningEffort?: string | null;
   readonly requests: number;
@@ -27,6 +29,14 @@ export interface DashboardUsageSnapshot {
 }
 
 export interface DashboardRuntimeSnapshot {
+  readonly work?: {
+    activity: string;
+    status: string;
+    phase: string;
+    changes: number;
+    attempts: number;
+    idle: number;
+  };
   readonly running: boolean;
   readonly stopped: boolean;
   readonly thinking: boolean;
@@ -432,6 +442,18 @@ function sanitizeSnapshot(snapshot: DashboardSnapshot): DashboardSnapshot {
       ? snapshot.connectionState
       : "failed",
     runtime: {
+      ...(runtime.work
+        ? {
+            work: {
+              activity: safeText(runtime.work.activity, 20) ?? "",
+              status: safeText(runtime.work.status, 20) ?? "",
+              phase: safeText(runtime.work.phase, 80) ?? "",
+              changes: safeCount(runtime.work.changes),
+              attempts: safeCount(runtime.work.attempts),
+              idle: safeCount(runtime.work.idle),
+            },
+          }
+        : {}),
       running: runtime.running,
       stopped: runtime.stopped,
       thinking: runtime.thinking,
@@ -476,6 +498,29 @@ function sanitizeSnapshot(snapshot: DashboardSnapshot): DashboardSnapshot {
           reasoningEfforts.has(usage.requestedReasoningEffort)
             ? usage.requestedReasoningEffort
             : null,
+        ...(usage.budget
+          ? {
+              budget: {
+                autoHourLeft: safeCount(usage.budget.autoHourLeft),
+                autoDayLeft: safeCount(usage.budget.autoDayLeft),
+                chatHourLeft: safeCount(usage.budget.chatHourLeft),
+                chatDayLeft: safeCount(usage.budget.chatDayLeft),
+                lastBlock:
+                  usage.budget.lastBlock &&
+                  (
+                    [
+                      "day",
+                      "hour",
+                      "cooldown",
+                      "no_progress",
+                      "input_size",
+                    ] as const
+                  ).includes(usage.budget.lastBlock)
+                    ? usage.budget.lastBlock
+                    : null,
+              },
+            }
+          : {}),
         requests: safeCount(usage.requests),
         usageResponses: safeCount(usage.usageResponses),
         missingUsageRequests: safeCount(usage.missingUsageRequests),

@@ -183,6 +183,40 @@ function response(output: unknown, usage?: unknown): Response {
   } as unknown as Response;
 }
 
+it("accounts for failed sends and refuses repeated autonomous requests before network access", async () => {
+  const store = CompanionStore.open(":memory:");
+  try {
+    const create = vi.fn().mockRejectedValue(new Error("offline"));
+    const agent = new CompanionAgent({
+      client: { responses: { create } } as unknown as CompanionResponsesClient,
+      model: "test",
+      persona,
+      budget: store.inferenceBudget(),
+    });
+    const input = { ...createInput(), ownerMessage: undefined };
+    await expect(agent.decide(input)).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+    await expect(agent.decide(input)).rejects.toMatchObject({
+      reason: "cooldown",
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ max_output_tokens: 1200 }),
+      expect.anything(),
+    );
+    await expect(agent.decide(createInput())).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+    expect(agent.status().budget).toMatchObject({
+      autoDayLeft: 23,
+      chatDayLeft: 119,
+    });
+  } finally {
+    store.close();
+  }
+});
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -669,7 +703,7 @@ describe("CompanionAgent", () => {
     );
     expect(request.store).toBe(false);
     expect(options.maxRetries).toBe(0);
-    expect("max_output_tokens" in request).toBe(false);
+    expect(request).toHaveProperty("max_output_tokens", 2048);
     assertStrictObjects(request.text.format.schema);
     expect(JSON.stringify(request.text.format.schema)).not.toContain(
       "follow_owner",

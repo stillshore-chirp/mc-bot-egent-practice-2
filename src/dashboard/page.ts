@@ -160,6 +160,7 @@ const page = `<!doctype html>
             <div class="rule"></div>
             <p class="field-label">成功条件</p>
             <p id="goal-condition" class="detail">—</p>
+            <p id="work-progress" class="footnote"></p>
             <div class="rule"></div>
             <p class="field-label">計画</p>
             <p id="plan-purpose" class="value">—</p>
@@ -180,6 +181,7 @@ const page = `<!doctype html>
               <div class="stat"><span class="field-label">入力トークン</span><strong id="input-tokens">—</strong></div>
               <div class="stat"><span class="field-label">出力トークン</span><strong id="output-tokens">—</strong></div>
             </div>
+            <p id="budget-note" class="footnote"></p>
             <p id="usage-note" class="footnote">利用量が未報告の場合は、不明として表示します。</p>
             <div class="rule"></div>
             <div class="card-head"><h2 id="errors-heading">最近のエラーコード</h2><span id="error-count" class="tag">0 件</span></div>
@@ -303,6 +305,10 @@ const page = `<!doctype html>
           setText("goal-title", goal ? goal.title : "目標なし");
           setText("goal-condition", goal ? goal.successCondition : "現在設定されている目標はありません。");
           setText("plan-purpose", snapshot.plan ? snapshot.plan.purpose : "実行計画はありません。");
+          const work=runtime.work;
+          const stages={active:runtime.stopped?"中断":"作業中",complete:"完了",blocked:"保留"};
+          const projects={camp:"作業場",timber:"木材収集",explore:"探索"};
+          setText("work-progress", work?(projects[work.activity]||"活動")+" · "+(stages[work.status]||"")+" · "+work.phase+" | 操作 "+work.attempts+" 回・進展 "+work.changes+" 回・連続未進展 "+work.idle:"");
           const action = snapshot.activeOperation
             ? { value: snapshot.activeOperation, state: "実行中の操作" }
             : snapshot.plan && snapshot.plan.firstStep
@@ -321,6 +327,9 @@ const page = `<!doctype html>
           setText("usage-reports", formatCount(usage.usageResponses));
           setText("input-tokens", formatCount(usage.inputTokens));
           setText("output-tokens", formatCount(usage.outputTokens));
+          const budget=usage.budget;
+          const reasons={hour:"1時間の上限",day:"24時間の上限",cooldown:"再判断待ち",no_progress:"作業成果なし",input_size:"入力サイズ超過"};
+          setText("budget-note",budget?"残り回数（1時間 / 24時間） 自律 "+budget.autoHourLeft+" / "+budget.autoDayLeft+" 会話 "+budget.chatHourLeft+" / "+budget.chatDayLeft+(budget.lastBlock?" 直近の制限 "+reasons[budget.lastBlock]:""):"");
           const missingUsage = Number(usage.missingUsageRequests || 0);
           const cacheLabel = formatCount(usage.cachedInputTokens);
           setText("usage-note", "エラー " + formatCount(usage.errors) + " 件 · キャッシュ入力 " + cacheLabel + (missingUsage > 0 ? " · " + missingUsage.toLocaleString("ja-JP") + " 回は利用量未報告" : " · 利用量は起動後の累計"));
