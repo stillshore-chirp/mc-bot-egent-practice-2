@@ -1,11 +1,11 @@
 import { writeSync } from "node:fs";
 
-export const SUPPORTED_NODE_VERSION_RANGE = "^22.23.4 || ^24.22.1 || ^26.12.1";
+export const SUPPORTED_NODE_VERSION_RANGE = "^22.24.0 || ^24.24.0 || ^26.15.0";
 
 const minimumVersions = new Map<number, readonly [number, number]>([
-  [22, [23, 4]],
-  [24, [22, 1]],
-  [26, [12, 1]],
+  [22, [24, 0]],
+  [24, [24, 0]],
+  [26, [15, 0]],
 ]);
 
 export function isSupportedNodeVersion(version: string): boolean {

@@ -2,8 +2,8 @@
 
 ## 設定と起動
 
-Node.jsは安定版の22.23.4以上（22.x）、24.22.1以上（24.x）、26.12.1以上
-（26.x）を使います。既定の選択は `.nvmrc` の24.22.1です。nvmを使う場合は
+Node.jsは安定版の22.24.0以上（22.x）、24.24.0以上（24.x）、26.15.0以上
+（26.x）を使います。既定の選択は `.nvmrc` の24.24.0です。nvmを使う場合は
 `nvm install && nvm use` を実行し、`node --version` で対応versionを確認してから
 `npm ci` を行います。`.npmrc` のengine-strictがinstall時に非対応versionを拒否し、
 起動時guardがBot起動時にも非対応versionを拒否します。
