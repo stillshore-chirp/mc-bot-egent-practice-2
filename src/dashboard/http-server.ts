@@ -8,13 +8,14 @@ import { isIP } from "node:net";
 import type { AddressInfo } from "node:net";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 
+import type { BudgetStatus } from "../player/inference-budget.js";
 import { renderDashboardPage } from "./page.js";
 
 export type DashboardConnectionState =
   "idle" | "connecting" | "connected" | "reconnecting" | "failed" | "stopped";
 
 export interface DashboardUsageSnapshot {
-  readonly budget?: import("../player/inference-budget.js").BudgetStatus;
+  readonly budget?: BudgetStatus;
   readonly requestedModel?: string | null;
   readonly requestedReasoningEffort?: string | null;
   readonly requests: number;

@@ -324,7 +324,7 @@ const page = `<!doctype html>
           setText("output-tokens", formatCount(usage.outputTokens));
           const budget=usage.budget;
           const reasons={hour:"1時間の上限",day:"24時間の上限",cooldown:"再判断待ち",no_progress:"作業成果なし",input_size:"入力サイズ超過"};
-          setText("budget-note",budget?"残り回数（1時間 / 24時間）　自律 "+budget.autoHourLeft+" / "+budget.autoDayLeft+"　会話 "+budget.chatHourLeft+" / "+budget.chatDayLeft+(budget.lastBlock?"　直近の制限　"+reasons[budget.lastBlock]:""):"");
+          setText("budget-note",budget?"残り回数（1時間 / 24時間） 自律 "+budget.autoHourLeft+" / "+budget.autoDayLeft+" 会話 "+budget.chatHourLeft+" / "+budget.chatDayLeft+(budget.lastBlock?" 直近の制限 "+reasons[budget.lastBlock]:""):"");
           const missingUsage = Number(usage.missingUsageRequests || 0);
           const cacheLabel = formatCount(usage.cachedInputTokens);
           setText("usage-note", "エラー " + formatCount(usage.errors) + " 件 · キャッシュ入力 " + cacheLabel + (missingUsage > 0 ? " · " + missingUsage.toLocaleString("ja-JP") + " 回は利用量未報告" : " · 利用量は起動後の累計"));

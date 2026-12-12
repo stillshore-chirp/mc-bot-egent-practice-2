@@ -66,7 +66,8 @@ export class InferenceBudget {
       >(
         "SELECT COUNT(*) FILTER (WHERE at_ms>?) recent, COUNT(*) daily, MAX(at_ms) last FROM companion_inference WHERE lane=? AND at_ms>?",
       )
-      .get(now - hour, lane, now - 24 * hour)!;
+      .get(now - hour, lane, now - 24 * hour);
+    if (!row) throw new Error("Budget counters unavailable");
     return {
       hour: Math.max(0, this.limits[`${lane}Hour`] - row.recent),
       day: Math.max(0, this.limits[`${lane}Day`] - row.daily),
@@ -90,7 +91,8 @@ export class InferenceBudget {
             .prepare<[], { attempts: number }>(
               "SELECT attempts FROM companion_idle WHERE singleton=1",
             )
-            .get()!;
+            .get();
+          if (!idle) throw new Error("Progress counter unavailable");
           if (idle.attempts >= 2) return "no_progress";
           if (
             !registryFollowup &&
