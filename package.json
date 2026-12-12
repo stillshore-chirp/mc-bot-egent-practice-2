@@ -51,5 +51,13 @@
   "allowScripts": {
     "better-sqlite3@13.0.3": true,
     "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "@azure/msal-node@2.16.3": {
+      "uuid": "11.1.1"
+    },
+    "yggdrasil@1.8.0": {
+      "uuid": "11.1.1"
+    }
   }
 }

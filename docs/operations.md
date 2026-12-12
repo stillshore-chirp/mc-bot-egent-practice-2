@@ -23,6 +23,13 @@ npm start
 
 接続には `CONNECT_TIMEOUT_MS` と `RECONNECT_*` の上限設定が適用されます。`MEMORY_CONTEXT_LIMIT` は各判断に渡す関連記憶の上限です。設定一覧は `.env.example` と [config schema](../src/config/schema.ts) が正本です。
 
+## 認証ライブラリの更新時
+
+Mineflayerの認証経路では、`@azure/msal-node@2.16.3` と `yggdrasil@1.8.0` に限り、
+`overrides` で [修正済みの uuid](https://github.com/advisories/GHSA-w5hq-g745-h8pq) 11.1.1を指定しています。
+両方がCommonJSから使う `v4()` を維持するためです。依存元を更新したら `npm ls uuid` と
+`npm audit --omit=dev` で解決結果を確認し、依存元が修正版を選べるようになった経路から指定を外します。
+
 ## 停止と保存
 
 `Ctrl-C` または `SIGTERM` で通常停止します。Applicationはチャット購読とRuntimeを止め、Minecraft接続を閉じ、最後にSQLite Storeを閉じます。停止ラッチは維持されます。ゲーム内の永続停止はowner chatの停止指示で行います。
