@@ -1,0 +1,30 @@
+import { describe, it, expect } from "vitest";
+import type { Bot } from "mineflayer";
+import { Vec3 } from "vec3";
+import { observeWorksite } from "../../src/minecraft/worksite.js";
+
+describe("local resource observation", () => {
+  it("limits construction readback and ignores enclosed or isolated trunks", () => {
+    const trunk = (x: number) => new Vec3(x, 64, 0);
+    const map = new Map<string, string>();
+    for (const x of [1, 2, 3, 4]) map.set(trunk(x).toString(), "oak_log");
+    for (const x of [2, 3])
+      map.set(trunk(x).offset(0, 3, 0).toString(), "oak_leaves");
+    map.set(trunk(4).offset(0, -1, 0).toString(), "grass_block");
+    map.set(trunk(4).offset(0, 1, 0).toString(), "oak_log");
+    const fake = {
+      entity: { position: trunk(0) },
+      registry: { blocksByName: { oak_log: { id: 1, name: "oak_log" } } },
+      blockAt: (p: Vec3) => ({
+        position: p,
+        name: map.get(p.toString()) ?? "air",
+      }),
+      findBlocks: () => [1, 2, 3, 4].map(trunk),
+      canSeeBlock: (b: { position: Vec3 }) => b.position.x !== 2,
+    };
+    const worksite = observeWorksite(fake as unknown as Bot);
+    expect(worksite.cell(trunk(1))).toEqual("oak_log");
+    expect(worksite.cell(trunk(9))).toBeNull();
+    expect(worksite.targets("log").map((t) => t.position.x)).toEqual([3, 4]);
+  });
+});

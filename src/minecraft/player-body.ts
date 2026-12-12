@@ -1,3 +1,4 @@
+import { observeWorksite, type Worksite } from "./worksite.js";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import type { Bot, BotEvents } from "mineflayer";
@@ -16,6 +17,7 @@ import {
 } from "./player-body-schema.js";
 import {
   entityEyeHeight,
+  raycastHitPosition,
   observePlayerBody,
   playerBodyLookSweepDirectionCount,
   playerBodyLookSweepSchema,
@@ -456,12 +458,14 @@ export type PlayerBodyEvent =
     };
 
 export interface PlayerBody {
+  worksite?(): Worksite;
   observe(
     options?: PlayerBodyObservationOptions,
   ): Promise<PlayerBodyObservation>;
   execute(
     operation: PlayerOperation,
     signal?: AbortSignal,
+    closeRange?: boolean,
   ): Promise<PlayerOperationResult>;
   stop(): Promise<void>;
   stopActiveOperation?(): Promise<void>;
@@ -470,6 +474,7 @@ export interface PlayerBody {
 }
 
 interface ActiveOperation {
+  closeRange?: boolean;
   readonly id: string;
   readonly operation: PlayerOperation;
   readonly controller: AbortController;
@@ -2021,6 +2026,10 @@ export class MineflayerPlayerBody implements PlayerBody {
     this.bindBot(bot);
   }
 
+  public worksite(): Worksite {
+    return observeWorksite(this.getBot());
+  }
+
   public async observe(
     options: PlayerBodyObservationOptions = {},
   ): Promise<PlayerBodyObservation> {
@@ -2048,6 +2057,7 @@ export class MineflayerPlayerBody implements PlayerBody {
   public async execute(
     rawOperation: PlayerOperation,
     signal?: AbortSignal,
+    closeRange = false,
   ): Promise<PlayerOperationResult> {
     const operation = playerOperationSchema.parse(rawOperation);
     const requestedAt = new Date().toISOString();
@@ -2120,6 +2130,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         active = this.makeActive(operation, bot, controller, abort);
       }
       active ??= this.makeActive(operation, bot, controller);
+      active.closeRange = closeRange;
       this.active = active;
       this.pendingOperationAdmissions.delete(admissionController);
       this.emit({
@@ -2548,9 +2559,12 @@ export class MineflayerPlayerBody implements PlayerBody {
     return result;
   }
 
-  private safeObserve(bot: Bot): PlayerBodyObservation | null {
+  private safeObserve(
+    bot: Bot,
+    closeRange = this.active?.closeRange ?? false,
+  ): PlayerBodyObservation | null {
     try {
-      return this.observeSnapshot(bot, this.ownerUsername);
+      return this.observeSnapshot(bot, this.ownerUsername, { closeRange });
     } catch {
       return null;
     }
@@ -3170,9 +3184,9 @@ export class MineflayerPlayerBody implements PlayerBody {
         await bot.equip(item, "hand");
         if (signal.aborted) throw abortError(signal);
         const visibleBlockKeys = new Set(
-          observePlayerBody(bot, undefined).perception.blocks.map((candidate) =>
-            blockKey(candidate.position),
-          ),
+          observePlayerBody(bot, undefined, {
+            closeRange: true,
+          }).perception.blocks.map((candidate) => blockKey(candidate.position)),
         );
         const faceNormal =
           operation.face === undefined ? undefined : faceVector(operation.face);
@@ -3194,8 +3208,9 @@ export class MineflayerPlayerBody implements PlayerBody {
           if (
             candidate !== null &&
             candidate.boundingBox === "block" &&
-            bot.canSeeBlock(candidate) &&
-            visibleBlockKeys.has(blockKey(candidate.position))
+            visibleBlockKeys.has(blockKey(candidate.position)) &&
+            (bot.canSeeBlock(candidate) ||
+              visibleSupportFace(bot, candidate, face))
           ) {
             reference = candidate;
             selectedFace = face;
@@ -4164,7 +4179,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           // once Mineflayer's spawn admission is restored.
           return;
         }
-        const observation = this.safeObserve(bot);
+        const observation = this.safeObserve(bot, reason !== "blocks");
         if (observation === null) return;
         const signature = semanticSignature(observation, reason);
         if (this.lastStateSignatures.get(reason) === signature) return;
@@ -4513,6 +4528,17 @@ async function activateEntityCancellable(
     hand: 0,
   });
   markPacketSent?.();
+}
+
+function visibleSupportFace(bot: Bot, block: Block, face: Vec3): boolean {
+  const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
+  const aim = block.position
+    .offset(0.5 + face.x * 0.49, 0.5 + face.y * 0.49, 0.5 + face.z * 0.49)
+    .minus(eye);
+  const distance = aim.norm();
+  if (distance > interactRange || distance === 0) return false;
+  const hit = bot.world.raycast(eye, aim.scaled(1 / distance), distance + 0.02);
+  return raycastHitPosition(hit)?.equals(block.position) === true;
 }
 
 async function placeBlockCancellable(

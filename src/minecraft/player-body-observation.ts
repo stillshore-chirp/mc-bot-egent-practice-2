@@ -557,6 +557,8 @@ function normalizeDegrees(radians: number): number {
 }
 
 export interface PlayerBodyObservationOptions {
+  /** Limit block sampling during local actions. Entity and vitals coverage stays unchanged. */
+  readonly closeRange?: boolean;
   /** Owner coordinates are returned only for an explicit owner-approach request. */
   readonly ownerPositionException?: boolean;
 }
@@ -1054,7 +1056,7 @@ function blockPositionKey(position: {
   return `${Math.floor(position.x)},${Math.floor(position.y)},${Math.floor(position.z)}`;
 }
 
-function raycastHitPosition(hit: unknown): Vec3 | null {
+export function raycastHitPosition(hit: unknown): Vec3 | null {
   if (typeof hit !== "object" || hit === null) return null;
   const result = hit as {
     readonly position?: unknown;
@@ -1129,6 +1131,7 @@ function visibleBlockCandidates(
   bot: Bot,
   origin: Vec3,
   dimension: string,
+  closeRange = false,
 ): {
   blocks: BodyVisibleBlock[];
   mayBeTruncated: boolean;
@@ -1148,52 +1151,70 @@ function visibleBlockCandidates(
   }
   let mayBeTruncated = false;
 
-  const nearbyDoorPositions = bot.findBlocks({
-    matching: (block) => isHandOperableDoor(block.name),
-    maxDistance: nearbyDoorInteractionRange,
-    count: nearbyDoorCandidateLimit,
-  });
-  if (nearbyDoorPositions.length >= nearbyDoorCandidateLimit)
+  if (closeRange) {
     mayBeTruncated = true;
-  for (const position of nearbyDoorPositions) {
-    const block = bot.blockAt(position);
-    if (block === null || !isHandOperableDoor(block.name)) continue;
-    const key = blockPositionKey(block.position);
-    if (seenPositions.has(key)) continue;
-    seenPositions.add(key);
-    candidates.push(position);
-    priorityPositionKeys.push(key);
-  }
-
-  for (let pass = 0; pass < blockCandidateSearchPassLimit; pass += 1) {
-    const searchResults = bot.findBlocks({
-      matching: (block) =>
-        !["air", "cave_air", "void_air"].includes(block.name) &&
-        !excludedNames.has(block.name),
-      maxDistance: maxVisibleDistance,
-      count: blockCandidateLimit,
+    const base = origin.floored();
+    for (let x = -5; x <= 5; x++)
+      for (let y = -4; y <= 6; y++)
+        for (let z = -5; z <= 5; z++) {
+          const p = base.offset(x, y, z);
+          if (
+            p.distanceTo(origin) > 6 ||
+            seenPositions.has(blockPositionKey(p))
+          )
+            continue;
+          const block = bot.blockAt(p);
+          if (block?.boundingBox === "block") candidates.push(p);
+        }
+    candidates.sort((a, b) => a.distanceTo(origin) - b.distanceTo(origin));
+    candidates.splice(blockCandidateLimit);
+  } else {
+    const nearbyDoorPositions = bot.findBlocks({
+      matching: (block) => isHandOperableDoor(block.name),
+      maxDistance: nearbyDoorInteractionRange,
+      count: nearbyDoorCandidateLimit,
     });
-    if (searchResults.length >= blockCandidateLimit) mayBeTruncated = true;
-
-    const nameCounts = new Map<string, number>();
-    for (const candidate of searchResults) {
-      const block = bot.blockAt(candidate);
-      if (block === null) continue;
+    if (nearbyDoorPositions.length >= nearbyDoorCandidateLimit)
+      mayBeTruncated = true;
+    for (const position of nearbyDoorPositions) {
+      const block = bot.blockAt(position);
+      if (block === null || !isHandOperableDoor(block.name)) continue;
       const key = blockPositionKey(block.position);
       if (seenPositions.has(key)) continue;
       seenPositions.add(key);
-      candidates.push(candidate);
-      nameCounts.set(block.name, (nameCounts.get(block.name) ?? 0) + 1);
+      candidates.push(position);
+      priorityPositionKeys.push(key);
     }
 
-    if (searchResults.length < blockCandidateLimit) break;
+    for (let pass = 0; pass < blockCandidateSearchPassLimit; pass += 1) {
+      const searchResults = bot.findBlocks({
+        matching: (block) =>
+          !["air", "cave_air", "void_air"].includes(block.name) &&
+          !excludedNames.has(block.name),
+        maxDistance: maxVisibleDistance,
+        count: blockCandidateLimit,
+      });
+      if (searchResults.length >= blockCandidateLimit) mayBeTruncated = true;
 
-    if (nameCounts.size === 0) break;
-    // Every name in this saturated batch already has sampled candidates.
-    // Search the remaining kinds before using another bounded pass.
-    for (const name of nameCounts.keys()) excludedNames.add(name);
+      const nameCounts = new Map<string, number>();
+      for (const candidate of searchResults) {
+        const block = bot.blockAt(candidate);
+        if (block === null) continue;
+        const key = blockPositionKey(block.position);
+        if (seenPositions.has(key)) continue;
+        seenPositions.add(key);
+        candidates.push(candidate);
+        nameCounts.set(block.name, (nameCounts.get(block.name) ?? 0) + 1);
+      }
+
+      if (searchResults.length < blockCandidateLimit) break;
+
+      if (nameCounts.size === 0) break;
+      // Every name in this saturated batch already has sampled candidates.
+      // Search the remaining kinds before using another bounded pass.
+      for (const name of nameCounts.keys()) excludedNames.add(name);
+    }
   }
-
   const blocks: BodyVisibleBlock[] = [];
   for (const candidate of candidates) {
     const block = bot.blockAt(candidate);
@@ -1417,7 +1438,12 @@ export function observePlayerBody(
   const observedAt = new Date().toISOString();
   const dimension = bot.game.dimension;
   const origin = bot.entity.position;
-  const blockObservation = visibleBlockCandidates(bot, origin, dimension);
+  const blockObservation = visibleBlockCandidates(
+    bot,
+    origin,
+    dimension,
+    options.closeRange,
+  );
   const visibleBlocks = blockObservation.blocks;
   const placementObservation = placementCandidates(
     bot,
