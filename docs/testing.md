@@ -13,6 +13,16 @@ npm run audit:high
 
 `npm test` はoffline unit / integration suiteです。`npm run test:e2e` は隔離されたローカルMinecraft server copyを使う確認を起動します。実ゲームでの観測がない場合、これらの結果を実Minecraft / OpenAIの成功証拠として扱いません。
 
+Pythonの検証はCIと同じPython 3.14の仮想環境で実行します。
+同梱のpipには[修正前の版](https://github.com/advisories/GHSA-qwm4-qh6w-59xr)が含まれる場合があるため、先に更新します。
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install --only-binary=:all: --upgrade pip==26.3.1
+.venv/bin/python -m pip install --only-binary=:all: -r requirements-agent-harness.txt
+.venv/bin/python -m pytest -q tests/governance
+```
+
 `npm run preflight:local -- --server-dir <server-dir> --expected-mode survival --expected-difficulty normal` はloopback限定のserver設定とowner profile metadataをread-onlyで検査します。serverやworldを書き換えません。
 
 ## 証拠の境界
