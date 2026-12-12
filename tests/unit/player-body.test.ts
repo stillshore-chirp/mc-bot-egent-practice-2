@@ -3,7 +3,6 @@ import { Vec3 } from "vec3";
 import { describe, expect, it, vi } from "vitest";
 import type { Bot } from "mineflayer";
 import type { Entity } from "prismarine-entity";
-import type { Recipe } from "prismarine-recipe";
 import type { Window } from "prismarine-windows";
 import { AppError } from "../../src/domain/errors.js";
 import { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
@@ -217,9 +216,20 @@ function emitItemPickup(
   if (item !== null) addItemToInventory(fake, item.name, item.count);
 }
 
-function makeWindow(id = 3): Window & EventEmitter {
-  const window = new EventEmitter() as Window & EventEmitter;
-  Object.assign(window, {
+type FakeWindow = EventEmitter &
+  Pick<
+    Window,
+    | "id"
+    | "type"
+    | "title"
+    | "inventoryStart"
+    | "inventoryEnd"
+    | "selectedItem"
+    | "slots"
+  >;
+
+function makeWindow(id = 3): FakeWindow {
+  return Object.assign(new EventEmitter(), {
     id,
     type: "minecraft:brewing_stand",
     title: "Brewing Stand",
@@ -228,7 +238,6 @@ function makeWindow(id = 3): Window & EventEmitter {
     selectedItem: null,
     slots: Array.from({ length: 41 }, () => null),
   });
-  return window;
 }
 
 function makeFakeBot(
@@ -246,7 +255,7 @@ function makeFakeBot(
   findBlockSearches: { count: number; resultCount: number }[];
   setCrosshairRaycastResult(result: unknown): void;
   setPlacementRaycastBlocker(targetPosition: Vec3, blockerPosition: Vec3): void;
-  setWindow(window: Window): void;
+  setWindow(window: FakeWindow): void;
   emitWindowOpen(): void;
   resumeWindowOpen(): void;
 } {
@@ -261,7 +270,7 @@ function makeFakeBot(
   let crosshairRaycastResult: unknown = null;
   let placementRaycastBlocker:
     { targetPosition: Vec3; block: FakeBlock } | undefined;
-  let pendingWindow: (Window & EventEmitter) | undefined;
+  let pendingWindow: FakeWindow | undefined;
   let deferWindowOpen = options.deferWindowOpen === true;
   const key = (position: Vec3): string =>
     `${Math.floor(position.x)},${Math.floor(position.y)},${Math.floor(position.z)}`;
@@ -312,7 +321,7 @@ function makeFakeBot(
     experience: { level: 0, points: 0, progress: 0 },
     inventory,
     quickBarSlot: 0,
-    currentWindow: null as (Window & EventEmitter) | null,
+    currentWindow: null as FakeWindow | null,
     _client: client,
     registry: {
       blocksByStateId: {
@@ -433,7 +442,7 @@ function makeFakeBot(
     attack: vi.fn(),
     heldItem: null,
     swingArm: vi.fn(),
-    closeWindow: vi.fn(async (window: Window) => {
+    closeWindow: vi.fn(async (window: FakeWindow) => {
       if (bot.currentWindow === window) bot.currentWindow = null;
     }),
     dig: vi.fn(async () => undefined),
@@ -486,7 +495,7 @@ function makeFakeBot(
       placementRaycastBlocker = { targetPosition, block };
     },
     setWindow: (window) => {
-      pendingWindow = window as Window & EventEmitter;
+      pendingWindow = window;
     },
     emitWindowOpen: () => {
       const window = pendingWindow;
@@ -508,7 +517,7 @@ function configureFakeChestCraft(
   Object.assign(fake.bot.registry.itemsByName, {
     chest: { id: 1, name: "chest" },
   });
-  const recipe: Recipe = {
+  const recipe = {
     result: { id: 1, metadata: null, count: 1 },
     inShape: [],
     outShape: [],
@@ -5022,22 +5031,8 @@ describe("player body", () => {
 
   it("does not infer a structured cause from a generic craft rejection", async () => {
     const fake = makeFakeBot();
-    Object.assign(fake.bot.registry.itemsByName, {
-      chest: { id: 1, name: "chest" },
-    });
-    const recipe: Recipe = {
-      result: { id: 1, metadata: null, count: 1 },
-      inShape: [],
-      outShape: [],
-      requiresTable: false,
-      ingredients: [],
-      delta: [],
-    };
-    Object.assign(fake.bot, {
-      recipesFor: vi.fn(() => [recipe]),
-      craft: vi.fn(async () => {
-        throw new Error("server craft rejected");
-      }),
+    configureFakeChestCraft(fake, async () => {
+      throw new Error("server craft rejected");
     });
     const body = new MineflayerPlayerBody(() => fake.bot);
 

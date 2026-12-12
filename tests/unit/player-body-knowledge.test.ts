@@ -23,7 +23,7 @@ const chest = {
   enchantCategories: [],
 };
 
-const craftingTableRecipe: Recipe = {
+const craftingTableRecipe = {
   result: { id: chest.id, metadata: null, count: 1 },
   inShape: [],
   outShape: [],
@@ -36,9 +36,11 @@ const craftingTable = { name: "crafting_table" };
 
 function createBot(
   options: {
-    readonly recipes?: readonly Recipe[];
+    readonly recipes?: readonly (typeof craftingTableRecipe)[];
     readonly table?: typeof craftingTable | null;
-    readonly recipesFor?: (surface: unknown) => readonly Recipe[];
+    readonly recipesFor?: (
+      surface: unknown,
+    ) => readonly (typeof craftingTableRecipe)[];
     readonly failRecipeLookup?: boolean;
     readonly failCraftabilityLookup?: boolean;
     readonly failTableLookup?: boolean;
