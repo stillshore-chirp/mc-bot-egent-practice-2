@@ -1,3 +1,4 @@
+import { InferenceBudget, type InferenceLimits } from "./inference-budget.js";
 import { createHash, randomUUID } from "node:crypto";
 
 import Database from "better-sqlite3";
@@ -588,6 +589,10 @@ export class CompanionStore {
         "The companion store could not be opened safely.",
       );
     }
+  }
+
+  public inferenceBudget(limits?: InferenceLimits): InferenceBudget {
+    return new InferenceBudget(this.#database, limits);
   }
 
   public close(): void {

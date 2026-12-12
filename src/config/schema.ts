@@ -1,3 +1,7 @@
+import {
+  defaultLimits,
+  type InferenceLimits,
+} from "../player/inference-budget.js";
 import { z } from "zod";
 
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
@@ -35,6 +39,18 @@ export const environmentSchema = z
     OPENAI_API_KEY: z.string().trim().min(1),
     OPENAI_MODEL: z.string().trim().default("gpt-6-luna"),
     OPENAI_REASONING_EFFORT: z.enum(openAIReasoningEfforts).default("medium"),
+    AUTO_REQUESTS_HOUR: integerFromEnvironment(0, 1000).default(
+      defaultLimits.autonomousHour,
+    ),
+    AUTO_REQUESTS_DAY: integerFromEnvironment(0, 10000).default(
+      defaultLimits.autonomousDay,
+    ),
+    CHAT_REQUESTS_HOUR: integerFromEnvironment(0, 1000).default(
+      defaultLimits.conversationHour,
+    ),
+    CHAT_REQUESTS_DAY: integerFromEnvironment(0, 10000).default(
+      defaultLimits.conversationDay,
+    ),
     DATABASE_PATH: z.string().trim().default("data/companion.sqlite"),
     PERSONA_PATH: z.string().trim().default("config/persona.example.json"),
     LOG_LEVEL: z
@@ -97,6 +113,7 @@ export interface AppConfig {
   };
   readonly ownerUsername: string;
   readonly openai: {
+    readonly limits?: InferenceLimits;
     readonly apiKey: string;
     readonly model: string;
     readonly reasoningEffort: Environment["OPENAI_REASONING_EFFORT"];

@@ -669,7 +669,7 @@ describe("CompanionAgent", () => {
     );
     expect(request.store).toBe(false);
     expect(options.maxRetries).toBe(0);
-    expect("max_output_tokens" in request).toBe(false);
+    expect(request).toHaveProperty("max_output_tokens", 2048);
     assertStrictObjects(request.text.format.schema);
     expect(JSON.stringify(request.text.format.schema)).not.toContain(
       "follow_owner",

@@ -1,3 +1,4 @@
+import type { BudgetStatus, InferenceBudget } from "./inference-budget.js";
 import type OpenAI from "openai";
 import { z } from "zod";
 import type {
@@ -23,6 +24,7 @@ import type {
 
 export type CompanionResponsesClient = Pick<OpenAI, "responses">;
 export interface CompanionAgentStatus {
+  readonly budget?: BudgetStatus;
   /** Request configuration only; this does not assert provider-effective settings. */
   readonly requestedModel?: string;
   readonly requestedReasoningEffort?: ReasoningEffort;
@@ -102,6 +104,7 @@ export interface CompanionDecisionInput {
         readonly pendingOwnerRequest: string | null;
       }
     | undefined;
+  readonly registryFollowup?: boolean;
   readonly wakeReason: string;
   readonly messages: readonly CompanionMessage[];
   readonly memories: readonly CompanionMemory[];
@@ -112,6 +115,7 @@ export interface CompanionDecisionInput {
 }
 
 export interface CompanionAgentOptions {
+  readonly budget?: InferenceBudget;
   readonly client: CompanionResponsesClient;
   readonly model: string;
   readonly persona: PersonaCore;
@@ -147,11 +151,22 @@ export class CompanionAgent {
     this.#instructions = buildInstructions(persona);
   }
 
+  public recordProgress(): void {
+    this.options.budget?.progress();
+  }
+
   public async decide(
     input: CompanionDecisionInput,
     signal?: AbortSignal,
   ): Promise<CompanionDecision> {
     signal?.throwIfAborted();
+    const payload = JSON.stringify(compactInput(input));
+    const chat = input.ownerMessage !== undefined;
+    this.options.budget?.reserve(
+      chat ? "conversation" : "autonomous",
+      Buffer.byteLength(payload),
+      input.registryFollowup === true,
+    );
     let response;
     this.#requests += 1;
     try {
@@ -160,7 +175,8 @@ export class CompanionAgent {
           model: this.options.model,
           reasoning: { effort: this.options.reasoningEffort ?? "none" },
           instructions: this.#instructions,
-          input: JSON.stringify(compactInput(input)),
+          input: payload,
+          max_output_tokens: chat ? 2048 : 1200,
           text: {
             format: {
               type: "json_schema",
@@ -224,6 +240,7 @@ export class CompanionAgent {
       this.#missingUsageRequests === 0 &&
       this.#usageResponses === this.#requests;
     return {
+      ...(this.options.budget ? { budget: this.options.budget.status() } : {}),
       requestedModel: this.options.model,
       requestedReasoningEffort: this.options.reasoningEffort ?? "none",
       requests: this.#requests,

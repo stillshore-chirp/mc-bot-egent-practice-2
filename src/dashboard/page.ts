@@ -180,6 +180,7 @@ const page = `<!doctype html>
               <div class="stat"><span class="field-label">入力トークン</span><strong id="input-tokens">—</strong></div>
               <div class="stat"><span class="field-label">出力トークン</span><strong id="output-tokens">—</strong></div>
             </div>
+            <p id="budget-note" class="footnote"></p>
             <p id="usage-note" class="footnote">利用量が未報告の場合は、不明として表示します。</p>
             <div class="rule"></div>
             <div class="card-head"><h2 id="errors-heading">最近のエラーコード</h2><span id="error-count" class="tag">0 件</span></div>
@@ -321,6 +322,9 @@ const page = `<!doctype html>
           setText("usage-reports", formatCount(usage.usageResponses));
           setText("input-tokens", formatCount(usage.inputTokens));
           setText("output-tokens", formatCount(usage.outputTokens));
+          const budget=usage.budget;
+          const reasons={hour:"1時間の上限",day:"24時間の上限",cooldown:"再判断待ち",no_progress:"作業成果なし",input_size:"入力サイズ超過"};
+          setText("budget-note",budget?"残り回数（1時間 / 24時間）　自律 "+budget.autoHourLeft+" / "+budget.autoDayLeft+"　会話 "+budget.chatHourLeft+" / "+budget.chatDayLeft+(budget.lastBlock?"　直近の制限　"+reasons[budget.lastBlock]:""):"");
           const missingUsage = Number(usage.missingUsageRequests || 0);
           const cacheLabel = formatCount(usage.cachedInputTokens);
           setText("usage-note", "エラー " + formatCount(usage.errors) + " 件 · キャッシュ入力 " + cacheLabel + (missingUsage > 0 ? " · " + missingUsage.toLocaleString("ja-JP") + " 回は利用量未報告" : " · 利用量は起動後の累計"));

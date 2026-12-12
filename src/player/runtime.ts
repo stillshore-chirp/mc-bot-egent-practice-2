@@ -36,6 +36,7 @@ import type {
   CompanionDecisionInput,
   CompanionAgentStatus,
 } from "./agent.js";
+import { InferenceBlocked } from "./inference-budget.js";
 import type { CompanionStore } from "./store.js";
 import {
   type EquipmentUpgradeCandidate,
@@ -200,6 +201,7 @@ export interface CompanionDecisionPort {
     input: CompanionDecisionInput,
     signal?: AbortSignal,
   ): Promise<CompanionDecision>;
+  recordProgress?(): void;
   status?(): CompanionAgentStatus;
 }
 
@@ -1419,6 +1421,7 @@ export class CompanionRuntime {
             decision = await this.#agent.decide(
               {
                 ...input,
+                registryFollowup: true,
                 wakeReason: `${wake.reason}; registry answer available`,
                 knowledge,
               },
@@ -1602,6 +1605,14 @@ export class CompanionRuntime {
       );
     } catch (error) {
       if (!controller.signal.aborted && this.#isCurrent(generation)) {
+        if (
+          error instanceof InferenceBlocked &&
+          wake.ownerMessage === undefined
+        ) {
+          if (error.reason !== "no_progress")
+            this.#setWakeTimer(180_000, { reason: "autonomous budget check" });
+          return;
+        }
         this.#logError(error, "Companion judgment failed");
         if (wake.ownerMessageSequence !== undefined)
           this.#tryRecordReplyLifecycleEvent(
@@ -1614,10 +1625,13 @@ export class CompanionRuntime {
         if (wake.ownerMessage !== undefined) this.#finishOwnerReply(generation);
         if (wake.ownerMessage !== undefined)
           await this.#speakDecision(
-            ownerReplyFailed,
+            error instanceof InferenceBlocked
+              ? "今は会話の利用制限がかかっているよ。"
+              : ownerReplyFailed,
             generation,
             wake.ownerMessageSequence,
           );
+        if (error instanceof InferenceBlocked) return;
         this.#scheduleRetry({ reason: "Companion judgment failed" });
       }
     } finally {
@@ -3116,6 +3130,12 @@ export class CompanionRuntime {
         });
         return;
       }
+      if (
+        operation.kind === "dig" ||
+        operation.kind === "place" ||
+        operation.kind === "craft"
+      )
+        this.#agent.recordProgress?.();
       const next = updated.plan?.steps[0];
       if (next === undefined) {
         if (!this.#maintenanceActionInFlight)

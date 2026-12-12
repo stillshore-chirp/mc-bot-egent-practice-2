@@ -14,6 +14,7 @@ export type DashboardConnectionState =
   "idle" | "connecting" | "connected" | "reconnecting" | "failed" | "stopped";
 
 export interface DashboardUsageSnapshot {
+  readonly budget?: import("../player/inference-budget.js").BudgetStatus;
   readonly requestedModel?: string | null;
   readonly requestedReasoningEffort?: string | null;
   readonly requests: number;
@@ -476,6 +477,29 @@ function sanitizeSnapshot(snapshot: DashboardSnapshot): DashboardSnapshot {
           reasoningEfforts.has(usage.requestedReasoningEffort)
             ? usage.requestedReasoningEffort
             : null,
+        ...(usage.budget
+          ? {
+              budget: {
+                autoHourLeft: safeCount(usage.budget.autoHourLeft),
+                autoDayLeft: safeCount(usage.budget.autoDayLeft),
+                chatHourLeft: safeCount(usage.budget.chatHourLeft),
+                chatDayLeft: safeCount(usage.budget.chatDayLeft),
+                lastBlock:
+                  usage.budget.lastBlock &&
+                  (
+                    [
+                      "day",
+                      "hour",
+                      "cooldown",
+                      "no_progress",
+                      "input_size",
+                    ] as const
+                  ).includes(usage.budget.lastBlock)
+                    ? usage.budget.lastBlock
+                    : null,
+              },
+            }
+          : {}),
         requests: safeCount(usage.requests),
         usageResponses: safeCount(usage.usageResponses),
         missingUsageRequests: safeCount(usage.missingUsageRequests),

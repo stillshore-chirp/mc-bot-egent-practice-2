@@ -166,6 +166,7 @@ export function createApplication(config: AppConfig): CompanionApplication {
   );
   const body = minecraft.createPlayerBody();
   const agent = new CompanionAgent({
+    budget: store.inferenceBudget(config.openai.limits),
     client: new OpenAI({ apiKey: config.openai.apiKey }),
     model: config.openai.model,
     reasoningEffort: config.openai.reasoningEffort,
