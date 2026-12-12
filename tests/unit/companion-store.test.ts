@@ -1003,6 +1003,138 @@ describe("CompanionStore", () => {
     store.close();
   });
 
+  it("upgrades legacy indexes without losing stop state, identity or provenance", () => {
+    const { path } = freshDatabase();
+    const original = CompanionStore.open(path, { now: fixedNow });
+    const [memory] = original.remember(
+      [
+        {
+          kind: "fact",
+          content: "Stone road",
+          importance: 5,
+          ownerQuote: "Stone road",
+        },
+      ],
+      { ownerMessage: "Stone road" },
+    );
+    const stopped = original.stop();
+    original.close();
+
+    const legacy = new Database(path);
+    legacy.exec(`
+      DROP INDEX companion_memories_recall_idx;
+      DROP INDEX companion_memories_observed_idx;
+      CREATE INDEX companion_memories_status_updated_idx
+        ON companion_memories(status, updated_at DESC);
+    `);
+    legacy.close();
+
+    const store = CompanionStore.open(path, { now: fixedNow });
+    try {
+      expect(store.snapshot()).toEqual(stopped);
+      expect(store.recall("stone")).toEqual([memory]);
+      store.resume(stopped.stopGeneration);
+      const [merged] = store.remember([
+        {
+          kind: "fact",
+          content: "STONE   ROAD",
+          importance: 1,
+          ownerQuote: null,
+        },
+      ]);
+      expect(merged).toEqual(memory);
+      expect(store.recall("stone")).toEqual([memory]);
+    } finally {
+      store.close();
+    }
+    const upgraded = new Database(path, { readonly: true });
+    try {
+      expect(upgraded.pragma("integrity_check", { simple: true })).toBe("ok");
+      const indexes = upgraded
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'companion_memories'",
+        )
+        .pluck()
+        .all();
+      expect(indexes).not.toContain("companion_memories_status_updated_idx");
+      expect(indexes).toContain("companion_memories_fingerprint_idx");
+      expect(indexes).toContain("companion_memories_recall_idx");
+      expect(indexes).toContain("companion_memories_observed_idx");
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  it("keeps fallback ties, literal phrases and query-term weights on reopen", () => {
+    const { path } = freshDatabase();
+    const initial = CompanionStore.open(path, { now: fixedNow });
+    const entries: MemoryUpdate[] = [
+      {
+        kind: "episode",
+        content: "common first",
+        importance: 5,
+        ownerQuote: null,
+      },
+      {
+        kind: "episode",
+        content: "common second",
+        importance: 5,
+        ownerQuote: null,
+      },
+      {
+        kind: "episode",
+        content: "common third",
+        importance: 5,
+        ownerQuote: null,
+      },
+      { kind: "episode", content: "rare A!", importance: 1, ownerQuote: null },
+    ];
+    initial.remember(entries);
+    initial.close();
+
+    const store = CompanionStore.open(path, { now: fixedNow });
+    try {
+      const recall = (query: string) =>
+        store.recall(query, 2).map(({ content }) => content);
+      expect(recall("")).toEqual(["common first", "common second"]);
+      expect(recall("  ! ")).toEqual(["rare A!", "common first"]);
+      expect(recall("common rare common")).toEqual(["rare A!", "common first"]);
+      expect(recall("  COMMON SECOND ")).toEqual([
+        "common second",
+        "common first",
+      ]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("escapes underscores before applying the SQL candidate limit", () => {
+    const store = CompanionStore.open(":memory:", { now: fixedNow });
+    try {
+      for (let offset = 0; offset < 260; offset += 20) {
+        store.remember(
+          Array.from({ length: 20 }, (_, i) => ({
+            kind: "episode" as const,
+            content: `snowXfox ${offset + i}`,
+            importance: 5,
+            ownerQuote: null,
+          })),
+        );
+      }
+      store.remember([
+        {
+          kind: "episode",
+          content: "snow_fox",
+          importance: 1,
+          ownerQuote: null,
+        },
+      ]);
+      expect(store.recall("snow_fox", 1)[0]?.content).toBe("snow_fox");
+    } finally {
+      store.close();
+    }
+  });
+
   it("finds a rare old memory among a large recent set with a bounded recall pool", () => {
     const { path } = freshDatabase();
     const store = CompanionStore.open(path, { now: fixedNow });

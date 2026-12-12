@@ -508,12 +508,18 @@ const stateJsonSchema = `
     metadata_json TEXT NOT NULL,
     legacy_source_key TEXT UNIQUE
   );
-  CREATE INDEX IF NOT EXISTS companion_memories_status_updated_idx
-    ON companion_memories(status, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS companion_memories_recall_idx
+    ON companion_memories(status, importance DESC, updated_at DESC);
   CREATE INDEX IF NOT EXISTS companion_memories_kind_status_idx
     ON companion_memories(kind, status, importance DESC);
   CREATE INDEX IF NOT EXISTS companion_memories_fingerprint_idx
     ON companion_memories(kind, content_fingerprint, status);
+  CREATE INDEX IF NOT EXISTS companion_memories_observed_idx
+    ON companion_memories(kind, updated_at DESC, memory_id DESC)
+    WHERE status = 'active' AND source = 'minecraft_observed';
+  -- The old time-only ordering caused SQLite to scan active memories for
+  -- every new fingerprint. Both ordered readers now have specific indexes.
+  DROP INDEX IF EXISTS companion_memories_status_updated_idx;
   CREATE TABLE IF NOT EXISTS companion_journal (
     journal_id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK (kind IN ('message', 'outcome')),
@@ -1196,8 +1202,9 @@ export class CompanionStore {
       );
     }
     const now = this.#now();
-    const queryTerms = new Set(selectRecallTerms(query));
-    const matchedRows = this.readRecallCandidates([...queryTerms], now);
+    const queryTerms = selectRecallTerms(query);
+    const phraseQuery = query.trim().toLocaleLowerCase("ja-JP");
+    const matchedRows = this.readRecallCandidates(queryTerms, now);
     const fallbackRows = this.#database
       .prepare<[string], MemoryRecallRow>(
         `
@@ -1215,29 +1222,28 @@ export class CompanionStore {
     for (const row of [...matchedRows, ...fallbackRows]) {
       if (!rowById.has(row.memory_id)) rowById.set(row.memory_id, row);
     }
-    const rows = [...rowById.values()];
+    // Tokenize each candidate once. Only query terms affect ranking, and
+    // an empty term list still permits a literal phrase match.
     const documentFrequency = new Map<string, number>();
-    for (const row of rows) {
+    const candidates = Array.from(rowById.values(), (row) => {
+      if (queryTerms.length === 0) return { row, matches: [] };
       const terms = searchTerms(row.content);
-      for (const term of terms) {
+      const matches = queryTerms.filter((term) => terms.has(term));
+      for (const term of matches) {
         documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
       }
-    }
+      return { row, matches };
+    });
     const nowMs = Date.parse(now);
-    const ranked = rows.map((row) => {
-      const terms = searchTerms(row.content);
-      const termSet = new Set(terms);
+    const ranked = candidates.map(({ row, matches }) => {
       let lexical = 0;
-      for (const term of queryTerms) {
-        if (!termSet.has(term)) continue;
+      for (const term of matches) {
         const df = documentFrequency.get(term) ?? 0;
-        lexical += Math.log(1 + rows.length / (1 + df));
+        lexical += Math.log(1 + candidates.length / (1 + df));
       }
       const phrase =
-        query.trim().length > 0 &&
-        row.content
-          .toLocaleLowerCase("ja-JP")
-          .includes(query.trim().toLocaleLowerCase("ja-JP"));
+        phraseQuery.length > 0 &&
+        row.content.toLocaleLowerCase("ja-JP").includes(phraseQuery);
       const ageDays = Math.max(
         0,
         (nowMs - Date.parse(row.updated_at)) / 86_400_000,
@@ -1251,7 +1257,7 @@ export class CompanionStore {
       };
     });
     ranked.sort((left, right) => {
-      if (queryTerms.size > 0 && left.lexical !== right.lexical) {
+      if (queryTerms.length > 0 && left.lexical !== right.lexical) {
         return right.lexical - left.lexical;
       }
       return (
@@ -1290,29 +1296,23 @@ export class CompanionStore {
     const conditions = terms
       .map(() => "content LIKE ? ESCAPE '\\'")
       .join(" OR ");
+    const patterns = terms.map((term) => `%${escapeLikePattern(term)}%`);
+    // The OR filter already implies a positive score. Filtering on the
+    // computed score as well would repeat every LIKE for matching rows.
     return this.#database
       .prepare<string[], MemoryRecallRow>(
         `
-        WITH candidates AS (
-          SELECT memory_id, kind, content, source, status, importance, created_at, updated_at,
-            (${matchExpression}) AS match_score
-          FROM companion_memories
-          WHERE status = 'active' AND (${conditions})
-            AND (json_extract(metadata_json, '$.chestMemory.kind') IS NOT 'contents'
-              OR json_extract(metadata_json, '$.chestMemory.expiresAt') > ?)
-        )
-        SELECT memory_id, kind, content, source, status, importance, created_at, updated_at, match_score
-        FROM candidates
-        WHERE match_score > 0
+        SELECT memory_id, kind, content, source, status, importance, created_at, updated_at,
+          (${matchExpression}) AS match_score
+        FROM companion_memories
+        WHERE status = 'active' AND (${conditions})
+          AND (json_extract(metadata_json, '$.chestMemory.kind') IS NOT 'contents'
+            OR json_extract(metadata_json, '$.chestMemory.expiresAt') > ?)
         ORDER BY match_score DESC, importance DESC, updated_at DESC
         LIMIT ${MAX_RECALL_CANDIDATES}
       `,
       )
-      .all(
-        ...terms.map((term) => `%${escapeLikePattern(term)}%`),
-        ...terms.map((term) => `%${escapeLikePattern(term)}%`),
-        now,
-      );
+      .all(...patterns, ...patterns, now);
   }
 
   public recordMessage(role: string, text: string): number {

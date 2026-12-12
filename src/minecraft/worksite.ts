@@ -1,5 +1,6 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
+import { findBlocksByName } from "./block-search.js";
 import type { BodyBlockCoordinates as Point } from "./player-body-observation.js";
 
 export interface Worksite {
@@ -18,15 +19,11 @@ export function observeWorksite(bot: Bot): Worksite {
       return p.distanceTo(origin) <= 8 ? (bot.blockAt(p)?.name ?? null) : null;
     },
     targets(kind) {
-      const ids = Object.values(bot.registry.blocksByName)
-        .filter((b) =>
+      const found = findBlocksByName(bot, {
+        matchesName: (name) =>
           kind === "log"
-            ? /^[a-z_]+_log$/.test(b.name) && !b.name.startsWith("stripped_")
-            : b.name === "stone",
-        )
-        .map((b) => b.id);
-      const found = bot.findBlocks({
-        matching: ids,
+            ? /^[a-z_]+_log$/.test(name) && !name.startsWith("stripped_")
+            : name === "stone",
         maxDistance: 18,
         count: 96,
       });
