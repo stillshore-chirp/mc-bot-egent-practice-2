@@ -64,10 +64,23 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
+          check-latest: true
           cache: npm
 
+      - name: Audit moderate and higher vulnerabilities
+        if: matrix.node-version == '24.x'
+        run: npm run audit:moderate
+
       - name: Install dependencies
+        if: matrix.node-version != '22.x'
         run: npm ci
+
+      # npm 10 bundled with Node 22 does not enforce allowScripts.
+      - name: Install without dependency scripts on Node 22
+        if: matrix.node-version == '22.x'
+        run: |
+          npm ci --ignore-scripts
+          npm run postinstall
 
       - name: Check formatting
         if: matrix.node-version == '24.x'
@@ -86,10 +99,6 @@ jobs:
 
       - name: Build
         run: npm run build
-
-      - name: Audit high and critical vulnerabilities
-        if: matrix.node-version == '24.x'
-        run: npm run audit:high
 
   governance:
     name: Governance
