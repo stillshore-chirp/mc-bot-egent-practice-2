@@ -43,6 +43,23 @@ try {
   measure("recall empty", () => store.recall("", 20));
   measure("recall common", () => store.recall("倉庫と畑の整備と木材の運搬", 8));
   measure("recall absent", () => store.recall("雪原の村", 8));
+  measure("latest observed memories", () => {
+    store.latestObservedLifeMemory();
+    store.latestObservedChestLocation();
+    store.latestObservedBedLocation();
+    store.latestObservedHomePois(8);
+  });
+  let next = 5000;
+  measure("remember batch of 20", () =>
+    store.remember(
+      Array.from({ length: 20 }, () => ({
+        kind: "episode" as const,
+        content: `試験記録 ${next++} 砂岩と石材の整理。`,
+        importance: 3,
+        ownerQuote: null,
+      })),
+    ),
+  );
   for (let i = 0; i < 256; i++) store.recordMessage("owner", "fixture");
   measure("journal insert", () => store.recordMessage("owner", "fixture"), 100);
   measure("snapshot", () => store.snapshot(), 100);

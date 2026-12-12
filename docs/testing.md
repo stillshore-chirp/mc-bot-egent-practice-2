@@ -25,6 +25,15 @@ python3.14 -m venv .venv
 
 `npm run preflight:local -- --server-dir <server-dir> --expected-mode survival --expected-difficulty normal` はloopback限定のserver設定とowner profile metadataをread-onlyで検査します。serverやworldを書き換えません。
 
+## 観測と記憶の処理時間
+
+`npm run bench:companion` はサーバーや外部APIへ接続せず、Java版1.21.11の49チャンクを使ってMineflayerの通常観測・近距離観測・原木探索を計測します。
+SQLiteではメモリ上に合成した5,000件を用い、検索、直近の観測記憶4種の取得、20件単位の新規記憶の保存を測ります。会話履歴の追記と状態取得も個別に計測します。
+
+各処理を5回実行してから25回（履歴と状態は100回）計測し、中央値と95パーセンタイルをミリ秒で表示します。
+前後の比較には同じ計測スクリプト、Node.js、依存パッケージ、マシンを使い、他の高負荷処理と重ならない時間帯に複数回実行してください。
+環境に左右される時間はCIの合否に使いません。探索結果・順序は `tests/unit/block-search.test.ts` でMineflayerと比較し、記憶の順位・保持と索引の移行は `tests/unit/companion-store.test.ts` で確認します。
+
 ## 証拠の境界
 
 | 確認                    | 根拠になること                                               | 根拠にならないこと                        |

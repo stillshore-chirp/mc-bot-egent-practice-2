@@ -508,14 +508,18 @@ const stateJsonSchema = `
     metadata_json TEXT NOT NULL,
     legacy_source_key TEXT UNIQUE
   );
-  CREATE INDEX IF NOT EXISTS companion_memories_status_updated_idx
-    ON companion_memories(status, updated_at DESC);
   CREATE INDEX IF NOT EXISTS companion_memories_recall_idx
     ON companion_memories(status, importance DESC, updated_at DESC);
   CREATE INDEX IF NOT EXISTS companion_memories_kind_status_idx
     ON companion_memories(kind, status, importance DESC);
   CREATE INDEX IF NOT EXISTS companion_memories_fingerprint_idx
     ON companion_memories(kind, content_fingerprint, status);
+  CREATE INDEX IF NOT EXISTS companion_memories_observed_idx
+    ON companion_memories(kind, updated_at DESC, memory_id DESC)
+    WHERE status = 'active' AND source = 'minecraft_observed';
+  -- The old time-only ordering caused SQLite to scan active memories for
+  -- every new fingerprint. Both ordered readers now have specific indexes.
+  DROP INDEX IF EXISTS companion_memories_status_updated_idx;
   CREATE TABLE IF NOT EXISTS companion_journal (
     journal_id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK (kind IN ('message', 'outcome')),
