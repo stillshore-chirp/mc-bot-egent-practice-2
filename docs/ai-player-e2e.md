@@ -24,3 +24,13 @@
 実行したHEAD、world区分、操作名、観測値の集約、cleanup結果、未確認事項を記録します。アカウント名、座標、会話、接続先、seed、API key、raw logは公開artifactへ含めません。成功した局所シナリオを他の操作、別world、長期運用へ一般化しません。
 
 current e2eとbody acceptanceの違いは [testing](testing.md)、実操作の成功条件は [PlayerBody](player-body.md) を参照してください。
+
+## 自律作業場試験
+
+`COMPANION_SMOKE_RESTART=1` も指定すると、作業途中にowner停止を入れ、RuntimeとSQLiteを開き直して停止状態を確認し、再開を指示します。
+
+`COMPANION_SMOKE_BIRCH=1` で原木の樹種をシラカバに変え、位置も反対側へ移します。
+
+通常の `COMPANION_SMOKE_SERVER_JAR` と `COMPANION_SMOKE_EULA_FILE` に加え、`COMPANION_SMOKE_FIELDWORK=1` を設定して `npm run test:e2e` を実行します。Paper 1.21.11用です。既にあるMojang配布物は `COMPANION_SMOKE_MOJANG_JAR` で指定できます。
+
+一時的な平地に採掘可能な石と原木を用意し、空の所持品でRuntimeを開始します。目標や資材の付与は行いません。モデル呼び出しは失敗にし、作業完了、サーバー側からの建築9か所と木のツルハシの確認、終了処理を検査します。原木・石の供給不足、自然生成地形の成功率、長期連続稼働、有料モデルの品質はこの試験の対象外です。
