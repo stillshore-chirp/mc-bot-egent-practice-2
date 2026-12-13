@@ -1,4 +1,11 @@
 export const operator = String.raw`
+const phaseNames = {
+  support: "足場",
+  base: "基礎",
+  shell: "躯体",
+  inside: "内装",
+};
+const phaseKeys = Object.keys(phaseNames);
 const val = (id) => byId(id).value;
 const put = (id, value) => (byId(id).value = value);
 function elt(tag, text, cls) {
@@ -133,8 +140,13 @@ async function update() {
         "未読込 " + p.unknown + " ・ 要整地 " + p.conflicts,
         "足場 " + p.support,
       );
-      for (const [name, n] of Object.entries(p.needed))
-        pair(el, name, "残り " + n);
+      for (const { stage, total, remaining } of p.phases)
+        for (const [name, n] of Object.entries(total))
+          pair(
+            el,
+            phaseNames[stage] + " ・ " + name,
+            "残り " + (remaining[name] || 0) + " / " + n,
+          );
       for (const [name, n] of Object.entries(p.craft))
         pair(el, "加工 " + name, n + " 回");
       for (const [name, n] of Object.entries(p.raw))
@@ -543,7 +555,8 @@ for (const id of ["ghost", "step", "layer", "a", "b"])
   };
 function bill() {
   const el = clear("bill"),
-    counts = {},
+    counts = Object.create(null),
+    phases = phaseKeys.slice(0, Number(val("step"))),
     prior = state.versions.find(
       (v) =>
         v.dimension === live?.dimension &&
@@ -551,7 +564,8 @@ function bill() {
         v.id !== Number(val("version")) &&
         (!val("version") || v.id < Number(val("version"))),
     );
-  for (const c of draft.values()) counts[c.item] = (counts[c.item] || 0) + 1;
+  for (const c of draft.values())
+    if (phases.includes(c.stage)) counts[c.item] = (counts[c.item] || 0) + 1;
   const old = new Map((prior?.design.cells || []).map((c) => [fmt(c), c.item]));
   let changed = 0;
   for (const [id, c] of draft) {
@@ -564,7 +578,8 @@ function bill() {
       draft.size +
         " ブロック ・ 工程 " +
         val("step") +
-        "/4" +
+        "/4 ・ " +
+        (phases.length ? phaseNames[phases.at(-1)] + "まで" : "着工前") +
         (prior ? " ・ v" + prior.id + "との差 " + (changed + old.size) : ""),
     ),
   );

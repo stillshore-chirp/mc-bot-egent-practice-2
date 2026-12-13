@@ -135,7 +135,24 @@ export function estimate(cells: Cell[], world: World, stock: Stock) {
     free[item] = (free[item] ?? 0) + times * recipe.count - n;
   }
   for (const [name, n] of Object.entries(site.needed)) consume(name, n, []);
+  const outstanding = new Set([
+    ...site.missing,
+    ...site.unknown,
+    ...site.conflicts,
+  ]);
+  const phases = stages.map((stage) => {
+    const total: Stock = {},
+      remaining: Stock = {};
+    for (const cell of cells)
+      if (cell.stage === stage) {
+        total[cell.item] = (total[cell.item] ?? 0) + 1;
+        if (outstanding.has(cell))
+          remaining[cell.item] = (remaining[cell.item] ?? 0) + 1;
+      }
+    return { stage, total, remaining };
+  });
   return {
+    phases,
     total: cells.length,
     matched: site.matched,
     unknown: site.unknown.length,

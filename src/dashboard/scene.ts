@@ -174,11 +174,7 @@ function rebuild() {
   }
   if (byId("ghost").checked)
     for (const c of [...draft.values()]
-      .filter(
-        (p) =>
-          ["support", "base", "shell", "inside"].indexOf(p.stage) <
-          Number(val("step")),
-      )
+      .filter((p) => phaseKeys.indexOf(p.stage) < Number(val("step")))
       .sort((a, b) => a.y - b.y)) {
       drawTile(
         c,

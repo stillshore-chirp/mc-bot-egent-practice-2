@@ -122,7 +122,7 @@ it("estimates batch yields, intermediate stock and furnace fuel after accounting
     ...origin,
     x,
     item: x < 11 ? "glass" : "oak_planks",
-    stage: "base" as const,
+    stage: x < 11 ? ("shell" as const) : ("base" as const),
   }));
   const plan = estimate(
     cells,
@@ -136,6 +136,12 @@ it("estimates batch yields, intermediate stock and furnace fuel after accounting
     { glass: 1, sand: 2, oak_planks: 1, oak_log: 1 },
   );
   expect(plan).toMatchObject({
+    phases: [
+      { stage: "support", total: {}, remaining: {} },
+      { stage: "base", total: { oak_planks: 6 }, remaining: { oak_planks: 6 } },
+      { stage: "shell", total: { glass: 11 }, remaining: { glass: 10 } },
+      { stage: "inside", total: {}, remaining: {} },
+    ],
     total: 17,
     matched: 1,
     smelts: 9,

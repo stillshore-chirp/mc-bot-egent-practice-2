@@ -29,6 +29,7 @@ export interface RoomEvidence {
   arch?: number;
   opening?: boolean;
   preflight?: boolean;
+  phased?: boolean;
   proposalHeld?: boolean;
   stockHeld?: boolean;
   browserPicked?: boolean;
@@ -221,6 +222,21 @@ export async function verifyRoom(
       "現地一致 0/2",
     );
     if (!e.preflight) throw Error();
+    const phase = page.locator("#step");
+    await phase.press("Home");
+    const empty = !(await page.locator("#bill").innerText()).includes(
+      "oak_planks",
+    );
+    await phase.press("ArrowRight");
+    await phase.press("ArrowRight");
+    e.phased =
+      empty &&
+      (await page.locator("#bill").innerText()).includes("要 2") &&
+      (await page.locator("#ledger").innerText()).includes(
+        "基礎 ・ oak_planks",
+      );
+    if (!e.phased) throw Error();
+    await phase.press("End");
     const path = process.env.COMPANION_SMOKE_ROOM_IMAGE;
     if (path) {
       await page.evaluate(() => window.scrollTo(0, 0));
