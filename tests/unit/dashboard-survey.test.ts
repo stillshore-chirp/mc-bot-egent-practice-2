@@ -9,7 +9,9 @@ it("bounds terrain reads and differentiates missing, changed and sliced columns"
   const bot = {
     entity: { position: new Vec3(0, 65, 0) },
     game: { dimension: "overworld", minY: -64, height: 384 },
-    registry: { blocks: [{}, { name: "chest" }, { name: "stone" }] },
+    registry: {
+      blocks: [{ name: "air" }, { name: "chest" }, { name: "stone" }],
+    },
     world: {
       getColumnAt: (p: Vec3) =>
         p.x === -1 && p.z === 0
@@ -29,7 +31,14 @@ it("bounds terrain reads and differentiates missing, changed and sliced columns"
   expect(tile("x=0&z=0&cut=2&cut=2")).toBeNull();
   expect(reads).toBe(0);
   const first = tile("x=-16&z=0&cut=4");
-  expect(first).toMatchObject({ columns: [[-1, 68, 0, "stone"]] });
+  expect(first).toMatchObject({
+    columns: [[-1, 68, 0, "stone"]],
+    openings: [[-1, 65, 0, "chest"]],
+  });
+  expect(survey.block({ x: -1, y: 65, z: 0 })).toBe("chest");
+  expect(survey.block({ x: -1, y: 67, z: 0 })).toBe("air");
+  expect(survey.block({ x: 0, y: 65, z: 1 })).toBeNull();
+  expect(survey.block({ x: -1, y: -80, z: 0 })).toBeNull();
   expect(tile("x=-16&z=0&cut=4&rev=" + (first?.rev ?? ""))).toEqual({
     rev: first?.rev,
   });

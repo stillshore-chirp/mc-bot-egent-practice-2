@@ -129,12 +129,19 @@ function rebuild() {
     for (let y = 10; y < canvas.height; y += 22) brush.fillRect(x, y, 1, 1);
   const visibleCells = [],
     levels = new Map(),
+    types = new Map(),
+    openings = new Map(),
     r = Number(val("radius")),
     now = Date.now();
+  if (val("camera") !== "top")
+    for (const tile of terrain.values())
+      for (const [x, y, z, name] of tile.openings)
+        openings.set(x + "," + z, { x, y, z, name });
   for (const tile of terrain.values())
     for (const [x, y, z, name] of tile.columns) {
       if (Math.abs(x - focus.x) > r || Math.abs(z - focus.z) > r) continue;
       levels.set(x + "," + z, y);
+      types.set(x + "," + y + "," + z, name);
       const [u, v] = rotate(x, z);
       visibleCells.push({
         x,
@@ -158,7 +165,12 @@ function rebuild() {
       const [dx, dz] = rotate(i, j, -rotation);
       drop = Math.max(drop, y - (levels.get(x + dx + "," + (z + dz)) ?? y));
     }
-    drawTile(cell, tint(name, y), Math.min(drop, 24), false, old);
+    const under = openings.get(x + "," + z);
+    if (under?.name) {
+      types.set(fmt(under), under.name);
+      drawTile(under, tint(under.name, under.y), 1, false, old);
+    }
+    drawTile(cell, tint(name, y), under ? 1 : Math.min(drop, 24), false, old);
   }
   if (byId("ghost").checked)
     for (const c of [...draft.values()]
@@ -170,7 +182,11 @@ function rebuild() {
       .sort((a, b) => a.y - b.y)) {
       drawTile(
         c,
-        levels.get(c.x + "," + c.z) >= c.y ? "#ff926b" : "#45f1d0",
+        types.get(fmt(c)) === c.item
+          ? "#81d887"
+          : levels.get(c.x + "," + c.z) >= c.y
+            ? "#ff926b"
+            : "#45f1d0",
         1,
         true,
       );
@@ -274,6 +290,32 @@ function frame(t) {
   }
   if (dirty) rebuild();
   ctx.drawImage(surface, 0, 0);
+  for (const tile of terrain.values())
+    for (const [x, y, z, name] of tile.features) {
+      if (/chest|barrel|table|furnace|lever|bed$/.test(name))
+        dot(
+          { x: x + 0.5, y: y + 1, z: z + 0.5 },
+          "#ffca68",
+          4,
+          scale >= 13 ? name : "",
+        );
+    }
+  for (const mark of state.zones) {
+    if (
+      mark.dimension !== live.dimension ||
+      !["supply", "retreat", "facility"].includes(mark.kind)
+    )
+      continue;
+    const known = state.chests.find((c) => c.zone === mark.id);
+    if (!known) continue;
+    const age = Math.floor((Date.now() - known.at) / 1000);
+    dot(
+      { x: mark.a.x + 0.5, y: mark.a.y + 1, z: mark.a.z + 0.5 },
+      "#ffca68",
+      5,
+      "保管庫 #" + mark.id + " ・ " + age + "秒前",
+    );
+  }
   track(trail, "#b0e6fc99", []);
   track([p, ...live.path], "#fff59e", [5, 4]);
   track(route, "#e8b9ff", [3, 3]);
@@ -304,7 +346,9 @@ function frame(t) {
   ctx.fillStyle = "#e4f1f4";
   ctx.font = "12px monospace";
   ctx.fillText(
-    ["↗", "↘", "↙", "↖"][rotation] +
+    (val("camera") === "top" ? ["↑", "→", "↓", "←"] : ["↗", "↘", "↙", "↖"])[
+      rotation
+    ] +
       " N   " +
       (live.dimension || "").toUpperCase(),
     17,
@@ -415,6 +459,7 @@ async function tileLoop() {
       "/api/terrain?" + new URLSearchParams({ x: pick.x, z: pick.z, cut, rev }),
     );
     if (!visible() || epoch !== mapCycle) return;
+    if (result.dimension && result.dimension !== live.dimension) return;
     if (result.columns) {
       terrain.set(pick.id, result);
       dirty = true;

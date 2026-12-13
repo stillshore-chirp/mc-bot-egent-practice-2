@@ -225,7 +225,11 @@ export class MineflayerClient {
     private readonly options: MineflayerClientOptions,
     private readonly logger?: ConnectionLogger,
   ) {
-    this.survey = new Survey(() => this.requireBot(), options.ownerUsername);
+    this.survey = new Survey(
+      () => this.requireBot(),
+      options.ownerUsername,
+      () => this.authoritativeOxygen ?? null,
+    );
   }
 
   public get isConnected(): boolean {

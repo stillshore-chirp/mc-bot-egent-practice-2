@@ -31,12 +31,25 @@ export class Survey {
   constructor(
     private readonly current: () => Bot,
     private readonly owner: string,
+    private readonly oxygen: () => number | null = () => null,
   ) {}
   route(path: readonly Point[]) {
     this.path = path.slice(0, 96).map(point);
   }
   block(p: Point) {
-    return this.current().blockAt(new Vec3(p.x, p.y, p.z), false)?.name ?? null;
+    const b = this.current();
+    const { minY, height } = b.game as typeof b.game & {
+      minY: number;
+      height: number;
+    };
+    if (p.y < minY || p.y >= minY + height) return null;
+    const v = new Vec3(p.x, p.y, p.z);
+    const column = b.world.getColumnAt(v) as unknown as
+      { getBlockType(p: Vec3): number } | undefined;
+    if (!column) return null;
+    v.x &= 15;
+    v.z &= 15;
+    return b.registry.blocks[column.getBlockType(v)]?.name ?? null;
   }
   recipe(name: string, stock: Record<string, number>) {
     const registry = this.current().registry;
@@ -118,7 +131,9 @@ export class Survey {
       ...this.context(),
       yaw: b.entity.yaw,
       pitch: b.entity.pitch,
-      oxygen: b.oxygenLevel,
+      oxygen:
+        this.oxygen() ??
+        (Number.isFinite(b.oxygenLevel) ? b.oxygenLevel : null),
       equipment: ["hand", "off-hand", "head", "torso", "legs", "feet"].map(
         (part) => b.inventory.slots[b.getEquipmentDestSlot(part)]?.name ?? null,
       ),
@@ -147,6 +162,7 @@ export class Survey {
     const bottom = Math.max(minY, top - 47);
     const columns: [number, number, number, string][] = [];
     const features: [number, number, number, string][] = [];
+    const openings: [number, number, number, string | null][] = [];
     const p = new Vec3(0, 0, 0);
     for (let i = x; i < x + 16; i++)
       for (let j = z; j < z + 16; j++) {
@@ -166,6 +182,23 @@ export class Survey {
           columns.push([i, y, j, name]);
           if (facility.test(name) || danger.test(name))
             features.push([i, y, j, name]);
+          // A single suspended surface (e.g. a bridge) must not look like a
+          // solid wall. Stop at the first floor, or mark the depth unknown.
+          if (y > bottom) {
+            p.y = y - 1;
+            const below = b.registry.blocks[column.getBlockType(p)]?.name;
+            if (below && isAir(below)) {
+              let floor: string | null = null;
+              for (; p.y >= Math.max(bottom, y - 12); p.y--) {
+                const n = b.registry.blocks[column.getBlockType(p)]?.name;
+                if (n && !isAir(n)) {
+                  floor = n;
+                  break;
+                }
+              }
+              openings.push([i, p.y, j, floor]);
+            }
+          }
           break;
         }
       }
@@ -176,6 +209,7 @@ export class Survey {
       top,
       columns,
       features,
+      openings,
     };
     const hash = createHash("sha256")
       .update(JSON.stringify(terrain))
