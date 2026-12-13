@@ -29,37 +29,28 @@ import { CompanionRuntime } from "../../src/player/runtime.js";
 import { startRecording, type ChestReading } from "./recording.js";
 import { LocalRcon } from "./local-rcon.js";
 
+import {
+  SmokeError,
+  type SmokeCode,
+  readServerPosition,
+  readInventoryCount,
+  readScore,
+  expectRconSuccess,
+} from "./server-checks.js";
+import {
+  Journey,
+  isJourney,
+  journeys,
+  type JourneyEvidence,
+} from "./journey.js";
+
 const startupTimeoutMs = 150_000;
 const operationTimeoutMs = 90_000;
 const observationTimeoutMs = 20_000;
 const logFileName = "server-private.log";
 
-type SmokeCode =
-  | "SERVER_INPUT_REQUIRED"
-  | "SERVER_JAR_INVALID"
-  | "EULA_NOT_ACCEPTED"
-  | "ISOLATED_SETUP_FAILED"
-  | "SERVER_START_FAILED"
-  | "SERVER_READINESS_FAILED"
-  | "WORLD_FIXTURE_FAILED"
-  | "BRIDGE_NOT_CONFIRMED"
-  | "BOT_CONNECT_FAILED"
-  | "MOVE_NOT_CONFIRMED"
-  | "ITEM_NOT_VISIBLE"
-  | "ITEM_COLLECTION_NOT_CONFIRMED"
-  | "CRAFT_NOT_CONFIRMED"
-  | "SERVER_READBACK_MISMATCH"
-  | "CLEANUP_FAILED"
-  | "UNEXPECTED_FAILURE";
-
-class SmokeError extends Error {
-  public constructor(public readonly code: SmokeCode) {
-    super(code);
-    this.name = "SmokeError";
-  }
-}
-
 interface SmokeEvidence {
+  journey?: JourneyEvidence;
   bridge?: {
     version: boolean;
     via: boolean;
@@ -174,10 +165,17 @@ function freshCleanup(): CleanupEvidence {
 }
 
 async function main(): Promise<void> {
+  const selected = process.env.COMPANION_SMOKE_SCENARIO;
+  for (const scenario of selected === "journeys" ? journeys : [selected]) {
+    if (!(await runScenario(scenario))) break;
+  }
+}
+
+async function runScenario(scenario: string | undefined): Promise<boolean> {
   const state: SmokeState = { evidence: freshEvidence() };
   let failure: SmokeCode | undefined;
   try {
-    await executeSmoke(state);
+    await executeSmoke(state, scenario);
   } catch (error) {
     failure = error instanceof SmokeError ? error.code : "UNEXPECTED_FAILURE";
   }
@@ -188,29 +186,46 @@ async function main(): Promise<void> {
   process.stdout.write(
     `${JSON.stringify({
       status,
+      ...(isJourney(scenario) ? { scenario } : {}),
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
-      actions: state.evidence.chest
-        ? ["chest"]
-        : state.evidence.edgeExit !== undefined
-          ? ["edge"]
-          : state.evidence.water
-            ? [state.evidence.water.scenario]
-            : state.evidence.work
-              ? ["fieldwork"]
-              : ["move_to", "collect_item", "craft"],
+      actions: state.evidence.journey
+        ? [state.evidence.journey.scenario]
+        : state.evidence.chest
+          ? ["chest"]
+          : state.evidence.edgeExit !== undefined
+            ? ["edge"]
+            : state.evidence.water
+              ? [state.evidence.water.scenario]
+              : state.evidence.work
+                ? ["fieldwork"]
+                : ["move_to", "collect_item", "craft"],
       evidence: state.evidence,
       cleanup,
     })}\n`,
   );
   if (failure !== undefined) process.exitCode = 1;
+  // An independent case is safe only after complete teardown. Never retry
+  // infrastructure or configuration failures on the rest of the matrix.
+  return (
+    Object.values(cleanup).every(Boolean) &&
+    (failure === undefined ||
+      failure === "JOURNEY_INCOMPLETE" ||
+      failure === "SERVER_READBACK_MISMATCH")
+  );
 }
 
-async function executeSmoke(state: SmokeState): Promise<void> {
-  const scenario = process.env.COMPANION_SMOKE_SCENARIO;
+async function executeSmoke(
+  state: SmokeState,
+  scenario: string | undefined,
+): Promise<void> {
   if (
     scenario !== undefined &&
-    (!["tank", "shore", "edge", "chest"].includes(scenario) ||
+    ((!isJourney(scenario) &&
+      !["tank", "shore", "edge", "chest"].includes(scenario)) ||
+      (isJourney(scenario) &&
+        (process.env.COMPANION_SMOKE_RESTART === "1" ||
+          process.env.COMPANION_SMOKE_BIRCH === "1")) ||
       process.env.COMPANION_SMOKE_FIELDWORK === "1")
   )
     throw new SmokeError("ISOLATED_SETUP_FAILED");
@@ -457,7 +472,11 @@ async function executeSmoke(state: SmokeState): Promise<void> {
     );
     return;
   }
-  if (process.env.COMPANION_SMOKE_FIELDWORK === "1") {
+  if (isJourney(scenario) || process.env.COMPANION_SMOKE_FIELDWORK === "1") {
+    const journey = isJourney(scenario)
+      ? new Journey(scenario, rcon, botName, body)
+      : undefined;
+    if (journey) state.evidence.journey = journey.evidence;
     await verifyFieldwork(
       body,
       rcon,
@@ -465,6 +484,7 @@ async function executeSmoke(state: SmokeState): Promise<void> {
       ownerUsername,
       state.evidence,
       join(state.directory, "work.db"),
+      journey,
     );
     return;
   }
@@ -919,17 +939,19 @@ async function verifyFieldwork(
   ownerUsername: string,
   evidence: SmokeEvidence,
   database: string,
+  journey?: Journey,
 ) {
   if ((await body.observe()).self.inventory.length !== 0)
     throw new SmokeError("WORLD_FIXTURE_FAILED");
   const alternate = process.env.COMPANION_SMOKE_BIRCH === "1";
   const wood = alternate ? "birch" : "oak";
-  const [x, z] = alternate ? [-4, -5] : [6, 0];
+  const [x, z] = journey ? [9, 0] : alternate ? [-4, -5] : [6, 0];
   await expectRconSuccess(rcon, `fill ${x} 70 ${z} ${x} 73 ${z} ${wood}_log`);
   await expectRconSuccess(
     rcon,
     `setblock ${x} 74 ${z} ${wood}_leaves[persistent=true]`,
   );
+  await journey?.prepare();
   await delay(500);
   const restart = process.env.COMPANION_SMOKE_RESTART === "1";
   let store = CompanionStore.open(database);
@@ -947,17 +969,24 @@ async function verifyFieldwork(
       say: async () => undefined,
     });
   let runtime = makeRuntime();
+  const detach = journey?.watch();
   try {
     await runtime.start();
+    if (journey) {
+      await journey.confirmEquipment();
+      await runtime.receiveChat(ownerUsername, "作業場を作って");
+    }
     const end = Date.now() + 180000;
     let last = -1;
     while (Date.now() < end) {
+      journey?.checkEvents();
       const work = store.work();
       if (!work) {
         if (evidence.providerCalls > 0) break;
         await delay(500);
         continue;
       }
+      await journey?.observe(work);
       if (work.attempts !== last || work.status !== "active") {
         const result = store.snapshot().lastOutcome;
         evidence.work = {
@@ -1003,7 +1032,7 @@ async function verifyFieldwork(
     const work = store.work();
     if (
       !work?.site ||
-      work.owner ||
+      work.owner !== Boolean(journey) ||
       work.status !== "complete" ||
       !evidence.work
     )
@@ -1047,7 +1076,14 @@ async function verifyFieldwork(
       evidence.providerCalls !== 0
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await journey?.finish(work);
+  } catch (error) {
+    await journey?.captureFailure(
+      error instanceof SmokeError ? error.code : "UNEXPECTED_FAILURE",
+    );
+    throw error;
   } finally {
+    detach?.();
     await runtime.shutdown();
     store.close();
   }
@@ -1142,26 +1178,6 @@ async function waitForDroppedItem(
   return undefined;
 }
 
-async function readServerPosition(
-  rcon: LocalRcon,
-  botName: string,
-): Promise<{ readonly x: number; readonly y: number; readonly z: number }> {
-  const reply = await rcon.command(`data get entity ${botName} Pos`);
-  const match =
-    /\[(-?\d+(?:\.\d+)?)(?:d)?,\s*(-?\d+(?:\.\d+)?)(?:d)?,\s*(-?\d+(?:\.\d+)?)(?:d)?\]/u.exec(
-      reply,
-    );
-  if (match === null) throw new SmokeError("SERVER_READBACK_MISMATCH");
-  const position = {
-    x: Number(match[1]),
-    y: Number(match[2]),
-    z: Number(match[3]),
-  };
-  if (![position.x, position.y, position.z].every(Number.isFinite))
-    throw new SmokeError("SERVER_READBACK_MISMATCH");
-  return position;
-}
-
 async function droppedItemExists(
   rcon: LocalRcon,
   holder: string,
@@ -1189,56 +1205,6 @@ async function waitForDroppedItemOnServer(
   throw new SmokeError("WORLD_FIXTURE_FAILED");
 }
 
-async function readInventoryCount(
-  rcon: LocalRcon,
-  botName: string,
-  itemName: string,
-  holder: string,
-  objective: string,
-): Promise<number> {
-  await rcon.command(`scoreboard players set ${holder} ${objective} 0`);
-  await rcon.command(
-    `execute as ${botName} store result score ${holder} ${objective} run clear @s minecraft:${itemName} 0`,
-  );
-  const count = await readScore(rcon, holder, objective);
-  if (count < 0 || !Number.isSafeInteger(count))
-    throw new SmokeError("SERVER_READBACK_MISMATCH");
-  return count;
-}
-
-async function readScore(
-  rcon: LocalRcon,
-  holder: string,
-  objective: string,
-): Promise<number> {
-  const reply = await rcon.command(
-    `scoreboard players get ${holder} ${objective}`,
-  );
-  const escapedHolder = escapeRegExp(holder);
-  const escapedObjective = escapeRegExp(objective);
-  const match = new RegExp(
-    `^(?:Score ${escapedHolder} is|${escapedHolder} has) (-?\\d+)(?: \\[${escapedObjective}\\])?$`,
-    "iu",
-  ).exec(reply.trim());
-  if (match === null) throw new SmokeError("SERVER_READBACK_MISMATCH");
-  return Number(match[1]);
-}
-
-async function expectRconSuccess(
-  rcon: LocalRcon,
-  command: string,
-): Promise<void> {
-  const reply = (await rcon.command(command)).trim();
-
-  if (
-    /^(?:Unknown command|Incorrect argument|Expected |No entity was found|Nothing changed)/iu.test(
-      reply,
-    )
-  ) {
-    throw new SmokeError("WORLD_FIXTURE_FAILED");
-  }
-}
-
 function inventoryCount(
   observation: PlayerBodyObservation | null,
   itemName: string,
@@ -1264,10 +1230,6 @@ function distance(
   right: { readonly x: number; readonly y: number; readonly z: number },
 ): number {
   return Math.hypot(left.x - right.x, left.y - right.y, left.z - right.z);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 async function unusedLoopbackPort(): Promise<number> {
