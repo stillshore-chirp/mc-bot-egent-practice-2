@@ -14,6 +14,7 @@ import { states } from "minecraft-protocol";
 import { Vec3 } from "vec3";
 
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import type { Crossing } from "./traversal.js";
 import type { JourneyEvidence } from "./journey.js";
 import type { MobEvidence } from "./mob-trial.js";
 import type { LocalRcon } from "./local-rcon.js";
@@ -50,10 +51,22 @@ export async function startRecording(
   chest: () => ChestReading | undefined,
   journey: () => JourneyEvidence | undefined,
   encounter: () => MobEvidence | undefined = () => undefined,
+  hike?: { course: Crossing; stage: "out" | "back" | "done" },
 ) {
+  const route = hike?.course;
+  const base = route ? route.start.y - 70 : 0;
   const extent =
     scenario === "mob-skeleton" || scenario === "mob-stray" ? 32 : 16;
   function inFixture({ x, y, z }: Vec3) {
+    if (route)
+      return (
+        x >= route.start.x - 6 &&
+        x <= route.end.x + 6 &&
+        z >= Math.min(route.start.z, route.end.z) - 10 &&
+        z <= Math.max(route.start.z, route.end.z) + 10 &&
+        y >= route.start.y - 10 &&
+        y <= Math.max(route.start.y, route.end.y) + 5
+      );
     return (
       x >= -extent &&
       x < extent + 1 &&
@@ -115,13 +128,21 @@ export async function startRecording(
   try {
     await waitUntil(() => spawned);
     await rcon.command(`gamemode spectator ${username}`);
-    await rcon.command(`tp ${username} 4 74 5 145 28`);
+    await rcon.command(
+      route
+        ? `tp ${username} ${(route.start.x + route.end.x) / 2} ${route.start.y + 10} ${(route.start.z + route.end.z) / 2}`
+        : `tp ${username} 4 74 5 145 28`,
+    );
     const ready = () =>
       viewer.game.gameMode === "spectator" &&
       viewer.players[target]?.entity &&
-      [-16, 16].every((x) =>
-        [-16, 16].every((z) => viewer.blockAt(new Vec3(x, 69, z), false)),
-      );
+      (route
+        ? [route.start, route.end].every((p) =>
+            viewer.blockAt(new Vec3(p.x, p.y - 1, p.z), false),
+          )
+        : [-16, 16].every((x) =>
+            [-16, 16].every((z) => viewer.blockAt(new Vec3(x, 69, z), false)),
+          ));
     // A mode change may replace tracked entities before position sync.
     await delay(750);
     await waitUntil(() => Boolean(ready()));
@@ -148,7 +169,7 @@ export async function startRecording(
         position: { x, y, z },
         name,
       } = block;
-      const cell: Cell = { x, y, z, name };
+      const cell: Cell = { x, y: y - base, z, name };
       if (controls.has(name)) {
         const props = block.getProperties();
         if (name.endsWith("_door")) {
@@ -162,35 +183,72 @@ export async function startRecording(
       }
       changes.push(cell);
     }
-    for (
-      let x = -16;
-      x <= (scenario === "route-return" || terrain ? 36 : 16);
-      x++
-    )
-      for (let z = -16; z <= 16; z++)
-        for (let y = terrain ? 63 : 66; y <= 77; y++) {
-          const block = viewer.blockAt(new Vec3(x, y, z), false);
-          if (
-            block &&
-            block.name !== "air" &&
-            (!terrain ||
-              !["deepslate", "stone"].includes(block.name) ||
-              (block.name === "stone" && y === 69) ||
-              (block.name === "deepslate" &&
-                z === -4 &&
-                ["air", "tuff"].includes(
-                  viewer.blockAt(new Vec3(x, y, -3), false)?.name ?? "",
-                )) ||
-              (block.name === "deepslate" &&
-                y === 63 &&
+    if (route) {
+      // Section through the observed surface. Omit dense canopies and the
+      // artificial roof so the actor and both sides of the gap stay visible.
+      for (let x = Math.ceil(route.start.x - 6); x <= route.end.x + 6; x++) {
+        for (
+          let z = Math.ceil(Math.min(route.start.z, route.end.z) - 10);
+          z <= Math.max(route.start.z, route.end.z) + 10;
+          z++
+        ) {
+          let layers = 0;
+          for (
+            let y = Math.max(route.start.y, route.end.y) + 5;
+            y >= route.start.y - 10 && layers < 3;
+            y--
+          ) {
+            const b = viewer.blockAt(new Vec3(x, y, z), false);
+            if (
+              !b ||
+              b.name.endsWith("air") ||
+              b.name.endsWith("_leaves") ||
+              b.name.endsWith("_grass") ||
+              b.name === "fern" ||
+              (route.bridgeSide !== undefined &&
+                y >= 288 &&
                 x >= 9 &&
-                x <= 11 &&
-                ["terrain-washout", "terrain-late", "terrain-ravine"].includes(
-                  scenario,
-                )))
-          )
-            record(block);
+                x <= 19 &&
+                b.name === "deepslate")
+            )
+              continue;
+            record(b);
+            layers++;
+          }
         }
+      }
+    } else
+      for (
+        let x = -16;
+        x <= (scenario === "route-return" || terrain ? 36 : 16);
+        x++
+      )
+        for (let z = -16; z <= 16; z++)
+          for (let y = terrain ? 63 : 66; y <= 77; y++) {
+            const block = viewer.blockAt(new Vec3(x, y, z), false);
+            if (
+              block &&
+              block.name !== "air" &&
+              (!terrain ||
+                !["deepslate", "stone"].includes(block.name) ||
+                (block.name === "stone" && y === 69) ||
+                (block.name === "deepslate" &&
+                  z === -4 &&
+                  ["air", "tuff"].includes(
+                    viewer.blockAt(new Vec3(x, y, -3), false)?.name ?? "",
+                  )) ||
+                (block.name === "deepslate" &&
+                  y === 63 &&
+                  x >= 9 &&
+                  x <= 11 &&
+                  [
+                    "terrain-washout",
+                    "terrain-late",
+                    "terrain-ravine",
+                  ].includes(scenario)))
+            )
+              record(block);
+          }
     viewer.on("blockUpdate", (before, after) => {
       if (
         (inFixture(after.position) ||
@@ -317,14 +375,22 @@ export async function startRecording(
                   placements: trial.placesAfterResponse,
                   mob: mob && { x: mob.x, y: mob.y, z: mob.z },
                 },
+            hike:
+              hike && route
+                ? {
+                    stage: hike.stage,
+                    elevation: y,
+                    natural: route.bridgeSide === undefined,
+                  }
+                : undefined,
             t: last,
             x,
-            y,
+            y: y - base,
             z,
             yaw: actor.yaw,
             pitch: actor.pitch,
             swing,
-            items,
+            items: hike ? [] : items,
             blocks: changes,
             hp: health,
             air: oxygen,
