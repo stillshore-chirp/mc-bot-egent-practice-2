@@ -194,6 +194,18 @@ function samePoint(
   );
 }
 
+const unsafeFooting = new Set([
+  "magma_block",
+  "cactus",
+  "sweet_berry_bush",
+  "wither_rose",
+  "powder_snow",
+  "pointed_dripstone",
+  "fire",
+  "soul_fire",
+  "lava",
+]);
+
 /** Walk-only navigation that can use ordinary doors without creating blocks. */
 export class NavigationMovements extends Movements {
   public constructor(bot: Bot) {
@@ -219,6 +231,17 @@ export class NavigationMovements extends Movements {
     dz: number,
   ): SafeBlock {
     const block = super.getBlock(position, dx, dy, dz);
+    // blocksToAvoid alone doesn't prevent using a solid hazard as a
+    // landing surface. Deny both passage and support, including drops.
+    if (
+      unsafeFooting.has(block.name) ||
+      ((block.name === "campfire" || block.name === "soul_campfire") &&
+        block.getProperties().lit === true)
+    ) {
+      block.safe = false;
+      block.physical = false;
+      return block;
+    }
     if (
       !isHandOperableDoor(block.name) &&
       !(

@@ -193,6 +193,45 @@ describe("companion pathfinder movements", () => {
     );
   });
 
+  it.each([
+    "magma_block",
+    "cactus",
+    "powder_snow",
+    "sweet_berry_bush",
+    "pointed_dripstone",
+    "campfire",
+    "soul_campfire",
+    "wither_rose",
+  ])("rejects %s as a shortcut or landing", (name) => {
+    const bot = {
+      registry,
+      game: { minY: -64 },
+      blockAt: (pos: Vec3) => {
+        const type = pos.y === 63 ? (pos.x === 1 ? name : "stone") : "air";
+        const b = blockFactory.fromProperties(
+          type,
+          type.endsWith("campfire") ? { lit: true } : {},
+          0,
+        );
+        b.position = pos;
+        return b;
+      },
+    } as unknown as Bot;
+    const moves = new NavigationMovements(bot);
+    expect(moves.getBlock(new Vec3(0, 64, 0), 1, -1, 0)).toMatchObject({
+      safe: false,
+      physical: false,
+    });
+    for (const height of [63, 64, 65]) {
+      const node = Object.assign(
+        new Vec3(0, height, 0),
+        makePathNode(new Vec3(0, height, 0)),
+      );
+      const options = moves.getNeighbors(node);
+      expect(options.some((m) => m.x === 1)).toBe(false);
+      if (height === 64) expect(options.some((m) => m.x === -1)).toBe(true);
+    }
+  });
   it("turns native open wooden-door top points into clear feet positions", () => {
     const facings = ["north", "east", "south", "west"];
     const hinges = ["left", "right"];
