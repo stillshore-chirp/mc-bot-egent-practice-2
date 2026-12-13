@@ -1,3 +1,7 @@
+import { consoleMarkup, consoleStyle } from "./console.js";
+import { operator } from "./operator.js";
+import { scene } from "./scene.js";
+import { monitor } from "./monitor.js";
 const page = `<!doctype html>
 <html lang="ja">
   <head>
@@ -113,6 +117,7 @@ const page = `<!doctype html>
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
       }
+      ${consoleStyle}
     </style>
   </head>
   <body>
@@ -120,8 +125,8 @@ const page = `<!doctype html>
       <div class="brand">
         <div class="mark" aria-hidden="true">C</div>
         <div>
-          <h1>コンパニオン運用状況</h1>
-          <p class="subtitle">目標、行動、記憶、モデル利用状況を確認</p>
+          <h1>統合制御室 <small hidden>コンパニオン運用状況</small></h1>
+          <p class="subtitle">MINECRAFT / AI COMPANION</p>
         </div>
       </div>
       <div class="header-actions">
@@ -141,6 +146,7 @@ const page = `<!doctype html>
         <p id="auth-notice" class="notice" role="status" aria-live="polite">接続を確認しています。</p>
       </section>
       <section id="dashboard" hidden>
+        ${consoleMarkup}
         <div class="overview">
           <div>
             <h2>現在の稼働状態</h2>
@@ -268,6 +274,9 @@ const page = `<!doctype html>
           cancelled: "取消",
           unverified: "未確認",
         };
+        ${operator}
+        ${scene}
+        ${monitor}
         function showLogin(message) {
           dashboard.hidden = true;
           authPanel.hidden = false;
@@ -381,6 +390,7 @@ const page = `<!doctype html>
           byId("logout").hidden = bearerToken.length === 0;
           pageNotice.innerText = "";
           hasSnapshot = true;
+          monitorRuntime(runtime);
         }
         async function loadSnapshot() {
           if (loading) return;
@@ -405,7 +415,7 @@ const page = `<!doctype html>
             if (!response.ok) throw new Error("dashboard_unavailable");
             const snapshot = await response.json();
             renderSnapshot(snapshot);
-            scheduleRefresh(15000);
+            scheduleRefresh(3000);
           } catch {
             if (!hasSnapshot) showLogin("接続できません。ローカルサーバーの状態を確認してください。");
             else pageNotice.innerText = "最新情報を取得できません。表示中の内容は前回の取得時点です。";
@@ -431,7 +441,7 @@ const page = `<!doctype html>
         });
         byId("logout").addEventListener("click", () => {
           bearerToken = "";
-          showLogin("認証情報を消去しました。再接続するにはトークンを入力してください。");
+          window.location.reload();
           window.clearTimeout(refreshTimer);
         });
         document.addEventListener("visibilitychange", () => {

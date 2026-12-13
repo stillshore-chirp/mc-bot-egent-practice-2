@@ -248,6 +248,14 @@ describe("DashboardHttpServer", () => {
     const url = "http://127.0.0.1:" + String(port) + "/api/snapshot";
     const authorization = "Bearer " + secret;
 
+    const navigation = {
+      "Sec-Fetch-Site": "none",
+      "Sec-Fetch-Mode": "navigate",
+    };
+    expect((await rawRequest(port, "/", "GET", navigation)).status).toBe(200);
+    expect(
+      (await rawRequest(port, "/api/snapshot", "GET", navigation)).status,
+    ).toBe(403);
     const wrongHost = await rawRequest(port, "/api/snapshot", "GET", {
       Authorization: authorization,
       Host: "rebind.invalid:" + String(port),

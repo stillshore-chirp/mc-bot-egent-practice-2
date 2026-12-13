@@ -24,6 +24,7 @@ import type {
   PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
 import { CompanionStore } from "../../src/player/store.js";
+import { verifyRoom, type RoomEvidence } from "./room-trial.js";
 import { CompanionRuntime } from "../../src/player/runtime.js";
 
 import { startRecording, type ChestReading } from "./recording.js";
@@ -73,6 +74,7 @@ const observationTimeoutMs = 20_000;
 const logFileName = "server-private.log";
 
 interface SmokeEvidence {
+  room?: RoomEvidence;
   traversals?: Traversal[];
   mob?: MobEvidence;
   journey?: JourneyEvidence;
@@ -244,23 +246,25 @@ async function runScenario(
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
       actions:
-        isMob(scenario) || isAmplified(scenario)
-          ? [scenario]
-          : scenario === "route-fixtures"
-            ? ["route-fixtures"]
-            : isRoute(scenario) && !state.evidence.journey
-              ? []
-              : state.evidence.journey
-                ? [state.evidence.journey.scenario]
-                : state.evidence.chest
-                  ? ["chest"]
-                  : state.evidence.edgeExit !== undefined
-                    ? ["edge"]
-                    : state.evidence.water
-                      ? [state.evidence.water.scenario]
-                      : state.evidence.work
-                        ? ["fieldwork"]
-                        : ["move_to", "collect_item", "craft"],
+        scenario === "room"
+          ? ["room"]
+          : isMob(scenario) || isAmplified(scenario)
+            ? [scenario]
+            : scenario === "route-fixtures"
+              ? ["route-fixtures"]
+              : isRoute(scenario) && !state.evidence.journey
+                ? []
+                : state.evidence.journey
+                  ? [state.evidence.journey.scenario]
+                  : state.evidence.chest
+                    ? ["chest"]
+                    : state.evidence.edgeExit !== undefined
+                      ? ["edge"]
+                      : state.evidence.water
+                        ? [state.evidence.water.scenario]
+                        : state.evidence.work
+                          ? ["fieldwork"]
+                          : ["move_to", "collect_item", "craft"],
       evidence: state.evidence,
       cleanup,
     })}\n`,
@@ -285,7 +289,7 @@ async function executeSmoke(
     ((!isJourney(scenario) &&
       !isMob(scenario) &&
       !isAmplified(scenario) &&
-      !["tank", "shore", "edge", "chest", "route-fixtures"].includes(
+      !["tank", "shore", "edge", "chest", "route-fixtures", "room"].includes(
         scenario,
       )) ||
       ((isJourney(scenario) || isMob(scenario) || isAmplified(scenario)) &&
@@ -424,6 +428,7 @@ async function executeSmoke(
   const server = spawn(
     javaPath,
     [
+      "-Djava.awt.headless=true",
       "-Xms512M",
       amplified ? "-Xmx2G" : "-Xmx1G",
       "-jar",
@@ -536,6 +541,18 @@ async function executeSmoke(
   }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (scenario === "room") {
+    state.evidence.room = { stage: "start", errors: 0, live: 0, tiles: 0 };
+    await verifyRoom(
+      client,
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      state.evidence.room,
+    );
+    return;
+  }
   if (isMob(scenario)) state.evidence.mob = mobEvidence(scenario);
   if (process.env.COMPANION_SMOKE_RECORD === "1") {
     state.finishRecording = await startRecording(

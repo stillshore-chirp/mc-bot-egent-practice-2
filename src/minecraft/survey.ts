@@ -1,0 +1,220 @@
+import { isHostileEntity } from "../decision/hostile-classification.js";
+import { createHash } from "node:crypto";
+import type { Bot } from "mineflayer";
+import { Vec3 } from "vec3";
+import { z } from "zod";
+import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
+
+export interface Point {
+  x: number;
+  y: number;
+  z: number;
+}
+export const point = ({ x, y, z }: Point): Point => ({ x, y, z });
+export const key = ({ x, y, z }: Point) => `${x},${y},${z}`;
+const tile = z
+  .object({
+    x: z.coerce.number().int().min(-30000000).max(30000000),
+    z: z.coerce.number().int().min(-30000000).max(30000000),
+    cut: z.coerce.number().int().min(-48).max(48),
+    rev: z.string().max(24).optional(),
+  })
+  .strict();
+export const isAir = (name: string) =>
+  ["air", "cave_air", "void_air"].includes(name);
+const facility =
+  /chest$|barrel$|furnace$|crafting_table$|_bed$|_door$|lever$|_button$|shulker_box$/u;
+const danger =
+  /lava|fire$|magma_block|powder_snow|cactus|wither_rose|berry_bush/u;
+export class Survey {
+  private path: Point[] = [];
+  constructor(
+    private readonly current: () => Bot,
+    private readonly owner: string,
+    private readonly oxygen: () => number | null = () => null,
+  ) {}
+  route(path: readonly Point[]) {
+    this.path = path.slice(0, 96).map(point);
+  }
+  block(p: Point) {
+    const b = this.current();
+    const { minY, height } = b.game as typeof b.game & {
+      minY: number;
+      height: number;
+    };
+    if (p.y < minY || p.y >= minY + height) return null;
+    const v = new Vec3(p.x, p.y, p.z);
+    const column = b.world.getColumnAt(v) as unknown as
+      { getBlockType(p: Vec3): number } | undefined;
+    if (!column) return null;
+    v.x &= 15;
+    v.z &= 15;
+    return b.registry.blocks[column.getBlockType(v)]?.name ?? null;
+  }
+  recipe(name: string, stock: Record<string, number>) {
+    const registry = this.current().registry;
+    const target = registry.itemsByName[name];
+    if (!target) return;
+    const options = [];
+    for (const r of registry.recipes[target.id] ?? []) {
+      const parts = "inShape" in r ? r.inShape.flat() : r.ingredients;
+      const input: Record<string, number> = {};
+      let usable = true;
+      for (const i of parts) {
+        if (i == null) continue;
+        const id = typeof i === "number" ? i : Array.isArray(i) ? i[0] : i.id;
+        const ingredient =
+          typeof id === "number" ? registry.items[id]?.name : undefined;
+        if (!ingredient || ingredient === name) {
+          usable = false;
+          break;
+        }
+        input[ingredient] = (input[ingredient] ?? 0) + 1;
+      }
+      if (!usable || !Object.keys(input).length) continue;
+      const missing = Object.entries(input).reduce(
+        (n, [k, v]) => n + Math.max(0, v - (stock[k] ?? 0)),
+        0,
+      );
+      const count =
+        typeof r.result === "object" && r.result !== null && "count" in r.result
+          ? (r.result.count ?? 1)
+          : 1;
+      const table =
+        "inShape" in r
+          ? r.inShape.length > 2 || r.inShape.some((row) => row.length > 2)
+          : parts.length > 4;
+      options.push({ input, count, table, missing });
+    }
+    return options.sort((a, b) => a.missing - b.missing)[0];
+  }
+  context() {
+    const b = this.current();
+    const stock: Record<string, number> = {};
+    for (const item of b.inventory.items())
+      stock[item.name] = (stock[item.name] ?? 0) + item.count;
+    return {
+      dimension: b.game.dimension,
+      position: point(b.entity.position),
+      stock,
+      tick: b.time.timeOfDay,
+      day: b.time.day,
+      away: !Object.keys(b.players).some((s) =>
+        sameMinecraftIdentity(s, this.owner),
+      ),
+      health: b.health,
+      food: b.food,
+      rain: b.isRaining,
+    };
+  }
+  live() {
+    const b = this.current();
+    const entities = Object.values(b.entities)
+      .filter(
+        (e) =>
+          e !== b.entity &&
+          e.position.distanceTo(b.entity.position) <= 96 &&
+          ["player", "mob", "animal", "hostile", "item"].includes(e.type),
+      )
+      .sort(
+        (a, c) =>
+          a.position.distanceTo(b.entity.position) -
+          c.position.distanceTo(b.entity.position),
+      )
+      .slice(0, 96)
+      .map((e) => ({
+        ...point(e.position),
+        name: e.type === "player" ? "player" : (e.name ?? e.type),
+        hostile: isHostileEntity(e.name ?? "", e.type, b.registry),
+      }));
+    return {
+      ...this.context(),
+      yaw: b.entity.yaw,
+      pitch: b.entity.pitch,
+      oxygen:
+        this.oxygen() ??
+        (Number.isFinite(b.oxygenLevel) ? b.oxygenLevel : null),
+      equipment: ["hand", "off-hand", "head", "torso", "legs", "feet"].map(
+        (part) => b.inventory.slots[b.getEquipmentDestSlot(part)]?.name ?? null,
+      ),
+      entities,
+      path: b.pathfinder.isMoving() ? this.path : [],
+      at: Date.now(),
+    };
+  }
+  // One 16x16 slice per pull. Never load chunks, enumerate the whole world,
+  // or inspect signs, player identities, chat, NBT or container contents.
+  terrain(params: URLSearchParams) {
+    if (new Set(params.keys()).size !== params.size) return null;
+    const parsed = tile.safeParse(Object.fromEntries(params));
+    if (!parsed.success) return null;
+    const { x, z, cut, rev } = parsed.data;
+    const b = this.current(),
+      origin = b.entity.position.floored();
+    if (Math.max(Math.abs(x + 8 - origin.x), Math.abs(z + 8 - origin.z)) > 80)
+      return null;
+    // Mineflayer's game plugin exposes modern dimension bounds at login.
+    const { minY, height } = b.game as typeof b.game & {
+      minY: number;
+      height: number;
+    };
+    const top = Math.min(minY + height - 1, origin.y + cut);
+    const bottom = Math.max(minY, top - 47);
+    const columns: [number, number, number, string][] = [];
+    const features: [number, number, number, string][] = [];
+    const openings: [number, number, number, string | null][] = [];
+    const p = new Vec3(0, 0, 0);
+    for (let i = x; i < x + 16; i++)
+      for (let j = z; j < z + 16; j++) {
+        p.set(i, top, j);
+        // WorldSync returns undefined outside loaded chunks.
+        const column = b.world.getColumnAt(p) as unknown as
+          { getBlockType(p: Vec3): number } | undefined;
+        if (!column) continue;
+        p.x = i & 15;
+        p.z = j & 15;
+        for (let y = top; y >= bottom; y--) {
+          p.y = y;
+          const id = column.getBlockType(p);
+          if (!id) continue;
+          const name = b.registry.blocks[id]?.name;
+          if (!name || isAir(name)) continue;
+          columns.push([i, y, j, name]);
+          if (facility.test(name) || danger.test(name))
+            features.push([i, y, j, name]);
+          // A single suspended surface (e.g. a bridge) must not look like a
+          // solid wall. Stop at the first floor, or mark the depth unknown.
+          if (y > bottom) {
+            p.y = y - 1;
+            const below = b.registry.blocks[column.getBlockType(p)]?.name;
+            if (below && isAir(below)) {
+              let floor: string | null = null;
+              for (; p.y >= Math.max(bottom, y - 12); p.y--) {
+                const n = b.registry.blocks[column.getBlockType(p)]?.name;
+                if (n && !isAir(n)) {
+                  floor = n;
+                  break;
+                }
+              }
+              openings.push([i, p.y, j, floor]);
+            }
+          }
+          break;
+        }
+      }
+    const terrain = {
+      x,
+      z,
+      dimension: b.game.dimension,
+      top,
+      columns,
+      features,
+      openings,
+    };
+    const hash = createHash("sha256")
+      .update(JSON.stringify(terrain))
+      .digest("base64url")
+      .slice(0, 16);
+    return hash === rev ? { rev: hash } : { ...terrain, rev: hash };
+  }
+}

@@ -1,3 +1,4 @@
+import { Survey } from "./survey.js";
 import mineflayer, { type Bot, type BotOptions } from "mineflayer";
 import { states } from "minecraft-protocol";
 import { pathfinder, type PartiallyComputedPath } from "mineflayer-pathfinder";
@@ -215,10 +216,21 @@ export class MineflayerClient {
   >();
   private readonly disconnectListeners = new Set<(reason: string) => void>();
 
+  public excluded?: (
+    p: { x: number; y: number; z: number },
+    dimension: string,
+  ) => boolean;
+  public readonly survey: Survey;
   public constructor(
     private readonly options: MineflayerClientOptions,
     private readonly logger?: ConnectionLogger,
-  ) {}
+  ) {
+    this.survey = new Survey(
+      () => this.requireBot(),
+      options.ownerUsername,
+      () => this.authoritativeOxygen ?? null,
+    );
+  }
 
   public get isConnected(): boolean {
     return this.spawned && this.botInstance !== undefined;
@@ -275,6 +287,7 @@ export class MineflayerClient {
         : this.options.bot;
     const bot = mineflayer.createBot(botOptions);
     this.botInstance = bot;
+    this.survey.route([]);
     this.spawned = false;
     this.authoritativeOxygen = undefined;
     guardMovementPacketWrites(bot, this.logger, () => this.spawned);
@@ -306,6 +319,7 @@ export class MineflayerClient {
       )
         return;
       correctOpenDoorPath(bot, result);
+      this.survey.route(result.path);
     };
     // Move the correction ahead of observers already attached by instrumentation.
     // Mineflayer-pathfinder assigns results.path only after path_update returns.
@@ -453,7 +467,12 @@ export class MineflayerClient {
           // Pathfinder is injected after the bot registry is prepared. Apply
           // the companion's safe walk policy before admitting body actions on
           // every spawn, including respawns and newly connected Bot instances.
-          bot.pathfinder.setMovements(new NavigationMovements(bot));
+          const movements = new NavigationMovements(bot);
+          if (this.excluded)
+            movements.exclusionAreasStep.push((block) =>
+              this.excluded?.(block.position, bot.game.dimension) ? 100 : 0,
+            );
+          bot.pathfinder.setMovements(movements);
           if (sendsPlayerLoadedPacket) bot._client.write("player_loaded", {});
           this.spawned = true;
           settleResolve();

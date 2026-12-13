@@ -19,7 +19,7 @@ npm start
 
 開発時は `npm run dev` を使います。`DATABASE_PATH` の親directoryは起動時に作られます。`MINECRAFT_USERNAME` と `OWNER_USERNAME` は異なるidentityにします。API keyと接続情報をGit、URL、ログへ含めません。
 
-`DASHBOARD_ENABLED` は既定で有効です。loopbackの `DASHBOARD_HOST=127.0.0.1` と `DASHBOARD_PORT=4310` で管理画面を開けます。tokenの有無にかかわらずloopback以外へbindできず、reverse proxy経由の公開もサポートしません。`DASHBOARD_AUTH_TOKEN` はloopback画面のBearer認証に任意で使えます。設定時は32文字以上にし、URLやログへ含めません。詳細は [dashboard](dashboard.md) を参照してください。
+`DASHBOARD_ENABLED` は既定で有効です。loopbackの `DASHBOARD_HOST=127.0.0.1` と `DASHBOARD_PORT=4310` で管理画面を開けます。tokenの有無にかかわらずloopback以外へbindできず、reverse proxy経由の公開もサポートしません。`DASHBOARD_AUTH_TOKEN` はloopback画面のBearer認証に任意で使えます。設定時は32文字以上にし、URLやログへ含めません。操作を有効にする場合は認証と `DASHBOARD_CONTROL_ENABLED=true` が必要です。詳細は [dashboard](dashboard.md) を参照してください。
 
 接続には `CONNECT_TIMEOUT_MS` と `RECONNECT_*` の上限設定が適用されます。`MEMORY_CONTEXT_LIMIT` は各判断に渡す関連記憶の上限です。設定一覧は `.env.example` と [config schema](../src/config/schema.ts) が正本です。
 

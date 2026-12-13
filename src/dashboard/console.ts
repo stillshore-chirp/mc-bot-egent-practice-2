@@ -1,0 +1,159 @@
+export const consoleStyle = `
+:root{--ink:#dce9eb;--sea:#52dec4;--line:#2d3c44;--quiet:#96adb7;--body:#0a1015;--surface:#111a21}
+body{background:var(--body);color:var(--ink);font-size:13px}
+header,main{width:calc(100% - 32px);max-width:2000px}
+header{padding:12px 0;border-bottom:0;gap:10px}
+main{padding:0 0 40px}
+.mark{border-radius:9px;background:#13332f;color:var(--sea);width:36px;height:36px}
+h1{font-size:18px;letter-spacing:.01em}
+.subtitle{font:10px ui-monospace,monospace;color:var(--quiet);letter-spacing:.16em;margin-top:3px}
+button,#console input,#console select,#console textarea{border:1px solid #364751;border-radius:6px;background:#1b2830;color:var(--ink);font:inherit;min-height:30px;width:auto;padding:4px 9px;max-width:100%}
+#console input,#console select,#console textarea{background:#0d151c;min-width:0}
+#console input[type=checkbox]{min-height:0;accent-color:var(--sea)}
+#console input[type=number]{width:72px}
+#console input[type=range]{accent-color:var(--sea);width:96px}
+button:hover,button.selected{border-color:#4c998c;background:#18443e;color:#a3ffee}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:#54dec0;color:#08211c;border-color:transparent;font-weight:700}
+button.emergency{background:#491f26;color:#ffc9c6;border-color:#a84a51;font-weight:700}
+#console{margin-bottom:20px}
+#bar,.line,.panelHead,.kv,.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#bar{position:sticky;top:0;z-index:6;background:#121c23;border:1px solid var(--line);border-radius:9px;padding:8px 10px;gap:9px;margin-bottom:10px}
+#bar .metric{font-size:12px;border-right:1px solid var(--line);padding-right:10px}
+#bar b,#console strong,.accent{color:var(--sea)}
+#bar .warn,.warn{color:#ffbd70}
+#console .danger{color:#ff8f86}
+#panels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:stretch;grid-auto-flow:dense}
+.widget{border:1px solid var(--line);background:var(--surface);border-radius:10px;min-width:0;display:flex;flex-direction:column;height:362px;overflow:auto;resize:vertical;min-height:155px}
+.widget.wide{grid-column:span 2}
+.widget.full{grid-column:1/-1}
+.widget.tall{height:476px}
+.panelHead{height:40px;flex-shrink:0;gap:8px;border-bottom:1px solid var(--line);background:#152029;padding:0 10px;cursor:grab;font-weight:650;flex-wrap:nowrap}
+.panelHead span{font:11px ui-monospace,monospace;letter-spacing:.06em;color:var(--sea)}
+.panelHead button{border:0;background:none;padding:1px 4px;color:var(--quiet);font:15px system-ui;min-height:22px}
+.spacer{flex:1}
+.content{padding:11px;min-height:0;overflow:auto;flex:1}
+#console .line{margin-bottom:7px}
+#console .line:last-child{margin-bottom:0}
+#console .line label{color:var(--quiet);display:flex;align-items:center;gap:4px}
+#console .stretch{flex:1;min-width:75px}
+#console .scroll{overflow:auto;min-height:0;flex:1}
+#console .stack{display:flex;flex-direction:column;gap:7px;min-height:0}
+.kv,.row{padding:7px 0;border-bottom:1px solid #233039;justify-content:space-between;overflow-wrap:anywhere}
+.kv b{font:600 13px ui-monospace,monospace}
+.muted,#console small{color:var(--quiet);font-size:12px;line-height:1.65}
+#console .record{border-bottom:1px solid var(--line);padding:9px 0;overflow-wrap:anywhere;line-height:1.6}
+#console .record p{white-space:pre-wrap;margin:4px 0}
+#console .record button{min-height:24px;font-size:12px;padding:2px 7px;margin:3px 3px 0 0}
+#console .record.unread{border-left:2px solid var(--sea);padding-left:8px}
+#console .track{height:6px;border-radius:5px;background:#23323d;overflow:hidden;margin:2px 0 7px}
+.track i{display:block;height:100%;background:var(--sea)}
+#console summary{cursor:pointer;padding:5px 0;color:#adc9d2}
+#console details[open]>summary{color:var(--sea)}
+#scene{background:#0b151b}
+#scene .content{padding:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
+#scene .line{padding:6px 9px;margin:0;background:#121e26}
+#canvas{width:100%;min-height:60px;flex:1;touch-action:none;display:block;cursor:crosshair}
+#hint{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:10;background:#263944;border:1px solid #577985;border-radius:9px;padding:10px 16px;box-shadow:0 6px 18px #0006}
+#hint:empty{display:none}
+#tray{margin-bottom:8px}
+#console .mono{font:12px ui-monospace,monospace}
+#console .line textarea{width:100%;resize:vertical}
+#console .pills{display:flex;gap:4px;flex-wrap:wrap}
+#console .pills button{font-size:12px;min-height:25px;padding:3px 7px}
+#console [data-move]{font-size:15px;min-width:32px}
+.card{border-radius:10px}
+@media(max-width:1300px){#panels{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:940px){#panels{grid-template-columns:repeat(2,minmax(0,1fr))}header,main{width:calc(100% - 18px)}.widget.tall{height:420px}}
+@media(max-width:590px){#panels{grid-template-columns:1fr}.widget.wide{grid-column:auto}#bar{position:static}.subtitle{display:none}}
+`;
+export const consoleMarkup = `
+<div id="console">
+ <div id="bar">
+  <b id="signal">○ 接続待ち</b><span id="clock" class="metric"></span><span class="metric" id="threat"></span><span id="current" class="metric"></span><span id="budget"></span><span class="spacer"></span>
+  <button id="alerts">通知 0</button><button id="layout">表示設定</button>
+  <button id="pause" data-control>一時停止</button><button class="emergency" id="stop" data-control>■ 永続停止</button>
+ </div>
+ <div id="tray" hidden>
+  <div id="widgets" class="line"></div>
+  <div class="line">
+   <label>半径<select id="radius"><option>16</option><option selected>32</option><option>48</option><option>64</option></select></label>
+   <label>描画上限<select id="fps"><option>10</option><option selected>30</option><option>60</option></select>fps</label>
+   <label>位置更新<select id="hz"><option>2</option><option selected>10</option><option>20</option></select>Hz</label>
+   <label>地形更新<select id="tileRate"><option value="250">省電力</option><option value="80" selected>標準</option><option value="32">高速</option></select></label>
+   <button id="sound">通知音 オフ</button><button id="resetLayout">配置を戻す</button>
+  </div>
+ </div>
+ <div id="hint" role="status"></div>
+ <div id="panels">
+  <section id="scene" class="widget wide tall" data-label="周辺地形">
+   <div class="content">
+    <div class="line"><select id="camera" aria-label="カメラ"><option value="follow">追従</option><option value="free">自由</option><option value="top">真上</option></select>
+    <button id="turn">↻ 90°</button><button id="center">中央</button>
+    <label>断面<input id="cut" type="range" min="-48" max="48" value="6"><span id="height"></span></label>
+    <button id="roof">屋内</button><span id="coverage" class="mono muted"></span></div>
+    <canvas id="canvas" aria-label="周辺の立体図。ドラッグで移動、ホイールで拡大、クリックで選択"></canvas>
+    <div class="line"><b id="cursor" class="mono">地形を選択</b><span class="spacer"></span>
+    <select aria-label="地図操作" id="pick"><option value="point">地点選択</option><option value="area">範囲 A → B</option><option value="route">巡回点追加</option><option value="add">ブロック追加</option><option value="delete">ブロック削除</option></select>
+    <button id="go" class="primary" data-control>移動</button></div>
+   </div>
+  </section>
+  <section id="vitals" class="widget tall" data-label="状態と所持品">
+   <div class="content"><div id="coords" class="mono"></div><div id="meters"></div><div id="equipment"></div><div id="nearby" class="muted"></div><div id="stock"></div></div>
+  </section>
+  <section id="chat" class="widget tall" data-label="通信">
+   <div class="content stack">
+    <div id="topics" class="pills"></div>
+    <div id="thread" class="muted"></div>
+    <div id="messages" class="scroll"></div>
+    <div class="line"><textarea id="text" maxlength="1600" rows="2" placeholder="相談、計画、質問への返信"></textarea></div>
+    <div class="line"><label><input id="consult" type="checkbox" checked>AI相談</label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
+   </div>
+  </section>
+  <section id="mission" class="widget" data-label="ミッション">
+   <div class="content"><div id="queue"></div></div>
+  </section>
+  <section id="orders" class="widget" data-label="作業指示">
+   <div class="content">
+    <div class="line"><input id="title" class="stretch" placeholder="作業名・テーマ" maxlength="96">
+    <select id="action" aria-label="作業種別"><option value="move">移動</option><option value="explore">探索</option><option value="patrol">巡回</option><option value="timber">伐採</option><option value="dig">掘削</option><option value="clear">整地</option><option value="supply">調達</option><option value="equip">装備</option><option value="build">建築・修復</option><option value="look">注視</option></select></div>
+    <div class="line"><input id="a" class="stretch" placeholder="地点 A x,y,z"><input id="b" class="stretch" placeholder="終点 B"></div>
+    <div id="route" class="muted"></div>
+    <div class="line"><input id="item" class="stretch" placeholder="アイテム ID"><input type="number" id="amount" min="1" max="1024" value="1" aria-label="個数">
+    <select id="slot" aria-label="装備先"><option>hand</option><option>off-hand</option><option>head</option><option>torso</option><option>legs</option><option>feet</option></select></div>
+    <div class="line"><select id="when" aria-label="実行条件"><option value="now">即時</option><option value="after">先行作業完了</option><option value="at">日時</option><option value="game">ゲーム時刻</option><option value="stock">所持数以上</option><option value="event">状況</option><option value="repeat">定期</option><option value="theme">継続テーマ</option></select>
+    <input id="condition" class="stretch" hidden><select id="event" hidden><option value="away">所有者が不在</option><option value="return">所有者が在席</option><option value="rain">降雨</option><option value="lowHealth">HP 10 以下</option></select>
+    <label>優先度<input type="number" id="priority" min="0" max="100" value="50"></label></div>
+    <div class="line"><label>期限<input type="datetime-local" id="deadline"></label></div>
+    <div class="line"><input id="goal" class="stretch" placeholder="完了条件メモ" maxlength="180"></div>
+    <div class="line"><button id="enqueue" data-control class="primary">登録</button><button id="urgent" data-control>割り込み</button><button id="clearRoute">経路消去</button></div>
+   </div>
+  </section>
+  <section id="design" class="widget" data-label="建築スタジオ">
+   <div class="content">
+    <div class="line"><input id="project" class="stretch" value="新規設計" maxlength="96"><select id="version"><option value="">編集中</option></select><button id="save" data-control>版保存</button></div>
+    <div class="line"><input id="block" class="stretch" value="oak_planks" aria-label="ブロック名"><select id="stage"><option value="base">基礎</option><option value="shell">躯体</option><option value="inside">内装</option><option value="support">足場</option></select>
+    <label>Y<input id="layer" type="number" placeholder="自動"></label></div>
+    <div class="line"><button id="fill">範囲を埋める</button><button id="erase">範囲削除</button><button id="undo">元に戻す</button><button id="newPlan">新規</button></div>
+    <div class="line"><input id="offset" class="stretch" value="0,1,0" aria-label="移動量"><button id="clone">複製</button><button id="shift">移動</button><button id="rotate">回転</button><label><input id="part" type="checkbox">範囲のみ</label></div>
+    <div class="line"><label>工程<input type="range" id="step" min="0" max="4" value="4"></label><label><input id="ghost" type="checkbox" checked>重ねる</label><button id="build" data-control class="primary">施工予約へ</button></div>
+    <div id="bill" class="muted"></div>
+    <details><summary>保存版の整理</summary><button id="discard" data-control>選択中の版を削除</button></details>
+   </div>
+  </section>
+  <section id="manual" class="widget" data-label="介入と区域">
+   <div class="content">
+    <div class="line"><select id="mode"><option value="auto">自律＋予約</option><option value="queue">予約のみ</option><option value="manual">手動のみ</option><option value="pause">一時停止</option></select><button id="policy" data-control>適用</button><button id="resume" data-control>停止解除</button></div>
+    <div class="line"><button data-move="left">←</button><button data-move="forward">↑</button><button data-move="back">↓</button><button data-move="right">→</button><button data-move="jump">跳</button><button id="look" data-control>注視</button><button id="retreat" data-control class="emergency">退避</button></div>
+    <details><summary>禁止する操作</summary><div id="locks" class="line"></div></details>
+    <div class="line"><select id="zoneType"><option value="protect">保護範囲</option><option value="deny">進入禁止</option><option value="source">採取許可範囲</option><option value="supply">供給保管庫</option><option value="noUse">使用禁止</option><option value="retreat">退避地点</option><option value="facility">作業台</option></select><button id="mark" data-control>地点・範囲登録</button></div>
+    <div id="zones"></div>
+   </div>
+  </section>
+  <section id="journal" class="widget wide" data-label="活動記録">
+   <div class="content"><div class="line"><button id="seen" data-control>ここまで確認</button><label><input type="checkbox" id="recap">未確認のみ</label><span id="summary" class="muted"></span></div><div id="events"></div></div>
+  </section>
+  <section id="resources" class="widget wide" data-label="資材と引当"><div class="content" id="ledger"></div></section>
+ </div>
+</div>
+`;
