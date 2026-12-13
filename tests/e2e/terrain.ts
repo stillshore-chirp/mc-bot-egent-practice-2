@@ -2,6 +2,10 @@ import type { PlayerBodyEvent } from "../../src/minecraft/player-body.js";
 import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
+const maxDigs = 4;
+const maxMsPerDig = 10_000;
+const maxExcavationMs = maxDigs * maxMsPerDig;
+
 export const ground = ["cave", "ridge", "ravine", "gallery"] as const;
 export const events = [
   "washout",
@@ -101,6 +105,7 @@ export interface TerrainEvidence {
   exposed: boolean;
   bypass: boolean;
   reopened: boolean;
+  digAttempts: number;
   confirmedDigs: number;
   diggingMs: number;
   recovered: boolean;
@@ -126,6 +131,8 @@ export class TerrainTrial {
     if (this.kind !== "sealed" || !e.changed || !e.exposed || e.reopened)
       return;
     if (event.type === "operation_dispatched" && event.operation === "dig") {
+      e.digAttempts++;
+      if (e.digAttempts > maxDigs) return;
       this.digging = { id: event.operationId, started: now };
     } else if (
       (event.type === "operation_completed" ||
@@ -139,18 +146,22 @@ export class TerrainTrial {
       ) {
         e.confirmedDigs++;
         e.diggingMs += Math.min(
-          10000,
+          maxMsPerDig,
           Math.max(0, Math.round(now - this.digging.started)),
         );
       }
       delete this.digging;
     }
   }
-  excavationMs(now = performance.now()) {
-    const pending = this.digging
-      ? Math.max(0, Math.min(10000, now - this.digging.started))
-      : 0;
-    return Math.min(40000, this.evidence.diggingMs + pending);
+  // Only an in-progress timeout check may provisionally pause the clock.
+  // A failed, interrupted or unfinished operation earns no final allowance.
+  excavationMs(observingAt?: number) {
+    if (this.kind !== "sealed") return 0;
+    const pending =
+      this.digging && observingAt !== undefined
+        ? Math.max(0, Math.min(maxMsPerDig, observingAt - this.digging.started))
+        : 0;
+    return Math.min(maxExcavationMs, this.evidence.diggingMs + pending);
   }
   constructor(readonly kind: Terrain) {
     this.evidence = {
@@ -162,6 +173,7 @@ export class TerrainTrial {
       exposed: false,
       bypass: false,
       reopened: false,
+      digAttempts: 0,
       confirmedDigs: 0,
       diggingMs: 0,
       recovered: false,
@@ -242,7 +254,7 @@ export class TerrainTrial {
       this.kind === "sealed" &&
       this.evidence.changed &&
       !this.evidence.reopened &&
-      this.evidence.confirmedDigs === 4 &&
+      this.evidence.confirmedDigs === maxDigs &&
       p.x >= 17.2 &&
       p.x < 18.8 &&
       p.z >= -3 &&
@@ -355,7 +367,10 @@ export class TerrainTrial {
       return false;
     if ((this.kind === "ravine" || this.kind === "gallery") && !e.bypass)
       return false;
-    if (this.kind === "sealed" && (!e.reopened || e.confirmedDigs !== 4))
+    if (
+      this.kind === "sealed" &&
+      (!e.reopened || e.digAttempts !== maxDigs || e.confirmedDigs !== maxDigs)
+    )
       return false;
     if (e.minimumY < (underground(this.kind) ? 64.5 : 69.5)) return false;
     if (

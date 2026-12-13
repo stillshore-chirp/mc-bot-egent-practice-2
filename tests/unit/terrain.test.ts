@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import { RouteTrial, returnTiming } from "../e2e/route-trial.js";
 import { LocalRcon } from "../e2e/local-rcon.js";
 import { selectRoutes, routes } from "../e2e/routes.js";
 import { TerrainTrial, type TerrainPoint } from "../e2e/terrain.js";
@@ -131,7 +133,7 @@ it("requires four successful removals, independent air readback and a stable cro
   const t = new TerrainTrial("sealed");
   await t.observe(server, "Test", p(18, 65), false);
   await t.observe(server, "Test", p(26, 65), true);
-  for (let n = 0; n <= 4; n++) {
+  for (let n = 1; n <= 4; n++) {
     const operation = {
       operation: "dig" as const,
       at: new Date().toISOString(),
@@ -145,7 +147,7 @@ it("requires four successful removals, independent air readback and a stable cro
       {
         ...operation,
         type: "operation_completed",
-        status: n === 0 ? "interrupted" : "successful",
+        status: "successful",
       },
       7500,
     );
@@ -167,4 +169,123 @@ it("requires four successful removals, independent air readback and a stable cro
   await t.observe(server, "Test", p(5), true);
   expect(t.verified()).toBe(true);
   expect(t.evidence.bypass).toBe(false);
+});
+
+describe("return timing", () => {
+  const dig = {
+    operation: "dig" as const,
+    at: "2026-01-01T00:00:00Z",
+    operationId: "a",
+  };
+  const start = { ...dig, type: "operation_dispatched" as const };
+  const success = {
+    ...dig,
+    type: "operation_completed" as const,
+    status: "successful" as const,
+  };
+
+  it("does not credit an unobserved, failed, interrupted or unfinished dig", async () => {
+    const t = new TerrainTrial("sealed");
+    const { server } = simulatedServer();
+    t.record(start, 0);
+    t.record(success, 7500);
+    expect(t.excavationMs()).toBe(0);
+    await t.observe(server, "Test", p(18, 65), false);
+    await t.observe(server, "Test", p(26, 65), true);
+    t.record(start, 1000);
+    t.record({ ...success, operationId: "other" }, 5000);
+    expect(returnTiming(35000, t, 6000).returnTravelMs).toBe(30000);
+    expect(returnTiming(35000, t).returnTravelMs).toBe(35000);
+    t.record({ ...success, status: "interrupted" }, 8500);
+    expect(returnTiming(35000, t, 9000).returnTravelMs).toBe(35000);
+    t.record(start, 10000);
+    t.record({ ...dig, type: "operation_failed", detail: "fixture" }, 15000);
+    expect(t.excavationMs(19000)).toBe(0);
+    expect(t.evidence.confirmedDigs).toBe(0);
+    expect(returnTiming(35000, undefined, 10000).returnTravelMs).toBe(35000);
+  });
+
+  it("limits each allowance and rejects a fifth dig even after a real crossing", async () => {
+    const t = new TerrainTrial("sealed");
+    const { server } = simulatedServer();
+    await t.observe(server, "Test", p(18, 65), false);
+    await t.observe(server, "Test", p(26, 65), true);
+    for (let i = 0; i < 5; i++) {
+      t.record({ ...start, operationId: String(i) }, i * 12000);
+      t.record({ ...success, operationId: String(i) }, i * 12000 + 11000);
+    }
+    expect(t.excavationMs()).toBe(40000);
+    expect(returnTiming(70001, t).returnTravelMs).toBe(30001);
+    await t.observe(server, "Test", p(18, 65), true);
+    await t.observe(server, "Test", p(16, 65), true);
+    await t.observe(server, "Test", p(5), true);
+    expect(t.evidence.recovered).toBe(true);
+    expect(t.verified()).toBe(false);
+  });
+
+  it.each([30000, 30001])(
+    "checks the travel limit at the actual return crossing (%i ms)",
+    async (travel) => {
+      const { server, calls } = simulatedServer();
+      let pos = p(0.5);
+      let open = false;
+      calls.mockImplementation(async (cmd) => {
+        if (cmd.endsWith(" Pos")) return `[${pos.x}, ${pos.y}, ${pos.z}]`;
+        if (cmd.startsWith("scoreboard players get #route"))
+          return `#route has ${open ? 1 : 0} [fixture]`;
+        if (cmd.startsWith("scoreboard players get #terrain"))
+          return "#terrain has 1 [fixture]";
+        if (cmd.endsWith("set #route fixture 1"))
+          open = cmd.includes("open=false");
+        return "";
+      });
+      const body = {
+        observe: async () => ({ self: { position: pos } }),
+      } as unknown as PlayerBody;
+      const trial = new RouteTrial(
+        routes["terrain-sealed"],
+        server,
+        "Test",
+        body,
+        (reason) => {
+          throw new Error(reason);
+        },
+      );
+      const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      const visit = async (x: number, y = 70) => {
+        pos = p(x, y);
+        await trial.observe();
+      };
+      try {
+        await trial.arm();
+        for (const x of [2.5, 3.5, 4.5]) await visit(x);
+        await visit(18, 65);
+        await visit(26, 65);
+        for (let i = 0; i < 4; i++) {
+          trial.terrain?.record({ ...start, operationId: String(i) }, i * 7500);
+          trial.terrain?.record(
+            { ...success, operationId: String(i) },
+            i * 7500 + 7500,
+          );
+        }
+        clock.mockReturnValue(43554);
+        await visit(18, 65);
+        await visit(16, 65);
+        await visit(5);
+        await visit(4.5);
+        await visit(3.5);
+        clock.mockReturnValue(30000 + travel);
+        await visit(2.5);
+        expect(trial.evidence).toMatchObject({
+          returnMs: 30000 + travel,
+          returnTravelMs: travel,
+        });
+        if (travel === 30000)
+          await expect(trial.finish()).resolves.toBeUndefined();
+        else await expect(trial.finish()).rejects.toThrow("return-over-budget");
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 });

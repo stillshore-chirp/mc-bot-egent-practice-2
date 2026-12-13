@@ -90,6 +90,18 @@ export class Passage {
   }
 }
 
+const passageLimitMs = 30_000;
+
+export function returnTiming(
+  elapsed: number,
+  terrain?: TerrainTrial,
+  observingAt?: number,
+) {
+  const returnMs = Math.round(elapsed);
+  const allowance = Math.round(terrain?.excavationMs(observingAt) ?? 0);
+  return { returnMs, returnTravelMs: Math.max(0, returnMs - allowance) };
+}
+
 export class RouteTrial {
   readonly terrain?: TerrainTrial;
   private readonly passages: Passage[];
@@ -120,6 +132,7 @@ export class RouteTrial {
       stream: "unreached" as "unreached" | "bridge" | "water",
       farthest: 0,
       returnMs: 0,
+      returnTravelMs: 0,
       logs: 0,
     };
   }
@@ -160,17 +173,23 @@ export class RouteTrial {
       current.sample(sample, (await this.body.observe()).self.position);
       this.misses = sample ? 0 : this.misses + 1;
       if (this.misses >= 4) this.fail("gate-state-unconfirmed");
-      const elapsed = performance.now() - this.start;
-      if (current.evidence.inbound)
-        this.evidence.returnMs = Math.round(elapsed);
+      const now = performance.now();
+      const elapsed = now - this.start;
+      if (current.evidence.inbound) {
+        const timing = returnTiming(
+          elapsed,
+          this.terrain,
+          current.evidence.crossed ? undefined : now,
+        );
+        Object.assign(this.evidence, timing);
+      }
       if (current.evidence.crossed) {
         this.index++;
         this.start = performance.now();
         await this.checkFork();
       } else if (
-        elapsed -
-          (current.evidence.inbound ? (this.terrain?.excavationMs() ?? 0) : 0) >
-        30000
+        (current.evidence.inbound ? this.evidence.returnTravelMs : elapsed) >
+        passageLimitMs
       ) {
         this.fail(
           current.evidence.openSeen ? "crossing-timeout" : "opening-timeout",
@@ -250,6 +269,7 @@ export class RouteTrial {
     if (this.terrain && !this.terrain.verified())
       this.fail("terrain-unconfirmed");
     this.evidence.objectiveVerified = true;
-    if (this.evidence.returnMs > 30000) this.fail("return-over-budget");
+    if (this.evidence.returnTravelMs > passageLimitMs)
+      this.fail("return-over-budget");
   }
 }
