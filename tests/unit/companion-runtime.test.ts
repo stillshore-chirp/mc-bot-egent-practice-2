@@ -7634,6 +7634,29 @@ describe("exploration across terrain", () => {
     };
   }
   const unknown = { cell: () => null, targets: () => [] };
+  it("returns to interrupted timber work once without digging a stale block", () => {
+    const tree = {
+      ...unknown,
+      targets: () => [{ position: { x: 6, y: 70, z: 0 }, name: "oak_log" }],
+    };
+    const w = startWork("timber", at(0.5), true);
+    expect(nextWork(w, at(4.3), tree)?.kind).toBe("dig");
+    const resumed = workSchema.parse(w);
+    expect(nextWork(resumed, at(31), unknown)).toMatchObject({
+      kind: "move_to",
+      position: { x: 4.5, z: 0.5 },
+      range: 2,
+    });
+    expect(resumed.site).toBeNull();
+    expect(nextWork(resumed, at(31), unknown)).not.toMatchObject({
+      position: { x: 4.5, z: 0.5 },
+    });
+    expect(nextWork(resumed, at(4.3), unknown)?.kind).not.toBe("dig");
+    expect(nextWork(resumed, at(4.3), tree)?.kind).toBe("dig");
+    expect(nextWork(w, at(1024), unknown)).not.toMatchObject({
+      position: { x: 4.5, z: 0.5 },
+    });
+  });
   it("does not turn at 23.83 or stall near the origin after the actual turn", () => {
     const w = workSchema.parse(startWork("explore", at(0.5), true));
     nextWork(w, at(24.33), unknown);

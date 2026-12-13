@@ -317,6 +317,9 @@ function harvest(
     ) > 4.35
   )
     return go({ ...p, y: Math.floor(self.y) }, 2);
+  // If danger interrupts a dig, the tree can be out of observation range
+  // after the encounter. Remember our footing, not permission to dig.
+  if (w.activity === "timber") w.site = floor(self);
   return { kind: "dig", position: p };
 }
 
@@ -366,7 +369,23 @@ export function nextWork(
   }
   if (w.activity === "timber") {
     w.phase = "原木を回収";
-    return logs(v) >= w.targetLogs ? finish(w) : harvest(w, v, map, "log");
+    const interruptedAt = w.site;
+    w.site = null;
+    if (logs(v) >= w.targetLogs) return finish(w);
+    if (interruptedAt) {
+      const distance = horizontal(pos, interruptedAt);
+      // Try the last approach once through normal navigation. Re-observe
+      // before selecting another block, even if the trip fails.
+      if (
+        distance > 12 &&
+        distance <= 48 &&
+        Math.abs(pos.y - interruptedAt.y) <= 4
+      ) {
+        w.phase = "中断した採木地点へ戻る";
+        return go(interruptedAt, 2);
+      }
+    }
+    return harvest(w, v, map, "log");
   }
 
   const table = count(v, "crafting_table") > 0;
@@ -483,6 +502,7 @@ export function recordWork(
   w.attempts++;
   w.lastLogs = logs(after);
   w.lastStone = count(after, "cobblestone");
+  if (confirmed && w.activity === "timber" && op.kind === "dig") w.site = null;
   if (confirmed) w.failedAttempts = 0;
   w.looks = op.kind === "look" ? w.looks + 1 : 0;
   const material =

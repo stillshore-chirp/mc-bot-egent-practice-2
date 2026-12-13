@@ -37,10 +37,6 @@ interface Cell {
   north?: boolean;
 }
 
-function inFixture({ x, y, z }: Vec3): boolean {
-  return Math.abs(x) <= 16 && Math.abs(z) <= 16 && y >= 66 && y <= 77;
-}
-
 // Only registry names and numeric fixture data cross the recording boundary.
 // Never serialize a Bot, an entity, a window, item metadata or a chat event.
 export async function startRecording(
@@ -55,6 +51,18 @@ export async function startRecording(
   journey: () => JourneyEvidence | undefined,
   encounter: () => MobEvidence | undefined = () => undefined,
 ) {
+  const extent =
+    scenario === "mob-skeleton" || scenario === "mob-stray" ? 32 : 16;
+  function inFixture({ x, y, z }: Vec3) {
+    return (
+      x >= -extent &&
+      x < extent + 1 &&
+      z >= -extent &&
+      z < extent + 1 &&
+      y >= 66 &&
+      y <= 77
+    );
+  }
   const username = "View" + randomBytes(5).toString("hex");
   const viewer = mineflayer.createBot({
     host: "127.0.0.1",
@@ -247,7 +255,8 @@ export async function startRecording(
         const trial = journey();
         const danger = encounter();
         const second =
-          danger?.scenario === "mob-crowd"
+          danger &&
+          ["mob-crowd", "mob-depleted", "mob-pair"].includes(danger.scenario)
             ? Object.values(viewer.entities).find(
                 (e) => e.name === "husk" && inFixture(e.position),
               )?.position
@@ -279,6 +288,15 @@ export async function startRecording(
                   placements: 0,
                   blocked: danger.blocked,
                   meals: danger.meals,
+                  ...(danger.encounterStarted
+                    ? {
+                        kills: danger.kills + danger.secondKills,
+                        logs: danger.logs,
+                      }
+                    : {}),
+                  ...(danger.stableMs
+                    ? { safeSeconds: Math.floor(danger.stableMs / 1000) }
+                    : {}),
                   shield: equipment["off-hand"]?.name === "shield",
                   guarding: typeof status === "number" && (status & 3) === 3,
                   secondMob: second && {

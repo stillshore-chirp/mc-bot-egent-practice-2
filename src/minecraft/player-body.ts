@@ -466,6 +466,7 @@ export type PlayerBodyEvent =
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
   readonly guardAgainst?: number;
+  readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
@@ -1442,8 +1443,11 @@ function captureAttackEvidence(
   operation: PlayerOperation,
   active: ActiveOperation,
 ): (() => void) | undefined {
-  if (operation.kind !== "attack") return undefined;
-  const targetId = operation.entityId;
+  const targetId =
+    operation.kind === "attack"
+      ? operation.entityId
+      : active.checks?.rangedContact;
+  if (targetId === undefined) return undefined;
   const onEntityHurt = (target: Entity, source: Entity | undefined): void => {
     if (target.id === targetId && source?.id === bot.entity.id)
       active.targetHitObserved = true;
@@ -1491,7 +1495,8 @@ function operationEvidence(
   active: ActiveOperation,
 ): boolean {
   if (operation.kind === "follow_owner") return false;
-  if (operation.kind === "attack") return active.targetHitObserved === true;
+  if (operation.kind === "attack" || active.checks?.rangedContact !== undefined)
+    return active.targetHitObserved === true;
   if (operation.kind === "collect_item") {
     const collectedItem = active.itemCollectionItem;
     return (
@@ -2559,6 +2564,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     const travelCrossedLife = isTravelOperation && !sameLife;
     const craftCrossedLife = operation.kind === "craft" && !sameLife;
     const confirmed =
+      (active.checks?.rangedContact === undefined || sameLife) &&
       !active.interruptedForAir &&
       (operation.kind !== "window_transfer" ||
         (sameLife &&
@@ -2574,14 +2580,18 @@ export class MineflayerPlayerBody implements PlayerBody {
     const interrupted =
       (controller.signal.aborted && !active.timedOut) || travelCrossedLife;
     const recoveryRequired = !active.actionSettled;
+    const hitId =
+      operation.kind === "attack"
+        ? operation.entityId
+        : active.checks?.rangedContact;
     const observedEffect = confirmed
-      ? operation.kind === "attack" && active.targetHitObserved === true
+      ? hitId !== undefined && active.targetHitObserved === true
         ? {
             type:
               active.targetDiedObserved === true
                 ? ("entity_died" as const)
                 : ("entity_hit" as const),
-            entityId: operation.entityId,
+            entityId: hitId,
           }
         : operation.kind === "collect_item" &&
             active.itemCollectionOutcome === "collected"
@@ -2952,6 +2962,90 @@ export class MineflayerPlayerBody implements PlayerBody {
     active.stallTimer = undefined;
   }
 
+  // Fieldwork only. Charging and committing are separate item actions in
+  // the game. A cancelled use may leave the item charged, never auto-use it.
+  private async useAtContact(
+    bot: Bot,
+    id: number,
+    active: ActiveOperation,
+    signal: AbortSignal,
+  ) {
+    const validate = () => {
+      throwIfAborted(signal);
+      if (
+        !active.checks?.sameContact?.() ||
+        this.getBot() !== bot ||
+        active.startedLifeGeneration !== this.lifeGeneration ||
+        !(bot.health >= 16) ||
+        bot.heldItem?.name !== "crossbow"
+      )
+        throw new Error("Contact changed");
+      const mob = requireReachableEntity(bot, id, 16);
+      if (
+        mob.name !== "creeper" ||
+        mob.position.distanceTo(bot.entity.position) < 3.5
+      )
+        throw new Error("Contact no longer safe");
+      return mob;
+    };
+    const charged = () => {
+      const item = bot.heldItem as {
+        componentMap?: Map<
+          string,
+          { data?: { projectiles?: { itemId: number }[] } }
+        >;
+      } | null;
+      const components = item?.componentMap;
+      if (!components) throw new Error("Unknown item state");
+      if (!components.has("charged_projectiles")) return [];
+      const projectiles = components.get("charged_projectiles")?.data
+        ?.projectiles;
+      if (!Array.isArray(projectiles)) throw new Error("Unknown item contents");
+      return projectiles;
+    };
+    validate();
+    if (!charged().length) {
+      bot.activateItem(false);
+      await waitTicks(28, signal);
+      bot.deactivateItem();
+      for (let i = 0; i < 8 && !charged().length; i++)
+        await waitForPhysicsTick(bot, signal);
+    }
+    const target = validate();
+    await waitForAction(bot.lookAt(entityBodyAimPoint(target), true), signal);
+    await waitForPhysicsTick(bot, signal);
+    const shot = charged();
+    const view = this.safeObserve(bot, true);
+    if (
+      validate() !== target ||
+      shot.length !== 1 ||
+      !Number.isSafeInteger(shot[0]?.itemId) ||
+      shot[0]?.itemId !== bot.registry.itemsByName.arrow?.id ||
+      !view?.perception.nearbyHostiles?.entities.some(
+        (m) =>
+          m.id === id &&
+          m.health !== null &&
+          m.health > 0 &&
+          m.name === "creeper" &&
+          !m.isPlayer,
+      ) ||
+      view.perception.nearbyHostiles.entities.some(
+        (m) => m.id !== id && m.distance <= 16 && m.health !== 0,
+      ) ||
+      Object.values(bot.entities).some(
+        (m) =>
+          m !== bot.entity &&
+          m.type === "player" &&
+          m.position.distanceTo(bot.entity.position) <= 32 &&
+          (!m.username || bot.players[m.username]?.gamemode !== 3),
+      )
+    )
+      throw new Error("No clear contact");
+    requireVisibleEntity(bot, id, 16);
+    bot.activateItem(false);
+    await waitTicks(9, signal);
+  }
+
   private cleanupAction(
     active: ActiveOperation,
     cancelledOrFailed: boolean,
@@ -3115,7 +3209,11 @@ export class MineflayerPlayerBody implements PlayerBody {
   ): Promise<void> {
     this.emit({
       type: "operation_dispatched",
-      ...(operation.kind === "attack" ? { entityId: operation.entityId } : {}),
+      ...(operation.kind === "attack"
+        ? { entityId: operation.entityId }
+        : active.checks?.rangedContact !== undefined
+          ? { entityId: active.checks.rangedContact }
+          : {}),
       at: new Date().toISOString(),
       operationId: active.id,
       operation: operation.kind,
@@ -3282,6 +3380,12 @@ export class MineflayerPlayerBody implements PlayerBody {
       }
       case "use": {
         if (operation.target.kind === "item") {
+          const distant = active.checks?.rangedContact;
+          if (distant !== undefined) {
+            if (operation.target.offHand) throw new Error("Unexpected hand");
+            await this.useAtContact(bot, distant, active, signal);
+            return;
+          }
           const target = active.checks?.guardAgainst;
           if (target !== undefined) {
             const enemy = requireReachableEntity(bot, target, 18);
