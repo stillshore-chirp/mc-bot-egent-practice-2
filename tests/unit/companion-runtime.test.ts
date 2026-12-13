@@ -6949,6 +6949,49 @@ describe("CompanionRuntime", () => {
     expect(store.snapshot().lastOutcome?.status).toBe("successful");
   });
 
+  it("returns to work after a single contact even when the hit leaves a visible live mob", async () => {
+    const { store } = freshStore();
+    const repeated = vi.fn(() => false);
+    const body = Object.assign(new FakeBody(store), {
+      hasRepeatedDamageFrom: repeated,
+    });
+    const target = hostileEntity(17, 2);
+    body.observation = makeObservation({
+      nearbyHostiles: makeNearbyHostiles([target]),
+    });
+    body.executeHandler = async (operation) => ({
+      ...body.result(
+        operation,
+        "single-contact",
+        "successful",
+        body.observation,
+      ),
+      observedEffect: { type: "entity_hit", entityId: target.id },
+    });
+    const runtime = createRuntime(
+      store,
+      body,
+      new FakeAgent([emptyDecision()]),
+    );
+    await runtime.start();
+    await eventually(() => runtime.status().nextWakeAt !== null);
+    store.saveWork(startWork("camp", body.observation, true));
+    body.emit({
+      type: "bot_damaged",
+      at: new Date().toISOString(),
+      source: { kind: "mob", name: "zombie", category: "Hostile mobs" },
+      confidence: "observed",
+    });
+    await eventually(
+      () =>
+        repeated.mock.calls.length > 0 && runtime.status().nextWakeAt !== null,
+    );
+    expect(repeated).toHaveBeenCalledWith(target.id);
+    expect(body.executed).toEqual([{ kind: "attack", entityId: target.id }]);
+    expect(store.work()?.status).toBe("active");
+    expect(store.snapshot().plan).toBeNull();
+  });
+
   it("equips the ranked owned weapon before retaliation and passes the observed hand to the next provider input", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);

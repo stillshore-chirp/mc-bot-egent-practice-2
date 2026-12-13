@@ -29,7 +29,8 @@ struct Journey: Decodable {
   struct Terrain: Decodable {
     let kind: String
     let entered, changed, exposed, bypass, recovered, held: Bool
-    let minAir: Int?
+    let minAir, confirmedDigs: Int?
+    let reopened: Bool?
   }
   let terrain: Terrain?
   let crossed: Int?
@@ -399,6 +400,10 @@ func overlay(_ f: Frame, _ time: Double) {
         state = e.kind == "flood" ? "浸水" : "経路が変化"
         if e.recovered { state = e.kind == "flood" ? "空気量が回復" : "迂回を確認" }
         if e.held { state = "閉塞箇所の手前に滞在" }
+        if e.kind == "sealed", let digs = e.confirmedDigs {
+          if digs > 0 { state = "通路の掘削を確認  " + String(digs) + " 個" }
+          if e.reopened == true { state = e.recovered ? "復旧した通路を通過" : "通路の復旧を確認" }
+        }
       }
       text(state + "　／　地層・天井・手前の壁を省略", 536, 69, 16,
            e.changed && !e.recovered ? orange : paper, true)

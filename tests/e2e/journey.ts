@@ -76,6 +76,9 @@ export class Journey {
   private changesAtResponse = 0;
   private site?: Work["site"];
   private damagePending = false;
+  private lastHit?: number;
+  private responseAt = 0;
+  private followUps = 0;
 
   constructor(
     scenario: Scenario,
@@ -204,6 +207,7 @@ export class Journey {
   }
 
   record(event: PlayerBodyEvent) {
+    this.route?.terrain?.record(event);
     const e = this.evidence;
     const stage = e.milestones.at(-1)?.stage;
     if (event.type === "operation_stalled") e.stalls++;
@@ -226,12 +230,28 @@ export class Journey {
       this.damagePending = true;
     }
     if (event.type === "operation_dispatched" && event.operation === "attack") {
-      if (!this.damagePending || stage !== "nearby")
+      const now = performance.now();
+      const continued =
+        this.threat === "pressure" &&
+        e.damaged >= 2 &&
+        this.lastHit !== undefined &&
+        event.entityId === this.lastHit &&
+        now - this.responseAt <= 1500 &&
+        this.followUps < 10;
+      if ((!this.damagePending && !continued) || stage !== "nearby")
         e.failure ??= "unexpected-response";
+      this.followUps = this.damagePending ? 0 : this.followUps + 1;
+      this.responseAt = now;
+      delete this.lastHit;
       this.damagePending = false;
       e.responses++;
     }
     if (event.type === "operation_completed" && event.status === "successful") {
+      if (
+        event.operation === "attack" &&
+        event.observedEffect?.type === "entity_hit"
+      )
+        this.lastHit = event.observedEffect.entityId;
       if (event.operation === "window_transfer") e.transfers++;
       if (
         event.operation === "place" &&

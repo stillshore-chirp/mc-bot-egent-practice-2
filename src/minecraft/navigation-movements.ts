@@ -56,8 +56,8 @@ export function closedDoorAt(bot: Bot, position: Vec3): Block | null {
   return door?.getProperties().open === false ? door : null;
 }
 
-/** Correct a fresh single-leaf open wood-door waypoint before path assignment. */
-export function correctOpenWoodDoorPath(
+/** Correct a fresh single-leaf open door waypoint before path assignment. */
+export function correctOpenDoorPath(
   bot: Bot,
   result: PartiallyComputedPath,
 ): void {
@@ -85,7 +85,15 @@ export function correctOpenWoodDoorPath(
         new Vec3(Math.floor(node.x), Math.floor(node.y), Math.floor(node.z)),
         false,
       );
-      if (observed === null || !woodenDoorNames.has(observed.name)) continue;
+      if (
+        observed === null ||
+        !(
+          woodenDoorNames.has(observed.name) ||
+          (observed.name === "iron_door" &&
+            observed.getProperties().powered === true)
+        )
+      )
+        continue;
 
       const observedPosition = observed.position;
       const observedProperties = observed.getProperties();
@@ -211,7 +219,15 @@ export class NavigationMovements extends Movements {
     dz: number,
   ): SafeBlock {
     const block = super.getBlock(position, dx, dy, dz);
-    if (!isHandOperableDoor(block.name)) return block;
+    if (
+      !isHandOperableDoor(block.name) &&
+      !(
+        block.name === "iron_door" &&
+        block.getProperties().open === true &&
+        block.getProperties().powered === true
+      )
+    )
+      return block;
     // The pathfinder must plan through both door halves. It interacts only
     // with a closed door; activating an open door would close the passage.
     block.safe = true;

@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { Logger } from "pino";
 
+import { ReturnTrail } from "./return-trail.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import type {
   BodyItemStack,
@@ -10,6 +12,7 @@ import type {
   BodyWindowSnapshot,
 } from "../minecraft/player-body-observation.js";
 import type {
+  FieldActionChecks,
   PlayerBody,
   PlayerBodyEvent,
   PlayerBodyObservation,
@@ -258,6 +261,7 @@ export class CompanionRuntime {
   #activeOwnerReplyGeneration: number | undefined;
   #ownerReplyInterruptedByDamage = false;
   #ownerFollowRequested = false;
+  #returnTrail = new ReturnTrail();
   #damageReflexPending = false;
   #waterRecoveryActive = false;
   #waterRecoveryAttempted = false;
@@ -509,6 +513,7 @@ export class CompanionRuntime {
       this.#logError(error, "Owner stop state could not be read");
     }
     this.#runtimeStopLatched = true;
+    this.#returnTrail = new ReturnTrail();
     this.#body.setWaterRecoveryEnabled?.(false);
     this.#cancelInterleavedOwnerReply("Owner stopped companion");
     this.#pendingOwnerRequest = undefined;
@@ -1670,7 +1675,10 @@ export class CompanionRuntime {
 
       // The model request is complete; later world events are handled after
       // the Body result rather than invalidating an already validated action.
-      if (this.#activeDecision === controller) this.#activeDecision = undefined;
+      // During a damage response keep coalescing routine world updates.
+      // The guard re-observes between inputs and owner wakes still abort it.
+      if (wake.mode !== "damage_reflex" && this.#activeDecision === controller)
+        this.#activeDecision = undefined;
       if (wake.ownerMessage !== undefined) {
         if (refreshAfterDecision) {
           this.#finishOwnerReply(generation);
@@ -1728,20 +1736,35 @@ export class CompanionRuntime {
       await this.#executePlan(
         decision,
         generation,
-        wake.ownerMessage === undefined
-          ? undefined
-          : async () => {
-              this.#finishOwnerReply(generation);
-              const reply = decision.speech?.trim();
-              await this.#speakDecision(
-                reply === undefined || reply.length === 0
-                  ? ownerPlanConfirmed
-                  : reply,
+        wake.mode === "damage_reflex"
+          ? async (fresh, result) => {
+              await this.#guardInterruptedWork(
+                decision,
                 generation,
-                wake.ownerMessageSequence,
-                true,
+                controller.signal,
+                fresh,
+                result,
               );
-            },
+              if (this.#isBodyDispatchAllowed(generation) && !this.#waitTimer)
+                this.#setWakeTimer(
+                  this.#waitFromSnapshot(this.#store.snapshot()),
+                  { reason: "observe again after the damage response" },
+                );
+            }
+          : wake.ownerMessage === undefined
+            ? undefined
+            : async () => {
+                this.#finishOwnerReply(generation);
+                const reply = decision.speech?.trim();
+                await this.#speakDecision(
+                  reply === undefined || reply.length === 0
+                    ? ownerPlanConfirmed
+                    : reply,
+                  generation,
+                  wake.ownerMessageSequence,
+                  true,
+                );
+              },
         wake.mode === "damage_reflex",
         wake.ownerMessage === undefined
           ? undefined
@@ -1858,7 +1881,19 @@ export class CompanionRuntime {
       }
       view = food.observation ?? view;
     }
-    const op = nextWork(work, view, this.#body.worksite());
+    const map = this.#body.worksite();
+    const exploring = work.owner && work.activity === "explore";
+    if (!exploring || work.attempts === 0)
+      this.#returnTrail = new ReturnTrail();
+    let op = nextWork(work, view, map);
+    const trail = this.#returnTrail;
+    if (exploring && work.returning && op?.kind === "move_to") {
+      const recovery = trail.next(view, map);
+      if (recovery) {
+        op = recovery;
+        work.phase = "往路を確認して安全な通路を復旧";
+      }
+    }
     if (!op) {
       this.#store.saveWork(work, { goal: null, plan: null, waitUntil: null });
       const summary =
@@ -1884,13 +1919,54 @@ export class CompanionRuntime {
       plan: null,
       waitUntil: null,
     });
-    const result = await this.#executeLocalAction(
-      op,
-      work.phase,
-      generation,
-      title[work.activity],
-      view,
-    );
+    const stopTracking =
+      exploring && !work.returning && op.kind === "move_to"
+        ? map.trackFootsteps?.((point) => trail.remember(point))
+        : undefined;
+    const unsubscribe =
+      exploring && work.returning && op.kind === "move_to"
+        ? this.#body.onEvent((event) => {
+            if (
+              event.type === "operation_path_updated" &&
+              event.operation === "move_to" &&
+              event.status === "noPath"
+            )
+              trail.blocked = true;
+          })
+        : undefined;
+    let result: EquipmentStepResult;
+    try {
+      const selected = op;
+      const checks: FieldActionChecks | undefined =
+        exploring && selected.kind === "dig"
+          ? {
+              confirmDig: (fresh, current) => {
+                const again = trail.next(fresh, current);
+                return (
+                  this.#isBodyDispatchAllowed(generation) &&
+                  trail === this.#returnTrail &&
+                  fresh.dimension === work.dimension &&
+                  again?.kind === "dig" &&
+                  sameOperation(again, selected)
+                );
+              },
+            }
+          : work.owner && op.kind === "move_to"
+            ? { allowDoorControls: true }
+            : undefined;
+      result = await this.#executeLocalAction(
+        op,
+        work.phase,
+        generation,
+        title[work.activity],
+        view,
+        checks,
+      );
+    } finally {
+      if (exploring && op.kind === "dig") trail.dispatched();
+      stopTracking?.();
+      unsubscribe?.();
+    }
     if (!this.#isBodyDispatchAllowed(generation)) return;
     recordWork(work, op, result.confirmed, view, result.observation ?? view);
     // An owner can adopt the current project during an operation.
@@ -2933,6 +3009,7 @@ export class CompanionRuntime {
     generation: number,
     purpose = "Perform one deterministic food or equipment upkeep step from fresh Body observations.",
     beforeObservation?: PlayerBodyObservation,
+    checks?: FieldActionChecks,
   ): Promise<EquipmentStepResult> {
     if (!this.#isBodyDispatchAllowed(generation))
       return { observation: null, confirmed: false };
@@ -2977,6 +3054,7 @@ export class CompanionRuntime {
         false,
         undefined,
         beforeObservation,
+        checks,
       );
     } catch (error) {
       this.#logError(error, "Local action step failed");
@@ -3168,6 +3246,7 @@ export class CompanionRuntime {
     damageReflex = false,
     onPlanNotConfirmed?: () => void | Promise<void>,
     initialObservation?: PlayerBodyObservation,
+    checks?: FieldActionChecks,
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
     const plannedSteps = decision.plan?.steps ?? [];
@@ -3258,7 +3337,9 @@ export class CompanionRuntime {
         controller,
         promise:
           this.#store.work()?.status === "active" && !damageReflex
-            ? this.#body.execute(operation, controller.signal, true)
+            ? checks
+              ? this.#body.execute(operation, controller.signal, true, checks)
+              : this.#body.execute(operation, controller.signal, true)
             : this.#body.execute(operation, controller.signal),
       };
       this.#activeBody = run;
@@ -3400,6 +3481,12 @@ export class CompanionRuntime {
         this.#agent.recordProgress?.();
       const next = updated.plan?.steps[0];
       if (next === undefined) {
+        if (damageReflex && onPlanConfirmed) {
+          // A plan-complete timer during a guarded contact would cancel
+          // the next observation and restart work while danger persists.
+          await onPlanConfirmed(freshObservation, result);
+          return;
+        }
         if (!this.#maintenanceActionInFlight)
           this.#setWakeTimer(this.#waitFromSnapshot(updated), {
             reason: "current companion plan completed with observed outcomes",
@@ -3413,6 +3500,13 @@ export class CompanionRuntime {
 
   #onBodyEvent(event: PlayerBodyEvent): void {
     if (this.#disposed) return;
+    if (
+      event.type === "bot_death" ||
+      event.type === "bot_respawn" ||
+      event.type === "disconnected" ||
+      event.type === "reconnected"
+    )
+      this.#returnTrail = new ReturnTrail();
     if (
       event.type === "bot_death" ||
       event.type === "bot_death_cause_updated" ||
@@ -3607,6 +3701,113 @@ export class CompanionRuntime {
     this.#scheduleRetry({ reason });
   }
 
+  // Protect the interrupted project during a single, bounded contact.
+  // Never persist an unattended sequence or switch targets on a follow-up.
+  async #guardInterruptedWork(
+    decision: CompanionDecision,
+    generation: number,
+    signal: AbortSignal,
+    view: PlayerBodyObservation,
+    initial: PlayerOperationResult,
+  ) {
+    const operation = initial.operation;
+    if (
+      operation.kind !== "attack" ||
+      !this.#body.hasRepeatedDamageFrom?.(operation.entityId) ||
+      this.#store.work()?.status !== "active"
+    )
+      return;
+    const plan = {
+      purpose: damageReflexPlanPurpose,
+      steps: [
+        {
+          operation,
+          expectedOutcome:
+            "Confirm the continued contact with the same nearby hostile.",
+        },
+      ],
+    };
+    let last = initial;
+    for (let n = 0; n < 10; n++) {
+      if (
+        !view.perception.nearbyHostiles?.entities.some(
+          (e) => e.id === operation.entityId && (e.health ?? 0) > 0,
+        ) ||
+        last.observedEffect?.type !== "entity_hit" ||
+        last.observedEffect.entityId !== operation.entityId ||
+        !canContinueDamageReflexRetaliation(
+          view,
+          view,
+          operation.entityId,
+          this.#ownerUsername,
+          5,
+        )
+      )
+        break;
+      // Avoid sending another input during the previous damage cooldown.
+      const since = Date.now() - Date.parse(last.startedAt);
+      if (!Number.isFinite(since) || since < 0 || since > 1200) break;
+      await delay(Math.max(0, 600 - since), undefined, { signal });
+      if (!this.#isBodyDispatchAllowed(generation)) return;
+      let fresh: PlayerBodyObservation;
+      for (let check = 0; ; check++) {
+        fresh = await this.#body.observe({ closeRange: true });
+        if (
+          !this.#isBodyDispatchAllowed(generation) ||
+          signal.aborted ||
+          this.#store.work()?.status !== "active" ||
+          this.#store.snapshot().plan !== null ||
+          Date.now() - Date.parse(last.startedAt) > 1400 ||
+          !fresh.perception.nearbyHostiles?.entities.some(
+            (e) => e.id === operation.entityId && (e.health ?? 0) > 0,
+          ) ||
+          !canContinueDamageReflexRetaliation(
+            view,
+            fresh,
+            operation.entityId,
+            this.#ownerUsername,
+            5,
+          ) ||
+          fresh.self.inWater ||
+          fresh.self.onFire ||
+          fresh.self.inLava ||
+          fresh.window ||
+          !fresh.self.health
+        )
+          return;
+        // Knockback can briefly move the same mob out of reach. Wait in
+        // place only while it remains observable. Do not give chase.
+        if (
+          canContinueDamageReflexRetaliation(
+            view,
+            fresh,
+            operation.entityId,
+            this.#ownerUsername,
+            2.85,
+          )
+        )
+          break;
+        if (check >= 7) return;
+        await delay(100, undefined, { signal });
+      }
+      this.#store.save({ plan });
+      const next: { result?: PlayerOperationResult } = {};
+      await this.#executePlan(
+        { ...decision, plan },
+        generation,
+        (after, result) => {
+          view = after;
+          next.result = result;
+        },
+        true,
+        undefined,
+        fresh,
+      );
+      if (!next.result) return;
+      last = next.result;
+    }
+  }
+
   #damageReflexDecision(
     snapshot: CompanionSnapshot,
     observation: PlayerBodyObservation,
@@ -3696,6 +3897,7 @@ export class CompanionRuntime {
             this.#ownerUsername,
           ) &&
           Number.isFinite(entity.distance) &&
+          entity.health !== 0 &&
           entity.distance <= damageReflexAttackRange,
       )
       .sort((left, right) => left.distance - right.distance)[0];
@@ -4662,6 +4864,7 @@ function canContinueDamageReflexRetaliation(
   fresh: PlayerBodyObservation,
   targetEntityId: number,
   ownerUsername: string,
+  range = damageReflexAttackRange,
 ): boolean {
   if (!canContinuePlan(after, fresh, undefined)) return false;
   const nearbyHostiles = fresh.perception.nearbyHostiles;
@@ -4670,12 +4873,13 @@ function canContinueDamageReflexRetaliation(
     nearbyHostiles.entities.some(
       (entity) =>
         entity.id === targetEntityId &&
+        entity.health !== 0 &&
         !entity.isPlayer &&
         entity.kind !== "player" &&
         !sameMinecraftIdentity(entity.username ?? entity.name, ownerUsername) &&
         Number.isFinite(entity.distance) &&
         entity.distance >= 0 &&
-        entity.distance <= damageReflexAttackRange,
+        entity.distance <= range,
     )
   );
 }

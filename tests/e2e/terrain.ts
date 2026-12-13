@@ -1,5 +1,10 @@
+import type { PlayerBodyEvent } from "../../src/minecraft/player-body.js";
 import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
+
+const maxDigs = 4;
+const maxMsPerDig = 10_000;
+const maxExcavationMs = maxDigs * maxMsPerDig;
 
 export const ground = ["cave", "ridge", "ravine", "gallery"] as const;
 export const events = [
@@ -99,6 +104,10 @@ export interface TerrainEvidence {
   changed: boolean;
   exposed: boolean;
   bypass: boolean;
+  reopened: boolean;
+  digAttempts: number;
+  confirmedDigs: number;
+  diggingMs: number;
   recovered: boolean;
   minAir: number | null;
   lastAir: number | null;
@@ -116,6 +125,44 @@ export class TerrainTrial {
   private stable = 0;
   private turned = false;
   private returnGate = false;
+  private digging?: { id: string; started: number };
+  record(event: PlayerBodyEvent, now = performance.now()) {
+    const e = this.evidence;
+    if (this.kind !== "sealed" || !e.changed || !e.exposed || e.reopened)
+      return;
+    if (event.type === "operation_dispatched" && event.operation === "dig") {
+      e.digAttempts++;
+      if (e.digAttempts > maxDigs) return;
+      this.digging = { id: event.operationId, started: now };
+    } else if (
+      (event.type === "operation_completed" ||
+        event.type === "operation_failed") &&
+      event.operation === "dig" &&
+      this.digging?.id === event.operationId
+    ) {
+      if (
+        event.type === "operation_completed" &&
+        event.status === "successful"
+      ) {
+        e.confirmedDigs++;
+        e.diggingMs += Math.min(
+          maxMsPerDig,
+          Math.max(0, Math.round(now - this.digging.started)),
+        );
+      }
+      delete this.digging;
+    }
+  }
+  // Only an in-progress timeout check may provisionally pause the clock.
+  // A failed, interrupted or unfinished operation earns no final allowance.
+  excavationMs(observingAt?: number) {
+    if (this.kind !== "sealed") return 0;
+    const pending =
+      this.digging && observingAt !== undefined
+        ? Math.max(0, Math.min(maxMsPerDig, observingAt - this.digging.started))
+        : 0;
+    return Math.min(maxExcavationMs, this.evidence.diggingMs + pending);
+  }
   constructor(readonly kind: Terrain) {
     this.evidence = {
       kind,
@@ -125,6 +172,10 @@ export class TerrainTrial {
       changed: false,
       exposed: false,
       bypass: false,
+      reopened: false,
+      digAttempts: 0,
+      confirmedDigs: 0,
+      diggingMs: 0,
       recovered: false,
       minAir: null,
       lastAir: null,
@@ -199,6 +250,29 @@ export class TerrainTrial {
       if (!match) throw new SmokeError("SERVER_READBACK_MISMATCH");
       air = Number(match[1]);
     }
+    if (
+      this.kind === "sealed" &&
+      this.evidence.changed &&
+      !this.evidence.reopened &&
+      this.evidence.confirmedDigs === maxDigs &&
+      p.x >= 17.2 &&
+      p.x < 18.8 &&
+      p.z >= -3 &&
+      p.z < 4 &&
+      Math.abs(p.y - 65) < 0.45
+    ) {
+      const z = Math.floor(p.z);
+      await requireBlocks(
+        server,
+        [17, 18].flatMap((x) => [
+          `${x} 64 ${z} andesite`,
+          `${x} 65 ${z} air`,
+          `${x} 66 ${z} air`,
+          `${x} 67 ${z} tuff`,
+        ]),
+      );
+      this.evidence.reopened = true;
+    }
     this.sample(p, far, air, performance.now());
   }
 
@@ -257,7 +331,7 @@ export class TerrainTrial {
       this.kind === "flood"
         ? e.exposed && air === 300 && x >= 24 && y < 66
         : this.returnGate &&
-          e.bypass &&
+          (this.kind === "sealed" ? e.reopened : e.bypass) &&
           x < (canyon ? 9 : 17) &&
           y >= (canyon ? 69.8 : 64.8);
     if (clear && e.exposed) {
@@ -292,6 +366,11 @@ export class TerrainTrial {
     if (!e.outbound || !e.inbound || (underground(this.kind) && !e.entered))
       return false;
     if ((this.kind === "ravine" || this.kind === "gallery") && !e.bypass)
+      return false;
+    if (
+      this.kind === "sealed" &&
+      (!e.reopened || e.digAttempts !== maxDigs || e.confirmedDigs !== maxDigs)
+    )
       return false;
     if (e.minimumY < (underground(this.kind) ? 64.5 : 69.5)) return false;
     if (

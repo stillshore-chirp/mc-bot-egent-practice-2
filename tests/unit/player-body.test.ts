@@ -2304,6 +2304,49 @@ describe("player body", () => {
     });
   });
 
+  it("requires two recent attributed hits from the same live entity instance", async () => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    body.onEvent(() => undefined);
+    let zombie = addFakeZombieEntity(fake);
+    const events = fake.bot as unknown as EventEmitter;
+    const hit = (source?: Entity) =>
+      events.emit("entityHurt", fake.bot.entity, source);
+    vi.useFakeTimers();
+    try {
+      hit(zombie);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(false);
+      vi.advanceTimersByTime(4001);
+      hit(zombie);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(false);
+      vi.advanceTimersByTime(1000);
+      hit(zombie);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(true);
+      expect(body.hasRepeatedDamageFrom(3)).toBe(false);
+      vi.advanceTimersByTime(1501);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(false);
+      hit(zombie);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(true);
+      zombie = addFakeZombieEntity(fake);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(false);
+      vi.advanceTimersByTime(1000);
+      hit(zombie);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(false);
+      hit();
+      vi.advanceTimersByTime(1000);
+      hit(zombie);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(false);
+      vi.advanceTimersByTime(1000);
+      hit(zombie);
+      expect(body.hasRepeatedDamageFrom(2)).toBe(true);
+      await body.stop();
+      expect(body.hasRepeatedDamageFrom(2)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports damage without autonomously equipping or attacking nearby hostiles", async () => {
     const fake = makeFakeBot();
     const zombie = addFakeZombieEntity(fake);

@@ -515,13 +515,15 @@ export function summarizeLookSweepView(
     pitchDegrees:
       Math.round(((observation.self.pitch * 180) / Math.PI) * 10) / 10,
     dimension: observation.dimension.slice(0, 80),
-    visibleBlocks: blocks
-      .slice(0, playerBodyLookSweepBlockLimit)
-      .map(({ name, position, distance }) => ({
-        name: name.slice(0, 80),
-        position: { x: position.x, y: position.y, z: position.z },
-        distance,
-      })),
+    // A carpet of nearer floor blocks must not hide every other visible type.
+    visibleBlocks: balancedVisibleBlocks(
+      blocks,
+      playerBodyLookSweepBlockLimit,
+    ).map(({ name, position, distance }) => ({
+      name: name.slice(0, 80),
+      position: { x: position.x, y: position.y, z: position.z },
+      distance,
+    })),
     visibleEntities: entities
       .slice(0, playerBodyLookSweepEntityLimit)
       .map(
@@ -850,7 +852,22 @@ function visibleDroppedItem(
   return { name: item.name, count: item.count };
 }
 
-function entityHealth(entity: Entity): number | null {
+function entityHealth(bot: Bot, entity: Entity): number | null {
+  // Some protocol versions retain living health in tracked metadata. A
+  // dying entity can remain in the client entity map until its animation ends.
+  if (
+    entity.name &&
+    entity.type !== "player" &&
+    entity.username === undefined
+  ) {
+    const index =
+      bot.registry.entitiesByName[entity.name]?.metadataKeys?.indexOf("health");
+    const value =
+      index !== undefined && index >= 0
+        ? (entity as Partial<Entity>).metadata?.[index]
+        : undefined;
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
   return typeof entity.health === "number" && Number.isFinite(entity.health)
     ? entity.health
     : null;
@@ -872,7 +889,7 @@ function bodyVisibleEntity(
     category: bot.registry.entitiesByName[name]?.category ?? null,
     position: positionOf(entity.position, dimension),
     distance,
-    health: entityHealth(entity),
+    health: entityHealth(bot, entity),
     isPlayer: entity.username !== undefined,
     ...(entity.username === undefined ? {} : { username: entity.username }),
     ...(equipment === undefined ? {} : { equipment }),
@@ -1210,9 +1227,19 @@ function visibleBlockCandidates(
       if (searchResults.length < blockCandidateLimit) break;
 
       if (nameCounts.size === 0) break;
-      // Every name in this saturated batch already has sampled candidates.
-      // Search the remaining kinds before using another bounded pass.
-      for (const name of nameCounts.keys()) excludedNames.add(name);
+      // A dense chunk can fill the first pass before the adjacent diagonal
+      // chunk is visited. Keep sparse containers in the next pass while
+      // excluding the common floor and wall types. Deduplication, the
+      // original pass budget, view cone and occlusion checks still apply.
+      for (const [name, count] of nameCounts) {
+        if (
+          pass === 0 &&
+          count < 16 &&
+          (name === "chest" || name === "trapped_chest")
+        )
+          continue;
+        excludedNames.add(name);
+      }
     }
   }
   const blocks: BodyVisibleBlock[] = [];

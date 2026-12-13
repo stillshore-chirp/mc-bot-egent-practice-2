@@ -7,6 +7,7 @@ export interface Worksite {
   // Short range readback of cells in the received chunk, for footing and
   // construction only. Never included in the model's observation.
   cell(point: Point): string | null;
+  trackFootsteps?(remember: (point: Point) => void): () => void;
   // Unoccluded targets in a bounded radius, independent of head direction.
   targets(kind: "log" | "stone"): { position: Point; name: string }[];
 }
@@ -14,6 +15,24 @@ export interface Worksite {
 export function observeWorksite(bot: Bot): Worksite {
   const origin = bot.entity.position.clone();
   return {
+    trackFootsteps(remember) {
+      let previous: Vec3 | undefined;
+      const sample = () => {
+        const p = bot.entity.position.floored();
+        if (previous?.equals(p)) return;
+        previous = p;
+        if (
+          [p, p.offset(0, 1, 0)].every((pos) => {
+            const name = bot.blockAt(pos, false)?.name;
+            return name === "air" || name === "cave_air";
+          })
+        )
+          remember({ x: p.x, y: p.y, z: p.z });
+      };
+      sample();
+      bot.on("move", sample);
+      return () => bot.removeListener("move", sample);
+    },
     cell({ x, y, z }) {
       const p = new Vec3(x, y, z);
       return p.distanceTo(origin) <= 8 ? (bot.blockAt(p)?.name ?? null) : null;

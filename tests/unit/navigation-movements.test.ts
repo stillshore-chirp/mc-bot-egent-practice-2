@@ -1,3 +1,4 @@
+import { passage, openPassage } from "../../src/minecraft/door-passage.js";
 import { createRequire } from "node:module";
 import type { Bot } from "mineflayer";
 import type { Block } from "prismarine-block";
@@ -5,7 +6,7 @@ import type { Move } from "mineflayer-pathfinder";
 import { describe, expect, it } from "vitest";
 import { Vec3 } from "vec3";
 import {
-  correctOpenWoodDoorPath,
+  correctOpenDoorPath,
   NavigationMovements,
 } from "../../src/minecraft/navigation-movements.js";
 
@@ -214,7 +215,7 @@ describe("companion pathfinder movements", () => {
             path: [node],
           };
 
-          correctOpenWoodDoorPath(fixture.bot, result);
+          correctOpenDoorPath(fixture.bot, result);
 
           const halfWidth = fixture.bot.entity.width / 2;
           expect(node.y).toBe(fixture.lower.position.y);
@@ -251,10 +252,10 @@ describe("companion pathfinder movements", () => {
     expect(corrected).toBe(96);
   });
 
-  it("leaves closed, iron, incomplete, mismatched, and action paths unchanged", () => {
+  it("leaves closed, unpowered iron, incomplete, mismatched, and action paths unchanged", () => {
     const closed = makeDoorFixture("oak_door", { open: false });
     const closedNode = makePathNode(postprocessedDoorTop(closed.lower));
-    correctOpenWoodDoorPath(closed.bot, {
+    correctOpenDoorPath(closed.bot, {
       status: "success",
       cost: 1,
       time: 1,
@@ -266,7 +267,7 @@ describe("companion pathfinder movements", () => {
 
     const iron = makeDoorFixture("iron_door");
     const ironNode = makePathNode(postprocessedDoorTop(iron.lower));
-    correctOpenWoodDoorPath(iron.bot, {
+    correctOpenDoorPath(iron.bot, {
       status: "success",
       cost: 1,
       time: 1,
@@ -278,7 +279,7 @@ describe("companion pathfinder movements", () => {
 
     const incomplete = makeDoorFixture("oak_door", { includeUpper: false });
     const incompleteNode = makePathNode(postprocessedDoorTop(incomplete.lower));
-    correctOpenWoodDoorPath(incomplete.bot, {
+    correctOpenDoorPath(incomplete.bot, {
       status: "success",
       cost: 1,
       time: 1,
@@ -292,7 +293,7 @@ describe("companion pathfinder movements", () => {
       upperFacing: "south",
     });
     const mismatchedNode = makePathNode(postprocessedDoorTop(mismatched.lower));
-    correctOpenWoodDoorPath(mismatched.bot, {
+    correctOpenDoorPath(mismatched.bot, {
       status: "success",
       cost: 1,
       time: 1,
@@ -305,7 +306,7 @@ describe("companion pathfinder movements", () => {
     const action = makeDoorFixture("oak_door");
     const actionNode = makePathNode(postprocessedDoorTop(action.lower));
     actionNode.toPlace.push(makePathNode(new Vec3(0, 0, 0)));
-    correctOpenWoodDoorPath(action.bot, {
+    correctOpenDoorPath(action.bot, {
       status: "success",
       cost: 1,
       time: 1,
@@ -323,7 +324,7 @@ describe("companion pathfinder movements", () => {
     fixture.upper.shapes = [[0, 0, 0, 0.4, 1, 1]];
     const node = makePathNode(postprocessedDoorTop(fixture.lower));
 
-    correctOpenWoodDoorPath(fixture.bot, {
+    correctOpenDoorPath(fixture.bot, {
       status: "success",
       cost: 1,
       time: 1,
@@ -333,5 +334,128 @@ describe("companion pathfinder movements", () => {
     });
 
     expect(node.y).toBe(fixture.lower.position.y + 1);
+  });
+});
+
+describe("powered passage", () => {
+  const from = new Vec3(0.5, 64, 0.5);
+  const goal = new Vec3(8, 64, 0);
+  const door = new Vec3(3, 64, 0);
+  function room() {
+    const blocks = new Map<string, Block>();
+    function put(
+      position: Vec3,
+      name: string,
+      properties: Record<string, string | boolean> = {},
+    ) {
+      const block = blockFactory.fromProperties(name, properties, 0);
+      block.position = position;
+      blocks.set(blockKey(position), block);
+    }
+    const read = (p: Vec3) => blocks.get(blockKey(p)) ?? null;
+    for (const y of [0, 1]) {
+      put(door.offset(0, y, 0), "iron_door", {
+        facing: "east",
+        half: y ? "upper" : "lower",
+        open: false,
+        hinge: "left",
+        powered: false,
+      });
+      put(door.offset(0, y, 1), "stone");
+    }
+    for (let x = 0; x < 4; x++)
+      for (let z = 0; z < 2; z++) put(new Vec3(x, 63, z), "stone");
+    const lever = () =>
+      put(door.offset(-1, 1, 1), "lever", {
+        face: "wall",
+        powered: false,
+        facing: "west",
+      });
+    return { read, put, lever };
+  }
+
+  it("corrects the waypoint only for a consistent, powered open iron door", () => {
+    const fixture = makeDoorFixture("iron_door", { powered: true });
+    const node = makePathNode(postprocessedDoorTop(fixture.lower));
+    correctOpenDoorPath(fixture.bot, {
+      status: "success",
+      cost: 1,
+      time: 1,
+      visitedNodes: 1,
+      generatedNodes: 1,
+      path: [node],
+    });
+    expect(node.y).toBe(fixture.lower.position.y);
+  });
+  it("rejects unrelated, mismatched, missing and ambiguous inputs", () => {
+    const { put, read, lever } = room();
+    expect(passage(read, from, goal)).toBeUndefined();
+    put(door.offset(-1, 1, 1), "lever", {
+      face: "wall",
+      powered: false,
+      facing: "north",
+    });
+    expect(passage(read, from, goal)).toBeUndefined();
+    lever();
+    expect(passage(read, from, goal)?.device.name).toBe("lever");
+    expect(passage(read, from, new Vec3(1, 64, 0))).toBeUndefined();
+    put(door.offset(-1, 0, 0), "stone_pressure_plate", { powered: false });
+    expect(passage(read, from, goal)).toBeUndefined();
+    put(door.offset(-1, 1, 1), "air");
+    expect(passage(read, from, goal)?.device.name).toBe("stone_pressure_plate");
+    put(door.offset(0, 1, 0), "air");
+    expect(passage(read, from, goal)).toBeUndefined();
+  });
+  it("requires a short continuous connection without side branches", () => {
+    const { put, read } = room();
+    const wire = {
+      east: "side",
+      west: "side",
+      north: "none",
+      south: "none",
+      power: "0",
+    };
+    put(new Vec3(0, 64, 1), "lever", {
+      face: "floor",
+      facing: "east",
+      powered: false,
+    });
+    put(new Vec3(2, 64, 1), "redstone_wire", wire);
+    expect(passage(read, from, goal)).toBeUndefined();
+    put(new Vec3(1, 64, 1), "redstone_wire", wire);
+    expect(passage(read, from, goal)?.device.name).toBe("lever");
+    put(new Vec3(1, 64, 1), "redstone_wire", { ...wire, north: "side" });
+    expect(passage(read, from, goal)).toBeUndefined();
+  });
+  it("stops before interacting if cancelled on approach or if the input changed", async () => {
+    for (const cancel of [true, false]) {
+      const { put, read, lever } = room();
+      lever();
+      const controller = new AbortController();
+      const bot = {
+        entity: { position: from.clone() },
+        blockAt: read,
+        pathfinder: {
+          goto: () => {
+            bot.entity.position = new Vec3(2.5, 64, 0.5);
+            if (cancel) controller.abort();
+            else put(door.offset(-1, 1, 1), "air");
+          },
+        },
+      };
+      let activated = false;
+      const attempt = openPassage(
+        bot as unknown as Bot,
+        goal,
+        controller.signal,
+        (_block, _face, check) => {
+          if (!check()) throw new Error("changed");
+          activated = true;
+          return Promise.resolve();
+        },
+      );
+      await expect(attempt).rejects.toThrow();
+      expect(activated).toBe(false);
+    }
   });
 });

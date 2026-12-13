@@ -41,6 +41,7 @@ import {
   queryPlayerKnowledge,
   type PlayerKnowledge,
 } from "./player-body-knowledge.js";
+import { openPassage } from "./door-passage.js";
 import { isHandOperableDoor } from "./navigation-movements.js";
 
 export {
@@ -418,12 +419,14 @@ export type PlayerBodyEvent =
     }
   | {
       readonly type: "operation_dispatched";
+      readonly entityId?: number;
       readonly at: string;
       readonly operationId: string;
       readonly operation: PlayerOperationName;
     }
   | {
       readonly type: "operation_completed";
+      readonly observedEffect?: PlayerOperationResult["observedEffect"];
       readonly at: string;
       readonly operationId: string;
       readonly operation: PlayerOperationName;
@@ -459,8 +462,15 @@ export type PlayerBodyEvent =
       readonly detail: string;
     };
 
+// Local fieldwork permissions and revalidation never enter the model schema.
+export interface FieldActionChecks {
+  readonly allowDoorControls?: boolean;
+  readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
+}
+
 export interface PlayerBody {
   worksite?(): Worksite;
+  hasRepeatedDamageFrom?(entityId: number): boolean;
   observe(
     options?: PlayerBodyObservationOptions,
   ): Promise<PlayerBodyObservation>;
@@ -468,6 +478,7 @@ export interface PlayerBody {
     operation: PlayerOperation,
     signal?: AbortSignal,
     closeRange?: boolean,
+    checks?: FieldActionChecks,
   ): Promise<PlayerOperationResult>;
   stop(): Promise<void>;
   stopActiveOperation?(): Promise<void>;
@@ -478,6 +489,7 @@ export interface PlayerBody {
 
 interface ActiveOperation {
   closeRange?: boolean;
+  checks?: FieldActionChecks;
   readonly id: string;
   readonly operation: PlayerOperation;
   readonly controller: AbortController;
@@ -2007,6 +2019,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         readonly bot: Bot;
         readonly observedAtMs: number;
         readonly source: PlayerBodyDamageSource | null;
+        contact?: { entity: WeakRef<Entity>; repeated: boolean };
       }
     | undefined;
   private pendingDeathNotice:
@@ -2077,6 +2090,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     rawOperation: PlayerOperation,
     signal?: AbortSignal,
     closeRange = false,
+    checks?: FieldActionChecks,
   ): Promise<PlayerOperationResult> {
     const operation = playerOperationSchema.parse(rawOperation);
     const requestedAt = new Date().toISOString();
@@ -2162,6 +2176,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       }
       active ??= this.makeActive(operation, bot, controller);
       active.closeRange = closeRange;
+      if (checks) active.checks = checks;
       this.active = active;
       this.pendingOperationAdmissions.delete(admissionController);
       this.emit({
@@ -2275,7 +2290,24 @@ export class MineflayerPlayerBody implements PlayerBody {
     else this.detachWater(this.boundBot);
   }
 
+  // Keep attribution local to this connection. A reused entity number, a
+  // different source or an unattributed hit cannot establish continuity.
+  public hasRepeatedDamageFrom(entityId: number): boolean {
+    const damage = this.lastBotDamage;
+    if (!damage?.contact?.repeated || this.boundBot !== damage.bot)
+      return false;
+    const source = damage.contact.entity.deref();
+    const age = Date.now() - damage.observedAtMs;
+    return (
+      age >= 0 &&
+      age <= 1500 &&
+      source !== undefined &&
+      damage.bot.entities[entityId] === source
+    );
+  }
+
   public async stop(): Promise<void> {
+    if (this.lastBotDamage) delete this.lastBotDamage.contact;
     this.setWaterRecoveryEnabled(false);
     await this.stopActiveOperation();
     try {
@@ -2626,6 +2658,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     } else {
       this.emit({
         type: "operation_completed",
+        ...(observedEffect ? { observedEffect } : {}),
         at: completedAt,
         operationId: active.id,
         operation: operation.kind,
@@ -3035,6 +3068,7 @@ export class MineflayerPlayerBody implements PlayerBody {
   ): Promise<void> {
     this.emit({
       type: "operation_dispatched",
+      ...(operation.kind === "attack" ? { entityId: operation.entityId } : {}),
       at: new Date().toISOString(),
       operationId: active.id,
       operation: operation.kind,
@@ -3107,6 +3141,25 @@ export class MineflayerPlayerBody implements PlayerBody {
               !isAbortSignalAborted(signal) &&
               latestPathUpdateStatus === "noPath"
             ) {
+              if (
+                operation.kind === "move_to" &&
+                active.checks?.allowDoorControls &&
+                (await openPassage(bot, target, signal, (block, face, check) =>
+                  activateBlockCancellable(
+                    bot,
+                    block,
+                    signal,
+                    undefined,
+                    face,
+                    check,
+                  ),
+                ))
+              ) {
+                throwIfAborted(signal);
+                latestPathUpdateStatus = undefined;
+                await bot.pathfinder.goto(goal);
+                return;
+              }
               const noPath = new Error("No path to the goal!");
               if (operation.kind === "move_relative") noPath.name = "NoPath";
               throw noPath;
@@ -3242,6 +3295,11 @@ export class MineflayerPlayerBody implements PlayerBody {
         const block = requireReachableBlock(bot, operation.position);
         if (this.getBot() !== bot)
           throw new Error("Minecraft bot changed before digging");
+        if (active.checks?.confirmDig) {
+          const fresh = this.safeObserve(bot, true);
+          if (!fresh || !active.checks.confirmDig(fresh, observeWorksite(bot)))
+            throw new Error("Return passage changed before digging");
+        }
         throwIfAborted(signal);
         await bot.dig(block);
         return;
@@ -4062,10 +4120,20 @@ export class MineflayerPlayerBody implements PlayerBody {
       if (this.boundBot !== bot || target.id !== bot.entity.id) return;
       const at = new Date().toISOString();
       const observedSource = damageSource(bot, source);
+      const previous = this.lastBotDamage;
+      const observedAtMs = Date.now();
+      const repeated =
+        previous?.bot === bot &&
+        previous.contact?.entity.deref() === source &&
+        observedAtMs > previous.observedAtMs &&
+        observedAtMs - previous.observedAtMs <= 4000;
       this.lastBotDamage = {
         bot,
-        observedAtMs: Date.now(),
+        observedAtMs,
         source: observedSource,
+        ...(source && source.type !== "player" && source.username === undefined
+          ? { contact: { entity: new WeakRef(source), repeated } }
+          : {}),
       };
       this.emit({
         type: "bot_damaged",
@@ -4551,6 +4619,8 @@ async function activateBlockCancellable(
   block: Block,
   signal: AbortSignal,
   markPacketSent?: () => void,
+  directionNumber = 1,
+  recheck?: () => boolean,
 ): Promise<void> {
   await waitForAction(
     bot.lookAt(block.position.offset(0.5, 0.5, 0.5), false),
@@ -4558,7 +4628,8 @@ async function activateBlockCancellable(
   );
   throwIfAborted(signal);
   const client = bot._client as unknown as PacketClient;
-  const directionNumber = 1;
+  if (recheck && !recheck())
+    throw new Error("Door control changed before interaction");
   const cursor = new Vec3(0.5, 0.5, 0.5);
   const writePacket = (packet: unknown): void => {
     client.write("block_place", packet);
