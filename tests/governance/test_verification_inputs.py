@@ -103,8 +103,10 @@ def test_behavior_memory_e2e_guide_selects_product_gate() -> None:
         "docs/observation-examples/circuit.webp",
         "docs/observation-examples/defense.webp",
         "docs/observation-examples/recovery.webp",
+        "docs/observation-examples/refuge.webp",
         "docs/observation-examples/return.webp",
         "docs/observation-examples/supplies.webp",
+        "docs/observation-examples/victory.webp",
         "docs/observation-examples/workshop.webp",
     ),
 )

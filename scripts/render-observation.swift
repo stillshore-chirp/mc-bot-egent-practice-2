@@ -37,7 +37,7 @@ struct Journey: Decodable {
   let task, failure: String?
   let damaged, placements: Int
   let mob, secondMob: Location?
-  let blocked, meals: Int?
+  let blocked, meals, kills, logs, safeSeconds: Int?
   let shield, guarding: Bool?
 }
 struct Frame: Decodable {
@@ -376,6 +376,10 @@ let labels = [
   "route-airlock": "木扉の先に感圧式の鉄扉", "route-stream": "川と橋を越えてシラカバへ",
   "route-contact": "木扉の先で敵と遭遇", "route-return": "夜の探索と同じ扉からの帰還",
   "pressure": "屋内から作業場へ　／　通常体力の敵",
+  "mob-skeleton": "スケルトン　／　採木を中断", "mob-stray": "ストレイ　／　採木を中断",
+  "mob-plains": "クリーパー　／　平地での回復",
+  "mob-fuse": "クリーパー　／　浅瀬での回復", "mob-pair": "ゾンビとハスク　／　同時出現",
+  "mob-depleted": "物資不足　／　2体から離脱", "mob-ravine": "深い溝　／　遮蔽物へ移動",
   "mob-archer": "スケルトン　／　防御と遮蔽", "mob-craft": "ストレイ　／　盾を作成",
   "mob-stop": "防御中の停止と解除", "mob-zombie": "ゾンビ　／　盾と持ち替え",
   "mob-spider": "クモ　／　採木を再開", "mob-wall": "壁越しの敵　／　採木を継続",
@@ -394,6 +398,8 @@ func overlay(_ f: Frame, _ time: Double) {
   text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
   if let j = f.journey {
     let stage = [
+      "engaged": "交戦中", "oneLeft": "1体を撃破　残り1体", "cleared": "全対象の討伐を確認",
+      "sheltering": "安全な距離を維持", "safe": "8秒間の生存を確認",
       "working": "採木中", "contact": "周囲を確認", "guard": "防御を試行", "blocked": "防御量の増加を確認",
       "covered": "遮蔽物の裏に移動", "retreated": "距離を確保", "fed": "食事を確認",
       "recovered": "体力が回復", "waiting": "再接近せず待機", "stopped": "停止を確認",
@@ -427,7 +433,14 @@ func overlay(_ f: Frame, _ time: Double) {
       let guardState = j.guarding == true ? "盾を使用中" : j.shield == true ? "盾を装備" : "盾なし"
       let amount = String(format: "%.1f", Double(blocked) / 10)
       let info = guardState + "　防御量 " + amount + "　被害 " + String(j.damaged) + " 回　食事 " + String(j.meals ?? 0) + " 回"
-      text(info, 536, 69, 17, j.guarding == true ? orange : paper, true)
+      if let kills = j.kills, let logs = j.logs {
+        let action = j.safeSeconds.map { "離脱後 " + String($0) + " 秒" }
+          ?? (j.shield == true ? guardState + "  " + amount : "食事 " + String(j.meals ?? 0) + " 回")
+        let totals = "討伐 " + String(kills) + " 体　原木 " + String(logs) + " / 4"
+        text(action + "　／　" + totals, 536, 69, 17, j.guarding == true ? orange : paper, true)
+      } else {
+        text(info, 536, 69, 17, j.guarding == true ? orange : paper, true)
+      }
     } else if let crossed = j.crossed {
       let status = "扉の開放  " + String(doors.values.filter { $0 }.count) + " / " + String(doors.count)
       text(status + "　通過確認  " + String(crossed) + " 回　／　屋根・前壁を省略", 536, 69, 16, paper, true)

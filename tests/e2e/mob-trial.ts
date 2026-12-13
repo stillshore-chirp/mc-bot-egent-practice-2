@@ -14,7 +14,16 @@ import {
   SmokeError,
 } from "./server-checks.js";
 
+import {
+  encounters,
+  finishTrials,
+  refugeTrials,
+  encounterPassed,
+  verifyEncounter,
+} from "./work-encounters.js";
+
 export const mobTrials = {
+  ...encounters,
   "mob-archer": "skeleton",
   "mob-craft": "stray",
   "mob-stop": "skeleton",
@@ -31,6 +40,8 @@ export type MobScenario = keyof typeof mobTrials;
 export function selectMobs(name: string | undefined) {
   const cases = Object.keys(mobTrials) as MobScenario[];
   if (name === "mobs") return cases;
+  if (name === "mobs-finish") return finishTrials;
+  if (name === "mobs-refuge") return refugeTrials;
   if (name === "mobs-distance")
     return cases.filter((s) =>
       ["mob-archer", "mob-craft", "mob-stop"].includes(s),
@@ -62,6 +73,15 @@ export function mobEvidence(scenario: MobScenario) {
     damaged: 0,
     deaths: 0,
     kills: 0,
+    secondKills: 0,
+    secondHits: 0,
+    digAfterClear: false,
+    logsAtClear: 0,
+    survivors: 0,
+    stableMs: 0,
+    present: 0,
+    healthAtContact: 0,
+    encounterStarted: false,
     raised: 0,
     released: 0,
     blocked: 0,
@@ -102,6 +122,14 @@ export function mobPassed(e: MobEvidence) {
   const away = e.movement > 0 && e.maxRetreat >= 4;
   const hurt = away && e.damaged > 0 && e.damageScore > 0 && e.minHealth <= 10;
   switch (e.scenario) {
+    case "mob-skeleton":
+    case "mob-stray":
+    case "mob-fuse":
+    case "mob-plains":
+    case "mob-pair":
+    case "mob-depleted":
+    case "mob-ravine":
+      return encounterPassed(e);
     case "mob-archer":
     case "mob-craft":
       return (
@@ -219,6 +247,20 @@ export async function verifyMob(
     await command(`scoreboard objectives add ${name} ${kind}`);
     await command(`scoreboard players set ${player} ${name} 0`);
     if ((await readScore(server, player, name)) !== 0) fail("score-setup");
+  }
+  if (Object.hasOwn(encounters, s)) {
+    await verifyEncounter(
+      e,
+      body,
+      server,
+      player,
+      owner,
+      database,
+      unexpected,
+      { command, count, test, value, mark, fail },
+    );
+    if (!mobPassed(e)) fail("unverified-encounter");
+    return;
   }
   if (ranged) await command("fill 2 70 2 10 73 2 stone");
   if (hasShield) await command(`give ${player} shield`);

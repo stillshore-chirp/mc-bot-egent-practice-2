@@ -247,7 +247,8 @@ export async function startRecording(
         const trial = journey();
         const danger = encounter();
         const second =
-          danger?.scenario === "mob-crowd"
+          danger &&
+          ["mob-crowd", "mob-depleted", "mob-pair"].includes(danger.scenario)
             ? Object.values(viewer.entities).find(
                 (e) => e.name === "husk" && inFixture(e.position),
               )?.position
@@ -279,6 +280,15 @@ export async function startRecording(
                   placements: 0,
                   blocked: danger.blocked,
                   meals: danger.meals,
+                  ...(danger.encounterStarted
+                    ? {
+                        kills: danger.kills + danger.secondKills,
+                        logs: danger.logs,
+                      }
+                    : {}),
+                  ...(danger.stableMs
+                    ? { safeSeconds: Math.floor(danger.stableMs / 1000) }
+                    : {}),
                   shield: equipment["off-hand"]?.name === "shield",
                   guarding: typeof status === "number" && (status & 3) === 3,
                   secondMob: second && {
