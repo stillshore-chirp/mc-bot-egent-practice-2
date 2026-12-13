@@ -123,6 +123,7 @@ export async function startRecording(
     const fd = openSync(path, "wx", 0o600);
     file = fd;
     process.stderr.write(`Observation: ${path}\n`);
+    const terrain = scenario.startsWith("terrain-");
     const changes: Cell[] = [];
     const controls = new Set([
       "oak_door",
@@ -151,15 +152,44 @@ export async function startRecording(
       }
       changes.push(cell);
     }
-    for (let x = -16; x <= (scenario === "route-return" ? 36 : 16); x++)
+    for (
+      let x = -16;
+      x <= (scenario === "route-return" || terrain ? 36 : 16);
+      x++
+    )
       for (let z = -16; z <= 16; z++)
-        for (let y = 66; y <= 77; y++) {
+        for (let y = terrain ? 63 : 66; y <= 77; y++) {
           const block = viewer.blockAt(new Vec3(x, y, z), false);
-          if (block && block.name !== "air") record(block);
+          if (
+            block &&
+            block.name !== "air" &&
+            (!terrain ||
+              !["deepslate", "stone"].includes(block.name) ||
+              (block.name === "stone" && y === 69) ||
+              (block.name === "deepslate" &&
+                z === -4 &&
+                ["air", "tuff"].includes(
+                  viewer.blockAt(new Vec3(x, y, -3), false)?.name ?? "",
+                )) ||
+              (block.name === "deepslate" &&
+                y === 63 &&
+                x >= 9 &&
+                x <= 11 &&
+                ["terrain-washout", "terrain-late", "terrain-ravine"].includes(
+                  scenario,
+                )))
+          )
+            record(block);
         }
     viewer.on("blockUpdate", (before, after) => {
       if (
-        inFixture(after.position) &&
+        (inFixture(after.position) ||
+          (terrain &&
+            after.position.x >= -16 &&
+            after.position.x < 37 &&
+            Math.abs(after.position.z) <= 16 &&
+            after.position.y >= 63 &&
+            after.position.y <= 77)) &&
         (before?.name !== after.name ||
           (controls.has(after.name) && before.stateId !== after.stateId))
       )
@@ -228,6 +258,7 @@ export async function startRecording(
             journey: trial && {
               stage: trial.milestones.at(-1)?.stage ?? "preparing",
               task: trial.route?.config.task,
+              terrain: trial.route?.terrain,
               crossed: trial.route?.passages.filter((p) => p.crossed).length,
               failure: trial.failure,
               damaged: trial.damaged,

@@ -1,3 +1,9 @@
+import {
+  startWork,
+  recordWork,
+  nextWork,
+  workSchema,
+} from "../../src/player/fieldwork.js";
 import { InferenceBlocked } from "../../src/player/inference-budget.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7574,4 +7580,63 @@ it("respects the durable owner stop when arming water recovery", async () => {
   expect(setWaterRecoveryEnabled).toHaveBeenLastCalledWith(false);
   await runtime.shutdown();
   expect(store.snapshot().stopped).toBe(true);
+});
+
+describe("exploration across terrain", () => {
+  function at(x: number, y = 70, z = 0.5) {
+    const v = makeObservation();
+    return {
+      ...v,
+      self: { ...v.self, position: { x, y, z, dimension: v.dimension } },
+    };
+  }
+  const unknown = { cell: () => null, targets: () => [] };
+  it("does not turn at 23.83 or stall near the origin after the actual turn", () => {
+    const w = workSchema.parse(startWork("explore", at(0.5), true));
+    nextWork(w, at(24.33), unknown);
+    expect(w.returning).toBe(false);
+    expect(nextWork(w, at(24.5), unknown)).toMatchObject({
+      position: { x: 0.5, z: 0.5 },
+      range: 1,
+    });
+    expect(w.returning).toBe(true);
+    expect(nextWork(w, at(2.5, 70, 0.54), unknown)).toBeNull();
+    expect(w.status).toBe("complete");
+  });
+  it("counts only movement toward the active leg and preserves the idle bound", () => {
+    const w = startWork("explore", at(-0.3), true);
+    const move = nextWork(w, at(-25), unknown);
+    if (!move) throw Error("missing return");
+    expect(move).toMatchObject({ position: { x: -0.5 } });
+    recordWork(w, move, true, at(-25), at(-19));
+    expect([w.changes, w.idle]).toEqual([1, 0]);
+    recordWork(w, move, true, at(-19), at(-24));
+    expect([w.changes, w.idle]).toEqual([1, 1]);
+    for (let i = 0; i < 11; i++) recordWork(w, move, true, at(-24), at(-24));
+    expect(nextWork(w, at(-24), unknown)).toBeNull();
+    expect(w.status).toBe("blocked");
+  });
+
+  it.each([3, -3])("aims at the supported level on a slope (%i)", (dy) => {
+    const v = at(0.5);
+    const terrain = {
+      ...unknown,
+      cell: ({ y }: { y: number }) => (y < 70 + dy ? "stone" : "cave_air"),
+    };
+    expect(nextWork(startWork("explore", v, true), v, terrain)).toMatchObject({
+      position: { x: 6.5, y: 70 + dy },
+      range: 1,
+    });
+  });
+  it("keeps the normal navigation target when headroom or support is unknown", () => {
+    const v = at(0.5);
+    const terrain = {
+      ...unknown,
+      cell: ({ y }: { y: number }) =>
+        y === 71 ? "stone" : y === 72 ? "air" : null,
+    };
+    expect(nextWork(startWork("explore", v, true), v, terrain)).toEqual(
+      nextWork(startWork("explore", v, true), v, unknown),
+    );
+  });
 });
