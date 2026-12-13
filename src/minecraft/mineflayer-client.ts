@@ -440,6 +440,16 @@ export class MineflayerClient {
         void (async () => {
           if (sendsPlayerLoadedPacket) await bot.waitForChunksToLoad();
           if (!isCurrentSpawn(generation)) return;
+          // On Paper 1.21.11, touching a full block with the default double
+          // half-width causes repeated position corrections at a water edge.
+          // Match the float-sized player; never shrink a custom collision box.
+          const physics = bot.physics as
+            | (Bot["physics"] & {
+                playerHalfWidth?: number;
+              })
+            | undefined;
+          if (bot.version === "1.21.11" && physics?.playerHalfWidth === 0.3)
+            physics.playerHalfWidth = Math.fround(0.3);
           // Pathfinder is injected after the bot registry is prepared. Apply
           // the companion's safe walk policy before admitting body actions on
           // every spawn, including respawns and newly connected Bot instances.

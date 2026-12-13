@@ -5176,3 +5176,107 @@ describe("player body", () => {
 function potionItem(): { type: number } {
   return { type: 1 };
 }
+
+describe("water recovery inputs", () => {
+  function swimming() {
+    const { bot, blocks } = makeFakeBot();
+    const controls = new Map<string, boolean>();
+    bot.setControlState = (key, value) => {
+      controls.set(key, value);
+    };
+    Object.assign(bot.entity, {
+      position: new Vec3(0.5, 64, 0.5),
+      velocity: new Vec3(0, 0, 0),
+      isInWater: true,
+      onGround: false,
+      yaw: 0,
+    });
+    const cell = (x: number, y: number, name: string) =>
+      blocks.set(`${x},${y},0`, makeBlock(name, 1, new Vec3(x, y, 0)));
+    cell(0, 64, "water");
+    cell(1, 64, "water");
+    cell(2, 64, "grass_block");
+    let oxygen: number | null = null;
+    const body = new MineflayerPlayerBody(
+      () => bot,
+      undefined,
+      () => oxygen,
+    );
+    body.attach(bot);
+    function tick(air: number | null) {
+      oxygen = air;
+      (bot as unknown as EventEmitter).emit("physicsTick");
+    }
+    return { bot, body, cell, tick, controls };
+  }
+
+  it("interrupts a moving input without crediting it for the recovery", async () => {
+    const { bot, body, controls, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    const move = body.execute({
+      kind: "control",
+      controls: { forward: true },
+      ticks: 40,
+    });
+    await vi.waitFor(() => expect(controls.get("forward")).toBe(true));
+    bot.entity.position.z += 0.4;
+    tick(4);
+    expect((await move).status).toBe("interrupted");
+    tick(5);
+    expect(controls.get("jump")).toBe(true);
+    await body.stop();
+    expect(bot.listenerCount("physicsTick")).toBe(0);
+  });
+
+  it("arms only with known low air and keeps floating after breathing returns", async () => {
+    const { body, tick, controls, bot } = swimming();
+    tick(3);
+    body.setWaterRecoveryEnabled(true);
+    tick(null);
+    tick(6);
+    expect(controls.size).toBe(0);
+    tick(5);
+    expect(controls.get("jump")).toBe(true);
+    expect(controls.get("right")).toBe(true);
+    const deferred = await body.execute({
+      kind: "control",
+      controls: { forward: true },
+      ticks: 1,
+    });
+    expect(deferred.status).toBe("interrupted");
+    for (let i = 0; i < 170; i++) tick(20);
+    expect(controls.get("right")).toBe(false);
+    expect(controls.get("jump")).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: true });
+    tick(20);
+    expect([...controls.values()].some(Boolean)).toBe(false);
+    Object.assign(bot.entity, { isInWater: true, onGround: false });
+    tick(3);
+    expect(controls.get("jump")).toBe(true);
+    body.setWaterRecoveryEnabled(false);
+    tick(1);
+    expect([...controls.values()].some(Boolean)).toBe(false);
+    expect(bot.listenerCount("physicsTick")).toBe(0);
+  });
+
+  it.each(["wall", "hazard", "unloaded"] as const)(
+    "rejects a %s on the route and releases on disconnect",
+    (kind) => {
+      const { bot, body, tick, cell, controls } = swimming();
+      if (kind === "wall") cell(1, 65, "glass");
+      if (kind === "hazard") cell(2, 64, "magma_block");
+      if (kind === "unloaded") {
+        const read = bot.blockAt.bind(bot);
+        bot.blockAt = (p) => (p.x === 1 ? null : read(p));
+      }
+      body.setWaterRecoveryEnabled(true);
+      tick(4);
+      expect(controls.get("jump")).toBe(true);
+      expect(controls.get("right")).toBe(false);
+      (bot as unknown as EventEmitter).emit("end", "closed");
+      tick(1);
+      expect([...controls.values()].some(Boolean)).toBe(false);
+      expect(bot.listenerCount("physicsTick")).toBe(0);
+    },
+  );
+});

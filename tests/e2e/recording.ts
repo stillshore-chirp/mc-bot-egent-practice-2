@@ -23,7 +23,7 @@ interface Cell {
 }
 
 function inFixture({ x, y, z }: Vec3): boolean {
-  return Math.abs(x) <= 12 && Math.abs(z) <= 12 && y >= 66 && y <= 77;
+  return Math.abs(x) <= 16 && Math.abs(z) <= 16 && y >= 66 && y <= 77;
 }
 
 // Only registry names and numeric fixture data cross the recording boundary.
@@ -34,6 +34,7 @@ export async function startRecording(
   target: string,
   body: PlayerBody,
   scenario: string,
+  stopped: () => boolean,
 ) {
   const username = "View" + randomBytes(5).toString("hex");
   const viewer = mineflayer.createBot({
@@ -80,8 +81,8 @@ export async function startRecording(
     const ready = () =>
       viewer.game.gameMode === "spectator" &&
       viewer.players[target]?.entity &&
-      [-12, 12].every((x) =>
-        [-12, 12].every((z) => viewer.blockAt(new Vec3(x, 69, z), false)),
+      [-16, 16].every((x) =>
+        [-16, 16].every((z) => viewer.blockAt(new Vec3(x, 69, z), false)),
       );
     await waitUntil(() => Boolean(ready()));
     mkdirSync("test-results", { recursive: true });
@@ -96,8 +97,8 @@ export async function startRecording(
     function record({ x, y, z }: Vec3, name: string) {
       changes.push({ x, y, z, name });
     }
-    for (let x = -12; x <= 12; x++)
-      for (let z = -12; z <= 12; z++)
+    for (let x = -16; x <= 16; x++)
+      for (let z = -16; z <= 16; z++)
         for (let y = 66; y <= 77; y++) {
           const block = viewer.blockAt(new Vec3(x, y, z), false);
           if (block && block.name !== "air") record(block.position, block.name);
@@ -144,6 +145,7 @@ export async function startRecording(
           fd,
           JSON.stringify({
             scenario,
+            stopped: stopped(),
             t: last,
             x,
             y,

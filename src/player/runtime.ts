@@ -509,6 +509,7 @@ export class CompanionRuntime {
       this.#logError(error, "Owner stop state could not be read");
     }
     this.#runtimeStopLatched = true;
+    this.#body.setWaterRecoveryEnabled?.(false);
     this.#cancelInterleavedOwnerReply("Owner stopped companion");
     this.#pendingOwnerRequest = undefined;
     this.#pendingOwnerRequestSequence = undefined;
@@ -568,6 +569,7 @@ export class CompanionRuntime {
     if (!snapshot.stopped) return false;
     this.#store.resume(snapshot.stopGeneration);
     this.#runtimeStopLatched = false;
+    this.#body.setWaterRecoveryEnabled?.(true);
     this.#stopPersistenceFailed = false;
     this.#equipmentSweepCooldown = undefined;
     this.#armMaintenanceTimer();
@@ -894,6 +896,7 @@ export class CompanionRuntime {
   public async shutdown(): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#body.setWaterRecoveryEnabled?.(false);
     this.#cancelInterleavedOwnerReply("Companion runtime shutdown");
     this.#pendingOwnerRequest = undefined;
     this.#pendingOwnerRequestSequence = undefined;
@@ -1034,7 +1037,10 @@ export class CompanionRuntime {
     this.#unsubscribeBody = this.#body.onEvent((event) =>
       this.#onBodyEvent(event),
     );
-    if (!this.#isStopped()) this.#armMaintenanceTimer();
+    if (!this.#isStopped()) {
+      this.#body.setWaterRecoveryEnabled?.(true);
+      this.#armMaintenanceTimer();
+    }
     return true;
   }
 

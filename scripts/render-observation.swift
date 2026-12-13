@@ -20,6 +20,7 @@ struct Drop: Decodable {
 }
 struct Frame: Decodable {
   let scenario: String
+  let stopped: Bool?
   let x, y, z, yaw, pitch: F
   let t: Double
   let swing, window: Bool
@@ -284,13 +285,18 @@ func text(
     withAttributes: [.font: font, .foregroundColor: col(color)])
 }
 let labels = [
-  "collect": "原木の回収と加工", "fieldwork": "自律作業と建築", "tank": "水槽での呼吸維持", "shore": "段差のある池からの離水",
+  "edge": "浅瀬から岸へ", "collect": "原木の回収と加工", "fieldwork": "自律作業と建築", "tank": "水槽での呼吸維持",
+  "shore": "段差のある池からの離水",
   "chest": "チェストからの取り出しと装備",
 ]
 func overlay(_ f: Frame, _ time: Double) {
   rect(24, 22, 474, 85, 15, ink, 0.91)
   text("COMPANION    /    PAPER    •    3D 観戦記録", 46, 34, 15, aqua, true)
   text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
+  if f.stopped == true {
+    rect(515, 22, 388, 58, 14, ink, 0.95)
+    text("オーナー停止   /   自動入力を解除", 536, 36, 21, orange, true)
+  }
   rect(1092, 22, 164, 52, 14, ink, 0.91)
   text(
     String(
@@ -317,7 +323,7 @@ var stride: F = 0
 var xCam: F = 0.5
 var zCam: F = 0.5
 func update(_ f: Frame) {
-  shore = f.scenario == "shore"
+  shore = f.scenario == "shore" || f.scenario == "edge"
   for b in f.blocks { block(b.x, b.y, b.z, b.name) }
   if f.swing { lastSwing = f.t }
   if f.scenario == "chest" {
@@ -363,7 +369,7 @@ func draw(_ f: Frame, _ b: Frame, _ t: Double) {
   case "tank":
     target = V(0.5, 1.7 + max(0, y) * 0.18, 0.5)
     cam.position = V(-1.8, 4.8, 9.5)
-  case "shore":
+  case "shore", "edge":
     target = V(xCam * 0.8 + 0.1, max(-1.5, y * 0.65 + 0.58), zCam * 0.82 + 0.09)
     cam.position = V(target.x + 4.5, 7.9, target.z + 6.7)
   case "chest":

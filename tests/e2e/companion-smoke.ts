@@ -80,6 +80,18 @@ interface SmokeEvidence {
     pick: boolean;
   };
   restarted?: boolean;
+  edgeExit?: boolean;
+  water?: {
+    scenario: string;
+    minAir: number;
+    minHealth: number;
+    steadyAir: number;
+    steadySamples: number;
+    submerged: boolean;
+    safe: boolean;
+    stopReleased: boolean;
+    stopped: boolean;
+  };
   recordedFrames?: number;
   providerCalls: number;
 }
@@ -158,9 +170,14 @@ async function main(): Promise<void> {
       status,
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
-      actions: state.evidence.work
-        ? ["fieldwork"]
-        : ["move_to", "collect_item", "craft"],
+      actions:
+        state.evidence.edgeExit !== undefined
+          ? ["edge"]
+          : state.evidence.water
+            ? [state.evidence.water.scenario]
+            : state.evidence.work
+              ? ["fieldwork"]
+              : ["move_to", "collect_item", "craft"],
       evidence: state.evidence,
       cleanup,
     })}\n`,
@@ -169,6 +186,13 @@ async function main(): Promise<void> {
 }
 
 async function executeSmoke(state: SmokeState): Promise<void> {
+  const scenario = process.env.COMPANION_SMOKE_SCENARIO;
+  if (
+    scenario !== undefined &&
+    (!["tank", "shore", "edge"].includes(scenario) ||
+      process.env.COMPANION_SMOKE_FIELDWORK === "1")
+  )
+    throw new SmokeError("ISOLATED_SETUP_FAILED");
   const jarValue = process.env.COMPANION_SMOKE_SERVER_JAR;
   const eulaValue = process.env.COMPANION_SMOKE_EULA_FILE;
   if (jarValue === undefined || eulaValue === undefined)
@@ -223,7 +247,7 @@ async function executeSmoke(state: SmokeState): Promise<void> {
     "spawn-protection=0",
     "enable-command-block=false",
     "allow-flight=false",
-    "difficulty=peaceful",
+    scenario === undefined ? "difficulty=peaceful" : "difficulty=easy",
     "gamemode=survival",
     "max-players=4",
     "view-distance=5",
@@ -307,7 +331,8 @@ async function executeSmoke(state: SmokeState): Promise<void> {
       port: minecraftPort,
       username: botName,
       auth: "offline",
-      ...(process.env.COMPANION_SMOKE_FIELDWORK === "1" ||
+      ...(scenario !== undefined ||
+      process.env.COMPANION_SMOKE_FIELDWORK === "1" ||
       cache?.endsWith("mojang_1.21.11.jar")
         ? { version: "1.21.11" }
         : {}),
@@ -338,11 +363,27 @@ async function executeSmoke(state: SmokeState): Promise<void> {
       rcon,
       botName,
       body,
-      process.env.COMPANION_SMOKE_FIELDWORK === "1" ? "fieldwork" : "collect",
+      scenario ??
+        (process.env.COMPANION_SMOKE_FIELDWORK === "1"
+          ? "fieldwork"
+          : "collect"),
+      () => state.evidence.water?.stopped === true,
     );
     await delay(800);
   }
 
+  if (scenario === "tank" || scenario === "shore" || scenario === "edge") {
+    await verifyWater(
+      scenario,
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      state.evidence,
+      join(state.directory, "water.db"),
+    );
+    return;
+  }
   if (process.env.COMPANION_SMOKE_FIELDWORK === "1") {
     await verifyFieldwork(
       body,
@@ -462,6 +503,173 @@ async function executeSmoke(state: SmokeState): Promise<void> {
     throw new SmokeError("CRAFT_NOT_CONFIRMED");
   if (!state.evidence.inventoryMatchesServerReadback) {
     throw new SmokeError("SERVER_READBACK_MISMATCH");
+  }
+}
+
+async function verifyWater(
+  scenario: "tank" | "shore" | "edge",
+  body: PlayerBody,
+  rcon: LocalRcon,
+  botName: string,
+  ownerUsername: string,
+  evidence: SmokeEvidence,
+  database: string,
+): Promise<void> {
+  const tank = scenario === "tank";
+  const fixture = tank
+    ? [
+        "fill -3 70 -3 -3 74 3 glass",
+        "fill 3 70 -3 3 74 3 glass",
+        "fill -2 70 -3 2 74 -3 glass",
+        "fill -2 70 3 2 74 3 glass",
+        "fill -2 70 -2 2 72 2 water",
+      ]
+    : [
+        "fill -8 66 -8 8 66 8 stone",
+        "fill -7 69 -7 7 69 7 grass_block",
+        "fill -4 69 -4 4 69 4 water",
+        "fill -3 68 -3 3 68 3 water",
+        "fill -2 67 -2 2 67 2 water",
+      ];
+  for (const command of fixture) await expectRconSuccess(rcon, command);
+  await rcon.command(`tp ${botName} 0.5 70 0.5`);
+  if (scenario === "edge") {
+    // Start in shallow water without low air. The same collision geometry
+    // must also allow an ordinary forward jump without the reflex.
+    await rcon.command(`tp ${botName} 4.05 69 0.5 -90 0`);
+    await waitForBodyPosition(body, 4.05, 69, 0.5);
+    await delay(650);
+    const start = await readServerPosition(rcon, botName);
+    const move = await body.execute({
+      kind: "control",
+      controls: { jump: true, forward: true },
+      ticks: 28,
+    });
+    await delay(1300);
+    const end = await readServerPosition(rcon, botName);
+    const { self } = await body.observe();
+    evidence.edgeExit =
+      successful(move) &&
+      start.y < 69.5 &&
+      start.x < 4.7 &&
+      end.x > 5 &&
+      Math.abs(end.y - 70) < 0.01 &&
+      distance(self.position, end) < 0.1 &&
+      self.inWater === false;
+    if (!evidence.edgeExit) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return;
+  }
+  // Require actual submersion before starting autonomy. Otherwise a dry
+  // startup can select exploration before the first water physics tick.
+  await waitForBodyPosition(body, 0.5, tank ? 70 : 67, 0.5);
+  const store = CompanionStore.open(database);
+  const runtime = new CompanionRuntime({
+    ownerUsername,
+    body,
+    store,
+    agent: {
+      async decide() {
+        return {
+          speech: null,
+          goal: null,
+          plan: null,
+          memoryUpdates: [],
+          relationshipSummary: null,
+          waitMs: 60000,
+          knowledgeQuery: null,
+        };
+      },
+    },
+    say: async () => undefined,
+  });
+  const result: NonNullable<SmokeEvidence["water"]> = {
+    scenario,
+    minAir: 300,
+    minHealth: 20,
+    steadyAir: 300,
+    steadySamples: 0,
+    submerged: false,
+    safe: false,
+    stopReleased: false,
+    stopped: false,
+  };
+  evidence.water = result;
+  try {
+    for (
+      let n = 0;
+      n < 60 &&
+      (await body.observe({ closeRange: true })).self.inWater !== true;
+      n++
+    )
+      await delay(50);
+    await runtime.start();
+    const start = performance.now();
+    // Observe longer than a full breath cycle after the first rise. Health can
+    // regenerate, so a single final sample is insufficient.
+    while (performance.now() - start < 35000) {
+      const pos = await readServerPosition(rcon, botName);
+      const air = await readVital("Air");
+      const health = await readVital("Health");
+      const self = (await body.observe({ closeRange: true })).self;
+      result.minAir = Math.min(result.minAir, air);
+      result.minHealth = Math.min(result.minHealth, health);
+      if (air < 180 && self.inWater === true && pos.y < (tank ? 70.5 : 67.5))
+        result.submerged = true;
+      if (performance.now() - start > 23000) {
+        result.steadySamples++;
+        result.steadyAir = Math.min(result.steadyAir, air);
+        const safe =
+          distance(pos, self.position) < 0.65 &&
+          (tank
+            ? pos.y > 71.5 && self.inWater === true
+            : Math.max(Math.abs(pos.x - 0.5), Math.abs(pos.z - 0.5)) > 4.5 &&
+              Math.abs(pos.y - 70) < 0.01 &&
+              self.inWater === false);
+        result.safe = (result.steadySamples === 1 || result.safe) && safe;
+      }
+      if (health <= 14) break;
+      await delay(400);
+    }
+    const prior = await readServerPosition(rcon, botName);
+    result.stopped =
+      (await runtime.stop(ownerUsername)) && store.snapshot().stopped;
+    // Cancellation releases controls immediately, but the server still
+    // integrates momentum. Bound that travel separately from ongoing drift.
+    await delay(450);
+    const settled = await readServerPosition(rcon, botName);
+    await delay(750);
+    const released = await readServerPosition(rcon, botName);
+    await delay(tank ? 4100 : 1900);
+    const after = await readServerPosition(rcon, botName);
+    result.stopReleased =
+      result.stopped &&
+      store.snapshot().stopped &&
+      (tank
+        ? prior.y - released.y > 0.15 &&
+          prior.y - after.y > 1 &&
+          Math.abs(after.y - 70) < 0.01
+        : distance(prior, settled) < 0.9 &&
+          distance(settled, released) < 0.1 &&
+          distance(settled, after) < 0.1);
+    if (
+      !result.submerged ||
+      !result.safe ||
+      result.steadySamples < 10 ||
+      result.minAir <= 0 ||
+      result.steadyAir < 270 ||
+      result.minHealth < 20 ||
+      !result.stopReleased
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+  async function readVital(key: "Air" | "Health") {
+    const reply = await rcon.command(`data get entity ${botName} ${key}`);
+    const value = /:\s*(-?\d+(?:\.\d+)?)[sf]?$/iu.exec(reply.trim())?.[1];
+    if (value === undefined) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return Number(value);
   }
 }
 

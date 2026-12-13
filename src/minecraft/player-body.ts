@@ -1,3 +1,4 @@
+import { WaterRecovery } from "./water-recovery.js";
 import { observeWorksite, type Worksite } from "./worksite.js";
 import { findBlocksByName } from "./block-search.js";
 import { randomUUID } from "node:crypto";
@@ -470,6 +471,7 @@ export interface PlayerBody {
   ): Promise<PlayerOperationResult>;
   stop(): Promise<void>;
   stopActiveOperation?(): Promise<void>;
+  setWaterRecoveryEnabled?(enabled: boolean): void;
   knowledge(query: string): PlayerKnowledge;
   onEvent(listener: (event: PlayerBodyEvent) => void): () => void;
 }
@@ -483,6 +485,7 @@ interface ActiveOperation {
   readonly startedAt: string;
   readonly startedAtMs: number;
   readonly startedLifeGeneration: number;
+  interruptedForAir?: boolean;
   targetBlockStateIdBefore?: number;
   resolvedMoveTarget?: Vec3;
   moveRelativeLeadInputAttempted: boolean;
@@ -1965,6 +1968,8 @@ function captureServerBlockUpdates(
 }
 
 export class MineflayerPlayerBody implements PlayerBody {
+  private readonly water = new WaterRecovery();
+  private waterEnabled = false;
   private active: ActiveOperation | undefined;
   private lifeGeneration = 0;
   private botLifeDead = false;
@@ -2124,6 +2129,18 @@ export class MineflayerPlayerBody implements PlayerBody {
         }
         if (this.active === previous) this.active = undefined;
       }
+      if (
+        this.water.active &&
+        (isTravelOperation(operation) || operation.kind === "collect_item")
+      ) {
+        // Once breathing normally, a deliberate route may take over flotation.
+        if ((this.getAuthoritativeOxygen?.() ?? 0) < 16)
+          return {
+            ...interruptedBeforeSpawnAdmission(operation, requestedAt),
+            detail: "Travel deferred during low-oxygen recovery.",
+          };
+        this.water.release(bot);
+      }
       const controller = new AbortController();
       if (signal?.aborted) controller.abort(signal.reason);
       else if (signal !== undefined) {
@@ -2207,7 +2224,47 @@ export class MineflayerPlayerBody implements PlayerBody {
     }
   }
 
+  private readonly interruptTravelForWater = () => {
+    const active = this.active;
+    if (
+      active &&
+      active.bot === this.boundBot &&
+      (isTravelOperation(active.operation) ||
+        active.operation.kind === "collect_item")
+    ) {
+      active.interruptedForAir = true;
+      active.controller.abort(new Error("Low oxygen in water"));
+      this.cleanupAction(active, true);
+    }
+  };
+  private readonly onWaterTick = () => {
+    if (
+      !this.waterEnabled ||
+      !this.boundBot ||
+      this.botLifeDead ||
+      this.boundBotEnded
+    )
+      return;
+    this.water.tick(
+      this.boundBot,
+      this.getAuthoritativeOxygen?.() ?? null,
+      this.interruptTravelForWater,
+    );
+  };
+  private detachWater(bot: Bot): void {
+    bot.off("physicsTick", this.onWaterTick);
+    this.water.release(bot);
+  }
+  public setWaterRecoveryEnabled(enabled: boolean): void {
+    if (this.waterEnabled === enabled) return;
+    this.waterEnabled = enabled;
+    if (!this.boundBot) return;
+    if (enabled) this.boundBot.on("physicsTick", this.onWaterTick);
+    else this.detachWater(this.boundBot);
+  }
+
   public async stop(): Promise<void> {
+    this.setWaterRecoveryEnabled(false);
     await this.stopActiveOperation();
     try {
       this.stopBot(this.getBot());
@@ -2412,6 +2469,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     const travelCrossedLife = isTravelOperation && !sameLife;
     const craftCrossedLife = operation.kind === "craft" && !sameLife;
     const confirmed =
+      !active.interruptedForAir &&
       !travelCrossedLife &&
       !craftCrossedLife &&
       (operation.kind !== "use" ||
@@ -3895,6 +3953,7 @@ export class MineflayerPlayerBody implements PlayerBody {
 
   private bindBot(bot: Bot): void {
     if (this.boundBot === bot) return;
+    if (this.boundBot) this.detachWater(this.boundBot);
     for (const detach of this.botHandlers.splice(0)) detach();
     for (const detach of this.inventoryHandlers.splice(0)) detach();
     this.inventoryBoundBot = undefined;
@@ -3931,6 +3990,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       if (this.boundBot === bot && bot.health <= 0) this.markBotLifeDead(bot);
       this.scheduleStateEvent("vitals");
     });
+    if (this.waterEnabled) bot.on("physicsTick", this.onWaterTick);
     listen("breath", state("vitals"));
     listen("experience", state("vitals"));
     listen("heldItemChanged", state("inventory"));
@@ -4067,6 +4127,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       this.pendingDeathNotice = undefined;
       this.deathAwaitingRespawn = undefined;
       this.boundBotEnded = true;
+      this.detachWater(bot);
       if (this.pendingBotDeath?.bot === bot) {
         clearTimeout(this.pendingBotDeath.timer);
         this.pendingBotDeath = undefined;
@@ -4090,6 +4151,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       });
     });
     listen("spawn", () => {
+      this.water.release(bot);
       const confirmedDeath = this.deathAwaitingRespawn;
       this.lastBotDamage = undefined;
       this.pendingDeathNotice = undefined;
@@ -4123,6 +4185,7 @@ export class MineflayerPlayerBody implements PlayerBody {
   private markBotLifeDead(bot: Bot): void {
     if (this.boundBot !== bot || this.botLifeDead) return;
     this.botLifeDead = true;
+    this.water.release(bot);
     this.lifeGeneration += 1;
     this.abortActiveTravelForLifecycleChange(
       bot,
