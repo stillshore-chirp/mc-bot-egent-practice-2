@@ -136,7 +136,12 @@ export function startWork(activity: Activity, v: View, owner: boolean): Work {
     activity,
     owner,
     dimension: v.dimension,
-    origin: floor(v.self.position),
+    // Measure both legs from the same actual position. Flooring a fractional
+    // start changes the turn distance and can put home outside the finish radius.
+    origin:
+      activity === "explore"
+        ? offset(v.self.position, 0, 0, 0)
+        : floor(v.self.position),
     site: null,
     status: "active",
     phase: "周辺を確認",
@@ -216,18 +221,33 @@ function siteNear(p: Point, map: Worksite) {
   return null;
 }
 
-function walk(w: Work, v: View): PlayerOperation {
+function walk(w: Work, v: View, terrain?: Worksite): PlayerOperation {
   const angle = [0, Math.PI / 2, Math.PI, -Math.PI / 2][w.direction % 4] ?? 0;
-  return {
-    kind: "move_to",
-    position: offset(
-      floor(v.self.position),
-      Math.round(8 * Math.cos(angle)) + 0.5,
-      0,
-      Math.round(8 * Math.sin(angle)) + 0.5,
-    ),
-    range: 2,
-  };
+  const dx = Math.round(Math.cos(angle)),
+    dz = Math.round(Math.sin(angle));
+  const here = floor(v.self.position);
+  if (terrain) {
+    // Use a nearby height only when we can see a supported two-block gap.
+    // Pathfinder still decides reachability, detours and permissible drops.
+    const ahead = offset(here, 6 * dx, 0, 6 * dz);
+    const air = (name: string | null) => name === "air" || name === "cave_air";
+    for (const dy of [0, 1, -1, 2, -2, 3, -3]) {
+      const feet = offset(ahead, 0, dy, 0);
+      if (!air(terrain.cell(feet)) || !air(terrain.cell(offset(feet, 0, 1, 0))))
+        continue;
+      const floorName = terrain.cell(offset(feet, 0, -1, 0));
+      if (
+        !floorName ||
+        !/^(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|gravel|sand|sandstone|cobblestone|moss_block|calcite|netherrack)$/.test(
+          floorName,
+        )
+      )
+        continue;
+      if (dy !== 0) return go(feet, 1);
+      break;
+    }
+  }
+  return go(offset(here, 8 * dx, 0, 8 * dz), 2);
 }
 function go(p: Point, range = 1): PlayerOperation {
   return { kind: "move_to", position: offset(p, 0.5, 0, 0.5), range };
@@ -339,10 +359,10 @@ export function nextWork(
     }
     if (horizontal(pos, w.origin) >= 24) w.returning = true;
     w.phase = w.returning ? "探索を終えて出発地点に戻る" : "周辺を探索";
-    if (!w.returning) return walk(w, v);
+    if (!w.returning) return walk(w, v, map);
     if (horizontal(pos, w.origin) <= 2.5 && Math.abs(pos.y - w.origin.y) <= 2)
       return finish(w);
-    return go(w.origin, 2);
+    return go(floor(w.origin), 1);
   }
   if (w.activity === "timber") {
     w.phase = "原木を回収";
@@ -473,8 +493,11 @@ export function recordWork(
   const explored =
     confirmed &&
     w.activity === "explore" &&
-    horizontal(after.self.position, w.origin) >
-      horizontal(before.self.position, w.origin) + 1;
+    (w.returning
+      ? horizontal(before.self.position, w.origin) -
+        horizontal(after.self.position, w.origin)
+      : horizontal(after.self.position, w.origin) -
+        horizontal(before.self.position, w.origin)) > 1;
   if (material || gained || explored) {
     w.changes++;
     w.idle = 0;
