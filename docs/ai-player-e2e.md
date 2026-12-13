@@ -239,6 +239,8 @@ COMPANION_SMOKE_SCENARIO=amp-snowy-slopes npm run test:e2e
 
 観戦例は、[自然斜面の登り](observation-examples/ascent.webp)が2.75倍速、[雪のタイガの往復](observation-examples/crossing.webp)が4倍速の抜粋です。後者の中央の赤い部分はスイートベリーの茂みを示します。往路の足場が消えた後、反対側の足場を通過します。
 
+[深海の再現区間での迂回](observation-examples/magma.webp)は4倍速の抜粋です。オレンジの床はマグマブロックです。着地点だけを調べると、斜め移動の途中で角を踏んで被害を受ける場合があります。角の両側にある床も確認するようにした後、同じ配置で無傷の往復を確認しました。
+
 ## 標準の観戦録画
 
 上記どちらの経路でも、隔離試験に `COMPANION_SMOKE_RECORD=1` を追加できます。テスト専用の観戦クライアントを一時サーバーに接続します。通常プレイには接続しません。
