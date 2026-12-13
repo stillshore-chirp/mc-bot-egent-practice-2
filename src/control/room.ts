@@ -23,6 +23,7 @@ import {
   type Stock,
 } from "./model.js";
 import {
+  estimate,
   allowed,
   due,
   order,
@@ -67,8 +68,9 @@ export class ControlRoom {
   private data: RoomState;
   private conversation: AbortController | undefined;
   private running: number | undefined;
-  private revision = 0;
+  private revision = Math.floor(Date.now() / 1000);
   private lastSample = 0;
+  private lastUsage = 0;
   constructor(
     private store: CompanionStore,
     private world: World,
@@ -83,7 +85,14 @@ export class ControlRoom {
       }
   }
   private save() {
-    this.store.writeRoom(this.data);
+    try {
+      this.store.writeRoom(this.data);
+    } catch {
+      this.cancel();
+      this.data = roomSchema.parse(this.store.readRoom());
+      this.revision++;
+      throw Error("Control state could not be saved");
+    }
     this.revision++;
   }
   private log(text: string) {
@@ -109,6 +118,7 @@ export class ControlRoom {
       job: null,
       approval: null,
       proposal: null,
+      proposalDimension: null,
       version: null,
       ...fields,
     };
@@ -249,6 +259,7 @@ export class ControlRoom {
         important: result.question || !!proposal,
         version: design,
         proposal,
+        proposalDimension: c.dimension,
       });
       this.store.remember([
         {
@@ -275,7 +286,9 @@ export class ControlRoom {
     this.conversation = undefined;
   }
   async command(input: unknown, operator: Operator) {
-    const { request, command: cmd } = envelope.parse(input);
+    const { request, dimension, command: cmd } = envelope.parse(input);
+    let wake = false;
+    let consult: Message | undefined;
     const s = this.data;
     if (s.requests.includes(request)) return;
     if (cmd.op === "stop") {
@@ -289,7 +302,12 @@ export class ControlRoom {
       this.log("永続停止を解除");
     } else {
       assertNoCredentialLikeContent(JSON.stringify(cmd));
-      let wake = false;
+      if (
+        (["save", "add", "zone", "retreat"].includes(cmd.op) ||
+          (cmd.op === "post" && cmd.consult)) &&
+        dimension !== this.world.context().dimension
+      )
+        throw Error();
       switch (cmd.op) {
         case "mode":
           s.mode = cmd.mode;
@@ -303,6 +321,14 @@ export class ControlRoom {
         case "post": {
           if (cmd.consult && (this.conversation || operator.stopped()))
             throw Error();
+          if (
+            cmd.consult &&
+            cmd.version !== null &&
+            !s.versions.some(
+              (v) => v.id === cmd.version && v.dimension === dimension,
+            )
+          )
+            throw Error();
           const m = this.post(cmd.topic, cmd.text, {
             from: "owner",
             read: true,
@@ -310,36 +336,65 @@ export class ControlRoom {
             important: cmd.important,
             version: cmd.version,
           });
-          if (cmd.consult) {
-            this.conversation = new AbortController();
-            void this.reply(m, this.conversation.signal);
-          }
+          if (cmd.consult) consult = m;
           break;
         }
+        case "discard": {
+          const version = s.versions.find((v) => v.id === cmd.id);
+          if (
+            !version ||
+            s.jobs.some(
+              (j) =>
+                j.intent.kind === "build" &&
+                j.intent.version === cmd.id &&
+                !["done", "cancelled"].includes(j.status),
+            ) ||
+            s.messages.some(
+              (m) =>
+                !m.resolved &&
+                m.proposal?.kind === "build" &&
+                m.proposal.version === cmd.id,
+            )
+          )
+            throw Error();
+          s.versions = s.versions.filter((v) => v !== version);
+          this.log("設計 v" + String(cmd.id) + " 削除");
+          break;
+        }
+        case "reserve":
         case "message": {
           const m = s.messages.find((x) => x.id === cmd.id);
           if (!m) throw Error();
-          if (cmd.action !== "read" && !m.resolved) {
+          const action = cmd.op === "reserve" ? "accept" : cmd.action;
+          if (cmd.op === "reserve" && (!m.proposal || m.resolved))
+            throw Error();
+          if (action !== "read" && !m.resolved) {
             const j = s.jobs.find((x) => x.id === m.job);
             if (j?.status === "waiting") {
-              if (cmd.action === "accept" && m.approval)
+              if (action === "accept" && m.approval)
                 j.approved.push(m.approval);
               j.status =
-                cmd.action === "reject" || cmd.action === "resolve"
+                action === "reject" || action === "resolve"
                   ? "cancelled"
                   : "queued";
               j.tries = 0;
               j.skipped = [];
               wake = true;
-            } else if (m.proposal && cmd.action === "accept") {
+            } else if (m.proposal && action === "accept") {
+              if (
+                dimension !== m.proposalDimension ||
+                dimension !== this.world.context().dimension
+              )
+                throw Error();
               this.add(
                 {
                   title: "提案 #" + String(m.id),
                   intent: m.proposal,
-                  priority: 50,
-                  schedule: { when: "now" },
+                  priority: cmd.op === "reserve" ? cmd.priority : 50,
+                  schedule:
+                    cmd.op === "reserve" ? cmd.schedule : { when: "now" },
                   goal: "",
-                  deadline: null,
+                  deadline: cmd.op === "reserve" ? cmd.deadline : null,
                 },
                 false,
               );
@@ -419,16 +474,38 @@ export class ControlRoom {
           break;
         }
       }
-      if (wake && !operator.stopped()) operator.interrupted();
     }
     s.requests = [request, ...s.requests.slice(0, 127)];
     this.save();
+    if (wake && !operator.stopped()) operator.interrupted();
+    if (consult) {
+      this.conversation = new AbortController();
+      void this.reply(consult, this.conversation.signal).catch(() =>
+        this.cancel(),
+      );
+    }
   }
-  snapshot(since: number) {
+  snapshot(since: number, versionId = 0) {
     const s = this.data;
     let allocations: ReturnType<typeof allocate> = [];
+    let preview: ReturnType<typeof estimate> | null = null;
     try {
-      allocations = allocate(s, this.world.context(), this.world);
+      const c = this.world.context();
+      allocations = allocate(s, c, this.world);
+      const v = s.versions.find(
+        (v) => v.dimension === c.dimension && v.id === versionId,
+      );
+      if (v) {
+        const free = { ...c.stock };
+        for (const a of allocations) {
+          const intent = s.jobs.find((j) => j.id === a.id)?.intent;
+          if (intent?.kind === "build" && intent.version === versionId)
+            continue;
+          for (const [item, n] of Object.entries(a.reserved))
+            free[item] = Math.max(0, (free[item] ?? 0) - n);
+        }
+        preview = estimate(v.design.cells, this.world, free);
+      }
     } catch {
       /* disconnected */
     }
@@ -436,6 +513,7 @@ export class ControlRoom {
     return {
       revision: this.revision,
       busy: !!this.conversation,
+      preview,
       allocations,
       ...(changed
         ? {
@@ -469,7 +547,14 @@ export class ControlRoom {
     return allowed(op, this.data, dimension) && this.data.mode !== "pause";
   }
   get idle() {
-    return this.data.mode !== "auto";
+    return (
+      this.data.mode !== "auto" ||
+      this.data.jobs.some(
+        (j) =>
+          j.status === "working" &&
+          j.dimension === this.world.context().dimension,
+      )
+    );
   }
   get active() {
     return this.running !== undefined;
@@ -485,7 +570,12 @@ export class ControlRoom {
       String(Math.floor(c.position.x / 16)) +
       "," +
       String(Math.floor(c.position.z / 16));
-    const events = [];
+    const events: string[] = [];
+    const usage = this.agent.status().requests;
+    if (usage !== this.lastUsage) {
+      events.push(["LLM +", usage - this.lastUsage, " 回"].join(""));
+      this.lastUsage = usage;
+    }
     if (!s.visited.includes(tile)) {
       s.visited = [tile, ...s.visited.slice(0, 255)];
       events.push("新規区画 " + tile);
@@ -515,6 +605,7 @@ export class ControlRoom {
     this.save();
   }
   ready() {
+    if (this.store.snapshot().stopped) return;
     const c = this.world.context();
     return this.data.jobs
       .filter((j) => due(j, this.data, c, Date.now()))
@@ -542,7 +633,7 @@ export class ControlRoom {
   private async withdraw(
     j: Job,
     zone: number,
-    phase: string,
+    item: string,
     view: PlayerBodyObservation,
     execute: Execute,
   ) {
@@ -552,12 +643,10 @@ export class ControlRoom {
       const stock: Stock = {};
       for (const slot of window.slots.slice(0, window.inventoryStart))
         if (slot) stock[slot.name] = (stock[slot.name] ?? 0) + slot.count;
-      const item = phase.split("・")[1];
       this.data.chests = [
         { zone, at: Date.now(), stock },
         ...this.data.chests.filter((x) => x.zone !== zone),
       ];
-      if (!item) return false;
       if (!stock[item]) {
         j.skipped.push(String(zone) + "/" + item);
         return true;
@@ -570,7 +659,7 @@ export class ControlRoom {
         stock[item],
         need?.short[item] ?? need?.ingredients[item] ?? 1,
       );
-      const before = this.world.context().stock[item] ?? 0;
+      const before = stock[item];
       const after = await execute(
         {
           kind: "window_transfer",
@@ -580,10 +669,14 @@ export class ControlRoom {
         },
         "引出し",
       );
-      if (!after || (this.world.context().stock[item] ?? 0) < before + count)
-        return false;
-      stock[item] -= count;
-      return true;
+      // While a container is open the authoritative player slots belong to
+      // that window. bot.inventory can still reflect the pre-open contents.
+      if (after?.window?.id !== window.id) return false;
+      const remaining = after.window.slots
+        .slice(0, after.window.inventoryStart)
+        .reduce((sum, slot) => sum + (slot?.name === item ? slot.count : 0), 0);
+      stock[item] = remaining;
+      return remaining === before - count;
     } finally {
       await execute({ kind: "window_close" }, "保管庫を閉じる");
     }
@@ -594,6 +687,12 @@ export class ControlRoom {
     execute: Execute,
     current: () => boolean,
   ) {
+    if (
+      !current() ||
+      this.store.snapshot().stopped ||
+      !this.data.jobs.includes(j)
+    )
+      return;
     this.running = j.id;
     const s = this.data;
     try {
@@ -628,6 +727,17 @@ export class ControlRoom {
         return;
       }
       if (action.done) {
+        if (j.intent.kind === "build")
+          this.log(
+            [
+              "#",
+              j.id,
+              " 施工後 ",
+              j.matched,
+              " / ",
+              version(s, j)?.cells.length ?? 0,
+            ].join(""),
+          );
         this.complete(j);
         return;
       }
@@ -645,9 +755,16 @@ export class ControlRoom {
       if (!current()) return;
       let ok = !!after;
       if (after && op.kind === "open_window" && action.chest)
-        ok = await this.withdraw(j, action.chest, action.phase, after, execute);
+        ok = await this.withdraw(
+          j,
+          action.chest.zone,
+          action.chest.item,
+          after,
+          execute,
+        );
       if (!current()) return;
-      if (op.kind === "place") ok = this.world.block(op.position) === op.item;
+      if (op.kind === "place")
+        ok = ok && this.world.block(op.position) === op.item;
       if (op.kind === "dig")
         ok = ok && this.world.block(op.position) !== action.expectedBlock;
       if (op.kind === "craft")

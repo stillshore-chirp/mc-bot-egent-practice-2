@@ -33,7 +33,6 @@ let revision = -1,
   timer,
   audio = null,
   alarm = 0,
-  editing = null,
   modeDirty = false,
   selected = null;
 let state = {
@@ -75,23 +74,29 @@ async function api(url, command) {
     credentials: "omit",
     method: command ? "POST" : "GET",
     body: command
-      ? JSON.stringify({ request: crypto.randomUUID(), command })
+      ? JSON.stringify({
+          request: crypto.randomUUID(),
+          dimension: live?.dimension,
+          command,
+        })
       : undefined,
   });
   if (!r.ok || t !== bearerToken) throw Error();
   return r.json();
 }
 let fetching = false,
-  refreshPending = false;
+  refreshPending = [];
 async function update() {
   if (document.hidden || dashboard.hidden) return;
   if (fetching) {
-    refreshPending = true;
-    return;
+    return new Promise((resolve) => refreshPending.push(resolve));
   }
   fetching = true;
   try {
-    const data = await api("/api/room?since=" + revision);
+    const requestedVersion = Number(val("version"));
+    const data = await api(
+      "/api/room?since=" + revision + "&version=" + requestedVersion,
+    );
     canWrite = data.enabled !== false;
     for (const b of document.querySelectorAll("[data-control],[data-move]"))
       b.disabled = !canWrite;
@@ -110,6 +115,33 @@ async function update() {
       refreshState();
     }
     const el = clear("ledger");
+    const p = data.preview;
+    if (p && Number(val("version")) === requestedVersion) {
+      el.append(
+        elt(
+          "strong",
+          "設計 v" +
+            val("version") +
+            " ・ 現地一致 " +
+            p.matched +
+            "/" +
+            p.total,
+        ),
+      );
+      pair(
+        el,
+        "未読込 " + p.unknown + " ・ 要整地 " + p.conflicts,
+        "足場 " + p.support,
+      );
+      for (const [name, n] of Object.entries(p.needed))
+        pair(el, name, "残り " + n);
+      for (const [name, n] of Object.entries(p.craft))
+        pair(el, "加工 " + name, n + " 回");
+      for (const [name, n] of Object.entries(p.raw))
+        pair(el, "不足原料 " + name, n);
+      if (p.smelts) pair(el, "精錬 " + p.smelts + " 回", "石炭換算 " + p.coal);
+      if (p.tools.length) pair(el, "必要設備・道具", p.tools.join(" / "));
+    }
     for (const a of data.allocations) {
       const job = state.jobs.find((j) => j.id === a.id);
       if (!job || !Object.keys(a.need).length) continue;
@@ -148,9 +180,9 @@ async function update() {
     setText("current", "制御状態を再取得中");
   } finally {
     fetching = false;
-    if (refreshPending) {
-      refreshPending = false;
-      void update();
+    if (refreshPending.length) {
+      const waiting = refreshPending.splice(0);
+      void update().finally(() => waiting.forEach((done) => done()));
     }
   }
 }
@@ -305,7 +337,10 @@ for (const b of document.querySelectorAll("[data-move]"))
 byId("mark").onclick = () => {
   const kind = val("zoneType"),
     single = ["supply", "facility", "noUse"].includes(kind);
-  const a = single && selected ? selected : readPoint("a");
+  const a =
+    single && selected && val("a") === fmt({ ...selected, y: selected.y + 1 })
+      ? selected
+      : readPoint("a");
   if (!a) return hint("地図で登録する場所を選択してください");
   if (
     kind === "source" &&
@@ -440,23 +475,56 @@ byId("newPlan").onclick = () => mutate(() => draft.clear());
 byId("save").onclick = async () => {
   if (!draft.size)
     return hint("地図のブロック追加または範囲指定で設計してください");
-  const cells = [...draft.values()];
-  if (await send({ op: "save", design: { title: val("project"), cells } })) {
-    const v =
-      state.versions.find(
-        (v) =>
-          v.design.title === val("project") &&
-          JSON.stringify(v.design.cells) === JSON.stringify(cells),
-      ) || state.versions[0];
+  const cells = [...draft.values()],
+    title = val("project").trim(),
+    dimension = live?.dimension;
+  if (await send({ op: "save", design: { title, cells } })) {
+    if (
+      dimension !== live?.dimension ||
+      val("project").trim() !== title ||
+      cells.length !== draft.size ||
+      cells.some((c) => draft.get(fmt(c)) !== c)
+    )
+      return;
+    const v = state.versions.find(
+      (v) =>
+        v.dimension === dimension &&
+        v.design.title === title &&
+        v.design.cells.length === cells.length &&
+        v.design.cells.every((c) => {
+          const match = draft.get(fmt(c));
+          return match && match.stage === c.stage && match.item === c.item;
+        }),
+    );
     if (v) {
       put("version", v.id);
       bill();
     }
   }
 };
+byId("discard").onclick = async () => {
+  const id = Number(val("version"));
+  if (!id) return hint("対象の版を選択してください");
+  if (
+    !confirm(
+      "設計 v" +
+        id +
+        " を削除しますか？ 未完了の作業や提案に必要な版は削除できません。",
+    )
+  )
+    return;
+  if (await send({ op: "discard", id })) {
+    put("version", "");
+    bill();
+  }
+};
 byId("version").onchange = () => {
   const v = state.versions.find((v) => v.id === Number(val("version")));
   if (!v) return;
+  if (v.dimension !== live?.dimension) {
+    put("version", "");
+    return hint("この設計の対象は " + v.dimension + " です");
+  }
   undo.push([...draft.values()]);
   put("project", v.design.title);
   loadCells(v.design.cells);
@@ -478,6 +546,7 @@ function bill() {
     counts = {},
     prior = state.versions.find(
       (v) =>
+        v.dimension === live?.dimension &&
         v.design.title === val("project") &&
         v.id !== Number(val("version")) &&
         (!val("version") || v.id < Number(val("version"))),
@@ -528,6 +597,59 @@ const topics = {
   question: "要回答",
   urgent: "緊急",
 };
+function actionText(i) {
+  const title = {
+    move: "移動",
+    look: "注視",
+    patrol: "巡回",
+    explore: "探索",
+    equip: "装備",
+    build: "施工",
+    supply: "調達",
+    clear: "整地",
+    dig: "掘削",
+    timber: "伐採",
+    control: "手動",
+  }[i.kind];
+  return (
+    title +
+    " ・ " +
+    (i.target
+      ? fmt(i.target)
+      : i.route
+        ? i.route.map(fmt).join(" → ")
+        : i.a
+          ? fmt(i.a) + " → " + fmt(i.b)
+          : i.version
+            ? "設計 v" + i.version
+            : i.item
+              ? i.item + " " + (i.slot || "×" + i.count)
+              : i.key)
+  );
+}
+function scheduleText(s) {
+  switch (s.when) {
+    case "after":
+      return "先行 #" + s.id + " の完了後";
+    case "at":
+      return time(s.time);
+    case "stock":
+      return s.item + " " + s.count + " 個以上";
+    case "game":
+      return "ゲーム時刻 " + s.tick;
+    case "event":
+      return { away: "不在", return: "在席", rain: "雨", lowHealth: "低体力" }[
+        s.event
+      ];
+    case "repeat":
+    case "theme":
+      return (
+        (s.when === "theme" ? "継続" : "反復") + " " + s.seconds + " 秒間隔"
+      );
+    default:
+      return "即時";
+  }
+}
 function messages() {
   const nav = clear("topics"),
     root = clear("messages");
@@ -569,11 +691,13 @@ function messages() {
       ),
       elt("p", m.text),
     );
-    if (m.proposal) e.append(elt("p", JSON.stringify(m.proposal), "mono"));
+    if (m.proposal)
+      e.append(
+        elt("p", m.proposalDimension + " / " + actionText(m.proposal), "mono"),
+      );
     const j = state.jobs.find((j) => j.id === m.job);
-    if (j)
-      e.append(elt("p", "#" + j.id + " " + JSON.stringify(j.intent), "mono"));
-    if (m.version)
+    if (j) e.append(elt("p", "#" + j.id + " " + actionText(j.intent), "mono"));
+    if (m.version && state.versions.some((v) => v.id === m.version))
       e.append(
         button("v" + m.version + " を見る", () => {
           put("version", m.version);
@@ -594,6 +718,35 @@ function messages() {
     if (!m.read) act("既読", "read");
     if (!m.resolved) {
       if (m.approval || m.proposal) act("承認", "accept");
+      if (m.proposal)
+        e.append(
+          button("条件を付けて予約", () => {
+            const rule = schedule(),
+              priority = Number(val("priority")),
+              end = deadline();
+            if (
+              !confirm(
+                "作業指示欄の条件で提案 #" +
+                  m.id +
+                  " を承認しますか？\n" +
+                  actionText(m.proposal) +
+                  "\n" +
+                  scheduleText(rule) +
+                  " ・ 優先 " +
+                  priority +
+                  (end ? " ・ 期限 " + time(end) : ""),
+              )
+            )
+              return;
+            void send({
+              op: "reserve",
+              id: m.id,
+              schedule: rule,
+              priority,
+              deadline: end,
+            });
+          }),
+        );
       if (m.job && j?.status === "waiting") act("再確認", "retry");
       if (m.proposal || j?.status === "waiting") act("却下", "reject");
       else act("解決", "resolve");
@@ -655,7 +808,14 @@ function refreshState() {
   clear("version").append(new Option("編集中", ""));
   for (const rev of state.versions)
     byId("version").append(
-      new Option("v" + rev.id + " " + rev.design.title, rev.id),
+      new Option(
+        "v" +
+          rev.id +
+          " " +
+          rev.design.title +
+          (rev.dimension === live?.dimension ? "" : " / " + rev.dimension),
+        rev.id,
+      ),
     );
   put("version", v);
   if (!modeDirty) {
@@ -675,6 +835,8 @@ function refreshState() {
           z.id +
           " " +
           [...byId("zoneType").options].find((o) => o.value === z.kind)?.text +
+          " " +
+          z.dimension +
           " " +
           fmt(z.a) +
           (fmt(z.b) !== fmt(z.a) ? " → " + fmt(z.b) : ""),
@@ -721,7 +883,11 @@ function refreshState() {
       elt("summary", "条件・対象"),
       elt(
         "p",
-        JSON.stringify(j.schedule) + " " + JSON.stringify(j.intent),
+        j.dimension +
+          " / " +
+          scheduleText(j.schedule) +
+          " / " +
+          actionText(j.intent),
         "mono",
       ),
     );

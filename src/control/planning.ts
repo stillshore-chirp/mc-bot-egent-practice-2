@@ -88,8 +88,71 @@ export function version(state: RoomState, job: Job) {
       )?.design
     : undefined;
 }
+const furnaceInputs: Readonly<Record<string, string>> = {
+  glass: "sand",
+  stone: "cobblestone",
+  smooth_stone: "stone",
+  brick: "clay_ball",
+  terracotta: "clay",
+  deepslate: "cobbled_deepslate",
+  iron_ingot: "raw_iron",
+  gold_ingot: "raw_gold",
+  copper_ingot: "raw_copper",
+};
+export function estimate(cells: Cell[], world: World, stock: Stock) {
+  const site = compare(cells, world);
+  const free = { ...stock },
+    raw: Stock = {},
+    craft: Stock = {},
+    tools = new Set<string>();
+  let smelts = 0;
+  function consume(item: string, n: number, ancestors: string[]) {
+    const taken = Math.min(free[item] ?? 0, n);
+    free[item] = (free[item] ?? 0) - taken;
+    n -= taken;
+    if (!n) return;
+    const heat = furnaceInputs[item];
+    const recipe =
+      ancestors.length < 5 && !ancestors.includes(item)
+        ? world.recipe(item, free)
+        : undefined;
+    if (heat && !ancestors.includes(item)) {
+      smelts += n;
+      tools.add("furnace");
+      consume(heat, n, [...ancestors, item]);
+      return;
+    }
+    if (!recipe) {
+      raw[item] = (raw[item] ?? 0) + n;
+      if (/stone|ore|deepslate|brick/u.test(item)) tools.add("pickaxe");
+      return;
+    }
+    const times = Math.ceil(n / recipe.count);
+    craft[item] = (craft[item] ?? 0) + times;
+    if (recipe.table) tools.add("crafting_table");
+    for (const [name, count] of Object.entries(recipe.input))
+      consume(name, count * times, [...ancestors, item]);
+    free[item] = (free[item] ?? 0) + times * recipe.count - n;
+  }
+  for (const [name, n] of Object.entries(site.needed)) consume(name, n, []);
+  return {
+    total: cells.length,
+    matched: site.matched,
+    unknown: site.unknown.length,
+    conflicts: site.conflicts.length,
+    needed: site.needed,
+    raw,
+    craft,
+    coal: Math.ceil(smelts / 8),
+    smelts,
+    tools: [...tools],
+    support: cells.filter((p) => p.stage === "support").length,
+  };
+}
+
 export function allocate(state: RoomState, c: Context, world: World) {
   const free = { ...c.stock };
+  const terrain = new Map<number, Stock>();
   return state.jobs
     .filter(
       (j) =>
@@ -97,14 +160,20 @@ export function allocate(state: RoomState, c: Context, world: World) {
         j.status !== "done" &&
         j.status !== "cancelled",
     )
-    .sort(order)
+    .sort(
+      (a, b) =>
+        Number(due(b, state, c, Date.now())) -
+          Number(due(a, state, c, Date.now())) || order(a, b),
+    )
     .map((job) => {
       const cells = version(state, job)?.cells;
-      const need = cells
-        ? compare(cells, world).needed
-        : job.intent.kind === "supply"
-          ? { [job.intent.item]: job.intent.count }
-          : {};
+      const need =
+        cells && job.intent.kind === "build"
+          ? (terrain.get(job.intent.version) ?? compare(cells, world).needed)
+          : job.intent.kind === "supply"
+            ? { [job.intent.item]: job.intent.count }
+            : {};
+      if (job.intent.kind === "build") terrain.set(job.intent.version, need);
       const reserved: Stock = {},
         short: Stock = {},
         ingredients: Stock = {};
@@ -154,7 +223,10 @@ export function allowed(
     !state.zones.some(
       (z) =>
         z.dimension === dimension &&
-        inside(p, z) &&
+        inside(
+          { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },
+          z,
+        ) &&
         (z.kind === "deny" ||
           (z.kind === "protect" && ["place", "dig", "use"].includes(op.kind)) ||
           (z.kind === "noUse" &&
@@ -169,7 +241,7 @@ export interface Step {
   approval?: string;
   done?: true;
   advance?: true;
-  chest?: number;
+  chest?: { zone: number; item: string };
   expectedBlock?: string;
 }
 const move = (p: Point, phase: string, range = 2.8): Step => ({
@@ -214,7 +286,7 @@ function gather(
     return {
       phase,
       op: { kind: "open_window", target: { kind: "block", position: p } },
-      chest: chest.id,
+      chest: { zone: chest.id, item },
     };
   }
   const recipe = world.recipe(item, c.stock);

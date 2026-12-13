@@ -126,11 +126,32 @@ byId("resetLayout").onclick = () => {
   layoutMenu();
   saveLayout();
 };
+const localDrafts = new Map();
 let lastStats = 0;
 function telemetry(v) {
   const p = v.position;
-  if (live && live.dimension !== v.dimension) resetScene();
+  const changed = live && live.dimension !== v.dimension;
+  if (changed) {
+    localDrafts.set(live.dimension, {
+      cells: [...draft.values()],
+      title: val("project"),
+      version: val("version"),
+    });
+    resetScene();
+    selected = null;
+    put("a", "");
+    put("b", "");
+    byId("clearRoute").onclick();
+    setText("cursor", "地形を選択");
+    undo.length = 0;
+    const prior = localDrafts.get(v.dimension);
+    put("project", prior?.title || "");
+    put("version", prior?.version || "");
+    loadCells(prior?.cells || []);
+    hint("ディメンション変更 ・ 対象を再選択してください");
+  }
   live = v;
+  if (changed) refreshState();
   online = true;
   const last = trail.at(-1);
   if (!last || Math.hypot(p.x - last.x, p.z - last.z, p.y - last.y) > 0.3) {
@@ -166,6 +187,7 @@ function telemetry(v) {
     ["酸素", v.oxygen],
   ]) {
     pair(meters, k, n == null ? "未観測" : Math.round(n * 10) / 10 + " / 20");
+    if (n == null) continue;
     const track = elt("div", undefined, "track"),
       fill = elt("i");
     fill.style.width = Math.max(0, Math.min(100, n * 5)) + "%";
@@ -198,7 +220,7 @@ async function positionLoop() {
     if (
       !dashboard.hidden &&
       !document.hidden &&
-      (visible() || !byId("vitals").hidden)
+      (canWrite || visible() || !byId("vitals").hidden)
     ) {
       const v = await api("/api/live");
       if (!dashboard.hidden) telemetry(v);
@@ -230,6 +252,12 @@ function monitorRuntime(runtime) {
             ? "一時停止中"
             : "待機",
   );
+  const task = state.jobs.find((j) => j.status === "working");
+  const target = task ? task.title + " ・ " + task.phase : runtime.goal?.title;
+  if (target && !runtime.stopped)
+    byId("current").append(
+      document.createTextNode(" / " + target.slice(0, 45)),
+    );
   setText("budget", "LLM " + runtime.usage.requests + " 回");
   void update();
 }

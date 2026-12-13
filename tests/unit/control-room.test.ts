@@ -8,7 +8,7 @@ import type { CompanionAgent } from "../../src/player/agent.js";
 import { DashboardHttpServer } from "../../src/dashboard/http-server.js";
 import { loadConfig } from "../../src/config/load-config.js";
 import { roomSchema } from "../../src/control/model.js";
-import { order } from "../../src/control/planning.js";
+import { estimate, order } from "../../src/control/planning.js";
 
 const origin = { x: 0, y: 70, z: 0 },
   target = { ...origin, x: 2 };
@@ -41,9 +41,9 @@ function setup() {
     }),
   };
   const agent = {
-    consult: vi.fn(),
-    status: vi.fn(),
-  } as unknown as CompanionAgent;
+    consult: vi.fn<CompanionAgent["consult"]>(),
+    status: vi.fn<CompanionAgent["status"]>(),
+  };
   const room = new ControlRoom(store, world, agent);
   const operator = {
     interrupted: vi.fn(),
@@ -52,7 +52,10 @@ function setup() {
     stopped: () => store.snapshot().stopped,
   };
   const send = (command: unknown, request = randomUUID()) =>
-    room.command({ command, request }, operator);
+    room.command(
+      { command, request, dimension: world.context().dimension },
+      operator,
+    );
   const add = (
     intent: unknown,
     schedule: unknown = { when: "now" },
@@ -83,6 +86,83 @@ function setup() {
   };
   return { room, world, agent, store, send, add, state, run, blocks, operator };
 }
+it("rejects stale coordinates, storage failures and dispatch after durable stop", async () => {
+  const { room, store, send, operator, add, state } = setup();
+  await expect(
+    room.command(
+      {
+        request: randomUUID(),
+        command: { op: "zone", zone: { kind: "supply", a: origin, b: target } },
+        dimension: "nether",
+      },
+      operator,
+    ),
+  ).rejects.toThrow();
+  vi.spyOn(store, "writeRoom").mockImplementationOnce(() => {
+    throw Error();
+  });
+  await expect(add({ kind: "move", target })).rejects.toThrow();
+  expect(operator.interrupted).not.toHaveBeenCalled();
+  expect(room.ready()).toBeUndefined();
+  expect(state().zones).toHaveLength(0);
+  await add({ kind: "move", target });
+  const job = room.ready();
+  if (!job) throw Error();
+  await send({ op: "stop" });
+  expect(room.ready()).toBeUndefined();
+  const execute = vi.fn();
+  await room.run(job, view, execute, () => true);
+  expect(execute).not.toHaveBeenCalled();
+  expect(state().jobs[0]?.status).toBe("queued");
+});
+it("estimates batch yields, intermediate stock and furnace fuel after accounting for the site", () => {
+  const { world, blocks } = setup();
+  blocks.set(key(origin), "glass");
+  const cells = Array.from({ length: 17 }, (_, x) => ({
+    ...origin,
+    x,
+    item: x < 11 ? "glass" : "oak_planks",
+    stage: "base" as const,
+  }));
+  const plan = estimate(
+    cells,
+    {
+      ...world,
+      recipe: (name) =>
+        name === "oak_planks"
+          ? { input: { oak_log: 1 }, table: false, count: 4, missing: 1 }
+          : undefined,
+    },
+    { glass: 1, sand: 2, oak_planks: 1, oak_log: 1 },
+  );
+  expect(plan).toMatchObject({
+    total: 17,
+    matched: 1,
+    smelts: 9,
+    coal: 2,
+    raw: { sand: 7, oak_log: 1 },
+    craft: { oak_planks: 2 },
+    tools: ["furnace"],
+  });
+});
+it("unblocks only a confirmed dependency, and stops an overdue patrol before movement", async () => {
+  const { send, add, state, run, room } = setup();
+  await add({ kind: "move", target: origin });
+  await add({ kind: "move", target }, { when: "after", id: 1 }, 90);
+  expect(room.ready()?.id).toBe(1);
+  await run();
+  expect(room.ready()?.id).toBe(2);
+  await send({
+    op: "job",
+    action: "edit",
+    id: 2,
+    priority: 75,
+    deadline: Date.now() - 1,
+  });
+  await run();
+  expect(state().jobs[0]?.status).toBe("waiting");
+  expect(room.ready()).toBeUndefined();
+});
 const design = {
   title: "sample",
   cells: [{ ...target, item: "dirt", stage: "base" }],
@@ -224,4 +304,95 @@ it("requires opt-in, exact origin, bearer and JSON and rejects extra authority f
       MINECRAFT_HOST: "localhost",
     }),
   ).toThrow(/control requires dashboard authentication/u);
+});
+it("keeps proposals private and requires explicit approval before activating a version", async () => {
+  const { send, agent, state, room, store } = setup();
+  agent.consult.mockResolvedValue({
+    text: "試験設計",
+    question: true,
+    proposal: null,
+    design: {
+      title: "案",
+      parts: [
+        {
+          a: origin,
+          b: { x: 2, y: 72, z: 2 },
+          item: "stone",
+          stage: "shell",
+          hollow: true,
+        },
+        { a: origin, b: origin, item: "air", stage: "base", hollow: false },
+      ],
+    },
+  });
+  await send({
+    op: "post",
+    topic: "design",
+    text: "試験",
+    thread: null,
+    important: false,
+    consult: true,
+    version: null,
+  });
+  await vi.waitFor(() => expect(state().versions.length).toBe(1));
+  const suggestion = state().messages[0];
+  expect(suggestion).toMatchObject({
+    topic: "question",
+    from: "bot",
+    read: false,
+  });
+  expect(state().versions[0]?.design.cells).toHaveLength(25);
+  const id = state().versions[0]?.id;
+  await expect(send({ op: "discard", id })).rejects.toThrow();
+  expect(room.ready()).toBeUndefined();
+  expect(store.recentMessages()).toHaveLength(0);
+  await send({ op: "message", id: suggestion?.id, action: "read" });
+  expect(room.ready()).toBeUndefined();
+  await send({ op: "message", id: suggestion?.id, action: "accept" });
+  await send({ op: "message", id: suggestion?.id, action: "accept" });
+  expect(state().jobs).toHaveLength(1);
+  expect(room.ready()?.intent).toEqual(suggestion?.proposal);
+  await expect(send({ op: "discard", id })).rejects.toThrow();
+  await send({
+    op: "job",
+    id: room.ready()?.id,
+    action: "cancel",
+    priority: 50,
+    deadline: null,
+  });
+  await send({ op: "discard", id });
+  expect(state().versions).toHaveLength(0);
+});
+it("never releases a late suggestion after stop", async () => {
+  const { send, agent, state } = setup();
+  let finish: () => void = () => {
+    throw Error();
+  };
+  agent.consult.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => {
+          resolve({
+            text: "test",
+            question: false,
+            design: null,
+            proposal: { kind: "move", target },
+          });
+        };
+      }),
+  );
+  await send({
+    op: "post",
+    topic: "mission",
+    thread: null,
+    text: "test",
+    consult: true,
+    important: true,
+    version: null,
+  });
+  await send({ op: "stop" });
+  finish();
+  await Promise.resolve();
+  expect(state().messages).toHaveLength(1);
+  expect(state().jobs).toHaveLength(0);
 });

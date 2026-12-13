@@ -138,6 +138,7 @@ export const consoleMarkup = `
     <div class="line"><input id="offset" class="stretch" value="0,1,0" aria-label="移動量"><button id="clone">複製</button><button id="shift">移動</button><button id="rotate">回転</button><label><input id="part" type="checkbox">範囲のみ</label></div>
     <div class="line"><label>工程<input type="range" id="step" min="0" max="4" value="4"></label><label><input id="ghost" type="checkbox" checked>重ねる</label><button id="build" data-control class="primary">施工予約へ</button></div>
     <div id="bill" class="muted"></div>
+    <details><summary>保存版の整理</summary><button id="discard" data-control>選択中の版を削除</button></details>
    </div>
   </section>
   <section id="manual" class="widget" data-label="介入と区域">

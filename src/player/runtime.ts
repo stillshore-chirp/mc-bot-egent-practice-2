@@ -1432,6 +1432,35 @@ export class CompanionRuntime {
             observation,
             async (op, phase, expected) => {
               if (!current()) return null;
+              const aim =
+                op.kind === "open_window" && op.target.kind === "block"
+                  ? op.target.position
+                  : op.kind === "place" || op.kind === "dig"
+                    ? op.position
+                    : null;
+              if (aim) {
+                const looked = await this.#executeLocalAction(
+                  {
+                    kind: "look",
+                    target: {
+                      x: aim.x + 0.5,
+                      y: aim.y + (op.kind === "place" ? 0 : 0.5),
+                      z: aim.z + 0.5,
+                    },
+                  },
+                  "Face the interaction site before checking visibility.",
+                  generation,
+                  "Inspect mission site",
+                  latest,
+                );
+                if (
+                  !current() ||
+                  !looked.confirmed ||
+                  looked.observation?.dimension !== job.dimension
+                )
+                  return null;
+                latest = looked.observation;
+              }
               const checks =
                 op.kind === "dig" && expected
                   ? {
@@ -3385,6 +3414,13 @@ export class CompanionRuntime {
     }
     if (!this.#isCurrent(generation) || this.#isStopped()) return;
     const operation = playerOperationSchema.parse({ kind: "follow_owner" });
+    if (
+      this.#room &&
+      !this.#room.permits(operation, preActionObservation.dimension)
+    ) {
+      this.#ownerFollowRequested = false;
+      return;
+    }
     const operationId = randomUUID();
     const expectedOutcome =
       "The configured owner remains nearby until following is interrupted.";

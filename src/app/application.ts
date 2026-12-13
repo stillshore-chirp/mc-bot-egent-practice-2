@@ -200,7 +200,8 @@ export function createApplication(config: AppConfig): CompanionApplication {
         ...(room
           ? {
               control: {
-                read: (since: number) => room.snapshot(since),
+                read: (since: number, version: number) =>
+                  room.snapshot(since, version),
                 send: (input: unknown) => runtime.control(input),
               },
             }
@@ -224,8 +225,8 @@ export function createApplication(config: AppConfig): CompanionApplication {
   );
 }
 
-function createDashboardSnapshot(
-  connection: ConnectionManager,
+export function createDashboardSnapshot(
+  connection: Pick<ConnectionManager, "state">,
   runtime: CompanionRuntime,
   store: CompanionStore,
   query: string,

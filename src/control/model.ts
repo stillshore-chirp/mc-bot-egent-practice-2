@@ -162,6 +162,7 @@ const message = z.strictObject({
   job: id.nullable(),
   approval: z.string().nullable(),
   proposal: intent.nullable(),
+  proposalDimension: z.string().nullable().default(null),
   version: id.nullable(),
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
@@ -203,6 +204,14 @@ export const command = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("zone"), zone }),
   z.strictObject({ op: z.literal("remove"), id }),
   z.strictObject({ op: z.literal("save"), design }),
+  z.strictObject({ op: z.literal("discard"), id }),
+  z.strictObject({
+    op: z.literal("reserve"),
+    id,
+    schedule,
+    priority,
+    deadline: plan.shape.deadline,
+  }),
   z.strictObject({ op: z.literal("add"), plan, urgent: z.boolean() }),
   z.strictObject({
     op: z.literal("job"),
@@ -212,7 +221,11 @@ export const command = z.discriminatedUnion("op", [
     deadline: z.int().nonnegative().nullable(),
   }),
 ]);
-export const envelope = z.strictObject({ request: z.uuid(), command });
+export const envelope = z.strictObject({
+  request: z.uuid(),
+  dimension: z.string().max(96).optional(),
+  command,
+});
 export type RoomState = z.output<typeof roomSchema>;
 export type Job = z.output<typeof job>;
 export type Intent = z.output<typeof intent>;

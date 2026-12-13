@@ -183,6 +183,53 @@ function response(output: unknown, usage?: unknown): Response {
   } as unknown as Response;
 }
 
+it("uses the conversation budget and strict structured suggestions for private planning", async () => {
+  const store = CompanionStore.open(":memory:");
+  try {
+    const value = {
+      text: "test",
+      proposal: { kind: "move", target: { x: 1, y: 70, z: 0 } },
+      design: null,
+      question: true,
+    };
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce(response(value))
+      .mockResolvedValueOnce(
+        response({ ...value, proposal: { kind: "command" } }),
+      );
+    const budget = store.inferenceBudget();
+    const reserve = vi.spyOn(budget, "reserve");
+    const agent = new CompanionAgent({
+      client: { responses: { create } } as unknown as CompanionResponsesClient,
+      model: "test",
+      persona,
+      budget,
+    });
+    const signal = new AbortController().signal;
+    await expect(agent.consult({ request: "test" }, signal)).resolves.toEqual(
+      value,
+    );
+    expect(reserve).toHaveBeenCalledWith(
+      "conversation",
+      expect.any(Number),
+      false,
+    );
+    const [req] = create.mock.calls[0] as unknown as [
+      { text: { format: { schema: unknown } } },
+    ];
+    expect(req).toMatchObject({
+      store: false,
+      text: { format: { name: "companion_suggestion", strict: true } },
+    });
+    assertStrictObjects(req.text.format.schema);
+    await expect(agent.consult({}, signal)).rejects.toThrow();
+    expect(create).toHaveBeenCalledTimes(2);
+  } finally {
+    store.close();
+  }
+});
+
 it("accounts for failed sends and refuses repeated autonomous requests before network access", async () => {
   const store = CompanionStore.open(":memory:");
   try {

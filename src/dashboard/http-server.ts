@@ -93,7 +93,7 @@ export interface DashboardHttpServerOptions {
   readonly authToken?: string | undefined;
   readonly survey?: Pick<Survey, "live" | "terrain">;
   readonly control?: {
-    read(since: number): unknown;
+    read(since: number, version: number): unknown;
     send(input: unknown): Promise<void>;
   };
   readonly getSnapshot: (
@@ -337,7 +337,7 @@ export class DashboardHttpServer {
     if (requestUrl.pathname === "/api/room") {
       if (
         requestUrl.search &&
-        !/^\?since=-?\d{1,12}$/u.test(requestUrl.search)
+        !/^\?since=-?\d{1,12}(?:&version=\d{1,12})?$/u.test(requestUrl.search)
       ) {
         sendJson(response, 400, { error: "invalid_query" });
         return;
@@ -349,6 +349,7 @@ export class DashboardHttpServer {
           this.#control
             ? this.#control.read(
                 Number(requestUrl.searchParams.get("since") ?? -1),
+                Number(requestUrl.searchParams.get("version") ?? 0),
               )
             : { enabled: false },
         );
