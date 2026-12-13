@@ -38,6 +38,16 @@ import {
   expectRconSuccess,
 } from "./server-checks.js";
 import {
+  isRoute,
+  prepareRoute,
+  routes,
+  selectRoutes,
+  type RouteName,
+  treeLocation,
+} from "./routes.js";
+import { coverage, type TrialResult } from "./route-coverage.js";
+import { verifyControls } from "./route-controls.js";
+import {
   Journey,
   isJourney,
   journeys,
@@ -51,6 +61,7 @@ const logFileName = "server-private.log";
 
 interface SmokeEvidence {
   journey?: JourneyEvidence;
+  fixtureStage?: string;
   bridge?: {
     version: boolean;
     via: boolean;
@@ -74,8 +85,8 @@ interface SmokeEvidence {
     changes: number;
     phase: string;
     last: string;
-    blocks: number;
-    pick: boolean;
+    blocks?: number;
+    pick?: boolean;
   };
   restarted?: boolean;
   chest?: ChestReading[];
@@ -166,12 +177,31 @@ function freshCleanup(): CleanupEvidence {
 
 async function main(): Promise<void> {
   const selected = process.env.COMPANION_SMOKE_SCENARIO;
-  for (const scenario of selected === "journeys" ? journeys : [selected]) {
-    if (!(await runScenario(scenario))) break;
+  const matrix = selectRoutes(selected);
+  const results = new Map<RouteName, TrialResult>();
+  for (const scenario of matrix ??
+    (selected === "journeys" ? journeys : [selected])) {
+    if (!(await runScenario(scenario, results))) break;
+  }
+  if (matrix) {
+    const cases = coverage(matrix, results);
+    process.stderr.write(
+      "Route coverage: " +
+        JSON.stringify({
+          planned: cases.length,
+          executed: results.size,
+          complete: cases.filter((row) => row.outcome === "complete").length,
+          cases,
+        }) +
+        "\n",
+    );
   }
 }
 
-async function runScenario(scenario: string | undefined): Promise<boolean> {
+async function runScenario(
+  scenario: string | undefined,
+  results: Map<RouteName, TrialResult>,
+): Promise<boolean> {
   const state: SmokeState = { evidence: freshEvidence() };
   let failure: SmokeCode | undefined;
   try {
@@ -183,23 +213,34 @@ async function runScenario(scenario: string | undefined): Promise<boolean> {
   if (Object.values(cleanup).some((passed) => !passed))
     failure ??= "CLEANUP_FAILED";
   const status = failure === undefined ? "pass" : "incomplete";
+  if (isRoute(scenario))
+    results.set(scenario, {
+      prepared: state.evidence.fixtureStage === "ready",
+      ...(state.evidence.journey ? { journey: state.evidence.journey } : {}),
+      passed: status === "pass",
+    });
   process.stdout.write(
     `${JSON.stringify({
       status,
       ...(isJourney(scenario) ? { scenario } : {}),
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
-      actions: state.evidence.journey
-        ? [state.evidence.journey.scenario]
-        : state.evidence.chest
-          ? ["chest"]
-          : state.evidence.edgeExit !== undefined
-            ? ["edge"]
-            : state.evidence.water
-              ? [state.evidence.water.scenario]
-              : state.evidence.work
-                ? ["fieldwork"]
-                : ["move_to", "collect_item", "craft"],
+      actions:
+        scenario === "route-fixtures"
+          ? ["route-fixtures"]
+          : isRoute(scenario) && !state.evidence.journey
+            ? []
+            : state.evidence.journey
+              ? [state.evidence.journey.scenario]
+              : state.evidence.chest
+                ? ["chest"]
+                : state.evidence.edgeExit !== undefined
+                  ? ["edge"]
+                  : state.evidence.water
+                    ? [state.evidence.water.scenario]
+                    : state.evidence.work
+                      ? ["fieldwork"]
+                      : ["move_to", "collect_item", "craft"],
       evidence: state.evidence,
       cleanup,
     })}\n`,
@@ -222,7 +263,9 @@ async function executeSmoke(
   if (
     scenario !== undefined &&
     ((!isJourney(scenario) &&
-      !["tank", "shore", "edge", "chest"].includes(scenario)) ||
+      !["tank", "shore", "edge", "chest", "route-fixtures"].includes(
+        scenario,
+      )) ||
       (isJourney(scenario) &&
         (process.env.COMPANION_SMOKE_RESTART === "1" ||
           process.env.COMPANION_SMOKE_BIRCH === "1")) ||
@@ -395,6 +438,17 @@ async function executeSmoke(
       throw new SmokeError("BRIDGE_NOT_CONFIRMED");
   }
   await createFixtureWorld(rcon);
+  if (scenario === "route-fixtures") {
+    await rcon.command("setworldspawn 0 70 0");
+    await verifyControls(rcon, minecraftPort, (stage) => {
+      state.evidence.fixtureStage = stage;
+    });
+    return;
+  }
+  if (isRoute(scenario))
+    await prepareRoute(rcon, routes[scenario], (stage) => {
+      state.evidence.fixtureStage = stage;
+    });
   await rcon.command("setworldspawn 0 70 0");
   const suffix = randomBytes(5).toString("hex");
   const botName = `Comp${suffix}`;
@@ -945,13 +999,22 @@ async function verifyFieldwork(
   if ((await body.observe()).self.inventory.length !== 0)
     throw new SmokeError("WORLD_FIXTURE_FAILED");
   const alternate = process.env.COMPANION_SMOKE_BIRCH === "1";
-  const wood = alternate ? "birch" : "oak";
-  const [x, z] = journey ? [9, 0] : alternate ? [-4, -5] : [6, 0];
-  await expectRconSuccess(rcon, `fill ${x} 70 ${z} ${x} 73 ${z} ${wood}_log`);
-  await expectRconSuccess(
-    rcon,
-    `setblock ${x} 74 ${z} ${wood}_leaves[persistent=true]`,
-  );
+  const route = journey?.route?.config;
+  const wood = route?.tree ?? (alternate ? "birch" : "oak");
+  const [x, z] = route
+    ? treeLocation(route)
+    : journey
+      ? [9, 0]
+      : alternate
+        ? [-4, -5]
+        : [6, 0];
+  if (route?.task !== "explore") {
+    await expectRconSuccess(rcon, `fill ${x} 70 ${z} ${x} 73 ${z} ${wood}_log`);
+    await expectRconSuccess(
+      rcon,
+      `setblock ${x} 74 ${z} ${wood}_leaves[persistent=true]`,
+    );
+  }
   await journey?.prepare();
   await delay(500);
   const restart = process.env.COMPANION_SMOKE_RESTART === "1";
@@ -971,20 +1034,39 @@ async function verifyFieldwork(
     });
   let runtime = makeRuntime();
   const detach = journey?.watch();
+  let dispatch: Promise<void> | undefined;
+  const request = { rejected: false };
   try {
     await runtime.start();
     if (journey) {
       await journey.confirmEquipment();
-      await runtime.receiveChat(ownerUsername, "作業場を作って");
+      const task = {
+        timber: "木材を集めて",
+        camp: "作業場を作って",
+        explore: "周辺を探索して",
+      };
+      // The first move can finish before receiveChat resolves. Begin
+      // observing immediately, then drain the request during teardown.
+      dispatch = runtime
+        .receiveChat(ownerUsername, task[journey.task])
+        .catch(() => {
+          request.rejected = true;
+        });
+      if (!route) await dispatch;
     }
+    const startDeadline = Date.now() + 15000;
     const end = Date.now() + 180000;
     let last = -1;
     while (Date.now() < end) {
       journey?.checkEvents();
+      if (request.rejected) throw new SmokeError("JOURNEY_INCOMPLETE");
       const work = store.work();
       if (!work) {
-        if (evidence.providerCalls > 0) break;
-        await delay(500);
+        // An attempted decision at startup may predate the owner request.
+        // Preserve the failure, but allow the work to be observed.
+        if (route ? Date.now() > startDeadline : evidence.providerCalls > 0)
+          break;
+        await delay(route ? 30 : 500);
         continue;
       }
       await journey?.observe(work);
@@ -996,8 +1078,9 @@ async function verifyFieldwork(
           attempts: work.attempts,
           changes: work.changes,
           last: (result?.operation.kind ?? "") + "-" + (result?.status ?? ""),
-          blocks: 0,
-          pick: false,
+          ...(!route || route.task === "camp"
+            ? { blocks: 0, pick: false }
+            : {}),
         };
         last = work.attempts;
         if (process.env.COMPANION_SMOKE_PROGRESS === "1")
@@ -1028,9 +1111,20 @@ async function verifyFieldwork(
         await runtime.receiveChat(ownerUsername, "再開");
         evidence.restarted = true;
       }
-      await delay(120);
+      await delay(route ? 45 : 120);
     }
     const work = store.work();
+    if (route) {
+      journey.checkWork(work);
+      if (evidence.providerCalls > 0)
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+    }
+    if (journey && journey.task !== "camp") {
+      if (!work || !evidence.work)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await journey.finish(work);
+      return;
+    }
     if (
       !work?.site ||
       work.owner !== Boolean(journey) ||
@@ -1086,6 +1180,7 @@ async function verifyFieldwork(
   } finally {
     detach?.();
     await runtime.shutdown();
+    await dispatch;
     store.close();
   }
 }

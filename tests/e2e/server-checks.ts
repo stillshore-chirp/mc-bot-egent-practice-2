@@ -31,6 +31,10 @@ export async function readServerPosition(
   botName: string,
 ): Promise<{ readonly x: number; readonly y: number; readonly z: number }> {
   const reply = await rcon.command(`data get entity ${botName} Pos`);
+  return parseServerPosition(reply);
+}
+
+export function parseServerPosition(reply: string) {
   const match =
     /\[(-?\d+(?:\.\d+)?)(?:d)?,\s*(-?\d+(?:\.\d+)?)(?:d)?,\s*(-?\d+(?:\.\d+)?)(?:d)?\]/u.exec(
       reply,

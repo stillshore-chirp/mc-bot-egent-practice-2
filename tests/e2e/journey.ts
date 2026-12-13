@@ -13,16 +13,19 @@ import {
   SmokeError,
 } from "./server-checks.js";
 
+import { RouteTrial } from "./route-trial.js";
+import { isRoute, routes, type RouteName } from "./routes.js";
+
 export const journeys = [
   "indoor",
   "separated",
   "encounter",
   "pressure",
 ] as const;
-type Scenario = (typeof journeys)[number];
+type Scenario = (typeof journeys)[number] | RouteName;
 
 export function isJourney(value: string | undefined): value is Scenario {
-  return journeys.some((scenario) => scenario === value);
+  return isRoute(value) || journeys.some((scenario) => scenario === value);
 }
 
 type Stage =
@@ -33,9 +36,13 @@ type Stage =
   | "nearby"
   | "response"
   | "resumed"
+  | "gathered"
+  | "outbound"
+  | "returned"
   | "built";
 export interface JourneyEvidence {
   scenario: Scenario;
+  route?: RouteTrial["evidence"];
   milestones: { stage: Stage; ms: number }[];
   transfers: number;
   damaged: number;
@@ -55,6 +62,13 @@ export interface JourneyEvidence {
 // No test-issued movement, inventory operations, or resume after contact.
 export class Journey {
   readonly evidence: JourneyEvidence;
+  readonly route?: RouteTrial;
+  get task() {
+    return this.route?.config.task ?? "camp";
+  }
+  private get threat() {
+    return this.route?.config.threat ?? this.evidence.scenario;
+  }
   private readonly start = performance.now();
   private lastAttempts = 0;
   private lastChanges = 0;
@@ -69,7 +83,16 @@ export class Journey {
     private readonly player: string,
     private readonly body: PlayerBody,
   ) {
+    if (isRoute(scenario))
+      this.route = new RouteTrial(
+        routes[scenario],
+        server,
+        player,
+        body,
+        (reason) => this.fail(reason),
+      );
     this.evidence = {
+      ...(this.route ? { route: this.route.evidence } : {}),
       scenario,
       milestones: [],
       transfers: 0,
@@ -112,16 +135,36 @@ export class Journey {
       this.fail(reason);
   }
 
+  private get spare() {
+    return this.route?.config.supplies === "spare";
+  }
+  private get choice() {
+    return this.route?.config.supplies === "choice";
+  }
+  private get chest() {
+    return this.choice ? "-1 70 -2" : "0 70 2";
+  }
+
   async prepare() {
+    if (!this.route)
+      for (const command of [
+        "fill -2 73 -3 3 73 3 spruce_planks",
+        "fill -2 70 -3 3 72 -3 spruce_planks",
+        "fill -2 70 3 3 72 3 spruce_planks",
+        "fill -2 70 -2 -2 72 2 spruce_planks",
+        "fill 3 70 -2 3 72 2 spruce_planks",
+        "fill 3 70 0 3 71 0 air",
+      ])
+        await expectRconSuccess(this.server, command);
     for (const command of [
-      "fill -2 73 -3 3 73 3 spruce_planks",
-      "fill -2 70 -3 3 72 -3 spruce_planks",
-      "fill -2 70 3 3 72 3 spruce_planks",
-      "fill -2 70 -2 -2 72 2 spruce_planks",
-      "fill 3 70 -2 3 72 2 spruce_planks",
-      "fill 3 70 0 3 71 0 air",
       "setblock 0 70 2 chest[facing=north]",
-      "item replace block 0 70 2 container.0 with minecraft:diamond_helmet",
+      ...(this.choice ? ["setblock -1 70 -2 chest[facing=south]"] : []),
+      ...(this.spare
+        ? [
+            `item replace entity ${this.player} armor.head with minecraft:diamond_helmet`,
+          ]
+        : []),
+      `item replace block ${this.chest} container.0 with minecraft:diamond_helmet`,
       "item replace block 0 70 2 container.8 with minecraft:bread 7",
       "scoreboard objectives add hurt minecraft.custom:minecraft.damage_taken",
       "scoreboard objectives add defeated minecraft.killed:minecraft.husk",
@@ -131,7 +174,7 @@ export class Journey {
       `scoreboard players set ${this.player} lives 0`,
     ])
       await expectRconSuccess(this.server, command);
-    if (this.evidence.scenario === "separated") {
+    if (this.threat === "separated") {
       // A live mob can approach the wall but cannot reach the player.
       for (const command of [
         "fill -4 70 -1 -3 72 1 glass",
@@ -142,7 +185,7 @@ export class Journey {
       await this.nearWall();
     }
     await this.require(
-      `as ${this.player} at @s if block ~ 73 ~ spruce_planks if items block 0 70 2 container.0 minecraft:diamond_helmet unless items entity @s armor.head *`,
+      `as ${this.player} at @s if block ~ 73 ~ spruce_planks if items block ${this.chest} container.0 minecraft:diamond_helmet ${this.spare ? "if items entity @s armor.head minecraft:diamond_helmet" : "unless items entity @s armor.head *"}`,
       "initial-room",
     );
     this.mark("inside");
@@ -203,11 +246,11 @@ export class Journey {
     if (
       state.window ||
       state.self.equipment.head?.name !== "diamond_helmet" ||
-      this.evidence.transfers !== 1
+      this.evidence.transfers !== (this.spare ? 0 : 1)
     )
       this.fail("equipment-state");
     await this.require(
-      `if items entity ${this.player} armor.head minecraft:diamond_helmet unless items block 0 70 2 container.* minecraft:diamond_helmet if items block 0 70 2 container.8 minecraft:bread[count=7]`,
+      `if items entity ${this.player} armor.head minecraft:diamond_helmet ${this.spare ? "if" : "unless"} items block ${this.chest} ${this.spare ? "container.0" : "container.*"} minecraft:diamond_helmet if items block 0 70 2 container.8 minecraft:bread[count=7]`,
       "equipment-server",
     );
   }
@@ -221,7 +264,8 @@ export class Journey {
         state.self.equipment.head?.name === "diamond_helmet"
       ) {
         await this.equipped();
-        if (this.evidence.scenario === "separated") await this.nearWall();
+        if (this.threat === "separated") await this.nearWall();
+        await this.route?.arm();
         this.mark("equipped");
         this.progressAt = performance.now();
         return;
@@ -248,11 +292,27 @@ export class Journey {
       await this.scores().catch(() => undefined);
   }
 
+  checkWork(work: Work | null) {
+    this.checkEvents();
+    if (!work) this.fail("no-project");
+    if (this.route && !this.route.evidence.exitVerified) {
+      const gate = this.route.evidence.passages.find((p) => !p.crossed);
+      this.fail(
+        !gate?.openSeen
+          ? "exit-not-open"
+          : !gate.threshold
+            ? "threshold-unconfirmed"
+            : "crossing-unconfirmed",
+      );
+    }
+    if (work.status !== "complete") this.fail("work-" + work.status);
+  }
+
   async observe(work: Work) {
     this.checkEvents();
     if (
       !work.owner ||
-      work.activity !== "camp" ||
+      work.activity !== this.task ||
       work.attempts < this.lastAttempts ||
       work.changes < this.lastChanges ||
       (this.site &&
@@ -275,29 +335,39 @@ export class Journey {
     this.site = work.site;
     this.lastAttempts = work.attempts;
     const e = this.evidence;
+    await this.route?.observe();
     switch (e.milestones.at(-1)?.stage) {
       case "equipped": {
+        if (this.route) {
+          if (this.route.evidence.exitVerified) this.mark("outside");
+          break;
+        }
         const p = await readServerPosition(this.server, this.player);
         if (p.x >= 4 && (await this.body.observe()).self.position.x >= 4)
           this.mark("outside");
         break;
       }
       case "outside": {
+        if (this.task === "explore") {
+          if (this.route && this.route.evidence.farthest >= 24)
+            this.mark("outbound");
+          break;
+        }
         if (
           work.changes < 1 ||
           (await readInventoryCount(
             this.server,
             this.player,
-            "oak_log",
+            (this.route?.config.tree ?? "oak") + "_log",
             "#logs",
             "fixture",
           )) < 1
         )
           break;
         this.mark("harvest");
-        if (e.scenario === "encounter" || e.scenario === "pressure") {
+        if (this.threat === "encounter" || this.threat === "pressure") {
           // Keep default health under pressure. Bound only the brief contact case.
-          const health = e.scenario === "encounter" ? ",Health:0.5f" : "";
+          const health = this.threat === "encounter" ? ",Health:0.5f" : "";
           await expectRconSuccess(
             this.server,
             `execute at ${this.player} run summon husk ~ ~ ~2.5 {Tags:["trial"],PersistenceRequired:1b,IsBaby:0b${health}}`,
@@ -326,18 +396,18 @@ export class Journey {
     }
   }
 
-  // Called only after the independent nine-cell structure and tool checks.
+  // Camp callers must first verify all nine cells and the tool independently.
   async finish(work: Work) {
     await this.scores();
     if (this.evidence.deaths !== 0) this.fail("death");
     await this.equipped();
     const e = this.evidence;
-    if (e.scenario === "separated")
+    if (this.threat === "separated")
       await this.require(
         "if entity @e[type=husk,tag=trial] if block -2 71 0 spruce_planks",
         "barrier-breached",
       );
-    if (e.scenario === "encounter" || e.scenario === "pressure") {
+    if (this.threat === "encounter" || this.threat === "pressure") {
       if (
         e.damaged < 1 ||
         e.damageScore <= 0 ||
@@ -352,11 +422,21 @@ export class Journey {
       e.kills !== 0 ||
       e.damaged ||
       e.responses ||
-      e.milestones.at(-1)?.stage !== "harvest"
+      e.milestones.at(-1)?.stage !==
+        (this.task === "explore" ? "outbound" : "harvest")
     )
       this.fail("control-mismatch");
     this.checkEvents();
-    if (work.status !== "complete" || !this.site) this.fail("work-incomplete");
-    this.mark("built");
+    if (work.status !== "complete" || (this.task === "camp" && !this.site))
+      this.fail("work-incomplete");
+    await this.route?.finish();
+    this.checkEvents();
+    this.mark(
+      this.task === "camp"
+        ? "built"
+        : this.task === "timber"
+          ? "gathered"
+          : "returned",
+    );
   }
 }
