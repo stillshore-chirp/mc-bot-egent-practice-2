@@ -287,16 +287,33 @@ describe("visible entity equipment observation", () => {
   );
 });
 
-function makeTransferPlayer(): { bot: Bot; window: Window } {
+function makeTransferPlayer() {
   const bot = makeBot([]);
   const window = transferWindow();
-  Object.assign(bot, { currentWindow: window });
-  return { bot, window };
+  const server = transferWindow();
+  const predict = bot.clickWindow;
+  const sync = vi.fn(async (target: Window) => {
+    expect(target).toBe(window);
+    target.slots.splice(0, target.slots.length, ...server.slots);
+    target.selectedItem = server.selectedItem;
+  });
+  Object.assign(bot, {
+    currentWindow: window,
+    supportFeature: (name: string) => name === "stateIdUsed",
+    _syncWindow: sync,
+    clickWindow: async (slot: number, button: number, mode: number) => {
+      await predict(slot, button, mode);
+      const prior = server.slots[slot] ?? null;
+      server.slots[slot] = server.selectedItem;
+      server.selectedItem = prior;
+    },
+  });
+  return { bot, window, sync };
 }
 
 describe("equipment after an open-window transfer", () => {
   it("observes transferred gear and equips it after closing and syncing the window", async () => {
-    const { bot } = makeTransferPlayer();
+    const { bot, sync } = makeTransferPlayer();
     const body = new MineflayerPlayerBody(() => bot);
     const transferred = await body.execute({
       kind: "window_transfer",
@@ -307,6 +324,7 @@ describe("equipment after an open-window transfer", () => {
     const afterTransfer = await body.observe();
 
     expect(transferred.status).toBe("successful");
+    expect(sync).toHaveBeenCalledTimes(2);
     expect(afterTransfer.window?.slots[0]).toBeNull();
     expect(afterTransfer.window?.slots[27]).toEqual(
       expect.objectContaining({ name: "iron_shears", slot: 27 }),

@@ -5280,3 +5280,104 @@ describe("water recovery inputs", () => {
     },
   );
 });
+
+describe("server-confirmed container transfers", () => {
+  function prepareTransfer() {
+    const fake = makeFakeBot();
+    const { bot } = fake;
+    const window = makeWindow();
+    const bread = {
+      name: "bread",
+      type: 1,
+      stackSize: 64,
+      count: 1,
+      metadata: 0,
+      slot: 0,
+      enchants: [],
+      customName: null,
+    };
+    const item = bread as unknown as NonNullable<typeof window.selectedItem>;
+    window.slots[0] = item;
+    Object.assign(window, {
+      findItemRange: (start: number) => (start === 0 ? window.slots[0] : null),
+      firstEmptySlotRange: () => window.inventoryStart,
+    });
+    const sync = vi.fn(async () => undefined);
+    Object.assign(bot.registry.itemsByName, { bread: { id: 1 } });
+    Object.assign(bot, {
+      supportFeature: (name: string) => name === "stateIdUsed",
+      _syncWindow: sync,
+    });
+    fake.setWindow(window);
+    fake.emitWindowOpen();
+    const click = vi
+      .mocked(bot.clickWindow)
+      .mockImplementation(async (slot: number) => {
+        if (slot === 0) {
+          window.selectedItem = item;
+          window.slots[0] = null;
+        } else {
+          window.slots[slot] = item;
+          window.selectedItem = null;
+        }
+      });
+    const body = new MineflayerPlayerBody(() => bot);
+    const run = (count = 1) =>
+      body.execute({
+        kind: "window_transfer",
+        item: "bread",
+        count,
+        direction: "window_to_inventory",
+      });
+    return { bot, window, item, click, run, sync };
+  }
+  it("waits past a transient cursor update without clicking twice", async () => {
+    const { window, item, click, run, sync } = prepareTransfer();
+    sync
+      .mockImplementationOnce(async () => {
+        window.slots[window.inventoryStart] = null;
+        window.selectedItem = item;
+      })
+      .mockImplementationOnce(async () => {
+        window.selectedItem = null;
+        window.slots[window.inventoryStart] = item;
+      });
+    expect((await run()).status).toBe("successful");
+    expect(click).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    "reverted",
+    "replacement",
+    "cursor",
+    "missing",
+    "rejected",
+  ] as const)(
+    "never credits local prediction with a %s server response",
+    async (kind) => {
+      const { bot, window, item, run, sync, click } = prepareTransfer();
+      if (kind === "missing") Reflect.deleteProperty(bot, "_syncWindow");
+      sync.mockImplementation(async () => {
+        if (kind === "rejected") throw new Error("no refresh");
+        if (kind === "reverted") {
+          window.slots[window.inventoryStart] = null;
+          window.slots[0] = item;
+        }
+        if (kind === "replacement")
+          Object.assign(bot, {
+            currentWindow: Object.assign(makeWindow(window.id), {
+              slots: window.slots,
+            }),
+          });
+        if (kind === "cursor") window.selectedItem = item;
+      });
+      expect((await run()).status).not.toBe("successful");
+      expect(click).toHaveBeenCalledTimes(kind === "missing" ? 0 : 2);
+    },
+  );
+  it("rejects a shortage before picking up a partial stack", async () => {
+    const { click, run } = prepareTransfer();
+    expect((await run(2)).status).toBe("failed");
+    expect(click).not.toHaveBeenCalled();
+  });
+});

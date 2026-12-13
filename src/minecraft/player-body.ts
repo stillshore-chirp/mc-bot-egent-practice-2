@@ -486,6 +486,7 @@ interface ActiveOperation {
   readonly startedAtMs: number;
   readonly startedLifeGeneration: number;
   interruptedForAir?: boolean;
+  confirmedTransferWindow?: Window;
   targetBlockStateIdBefore?: number;
   resolvedMoveTarget?: Vec3;
   moveRelativeLeadInputAttempted: boolean;
@@ -1599,7 +1600,18 @@ function operationEvidence(
       );
     }
     case "window_transfer": {
-      if (before.window === null || after.window === null) return false;
+      if (
+        !active.confirmedTransferWindow ||
+        active.confirmedTransferWindow !== bot.currentWindow ||
+        before.window === null ||
+        before.window.id !== after.window?.id ||
+        before.window.type !== after.window.type ||
+        before.window.inventoryStart !== after.window.inventoryStart ||
+        before.window.inventoryEnd !== after.window.inventoryEnd ||
+        before.window.selectedItem !== null ||
+        after.window.selectedItem !== null
+      )
+        return false;
       const inventoryBefore = countWindowItemInPlayerInventory(
         before,
         operation.item,
@@ -2470,6 +2482,10 @@ export class MineflayerPlayerBody implements PlayerBody {
     const craftCrossedLife = operation.kind === "craft" && !sameLife;
     const confirmed =
       !active.interruptedForAir &&
+      (operation.kind !== "window_transfer" ||
+        (sameLife &&
+          !controller.signal.aborted &&
+          commandError === undefined)) &&
       !travelCrossedLife &&
       !craftCrossedLife &&
       (operation.kind !== "use" ||
@@ -3375,6 +3391,16 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error(
             `${operation.item} is absent from the selected transfer source`,
           );
+        // Modern clicks predict the new slots locally. The pinned Mineflayer
+        // version provides the same full window refresh used for crafting.
+        const client = bot as Bot & {
+          _syncWindow?: (target: Window) => Promise<void>;
+        };
+        const refresh = bot.supportFeature("stateIdUsed");
+        if (refresh && typeof client._syncWindow !== "function")
+          throw new Error("Server inventory refresh is unavailable");
+        if (!refresh && !bot.supportFeature("transactionPacketExists"))
+          throw new Error("This protocol cannot confirm inventory transfers");
         await transferByClicks(
           bot,
           window,
@@ -3391,6 +3417,18 @@ export class MineflayerPlayerBody implements PlayerBody {
             : window.inventoryEnd,
           signal,
         );
+        if (bot.currentWindow !== window) return;
+        if (refresh && client._syncWindow) {
+          // The first full update can belong to an intermediate click (e.g.
+          // the entire source is on the cursor). Drain it, then request the
+          // settled state of the same window. Never repeat the transfer.
+          await waitForAction(client._syncWindow(window), signal);
+          await waitTicks(2, signal);
+          if (bot.currentWindow !== window) return;
+          await waitForAction(client._syncWindow(window), signal);
+        }
+        if (bot.currentWindow === window && !signal.aborted)
+          active.confirmedTransferWindow = window;
         return;
       }
       case "window_close": {
@@ -4722,6 +4760,26 @@ async function transferByClicks(
     throw new Error(
       "Close or empty the carried cursor item before transferring",
     );
+  const available = window.slots
+    .slice(sourceStart, sourceEnd)
+    .reduce(
+      (sum, stack) =>
+        sum +
+        (stack?.type === itemType && stack.metadata === metadata
+          ? stack.count
+          : 0),
+      0,
+    );
+  if (available < count)
+    throw new Error("Insufficient items in the transfer source");
+  const click = async (slot: number, button: number) => {
+    throwIfAborted(signal);
+    if (bot.currentWindow !== window)
+      throw new Error("Transfer window changed");
+    await clickWindowCancellable(bot, slot, button, 0, signal);
+    if (bot.currentWindow !== window)
+      throw new Error("Transfer window changed");
+  };
   let remaining = count;
   let lastSourceSlot: number | undefined;
   while (remaining > 0) {
@@ -4741,7 +4799,7 @@ async function transferByClicks(
           "The requested item count is not available in the transfer source",
         );
       lastSourceSlot = source.slot;
-      await clickWindowCancellable(bot, source.slot, 0, 0, signal);
+      await click(source.slot, 0);
       held = selectedItem(window);
     }
     if (held?.type !== itemType || held.metadata !== metadata)
@@ -4765,15 +4823,15 @@ async function transferByClicks(
     if (amount <= 0)
       throw new Error("Transfer destination has no capacity for this item");
     if (amount <= remaining) {
-      await clickWindowCancellable(bot, destinationSlot, 0, 0, signal);
+      await click(destinationSlot, 0);
       remaining -= amount;
     } else {
-      await clickWindowCancellable(bot, destinationSlot, 1, 0, signal);
+      await click(destinationSlot, 1);
       remaining -= 1;
     }
   }
   if (selectedItem(window) !== null && lastSourceSlot !== undefined)
-    await clickWindowCancellable(bot, lastSourceSlot, 0, 0, signal);
+    await click(lastSourceSlot, 0);
 }
 
 async function moveSlotWithClicks(
