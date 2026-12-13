@@ -26,6 +26,7 @@ import type {
 import { CompanionStore } from "../../src/player/store.js";
 import { CompanionRuntime } from "../../src/player/runtime.js";
 
+import { startRecording } from "./recording.js";
 import { LocalRcon } from "./local-rcon.js";
 
 const startupTimeoutMs = 150_000;
@@ -79,10 +80,12 @@ interface SmokeEvidence {
     pick: boolean;
   };
   restarted?: boolean;
+  recordedFrames?: number;
   providerCalls: number;
 }
 
 interface CleanupEvidence {
+  recordingClosed: boolean;
   bodyStopped: boolean;
   clientDisconnected: boolean;
   serverProcessExited: boolean;
@@ -99,6 +102,7 @@ interface SmokeState {
   processGroupId?: number;
   rcon?: LocalRcon;
   client?: MineflayerClient;
+  finishRecording?: () => Promise<number>;
   body?: PlayerBody;
   log?: WriteStream;
   minecraftPort?: number;
@@ -125,6 +129,7 @@ function freshEvidence(): SmokeEvidence {
 
 function freshCleanup(): CleanupEvidence {
   return {
+    recordingClosed: true,
     bodyStopped: true,
     clientDisconnected: true,
     serverProcessExited: true,
@@ -327,6 +332,16 @@ async function executeSmoke(state: SmokeState): Promise<void> {
   state.evidence.botConnected = true;
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (process.env.COMPANION_SMOKE_RECORD === "1") {
+    state.finishRecording = await startRecording(
+      minecraftPort,
+      rcon,
+      botName,
+      body,
+      process.env.COMPANION_SMOKE_FIELDWORK === "1" ? "fieldwork" : "collect",
+    );
+    await delay(800);
+  }
 
   if (process.env.COMPANION_SMOKE_FIELDWORK === "1") {
     await verifyFieldwork(
@@ -843,6 +858,18 @@ async function withTimeout<T>(
 
 async function cleanupSmoke(state: SmokeState): Promise<CleanupEvidence> {
   const cleanup = freshCleanup();
+  if (state.finishRecording) {
+    try {
+      await delay(850);
+      state.evidence.recordedFrames = await withTimeout(
+        state.finishRecording(),
+        5000,
+        "CLEANUP_FAILED",
+      );
+    } catch {
+      cleanup.recordingClosed = false;
+    }
+  }
   if (state.body !== undefined) {
     try {
       await withTimeout(state.body.stop(), 5_000, "CLEANUP_FAILED");

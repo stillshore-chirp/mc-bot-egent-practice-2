@@ -1,0 +1,412 @@
+import AppKit
+import Foundation
+import SceneKit
+import simd
+
+typealias F = CGFloat
+typealias V = SCNVector3
+typealias N = SCNNode
+typealias C = NSColor
+let W = 1280
+let H = 720
+
+struct Block: Decodable {
+  let x, y, z: Int
+  let name: String
+}
+struct Drop: Decodable {
+  let x, y, z: F
+  let name: String
+}
+struct Frame: Decodable {
+  let scenario: String
+  let x, y, z, yaw, pitch: F
+  let t: Double
+  let swing, window: Bool
+  let hp, air: Double?
+  let items: [Drop]
+  let blocks: [Block]
+  let hand, head: String
+  let carried: Int
+}
+guard let device = MTLCreateSystemDefaultDevice() else { exit(2) }
+var shore = false
+func col(_ n: Int, _ a: F = 1) -> C {
+  C(srgbRed: F(n >> 16) / 255, green: F(n >> 8 & 255) / 255, blue: F(n & 255) / 255, alpha: a)
+}
+func mat(_ n: Int, _ a: F = 1) -> SCNMaterial {
+  let m = SCNMaterial()
+  m.diffuse.contents = col(n)
+  m.lightingModel = .lambert
+  m.transparency = a
+  if a < 1 {
+    m.writesToDepthBuffer = false
+    m.isDoubleSided = false
+  }
+  return m
+}
+let renderer = SCNRenderer(device: device, options: nil)
+let scene = SCNScene()
+renderer.scene = scene
+let root = scene.rootNode
+let cam = N()
+cam.camera = SCNCamera()
+cam.camera!.fieldOfView = 41
+cam.camera!.zNear = 0.05
+cam.camera!.zFar = 80
+root.addChildNode(cam)
+renderer.pointOfView = cam
+scene.background.contents = col(0xb8e4ef)
+scene.fogColor = col(0xb8e4ef)
+scene.fogStartDistance = 13
+scene.fogEndDistance = 28
+func light(_ type: SCNLight.LightType, _ tint: Int, _ intensity: F, _ pos: V) {
+  let n = N()
+  n.light = SCNLight()
+  let l = n.light!
+  l.type = type
+  l.intensity = intensity
+  l.color = col(tint)
+  n.position = pos
+  root.addChildNode(n)
+  n.look(at: V(3, 0, 1))
+  if type == .directional {
+    l.castsShadow = true
+    l.shadowColor = col(0x162a47, 0.59)
+    l.shadowMapSize = CGSize(width: 2048, height: 2048)
+    l.shadowSampleCount = 8
+    l.shadowRadius = 2.8
+    l.orthographicScale = 15
+    l.zNear = 1
+    l.zFar = 70
+    l.shadowBias = 0.003
+  }
+}
+light(.ambient, 0xe0ecff, 580, V(1, 10, 0))
+light(.directional, 0xffefd1, 880, V(-6, 19, 13))
+@discardableResult func node(_ parent: N, _ x: F = 0, _ y: F = 0, _ z: F = 0) -> N {
+  let n = N()
+  n.position = V(x, y, z)
+  parent.addChildNode(n)
+  return n
+}
+@discardableResult func box(
+  _ parent: N, _ x: F, _ y: F, _ z: F, _ w: F, _ h: F, _ d: F, _ c: Int, _ bevel: F = 0,
+  _ opacity: F = 1
+) -> N {
+  let n = node(parent, x, y, z)
+  let mesh = SCNBox(width: w, height: h, length: d, chamferRadius: bevel)
+  mesh.chamferSegmentCount = 1
+  mesh.materials = [mat(c, opacity)]
+  n.geometry = mesh
+  if opacity < 1 {
+    n.castsShadow = false
+    n.renderingOrder = 4
+  }
+  return n
+}
+func bitmap(_ w: Int, _ h: Int) -> CGContext {
+  CGContext(
+    data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+    space: CGColorSpaceCreateDeviceRGB(),
+    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+      | CGBitmapInfo.byteOrder32Little.rawValue)!
+}
+var textures: [String: SCNMaterial] = [:]
+func texture(_ name: String) -> SCNMaterial {
+  if let m = textures[name] { return m }
+  let palette = [
+    "stone": 0x92a2ab, "oak_log": 0x88512b, "rings": 0xcf9150, "oak_planks": 0xe1a65b,
+    "cobblestone": 0x707f8c, "oak_leaves": 0x5b9c49, "grass_block": 0x82bf56,
+    "crafting_table": 0xb77740, "chest": 0xcb7a2d,
+  ]
+  let b = palette[name] ?? 0x939da0
+  let g = bitmap(32, 32)
+  var seed: UInt64 = 17
+  func rand(_ n: Int) -> Int {
+    seed = seed &* 6_364_136_223_846_793_005 &+ 1
+    return Int(seed >> 32) % n
+  }
+  for x in 0..<32 {
+    for y in 0..<32 {
+      var l = rand(13) - 6
+      if name == "stone" {
+        l += ((x / 5 * 13 + y / 3 * 7) % 11) - 5
+        if x == 0 || y == 0 { l -= 14 }
+      }
+      if name == "oak_log" {
+        l += (x / 2 * 17 % 47) - 19 + rand(16)
+        if x % 7 == 0 { l -= 28 }
+      }
+      if name == "rings" { l += max(abs(x - 16), abs(y - 16)) % 4 == 0 ? -42 : 4 }
+      if name == "oak_planks" {
+        l += y % 8 == 0 || (x + ((y / 8) % 2) * 16) % 32 == 0 ? -56 : (y * 5 % 18)
+      }
+      if name == "cobblestone" {
+        l += y % 8 == 0 || (x + ((y / 8) % 2) * 6) % 12 == 0 ? -40 : (x / 12 + y / 8) * 8
+      }
+      if name == "oak_leaves" || name == "grass_block" { l += rand(40) - 20 }
+      if name == "crafting_table" { l += x % 10 < 2 || y % 10 < 2 ? -64 : 24 }
+      func tone(_ channel: Int) -> Int { min(255, max(0, channel + l)) }
+      let val = tone(b >> 16) * 65536 + tone((b >> 8) & 255) * 256 + tone(b & 255)
+      g.setFillColor(col(val).cgColor)
+      g.fill(CGRect(x: x, y: y, width: 1, height: 1))
+    }
+  }
+  let m = mat(b)
+  m.diffuse.contents = g.makeImage()!
+  m.diffuse.magnificationFilter = .nearest
+  m.diffuse.minificationFilter = .linear
+  textures[name] = m
+  return m
+}
+var cells: [String: N] = [:]
+func cell(_ x: Int, _ y: Int, _ z: Int) -> String { "\(x),\(y),\(z)" }
+func block(_ x: Int, _ y: Int, _ z: Int, _ key: String) {
+  let id = cell(x, y, z)
+  cells[id]?.removeFromParentNode()
+  cells[id] = nil
+  if key == "air" || key == "cave_air" || (y < 69 && !shore) { return }
+  let n = node(root, F(x) + 0.5, F(y) - 69.5, F(z) + 0.5)
+  cells[id] = n
+  if key == "water" {
+    if y == (shore ? 69 : 72) { box(n, 0, 0.43, 0, 1, 0.04, 1, 0x25cef4, 0, 0.48) }
+    if !shore && abs(x) == 2 { box(n, x < 0 ? -0.49 : 0.49, 0, 0, 0.013, 1, 1, 0x1688d7, 0, 0.26) }
+    if !shore && abs(z) == 2 { box(n, 0, 0, z < 0 ? -0.49 : 0.49, 1, 1, 0.013, 0x1688d7, 0, 0.31) }
+    return
+  }
+  if key == "glass" {
+    if abs(x) == 3 && abs(z) == 3 { box(n, 0, 0, 0, 0.065, 1, 0.065, 0xd2fcff, 0, 0.76) }
+    if y == 74 {
+      box(n, 0, 0.49, 0, abs(x) == 3 ? 0.045 : 1, 0.035, abs(z) == 3 ? 0.045 : 1, 0xedffff, 0, 0.93)
+    }
+    box(n, 0, 0, 0, 0.995, 0.995, 0.995, 0xbbeaff, 0, 0.059)
+    return
+  }
+  if key == "chest" {
+    box(n, 0, -0.21, 0, 0.925, 0.56, 0.91, 0x493129, 0.02)
+    box(n, 0, -0.21, 0, 0.934, 0.44, 0.919, 0xd68532, 0.015)
+    let lid = node(n, 0.46, 0.08, 0)
+    lid.name = "lid"
+    box(lid, -0.46, 0.136, 0, 0.94, 0.28, 0.93, 0x4f3022, 0.02)
+    box(lid, -0.46, 0.152, 0, 0.946, 0.18, 0.94, 0xf6ac4b, 0.01)
+    box(lid, -0.955, 0, 0, 0.07, 0.29, 0.15, 0xf5dfaa, 0.015)
+    return
+  }
+  let g = SCNBox(width: 1, height: 1, length: 1, chamferRadius: 0)
+  g.materials = [texture(key)]
+  if key == "oak_log" {
+    g.materials = [
+      texture(key), texture(key), texture(key), texture(key), texture("rings"), texture("rings"),
+    ]
+  }
+  n.geometry = g
+  if key == "crafting_table" {
+    for l: F in [-0.46, 0.46] {
+      for k: F in [-0.46, 0.46] { box(n, l, 0, k, 0.1, 1.01, 0.1, 0x53331d) }
+    }
+    box(n, 0, 0.34, 0, 1.01, 0.1, 1.01, 0x512b20)
+  }
+}
+let actor = node(root)
+let shirt = 0x10727a
+let trim = 0xf6bc50
+let navy = 0x162e3a
+let cream = 0xfdf0d4
+let head = node(actor, 0, 1.45, 0)
+box(head, 0, 0.103, 0, 0.53, 0.49, 0.53, cream, 0.034)
+box(head, 0, 0.11, -0.245, 0.47, 0.243, 0.092, navy, 0.023)
+for k: F in [-1, 1] {
+  box(head, k * 0.097, 0.121, -0.296, 0.062, 0.091, 0.027, 0x58f4e0, 0.009)
+  box(head, k * 0.265, 0.105, 0, 0.092, 0.21, 0.16, trim, 0.017)
+}
+box(head, 0, 0.196, 0.267, 0.37, 0.066, 0.025, shirt, 0.005)
+let helmet = node(head)
+box(helmet, 0, 0.335, 0, 0.628, 0.20, 0.62, 0x10f0f7, 0.024)
+box(helmet, 0, 0.238, -0.27, 0.65, 0.067, 0.18, 0x0bb2d0, 0.009)
+for k: F in [-1, 1] { box(helmet, k * 0.287, 0.088, 0.034, 0.092, 0.32, 0.532, 0x0fcbdd, 0.01) }
+box(helmet, 0, 0.13, 0.281, 0.58, 0.29, 0.068, 0x0888ac)
+box(actor, 0, 1.05, 0, 0.49, 0.665, 0.32, shirt, 0.024)
+box(actor, 0, 1.358, 0, 0.57, 0.111, 0.405, trim, 0.012)
+box(actor, 0, 0.77, 0, 0.52, 0.104, 0.37, navy, 0.01)
+box(actor, 0, 1.067, 0.217, 0.413, 0.47, 0.186, 0x784631, 0.022)
+box(actor, 0, 1.169, 0.281, 0.443, 0.146, 0.086, 0xb86b32, 0.014)
+box(actor, 0, 1.144, 0.336, 0.076, 0.076, 0.023, trim)
+var arms: [N] = []
+var legs: [N] = []
+for k: F in [-1, 1] {
+  let arm = node(actor, k * 0.361, 1.292, 0)
+  box(arm, 0, -0.22, 0, 0.203, 0.54, 0.263, shirt, 0.017)
+  box(arm, 0, -0.07, 0, 0.22, 0.11, 0.28, trim, 0.009)
+  box(arm, 0, -0.518, 0, 0.208, 0.214, 0.258, cream, 0.02)
+  let leg = node(actor, k * 0.125, 0.743, 0)
+  box(leg, 0, -0.317, 0, 0.229, 0.599, 0.266, 0x244a5d, 0.013)
+  box(leg, 0, -0.639, -0.026, 0.238, 0.209, 0.332, navy, 0.016)
+  arms.append(arm)
+  legs.append(leg)
+}
+let hand = node(arms[1], 0, -0.514, -0.161)
+let held = box(hand, 0, 0, -0.073, 0.265, 0.265, 0.265, 0xa16f44, 0.013)
+let tool = node(hand)
+box(tool, 0, 0, -0.14, 0.061, 0.065, 0.56, 0x6b4629)
+box(tool, 0, 0, -0.396, 0.075, 0.405, 0.084, 0xdeac60)
+for i: F in [-1, 1] { box(tool, 0, i * 0.21, -0.34, 0.07, 0.077, 0.107, 0xc78b45) }
+let drops = (0..<8).map { _ in box(root, 0, 0, 0, 0.29, 0.29, 0.29, trim, 0.013) }
+let shadow = N(geometry: SCNCylinder(radius: 0.44, height: 0.008))
+shadow.geometry!.materials = [mat(0x18202b, 0.33)]
+shadow.castsShadow = false
+root.addChildNode(shadow)
+let ctx = bitmap(W, H)
+let gc = NSGraphicsContext(cgContext: ctx, flipped: false)
+let aqua = 0x63ead2
+let ink = 0x0c2030
+let paper = 0xf6faff
+let orange = 0xffc36a
+let sub = 0xb9d4df
+func rect(_ x: F, _ top: F, _ w: F, _ h: F, _ r: F, _ color: Int, _ alpha: F = 1) {
+  let shape = CGPath(
+    roundedRect: CGRect(x: x, y: F(H) - top - h, width: w, height: h), cornerWidth: r,
+    cornerHeight: r, transform: nil)
+  ctx.addPath(shape)
+  ctx.setFillColor(col(color, alpha).cgColor)
+  ctx.fillPath()
+}
+func text(
+  _ value: String, _ x: F, _ top: F, _ size: F, _ color: Int, _ bold: Bool = false,
+  _ mono: Bool = false
+) {
+  let font =
+    mono
+    ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+    : NSFont.systemFont(ofSize: size, weight: bold ? .bold : .medium)
+  (value as NSString).draw(
+    at: NSPoint(x: x, y: F(H) - top - size * 1.25),
+    withAttributes: [.font: font, .foregroundColor: col(color)])
+}
+let labels = [
+  "collect": "原木の回収と加工", "fieldwork": "自律作業と建築", "tank": "水槽での呼吸維持", "shore": "段差のある池からの離水",
+  "chest": "チェストからの取り出しと装備",
+]
+func overlay(_ f: Frame, _ time: Double) {
+  rect(24, 22, 474, 85, 15, ink, 0.91)
+  text("COMPANION    /    PAPER    •    3D 観戦記録", 46, 34, 15, aqua, true)
+  text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
+  rect(1092, 22, 164, 52, 14, ink, 0.91)
+  text(
+    String(
+      format: "%02d:%04.1f", Int(time) / 60000, time.truncatingRemainder(dividingBy: 60000) / 1000),
+    1122, 33, 22, paper, true, true)
+  rect(24, 606, 1232, 90, 17, ink, 0.94)
+  let values = [
+    ("体力", f.hp.map { String(format: "%.1f / 20", $0) } ?? "—"),
+    ("呼吸", f.air.map { String(format: "%.0f / 20", $0) } ?? "不明"),
+    ("足元の高さ", String(format: "Y  %.2f", f.y)),
+    ("所持数", String(f.carried)),
+    ("頭の装備", f.head == "diamond_helmet" ? "ダイヤのヘルメット" : f.head.isEmpty ? "なし" : "装備あり"),
+    ("ウィンドウ", f.window ? "開" : "閉"),
+  ]
+  for (i, v) in values.enumerated() {
+    let x: F = [50, 234, 411, 602, 755, 1050][i]
+    text(v.0, x, 619, 16, sub)
+    let warn = (i == 1 && (f.air ?? 20) < 10) || (i == 0 && (f.hp ?? 20) < 20)
+    text(v.1, x, 645, 23, warn ? orange : (i == 4 && !f.head.isEmpty ? aqua : paper), true, true)
+  }
+}
+var lastSwing = -1000.0
+var stride: F = 0
+var xCam: F = 0.5
+var zCam: F = 0.5
+func update(_ f: Frame) {
+  shore = f.scenario == "shore"
+  for b in f.blocks { block(b.x, b.y, b.z, b.name) }
+  if f.swing { lastSwing = f.t }
+  if f.scenario == "chest" {
+    cells["5,70,0"]?.childNode(withName: "lid", recursively: false)?.eulerAngles.z =
+      f.window ? -1.26 : 0
+  }
+  helmet.isHidden = f.head.isEmpty
+  held.isHidden = f.hand.isEmpty || f.hand.hasSuffix("pickaxe")
+  tool.isHidden = !f.hand.hasSuffix("pickaxe")
+  if !held.isHidden { held.geometry?.materials = [texture(f.hand)] }
+  for (j, n) in drops.enumerated() {
+    n.isHidden = j >= f.items.count
+    if n.isHidden { continue }
+    let d = f.items[j]
+    n.position = V(d.x, d.y - 69.8, d.z)
+    n.eulerAngles.y = F(f.t / 490)
+    n.geometry?.materials = [texture(d.name)]
+  }
+}
+func draw(_ f: Frame, _ b: Frame, _ t: Double) {
+  let alpha = F((t - f.t) / max(1, b.t - f.t))
+  func mix(_ a: F, _ z: F) -> F { a + (z - a) * alpha }
+  let x = mix(f.x, b.x)
+  let y = mix(f.y, b.y) - 70
+  let z = mix(f.z, b.z)
+  let distance = hypot(x - actor.position.x, z - actor.position.z)
+  stride += distance
+  let gait = sin(stride * 3.15) * 0.69 * min(1, distance * 6)
+  let swing = sin(F.pi * F(min(1, (t - lastSwing) / 320)))
+  actor.position = V(x, y, z)
+  actor.eulerAngles.y = f.yaw + atan2(sin(b.yaw - f.yaw), cos(b.yaw - f.yaw)) * alpha
+  head.eulerAngles.x = mix(f.pitch, b.pitch)
+  legs[0].eulerAngles.x = gait
+  legs[1].eulerAngles.x = -gait
+  arms[0].eulerAngles.x = -gait
+  arms[1].eulerAngles.x = gait * 0.64 + swing * 1.42 + (f.hand.isEmpty ? 0 : 0.52)
+  shadow.position = V(x, 0.004, z)
+  shadow.isHidden = shore || y < -0.18 || y > 0.25
+  xCam += (x - xCam) * 0.18
+  zCam += (z - zCam) * 0.18
+  var target = V(xCam, 1, zCam)
+  switch f.scenario {
+  case "tank":
+    target = V(0.5, 1.7 + max(0, y) * 0.18, 0.5)
+    cam.position = V(-1.8, 4.8, 9.5)
+  case "shore":
+    target = V(xCam * 0.8 + 0.1, max(-1.5, y * 0.65 + 0.58), zCam * 0.82 + 0.09)
+    cam.position = V(target.x + 4.5, 7.9, target.z + 6.7)
+  case "chest":
+    target = V((xCam + 5.5) * 0.5, 0.9, 0.5)
+    cam.position = V(target.x - 2, 3.3, 5.9 + max(0, 3 - xCam) * 0.65)
+  default:
+    cam.position = V(xCam + 5.45, 4.85, zCam + 5.95)
+  }
+  cam.look(at: target, up: V(0, 1, 0), localFront: V(0, 0, -1))
+  SCNTransaction.flush()
+  let img = renderer.snapshot(
+    atTime: t / 1000, with: NSSize(width: W, height: H), antialiasingMode: .multisampling2X)
+  guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { exit(2) }
+  ctx.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H))
+  NSGraphicsContext.current = gc
+  overlay(f, t)
+  NSGraphicsContext.current = nil
+  FileHandle.standardOutput.write(
+    Data(bytesNoCopy: ctx.data!, count: W * H * 4, deallocator: .none))
+}
+// Keep recorded time even when the renderer trails the server. Only positions
+// and rotations interpolate. Inventory and block changes never arrive early.
+let decoder = JSONDecoder()
+var prior: Frame?
+var time = 0.0
+var complete = false
+while let line = readLine() {
+  if line == #"{"end":true}"# {
+    complete = true
+    break
+  }
+  guard let f = try? decoder.decode(Frame.self, from: Data(line.utf8)) else { exit(2) }
+  if let a = prior {
+    guard f.t >= a.t && f.t - a.t <= 1000 else { exit(2) }
+    while time < f.t {
+      autoreleasepool { draw(a, f, time) }
+      time += 50
+    }
+  } else {
+    time = f.t
+  }
+  update(f)
+  prior = f
+}
+guard complete, let last = prior else { exit(2) }
+draw(last, last, last.t)

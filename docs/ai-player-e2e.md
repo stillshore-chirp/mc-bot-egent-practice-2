@@ -34,3 +34,18 @@ current e2eとbody acceptanceの違いは [testing](testing.md)、実操作の�
 通常の `COMPANION_SMOKE_SERVER_JAR` と `COMPANION_SMOKE_EULA_FILE` に加え、`COMPANION_SMOKE_FIELDWORK=1` を設定して `npm run test:e2e` を実行します。Paper 1.21.11用です。既にあるMojang配布物は `COMPANION_SMOKE_MOJANG_JAR` で指定できます。
 
 一時的な平地に採掘可能な石と原木を用意し、空の所持品でRuntimeを開始します。目標や資材の付与は行いません。モデル呼び出しは失敗にし、作業完了、サーバー側からの建築9か所と木のツルハシの確認、終了処理を検査します。原木・石の供給不足、自然生成地形の成功率、長期連続稼働、有料モデルの品質はこの試験の対象外です。
+
+## 標準の観戦録画
+
+Paper 1.21.11 の隔離試験では `COMPANION_SMOKE_RECORD=1` を追加できます。テスト専用の観戦クライアントを一時サーバーに接続します。通常プレイには接続しません。
+
+```bash
+COMPANION_SMOKE_RECORD=1 npm run test:e2e
+# Observation 行に出た session.ndjson を指定する
+bash scripts/render-observation.sh test-results/observation-XXXXXX/session.ndjson test-results/play.mp4
+```
+
+- 観戦側で約50ミリ秒ごとに位置、向き、落下アイテムを取得し、試験場のブロック変更と腕振りを追記します。体力、呼吸、所持数、手と頭の装備、画面の開閉はBot側の近距離観測を約250ミリ秒ごとに参照します。短い開閉は見えない場合があります。呼吸の未受信は不明と表示します。
+- 描画にはmacOSのMetal、Swift、SceneKitとFFmpegのlibx264を使います。映像は独自の形状で観測値を再現した無音の3D映像です。カメラ、歩行、腕の動き、装備や水面の外見は模式表現です。公式クライアント画面や操作UIの録画ではありません。入力に `-` を指定すると同じ形式の逐次入力も描画できます。
+- 観戦の欠落、1秒を超える記録の空白、後始末の失敗は不完全として扱います。映像から成否を推測せず、同じ実行のサーバー側の読み戻しと照合します。観戦者による差を調べる場合は録画なしでも試します。
+- 観戦記録と動画はローカルの `test-results/` で扱います。接続先、名前、会話、NBT、認証情報、サーバーログを記録へ含めず、記録や映像をGitやCIへ添付しません。
