@@ -101,6 +101,8 @@ def test_behavior_memory_e2e_guide_selects_product_gate() -> None:
         "docs/autonomous-player.md",
         "docs/ai-player-e2e.md",
         "docs/observation-examples/circuit.webp",
+        "docs/observation-examples/defense.webp",
+        "docs/observation-examples/recovery.webp",
         "docs/observation-examples/return.webp",
         "docs/observation-examples/supplies.webp",
         "docs/observation-examples/workshop.webp",

@@ -4,6 +4,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Logger } from "pino";
 
 import { ReturnTrail } from "./return-trail.js";
+import {
+  FieldDefense,
+  outmatched,
+  visibleThreats,
+  shouldInterruptWork,
+} from "./field-defense.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import type {
   BodyItemStack,
@@ -262,6 +268,7 @@ export class CompanionRuntime {
   #ownerReplyInterruptedByDamage = false;
   #ownerFollowRequested = false;
   #returnTrail = new ReturnTrail();
+  #defense = new FieldDefense();
   #damageReflexPending = false;
   #waterRecoveryActive = false;
   #waterRecoveryAttempted = false;
@@ -513,6 +520,7 @@ export class CompanionRuntime {
       this.#logError(error, "Owner stop state could not be read");
     }
     this.#runtimeStopLatched = true;
+    this.#defense = new FieldDefense();
     this.#returnTrail = new ReturnTrail();
     this.#body.setWaterRecoveryEnabled?.(false);
     this.#cancelInterleavedOwnerReply("Owner stopped companion");
@@ -1305,6 +1313,17 @@ export class CompanionRuntime {
     try {
       const snapshot = this.#store.snapshot();
       if (this.#isStopped() || !this.#isCurrent(generation)) return;
+      // entityHurt can precede the health packet from the same server tick.
+      // Give vitals a chance to settle before deciding whether to disengage.
+      if (
+        wake.mode === "damage_reflex" &&
+        this.#body.worksite &&
+        !this.#waterRecoveryTrigger &&
+        this.#store.work()?.status === "active"
+      ) {
+        await delay(90, undefined, { signal: controller.signal });
+        if (!this.#isBodyDispatchAllowed(generation)) return;
+      }
       const observation = await this.#body.observe({
         ownerPositionException: true,
         ...(this.#store.work()?.status === "active" &&
@@ -1323,6 +1342,19 @@ export class CompanionRuntime {
       this.#rememberVisibleBeds(observation);
       this.#refreshAutomaticPickupSuppressions(observation);
       this.#refreshWaterRecoveryLatch(observation);
+      if (
+        wake.mode === "damage_reflex" &&
+        this.#body.worksite &&
+        !this.#waterRecoveryTrigger
+      ) {
+        const work = this.#store.work();
+        if (
+          work?.status === "active" &&
+          (await this.#defendWork(work, observation, generation, true))
+        )
+          return;
+        if (!this.#isBodyDispatchAllowed(generation)) return;
+      }
       if (this.#body.worksite && wake.mode === undefined) {
         const saved = this.#store.work();
         const request =
@@ -1353,6 +1385,7 @@ export class CompanionRuntime {
           (wake.ownerMessage === undefined ||
             isExplicitResumeCommand(wake.ownerMessage));
         if (request || resume) {
+          if (request) this.#defense = new FieldDefense();
           const work = request ? startWork(request, observation, true) : saved;
           if (!work) return;
           if (wake.ownerMessageSequence !== undefined) {
@@ -1861,12 +1894,68 @@ export class CompanionRuntime {
     }
   }
 
+  async #defendWork(
+    work: Work,
+    view: PlayerBodyObservation,
+    generation: number,
+    hurt: boolean,
+  ) {
+    if (!this.#body.worksite || work.dimension !== view.dimension) return false;
+    const defense = this.#defense;
+    const step = defense.next(
+      view,
+      this.#body.worksite(),
+      this.#body,
+      this.#ownerUsername,
+      hurt,
+    );
+    if (!step) return false;
+    if (!this.#isBodyDispatchAllowed(generation)) return true;
+    if (step.operation || this.#store.work()?.status !== "active")
+      this.#store.saveWork(work, {
+        goal: goalFor(work),
+        plan: null,
+        waitUntil: null,
+      });
+    if (step.operation) {
+      const result = await this.#executeLocalAction(
+        step.operation,
+        "Check the observed effect before resuming the interrupted work.",
+        generation,
+        "Respond to a visible threat during fieldwork.",
+        view,
+        step.checks,
+      );
+      if (
+        result.confirmed &&
+        step.checks?.guardAgainst !== undefined &&
+        step.checks.sameContact
+      )
+        defense.confirmedGuard(
+          step.checks.guardAgainst,
+          step.checks.sameContact,
+        );
+    }
+    if (this.#isBodyDispatchAllowed(generation) && defense === this.#defense)
+      this.#setWakeTimer(
+        step.wait,
+        { reason: "reassess safety and resume fieldwork" },
+        true,
+      );
+    return true;
+  }
+
   async #stepWork(
     work: Work,
     view: PlayerBodyObservation,
     generation: number,
   ): Promise<void> {
     if (!this.#isBodyDispatchAllowed(generation) || !this.#body.worksite)
+      return;
+    if (
+      (await this.#defendWork(work, view, generation, false)) ||
+      !this.#isBodyDispatchAllowed(generation)
+    )
       return;
     if (
       (view.self.food ?? 20) < 14 &&
@@ -1919,6 +2008,40 @@ export class CompanionRuntime {
       plan: null,
       waitUntil: null,
     });
+    // Recheck newly visible danger during long digs and travel. Limit this
+    // listener to ordinary work so it cannot cancel the escape it just started.
+    const unwatch =
+      (op.kind === "dig" || op.kind === "move_to") &&
+      !shouldInterruptWork(view, this.#ownerUsername)
+        ? this.#body.onEvent((event) => {
+            const run = this.#activeBody;
+            if (
+              event.type !== "state_changed" ||
+              !event.visibleHostile ||
+              !run ||
+              !this.#isBodyDispatchAllowed(generation)
+            )
+              return;
+            void this.#body
+              .observe()
+              .then((fresh) => {
+                if (
+                  this.#activeBody === run &&
+                  this.#isBodyDispatchAllowed(generation) &&
+                  !this.#damageReflexPending &&
+                  !this.#pendingWake &&
+                  work.dimension === fresh.dimension &&
+                  shouldInterruptWork(fresh, this.#ownerUsername)
+                )
+                  this.#fireWake({
+                    reason: "recheck newly visible danger during fieldwork",
+                  });
+              })
+              .catch((err: unknown) =>
+                this.#logError(err, "Fieldwork visibility check failed"),
+              );
+          })
+        : undefined;
     const stopTracking =
       exploring && !work.returning && op.kind === "move_to"
         ? map.trackFootsteps?.((point) => trail.remember(point))
@@ -1965,6 +2088,7 @@ export class CompanionRuntime {
     } finally {
       if (exploring && op.kind === "dig") trail.dispatched();
       stopTracking?.();
+      unwatch?.();
       unsubscribe?.();
     }
     if (!this.#isBodyDispatchAllowed(generation)) return;
@@ -3505,8 +3629,10 @@ export class CompanionRuntime {
       event.type === "bot_respawn" ||
       event.type === "disconnected" ||
       event.type === "reconnected"
-    )
+    ) {
+      this.#defense = new FieldDefense();
       this.#returnTrail = new ReturnTrail();
+    }
     if (
       event.type === "bot_death" ||
       event.type === "bot_death_cause_updated" ||
@@ -3734,6 +3860,7 @@ export class CompanionRuntime {
           (e) => e.id === operation.entityId && (e.health ?? 0) > 0,
         ) ||
         last.observedEffect?.type !== "entity_hit" ||
+        outmatched(view, visibleThreats(view, this.#ownerUsername)) ||
         last.observedEffect.entityId !== operation.entityId ||
         !canContinueDamageReflexRetaliation(
           view,
@@ -3758,6 +3885,7 @@ export class CompanionRuntime {
           this.#store.work()?.status !== "active" ||
           this.#store.snapshot().plan !== null ||
           Date.now() - Date.parse(last.startedAt) > 1400 ||
+          outmatched(fresh, visibleThreats(fresh, this.#ownerUsername)) ||
           !fresh.perception.nearbyHostiles?.entities.some(
             (e) => e.id === operation.entityId && (e.health ?? 0) > 0,
           ) ||

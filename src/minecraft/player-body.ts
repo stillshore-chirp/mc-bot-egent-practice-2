@@ -368,6 +368,7 @@ export interface PlayerOperationResult {
 export type PlayerBodyEvent =
   | {
       readonly type: "state_changed";
+      readonly visibleHostile?: boolean;
       readonly at: string;
       readonly reason:
         | "vitals"
@@ -464,11 +465,16 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly guardAgainst?: number;
+  readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
 }
 
 export interface PlayerBody {
+  isUsingItem?(): boolean;
+  trackContact?(entityId: number): () => boolean;
+  recentDamageFrom?(entityId: number): boolean;
   worksite?(): Worksite;
   hasRepeatedDamageFrom?(entityId: number): boolean;
   observe(
@@ -514,6 +520,7 @@ interface ActiveOperation {
   runFinished: boolean;
   botDisconnected: boolean;
   effectItemName?: string;
+  shieldBlocked?: boolean;
   consumeStatusObserved?: boolean;
   consumeStatusLifeGeneration?: number;
   consumeStatusCleanup?: () => void;
@@ -1275,6 +1282,7 @@ function semanticSignature(
             Math.round(entity.position.z * 2) / 2,
           ],
           health: entity.health,
+          usingItem: entity.usingItem,
           equipment: entity.equipment,
           droppedItem: entity.droppedItem,
         }));
@@ -1785,6 +1793,20 @@ function operationEvidence(
       }
       if (operation.target.kind === "item") {
         const itemName = active.effectItemName;
+        if (itemName === "shield") {
+          const slot = operation.target.offHand ? "off-hand" : "hand";
+          const old = before.self.equipment[slot],
+            current = after.self.equipment[slot];
+          return (
+            !active.botDisconnected &&
+            (active.shieldBlocked === true ||
+              (old?.name === "shield" &&
+                current?.name === "shield" &&
+                old.durability !== null &&
+                current.durability !== null &&
+                current.durability < old.durability))
+          );
+        }
         return (
           itemName !== undefined &&
           countNamedItem(after, itemName) < countNamedItem(before, itemName)
@@ -2290,12 +2312,36 @@ export class MineflayerPlayerBody implements PlayerBody {
     else this.detachWater(this.boundBot);
   }
 
+  public isUsingItem() {
+    return this.boundBot?.usingHeldItem === true;
+  }
+
+  public trackContact(entityId: number): () => boolean {
+    const bot = this.boundBot,
+      life = this.lifeGeneration;
+    const entity = bot?.entities[entityId];
+    return () =>
+      !!bot &&
+      !!entity &&
+      this.boundBot === bot &&
+      !this.boundBotEnded &&
+      !this.botLifeDead &&
+      life === this.lifeGeneration &&
+      bot.entities[entityId] === entity;
+  }
+
   // Keep attribution local to this connection. A reused entity number, a
   // different source or an unattributed hit cannot establish continuity.
   public hasRepeatedDamageFrom(entityId: number): boolean {
+    return (
+      this.lastBotDamage?.contact?.repeated === true &&
+      this.recentDamageFrom(entityId)
+    );
+  }
+
+  public recentDamageFrom(entityId: number): boolean {
     const damage = this.lastBotDamage;
-    if (!damage?.contact?.repeated || this.boundBot !== damage.bot)
-      return false;
+    if (!damage?.contact || this.boundBot !== damage.bot) return false;
     const source = damage.contact.entity.deref();
     const age = Date.now() - damage.observedAtMs;
     return (
@@ -2521,7 +2567,8 @@ export class MineflayerPlayerBody implements PlayerBody {
       !travelCrossedLife &&
       !craftCrossedLife &&
       (operation.kind !== "use" ||
-        operation.target.kind !== "block" ||
+        (operation.target.kind !== "block" &&
+          active.effectItemName !== "shield") ||
         sameLife) &&
       operationEvidence(bot, operation, before, after, serverUpdates, active);
     const interrupted =
@@ -3235,13 +3282,61 @@ export class MineflayerPlayerBody implements PlayerBody {
       }
       case "use": {
         if (operation.target.kind === "item") {
+          const target = active.checks?.guardAgainst;
+          if (target !== undefined) {
+            const enemy = requireReachableEntity(bot, target, 18);
+            await waitForAction(
+              bot.lookAt(entityBodyAimPoint(enemy), true),
+              signal,
+            );
+            await waitForPhysicsTick(bot, signal);
+            throwIfAborted(signal);
+            if (
+              !active.checks?.sameContact?.() ||
+              this.getBot() !== bot ||
+              active.startedLifeGeneration !== this.lifeGeneration ||
+              !this.safeObserve(
+                bot,
+                true,
+              )?.perception.nearbyHostiles?.entities.some(
+                (e) =>
+                  e.id === target &&
+                  !e.isPlayer &&
+                  e.health !== 0 &&
+                  e.distance <= 18,
+              )
+            )
+              throw new Error("Guard contact changed");
+          }
           const hand = operation.target.offHand ? "off-hand" : "hand";
           const slot = bot.getEquipmentDestSlot(hand);
           const item = bot.inventory.slots[slot];
+          if (target !== undefined && item?.name !== "shield")
+            throw new Error("Guard item changed");
           if (item !== null && item !== undefined)
             active.effectItemName = item.name;
-          bot.activateItem(operation.target.offHand);
-          await waitTicks(operation.target.holdTicks, signal);
+          const client = bot._client as unknown as PacketClient;
+          const onStatus = (packet: unknown) => {
+            const status = packet as {
+              entityId?: number;
+              entityStatus?: number;
+            } | null;
+            if (
+              status?.entityId === bot.entity.id &&
+              status.entityStatus === 29 &&
+              this.boundBot === bot &&
+              active.startedLifeGeneration === this.lifeGeneration
+            )
+              active.shieldBlocked = true;
+          };
+          if (item?.name === "shield") client.on("entity_status", onStatus);
+          try {
+            bot.activateItem(operation.target.offHand);
+            await waitTicks(operation.target.holdTicks, signal);
+          } finally {
+            if (item?.name === "shield")
+              client.removeListener("entity_status", onStatus);
+          }
           return;
         }
         if (operation.target.kind === "block") {
@@ -3287,6 +3382,8 @@ export class MineflayerPlayerBody implements PlayerBody {
           );
         if (bot.entities[entity.id] !== entity)
           throw new Error("Attack target changed while aiming");
+        if (active.checks?.sameContact && !active.checks.sameContact())
+          throw new Error("Contact ended before dispatch");
         bot.attack(requireVisibleEntity(bot, operation.entityId, attackRange));
         await waitTicks(6, signal);
         return;
@@ -4357,6 +4454,10 @@ export class MineflayerPlayerBody implements PlayerBody {
         this.lastStateSignatures.set(reason, signature);
         this.emit({
           type: "state_changed",
+          ...(reason === "entities" &&
+          observation.perception.nearbyHostiles?.entities.length
+            ? { visibleHostile: true }
+            : {}),
           at: observation.observedAt,
           reason,
         });

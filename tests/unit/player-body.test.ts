@@ -2304,6 +2304,25 @@ describe("player body", () => {
     });
   });
 
+  it("does not retain a contact across replacement or a new life", () => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    body.onEvent(() => undefined);
+    const zombie = addFakeZombieEntity(fake);
+    const original = body.trackContact(2);
+    const events = fake.bot as unknown as EventEmitter;
+    events.emit("entityHurt", fake.bot.entity, zombie);
+    expect(original()).toBe(true);
+    expect(body.recentDamageFrom(2)).toBe(true);
+    addFakeZombieEntity(fake);
+    expect(original()).toBe(false);
+    expect(body.recentDamageFrom(2)).toBe(false);
+    const replacement = body.trackContact(2);
+    events.emit("death");
+    expect(replacement()).toBe(false);
+  });
+
   it("requires two recent attributed hits from the same live entity instance", async () => {
     const fake = makeFakeBot();
     registerFakeZombie(fake);
@@ -4492,6 +4511,34 @@ describe("player body", () => {
     expect(crossedLife.sameLife).toBe(false);
     expect(crossedLife.status).toBe("unverified");
   });
+
+  it.each(["blocked", "other", "quiet", "died"])(
+    "requires own-life shield evidence and detaches listeners (%s)",
+    async (event) => {
+      const fake = makeFakeBot();
+      setInventorySlotItem(fake, 45, "shield", 1);
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      body.onEvent(() => undefined);
+      const client = fake.bot._client as unknown as EventEmitter;
+      const before = client.listenerCount("entity_status");
+      vi.mocked(fake.bot.activateItem).mockImplementationOnce(() => {
+        if (event !== "quiet")
+          client.emit("entity_status", {
+            entityId: fake.bot.entity.id + (event === "other" ? 1 : 0),
+            entityStatus: 29,
+          });
+        if (event === "died")
+          (fake.bot as unknown as EventEmitter).emit("death");
+      });
+      const result = await body.execute({
+        kind: "use",
+        target: { kind: "item", offHand: true, holdTicks: 2 },
+      });
+      expect(result.status === "successful").toBe(event === "blocked");
+      expect(client.listenerCount("entity_status")).toBe(before);
+      expect(fake.bot.deactivateItem).toHaveBeenCalled();
+    },
+  );
 
   it("defaults item use to four ticks and keeps unobserved effects unverified", async () => {
     vi.useFakeTimers();
