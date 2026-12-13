@@ -102,6 +102,8 @@ def test_behavior_memory_e2e_guide_selects_product_gate() -> None:
         "docs/ai-player-e2e.md",
         "docs/observation-examples/ascent.webp",
         "docs/observation-examples/circuit.webp",
+        "docs/observation-examples/control-after.png",
+        "docs/observation-examples/control-before.png",
         "docs/observation-examples/crossing.webp",
         "docs/observation-examples/defense.webp",
         "docs/observation-examples/magma.webp",
@@ -153,6 +155,7 @@ def test_workflow_change_selects_every_gate() -> None:
     (
         "new-surface/contract.fixture",
         "docs/observation-examples/other.webp",
+        "docs/observation-examples/other.png",
         "docs/observation-examples/session.ndjson",
     ),
 )
