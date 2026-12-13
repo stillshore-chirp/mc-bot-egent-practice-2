@@ -192,6 +192,8 @@ export interface BodyPlacementCandidate {
 }
 
 export interface BodyVisibleEntity {
+  /** Living entity's current item-use animation, if tracked by the protocol. */
+  readonly usingItem?: boolean;
   readonly id: number;
   readonly name: string;
   readonly kind: string;
@@ -882,7 +884,17 @@ function bodyVisibleEntity(
   const name = entityName(entity);
   const equipment = visibleEntityEquipment(entity);
   const droppedItem = visibleDroppedItem(bot, entity);
+  const flagsIndex = bot.registry.entitiesByName[name]?.metadataKeys?.indexOf(
+    "living_entity_flags",
+  );
+  const flags =
+    flagsIndex !== undefined && flagsIndex >= 0
+      ? (entity as Partial<Entity>).metadata?.[flagsIndex]
+      : undefined;
   return {
+    ...(entity.username === undefined && typeof flags === "number"
+      ? { usingItem: (flags & 1) !== 0 }
+      : {}),
     id: entity.id,
     name,
     kind: entity.type,
