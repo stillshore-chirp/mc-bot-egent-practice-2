@@ -4,7 +4,7 @@ import { pathfinder, type PartiallyComputedPath } from "mineflayer-pathfinder";
 import { AppError } from "../domain/errors.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import {
-  correctOpenWoodDoorPath,
+  correctOpenDoorPath,
   NavigationMovements,
 } from "./navigation-movements.js";
 import { MineflayerPlayerBody, type PlayerBody } from "./player-body.js";
@@ -305,7 +305,7 @@ export class MineflayerClient {
         bot.pathfinder.goal == null
       )
         return;
-      correctOpenWoodDoorPath(bot, result);
+      correctOpenDoorPath(bot, result);
     };
     // Move the correction ahead of observers already attached by instrumentation.
     // Mineflayer-pathfinder assigns results.path only after path_update returns.

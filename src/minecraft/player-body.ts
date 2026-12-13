@@ -41,6 +41,7 @@ import {
   queryPlayerKnowledge,
   type PlayerKnowledge,
 } from "./player-body-knowledge.js";
+import { openPassage } from "./door-passage.js";
 import { isHandOperableDoor } from "./navigation-movements.js";
 
 export {
@@ -461,6 +462,11 @@ export type PlayerBodyEvent =
       readonly detail: string;
     };
 
+// Local fieldwork permissions and revalidation never enter the model schema.
+export interface FieldActionChecks {
+  readonly allowDoorControls?: boolean;
+}
+
 export interface PlayerBody {
   worksite?(): Worksite;
   observe(
@@ -470,6 +476,7 @@ export interface PlayerBody {
     operation: PlayerOperation,
     signal?: AbortSignal,
     closeRange?: boolean,
+    checks?: FieldActionChecks,
   ): Promise<PlayerOperationResult>;
   stop(): Promise<void>;
   stopActiveOperation?(): Promise<void>;
@@ -480,6 +487,7 @@ export interface PlayerBody {
 
 interface ActiveOperation {
   closeRange?: boolean;
+  checks?: FieldActionChecks;
   readonly id: string;
   readonly operation: PlayerOperation;
   readonly controller: AbortController;
@@ -2079,6 +2087,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     rawOperation: PlayerOperation,
     signal?: AbortSignal,
     closeRange = false,
+    checks?: FieldActionChecks,
   ): Promise<PlayerOperationResult> {
     const operation = playerOperationSchema.parse(rawOperation);
     const requestedAt = new Date().toISOString();
@@ -2164,6 +2173,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       }
       active ??= this.makeActive(operation, bot, controller);
       active.closeRange = closeRange;
+      if (checks) active.checks = checks;
       this.active = active;
       this.pendingOperationAdmissions.delete(admissionController);
       this.emit({
@@ -3111,6 +3121,25 @@ export class MineflayerPlayerBody implements PlayerBody {
               !isAbortSignalAborted(signal) &&
               latestPathUpdateStatus === "noPath"
             ) {
+              if (
+                operation.kind === "move_to" &&
+                active.checks?.allowDoorControls &&
+                (await openPassage(bot, target, signal, (block, face, check) =>
+                  activateBlockCancellable(
+                    bot,
+                    block,
+                    signal,
+                    undefined,
+                    face,
+                    check,
+                  ),
+                ))
+              ) {
+                throwIfAborted(signal);
+                latestPathUpdateStatus = undefined;
+                await bot.pathfinder.goto(goal);
+                return;
+              }
               const noPath = new Error("No path to the goal!");
               if (operation.kind === "move_relative") noPath.name = "NoPath";
               throw noPath;
@@ -4555,6 +4584,8 @@ async function activateBlockCancellable(
   block: Block,
   signal: AbortSignal,
   markPacketSent?: () => void,
+  directionNumber = 1,
+  recheck?: () => boolean,
 ): Promise<void> {
   await waitForAction(
     bot.lookAt(block.position.offset(0.5, 0.5, 0.5), false),
@@ -4562,7 +4593,8 @@ async function activateBlockCancellable(
   );
   throwIfAborted(signal);
   const client = bot._client as unknown as PacketClient;
-  const directionNumber = 1;
+  if (recheck && !recheck())
+    throw new Error("Door control changed before interaction");
   const cursor = new Vec3(0.5, 0.5, 0.5);
   const writePacket = (packet: unknown): void => {
     client.write("block_place", packet);

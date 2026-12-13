@@ -11,6 +11,7 @@ import type {
   BodyWindowSnapshot,
 } from "../minecraft/player-body-observation.js";
 import type {
+  FieldActionChecks,
   PlayerBody,
   PlayerBodyEvent,
   PlayerBodyObservation,
@@ -1909,6 +1910,9 @@ export class CompanionRuntime {
       generation,
       title[work.activity],
       view,
+      work.owner && op.kind === "move_to"
+        ? { allowDoorControls: true }
+        : undefined,
     );
     if (!this.#isBodyDispatchAllowed(generation)) return;
     recordWork(work, op, result.confirmed, view, result.observation ?? view);
@@ -2952,6 +2956,7 @@ export class CompanionRuntime {
     generation: number,
     purpose = "Perform one deterministic food or equipment upkeep step from fresh Body observations.",
     beforeObservation?: PlayerBodyObservation,
+    checks?: FieldActionChecks,
   ): Promise<EquipmentStepResult> {
     if (!this.#isBodyDispatchAllowed(generation))
       return { observation: null, confirmed: false };
@@ -2996,6 +3001,7 @@ export class CompanionRuntime {
         false,
         undefined,
         beforeObservation,
+        checks,
       );
     } catch (error) {
       this.#logError(error, "Local action step failed");
@@ -3187,6 +3193,7 @@ export class CompanionRuntime {
     damageReflex = false,
     onPlanNotConfirmed?: () => void | Promise<void>,
     initialObservation?: PlayerBodyObservation,
+    checks?: FieldActionChecks,
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
     const plannedSteps = decision.plan?.steps ?? [];
@@ -3277,7 +3284,9 @@ export class CompanionRuntime {
         controller,
         promise:
           this.#store.work()?.status === "active" && !damageReflex
-            ? this.#body.execute(operation, controller.signal, true)
+            ? checks
+              ? this.#body.execute(operation, controller.signal, true, checks)
+              : this.#body.execute(operation, controller.signal, true)
             : this.#body.execute(operation, controller.signal),
       };
       this.#activeBody = run;
