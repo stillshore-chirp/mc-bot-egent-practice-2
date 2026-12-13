@@ -38,6 +38,43 @@ export class Survey {
   block(p: Point) {
     return this.current().blockAt(new Vec3(p.x, p.y, p.z), false)?.name ?? null;
   }
+  recipe(name: string, stock: Record<string, number>) {
+    const registry = this.current().registry;
+    const target = registry.itemsByName[name];
+    if (!target) return;
+    const options = [];
+    for (const r of registry.recipes[target.id] ?? []) {
+      const parts = "inShape" in r ? r.inShape.flat() : r.ingredients;
+      const input: Record<string, number> = {};
+      let usable = true;
+      for (const i of parts) {
+        if (i == null) continue;
+        const id = typeof i === "number" ? i : Array.isArray(i) ? i[0] : i.id;
+        const ingredient =
+          typeof id === "number" ? registry.items[id]?.name : undefined;
+        if (!ingredient || ingredient === name) {
+          usable = false;
+          break;
+        }
+        input[ingredient] = (input[ingredient] ?? 0) + 1;
+      }
+      if (!usable || !Object.keys(input).length) continue;
+      const missing = Object.entries(input).reduce(
+        (n, [k, v]) => n + Math.max(0, v - (stock[k] ?? 0)),
+        0,
+      );
+      const count =
+        typeof r.result === "object" && r.result !== null && "count" in r.result
+          ? (r.result.count ?? 1)
+          : 1;
+      const table =
+        "inShape" in r
+          ? r.inShape.length > 2 || r.inShape.some((row) => row.length > 2)
+          : parts.length > 4;
+      options.push({ input, count, table, missing });
+    }
+    return options.sort((a, b) => a.missing - b.missing)[0];
+  }
   context() {
     const b = this.current();
     const stock: Record<string, number> = {};

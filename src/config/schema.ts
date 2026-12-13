@@ -59,6 +59,7 @@ export const environmentSchema = z
     CONNECT_TIMEOUT_MS: integerFromEnvironment(1_000, 300_000).default(60_000),
     MEMORY_CONTEXT_LIMIT: integerFromEnvironment(1, 50).default(12),
     DASHBOARD_ENABLED: booleanFromEnvironment.default(true),
+    DASHBOARD_CONTROL_ENABLED: booleanFromEnvironment.default(false),
     DASHBOARD_HOST: z.string().trim().default("127.0.0.1"),
     DASHBOARD_PORT: integerFromEnvironment(1, 65_535).default(4_310),
     DASHBOARD_AUTH_TOKEN: optionalTrimmedEnvironment,
@@ -90,6 +91,16 @@ export const environmentSchema = z
         code: "custom",
         path: ["DASHBOARD_AUTH_TOKEN"],
         message: "dashboard token must contain at least 32 characters",
+      });
+    }
+    if (
+      environment.DASHBOARD_CONTROL_ENABLED &&
+      !environment.DASHBOARD_AUTH_TOKEN
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["DASHBOARD_CONTROL_ENABLED"],
+        message: "control requires dashboard authentication",
       });
     }
     if (!loopback) {
@@ -129,6 +140,7 @@ export interface AppConfig {
   };
   readonly memoryContextLimit: number;
   readonly dashboard: {
+    readonly controlEnabled?: boolean;
     readonly enabled: boolean;
     readonly host: string;
     readonly port: number;

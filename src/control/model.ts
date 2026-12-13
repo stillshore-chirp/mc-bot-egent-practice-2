@@ -1,0 +1,244 @@
+import { z } from "zod";
+import { key, type Point } from "../minecraft/survey.js";
+
+const axis = z.int().min(-30000000).max(30000000);
+export const position = z.strictObject({
+  x: axis,
+  y: z.int().min(-2048).max(2048),
+  z: axis,
+});
+export const itemName = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{0,78}$/u)
+  .refine((n) => n !== "constructor");
+const id = z.int().positive();
+const title = z.string().trim().min(1).max(96);
+const priority = z.int().min(0).max(100);
+const range = z.strictObject({ a: position, b: position });
+export const zone = range.extend({
+  kind: z.enum([
+    "protect",
+    "deny",
+    "source",
+    "supply",
+    "retreat",
+    "facility",
+    "noUse",
+  ]),
+});
+export const cell = position.extend({
+  item: itemName,
+  stage: z.enum(["base", "shell", "inside", "support"]),
+});
+const design = z
+  .strictObject({ title, cells: z.array(cell).min(1).max(4096) })
+  .refine((d) => new Set(d.cells.map(key)).size === d.cells.length);
+export const blueprint = z.strictObject({
+  id,
+  dimension: z.string(),
+  at: z.number(),
+  design,
+});
+const schedule = z.discriminatedUnion("when", [
+  z.strictObject({ when: z.literal("now") }),
+  z.strictObject({ when: z.literal("after"), id }),
+  z.strictObject({ when: z.literal("at"), time: z.int().nonnegative() }),
+  z.strictObject({ when: z.literal("game"), tick: z.int().min(0).max(23999) }),
+  z.strictObject({
+    when: z.literal("stock"),
+    item: itemName,
+    count: id.max(100000),
+  }),
+  z.strictObject({
+    when: z.literal("event"),
+    event: z.enum(["away", "return", "rain", "lowHealth"]),
+  }),
+  z.strictObject({
+    when: z.enum(["repeat", "theme"]),
+    seconds: id.min(15).max(31536000),
+  }),
+]);
+export const intent = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.enum(["move", "look", "explore"]),
+    target: position,
+  }),
+  z.strictObject({
+    kind: z.literal("patrol"),
+    route: z.array(position).min(2).max(64),
+  }),
+  range.extend({ kind: z.enum(["clear", "dig", "timber"]) }),
+  z.strictObject({ kind: z.literal("build"), version: id }),
+  z.strictObject({
+    kind: z.literal("supply"),
+    item: itemName,
+    count: id.max(1024),
+  }),
+  z.strictObject({
+    kind: z.literal("equip"),
+    item: itemName,
+    slot: z.enum(["head", "torso", "legs", "feet", "hand", "off-hand"]),
+  }),
+  z.strictObject({
+    kind: z.literal("control"),
+    key: z.enum([
+      "forward",
+      "back",
+      "left",
+      "right",
+      "jump",
+      "sneak",
+      "sprint",
+    ]),
+  }),
+]);
+const plan = z.strictObject({
+  title,
+  priority,
+  schedule,
+  intent,
+  deadline: z.int().nonnegative().nullable(),
+  goal: z.string().max(180),
+});
+const numbers = z.record(itemName, z.int().nonnegative());
+const job = plan.extend({
+  id,
+  dimension: z.string(),
+  status: z.enum([
+    "queued",
+    "working",
+    "waiting",
+    "paused",
+    "done",
+    "cancelled",
+  ]),
+  next: z.number(),
+  cursor: z.int(),
+  tries: z.int(),
+  phase: z.string(),
+  approved: z.array(z.string()),
+  cycles: z.int(),
+  matched: z.int(),
+  start: z.int(),
+  urgent: z.boolean(),
+  triggered: z.boolean(),
+  skipped: z.array(z.string()),
+});
+export const topic = z.enum([
+  "general",
+  "design",
+  "explore",
+  "supply",
+  "mission",
+  "question",
+  "urgent",
+]);
+const mode = z.enum(["auto", "queue", "manual", "pause"]);
+const restrictions = z
+  .array(
+    z.enum([
+      "dig",
+      "place",
+      "use",
+      "equip",
+      "craft",
+      "open_window",
+      "attack",
+      "move_to",
+      "control",
+    ]),
+  )
+  .max(12);
+const message = z.strictObject({
+  id,
+  at: z.number(),
+  topic,
+  thread: id.nullable(),
+  from: z.enum(["bot", "system", "owner"]),
+  text: z.string(),
+  important: z.boolean(),
+  read: z.boolean(),
+  resolved: z.boolean(),
+  job: id.nullable(),
+  approval: z.string().nullable(),
+  proposal: intent.nullable(),
+  version: id.nullable(),
+});
+const event = z.strictObject({ at: z.number(), text: z.string() });
+export const roomSchema = z.strictObject({
+  seq: z.int().default(0),
+  mode: mode.default("auto"),
+  locks: restrictions.default([]),
+  jobs: z.array(job).default([]),
+  versions: z.array(blueprint).default([]),
+  zones: z.array(zone.extend({ id, dimension: z.string() })).default([]),
+  messages: z.array(message).default([]),
+  events: z.array(event).default([]),
+  stock: numbers.default({}),
+  health: z.number().nullable().default(null),
+  seen: z.number().default(0),
+  chests: z
+    .array(z.strictObject({ at: z.number(), zone: id, stock: numbers }))
+    .default([]),
+  visited: z.array(z.string()).default([]),
+  requests: z.array(z.string()).default([]),
+});
+export const command = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.enum(["stop", "resume", "retreat", "seen"]) }),
+  z.strictObject({ op: z.literal("mode"), mode, locks: restrictions }),
+  z.strictObject({
+    op: z.literal("post"),
+    topic,
+    thread: id.nullable(),
+    text: z.string().trim().min(1).max(1600),
+    important: z.boolean(),
+    consult: z.boolean(),
+    version: id.nullable(),
+  }),
+  z.strictObject({
+    op: z.literal("message"),
+    id,
+    action: z.enum(["read", "resolve", "accept", "reject", "retry"]),
+  }),
+  z.strictObject({ op: z.literal("zone"), zone }),
+  z.strictObject({ op: z.literal("remove"), id }),
+  z.strictObject({ op: z.literal("save"), design }),
+  z.strictObject({ op: z.literal("add"), plan, urgent: z.boolean() }),
+  z.strictObject({
+    op: z.literal("job"),
+    id,
+    action: z.enum(["pause", "resume", "cancel", "interrupt", "edit"]),
+    priority,
+    deadline: z.int().nonnegative().nullable(),
+  }),
+]);
+export const envelope = z.strictObject({ request: z.uuid(), command });
+export type RoomState = z.output<typeof roomSchema>;
+export type Job = z.output<typeof job>;
+export type Intent = z.output<typeof intent>;
+export type Plan = z.output<typeof plan>;
+export type Zone = RoomState["zones"][number];
+export type Message = RoomState["messages"][number];
+export type Cell = z.output<typeof cell>;
+export type Design = z.output<typeof design>;
+export type Stock = Record<string, number>;
+
+export function inside(p: Point, r: { a: Point; b: Point }) {
+  return (["x", "y", "z"] as const).every(
+    (k) => p[k] >= Math.min(r.a[k], r.b[k]) && p[k] <= Math.max(r.a[k], r.b[k]),
+  );
+}
+export function volume({ a, b }: { a: Point; b: Point }) {
+  return (
+    (Math.abs(a.x - b.x) + 1) *
+    (Math.abs(a.y - b.y) + 1) *
+    (Math.abs(a.z - b.z) + 1)
+  );
+}
+export function* box({ a, b }: { a: Point; b: Point }) {
+  if (volume({ a, b }) > 4096) throw Error("Area exceeds 4096 blocks");
+  for (let y = Math.max(a.y, b.y); y >= Math.min(a.y, b.y); y--)
+    for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++)
+      for (let z = Math.min(a.z, b.z); z <= Math.max(a.z, b.z); z++)
+        yield { x, y, z };
+}

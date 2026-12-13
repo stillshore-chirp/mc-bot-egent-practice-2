@@ -487,6 +487,9 @@ const memoryUpdateSchema = z
   .strict();
 
 const stateJsonSchema = `
+  CREATE TABLE IF NOT EXISTS companion_room (
+    id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS companion_work (
     id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL
   );
@@ -599,6 +602,21 @@ export class CompanionStore {
         "The companion store could not be opened safely.",
       );
     }
+  }
+
+  public readRoom(): unknown {
+    const row = this.#database
+      .prepare<[], { payload: string }>(
+        "SELECT payload FROM companion_room WHERE id=1",
+      )
+      .get();
+    return row ? (JSON.parse(row.payload) as unknown) : {};
+  }
+
+  public writeRoom(state: unknown): void {
+    this.#database
+      .prepare("INSERT OR REPLACE INTO companion_room(id,payload) VALUES(1,?)")
+      .run(JSON.stringify(state));
   }
 
   public work(): Work | null {
@@ -3384,7 +3402,7 @@ function boundedText(value: unknown, label: string, max: number): string {
   return normalized;
 }
 
-function assertNoCredentialLikeContent(value: string): void {
+export function assertNoCredentialLikeContent(value: string): void {
   if (hasCredentialLikeContent(value)) {
     throw invalidInput("Memory content contains a credential-like value.");
   }

@@ -1,3 +1,4 @@
+import type { ControlRoom } from "../control/room.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -204,6 +205,7 @@ export interface CompanionRuntimeStatus {
 }
 
 export interface CompanionRuntimeOptions {
+  readonly room?: ControlRoom | undefined;
   readonly ownerUsername: string;
   readonly body: PlayerBody;
   readonly store: CompanionStore;
@@ -233,6 +235,17 @@ export interface CompanionDecisionPort {
 export class CompanionRuntime {
   readonly #ownerUsername: string;
   readonly #body: PlayerBody;
+  readonly #room: ControlRoom | undefined;
+  public control(input: unknown) {
+    if (!this.#room || this.#disposed || !this.#started) throw Error();
+    return this.#room.command(input, {
+      stopped: () => this.#isStopped(),
+      stop: () => this.stop(this.#ownerUsername),
+      resume: () => this.resume(this.#ownerUsername),
+      interrupted: () =>
+        this.#fireWake({ reason: "operator changed queue or policy" }),
+    });
+  }
   readonly #store: CompanionStore;
   readonly #agent: CompanionDecisionPort;
   readonly #say: (text: string) => Promise<void>;
@@ -297,6 +310,7 @@ export class CompanionRuntime {
   #recentErrors: { code: string; at: string }[] = [];
 
   public constructor(options: CompanionRuntimeOptions) {
+    this.#room = options.room;
     this.#ownerUsername = options.ownerUsername;
     this.#body = options.body;
     this.#store = options.store;
@@ -519,6 +533,7 @@ export class CompanionRuntime {
       this.#stopPersistenceFailed = true;
       this.#logError(error, "Owner stop state could not be read");
     }
+    this.#room?.cancel();
     this.#runtimeStopLatched = true;
     this.#defense = new FieldDefense();
     this.#returnTrail = new ReturnTrail();
@@ -907,6 +922,7 @@ export class CompanionRuntime {
 
   /** Stop local work while preserving the durable owner stop state as-is. */
   public async shutdown(): Promise<void> {
+    this.#room?.cancel();
     if (this.#disposed) return;
     this.#disposed = true;
     this.#body.setWaterRecoveryEnabled?.(false);
@@ -1185,6 +1201,24 @@ export class CompanionRuntime {
   }
 
   async #checkMaintenance(): Promise<void> {
+    if (this.#room && this.#started && !this.#disposed && !this.#isStopped()) {
+      try {
+        this.#room.sample();
+        if (this.#room.ready()) {
+          if (
+            !this.#drainPromise &&
+            !this.#maintenanceActionInFlight &&
+            !this.#pendingWake &&
+            !this.#activeBody
+          )
+            this.#fireWake({ reason: "scheduled mission eligible" });
+          return;
+        }
+        if (this.#room.idle) return;
+      } catch {
+        return;
+      }
+    }
     if (
       this.#outcomePersistenceBlocked ||
       this.#maintenanceObservationInFlight ||
@@ -1354,6 +1388,87 @@ export class CompanionRuntime {
         )
           return;
         if (!this.#isBodyDispatchAllowed(generation)) return;
+      }
+      if (
+        this.#room &&
+        wake.mode === undefined &&
+        wake.ownerMessage === undefined
+      ) {
+        const room = this.#room;
+        room.sample();
+        const job = room.ready();
+        if (job) {
+          const current = () => this.#isBodyDispatchAllowed(generation);
+          let latest = observation;
+          if (this.#body.worksite && !job.urgent && !latest.window) {
+            const reaction = this.#defense.next(
+              latest,
+              this.#body.worksite(),
+              this.#body,
+              this.#ownerUsername,
+              false,
+            );
+            if (reaction) {
+              if (reaction.operation)
+                await this.#executeLocalAction(
+                  reaction.operation,
+                  "Check safety before continuing.",
+                  generation,
+                  "Protect worksite",
+                  latest,
+                  reaction.checks,
+                );
+              if (current())
+                this.#setWakeTimer(
+                  reaction.wait,
+                  { reason: "recheck worksite safety" },
+                  true,
+                );
+              return;
+            }
+          }
+          await room.run(
+            job,
+            observation,
+            async (op, phase, expected) => {
+              if (!current()) return null;
+              const checks =
+                op.kind === "dig" && expected
+                  ? {
+                      confirmDig: () =>
+                        room.matches(
+                          op.position,
+                          expected,
+                          observation.dimension,
+                        ),
+                    }
+                  : undefined;
+              const result = await this.#executeLocalAction(
+                op,
+                phase,
+                generation,
+                "Dashboard mission " + String(job.id),
+                latest,
+                checks,
+              );
+              if (!result.confirmed || !result.observation) return null;
+              latest = result.observation;
+              return latest;
+            },
+            current,
+          );
+          if (current())
+            this.#setWakeTimer(
+              240,
+              { reason: "verify mission against fresh world" },
+              true,
+            );
+          return;
+        }
+        if (room.idle) {
+          this.#setWakeTimer(1800, { reason: "await scheduled work" }, true);
+          return;
+        }
       }
       if (this.#body.worksite && wake.mode === undefined) {
         const saved = this.#store.work();
@@ -3433,6 +3548,14 @@ export class CompanionRuntime {
         );
         return;
       }
+      if (
+        this.#room &&
+        !this.#room.permits(operation, beforeObservation.dimension)
+      ) {
+        this.#store.save({ plan: null });
+        await reportPlanNotConfirmed();
+        return;
+      }
       const startedAt = new Date().toISOString();
       const operationId = randomUUID();
       const activeOperation = {
@@ -3460,7 +3583,8 @@ export class CompanionRuntime {
         startedAt,
         controller,
         promise:
-          this.#store.work()?.status === "active" && !damageReflex
+          (this.#room?.active || this.#store.work()?.status === "active") &&
+          !damageReflex
             ? checks
               ? this.#body.execute(operation, controller.signal, true, checks)
               : this.#body.execute(operation, controller.signal, true)
@@ -3640,6 +3764,7 @@ export class CompanionRuntime {
     ) {
       try {
         this.#store.recordObservedLifeEvent(event);
+        this.#room?.life(event.type === "bot_respawn" ? "再出現" : "死亡");
       } catch (error) {
         this.#logError(error, "Observed life event could not be persisted");
         return;

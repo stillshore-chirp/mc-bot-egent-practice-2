@@ -92,6 +92,10 @@ export interface DashboardHttpServerOptions {
   readonly port: number;
   readonly authToken?: string | undefined;
   readonly survey?: Pick<Survey, "live" | "terrain">;
+  readonly control?: {
+    read(since: number): unknown;
+    send(input: unknown): Promise<void>;
+  };
   readonly getSnapshot: (
     query: string,
   ) => DashboardSnapshot | Promise<DashboardSnapshot>;
@@ -131,7 +135,7 @@ const maximumMemoryCount = 30;
 const maximumMemoryLength = 4_000;
 
 /**
- * Small, read-only companion operations page. The provider is called only for
+ * Local companion dashboard. The snapshot provider is called only for
  * an authenticated GET and its result is copied through a strict display-field
  * allowlist before it leaves this process.
  */
@@ -140,6 +144,7 @@ export class DashboardHttpServer {
   readonly #port: number;
   readonly #authToken: string | undefined;
   readonly #survey: DashboardHttpServerOptions["survey"];
+  readonly #control: DashboardHttpServerOptions["control"];
   readonly #getSnapshot: DashboardHttpServerOptions["getSnapshot"];
   #server: Server | undefined;
 
@@ -161,6 +166,7 @@ export class DashboardHttpServer {
     this.#host = normalizeBindHost(options.host);
     this.#port = options.port;
     this.#authToken = options.authToken;
+    this.#control = options.authToken ? options.control : undefined;
     this.#survey = options.survey;
     this.#getSnapshot = options.getSnapshot;
   }
@@ -222,6 +228,42 @@ export class DashboardHttpServer {
     }
     if (!this.#sameOrigin(request)) {
       sendJson(response, 403, { error: "origin_not_allowed" });
+      return;
+    }
+    if (
+      request.method === "POST" &&
+      request.url === "/api/control" &&
+      this.#control
+    ) {
+      if (!request.headers.origin || !this.#authorized(request)) {
+        sendJson(response, 403, { error: "control_denied" });
+        return;
+      }
+      const length = Number(request.headers["content-length"]);
+      if (
+        request.headers["content-type"] !== "application/json" ||
+        !Number.isSafeInteger(length) ||
+        length < 2 ||
+        length > 524288 ||
+        request.headers["transfer-encoding"]
+      ) {
+        response.setHeader("Connection", "close");
+        sendJson(response, 400, { error: "invalid_body" });
+        return;
+      }
+      try {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) {
+          if (!Buffer.isBuffer(chunk)) throw Error();
+          chunks.push(chunk);
+        }
+        await this.#control.send(
+          JSON.parse(Buffer.concat(chunks).toString("utf8")),
+        );
+        sendJson(response, 200, { accepted: true });
+      } catch {
+        sendJson(response, 409, { error: "control_rejected" });
+      }
       return;
     }
     if (request.method !== "GET") {
@@ -289,6 +331,29 @@ export class DashboardHttpServer {
         else sendJson(response, 200, result);
       } catch {
         sendJson(response, 503, { error: "world_unavailable" });
+      }
+      return;
+    }
+    if (requestUrl.pathname === "/api/room") {
+      if (
+        requestUrl.search &&
+        !/^\?since=-?\d{1,12}$/u.test(requestUrl.search)
+      ) {
+        sendJson(response, 400, { error: "invalid_query" });
+        return;
+      }
+      try {
+        sendJson(
+          response,
+          200,
+          this.#control
+            ? this.#control.read(
+                Number(requestUrl.searchParams.get("since") ?? -1),
+              )
+            : { enabled: false },
+        );
+      } catch {
+        sendJson(response, 503, { error: "room_unavailable" });
       }
       return;
     }

@@ -1,0 +1,413 @@
+import type { Survey, Point } from "../minecraft/survey.js";
+import { key, isAir } from "../minecraft/survey.js";
+import type { Job, RoomState, Stock, Cell, Zone } from "./model.js";
+import { inside, box } from "./model.js";
+import type {
+  PlayerOperation,
+  PlayerBodyObservation,
+} from "../minecraft/player-body.js";
+
+export type World = Pick<Survey, "block" | "context" | "recipe">;
+export type Context = ReturnType<World["context"]>;
+const distance = (a: Point, b: Point) =>
+  Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+export function due(job: Job, state: RoomState, c: Context, now: number) {
+  if (
+    job.dimension !== c.dimension ||
+    job.next > now ||
+    !["queued", "working"].includes(job.status)
+  )
+    return false;
+  if (state.mode === "pause" || (state.mode === "manual" && !job.urgent))
+    return false;
+  if (job.triggered) return true;
+  const s = job.schedule;
+  switch (s.when) {
+    case "after":
+      return state.jobs.some(
+        (j) => j.id === s.id && (j.status === "done" || j.cycles > 0),
+      );
+    case "at":
+      return now >= s.time;
+    case "game":
+      return c.day * 24000 + c.tick >= job.start;
+    case "stock":
+      return (c.stock[s.item] ?? 0) >= s.count;
+    case "event":
+      return {
+        away: c.away,
+        return: !c.away,
+        rain: c.rain,
+        lowHealth: c.health <= 10,
+      }[s.event];
+    default:
+      return true;
+  }
+}
+export function order(a: Job, b: Job) {
+  return (
+    Number(b.urgent) - Number(a.urgent) ||
+    b.priority - a.priority ||
+    (a.deadline ?? Infinity) - (b.deadline ?? Infinity) ||
+    a.id - b.id
+  );
+}
+const stages = ["support", "base", "shell", "inside"];
+export function compare(cells: Cell[], world: World) {
+  const missing: Cell[] = [],
+    conflicts: Cell[] = [],
+    unknown: Cell[] = [];
+  const bill: Stock = {},
+    needed: Stock = {};
+  for (const cell of cells) {
+    const actual = world.block(cell);
+    bill[cell.item] = (bill[cell.item] ?? 0) + 1;
+    if (actual === cell.item) continue;
+    needed[cell.item] = (needed[cell.item] ?? 0) + 1;
+    if (actual === null) unknown.push(cell);
+    else if (!isAir(actual)) conflicts.push(cell);
+    else missing.push(cell);
+  }
+  missing.sort(
+    (a, b) => stages.indexOf(a.stage) - stages.indexOf(b.stage) || a.y - b.y,
+  );
+  return {
+    bill,
+    needed,
+    missing,
+    conflicts,
+    unknown,
+    matched: cells.length - missing.length - conflicts.length - unknown.length,
+  };
+}
+export function version(state: RoomState, job: Job) {
+  const i = job.intent;
+  return i.kind === "build"
+    ? state.versions.find(
+        (v) => v.id === i.version && v.dimension === job.dimension,
+      )?.design
+    : undefined;
+}
+export function allocate(state: RoomState, c: Context, world: World) {
+  const free = { ...c.stock };
+  return state.jobs
+    .filter(
+      (j) =>
+        j.dimension === c.dimension &&
+        j.status !== "done" &&
+        j.status !== "cancelled",
+    )
+    .sort(order)
+    .map((job) => {
+      const cells = version(state, job)?.cells;
+      const need = cells
+        ? compare(cells, world).needed
+        : job.intent.kind === "supply"
+          ? { [job.intent.item]: job.intent.count }
+          : {};
+      const reserved: Stock = {},
+        short: Stock = {},
+        ingredients: Stock = {};
+      for (const [item, count] of Object.entries(need)) {
+        const n = (reserved[item] = Math.min(free[item] ?? 0, count));
+        free[item] = (free[item] ?? 0) - n;
+        if (n < count) short[item] = count - n;
+      }
+      for (const [item, count] of Object.entries(short)) {
+        const recipe = world.recipe(item, free);
+        const batch = Math.ceil(count / (recipe?.count ?? 1));
+        for (const [part, n] of Object.entries(recipe?.input ?? {})) {
+          ingredients[part] = (ingredients[part] ?? 0) + n * batch;
+          const held = Math.min(free[part] ?? 0, n * batch);
+          free[part] = (free[part] ?? 0) - held;
+          reserved[part] = (reserved[part] ?? 0) + held;
+        }
+      }
+      return { id: job.id, need, reserved, short, ingredients };
+    });
+}
+export function allowed(
+  op: PlayerOperation,
+  state: RoomState,
+  dimension: string,
+) {
+  if (
+    state.locks.some(
+      (kind) =>
+        kind === op.kind ||
+        (kind === "move_to" &&
+          ["move_relative", "follow_owner", "collect_item", "control"].includes(
+            op.kind,
+          )),
+    )
+  )
+    return false;
+  const p =
+    op.kind === "move_to" || op.kind === "place" || op.kind === "dig"
+      ? op.position
+      : (op.kind === "use" || op.kind === "open_window") &&
+          op.target.kind === "block"
+        ? op.target.position
+        : null;
+  return (
+    !p ||
+    !state.zones.some(
+      (z) =>
+        z.dimension === dimension &&
+        inside(p, z) &&
+        (z.kind === "deny" ||
+          (z.kind === "protect" && ["place", "dig", "use"].includes(op.kind)) ||
+          (z.kind === "noUse" &&
+            ["open_window", "use", "dig", "place"].includes(op.kind))),
+    )
+  );
+}
+export interface Step {
+  phase: string;
+  op?: PlayerOperation;
+  ask?: string;
+  approval?: string;
+  done?: true;
+  advance?: true;
+  chest?: number;
+  expectedBlock?: string;
+}
+const move = (p: Point, phase: string, range = 2.8): Step => ({
+  phase,
+  op: {
+    kind: "move_to",
+    position: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+    range,
+  },
+});
+const blockAt = (p: Point): Point => ({ x: p.x, y: p.y, z: p.z });
+function approach(
+  c: Context,
+  p: Point,
+  op: PlayerOperation,
+  phase: string,
+): Step {
+  return distance(c.position, p) > 4
+    ? move(p, "移動・" + phase)
+    : { phase, op };
+}
+function gather(
+  item: string,
+  count: number,
+  job: Job,
+  c: Context,
+  world: World,
+  zones: Zone[],
+  view: PlayerBodyObservation,
+  depth = 0,
+): Step {
+  const phase = "調達・" + item;
+  const chest = zones.find(
+    (z) =>
+      z.kind === "supply" && !job.skipped.includes(String(z.id) + "/" + item),
+  );
+  if (chest) {
+    const p = chest.a;
+    if (distance(c.position, p) > 4) return move(p, "保管庫へ");
+    if (!/^(chest|barrel|trapped_chest)$/u.test(world.block(p) ?? ""))
+      return { phase, ask: "指定保管庫を確認できません" };
+    return {
+      phase,
+      op: { kind: "open_window", target: { kind: "block", position: p } },
+      chest: chest.id,
+    };
+  }
+  const recipe = world.recipe(item, c.stock);
+  if (recipe?.missing === 0) {
+    const table = zones.find(
+      (z) => z.kind === "facility" && world.block(z.a) === "crafting_table",
+    );
+    if (recipe.table && table && distance(table.a, c.position) > 4)
+      return move(table.a, "作業台へ");
+    return {
+      phase: "加工・" + item,
+      op: { kind: "craft", item, count: Math.min(count, recipe.count) },
+    };
+  }
+  const drops = view.perception.nearbyDroppedItems?.entities.find(
+    (e) => e.droppedItem?.name === item,
+  );
+  if (drops) return { phase, op: { kind: "collect_item", entityId: drops.id } };
+  for (const area of zones.filter((z) => z.kind === "source")) {
+    for (const p of box(area)) {
+      const actual = world.block(p);
+      if (actual !== item && !(actual === "stone" && item === "cobblestone"))
+        continue;
+      if (
+        actual === "stone" &&
+        !view.self.equipment.hand?.name.endsWith("_pickaxe")
+      ) {
+        const tool = view.self.inventory.find((i) =>
+          i.name.endsWith("_pickaxe"),
+        );
+        if (!tool) return { phase, ask: "石の採取にはツルハシが必要です" };
+        return {
+          phase,
+          op: { kind: "equip", item: tool.name, destination: "hand" },
+        };
+      }
+      return {
+        ...approach(c, p, { kind: "dig", position: p }, phase),
+        expectedBlock: actual,
+      };
+    }
+  }
+  if (recipe && depth < 4) {
+    const entry = Object.entries(recipe.input).find(
+      ([name, n]) => (c.stock[name] ?? 0) < n,
+    );
+    if (entry)
+      return gather(
+        entry[0],
+        entry[1] - (c.stock[entry[0]] ?? 0),
+        job,
+        c,
+        world,
+        zones,
+        view,
+        depth + 1,
+      );
+  }
+  return {
+    phase,
+    ask:
+      item +
+      " が不足。保管庫・採取範囲を指定するか、代替材を使った版を保存してください",
+  };
+}
+export function step(
+  state: RoomState,
+  job: Job,
+  view: PlayerBodyObservation,
+  world: World,
+  c: Context,
+): Step {
+  const i = job.intent,
+    phase = job.title,
+    zones = state.zones.filter((z) => z.dimension === c.dimension);
+  if (i.kind === "control")
+    return {
+      phase,
+      op: { kind: "control", controls: { [i.key]: true }, ticks: 6 },
+    };
+  if (i.kind === "look")
+    return { phase, op: { kind: "look", target: i.target } };
+  if (i.kind === "equip")
+    return { phase, op: { kind: "equip", item: i.item, destination: i.slot } };
+  if (i.kind === "move" || i.kind === "patrol" || i.kind === "explore") {
+    const p = i.kind === "patrol" ? i.route[job.cursor] : i.target;
+    if (!p) return { phase, done: true };
+    if (distance(c.position, { ...p, x: p.x + 0.5, z: p.z + 0.5 }) > 1.45)
+      return move(p, phase, 1);
+    if (i.kind === "patrol") return { phase, advance: true };
+    if (i.kind === "explore") return { phase, op: { kind: "look_sweep" } };
+    return { phase, done: true };
+  }
+  if ("a" in i) {
+    for (const p of box(i)) {
+      const actual = world.block(p);
+      if (actual === null)
+        return distance(c.position, p) > 6
+          ? move(p, "現地確認")
+          : { phase, ask: "現地未読込" };
+      if (
+        isAir(actual) ||
+        (i.kind === "timber" && !/_(log|stem)$/u.test(actual))
+      )
+        continue;
+      if (i.kind === "clear" && /^(water|lava|bedrock)$/u.test(actual))
+        return { phase, ask: "整地できない地形です" };
+      if (!job.approved.includes("area"))
+        return {
+          phase,
+          ask: "範囲内の対象ブロックを撤去します。範囲を再確認してください",
+          approval: "area",
+        };
+      return {
+        ...approach(c, p, { kind: "dig", position: p }, phase),
+        expectedBlock: actual,
+      };
+    }
+    return { phase, done: true };
+  }
+  if (i.kind === "supply") {
+    const missing = i.count - (c.stock[i.item] ?? 0);
+    return missing > 0
+      ? gather(i.item, missing, job, c, world, zones, view)
+      : { phase, done: true };
+  }
+  const design = version(state, job);
+  if (!design) return { phase, ask: "設計版を確認してください" };
+  const site = compare(design.cells, world);
+  job.matched = site.matched;
+  const unseen = site.unknown[0];
+  if (unseen)
+    return distance(c.position, unseen) > 8
+      ? move(blockAt(unseen), "施工場所へ")
+      : { phase, ask: "未読込部分があります" };
+  const conflict = site.conflicts[0];
+  if (conflict) {
+    const p = blockAt(conflict),
+      existing = world.block(p);
+    const approval = key(p) + "/" + (existing ?? "?");
+    if (!existing || !job.approved.includes(approval))
+      return {
+        phase: "整地",
+        approval,
+        ask: approval + " を撤去して " + conflict.item + " に交換しますか",
+      };
+    return {
+      ...approach(c, p, { kind: "dig", position: p }, "整地"),
+      expectedBlock: existing,
+    };
+  }
+  const first = site.missing[0];
+  if (!first) return { phase: "全ブロック照合済み", done: true };
+  const held = allocate(state, c, world).find((a) => a.id === job.id);
+  const short = Object.entries(held?.short ?? {})[0];
+  if (
+    (short && Object.values(site.needed).reduce((a, b) => a + b, 0) <= 256) ||
+    (short && !(held?.reserved[first.item] ?? 0))
+  ) {
+    return gather(short[0], short[1], job, c, world, zones, view);
+  }
+  const same = site.missing.filter(
+    (p) =>
+      p.stage === first.stage &&
+      p.y === first.y &&
+      (held?.reserved[p.item] ?? 0) > 0,
+  );
+  const visible = new Set(
+    view.perception.placementCandidates.map((p) => key(p.position)),
+  );
+  const target = same.find((p) => visible.has(key(p))) ?? same[0] ?? first;
+  const p = blockAt(target);
+  if (
+    Math.floor(c.position.x) === p.x &&
+    Math.floor(c.position.z) === p.z &&
+    Math.abs(c.position.y - p.y) < 2
+  ) {
+    const escape = [1, -1, 2, -2]
+      .map((dx) => ({ ...p, x: p.x + dx }))
+      .find(
+        (t) =>
+          isAir(world.block(t) ?? "") &&
+          !isAir(world.block({ ...t, y: t.y - 1 }) ?? "air"),
+      );
+    if (escape) return move(escape, "作業位置を調整", 0.5);
+  }
+  return approach(
+    c,
+    p,
+    { kind: "place", position: p, item: target.item },
+    "施工・" +
+      { base: "基礎", shell: "躯体", inside: "内装", support: "足場" }[
+        target.stage
+      ],
+  );
+}

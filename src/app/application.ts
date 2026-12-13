@@ -1,3 +1,4 @@
+import { ControlRoom } from "../control/room.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import OpenAI from "openai";
@@ -172,7 +173,15 @@ export function createApplication(config: AppConfig): CompanionApplication {
     reasoningEffort: config.openai.reasoningEffort,
     persona,
   });
+  const room =
+    config.dashboard.enabled &&
+    config.dashboard.controlEnabled &&
+    config.dashboard.authToken
+      ? new ControlRoom(store, minecraft.survey, agent)
+      : undefined;
+  if (room) minecraft.excluded = (p, dimension) => room.excludes(p, dimension);
   const runtime = new CompanionRuntime({
+    room,
     ownerUsername: config.ownerUsername,
     body,
     store,
@@ -188,6 +197,14 @@ export function createApplication(config: AppConfig): CompanionApplication {
     ? new DashboardHttpServer({
         host: config.dashboard.host,
         survey: minecraft.survey,
+        ...(room
+          ? {
+              control: {
+                read: (since: number) => room.snapshot(since),
+                send: (input: unknown) => runtime.control(input),
+              },
+            }
+          : {}),
         port: config.dashboard.port,
         ...(config.dashboard.authToken === undefined
           ? {}

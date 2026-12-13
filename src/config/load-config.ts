@@ -52,6 +52,7 @@ export function loadConfig(
     memoryContextLimit: env.MEMORY_CONTEXT_LIMIT,
     dashboard: {
       enabled: env.DASHBOARD_ENABLED,
+      ...(env.DASHBOARD_CONTROL_ENABLED ? { controlEnabled: true } : {}),
       host: env.DASHBOARD_HOST,
       port: env.DASHBOARD_PORT,
       ...(env.DASHBOARD_AUTH_TOKEN === undefined
