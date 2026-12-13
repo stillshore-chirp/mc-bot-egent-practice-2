@@ -28,6 +28,13 @@ import { CompanionRuntime } from "../../src/player/runtime.js";
 
 import { startRecording, type ChestReading } from "./recording.js";
 import { LocalRcon } from "./local-rcon.js";
+import {
+  isMob,
+  selectMobs,
+  mobEvidence,
+  verifyMob,
+  type MobEvidence,
+} from "./mob-trial.js";
 
 import {
   SmokeError,
@@ -60,6 +67,7 @@ const observationTimeoutMs = 20_000;
 const logFileName = "server-private.log";
 
 interface SmokeEvidence {
+  mob?: MobEvidence;
   journey?: JourneyEvidence;
   fixtureStage?: string;
   bridge?: {
@@ -180,6 +188,7 @@ async function main(): Promise<void> {
   const matrix = selectRoutes(selected);
   const results = new Map<RouteName, TrialResult>();
   for (const scenario of matrix ??
+    selectMobs(selected) ??
     (selected === "journeys" ? journeys : [selected])) {
     if (!(await runScenario(scenario, results))) break;
   }
@@ -222,11 +231,12 @@ async function runScenario(
   process.stdout.write(
     `${JSON.stringify({
       status,
-      ...(isJourney(scenario) ? { scenario } : {}),
+      ...(isJourney(scenario) || isMob(scenario) ? { scenario } : {}),
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
-      actions:
-        scenario === "route-fixtures"
+      actions: isMob(scenario)
+        ? [scenario]
+        : scenario === "route-fixtures"
           ? ["route-fixtures"]
           : isRoute(scenario) && !state.evidence.journey
             ? []
@@ -263,10 +273,11 @@ async function executeSmoke(
   if (
     scenario !== undefined &&
     ((!isJourney(scenario) &&
+      !isMob(scenario) &&
       !["tank", "shore", "edge", "chest", "route-fixtures"].includes(
         scenario,
       )) ||
-      (isJourney(scenario) &&
+      ((isJourney(scenario) || isMob(scenario)) &&
         (process.env.COMPANION_SMOKE_RESTART === "1" ||
           process.env.COMPANION_SMOKE_BIRCH === "1")) ||
       process.env.COMPANION_SMOKE_FIELDWORK === "1")
@@ -486,6 +497,7 @@ async function executeSmoke(
   state.evidence.botConnected = true;
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (isMob(scenario)) state.evidence.mob = mobEvidence(scenario);
   if (process.env.COMPANION_SMOKE_RECORD === "1") {
     state.finishRecording = await startRecording(
       minecraftPort,
@@ -497,13 +509,32 @@ async function executeSmoke(
           ? "fieldwork"
           : "collect"),
       bridge,
-      () => state.evidence.water?.stopped === true,
+      () =>
+        state.evidence.water?.stopped === true ||
+        state.evidence.mob?.stopped === true,
       () => state.evidence.chest?.at(-1),
       () => state.evidence.journey,
+      () => state.evidence.mob,
     );
     await delay(800);
   }
 
+  if (state.evidence.mob) {
+    await verifyMob(
+      state.evidence.mob,
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      join(state.directory, "work.db"),
+      () => {
+        state.evidence.providerCalls++;
+      },
+    );
+    if (state.evidence.providerCalls !== 0)
+      throw new SmokeError("JOURNEY_INCOMPLETE");
+    return;
+  }
   if (scenario === "chest") {
     await verifyChest(
       body,

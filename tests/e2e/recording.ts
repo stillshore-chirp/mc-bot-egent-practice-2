@@ -15,6 +15,7 @@ import { Vec3 } from "vec3";
 
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
 import type { JourneyEvidence } from "./journey.js";
+import type { MobEvidence } from "./mob-trial.js";
 import type { LocalRcon } from "./local-rcon.js";
 
 export interface ChestReading {
@@ -52,6 +53,7 @@ export async function startRecording(
   stopped: () => boolean,
   chest: () => ChestReading | undefined,
   journey: () => JourneyEvidence | undefined,
+  encounter: () => MobEvidence | undefined = () => undefined,
 ) {
   const username = "View" + randomBytes(5).toString("hex");
   const viewer = mineflayer.createBot({
@@ -210,7 +212,7 @@ export async function startRecording(
     // A continuous run ends on the first death. Never bridge a respawn with
     // interpolation or copy a previous health reading into a new sample.
     detach = body.onEvent((event) => {
-      if (event.type === "bot_death" && journey()) {
+      if (event.type === "bot_death" && (journey() || encounter())) {
         if (performance.now() - start - last > 1000) failed = true;
         death = true;
         clearInterval(timer);
@@ -243,10 +245,25 @@ export async function startRecording(
         last = Math.round(performance.now() - start);
         const { health, oxygen, equipment, inventory } = state.self;
         const trial = journey();
+        const danger = encounter();
+        const second =
+          danger?.scenario === "mob-crowd"
+            ? Object.values(viewer.entities).find(
+                (e) => e.name === "husk" && inFixture(e.position),
+              )?.position
+            : undefined;
+        const flags =
+          viewer.registry.entitiesByName.player?.metadataKeys?.indexOf(
+            "living_entity_flags",
+          );
+        const status =
+          flags !== undefined && flags >= 0 ? actor.metadata[flags] : undefined;
         const mob =
-          trial &&
+          (trial ?? danger) &&
           Object.values(viewer.entities).find(
-            (entity) => entity.name === "husk" && inFixture(entity.position),
+            (entity) =>
+              entity.name === (danger?.species ?? "husk") &&
+              inFixture(entity.position),
           )?.position;
         writeFileSync(
           fd,
@@ -255,16 +272,33 @@ export async function startRecording(
             bridge,
             stopped: stopped(),
             chest: chest(),
-            journey: trial && {
-              stage: trial.milestones.at(-1)?.stage ?? "preparing",
-              task: trial.route?.config.task,
-              terrain: trial.route?.terrain,
-              crossed: trial.route?.passages.filter((p) => p.crossed).length,
-              failure: trial.failure,
-              damaged: trial.damaged,
-              placements: trial.placesAfterResponse,
-              mob: mob && { x: mob.x, y: mob.y, z: mob.z },
-            },
+            journey: danger
+              ? {
+                  stage: danger.stage,
+                  damaged: danger.damaged,
+                  placements: 0,
+                  blocked: danger.blocked,
+                  meals: danger.meals,
+                  shield: equipment["off-hand"]?.name === "shield",
+                  guarding: typeof status === "number" && (status & 3) === 3,
+                  secondMob: second && {
+                    x: second.x,
+                    y: second.y,
+                    z: second.z,
+                  },
+                  mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+                }
+              : trial && {
+                  stage: trial.milestones.at(-1)?.stage ?? "preparing",
+                  task: trial.route?.config.task,
+                  terrain: trial.route?.terrain,
+                  crossed: trial.route?.passages.filter((p) => p.crossed)
+                    .length,
+                  failure: trial.failure,
+                  damaged: trial.damaged,
+                  placements: trial.placesAfterResponse,
+                  mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+                },
             t: last,
             x,
             y,

@@ -36,7 +36,9 @@ struct Journey: Decodable {
   let crossed: Int?
   let task, failure: String?
   let damaged, placements: Int
-  let mob: Location?
+  let mob, secondMob: Location?
+  let blocked, meals: Int?
+  let shield, guarding: Bool?
 }
 struct Frame: Decodable {
   let journey: Journey?
@@ -315,6 +317,10 @@ for k: F in [-1, 1] {
   arms.append(arm)
   legs.append(leg)
 }
+let shield = node(actor)
+box(shield, 0, 0, 0, 0.70, 0.91, 0.105, 0x18354f, 0.05)
+box(shield, 0, 0, -0.058, 0.60, 0.81, 0.05, 0x3bcac0, 0.04)
+box(shield, 0, 0, -0.092, 0.27, 0.27, 0.03, trim, 0.02).eulerAngles.z = .pi / 4
 let hand = node(arms[1], 0, -0.514, -0.161)
 let held = box(hand, 0, 0, -0.073, 0.265, 0.265, 0.265, 0xa16f44, 0.013)
 let tool = node(hand)
@@ -370,6 +376,11 @@ let labels = [
   "route-airlock": "木扉の先に感圧式の鉄扉", "route-stream": "川と橋を越えてシラカバへ",
   "route-contact": "木扉の先で敵と遭遇", "route-return": "夜の探索と同じ扉からの帰還",
   "pressure": "屋内から作業場へ　／　通常体力の敵",
+  "mob-archer": "スケルトン　／　防御と遮蔽", "mob-craft": "ストレイ　／　盾を作成",
+  "mob-stop": "防御中の停止と解除", "mob-zombie": "ゾンビ　／　盾と持ち替え",
+  "mob-spider": "クモ　／　採木を再開", "mob-wall": "壁越しの敵　／　採木を継続",
+  "mob-pursuit": "通常速度の追跡　／　再接近", "mob-recover": "ハスク　／　食事と再接近", "mob-hungry": "食料なし　／　離れて待機",
+  "mob-creeper": "クリーパー　／　退避", "mob-crowd": "複数の敵　／　段差を回避",
   "edge": "浅瀬から岸へ", "collect": "原木の回収と加工", "fieldwork": "自律作業と建築", "tank": "水槽での呼吸維持",
   "shore": "段差のある池からの離水",
   "chest": "チェストからの取り出しと装備",
@@ -383,13 +394,18 @@ func overlay(_ f: Frame, _ time: Double) {
   text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
   if let j = f.journey {
     let stage = [
+      "working": "採木中", "contact": "周囲を確認", "guard": "防御を試行", "blocked": "防御量の増加を確認",
+      "covered": "遮蔽物の裏に移動", "retreated": "距離を確保", "fed": "食事を確認",
+      "recovered": "体力が回復", "waiting": "再接近せず待機", "stopped": "停止を確認",
       "gathered": "原木4個を確認", "outbound": "24ブロック以上に到達", "returned": "帰還を確認",
       "preparing": "試験場を準備中", "inside": "室内で装備を探す", "equipped": "装備を確認",
       "outside": "屋外に到達", "harvest": "原木を入手", "nearby": "敵が接近",
       "response": "被害と対応を確認", "resumed": "建築の進行を確認", "built": "完成　9か所を確認",
     ]
     rect(514, 22, 552, 85, 15, ink, 0.92)
-    text(j.failure != nil ? "未達" : (stage[j.stage] ?? "観測中"), 536, 35, 22, j.stage == "nearby" ? orange : aqua, true)
+    let label = j.blocked != nil && j.stage == "returned" ? "同じ相手に再接近"
+      : j.blocked != nil && j.stage == "resumed" ? "原木4個を確認" : (stage[j.stage] ?? "観測中")
+    text(j.failure != nil ? "未達" : label, 536, 35, 22, j.stage == "nearby" ? orange : aqua, true)
     let note = j.damaged > 0
       ? "被害を検知  " + String(j.damaged) + " 回　／　対応後の設置  " + String(j.placements)
       : "屋根・手前の壁を省略　／　赤い印は敵の位置"
@@ -407,6 +423,11 @@ func overlay(_ f: Frame, _ time: Double) {
       }
       text(state + "　／　地層・天井・手前の壁を省略", 536, 69, 16,
            e.changed && !e.recovered ? orange : paper, true)
+    } else if let blocked = j.blocked {
+      let guardState = j.guarding == true ? "盾を使用中" : j.shield == true ? "盾を装備" : "盾なし"
+      let amount = String(format: "%.1f", Double(blocked) / 10)
+      let info = guardState + "　防御量 " + amount + "　被害 " + String(j.damaged) + " 回　食事 " + String(j.meals ?? 0) + " 回"
+      text(info, 536, 69, 17, j.guarding == true ? orange : paper, true)
     } else if let crossed = j.crossed {
       let status = "扉の開放  " + String(doors.values.filter { $0 }.count) + " / " + String(doors.count)
       text(status + "　通過確認  " + String(crossed) + " 回　／　屋根・前壁を省略", 536, 69, 16, paper, true)
@@ -469,7 +490,11 @@ let beacon = SCNCylinder(radius: 0.33, height: 1.32)
 beacon.materials = [mat(0xd44836)]
 node(contact, 0, 0.67, 0).geometry = beacon
 box(contact, 0, 1.85, 0, 0.48, 0.48, 0.48, 0xff6a39, 0.06).eulerAngles.z = .pi / 4
+let secondContact = contact.clone()
+root.addChildNode(secondContact)
 func update(_ f: Frame) {
+  secondContact.isHidden = f.journey?.secondMob == nil
+  if let p = f.journey?.secondMob { secondContact.position = V(p.x, p.y - 70, p.z) }
   section = f.scenario.hasPrefix("terrain-")
   shore = f.scenario == "shore" || f.scenario == "edge" || f.scenario == "route-stream"
   for b in f.blocks {
@@ -520,7 +545,11 @@ func draw(_ f: Frame, _ b: Frame, _ t: Double) {
   head.eulerAngles.x = mix(f.pitch, b.pitch)
   legs[0].eulerAngles.x = gait
   legs[1].eulerAngles.x = -gait
-  arms[0].eulerAngles.x = -gait
+  let raised = f.journey?.guarding == true && f.journey?.shield == true
+  shield.isHidden = f.journey?.shield != true
+  shield.position = raised ? V(-0.16, 1.18, -0.58) : V(-0.52, 0.89, -0.18)
+  shield.eulerAngles.y = raised ? 0 : 1.25
+  arms[0].eulerAngles.x = raised ? 1.27 : -gait
   arms[1].eulerAngles.x = gait * 0.64 + swing * 1.42 + (f.hand.isEmpty ? 0 : 0.52)
   shadow.position = V(x, 0.004, z)
   shadow.isHidden = shore || y < -0.18 || y > 0.25
@@ -528,6 +557,13 @@ func draw(_ f: Frame, _ b: Frame, _ t: Double) {
   zCam += (z - zCam) * 0.18
   var target = V(xCam, 1, zCam)
   switch f.scenario {
+  case let name where name.hasPrefix("mob-"):
+    let other = f.journey?.mob
+    let dx = (other?.x ?? xCam) - xCam
+    let dz = (other?.z ?? zCam) - zCam
+    let zoom = 1 + max(0, min(11, hypot(dx, dz)) - 3) * 0.071
+    target = V(xCam + dx * 0.46, 0.85, zCam + dz * 0.46)
+    cam.position = V(target.x - 6.6 * zoom, 7.25 * zoom, target.z + 2.7 * zoom)
   case let name where name.hasPrefix("terrain-"):
     target = V(xCam, y + 0.58, zCam)
     cam.position = V(target.x - 2.8, target.y + 8.9, target.z + 8.2)
