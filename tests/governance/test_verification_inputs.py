@@ -25,8 +25,16 @@ def test_product_change_selects_only_product_gate() -> None:
     assert result["workflow_contract"] is False
 
 
-def test_clean_build_script_selects_product_gate() -> None:
-    result = MODULE.classify_paths(["scripts/clean-dist.ts"])
+@pytest.mark.parametrize(
+    "path",
+    (
+        "scripts/clean-dist.ts",
+        "scripts/render-observation.sh",
+        "scripts/render-observation.swift",
+    ),
+)
+def test_build_and_replay_scripts_select_product_gate(path: str) -> None:
+    result = MODULE.classify_paths([path])
 
     assert result["classification_ok"] is True
     assert result["product"] is True

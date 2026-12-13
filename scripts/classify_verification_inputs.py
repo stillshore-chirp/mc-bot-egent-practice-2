@@ -66,6 +66,8 @@ PRODUCT_PATTERNS = (
     ".nvmrc",
     "src/**",
     "scripts/*.ts",
+    "scripts/render-observation.sh",
+    "scripts/render-observation.swift",
     "server/tree-guard/**",
     "docs/base-construction.md",
     "docs/building-protection.md",
