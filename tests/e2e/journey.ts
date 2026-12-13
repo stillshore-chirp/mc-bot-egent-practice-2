@@ -207,6 +207,7 @@ export class Journey {
   }
 
   record(event: PlayerBodyEvent) {
+    this.route?.terrain?.record(event);
     const e = this.evidence;
     const stage = e.milestones.at(-1)?.stage;
     if (event.type === "operation_stalled") e.stalls++;

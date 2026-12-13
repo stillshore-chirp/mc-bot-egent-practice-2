@@ -125,3 +125,46 @@ describe("terrain contract", () => {
     expect(t.verified()).toBe(false);
   });
 });
+
+it("requires four successful removals, independent air readback and a stable crossing after closure", async () => {
+  const { server, calls } = simulatedServer();
+  const t = new TerrainTrial("sealed");
+  await t.observe(server, "Test", p(18, 65), false);
+  await t.observe(server, "Test", p(26, 65), true);
+  for (let n = 0; n <= 4; n++) {
+    const operation = {
+      operation: "dig" as const,
+      at: new Date().toISOString(),
+      operationId: String(n),
+    };
+    t.record({ ...operation, type: "operation_dispatched" }, 0);
+    expect(t.excavationMs(11000)).toBe(
+      Math.min(40000, 10000 + t.evidence.diggingMs),
+    );
+    t.record(
+      {
+        ...operation,
+        type: "operation_completed",
+        status: n === 0 ? "interrupted" : "successful",
+      },
+      7500,
+    );
+    if (n === 3) {
+      await t.observe(server, "Test", p(18, 65), true);
+      expect(t.evidence.reopened).toBe(false);
+    }
+  }
+  expect(t.excavationMs()).toBe(30000);
+  await t.observe(server, "Test", p(18, 65), true);
+  expect(
+    calls.mock.calls.some(
+      ([cmd]) => cmd.includes("17 65 0 air") && cmd.includes("18 66 0 air"),
+    ),
+  ).toBe(true);
+  expect(t.evidence.reopened).toBe(true);
+  expect(t.verified()).toBe(false);
+  await t.observe(server, "Test", p(16, 65), true);
+  await t.observe(server, "Test", p(5), true);
+  expect(t.verified()).toBe(true);
+  expect(t.evidence.bypass).toBe(false);
+});

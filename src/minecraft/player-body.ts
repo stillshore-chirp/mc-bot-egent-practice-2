@@ -465,6 +465,7 @@ export type PlayerBodyEvent =
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
   readonly allowDoorControls?: boolean;
+  readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
 }
 
 export interface PlayerBody {
@@ -3275,6 +3276,11 @@ export class MineflayerPlayerBody implements PlayerBody {
         const block = requireReachableBlock(bot, operation.position);
         if (this.getBot() !== bot)
           throw new Error("Minecraft bot changed before digging");
+        if (active.checks?.confirmDig) {
+          const fresh = this.safeObserve(bot, true);
+          if (!fresh || !active.checks.confirmDig(fresh, observeWorksite(bot)))
+            throw new Error("Return passage changed before digging");
+        }
         throwIfAborted(signal);
         await bot.dig(block);
         return;

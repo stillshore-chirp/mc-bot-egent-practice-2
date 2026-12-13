@@ -91,7 +91,7 @@ export class Passage {
 }
 
 export class RouteTrial {
-  private readonly terrain?: TerrainTrial;
+  readonly terrain?: TerrainTrial;
   private readonly passages: Passage[];
   private index = 0;
   private start = 0;
@@ -119,6 +119,7 @@ export class RouteTrial {
       objectiveVerified: false,
       stream: "unreached" as "unreached" | "bridge" | "water",
       farthest: 0,
+      returnMs: 0,
       logs: 0,
     };
   }
@@ -159,11 +160,18 @@ export class RouteTrial {
       current.sample(sample, (await this.body.observe()).self.position);
       this.misses = sample ? 0 : this.misses + 1;
       if (this.misses >= 4) this.fail("gate-state-unconfirmed");
+      const elapsed = performance.now() - this.start;
+      if (current.evidence.inbound)
+        this.evidence.returnMs = Math.round(elapsed);
       if (current.evidence.crossed) {
         this.index++;
         this.start = performance.now();
         await this.checkFork();
-      } else if (performance.now() - this.start > 30000) {
+      } else if (
+        elapsed -
+          (current.evidence.inbound ? (this.terrain?.excavationMs() ?? 0) : 0) >
+        30000
+      ) {
         this.fail(
           current.evidence.openSeen ? "crossing-timeout" : "opening-timeout",
         );
@@ -242,5 +250,6 @@ export class RouteTrial {
     if (this.terrain && !this.terrain.verified())
       this.fail("terrain-unconfirmed");
     this.evidence.objectiveVerified = true;
+    if (this.evidence.returnMs > 30000) this.fail("return-over-budget");
   }
 }

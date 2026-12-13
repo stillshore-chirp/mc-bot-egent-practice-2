@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import type { Logger } from "pino";
 
+import { ReturnTrail } from "./return-trail.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import type {
   BodyItemStack,
@@ -260,6 +261,7 @@ export class CompanionRuntime {
   #activeOwnerReplyGeneration: number | undefined;
   #ownerReplyInterruptedByDamage = false;
   #ownerFollowRequested = false;
+  #returnTrail = new ReturnTrail();
   #damageReflexPending = false;
   #waterRecoveryActive = false;
   #waterRecoveryAttempted = false;
@@ -511,6 +513,7 @@ export class CompanionRuntime {
       this.#logError(error, "Owner stop state could not be read");
     }
     this.#runtimeStopLatched = true;
+    this.#returnTrail = new ReturnTrail();
     this.#body.setWaterRecoveryEnabled?.(false);
     this.#cancelInterleavedOwnerReply("Owner stopped companion");
     this.#pendingOwnerRequest = undefined;
@@ -1878,7 +1881,19 @@ export class CompanionRuntime {
       }
       view = food.observation ?? view;
     }
-    const op = nextWork(work, view, this.#body.worksite());
+    const map = this.#body.worksite();
+    const exploring = work.owner && work.activity === "explore";
+    if (!exploring || work.attempts === 0)
+      this.#returnTrail = new ReturnTrail();
+    let op = nextWork(work, view, map);
+    const trail = this.#returnTrail;
+    if (exploring && work.returning && op?.kind === "move_to") {
+      const recovery = trail.next(view, map);
+      if (recovery) {
+        op = recovery;
+        work.phase = "往路を確認して安全な通路を復旧";
+      }
+    }
     if (!op) {
       this.#store.saveWork(work, { goal: null, plan: null, waitUntil: null });
       const summary =
@@ -1904,16 +1919,54 @@ export class CompanionRuntime {
       plan: null,
       waitUntil: null,
     });
-    const result = await this.#executeLocalAction(
-      op,
-      work.phase,
-      generation,
-      title[work.activity],
-      view,
-      work.owner && op.kind === "move_to"
-        ? { allowDoorControls: true }
-        : undefined,
-    );
+    const stopTracking =
+      exploring && !work.returning && op.kind === "move_to"
+        ? map.trackFootsteps?.((point) => trail.remember(point))
+        : undefined;
+    const unsubscribe =
+      exploring && work.returning && op.kind === "move_to"
+        ? this.#body.onEvent((event) => {
+            if (
+              event.type === "operation_path_updated" &&
+              event.operation === "move_to" &&
+              event.status === "noPath"
+            )
+              trail.blocked = true;
+          })
+        : undefined;
+    let result: EquipmentStepResult;
+    try {
+      const selected = op;
+      const checks: FieldActionChecks | undefined =
+        exploring && selected.kind === "dig"
+          ? {
+              confirmDig: (fresh, current) => {
+                const again = trail.next(fresh, current);
+                return (
+                  this.#isBodyDispatchAllowed(generation) &&
+                  trail === this.#returnTrail &&
+                  fresh.dimension === work.dimension &&
+                  again?.kind === "dig" &&
+                  sameOperation(again, selected)
+                );
+              },
+            }
+          : work.owner && op.kind === "move_to"
+            ? { allowDoorControls: true }
+            : undefined;
+      result = await this.#executeLocalAction(
+        op,
+        work.phase,
+        generation,
+        title[work.activity],
+        view,
+        checks,
+      );
+    } finally {
+      if (exploring && op.kind === "dig") trail.dispatched();
+      stopTracking?.();
+      unsubscribe?.();
+    }
     if (!this.#isBodyDispatchAllowed(generation)) return;
     recordWork(work, op, result.confirmed, view, result.observation ?? view);
     // An owner can adopt the current project during an operation.
@@ -3447,6 +3500,13 @@ export class CompanionRuntime {
 
   #onBodyEvent(event: PlayerBodyEvent): void {
     if (this.#disposed) return;
+    if (
+      event.type === "bot_death" ||
+      event.type === "bot_respawn" ||
+      event.type === "disconnected" ||
+      event.type === "reconnected"
+    )
+      this.#returnTrail = new ReturnTrail();
     if (
       event.type === "bot_death" ||
       event.type === "bot_death_cause_updated" ||
