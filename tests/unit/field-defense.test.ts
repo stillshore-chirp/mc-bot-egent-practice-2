@@ -69,6 +69,130 @@ function view(
   } as unknown as View;
 }
 describe("defense decisions during ordinary fieldwork", () => {
+  function arm(v: View) {
+    const sample = view([], 20, null, [
+      "iron_chestplate",
+      "iron_leggings",
+      "diamond_sword",
+    ]);
+    const [torso, legs, hand] = sample.self.inventory;
+    Object.assign(v.self.equipment, { torso, legs, hand });
+    return v;
+  }
+  it("commits to both nearby contacts only while they remain identifiable and manageable", () => {
+    const first = enemy("zombie", 2),
+      second = enemy("husk", 2.5, { id: 3 });
+    const both = [first, second];
+    const d = new FieldDefense();
+    expect(
+      d.next(arm(view(both)), floor, body, "Other", false, 100)?.operation,
+    ).toEqual({ kind: "attack", entityId: 2 });
+    expect(
+      d.next(arm(view([second])), floor, body, "Other", false, 1100)?.operation,
+    ).toEqual({ kind: "attack", entityId: 3 });
+    for (const v of [
+      view(both),
+      arm(view(both, 9)),
+      arm(view([...both, enemy("zombie", 4, { id: 4 })])),
+      arm(view([first, enemy("creeper", 4, { id: 5 })])),
+    ])
+      expect(
+        new FieldDefense().next(v, floor, body, "Other", false)?.operation
+          ?.kind,
+      ).toBe("move_to");
+    let current = true;
+    const tracked = {
+      trackContact: () => () => current,
+    } as unknown as PlayerBody;
+    const lost = new FieldDefense();
+    const step = lost.next(
+      arm(view(both)),
+      floor,
+      tracked,
+      "Other",
+      false,
+      200,
+    );
+    current = false;
+    expect(step?.checks?.sameContact?.()).toBe(false);
+    expect(
+      lost.next(arm(view([second])), floor, tracked, "Other", false, 1500)
+        ?.operation?.kind,
+    ).not.toBe("attack");
+  });
+  it("does not cross a gap or immediately resume on losing sight behind a wall", () => {
+    const d = new FieldDefense();
+    const v = arm(view([enemy("stray", 9)], 20, "shield"));
+    const gap = {
+      ...floor,
+      cell: (p: Parameters<Worksite["cell"]>[0]) =>
+        p.z === 3 ? null : floor.cell(p),
+    };
+    expect(d.next(v, gap, body, "Other", false, 100)?.operation).toMatchObject({
+      kind: "move_to",
+      position: { z: -6.5 },
+    });
+    expect(d.next(view([]), gap, body, "Other", false, 5000)).toEqual({
+      wait: 750,
+    });
+    expect(d.next(view([]), gap, body, "Other", false, 14000)).toBeUndefined();
+  });
+  it("backs off stalled attempts but keeps moving when a pursuer is still following", () => {
+    for (const progressed of [false, true]) {
+      const d = new FieldDefense();
+      for (let i = 0; i < 5; i++) {
+        const z = progressed ? 0.5 - 7 * i : 0.5;
+        const v = view([
+          enemy("creeper", 5, {
+            position: { x: 0.5, y: 70, z: z + 5, dimension: "overworld" },
+          }),
+        ]);
+        Object.assign(v.self.position, { z });
+        const step = d.next(v, floor, body, "Other", false, 100 + i * 1600);
+        expect(step?.operation?.kind).toBe(
+          progressed || i < 3 ? "move_to" : undefined,
+        );
+      }
+    }
+  });
+  it("rechecks supplies, proximity, health and competing threats before using a ranged item", () => {
+    const attempt = (
+      distance: number,
+      health: number,
+      items: string[],
+      extra: Mob[] = [],
+    ) => {
+      const v = view(
+        [enemy("creeper", distance), ...extra],
+        health,
+        null,
+        items,
+      );
+      Object.assign(v.self.equipment, { hand: v.self.inventory[0] });
+      const d = new FieldDefense();
+      expect(
+        d.next(v, floor, body, "Other", false, 100)?.checks?.rangedContact,
+      ).toBeUndefined();
+      d.next(
+        view([enemy("creeper", 6)], health, null, items),
+        floor,
+        body,
+        "Other",
+        false,
+        200,
+      );
+      return d.next(v, floor, body, "Other", false, 1000)?.checks
+        ?.rangedContact;
+    };
+    const kit = ["crossbow", "arrow"];
+    expect(attempt(10, 20, kit)).toBe(2);
+    expect(attempt(6, 20, kit)).toBeUndefined();
+    expect(attempt(10, 9, kit)).toBeUndefined();
+    expect(attempt(10, 20, ["crossbow"])).toBeUndefined();
+    expect(
+      attempt(10, 20, kit, [enemy("zombie", 4, { id: 3 })]),
+    ).toBeUndefined();
+  });
   it("uses the draw animation, waits between guards and requires a confirmed result before seeking cover", () => {
     const d = new FieldDefense();
     const archer = (usingItem: boolean) =>

@@ -4512,6 +4512,90 @@ describe("player body", () => {
     expect(crossedLife.status).toBe("unverified");
   });
 
+  it.each([
+    "confirmed",
+    "stopped",
+    "replaced",
+    "hurt",
+    "player",
+    "unknown",
+    "different",
+    "unrelated",
+  ])(
+    "checks local ranged contact and server attribution through item use (%s)",
+    async (mode) => {
+      const fake = makeFakeBot(),
+        bot = fake.bot;
+      const mob = addFakeZombieEntity(fake);
+      Object.assign(mob, {
+        name: "creeper",
+        health: 20,
+        position: new Vec3(0, 64, -9),
+      });
+      Object.assign(bot.registry.entitiesByName, {
+        creeper: { name: "creeper", type: "hostile", category: "Hostile mobs" },
+      });
+      Object.assign(bot.registry.itemsByName, { arrow: { id: 123 } });
+      setInventorySlotItem(fake, 36, "crossbow", 1);
+      const componentMap = new Map();
+      if (mode !== "stopped")
+        componentMap.set("charged_projectiles", {
+          data: { projectiles: [{ itemId: mode === "different" ? 456 : 123 }] },
+        });
+      Object.assign(bot, {
+        heldItem: {
+          name: "crossbow",
+          componentMap: mode === "unknown" ? undefined : componentMap,
+        },
+      });
+      const body = new MineflayerPlayerBody(() => bot);
+      body.onEvent(() => undefined);
+      const controller = new AbortController();
+      const events = bot as unknown as EventEmitter;
+      const listeners = events.listenerCount("entityHurt");
+      bot.once("physicsTick", () => {
+        if (mode === "replaced") addFakeZombieEntity(fake);
+        if (mode === "hurt") Object.assign(bot, { health: 8 });
+        if (mode === "player")
+          Object.assign(addFakeZombieEntity(fake, 3), {
+            name: "player",
+            type: "player",
+            username: "Other",
+          });
+      });
+      vi.mocked(bot.activateItem).mockImplementation(() => {
+        if (mode === "stopped") controller.abort();
+        else
+          events.emit(
+            "entityHurt",
+            mob,
+            mode === "unrelated" ? undefined : bot.entity,
+          );
+      });
+      const result = await body.execute(
+        {
+          kind: "use",
+          target: { kind: "item", offHand: false, holdTicks: 28 },
+        },
+        controller.signal,
+        false,
+        { rangedContact: mob.id, sameContact: body.trackContact(mob.id) },
+      );
+      expect(result.status === "successful").toBe(mode === "confirmed");
+      if (mode === "confirmed")
+        expect(result.observedEffect).toEqual({
+          type: "entity_hit",
+          entityId: mob.id,
+        });
+      if (mode === "stopped") expect(result.status).toBe("interrupted");
+      expect(bot.activateItem).toHaveBeenCalledTimes(
+        ["stopped", "confirmed", "unrelated"].includes(mode) ? 1 : 0,
+      );
+      expect(events.listenerCount("entityHurt")).toBe(listeners);
+      expect(bot.deactivateItem).toHaveBeenCalled();
+    },
+  );
+
   it.each(["blocked", "other", "quiet", "died"])(
     "requires own-life shield evidence and detaches listeners (%s)",
     async (event) => {

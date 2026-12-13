@@ -145,6 +145,51 @@ export function shouldInterruptWork(v: View, owner: string) {
   );
 }
 
+// Advance only across known, level ground. Request another observation
+// before walking beyond the portion checked in the local worksite.
+export function approach(
+  v: View,
+  map: Worksite,
+  mob: Mob,
+): PlayerOperation | undefined {
+  const p = v.self.position,
+    t = mob.position,
+    y = Math.floor(p.y);
+  const dx = t.x - p.x,
+    dz = t.z - p.z,
+    d = Math.hypot(dx, dz);
+  if (Math.abs(t.y - p.y) > 1 || d <= 1.6 || d > 14) return;
+  const end = Math.min(6, d - 1.6);
+  const steps = Math.ceil(Math.min(d, 6.5) * 3);
+  for (let i = 1; i <= steps; i++) {
+    const k = (i / steps) * Math.min(1, 6.5 / d);
+    const x = Math.floor(p.x + k * dx),
+      z = Math.floor(p.z + k * dz);
+    if (
+      !usableFloor.test(map.cell({ x, y: y - 1, z }) ?? "") ||
+      !clear(map.cell({ x, y, z })) ||
+      !clear(map.cell({ x, y: y + 1, z }))
+    )
+      return;
+  }
+  return {
+    kind: "move_to",
+    position: { x: p.x + (dx * end) / d, y, z: p.z + (dz * end) / d },
+    range: 0.8,
+  };
+}
+function protectedForContact(v: View) {
+  return ["torso", "legs"].every((slot) => {
+    const item = v.self.equipment[slot];
+    return (
+      item &&
+      item.durability !== 0 &&
+      /^(?:iron|diamond|netherite)_(?:chestplate|leggings)$/.test(item.name)
+    );
+  });
+}
+const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
+
 // One decision per observation. No saved pursuit or test-only actions.
 export class FieldDefense {
   private recovery = false;
@@ -162,11 +207,15 @@ export class FieldDefense {
   private started = 0;
   private guards = 0;
   private nextRetreat = 0;
+  private lastExit: View["self"]["position"] | undefined;
   private previous: Mob | undefined;
   private pursued = false;
   private guarding: Contact | undefined;
   private avoiding = false;
   private crowd = false;
+  private engaged: Contact[] = [];
+  private shots = 0;
+  private shelterUntil = 0;
 
   confirmedGuard(id: number, live: () => boolean) {
     this.guarding = { id, live, expires: Date.now() + 6000 };
@@ -216,7 +265,11 @@ export class FieldDefense {
       this.avoiding = false;
       this.started = 0;
       this.guards = 0;
-      if (!this.recovery) return;
+      this.engaged = [];
+      this.shots = 0;
+      this.lastExit = undefined;
+      if (!this.recovery)
+        return now < this.shelterUntil ? { wait: 750 } : undefined;
     } else if (!this.started) this.started = now;
     const items = self.inventory.filter((i) => i.slot >= 9 && i.slot < 45);
     const has = (name: string) =>
@@ -236,7 +289,35 @@ export class FieldDefense {
         mob?.id !== this.guarding.id)
     )
       this.guarding = undefined;
-    if (mob && outmatched(v, mobs)) {
+    this.engaged = this.engaged.filter(
+      (c) => now < c.expires && c.live() && mobs.some((m) => m.id === c.id),
+    );
+    const equipped = armedHand(v);
+    const preferred = findRetaliationWeaponUpgrade(v);
+    const prepared = protectedForContact(v) && (equipped || preferred !== null);
+    const supportedGroup =
+      mobs.length === 2 &&
+      (mobs.some((m) => m.distance <= 7) || this.engaged.length > 0) &&
+      mobs.every(
+        (m) => meleeGroup.has(m.name) && m.health !== null && m.distance <= 12,
+      );
+    const singleCreeper = mobs.length === 1 && mob?.name === "creeper";
+    const engaged = !!mob && this.engaged.some((c) => c.id === mob.id);
+    const canKeepDistance =
+      singleCreeper &&
+      mob.health !== null &&
+      (mob.distance <= 8 || this.avoiding || this.recovery || this.shots > 0) &&
+      has("crossbow") &&
+      has("arrow") &&
+      this.shots < 7;
+    const ready =
+      !!mob &&
+      !!body.trackContact &&
+      self.health >= (engaged ? 11 : 16) &&
+      (!this.recovery || self.health >= 16) &&
+      (canKeepDistance ||
+        (prepared && (supportedGroup || (mobs.length === 1 && engaged))));
+    if (mob && !ready && outmatched(v, mobs)) {
       if (self.health <= 10) {
         if (!this.recovery) this.recoverUntil = now + 30000;
         this.recovery = true;
@@ -262,33 +343,45 @@ export class FieldDefense {
     this.crowd =
       mobs.filter((m) => m.distance <= (this.crowd ? 12 : 7)).length >= 2;
     this.avoiding = mobs.some(
-      (m) => m.name === "creeper" && m.distance <= (this.avoiding ? 12 : 8),
+      (m) => m.name === "creeper" && m.distance <= (this.avoiding ? 16 : 8),
     );
     // A moving pursuer can close the gap while eating. Keep moving
     // during natural regeneration, then reassess before turning around.
     const mealReady =
       self.food !== null && self.food < 20 && this.meals < 3 && food.some(has);
-    const margin = this.pursued && mealReady ? 9 : 5;
+    const margin =
+      !mealReady && mobs.length > 1 ? 11 : this.pursued && mealReady ? 9 : 5;
     const unsafe =
-      ((this.crowd || this.avoiding) &&
+      (!ready &&
+        (this.crowd || this.avoiding) &&
         mob !== undefined &&
-        mob.distance < 9) ||
+        mob.distance < 9 &&
+        (!this.recovery || self.health < 16)) ||
       (this.recovery &&
         self.health < 16 &&
         mob !== undefined &&
         mob.distance < margin);
     const withdraw = (cover?: Mob): Step => {
+      // Rate-limit stalled attempts. A pursuer can still be closing after
+      // multiple successful moves, especially while health is recovering.
+      const from = this.lastExit;
+      if (
+        from &&
+        Math.hypot(from.x - self.position.x, from.z - self.position.z) > 3
+      )
+        this.moves = 0;
       const limit = this.recovery && this.pursued ? 6 : 3;
       if (this.moves >= limit && now < this.nextRetreat) return { wait: 1500 };
       if (this.moves >= limit) this.moves = 0;
       const operation =
         (cover && retreat(v, map, mobs, cover)) ?? retreat(v, map, mobs);
       if (!operation) return { wait: 800 };
+      this.lastExit = self.position;
       this.moves++;
       this.nextRetreat = now + 10000;
       return { operation, wait: 150 };
     };
-    if (this.crowd || this.avoiding) this.contact = undefined;
+    if (this.crowd || this.avoiding || singleCreeper) this.contact = undefined;
     if (unsafe) {
       this.holdUntil = now + 4000;
       return withdraw();
@@ -314,11 +407,37 @@ export class FieldDefense {
       }
       this.recovery = false;
       this.meals = 0;
+      this.moves = 0;
       this.holdUntil = 0;
     }
     if (!mob) return;
-    if (this.holdUntil > now) return { wait: 350 };
-    if (this.crowd || this.avoiding) return { wait: 750 };
+    if (!ready && now < this.holdUntil) return { wait: 350 };
+    if (!ready && (this.crowd || this.avoiding)) return { wait: 750 };
+    if (singleCreeper) {
+      if (!canKeepDistance || !ready || !body.trackContact) {
+        if (mob.distance < 9) return withdraw();
+        return;
+      }
+      if (mob.distance < 8.5) return withdraw();
+      if (self.equipment.hand?.name !== "crossbow")
+        return {
+          operation: { kind: "equip", destination: "hand", item: "crossbow" },
+          wait: 150,
+        };
+      this.shots++;
+      this.shelterUntil = now + 1500;
+      return {
+        operation: {
+          kind: "use",
+          target: { kind: "item", offHand: false, holdTicks: 28 },
+        },
+        checks: {
+          rangedContact: mob.id,
+          sameContact: body.trackContact(mob.id),
+        },
+        wait: 150,
+      };
+    }
     const shield = self.equipment["off-hand"];
     const held = mob.equipment?.mainHand;
     const far =
@@ -326,6 +445,10 @@ export class FieldDefense {
       mob.distance > 3 &&
       (held === undefined || held === "bow" || held === "crossbow");
     const canGuard = shield?.name === "shield" && shield.durability !== 0;
+    if (far && prepared && mob.distance <= 14 && !approach(v, map, mob)) {
+      this.shelterUntil = now + 12000;
+      return withdraw(mob);
+    }
     const preparing = far || mob.distance <= 6;
     if (
       preparing &&
@@ -354,12 +477,66 @@ export class FieldDefense {
         wait: 150,
       };
     }
+    const returningFire =
+      mobs.length === 1 &&
+      ranged.has(mob.name) &&
+      canGuard &&
+      this.guarding?.id === mob.id &&
+      prepared &&
+      self.health >= 16;
+    const track = body.trackContact?.bind(body);
+    if (
+      (ready || returningFire) &&
+      track &&
+      mob.distance <= 14 &&
+      mob.health !== null
+    ) {
+      const close = mob.distance <= 2.95;
+      const step = close ? undefined : approach(v, map, mob);
+      if ((!close && !step) || this.actions >= 12 || this.approaches >= 12) {
+        this.shelterUntil = now + 12000;
+        return withdraw(far ? mob : undefined);
+      }
+      if (!engaged) {
+        this.engaged = mobs.map((m) => ({
+          id: m.id,
+          live: track(m.id),
+          expires: now + 25000,
+        }));
+      }
+      if (!equipped && preferred) {
+        return {
+          operation: {
+            kind: "equip",
+            destination: "hand",
+            item: preferred.item.name,
+          },
+          wait: 150,
+        };
+      }
+      if (!close && step) {
+        this.approaches++;
+        return { operation: step, wait: 150 };
+      }
+      if (now < this.strikeAfter) return { wait: 150 };
+      const opponent = this.engaged.find((c) => c.id === mob.id);
+      if (!opponent) return { wait: 200 };
+      this.actions++;
+      this.strikeAfter = now + 720;
+      this.shelterUntil = now + 1600;
+      return {
+        operation: { kind: "attack", entityId: mob.id },
+        checks: { sameContact: opponent.live },
+        wait: 150,
+      };
+    }
     if (far && (!canGuard || this.guarding || this.guards >= 4)) {
+      this.shelterUntil = now + 12000;
       if (this.moves >= 1 && mob.distance > 13) return { wait: 1200 };
       return withdraw(mob);
     }
     if (!preparing && !this.contact) return;
-    const upgrade = findRetaliationWeaponUpgrade(v);
+    const upgrade = preferred;
     if (!far && upgrade && now >= this.checkedAt) {
       this.checkedAt = now + 1000;
       return {
@@ -433,5 +610,8 @@ export class FieldDefense {
   }
 }
 function armedHand(v: View) {
-  return /_(sword|axe)$/.test(v.self.equipment.hand?.name ?? "");
+  return (
+    v.self.equipment.hand?.durability !== 0 &&
+    /_(sword|axe)$/.test(v.self.equipment.hand?.name ?? "")
+  );
 }
