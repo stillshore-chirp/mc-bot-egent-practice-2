@@ -402,7 +402,14 @@ export class DashboardHttpServer {
 
   #sameOrigin(request: IncomingMessage): boolean {
     const fetchSite = request.headers["sec-fetch-site"];
-    if (typeof fetchSite === "string" && fetchSite !== "same-origin")
+    // A direct navigation from the address bar has no initiator. Only
+    // the nonce-protected public shell may be served on this path.
+    const direct =
+      fetchSite === "none" &&
+      request.method === "GET" &&
+      request.url === "/" &&
+      request.headers["sec-fetch-mode"] === "navigate";
+    if (typeof fetchSite === "string" && fetchSite !== "same-origin" && !direct)
       return false;
     const originHeader = request.headers.origin;
     if (originHeader === undefined) return true;

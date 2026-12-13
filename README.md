@@ -51,7 +51,7 @@ npm start
 | `OPENAI_REASONING_EFFORT`                                | 既定 `medium`。`/api/snapshot`に要求値表示。Provider実効値は示さない |
 | `DATABASE_PATH`, `PERSONA_PATH`                          | `data/companion.sqlite`, `config/persona.example.json`               |
 | `CONNECT_TIMEOUT_MS`, `RECONNECT_*`                      | 接続期限と切断後の再試行                                             |
-| `DASHBOARD_ENABLED`, `DASHBOARD_HOST`, `DASHBOARD_PORT`  | read-only管理画面。既定は `127.0.0.1:4310`                           |
+| `DASHBOARD_ENABLED`, `DASHBOARD_HOST`, `DASHBOARD_PORT`  | ローカル管理画面。既定は `127.0.0.1:4310`                            |
 | `DASHBOARD_AUTH_TOKEN`                                   | loopback画面のBearer認証に任意。設定時は32文字以上。URLには含めない  |
 
 値は [.env.example](.env.example) と [設定schema](src/config/schema.ts) に記載しています。実値、会話、記憶、Minecraft worldの情報をGitへ含めないでください。
@@ -64,7 +64,7 @@ LLMへ渡すのは型付きの状態と必要な会話・記憶だけです。cr
 
 ## 管理画面
 
-起動後、既定の `http://127.0.0.1:4310/` で目標、現在の操作、記憶、LLM利用量、エラーを確認できます。画面は状態確認専用で、Minecraftやcompanionの操作機能は持ちません。接続中の停止・再開はownerのゲーム内チャットを使います。管理画面はloopback bind専用で、tokenの有無にかかわらず外部interfaceへの公開やreverse proxy経由の利用をサポートしません。`DASHBOARD_AUTH_TOKEN`を設定する場合は32文字以上とし、tokenをURLやログへ含めないでください。
+起動後、既定の `http://127.0.0.1:4310/` で目標、現在の操作、記憶、LLM利用量、エラーを確認できます。既定は閲覧専用です。認証を設定し `DASHBOARD_CONTROL_ENABLED=true` にすると、[統合制御室](docs/dashboard.md) から相談、予約、立体図での指示、建築、停止・再開を行えます。管理画面はloopback bind専用で、tokenの有無にかかわらず外部interfaceへの公開やreverse proxy経由の利用をサポートしません。`DASHBOARD_AUTH_TOKEN`を設定する場合は32文字以上とし、tokenをURLやログへ含めないでください。
 
 ## 検証
 
