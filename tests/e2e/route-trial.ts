@@ -1,3 +1,4 @@
+import { TerrainTrial } from "./terrain.js";
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
 import type { LocalRcon } from "./local-rcon.js";
 import {
@@ -90,6 +91,7 @@ export class Passage {
 }
 
 export class RouteTrial {
+  private readonly terrain?: TerrainTrial;
   private readonly passages: Passage[];
   private index = 0;
   private start = 0;
@@ -103,12 +105,14 @@ export class RouteTrial {
     private readonly body: PlayerBody,
     private readonly fail: (reason: string) => never,
   ) {
+    if (config.terrain) this.terrain = new TerrainTrial(config.terrain);
     const gates = gatesFor(config);
     this.passages = gates.map((g) => new Passage(g));
     if (config.task === "explore")
       this.passages.push(...gates.reverse().map((g) => new Passage(g, true)));
     this.evidence = {
       config,
+      terrain: this.terrain?.evidence,
       passages: this.passages.map((p) => p.evidence),
       setupVerified: false,
       exitVerified: false,
@@ -173,6 +177,12 @@ export class RouteTrial {
       const d = Math.hypot(p.x - this.origin.x, p.z - this.origin.z);
       if (this.evidence.farthest < 24) this.start = performance.now();
       this.evidence.farthest = Math.max(this.evidence.farthest, d);
+      await this.terrain?.observe(
+        this.server,
+        this.player,
+        p,
+        this.evidence.farthest >= 24,
+      );
     }
     if (
       this.config.surroundings === "stream" &&
@@ -229,6 +239,8 @@ export class RouteTrial {
       )
         this.fail("return-unconfirmed");
     }
+    if (this.terrain && !this.terrain.verified())
+      this.fail("terrain-unconfirmed");
     this.evidence.objectiveVerified = true;
   }
 }

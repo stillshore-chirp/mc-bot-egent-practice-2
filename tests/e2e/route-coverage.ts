@@ -43,6 +43,7 @@ export function coverage(
       ...config,
       outcome,
       taskReached,
+      terrainEvidence: route?.terrain,
       barriers: gates.map((gate, index) => {
         const p = route?.passages[index];
         return {

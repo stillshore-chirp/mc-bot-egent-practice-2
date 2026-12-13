@@ -26,6 +26,12 @@ struct ChestReading: Decodable {
 struct Journey: Decodable {
   struct Location: Decodable { let x, y, z: F }
   let stage: String
+  struct Terrain: Decodable {
+    let kind: String
+    let entered, changed, exposed, bypass, recovered, held: Bool
+    let minAir: Int?
+  }
+  let terrain: Terrain?
   let crossed: Int?
   let task, failure: String?
   let damaged, placements: Int
@@ -48,6 +54,7 @@ struct Frame: Decodable {
 }
 guard let device = MTLCreateSystemDefaultDevice() else { exit(2) }
 var shore = false
+var section = false
 func col(_ n: Int, _ a: F = 1) -> C {
   C(srgbRed: F(n >> 16) / 255, green: F(n >> 8 & 255) / 255, blue: F(n & 255) / 255, alpha: a)
 }
@@ -134,6 +141,8 @@ func texture(_ name: String) -> SCNMaterial {
   if let m = textures[name] { return m }
   let palette = [
     "birch_log": 0xe2dac0, "birch_leaves": 0x74b952, "birch_planks": 0xf8d795,
+    "andesite": 0x657889, "deepslate": 0x293447, "tuff": 0xa2644a,
+    "iron_ore": 0xbc835d, "spruce_slab": 0x88502f,
     "stone": 0x92a2ab, "oak_log": 0x88512b, "rings": 0xcf9150, "oak_planks": 0xe1a65b,
     "cobblestone": 0x707f8c, "oak_leaves": 0x5b9c49, "grass_block": 0x82bf56,
     "crafting_table": 0xb77740, "chest": 0xcb7a2d,
@@ -148,7 +157,7 @@ func texture(_ name: String) -> SCNMaterial {
   for x in 0..<32 {
     for y in 0..<32 {
       var l = rand(13) - 6
-      if name == "stone" {
+      if ["stone","andesite","deepslate","tuff","iron_ore"].contains(name) {
         l += ((x / 5 * 13 + y / 3 * 7) % 11) - 5
         if x == 0 || y == 0 { l -= 14 }
       }
@@ -186,7 +195,7 @@ func block(_ x: Int, _ y: Int, _ z: Int, _ key: String, _ state: Block? = nil) {
   cells[id]?.removeFromParentNode()
   cells[id] = nil
   doors[id] = nil
-  if key == "air" || key == "cave_air" || (y < 69 && !shore) { return }
+  if key == "air" || key == "cave_air" || (y < 69 && !shore && !section) { return }
   let n = node(root, F(x) + 0.5, F(y) - 69.5, F(z) + 0.5)
   cells[id] = n
   if let open = state?.open {
@@ -226,6 +235,10 @@ func block(_ x: Int, _ y: Int, _ z: Int, _ key: String, _ state: Block? = nil) {
     return
   }
   if key == "water" {
+    if section {
+      box(n, 0, -0.04, 0, 1, 0.92, 1, 0x0498cf, 0, 0.19)
+      return
+    }
     if y == (shore ? 69 : 72) { box(n, 0, 0.43, 0, 1, 0.04, 1, 0x25cef4, 0, 0.48) }
     if !shore && abs(x) == 2 { box(n, x < 0 ? -0.49 : 0.49, 0, 0, 0.013, 1, 1, 0x1688d7, 0, 0.26) }
     if !shore && abs(z) == 2 { box(n, 0, 0, z < 0 ? -0.49 : 0.49, 1, 1, 0.013, 0x1688d7, 0, 0.31) }
@@ -343,6 +356,11 @@ let labels = [
   "indoor": "屋内から作業場へ　／　平常時",
   "separated": "屋内から作業場へ　／　壁越しの敵",
   "encounter": "屋内から作業場へ　／　短い接触",
+  "terrain-cave": "地下坑道を往復", "terrain-ridge": "尾根を越えて帰還",
+  "terrain-ravine": "谷の脇道を探す", "terrain-gallery": "地下の狭い迂回路",
+  "terrain-washout": "帰路で中央の橋が消失", "terrain-rockfall": "帰路で坑道の一部が閉塞",
+  "terrain-late": "橋の直前で足場が消失",
+  "terrain-sealed": "帰路で坑道が完全に閉塞", "terrain-flood": "探索中に坑道が浸水",
   "route-choice": "二つのチェストと脇の出口", "route-spare": "予備の装備と二重扉",
   "route-wood": "木扉を開けて原木を回収", "route-open": "開いた木扉から原木を回収",
   "route-lever": "鉄扉と壁のレバー", "route-button": "鉄扉と石のボタン",
@@ -374,7 +392,17 @@ func overlay(_ f: Frame, _ time: Double) {
     let note = j.damaged > 0
       ? "被害を検知  " + String(j.damaged) + " 回　／　対応後の設置  " + String(j.placements)
       : "屋根・手前の壁を省略　／　赤い印は敵の位置"
-    if let crossed = j.crossed {
+    if let e = j.terrain {
+      var state = e.entered ? "坑道に進入" : "経路を観測中"
+      if e.bypass { state = "脇道を通過" }
+      if e.changed {
+        state = e.kind == "flood" ? "浸水" : "経路が変化"
+        if e.recovered { state = e.kind == "flood" ? "空気量が回復" : "迂回を確認" }
+        if e.held { state = "閉塞箇所の手前に滞在" }
+      }
+      text(state + "　／　地層・天井・手前の壁を省略", 536, 69, 16,
+           e.changed && !e.recovered ? orange : paper, true)
+    } else if let crossed = j.crossed {
       let status = "扉の開放  " + String(doors.values.filter { $0 }.count) + " / " + String(doors.count)
       text(status + "　通過確認  " + String(crossed) + " 回　／　屋根・前壁を省略", 536, 69, 16, paper, true)
     } else {
@@ -437,9 +465,10 @@ beacon.materials = [mat(0xd44836)]
 node(contact, 0, 0.67, 0).geometry = beacon
 box(contact, 0, 1.85, 0, 0.48, 0.48, 0.48, 0xff6a39, 0.06).eulerAngles.z = .pi / 4
 func update(_ f: Frame) {
+  section = f.scenario.hasPrefix("terrain-")
   shore = f.scenario == "shore" || f.scenario == "edge" || f.scenario == "route-stream"
   for b in f.blocks {
-    if (f.journey != nil || f.scenario.hasPrefix("route-")) && b.name == "spruce_planks" {
+    if (section || f.journey != nil || f.scenario.hasPrefix("route-")) && b.name == "spruce_planks" {
       if b.y == 73 || b.z == 3 || (b.y > 70 && (b.x >= 3 || b.x == -2)) { continue }
       block(b.x, b.y, b.z, "oak_planks")
     } else {
@@ -494,6 +523,9 @@ func draw(_ f: Frame, _ b: Frame, _ t: Double) {
   zCam += (z - zCam) * 0.18
   var target = V(xCam, 1, zCam)
   switch f.scenario {
+  case let name where name.hasPrefix("terrain-"):
+    target = V(xCam, y + 0.58, zCam)
+    cam.position = V(target.x - 2.8, target.y + 8.9, target.z + 8.2)
   case let name where name.hasPrefix("route-"):
     target = V(xCam + (name == "route-north" ? 0 : 1), 0.72, zCam)
     cam.position = V(target.x - 4.6, 8.25, target.z + 6.9)

@@ -1,4 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  buildTerrain,
+  ground,
+  events,
+  underground,
+  type Terrain,
+} from "./terrain.js";
 import type { LocalRcon } from "./local-rcon.js";
 import {
   expectRconSuccess,
@@ -16,6 +23,7 @@ export interface Route {
   surroundings: "day" | "night" | "stream";
   threat: "none" | "separated" | "encounter";
   tree: "oak" | "birch";
+  terrain?: Terrain;
   supplies?: "choice" | "spare";
 }
 
@@ -29,7 +37,7 @@ const control: Route = {
 };
 // The first five hold the rest of the task constant. The remaining cases
 // combine decisions that cannot be tested by replacing the door alone.
-export const routes = {
+const original = {
   "route-wood": control,
   "route-open": { ...control, mechanism: "open" },
   "route-lever": { ...control, mechanism: "lever" },
@@ -73,9 +81,25 @@ export const routes = {
     surroundings: "night",
   },
 } as const satisfies Record<string, Route>;
+function terrainKey(kind: Terrain) {
+  return `terrain-${kind}` as const;
+}
+const terrainRoutes = Object.fromEntries(
+  [...ground, ...events].map((terrain) => [
+    terrainKey(terrain),
+    { ...original["route-return"], terrain },
+  ]),
+) as Record<ReturnType<typeof terrainKey>, Route>;
+export const routes = { ...original, ...terrainRoutes };
 export type RouteName = keyof typeof routes;
-export const routeNames = Object.keys(routes) as RouteName[];
+export const routeNames = Object.keys(original) as RouteName[];
 export const routeGroups = {
+  terrain: [...ground, ...events].map(terrainKey),
+  "terrain-ground": ground.map(terrainKey),
+  "terrain-underground": [...ground, ...events]
+    .filter(underground)
+    .map(terrainKey),
+  "terrain-events": events.map(terrainKey),
   routes: routeNames,
   "routes-access": routeNames.filter((key) =>
     [
@@ -260,6 +284,10 @@ export async function prepareRoute(
     await server.command("forceload add 17 -6 36 6");
     await delay(500);
     await put("fill 17 67 -6 36 69 6 stone");
+  }
+  if (route.terrain) {
+    progress("terrain");
+    await buildTerrain(server, route.terrain);
   }
   for (const g of gatesFor(route)) {
     progress(g.kind + "-install");

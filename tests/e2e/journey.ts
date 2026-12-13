@@ -288,7 +288,7 @@ export class Journey {
   async captureFailure(code: SmokeError["code"]) {
     this.evidence.failure ??= code;
     // Keep the primary failure even if the server is no longer reachable.
-    if (this.evidence.failure === "death")
+    if (this.evidence.failure === "death" || this.route?.evidence.terrain)
       await this.scores().catch(() => undefined);
   }
 
