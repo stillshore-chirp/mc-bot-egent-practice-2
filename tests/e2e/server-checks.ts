@@ -34,11 +34,16 @@ export async function readServerPosition(
   return parseServerPosition(reply);
 }
 
+// NBT doubles near an axis may use scientific notation.
+const coordinate = /(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)d?/u.source;
+const positionList = new RegExp(
+  String.raw`\[` +
+    [coordinate, coordinate, coordinate].join(String.raw`,\s*`) +
+    String.raw`\]`,
+  "u",
+);
 export function parseServerPosition(reply: string) {
-  const match =
-    /\[(-?\d+(?:\.\d+)?)(?:d)?,\s*(-?\d+(?:\.\d+)?)(?:d)?,\s*(-?\d+(?:\.\d+)?)(?:d)?\]/u.exec(
-      reply,
-    );
+  const match = positionList.exec(reply);
   if (match === null) throw new SmokeError("SERVER_READBACK_MISMATCH");
   const position = {
     x: Number(match[1]),

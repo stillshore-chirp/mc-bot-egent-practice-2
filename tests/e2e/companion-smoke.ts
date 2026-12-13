@@ -52,6 +52,12 @@ import {
   type RouteName,
   treeLocation,
 } from "./routes.js";
+import {
+  isAmplified,
+  prepareAmplified,
+  runAmplified,
+  type Traversal,
+} from "./amplified.js";
 import { coverage, type TrialResult } from "./route-coverage.js";
 import { verifyControls } from "./route-controls.js";
 import {
@@ -67,6 +73,7 @@ const observationTimeoutMs = 20_000;
 const logFileName = "server-private.log";
 
 interface SmokeEvidence {
+  traversals?: Traversal[];
   mob?: MobEvidence;
   journey?: JourneyEvidence;
   fixtureStage?: string;
@@ -231,26 +238,29 @@ async function runScenario(
   process.stdout.write(
     `${JSON.stringify({
       status,
-      ...(isJourney(scenario) || isMob(scenario) ? { scenario } : {}),
+      ...(isJourney(scenario) || isMob(scenario) || isAmplified(scenario)
+        ? { scenario }
+        : {}),
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
-      actions: isMob(scenario)
-        ? [scenario]
-        : scenario === "route-fixtures"
-          ? ["route-fixtures"]
-          : isRoute(scenario) && !state.evidence.journey
-            ? []
-            : state.evidence.journey
-              ? [state.evidence.journey.scenario]
-              : state.evidence.chest
-                ? ["chest"]
-                : state.evidence.edgeExit !== undefined
-                  ? ["edge"]
-                  : state.evidence.water
-                    ? [state.evidence.water.scenario]
-                    : state.evidence.work
-                      ? ["fieldwork"]
-                      : ["move_to", "collect_item", "craft"],
+      actions:
+        isMob(scenario) || isAmplified(scenario)
+          ? [scenario]
+          : scenario === "route-fixtures"
+            ? ["route-fixtures"]
+            : isRoute(scenario) && !state.evidence.journey
+              ? []
+              : state.evidence.journey
+                ? [state.evidence.journey.scenario]
+                : state.evidence.chest
+                  ? ["chest"]
+                  : state.evidence.edgeExit !== undefined
+                    ? ["edge"]
+                    : state.evidence.water
+                      ? [state.evidence.water.scenario]
+                      : state.evidence.work
+                        ? ["fieldwork"]
+                        : ["move_to", "collect_item", "craft"],
       evidence: state.evidence,
       cleanup,
     })}\n`,
@@ -274,10 +284,11 @@ async function executeSmoke(
     scenario !== undefined &&
     ((!isJourney(scenario) &&
       !isMob(scenario) &&
+      !isAmplified(scenario) &&
       !["tank", "shore", "edge", "chest", "route-fixtures"].includes(
         scenario,
       )) ||
-      ((isJourney(scenario) || isMob(scenario)) &&
+      ((isJourney(scenario) || isMob(scenario) || isAmplified(scenario)) &&
         (process.env.COMPANION_SMOKE_RESTART === "1" ||
           process.env.COMPANION_SMOKE_BIRCH === "1")) ||
       process.env.COMPANION_SMOKE_FIELDWORK === "1")
@@ -326,6 +337,9 @@ async function executeSmoke(
   const backwards = process.env.COMPANION_SMOKE_VIABACKWARDS_JAR;
   const trees = process.env.COMPANION_SMOKE_TREEGUARD_JAR;
   const bridge = [via, backwards, trees].some((value) => value !== undefined);
+  // Amplified trials read the 26.3 generator settings and biome registry.
+  if (isAmplified(scenario) && !bridge)
+    throw new SmokeError("ISOLATED_SETUP_FAILED");
   if (bridge) {
     if (!via || !backwards || !cache?.endsWith("mojang_26.3.jar"))
       throw new SmokeError("ISOLATED_SETUP_FAILED");
@@ -349,6 +363,7 @@ async function executeSmoke(
   state.rconPort = rconPort;
 
   const rconPassword = randomBytes(24).toString("hex");
+  const amplified = isAmplified(scenario);
   const properties = [
     "server-ip=127.0.0.1",
     `server-port=${minecraftPort}`,
@@ -369,8 +384,12 @@ async function executeSmoke(
     "sync-chunk-writes=true",
     "level-name=companion-fixture",
     "level-seed=0",
-    "level-type=minecraft:flat",
-    'generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}',
+    ...(amplified
+      ? ["level-type=minecraft:amplified"]
+      : [
+          "level-type=minecraft:flat",
+          'generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}',
+        ]),
     "generate-structures=false",
     "enable-rcon=true",
     `rcon.port=${rconPort}`,
@@ -404,7 +423,13 @@ async function executeSmoke(
       : join(resolve(javaHome), "bin", "java");
   const server = spawn(
     javaPath,
-    ["-Xms512M", "-Xmx1G", "-jar", "server.jar", "--nogui"],
+    [
+      "-Xms512M",
+      amplified ? "-Xmx2G" : "-Xmx1G",
+      "-jar",
+      "server.jar",
+      "--nogui",
+    ],
     {
       cwd: serverDirectory,
       detached: process.platform !== "win32",
@@ -448,7 +473,8 @@ async function executeSmoke(
     if (!Object.values(state.evidence.bridge).every(Boolean))
       throw new SmokeError("BRIDGE_NOT_CONFIRMED");
   }
-  await createFixtureWorld(rcon);
+  if (amplified) await prepareAmplified(rcon, serverDirectory);
+  else await createFixtureWorld(rcon);
   if (scenario === "route-fixtures") {
     await rcon.command("setworldspawn 0 70 0");
     await verifyControls(rcon, minecraftPort, (stage) => {
@@ -460,7 +486,7 @@ async function executeSmoke(
     await prepareRoute(rcon, routes[scenario], (stage) => {
       state.evidence.fixtureStage = stage;
     });
-  await rcon.command("setworldspawn 0 70 0");
+  if (!amplified) await rcon.command("setworldspawn 0 70 0");
   const suffix = randomBytes(5).toString("hex");
   const botName = `Comp${suffix}`;
   const ownerUsername = `Owner${suffix}`;
@@ -495,6 +521,19 @@ async function executeSmoke(
     clearTimeout(connectTimer);
   }
   state.evidence.botConnected = true;
+  if (amplified) {
+    state.evidence.traversals = [];
+    await runAmplified(
+      scenario,
+      rcon,
+      body,
+      botName,
+      minecraftPort,
+      state.evidence.traversals,
+      bridge,
+    );
+    return;
+  }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
   if (isMob(scenario)) state.evidence.mob = mobEvidence(scenario);

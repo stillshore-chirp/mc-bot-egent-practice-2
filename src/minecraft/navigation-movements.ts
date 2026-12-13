@@ -194,6 +194,26 @@ function samePoint(
   );
 }
 
+const unsafeFooting = new Set([
+  "magma_block",
+  "cactus",
+  "sweet_berry_bush",
+  "wither_rose",
+  "powder_snow",
+  "pointed_dripstone",
+  "fire",
+  "soul_fire",
+  "lava",
+]);
+
+function unsafeSurface(block: SafeBlock): boolean {
+  return (
+    unsafeFooting.has(block.name) ||
+    ((block.name === "campfire" || block.name === "soul_campfire") &&
+      block.getProperties().lit === true)
+  );
+}
+
 /** Walk-only navigation that can use ordinary doors without creating blocks. */
 export class NavigationMovements extends Movements {
   public constructor(bot: Bot) {
@@ -219,6 +239,13 @@ export class NavigationMovements extends Movements {
     dz: number,
   ): SafeBlock {
     const block = super.getBlock(position, dx, dy, dz);
+    // blocksToAvoid alone doesn't prevent using a solid hazard as a
+    // landing surface. Deny both passage and support, including drops.
+    if (unsafeSurface(block)) {
+      block.safe = false;
+      block.physical = false;
+      return block;
+    }
     if (
       !isHandOperableDoor(block.name) &&
       !(
@@ -245,13 +272,21 @@ export class NavigationMovements extends Movements {
   ): void {
     const position = new Vec3(node.x, node.y, node.z);
     const destination = this.getBlock(position, dir.x, 0, dir.z);
-    if (!destination.physical) {
-      // The upstream planner permits a diagonal when either side is clear.
-      // A player-sized body cannot cut through the corner of the blocked side.
-      for (const [dx, dz] of [
-        [dir.x, 0],
-        [0, dir.z],
-      ] as const) {
+    for (const [dx, dz] of [
+      [dir.x, 0],
+      [0, dir.z],
+    ] as const) {
+      // A diagonal can clip either adjacent floor before the player reaches
+      // the next safe block, including the lip of a step up.
+      if (
+        unsafeSurface(
+          this.getBlock(position, dx, destination.physical ? 0 : -1, dz),
+        )
+      )
+        return;
+      if (!destination.physical) {
+        // The upstream planner permits a diagonal when either side is clear.
+        // A player-sized body cannot cut through the corner of the blocked side.
         for (const dy of [0, 1]) {
           const side = this.getBlock(position, dx, dy, dz);
           if (!side.safe || side.physical) return;

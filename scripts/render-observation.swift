@@ -40,7 +40,13 @@ struct Journey: Decodable {
   let blocked, meals, kills, logs, safeSeconds: Int?
   let shield, guarding: Bool?
 }
+struct Hike: Decodable {
+  let stage: String
+  let elevation: F
+  let natural: Bool
+}
 struct Frame: Decodable {
+  let hike: Hike?
   let journey: Journey?
   let chest: ChestReading?
   let scenario: String
@@ -148,6 +154,12 @@ func texture(_ name: String) -> SCNMaterial {
     "iron_ore": 0xbc835d, "spruce_slab": 0x88502f,
     "stone": 0x92a2ab, "oak_log": 0x88512b, "rings": 0xcf9150, "oak_planks": 0xe1a65b,
     "cobblestone": 0x707f8c, "oak_leaves": 0x5b9c49, "grass_block": 0x82bf56,
+    "packed_ice": 0x8bc7ec, "blue_ice": 0x589ddd, "snow_block": 0xf1f7ff, "powder_snow": 0xafbdd7,
+    "sand": 0xe7c286, "cactus": 0x3d9959, "sandstone": 0xcf9b64, "red_sand": 0xc76639,
+    "magma_block": 0xf25726, "sweet_berry_bush": 0xc03553, "spruce_log": 0x604638,
+    "mycelium": 0x957894, "dripstone_block": 0xa48779, "pointed_dripstone": 0x815441,
+    "gravel": 0x90827a, "moss_block": 0x77a940, "sculk": 0x0b5866, "podzol": 0x915e39,
+    "dirt": 0xa6714d, "coarse_dirt": 0x905541, "bamboo": 0x66a847,
     "crafting_table": 0xb77740, "chest": 0xcb7a2d,
   ]
   let b = palette[name] ?? 0x939da0
@@ -395,7 +407,19 @@ func overlay(_ f: Frame, _ time: Double) {
     f.bridge == true
     ? "PAPER 26.3   /   VIA   •   3D 観戦記録" : "COMPANION    /    PAPER    •    3D 観戦記録"
   text(source, 46, 34, 15, aqua, true)
-  text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
+  if let h = f.hike {
+    let title = h.natural ? (f.scenario == "amp-foothill" ? "自然斜面　高低差 17" : "自然斜面　高低差 18")
+      : f.scenario.dropFirst(4).replacingOccurrences(of: "-", with: " ").capitalized
+    text(title, 45, 57, 23, paper, true)
+    rect(514, 22, 552, 85, 15, ink, 0.92)
+    let stage = h.stage == "done" ? "出発地点への帰還を確認" : h.stage == "out"
+      ? "往路　目的地へ移動" : h.natural ? "復路　斜面を下る" : "復路　往路の足場を撤去"
+    text(stage, 536, 35, 22, aqua, true)
+    let sourceLabel = h.natural ? "自然生成" : "バイオーム別の再現区間"
+    text("Amplified    /    " + sourceLabel + "　　地表を抜粋表示", 536, 69, 16, paper, true)
+  } else {
+    text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
+  }
   if let j = f.journey {
     let stage = [
       "engaged": "交戦中", "oneLeft": "1体を撃破　残り1体", "cleared": "全対象の討伐を確認",
@@ -480,7 +504,7 @@ func overlay(_ f: Frame, _ time: Double) {
   let values = [
     ("体力", f.hp.map { String(format: "%.1f / 20", $0) } ?? "—"),
     ("呼吸", f.air.map { String(format: "%.0f / 20", $0) } ?? "不明"),
-    ("足元の高さ", String(format: "Y  %.2f", f.y)),
+    ("足元の高さ", String(format: "Y  %.2f", f.hike?.elevation ?? f.y)),
     ("所持数", String(f.carried)),
     ("頭の装備", f.head == "diamond_helmet" ? "ダイヤのヘルメット" : f.head.isEmpty ? "なし" : "装備あり"),
     ("ウィンドウ", f.window ? "開" : "閉"),
@@ -496,6 +520,7 @@ var lastSwing = -1000.0
 var stride: F = 0
 var xCam: F = 0.5
 var zCam: F = 0.5
+var yCam: F = 0
 // A position marker from the spectator feed, independent of outcome scoring.
 let contact = node(root)
 contact.isHidden = true
@@ -508,7 +533,7 @@ root.addChildNode(secondContact)
 func update(_ f: Frame) {
   secondContact.isHidden = f.journey?.secondMob == nil
   if let p = f.journey?.secondMob { secondContact.position = V(p.x, p.y - 70, p.z) }
-  section = f.scenario.hasPrefix("terrain-")
+  section = f.hike != nil || f.scenario.hasPrefix("terrain-")
   shore = f.scenario == "shore" || f.scenario == "edge" || f.scenario == "route-stream"
   for b in f.blocks {
     if (section || f.journey != nil || f.scenario.hasPrefix("route-")) && b.name == "spruce_planks" {
@@ -577,6 +602,17 @@ func draw(_ f: Frame, _ b: Frame, _ t: Double) {
     let zoom = 1 + max(0, min(11, hypot(dx, dz)) - 3) * 0.071
     target = V(xCam + dx * 0.46, 0.85, zCam + dz * 0.46)
     cam.position = V(target.x - 6.6 * zoom, 7.25 * zoom, target.z + 2.7 * zoom)
+  case let name where name.hasPrefix("amp-"):
+    if t < 50 {
+      xCam = x
+      zCam = z
+      yCam = y
+      scene.fogStartDistance = 19
+      scene.fogEndDistance = 40
+    }
+    yCam += (y - yCam) * 0.18
+    target = V(xCam, yCam + 0.65, zCam)
+    cam.position = V(target.x - 3.9, target.y + 10.9, target.z + 8.6)
   case let name where name.hasPrefix("terrain-"):
     target = V(xCam, y + 0.58, zCam)
     cam.position = V(target.x - 2.8, target.y + 8.9, target.z + 8.2)
