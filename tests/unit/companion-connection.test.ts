@@ -414,6 +414,29 @@ describe("Minecraft companion connection", () => {
     }
   });
 
+  it.each([
+    [0.3, Math.fround(0.3)],
+    [0.35, 0.35],
+  ])(
+    "respects the player collision half-width on 1.21.11 (%d)",
+    async (width, expected) => {
+      const { bot } = createFakeBot();
+      const physics = { playerHalfWidth: width };
+      Object.assign(bot, { version: "1.21.11", physics });
+      const createBot = mockCreateBots(bot);
+      const minecraft = clientFor();
+      try {
+        const connecting = minecraft.connect();
+        await vi.waitFor(() => expect(createBot).toHaveBeenCalledOnce());
+        bot.emit("spawn");
+        await connecting;
+        expect(physics.playerHalfWidth).toBe(expected);
+      } finally {
+        createBot.mockRestore();
+      }
+    },
+  );
+
   it("applies walk-only door-aware movements before each spawn is admitted", async () => {
     const { bot, client: protocolClient } = createFakeBot();
     const createBot = mockCreateBots(bot);

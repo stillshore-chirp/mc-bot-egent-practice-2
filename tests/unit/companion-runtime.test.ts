@@ -7558,3 +7558,20 @@ describe("owner stop command", () => {
     expect(body.executed).toHaveLength(0);
   });
 });
+
+it("respects the durable owner stop when arming water recovery", async () => {
+  const { store } = freshStore();
+  store.stop();
+  const setWaterRecoveryEnabled = vi.fn();
+  const body = Object.assign(new FakeBody(store), { setWaterRecoveryEnabled });
+  const runtime = createRuntime(store, body, new FakeAgent([makeDecision([])]));
+  await runtime.start();
+  expect(await runtime.resume("Visitor")).toBe(false);
+  expect(setWaterRecoveryEnabled).not.toHaveBeenCalled();
+  await runtime.resume("Builder");
+  expect(setWaterRecoveryEnabled).toHaveBeenLastCalledWith(true);
+  await runtime.stop("Builder");
+  expect(setWaterRecoveryEnabled).toHaveBeenLastCalledWith(false);
+  await runtime.shutdown();
+  expect(store.snapshot().stopped).toBe(true);
+});

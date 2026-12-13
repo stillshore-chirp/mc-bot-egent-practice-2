@@ -1,0 +1,229 @@
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+import mineflayer from "mineflayer";
+import { states } from "minecraft-protocol";
+import { Vec3 } from "vec3";
+
+import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import type { LocalRcon } from "./local-rcon.js";
+
+export interface ChestReading {
+  phase: "initial" | "autonomous" | "inspect" | "partial" | "settled";
+  helmet: number;
+  head: number;
+  bread: number;
+  carried: number;
+  untouched: number;
+}
+
+interface Cell {
+  x: number;
+  y: number;
+  z: number;
+  name: string;
+}
+
+function inFixture({ x, y, z }: Vec3): boolean {
+  return Math.abs(x) <= 16 && Math.abs(z) <= 16 && y >= 66 && y <= 77;
+}
+
+// Only registry names and numeric fixture data cross the recording boundary.
+// Never serialize a Bot, an entity, a window, item metadata or a chat event.
+export async function startRecording(
+  port: number,
+  rcon: LocalRcon,
+  target: string,
+  body: PlayerBody,
+  scenario: string,
+  bridge: boolean,
+  stopped: () => boolean,
+  chest: () => ChestReading | undefined,
+) {
+  const username = "View" + randomBytes(5).toString("hex");
+  const viewer = mineflayer.createBot({
+    host: "127.0.0.1",
+    port,
+    username,
+    auth: "offline",
+    version: "1.21.11",
+    hideErrors: true,
+  });
+  // Mirror the movement tick boundary used by MineflayerClient on bridges.
+  const finishTick = () => {
+    if (viewer._client.state === states.PLAY)
+      viewer._client.write("tick_end", {});
+  };
+  if (viewer.supportFeature("sendsClientTickEndPacket"))
+    viewer.on("physicsTick", finishTick);
+  let spawned = false;
+  viewer.once("spawn", () => {
+    spawned = true;
+  });
+  let ended = false;
+  let failed = false;
+  let file: number | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const end = new Promise<void>((resolve) =>
+    viewer.once("end", () => {
+      ended = true;
+      resolve();
+    }),
+  );
+  viewer.on("error", () => {
+    if (!failed) process.stderr.write("observer transport error\n");
+    failed = true;
+  });
+  async function waitUntil(ready: () => boolean) {
+    for (let i = 0; i < 240 && !failed && !ended; i++) {
+      if (ready()) return;
+      await delay(50);
+    }
+    throw new Error("Spectator unavailable");
+  }
+  function dispose() {
+    clearInterval(timer);
+    viewer.off("physicsTick", finishTick);
+    if (!ended) viewer.end();
+    if (file !== undefined) closeSync(file);
+  }
+  try {
+    await waitUntil(() => spawned);
+    await rcon.command(`gamemode spectator ${username}`);
+    await rcon.command(`tp ${username} 4 74 5 145 28`);
+    const ready = () =>
+      viewer.game.gameMode === "spectator" &&
+      viewer.players[target]?.entity &&
+      [-16, 16].every((x) =>
+        [-16, 16].every((z) => viewer.blockAt(new Vec3(x, 69, z), false)),
+      );
+    // A mode change may replace tracked entities before position sync.
+    await delay(750);
+    await waitUntil(() => Boolean(ready()));
+    mkdirSync("test-results", { recursive: true });
+    const path = join(
+      mkdtempSync("test-results/observation-"),
+      "session.ndjson",
+    );
+    const fd = openSync(path, "wx", 0o600);
+    file = fd;
+    process.stderr.write(`Observation: ${path}\n`);
+    const changes: Cell[] = [];
+    function record({ x, y, z }: Vec3, name: string) {
+      changes.push({ x, y, z, name });
+    }
+    for (let x = -16; x <= 16; x++)
+      for (let z = -16; z <= 16; z++)
+        for (let y = 66; y <= 77; y++) {
+          const block = viewer.blockAt(new Vec3(x, y, z), false);
+          if (block && block.name !== "air") record(block.position, block.name);
+        }
+    viewer.on("blockUpdate", (before, after) => {
+      if (before?.name !== after.name && inFixture(after.position))
+        record(after.position, after.name);
+    });
+    let swing = false;
+    viewer.on("entitySwingArm", (entity) => {
+      if (entity === viewer.players[target]?.entity) swing = true;
+    });
+    let state = await body.observe({ closeRange: true });
+    const start = performance.now();
+    let count = 0;
+    let last = 0;
+    let busy = false;
+    async function sample() {
+      if (busy || failed) return;
+      busy = true;
+      try {
+        if (count % 5 === 0) state = await body.observe({ closeRange: true });
+        const actor = viewer.players[target]?.entity;
+        if (
+          ended ||
+          viewer.game.gameMode !== "spectator" ||
+          !actor ||
+          performance.now() - start - last > 1000
+        )
+          throw new Error("Observation lost");
+        const { x, y, z } = actor.position;
+        const items = Object.values(viewer.entities)
+          .filter((e) => e.name === "item" && inFixture(e.position))
+          .slice(0, 8)
+          .map((e) => ({
+            x: e.position.x,
+            y: e.position.y,
+            z: e.position.z,
+            name: e.getDroppedItem()?.name ?? "item",
+          }));
+        last = Math.round(performance.now() - start);
+        const { health, oxygen, equipment, inventory } = state.self;
+        writeFileSync(
+          fd,
+          JSON.stringify({
+            scenario,
+            bridge,
+            stopped: stopped(),
+            chest: chest(),
+            t: last,
+            x,
+            y,
+            z,
+            yaw: actor.yaw,
+            pitch: actor.pitch,
+            swing,
+            items,
+            blocks: changes,
+            hp: health,
+            air: oxygen,
+            head: equipment.head?.name ?? "",
+            hand: equipment.hand?.name ?? "",
+            window: state.window !== null,
+            carried: inventory.reduce((sum, i) => sum + i.count, 0),
+          }) + "\n",
+        );
+        swing = false;
+        changes.length = 0;
+        count++;
+      } catch {
+        const reason = ended
+          ? "end"
+          : viewer.game.gameMode !== "spectator"
+            ? "mode"
+            : !viewer.players[target]?.entity
+              ? "actor"
+              : performance.now() - start - last > 1000
+                ? "gap"
+                : "sample";
+        process.stderr.write("observer failed " + reason + "\n");
+        failed = true;
+      } finally {
+        busy = false;
+      }
+    }
+    await sample();
+    timer = setInterval(() => void sample(), 50);
+    return async () => {
+      try {
+        clearInterval(timer);
+        await sample();
+        if (failed || ended || busy || count < 2)
+          throw new Error("Incomplete recording");
+        writeFileSync(fd, '{"end":true}\n');
+        return count;
+      } finally {
+        dispose();
+        await end;
+      }
+    };
+  } catch {
+    dispose();
+    throw new Error("Recording failed");
+  }
+}

@@ -5176,3 +5176,208 @@ describe("player body", () => {
 function potionItem(): { type: number } {
   return { type: 1 };
 }
+
+describe("water recovery inputs", () => {
+  function swimming() {
+    const { bot, blocks } = makeFakeBot();
+    const controls = new Map<string, boolean>();
+    bot.setControlState = (key, value) => {
+      controls.set(key, value);
+    };
+    Object.assign(bot.entity, {
+      position: new Vec3(0.5, 64, 0.5),
+      velocity: new Vec3(0, 0, 0),
+      isInWater: true,
+      onGround: false,
+      yaw: 0,
+    });
+    const cell = (x: number, y: number, name: string) =>
+      blocks.set(`${x},${y},0`, makeBlock(name, 1, new Vec3(x, y, 0)));
+    cell(0, 64, "water");
+    cell(1, 64, "water");
+    cell(2, 64, "grass_block");
+    let oxygen: number | null = null;
+    const body = new MineflayerPlayerBody(
+      () => bot,
+      undefined,
+      () => oxygen,
+    );
+    body.attach(bot);
+    function tick(air: number | null) {
+      oxygen = air;
+      (bot as unknown as EventEmitter).emit("physicsTick");
+    }
+    return { bot, body, cell, tick, controls };
+  }
+
+  it("interrupts a moving input without crediting it for the recovery", async () => {
+    const { bot, body, controls, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    const move = body.execute({
+      kind: "control",
+      controls: { forward: true },
+      ticks: 40,
+    });
+    await vi.waitFor(() => expect(controls.get("forward")).toBe(true));
+    bot.entity.position.z += 0.4;
+    tick(4);
+    expect((await move).status).toBe("interrupted");
+    tick(5);
+    expect(controls.get("jump")).toBe(true);
+    await body.stop();
+    expect(bot.listenerCount("physicsTick")).toBe(0);
+  });
+
+  it("arms only with known low air and keeps floating after breathing returns", async () => {
+    const { body, tick, controls, bot } = swimming();
+    tick(3);
+    body.setWaterRecoveryEnabled(true);
+    tick(null);
+    tick(6);
+    expect(controls.size).toBe(0);
+    tick(5);
+    expect(controls.get("jump")).toBe(true);
+    expect(controls.get("right")).toBe(true);
+    const deferred = await body.execute({
+      kind: "control",
+      controls: { forward: true },
+      ticks: 1,
+    });
+    expect(deferred.status).toBe("interrupted");
+    for (let i = 0; i < 170; i++) tick(20);
+    expect(controls.get("right")).toBe(false);
+    expect(controls.get("jump")).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: true });
+    tick(20);
+    expect([...controls.values()].some(Boolean)).toBe(false);
+    Object.assign(bot.entity, { isInWater: true, onGround: false });
+    tick(3);
+    expect(controls.get("jump")).toBe(true);
+    body.setWaterRecoveryEnabled(false);
+    tick(1);
+    expect([...controls.values()].some(Boolean)).toBe(false);
+    expect(bot.listenerCount("physicsTick")).toBe(0);
+  });
+
+  it.each(["wall", "hazard", "unloaded"] as const)(
+    "rejects a %s on the route and releases on disconnect",
+    (kind) => {
+      const { bot, body, tick, cell, controls } = swimming();
+      if (kind === "wall") cell(1, 65, "glass");
+      if (kind === "hazard") cell(2, 64, "magma_block");
+      if (kind === "unloaded") {
+        const read = bot.blockAt.bind(bot);
+        bot.blockAt = (p) => (p.x === 1 ? null : read(p));
+      }
+      body.setWaterRecoveryEnabled(true);
+      tick(4);
+      expect(controls.get("jump")).toBe(true);
+      expect(controls.get("right")).toBe(false);
+      (bot as unknown as EventEmitter).emit("end", "closed");
+      tick(1);
+      expect([...controls.values()].some(Boolean)).toBe(false);
+      expect(bot.listenerCount("physicsTick")).toBe(0);
+    },
+  );
+});
+
+describe("server-confirmed container transfers", () => {
+  function prepareTransfer() {
+    const fake = makeFakeBot();
+    const { bot } = fake;
+    const window = makeWindow();
+    const bread = {
+      name: "bread",
+      type: 1,
+      stackSize: 64,
+      count: 1,
+      metadata: 0,
+      slot: 0,
+      enchants: [],
+      customName: null,
+    };
+    const item = bread as unknown as NonNullable<typeof window.selectedItem>;
+    window.slots[0] = item;
+    Object.assign(window, {
+      findItemRange: (start: number) => (start === 0 ? window.slots[0] : null),
+      firstEmptySlotRange: () => window.inventoryStart,
+    });
+    const sync = vi.fn(async () => undefined);
+    Object.assign(bot.registry.itemsByName, { bread: { id: 1 } });
+    Object.assign(bot, {
+      supportFeature: (name: string) => name === "stateIdUsed",
+      _syncWindow: sync,
+    });
+    fake.setWindow(window);
+    fake.emitWindowOpen();
+    const click = vi
+      .mocked(bot.clickWindow)
+      .mockImplementation(async (slot: number) => {
+        if (slot === 0) {
+          window.selectedItem = item;
+          window.slots[0] = null;
+        } else {
+          window.slots[slot] = item;
+          window.selectedItem = null;
+        }
+      });
+    const body = new MineflayerPlayerBody(() => bot);
+    const run = (count = 1) =>
+      body.execute({
+        kind: "window_transfer",
+        item: "bread",
+        count,
+        direction: "window_to_inventory",
+      });
+    return { bot, window, item, click, run, sync };
+  }
+  it("waits past a transient cursor update without clicking twice", async () => {
+    const { window, item, click, run, sync } = prepareTransfer();
+    sync
+      .mockImplementationOnce(async () => {
+        window.slots[window.inventoryStart] = null;
+        window.selectedItem = item;
+      })
+      .mockImplementationOnce(async () => {
+        window.selectedItem = null;
+        window.slots[window.inventoryStart] = item;
+      });
+    expect((await run()).status).toBe("successful");
+    expect(click).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    "reverted",
+    "replacement",
+    "cursor",
+    "missing",
+    "rejected",
+  ] as const)(
+    "never credits local prediction with a %s server response",
+    async (kind) => {
+      const { bot, window, item, run, sync, click } = prepareTransfer();
+      if (kind === "missing") Reflect.deleteProperty(bot, "_syncWindow");
+      sync.mockImplementation(async () => {
+        if (kind === "rejected") throw new Error("no refresh");
+        if (kind === "reverted") {
+          window.slots[window.inventoryStart] = null;
+          window.slots[0] = item;
+        }
+        if (kind === "replacement")
+          Object.assign(bot, {
+            currentWindow: Object.assign(makeWindow(window.id), {
+              slots: window.slots,
+            }),
+          });
+        if (kind === "cursor") window.selectedItem = item;
+      });
+      expect((await run()).status).not.toBe("successful");
+      expect(click).toHaveBeenCalledTimes(kind === "missing" ? 0 : 2);
+    },
+  );
+  it("rejects a shortage before picking up a partial stack", async () => {
+    const { click, run } = prepareTransfer();
+    expect((await run(2)).status).toBe("failed");
+    expect(click).not.toHaveBeenCalled();
+  });
+});

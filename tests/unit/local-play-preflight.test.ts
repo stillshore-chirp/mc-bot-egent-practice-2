@@ -91,6 +91,50 @@ describe("local play preflight", () => {
     expect(JSON.stringify(report)).not.toContain(ownerUuid);
   });
 
+  it("reads separate 26.3 player modes and never falls back to a stale snapshot", async () => {
+    const directory = await fixture({ mode: "creative", ownerMode: 0 });
+    const modern = join(directory, "world", "players", "data");
+    await mkdir(modern, { recursive: true });
+    const botUuid = ownerUuid.replaceAll("1", "2");
+    await writeFile(
+      join(directory, "usercache.json"),
+      JSON.stringify([
+        { name: "ExampleOwner", uuid: ownerUuid },
+        { name: "ExampleCompanion", uuid: botUuid },
+      ]),
+    );
+    const check = () =>
+      inspectLocalPlay(
+        directory,
+        "OWNER_USERNAME=ExampleOwner\nMINECRAFT_USERNAME=ExampleCompanion\nMINECRAFT_HOST=localhost\n",
+        "creative",
+        "normal",
+      );
+    expect((await check()).savedOwnerMode).toBe("unknown");
+    for (const [uuid, mode] of [
+      [ownerUuid, 1],
+      [botUuid, 0],
+    ] as const) {
+      await writeFile(
+        join(modern, `${uuid}.dat`),
+        nbt.writeUncompressed({
+          type: "compound",
+          name: "",
+          value: { playerGameType: { type: "int", value: mode } },
+        }),
+      );
+    }
+    const report = await check();
+    expect(report).toMatchObject({
+      defaultMode: "creative",
+      savedOwnerMode: "creative",
+      savedOwnerModeMatches: true,
+      savedBotMode: "survival",
+    });
+    expect(JSON.stringify(report)).not.toContain("ExampleCompanion");
+    expect(JSON.stringify(report)).not.toContain(botUuid);
+  });
+
   it("flags peaceful survival and a non-local bind without exposing identities", async () => {
     const directory = await fixture({ difficulty: "peaceful", bind: "" });
     const report = await inspectLocalPlay(

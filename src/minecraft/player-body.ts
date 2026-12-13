@@ -1,3 +1,4 @@
+import { WaterRecovery } from "./water-recovery.js";
 import { observeWorksite, type Worksite } from "./worksite.js";
 import { findBlocksByName } from "./block-search.js";
 import { randomUUID } from "node:crypto";
@@ -470,6 +471,7 @@ export interface PlayerBody {
   ): Promise<PlayerOperationResult>;
   stop(): Promise<void>;
   stopActiveOperation?(): Promise<void>;
+  setWaterRecoveryEnabled?(enabled: boolean): void;
   knowledge(query: string): PlayerKnowledge;
   onEvent(listener: (event: PlayerBodyEvent) => void): () => void;
 }
@@ -483,6 +485,8 @@ interface ActiveOperation {
   readonly startedAt: string;
   readonly startedAtMs: number;
   readonly startedLifeGeneration: number;
+  interruptedForAir?: boolean;
+  confirmedTransferWindow?: Window;
   targetBlockStateIdBefore?: number;
   resolvedMoveTarget?: Vec3;
   moveRelativeLeadInputAttempted: boolean;
@@ -1596,7 +1600,18 @@ function operationEvidence(
       );
     }
     case "window_transfer": {
-      if (before.window === null || after.window === null) return false;
+      if (
+        !active.confirmedTransferWindow ||
+        active.confirmedTransferWindow !== bot.currentWindow ||
+        before.window === null ||
+        before.window.id !== after.window?.id ||
+        before.window.type !== after.window.type ||
+        before.window.inventoryStart !== after.window.inventoryStart ||
+        before.window.inventoryEnd !== after.window.inventoryEnd ||
+        before.window.selectedItem !== null ||
+        after.window.selectedItem !== null
+      )
+        return false;
       const inventoryBefore = countWindowItemInPlayerInventory(
         before,
         operation.item,
@@ -1965,6 +1980,8 @@ function captureServerBlockUpdates(
 }
 
 export class MineflayerPlayerBody implements PlayerBody {
+  private readonly water = new WaterRecovery();
+  private waterEnabled = false;
   private active: ActiveOperation | undefined;
   private lifeGeneration = 0;
   private botLifeDead = false;
@@ -2124,6 +2141,18 @@ export class MineflayerPlayerBody implements PlayerBody {
         }
         if (this.active === previous) this.active = undefined;
       }
+      if (
+        this.water.active &&
+        (isTravelOperation(operation) || operation.kind === "collect_item")
+      ) {
+        // Once breathing normally, a deliberate route may take over flotation.
+        if ((this.getAuthoritativeOxygen?.() ?? 0) < 16)
+          return {
+            ...interruptedBeforeSpawnAdmission(operation, requestedAt),
+            detail: "Travel deferred during low-oxygen recovery.",
+          };
+        this.water.release(bot);
+      }
       const controller = new AbortController();
       if (signal?.aborted) controller.abort(signal.reason);
       else if (signal !== undefined) {
@@ -2207,7 +2236,47 @@ export class MineflayerPlayerBody implements PlayerBody {
     }
   }
 
+  private readonly interruptTravelForWater = () => {
+    const active = this.active;
+    if (
+      active &&
+      active.bot === this.boundBot &&
+      (isTravelOperation(active.operation) ||
+        active.operation.kind === "collect_item")
+    ) {
+      active.interruptedForAir = true;
+      active.controller.abort(new Error("Low oxygen in water"));
+      this.cleanupAction(active, true);
+    }
+  };
+  private readonly onWaterTick = () => {
+    if (
+      !this.waterEnabled ||
+      !this.boundBot ||
+      this.botLifeDead ||
+      this.boundBotEnded
+    )
+      return;
+    this.water.tick(
+      this.boundBot,
+      this.getAuthoritativeOxygen?.() ?? null,
+      this.interruptTravelForWater,
+    );
+  };
+  private detachWater(bot: Bot): void {
+    bot.off("physicsTick", this.onWaterTick);
+    this.water.release(bot);
+  }
+  public setWaterRecoveryEnabled(enabled: boolean): void {
+    if (this.waterEnabled === enabled) return;
+    this.waterEnabled = enabled;
+    if (!this.boundBot) return;
+    if (enabled) this.boundBot.on("physicsTick", this.onWaterTick);
+    else this.detachWater(this.boundBot);
+  }
+
   public async stop(): Promise<void> {
+    this.setWaterRecoveryEnabled(false);
     await this.stopActiveOperation();
     try {
       this.stopBot(this.getBot());
@@ -2412,6 +2481,11 @@ export class MineflayerPlayerBody implements PlayerBody {
     const travelCrossedLife = isTravelOperation && !sameLife;
     const craftCrossedLife = operation.kind === "craft" && !sameLife;
     const confirmed =
+      !active.interruptedForAir &&
+      (operation.kind !== "window_transfer" ||
+        (sameLife &&
+          !controller.signal.aborted &&
+          commandError === undefined)) &&
       !travelCrossedLife &&
       !craftCrossedLife &&
       (operation.kind !== "use" ||
@@ -3317,6 +3391,16 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error(
             `${operation.item} is absent from the selected transfer source`,
           );
+        // Modern clicks predict the new slots locally. The pinned Mineflayer
+        // version provides the same full window refresh used for crafting.
+        const client = bot as Bot & {
+          _syncWindow?: (target: Window) => Promise<void>;
+        };
+        const refresh = bot.supportFeature("stateIdUsed");
+        if (refresh && typeof client._syncWindow !== "function")
+          throw new Error("Server inventory refresh is unavailable");
+        if (!refresh && !bot.supportFeature("transactionPacketExists"))
+          throw new Error("This protocol cannot confirm inventory transfers");
         await transferByClicks(
           bot,
           window,
@@ -3333,6 +3417,18 @@ export class MineflayerPlayerBody implements PlayerBody {
             : window.inventoryEnd,
           signal,
         );
+        if (bot.currentWindow !== window) return;
+        if (refresh && client._syncWindow) {
+          // The first full update can belong to an intermediate click (e.g.
+          // the entire source is on the cursor). Drain it, then request the
+          // settled state of the same window. Never repeat the transfer.
+          await waitForAction(client._syncWindow(window), signal);
+          await waitTicks(2, signal);
+          if (bot.currentWindow !== window) return;
+          await waitForAction(client._syncWindow(window), signal);
+        }
+        if (bot.currentWindow === window && !signal.aborted)
+          active.confirmedTransferWindow = window;
         return;
       }
       case "window_close": {
@@ -3895,6 +3991,7 @@ export class MineflayerPlayerBody implements PlayerBody {
 
   private bindBot(bot: Bot): void {
     if (this.boundBot === bot) return;
+    if (this.boundBot) this.detachWater(this.boundBot);
     for (const detach of this.botHandlers.splice(0)) detach();
     for (const detach of this.inventoryHandlers.splice(0)) detach();
     this.inventoryBoundBot = undefined;
@@ -3931,6 +4028,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       if (this.boundBot === bot && bot.health <= 0) this.markBotLifeDead(bot);
       this.scheduleStateEvent("vitals");
     });
+    if (this.waterEnabled) bot.on("physicsTick", this.onWaterTick);
     listen("breath", state("vitals"));
     listen("experience", state("vitals"));
     listen("heldItemChanged", state("inventory"));
@@ -4067,6 +4165,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       this.pendingDeathNotice = undefined;
       this.deathAwaitingRespawn = undefined;
       this.boundBotEnded = true;
+      this.detachWater(bot);
       if (this.pendingBotDeath?.bot === bot) {
         clearTimeout(this.pendingBotDeath.timer);
         this.pendingBotDeath = undefined;
@@ -4090,6 +4189,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       });
     });
     listen("spawn", () => {
+      this.water.release(bot);
       const confirmedDeath = this.deathAwaitingRespawn;
       this.lastBotDamage = undefined;
       this.pendingDeathNotice = undefined;
@@ -4123,6 +4223,7 @@ export class MineflayerPlayerBody implements PlayerBody {
   private markBotLifeDead(bot: Bot): void {
     if (this.boundBot !== bot || this.botLifeDead) return;
     this.botLifeDead = true;
+    this.water.release(bot);
     this.lifeGeneration += 1;
     this.abortActiveTravelForLifecycleChange(
       bot,
@@ -4659,6 +4760,26 @@ async function transferByClicks(
     throw new Error(
       "Close or empty the carried cursor item before transferring",
     );
+  const available = window.slots
+    .slice(sourceStart, sourceEnd)
+    .reduce(
+      (sum, stack) =>
+        sum +
+        (stack?.type === itemType && stack.metadata === metadata
+          ? stack.count
+          : 0),
+      0,
+    );
+  if (available < count)
+    throw new Error("Insufficient items in the transfer source");
+  const click = async (slot: number, button: number) => {
+    throwIfAborted(signal);
+    if (bot.currentWindow !== window)
+      throw new Error("Transfer window changed");
+    await clickWindowCancellable(bot, slot, button, 0, signal);
+    if (bot.currentWindow !== window)
+      throw new Error("Transfer window changed");
+  };
   let remaining = count;
   let lastSourceSlot: number | undefined;
   while (remaining > 0) {
@@ -4678,7 +4799,7 @@ async function transferByClicks(
           "The requested item count is not available in the transfer source",
         );
       lastSourceSlot = source.slot;
-      await clickWindowCancellable(bot, source.slot, 0, 0, signal);
+      await click(source.slot, 0);
       held = selectedItem(window);
     }
     if (held?.type !== itemType || held.metadata !== metadata)
@@ -4702,15 +4823,15 @@ async function transferByClicks(
     if (amount <= 0)
       throw new Error("Transfer destination has no capacity for this item");
     if (amount <= remaining) {
-      await clickWindowCancellable(bot, destinationSlot, 0, 0, signal);
+      await click(destinationSlot, 0);
       remaining -= amount;
     } else {
-      await clickWindowCancellable(bot, destinationSlot, 1, 0, signal);
+      await click(destinationSlot, 1);
       remaining -= 1;
     }
   }
   if (selectedItem(window) !== null && lastSourceSlot !== undefined)
-    await clickWindowCancellable(bot, lastSourceSlot, 0, 0, signal);
+    await click(lastSourceSlot, 0);
 }
 
 async function moveSlotWithClicks(
