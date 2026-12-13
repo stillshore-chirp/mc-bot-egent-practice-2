@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
 
@@ -18,6 +18,7 @@ export interface LocalPlayReport {
   difficulty: Difficulty | "unknown";
   forceDefaultMode: boolean;
   savedOwnerMode: GameMode | "unknown";
+  savedBotMode: GameMode | "unknown";
   ownerOpLevel: number | null;
   modeMatches: boolean;
   savedOwnerModeMatches: boolean;
@@ -86,6 +87,29 @@ function normalizePort(value: string): number | null {
   return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : null;
 }
 
+async function readSavedMode(
+  world: string,
+  uuid: string | null,
+): Promise<GameMode | "unknown"> {
+  if (!uuid || !/^[0-9a-f-]{36}$/i.test(uuid)) return "unknown";
+  try {
+    // A migrated world may still contain old playerdata snapshots. Once the
+    // new store exists, never substitute a stale file for an absent player.
+    const modern = join(world, "players", "data");
+    let directory = modern;
+    try {
+      if (!(await stat(modern)).isDirectory()) return "unknown";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "unknown";
+      directory = join(world, "playerdata");
+    }
+    const parsed = await nbt.parse(await readFile(join(directory, `${uuid}.dat`)));
+    return gameMode(parsed.parsed.value.playerGameType?.value);
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function inspectLocalPlay(
   serverDir: string,
   environmentContents: string,
@@ -118,21 +142,14 @@ export async function inspectLocalPlay(
   const ownerOpLevel =
     typeof matchingOp?.level === "number" ? matchingOp.level : null;
 
-  let savedOwnerMode: GameMode | "unknown" = "unknown";
-  if (ownerUuid && /^[0-9a-f-]{36}$/i.test(ownerUuid)) {
-    try {
-      const file = join(
-        serverDir,
-        properties["level-name"] ?? "world",
-        "playerdata",
-        `${ownerUuid}.dat`,
-      );
-      const parsed = await nbt.parse(await readFile(file));
-      savedOwnerMode = gameMode(parsed.parsed.value.playerGameType?.value);
-    } catch {
-      // A missing or unreadable snapshot cannot establish the player's current mode.
-    }
-  }
+  const world = join(serverDir, properties["level-name"] ?? "world");
+  const botName = env.MINECRAFT_USERNAME;
+  const bot = botName ? cache.find((entry) => sameName(entry.name, botName)) : undefined;
+  const botUuid = typeof bot?.uuid === "string" ? bot.uuid : null;
+  const [savedOwnerMode, savedBotMode] = await Promise.all([
+    readSavedMode(world, ownerUuid),
+    readSavedMode(world, botUuid),
+  ]);
 
   return {
     localOnly,
@@ -141,6 +158,7 @@ export async function inspectLocalPlay(
     difficulty: serverDifficulty,
     forceDefaultMode: properties["force-gamemode"] === "true",
     savedOwnerMode,
+    savedBotMode,
     ownerOpLevel,
     modeMatches: defaultMode === expectedMode,
     savedOwnerModeMatches:
@@ -152,7 +170,8 @@ export async function inspectLocalPlay(
       serverDifficulty === "peaceful" &&
       (expectedMode === "survival" ||
         defaultMode === "survival" ||
-        savedOwnerMode === "survival"),
+        savedOwnerMode === "survival" ||
+        savedBotMode === "survival"),
   };
 }
 
@@ -187,10 +206,11 @@ async function main(): Promise<void> {
     process.stdout.write(`難易度: ${report.difficulty}\n`);
     process.stdout.write(`既定モード強制: ${report.forceDefaultMode ? "はい" : "いいえ"}\n`);
     process.stdout.write(`利用者の保存済みモード: ${report.savedOwnerMode}\n`);
+    process.stdout.write(`Botの保存済みモード: ${report.savedBotMode}\n`);
     process.stdout.write(
       `利用者の保存済みコマンド権限: ${report.ownerOpLevel === null ? "なし/未確認" : `OP level ${report.ownerOpLevel}`}\n`,
     );
-    process.stdout.write("利用者の現在のモード・権限: 接続後にゲーム内で確認してください\n");
+    process.stdout.write("利用者とBotの現在のモード・権限: 接続後にゲーム内で確認してください\n");
     if (report.peacefulSurvival) {
       process.stdout.write("サバイバルでも peaceful では敵対Mobは自然出現しません。\n");
     }

@@ -23,7 +23,7 @@ python3.14 -m venv .venv
 .venv/bin/python -m pytest -q tests/governance
 ```
 
-`npm run preflight:local -- --server-dir <server-dir> --expected-mode survival --expected-difficulty normal` はloopback限定のserver設定とowner profile metadataをread-onlyで検査します。serverやworldを書き換えません。
+`npm run preflight:local -- --server-dir <server-dir> --expected-mode survival --expected-difficulty normal` はloopback限定のserver設定とowner profile metadataをread-onlyで検査します。serverやworldを書き換えません。26.3の保存先と従来の保存先に対応し、サーバー既定値、利用者、Botの保存済みモードを別々に表示します。新しい保存先がある場合は、古いファイルで不明な値を補いません。現在のモードは接続後の観測で確認します。
 
 ## 観測と記憶の処理時間
 
