@@ -120,6 +120,7 @@ export async function runAmplified(
     ...select(s),
   ];
   if (!chosen.length) throw new SmokeError("WORLD_FIXTURE_FAILED");
+  let rebuilding = false;
   for (const course of chosen) {
     const { x, y, z } = course.start;
     progress("start " + course.name);
@@ -127,14 +128,22 @@ export async function runAmplified(
     rows.push(row);
     if ("group" in course) {
       await r.command(`tp ${player} -9 306 0`);
+      // Replacing terrain breaks unsupported plants in neighbouring cells.
+      // Keep those drops out of later trials without clearing the player's inventory.
+      if (!rebuilding) {
+        await expectRconSuccess(r, "gamerule minecraft:block_drops false");
+        rebuilding = true;
+      }
       await buildCourse(r, course);
     }
     await r.command(`effect give ${player} minecraft:saturation 1 10 true`);
     await r.command(`tp ${player} ${x} ${y} ${z}`);
     await pause(1300);
+    const initial = (await body.observe()).self;
     if (
+      initial.inventory.length !== 0 ||
       !reached(await readServerPosition(r, player), course.start) ||
-      !reached((await body.observe()).self.position, course.start)
+      !reached(initial.position, course.start)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const hike: { course: Crossing; stage: "out" | "back" | "done" } = {
@@ -168,6 +177,8 @@ export async function runAmplified(
           route = { ...course, bridgeSide: -used };
         }
         const leg = await travel(r, body, player, route, reverse);
+        if ((await body.observe()).self.inventory.length !== 0)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
         row.legs.push(leg);
         progress(JSON.stringify(row));
         if (leg.failure === "harm") throw new SmokeError("JOURNEY_INCOMPLETE");
