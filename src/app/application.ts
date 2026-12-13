@@ -187,6 +187,7 @@ export function createApplication(config: AppConfig): CompanionApplication {
   const dashboard = config.dashboard.enabled
     ? new DashboardHttpServer({
         host: config.dashboard.host,
+        survey: minecraft.survey,
         port: config.dashboard.port,
         ...(config.dashboard.authToken === undefined
           ? {}

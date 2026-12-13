@@ -1,3 +1,4 @@
+import { Survey } from "./survey.js";
 import mineflayer, { type Bot, type BotOptions } from "mineflayer";
 import { states } from "minecraft-protocol";
 import { pathfinder, type PartiallyComputedPath } from "mineflayer-pathfinder";
@@ -215,10 +216,13 @@ export class MineflayerClient {
   >();
   private readonly disconnectListeners = new Set<(reason: string) => void>();
 
+  public readonly survey: Survey;
   public constructor(
     private readonly options: MineflayerClientOptions,
     private readonly logger?: ConnectionLogger,
-  ) {}
+  ) {
+    this.survey = new Survey(() => this.requireBot(), options.ownerUsername);
+  }
 
   public get isConnected(): boolean {
     return this.spawned && this.botInstance !== undefined;
@@ -275,6 +279,7 @@ export class MineflayerClient {
         : this.options.bot;
     const bot = mineflayer.createBot(botOptions);
     this.botInstance = bot;
+    this.survey.route([]);
     this.spawned = false;
     this.authoritativeOxygen = undefined;
     guardMovementPacketWrites(bot, this.logger, () => this.spawned);
@@ -306,6 +311,7 @@ export class MineflayerClient {
       )
         return;
       correctOpenDoorPath(bot, result);
+      this.survey.route(result.path);
     };
     // Move the correction ahead of observers already attached by instrumentation.
     // Mineflayer-pathfinder assigns results.path only after path_update returns.

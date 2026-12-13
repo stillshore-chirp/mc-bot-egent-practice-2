@@ -8,6 +8,7 @@ import { isIP } from "node:net";
 import type { AddressInfo } from "node:net";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 
+import type { Survey } from "../minecraft/survey.js";
 import type { BudgetStatus } from "../player/inference-budget.js";
 import { renderDashboardPage } from "./page.js";
 
@@ -90,6 +91,7 @@ export interface DashboardHttpServerOptions {
   readonly host: string;
   readonly port: number;
   readonly authToken?: string | undefined;
+  readonly survey?: Pick<Survey, "live" | "terrain">;
   readonly getSnapshot: (
     query: string,
   ) => DashboardSnapshot | Promise<DashboardSnapshot>;
@@ -137,6 +139,7 @@ export class DashboardHttpServer {
   readonly #host: string;
   readonly #port: number;
   readonly #authToken: string | undefined;
+  readonly #survey: DashboardHttpServerOptions["survey"];
   readonly #getSnapshot: DashboardHttpServerOptions["getSnapshot"];
   #server: Server | undefined;
 
@@ -158,6 +161,7 @@ export class DashboardHttpServer {
     this.#host = normalizeBindHost(options.host);
     this.#port = options.port;
     this.#authToken = options.authToken;
+    this.#survey = options.survey;
     this.#getSnapshot = options.getSnapshot;
   }
 
@@ -268,6 +272,24 @@ export class DashboardHttpServer {
         'Bearer realm="companion-dashboard"',
       );
       sendJson(response, 401, { error: "authentication_required" });
+      return;
+    }
+    if (
+      this.#survey &&
+      ["/api/live", "/api/terrain"].includes(requestUrl.pathname)
+    ) {
+      try {
+        const result =
+          requestUrl.pathname === "/api/live"
+            ? requestUrl.search
+              ? null
+              : this.#survey.live()
+            : this.#survey.terrain(requestUrl.searchParams);
+        if (!result) sendJson(response, 400, { error: "invalid_query" });
+        else sendJson(response, 200, result);
+      } catch {
+        sendJson(response, 503, { error: "world_unavailable" });
+      }
       return;
     }
     if (requestUrl.pathname !== "/api/snapshot") {
