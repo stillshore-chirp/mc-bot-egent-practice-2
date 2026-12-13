@@ -14,6 +14,7 @@ import { states } from "minecraft-protocol";
 import { Vec3 } from "vec3";
 
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import type { JourneyEvidence } from "./journey.js";
 import type { LocalRcon } from "./local-rcon.js";
 
 export interface ChestReading {
@@ -47,6 +48,7 @@ export async function startRecording(
   bridge: boolean,
   stopped: () => boolean,
   chest: () => ChestReading | undefined,
+  journey: () => JourneyEvidence | undefined,
 ) {
   const username = "View" + randomBytes(5).toString("hex");
   const viewer = mineflayer.createBot({
@@ -72,6 +74,7 @@ export async function startRecording(
   let failed = false;
   let file: number | undefined;
   let timer: NodeJS.Timeout | undefined;
+  let detach: (() => void) | undefined;
   const end = new Promise<void>((resolve) =>
     viewer.once("end", () => {
       ended = true;
@@ -91,6 +94,7 @@ export async function startRecording(
   }
   function dispose() {
     clearInterval(timer);
+    detach?.();
     viewer.off("physicsTick", finishTick);
     if (!ended) viewer.end();
     if (file !== undefined) closeSync(file);
@@ -139,11 +143,24 @@ export async function startRecording(
     let count = 0;
     let last = 0;
     let busy = false;
+    let death = false;
+    // Re-read after awaits because the Body listener runs independently.
+    const endedOnDeath = () => death;
+    // A continuous run ends on the first death. Never bridge a respawn with
+    // interpolation or copy a previous health reading into a new sample.
+    detach = body.onEvent((event) => {
+      if (event.type === "bot_death" && journey()) {
+        if (performance.now() - start - last > 1000) failed = true;
+        death = true;
+        clearInterval(timer);
+      }
+    });
     async function sample() {
-      if (busy || failed) return;
+      if (busy || failed || death) return;
       busy = true;
       try {
         if (count % 5 === 0) state = await body.observe({ closeRange: true });
+        if (endedOnDeath()) return;
         const actor = viewer.players[target]?.entity;
         if (
           ended ||
@@ -164,6 +181,12 @@ export async function startRecording(
           }));
         last = Math.round(performance.now() - start);
         const { health, oxygen, equipment, inventory } = state.self;
+        const trial = journey();
+        const mob =
+          trial &&
+          Object.values(viewer.entities).find(
+            (entity) => entity.name === "husk" && inFixture(entity.position),
+          )?.position;
         writeFileSync(
           fd,
           JSON.stringify({
@@ -171,6 +194,12 @@ export async function startRecording(
             bridge,
             stopped: stopped(),
             chest: chest(),
+            journey: trial && {
+              stage: trial.milestones.at(-1)?.stage ?? "preparing",
+              damaged: trial.damaged,
+              placements: trial.placesAfterResponse,
+              mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+            },
             t: last,
             x,
             y,
@@ -192,6 +221,7 @@ export async function startRecording(
         changes.length = 0;
         count++;
       } catch {
+        if (endedOnDeath()) return;
         const reason = ended
           ? "end"
           : viewer.game.gameMode !== "spectator"
@@ -215,7 +245,10 @@ export async function startRecording(
         await sample();
         if (failed || ended || busy || count < 2)
           throw new Error("Incomplete recording");
-        writeFileSync(fd, '{"end":true}\n');
+        writeFileSync(
+          fd,
+          death ? '{"end":true,"event":"death"}\n' : '{"end":true}\n',
+        );
         return count;
       } finally {
         dispose();
