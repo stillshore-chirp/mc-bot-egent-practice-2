@@ -37,10 +37,6 @@ interface Cell {
   north?: boolean;
 }
 
-function inFixture({ x, y, z }: Vec3): boolean {
-  return Math.abs(x) <= 16 && Math.abs(z) <= 16 && y >= 66 && y <= 77;
-}
-
 // Only registry names and numeric fixture data cross the recording boundary.
 // Never serialize a Bot, an entity, a window, item metadata or a chat event.
 export async function startRecording(
@@ -55,6 +51,18 @@ export async function startRecording(
   journey: () => JourneyEvidence | undefined,
   encounter: () => MobEvidence | undefined = () => undefined,
 ) {
+  const extent =
+    scenario === "mob-skeleton" || scenario === "mob-stray" ? 32 : 16;
+  function inFixture({ x, y, z }: Vec3) {
+    return (
+      x >= -extent &&
+      x < extent + 1 &&
+      z >= -extent &&
+      z < extent + 1 &&
+      y >= 66 &&
+      y <= 77
+    );
+  }
   const username = "View" + randomBytes(5).toString("hex");
   const viewer = mineflayer.createBot({
     host: "127.0.0.1",

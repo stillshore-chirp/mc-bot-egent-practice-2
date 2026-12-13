@@ -116,6 +116,9 @@ export async function verifyEncounter(
     await command(`scoreboard players set ${player} other 0`);
     if ((await score("other")) !== 0) fail("second-score");
   }
+  // Leave room for normal strafing and knockback. A fall from the
+  // artificial test platform is neither a kill nor an acceptable escape.
+  if (archer && !gap) await command("fill -32 69 -32 32 69 32 stone keep");
   if (gap) {
     await command("fill -16 67 3 16 69 6 air");
     await command("fill -12 70 2 -2 73 2 stone");
