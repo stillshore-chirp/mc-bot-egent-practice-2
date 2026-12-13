@@ -559,3 +559,16 @@ it("retains a visible chest across a chunk corner when the general sample is ful
   bot.canSeeBlock = (b) => !b.position.equals(position);
   expect(sweep()).not.toContain("chest");
 });
+
+it("keeps a dying mob at zero health while it remains visible", () => {
+  const entity = {
+    ...mob(5, "zombie", new Vec3(0, 64, -2)),
+    metadata: [false, 0],
+  };
+  const bot = makeObservationBot([entity]);
+  Object.assign(bot.registry.entitiesByName.zombie ?? {}, {
+    metadataKeys: ["flags", "health"],
+  });
+  const view = observePlayerBody(bot, undefined);
+  expect(view.perception.nearbyHostiles?.entities[0]?.health).toBe(0);
+});

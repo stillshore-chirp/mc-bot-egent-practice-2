@@ -852,7 +852,22 @@ function visibleDroppedItem(
   return { name: item.name, count: item.count };
 }
 
-function entityHealth(entity: Entity): number | null {
+function entityHealth(bot: Bot, entity: Entity): number | null {
+  // Some protocol versions retain living health in tracked metadata. A
+  // dying entity can remain in the client entity map until its animation ends.
+  if (
+    entity.name &&
+    entity.type !== "player" &&
+    entity.username === undefined
+  ) {
+    const index =
+      bot.registry.entitiesByName[entity.name]?.metadataKeys?.indexOf("health");
+    const value =
+      index !== undefined && index >= 0
+        ? (entity as Partial<Entity>).metadata?.[index]
+        : undefined;
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
   return typeof entity.health === "number" && Number.isFinite(entity.health)
     ? entity.health
     : null;
@@ -874,7 +889,7 @@ function bodyVisibleEntity(
     category: bot.registry.entitiesByName[name]?.category ?? null,
     position: positionOf(entity.position, dimension),
     distance,
-    health: entityHealth(entity),
+    health: entityHealth(bot, entity),
     isPlayer: entity.username !== undefined,
     ...(entity.username === undefined ? {} : { username: entity.username }),
     ...(equipment === undefined ? {} : { equipment }),

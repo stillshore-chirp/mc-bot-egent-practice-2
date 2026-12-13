@@ -162,3 +162,59 @@ describe("coverage denominators", () => {
     expect(rows[5]?.returned).toBe(false);
   });
 });
+
+describe("contact evidence", () => {
+  function trial() {
+    const journey = new Journey(
+      "pressure",
+      new LocalRcon(0, ""),
+      "Test",
+      {} as PlayerBody,
+    );
+    journey.evidence.milestones.push({ stage: "nearby", ms: 0 });
+    return journey;
+  }
+  const at = new Date().toISOString();
+  const damage = {
+    type: "bot_damaged" as const,
+    at,
+    source: null,
+    confidence: "unknown" as const,
+  };
+  const action = { at, operationId: "first", operation: "attack" as const };
+  const response = {
+    ...action,
+    type: "operation_dispatched" as const,
+    entityId: 4,
+  };
+  const hit = {
+    ...action,
+    type: "operation_completed" as const,
+    status: "successful" as const,
+    observedEffect: { type: "entity_hit" as const, entityId: 4 },
+  };
+  it("rejects a pre-emptive response, unconfirmed contact or changed target", () => {
+    const before = trial();
+    before.record(response);
+    expect(before.evidence.failure).toBe("unexpected-response");
+    for (const kind of ["miss", "other", "dead", "confirmed"]) {
+      const j = trial();
+      j.record(damage);
+      j.record(response);
+      if (kind === "dead")
+        j.record({
+          ...hit,
+          observedEffect: { type: "entity_died", entityId: 4 },
+        });
+      else if (kind !== "miss") j.record(hit);
+      j.record({
+        ...response,
+        operationId: "next",
+        entityId: kind === "other" ? 5 : 4,
+      });
+      expect(j.evidence.failure).toBe(
+        kind === "confirmed" ? undefined : "unexpected-response",
+      );
+    }
+  });
+});

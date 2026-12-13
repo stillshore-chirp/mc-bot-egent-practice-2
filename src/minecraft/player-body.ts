@@ -418,12 +418,14 @@ export type PlayerBodyEvent =
     }
   | {
       readonly type: "operation_dispatched";
+      readonly entityId?: number;
       readonly at: string;
       readonly operationId: string;
       readonly operation: PlayerOperationName;
     }
   | {
       readonly type: "operation_completed";
+      readonly observedEffect?: PlayerOperationResult["observedEffect"];
       readonly at: string;
       readonly operationId: string;
       readonly operation: PlayerOperationName;
@@ -2626,6 +2628,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     } else {
       this.emit({
         type: "operation_completed",
+        ...(observedEffect ? { observedEffect } : {}),
         at: completedAt,
         operationId: active.id,
         operation: operation.kind,
@@ -3035,6 +3038,7 @@ export class MineflayerPlayerBody implements PlayerBody {
   ): Promise<void> {
     this.emit({
       type: "operation_dispatched",
+      ...(operation.kind === "attack" ? { entityId: operation.entityId } : {}),
       at: new Date().toISOString(),
       operationId: active.id,
       operation: operation.kind,
