@@ -22,7 +22,14 @@ struct ChestReading: Decodable {
   let phase: String
   let helmet, head, bread, carried, untouched: Int
 }
+struct Journey: Decodable {
+  struct Location: Decodable { let x, y, z: F }
+  let stage: String
+  let damaged, placements: Int
+  let mob: Location?
+}
 struct Frame: Decodable {
+  let journey: Journey?
   let chest: ChestReading?
   let scenario: String
   let stopped: Bool?
@@ -291,6 +298,10 @@ func text(
     withAttributes: [.font: font, .foregroundColor: col(color)])
 }
 let labels = [
+  "indoor": "屋内から作業場へ　／　平常時",
+  "separated": "屋内から作業場へ　／　壁越しの敵",
+  "encounter": "屋内から作業場へ　／　短い接触",
+  "pressure": "屋内から作業場へ　／　通常体力の敵",
   "edge": "浅瀬から岸へ", "collect": "原木の回収と加工", "fieldwork": "自律作業と建築", "tank": "水槽での呼吸維持",
   "shore": "段差のある池からの離水",
   "chest": "チェストからの取り出しと装備",
@@ -302,6 +313,19 @@ func overlay(_ f: Frame, _ time: Double) {
     ? "PAPER 26.3   /   VIA   •   3D 観戦記録" : "COMPANION    /    PAPER    •    3D 観戦記録"
   text(source, 46, 34, 15, aqua, true)
   text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
+  if let j = f.journey {
+    let stage = [
+      "preparing": "試験場を準備中", "inside": "室内で装備を探す", "equipped": "装備を確認",
+      "outside": "屋外に到達", "harvest": "原木を入手", "nearby": "敵が接近",
+      "response": "被害と対応を確認", "resumed": "建築の進行を確認", "built": "完成　9か所を確認",
+    ]
+    rect(514, 22, 552, 85, 15, ink, 0.92)
+    text(stage[j.stage] ?? "観測中", 536, 35, 22, j.stage == "nearby" ? orange : aqua, true)
+    let note = j.damaged > 0
+      ? "被害を検知  " + String(j.damaged) + " 回　／　対応後の設置  " + String(j.placements)
+      : "屋根・手前の壁を省略　／　赤い印は敵の位置"
+    text(note, 536, 69, 16, paper, true)
+  }
   if let chest = f.chest {
     let stage = [
       "initial": "開始前", "autonomous": "自動装備後", "inspect": "開閉のみ", "partial": "3個移動後",
@@ -350,9 +374,29 @@ var lastSwing = -1000.0
 var stride: F = 0
 var xCam: F = 0.5
 var zCam: F = 0.5
+// A position marker from the spectator feed, independent of outcome scoring.
+let contact = node(root)
+contact.isHidden = true
+let beacon = SCNCylinder(radius: 0.33, height: 1.32)
+beacon.materials = [mat(0xd44836)]
+node(contact, 0, 0.67, 0).geometry = beacon
+box(contact, 0, 1.85, 0, 0.48, 0.48, 0.48, 0xff6a39, 0.06).eulerAngles.z = .pi / 4
 func update(_ f: Frame) {
   shore = f.scenario == "shore" || f.scenario == "edge"
-  for b in f.blocks { block(b.x, b.y, b.z, b.name) }
+  for b in f.blocks {
+    if f.journey != nil && b.name == "spruce_planks" {
+      if b.y == 73 || b.z == 3 || (b.y > 70 && (b.x == 3 || b.x == -2)) { continue }
+      block(b.x, b.y, b.z, "oak_planks")
+    } else {
+      block(b.x, b.y, b.z, b.name)
+    }
+  }
+  contact.isHidden = f.journey?.mob == nil
+  if let p = f.journey?.mob { contact.position = V(p.x, p.y - 70, p.z) }
+  if f.journey != nil {
+    cells["0,70,2"]?.childNode(withName: "lid", recursively: false)?.eulerAngles.z =
+      f.window ? -1.26 : 0
+  }
   if f.swing { lastSwing = f.t }
   if f.scenario == "chest" {
     cells["5,70,0"]?.childNode(withName: "lid", recursively: false)?.eulerAngles.z =
@@ -394,6 +438,9 @@ func draw(_ f: Frame, _ b: Frame, _ t: Double) {
   zCam += (z - zCam) * 0.18
   var target = V(xCam, 1, zCam)
   switch f.scenario {
+  case "indoor", "separated", "encounter", "pressure":
+    target = V(xCam, 0.85, zCam + 0.38)
+    cam.position = V(target.x + 2.7, 7.9, target.z + 7.3)
   case "tank":
     target = V(0.5, 1.7 + max(0, y) * 0.18, 0.5)
     cam.position = V(-1.8, 4.8, 9.5)
@@ -424,6 +471,7 @@ let decoder = JSONDecoder()
 var prior: Frame?
 var time = 0.0
 var complete = false
+var endedOnDeath = false
 // A regular trace file can still be growing during the test. Preserve
 // partial lines and require the end marker, even in follow mode.
 let follow = CommandLine.arguments.contains("--follow")
@@ -441,7 +489,8 @@ while true {
   if !fragment.hasSuffix("\n") { continue }
   let line = String(pending.dropLast())
   pending = ""
-  if line == #"{"end":true}"# {
+  endedOnDeath = line == #"{"end":true,"event":"death"}"#
+  if line == #"{"end":true}"# || endedOnDeath {
     complete = true
     break
   }
@@ -460,3 +509,15 @@ while true {
 }
 guard complete, let last = prior else { exit(2) }
 draw(last, last, last.t)
+if endedOnDeath {
+  // Hold the last observed frame under a clearly marked terminal card.
+  NSGraphicsContext.current = gc
+  rect(24, 604, 1232, 95, 17, ink)
+  text("死亡を検知　／　作業未完了", 50, 619, 26, orange, true)
+  text("映像は直前の観測で停止しています", 51, 661, 17, paper, true)
+  NSGraphicsContext.current = nil
+  for _ in 0..<36 {
+    FileHandle.standardOutput.write(
+      Data(bytesNoCopy: ctx.data!, count: W * H * 4, deallocator: .none))
+  }
+}

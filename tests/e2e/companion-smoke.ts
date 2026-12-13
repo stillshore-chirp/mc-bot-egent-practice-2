@@ -445,6 +445,7 @@ async function executeSmoke(
       bridge,
       () => state.evidence.water?.stopped === true,
       () => state.evidence.chest?.at(-1),
+      () => state.evidence.journey,
     );
     await delay(800);
   }
