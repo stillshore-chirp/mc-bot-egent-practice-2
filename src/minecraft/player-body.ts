@@ -470,6 +470,7 @@ export interface FieldActionChecks {
 
 export interface PlayerBody {
   worksite?(): Worksite;
+  hasRepeatedDamageFrom?(entityId: number): boolean;
   observe(
     options?: PlayerBodyObservationOptions,
   ): Promise<PlayerBodyObservation>;
@@ -2018,6 +2019,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         readonly bot: Bot;
         readonly observedAtMs: number;
         readonly source: PlayerBodyDamageSource | null;
+        contact?: { entity: WeakRef<Entity>; repeated: boolean };
       }
     | undefined;
   private pendingDeathNotice:
@@ -2288,7 +2290,24 @@ export class MineflayerPlayerBody implements PlayerBody {
     else this.detachWater(this.boundBot);
   }
 
+  // Keep attribution local to this connection. A reused entity number, a
+  // different source or an unattributed hit cannot establish continuity.
+  public hasRepeatedDamageFrom(entityId: number): boolean {
+    const damage = this.lastBotDamage;
+    if (!damage?.contact?.repeated || this.boundBot !== damage.bot)
+      return false;
+    const source = damage.contact.entity.deref();
+    const age = Date.now() - damage.observedAtMs;
+    return (
+      age >= 0 &&
+      age <= 1500 &&
+      source !== undefined &&
+      damage.bot.entities[entityId] === source
+    );
+  }
+
   public async stop(): Promise<void> {
+    if (this.lastBotDamage) delete this.lastBotDamage.contact;
     this.setWaterRecoveryEnabled(false);
     await this.stopActiveOperation();
     try {
@@ -4101,10 +4120,20 @@ export class MineflayerPlayerBody implements PlayerBody {
       if (this.boundBot !== bot || target.id !== bot.entity.id) return;
       const at = new Date().toISOString();
       const observedSource = damageSource(bot, source);
+      const previous = this.lastBotDamage;
+      const observedAtMs = Date.now();
+      const repeated =
+        previous?.bot === bot &&
+        previous.contact?.entity.deref() === source &&
+        observedAtMs > previous.observedAtMs &&
+        observedAtMs - previous.observedAtMs <= 4000;
       this.lastBotDamage = {
         bot,
-        observedAtMs: Date.now(),
+        observedAtMs,
         source: observedSource,
+        ...(source && source.type !== "player" && source.username === undefined
+          ? { contact: { entity: new WeakRef(source), repeated } }
+          : {}),
       };
       this.emit({
         type: "bot_damaged",

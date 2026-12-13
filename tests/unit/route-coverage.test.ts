@@ -197,9 +197,14 @@ describe("contact evidence", () => {
     const before = trial();
     before.record(response);
     expect(before.evidence.failure).toBe("unexpected-response");
-    for (const kind of ["miss", "other", "dead", "confirmed"]) {
+    for (const kind of ["single", "miss", "other", "dead", "confirmed"]) {
       const j = trial();
       j.record(damage);
+      if (kind !== "single") {
+        j.record(response);
+        j.record(hit);
+        j.record(damage);
+      }
       j.record(response);
       if (kind === "dead")
         j.record({

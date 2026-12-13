@@ -3711,7 +3711,11 @@ export class CompanionRuntime {
     initial: PlayerOperationResult,
   ) {
     const operation = initial.operation;
-    if (operation.kind !== "attack" || this.#store.work()?.status !== "active")
+    if (
+      operation.kind !== "attack" ||
+      !this.#body.hasRepeatedDamageFrom?.(operation.entityId) ||
+      this.#store.work()?.status !== "active"
+    )
       return;
     const plan = {
       purpose: damageReflexPlanPurpose,
@@ -3754,6 +3758,9 @@ export class CompanionRuntime {
           this.#store.work()?.status !== "active" ||
           this.#store.snapshot().plan !== null ||
           Date.now() - Date.parse(last.startedAt) > 1400 ||
+          !fresh.perception.nearbyHostiles?.entities.some(
+            (e) => e.id === operation.entityId && (e.health ?? 0) > 0,
+          ) ||
           !canContinueDamageReflexRetaliation(
             view,
             fresh,

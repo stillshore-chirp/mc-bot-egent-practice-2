@@ -233,6 +233,7 @@ export class Journey {
       const now = performance.now();
       const continued =
         this.threat === "pressure" &&
+        e.damaged >= 2 &&
         this.lastHit !== undefined &&
         event.entityId === this.lastHit &&
         now - this.responseAt <= 1500 &&
