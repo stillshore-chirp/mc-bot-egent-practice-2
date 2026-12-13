@@ -10,10 +10,20 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import mineflayer from "mineflayer";
+import { states } from "minecraft-protocol";
 import { Vec3 } from "vec3";
 
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
 import type { LocalRcon } from "./local-rcon.js";
+
+export interface ChestReading {
+  phase: "initial" | "autonomous" | "inspect" | "partial" | "settled";
+  helmet: number;
+  head: number;
+  bread: number;
+  carried: number;
+  untouched: number;
+}
 
 interface Cell {
   x: number;
@@ -34,7 +44,9 @@ export async function startRecording(
   target: string,
   body: PlayerBody,
   scenario: string,
+  bridge: boolean,
   stopped: () => boolean,
+  chest: () => ChestReading | undefined,
 ) {
   const username = "View" + randomBytes(5).toString("hex");
   const viewer = mineflayer.createBot({
@@ -45,6 +57,13 @@ export async function startRecording(
     version: "1.21.11",
     hideErrors: true,
   });
+  // Mirror the movement tick boundary used by MineflayerClient on bridges.
+  const finishTick = () => {
+    if (viewer._client.state === states.PLAY)
+      viewer._client.write("tick_end", {});
+  };
+  if (viewer.supportFeature("sendsClientTickEndPacket"))
+    viewer.on("physicsTick", finishTick);
   let spawned = false;
   viewer.once("spawn", () => {
     spawned = true;
@@ -60,6 +79,7 @@ export async function startRecording(
     }),
   );
   viewer.on("error", () => {
+    if (!failed) process.stderr.write("observer transport error\n");
     failed = true;
   });
   async function waitUntil(ready: () => boolean) {
@@ -71,6 +91,7 @@ export async function startRecording(
   }
   function dispose() {
     clearInterval(timer);
+    viewer.off("physicsTick", finishTick);
     if (!ended) viewer.end();
     if (file !== undefined) closeSync(file);
   }
@@ -84,6 +105,8 @@ export async function startRecording(
       [-16, 16].every((x) =>
         [-16, 16].every((z) => viewer.blockAt(new Vec3(x, 69, z), false)),
       );
+    // A mode change may replace tracked entities before position sync.
+    await delay(750);
     await waitUntil(() => Boolean(ready()));
     mkdirSync("test-results", { recursive: true });
     const path = join(
@@ -145,7 +168,9 @@ export async function startRecording(
           fd,
           JSON.stringify({
             scenario,
+            bridge,
             stopped: stopped(),
+            chest: chest(),
             t: last,
             x,
             y,
@@ -167,6 +192,16 @@ export async function startRecording(
         changes.length = 0;
         count++;
       } catch {
+        const reason = ended
+          ? "end"
+          : viewer.game.gameMode !== "spectator"
+            ? "mode"
+            : !viewer.players[target]?.entity
+              ? "actor"
+              : performance.now() - start - last > 1000
+                ? "gap"
+                : "sample";
+        process.stderr.write("observer failed " + reason + "\n");
         failed = true;
       } finally {
         busy = false;

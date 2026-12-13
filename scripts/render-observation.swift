@@ -18,9 +18,15 @@ struct Drop: Decodable {
   let x, y, z: F
   let name: String
 }
+struct ChestReading: Decodable {
+  let phase: String
+  let helmet, head, bread, carried, untouched: Int
+}
 struct Frame: Decodable {
+  let chest: ChestReading?
   let scenario: String
   let stopped: Bool?
+  let bridge: Bool?
   let x, y, z, yaw, pitch: F
   let t: Double
   let swing, window: Bool
@@ -291,8 +297,30 @@ let labels = [
 ]
 func overlay(_ f: Frame, _ time: Double) {
   rect(24, 22, 474, 85, 15, ink, 0.91)
-  text("COMPANION    /    PAPER    •    3D 観戦記録", 46, 34, 15, aqua, true)
+  let source =
+    f.bridge == true
+    ? "PAPER 26.3   /   VIA   •   3D 観戦記録" : "COMPANION    /    PAPER    •    3D 観戦記録"
+  text(source, 46, 34, 15, aqua, true)
   text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
+  if let chest = f.chest {
+    let stage = [
+      "initial": "開始前", "autonomous": "自動装備後", "inspect": "開閉のみ", "partial": "3個移動後",
+      "settled": "再確認",
+    ]
+    rect(517, 22, 305, 174, 15, ink, 0.91)
+    text("サーバー実測   /   " + (stage[chest.phase] ?? "確認中"), 537, 37, 18, aqua, true)
+    text("箱", 684, 71, 16, sub, true)
+    text("Bot", 746, 71, 16, sub, true)
+    for (i, row) in [
+      ("ヘルメット", chest.helmet, chest.head), ("パン", chest.bread, chest.carried),
+      ("土", chest.untouched, 0),
+    ].enumerated() {
+      let y = CGFloat(94 + i * 29)
+      text(row.0, 537, y, 18, paper, true)
+      text(String(row.1), 686, y, 19, paper, true, true)
+      text(i == 2 ? "—" : String(row.2), 754, y, 19, row.2 > 0 ? aqua : paper, true, true)
+    }
+  }
   if f.stopped == true {
     rect(515, 22, 388, 58, 14, ink, 0.95)
     text("オーナー停止   /   自動入力を解除", 536, 36, 21, orange, true)
@@ -396,7 +424,23 @@ let decoder = JSONDecoder()
 var prior: Frame?
 var time = 0.0
 var complete = false
-while let line = readLine() {
+// A regular trace file can still be growing during the test. Preserve
+// partial lines and require the end marker, even in follow mode.
+let follow = CommandLine.arguments.contains("--follow")
+var pending = ""
+var lastRead = ProcessInfo.processInfo.systemUptime
+while true {
+  guard let fragment = readLine(strippingNewline: false) else {
+    if !follow || ProcessInfo.processInfo.systemUptime - lastRead > 30 { break }
+    clearerr(stdin)
+    Thread.sleep(forTimeInterval: 0.05)
+    continue
+  }
+  lastRead = ProcessInfo.processInfo.systemUptime
+  pending += fragment
+  if !fragment.hasSuffix("\n") { continue }
+  let line = String(pending.dropLast())
+  pending = ""
   if line == #"{"end":true}"# {
     complete = true
     break
