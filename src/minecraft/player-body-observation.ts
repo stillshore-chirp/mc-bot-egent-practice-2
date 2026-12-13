@@ -515,13 +515,15 @@ export function summarizeLookSweepView(
     pitchDegrees:
       Math.round(((observation.self.pitch * 180) / Math.PI) * 10) / 10,
     dimension: observation.dimension.slice(0, 80),
-    visibleBlocks: blocks
-      .slice(0, playerBodyLookSweepBlockLimit)
-      .map(({ name, position, distance }) => ({
-        name: name.slice(0, 80),
-        position: { x: position.x, y: position.y, z: position.z },
-        distance,
-      })),
+    // A carpet of nearer floor blocks must not hide every other visible type.
+    visibleBlocks: balancedVisibleBlocks(
+      blocks,
+      playerBodyLookSweepBlockLimit,
+    ).map(({ name, position, distance }) => ({
+      name: name.slice(0, 80),
+      position: { x: position.x, y: position.y, z: position.z },
+      distance,
+    })),
     visibleEntities: entities
       .slice(0, playerBodyLookSweepEntityLimit)
       .map(
@@ -1170,6 +1172,21 @@ function visibleBlockCandidates(
     candidates.sort((a, b) => a.distanceTo(origin) - b.distanceTo(origin));
     candidates.splice(blockCandidateLimit);
   } else {
+    // The generic block quota can be filled before visiting the neighbouring
+    // diagonal chunk. Reserve a small search for containers across that seam.
+    // The same view cone and occlusion checks below still apply.
+    const chests = findBlocksByName(bot, {
+      matchesName: (name) => name === "chest" || name === "trapped_chest",
+      maxDistance: 12,
+      count: 16,
+    });
+    if (chests.length >= 16) mayBeTruncated = true;
+    for (const position of chests) {
+      const key = blockPositionKey(position);
+      if (seenPositions.has(key)) continue;
+      seenPositions.add(key);
+      candidates.push(position);
+    }
     const nearbyDoorPositions = findBlocksByName(bot, {
       matchesName: isHandOperableDoor,
       maxDistance: nearbyDoorInteractionRange,

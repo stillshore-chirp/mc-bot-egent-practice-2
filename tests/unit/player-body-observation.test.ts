@@ -2,7 +2,10 @@ import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
 import { describe, expect, it } from "vitest";
-import { observePlayerBody } from "../../src/minecraft/player-body-observation.js";
+import {
+  observePlayerBody,
+  summarizeLookSweepView,
+} from "../../src/minecraft/player-body-observation.js";
 import type { Item } from "prismarine-item";
 
 interface FixtureEntity {
@@ -507,4 +510,46 @@ describe("open-window inventory observation", () => {
       expect.objectContaining({ name: "diamond", slot: 0 }),
     );
   });
+});
+
+it("retains a visible chest across a chunk corner when the general sample is full", () => {
+  const bot = makeObservationBot([], false);
+  const position = new Vec3(-1, 64, -6);
+  const block = (p: Vec3) => ({
+    name: p.equals(position) ? "chest" : "stone",
+    position: p,
+    stateId: 1,
+    boundingBox: "block",
+    getProperties: () => ({}),
+  });
+  const stone = Array.from(
+    { length: 12 },
+    (_, i) => new Vec3((i % 3) - 1, 64, -2 - Math.floor(i / 3)),
+  );
+  const sample = Array.from({ length: 192 }, (_, i) => stone[i % stone.length]);
+  Object.assign(bot, {
+    blockAt: (p: Vec3) =>
+      p.equals(position) || stone.some((b) => b.equals(p)) ? block(p) : null,
+    findBlocks: ({
+      matching,
+    }: {
+      matching: (b: ReturnType<typeof block>) => boolean;
+    }) =>
+      matching(block(new Vec3(0, 64, -2)))
+        ? sample
+        : matching(block(position))
+          ? [position]
+          : [],
+  });
+  const sweep = () =>
+    summarizeLookSweepView(
+      observePlayerBody(bot, undefined),
+      0,
+    ).visibleBlocks.map((b) => b.name);
+  expect(sweep()).toContain("chest");
+  bot.entity.yaw = Math.PI;
+  expect(sweep()).not.toContain("chest");
+  bot.entity.yaw = 0;
+  bot.canSeeBlock = (b) => !b.position.equals(position);
+  expect(sweep()).not.toContain("chest");
 });
