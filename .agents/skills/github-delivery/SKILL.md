@@ -17,4 +17,6 @@ GitHubのIssue、PR、review内容を作成・更新・調査する作業で、�
 
 ゲーム内actionの結果を説明する場合は、command受付やLLM応答だけを根拠にしません。実際に観測したMinecraft状態と、観測できていない範囲を分けて記します。[実環境調査Skill](../production-investigation/SKILL.md)と[evidence境界](../../../docs/ai-governance/03-evidence-and-completion-gates.md)を参照します。
 
+Botのゲーム内動作を検証した場合は、[観戦録画の掲載手順](../../../docs/ai-player-e2e.md#issueとprへの掲載)に沿って、関連するIssueとPRの両方に代表場面と照合結果を掲載します。
+
 Issue、PR、comment、artifactでの識別子・実データの扱いは[security-publication Skill](../security-publication/SKILL.md)を参照します。

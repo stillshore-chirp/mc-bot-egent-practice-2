@@ -100,6 +100,10 @@ def test_behavior_memory_e2e_guide_selects_product_gate() -> None:
         "docs/player-body.md",
         "docs/autonomous-player.md",
         "docs/ai-player-e2e.md",
+        "docs/observation-examples/circuit.webp",
+        "docs/observation-examples/return.webp",
+        "docs/observation-examples/supplies.webp",
+        "docs/observation-examples/workshop.webp",
     ),
 )
 def test_player_architecture_and_acceptance_docs_select_only_product_gate(
@@ -137,11 +141,19 @@ def test_workflow_change_selects_every_gate() -> None:
     assert all(result[gate] is True for gate in MODULE.GATES)
 
 
-def test_unknown_path_fails_closed_and_selects_diagnostics() -> None:
-    result = MODULE.classify_paths(["new-surface/contract.fixture"])
+@pytest.mark.parametrize(
+    "path",
+    (
+        "new-surface/contract.fixture",
+        "docs/observation-examples/other.webp",
+        "docs/observation-examples/session.ndjson",
+    ),
+)
+def test_unknown_path_fails_closed_and_selects_diagnostics(path: str) -> None:
+    result = MODULE.classify_paths([path])
 
     assert result["classification_ok"] is False
-    assert result["unknown_paths"] == ["new-surface/contract.fixture"]
+    assert result["unknown_paths"] == [path]
     assert all(result[gate] is True for gate in MODULE.GATES)
 
 

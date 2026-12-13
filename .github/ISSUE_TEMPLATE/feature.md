@@ -37,6 +37,7 @@ labels: enhancement
 
 ## 検証方針と影響
 
+<!-- Botの動作検証後は、代表場面の画像・短い動画と照合結果を追記。docs/ai-player-e2e.md「IssueとPRへの掲載」を参照。 -->
 - 検証:
 - 関連file、config、runtime、docs:
 - 外部状態への影響:
