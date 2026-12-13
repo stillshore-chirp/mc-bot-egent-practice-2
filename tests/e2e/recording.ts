@@ -31,6 +31,9 @@ interface Cell {
   y: number;
   z: number;
   name: string;
+  open?: boolean;
+  powered?: boolean;
+  north?: boolean;
 }
 
 function inFixture({ x, y, z }: Vec3): boolean {
@@ -121,18 +124,46 @@ export async function startRecording(
     file = fd;
     process.stderr.write(`Observation: ${path}\n`);
     const changes: Cell[] = [];
-    function record({ x, y, z }: Vec3, name: string) {
-      changes.push({ x, y, z, name });
+    const controls = new Set([
+      "oak_door",
+      "iron_door",
+      "stone_pressure_plate",
+      "stone_button",
+      "lever",
+      "redstone_wire",
+    ]);
+    function record(block: NonNullable<ReturnType<typeof viewer.blockAt>>) {
+      const {
+        position: { x, y, z },
+        name,
+      } = block;
+      const cell: Cell = { x, y, z, name };
+      if (controls.has(name)) {
+        const props = block.getProperties();
+        if (name.endsWith("_door")) {
+          cell.open = String(props.open) === "true";
+          cell.north = props.facing === "north";
+        }
+        cell.powered =
+          name === "redstone_wire"
+            ? Number(props.power) > 0
+            : String(props.powered) === "true";
+      }
+      changes.push(cell);
     }
-    for (let x = -16; x <= 16; x++)
+    for (let x = -16; x <= (scenario === "route-return" ? 36 : 16); x++)
       for (let z = -16; z <= 16; z++)
         for (let y = 66; y <= 77; y++) {
           const block = viewer.blockAt(new Vec3(x, y, z), false);
-          if (block && block.name !== "air") record(block.position, block.name);
+          if (block && block.name !== "air") record(block);
         }
     viewer.on("blockUpdate", (before, after) => {
-      if (before?.name !== after.name && inFixture(after.position))
-        record(after.position, after.name);
+      if (
+        inFixture(after.position) &&
+        (before?.name !== after.name ||
+          (controls.has(after.name) && before.stateId !== after.stateId))
+      )
+        record(after);
     });
     let swing = false;
     viewer.on("entitySwingArm", (entity) => {
@@ -196,6 +227,9 @@ export async function startRecording(
             chest: chest(),
             journey: trial && {
               stage: trial.milestones.at(-1)?.stage ?? "preparing",
+              task: trial.route?.config.task,
+              crossed: trial.route?.passages.filter((p) => p.crossed).length,
+              failure: trial.failure,
               damaged: trial.damaged,
               placements: trial.placesAfterResponse,
               mob: mob && { x: mob.x, y: mob.y, z: mob.z },

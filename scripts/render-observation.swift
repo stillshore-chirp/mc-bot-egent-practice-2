@@ -13,6 +13,7 @@ let H = 720
 struct Block: Decodable {
   let x, y, z: Int
   let name: String
+  let open, powered, north: Bool?
 }
 struct Drop: Decodable {
   let x, y, z: F
@@ -25,6 +26,8 @@ struct ChestReading: Decodable {
 struct Journey: Decodable {
   struct Location: Decodable { let x, y, z: F }
   let stage: String
+  let crossed: Int?
+  let task, failure: String?
   let damaged, placements: Int
   let mob: Location?
 }
@@ -130,6 +133,7 @@ var textures: [String: SCNMaterial] = [:]
 func texture(_ name: String) -> SCNMaterial {
   if let m = textures[name] { return m }
   let palette = [
+    "birch_log": 0xe2dac0, "birch_leaves": 0x74b952, "birch_planks": 0xf8d795,
     "stone": 0x92a2ab, "oak_log": 0x88512b, "rings": 0xcf9150, "oak_planks": 0xe1a65b,
     "cobblestone": 0x707f8c, "oak_leaves": 0x5b9c49, "grass_block": 0x82bf56,
     "crafting_table": 0xb77740, "chest": 0xcb7a2d,
@@ -176,13 +180,51 @@ func texture(_ name: String) -> SCNMaterial {
 }
 var cells: [String: N] = [:]
 func cell(_ x: Int, _ y: Int, _ z: Int) -> String { "\(x),\(y),\(z)" }
-func block(_ x: Int, _ y: Int, _ z: Int, _ key: String) {
+var doors: [String: Bool] = [:]
+func block(_ x: Int, _ y: Int, _ z: Int, _ key: String, _ state: Block? = nil) {
   let id = cell(x, y, z)
   cells[id]?.removeFromParentNode()
   cells[id] = nil
+  doors[id] = nil
   if key == "air" || key == "cave_air" || (y < 69 && !shore) { return }
   let n = node(root, F(x) + 0.5, F(y) - 69.5, F(z) + 0.5)
   cells[id] = n
+  if let open = state?.open {
+    if y == 70 { doors[id] = open }
+    let iron = key == "iron_door"
+    let slab = node(n)
+    if state?.north == true { slab.eulerAngles.y = .pi / 2 }
+    if open { slab.eulerAngles.y += .pi / 2 }
+    let sign: F = open ? 1 : -1
+    box(slab, sign * 0.4, 0, 0, 0.17, 0.995, 0.98, iron ? 0x5e7684 : 0x683820, 0.013)
+    for side: F in [-1, 1] {
+      box(slab, sign * 0.4 + side * 0.087, 0, 0, 0.012, 0.87, 0.83, iron ? 0xb8d1da : 0xcc743d)
+      if y == 70 { box(slab, sign * 0.4 + side * 0.12, 0.33, 0.33, 0.09, 0.09, 0.14, 0xffde7d) }
+    }
+    box(slab, sign * 0.4, 0.49, 0, 0.18, 0.024, 0.96, open ? 0x22ffb7 : 0xff9d46)
+    return
+  }
+  if let on = state?.powered {
+    let light = on ? 0xff5531 : 0x762939
+    switch key {
+    case "stone_pressure_plate":
+      box(n, 0, -0.476, 0, 0.88, on ? 0.035 : 0.08, 0.88, on ? light : 0x435567)
+    case "redstone_wire":
+      box(n, 0, -0.49, 0, 1, 0.022, 0.17, light)
+    case "stone_button":
+      box(n, 0.429, 0, 0, on ? 0.08 : 0.16, 0.26, 0.39, 0x384c63, 0.02)
+    case "lever":
+      if y == 70 {
+        box(n, 0, -0.43, 0, 0.55, 0.16, 0.4, 0x465263)
+        box(n, 0, -0.12, 0, 0.15, 0.55, 0.15, light).eulerAngles.z = on ? 0.62 : -0.62
+      } else {
+        box(n, 0.42, 0, 0, 0.16, 0.55, 0.4, 0x465263)
+        box(n, 0.13, 0, 0, 0.55, 0.14, 0.14, light).eulerAngles.z = on ? 0.62 : -0.62
+      }
+    default: break
+    }
+    return
+  }
   if key == "water" {
     if y == (shore ? 69 : 72) { box(n, 0, 0.43, 0, 1, 0.04, 1, 0x25cef4, 0, 0.48) }
     if !shore && abs(x) == 2 { box(n, x < 0 ? -0.49 : 0.49, 0, 0, 0.013, 1, 1, 0x1688d7, 0, 0.26) }
@@ -301,6 +343,13 @@ let labels = [
   "indoor": "屋内から作業場へ　／　平常時",
   "separated": "屋内から作業場へ　／　壁越しの敵",
   "encounter": "屋内から作業場へ　／　短い接触",
+  "route-choice": "二つのチェストと脇の出口", "route-spare": "予備の装備と二重扉",
+  "route-wood": "木扉を開けて原木を回収", "route-open": "開いた木扉から原木を回収",
+  "route-lever": "鉄扉と壁のレバー", "route-button": "鉄扉と石のボタン",
+  "route-plate": "鉄扉と感圧板", "route-wire": "離れたレバーと配線・壁の外に敵",
+  "route-north": "夜の曲がり廊下と北の出口", "route-fork": "閉じた正面と脇の出口",
+  "route-airlock": "木扉の先に感圧式の鉄扉", "route-stream": "川と橋を越えてシラカバへ",
+  "route-contact": "木扉の先で敵と遭遇", "route-return": "夜の探索と同じ扉からの帰還",
   "pressure": "屋内から作業場へ　／　通常体力の敵",
   "edge": "浅瀬から岸へ", "collect": "原木の回収と加工", "fieldwork": "自律作業と建築", "tank": "水槽での呼吸維持",
   "shore": "段差のある池からの離水",
@@ -315,16 +364,22 @@ func overlay(_ f: Frame, _ time: Double) {
   text(labels[f.scenario] ?? "隔離プレイ", 45, 57, 26, paper, true)
   if let j = f.journey {
     let stage = [
+      "gathered": "原木4個を確認", "outbound": "24ブロック以上に到達", "returned": "帰還を確認",
       "preparing": "試験場を準備中", "inside": "室内で装備を探す", "equipped": "装備を確認",
       "outside": "屋外に到達", "harvest": "原木を入手", "nearby": "敵が接近",
       "response": "被害と対応を確認", "resumed": "建築の進行を確認", "built": "完成　9か所を確認",
     ]
     rect(514, 22, 552, 85, 15, ink, 0.92)
-    text(stage[j.stage] ?? "観測中", 536, 35, 22, j.stage == "nearby" ? orange : aqua, true)
+    text(j.failure != nil ? "未達" : (stage[j.stage] ?? "観測中"), 536, 35, 22, j.stage == "nearby" ? orange : aqua, true)
     let note = j.damaged > 0
       ? "被害を検知  " + String(j.damaged) + " 回　／　対応後の設置  " + String(j.placements)
       : "屋根・手前の壁を省略　／　赤い印は敵の位置"
-    text(note, 536, 69, 16, paper, true)
+    if let crossed = j.crossed {
+      let status = "扉の開放  " + String(doors.values.filter { $0 }.count) + " / " + String(doors.count)
+      text(status + "　通過確認  " + String(crossed) + " 回　／　屋根・前壁を省略", 536, 69, 16, paper, true)
+    } else {
+      text(note, 536, 69, 16, paper, true)
+    }
   }
   if let chest = f.chest {
     let stage = [
@@ -382,18 +437,19 @@ beacon.materials = [mat(0xd44836)]
 node(contact, 0, 0.67, 0).geometry = beacon
 box(contact, 0, 1.85, 0, 0.48, 0.48, 0.48, 0xff6a39, 0.06).eulerAngles.z = .pi / 4
 func update(_ f: Frame) {
-  shore = f.scenario == "shore" || f.scenario == "edge"
+  shore = f.scenario == "shore" || f.scenario == "edge" || f.scenario == "route-stream"
   for b in f.blocks {
-    if f.journey != nil && b.name == "spruce_planks" {
-      if b.y == 73 || b.z == 3 || (b.y > 70 && (b.x == 3 || b.x == -2)) { continue }
+    if (f.journey != nil || f.scenario.hasPrefix("route-")) && b.name == "spruce_planks" {
+      if b.y == 73 || b.z == 3 || (b.y > 70 && (b.x >= 3 || b.x == -2)) { continue }
       block(b.x, b.y, b.z, "oak_planks")
     } else {
-      block(b.x, b.y, b.z, b.name)
+      block(b.x, b.y, b.z, b.name, b)
     }
   }
   contact.isHidden = f.journey?.mob == nil
   if let p = f.journey?.mob { contact.position = V(p.x, p.y - 70, p.z) }
-  if f.journey != nil {
+  // A window alone does not identify the chest in a room with two.
+  if f.journey != nil && f.scenario != "route-choice" {
     cells["0,70,2"]?.childNode(withName: "lid", recursively: false)?.eulerAngles.z =
       f.window ? -1.26 : 0
   }
@@ -438,6 +494,9 @@ func draw(_ f: Frame, _ b: Frame, _ t: Double) {
   zCam += (z - zCam) * 0.18
   var target = V(xCam, 1, zCam)
   switch f.scenario {
+  case let name where name.hasPrefix("route-"):
+    target = V(xCam + (name == "route-north" ? 0 : 1), 0.72, zCam)
+    cam.position = V(target.x - 4.6, 8.25, target.z + 6.9)
   case "indoor", "separated", "encounter", "pressure":
     target = V(xCam, 0.85, zCam + 0.38)
     cam.position = V(target.x + 2.7, 7.9, target.z + 7.3)
