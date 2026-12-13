@@ -515,8 +515,9 @@ describe("open-window inventory observation", () => {
 it("retains a visible chest across a chunk corner when the general sample is full", () => {
   const bot = makeObservationBot([], false);
   const position = new Vec3(-1, 64, -6);
+  const other = new Vec3(0, 64, 2);
   const block = (p: Vec3) => ({
-    name: p.equals(position) ? "chest" : "stone",
+    name: p.equals(position) || p.equals(other) ? "chest" : "stone",
     position: p,
     stateId: 1,
     boundingBox: "block",
@@ -526,10 +527,15 @@ it("retains a visible chest across a chunk corner when the general sample is ful
     { length: 12 },
     (_, i) => new Vec3((i % 3) - 1, 64, -2 - Math.floor(i / 3)),
   );
-  const sample = Array.from({ length: 192 }, (_, i) => stone[i % stone.length]);
+  const sample = [
+    other,
+    ...Array.from({ length: 191 }, (_, i) => stone[i % stone.length]),
+  ];
   Object.assign(bot, {
     blockAt: (p: Vec3) =>
-      p.equals(position) || stone.some((b) => b.equals(p)) ? block(p) : null,
+      p.equals(position) || p.equals(other) || stone.some((b) => b.equals(p))
+        ? block(p)
+        : null,
     findBlocks: ({
       matching,
     }: {
@@ -538,7 +544,7 @@ it("retains a visible chest across a chunk corner when the general sample is ful
       matching(block(new Vec3(0, 64, -2)))
         ? sample
         : matching(block(position))
-          ? [position]
+          ? [other, position]
           : [],
   });
   const sweep = () =>
@@ -547,7 +553,7 @@ it("retains a visible chest across a chunk corner when the general sample is ful
       0,
     ).visibleBlocks.map((b) => b.name);
   expect(sweep()).toContain("chest");
-  bot.entity.yaw = Math.PI;
+  bot.entity.yaw = Math.PI / 2;
   expect(sweep()).not.toContain("chest");
   bot.entity.yaw = 0;
   bot.canSeeBlock = (b) => !b.position.equals(position);

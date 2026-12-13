@@ -1172,21 +1172,6 @@ function visibleBlockCandidates(
     candidates.sort((a, b) => a.distanceTo(origin) - b.distanceTo(origin));
     candidates.splice(blockCandidateLimit);
   } else {
-    // The generic block quota can be filled before visiting the neighbouring
-    // diagonal chunk. Reserve a small search for containers across that seam.
-    // The same view cone and occlusion checks below still apply.
-    const chests = findBlocksByName(bot, {
-      matchesName: (name) => name === "chest" || name === "trapped_chest",
-      maxDistance: 12,
-      count: 16,
-    });
-    if (chests.length >= 16) mayBeTruncated = true;
-    for (const position of chests) {
-      const key = blockPositionKey(position);
-      if (seenPositions.has(key)) continue;
-      seenPositions.add(key);
-      candidates.push(position);
-    }
     const nearbyDoorPositions = findBlocksByName(bot, {
       matchesName: isHandOperableDoor,
       maxDistance: nearbyDoorInteractionRange,
@@ -1227,9 +1212,19 @@ function visibleBlockCandidates(
       if (searchResults.length < blockCandidateLimit) break;
 
       if (nameCounts.size === 0) break;
-      // Every name in this saturated batch already has sampled candidates.
-      // Search the remaining kinds before using another bounded pass.
-      for (const name of nameCounts.keys()) excludedNames.add(name);
+      // A dense chunk can fill the first pass before the adjacent diagonal
+      // chunk is visited. Keep sparse containers in the next pass while
+      // excluding the common floor and wall types. Deduplication, the
+      // original pass budget, view cone and occlusion checks still apply.
+      for (const [name, count] of nameCounts) {
+        if (
+          pass === 0 &&
+          count < 16 &&
+          (name === "chest" || name === "trapped_chest")
+        )
+          continue;
+        excludedNames.add(name);
+      }
     }
   }
   const blocks: BodyVisibleBlock[] = [];
