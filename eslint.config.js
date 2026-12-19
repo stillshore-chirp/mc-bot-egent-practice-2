@@ -43,4 +43,8 @@ export default defineConfig(
       ],
     },
   },
+  {
+    ...tseslint.configs.disableTypeChecked,
+    files: ["scripts/review-dashboard.mjs"],
+  },
 );

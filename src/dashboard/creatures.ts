@@ -36,7 +36,7 @@ const mounts = {
 const people = {
   player: [0xf0b688, 0x9774e0, 0x354270],
   mannequin: [0xdba476, 0x529bb8, 0x385c73],
-  villager: [0xc18456, 0x8f5132, 0x4f362a],
+  villager: [0xc18456, 0x236e74, 0xdb983e],
   wandering_trader: [0xad7951, 0x3554ae, 0xe3b237],
   witch: [0x93a17a, 0x733f8f, 0x291b3e],
   pillager: [0x8c948f, 0x723344, 0x432f31],
@@ -44,7 +44,7 @@ const people = {
   evoker: [0x919a94, 0x333143, 0xf2b544],
   illusioner: [0x9997a5, 0x415192, 0x947844],
   zombie_villager: [0x6a9b54, 0x814832, 0x553e38],
-  zombie: [0x739853, 0x388d8b, 0x42416e],
+  zombie: [0x93af79, 0x883f43, 0x443741],
   husk: [0xa08c61, 0x826e4a, 0x44382c],
   drowned: [0x488883, 0x28616b, 0x1d404a],
   giant: [0x608241, 0x379b8a, 0x413a73],
@@ -251,7 +251,9 @@ function makeCreature(name, detail) {
       if (village || ill) {
         add(0, 10, 0, 10, 9, 7, coat);
         fine(0, 14, 0, 10, 1.7, 7, trim);
-        add(0, 16, -4, 13, 4, 4, trim);
+        // A field satchel and a side clasp instead of folded arms.
+        add(2, 15, -4, 7, 6, 3, trim);
+        fine(2, 16, -5.7, 2, 2, 1, ivory);
         if (detail) pair(5, 18, -2, 3.5, 7, 5, coat);
       } else if (zombie) pair(6, 19, -5, 3, 3.5, 13, skin);
       else
@@ -274,8 +276,11 @@ function makeCreature(name, detail) {
         skeleton ? 2 : 1.5,
       );
       if (village || ill || golem) {
-        if (name !== "warden") add(0, 23.3, z - 1, 2.4, 4.8, 2.4, skin);
-        fine(0, 27, z, 7.2, 1, 1, dark);
+        if (name === "villager") {
+          add(0, 29, 0, 13, 1.5, 11, trim);
+          add(-1, 31, 0, 7, 3, 7, coat);
+        }
+        if (name !== "warden") fine(0, 22, z, 7, 2, 2, trim);
       }
       if (skeleton) {
         for (const y of [13, 16, 19]) fine(0, y, -2.65, 7.2, 1, 1, trim);
@@ -306,14 +311,20 @@ function makeCreature(name, detail) {
         add(9, 24, -7, 5, 5, 2, 0xb8cad5);
       }
       if (name === "evoker") fine(0, 18, -3, 3, 8, 1, trim);
-      if (name === "iron_golem") fine(-4, 17, -4.5, 2, 9, 1, trim);
+      if (name === "iron_golem") {
+        pair(10, 22, 0, 7, 4, 8, 0x547c80);
+        fine(0, 17, -4.5, 5, 5, 1, 0xdc8e45);
+      }
+      if (zombie) fine(-3, 18, -3, 3, 5, 1, ivory);
       if (name === "copper_golem") {
         add(0, 31, 0, 2, 5, 2, trim);
         add(0, 34, 0, 4, 2, 4, skin);
       }
       if (name === "warden") {
-        pair(7, 27, -1, 3, 9, 3, trim);
-        for (const y of [14, 17, 20]) fine(0, y, -4.6, 11, 1, 1, trim);
+        pair(9, 24, 0, 7, 5, 9, 0x506b89);
+        add(0, 30, 0, 2, 6, 6, trim);
+        fine(0, 17, -5, 7, 7, 2, 0x54768a);
+        fine(0, 17, -6, 3, 5, 1, trim);
       }
       if (name === "creaking") {
         add(3, 30, 0, 3, 9, 4, coat);
@@ -416,15 +427,25 @@ function makeCreature(name, detail) {
         if (detail) pair(11, 2, z, 1.7, 5, 1.7, c);
       }
   } else if (/^(ghast|happy_ghast|squid|glow_squid)$/.test(name)) {
-    const ghost = name.includes("ghast"),
-      c = ghost ? 0xf6f5ec : name === "glow_squid" ? 0x38ddca : 0x385478;
-    unit = ghost ? 3 : 1;
-    add(0, 12, 0, ghost ? 18 : 11, 13, ghost ? 18 : 11, c);
-    eyes(ghost ? 4 : 2.7, 12, ghost ? -9 : -5.5, ink, 2);
-    if (ghost) fine(0, 9, -9, 4, name === "ghast" ? 3 : 1, 1, ink);
-    for (const x of [-4, 0, 4])
-      for (const z of detail ? [-4, 4] : [0])
-        add(x, 4, z, 2.1, x === 0 ? 8 : 6, 2.1, c);
+    if (name.includes("ghast")) {
+      // Buoyant bell with a brass rim, pilot light and trailing ribbons.
+      const rim = name === "ghast" ? 0xb95642 : 0x368e99;
+      unit = 3;
+      add(0, 12, 0, 17, 7, 14, ivory);
+      add(0, 17, 0, 11, 4, 10, 0xadcdd7);
+      add(0, 9, 0, 19, 2, 16, rim);
+      add(0, 13, -7, 9, 4, 1, ink);
+      fine(0, 13, -8, 3, 3, 1, 0xffc25a);
+      pair(6, 5, 1, 2, 7, 3, 0x91becf);
+      fine(0, 4, 3, 3, 8, 2, rim);
+    } else {
+      const c=name === "glow_squid" ? 0x38ddca : 0x385478;
+      add(0, 12, 0, 11, 13, 11, c);
+      eyes(2.7, 12, -5.5, ink, 2);
+      for (const x of [-4, 0, 4])
+        for (const z of detail ? [-4, 4] : [0])
+          add(x, 4, z, 2.1, x === 0 ? 8 : 6, 2.1, c);
+    }
   } else if (name === "guardian" || name === "elder_guardian") {
     const c = name === "guardian" ? 0x489184 : 0xaaa49b;
     unit = name === "guardian" ? 1 : 2.1;
@@ -455,7 +476,10 @@ function makeCreature(name, detail) {
       name
     ];
     add(0, 4, 0, 15, 8, 15, c);
-    add(0, 12, 0, 15, 7, 15, c);
+    const shell = name === "shulker";
+    add(0, shell ? 14 : 11, 0, shell ? 17 : 11, 6, shell ? 17 : 11, c);
+    if (shell) add(0, 9, 0, 8, 5, 9, ivory);
+    if (name === "magma_cube") add(0, 4, 0, 16, 1, 16, 0xff8434);
     fine(
       0,
       8,
@@ -465,46 +489,58 @@ function makeCreature(name, detail) {
       14,
       name === "magma_cube" ? 0xff7722 : name === "slime" ? 0x5eac42 : 0xf2cb8a,
     );
-    eyes(3.5, 10, -7.5, name === "magma_cube" ? 0xffce35 : ink, 2.4);
+    eyes(2.5, shell ? 9 : 11, shell ? -4.5 : -5.5, name === "magma_cube" ? 0xffce35 : ink, 2.4);
   } else if (name === "blaze" || name === "breeze" || name === "wither") {
     const c =
       name === "blaze" ? 0xf9b133 : name === "breeze" ? 0x7397d8 : 0x35303e;
     add(0, 19, 0, 10, 10, 10, c);
     eyes(2.6, 19, -5, ivory);
     if (name === "wither") {
-      pair(12, 17, 0, 9, 9, 9, c);
-      add(0, 13, 0, 22, 4, 4, c);
-      add(0, 8, 0, 5, 16, 5, c);
+      pair(10, 13, 0, 7, 8, 7, 0x655779);
+      pair(10, 13, -4, 4, 2, 1, 0xf8a167);
+      add(0, 11, 0, 16, 5, 6, c);
+      add(0, 6, 0, 4, 9, 4, 0x937bab);
     } else if (name === "breeze") {
       for (let j = 0; j < 3; j++)
         add(0, 3 + 4 * j, 0, 6 + j * 4, 3, 6 + j * 4, 0xc4ddf5);
-    } else
-      for (let j = 0; j < (detail ? 8 : 4); j++)
+    } else {
+      add(0, 11, 0, 5, 10, 5, 0xb84625);
+      for (let j = 0; j < (detail ? 6 : 4); j++)
         add(
           8 * Math.cos(j * 2.4),
-          6 + j * 1.6,
+          7 + j * 1.7,
           8 * Math.sin(j * 2.4),
-          2,
-          10,
-          2,
-          c,
+          4,
+          4,
+          4,
+          j % 2 ? ivory : c,
         );
+    }
   } else if (name === "strider") {
     pair(4, 6, 0, 3, 12, 3, 0x594659);
     add(0, 17, 0, 14, 12, 14, 0xbb4c43);
     eyes(4, 18, -7);
     pair(8, 17, 0, 3, 2, 9, ivory);
   } else if (name === "enderman" || name === "creeper") {
-    const tall = name === "enderman",
-      c = tall ? 0x312d43 : 0x649b57;
-    if (tall) {
-      pair(2.6, 11, 0, 2.4, 22, 2.4, c);
-      pair(6, 25, 0, 2.3, 22, 2.3, c);
-    } else legs(2.4, 4, 6, 4, 0x38664b);
-    add(0, tall ? 29 : 13, 0, 8, 15, 6, c);
-    add(0, tall ? 41 : 23, 0, 10, 9, 9, c);
-    eyes(2.6, tall ? 41 : 24, -4.6, tall ? 0xe279fe : ink, 2);
-    if (!tall) fine(0, 13, -3, 4, 9, 1, 0x92bc64);
+    if (name === "enderman") {
+      // A split mantle, single luminous slit and offset scarf.
+      pair(3, 11, 0, 2, 22, 3, 0x303057);
+      add(0, 26, 0, 10, 17, 6, 0x483969);
+      pair(6, 23, 1, 3, 23, 4, 0x302849);
+      add(0, 39, 0, 7, 11, 7, 0x262440);
+      add(0, 34, 0, 15, 4, 8, 0x96619c);
+      fine(4, 28, -4, 3, 11, 1, 0xcf7682);
+      add(0, 40, -3.6, 1.7, 6, 1, 0xffcb78);
+    } else {
+      // Low four-footed seed pod. The bright cap points up even at map scale.
+      legs(4, 4, 6, 3.5, 0x305554);
+      add(0, 10, 0, 11, 11, 10, 0x388369);
+      add(0, 17, 0, 13, 4, 12, 0x89b84c);
+      add(0, 21, 0, 7, 5, 7, 0xb8dc70);
+      add(0, 25, 0, 2, 4, 2, 0xe68833);
+      add(0, 14, -5.5, 7, 4, 2, ink);
+      fine(0, 14, -6.5, 3, 3, 1, 0xffcd55);
+    }
   } else {
     // Unknown future species remain visible with a neutral, compact marker.
     return null;

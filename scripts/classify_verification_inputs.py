@@ -62,6 +62,9 @@ RETIRED_DASHBOARD_PATTERNS = (
 )
 
 PRODUCT_PATTERNS = (
+    "NOTICE.md",
+    "scripts/review-dashboard.mjs",
+    "docs/observation-examples/view-sentries.png",
     ".npmrc",
     ".nvmrc",
     "src/**",
