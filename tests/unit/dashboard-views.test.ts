@@ -30,13 +30,13 @@ it("keeps the expanded footprint cheap, signed and selectable from high above", 
   survey.watch(bot as unknown as Bot);
   const parts = survey.volume();
   expect(parts).toHaveLength(1225);
-  expect(reads).toBe(1225 * 16 * 16 * 18);
+  expect(reads).toBe(1225 * 16 * 16 * 54);
   expect(parts.filter((p) => p.stride === 1)).toHaveLength(1225);
   expect(survey.volume()[0]).toBe(parts[0]);
-  expect(reads).toBe(1225 * 16 * 16 * 18);
+  expect(reads).toBe(1225 * 16 * 16 * 54);
   events.emit("blockUpdate", null, { position: new Vec3(-269, 64, 1) });
   const refreshed = survey.volume();
-  expect(reads).toBe(1226 * 16 * 16 * 18);
+  expect(reads).toBe(1226 * 16 * 16 * 54);
   expect(
     refreshed.filter((tile, i) => tile !== parts[i]).map((tile) => tile.x),
   ).toEqual([-272]);
@@ -74,6 +74,87 @@ it("keeps the expanded footprint cheap, signed and selectable from high above", 
     true,
   ]);
 });
+it("keeps a zoomed orthographic camera above raised blocks and picks through cuts", () => {
+  const runs = (height: number) =>
+    Buffer.from(new Uint16Array([height * 64, 2]).buffer).toString("base64");
+  const slab = {
+    x: 0,
+    z: 0,
+    y: 46,
+    side: 8,
+    rle: true,
+    palette: [null, "air", "stone"],
+  };
+  const result = new Script(
+    perspective +
+      `
+    const w=blockScene([current]), old=blockScene([legacy],{});
+    const cam=cameraPose({mode:"high",turn:0,tilt:0,zoom:.35,cut:null},{position:{x:4,y:64,z:4}},w,1);
+    const aim=(x,y,z,cut)=>{
+      const p=projectView(cam,x,y,z);
+      return pickBlock({...cam,cut},w,p[0],p[1],90)?.y;
+    };
+    const peak={...cam,eye:[4,120,4],above:[0,0,-1],forward:[0,-1,0]};
+    [w.floor,w.ceiling,old.ceiling,cam.eye[1]>w.ceiling,aim(4,100,4,Infinity),aim(4,60,4,59),
+    w.mesh(59,90,cam.anchor,peak).groups.length,w.at(0,45,0),w.at(0,100,0)]
+  `,
+  ).runInNewContext({
+    current: { ...slab, height: 54, data: runs(54) },
+    legacy: { ...slab, data: runs(18) },
+    atob,
+    layerModes: "0000000",
+    tint: () => "#888888",
+  });
+  expect(result).toEqual([46, 100, 64, true, 99, 59, 1, null, null]);
+});
+
+it("preserves model revisions and map cuts without replacing recorded slabs", () => {
+  const stairs = registry.blocksByName.oak_stairs!;
+  let state = stairs.defaultState;
+  const column = {
+    getBlockStateId: (p: Vec3) =>
+      p.y === 70 && p.x === 1 && p.z === 1 ? state : 0,
+    getBlockType: (p: Vec3) =>
+      p.y === 70 && p.x === 1 && p.z === 1 ? stairs.id : 0,
+  };
+  const bot = {
+    registry,
+    on: () => {},
+    game: { minY: -64, height: 384, dimension: "overworld" },
+    entity: { position },
+    world: {
+      getColumnAt: (p: Vec3) =>
+        p.x >= 0 && p.x < 16 && p.z >= 0 && p.z < 16 ? column : undefined,
+    },
+  } as unknown as Bot;
+  const survey = new Survey(() => bot, "test");
+  survey.watch(bot);
+  const original = survey.volume()[0];
+  function get(cut: number, rev = "") {
+    const result = survey.terrain(
+      new URLSearchParams({
+        x: "0",
+        z: "0",
+        cut: String(cut),
+        detail: "1",
+        rev,
+      }),
+    );
+    if (!result || !("columns" in result)) throw Error();
+    return result;
+  }
+  const t = get(6);
+  expect(t.slab).toMatchObject({ height: 54, y: 18, models: original?.models });
+  expect(t.slab?.models[2]?.boxes?.length).toBeGreaterThan(1);
+  expect(get(0).slab?.palette).not.toContain("oak_stairs");
+  expect(survey.volume()[0]).toBe(original);
+  state = stairs.minStateId;
+  expect(get(6, t.rev).rev).not.toBe(t.rev);
+  expect(
+    survey.terrain(new URLSearchParams("x=1&z=0&cut=6&detail=1")),
+  ).toBeNull();
+});
+
 it("includes every registered creature and preserves transient targets without player information", () => {
   const mobs = registry.entitiesArray.filter(
     (e) => !["other", "projectile", "player"].includes(e.type),

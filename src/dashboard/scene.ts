@@ -15,6 +15,14 @@ let rotation = 0,
   shown = null,
   mapCycle = 0,
   viewKey = "";
+// Keep map tiles separate from the replay/live scene: their Y cuts,
+ // revisions and lifetimes differ, but they share all material and mesh code.
+const mapCache = {};
+let mapBase, drawMap, mapWorld, mapPose, mapRange, mapLight;
+function clearTerrain(){
+  terrain.clear();
+  mapCache.tiles = mapWorld = mapPose = null;
+}
 const layerControls = [...document.querySelectorAll("#layerPanel select")];
 const layerKey = "companion.layers.v1." + (popup?.[1] || "desk");
 let layerModes = "";
@@ -44,7 +52,7 @@ const mapObserver=new IntersectionObserver(entries=>{
   mapVisible=next;
   mapCycle++;
   targets.length=0;
-  terrain.clear();
+  clearTerrain();
   dirty=true;
   setText("coverage","再取得中");
   if(next&&!tilePending){clearTimeout(tileTimer);void tileLoop();}
@@ -61,22 +69,31 @@ function visible() {
 }
 function resetScene() {
   mapCycle++;
-  terrain.clear();
+  clearTerrain();
   trail.length = 0;
   focus = null;
   dirty = true;
   shown = null;
   viewKey = "";
 }
+function terrainPose(){
+  const top=val("camera")==="top", aspect=canvas.width/canvas.height;
+  function basis(x,y,z){
+    const [u,v]=rotate(x,z,-rotation), n=Math.hypot(x,y,z);
+    return [u/n,y/n,v/n];
+  }
+  const right=top?basis(1,0,0):basis(1,0,-1);
+  const above=top?basis(0,0,-1):basis(-1,2,-1);
+  const forward=top?basis(0,-1,0):basis(-1,-1,-1);
+  const anchor=[focus.x,focus.y,focus.z];
+  // Anamorphic scale preserves the map's 2:1 diamonds and existing drag units.
+  return {right,above,forward,anchor,eye:anchor.map((v,i)=>v-480*forward[i]),
+    aspect:top?aspect:aspect*Math.sqrt(3)/2,
+    ortho:canvas.height/(2*scale*(top?1:Math.sqrt(1.5))),focal:1,cut:Infinity};
+}
 function project(p) {
-  const [x, z] = rotate(p.x - focus.x, p.z - focus.z);
-  const top = val("camera") === "top";
-  return top
-    ? [canvas.width / 2 + x * scale, canvas.height / 2 + z * scale]
-    : [
-        canvas.width / 2 + (x - z) * scale,
-        canvas.height / 2 + ((x + z) * 0.5 - (p.y - focus.y)) * scale,
-      ];
+  const [x,y]=projectView(mapPose,p.x,p.y,p.z);
+  return [(1+x)*canvas.width/2,(1-y)*canvas.height/2];
 }
 function rotate(x, z, q = rotation) {
   return [
@@ -117,28 +134,18 @@ function poly(g, points, fill, stroke) {
     g.stroke();
   }
 }
-function drawTile(p, color, depth, ghost, old = false, faded = false) {
+function drawGhost(p, color) {
   const [x, y] = project({ x: p.x + 0.5, y: p.y + 1, z: p.z + 0.5 }),
     d = scale;
   if (
     x < -d ||
     x > canvas.width + d ||
-    y < -depth * d - d ||
+    y < -2*d ||
     y > canvas.height + d
   )
     return;
   const top = val("camera") === "top",
     h = d / 2;
-  // At overview scale a whole block is only one or two pixels wide.
-  // Keep its exact selection target, without rasterizing five tiny polygons.
-  if (d < 3 && !ghost) {
-    brush.globalAlpha = (old ? 0.36 : 1) * (faded ? 0.32 : 1);
-    brush.fillStyle = color;
-    brush.fillRect(x - (top ? h : d), y - h, top ? d : 2*d, top ? d : d*(depth+1));
-    brush.globalAlpha = 1;
-    targets.push({ x, y, p, ghost, top });
-    return;
-  }
   const corners = top
     ? [
         [x - h, y - h],
@@ -153,9 +160,9 @@ function drawTile(p, color, depth, ghost, old = false, faded = false) {
         [x - d, y],
       ];
   const g = brush;
-  g.globalAlpha = ghost ? 0.68 : (old ? 0.36 : 1) * (faded ? 0.32 : 1);
+  g.globalAlpha = 0.68;
   if (!top) {
-    const down = ([u, v]) => [u, v + d * depth];
+    const down = ([u, v]) => [u, v + d];
     for (const side of [1, 2]) {
       const a = corners[side],
         b = corners[side + 1],
@@ -164,91 +171,51 @@ function drawTile(p, color, depth, ghost, old = false, faded = false) {
       poly(g, wall, side === 1 ? "#04131b88" : "#071a2450");
     }
   }
-  poly(g, corners, color, ghost ? "#a9ffed" : d > 10 ? "#101f2930" : color);
+  poly(g, corners, color, "#a9ffed");
   g.globalAlpha = 1;
-  targets.push({ x, y, p, ghost, top });
+  targets.push({ x, y, p, ghost:true, top });
 }
 function rebuild() {
   dirty = false;
   targets.length = 0;
   surface.width = canvas.width;
   surface.height = canvas.height;
-  brush.fillStyle = "#0b151d";
-  brush.fillRect(0, 0, canvas.width, canvas.height);
-  brush.fillStyle = "#31434a";
-  for (let x = 10; x < canvas.width; x += 22)
-    for (let y = 10; y < canvas.height; y += 22) brush.fillRect(x, y, 1, 1);
-  const visibleCells = [],
-    levels = new Map(),
-    types = new Map(),
-    openings = new Map(),
-    r = Number(val("radius")),
-    top = val("camera")==="top",
-    preview = byId("ghost").checked && draft.size>0,
-    stale = Math.max(8000, terrain.size * Number(val("tileRate")) * 3),
-    now = Date.now();
-  if (val("camera") !== "top")
-    for (const tile of terrain.values())
-      for (const [x, y, z, name] of tile.openings)
-        openings.set(x + "," + z, { x, y, z, name });
-  for (const tile of terrain.values())
-    for (const [x, y, z, name] of tile.columns) {
-      if (Math.abs(x - focus.x) > r || Math.abs(z - focus.z) > r) continue;
-      if (!top || preview) levels.set(x + "," + z, y);
-      if (preview) types.set(x + "," + y + "," + z, name);
-      if (top) {
-        drawTile({x,y,z,name}, tint(name, y), 1, false, now - tile.time > stale);
-        continue;
-      }
-      const [u, v] = rotate(x, z);
-      visibleCells.push({
-        x,
-        y,
-        z,
-        name,
-        order: u + v,
-        old: now - tile.time > stale,
-      });
+  if (!mapBase) {
+    mapBase = document.createElement("canvas");
+    drawMap = gpu(mapBase);
+    if(!drawMap){
+      mapBase = document.createElement("canvas");
+      drawMap = software(mapBase);
     }
-  visibleCells.sort((a, b) => a.order - b.order);
-  for (const cell of visibleCells) {
-    const { x, y, z, name, old } = cell;
-    let drop = 1;
-    for (const [i, j] of [
-      [1, 0],
-      [0, 1],
-    ]) {
-      const [dx, dz] = rotate(i, j, -rotation);
-      drop = Math.max(drop, y - (levels.get(x + dx + "," + (z + dz)) ?? y));
-    }
-    const under = openings.get(x + "," + z);
-    if (under?.name) {
-      types.set(fmt(under), under.name);
-      drawTile(under, tint(under.name, under.y), 1, false, old);
-    }
-    drawTile(cell, tint(name, y), under ? 1 : Math.min(drop, 24), false, old);
   }
-  for (const tile of terrain.values())
-    for (const [x, y, z, name] of tile.overlays || []) {
-      if (Math.abs(x - focus.x) > r || Math.abs(z - focus.z) > r) continue;
-      const old = now - tile.time > stale;
-      drawTile({ x, y, z, name, old }, tint(name, y), 1, false, old, true);
-    }
-  if (byId("ghost").checked)
+  if(mapBase.width!==canvas.width) mapBase.width=canvas.width;
+  if(mapBase.height!==canvas.height) mapBase.height=canvas.height;
+  mapPose=terrainPose();
+  const r=Number(val("radius"));
+  const tiles=[...terrain.values()];
+  mapRange=Math.hypot(r,r,108)+32;
+  const sun=daylight(live);
+  mapLight=sun.light.map(v=>Math.round(v*20)).join();
+  mapCache.bounds=[Math.ceil(focus.x-r),Math.floor(focus.x+r),Math.ceil(focus.z-r),Math.floor(focus.z+r)];
+  mapWorld=blockScene(tiles.map(t=>t.slab).filter(Boolean),mapCache);
+  drawMap(mapWorld.mesh(Infinity,mapRange,mapPose.anchor,mapPose),new Float32Array(),mapPose,[.043,.082,.114],mapRange,sun);
+  brush.drawImage(mapBase,0,0);
+  if (byId("ghost").checked && draft.size) {
+    const levels=new Map();
+    for(const tile of tiles)for(const [x,y,z] of tile.columns)levels.set(x+","+z,y);
     for (const c of [...draft.values()]
       .filter((p) => phaseKeys.indexOf(p.stage) < Number(val("step")))
       .sort((a, b) => a.y - b.y)) {
-      drawTile(
+      drawGhost(
         c,
-        types.get(fmt(c)) === c.item
+        mapWorld.at(c.x,c.y,c.z)?.name === c.item
           ? "#81d887"
           : levels.get(c.x + "," + c.z) >= c.y
             ? "#ff926b"
             : "#45f1d0",
-        1,
-        true,
       );
     }
+  }
   for (const area of state.zones.filter(
     (z) => z.dimension === live?.dimension,
   )) {
@@ -330,7 +297,8 @@ function frame(t) {
     focus = { ...p };
     dirty = true;
   }
-  if (dirty) rebuild();
+  if (!canvas.width || !canvas.height) return;
+  if (dirty || mapLight!==daylight(live).light.map(v=>Math.round(v*20)).join()) rebuild();
   ctx.drawImage(surface, 0, 0);
   const marks = markerLayer(ctx,canvas.width,canvas.height,true);
   const dot = (p, color, size, label) => marks.mark(project(p),label,color,size);
@@ -408,6 +376,13 @@ function cellAt(event) {
       dy = Math.abs(t.y - y);
     if (t.top ? Math.max(dx, dy) <= scale / 2 : dx + 2 * dy <= scale) return t;
   }
+  if (!mapWorld || !mapPose || dirty) return;
+  const hit=pickBlock(mapPose,mapWorld,2*x/canvas.width-1,1-2*y/canvas.height,mapRange);
+  if(!hit)return;
+  const tile=terrain.get([hit.x & ~15,hit.z & ~15].join());
+  const stale=Math.max(8000,terrain.size*Number(val("tileRate"))*3);
+  if(!tile || Date.now()-tile.time>stale)return;
+  return {p:{x:hit.x,y:hit.y,z:hit.z,name:hit.name},ghost:false};
 }
 canvas.addEventListener("pointerdown", (e) => {
   if (!focus) return;
@@ -474,7 +449,7 @@ async function tileLoop() {
       cut = Number(val("cut"));
     const tag = [r, cut, live.dimension, Math.floor(pos.y)].join("/");
     if (tag !== viewKey) {
-      terrain.clear();
+      clearTerrain();
       dirty = true;
       viewKey = tag;
     }
@@ -487,7 +462,7 @@ async function tileLoop() {
         const [u,v] = rotate(x+8-(focus?.x??pos.x),z+8-(focus?.z??pos.z));
         const top = val("camera")==="top";
         if (Math.abs(top?u:u-v)>canvas.width/2/scale+16 ||
-            Math.abs(top?v:(u+v)/2)>canvas.height/2/scale+(top?8:64)) continue;
+            Math.abs(top?v:(u+v)/2)>canvas.height/2/scale+(top?8:112)) continue;
         const id = x + "," + z;
         needed.add(id);
         candidates.push({
@@ -510,6 +485,7 @@ async function tileLoop() {
           x: pick.x,
           z: pick.z,
           cut,
+          detail:1,
           rev,
           ...(layerModes === normalLayers ? {} : { layers: layerModes }),
         }),
