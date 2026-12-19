@@ -1,3 +1,4 @@
+import { watchMarkup, deskMarkup, cameraSettings } from "./observatory.js";
 export const consoleStyle = `
 :root{--ink:#dce9eb;--sea:#52dec4;--line:#2d3c44;--quiet:#96adb7;--body:#0a1015;--surface:#111a21}
 body{background:var(--body);color:var(--ink);font-size:13px}
@@ -81,11 +82,14 @@ export const consoleMarkup = `
    <label>描画上限<select id="fps"><option>10</option><option selected>30</option><option>60</option></select>fps</label>
    <label>位置更新<select id="hz"><option>2</option><option selected>10</option><option>20</option></select>Hz</label>
    <label>地形更新<select id="tileRate"><option value="250">省電力</option><option value="80" selected>標準</option><option value="32">高速</option></select></label>
+   ${cameraSettings}
    <button id="sound">通知音 オフ</button><button id="resetLayout">配置を戻す</button>
   </div>
  </div>
+ ${deskMarkup}
  <div id="hint" role="status"></div>
  <div id="panels">
+  ${watchMarkup}
   <section id="scene" class="widget wide tall" data-label="周辺地形">
    <div class="content">
     <div class="line"><select id="camera" aria-label="カメラ"><option value="follow">追従</option><option value="free">自由</option><option value="top">真上</option></select>

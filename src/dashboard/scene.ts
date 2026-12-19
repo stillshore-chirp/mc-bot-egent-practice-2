@@ -16,7 +16,13 @@ let rotation = 0,
   mapCycle = 0,
   viewKey = "";
 function visible() {
-  return !document.hidden && !dashboard.hidden && !byId("scene").hidden;
+  return (
+    !historyAt &&
+    !popup &&
+    !document.hidden &&
+    !dashboard.hidden &&
+    !byId("scene").hidden
+  );
 }
 function resetScene() {
   mapCycle++;

@@ -1,13 +1,22 @@
 export const monitor = String.raw`
 const panels = byId("panels"),
   initial = [...panels.children],
-  settings = ["radius", "hz", "tileRate", "fps"];
-const pref = "companion.ui.v1";
+  settings = [
+    "radius",
+    "hz",
+    "tileRate",
+    "fps",
+    "resolution",
+    "horizon",
+    "worldRate",
+  ];
+const pref = popup ? "companion.pop." + popup[1] : "companion.ui.v2";
 let saved;
 try {
   saved = JSON.parse(localStorage.getItem(pref) || "null");
 } catch {}
 function saveLayout() {
+  if (historyAt || popup) return;
   try {
     localStorage.setItem(
       pref,
@@ -29,7 +38,10 @@ function saveLayout() {
 }
 function layoutMenu() {
   const tray = clear("widgets");
-  for (const w of panels.children) {
+  for (const w of [
+    byId("scene"),
+    ...[...panels.children].filter((w) => w.id !== "scene"),
+  ]) {
     const b = button(w.dataset.label, () => {
       w.hidden = !w.hidden;
       layoutMenu();
@@ -120,7 +132,9 @@ byId("resetLayout").onclick = () => {
     w.classList.remove("full");
     w.classList.toggle(
       "wide",
-      ["journal", "scene", "resources"].includes(w.id),
+      ["journal", "scene", "resources", "mainCam", "inspectPanel"].includes(
+        w.id,
+      ),
     );
   }
   layoutMenu();
@@ -143,6 +157,7 @@ function telemetry(v) {
     put("b", "");
     byId("clearRoute").onclick();
     setText("cursor", "地形を選択");
+    setText("targetName", "対象を選択");
     undo.length = 0;
     const prior = localDrafts.get(v.dimension);
     put("project", prior?.title || "");
@@ -153,6 +168,7 @@ function telemetry(v) {
   live = v;
   if (changed) refreshState();
   online = true;
+  refreshPilot();
   const last = trail.at(-1);
   if (!last || Math.hypot(p.x - last.x, p.z - last.z, p.y - last.y) > 0.3) {
     trail.push(p);
@@ -220,25 +236,29 @@ async function positionLoop() {
     if (
       !dashboard.hidden &&
       !document.hidden &&
-      (canWrite || visible() || !byId("vitals").hidden)
+      (canWrite || visible() || camerasVisible() || !byId("vitals").hidden)
     ) {
       const v = await api("/api/live");
       if (!dashboard.hidden) telemetry(v);
     }
   } catch {
     online = false;
+    refreshPilot();
     setText("signal", "○ 観測中断");
     setText("threat", "前回の観測");
   } finally {
     setTimeout(
       positionLoop,
-      visible() && online ? 1000 / Number(val("hz")) : 800,
+      !historyAt && (visible() || camerasVisible()) && online
+        ? 1000 / Number(val("hz"))
+        : 800,
     );
   }
 }
 setInterval(() => void update(), 1400);
-void positionLoop();
+queueMicrotask(() => void positionLoop());
 function monitorRuntime(runtime) {
+  refreshPilot();
   const op = runtime.currentOperation?.kind;
   setText(
     "current",
