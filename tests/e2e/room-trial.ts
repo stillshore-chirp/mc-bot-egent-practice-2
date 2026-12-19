@@ -34,6 +34,7 @@ export interface RoomEvidence {
   crafted?: boolean;
   gathered?: boolean;
   escaped?: number;
+  iron?: boolean;
   rested?: boolean;
   slept?: boolean;
   concurrentJob?: boolean;
@@ -411,6 +412,61 @@ export async function verifyRoom(
         throw Error();
       e.gathered = true;
       await mode("queue");
+      e.stage = "iron-setup";
+      await until(() => !runtime.status().currentOperation);
+      await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
+      await rcon.command("setblock -1 70 0 furnace");
+      await rcon.command("fill -1 70 3 1 70 3 iron_ore");
+      for (const item of ["cobblestone 3", "stick 4", "coal", "golden_pickaxe"])
+        await rcon.command(`give ${botName} ${item}`);
+      await until(
+        () =>
+          client.survey.context().stock.golden_pickaxe === 1 &&
+          client.survey.ironSites().length >= 4,
+      );
+      const ironAt = Date.now();
+      e.stage = "iron-mining";
+      await mode("auto");
+      await until(() => !!state().smelting, 60000);
+      e.stage = "iron-smelting";
+      await until(() => !!client.survey.context().stock.iron_pickaxe, 75000);
+      await mode("queue");
+      const ironHistory = store
+        .readOutcomeHistory({
+          from: new Date(ironAt).toISOString(),
+          to: new Date(Date.now() + 1).toISOString(),
+          limit: 120,
+        })
+        .records.filter((o) => o.status === "successful")
+        .map((o) => o.operation);
+      if (
+        !ironHistory.some(
+          (o) => o.kind === "craft" && o.item === "stone_pickaxe",
+        ) ||
+        ironHistory.filter((o) => o.kind === "dig").length < 3 ||
+        !ironHistory.some(
+          (o) =>
+            o.kind === "window_transfer" &&
+            o.item === "iron_ingot" &&
+            o.count === 3 &&
+            o.direction === "window_to_inventory",
+        ) ||
+        !(await readInventoryCount(
+          rcon,
+          botName,
+          "iron_pickaxe",
+          "#iron",
+          "fixture",
+        ))
+      )
+        throw Error();
+      e.iron = true;
+      if (prefix) {
+        await page.click("#bagToggle");
+        await page.waitForSelector('#bag [title*="iron_pickaxe"]');
+        await page.locator("#bag").screenshot({ path: prefix + "-iron.png" });
+        await page.keyboard.press("Escape");
+      }
       e.stage = "rest";
       await until(() => !runtime.status().currentOperation);
       await makeBedrooms();

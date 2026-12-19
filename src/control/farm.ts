@@ -278,9 +278,13 @@ export function farmStep(
     if (grasses.includes(plant))
       return cut(planted, plant, "播種場所の草を取り除く");
     if (ground !== "farmland") {
-      const hoe = Object.keys(c.stock).find(
-        (name) => name.endsWith("_hoe") && qty(name) > 0,
-      );
+      const hoe = [
+        "netherite_hoe",
+        "diamond_hoe",
+        "iron_hoe",
+        "stone_hoe",
+        "wooden_hoe",
+      ].find((name) => qty(name) > 0);
       if (!hoe) return acquire("wooden_hoe");
       if (view.self.equipment.hand?.name !== hoe)
         return {

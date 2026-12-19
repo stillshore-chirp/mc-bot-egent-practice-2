@@ -814,6 +814,105 @@ it("weighs value, duplicate gear, distance, health and a repeated loss before re
   age();
   expect(next()).toBeUndefined();
 });
+it("keeps iron as the floor for tools and armor; preserves stronger gear and never duplicates starter tools", () => {
+  const { world, store, agent, blocks } = setup();
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  blocks.set(key(target), "crafting_table");
+  let stock: Record<string, number> = {
+    stick: 64,
+    iron_ingot: 36,
+    wooden_pickaxe: 1,
+    stone_pickaxe: 1,
+    golden_pickaxe: 1,
+    copper_pickaxe: 1,
+    wooden_sword: 1,
+    copper_helmet: 1,
+    diamond_boots: 1,
+    netherite_shovel: 1,
+  };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    recipe: survey.recipe.bind(survey),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false)?.op;
+  for (const item of [
+    "iron_pickaxe",
+    "iron_sword",
+    "shield",
+    "iron_chestplate",
+    "iron_leggings",
+    "iron_helmet",
+    "iron_axe",
+    "iron_hoe",
+  ]) {
+    if (item === "shield") {
+      stock.shield = 1;
+      continue;
+    }
+    const op = new ControlRoom(store, w, agent).provision(
+      {
+        ...view,
+        self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    )?.op;
+    expect(op).toMatchObject({ kind: "craft", item });
+    stock[item] = 1;
+  }
+  stock = {
+    copper_ingot: 99,
+    gold_ingot: 99,
+    oak_planks: 64,
+    stick: 64,
+    wooden_sword: 1,
+    wooden_pickaxe: 1,
+    stone_axe: 1,
+    wooden_shovel: 1,
+    stone_hoe: 1,
+  };
+  expect(next()).toBeUndefined();
+  stock.iron_ingot = 2;
+  expect(next()).toBeUndefined();
+  stock.iron_ingot = 3;
+  expect(next()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
+});
+it("leaves an occupied furnace untouched and checks a prior batch before withdrawing", async () => {
+  const { world, store, agent, blocks } = setup();
+  blocks.set(key(target), "furnace");
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock: { raw_iron: 3, coal: 1 } }),
+    ironSites: () => [target],
+  };
+  const room = new ControlRoom(store, w, agent);
+  const pending = room.provision(view, () => false);
+  if (!pending) throw Error();
+  const kinds: string[] = [];
+  await room.supply(
+    pending,
+    async (op) => {
+      kinds.push(op.kind);
+      return {
+        ...view,
+        window:
+          op.kind === "open_window"
+            ? {
+                type: "minecraft:furnace",
+                inventoryStart: 3,
+                selectedItem: null,
+                slots: [null, null, { name: "iron_ingot", count: 2 }],
+              }
+            : null,
+      } as unknown as PlayerBodyObservation;
+    },
+    () => true,
+  );
+  expect(kinds).toEqual(["open_window", "window_close"]);
+  expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
+});
 it("uses ripe food without destroying its source and avoids recent danger", () => {
   const { world, store, agent } = setup();
   const w = { ...world, ripeBerries: () => [target] };

@@ -234,6 +234,15 @@ export const roomSchema = z.strictObject({
     .max(8)
     .default([]),
   rested: z.int().optional(),
+  smelting: z
+    .strictObject({
+      position,
+      dimension: z.string(),
+      ore: itemName,
+      count: z.int().min(1).max(8),
+      check: z.number(),
+    })
+    .optional(),
   stock: numbers.default({}),
   health: z.number().nullable().default(null),
   seen: z.number().default(0),

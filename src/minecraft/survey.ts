@@ -181,7 +181,7 @@ export class Survey {
       matchesName: (name) => name.endsWith("_bed"),
       matchesBlock: (block) => block.getProperties().part === "head",
       maxDistance: 96,
-      count: 32,
+      count: 192,
     }).flatMap((p) => {
       const bed = b.blockAt(p);
       if (!bed) return [];
@@ -221,21 +221,84 @@ export class Survey {
   }
   baseChests() {
     const bot = this.current();
-    const anchors = findBlocksByName(bot, {
-      matchesName: (name) => name.endsWith("_bed") || name === "crafting_table",
-      maxDistance: 64,
-      count: 32,
-    });
-    if (!anchors.length) return [];
-    return findBlocksByName(bot, {
+    const stores = findBlocksByName(bot, {
       matchesName: (name) => name === "chest" || name === "barrel",
-      maxDistance: 48,
+      maxDistance: 64,
       count: 48,
-    })
-      .filter((p) =>
-        anchors.some((a) => a.distanceTo(p) <= 16 && Math.abs(a.y - p.y) <= 5),
+    });
+    // Check each storage neighbourhood independently. A dense bedroom at
+    // spawn must not crowd the crafting tables out of a global anchor list.
+    return stores
+      .filter(
+        (p) =>
+          findBlocksByName(bot, {
+            point: p,
+            matchesName: (n) => n.endsWith("_bed") || n === "crafting_table",
+            maxDistance: 16,
+            count: 1,
+            matchesBlock: (b) => Math.abs(b.position.y - p.y) <= 5,
+          }).length > 0,
       )
       .map(point);
+  }
+  exposedStone() {
+    const b = this.current(),
+      origin = b.entity.position;
+    // Only take the exposed side of a natural outcrop. Never dig the walking
+    // surface or the ceiling, or a wall next to finished materials.
+    return findBlocksByName(b, {
+      matchesName: (n) => n === "stone",
+      maxDistance: 16,
+      count: 256,
+    })
+      .filter((p) => {
+        if (p.y < Math.floor(origin.y) || p.y > origin.y + 2) return false;
+        const sides = [
+          p.offset(0, 1, 0),
+          p.offset(0, -1, 0),
+          p.offset(1, 0, 0),
+          p.offset(-1, 0, 0),
+          p.offset(0, 0, 1),
+          p.offset(0, 0, -1),
+        ].map((q) => b.blockAt(q)?.name ?? "");
+        const block = b.blockAt(p);
+        return (
+          sides[1] === "stone" &&
+          sides.slice(2).some(isAir) &&
+          sides.some(
+            (name) =>
+              name === "dirt" ||
+              name === "grass_block" ||
+              name === "granite" ||
+              name === "andesite" ||
+              name === "diorite",
+          ) &&
+          sides.every((name) =>
+            /^(?:air|cave_air|stone|andesite|diorite|granite|grass_block|dirt)$/u.test(
+              name,
+            ),
+          ) &&
+          !!block &&
+          b.canSeeBlock(block)
+        );
+      })
+      .slice(0, 8)
+      .map(point);
+  }
+  ironSites() {
+    const b = this.current();
+    const furnaces = findBlocksByName(b, {
+      matchesName: (n) => n === "furnace" || n === "blast_furnace",
+      maxDistance: 32,
+      count: 8,
+    });
+    const ores = findBlocksByName(b, {
+      matchesName: (n) => n === "iron_ore" || n === "deepslate_iron_ore",
+      maxDistance: 24,
+      count: 64,
+      matchesBlock: (block) => b.canSeeBlock(block),
+    }).slice(0, 12);
+    return [...furnaces, ...ores].map(point);
   }
   ripeBerries() {
     return findBlocksByName(this.current(), {

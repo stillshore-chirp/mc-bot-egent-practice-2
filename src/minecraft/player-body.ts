@@ -3715,6 +3715,17 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error("Server inventory refresh is unavailable");
         if (!refresh && !bot.supportFeature("transactionPacketExists"))
           throw new Error("This protocol cannot confirm inventory transfers");
+        // Furnaces do not accept fuel in the first free slot. Never click
+        // their output when depositing, even if both input slots are full.
+        const intoFurnace =
+          operation.direction === "inventory_to_window" &&
+          window.inventoryStart === 3 &&
+          /^(minecraft:)?(blast_)?furnace$/u.test(String(window.type));
+        const furnaceSlot = /^(?:coal|charcoal|[a-z_]+_planks)$/u.test(
+          operation.item,
+        )
+          ? 1
+          : 0;
         await transferByClicks(
           bot,
           window,
@@ -3723,12 +3734,16 @@ export class MineflayerPlayerBody implements PlayerBody {
           operation.count,
           sourceStart,
           sourceEnd,
-          operation.direction === "inventory_to_window"
-            ? 0
-            : window.inventoryStart,
-          operation.direction === "inventory_to_window"
-            ? window.inventoryStart
-            : window.inventoryEnd,
+          intoFurnace
+            ? furnaceSlot
+            : operation.direction === "inventory_to_window"
+              ? 0
+              : window.inventoryStart,
+          intoFurnace
+            ? furnaceSlot + 1
+            : operation.direction === "inventory_to_window"
+              ? window.inventoryStart
+              : window.inventoryEnd,
           signal,
         );
         if (bot.currentWindow !== window) return;

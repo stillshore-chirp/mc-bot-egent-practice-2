@@ -19,6 +19,8 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "baseChests"
       | "ripeBerries"
       | "safeApproach"
+      | "ironSites"
+      | "exposedStone"
     >
   >;
 export type Context = ReturnType<World["context"]>;
@@ -356,6 +358,15 @@ export function supportTable(
   }
   if (!c.stock.crafting_table)
     return { phase: "作業台を準備", ask: "作業台がありません" };
+  return placeStation(c, world, zones, "crafting_table");
+}
+export function placeStation(
+  c: Context,
+  world: World,
+  zones: Zone[],
+  item: "furnace" | "crafting_table",
+): Step {
+  const station = item === "furnace" ? "かまど" : "作業台";
   for (const p of nearby(c, 2)) {
     const below = world.block({ ...p, y: p.y - 1 });
     if (
@@ -367,13 +378,13 @@ export function supportTable(
     )
       continue;
     return {
-      phase: "作業台を設置",
-      op: { kind: "place", item: "crafting_table", position: p, face: "up" },
+      phase: station + "を設置",
+      op: { kind: "place", item, position: p, face: "up" },
     };
   }
   return {
-    phase: "作業台の置き場所を確認",
-    ask: "作業台を置ける平らな場所が必要です",
+    phase: station + "の置き場所を確認",
+    ask: station + "を置ける平らな場所が必要です",
   };
 }
 function gather(
