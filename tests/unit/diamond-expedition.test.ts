@@ -268,3 +268,61 @@ it("keeps building stone and earned materials when unloading into limited space"
   expect(deposits).toEqual([21]);
   expect(closed).toBe(true);
 });
+
+it("skips occluded leaf faces and stops when the shears break", async () => {
+  const { plan, bot, pos } = scenario();
+  Object.assign(plan.base, { grove: pos, home: pos.offset(30, 0, 0) });
+  const attempted: number[] = [];
+  let shears = true;
+  Object.assign(bot, {
+    entities: {},
+    heldItem: { name: "shears" },
+    canDigBlock: () => true,
+    dig: async ({ position }: { position: Vec3 }) => {
+      attempted.push(position.x);
+      if (position.x === 2) throw Error("Block not in view");
+      shears = false;
+      Object.assign(bot, { heldItem: null });
+    },
+  });
+  bot.inventory.items = () => (shears ? [{ name: "shears", count: 1 }] : []);
+  Object.assign(plan, {
+    walk: async () => undefined,
+    attempt: async () => undefined,
+    wait: async () => undefined,
+    equip: async () => undefined,
+    report: () => undefined,
+    ray: (_: Vec3, d: Vec3) => ({
+      name: "birch_leaves",
+      position: pos.offset(d.x > 0 ? 2 : 1, 1, 0),
+      getProperties: () => ({ persistent: false }),
+    }),
+  });
+  await plan.gatherLeaves();
+  expect(attempted).toEqual([2, 3]);
+});
+
+it("limits a recovering miner to a previously reached staircase with light and daylight", () => {
+  const { bot, plan, pos } = scenario();
+  plan.danger = () => false;
+  bot.health = 9.5;
+  bot.food = 15;
+  let lights = 18;
+  bot.inventory.items = () =>
+    ["iron_pickaxe", "stone_pickaxe", "stick", "torch"].map((name) => ({
+      name,
+      count: name === "torch" ? lights : 2,
+    }));
+  plan.gains.raw_iron = plan.mined.raw_iron = 3;
+  expect(plan.canResumeDescent()).toBe(false);
+  plan.knownSteps = [pos.offset(0, -44, 0)];
+  expect(plan.canResumeDescent()).toBe(true);
+  bot.time.timeOfDay = 9000;
+  expect(plan.canResumeDescent()).toBe(false);
+  bot.time.timeOfDay = 200;
+  lights = 1;
+  expect(plan.canResumeDescent()).toBe(false);
+  lights = 15;
+  plan.danger = () => true;
+  expect(plan.canResumeDescent()).toBe(false);
+});

@@ -384,7 +384,8 @@ export class DiamondExpedition implements Expedition {
       b.food >= 11 &&
       b.time.timeOfDay < 10300 &&
       !this.danger();
-    const target = 128;
+    const target = 110;
+    const occluded = new Set<string>();
     const visited = new Set<string>();
     for (let step = 0; step < 18 && safe() && this.leaves() < target; step++) {
       if (!step) {
@@ -451,29 +452,53 @@ export class DiamondExpedition implements Expedition {
             !hit?.name.endsWith("_leaves") ||
             hit.getProperties().persistent !== false ||
             !this.allowed(hit.position) ||
+            occluded.has(hit.position.toString()) ||
             !b.canDigBlock(hit) ||
             hit.position.distanceTo(this.home) < 20
           )
             continue;
           this.check(hit.position);
-          await b.dig(hit, true, "raycast");
+          if (b.heldItem?.name !== "shears") break;
+          try {
+            await b.dig(hit, true, "raycast");
+          } catch (error) {
+            this.check();
+            if (
+              !(error instanceof Error) ||
+              error.message !== "Block not in view"
+            )
+              throw error;
+            // An edge ray may hit a leaf even when no face centre is in view.
+            occluded.add(hit.position.toString());
+            continue;
+          }
           await this.wait(120);
           found = true;
           break;
         }
         if (!found) break;
       }
-      await this.wait(600);
-      for (const e of Object.values(b.entities)) {
+      await this.wait(900);
+      const drops = Object.values(b.entities)
+        .filter((e) => e.name === "item" && e.position.distanceTo(origin) < 6)
+        .sort(
+          (a, c) =>
+            a.position.distanceTo(origin) - c.position.distanceTo(origin),
+        );
+      for (const e of drops) {
         if (
           !safe() ||
+          !b.entities[e.id] ||
           e.name !== "item" ||
           !e.getDroppedItem()?.name.endsWith("_leaves") ||
           e.position.distanceTo(origin) > 6
         )
           continue;
-        await this.attempt(e.position.floored(), 1).catch(() => this.check());
+        const landing = e.position.floored();
+        if (Math.abs(landing.y - origin.y) > 2) continue;
+        await this.attempt(landing).catch(() => this.check());
       }
+      if (!this.count("shears")) break;
     }
   }
   async compost() {
@@ -488,7 +513,7 @@ export class DiamondExpedition implements Expedition {
   async makeMeal() {
     const b = this.bot;
     this.begin("補給");
-    if (!this.count("shears")) {
+    if (!this.count("shears") && !this.leaves()) {
       this.report((this.stage = "余剰の鉄でハサミを準備"));
       await this.smelt(2);
     }
@@ -531,7 +556,7 @@ export class DiamondExpedition implements Expedition {
     }
     if (this.name(site) !== "composter") return;
     if (this.leaves() < 20) await this.mowField();
-    if (this.leaves() < 18 && b.time.timeOfDay < 7800) {
+    if (this.count("shears") && this.leaves() < 18 && b.time.timeOfDay < 7800) {
       try {
         await this.gatherLeaves();
       } catch (error) {
@@ -571,7 +596,12 @@ export class DiamondExpedition implements Expedition {
       const old = this.leaves();
       await b.activateBlock(composter);
       await this.wait(170);
-      if (old === this.leaves()) break;
+      if (old === this.leaves()) await this.wait(450);
+      if (
+        old === this.leaves() &&
+        Number(this.block(site).getProperties().level) < 7
+      )
+        break;
     }
   }
   async fertilize(plant: Vec3) {
@@ -721,16 +751,23 @@ export class DiamondExpedition implements Expedition {
         }
         if (local && this.pos.distanceTo(field) <= 2)
           await this.sowBeside(field);
-        await this.fertilize(field);
-        for (const d of dirs) {
+        const rows = [field, ...dirs.map((d) => field.plus(d))]
+          .flatMap((q) => {
+            if (!this.allowed(q) || q.distanceTo(this.pos) > 3) return [];
+            const cell = this.block(q);
+            if (cell.name !== "wheat" || !b.canSeeBlock(cell)) return [];
+            return [{ q, age: Number(cell.getProperties().age) }];
+          })
+          .sort((a, c) => c.age - a.age);
+        let remaining = 3 - this.count("wheat");
+        for (const { q } of rows) {
+          if (unsafe() || remaining <= 0) break;
+          await this.fertilize(q);
           if (
-            !this.count("bone_meal") ||
-            unsafe() ||
-            this.name(field) !== "wheat" ||
-            Number(this.block(field).getProperties().age) < 7
+            this.name(q) === "wheat" &&
+            Number(this.block(q).getProperties().age) === 7
           )
-            break;
-          await this.fertilize(field.plus(d));
+            remaining--;
         }
       }
       const eye = b.entity.position.offset(0, 1.62, 0);
@@ -880,13 +917,30 @@ export class DiamondExpedition implements Expedition {
       !this.danger()
     );
   }
+  canResumeDescent() {
+    // A return trip on a verified, lit staircase can advance while crops grow.
+    // Require new iron, a rested player and a large daylight margin.
+    return (
+      this.recovered("raw_iron") >= 3 &&
+      this.count("iron_pickaxe") > 0 &&
+      this.count("stone_pickaxe") >= 1 &&
+      this.count("stick") >= 2 &&
+      this.knownSteps.some((p) => p.y <= 16) &&
+      this.count("torch") >= 12 &&
+      this.bot.health >= 9 &&
+      this.bot.food >= 14 &&
+      this.bot.time.timeOfDay < 6000 &&
+      !this.danger()
+    );
+  }
   async provisions(shortTrip = false) {
     for (let pass = 0; pass < 3; pass++) {
       const { health, food } = this.bot;
       await this.restock(shortTrip);
       if (
         (this.bot.health >= 12 && this.bot.food >= 9) ||
-        (shortTrip && this.shelteredWork())
+        (shortTrip && this.shelteredWork()) ||
+        (!shortTrip && this.canResumeDescent())
       )
         return;
       if (this.bot.health <= health && this.bot.food <= food) break;
@@ -1018,12 +1072,15 @@ export class DiamondExpedition implements Expedition {
         }
         if (
           this.base.field &&
-          (this.count("wheat") >= 1 || this.count("shears"))
+          (this.count("wheat") >= 1 || this.count("shears") || this.leaves())
         ) {
           if (
             this.base.grove &&
             this.count("iron_pickaxe") &&
-            this.recovered("raw_iron") >= 5 &&
+            (this.leaves() ||
+              this.count("shears") ||
+              (this.recovered("raw_iron") >= 5 &&
+                this.credit("raw_iron") >= 2)) &&
             !this.count("bone_meal") &&
             !this.count("bone") &&
             this.count("wheat") < 3 &&
@@ -1050,7 +1107,7 @@ export class DiamondExpedition implements Expedition {
             if (
               i > 0 &&
               rounds < 2 &&
-              this.count("shears") &&
+              (this.count("shears") || this.leaves()) &&
               this.base.grove &&
               b.food >= 12 &&
               b.time.timeOfDay < 8500 &&
@@ -1065,7 +1122,7 @@ export class DiamondExpedition implements Expedition {
                 await this.craft("bone_meal");
             }
             await this.harvest(true);
-            if (!needFood()) break;
+            if (!needFood() || (!shortTrip && this.canResumeDescent())) break;
             await this.walk(this.home);
             this.report(
               (this.stage =
@@ -1601,10 +1658,9 @@ export class DiamondExpedition implements Expedition {
       const dir = dirs.findIndex((d) => prev.plus(d).equals(this.pos));
       if (dir >= 0) course = dir;
     }
-    const minimum =
-      this.bot.health < 12 && item === "raw_iron" && this.shelteredWork()
-        ? 7
-        : 12;
+    const sheltered =
+      item === "raw_iron" ? this.shelteredWork() : this.canResumeDescent();
+    const minimum = this.bot.health < 12 && sheltered ? this.bot.health : 12;
     for (let i = this.trail.length - 1; i < 380; i++) {
       this.check();
       if (
@@ -1612,7 +1668,7 @@ export class DiamondExpedition implements Expedition {
         this.bot.food < 8 ||
         this.danger() ||
         (minimum < 12 &&
-          (this.bot.time.timeOfDay >= 10500 ||
+          (this.bot.time.timeOfDay >= (item === "diamond" ? 9700 : 10500) ||
             this.bot.food < 12 ||
             !this.count("torch")))
       )
