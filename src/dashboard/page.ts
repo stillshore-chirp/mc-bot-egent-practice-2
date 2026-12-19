@@ -1,4 +1,5 @@
 import { activity, activityStyle } from "./activity.js";
+import { npcLabels } from "./npc.js";
 import { watchStyle } from "./observatory.js";
 import { perspective } from "./perspective.js";
 import { station } from "./station.js";
@@ -308,6 +309,7 @@ export function renderDashboardPage(
         let historyAt=0, lastRuntime=null;
         const popup=location.hash.match(/^#view=(mainCam|eyeCam|overviewCam)&mode=(back|eye|high|orbit)$/);
         ${operator}
+        ${npcLabels}
         ${scene}
         ${monitor}
         ${perspective}

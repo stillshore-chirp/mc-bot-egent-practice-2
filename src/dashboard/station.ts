@@ -121,6 +121,7 @@ const observedCameras = new IntersectionObserver((entries) => {
     }
   }
 });
+const maxZoom = 6;
 function makeCamera(panel) {
   const select = panel.querySelector(".cameraMode"),
     [base, overlay] = panel.querySelectorAll("canvas"),
@@ -147,7 +148,7 @@ function makeCamera(panel) {
       for (const [prop, lo, hi] of [
         ["turn", -7, 7],
         ["tilt", -0.95, 1],
-        ["zoom", 0.35, 2],
+        ["zoom", 0.35, maxZoom],
       ])
         if (Number.isFinite(saved[prop]))
           cam[prop] = clamp(saved[prop], lo, hi);
@@ -252,10 +253,11 @@ function makeCamera(panel) {
     )
       return hint("地形の再取得を待っています");
     selectCell(b, false);
+    if (b.stride > 1) hint("遠景の代表地点を選択 ・ " + fmt(b));
   };
   overlay.onwheel = (e) => {
     e.preventDefault();
-    cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.001), 0.35, 2);
+    cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.001), 0.35, maxZoom);
     sync();
   };
   new ResizeObserver(() => (cam.dirty = true)).observe(overlay);
@@ -298,6 +300,7 @@ function annotate(c, v, r, w, h) {
     if (z < 0.08 || Math.abs(x) > 1.1 || Math.abs(y) > 1.1) return null;
     return [(x + 1) * w * 0.5, (1 - y) * h * 0.5];
   };
+  const marks = markerLayer(g,w,h);
   if (pose.first) {
     g.strokeStyle = "#ffffffdb";
     g.lineWidth = 1.4;
@@ -328,30 +331,13 @@ function annotate(c, v, r, w, h) {
       g.stroke();
       g.setLineDash([]);
     }
-    function marker(p, label, color) {
-      const a = xy(p);
-      if (!a) return;
-      g.beginPath();
-      g.fillStyle = color;
-      g.arc(...a, 4, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = "#092533";
-      g.lineWidth = 1.5;
-      g.stroke();
-      if (!label) return;
-      g.font = "bold 11px system-ui";
-      g.strokeStyle = "#0a1924";
-      g.lineWidth = 3;
-      g.strokeText(label, a[0] + 7, a[1] + 3);
-      g.fillText(label, a[0] + 7, a[1] + 3);
-    }
+    const marker = (p, label, color) => marks.mark(xy(p), label, color);
+    marker(v.position, "BOT", "#60f5db");
     path(
       r ? r.points.map((p) => ({ x: p[5], y: v.position.y, z: p[6] })) : trail,
       "#a3e5ff",
     );
     path([v.position, ...v.path], "#ffeb75", [6, 4]);
-    for (const e of v.entities.filter((e) => e.hostile).slice(0, 15))
-      marker(e, e.name, "#ff9688");
     for (const b of world3.features
       .filter(
         (b) =>
@@ -375,8 +361,19 @@ function annotate(c, v, r, w, h) {
         path([a, { ...a, x: b.x }, b, { ...b, x: a.x }, a], "#ffe773", [4, 3]);
       path(route, "#d8aaff");
     }
-    marker(v.position, "BOT", "#60f5db");
   }
+  const bot = !pose.first && xy(v.position);
+  const head = bot && xy({ ...v.position, y: v.position.y + 2 });
+  if (pose.first) marks.reserve(w/2-9, h/2-9, w/2+9, h/2+9);
+  else if (bot && pose.mode === "back")
+    marks.reserve(bot[0]-15, (head || bot)[1]-10, bot[0]+15, bot[1]+8);
+  const range = Number(val("horizon"));
+  marks.creatures(v.entities, (e) => {
+    if (Math.hypot(e.x - pose.anchor[0],e.y - pose.anchor[1],e.z - pose.anchor[2])>range) return;
+    const at = xy(e);
+    return at && at[1] <= h ? at : xy({ x: e.x, y: e.y + 1.5, z: e.z });
+  });
+  marks.draw();
 }
 function drawStation(now) {
   requestAnimationFrame(drawStation);
@@ -495,7 +492,7 @@ function drawStation(now) {
       c.base.height,
       val("horizon"),
     ]);
-    const mesh = world3.mesh(pose.cut);
+    const mesh = world3.mesh(pose.cut, Number(val("horizon")),pose.anchor);
     if (
       c.lastMesh !== mesh ||
       c.actorKey !== actorKey ||
@@ -515,7 +512,8 @@ function drawStation(now) {
     annotate(c, v, currentRecord, w, h);
     c.panel.querySelector(".camReadout").textContent =
       (pose.cut === Infinity ? "" : "断面 Y" + pose.cut + " · ") +
-      (world3.coverage < 25 ? "一部未読込 · " : "") +
+      (world3.coverage < 676 ? "一部未読込 · " : "") +
+      (c.zoom !== 1 ? c.zoom.toFixed(1) + "× · " : "") +
       (action || v.equipment[0] || "空手") +
       "  " +
       (c.soft ? "CPU" : "3D");
@@ -629,7 +627,7 @@ async function refreshClock() {
     if (!localAccess && !bearerToken) {
       setText("filmMessage", "履歴と判断詳細は所有者認証後に利用できます");
       for (const el of document.querySelectorAll(
-        "#film button,#film input,#film select,#watchStats select,#chronicle button,#chronicle select,#inspectPanel button",
+        "#film button,#film input,#film select:not(#npcLanguage),#watchStats select,#chronicle button,#chronicle select,#inspectPanel button",
       ))
         el.disabled = true;
       if (!popup && !byId("trendChart").hidden) {

@@ -35,6 +35,7 @@ function saveLayout({ widthChange = false } = {}) {
           span: customSpan(w),
           height: w.style.height,
         })),
+        rangeVersion: 2,
         options: Object.fromEntries(settings.map((id) => [id, val(id)])),
       }),
     );
@@ -121,8 +122,10 @@ if (Array.isArray(saved?.items))
     if (/^\d{2,4}px$/.test(item.height)) w.style.height = item.height;
   }
 for (const id of settings) {
-  if ([...byId(id).options].some((o) => o.value === saved?.options?.[id]))
-    put(id, saved.options[id]);
+  let value = saved?.options?.[id];
+  if (saved?.rangeVersion !== 2 && (id === "radius" || id === "horizon"))
+    value = String(Number(value)*3);
+  if ([...byId(id).options].some((o) => o.value === value)) put(id, value);
   byId(id).onchange = () => {
     saveLayout();
     dirty = true;
@@ -225,19 +228,7 @@ function telemetry(v) {
   }
   const eq = clear("equipment");
   pair(eq, "装備", v.equipment.filter(Boolean).join(" · ") || "なし");
-  setText(
-    "nearby",
-    v.entities
-      .slice(0, 5)
-      .map(
-        (e) =>
-          e.name +
-          " " +
-          Math.round(Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z)) +
-          "m",
-      )
-      .join(" / ") || "周囲に対象なし",
-  );
+  showNearby(v);
   const stock = clear("stock");
   for (const [name, n] of Object.entries(v.stock)) pair(stock, name, n);
   if (!stock.children.length) stock.append(elt("small", "所持品なし"));

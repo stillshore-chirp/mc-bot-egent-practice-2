@@ -24,6 +24,19 @@ export async function verifyPanelWidths(page: Page) {
     if (cancel) await page.keyboard.press("Escape");
     await page.mouse.up();
   }
+  // The previous step switches from a narrow viewport back to desktop.
+  // Wait for the grid's ResizeObserver before measuring the shared edge.
+  await page.waitForFunction(() => {
+    const boxes = ["mainCam", "overviewCam", "eyeCam"].map((id) => {
+      const panel = document.getElementById(id);
+      const rect = panel?.getBoundingClientRect();
+      const width = panel
+        ?.querySelector(".widthGrip")
+        ?.getAttribute("aria-valuenow");
+      return rect && Math.round(rect.width) === Number(width) ? rect : null;
+    });
+    return boxes.every((b) => b && b.top === boxes[0]?.top);
+  });
   const original = await bounds();
   await drag(91);
   const changed = await bounds();

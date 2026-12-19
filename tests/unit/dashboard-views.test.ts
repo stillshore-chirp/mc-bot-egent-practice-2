@@ -1,0 +1,184 @@
+import { Script } from "node:vm";
+import minecraftData from "minecraft-data";
+import type { Bot } from "mineflayer";
+import { Vec3 } from "vec3";
+import { expect, it } from "vitest";
+import { Survey } from "../../src/minecraft/survey.js";
+import { npcLabels, npcNames } from "../../src/dashboard/npc.js";
+import { perspective } from "../../src/dashboard/perspective.js";
+
+const registry = minecraftData("26.1") as Bot["registry"];
+const position = new Vec3(0, 65, 0);
+it("keeps the expanded footprint cheap, signed and selectable from high above", () => {
+  let reads = 0;
+  const column = {
+    getBlockStateId(p: Vec3) {
+      reads++;
+      return p.y === 64 ? registry.blocksByName.stone?.defaultState : 0;
+    },
+  };
+  const bot = {
+    registry,
+    entity: { position },
+    game: { minY: -64, height: 384 },
+    world: { getColumnAt: () => column },
+  };
+  const survey = new Survey(() => bot as unknown as Bot, "test");
+  const parts = survey.volume();
+  expect(parts).toHaveLength(196);
+  expect(reads).toBe(122112);
+  expect(parts.filter((p) => p.stride === 1)).toHaveLength(36);
+  const script = new Script(
+    perspective +
+      `
+    const world=blockScene(parts);
+    const pose=(mode)=>cameraPose({mode,turn:0,tilt:0,zoom:6,cut:null},{position,yaw:0,pitch:0},world,1);
+    const high=pose("high");
+    const distance=(p)=>Math.round(Math.hypot(...p.eye.map((c,i)=>c-p.anchor[i]))*10)/10;
+    const sample=x=>world.at(x,64,0)?.x??null;
+    const pick=(u,r)=>pickBlock(high,world,u,0,r)?.x??null;
+    const mesh=world.mesh(Infinity,90,high.anchor);
+    [world.coverage,[-95,-64,-1,0,16,33,64,89,256].map(sample),
+     ["back","orbit","high","eye"].map(m=>distance(pose(m))),
+     pick(0,30),pick(.99,90),pick(.99,30),mesh.solid.length>0,mesh===world.mesh(Infinity,90,high.anchor)]
+  `,
+  );
+  expect(
+    script.runInNewContext({
+      atob,
+      parts,
+      position,
+      layerModes: "0000000",
+      tint: () => "#ffffff",
+    }),
+  ).toEqual([
+    676,
+    [-96, -64, -1, 0, 16, 32, 64, 88, null],
+    [28.8, 60, 132, 0],
+    0,
+    64,
+    null,
+    true,
+    true,
+  ]);
+});
+it("includes every registered creature and preserves transient targets without player information", () => {
+  const mobs = registry.entitiesArray.filter(
+    (e) => !["other", "projectile", "player"].includes(e.type),
+  );
+  const entities = [
+    ...Array.from({ length: 100 }, () => ({
+      name: "item",
+      type: "other",
+      position,
+    })),
+    ...mobs.map(({ name, type }) => ({ name, type, position })),
+    { name: "villager", type: "other", position },
+    { name: "private", username: "private", type: "player", position },
+    { name: "arrow", type: "projectile", position },
+  ].map((e, id) => ({ ...e, id }));
+  const bot = {
+    registry,
+    entity: { position },
+    game: {},
+    players: {},
+    time: {},
+    inventory: { items: () => [], slots: [] },
+    experience: {},
+    player: {},
+    getEquipmentDestSlot: () => 0,
+    pathfinder: { isMoving: () => false },
+    entities,
+  };
+  const survey = new Survey(() => bot as unknown as Bot, "test");
+  const result = survey.live().entities;
+  expect(result.filter((e) => e.name === "item")).toHaveLength(96);
+  expect(result.filter((e) => e.number != null).map((e) => e.name)).toEqual([
+    ...mobs.map((e) => e.name),
+    "villager",
+  ]);
+  for (const mob of mobs) expect(npcNames[mob.name], mob.name).toBeTruthy();
+  expect(
+    result.filter((e) => e.name === "villager").map((e) => e.number),
+  ).toEqual(entities.filter((e) => e.name === "villager").map((e) => e.id));
+  expect(result.at(-1)).toEqual({
+    name: "player",
+    x: 0,
+    y: 65,
+    z: 0,
+    hostile: false,
+  });
+});
+it("honors language priority and explicit overrides, and packs a crowd without overlapping labels", () => {
+  const picker = { value: "", options: [{ textContent: "" }] };
+  const boxes: number[][] = [];
+  const outlined: string[] = [];
+  const filled: string[] = [];
+  const noop = () => undefined;
+  const g = {
+    save: noop,
+    restore: noop,
+    measureText: (s: string) => ({ width: s.length * 6 }),
+    beginPath: noop,
+
+    stroke: noop,
+    arc: noop,
+    fill: noop,
+    strokeText: (label: string, x: number, y: number) => {
+      outlined.push(label);
+      boxes.push([x - 2, y - 12, label.length * 6 + 4, 16]);
+    },
+    fillText: (label: string) => filled.push(label),
+  };
+  const script = new Script(
+    npcLabels +
+      `
+    const villager={name:"villager",number:12};
+    const auto=npcLabel(villager);
+    navigator.languages=["en-US"];
+    const en=npcLabel(villager);
+    languagePicker.value="ja";
+    const ja=npcLabel(villager);
+    const unknown=npcName("unknown_mob");
+    navigator.languages=["ja"];
+    languagePicker.value="raw";
+    const layer=markerLayer(g,360,330);
+    layer.reserve(165,150,200,176);
+    layer.mark([42,60],"BOT","#60f5db");
+    layer.mark([255,60],"chest","#ffdc78");
+    layer.creatures(Array.from({length:21},(_,number)=>({...villager,number})),()=>[180,165]);
+    layer.draw();
+    [auto,en,ja,npcLabel(villager),unknown];
+  `,
+  );
+  expect(
+    script.runInNewContext({
+      navigator: { language: "en", languages: ["ja-JP", "en"] },
+      byId: () => picker,
+      window: { addEventListener: noop },
+      g,
+    }),
+  ).toEqual([
+    "村人 #12",
+    "villager #12",
+    "村人 #12",
+    "villager #12",
+    "unknown_mob",
+  ]);
+  expect(outlined).toEqual(filled);
+  expect(filled.slice(0, 3)).toEqual(["BOT", "chest", "villager"]);
+  expect(boxes[0]).toEqual([47, 51, 22, 16]);
+  expect(boxes).toHaveLength(23);
+  for (const [i, box] of boxes.entries()) {
+    const [x = 0, y = 0, w = 0, h = 0] = box;
+    expect(x >= 0 && y >= 0 && x + w <= 360 && y + h <= 330).toBe(true);
+    for (const [l = 0, t = 0, width = 0, height = 0] of [
+      ...boxes.slice(0, i),
+      [165, 150, 35, 26],
+    ]) {
+      expect(
+        x + w <= l || l + width <= x || y + h <= t || t + height <= y,
+      ).toBe(true);
+    }
+  }
+});

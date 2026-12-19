@@ -97,7 +97,7 @@ export const consoleMarkup = `
   <div class="muted widthHelp">右端をドラッグして幅を調整 ・ ダブルクリックでその行の幅を戻す ・ 見出しをドラッグして並べ替え</div>
   <div id="widgets" class="line"></div>
   <div class="line">
-   <label>半径<select id="radius"><option>16</option><option selected>32</option><option>48</option><option>64</option></select></label>
+   <label>半径<select id="radius"><option>48</option><option selected>96</option><option>144</option><option>192</option></select></label>
    <label>描画上限<select id="fps"><option>10</option><option selected>30</option><option>60</option></select>fps</label>
    <label>位置更新<select id="hz"><option>2</option><option selected>10</option><option>20</option></select>Hz</label>
    <label>地形更新<select id="tileRate"><option value="250">省電力</option><option value="80" selected>標準</option><option value="32">高速</option></select></label>

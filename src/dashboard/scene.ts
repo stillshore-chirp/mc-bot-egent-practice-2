@@ -116,6 +116,16 @@ function drawTile(p, color, depth, ghost, old = false, faded = false) {
     return;
   const top = val("camera") === "top",
     h = d / 2;
+  // At overview scale a whole block is only one or two pixels wide.
+  // Keep its exact selection target, without rasterizing five tiny polygons.
+  if (d < 3 && !ghost) {
+    brush.globalAlpha = (old ? 0.36 : 1) * (faded ? 0.32 : 1);
+    brush.fillStyle = color;
+    brush.fillRect(x - (top ? h : d), y - h, top ? d : 2*d, top ? d : d*(depth+1));
+    brush.globalAlpha = 1;
+    targets.push({ x, y, p, ghost, top });
+    return;
+  }
   const corners = top
     ? [
         [x - h, y - h],
@@ -160,6 +170,9 @@ function rebuild() {
     types = new Map(),
     openings = new Map(),
     r = Number(val("radius")),
+    top = val("camera")==="top",
+    preview = byId("ghost").checked && draft.size>0,
+    stale = Math.max(8000, terrain.size * Number(val("tileRate")) * 3),
     now = Date.now();
   if (val("camera") !== "top")
     for (const tile of terrain.values())
@@ -168,8 +181,12 @@ function rebuild() {
   for (const tile of terrain.values())
     for (const [x, y, z, name] of tile.columns) {
       if (Math.abs(x - focus.x) > r || Math.abs(z - focus.z) > r) continue;
-      levels.set(x + "," + z, y);
-      types.set(x + "," + y + "," + z, name);
+      if (!top || preview) levels.set(x + "," + z, y);
+      if (preview) types.set(x + "," + y + "," + z, name);
+      if (top) {
+        drawTile({x,y,z,name}, tint(name, y), 1, false, now - tile.time > stale);
+        continue;
+      }
       const [u, v] = rotate(x, z);
       visibleCells.push({
         x,
@@ -177,9 +194,7 @@ function rebuild() {
         z,
         name,
         order: u + v,
-        old:
-          now - tile.time >
-          Math.max(8000, terrain.size * Number(val("tileRate")) * 3),
+        old: now - tile.time > stale,
       });
     }
   visibleCells.sort((a, b) => a.order - b.order);
@@ -203,9 +218,7 @@ function rebuild() {
   for (const tile of terrain.values())
     for (const [x, y, z, name] of tile.overlays || []) {
       if (Math.abs(x - focus.x) > r || Math.abs(z - focus.z) > r) continue;
-      const old =
-        now - tile.time >
-        Math.max(8000, terrain.size * Number(val("tileRate")) * 3);
+      const old = now - tile.time > stale;
       drawTile({ x, y, z, name, old }, tint(name, y), 1, false, old, true);
     }
   if (byId("ghost").checked)
@@ -273,22 +286,6 @@ function track(points, color, dash) {
   ctx.stroke();
   ctx.setLineDash([]);
 }
-function dot(p, color, size, label) {
-  const [x, y] = project(p);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, y, size, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#0a131b";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  if (label) {
-    ctx.font = "bold 11px system-ui";
-    ctx.lineWidth = 3;
-    ctx.strokeText(label, x + 10, y - 6);
-    ctx.fillText(label, x + 10, y - 6);
-  }
-}
 function frame(t) {
   requestAnimationFrame(frame);
   if (
@@ -322,6 +319,9 @@ function frame(t) {
   }
   if (dirty) rebuild();
   ctx.drawImage(surface, 0, 0);
+  const marks = markerLayer(ctx,canvas.width,canvas.height,true);
+  const dot = (p, color, size, label) => marks.mark(project(p),label,color,size);
+  dot(shown, "#4effda", 8, "BOT");
   for (const tile of terrain.values())
     for (const [x, y, z, name] of tile.features) {
       if (/chest|barrel|table|furnace|lever|bed$/.test(name))
@@ -351,16 +351,11 @@ function frame(t) {
   track(trail, "#b0e6fc99", []);
   track([p, ...live.path], "#fff59e", [5, 4]);
   track(route, "#e8b9ff", [3, 3]);
-  for (const e of live.entities)
-    dot(
-      e,
-      e.hostile ? "#ff736b" : e.name === "player" ? "#b19afa" : "#d8ecf4",
-      4,
-      e.hostile || e.name === "player" ? e.name : "",
-    );
+  for (const e of live.entities) if(e.name === "item") dot(e,"#d8ecf4",4,"");
   const a = readPoint("a");
   if (a) dot({ x: a.x + 0.5, z: a.z + 0.5, y: a.y }, "#ffca68", 5, "A");
-  dot(shown, "#4effda", 8, "BOT");
+  marks.creatures(live.entities,project);
+  marks.draw();
   track(
     [
       shown,
@@ -435,7 +430,7 @@ canvas.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
-    scale = Math.max(3, Math.min(55, scale * (e.deltaY < 0 ? 1.12 : 0.89)));
+    scale = Math.max(1, Math.min(55, scale * (e.deltaY < 0 ? 1.12 : 0.89)));
     dirty = true;
   },
   { passive: false },
@@ -472,6 +467,12 @@ async function tileLoop() {
       needed = new Set();
     for (let x = Math.floor((pos.x - r) / 16) * 16; x <= pos.x + r; x += 16)
       for (let z = Math.floor((pos.z - r) / 16) * 16; z <= pos.z + r; z += 16) {
+        // Restrict tile requests to the viewport. Even the largest radius
+        // should not fetch hundreds of tiles while looking at a small area.
+        const [u,v] = rotate(x+8-(focus?.x??pos.x),z+8-(focus?.z??pos.z));
+        const top = val("camera")==="top";
+        if (Math.abs(top?u:u-v)>canvas.width/2/scale+16 ||
+            Math.abs(top?v:(u+v)/2)>canvas.height/2/scale+(top?8:64)) continue;
         const id = x + "," + z;
         needed.add(id);
         candidates.push({
@@ -483,7 +484,8 @@ async function tileLoop() {
             Math.hypot(x + 8 - pos.x, z + 8 - pos.z) * 2,
         });
       }
-    for (const id of terrain.keys()) if (!needed.has(id)) terrain.delete(id);
+    for (const id of terrain.keys()) if (!needed.has(id)) { terrain.delete(id); dirty=true; }
+    if (!candidates.length) return;
     const pick = candidates.sort((a, b) => a.score - b.score)[0];
     const rev = terrain.get(pick.id)?.rev || "",
       epoch = mapCycle;
