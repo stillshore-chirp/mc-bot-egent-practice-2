@@ -108,6 +108,13 @@ export async function verifyRoomViews(
     await page.waitForSelector('#armorSlots [title*="shield"]');
     await page.click('#bagSlots [data-slot="9"]');
     await page.waitForSelector('#bagSlots [title*="apple × 4"]');
+    await page.fill("#bagSearch", "リンゴ");
+    assert.equal(
+      await page.locator("#bagSlots .match").getAttribute("data-slot"),
+      "9",
+    );
+    assert.equal(await page.locator("#bagSlots button").count(), 27);
+    await page.fill("#bagSearch", "");
     if (path)
       await page
         .locator("#bag")

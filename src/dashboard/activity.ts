@@ -117,6 +117,7 @@ function actName(op) {
   return operationLabels[op?.kind] || op?.kind || "操作";
 }
 const actItems = {
+  apple:"リンゴ",bread:"パン",beetroot:"ビートルート",carrot:"ニンジン",coal:"石炭",charcoal:"木炭",flint:"火打石",paper:"紙",map:"白紙の地図",filled_map:"地図",book:"本",shield:"盾",iron_ingot:"鉄インゴット",iron_pickaxe:"鉄のツルハシ",stone_axe:"石の斧",spruce_planks:"トウヒの板材",birch_planks:"シラカバの板材",
   oak_log: "オークの原木",
   birch_log: "シラカバの原木",
   spruce_log: "トウヒの原木",

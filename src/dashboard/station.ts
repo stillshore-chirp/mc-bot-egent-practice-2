@@ -555,6 +555,7 @@ function drawStation(now) {
         (v ? clockLabel(v.at) + " · " + sun.label : "");
     c.base.hidden = stale;
     if (stale) {
+      if (c.heldNotice) c.heldNotice.hidden = true;
       c.g.clearRect(0, 0, c.overlay.width, c.overlay.height);
       c.pose = null;
       c.overlay.removeAttribute("title");
@@ -629,6 +630,24 @@ function drawStation(now) {
     const hud = c.hud && (c.mode === "back" || c.mode === "eye");
     c.panel.querySelector(".viewport").classList.toggle("withHud", hud);
     if (hud) drawInventory(c.g, v, w, h, pose.first);
+    const selected = v.slots?.[36 + v.selected],
+      held = v.selected + "/" + selected?.name;
+    if (c.held !== held && c.held && hud && selected && !historyAt) {
+      if (!c.heldNotice) {
+        c.heldNotice = elt("span", undefined, "heldNotice");
+        c.panel.querySelector(".viewport").append(c.heldNotice);
+      }
+      c.heldNotice.hidden = false;
+      c.heldNotice.textContent =
+        (actItems[selected.name] || selected.name) +
+        (selected.max ? " ・ 耐久 " + selected.left + " / " + selected.max : "");
+      clearTimeout(c.heldTimer);
+      c.heldTimer = setTimeout(() => {
+        c.heldNotice.hidden = true;
+      }, 1800);
+    } else if (c.heldNotice && (historyAt || !hud || !selected))
+      c.heldNotice.hidden = true;
+    c.held = held;
     c.panel.querySelector(".camReadout").textContent =
       (pose.cut === Infinity ? "" : "断面 Y" + pose.cut + " · ") +
       (world3.coverage < (2 * Math.ceil(Number(val("horizon")) / 16) + 1) ** 2
