@@ -188,6 +188,8 @@ export class DiamondExpedition implements Expedition {
       this.operation = null;
     }
     await this.wait(350);
+    for (let n = 0; n < 6 && this.count(name) <= before; n++)
+      await this.wait(200);
     if (this.count(name) <= before) throw Error("craft_delta");
   }
   indoor(p: Vec3) {
@@ -1159,12 +1161,13 @@ export class DiamondExpedition implements Expedition {
       await this.wait(2000);
     }
   }
-  async timber(nearby = false, forCompost = false) {
+  async timber(nearby = false, forCompost = false, reserve = 0) {
     const timber = this.bot.inventory
       .items()
       .find((i) => i.name.endsWith("_log") && i.count >= 2);
-    if (timber) await this.mill(timber.name);
-    if (!forCompost && this.count("stick") >= this.sticksNeeded()) return;
+    if (timber && !reserve) await this.mill(timber.name);
+    if (!reserve && !forCompost && this.count("stick") >= this.sticksNeeded())
+      return;
     this.report((this.stage = "屋外で木材を確保"));
     const b = this.bot;
     const checked = new Set<string>();
@@ -1280,7 +1283,9 @@ export class DiamondExpedition implements Expedition {
           continue;
         }
         this.report((this.stage = "原木を採取"));
-        await this.equip("wooden_axe");
+        if (this.count("stone_axe")) await this.equip("stone_axe");
+        else if (this.count("wooden_axe")) await this.equip("wooden_axe");
+        else if (b.heldItem) await b.unequip("hand");
         for (const y of [0, -1, -2, 1, 2, 3, 4]) {
           const cell = trunk.offset(0, y, 0);
           if (
@@ -1306,6 +1311,10 @@ export class DiamondExpedition implements Expedition {
           );
         }
         await this.wait(950);
+        if (reserve) {
+          if (this.count(log) >= reserve) return;
+          continue;
+        }
         if (this.count(log) >= 2) {
           await this.mill(log);
           return;
@@ -1336,6 +1345,17 @@ export class DiamondExpedition implements Expedition {
     if (this.name(p) !== "chest") throw Error("chest");
     const chest = await this.bot.openContainer(this.block(p));
     try {
+      const stone = chest
+        .containerItems()
+        .find((i) => i.name === "cobblestone");
+      if (stone && this.count("cobblestone") < 16) {
+        this.check(p);
+        await chest.withdraw(
+          stone.type,
+          null,
+          Math.min(stone.count, 16 - this.count("cobblestone")),
+        );
+      }
       const reserve = chest.containerItems().find((i) => i.name === "torch");
       if (reserve && this.count("torch") < 32) {
         this.check(p);
@@ -1372,8 +1392,72 @@ export class DiamondExpedition implements Expedition {
       throw Error("mixed_inventory");
     await this.walk(this.table, 2);
     if (!this.count("stone_pickaxe")) {
+      if (
+        this.count("stick") < 2 &&
+        !this.bot.inventory
+          .items()
+          .some((i) => i.name.endsWith("_planks") && i.count >= 2)
+      ) {
+        this.begin("木材");
+        await this.timber(false, false, 4);
+        const log = this.bot.inventory
+          .items()
+          .find((i) => i.name.endsWith("_log") && i.count >= 4);
+        if (!log) throw Error("wood");
+        await this.mill(log.name);
+      }
       if (this.count("stick") < 2) await this.craft("stick");
       await this.craft("stone_pickaxe");
+    }
+  }
+  async makeLights() {
+    if (this.count("torch") >= 12) return;
+    this.begin("木材");
+    const b = this.bot;
+    await this.walk(this.table, 2);
+    if (!this.count("stone_axe") && this.count("cobblestone") >= 3) {
+      if (this.count("stick") < 4) await this.craft("stick");
+      await this.craft("stone_axe");
+    }
+    const wood = () =>
+      b.inventory.items().find((i) => i.name.endsWith("_log") && i.count >= 7);
+    if (!wood()) await this.timber(false, false, 7);
+    await this.walk(this.table, 2);
+    const log = wood();
+    const p = dirs
+      .map((d) => this.table.plus(d))
+      .find((p) => this.allowed(p) && this.name(p) === "furnace");
+    if (!log || !p) throw Error("charcoal");
+    this.report((this.stage = "原木から木炭を作り、たいまつを補充"));
+    await this.walk(p, 2);
+    const f = await b.openFurnace(this.block(p));
+    try {
+      await this.wait(300);
+      const output = (): { name: string; count: number } | null =>
+        f.outputItem();
+      if ([f.inputItem(), f.outputItem(), f.fuelItem()].some(Boolean))
+        throw Error("occupied");
+      const fuel = b.inventory
+        .items()
+        .find((i) => i.name.endsWith("_planks") && i.count >= 4);
+      if (!fuel) throw Error("fuel");
+      await f.putFuel(fuel.type, null, 4);
+      this.check(p);
+      await f.putInput(log.type, null, 6);
+      for (let n = 0; n < 85 && (output()?.count ?? 0) < 6; n++)
+        await this.wait(1000);
+      if (output()?.name !== "charcoal" || output()?.count !== 6)
+        throw Error("charcoal");
+      await f.takeOutput();
+    } finally {
+      await f.close();
+    }
+    await this.wait(400);
+    await this.walk(this.table, 2);
+    await this.craft(log.name.replace(/_log$/u, "_planks"));
+    for (let i = 0; i < 6; i++) {
+      if (this.count("stick") < 5) await this.craft("stick");
+      await this.craft("torch");
     }
   }
   async cut(v: Vec3) {
@@ -1948,6 +2032,11 @@ export class DiamondExpedition implements Expedition {
         this.report((this.stage = "予備の石のツルハシを準備"));
         while (this.count("stone_pickaxe") < 3)
           await this.craft("stone_pickaxe");
+        await this.makeLights();
+        await this.walk(this.home);
+        while (b.time.timeOfDay >= 9500 && b.time.timeOfDay < 11400)
+          await this.wait(2000);
+        await this.rest();
       }
       await this.acquire("raw_iron");
       await this.completeIron();
