@@ -186,3 +186,148 @@ it("shows the selected interaction as a candidate during the preparatory look", 
   expect(read({ ...status, interrupting: true }).route).toHaveLength(1);
   expect(status.plan.steps).toHaveLength(1);
 });
+
+const graphScript = new Script(
+  activityModel + "\ngoalDiagram(s, activityAt(s,at,1,[]), replay)",
+);
+interface Network {
+  nodes: { label: string; parents: number[]; state: string; detail: string }[];
+  live: boolean;
+  current: number;
+}
+function diagram(status: object, replay = false): Network {
+  return graphScript.runInNewContext({
+    at,
+    s: { running: true, ...status },
+    replay,
+    operationLabels: { dig: "採掘", look_sweep: "見回す" },
+    outcomeLabels: {},
+  }) as Network;
+}
+const harvest = {
+  workGoal: { title: "作業場を建てる", successCondition: "建築を確認" },
+  work: {
+    activity: "camp",
+    status: "active",
+    phase: "木を探す",
+    resource: "log",
+    method: "search",
+    needs: { walls: 7, stone: true, table: true, pick: true, wood: 16 },
+  },
+  currentOperation: {
+    kind: "look_sweep",
+    startedAt: currentOperation.startedAt,
+  },
+};
+it("joins three needs at a single observed material and lights only the chosen method", () => {
+  const { nodes, live, current } = diagram(harvest);
+  expect(live).toBe(true);
+  const joint = nodes.find((n) => n.label === "板材 16 枚");
+  expect(joint?.parents.map((id) => nodes[id]?.label)).toEqual([
+    "壁と屋根",
+    "作業台",
+    "採掘道具",
+  ]);
+  expect(
+    nodes.filter((n) => n.state === "alternative").map((n) => n.label),
+  ).toEqual(["拾う", "伐採する"]);
+  expect(nodes[current]).toMatchObject({ state: "current", label: "見回す" });
+  expect(nodes[nodes[current]?.parents[0] ?? -1]?.label).toBe("木を探す");
+  for (const [id, n] of nodes.entries())
+    expect(n.parents.every((p) => p >= 0 && p < id)).toBe(true);
+});
+it("uses a recorded objective only and updates the selected path after a new observation", () => {
+  const work = {
+    ...harvest.work,
+    activity: "timber",
+    needs: undefined,
+    method: "extract",
+  };
+  const record = {
+    work,
+    workGoal: { title: "原木を4個集める" },
+    currentOperation,
+  };
+  expect(diagram(record).nodes[0]?.label).toBe("原木を4個集める");
+  const { nodes } = diagram({
+    ...record,
+    work: { ...work, objective: "建築資材の調達" },
+  });
+  expect(nodes[0]?.label).toBe("建築資材の調達");
+  expect(nodes.at(-1)?.label).toBe("原木を切る");
+  expect(nodes.find((n) => n.label === "伐採する")?.state).toBe("path");
+  expect(nodes.find((n) => n.label === "木を探す")?.state).toBe("alternative");
+});
+it("never pulses a saved candidate, interruption, replay, pause or expired job", () => {
+  for (const state of [
+    { plan },
+    { ...harvest, mode: "pause" },
+    { ...harvest, stopped: true },
+    { ...harvest, interrupting: true },
+    { ...harvest, currentOperation: null },
+  ]) {
+    const g = diagram(state);
+    expect(g.live).toBe(false);
+    expect(
+      g.nodes.some((n) => n.state === "path" || n.state === "current"),
+    ).toBe(false);
+  }
+  const replay = diagram(harvest, true);
+  expect(replay.live).toBe(false);
+  expect(replay.nodes).toEqual(diagram(harvest).nodes);
+  const diverted = diagram({ ...harvest, workInterrupted: true });
+  expect(diverted.nodes.find((n) => n.label === "木を探す")?.state).toBe(
+    "paused",
+  );
+  expect(diverted.nodes[0]?.state).not.toBe("path");
+  const newer = diagram({
+    ...harvest,
+    work: { ...harvest.work, status: "complete" },
+    goal: { title: "次の作業" },
+  });
+  expect(newer.nodes[0]?.label).toBe("次の作業");
+  expect(newer.nodes.some((n) => n.label === "木を探す")).toBe(false);
+});
+it("links only related missions, preserves waiting branches and lights selected prerequisites", () => {
+  const mission = {
+    title: "播種",
+    goal: "畑作り",
+    status: "working",
+    parentTitle: "畑作り",
+    phase: "農地を検査",
+    family: [
+      { title: "区画整理", status: "done" },
+      { title: "拡張", status: "waiting" },
+    ],
+    cultivation: {
+      stage: "grow",
+      finish: "harvest",
+      sown: 4,
+      count: 4,
+      harvested: 0,
+    },
+  };
+  const { nodes } = diagram({ mission, currentOperation });
+  expect(nodes.find((n) => n.label === "区画整理")).toMatchObject({
+    parents: [0],
+    state: "done",
+  });
+  expect(nodes.find((n) => n.label === "拡張")?.state).toBe("waiting");
+  expect(nodes.find((n) => n.label === "生育の確認")?.state).toBe("path");
+  const g = diagram({
+    currentOperation,
+    dailyTask: {
+      title: "生活物資の調達",
+      phase: "露出した石を採取",
+      trace: {
+        iron: [
+          { item: "iron_pickaxe", n: 3 },
+          { item: "iron_boots", n: 4 },
+        ],
+        route: ["鉄の確保", "採掘の準備", "stone_pickaxe", "cobblestone"],
+      },
+    },
+  });
+  expect(g.nodes.find((n) => n.label === "鉄の確保")?.parents).toHaveLength(2);
+  expect(g.nodes.map((n) => n.label)).toContain("石のツルハシ");
+});

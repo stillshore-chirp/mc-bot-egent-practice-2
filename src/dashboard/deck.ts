@@ -113,16 +113,12 @@ body:has(#dashboard.detached)>header:after{content:"閲覧専用";margin-left:au
 #activity .missionBody #nowLast{padding:8px 11px;border-left:3px solid var(--sky);background:#19153399;line-height:1.6;letter-spacing:.01em;font-size:13px}
 #activity:has([data-tone=bad]) #nowLast{border-color:var(--danger);background:#34192f99;color:#ffc4d3}
 #activity .resultBlock{order:1;border-top:1px solid var(--line);padding-top:10px!important}
-#activity .goalBlock{order:2;flex:1;gap:13px!important}
+#activity .goalBlock{order:2;gap:9px!important;justify-content:flex-start}
 #activity .actActions{order:3;flex-direction:row;flex-wrap:wrap}
 #activity .actActions button:first-child{flex:1;text-align:left}
 #activity .actGoals{display:contents}
-#activity .actArrow{display:none}
-#activity .actGoals>div,#activity .goalBlock>.actLine{padding-left:22px;position:relative;flex:auto;display:block}
-#activity .actGoals>div:before,#activity .goalBlock>.actLine:before{content:"";position:absolute;left:3px;top:6px;width:8px;height:8px;border:2px solid var(--sky);transform:rotate(45deg)}
-#activity .actGoals>div:nth-of-type(2):before{background:#d6baff;box-shadow:0 0 10px #ad75ff}
-#activity .actGoals>div:after{content:"";position:absolute;left:8px;top:24px;bottom:-9px;width:1px;background:#715899}
-#activity .goalBlock>.actLine:before{border-style:dotted}
+#activity .actArrow,#activity:not(.expanded) .actGoals>div{display:none}
+#activity .goalBlock>.actLine{display:flex;align-items:baseline}
 #activity .goalBlock>div>span,#activity .actGoals span{color:#c8b7f5;font-size:12px}
 #actGoal,#actPhase,#actNext{margin-top:3px;font-size:14px;line-height:1.55;color:#f6f4ff}
 #activity #expandActivity{align-self:flex-start;order:4}
