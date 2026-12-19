@@ -51,7 +51,7 @@ it("turns silhouettes in world space, culls behind the view and preserves outlin
  const pose={eye:[0,1,0],anchor:[0,1,0],right:[1,0,0],above:[0,1,0],forward:[0,0,-1],aspect:2,focal:1,ortho:0};
  const crowd=(z,yaw)=>actorsInView([],{entities:[{name:"cow",x:0,y:0,z,yaw}]},pose,60);
  const close=crowd(-5,0),turned=crowd(-5,Math.PI/2);
- [close.length>crowd(-40,0).length,crowd(-40,0).length>32*6,crowd(20,0).length===0,crowd(-72,0).length===0,
+ [close.length===crowd(-40,0).length,crowd(-40,0).length>32*6,crowd(20,0).length===0,crowd(-72,0).length===0,
   close.length<=actorVertices({name:"cow"},true).length/2,
   Math.max(...turned.filter((_,i)=>i%8===0))>Math.max(...close.filter((_,i)=>i%8===0)),close.every(Number.isFinite)];
  `);

@@ -24,7 +24,25 @@ button:hover,button.selected{border-color:#4c998c;background:#18443e;color:#a3ff
 button:disabled{opacity:.45;cursor:default}
 button.primary{background:#54dec0;color:#08211c;border-color:transparent;font-weight:700}
 button.emergency{background:#491f26;color:#ffc9c6;border-color:#a84a51;font-weight:700}
-#console{margin-bottom:20px}
+#console{margin-bottom:72px}
+#dock{position:fixed;bottom:12px;right:14px;z-index:40;display:flex;gap:6px;filter:drop-shadow(0 3px 8px #0008)}
+#dock button{background:#183439;border:1px solid #518886;color:#cdfbef;padding:9px 15px;font-weight:700;border-radius:18px}
+#dock button:hover,#dock button[aria-expanded=true]{background:#8de8d4;color:#082420}
+#composer,#bag{background:#101c25;color:var(--ink);border:1px solid #456370;box-shadow:0 10px 44px #01081099;border-radius:14px;padding:16px}
+#composer{position:fixed;bottom:62px;right:14px;z-index:41;width:min(390px,94vw);max-height:calc(100dvh - 78px);overflow:auto}
+#composer textarea{min-height:88px}
+#bag{width:min(570px,98vw);max-width:98vw;padding:clamp(8px,2vw,18px)}
+#bag::backdrop{background:#010a10aa}
+#bag .slots{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px;margin:5px 0 12px}
+#bag .slots button{padding:0;min-height:0;aspect-ratio:1;background:#1d303c;border:1px solid #334b59}
+#bag .slots button:hover,#bag .slots button:focus{border-color:#bcf5eb;background:#345461}
+#bag button.current{box-shadow:0 0 0 2px #ffce75 inset;background:#493922}
+#bag canvas{display:block;width:100%;height:auto}
+#slotInfo{min-height:2.6em;overflow-wrap:anywhere;color:#ffdb99}
+#gear{display:flex;align-items:center;gap:12px}
+#gear .slots{grid-template-columns:repeat(5,minmax(0,1fr));flex:1;max-width:290px}
+#gear label{display:block;text-align:center;color:#a7c3ca;font-size:11px}
+#gear button{display:block;width:100%}
 #bar,.line,.panelHead,.kv,.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 #bar{position:sticky;top:0;z-index:6;background:#121c23;border:1px solid var(--line);border-radius:9px;padding:8px 10px;gap:9px;margin-bottom:10px}
 #bar .metric{font-size:12px;border-right:1px solid var(--line);padding-right:10px}
@@ -130,8 +148,7 @@ export const consoleMarkup = `
     <div id="topics" class="pills"></div>
     <div id="thread" class="muted"></div>
     <div id="messages" class="scroll"></div>
-    <div class="line"><textarea id="text" maxlength="1600" rows="2" placeholder="相談、計画、質問への返信"></textarea></div>
-    <div class="line"><label><input id="consult" type="checkbox" checked>AI相談</label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
+    <button id="compose">メッセージを書く</button>
    </div>
   </section>
   <section id="mission" class="widget" data-label="ミッション">
@@ -179,5 +196,19 @@ export const consoleMarkup = `
   </section>
   <section id="resources" class="widget wide" data-label="資材と引当"><div class="content" id="ledger"></div></section>
  </div>
+ <div id="dock"><button id="bagToggle" aria-haspopup="dialog">バッグ</button><button id="chatToggle" aria-controls="composer" aria-expanded="false">チャット ▴</button></div>
+ <section id="composer" aria-label="チャット送信" hidden>
+ <div class="line"><strong>メッセージ</strong><select id="toTopic" aria-label="送信先"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
+ <div class="line" id="replyTo"></div>
+    <div class="line"><textarea id="text" maxlength="1600" rows="2" placeholder="相談、計画、質問への返信"></textarea></div>
+    <div class="line"><label><input id="consult" type="checkbox" checked>AI相談</label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
+ </section>
+ <dialog id="bag" aria-labelledby="bagTitle">
+ <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>
+ <div id="gear"><small>装備</small><div id="armorSlots" class="slots"></div></div>
+ <small>持ち物</small><div id="bagSlots" class="slots"></div>
+ <small>ホットバー</small><div id="barSlots" class="slots"></div>
+ <div id="slotInfo" role="status"></div>
+ </dialog>
 </div>
 `;

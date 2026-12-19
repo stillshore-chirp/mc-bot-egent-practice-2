@@ -271,7 +271,11 @@ function itemParts(item, icon) {
       put(0, 5.5, 0, 0.85, 1, 1, metal);
     } else if (item.endsWith("pickaxe")) {
       put(0, 2.8, 0, 6.6, 1.5, 1.7, metal);
-      pair(3.5, 1.8, 0, 1.2, 2, 1.3, metal);
+      pair(3.5, 2.1, 0, 1.4, 1.45, 1.35, metal);
+      pair(4.2,1.15,0,.86,1.4,1,metal);
+      put(0,2.8,0,1.8,2,2.05,dark);
+      put(0,2.8,-1.1,.7,.7,.4,gold);
+      put(0,-3.2,0,1.5,2,1.6,dark);
     } else if (item.endsWith("_axe")) {
       put(1, 2, 0, 4.4, 3, 1.7, metal);
       put(3.4, 1.8, 0, 1, 4, 1, metal);
@@ -334,12 +338,21 @@ function itemParts(item, icon) {
                 : 0x307dc1
             : wood,
     );
+    if(bucket){
+      pair(2.85,2.6,0,.46,3,.5,dark);
+      put(0,4,0,6,.6,.6,dark);
+    }
     if (bucket && /fish|salmon|cod|tadpole|axolotl/.test(item))
       put(0, 2.7, 0, 3, 1.5, 2, swimmers[item.slice(0, -7)] || 0xa27843);
   } else if (/_(helmet|boots|leggings|chestplate)$|^shield$/.test(item)) {
     if (item === "shield") {
-      put(0, 0, 0, 6, 8, 1.5, wood);
-      put(0, 0, -0.8, 1, 8, 1, iron);
+      put(0, .5, 0, 6, 7, 1.5, wood);
+      put(0,-3.45,0,4,1.15,1.4,wood);
+      put(0,-4.25,0,2,.7,1.2,wood);
+      pair(2.8,.5,0,.55,7.2,1.9,iron);
+      put(0,3.8,0,6,.6,1.9,iron);
+      put(0,.5,-.86,2.6,2.6,.55,dark);
+      put(0,.5,-1.2,1.7,1.7,.4,gold);
     } else if (item.endsWith("helmet")) {
       put(0, 1, 0, 7, 3, 6, metal);
       pair(2.8, -1, 0, 1.4, 2, 6, metal);

@@ -35,7 +35,7 @@ function saveLayout({ widthChange = false } = {}) {
           span: customSpan(w),
           height: w.style.height,
         })),
-        rangeVersion: 2,
+        rangeVersion: 3,
         options: Object.fromEntries(settings.map((id) => [id, val(id)])),
       }),
     );
@@ -123,8 +123,9 @@ if (Array.isArray(saved?.items))
   }
 for (const id of settings) {
   let value = saved?.options?.[id];
-  if (saved?.rangeVersion !== 2 && (id === "radius" || id === "horizon"))
+  if ((saved?.rangeVersion??1)<2 && (id === "radius" || id === "horizon"))
     value = String(Number(value)*3);
+  if ((saved?.rangeVersion??1)<3 && id==="horizon") value=String(Number(value)*3);
   if ([...byId(id).options].some((o) => o.value === value)) put(id, value);
   byId(id).onchange = () => {
     saveLayout();

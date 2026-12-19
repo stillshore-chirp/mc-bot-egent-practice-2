@@ -4,6 +4,7 @@ const cameras = [],
 let currentRecord = null,
   world3 = null,
   worldRev = "",
+  terrainParts=new Map(),
   lastPublicVolume = "",
   clockEpoch = 0,
   playing = false,
@@ -136,6 +137,7 @@ function makeCamera(panel) {
     tilt: 0,
     zoom: 1,
     mode: select.value,
+    hud: true,
     visible: false,
     dirty: true,
     cut: null,
@@ -145,6 +147,7 @@ function makeCamera(panel) {
     const saved = JSON.parse(localStorage.getItem(key));
     if (saved && [...select.options].some((o) => o.value === saved.mode)) {
       cam.mode = saved.mode;
+      cam.hud = saved.hud !== false;
       for (const [prop, lo, hi] of [
         ["turn", -7, 7],
         ["tilt", -0.95, 1],
@@ -158,14 +161,23 @@ function makeCamera(panel) {
   if (popup && panel.id === popup[1]) cam.mode = popup[2];
   select.value = cam.mode;
   const cut = panel.querySelector(".cut3");
+  const hand = panel.querySelector(".hud3");
+  hand.onclick = () => {
+    cam.hud = !cam.hud;
+    sync();
+  };
   function sync() {
     cut.classList.toggle("selected", cam.cut !== null);
+    hand.hidden = cam.mode !== "eye" && cam.mode !== "back";
+    hand.classList.toggle("selected", cam.hud);
+    hand.setAttribute("aria-pressed",String(cam.hud));
+    hand.textContent = cam.hud ? "手元 ON" : "手元 OFF";
     cam.dirty = true;
     const { mode, turn, tilt, zoom, cut: height } = cam;
     try {
       localStorage.setItem(
         key,
-        JSON.stringify({ mode, turn, tilt, zoom, cut: height }),
+        JSON.stringify({ mode, turn, tilt, zoom, cut: height, hud: cam.hud }),
       );
     } catch {}
     panel.querySelector(".camStatus").textContent =
@@ -320,17 +332,19 @@ function annotate(c, v, r, w, h) {
     if (z < 0.08 || Math.abs(x) > 1.1 || Math.abs(y) > 1.1) return null;
     return [(x + 1) * w * 0.5, (1 - y) * h * 0.5];
   };
-  const marks = markerLayer(g,w,h);
-  if (pose.first) {
+  if (pose.mode === "eye" || pose.mode === "back") {
+    if (!pose.first || !c.hud) return;
     g.strokeStyle = "#ffffffdb";
-    g.lineWidth = 1.4;
+    g.lineWidth = 1;
     g.beginPath();
-    g.moveTo(w / 2 - 7, h / 2);
-    g.lineTo(w / 2 + 7, h / 2);
-    g.moveTo(w / 2, h / 2 - 7);
-    g.lineTo(w / 2, h / 2 + 7);
+    g.moveTo(w / 2 - 3.5, h / 2);
+    g.lineTo(w / 2 + 3.5, h / 2);
+    g.moveTo(w / 2, h / 2 - 3.5);
+    g.lineTo(w / 2, h / 2 + 3.5);
     g.stroke();
+    return;
   }
+  const marks = markerLayer(g,w,h);
   if (pose.mode === "high" || pose.mode === "orbit") {
     function path(points, color, dash = []) {
       g.setLineDash(dash);
@@ -382,11 +396,6 @@ function annotate(c, v, r, w, h) {
       path(route, "#d8aaff");
     }
   }
-  const bot = !pose.first && xy(v.position);
-  const head = bot && xy({ ...v.position, y: v.position.y + 2 });
-  if (pose.first) marks.reserve(w/2-9, h/2-9, w/2+9, h/2+9);
-  else if (bot && pose.mode === "back")
-    marks.reserve(bot[0]-15, (head || bot)[1]-10, bot[0]+15, bot[1]+8);
   const range = Number(val("horizon"));
   marks.creatures(v.entities, (e) => {
     if (Math.hypot(e.x - pose.anchor[0],e.y - pose.anchor[1],e.z - pose.anchor[2])>range) return;
@@ -405,6 +414,7 @@ function drawStation(now) {
     return;
   last3 = now;
   const v = historyAt ? currentRecord?.sample?.view : live;
+  refreshBag(v);
   const stamp = performance.now();
   const sun = v && daylight(v);
   let actorKey;
@@ -419,6 +429,7 @@ function drawStation(now) {
       Date.now() - worldTime > 4500,
       frameSeq,
       val("resolution"),
+      c.hud,
       val("horizon"),
       val("a"),
       val("b"),
@@ -509,7 +520,7 @@ function drawStation(now) {
       c.base.height,
       val("horizon"),
     ]);
-    const mesh = world3.mesh(pose.cut, Number(val("horizon")),pose.anchor);
+    const mesh = world3.mesh(pose.cut, Number(val("horizon")),pose.anchor,pose);
     if (
       c.lastMesh !== mesh ||
       c.actorKey !== actorKey ||
@@ -528,9 +539,12 @@ function drawStation(now) {
       c.sceneKey = sceneKey;
     }
     annotate(c, v, currentRecord, w, h);
+    const hud=c.hud&&(c.mode==="back"||c.mode==="eye");
+    c.panel.querySelector(".viewport").classList.toggle("withHud",hud);
+    if(hud)drawInventory(c.g,v,w,h,pose.first);
     c.panel.querySelector(".camReadout").textContent =
       (pose.cut === Infinity ? "" : "断面 Y" + pose.cut + " · ") +
-      (world3.coverage < 676 ? "一部未読込 · " : "") +
+      (world3.coverage < (2*Math.ceil(Number(val("horizon"))/16)+1)**2 ? "一部未読込 · " : "") +
       (c.zoom !== 1 ? c.zoom.toFixed(1) + "× · " : "") +
       (action || v.equipment[0] || "空手") +
       "  " +
@@ -579,6 +593,7 @@ function seek(at) {
     online = false;
     currentRecord = null;
     worldRev = "";
+    terrainParts.clear();
     world3 = null;
     lastPublicVolume = "";
     dirty = true;
@@ -600,7 +615,15 @@ function applyRecord(r) {
   currentRecord = r;
   showActivity(r);
   if (r.parts) {
-    world3 = blockScene(r.parts);
+    const next = new Map();
+    for (const key of r.keys) next.set(key, terrainParts.get(key));
+    r.added.forEach((key, i) => next.set(key, r.parts[i]));
+    if ([...next.values()].some(part => !part)) {
+      worldRev = "";
+      throw Error("Missing terrain");
+    }
+    terrainParts = next;
+    world3 = blockScene([...next.values()]);
     lastPublicVolume = "";
     worldRev = r.rev;
   }
@@ -672,6 +695,8 @@ async function refreshClock() {
         const signature = JSON.stringify(r.parts);
         if (!world3 || signature !== lastPublicVolume || dim !== mapDimension) {
           world3 = blockScene(r.parts);
+          terrainParts.clear();
+          worldRev = "";
           lastPublicVolume = signature;
         }
         worldTime = Date.now();
@@ -703,7 +728,7 @@ async function refreshClock() {
       }
     }
     const r = await api(
-      "/api/history?at=" + historyAt + (worldRev ? "&rev=" + worldRev : ""),
+      "/api/history?at=" + historyAt + (worldRev ? "&rev=" + worldRev : "")+"&delta=1",
     );
     if (epoch !== clockEpoch) return;
     if (r.empty) {

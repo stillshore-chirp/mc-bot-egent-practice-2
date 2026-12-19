@@ -6,6 +6,7 @@ import type { LocalRcon } from "./local-rcon.js";
 export async function verifyRoomViews(
   page: Page,
   rcon: LocalRcon,
+  botName: string,
   path?: string,
 ) {
   const disclosure = page.locator("body > header .independent");
@@ -14,7 +15,7 @@ export async function verifyRoomViews(
     await disclosure.innerText(),
     /Minecraftの非公式.*Mojang・Microsoft/u,
   );
-  assert.equal(await page.inputValue("#horizon"), "66");
+  assert.equal(await page.inputValue("#horizon"), "198");
   assert.equal(await page.inputValue("#radius"), "96");
   assert.equal(await page.inputValue("#npcLanguage"), "auto");
   await page.evaluate(() =>
@@ -25,7 +26,7 @@ export async function verifyRoomViews(
   );
   await page.reload();
   await page.waitForSelector("#dashboard:visible");
-  assert.equal(await page.inputValue("#horizon"), "90");
+  assert.equal(await page.inputValue("#horizon"), "270");
   assert.equal(await page.inputValue("#radius"), "144");
   for (const [mob, at] of [
     ["villager", "-3 70 -2"],
@@ -47,6 +48,91 @@ export async function verifyRoomViews(
     }, names);
   try {
     await roster(["ウシ", "村人", "ニワトリ"]);
+    // With the HUD disabled these views must leave their whole annotation
+    // canvas empty even with labelled entities next to the bot.
+    await page.selectOption("#mainCam select", "back");
+    for (const id of ["mainCam", "eyeCam"]) {
+      const toggle = page.locator("#" + id + " .hud3");
+      await toggle.click();
+      await page.waitForSelector("#" + id + " .withHud", { state: "detached" });
+      await page.waitForFunction((id) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          "#" + id + " .viewport canvas:last-of-type",
+        );
+        if (!canvas) return false;
+        const ctx = canvas.getContext("2d");
+        return (
+          !!ctx &&
+          !ctx
+            .getImageData(0, 0, canvas.width, canvas.height)
+            .data.some(Boolean)
+        );
+      }, id);
+      assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+      await toggle.click();
+      await page.waitForSelector("#" + id + " .withHud");
+    }
+    assert.equal(await page.isVisible("#overviewCam .hud3"), false);
+    const contents = [
+      ["weapon.mainhand", "diamond_pickaxe"],
+      ["weapon.offhand", "shield"],
+      ["armor.head", "iron_helmet"],
+      ["hotbar.1", "torch 32"],
+      ["hotbar.2", "bread 8"],
+      ["hotbar.3", "oak_stairs 16"],
+      ["hotbar.4", "water_bucket"],
+      ["hotbar.5", "iron_sword"],
+      ["hotbar.6", "oak_log 7"],
+      ["hotbar.7", "red_bed"],
+      ["hotbar.8", "bow"],
+      ["inventory.0", "apple 4"],
+      ["inventory.1", "iron_ingot 12"],
+      ["inventory.2", "cobblestone 64"],
+      ["inventory.3", "stick 12"],
+      ["inventory.4", "chest 2"],
+    ] as const;
+    for (const [slot, item] of contents)
+      await rcon.command(
+        "item replace entity " +
+          botName +
+          " " +
+          slot +
+          " with minecraft:" +
+          item,
+      );
+    await page.click("#bagToggle");
+    await page.waitForSelector('#barSlots .current[title*="diamond_pickaxe"]');
+    assert.equal(await page.locator("#bagSlots button").count(), 27);
+    assert.equal(await page.locator("#barSlots button").count(), 9);
+    await page.waitForSelector('#armorSlots [title*="shield"]');
+    await page.click('#bagSlots [data-slot="9"]');
+    await page.waitForSelector('#bagSlots [title*="apple × 4"]');
+    if (path)
+      await page
+        .locator("#bag")
+        .screenshot({ path: path.replace(/\.png$/u, "-bag.png") });
+    await rcon.command(
+      "item replace entity " + botName + " inventory.0 with minecraft:apple 5",
+    );
+    await page.waitForSelector('#bagSlots [title*="apple × 5"]');
+    await page.keyboard.press("Escape");
+    assert.equal(await page.isVisible("#bag"), false);
+    await rcon.command(
+      "tp @e[tag=room_views,type=minecraft:villager] -4 70 -4",
+    );
+    for (const mode of ["eye", "back"]) {
+      await page.selectOption("#mainCam select", mode);
+      await page.locator("#mainCam .withHud").waitFor();
+      await page.waitForTimeout(450);
+      if (path)
+        await page
+          .locator("#mainCam")
+          .screenshot({ path: path.replace(/\.png$/u, "-" + mode + ".png") });
+    }
+    for (const [slot] of contents)
+      await rcon.command(
+        "item replace entity " + botName + " " + slot + " with air",
+      );
     await page.selectOption("#mainCam select", "orbit");
     await page.waitForFunction(() =>
       document
@@ -97,14 +183,14 @@ export async function verifyRoomViews(
     await page.selectOption("#npcLanguage", "raw");
     await roster(["cow", "villager", "chicken"]);
     // Save a new minimum whose numeric value is also a legacy maximum.
-    await page.selectOption("#horizon", "30", { force: true });
+    await page.selectOption("#horizon", "90", { force: true });
     await page.selectOption("#radius", "48", { force: true });
     await page.reload();
     await page.waitForSelector("#dashboard:visible");
     await roster(["cow", "villager", "chicken"]);
-    assert.equal(await page.inputValue("#horizon"), "30");
+    assert.equal(await page.inputValue("#horizon"), "90");
     assert.equal(await page.inputValue("#radius"), "48");
-    await page.selectOption("#horizon", "66", { force: true });
+    await page.selectOption("#horizon", "198", { force: true });
     await page.selectOption("#radius", "96", { force: true });
     await page.selectOption("#npcLanguage", "auto");
     for (const [id, mode] of [

@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { Script } from "node:vm";
 import minecraftData from "minecraft-data";
 import type { Bot } from "mineflayer";
@@ -17,17 +18,28 @@ it("keeps the expanded footprint cheap, signed and selectable from high above", 
       return p.y === 64 ? registry.blocksByName.stone?.defaultState : 0;
     },
   };
+  const events = new EventEmitter();
   const bot = {
+    on: events.on.bind(events),
     registry,
     entity: { position },
     game: { minY: -64, height: 384 },
     world: { getColumnAt: () => column },
   };
   const survey = new Survey(() => bot as unknown as Bot, "test");
+  survey.watch(bot as unknown as Bot);
   const parts = survey.volume();
-  expect(parts).toHaveLength(196);
-  expect(reads).toBe(122112);
-  expect(parts.filter((p) => p.stride === 1)).toHaveLength(36);
+  expect(parts).toHaveLength(1225);
+  expect(reads).toBe(1225 * 16 * 16 * 18);
+  expect(parts.filter((p) => p.stride === 1)).toHaveLength(1225);
+  expect(survey.volume()[0]).toBe(parts[0]);
+  expect(reads).toBe(1225 * 16 * 16 * 18);
+  events.emit("blockUpdate", null, { position: new Vec3(-269, 64, 1) });
+  const refreshed = survey.volume();
+  expect(reads).toBe(1226 * 16 * 16 * 18);
+  expect(
+    refreshed.filter((tile, i) => tile !== parts[i]).map((tile) => tile.x),
+  ).toEqual([-272]);
   const script = new Script(
     perspective +
       `
@@ -52,11 +64,11 @@ it("keeps the expanded footprint cheap, signed and selectable from high above", 
       tint: () => "#ffffff",
     }),
   ).toEqual([
-    676,
-    [-96, -64, -1, 0, 16, 32, 64, 88, null],
+    1225,
+    [-95, -64, -1, 0, 16, 33, 64, 89, 256],
     [28.8, 60, 132, 0],
     0,
-    64,
+    65,
     null,
     true,
     true,

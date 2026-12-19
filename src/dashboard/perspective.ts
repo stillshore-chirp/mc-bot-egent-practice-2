@@ -91,30 +91,43 @@ function containsPoint(b, x, y, z) {
     )
   );
 }
+// Cache only the last observed window. Interior blocks remain palette
+// indices and never become millions of independent JavaScript objects.
+let lastTiles = new Map(),
+  tileSerial = 0;
 function blockScene(parts) {
   const cells = new Map(),
-    blocks = [],
+    chunks = [],
+    features = [],
+    lamps = [],
     meshes = new Map();
-  // The sampled window spans 208 blocks. Verify absolute coordinates too,
-  // so a ray beyond the window can never wrap onto a recorded block.
-  const key = (x, y, z) => (x & 255) * 16384 + (y & 63) * 256 + (z & 255);
-  const strides = new Map();
-  const at = (x, y, z) => {
-    x = Math.floor(x);
-    y = Math.floor(y);
-    z = Math.floor(z);
-    const stride = strides.get(key(x >> 4, 0, z >> 4)) || 1;
-    x &= -stride;
-    z &= -stride;
-    const b = cells.get(key(x, y, z));
-    return b && b.x === x && b.y === y && b.z === z ? b : null;
-  };
-  const lamps = [];
-  for (const slab of parts) {
-    const bytes = atob(slab.data);
-    const stride = slab.stride || 1,
-      side = stride === 1 ? 8 : 16 / stride;
-    strides.set(key(slab.x >> 4, 0, slab.z >> 4), stride);
+  const key = (x, z) => (x >> 3) * 8388608 + (z >> 3);
+  function lookup(x, y, z, position = false) {
+    const t = cells.get(key(x, z));
+    if (!t) return null;
+    const i = ((y - t.y) * t.side + x - t.x) * t.side + z - t.z;
+    const m = t.models[t.ids[i]];
+    if (!m?.name || m.name === "air") return null;
+    return position ? { ...m, x, y, z } : m;
+  }
+  const at = (x, y, z) =>
+    lookup(Math.floor(x), Math.floor(y), Math.floor(z), true);
+  function decode(slab, signature) {
+    const bytes = atob(slab.data),
+      side = slab.side || 8;
+    const ids = new Uint16Array(slab.rle ? side * side * 18 : bytes.length / 2);
+    const word = (n) => bytes.charCodeAt(n) + 256 * bytes.charCodeAt(n + 1);
+    for (let n = 0, i = 0; n < bytes.length;) {
+      if (slab.rle) {
+        const end = i + word(n);
+        ids.fill(word(n + 2), i, end);
+        i = end;
+        n += 4;
+      } else {
+        ids[i++] = word(n);
+        n += 2;
+      }
+    }
     const tiles = slab.palette.map((name, i) => {
       if (!name) return 0;
       if (
@@ -127,11 +140,15 @@ function blockScene(parts) {
     const models = slab.palette.map((name, id) => {
       const model = slab.models?.[id];
       const boxes =
-        name && stride === 1
+        name
           ? furniture(name, model?.form, model?.boxes)
           : model?.boxes;
       return {
+        name,
+        tile: tiles[id],
         boxes,
+        feature:
+          /chest|_ore$|barrel|furnace|table|magma|lava|cactus|fire$/.test(name),
         lamp: boxes?.some((b) => b[8]),
         alpha: name ? materialOpacity(name) : 1,
         layer: model?.layer ?? layerModes.length - 1,
@@ -143,72 +160,90 @@ function blockScene(parts) {
             )),
       };
     });
-    for (let n = 0; n < bytes.length; n += 2) {
-      const id = bytes.charCodeAt(n) + 256 * bytes.charCodeAt(n + 1);
-      const name = slab.palette[id];
-      if (!name || name === "air") continue;
-      const i = n / 2,
-        x = slab.x + (Math.floor(i / side) % side) * stride,
-        y = slab.y + Math.floor(i / (side * side)),
-        z = slab.z + (i % side) * stride;
-      const model = models[id];
+    const tile = {
+      x: slab.x,
+      y: slab.y,
+      z: slab.z,
+      serial: ++tileSerial,
+      signature,
+      side,
+      ids,
+      models,
+      features: [],
+      lamps: [],
+    };
+    for (let i = 0; i < ids.length; i++) {
+      const m = models[ids[i]];
+      if (!m?.name || (!m.feature && !m.lamp && !m.glow)) continue;
       const block = {
-        x,
-        y,
-        z,
-        name,
-        stride,
-        tile: stride === 1 ? tiles[id] : 0,
-        layer: model.layer,
-        boxes: model.boxes,
-        alpha: model.alpha,
-        glow: model.glow,
-        illumination: 0,
+        x: tile.x + (Math.floor(i / side) % side),
+        y: tile.y + Math.floor(i / (side * side)),
+        z: tile.z + (i % side),
+        name: m.name,
+        layer: m.layer,
       };
-      cells.set(key(x, y, z), block);
-      blocks.push(block);
-      if (
-        stride === 1 &&
-        lamps.length < 64 &&
-        (model.lamp || (model.glow && name !== "lava"))
-      )
-        lamps.push(block);
+      if (m.feature) tile.features.push(block);
+      if (tile.lamps.length < 64 && (m.lamp || (m.glow && m.name !== "lava")))
+        tile.lamps.push(block);
     }
+    return tile;
   }
-  // Small pools of light, baked once per observation, shared by every
-  // camera. Use the brightest neighbor and bound work even in lamp farms.
+  for (const slab of parts) {
+    const signature = JSON.stringify(slab),
+      old = lastTiles.get(key(slab.x, slab.z));
+    const t = old?.signature === signature ? old : decode(slab, signature);
+    chunks.push(t);
+    for (let i = 0; i < t.side; i += 8)
+      for (let j = 0; j < t.side; j += 8) cells.set(key(t.x + i, t.z + j), t);
+    features.push(...t.features);
+    if (lamps.length < 64) lamps.push(...t.lamps.slice(0, 64 - lamps.length));
+    t.lights = new Map();
+  }
+  lastTiles = cells;
   for (const lamp of lamps) {
     for (let dx = -3; dx <= 3; dx++)
       for (let dz = -3; dz <= 3; dz++)
         for (let dy = -3; dy <= 3; dy++) {
-          const distance2 = dx * dx + dy * dy + dz * dz;
-          if (distance2 >= 16) continue;
-          const b = at(lamp.x + dx, lamp.y + dy, lamp.z + dz);
-          if (b && b.stride === 1)
-            b.illumination = Math.max(
-              b.illumination,
-              Math.round(7 / (1 + distance2 * 0.32)),
-            );
+          const d = dx * dx + dy * dy + dz * dz;
+          if (d >= 16) continue;
+          const x = lamp.x + dx,
+            y = lamp.y + dy,
+            z = lamp.z + dz,
+            t = cells.get(key(x, z));
+          if (!t) continue;
+          const i = ((y - t.y) * t.side + x - t.x) * t.side + z - t.z;
+          t.lights.set(
+            i,
+            Math.max(t.lights.get(i) || 0, Math.round(7 / (1 + d * 0.32))),
+          );
         }
   }
-  function mesh(cut, range = Infinity, anchor = [0, 0, 0]) {
-    // Cull once per focus chunk, not for every camera movement.
-    const cx = Math.floor(anchor[0] / 16) * 16 + 8,
-      cz = Math.floor(anchor[2] / 16) * 16 + 8;
-    const id = [cut, layerModes, range, cx, cz].join("/");
-    if (meshes.has(id)) return meshes.get(id);
+  for (const t of chunks) {
+    const neighbor = (x, z) => cells.get(key(t.x + x, t.z + z))?.serial;
+    t.edges = [
+      neighbor(-1, 0),
+      neighbor(t.side, 0),
+      neighbor(0, -1),
+      neighbor(0, t.side),
+      JSON.stringify([...t.lights]),
+    ].join("/");
+  }
+  function build(t, cut) {
+    const id = [cut, layerModes, t.edges].join("/");
+    if (t.cache?.id === id) return t.cache;
     const solid = [],
-      faded = [];
-    for (const b of blocks) {
-      const { x, y, z, name, boxes, stride } = b;
-      const mode = layerModes[b.layer];
-      if (
-        y > cut ||
-        mode === "2" ||
-        Math.abs(x - cx) > range + 12 ||
-        Math.abs(z - cz) > range + 12
-      )
-        continue;
+      faded = [],
+      { side: size, ids, models } = t;
+    for (let i = 0; i < ids.length; i++) {
+      const b = models[ids[i]];
+      if (!b?.name || b.name === "air") continue;
+      const { name, boxes } = b,
+        mode = layerModes[b.layer];
+      const y = t.y + Math.floor(i / (size * size));
+      if (y > cut) break;
+      if (mode === "2") continue;
+      const x = t.x + (Math.floor(i / size) % size),
+        z = t.z + (i % size);
       const opacity = mode === "1" ? b.alpha * 0.32 : b.alpha;
       const output = opacity < 1 ? faded : solid;
       let color, shadeTop;
@@ -227,15 +262,14 @@ function blockScene(parts) {
                 ? C === 16
                 : c === 0;
           if (boundary) {
-            const near = at(
-              x + (nx > 0 ? stride : nx),
+            const near = lookup(
+              x + nx,
               y + ny,
-              z + (nz > 0 ? stride : nz),
+              z + nz,
             );
             if (
               near &&
-              near.y <= cut &&
-              near.stride >= stride &&
+              y + ny <= cut &&
               !near.boxes &&
               layerModes[near.layer] === mode &&
               ((near.alpha === 1 && !near.name.endsWith("_leaves")) ||
@@ -245,9 +279,7 @@ function blockScene(parts) {
           }
           if (partColor === undefined) color ??= shade(name, x, y, z);
           const tile =
-            stride > 1
-              ? 0
-              : ny === 0 && name === "grass_block"
+            ny === 0 && name === "grass_block"
                 ? grain.bank
                 : ny && name.endsWith("_log")
                   ? grain.rings
@@ -263,7 +295,7 @@ function blockScene(parts) {
           if (ny === 1 && !boxes && shadeTop === undefined) {
             shadeTop = 1;
             for (let step = 2; step <= 5 && y + step <= cut; step++) {
-              const above = at(x, y + step, z);
+              const above = lookup(x, y + step, z);
               if (
                 above &&
                 above.alpha === 1 &&
@@ -276,12 +308,12 @@ function blockScene(parts) {
           }
           face(
             output,
-            x + (stride * (a + A)) / 32,
+            x + (a + A) / 32,
             y + (l + L) / 32,
-            z + (stride * (c + C)) / 32,
-            (stride * (A - a)) / 32,
+            z + (c + C) / 32,
+            (A - a) / 32,
             (L - l) / 32,
-            (stride * (C - c)) / 32,
+            (C - c) / 32,
             nx,
             ny,
             nz,
@@ -290,27 +322,72 @@ function blockScene(parts) {
             0,
             ny && partTile === grain.shelves ? grain.plank : (partTile ?? tile),
             opacity,
-            lit || b.glow ? true : b.illumination,
+            lit || b.glow ? true : t.lights.get(i) || 0,
           );
         }
       }
     }
-    if (meshes.size >= 3) meshes.delete(meshes.keys().next().value);
-    const buffer = {
+    return (t.cache = {
+      id,
       solid: new Float32Array(solid),
       faded: new Float32Array(faded),
+    });
+  }
+  function mesh(cut, range = Infinity, anchor = [0, 0, 0], pose) {
+    const id = [
+      cut,
+      layerModes,
+      range,
+      ...anchor,
+      pose && JSON.stringify(pose),
+    ].join("/");
+    if (meshes.has(id)) return meshes.get(id);
+    const groups = [];
+    for (const t of chunks) {
+      const x = t.x + t.side / 2,
+        z = t.z + t.side / 2;
+      if (
+        (x - anchor[0]) ** 2 + (z - anchor[2]) ** 2 > (range + 14) ** 2 ||
+        t.y > cut
+      )
+        continue;
+      if (pose) {
+        // Conservative sphere test includes the entire column, even when
+        // looking down, panning or orbiting across a chunk boundary.
+        const r = 17,
+          dx = x - pose.eye[0],
+          dy = t.y + 9 - pose.eye[1],
+          dz = z - pose.eye[2];
+        const dot = (v) => dx * v[0] + dy * v[1] + dz * v[2],
+          depth = dot(pose.forward);
+        const extent = pose.ortho || (depth + r) / pose.focal;
+        if (
+          depth < -r ||
+          Math.abs(dot(pose.right)) > extent * pose.aspect + r ||
+          Math.abs(dot(pose.above)) > extent + r
+        )
+          continue;
+      }
+      const group = build(t, cut);
+      if (group.solid.length || group.faded.length) groups.push(group);
+    }
+    const join = (k) => {
+      const a = new Float32Array(groups.reduce((n, g) => n + g[k].length, 0));
+      let i = 0;
+      for (const g of groups) {
+        a.set(g[k], i);
+        i += g[k].length;
+      }
+      return a;
     };
+    const buffer = pose
+      ? { groups }
+      : { solid: join("solid"), faded: join("faded") };
+    if (meshes.size >= 4) meshes.delete(meshes.keys().next().value);
     meshes.set(id, buffer);
     return buffer;
   }
-  return {
-    mesh,
-    at,
-    coverage: parts.reduce((n, p) => n + (p.stride > 1 ? 4 : 1), 0),
-    features: blocks.filter((b) =>
-      /chest|_ore$|barrel|furnace|table|magma|lava|cactus|fire$/.test(b.name),
-    ),
-  };
+  return { mesh, at, coverage: parts.length, features };
 }
 const normals = [
   [0, 1, 0, 1],
@@ -647,7 +724,7 @@ function actorsInView(out, view, pose, range) {
               ? 4
               : 1.85) * scale;
     const y = e.y + (e.name === "item" ? 0.31 : 0);
-    let distance = 0;
+
     if (pose) {
       const dx = e.x - pose.anchor[0],
         dy = y - pose.anchor[1],
@@ -663,11 +740,11 @@ function actorsInView(out, view, pose, range) {
           Math.abs(v) * extent > extent + radius * 2)
       )
         continue;
-      distance = pose.ortho || depth;
+
     }
     const template = actorVertices(
       e,
-      distance < (e.name === "item" ? 12 : 22) * scale,
+      true,
       view.icons,
     );
     // At most one of each pair of opposing faces is visible.
@@ -778,16 +855,15 @@ function figure(view, first, action, step, pose, range = Infinity) {
     part(0, 1.54, -0.264, 0.42, 0.1, 0.025, 0x214358);
     for (const sign of [-1, 1])
       part(sign * 0.105, 1.54, -0.28, 0.06, 0.055, 0.02, 0x83f5e0);
-    if (view.equipment[0]) {
-      const item = view.equipment[0];
+    for(const hand of [0,1]){
+      const item=view.equipment[hand], sign=hand?-1:1;
+      if(!item) continue;
       for (const [x, y, z, w, h, d, c] of itemParts(item, view.icons?.[item]))
         part(
-          0.43 + x,
-          0.82 + y,
-          (working ? -0.55 : -0.28) - swing + z,
-          w,
-          h,
-          d,
+          .52*sign + x*1.3,
+          .82+y*1.3,
+          (working?-.55:-.28)-sign*swing+z*1.3,
+          w*1.3,h*1.3,d*1.3,
           c,
         );
     }
@@ -860,8 +936,8 @@ const vertexSource = [
   "varying mediump vec3 rgb;varying mediump vec2 edge;varying mediump vec2 fade;",
   "void main(){vec3 d=xyz-eye;float z=dot(d,forward);vec2 v=vec2(dot(d,right)/aspect,dot(d,above));",
   "float w=ortho>0.?1.:z; vec2 xy=ortho>0.?v/ortho:v*focal;",
-  "gl_Position=vec4(xy,ortho>0.?z/160.-1.:1.0005*z-.12,w);",
-  "float dist=length(xyz-anchor);fade=vec2(smoothstep(range*.78,range,dist),ortho>0. ? .58 : smoothstep(11.,22.,dist));",
+  "gl_Position=vec4(xy,ortho>0.?z/512.-1.:1.00012*z-.12,w);",
+  "float dist=length(xyz-anchor);fade=vec2(smoothstep(range*.94,range,dist),0.);",
   "float pool=floor(uv.y)*.125;",
   "vec3 light=mix(ambient,vec3(1.,.86,.69),pool*(1.-ambient.r));",
   "alpha=1.-floor(uv.x)*.01;rgb=color*mix(light,vec3(1.),step(1.,pool));edge=fract(uv);}",
@@ -913,8 +989,7 @@ function gpu(canvas) {
   );
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  const ground = gl.createBuffer(),
-    glass = gl.createBuffer(),
+  const buffers = new Map(),
     actors = gl.createBuffer();
   // Reuse triangle indices across chunks, layers and frames. No WebGL2 dependency.
   const batch = 8192;
@@ -949,7 +1024,7 @@ function gpu(canvas) {
       "ambient",
     ].map((k) => [k, gl.getUniformLocation(program, k)]),
   );
-  let last;
+
   function paint(buffer, data, update) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     if (update)
@@ -988,21 +1063,37 @@ function gpu(canvas) {
       gl.uniform1f(uniforms[key], pose[key]);
     gl.uniform1f(uniforms.range, range);
     gl.uniform3fv(uniforms.ambient, sun?.light || [1, 1, 1]);
-    paint(ground, terrain.solid, terrain !== last);
+    const groups = terrain.groups || [terrain],
+      visible = new Set();
+    function layer(k) {
+      for (const group of groups) {
+        const data = group[k];
+        if (!data.length) continue;
+        visible.add(data);
+        const update = !buffers.has(data);
+        if (update) buffers.set(data, gl.createBuffer());
+        paint(buffers.get(data), data, update);
+      }
+    }
+    layer("solid");
     paint(actors, actor, true);
-    if (terrain.faded.length) {
+    if (groups.some((t) => t.faded.length)) {
       // Composite only the nearest translucent surface, even through thick canopies.
       gl.colorMask(false, false, false, false);
-      paint(glass, terrain.faded, terrain !== last);
+      layer("faded");
       gl.colorMask(true, true, true, true);
       gl.depthFunc(gl.EQUAL);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      paint(glass, terrain.faded, false);
+      layer("faded");
       gl.disable(gl.BLEND);
       gl.depthFunc(gl.LESS);
     }
-    last = terrain;
+    for (const [data, buffer] of buffers)
+      if (!visible.has(data)) {
+        gl.deleteBuffer(buffer);
+        buffers.delete(data);
+      }
   };
 }
 function projectView(pose, x, y, z) {
@@ -1027,7 +1118,8 @@ function software(canvas) {
     g.fillStyle = "rgb(" + sky.map((c) => Math.round(c * 255)).join(",") + ")";
     g.fillRect(0, 0, w, h);
     const faces = [];
-    for (const a of [terrain.solid, terrain.faded, actor])
+    for(const group of [...(terrain.groups||[terrain]),{solid:actor,faded:[]}])
+    for (const a of [group.solid, group.faded])
       for (let i = 0; i < a.length; i += 32) {
         const origin = pose.anchor || pose.eye;
         if (
@@ -1074,7 +1166,7 @@ function software(canvas) {
           depth.reduce((x, y) => x + y),
           q,
           color,
-          a === terrain.faded
+          a === group.faded
             ? a[i + 6] < 1
               ? 0.17
               : 1 - Math.sqrt(Math.floor(a[i + 6]) * 0.01)
