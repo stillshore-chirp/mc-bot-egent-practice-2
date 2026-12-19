@@ -482,7 +482,7 @@ function scheduleClock(ms) {
   clockTimer = setTimeout(() => void refreshClock(), ms);
 }
 function seek(at) {
-  if (at && !bearerToken) return hint("履歴には所有者認証が必要です");
+  if (at && !localAccess && !bearerToken) return hint("履歴には所有者認証が必要です");
   const past = !!at;
   playing = false;
   clockEpoch++;
@@ -572,7 +572,7 @@ async function refreshClock() {
   clockBusy = true;
   let wait = 1000 * Number(val("worldRate"));
   try {
-    if (!bearerToken) {
+    if (!localAccess && !bearerToken) {
       setText("filmMessage", "履歴と判断詳細は所有者認証後に利用できます");
       for (const el of document.querySelectorAll(
         "#film button,#film input,#film select,#watchStats select,#chronicle button,#chronicle select,#inspectPanel button",

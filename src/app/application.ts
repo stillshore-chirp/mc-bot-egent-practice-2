@@ -167,10 +167,16 @@ export function createApplication(config: AppConfig): CompanionApplication {
     config.connection.reconnectEnabled,
   );
   const body = minecraft.createPlayerBody();
-  const recorder =
-    config.dashboard.enabled && config.dashboard.authToken
-      ? new Recorder([config.openai.apiKey, config.dashboard.authToken])
-      : undefined;
+  const access =
+    config.dashboard.enabled &&
+    (config.dashboard.localAccess === true ||
+      config.dashboard.authToken !== undefined);
+  const recorder = access
+    ? new Recorder([
+        config.openai.apiKey,
+        ...(config.dashboard.authToken ? [config.dashboard.authToken] : []),
+      ])
+    : undefined;
   const agent = new CompanionAgent({
     recorder,
     budget: store.inferenceBudget(config.openai.limits),
@@ -180,9 +186,7 @@ export function createApplication(config: AppConfig): CompanionApplication {
     persona,
   });
   const room =
-    config.dashboard.enabled &&
-    config.dashboard.controlEnabled &&
-    config.dashboard.authToken
+    access && config.dashboard.controlEnabled
       ? new ControlRoom(store, minecraft.survey, agent, recorder)
       : undefined;
   if (room) minecraft.excluded = (p, dimension) => room.excludes(p, dimension);
@@ -203,6 +207,7 @@ export function createApplication(config: AppConfig): CompanionApplication {
   const dashboard = config.dashboard.enabled
     ? new DashboardHttpServer({
         host: config.dashboard.host,
+        localAccess: config.dashboard.localAccess === true,
         survey: minecraft.survey,
         recording: recorder
           ? {

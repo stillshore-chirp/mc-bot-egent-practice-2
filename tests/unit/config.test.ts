@@ -35,6 +35,28 @@ describe("loadConfig", () => {
     expect(config.openai.apiKey).toBe("test-only-value");
   });
 
+  it("requires explicit local access and never silently bypasses a configured token", () => {
+    const env = {
+      ...requiredEnvironment,
+      DASHBOARD_LOCAL_ACCESS: "true",
+      DASHBOARD_CONTROL_ENABLED: "true",
+    };
+    expect(loadConfig(env).dashboard).toMatchObject({
+      localAccess: true,
+      controlEnabled: true,
+    });
+    expect(() =>
+      loadConfig({ ...env, DASHBOARD_AUTH_TOKEN: "x".repeat(32) }),
+    ).toThrow(ConfigurationError);
+    expect(() => loadConfig({ ...env, DASHBOARD_HOST: "0.0.0.0" })).toThrow(
+      ConfigurationError,
+    );
+    expect(
+      loadConfig({ ...env, DASHBOARD_CONTROL_ENABLED: "false" }).dashboard
+        .controlEnabled,
+    ).toBeFalsy();
+  });
+
   it("accepts an explicit Luna reasoning effort and rejects unsupported values", () => {
     const configured = loadConfig({
       ...requiredEnvironment,
