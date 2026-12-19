@@ -10,6 +10,7 @@ import {
   FieldDefense,
   outmatched,
   damageExit,
+  escapeRoute,
   visibleThreats,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -290,6 +291,10 @@ export class CompanionRuntime {
   #ownerFollowRequested = false;
   #returnTrail = new ReturnTrail();
   #defense = new FieldDefense();
+  #respawnAt = 0;
+  #escapeUntil = 0;
+  #escaping = false;
+  #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
   #waterRecoveryAttempted = false;
@@ -1062,7 +1067,7 @@ export class CompanionRuntime {
         this.#damagedCollectionCandidate?.operationId ===
           activeBody.operationId);
     const ownerMaintenanceInterrupt =
-      ownerWake &&
+      (ownerWake || wake.mode === "damage_reflex") &&
       (activeBody?.operation.kind === "look_sweep" ||
         activeBody?.operation.kind === "collect_item");
     let maintenanceInterruptGeneration: number | undefined;
@@ -1537,6 +1542,96 @@ export class CompanionRuntime {
     }
   }
 
+  async #escapeDanger(
+    v: PlayerBodyObservation,
+    generation: number,
+    hurt: boolean,
+  ) {
+    if (
+      !this.#body.worksite ||
+      this.#waterRecoveryTrigger ||
+      (this.#room && this.#room.mode !== "auto")
+    )
+      return false;
+    const now = Date.now(),
+      s = v.self;
+    const freshLife = now - this.#respawnAt < 15000;
+    const mobs = visibleThreats(v, this.#ownerUsername);
+    const near = mobs[0];
+    const retry = () =>
+      this.#setWakeTimer(
+        180,
+        { reason: "Recheck position and threats after escape" },
+        true,
+      );
+    // A spawn packet can arrive before the new entities, health and terrain.
+    if (
+      freshLife &&
+      now - this.#respawnAt < 1300 &&
+      (!near || (s.health ?? 0) <= 0)
+    ) {
+      retry();
+      return true;
+    }
+    if (
+      !near ||
+      s.inLava !== false ||
+      s.inWater !== false ||
+      s.sleeping ||
+      s.mountedEntityId !== null ||
+      (s.health ?? 0) <= 0
+    )
+      return false;
+    const chase = now < this.#escapeUntil && near.distance < 15;
+    const crisis =
+      outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
+    if (!chase && !crisis && !(freshLife && near.distance <= 12)) return false;
+    if (!chase) this.#failedExits = [];
+    this.#escapeUntil = now + 6500;
+    const op: PlayerOperation | undefined = v.window
+      ? { kind: "window_close" }
+      : escapeRoute(
+          v,
+          this.#body.worksite(),
+          mobs,
+          (p) => !this.#room?.excludes(p, v.dimension),
+          this.#failedExits,
+        );
+    if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
+      this.#failedExits = [];
+      // With no walkable exit, allow the normal contact / damage defence.
+      if (
+        !hurt &&
+        near.distance > 3 &&
+        freshLife &&
+        now - this.#respawnAt < 1800
+      ) {
+        retry();
+        return true;
+      }
+      return false;
+    }
+    this.#escaping = true;
+    try {
+      const result = await this.#executeLocalAction(
+        op,
+        "退避後の位置と敵との距離を再確認",
+        generation,
+        "包囲・復活地点の危険から離脱",
+        v,
+      );
+      if (this.#isBodyDispatchAllowed(generation)) {
+        if (op.kind === "move_to" && !result.confirmed)
+          this.#failedExits = [...this.#failedExits.slice(-2), op.position];
+        else this.#failedExits = [];
+        retry();
+      }
+    } finally {
+      this.#escaping = false;
+    }
+    return true;
+  }
+
   async #think(wake: PendingWake, generation: number): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
     const controller = new AbortController();
@@ -1583,6 +1678,16 @@ export class CompanionRuntime {
       this.#rememberVisibleBeds(observation);
       this.#refreshAutomaticPickupSuppressions(observation);
       this.#refreshWaterRecoveryLatch(observation);
+      if (
+        !wake.ownerMessage &&
+        (await this.#escapeDanger(
+          observation,
+          generation,
+          wake.mode === "damage_reflex",
+        ))
+      )
+        return;
+      if (!this.#isBodyDispatchAllowed(generation)) return;
       if (
         wake.mode === "damage_reflex" &&
         this.#body.worksite &&
@@ -4162,8 +4267,21 @@ export class CompanionRuntime {
       }
     }
     if (!this.#started || this.#isStopped()) return;
+    if (
+      event.type === "bot_respawn" &&
+      this.#body.worksite &&
+      (!this.#room || this.#room.mode === "auto")
+    ) {
+      this.#respawnAt = Date.now();
+      this.#escapeUntil = 0;
+      this.#failedExits = [];
+      if (!this.#pendingWake?.ownerMessage)
+        this.#fireWake({ reason: "Observe new life immediately for threats" });
+      return;
+    }
     if (event.type === "bot_damaged") {
       if (
+        this.#escaping ||
         this.#waterRecoveryActive ||
         this.#activeBody?.operation.kind === "attack" ||
         this.#damageReflexPending ||

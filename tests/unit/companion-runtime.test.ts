@@ -7169,6 +7169,37 @@ describe("CompanionRuntime", () => {
     },
   );
 
+  it("leaves a respawn site at full health before damage, turning around a wall and climbing a step", async () => {
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({
+        cell: ({ x, y, z }: { x: number; y: number; z: number }) => {
+          if (z < 0 || z > 2 || x > 0 || (x < 0 && z === 0)) return null;
+          if (z === 0) return y === 63 ? "stone" : "air";
+          return y === 64 ? "dirt" : y === 65 ? "short_grass" : "air";
+        },
+        targets: () => [],
+      }),
+    });
+    const agent = new FakeAgent([emptyDecision()]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await eventually(() => runtime.status().nextWakeAt !== null);
+    body.observation = makeObservation({
+      health: 20,
+      nearbyHostiles: makeNearbyHostiles([hostileEntity(15, 2)]),
+    });
+    const at = new Date().toISOString();
+    body.emit({ type: "bot_respawn", at, deathAt: at });
+    await eventually(() => body.executed.length > 0);
+    expect(body.executed[0]).toMatchObject({
+      kind: "move_to",
+      position: { x: -5.5, y: 65, z: 1.5 },
+    });
+    expect(agent.inputs).toHaveLength(1);
+    await runtime.shutdown();
+  });
+
   it("attacks one nearby unoccluded hostile from a fresh observation when damage source is unknown", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
