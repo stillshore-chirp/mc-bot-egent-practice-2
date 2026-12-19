@@ -1,4 +1,4 @@
-import { displayBoxes, layerOf, layers } from "./display-block.js";
+import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { createHash } from "node:crypto";
 import type { Bot } from "mineflayer";
@@ -47,6 +47,30 @@ export const npcTypes = new Set([
   "monster",
   "npc",
 ]);
+function appearance(b: Bot, e: Bot["entity"]) {
+  if (isItem(e)) {
+    try {
+      // Retain the canonical registry name only, never custom text or NBT.
+      const item = e.getDroppedItem();
+      const drop = item && b.registry.items[item.type]?.name;
+      return drop ? { drop } : {};
+    } catch {
+      // Metadata may arrive after the entity.
+      return {};
+    }
+  }
+  const normal = b.registry.entitiesByName[e.name ?? ""]?.height;
+  const scale =
+    normal && e.height > 0 ? Math.max(0.35, Math.min(4, e.height / normal)) : 1;
+  return {
+    ...(Number.isFinite(e.yaw)
+      ? { yaw: (Math.round((e.yaw * 16) / Math.PI) * Math.PI) / 16 }
+      : {}),
+    ...(Math.abs(scale - 1) > 0.12
+      ? { scale: Math.round(scale * 20) / 20 }
+      : {}),
+  };
+}
 function isItem(e: { type: string; name?: string | undefined }) {
   return e.type === "item" || e.name === "item";
 }
@@ -152,10 +176,35 @@ export class Survey {
       .filter((e) => !isItem(e) || ++items <= 96)
       .map((e) => ({
         ...point(e.position),
+        ...appearance(b, e),
         name: e.type === "player" ? "player" : (e.name ?? e.type),
         ...(e.type === "player" || isItem(e) ? {} : { number: e.id }),
         hostile: isHostileEntity(e.name ?? "", e.type, b.registry),
       }));
+    const equipment = ["hand", "off-hand", "head", "torso", "legs", "feet"].map(
+      (part) => b.inventory.slots[b.getEquipmentDestSlot(part)]?.name ?? null,
+    );
+    // Share one small default model per visible block item, independent of count.
+    const iconNames = new Set([
+      equipment[0],
+      ...entities.map((e) => ("drop" in e ? e.drop : undefined)),
+    ]);
+    const icons: Record<
+      string,
+      {
+        boxes?: ReturnType<typeof displayBoxes>;
+        form?: ReturnType<typeof displayForm>;
+      }
+    > = {};
+    for (const item of iconNames) {
+      if (!item) continue;
+      const state = b.registry.blocksByName[item]?.defaultState;
+      if (state !== undefined)
+        icons[item] = {
+          boxes: displayBoxes(b.registry, state),
+          form: displayForm(b.registry, state),
+        };
+    }
     return {
       ...this.context(),
       experience: b.experience.level,
@@ -175,9 +224,8 @@ export class Survey {
       oxygen:
         this.oxygen() ??
         (Number.isFinite(b.oxygenLevel) ? b.oxygenLevel : null),
-      equipment: ["hand", "off-hand", "head", "torso", "legs", "feet"].map(
-        (part) => b.inventory.slots[b.getEquipmentDestSlot(part)]?.name ?? null,
-      ),
+      equipment,
+      icons,
       entities,
       path: b.pathfinder.isMoving() ? this.path : [],
       at: Date.now(),
@@ -208,6 +256,7 @@ export class Survey {
         number,
         {
           layer: number;
+          form?: ReturnType<typeof displayForm>;
           boxes?: NonNullable<ReturnType<typeof displayBoxes>>;
         }
       > = {};
@@ -230,6 +279,9 @@ export class Survey {
                     stride === 1 ? geometry.get(stateId) : undefined;
                   models[id] = {
                     layer: layerOf(n),
+                    ...(stride === 1
+                      ? { form: displayForm(b.registry, stateId) }
+                      : {}),
                     ...(boxes ? { boxes } : {}),
                   };
                 }

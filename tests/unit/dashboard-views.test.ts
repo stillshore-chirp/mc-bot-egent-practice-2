@@ -69,6 +69,7 @@ it("includes every registered creature and preserves transient targets without p
   const entities = [
     ...Array.from({ length: 100 }, () => ({
       name: "item",
+      getDroppedItem: () => null,
       type: "other",
       position,
     })),
@@ -181,4 +182,56 @@ it("honors language priority and explicit overrides, and packs a crowd without o
       ).toBe(true);
     }
   }
+});
+
+it("serializes only canonical drop types, anonymous players and finite poses", () => {
+  const position = new Vec3(0, 64, 0);
+  const drop = () => ({
+    name: "item",
+    type: "other",
+    position,
+    getDroppedItem: () => ({
+      type: registry.itemsByName.chest?.id,
+      name: "private",
+      nbt: { text: "private" },
+    }),
+  });
+  const bot = {
+    registry,
+    entity: { position },
+    game: {},
+    players: {},
+    time: {},
+    inventory: { items: () => [], slots: [] },
+    experience: {},
+    player: {},
+    getEquipmentDestSlot: () => 0,
+    pathfinder: { isMoving: () => false },
+    entities: [
+      drop(),
+      drop(),
+      {
+        ...drop(),
+        getDroppedItem: () => {
+          throw Error("private");
+        },
+      },
+      {
+        name: "cow",
+        type: "animal",
+        id: 1,
+        position,
+        yaw: Math.PI,
+        height: 0.7,
+      },
+      { name: "private", type: "player", position, yaw: NaN },
+    ],
+  };
+  const live = new Survey(() => bot as unknown as Bot, "test").live();
+  expect(Object.keys(live.icons)).toEqual(["chest"]);
+  expect(live.entities[0]).toMatchObject({ drop: "chest" });
+  expect(live.entities[2]).not.toHaveProperty("drop");
+  expect(live.entities[3]).toMatchObject({ yaw: Math.PI, scale: 0.5 });
+  expect(live.entities[4]).not.toHaveProperty("yaw");
+  expect(JSON.stringify(live)).not.toContain("private");
 });
