@@ -1,3 +1,4 @@
+import { goalModel, goalView, goalMarkup, goalStyle } from "./goal-graph.js";
 // Back to front, in a 172 × 124 design grid. No image or animation loop.
 const terraces = [
   [86, 17],
@@ -26,6 +27,7 @@ export const activityMarkup = `
     <div id="nowTarget" class="clip"></div>
     <div id="nowLast" class="clip"></div><div id="taskAmount" hidden></div>
   </div>
+  ${goalMarkup}
   <div class="goalBlock">
     <div class="actGoals">
       <div><span id="goalLabel">最終目標</span><div id="actGoal" class="clip"></div></div>
@@ -48,6 +50,7 @@ export const activityMarkup = `
 </section>`;
 
 export const activityStyle = `
+${goalStyle}
 #current{max-width:min(100%,420px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #activity{overflow:hidden;resize:vertical;font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45}
 #activity .missionBody>div{padding:10px 14px;min-width:0;background:var(--surface);display:flex;flex-direction:column;gap:4px;justify-content:space-between}
@@ -107,6 +110,7 @@ ${terraces.map(([x, y], i) => `.strata i:nth-child(${i + 1}){left:${((x - 22) * 
 `;
 
 export const activityModel = String.raw`
+${goalModel}
 function actDuration(ms) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds >= 3600)
@@ -117,7 +121,7 @@ function actName(op) {
   return operationLabels[op?.kind] || op?.kind || "操作";
 }
 const actItems = {
-  apple:"リンゴ",bread:"パン",beetroot:"ビートルート",carrot:"ニンジン",coal:"石炭",charcoal:"木炭",flint:"火打石",paper:"紙",map:"白紙の地図",filled_map:"地図",book:"本",shield:"盾",iron_ingot:"鉄インゴット",iron_pickaxe:"鉄のツルハシ",stone_axe:"石の斧",spruce_planks:"トウヒの板材",birch_planks:"シラカバの板材",
+  furnace:"かまど",stick:"棒",apple:"リンゴ",bread:"パン",beetroot:"ビートルート",carrot:"ニンジン",coal:"石炭",charcoal:"木炭",flint:"火打石",paper:"紙",map:"白紙の地図",filled_map:"地図",book:"本",shield:"盾",iron_ingot:"鉄インゴット",iron_pickaxe:"鉄のツルハシ",stone_axe:"石の斧",spruce_planks:"トウヒの板材",birch_planks:"シラカバの板材",
   oak_log: "オークの原木",
   birch_log: "シラカバの原木",
   spruce_log: "トウヒの原木",
@@ -198,7 +202,7 @@ function activityAt(s, at, speed, results, position) {
   ) {
     next.push({ operation: job.selected, expectedOutcome: "現地確認後に試行" });
   }
-  const work = !job && s.work?.status === "active" ? s.work : null;
+  const work = !job && !s.dailyTask && s.work?.status === "active" ? s.work : null;
   // An old completed job must not take over a new, unrelated goal.
   const daily = !job && !work && s.dailyTask;
   const idle = !daily && !job && !work && !op && !s.thinking && !steps.length;
@@ -242,6 +246,8 @@ function activityAt(s, at, speed, results, position) {
     no_recipe_for_current_inventory_and_surface: "素材または作業台が不足",
     deadline_expired: "制限時間を超過",
   }[s.lastReason];
+  const timberOp = work?.resource === "log" && !s.workInterrupted &&
+    (op?.kind === "dig" ? "原木を切る" : op?.kind === "collect_item" ? "原木を拾う" : "");
   const verb = s.stopped
     ? "永続停止中"
     : !s.running
@@ -249,7 +255,7 @@ function activityAt(s, at, speed, results, position) {
       : s.mode === "pause"
         ? "一時停止中"
         : op
-          ? actVerb(op, s.targetName || running?.item) +
+          ? (timberOp || actVerb(op, s.targetName || running?.item)) +
             (s.interrupting ? " ・ 中断処理中" : "")
           : s.thinking
             ? "次の行動を判断中"
@@ -369,6 +375,7 @@ function activityAt(s, at, speed, results, position) {
     ];
   };
   return {
+    context: {field, mission, daily, previous: !!(prior || previousWork), nextStep: next[0], timberOp},
     verb,
     elapsed,
     target,
@@ -386,7 +393,7 @@ function activityAt(s, at, speed, results, position) {
     progress,
     judgment: judge(),
     goalLabel:
-      prior?.status === "queued"
+      field?.objective && !previousWork ? "取り組み中の目標" : prior?.status === "queued"
         ? "予約の目標"
         : prior?.status === "waiting" ? "回答待ちの目標"
         : prior || previousWork
@@ -405,6 +412,7 @@ function activityAt(s, at, speed, results, position) {
 export const activity = String.raw`
 ${activityModel}
 const activityBox = byId("activity");
+${goalView}
 byId("expandActivity").onclick = function () {
   const expanded = activityBox.classList.toggle("expanded");
   this.setAttribute("aria-expanded", String(expanded));
@@ -499,6 +507,7 @@ let activityTimer;
 function resetActivity(reason) {
   if (popup) return;
   clearTimeout(activityTimer);
+  routeDisplay(null);
   byId("taskAmount").hidden=true;
   for (const id of [
     "nowTime",
@@ -534,6 +543,7 @@ function showActivity(r) {
   );
   actText("nowLabel", historyAt ? "再現時の行動 ・ " + clockLabel(r.at) : "今していること ・ "+clockLabel(r.at));
   const status=r.sample.status;
+  routeDisplay(goalDiagram(status,a,!!historyAt));
   const blocked=status.work?.status==="blocked"&&a.judgment[0]==="作業を保留";
   actText("nowVerb", blocked?"待機中 ・ 作業保留":a.verb);
   showTaskAmount(status,r.sample.view);

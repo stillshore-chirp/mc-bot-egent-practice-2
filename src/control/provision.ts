@@ -63,7 +63,13 @@ const categories = [
 interface Rest extends Step {
   bed: Point;
 }
-type Action = Step | Trip | Recovery | Rest | Heat | Walk;
+export interface SupplyTrace {
+  route: string[];
+  iron?: { item: string; n: number }[];
+}
+type Action = (Step | Trip | Recovery | Rest | Heat | Walk) & {
+  trace?: SupplyTrace;
+};
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
   Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
@@ -132,9 +138,14 @@ export class Provisioner {
       !this.failures.has(JSON.stringify(a.op)) &&
       allowed(a.op, s, c.dimension) &&
       !(a.op.kind === "move_to" && unsafe(a.op.position));
-    const choose = (a: Action) => {
+    const choose = (a: Action, ...route: string[]): Action => {
       this.after = 0;
-      return a;
+      return route.length
+        ? {
+            ...a,
+            trace: { ...a.trace, route: [...route, ...(a.trace?.route ?? [])] },
+          }
+        : a;
     };
     const risk = unsafe;
     unsafe = (p) => risk(p) || nearLoss(s, p, c.dimension);
@@ -218,7 +229,11 @@ export class Provisioner {
     }
     stores.refresh(s, w, c, unsafe);
     const scan = stores.inspect(c);
-    if (eligible(scan)) return choose(scan);
+    const category = (items: string[]) =>
+      items === food
+        ? "食料の補充"
+        : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
+    if (eligible(scan)) return choose(scan, "不足品の在庫確認");
     const available = stores.stock();
     const free = { ...c.stock };
     for (const job of allocate(s, c, w))
@@ -229,7 +244,7 @@ export class Provisioner {
       n > 0 ? stores.fetch(c, items, n) : undefined;
     for (const { items, count } of needs) {
       const ready = take(items, count);
-      if (eligible(ready)) return choose(ready);
+      if (eligible(ready)) return choose(ready, category(items));
     }
     const drop = (items: string[]): Step | undefined => {
       const e = v.perception.nearbyDroppedItems?.entities.find(
@@ -256,7 +271,7 @@ export class Provisioner {
     };
     for (const { items } of needs) {
       const found = drop(items);
-      if (eligible(found)) return choose(found);
+      if (eligible(found)) return choose(found, category(items));
     }
     const choices = { ...free };
     for (const name of Object.keys(available)) choices[name] = total(name);
@@ -311,7 +326,21 @@ export class Provisioner {
           w.safeApproach?.(p) !== false &&
           eligible(dig(p, "stone", "露出した自然石を採取")),
       );
+    // Attach only the successful recursion branch to the chosen action.
+    // Failed recipe searches cannot leave dependencies on the next candidate.
     const materials = (
+      name: string,
+      n: number,
+      path: string[] = [],
+    ): Action | undefined => {
+      const result = resolveMaterial(name, n, path);
+      if (!result) return;
+      return {
+        ...result,
+        trace: { route: [name, ...(result.trace?.route ?? [])] },
+      };
+    };
+    const resolveMaterial = (
       name: string,
       n: number,
       path: string[] = [],
@@ -426,6 +455,12 @@ export class Provisioner {
     );
     const wantIron =
       upgrades.reduce((sum, x) => sum + x.n, 0) - total("iron_ingot");
+    const iron = (a: Action, ...via: string[]) =>
+      choose(
+        { ...a, trace: { iron: upgrades, route: a.trace?.route ?? [] } },
+        "鉄の確保",
+        ...via,
+      );
     const pickFirst = upgrades.find((x) => x.item === "iron_pickaxe");
     for (const { item, n } of upgrades) {
       if (n > total("iron_ingot")) continue;
@@ -443,12 +478,12 @@ export class Provisioner {
     if (wantIron > 0 && !s.smelting) {
       if (total("iron_block") || total("iron_nugget") >= 9) {
         const a = materials("iron_ingot", 1);
-        if (eligible(a)) return choose(a);
+        if (eligible(a)) return iron(a);
       }
       const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
       const raw = rawTypes.find((n) => total(n) > 0);
       const rawDrop = drop(rawTypes);
-      if (eligible(rawDrop)) return choose(rawDrop);
+      if (eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       const nearby =
         w
           .ironSites?.()
@@ -477,7 +512,7 @@ export class Provisioner {
             take(["stone_pickaxe"], 1) ??
             drop(["stone_pickaxe"]) ??
             materials("stone_pickaxe", 1);
-          if (eligible(prep)) return choose(prep);
+          if (eligible(prep)) return iron(prep, "採掘の準備");
         } else {
           const mine: Step =
             v.self.equipment.hand?.name === pick
@@ -486,13 +521,14 @@ export class Provisioner {
                   phase: "鉄鉱石の採掘準備",
                   op: { kind: "equip", item: pick, destination: "hand" },
                 };
-          if (eligible(mine)) return choose(mine);
+          if (eligible(mine)) return iron(mine, "鉱石の採掘");
         }
       }
       if (raw && !s.locks.includes("open_window")) {
         const count = Math.min(wantIron, total(raw), 8);
         const a = take([raw], count - (free[raw] ?? 0));
-        if ((free[raw] ?? 0) < count && eligible(a)) return choose(a);
+        if ((free[raw] ?? 0) < count && eligible(a))
+          return iron(a, "製錬の原料");
         const fuel = [
           "coal",
           "charcoal",
@@ -500,7 +536,7 @@ export class Provisioner {
         ].find((i) => total(i) > 0);
         if (!fuel) {
           const prep = materials("oak_planks", 1);
-          if (eligible(prep)) return choose(prep);
+          if (eligible(prep)) return iron(prep, "製錬の燃料");
         } else {
           const coal = fuel === "coal" || fuel === "charcoal";
           const n = coal
@@ -510,7 +546,7 @@ export class Provisioner {
           const missing = units - (free[fuel] ?? 0);
           if (missing > 0) {
             const next = take([fuel], missing);
-            if (eligible(next)) return choose(next);
+            if (eligible(next)) return iron(next, "製錬の燃料");
           }
           const furnace = nearby.find(
             (p) =>
@@ -518,8 +554,9 @@ export class Provisioner {
               eligible(heat(c, p)),
           );
           if (furnace && (free[raw] ?? 0) >= n && missing <= 0)
-            return choose(
+            return iron(
               heat(c, furnace, { ore: raw, count: n, fuel, units }),
+              "製錬",
             );
           if (
             !nearby.some((p) =>
@@ -529,7 +566,7 @@ export class Provisioner {
             const next = free.furnace
               ? placeStation(c, w, zones, "furnace")
               : materials("furnace", 1);
-            if (eligible(next)) return choose(next);
+            if (eligible(next)) return iron(next, "製錬の設備");
           }
         }
       }
@@ -545,7 +582,7 @@ export class Provisioner {
           craft = ["bread"];
         else {
           const wheat = drop(["wheat", "hay_block"]);
-          if (eligible(wheat)) return choose(wheat);
+          if (eligible(wheat)) return choose(wheat, "食料の補充", "パンの材料");
           for (const bush of w.ripeBerries?.() ?? []) {
             if (
               offLimits(bush, zones) ||
@@ -562,7 +599,7 @@ export class Provisioner {
               ),
               expectedBlock: "sweet_berry_bush",
             };
-            if (eligible(berries)) return choose(berries);
+            if (eligible(berries)) return choose(berries, "食料の補充");
           }
         }
       } else if (s.smelting) {
@@ -579,7 +616,7 @@ export class Provisioner {
           wooden = "wooden_" + part;
         if (free[stone] || free[wooden]) continue;
         const starter = take([stone, wooden], 1) ?? drop([stone, wooden]);
-        if (eligible(starter)) return choose(starter);
+        if (eligible(starter)) return choose(starter, "道具の準備");
         if (cobble || stoneSource || naturalStone()) {
           const recipe = w.recipe(stone, {
             ...choices,
@@ -604,7 +641,10 @@ export class Provisioner {
       for (const name of craft) {
         const a = materials(name, 1);
         if (eligible(a))
-          return choose({ ...a, phase: "準備・" + name + " / " + a.phase });
+          return choose(
+            { ...a, phase: "準備・" + name + " / " + a.phase },
+            items === food ? "食料の補充" : "必需品の準備",
+          );
       }
     }
     if (
@@ -618,7 +658,15 @@ export class Provisioner {
         stores.base(),
         (p) => unsafe(p) || offLimits(p, zones),
       );
-      if (eligible(walk)) return choose(walk);
+      if (eligible(walk))
+        return wantIron > 0
+          ? iron(
+              walk,
+              needs.some((n) => n.items === food)
+                ? "食料と鉄の探索"
+                : "資源の探索",
+            )
+          : choose(walk, "食料の探索");
     }
     this.steps = 0;
   }

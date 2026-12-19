@@ -150,3 +150,13 @@
 ## 2026-12-20　動物の保全（#268）
 
 隔離 Paper の実行中に一人称カメラを撮影。[判断直前](../observation-examples/herd-before.png) と [攻撃を見送った後](../observation-examples/herd-after.png) ともに中央の牛が残る。同じ個体を再観測し、サーバーで正の体力値が変わらないことを照合。背景は読み込み中の部分があり、この画像を遠景品質の評価には使わない。既存の自作形状と材質を使用。両画像には名前、会話、メタデータは含まれない。
+
+## 2026-12-20　行動経路の可視化（#269）
+
+- 同じ合成の建築作業、ヘッドレス Chrome、430 × 830 px で [変更前](../observation-examples/route-before.png) と [変更後](../observation-examples/route-after.png) を比較。壁・屋根、作業台、採掘道具から板材への合流、現在の操作、残る候補を確認。従来の文面は詳細から読める。幅251 pxでの表示、拡大、キーボードでの選択、Esc、動きの抑制、履歴の静止、観測中断時の消去も検証した。
+- [観戦画面](../observation-examples/route-desk.png) は人工地形に独自描画した家、植生、動物と3視点を配置。[通常](../observation-examples/route-normal.png) と [透過](../observation-examples/route-layers.png) は同一カメラ。屋根や葉の奥のヒツジを判別できる。3Dの描画コードと依存に変更なし。
+- [動きの例](../observation-examples/route-live.gif) は合成した3段階を実際の表示処理に渡し、CSSの時刻を固定して撮影。718 × 423 px、120枚、7.5秒。復号して各段階の現在位置と文字を確認。記号は独自の幾何形状と配色。公式画像・音源・実環境データを使っていない。責任表示を含むREADMEと非公式表示のあるアプリで利用する。
+- 単一パネルに0.5秒おきに同じ観測を渡した3.6秒の単発比較。変更前後とも60 FPS・JSヒープ約3 MiB、描画間隔の95パーセンタイルは16.8 → 16.7 ms。Chromeのレンダラーのタスク実行時間は37 → 139 ms。発光で追加負荷があり、非表示・再現・動きの抑制時は動かさない。GPU単独や長時間の全画面負荷は未計測。
+- 再現には `node --import tsx tests/e2e/goal-graph.ts test-results/goal-preview frames` を使用。変更前は同じ試験ファイルを基準ツリーに置き、出力先を分けて末尾を `baseline` に変更する。
+
+審査した台帳の reviewedSet は `44983abc4a1b6361e42821b7e9cc9bed498899439622d952b9e634b77dac97ec`。

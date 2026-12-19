@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "bb45b5539c76b365424654c99ad554b87ab963fc21527a5492a7e9ef91899b0e",
-  "reviewedSet": "71811b7b4cfe55dd3fd617f2d287a049362a08903dd1b7492615ae6ffd069cad",
+  "reviewSha256": "392e6158af35ec2a4c9a2cdd4678caac6f061fdd0aa115f5bf04afb2f859ea06",
+  "reviewedSet": "44983abc4a1b6361e42821b7e9cc9bed498899439622d952b9e634b77dac97ec",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -488,14 +488,14 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "b7067423c94e83b4bc88cd3a818a590a9ac85c92cc637944d7e6b0a9d9ead0ef",
+      "sha256": "5bcf8fa2ae208e12489bb295a8a4056d51c7ab99464a2b1d26da663a5b5f139a",
       "source": "src/dashboard/activity.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png",
+      "evidence": "docs/observation-examples/route-after.png",
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/analytics.ts": {
@@ -529,14 +529,14 @@
       "evidence": "docs/observation-examples/view-sentries.png"
     },
     "src/dashboard/deck.ts": {
-      "sha256": "bddb0331d8bebd40f183409ae7aa9522856e02d63f21c282d59310534519b9ad",
+      "sha256": "20ad0c6dfb9f03ce718c32e5b21a77b2b5fe720cb278be26851c2f609c2c19e6",
       "source": "src/dashboard/deck.ts",
       "kind": "ai-assisted",
       "method": "独自の観戦画面の構成、操作と状態表示をCSSで作図",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png",
+      "evidence": "docs/observation-examples/route-after.png",
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/furniture.ts": {
@@ -861,6 +861,77 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/herd-after.png"
+    },
+    "src/dashboard/goal-graph.ts": {
+      "sha256": "bbfee3d6ddc48b7e7a594b6b73429858d6d70c436b5d4a75ded2344a6bae130f",
+      "source": "src/dashboard/goal-graph.ts",
+      "kind": "ai-assisted",
+      "method": "観測値から独自の関係図を構築。曲線と光点の移動、操作記号をSVGとCSSで描画",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-live.gif",
+      "inputsReviewed": "実装内の判断記録を使う独自の図。既存のゲーム素材、ロゴ、外部フォントや外部図版の取り込みなし。"
+    },
+    "docs/observation-examples/route-before.png": {
+      "sha256": "2f37c50630c5b61d8af2798a9a71b3487d8bf03b64437c62b884b16bf179877c",
+      "source": "tests/e2e/goal-graph.ts",
+      "kind": "test-capture",
+      "method": "基準 c5047c5 の行動欄を同一の架空の作業データで撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-before.png"
+    },
+    "docs/observation-examples/route-after.png": {
+      "sha256": "43b28c82001a02a7db2c523f0c6789275994c9d6c761ead477fdc1461122e36d",
+      "source": "tests/e2e/goal-graph.ts",
+      "kind": "test-capture",
+      "method": "行動経路に対応したパネルを同一の架空の作業データで撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-after.png"
+    },
+    "docs/observation-examples/route-live.gif": {
+      "sha256": "521c538a969d3926c5518f99d0046438c3181d7850e499b618897ab1bab856f4",
+      "source": "tests/e2e/goal-graph.ts",
+      "kind": "test-capture",
+      "method": "合成した探索・伐採・回収の表示を各40枚撮影。CSSアニメーションの時刻を固定しFFmpegで毎秒16枚のGIFに変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-live.gif"
+    },
+    "docs/observation-examples/route-desk.png": {
+      "sha256": "da5c1d336fd2bad49aced70ff79508dbab0c3092d17c13d6e60356ca36624426",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "合成の地形、周辺の動物と作業記録で制御室を表示。ヘッドレスChrome、1616×1120",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-desk.png"
+    },
+    "docs/observation-examples/route-normal.png": {
+      "sha256": "f81434bacd22ed128cf061b46734210cc53a2be694f1110998107f43b1bba451",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "合成した作業場周辺の地形を戦略俯瞰で表示。通常設定",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-normal.png"
+    },
+    "docs/observation-examples/route-layers.png": {
+      "sha256": "8dc8a57b9f2ae4e5be2d39c49ce2018f4ac9784d9ce9f5af0dec68dd38a3a188",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "同じ地形と戦略俯瞰で葉・草花を非表示、建材を半透明にして撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-layers.png"
     }
   },
   "excludedDependencyAssets": {

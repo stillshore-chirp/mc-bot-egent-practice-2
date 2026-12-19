@@ -20,6 +20,20 @@ export const workSchema = z
   .object({
     activity: activitySchema,
     owner: z.boolean(),
+    // Optional for activities saved before the owner dashboard tracked decisions.
+    objective: z.string().max(160).optional(),
+    stage: z.enum(["planks", "table", "stone", "build"]).optional(),
+    resource: z.enum(["log", "stone"]).optional(),
+    method: z.enum(["pickup", "extract", "search"]).optional(),
+    needs: z
+      .strictObject({
+        walls: counter,
+        table: z.boolean(),
+        stone: z.boolean(),
+        pick: z.boolean(),
+        wood: counter,
+      })
+      .optional(),
     dimension: z.string().max(128),
     origin: point,
     site: point.nullable(),
@@ -154,10 +168,16 @@ function key(p: Point) {
   return [p.x, p.y, p.z].join(",");
 }
 
-export function startWork(activity: Activity, v: View, owner: boolean): Work {
+export function startWork(
+  activity: Activity,
+  v: View,
+  owner: boolean,
+  objective?: string,
+): Work {
   return {
     activity,
     owner,
+    ...(objective && objective !== title[activity] ? { objective } : {}),
     dimension: v.dimension,
     // Measure both legs from the same actual position. Flooring a fractional
     // start changes the turn distance and can put home outside the finish radius.
@@ -298,6 +318,8 @@ function harvest(
     v.perception.nearbyDroppedItems?.entities ?? v.perception.entities
   ).filter((e) => e.droppedItem?.name.endsWith(item) && e.distance <= 12);
   const drop = drops.find((e) => !w.rejected.includes("drop" + String(e.id)));
+  w.resource = kind;
+  w.method = "pickup";
   if (drop) return { kind: "collect_item", entityId: drop.id };
   const target = map.targets(kind).find(({ position: p }) => {
     if (w.rejected.includes(key(p)) || p.y > self.y + 4) return false;
@@ -328,9 +350,11 @@ function harvest(
       w.phase = "落下した素材を回収";
       return go(floor(loose.position), 0.5);
     }
+    w.method = "search";
     w.phase = kind === "log" ? "木を探す" : "露出した石を探す";
     return walk(w, v);
   }
+  w.method = "extract";
   const p = target.position;
   if (
     Math.hypot(
@@ -369,6 +393,10 @@ export function nextWork(
     return block(w, "進展がなく作業を保留");
   if (v.self.health === 0 || v.self.sleeping || v.self.mountedEntityId !== null)
     return block(w, "作業できない身体状態");
+  delete w.stage;
+  delete w.method;
+  delete w.resource;
+  delete w.needs;
   if (v.window) return { kind: "window_close" };
   const pos = v.self.position;
   if (w.activity === "explore") {
@@ -435,6 +463,13 @@ export function nextWork(
       7 +
       (table ? 0 : 4) +
       (pick || stone ? 0 : 3 + (count(v, "stick") >= 2 ? 0 : 2));
+    w.needs = {
+      walls: 7,
+      table: !table,
+      stone: !stone,
+      pick: !pick && !stone,
+      wood: need,
+    };
     if (plankCount + 4 * logs(v) < need) {
       w.phase = "作業場の木材を集める";
       return harvest(w, v, map, "log");
@@ -458,12 +493,21 @@ export function nextWork(
     missing.filter((c) => c.item === "planks").length +
     (needTable && !table ? 4 : 0) +
     (needStone && !pick ? 3 + (count(v, "stick") >= 2 ? 0 : 2) : 0);
+  w.needs = {
+    walls: missing.filter((c) => c.item === "planks").length,
+    table: needTable && !table,
+    stone: needStone,
+    pick: needStone && !pick,
+    wood: needPlanks,
+  };
   // An unknown remote site is not evidence that the table or wall vanished.
   if (!atSite && cells.some((c) => map.cell(c.position) === null)) {
+    delete w.needs;
     w.phase = "作業場に戻って再確認";
     return go(site, 0.5);
   }
   if (plankCount < needPlanks && (atSite || !stone)) {
+    w.stage = "planks";
     w.phase = "板材を用意";
     if (!log) return harvest(w, v, map, "log");
     return {
@@ -473,10 +517,12 @@ export function nextWork(
     };
   }
   if (needTable && !table && atSite) {
+    w.stage = "table";
     w.phase = "作業台を作る";
     return { kind: "craft", item: "crafting_table", count: 1 };
   }
   if (!needTable && needStone) {
+    w.stage = "stone";
     w.phase = "丸石を入手";
     if (pick) {
       if (v.self.equipment.hand?.name !== pick.name)
@@ -498,6 +544,7 @@ export function nextWork(
   if (!cell) return finish(w);
   if (map.cell(cell.position) !== "air")
     return block(w, "建築場所に別のブロック");
+  if (cell.item === "planks") w.stage = "build";
   w.phase =
     cell.item === "crafting_table"
       ? "作業台を設置"
