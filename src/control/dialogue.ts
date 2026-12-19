@@ -96,6 +96,7 @@ export function taskName(i: Intent) {
       return "設計 v" + String(i.version) + " を施工";
     default:
       return {
+        sleep: "ベッドで就寝",
         move: "移動",
         look: "注視",
         explore: "探索",
@@ -131,6 +132,12 @@ export function localTask(raw: string): Intent | undefined {
     .normalize("NFKC")
     .trim()
     .replace(/[。!]+$/u, "");
+  if (
+    /^(?:(?:今すぐ|近くの|空いている|空いた|今日は|今夜は?|毎晩|毎夜|夜になったら|夜は|夜に|もう|そろそろ|暗くなったら|ベッドで|ベッドに|、| )*)(?:寝て|眠って|就寝して|寝よう|ベッドを使って|ベッドに入って)(?:ね|よ|ほしい|欲しい|ください|くれ|ほしいです)?$/u.test(
+      t,
+    )
+  )
+    return { kind: "sleep" };
   if (
     inquiry.test(t) ||
     /[?？]|なら|あとで|後で|から|ついで|先に|つけて|代わり|以外|条件|中止|キャンセル|変更|ところ|と一緒|頼んだ|言った/u.test(
@@ -189,7 +196,7 @@ export function isTaskTurn(t: string) {
   return (
     isGo(t) ||
     !!localTask(t) ||
-    /畑|農業|農耕|栽培|耕し|収穫|植え|播種|作業[をのに]|依頼[をの]|キュー|寝具|ベッド|備蓄|育て|見渡して|手伝って|運んで|入手して|取りに行って|集めて|持ってきて|整地して|巡回して|移動して|見に行って|確認して|建て直して|再開して|中止して|いったん保留|まとめて|統合して|分割して|割り込|優先|工程|作業状況|一旦保留|(?:#|＃)\d+|承認|却下|再試行|キャンセル|作って|作成して|調達して|建てて|建築して|用意して|掘って|伐採して|見回して/u.test(
+    /畑|農業|農耕|栽培|耕し|収穫|植え|播種|作業[をのに]|依頼[をの]|キュー|寝具|ベッド|寝て|眠って|睡眠|就寝|寝よう|寝られ|寝れる|備蓄|育て|見渡して|手伝って|運んで|入手して|取りに行って|集めて|持ってきて|整地して|巡回して|移動して|見に行って|確認して|建て直して|再開して|中止して|いったん保留|まとめて|統合して|分割して|割り込|優先|工程|作業状況|一旦保留|(?:#|＃)\d+|承認|却下|再試行|キャンセル|作って|作成して|調達して|建てて|建築して|用意して|掘って|伐採して|見回して/u.test(
       t,
     )
   );
@@ -247,7 +254,11 @@ export function asPlan(i: Intent, t: string, d: Direction | undefined): Plan {
     intent: i,
     title: d?.title ?? taskName(i),
     priority: d?.priority ?? 50,
-    schedule: d?.schedule ?? { when: "now" },
+    schedule:
+      d?.schedule ??
+      (i.kind === "sleep" && /毎晩|毎夜/u.test(t)
+        ? { when: "repeat", seconds: 30 }
+        : { when: "now" }),
     goal: t.slice(0, 180),
     deadline: null,
   };

@@ -141,6 +141,56 @@ export class Survey {
     v.z &= 15;
     return b.registry.blocks[column.getBlockType(v)]?.name ?? null;
   }
+  thunderstorm() {
+    const b = this.current();
+    return b.isRaining && b.thunderState > 0;
+  }
+  beds() {
+    const b = this.current();
+    const threats = Object.values(b.entities).filter((e) =>
+      isHostileEntity(e.name ?? "", e.type, b.registry),
+    );
+    return findBlocksByName(b, {
+      matchesName: (name) => name.endsWith("_bed"),
+      matchesBlock: (block) => block.getProperties().part === "head",
+      maxDistance: 96,
+      count: 32,
+    }).flatMap((p) => {
+      const bed = b.blockAt(p);
+      if (!bed) return [];
+      const props = bed.getProperties();
+      const offset = {
+        north: [0, 1],
+        south: [0, -1],
+        east: [-1, 0],
+        west: [1, 0],
+      }[String(props.facing)];
+      if (!offset) return [];
+      const foot = p.offset(offset[0] ?? 0, 0, offset[1] ?? 0);
+      const lower = b.blockAt(foot);
+      if (
+        lower?.name !== bed.name ||
+        lower.getProperties().part !== "foot" ||
+        lower.getProperties().facing !== props.facing
+      )
+        return [];
+      return [
+        {
+          head: point(p),
+          foot: point(foot),
+          occupied:
+            String(props.occupied) === "true" ||
+            String(lower.getProperties().occupied) === "true",
+          unsafe: threats.some(
+            (e) =>
+              Math.abs(e.position.x - p.x - 0.5) <= 8.5 &&
+              Math.abs(e.position.z - p.z - 0.5) <= 8.5 &&
+              Math.abs(e.position.y - p.y) <= 6,
+          ),
+        },
+      ];
+    });
+  }
   trees() {
     const b = this.current();
     return findBlocksByName(b, {

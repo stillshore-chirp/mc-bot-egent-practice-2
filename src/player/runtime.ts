@@ -1578,7 +1578,9 @@ export class CompanionRuntime {
                 (op.kind === "open_window" || op.kind === "use") &&
                 op.target.kind === "block"
                   ? op.target.position
-                  : op.kind === "place" || op.kind === "dig"
+                  : op.kind === "place" ||
+                      op.kind === "dig" ||
+                      op.kind === "sleep"
                     ? op.position
                     : null;
               if (aim) {

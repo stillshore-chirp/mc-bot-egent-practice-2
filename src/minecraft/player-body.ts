@@ -3799,6 +3799,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         await waitTicks(4, signal);
         return;
       case "sleep": {
+        if (!["overworld", "minecraft:overworld"].includes(bot.game.dimension))
+          throw new Error("Sleeping is restricted to the overworld");
         const bed = requireReachableBlock(bot, operation.position);
         if (!bot.isABed(bed)) throw new Error(`${bed.name} is not a bed`);
         await bot.sleep(bed);

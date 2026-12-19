@@ -59,6 +59,7 @@ export const schedule = z.discriminatedUnion("when", [
   }),
 ]);
 export const intent = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("sleep") }),
   z.strictObject({
     kind: z.enum(["move", "look", "explore"]),
     target: position,
@@ -157,6 +158,7 @@ const job = plan.extend({
   next: z.number(),
   cursor: z.int(),
   tries: z.int(),
+  sleptDay: z.int().optional(),
   stall: z.strictObject({ key: z.string(), count: z.int() }).optional(),
   phase: z.string(),
   approved: z.array(z.string()),

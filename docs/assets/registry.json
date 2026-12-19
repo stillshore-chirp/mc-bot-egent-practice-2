@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "605db75a0b6b7171a5012286bf0dd16bf1232e33ec74059d797fb9b1296d7f6d",
-  "reviewedSet": "c214dbccaea93f6a7352ad32281de8e6e2b5b3fda5e2d4d0e54211812bcaa92a",
+  "reviewSha256": "eb28197e211eec07aed16e9991067da69e8850d9a252b653db81d479b7e50a99",
+  "reviewedSet": "bf9e89a41766621e46370c4463b2f2e845c27704ee53e2b9a998a602689b42ec",
   "entries": {
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
@@ -602,7 +602,7 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "7745c02b43656f57dfb49d4e824ee24e49d1022c006961191262d6ed7fa75c7f",
+      "sha256": "46fb60d618b54ab3a85bfc4970903655fd214f75dad814164cbf2ec9013d4f58",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -683,7 +683,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/minecraft/survey.ts": {
-      "sha256": "bfee03834ebda8259cff143d43a96612bd7e1b21cef0f18371fbd16a717a7650",
+      "sha256": "8145ae5c612944352fa177ddd3c8b2f1c17fa404db132f75814589d0b995674a",
       "source": "src/minecraft/survey.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",

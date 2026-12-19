@@ -818,6 +818,7 @@ const topics = {
   urgent: "緊急",
 };
 function actionText(i) {
+  if(i.kind==="sleep")return "就寝 ・ 夜または雷雨に空きベッドを確認";
   if(i.kind==="farm")return ({wheat:"小麦",carrots:"ニンジン",potatoes:"ジャガイモ",beetroots:"ビートルート"})[i.crop]+" "+i.count+"株 ・ "+({mature:"成熟",sow:"播種",harvest:"収穫",replant:"収穫と再植付け"})[i.finish]+(i.store?"・保管":"")+" ・ "+(i.target?fmt(i.target):"自動選地");
   const title = {
     move: "移動",

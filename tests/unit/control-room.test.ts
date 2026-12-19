@@ -704,6 +704,74 @@ it("makes hoe materials from available tree species instead of demanding the fir
   await room.run(job, view, execute, () => true);
   expect(stock.birch_planks).toBe(4);
 });
+it("answers sleep questions without starting work and distinguishes requests from acquiring a bed", async () => {
+  const { room, operator, state, send, agent } = setup();
+  expect(await room.gameRequest("ベッドで寝れる？", operator)).toContain(
+    "夜か雷雨",
+  );
+  expect(state().jobs).toHaveLength(0);
+  await room.gameRequest("毎晩ベッドで寝て", operator);
+  expect(state().jobs[0]?.schedule.when).toBe("repeat");
+  await send(postRequest("ベッドを作って"));
+  expect(state().jobs[0]?.intent).toMatchObject({
+    kind: "supply",
+    item: "white_bed",
+  });
+  expect(agent.consult).not.toHaveBeenCalled();
+});
+it("rechecks occupied, hostile and missing beds, refuses unsafe dimensions and requires actual sleep", async () => {
+  const { world, store, agent, add } = setup();
+  const bed = {
+    head: { ...origin, x: 1 },
+    foot: target,
+    occupied: true,
+    unsafe: false,
+  };
+  let beds = [bed];
+  await add({ kind: "sleep" });
+  const active = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), tick: 14000 }),
+      beds: () => beds,
+    },
+    agent,
+  );
+  const j = active.ready();
+  if (!j) throw Error();
+  const dispatch = vi.fn(async () => view);
+  await active.run(j, view, dispatch, () => true);
+  expect(j.phase).toContain("使用中");
+  bed.occupied = false;
+  bed.unsafe = true;
+  j.next = 0;
+  await active.run(j, view, dispatch, () => true);
+  expect(j.phase).toContain("敵");
+  bed.unsafe = false;
+  j.next = 0;
+  await active.run(j, view, dispatch, () => true);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(j.status).not.toBe("done");
+  expect(j.tries).toBe(1);
+  beds = [];
+  j.next = 0;
+  await active.run(j, view, dispatch, () => true);
+  expect(j.status).toBe("waiting");
+  expect(j.phase).toContain("96");
+  const other = setup();
+  const job = other.room;
+  const ctx = other.world.context();
+  Object.assign(other.world, {
+    context: () => ({ ...ctx, dimension: "the_nether", tick: 14000 }),
+  });
+  await other.add({ kind: "sleep" });
+  const n = job.ready();
+  if (!n) throw Error();
+  await job.run(n, { ...view, dimension: "the_nether" }, dispatch, () => true);
+  expect(n.phase).toContain("次元");
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
 it("limits unsuccessful gathering across different targets and successful walks, even after restarting", async () => {
   const { add, world, store, agent, blocks, room } = setup();
   const plot = { ...origin, y: 69 };

@@ -45,6 +45,7 @@ import {
   due,
   order,
   step,
+  sleepPlan,
   allocate,
   version,
   type World,
@@ -312,6 +313,7 @@ export class ControlRoom {
       if (action === "accept" && m.approval) j.approved.push(m.approval);
       j.status = "queued";
       j.tries = 0;
+      if (j.intent.kind === "sleep") j.cursor = 0;
       delete j.stall;
       j.next = 0;
       j.skipped = [];
@@ -603,6 +605,22 @@ export class ControlRoom {
         changed = true;
         return finish("#" + String(edit.id) + " " + result);
       }
+      if (
+        /^(?:今は?|夜は?|夜に)?(?:ベッド[でにを]?)?(?:眠れる|眠れない|寝られる|寝れる|寝られない|寝れない|就寝できる|寝ることはできる|寝ることができる)(?:の|かな|のか|か|ですか)?[？?。]*$/u.test(
+          m.text.trim(),
+        )
+      ) {
+        const plan = sleepPlan(s, this.world, c);
+        return finish(
+          "地上世界の夜か雷雨なら、ベッドで眠れます。" +
+            (plan.ask ??
+              (plan.delay
+                ? plan.phase + "。"
+                : plan.op?.kind === "move_to"
+                  ? "近くの空きベッドまで移動が必要です。"
+                  : "近くに空きベッドを確認しました。")),
+        );
+      }
       const direct = localTask(m.text);
       if (direct) {
         if (direct.kind === "explore")
@@ -675,6 +693,12 @@ export class ControlRoom {
           topic: m.topic,
           world: c,
           nearby: this.surroundings(c.position),
+          sleep: /ベッド|寝|眠/u.test(m.text)
+            ? {
+                beds: this.world.beds?.().slice(0, 5),
+                thunderstorm: this.world.thunderstorm?.(),
+              }
+            : undefined,
           constraints: {
             mode: s.mode,
             locks: s.locks,
@@ -1138,6 +1162,7 @@ export class ControlRoom {
   }
   private complete(j: Job) {
     const s = j.schedule;
+    if (j.intent.kind === "sleep") j.sleptDay = this.world.context().day;
     j.cycles++;
     j.cursor = 0;
     j.approved = [];
@@ -1303,7 +1328,12 @@ export class ControlRoom {
             "#" + String(j.id) + "の実行中。終了後に再選択",
           );
         }
-      if (j.status !== "working" && j.triggered && j.field?.stage !== "grow")
+      if (
+        j.status !== "working" &&
+        j.triggered &&
+        j.field?.stage !== "grow" &&
+        j.intent.kind !== "sleep"
+      )
         rememberPlan(s, j, "作業を再開 ・ 進捗と現地を照合");
       j.status = "working";
       j.triggered = true;
@@ -1426,8 +1456,48 @@ export class ControlRoom {
         ok =
           ok &&
           (this.world.context().stock[op.item] ?? 0) > (c.stock[op.item] ?? 0);
+      if (op.kind === "sleep" && j.intent.kind === "sleep") {
+        if (after?.self.sleeping) {
+          j.phase = "就寝を確認";
+          this.complete(j);
+          return;
+        }
+        ok = false;
+      }
       if (!ok) {
         j.tries++;
+        if (
+          j.intent.kind === "sleep" &&
+          (op.kind === "move_to" || op.kind === "sleep")
+        ) {
+          if (j.tries >= 2) {
+            if (j.skipped.length >= 2) {
+              this.ask(
+                j,
+                "複数の寝具で就寝を確認できません。ベッド周辺の空間と経路を確認してください",
+              );
+              return;
+            }
+            const p = op.position;
+            j.skipped.push(
+              key({
+                x: Math.floor(p.x),
+                y: Math.floor(p.y),
+                z: Math.floor(p.z),
+              }),
+            );
+            j.tries = 0;
+            rememberPlan(
+              s,
+              j,
+              op.kind === "sleep"
+                ? "就寝未確認。別の空きベッドを確認"
+                : "経路を確保できず別の寝具を確認",
+            );
+          }
+          j.next = Date.now() + 800;
+          return;
+        }
         if (
           j.tries >= 2 &&
           j.intent.kind === "farm" &&

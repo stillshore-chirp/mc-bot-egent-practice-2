@@ -9,7 +9,7 @@ import type {
 } from "../minecraft/player-body.js";
 
 export type World = Pick<Survey, "block" | "context" | "recipe"> &
-  Partial<Pick<Survey, "cropAge" | "trees">>;
+  Partial<Pick<Survey, "cropAge" | "trees" | "beds" | "thunderstorm">>;
 export type Context = ReturnType<World["context"]>;
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -44,6 +44,7 @@ export function due(job: Job, state: RoomState, c: Context, now: number) {
       return false;
     parent = p.parent;
   }
+  if (job.intent.kind === "sleep" && job.sleptDay === c.day) return false;
   if (job.triggered) return true;
   const s = job.schedule;
   switch (s.when) {
@@ -254,7 +255,10 @@ export function allowed(
   )
     return false;
   const p =
-    op.kind === "move_to" || op.kind === "place" || op.kind === "dig"
+    op.kind === "move_to" ||
+    op.kind === "place" ||
+    op.kind === "dig" ||
+    op.kind === "sleep"
       ? op.position
       : (op.kind === "use" || op.kind === "open_window") &&
           op.target.kind === "block"
@@ -270,9 +274,10 @@ export function allowed(
           z,
         ) &&
         (z.kind === "deny" ||
-          (z.kind === "protect" && ["place", "dig", "use"].includes(op.kind)) ||
+          (z.kind === "protect" &&
+            ["place", "dig", "use", "sleep"].includes(op.kind)) ||
           (z.kind === "noUse" &&
-            ["open_window", "use", "dig", "place"].includes(op.kind))),
+            ["open_window", "use", "dig", "place", "sleep"].includes(op.kind))),
     )
   );
 }
@@ -522,6 +527,60 @@ function gather(
       " が不足。保管庫・採取範囲を指定するか、代替材を使った版を保存してください",
   };
 }
+export function sleepPlan(
+  state: RoomState,
+  world: World,
+  c: Context,
+  job?: Job,
+): Step {
+  const zones = state.zones.filter((z) => z.dimension === c.dimension);
+  const phase = "ベッドを確認";
+  if (!["overworld", "minecraft:overworld"].includes(c.dimension))
+    return {
+      phase,
+      ask: "この次元では安全に就寝できません。地上世界で指示してください",
+    };
+
+  if (!(c.tick >= 12541 && c.tick <= 23458) && !world.thunderstorm?.())
+    return { phase: "夜か雷雨を待って就寝", delay: 8000 };
+  const beds = world.beds?.() ?? [];
+  if (!beds.length)
+    return {
+      phase,
+      ask: "読み込み済みの96ブロック以内に使用可能な形のベッドを確認できません。寝具の近くで再試行してください",
+    };
+  const usable = beds.filter(
+    (b) => !offLimits(b.head, zones) && !offLimits(b.foot, zones),
+  );
+  if (!usable.length)
+    return { phase, ask: "確認したベッドはすべて保護・使用禁止区域です" };
+  const free = usable.filter((b) => !b.occupied);
+  const safe = free.filter((b) => !b.unsafe);
+  if (!safe.length) {
+    const why = free.length
+      ? "ベッドの近くに敵がいます"
+      : "確認したベッドは使用中です";
+    if (!job || job.cursor++ < 3)
+      return { phase: why + "。再確認待ち", delay: 10000 };
+    return {
+      phase,
+      ask: why + "。安全な空きベッドを用意して再試行してください",
+    };
+  }
+  const bed = safe.find((b) => !job?.skipped.includes(key(b.head)));
+  if (!bed)
+    return {
+      phase,
+      ask: "ベッドまでの経路か就寝結果を確認できません。入口や寝具周囲の空間を確認してください",
+    };
+  const head = bed.head;
+  if (distance(c.position, { ...head, x: head.x + 0.5, z: head.z + 0.5 }) > 2.4)
+    return move(head, "空いているベッドへ移動", 1.5);
+  return {
+    phase: "ベッドで就寝を試行",
+    op: { kind: "sleep", position: head },
+  };
+}
 export function step(
   state: RoomState,
   job: Job,
@@ -532,6 +591,10 @@ export function step(
   const i = job.intent,
     phase = job.title,
     zones = state.zones.filter((z) => z.dimension === c.dimension);
+  if (i.kind === "sleep") {
+    if (view.self.sleeping) return { phase: "就寝を確認", done: true };
+    return sleepPlan(state, world, c, job);
+  }
   if (i.kind === "farm")
     return farmStep(i, job, c, world, state, view, (item, count) =>
       gather(item, count, job, c, world, zones, view),

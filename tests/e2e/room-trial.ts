@@ -26,6 +26,7 @@ import {
 
 export interface RoomEvidence {
   cultivated?: boolean;
+  slept?: boolean;
   concurrentJob?: boolean;
   recent?: string[];
   perspectives?: number;
@@ -897,8 +898,12 @@ export async function verifyRoom(
       .locator("#desk")
       .getByRole("button", { name: "指令", exact: true })
       .click();
-    const sampleJob = async (label: string, stage: string) => {
-      const row = second.locator("#job" + String(farmId));
+    const sampleJob = async (
+      label: string,
+      stage: string,
+      id: number = farmId,
+    ) => {
+      const row = second.locator("#job" + String(id));
       await row.getByText(stage, { exact: false }).first().waitFor();
       const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
       if (prefix) await row.screenshot({ path: prefix + "-" + label + ".png" });
@@ -974,6 +979,44 @@ export async function verifyRoom(
         .some((j) => j.status !== "cancelled")
     )
       throw Error();
+    e.stage = "sleep-day";
+    await rcon.command("time set noon");
+    await rcon.command("fill 2 70 -4 6 72 -2 air");
+    await rcon.command("fill 2 69 -4 6 69 -2 stone");
+    await rcon.command("setblock 5 70 -3 white_bed[facing=east,part=head]");
+    await rcon.command("setblock 4 70 -3 white_bed[facing=east,part=foot]");
+    await until(() =>
+      client.survey.beds().some((b) => b.head.x === 5 && b.head.z === -3),
+    );
+    await second.click("#chatToggle");
+    await second.fill("#text", "夜になったらベッドで寝て");
+    await second.check("#consult");
+    await second.click("#send");
+    await until(
+      () =>
+        state().jobs[0]?.intent.kind === "sleep" &&
+        state().jobs[0]?.phase.includes("夜か雷雨") === true,
+    );
+    await second.click("#chatToggle");
+    const sleepId = state().jobs[0]?.id;
+    if (!sleepId) throw Error();
+    await sampleJob("sleep-wait", "夜か雷雨", sleepId);
+    e.stage = "sleep-night";
+    await rcon.command("time set night");
+    await until(() => state().jobs[0]?.status === "done", 35000);
+    if (
+      !store
+        .readRecentOutcomes()
+        .some(
+          (o) =>
+            o.operation.kind === "sleep" &&
+            o.status === "successful" &&
+            o.bodyEvidence.after.sleeping === true,
+        )
+    )
+      throw Error();
+    await sampleJob("slept", "就寝を確認", sleepId);
+    e.slept = true;
     await second.close();
     if (e.errors) throw Error();
     e.tileMaxMs = Math.round(maxMs * 100) / 100;
