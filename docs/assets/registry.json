@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "392e6158af35ec2a4c9a2cdd4678caac6f061fdd0aa115f5bf04afb2f859ea06",
-  "reviewedSet": "44983abc4a1b6361e42821b7e9cc9bed498899439622d952b9e634b77dac97ec",
+  "reviewSha256": "5e9374151b2f9829ecd94dc2e568ba155e7879b11196b319c6eb9ca3f76c34b1",
+  "reviewedSet": "e0c2bea68e6d052b5b6b3491d8d07334ab355ccb078c3085dcb0046ddfd7f6b2",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -932,6 +932,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/route-layers.png"
+    },
+    "docs/observation-examples/route-desk.gif": {
+      "sha256": "062c6c284e5c25f8e5e99763996725d06afa70116959618159e0784e12a5faed",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "架空の位置・向き・動物の観測を変化させて制御室をChromeで撮影。FFmpegで5秒、毎秒10枚に変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-desk.gif"
     }
   },
   "excludedDependencyAssets": {

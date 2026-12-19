@@ -160,3 +160,9 @@
 - 再現には `node --import tsx tests/e2e/goal-graph.ts test-results/goal-preview frames` を使用。変更前は同じ試験ファイルを基準ツリーに置き、出力先を分けて末尾を `baseline` に変更する。
 
 審査した台帳の reviewedSet は `44983abc4a1b6361e42821b7e9cc9bed498899439622d952b9e634b77dac97ec`。
+
+### 2026-12-20 観戦画面の動画
+
+[移動中の観戦画面](../observation-examples/route-desk.gif) は上記の合成地形を使用。三視点の移動と行動経路の発光を確認した。通常環境の記録、公式素材、音声は含まない。910×630、5秒のループ。READMEに原寸の静止画も用意した。表示実装の変更なし。
+
+審査した台帳の reviewedSet は `e0c2bea68e6d052b5b6b3491d8d07334ab355ccb078c3085dcb0046ddfd7f6b2`。

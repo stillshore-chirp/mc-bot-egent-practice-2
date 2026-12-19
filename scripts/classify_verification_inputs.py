@@ -118,6 +118,7 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/route-after.png",
     "docs/observation-examples/route-live.gif",
     "docs/observation-examples/route-desk.png",
+    "docs/observation-examples/route-desk.gif",
     "docs/observation-examples/route-normal.png",
     "docs/observation-examples/route-layers.png",
     "docs/observation-examples/herd-before.png",
