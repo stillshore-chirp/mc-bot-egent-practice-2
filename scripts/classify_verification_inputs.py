@@ -108,6 +108,8 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/mission-after.png",
     "docs/observation-examples/farm-growing.png",
     "docs/observation-examples/farm-replanted.png",
+    "docs/observation-examples/sleep-wait.png",
+    "docs/observation-examples/slept.png",
     "docs/observation-examples/control-layers.png",
     "docs/observation-examples/control-npcs.png",
     "docs/observation-examples/control-solid.png",
