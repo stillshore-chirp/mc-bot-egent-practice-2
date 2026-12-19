@@ -27,6 +27,55 @@ type Registry = Bot["registry"];
 type Box = [number, number, number, number, number, number];
 const post: Box = [6, 0, 6, 10, 16, 10];
 
+function blockProperties(
+  block: Registry["blocksByStateId"][number],
+  offset: number,
+) {
+  // Registry values are ordered with the last property varying fastest.
+  const properties = new Map<string, unknown>();
+  for (const s of (block.states ?? []).toReversed()) {
+    const value = offset % s.num_values;
+    properties.set(
+      s.name,
+      s.type === "bool" ? value === 0 : (s.values?.[value] ?? value),
+    );
+    offset = Math.floor(offset / s.num_values);
+  }
+  return properties;
+}
+
+// Send orientation and visible state once per local palette, never block entities.
+export function displayForm(registry: Registry, state: number) {
+  const block = registry.blocksByStateId[state];
+  if (
+    !block ||
+    !/(?:_bed|chest|furnace|smoker|barrel|table|lectern|bookshelf|loom|grindstone|anvil|hopper|campfire|torch|ladder|rail|lantern|beehive|bee_nest|observer|dispenser|dropper|piston|pumpkin|bell|stonecutter|brewing_stand|cauldron|candle|cake|composter|jukebox|decorated_pot|repeater|comparator|_sign|_banner|_door|copper_bulb|redstone_lamp|_button|pressure_plate|lever|flower_pot|mushroom|_rod|beacon|chain|_head|_skull|tnt|_tulip|dandelion|orchid|poppy|daisy|cornflower|lily_of_the_valley|allium|eyeblossom|azure_bluet|_sapling|_fungus|sea_pickle|end_portal_frame)$/u.test(
+      block.name,
+    )
+  )
+    return;
+  const props = blockProperties(block, state - block.minStateId);
+  return Object.fromEntries(
+    [...props].filter(([k]) =>
+      [
+        "facing",
+        "face",
+        "part",
+        "lit",
+        "hanging",
+        "shape",
+        "axis",
+        "type",
+        "half",
+        "level",
+        "rotation",
+        "powered",
+        "open",
+      ].includes(k),
+    ),
+  );
+}
+
 // Units of 1/16 block. Omit ordinary cubes from the wire format.
 export function displayBoxes(
   registry: Registry,
@@ -41,17 +90,7 @@ export function displayBoxes(
     name.endsWith("_fence_gate") ||
     name.endsWith("_wall")
   ) {
-    // Java block states are enumerated with the last property varying fastest.
-    const properties = new Map<string, unknown>();
-    let index = offset;
-    for (const s of (block.states ?? []).toReversed()) {
-      const value = index % s.num_values;
-      properties.set(
-        s.name,
-        s.type === "bool" ? value === 0 : s.values?.[value],
-      );
-      index = Math.floor(index / s.num_values);
-    }
+    const properties = blockProperties(block, offset);
     if (name.endsWith("_gate")) {
       const alongZ = ["east", "west"].includes(
         String(properties.get("facing")),
