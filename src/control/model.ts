@@ -222,6 +222,18 @@ export const roomSchema = z.strictObject({
   zones: z.array(zone.extend({ id, dimension: z.string() })).default([]),
   messages: z.array(message).default([]),
   events: z.array(event).default([]),
+  losses: z
+    .array(
+      z.strictObject({
+        dimension: z.string(),
+        at: z.number(),
+        site: position,
+        failed: z.boolean(),
+      }),
+    )
+    .max(8)
+    .default([]),
+  rested: z.int().optional(),
   stock: numbers.default({}),
   health: z.number().nullable().default(null),
   seen: z.number().default(0),

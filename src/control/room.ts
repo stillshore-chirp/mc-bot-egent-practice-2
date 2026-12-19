@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { nearLoss } from "./recovery.js";
 import { Provisioner } from "./provision.js";
 import { Stores } from "./storage.js";
 import { fertilizer } from "./farm.js";
@@ -1214,7 +1215,23 @@ export class ControlRoom {
       this.save();
     }
   }
-  life(type: string) {
+  atLoss(p: Point, dimension: string) {
+    return nearLoss(this.data, p, dimension);
+  }
+  life(type: string, death = false) {
+    if (death) {
+      const { position: p, dimension } = this.world.context();
+      const at = Date.now();
+      this.data.losses = this.data.losses
+        .filter((x) => at - x.at < 300000)
+        .slice(0, 7);
+      this.data.losses.unshift({
+        at,
+        dimension,
+        site: { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },
+        failed: false,
+      });
+    }
     this.log(type);
     this.save();
   }

@@ -719,6 +719,101 @@ it("works backwards from tool and food recipes, protects reservations and yields
   expect(agent.consult).not.toHaveBeenCalled();
 });
 
+it("rests in the safer room without a queued job and verifies sleep once per day", async () => {
+  const { world, store, agent } = setup();
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x: 0.5, z: 0.5 },
+      tick: 14500,
+    }),
+    beds: () =>
+      [origin, target].map((head) => ({
+        head,
+        foot: head,
+        indoor: head === target,
+        occupied: false,
+        unsafe: false,
+      })),
+  };
+  const room = new ControlRoom(store, w, agent);
+  const pending = room.provision(view, () => false);
+  if (!pending) throw Error();
+  expect(pending.op).toEqual({ kind: "sleep", position: target });
+  await room.supply(
+    pending,
+    async () => ({ ...view, self: { ...view.self, sleeping: true } }),
+    () => true,
+  );
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false),
+  ).toBeUndefined();
+  expect(agent.consult).not.toHaveBeenCalled();
+});
+it("weighs value, duplicate gear, distance, health and a repeated loss before returning", async () => {
+  const { world, store, agent } = setup();
+  const drops = ["wooden_pickaxe", "iron_pickaxe", "diamond_sword"].map(
+    (name, id) => ({
+      id,
+      distance: 20,
+      position: { ...origin, dimension: "overworld" },
+      droppedItem: { name, count: 1 },
+    }),
+  );
+  const nearby = {
+    ...view,
+    perception: { nearbyDroppedItems: { entities: drops } },
+  } as unknown as PlayerBodyObservation;
+  let clear = true,
+    health = 20;
+  const stock: Record<string, number> = {};
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x: 20 },
+      health,
+      stock,
+    }),
+    safeApproach: () => clear,
+  };
+  const record = () => new ControlRoom(store, world, agent).life("死亡", true);
+  record();
+  const age = () => {
+    const state = roomSchema.parse(store.readRoom());
+    for (const loss of state.losses) loss.at -= 10000;
+    store.writeRoom(state);
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(nearby, () => false);
+  expect(next()).toBeUndefined();
+  age();
+  expect(next()?.op).toEqual({ kind: "collect_item", entityId: 2 });
+  drops.pop();
+  clear = false;
+  expect(next()).toBeUndefined();
+  clear = true;
+  health = 6;
+  expect(next()).toBeUndefined();
+  health = 20;
+  stock.iron_pickaxe = 1;
+  expect(next()).toBeUndefined();
+  delete stock.iron_pickaxe;
+  const room = new ControlRoom(store, w, agent);
+  const a = room.provision(nearby, () => false);
+  expect(a?.op).toEqual({ kind: "collect_item", entityId: 1 });
+  if (!a) throw Error();
+  await room.supply(
+    a,
+    async () => null,
+    () => true,
+  );
+  expect(next()).toBeUndefined();
+  record();
+  age();
+  expect(next()).toBeUndefined();
+});
 it("uses ripe food without destroying its source and avoids recent danger", () => {
   const { world, store, agent } = setup();
   const w = { ...world, ripeBerries: () => [target] };

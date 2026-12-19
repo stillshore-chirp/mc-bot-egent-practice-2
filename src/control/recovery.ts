@@ -1,0 +1,117 @@
+import type { Point } from "../minecraft/survey.js";
+import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
+import type { RoomState } from "./model.js";
+import { offLimits, type Context, type Step, type World } from "./planning.js";
+
+export type Loss = RoomState["losses"][number];
+const distance = (p: Point, q: Point) =>
+  Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+export function nearLoss(s: RoomState, p: Point, dimension: string) {
+  return s.losses.some(
+    (x) =>
+      x.dimension === dimension &&
+      Date.now() - x.at < 300000 &&
+      distance(p, x.site) <= 16,
+  );
+}
+
+// Drops near a death are candidates, not proof of ownership. Compare replacement
+// cost and current shortages against the exposure of a return trip.
+function value(
+  name: string,
+  count: number,
+  owned: string[],
+  food: readonly string[],
+  stock: Context["stock"],
+) {
+  const gear =
+    /^(netherite|diamond|iron)_(pickaxe|axe|sword|shovel|hoe|helmet|chestplate|leggings|boots)$/u.exec(
+      name,
+    );
+  if (gear?.[1] && gear[2]) {
+    const tiers = ["iron", "diamond", "netherite"];
+    const rank = tiers.indexOf(gear[1]);
+    const duplicate = tiers
+      .slice(rank)
+      .some((t) => owned.includes(`${t}_${gear[2]}`));
+    return duplicate ? (rank ? 24 : 5) : ([35, 52, 64][rank] ?? 0);
+  }
+  if (
+    /^(elytra|totem_of_undying|diamond|netherite_ingot|ancient_debris|shulker_box|[a-z_]+_shulker_box)$/u.test(
+      name,
+    )
+  )
+    return 60;
+  if (name === "shield" && !owned.includes(name)) return 22;
+  if (name === "iron_ingot" || name === "raw_iron")
+    return Math.min(44, 8 + count * 5);
+  if (food.includes(name) && !food.some((n) => owned.includes(n)))
+    return Math.min(22, 7 + count * 3);
+  if (name.endsWith("_log") && !stock[name]) return Math.min(8, count * 2);
+  return 0;
+}
+export interface Recovery extends Step {
+  loss: Loss;
+}
+export function recovery(
+  s: RoomState,
+  w: World,
+  c: Context,
+  v: View,
+  food: readonly string[],
+  unsafe: (p: Point) => boolean,
+): Recovery | undefined {
+  if (c.health < 14 || c.food < 10 || !s.losses.length || !w.safeApproach)
+    return;
+  const now = Date.now(),
+    zones = s.zones.filter((z) => z.dimension === c.dimension);
+  const owned = [
+    ...Object.keys(c.stock).filter((k) => c.stock[k]),
+    ...Object.values(v.self.equipment).flatMap((i) => (i ? [i.name] : [])),
+  ];
+  let best: Recovery | undefined,
+    high = 0;
+  for (const e of v.perception.nearbyDroppedItems?.entities ?? []) {
+    const item = e.droppedItem,
+      p = e.position;
+    if (
+      !item ||
+      p.dimension !== c.dimension ||
+      !Number.isFinite(e.distance) ||
+      e.distance > 48 ||
+      unsafe(p)
+    )
+      continue;
+    const losses = s.losses.filter(
+      (x) =>
+        x.dimension === c.dimension &&
+        now - x.at < 300000 &&
+        distance(p, x.site) <= 16,
+    );
+    const loss = losses[0];
+    if (!loss || losses.length > 1 || loss.failed || distance(p, loss.site) > 8)
+      continue;
+    const age = now - loss.at;
+    if (age < 8000 || age > 270000 || age + e.distance * 550 > 280000) continue;
+    const score =
+      value(item.name, item.count, owned, food, c.stock) -
+      e.distance -
+      (20 - c.health) * 2;
+    if (
+      score <= high ||
+      offLimits(
+        { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },
+        zones,
+      ) ||
+      !w.safeApproach(p)
+    )
+      continue;
+    high = score;
+    best = {
+      loss,
+      phase: "死亡地点から回収・" + item.name,
+      op: { kind: "collect_item", entityId: e.id },
+    };
+  }
+  return best;
+}

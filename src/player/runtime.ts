@@ -1186,18 +1186,27 @@ export class CompanionRuntime {
       Date.parse(outcome.observedAt ?? new Date(now).toISOString()) +
       unsafePickupDuration;
     if (!Number.isFinite(until) || until <= now) return;
-    const p = after.position;
+    this.#rememberRisk(after.position, after.dimension, until, announce);
+  }
+
+  #rememberRisk(
+    p: { x: number; y: number; z: number },
+    dimension: string,
+    until: number,
+    announce = false,
+  ) {
+    const now = Date.now();
     this.#unsafePickups = this.#unsafePickups.filter((z) => z.until > now);
     const nearby = this.#unsafePickups.find(
       (z) =>
-        z.dimension === after.dimension &&
+        z.dimension === dimension &&
         Math.hypot(z.x - p.x, z.y - p.y, z.z - p.z) < 5,
     );
     if (nearby) {
       nearby.until = Math.max(nearby.until, until);
       return;
     }
-    this.#unsafePickups.push({ ...p, dimension: after.dimension, until });
+    this.#unsafePickups.push({ ...p, dimension, until });
     this.#unsafePickups.sort((a, b) => b.until - a.until).splice(12);
     if (announce)
       this.#room?.life(
@@ -1206,7 +1215,14 @@ export class CompanionRuntime {
   }
 
   #avoidPickup(entity: BodyVisibleEntity, dimension: string) {
+    if (
+      this.#respawnAt &&
+      Date.now() - this.#respawnAt < 60000 &&
+      entity.distance > 16
+    )
+      return true;
     const p = entity.position;
+    if (this.#room?.atLoss(p, dimension)) return true;
     return this.#unsafePickups.some(
       (z) =>
         z.dimension === dimension &&
@@ -1632,12 +1648,7 @@ export class CompanionRuntime {
       return false;
     if (now >= this.#escapeUntil) {
       this.#failedExits = [];
-      this.#unsafePickups.unshift({
-        ...s.position,
-        dimension: v.dimension,
-        until: now + unsafePickupDuration,
-      });
-      this.#unsafePickups.splice(12);
+      this.#rememberRisk(s.position, v.dimension, now + unsafePickupDuration);
     }
     const hazards = [...mobs.map((m) => m.position), ...missiles];
     // If no source can be seen, leave the location of the repeated hit.
@@ -4349,7 +4360,11 @@ export class CompanionRuntime {
           event.type === "bot_respawn" ? "再出現" : "死亡",
           {},
         );
-        this.#room?.life(event.type === "bot_respawn" ? "再出現" : "死亡");
+        if (event.type !== "bot_death_cause_updated")
+          this.#room?.life(
+            event.type === "bot_respawn" ? "再出現" : "死亡",
+            event.type === "bot_death",
+          );
       } catch (error) {
         this.#logError(error, "Observed life event could not be persisted");
         return;

@@ -146,6 +146,32 @@ export class Survey {
     const b = this.current();
     return b.isRaining && b.thunderState > 0;
   }
+  // Reject a risky return corridor, without using occluded mobs as attack targets.
+  safeApproach(p: Point) {
+    const b = this.current(),
+      a = b.entity.position;
+    const dx = p.x - a.x,
+      dy = p.y - a.y,
+      dz = p.z - a.z;
+    const length = dx * dx + dy * dy + dz * dz;
+    return !Object.values(b.entities).some((e) => {
+      if (e.health === 0 || !isHostileEntity(e.name ?? "", e.type, b.registry))
+        return false;
+      const x = e.position.x - a.x,
+        y = e.position.y - a.y,
+        z = e.position.z - a.z;
+      const t = Math.max(
+        0,
+        Math.min(1, (x * dx + y * dy + z * dz) / (length || 1)),
+      );
+      return (
+        Math.hypot(x - dx * t, y - dy * t, z - dz * t) <
+        (/^(skeleton|stray|drowned|pillager|bogged)$/u.test(e.name ?? "")
+          ? 16
+          : 8)
+      );
+    });
+  }
   beds() {
     const b = this.current();
     const threats = Object.values(b.entities).filter((e) =>

@@ -1,3 +1,4 @@
+import { nearLoss, recovery, type Recovery } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
@@ -8,6 +9,7 @@ import {
   approach,
   offLimits,
   supportTable,
+  sleepPlan,
   type Context,
   type World,
   type Step,
@@ -71,7 +73,10 @@ const categories = [
   tool("shovel"),
 ];
 
-type Action = Step | Trip;
+interface Rest extends Step {
+  bed: Point;
+}
+type Action = Step | Trip | Recovery | Rest;
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
   Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
@@ -93,6 +98,7 @@ function shortages(c: Context, v: View) {
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
   private after = 0;
+  private beds = new Map<string, number>();
   private failures = new Map<string, number>();
   private previous = "";
   private repeats = 0;
@@ -142,6 +148,40 @@ export class Provisioner {
       this.after = 0;
       return a;
     };
+    const risk = unsafe;
+    unsafe = (p) => risk(p) || nearLoss(s, p, c.dimension);
+    if (
+      s.rested !== c.day &&
+      !s.locks.includes("use") &&
+      !s.jobs.some(
+        (j) =>
+          j.intent.kind === "sleep" &&
+          (j.sleptDay === c.day || !["done", "cancelled"].includes(j.status)),
+      )
+    ) {
+      for (const [k, t] of this.beds) if (t <= now) this.beds.delete(k);
+      const plan = sleepPlan(
+        s,
+        w,
+        c,
+        undefined,
+        (p) =>
+          !this.beds.has(key(p)) && !unsafe(p) && w.safeApproach?.(p) !== false,
+      );
+      if (
+        eligible(plan) &&
+        plan.op &&
+        (plan.op.kind === "sleep" || plan.op.kind === "move_to")
+      ) {
+        const p = plan.op.position;
+        return choose({
+          ...plan,
+          bed: { x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) },
+        });
+      }
+    }
+    const rescue = recovery(s, w, c, v, food, risk);
+    if (eligible(rescue)) return choose(rescue);
     const upgrade = findInventoryEquipmentUpgrade(v);
     if (upgrade) {
       const equip: Step = {
@@ -422,8 +462,15 @@ export class Provisioner {
       this.repeats < 3 &&
       ("storage" in a
         ? await stores.run(s, w, a, execute, current)
-        : !!(await execute(op, a.phase, a.expectedBlock)));
+        : await execute(op, a.phase, a.expectedBlock).then(
+            (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
+          ));
     if (!current()) return;
+    if ("loss" in a && !ok) a.loss.failed = true;
+    if ("bed" in a) {
+      if (!ok) this.beds.set(key(a.bed), Date.now() + 60000);
+      else if (op.kind === "sleep") s.rested = before.day;
+    }
     if (!ok) {
       this.failures.set(JSON.stringify(op), Date.now() + 60000);
       this.after = Date.now() + 500;

@@ -18,6 +18,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "thunderstorm"
       | "baseChests"
       | "ripeBerries"
+      | "safeApproach"
     >
   >;
 export type Context = ReturnType<World["context"]>;
@@ -544,6 +545,7 @@ export function sleepPlan(
   world: World,
   c: Context,
   job?: Job,
+  accept?: (head: Point) => boolean,
 ): Step {
   const zones = state.zones.filter((z) => z.dimension === c.dimension);
   const phase = "ベッドを確認";
@@ -567,7 +569,7 @@ export function sleepPlan(
   if (!usable.length)
     return { phase, ask: "確認したベッドはすべて保護・使用禁止区域です" };
   const free = usable.filter((b) => !b.occupied);
-  const safe = free.filter((b) => !b.unsafe);
+  const safe = free.filter((b) => !b.unsafe && (!accept || accept(b.head)));
   if (!safe.length) {
     const why = free.length
       ? "ベッドの近くに敵がいます"

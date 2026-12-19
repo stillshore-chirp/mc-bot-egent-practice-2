@@ -34,6 +34,7 @@ export interface RoomEvidence {
   crafted?: boolean;
   gathered?: boolean;
   escaped?: number;
+  rested?: boolean;
   slept?: boolean;
   concurrentJob?: boolean;
   recent?: string[];
@@ -270,6 +271,27 @@ export async function verifyRoom(
     await page.goto(root);
     await page.waitForSelector("#dashboard:visible");
     if (await page.locator("#token-input").count()) throw Error();
+    const makeBedrooms = async () => {
+      await rcon.command("fill 2 70 -4 6 72 -2 air");
+      await rcon.command("fill 2 69 -4 6 69 -2 stone");
+      await rcon.command("fill 3 73 -5 6 73 -1 stone");
+      await rcon.command("fill 6 70 -5 6 72 -1 stone");
+      await rcon.command("fill 3 70 -5 6 72 -5 stone");
+      await rcon.command("fill 3 70 -1 6 72 -1 stone");
+      await rcon.command("setblock 1 70 2 white_bed[facing=east,part=head]");
+      await rcon.command("setblock 0 70 2 white_bed[facing=east,part=foot]");
+      await rcon.command("setblock 5 70 -3 white_bed[facing=east,part=head]");
+      await rcon.command("setblock 4 70 -3 white_bed[facing=east,part=foot]");
+      await until(
+        () =>
+          client.survey
+            .beds()
+            .some((b) => b.indoor && b.head.x === 5 && b.head.z === -3) &&
+          client.survey
+            .beds()
+            .some((b) => !b.indoor && b.head.x === 1 && b.head.z === 2),
+      );
+    };
     if (dailyOnly) {
       const command = (command: unknown) =>
         runtime.control({
@@ -389,10 +411,42 @@ export async function verifyRoom(
         throw Error();
       e.gathered = true;
       await mode("queue");
+      e.stage = "rest";
+      await until(() => !runtime.status().currentOperation);
+      await makeBedrooms();
+      // The common fixture freezes time. Only this case also checks waking up.
+      const rule = await rcon.command("gamerule minecraft:advance_time true");
+      if (/incorrect|unknown|invalid/i.test(rule))
+        await rcon.command("gamerule doDaylightCycle true");
+      await rcon.command("time set night");
+      await mode("auto");
+      await until(
+        () =>
+          state().rested !== undefined &&
+          store
+            .readRecentOutcomes()
+            .some(
+              (o) =>
+                o.operation.kind === "sleep" &&
+                o.operation.position.x === 5 &&
+                o.operation.position.z === -3 &&
+                o.status === "successful" &&
+                o.bodyEvidence.after.sleeping === true,
+            ),
+        45000,
+      );
+      await mode("queue");
+      e.rested = true;
+      await until(() => client.survey.context().tick < 12000, 12000);
       // Deliberately hostile isolated fixture. No movement command is given to
       // the bot after the new life begins. Read back separation on the server.
       e.stage = "escape-setup";
       await rcon.command("difficulty normal");
+      // Keep the new spawnpoint stable while handing control back, even when
+      // the test clock changes the day counter.
+      await rcon.command("fill 0 70 2 1 70 2 air");
+      await rcon.command("fill 4 70 -3 5 70 -3 air");
+      await until(() => client.survey.beds().length === 0);
       await rcon.command("time set midnight");
       await rcon.command("fill -35 70 6 12 74 20 air");
       await rcon.command("fill -35 69 6 12 69 20 stone");
@@ -1263,25 +1317,7 @@ export async function verifyRoom(
     await replyBox.waitFor({ state: "detached" });
     e.stage = "sleep-day";
     await rcon.command("time set noon");
-    await rcon.command("fill 2 70 -4 6 72 -2 air");
-    await rcon.command("fill 2 69 -4 6 69 -2 stone");
-    await rcon.command("fill 3 73 -5 6 73 -1 stone");
-    await rcon.command("fill 6 70 -5 6 72 -1 stone");
-    await rcon.command("fill 3 70 -5 6 72 -5 stone");
-    await rcon.command("fill 3 70 -1 6 72 -1 stone");
-    await rcon.command("setblock 1 70 2 white_bed[facing=east,part=head]");
-    await rcon.command("setblock 0 70 2 white_bed[facing=east,part=foot]");
-    await rcon.command("setblock 5 70 -3 white_bed[facing=east,part=head]");
-    await rcon.command("setblock 4 70 -3 white_bed[facing=east,part=foot]");
-    await until(
-      () =>
-        client.survey
-          .beds()
-          .some((b) => b.indoor && b.head.x === 5 && b.head.z === -3) &&
-        client.survey
-          .beds()
-          .some((b) => !b.indoor && b.head.x === 1 && b.head.z === 2),
-    );
+    await makeBedrooms();
     await second.click("#chatToggle");
     await second.fill("#text", "夜になったらベッドで寝て");
     await second.check("#consult");
