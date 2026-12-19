@@ -85,7 +85,6 @@ interface SmokeEvidence {
     version: boolean;
     via: boolean;
     backwards: boolean;
-    trees: boolean;
   };
   serverStarted: boolean;
   serverReady: boolean;
@@ -347,8 +346,7 @@ async function executeSmoke(
   }
   const via = process.env.COMPANION_SMOKE_VIAVERSION_JAR;
   const backwards = process.env.COMPANION_SMOKE_VIABACKWARDS_JAR;
-  const trees = process.env.COMPANION_SMOKE_TREEGUARD_JAR;
-  const bridge = [via, backwards, trees].some((value) => value !== undefined);
+  const bridge = [via, backwards].some((value) => value !== undefined);
   // Amplified trials read the 26.3 generator settings and biome registry.
   if (isAmplified(scenario) && !bridge)
     throw new SmokeError("ISOLATED_SETUP_FAILED");
@@ -360,7 +358,6 @@ async function executeSmoke(
     for (const [name, path] of Object.entries({
       ViaVersion: via,
       ViaBackwards: backwards,
-      TreeGuard: trees,
     })) {
       if (!path) continue;
       if (!path.endsWith(".jar") || !(await lstat(path)).isFile())
@@ -481,7 +478,6 @@ async function executeSmoke(
       version: /Paper[^\n]*26\.3\b|server version 26\.3\b/iu.test(startup),
       via: /Enabling ViaVersion\b/iu.test(startup),
       backwards: /Enabling ViaBackwards\b/iu.test(startup),
-      trees: !trees || /Enabling [\w-]*TreeGuard\b/iu.test(startup),
     };
     if (!Object.values(state.evidence.bridge).every(Boolean))
       throw new SmokeError("BRIDGE_NOT_CONFIRMED");
