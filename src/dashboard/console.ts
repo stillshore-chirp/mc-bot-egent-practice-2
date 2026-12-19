@@ -142,10 +142,10 @@ export const consoleMarkup = `
     <button id="turn">↻ 90°</button><button id="center">中央</button>
     <label>断面<input id="cut" type="range" min="-48" max="48" value="6"><span id="height"></span></label>
     <button id="roof">屋内</button>${layerButton}<span id="coverage" class="mono muted"></span></div>
-    <canvas id="canvas" aria-label="周辺の立体図。ドラッグで移動、ホイールで拡大、クリックで選択"></canvas>
+    <div id="editStatus" class="muted" hidden></div><canvas id="canvas" aria-label="周辺の立体図。ドラッグで移動、ホイールで拡大、クリックで選択"></canvas>
     <div class="line"><b id="cursor" class="mono">地形を選択</b><span class="spacer"></span>
     <select aria-label="地図操作" id="pick"><option value="point">地点選択</option><option value="area">範囲 A → B</option><option value="route">巡回点追加</option><option value="add">ブロック追加</option><option value="delete">ブロック削除</option></select>
-    <button id="go" class="primary" data-control>移動</button></div>
+    <button id="go" class="primary" data-control>割込移動</button></div>
    </div>
   </section>
   <section id="vitals" class="widget tall" data-label="状態と所持品">
@@ -164,27 +164,28 @@ export const consoleMarkup = `
   </section>
   <section id="orders" class="widget" data-label="作業指示">
    <div class="content">
-    <div class="line"><input id="title" class="stretch" placeholder="作業名・テーマ" maxlength="96">
+    <div class="line"><input id="title" aria-label="作業名" class="stretch" placeholder="作業名・テーマ" maxlength="96">
     <select id="action" aria-label="作業種別"><option value="move">移動</option><option value="explore">探索</option><option value="patrol">巡回</option><option value="timber">伐採</option><option value="dig">掘削</option><option value="clear">整地</option><option value="supply">調達</option><option value="equip">装備</option><option value="build">建築・修復</option><option value="look">注視</option></select></div>
-    <div class="line"><input id="a" class="stretch" placeholder="地点 A x,y,z"><input id="b" class="stretch" placeholder="終点 B"></div>
+    <div class="line"><input id="a" aria-label="地点 A" class="stretch" placeholder="地点 A x,y,z"><input id="b" aria-label="終点 B" class="stretch" placeholder="終点 B"></div>
     <div id="route" class="muted"></div>
-    <div class="line"><input id="item" class="stretch" placeholder="アイテム ID"><input type="number" id="amount" min="1" max="1024" value="1" aria-label="個数">
+    <div class="line"><input id="item" aria-label="アイテム ID" class="stretch" placeholder="アイテム ID"><input type="number" id="amount" min="1" max="1024" value="1" aria-label="個数">
     <select id="slot" aria-label="装備先"><option>hand</option><option>off-hand</option><option>head</option><option>torso</option><option>legs</option><option>feet</option></select></div>
     <div class="line"><select id="when" aria-label="実行条件"><option value="now">即時</option><option value="after">先行作業完了</option><option value="at">日時</option><option value="game">ゲーム時刻</option><option value="stock">所持数以上</option><option value="event">状況</option><option value="repeat">定期</option><option value="theme">継続テーマ</option></select>
-    <input id="condition" class="stretch" hidden><select id="event" hidden><option value="away">所有者が不在</option><option value="return">所有者が在席</option><option value="rain">降雨</option><option value="lowHealth">HP 10 以下</option></select>
+    <input id="condition" aria-label="条件値" class="stretch" hidden><select id="event" aria-label="状況" hidden><option value="away">所有者が不在</option><option value="return">所有者が在席</option><option value="rain">降雨</option><option value="lowHealth">HP 10 以下</option></select>
     <label>優先度<input type="number" id="priority" min="0" max="100" value="50"></label></div>
     <div class="line"><label>期限<input type="datetime-local" id="deadline"></label></div>
-    <div class="line"><input id="goal" class="stretch" placeholder="完了条件メモ" maxlength="180"></div>
-    <div class="line"><button id="enqueue" data-control class="primary">登録</button><button id="urgent" data-control>割り込み</button><button id="clearRoute">経路消去</button></div>
+    <div class="line"><input id="goal" aria-label="完了条件" class="stretch" placeholder="完了条件メモ" maxlength="180"></div>
+    <div id="previewOrder" class="record"></div><div id="orderError" role="alert" class="warn"></div>
+    <div class="line"><button id="enqueue" data-control class="primary">予約に追加</button><button id="urgent" data-control>即時割込・優先100</button><button id="clearRoute">経路消去</button></div><div id="receipt" role="status"></div>
    </div>
   </section>
   <section id="design" class="widget" data-label="建築スタジオ">
    <div class="content">
-    <div class="line"><input id="project" class="stretch" value="新規設計" maxlength="96"><select id="version"><option value="">編集中</option></select><button id="save" data-control>版保存</button></div>
-    <div class="line"><input id="block" class="stretch" value="oak_planks" aria-label="ブロック名"><select id="stage"><option value="base">基礎</option><option value="shell">躯体</option><option value="inside">内装</option><option value="support">足場</option></select>
+    <div class="line"><input id="project" aria-label="設計名" class="stretch" value="新規設計" maxlength="96"><select id="version" aria-label="保存版"><option value="">編集中</option></select><button id="save" data-control>版保存</button></div>
+    <div class="line"><input id="block" class="stretch" value="oak_planks" aria-label="ブロック名"><select id="stage" aria-label="工程"><option value="base">基礎</option><option value="shell">躯体</option><option value="inside">内装</option><option value="support">足場</option></select>
     <label>Y<input id="layer" type="number" placeholder="自動"></label></div>
     <div class="line"><button id="fill">範囲を埋める</button><button id="erase">範囲削除</button><button id="undo">元に戻す</button><button id="newPlan">新規</button></div>
-    <div class="line"><input id="offset" class="stretch" value="0,1,0" aria-label="移動量"><button id="clone">複製</button><button id="shift">移動</button><button id="rotate">回転</button><label><input id="part" type="checkbox">範囲のみ</label></div>
+    <div class="line"><input id="offset" class="stretch" value="0,1,0" aria-label="移動量"><button id="clone">複製</button><button id="shift">設計を移動</button><button id="rotate">回転</button><label><input id="part" type="checkbox">範囲のみ</label></div>
     <div class="line"><label>工程<input type="range" id="step" min="0" max="4" value="4"></label><label><input id="ghost" type="checkbox" checked>重ねる</label><button id="build" data-control class="primary">施工予約へ</button></div>
     <div id="bill" class="muted"></div>
     <details><summary>保存版の整理</summary><button id="discard" data-control>選択中の版を削除</button></details>
@@ -192,10 +193,10 @@ export const consoleMarkup = `
   </section>
   <section id="manual" class="widget" data-label="介入と区域">
    <div class="content">
-    <div class="line"><select id="mode"><option value="auto">自律＋予約</option><option value="queue">予約のみ</option><option value="manual">手動のみ</option><option value="pause">一時停止</option></select><button id="policy" data-control>適用</button><button id="resume" data-control>停止解除</button></div>
-    <div class="line"><button data-move="left">←</button><button data-move="forward">↑</button><button data-move="back">↓</button><button data-move="right">→</button><button data-move="jump">跳</button><button id="look" data-control>注視</button><button id="retreat" data-control class="emergency">退避</button></div>
+    <div class="line"><select id="mode" aria-label="運転モード"><option value="auto">自律＋予約</option><option value="queue">予約のみ</option><option value="manual">手動のみ</option><option value="pause">一時停止</option></select><button id="policy" data-control>適用</button><button id="resume" data-control>停止解除</button></div>
+    <div class="line"><button data-move="left">←</button><button data-move="forward">↑</button><button data-move="back">↓</button><button data-move="right">→</button><button data-move="jump">跳</button><button id="look" data-control>割込注視</button><button id="retreat" data-control class="emergency">退避</button></div>
     <details><summary>禁止する操作</summary><div id="locks" class="line"></div></details>
-    <div class="line"><select id="zoneType"><option value="protect">保護範囲</option><option value="deny">進入禁止</option><option value="source">採取許可範囲</option><option value="supply">供給保管庫</option><option value="noUse">使用禁止</option><option value="retreat">退避地点</option><option value="facility">作業台</option></select><button id="mark" data-control>地点・範囲登録</button></div>
+    <div class="line"><select id="zoneType" aria-label="区域種別"><option value="protect">保護範囲</option><option value="deny">進入禁止</option><option value="source">採取許可範囲</option><option value="supply">供給保管庫</option><option value="noUse">使用禁止</option><option value="retreat">退避地点</option><option value="facility">作業台</option></select><button id="mark" data-control>地点・範囲登録</button></div>
     <div id="zones"></div>
    </div>
   </section>
@@ -207,9 +208,10 @@ export const consoleMarkup = `
  <div id="dock"><button id="bagToggle" aria-haspopup="dialog">バッグ</button><button id="chatToggle" aria-controls="composer" aria-expanded="false">チャット ▴</button></div>
  <section id="composer" aria-label="チャット送信" hidden>
  <div class="line"><strong>メッセージ</strong><select id="toTopic" aria-label="送信先"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
+ <div id="inbox"></div><div id="postStatus" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
  <div class="line" id="replyTo"></div>
-    <div class="line"><textarea id="text" maxlength="1600" rows="2" placeholder="相談、計画、質問への返信"></textarea></div>
-    <div class="line"><label><input id="consult" type="checkbox" checked>AI相談</label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
+    <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="相談、計画、質問への返信"></textarea></div>
+    <div class="line"><label><input id="consult" type="checkbox" checked><span id="consultLabel">Botへ相談</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
  </section>
  <dialog id="bag" aria-labelledby="bagTitle">
  <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>

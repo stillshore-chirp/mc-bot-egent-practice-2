@@ -107,7 +107,7 @@ ${layers.map(([name]) => `<label>${name}<select aria-label="${name}"><option val
 <div id="guide" class="liveOnly">
  <select id="aimMode" aria-label="3D操作"><option value="point">地点選択</option><option value="area">範囲 A → B</option><option value="route">巡回点</option><option value="add">ブロック追加</option><option value="delete">ブロック削除</option></select>
  <span id="targetName" class="muted">3Dまたは地図で選択</span>
- <button id="go3" data-control>移動</button><button id="look3" data-control>注視</button>
+ <button id="go3" data-control>割込移動</button><button id="look3" data-control>割込注視</button>
  <button id="orders3">作業指示へ</button><span class="spacer"></span>
  <button id="takeover" data-control>直接操縦</button>
  <div id="pilotPad" hidden><button data-move="left">←</button><button data-move="forward">↑</button><button data-move="back">↓</button><button data-move="right">→</button><button data-move="jump">跳</button><button id="releasePilot" data-control>操縦終了</button></div>

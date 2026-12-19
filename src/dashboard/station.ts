@@ -604,7 +604,7 @@ function seek(at) {
     c.base.hidden = true;
     c.g.clearRect(0, 0, c.overlay.width, c.overlay.height);
   }
-  refreshPilot();
+  syncCommands();
   setText("returnLive", past ? "● LIVEに戻る" : "● LIVE");
   setText("positionTime", at ? "再現 " + clockLabel(at) : "LIVE");
   setText("playback", "▶");
@@ -831,6 +831,8 @@ byId("seekTrace").onclick = () => {
   if (traceSelection) seek(traceSelection.at);
 };
 byId("liveStop").onclick = () => send({ op: "stop" });
+refreshOrder();
+syncCommands();
 byId("aimMode").onchange = () => {
   put("pick", val("aimMode"));
   byId("pick").onchange();
@@ -846,7 +848,7 @@ let priorMode = null;
 function refreshPilot() {
   const blocked =
     !canWrite ||
-    !online ||
+    !freshPosition() || !roomAt || Date.now()-roomAt>5000 ||
     !!historyAt ||
     state.mode === "pause" ||
     !!lastRuntime?.stopped;

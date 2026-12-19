@@ -70,6 +70,8 @@ function hint(message) {
   timer = setTimeout(() => (byId("hint").textContent = ""), 4000);
 }
 async function api(url, command) {
+  if (command && command.op !== "stop" && (!roomAt || Date.now() - roomAt > 5000))
+    throw Error();
   if (command && (popup || (historyAt && command.op !== "stop"))) throw Error();
   const headers = new Headers();
   if (localAccess) headers.set("X-Companion-Dashboard", "1");
@@ -93,6 +95,44 @@ async function api(url, command) {
   if (!r.ok || t !== bearerToken) throw Error();
   return r.json();
 }
+let roomAt = 0,
+  positionAt = 0,
+  roomBusy = false,
+  posting = false,
+  receiptId = null;
+function freshPosition() {
+  return online && Date.now() - positionAt < 3000;
+}
+function syncCommands() {
+  const stale = !roomAt || Date.now() - roomAt > 5000;
+  const writable = canWrite && !stale && !historyAt;
+  for (const b of document.querySelectorAll("[data-control],[data-move]")) {
+    const stop = b.id === "stop" || b.id === "liveStop";
+    b.disabled = stop ? !canWrite || !!popup : !writable;
+  }
+  refreshPilot();
+  syncDestination();
+  const reason = historyAt
+    ? "再現中は下書きのみ"
+    : !canWrite
+      ? "閲覧専用"
+      : stale
+        ? "制御の再接続待ち"
+        : !freshPosition() && byId("consult").checked
+          ? "位置の再取得待ち"
+          : roomBusy
+            ? "相談中…"
+            : "";
+  byId("postStatus").textContent = reason;
+  byId("resumeLive").hidden = !historyAt;
+  byId("send").disabled = !!reason || posting;
+  byId("consultLabel").textContent = byId("consult").checked ? "Botへ相談" : "記録のみ";
+  for (const b of byId("inbox").querySelectorAll("button")) b.disabled = !writable;
+  for (const id of ["mark", "save", "retreat", "enqueue", "urgent"])
+    byId(id).disabled = !writable || !freshPosition();
+}
+byId("resumeLive").onclick = () => seek(0);
+byId("consult").onchange = syncCommands;
 let fetching = false,
   refreshPending = [];
 async function update() {
@@ -101,17 +141,16 @@ async function update() {
     return new Promise((resolve) => refreshPending.push(resolve));
   }
   fetching = true;
+  let received = false;
   try {
     const requestedVersion = Number(val("version"));
     const data = await api(
       "/api/room?since=" + revision + "&version=" + requestedVersion,
     );
     canWrite = !popup && data.enabled !== false;
-    for (const b of document.querySelectorAll("[data-control],[data-move]"))
-      b.disabled = !canWrite;
-    refreshPilot();
-    byId("send").disabled = !canWrite || data.busy;
-    byId("send").textContent = data.busy ? "相談中…" : "送信 ↗";
+    received = true;
+    roomAt = Date.now();
+    roomBusy = !!data.busy;
     if (!canWrite) {
       setText(
         "messages",
@@ -121,8 +160,8 @@ async function update() {
     }
     if (data.state) {
       state = data.state;
-      revision = data.revision;
       refreshState();
+      revision = data.revision;
       refreshPilot();
     }
     const el = clear("ledger");
@@ -131,12 +170,7 @@ async function update() {
       el.append(
         elt(
           "strong",
-          "設計 v" +
-            val("version") +
-            " ・ 現地一致 " +
-            p.matched +
-            "/" +
-            p.total,
+          "設計 v" + val("version") + " ・ 現地一致 " + p.matched + "/" + p.total,
         ),
       );
       pair(
@@ -153,8 +187,7 @@ async function update() {
           );
       for (const [name, n] of Object.entries(p.craft))
         pair(el, "加工 " + name, n + " 回");
-      for (const [name, n] of Object.entries(p.raw))
-        pair(el, "不足原料 " + name, n);
+      for (const [name, n] of Object.entries(p.raw)) pair(el, "不足原料 " + name, n);
       if (p.smelts) pair(el, "精錬 " + p.smelts + " 回", "石炭換算 " + p.coal);
       if (p.tools.length) pair(el, "必要設備・道具", p.tools.join(" / "));
     }
@@ -193,9 +226,11 @@ async function update() {
         ),
       );
   } catch {
-    setText("current", "制御状態を再取得中");
+    if (!received) roomAt = 0;
+    setText("current", received ? "制御画面の更新失敗" : "制御状態を再取得中");
   } finally {
     fetching = false;
+    syncCommands();
     if (refreshPending.length) {
       const waiting = refreshPending.splice(0);
       void update().finally(() => waiting.forEach((done) => done()));
@@ -208,41 +243,98 @@ async function send(command) {
     return false;
   }
   try {
-    await api("/api/control", command);
+    const result = await api("/api/control", command);
+    if (command.op === "add") {
+      receiptId = result.jobId;
+      setText("receipt", "受付済み ・ 現地結果は未確認");
+    }
     hint("受け付けました");
     await update();
     return true;
   } catch {
+    if (command.op === "add") {
+      receiptId = null;
+      setText("receipt", "受付を確認できません。再送前にミッションを確認してください");
+    }
     hint("操作を確認できません。入力・接続・停止状態を確認してください");
     return false;
   }
 }
 function readPoint(id) {
+  if (!/^\s*-?\d+(?:\s*[,、]\s*|\s+)-?\d+(?:\s*[,、]\s*|\s+)-?\d+\s*$/.test(val(id)))
+    return null;
   const xyz = val(id)
     .trim()
     .split(/[,、\s]+/)
     .map(Number);
-  if (xyz.length !== 3 || !xyz.every(Number.isInteger)) return null;
+  if (xyz.length !== 3 || !xyz.every(Number.isSafeInteger)) return null;
   const [x, y, z] = xyz;
   return { x, y, z };
+}
+function destination(kind) {
+  const a = readPoint("a");
+  return a && kind === "look" && selected && ["point", "route"].includes(val("pick"))
+    ? selected
+    : a;
+}
+function syncDestination() {
+  const move = destination("move"),
+    look = destination("look"),
+    editing = ["add", "delete"].includes(val("pick"));
+  const ok =
+    canWrite && freshPosition() && roomAt && Date.now() - roomAt <= 5000 && !historyAt;
+  const source = selected ? "選択 " + fmt(selected) + "　" : "";
+  setText(
+    "targetName",
+    editing
+      ? "設計のみ ・ " + draft.size + " ブロック"
+      : move
+        ? source + "移動 " + fmt(move) + "　注視 " + fmt(look)
+        : "3Dまたは地図で選択",
+  );
+  for (const id of ["go", "look", "go3", "look3"]) {
+    const b = byId(id),
+      target = id.startsWith("go") ? move : look;
+    b.disabled = !ok || editing || !target;
+    const title = id.startsWith("go") ? "割込移動" : "割込注視";
+    b.textContent =
+      title +
+      ((id === "go" || id === "look") && target && !editing ? " " + fmt(target) : "");
+    b.title = "即時割り込み・優先100" + (target ? " ／ " + fmt(target) : "");
+  }
+  byId("editStatus").hidden = !editing && val("pick") !== "area";
+  byId("editStatus").textContent =
+    (val("version") ? "v" + val("version") : "下書き") +
+    "　" +
+    label("pick") +
+    "　" +
+    val("block") +
+    "　Y " +
+    (val("layer") || "自動") +
+    "　" +
+    draft.size +
+    "個 ・ " +
+    [val("a"), val("b")].filter(Boolean).join(" → ");
 }
 function selectCell(c, ghost) {
   const { x, y, z } = c,
     base = { x, y, z };
   selected = base;
-  setText("targetName", fmt(base) + " · " + (c.name || c.item || "地点"));
+  if (ghost && !["add", "delete"].includes(val("pick"))) {
+    selected = null;
+    return hint("設計の重ね表示を外して現地を選択してください");
+  }
   setText("cursor", fmt(base) + " " + (c.name || c.item));
   const action = val("pick");
   if (action === "add" || action === "delete") {
     const p = {
       x,
       z,
-      y:
-        val("layer") === ""
-          ? y + (action === "delete" ? 0 : 1)
-          : Number(val("layer")),
+      y: val("layer") === "" ? y + (action === "delete" ? 0 : 1) : Number(val("layer")),
     };
     mutate(() => paint(p, action === "delete"));
+    syncDestination();
+    hint("設計のみ ・ " + fmt(p) + " " + label("pick") + " ／ " + draft.size + "個");
     return;
   }
   if (action === "area") {
@@ -260,16 +352,21 @@ function selectCell(c, ghost) {
       put("action", "patrol");
     }
   }
+  refreshOrder();
   dirty = true;
 }
 byId("pick").onchange = () => {
+  selected = null;
+  setText("cursor", "地形を選択");
   put("a", "");
   put("b", "");
+  refreshOrder();
   dirty = true;
 };
 byId("clearRoute").onclick = () => {
   route.length = 0;
   byId("route").textContent = "";
+  refreshOrder();
 };
 function schedule() {
   const when = val("when"),
@@ -299,8 +396,7 @@ byId("when").onchange = () => {
   byId("event").hidden = s !== "event";
   f.type = s === "at" ? "datetime-local" : "number";
   f.value = "";
-  f.placeholder =
-    { game: "tick 0–23999", after: "先行番号" }[s] || "秒数 15以上";
+  f.placeholder = { game: "tick 0–23999", after: "先行番号" }[s] || "秒数 15以上";
 };
 function intent() {
   const kind = val("action"),
@@ -321,16 +417,107 @@ function intent() {
     case "timber":
       return { kind, a, b: b || a };
     default:
-      return { kind, target: a };
+      return { kind, target: destination(kind) };
   }
 }
 const deadline = () => (val("deadline") ? Date.parse(val("deadline")) : null);
+function refreshOrder() {
+  const i = intent(),
+    k = i.kind,
+    area = "a" in i,
+    stock = val("when") === "stock";
+  const fields = {
+    a: area || "target" in i,
+    b: area,
+    item: stock || "item" in i,
+    amount: stock || k === "supply",
+    slot: k === "equip",
+    route: k === "patrol",
+    clearRoute: k === "patrol",
+  };
+  for (const [id, shown] of Object.entries(fields)) byId(id).hidden = !shown;
+
+  const pending =
+    ("target" in i && !i.target) ||
+    (area && !i.a) ||
+    ("item" in i && !i.item) ||
+    (k === "build" && !i.version) ||
+    (k === "patrol" && route.length < 2);
+  const summary = pending
+    ? {
+        build: "建築で版を保存",
+        patrol: "巡回点を2か所以上",
+        supply: "品目・個数を指定",
+        equip: "装備を指定",
+      }[k] || "地点を指定"
+    : actionText(i);
+  setText(
+    "previewOrder",
+    [
+      summary,
+      byId("condition").hidden || val("condition")
+        ? scheduleText(schedule())
+        : label("when") + "を指定",
+      deadline() ? "期限 " + time(deadline()) : "期限なし",
+      val("goal"),
+    ]
+      .filter(Boolean)
+      .join(" ・ "),
+  );
+  syncDestination();
+}
+for (const id of [
+  "action",
+  "when",
+  "condition",
+  "event",
+  "item",
+  "amount",
+  "slot",
+  "goal",
+  "deadline",
+  "version",
+  "block",
+  "layer",
+  "a",
+  "b",
+])
+  byId(id).addEventListener("input", () => {
+    if (id === "a") selected = null;
+    refreshOrder();
+  });
+function invalidOrder(id, msg) {
+  setText("orderError", msg);
+  hint(msg);
+  if (!byId(id).hidden) byId(id).focus();
+}
 async function add(i, urgent = false, quick = false) {
-  if (i.kind === "build" && !i.version)
-    return hint("先に設計を版保存してください");
-  if ("target" in i && !i.target) return hint("地図上の地点を選択してください");
+  byId("orderError").textContent = "";
+  if (!freshPosition()) return hint("最新の位置情報をお待ちください");
+  if (!quick) {
+    if (
+      (i.kind === "supply" ||
+        i.kind === "equip" ||
+        (!urgent && val("when") === "stock")) &&
+      !val("item").trim()
+    )
+      return invalidOrder("item", "アイテム ID を入力してください");
+    if (!byId("amount").hidden && (!val("amount") || !byId("amount").checkValidity()))
+      return invalidOrder("amount", "個数は1〜1024の整数です");
+    if (i.kind === "patrol" && route.length < 2)
+      return invalidOrder("action", "巡回点は2か所以上必要です");
+    if ("a" in i && val("b") && !readPoint("b"))
+      return invalidOrder("b", "終点Bは整数3つで指定してください");
+    if (!urgent && !byId("condition").hidden && !val("condition"))
+      return invalidOrder("condition", "実行条件を入力してください");
+    if (!urgent && (!val("priority") || !byId("priority").checkValidity()))
+      return invalidOrder("priority", "優先度は0〜100で指定してください");
+  }
+  if (i.kind === "build" && !i.version) return hint("先に設計を版保存してください");
+  if ("target" in i && !i.target)
+    return invalidOrder("a", "地図か数値で地点を指定してください");
   if (["dig", "clear", "timber"].includes(i.kind) && !i.a)
-    return hint("対象範囲を選択してください");
+    return invalidOrder("a", "対象範囲を選択してください");
   const plan = {
     intent: i,
     priority: urgent ? 100 : Number(val("priority")),
@@ -346,9 +533,9 @@ async function add(i, urgent = false, quick = false) {
 byId("enqueue").onclick = () => add(intent());
 byId("urgent").onclick = () => add(intent(), true);
 byId("go").onclick = () =>
-  add({ kind: "move", target: readPoint("a") }, true, true);
+  add({ kind: "move", target: destination("move") }, true, true);
 byId("look").onclick = () =>
-  add({ kind: "look", target: readPoint("a") }, true, true);
+  add({ kind: "look", target: destination("look") }, true, true);
 for (const b of document.querySelectorAll("[data-move]"))
   b.onclick = () => add({ kind: "control", key: b.dataset.move }, true, true);
 byId("mark").onclick = () => {
@@ -407,12 +594,10 @@ byId("resume").onclick = () => {
   if (confirm("永続停止を解除し、現在の運転モードで再開しますか？"))
     void send({ op: "resume" });
 };
-for (const op of ["stop", "seen", "retreat"])
-  byId(op).onclick = () => send({ op });
+for (const op of ["stop", "seen", "retreat"]) byId(op).onclick = () => send({ op });
 function paint(p, remove) {
   if (remove) draft.delete(fmt(p));
-  else
-    draft.set(fmt(p), { ...p, item: val("block").trim(), stage: val("stage") });
+  else draft.set(fmt(p), { ...p, item: val("block").trim(), stage: val("stage") });
 }
 function mutate(fn) {
   const prior = [...draft.values()];
@@ -490,8 +675,7 @@ byId("undo").onclick = () => {
 };
 byId("newPlan").onclick = () => mutate(() => draft.clear());
 byId("save").onclick = async () => {
-  if (!draft.size)
-    return hint("地図のブロック追加または範囲指定で設計してください");
+  if (!draft.size) return hint("地図のブロック追加または範囲指定で設計してください");
   const cells = [...draft.values()],
     title = val("project").trim(),
     dimension = live?.dimension;
@@ -550,6 +734,7 @@ byId("build").onclick = () => {
   if (!val("version")) return hint("施工対象を版保存してください");
   put("title", val("project"));
   put("action", "build");
+  refreshOrder();
   reveal("orders");
   hint("実行条件を選び、登録してください");
 };
@@ -559,6 +744,7 @@ for (const id of ["ghost", "step", "layer", "a", "b"])
     bill();
   };
 function bill() {
+  syncDestination();
   const el = clear("bill"),
     counts = Object.create(null),
     phases = phaseKeys.slice(0, Number(val("step"))),
@@ -596,18 +782,17 @@ function reveal(id) {
   byId(id).scrollIntoView({ block: "nearest" });
   layoutMenu();
 }
-function showEvents() {
+function showJournal() {
   const el = clear("events"),
-    all = state.events.filter(
-      (e) => !byId("recap").checked || e.at > state.seen,
-    );
+    all = state.events.filter((e) => !byId("recap").checked || e.at > state.seen);
   setText(
     "summary",
     all.length + " 件 ・ 未読 " + state.messages.filter((m) => !m.read).length,
   );
+  if (!all.length) el.append(elt("small", "該当する記録はありません"));
   for (const e of all) pair(el, time(e.at), e.text);
 }
-byId("recap").onchange = showEvents;
+byId("recap").onchange = showJournal;
 const topics = {
   general: "全般",
   design: "建築",
@@ -658,14 +843,10 @@ function scheduleText(s) {
     case "game":
       return "ゲーム時刻 " + s.tick;
     case "event":
-      return { away: "不在", return: "在席", rain: "雨", lowHealth: "低体力" }[
-        s.event
-      ];
+      return { away: "不在", return: "在席", rain: "雨", lowHealth: "低体力" }[s.event];
     case "repeat":
     case "theme":
-      return (
-        (s.when === "theme" ? "継続" : "反復") + " " + s.seconds + " 秒間隔"
-      );
+      return (s.when === "theme" ? "継続" : "反復") + " " + s.seconds + " 秒間隔";
     default:
       return "即時";
   }
@@ -683,23 +864,29 @@ byId("closeChat").onclick = () => compose(false);
 byId("composer").onkeydown = (e) => {
   if (e.key === "Escape" && !e.isComposing) compose(false);
 };
-for (const [id, n] of Object.entries(topics))
-  byId("toTopic").add(new Option(n, id));
+for (const [id, n] of Object.entries(topics)) byId("toTopic").add(new Option(n, id));
 byId("toTopic").onchange = () => {
   topic = val("toTopic");
   thread = null;
   messages();
 };
 function messages() {
-  put("toTopic",topic);
-  const reply=clear("replyTo");
-  if(thread)reply.append(button("返信先 #"+thread+"  ×",()=>{thread=null;messages()}));
+  put("toTopic", topic);
+  const reply = clear("replyTo");
+  if (thread)
+    reply.append(
+      button("返信先 #" + thread + "  ×", () => {
+        thread = null;
+        messages();
+      }),
+    );
+  const inbox = byId("inbox"),
+    top = inbox.scrollTop;
+  inbox.replaceChildren();
   const nav = clear("topics"),
     root = clear("messages");
   for (const [id, n] of Object.entries(topics)) {
-    const count = state.messages.filter(
-      (m) => m.topic === id && !m.read,
-    ).length;
+    const count = state.messages.filter((m) => m.topic === id && !m.read).length;
     const b = button(n + (count ? " " + count : ""), () => {
       topic = id;
       thread = null;
@@ -719,9 +906,22 @@ function messages() {
   const items = state.messages.filter((m) =>
     thread ? m.id === thread || m.thread === thread : m.topic === topic,
   );
-  if (!items.length)
-    root.append(elt("p", "ここに相談と回答が届きます。", "muted"));
-  for (const m of items) {
+  if (!items.length) root.append(elt("p", "ここに相談と回答が届きます。", "muted"));
+  const recent = items.slice(0, 3);
+  const questions = state.messages.filter(
+    (m) =>
+      !m.resolved &&
+      (m.topic === "question" || m.approval || m.proposal) &&
+      m.from !== "owner",
+  );
+  setText(
+    "alerts",
+    "通知 " +
+      state.messages.filter((m) => !m.read).length +
+      (questions.length ? " ・ 要回答 " + questions.length : ""),
+  );
+  const visibleMessages = new Set([...items, ...questions]);
+  for (const m of visibleMessages) {
     const e = elt("div", undefined, "record" + (m.read ? "" : " unread"));
     e.append(
       elt(
@@ -735,9 +935,7 @@ function messages() {
       elt("p", m.text),
     );
     if (m.proposal)
-      e.append(
-        elt("p", m.proposalDimension + " / " + actionText(m.proposal), "mono"),
-      );
+      e.append(elt("p", m.proposalDimension + " / " + actionText(m.proposal), "mono"));
     const j = state.jobs.find((j) => j.id === m.job);
     if (j) e.append(elt("p", "#" + j.id + " " + actionText(j.intent), "mono"));
     if (m.version && state.versions.some((v) => v.id === m.version))
@@ -794,12 +992,26 @@ function messages() {
       if (m.proposal || j?.status === "waiting") act("却下", "reject");
       else act("解決", "resolve");
     }
-    root.append(e);
+    if (items.includes(m)) root.append(e);
+    if (questions.includes(m) || recent.includes(m)) {
+      const copy = e.cloneNode(true),
+        actions = e.querySelectorAll("button");
+      copy.querySelectorAll("button").forEach((b, i) => {
+        b.onclick = actions[i].onclick;
+        b.disabled = !!historyAt || !canWrite;
+      });
+      if (questions.includes(m))
+        copy.prepend(elt("strong", "要回答　" + topics[m.topic]));
+      inbox.append(copy);
+    }
   }
+  inbox.scrollTop = top;
 }
 byId("send").onclick = async () => {
   const text = val("text").trim();
-  if (!text) return;
+  if (!text || posting || historyAt) return;
+  posting = true;
+  syncCommands();
   if (
     await send({
       op: "post",
@@ -811,7 +1023,9 @@ byId("send").onclick = async () => {
       version: Number(val("version")) || null,
     })
   )
-    put("text", "");
+    if (val("text").trim() === text) put("text", "");
+  posting = false;
+  syncCommands();
 };
 byId("alerts").onclick = () => {
   topic =
@@ -926,25 +1140,41 @@ function refreshState() {
       elt("summary", "条件・対象"),
       elt(
         "p",
-        j.dimension +
-          " / " +
-          scheduleText(j.schedule) +
-          " / " +
-          actionText(j.intent),
+        j.dimension + " / " + scheduleText(j.schedule) + " / " + actionText(j.intent),
         "mono",
       ),
     );
     row.append(spec);
     if (!["done", "cancelled"].includes(j.status)) {
+      const priority = elt("input"),
+        end = elt("input"),
+        edit = elt("details");
+      priority.type = "number";
+      priority.min = 0;
+      priority.max = 100;
+      priority.value = j.priority;
+      end.type = "datetime-local";
+      if (j.deadline)
+        end.value = new Date(
+          j.deadline - new Date(j.deadline).getTimezoneOffset() * 60000,
+        )
+          .toISOString()
+          .slice(0, 16);
+      const a = elt("label", "優先度 "),
+        b = elt("label", "期限 ");
+      a.append(priority);
+      b.append(end);
+      edit.append(elt("summary", "優先度・期限を変更"), a, b);
+      row.append(edit);
       const act = (name, action) =>
-        row.append(
+        (action === "edit" ? edit : row).append(
           button(name, () =>
             send({
               op: "job",
               id: j.id,
               action,
-              priority: Number(val("priority")),
-              deadline: deadline(),
+              priority: Number(priority.value),
+              deadline: end.value ? Date.parse(end.value) : null,
             }),
           ),
         );
@@ -953,13 +1183,32 @@ function refreshState() {
         else act("保留", "pause");
         act("最優先", "interrupt");
       }
-      act("指示欄の優先度・期限を反映", "edit");
+      act("この予約に反映", "edit");
       act("取消", "cancel");
     }
     queue.append(row);
   }
-  showEvents();
-  messages();
+  try {
+    showJournal();
+  } catch {
+    setText("events", "活動記録の表示に失敗しました");
+  }
+  try {
+    messages();
+  } catch {
+    setText("messages", "通信の表示に失敗しました");
+  }
+  const last = state.jobs.find((j) => j.id === receiptId);
+  if (last) {
+    const receipt = clear("receipt");
+    receipt.append(
+      button(
+        "受付 #" + last.id + " → " + statuses[last.status] + " ・ " + last.phase,
+        () => reveal("mission"),
+      ),
+    );
+  }
+  refreshOrder();
   bill();
   dirty = true;
 }

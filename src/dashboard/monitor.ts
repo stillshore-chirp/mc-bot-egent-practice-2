@@ -183,8 +183,10 @@ function telemetry(v) {
   }
   live = v;
   if (changed) refreshState();
+  const wasOffline=!freshPosition();
   online = true;
-  refreshPilot();
+  positionAt=Date.now();
+  if(wasOffline)syncCommands();
   const last = trail.at(-1);
   if (!last || Math.hypot(p.x - last.x, p.z - last.z, p.y - last.y) > 0.3) {
     trail.push(p);
@@ -247,7 +249,7 @@ async function positionLoop() {
     }
   } catch {
     online = false;
-    refreshPilot();
+    syncCommands();
     setText("signal", "○ 観測中断");
     setText("threat", "前回の観測");
   } finally {

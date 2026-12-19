@@ -248,6 +248,7 @@ export class ControlRoom {
     if (trace) this.recorder?.link(job, trace);
     s.jobs.unshift(job);
     this.log("受付 #" + String(job.id) + " " + plan.title);
+    return job.id;
   }
   private async reply(m: Message, signal: AbortSignal) {
     try {
@@ -334,6 +335,7 @@ export class ControlRoom {
   async command(input: unknown, operator: Operator) {
     const { request, dimension, command: cmd } = envelope.parse(input);
     let wake = false;
+    let jobId: number | undefined;
     let consult: Message | undefined;
     const s = this.data;
     if (s.requests.includes(request)) return;
@@ -494,7 +496,7 @@ export class ControlRoom {
           break;
         }
         case "add":
-          this.add(cmd.plan, cmd.urgent);
+          jobId = this.add(cmd.plan, cmd.urgent);
           wake = cmd.urgent || !this.running;
           break;
         case "job": {
@@ -534,6 +536,7 @@ export class ControlRoom {
         this.cancel(),
       );
     }
+    if (jobId !== undefined) return { jobId };
   }
   snapshot(since: number, versionId = 0) {
     const s = this.data;
