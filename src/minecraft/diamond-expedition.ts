@@ -75,10 +75,8 @@ export class DiamondExpedition implements Expedition {
             : this.operation
         : null,
       startedAt: this.startedAt,
-      iron: this.mined.raw_iron
-        ? Math.min(this.mined.raw_iron, this.pickups.raw_iron)
-        : 0,
-      diamond: Math.min(this.mined.diamond, this.pickups.diamond),
+      iron: this.recovered("raw_iron"),
+      diamond: this.recovered("diamond"),
       sticks: this.count("stick"),
       stone: this.count("stone_pickaxe"),
       ingots: this.count("iron_ingot"),
@@ -931,6 +929,9 @@ export class DiamondExpedition implements Expedition {
     const block = this.block(v);
     if (!block.canHarvest(b.heldItem?.type ?? null)) return false;
     if (this.see(v) !== name || !b.canDigBlock(block)) throw Error("harvest");
+    const item = diamond ? "diamond" : "raw_iron";
+    const before = this.count(item);
+    const uncontested = (iron || diamond) && !this.competing(item);
     if (iron || diamond) {
       this.report(
         (this.stage = diamond
@@ -949,11 +950,59 @@ export class DiamondExpedition implements Expedition {
       throw Error("dig_rejected");
     if (diamond) this.mined.diamond++;
     if (iron) this.mined.raw_iron++;
+    if (uncontested) {
+      this.pending = { v, item, at: Date.now(), before };
+      await this.wait(460);
+      this.confirmGain();
+    }
     return true;
   }
   observed: { v: Vec3; item: string; at: number }[] = [];
   mined = { diamond: 0, raw_iron: 0 };
   pickups = { diamond: 0, raw_iron: 0 };
+  // Some protocol builds deliver inventory updates without a typed itemDrop.
+  // Keep independent counters. A slot delta must never add to an entity receipt.
+  gains = { diamond: 0, raw_iron: 0 };
+  pending?:
+    | { v: Vec3; item: "diamond" | "raw_iron"; at: number; before: number }
+    | undefined;
+  competing(item: string) {
+    const b = this.bot;
+    return Object.values(b.entities).some(
+      (e) =>
+        e.id !== b.entity.id &&
+        e.position.distanceTo(b.entity.position) < 6 &&
+        (e.type === "player" ||
+          (e.name === "item" && e.getDroppedItem()?.name === item)),
+    );
+  }
+  confirmGain() {
+    const proof = this.pending;
+    if (!proof) return;
+    const { v, item, at, before } = proof;
+    const now = this.count(item);
+    if (now === before && Date.now() - at <= 4000) return;
+    this.pending = undefined;
+    if (
+      Date.now() - at > 4000 ||
+      v.distanceTo(this.pos) > 5 ||
+      this.bot.currentWindow ||
+      this.competing(item)
+    )
+      return;
+    if (
+      before === this.recovered(item) &&
+      now === before + 1 &&
+      now <= this.mined[item]
+    )
+      this.gains[item] = now;
+  }
+  recovered(item: "diamond" | "raw_iron") {
+    return Math.min(
+      this.mined[item],
+      Math.max(this.gains[item], this.pickups[item]),
+    );
+  }
   evidence() {
     const b = this.bot;
     const drops = new Map<number, "diamond" | "raw_iron">();
@@ -983,7 +1032,8 @@ export class DiamondExpedition implements Expedition {
     };
   }
   credit(item: "diamond" | "raw_iron") {
-    return Math.min(this.mined[item], this.pickups[item], this.count(item));
+    this.confirmGain();
+    return Math.min(this.recovered(item), this.count(item));
   }
   async survey(item: "diamond" | "raw_iron") {
     const re = item === "diamond" ? /diamond_ore$/u : /iron_ore$/u;
@@ -1232,7 +1282,11 @@ export class DiamondExpedition implements Expedition {
 
   async smelt() {
     const need = 3;
-    if (this.credit("raw_iron") < 3 || this.count("iron_ingot") !== 0)
+    if (
+      this.credit("raw_iron") < 3 ||
+      this.credit("raw_iron") !== this.count("raw_iron") ||
+      this.count("iron_ingot") !== 0
+    )
       throw Error("iron_origin");
     this.report((this.stage = "拠点で鉄を精錬"));
     await this.walk(this.table, 2);
@@ -1286,7 +1340,8 @@ export class DiamondExpedition implements Expedition {
       this.operation = "精錬";
       for (let k = 0; k < 55 && (output()?.count ?? 0) < need; k++)
         await this.wait(1000);
-      if (output()?.name !== "iron_ingot") throw Error("smelt");
+      if (output()?.name !== "iron_ingot" || output()?.count !== need)
+        throw Error("smelt");
       await f.takeOutput();
     } finally {
       this.operation = null;
@@ -1296,6 +1351,7 @@ export class DiamondExpedition implements Expedition {
     await this.walk(this.table, 2);
     this.report((this.stage = "鉄のツルハシを作成"));
     if (this.count("stick") < 4) await this.craft("stick");
+    if (this.count("iron_ingot") !== need) throw Error("smelt_delta");
     this.begin("鉄工具");
     await this.craft("iron_pickaxe");
   }

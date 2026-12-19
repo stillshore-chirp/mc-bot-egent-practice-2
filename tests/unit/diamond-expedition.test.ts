@@ -181,3 +181,37 @@ it("follows previously visited steps only up to a blocked cell", async () => {
   expect(plan.trail).toHaveLength(7);
   expect(visits.map((p) => p.x)).toEqual([1, 6, 7]);
 });
+
+it("separates a time-bound inventory gain from dropped-item receipts and rejects other sources", () => {
+  const { plan, bot, pos } = scenario();
+  const empty: unknown[] = [];
+  Object.assign(bot, {
+    entities: empty,
+    inventory: { items: () => [{ name: "diamond", count: 1 }] },
+  });
+  plan.mined.diamond = 1;
+  const record = {
+    v: pos,
+    item: "diamond" as const,
+    at: Date.now(),
+    before: 0,
+  };
+  for (const bad of [
+    { at: Date.now() - 6000 },
+    { v: pos.offset(9, 0, 0) },
+    { before: 2 },
+  ]) {
+    plan.pending = { ...record, ...bad };
+    expect(plan.credit("diamond")).toBe(0);
+  }
+  empty.push({ id: 12, position: pos, type: "player" });
+  plan.pending = record;
+  expect(plan.credit("diamond")).toBe(0);
+  empty.pop();
+  plan.pending = record;
+  expect(plan.credit("diamond")).toBe(1);
+  expect(plan.pickups.diamond).toBe(0);
+  plan.pickups.diamond = 1;
+  plan.mined.diamond = 2;
+  expect(plan.recovered("diamond")).toBe(1);
+});
