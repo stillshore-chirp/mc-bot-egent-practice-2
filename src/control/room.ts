@@ -317,6 +317,7 @@ export class ControlRoom {
       j.skipped = [];
       if (j.field) {
         j.field.check = 0;
+        delete j.field.failedGather;
         j.field.unchanged = 0;
       }
       rememberPlan(
@@ -1397,6 +1398,22 @@ export class ControlRoom {
         const f = j.field;
         if (op.kind === "use" && op.target.kind === "block")
           ok = ok && this.world.block(op.target.position) === "farmland";
+        // Changing targets and walking between them cannot confirm a harvest.
+        if (op.kind === "dig" && action.expectedBlock !== j.intent.crop) {
+          f.failedGather = ok ? 0 : (f.failedGather ?? 0) + 1;
+          if (f.failedGather >= 3) {
+            const supply = action.expectedBlock?.endsWith("_log")
+              ? "木材かクワ"
+              : "栽培用の種";
+            this.ask(
+              j,
+              "採取の結果を3回続けて確認できません。サーバーの採取制限・足場を確認するか、" +
+                supply +
+                "を渡して再試行してください",
+            );
+            return;
+          }
+        }
         if (op.kind === "dig" && action.expectedBlock === j.intent.crop && ok) {
           const n = f.plots.findIndex(
             (p) => key({ ...p, y: p.y + 1 }) === key(op.position),
@@ -1418,7 +1435,8 @@ export class ControlRoom {
           action.expectedBlock !== j.intent.crop &&
           j.skipped.length < 32
         ) {
-          j.skipped.push(key(op.position));
+          if (!j.skipped.includes(key(op.position)))
+            j.skipped.push(key(op.position));
           j.tries = 0;
           rememberPlan(s, j, "到達できない採取場所を除外して再探索");
           return;

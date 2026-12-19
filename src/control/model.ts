@@ -137,6 +137,7 @@ const job = plan.extend({
       unchanged: z.int().optional(),
       deposited: z.int().optional(),
       yieldCount: z.int().optional(),
+      failedGather: z.int().optional(),
       check: z.int().default(0),
     })
     .optional(),

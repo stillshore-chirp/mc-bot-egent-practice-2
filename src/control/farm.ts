@@ -148,11 +148,14 @@ export function farmStep(
     const r = gather(item, 1);
     if (!r.ask) return r;
     if (item === "wheat_seeds" && f.check < 32) {
-      for (const p of near(c.position, 14)) {
+      // Keep the search near the plot even after moving or doing other work.
+      const center = f.plots[0] ? up(f.plots[0]) : c.position;
+      for (const p of near(center, 24)) {
         const name = w.block(p);
         if (
           name &&
           grasses.includes(name) &&
+          !restricted(state, c, { ...p, y: p.y - 1 }) &&
           !restricted(state, c, p) &&
           !j.skipped.includes(key(p))
         ) {

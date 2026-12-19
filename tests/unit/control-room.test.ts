@@ -651,6 +651,49 @@ it("requires container-side stock evidence, closes the window and does not depos
   ]);
   expect(j.field?.deposited).toBe(1);
 });
+it("limits unsuccessful gathering across different targets and successful walks, even after restarting", async () => {
+  const { add, world, store, agent, blocks, room } = setup();
+  const plot = { ...origin, y: 69 };
+  blocks.set(key(plot), "dirt");
+  for (const x of [1, 6, 11, 16, 30])
+    blocks.set(key({ ...origin, x }), "short_grass");
+  await add({ ...fieldRequest, target: plot });
+  let position = origin;
+  const attempts: number[] = [];
+  const execute: Parameters<ControlRoom["run"]>[2] = async (op) => {
+    if (op.kind === "move_to") {
+      position = op.position;
+      return view;
+    }
+    if (op.kind === "dig") attempts.push(op.position.x);
+    return null;
+  };
+  const j = room.ready();
+  if (!j) throw Error();
+  await room.run(j, view, execute, () => true);
+  const active = new ControlRoom(
+    store,
+    { ...world, context: () => ({ ...world.context(), position }) },
+    agent,
+  );
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    for (let n = 0; n < 6; n++) {
+      now += 1000;
+      const job = active.ready();
+      if (!job) break;
+      await active.run(job, view, execute, () => true);
+    }
+  } finally {
+    clock.mockRestore();
+  }
+  const saved = roomSchema.parse(store.readRoom());
+  expect(attempts).toEqual([1, 6, 11]);
+  expect(saved.jobs[0]?.status).toBe("waiting");
+  expect(saved.messages.filter((m) => m.topic === "question")).toHaveLength(1);
+  expect(saved.jobs[0]?.phase).toContain("採取制限");
+});
 it("bounds false successes with no movement and exposes an actionable wait", async () => {
   const { add, run, state, room } = setup();
   await add({ kind: "move", target });

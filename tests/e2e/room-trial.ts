@@ -860,6 +860,9 @@ export async function verifyRoom(
     await rcon.command("setblock 1 69 1 dirt");
     await rcon.command("setblock 2 69 1 water");
     await rcon.command("setblock 1 70 1 air");
+    // Force the first irrigated plot to need clearing on the translated server too.
+    await rcon.command("setblock -1 69 -1 dirt");
+    await rcon.command("setblock -1 70 -1 short_grass");
     await rcon.command(`give ${botName} wooden_hoe 1`);
     await rcon.command(`give ${botName} wheat_seeds 4`);
     await until(() => Math.abs(client.survey.live().position.z - 0.5) < 0.1);
@@ -880,6 +883,7 @@ export async function verifyRoom(
     await until(() => cropJob()?.field?.stage === "grow", 35000);
     const soil = cropJob()?.field?.plots[0];
     if (!soil) throw Error();
+    if (soil.x !== -1 || soil.z !== -1) throw Error();
     const plant = [soil.x, soil.y + 1, soil.z].join(" ");
     const checkPlant = async () => {
       await rcon.command("scoreboard players set #farm fixture 0");
