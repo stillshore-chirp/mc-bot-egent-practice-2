@@ -326,3 +326,41 @@ it("limits a recovering miner to a previously reached staircase with light and d
   plan.danger = () => true;
   expect(plan.canResumeDescent()).toBe(false);
 });
+
+it("covers an exposed pit from the current footing and never moves into it", async () => {
+  const { plan, pos, bot } = scenario();
+  const direction = new Vec3(1, 0, 0);
+  const floor = pos.offset(0, -1, 0);
+  const placed: Vec3[] = [];
+  bot.inventory.items = () => [{ name: "cobblestone", count: 3 }];
+  plan.name = (q) => (q.equals(floor) ? "stone" : "air");
+  plan.wait = async () => undefined;
+  plan.danger = () => false;
+  Object.assign(plan, {
+    block: (q: Vec3) => ({ position: q }),
+    equip: async () => undefined,
+  });
+  Object.assign(bot, {
+    placeBlock: async ({ position }: { position: Vec3 }, d: Vec3) => {
+      placed.push(position.plus(d));
+    },
+  });
+  expect(await plan.step(direction, true)).toBe(false);
+  expect(placed).toEqual([floor.plus(direction)]);
+  expect(plan.trail).toHaveLength(0);
+  await plan.guardDrop(pos.offset(-1, 0, 0), direction);
+  expect(placed).toHaveLength(1);
+});
+
+it("backs away one step at a time at the end of an excavation", async () => {
+  const { plan, pos } = scenario();
+  const hops: number[] = [];
+  plan.report = () => undefined;
+  plan.trail = Array.from({ length: 12 }, (_, i) => pos.offset(i, 0, 0));
+  plan.attempt = async (p) => {
+    hops.push(p.x - pos.x);
+  };
+  plan.walk = async () => undefined;
+  await plan.back();
+  expect(hops).toEqual([10, 9, 4, 0]);
+});

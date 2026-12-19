@@ -1498,7 +1498,19 @@ export class DiamondExpedition implements Expedition {
         at: Date.now(),
       });
     }
-    await b.dig(block, true, "raycast");
+    try {
+      await b.dig(block, true, "raycast");
+    } catch (error) {
+      this.check();
+      if (iron || diamond) this.observed.pop();
+      if (
+        error instanceof Error &&
+        (error.message === "Block not in view" ||
+          error.message === "Digging aborted")
+      )
+        return false;
+      throw error;
+    }
     await this.wait(130);
     if (this.name(v) === name && !/gravel|sand/u.test(name))
       throw Error("dig_rejected");
@@ -1626,6 +1638,24 @@ export class DiamondExpedition implements Expedition {
     }
   }
   trail: Vec3[] = [];
+  async guardDrop(here: Vec3, d: Vec3) {
+    // Close the gap at the level of our footing before trying another turn.
+    const floor = here.offset(0, -1, 0);
+    const gap = floor.plus(d);
+    if (
+      !this.pos.equals(here) ||
+      !this.allowed(gap) ||
+      !this.allowed(floor) ||
+      !this.count("cobblestone") ||
+      !air.test(this.name(gap)) ||
+      !natural.test(this.name(floor))
+    )
+      return;
+    await this.equip("cobblestone");
+    this.check(gap);
+    await this.bot.placeBlock(this.block(floor), d).catch(() => this.check());
+    await this.wait(200);
+  }
   async step(d: Vec3, descend: boolean) {
     const here = this.pos;
     const next = here.plus(d);
@@ -1643,12 +1673,11 @@ export class DiamondExpedition implements Expedition {
         if (!(await this.cut(v))) return false;
       if (!air.test(this.name(v))) return false;
     }
-    if (
-      !natural.test(this.name(q.offset(0, -1, 0))) ||
-      !this.allowed(q) ||
-      this.danger()
-    )
+    if (!this.allowed(q) || this.danger()) return false;
+    if (!natural.test(this.name(q.offset(0, -1, 0)))) {
+      await this.guardDrop(here, d);
       return false;
+    }
     if (!air.test(this.name(q)) || !air.test(this.name(q.offset(0, 1, 0))))
       return false;
     if (
@@ -1661,6 +1690,10 @@ export class DiamondExpedition implements Expedition {
     await this.wait(260);
     for (let pass = 0; pass < 3; pass++) {
       if (!this.pos.equals(here)) return false;
+      if (!natural.test(this.name(q.offset(0, -1, 0))) || this.danger()) {
+        if (!this.danger()) await this.guardDrop(here, d);
+        return false;
+      }
       if (!air.test(this.name(q)) || !air.test(this.name(q.offset(0, 1, 0))))
         return false;
       try {
@@ -1683,7 +1716,8 @@ export class DiamondExpedition implements Expedition {
   async back() {
     this.report((this.stage = "明かりをたどり拠点へ帰還"));
     for (let i = this.trail.length - 1; i > 0;) {
-      const next = Math.max(0, i - 5);
+      // Take the first two steps back along the known route before batching.
+      const next = Math.max(0, i - (i >= this.trail.length - 2 ? 1 : 5));
       try {
         await this.attempt(this.trail[next] ?? this.pos);
         i = next;
@@ -2136,7 +2170,16 @@ export class DiamondExpedition implements Expedition {
     }
     // Leave the horizontal iron branch where the descent ended.
     const foot = this.knownSteps.findIndex((p) => p.y <= 16);
-    if (foot >= 0) this.knownSteps = this.knownSteps.slice(0, foot + 1);
+    if (foot >= 0) {
+      // Branch from a straight section, away from the exposed staircase end.
+      const branch = this.knownSteps.findIndex(
+        (p, i) => i >= foot + 24 && p.y === 16,
+      );
+      this.knownSteps = this.knownSteps.slice(
+        0,
+        (branch >= 0 ? branch : foot) + 1,
+      );
+    }
     await this.acquire("diamond");
     this.begin("製作");
     await this.finish();
