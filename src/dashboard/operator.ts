@@ -670,7 +670,30 @@ function scheduleText(s) {
       return "即時";
   }
 }
+function compose(open) {
+  byId("composer").hidden = !open;
+  const tab = byId("chatToggle");
+  tab.setAttribute("aria-expanded", String(open));
+  tab.textContent = open ? "チャット ▾" : "チャット ▴";
+  (open ? byId("text") : tab).focus({ preventScroll: true });
+}
+byId("chatToggle").onclick = () => compose(byId("composer").hidden);
+byId("compose").onclick = () => compose(true);
+byId("closeChat").onclick = () => compose(false);
+byId("composer").onkeydown = (e) => {
+  if (e.key === "Escape" && !e.isComposing) compose(false);
+};
+for (const [id, n] of Object.entries(topics))
+  byId("toTopic").add(new Option(n, id));
+byId("toTopic").onchange = () => {
+  topic = val("toTopic");
+  thread = null;
+  messages();
+};
 function messages() {
+  put("toTopic",topic);
+  const reply=clear("replyTo");
+  if(thread)reply.append(button("返信先 #"+thread+"  ×",()=>{thread=null;messages()}));
   const nav = clear("topics"),
     root = clear("messages");
   for (const [id, n] of Object.entries(topics)) {
@@ -730,7 +753,7 @@ function messages() {
         thread = m.thread || m.id;
         topic = m.topic;
         messages();
-        byId("text").focus();
+        compose(true);
       }),
     );
     const act = (name, action) =>

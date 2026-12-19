@@ -285,7 +285,8 @@ export class MineflayerClient {
         ? // The 26.1 bridge needs immediate position correction after respawn.
           { ...this.options.bot, respawnPositionDelayMs: 0 }
         : this.options.bot;
-    const bot = mineflayer.createBot(botOptions);
+    const bot = mineflayer.createBot({ ...botOptions, viewDistance: 18 });
+    this.survey.watch(bot);
     this.botInstance = bot;
     this.survey.route([]);
     this.spawned = false;

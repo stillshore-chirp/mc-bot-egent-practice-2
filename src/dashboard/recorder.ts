@@ -47,6 +47,7 @@ const clampText = (s: string) => s.slice(0, 120);
 /** Owner-only session history. Data never enters the persistent world, logs or model context. */
 export class Recorder {
   private frames: Frame[] = [];
+  private readonly sliceKeys = new WeakMap<Slabs[number], string>();
   private slices = new Map<string, Slice>();
   private events = new Map<number, Event>();
   private next = 1;
@@ -207,8 +208,11 @@ export class Recorder {
         const slabs = survey.volume();
         terrainAt = at;
         map = slabs.map((part) => {
+          const known = this.sliceKeys.get(part);
+          if (known && this.slices.has(known)) return known;
           const raw = JSON.stringify(part);
           const key = hash(raw);
+          this.sliceKeys.set(part, key);
           if (!this.slices.has(key)) {
             const b = pack(raw);
             this.slices.set(key, { refs: 0, data: b });
@@ -301,7 +305,7 @@ export class Recorder {
       return { chain: result, missing: !!id };
     }
     const lite = query === "?at=0&lite=1";
-    const match = /^\?at=(\d{1,14})(?:&rev=([a-f0-9]{24}))?$/u.exec(
+    const match = /^\?at=(\d{1,14})(?:&rev=([a-f0-9]{24}))?(&delta=1)?$/u.exec(
       lite ? "?at=0" : query,
     );
     if (!match) return null;
@@ -321,8 +325,16 @@ export class Recorder {
       frame = f[i] ?? first;
     const parts: Slabs = [];
     const includeTerrain = !lite && match[2] !== frame.rev;
+    const base =
+      includeTerrain && match[3] && match[2]
+        ? f.findLast((row) => row.rev === match[2])?.map
+        : undefined;
+    const known = new Set(base);
+    const added: string[] = [];
     if (includeTerrain)
       for (const k of frame.map) {
+        if (known.has(k)) continue;
+        added.push(k);
         const part = this.slices.get(k);
         if (part) parts.push(unpack(part.data) as Slabs[number]);
       }
@@ -366,7 +378,9 @@ export class Recorder {
       bytes: this.bytes + this.eventBytes,
       terrainAt: frame.terrainAt,
       rev: frame.rev,
-      ...(includeTerrain ? { parts } : {}),
+      ...(includeTerrain
+        ? { parts, ...(match[3] ? { keys: frame.map, added } : {}) }
+        : {}),
       previousStock:
         !frame.gap && i > 0
           ? (unpack((f[i - 1] ?? frame).data) as { view: View }).view.stock

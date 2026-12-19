@@ -22,7 +22,7 @@ function fixture() {
         },
         world: {
           getColumnAt: (p: Vec3) =>
-            p.x === -8 && p.z === -8
+            p.x === -16 && p.z === -16
               ? { getBlockStateId: (v: Vec3) => (v.y === 63 ? material : 0) }
               : null,
         },
@@ -80,7 +80,7 @@ it("reconstructs old slabs independently, bounds retention and marks missing sam
   }
   expect(small.read("?at=0")).toMatchObject({
     first: 11000,
-    parts: [{ x: -8 }],
+    parts: [{ x: -16 }],
   });
   small.close();
   expect(small.read("?at=0")).toEqual({ empty: true });
@@ -243,4 +243,29 @@ it("counts operations between samples, bounded by the displayed frame and any ca
   } finally {
     now.mockRestore();
   }
+});
+
+it("sends only changed columns, recovering a complete map for an expired revision", () => {
+  const s = fixture(),
+    r = new Recorder(),
+    fixed = s.volume()[0];
+  if (!fixed) throw Error();
+  const expanded = {
+    live: s.live,
+    volume: () => [...s.volume(), { ...fixed, x: 0 }],
+  };
+  r.capture(expanded, () => ({}));
+  const first = r.read("?at=0&delta=1");
+  if (!first || !("rev" in first)) throw Error();
+  expect(first.parts).toHaveLength(2);
+  s.tick(2100, 2);
+  r.capture(expanded, () => ({}));
+  const next = r.read("?at=0&rev=" + first.rev + "&delta=1");
+  if (!next || !("rev" in next)) throw Error();
+  expect(next.parts).toHaveLength(1);
+  expect(next.keys?.[1]).toEqual(first.keys?.[1]);
+  expect(next.added).toEqual([next.keys?.[0]]);
+  expect(r.read("?at=0&rev=" + "0".repeat(24) + "&delta=1")).toMatchObject({
+    parts: [{ x: -16 }, { x: 0 }],
+  });
 });

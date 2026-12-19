@@ -16,6 +16,7 @@ export interface DoorEvidence {
   entered?: boolean;
   door?: boolean;
   gate?: boolean;
+  approached?: boolean;
   ironUntouched?: boolean;
   uses: number;
   confirmed: number;
@@ -204,6 +205,32 @@ export async function verifyIndoorDoors(
       e.uses !== 2 ||
       !(await matches(0, "oak_door", false))
     )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    e.stage = "distant-door";
+    // Start on a bed with the only exit across its unoccupied foot.
+    await cmd("fill -1 70 0 1 71 2 birch_planks");
+    await cmd("fill 0 70 0 0 71 2 air");
+    await cmd("setblock 0 70 0 white_bed[part=head,facing=north] strict");
+    await cmd("setblock 0 70 1 white_bed[part=foot,facing=north] strict");
+    await cmd("tp " + botName + " 0.5 70.5625 0.5");
+    await until(
+      () =>
+        client.survey.context().position.y > 70.5 &&
+        client.survey.block({ x: 0, y: 70, z: 0 }) === "white_bed",
+    );
+    await cmd("fill -3 69 4 3 73 21 birch_planks hollow");
+    await cmd("fill -2 70 4 2 72 20 air");
+    for (const half of pair(0, "spruce_door", true))
+      await cmd("setblock " + half.replace(" -2 ", " 21 ") + " strict");
+    await until(() => e.confirmed >= 3, 35000);
+    e.approached =
+      client.survey.context().position.z > 16 &&
+      (await check(
+        pair(0, "spruce_door", false)
+          .map((b) => "if block " + b.replace(" -2 ", " 21 "))
+          .join(" "),
+      ));
+    if (!e.approached || !(await matches(-2, "iron_door", true)))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     e.stage = "done";
   } finally {

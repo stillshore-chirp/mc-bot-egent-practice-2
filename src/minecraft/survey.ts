@@ -74,7 +74,47 @@ function appearance(b: Bot, e: Bot["entity"]) {
 function isItem(e: { type: string; name?: string | undefined }) {
   return e.type === "item" || e.name === "item";
 }
+export interface Slab {
+  x: number;
+  y: number;
+  z: number;
+  side: number;
+  stride: number;
+  rle: boolean;
+  palette: (string | null)[];
+  data: string;
+  models: Record<
+    number,
+    {
+      layer: number;
+      form?: ReturnType<typeof displayForm>;
+      boxes?: NonNullable<ReturnType<typeof displayBoxes>>;
+    }
+  >;
+}
+const offsets = Array.from({ length: 35 * 35 }, (_, i) => ({
+  x: ((i % 35) - 17) * 16,
+  z: (Math.floor(i / 35) - 17) * 16,
+})).sort((a, b) => a.x * a.x + a.z * a.z - b.x * b.x - b.z * b.z);
 export class Survey {
+  private watched?: Bot;
+  private tiles = new Map<
+    string,
+    { column: object; slab: Slab; dimension: string }
+  >();
+  watch(bot: Bot) {
+    this.watched = bot;
+    this.tiles.clear();
+    const invalidate = (p: Vec3) => {
+      if (this.watched === bot)
+        this.tiles.delete(
+          [Math.floor(p.x / 16) * 16, Math.floor(p.z / 16) * 16].join(","),
+        );
+    };
+    bot.on("blockUpdate", (_before, after) => invalidate(after.position));
+    bot.on("chunkColumnLoad", invalidate);
+    bot.on("chunkColumnUnload", invalidate);
+  }
   private path: Point[] = [];
   constructor(
     private readonly current: () => Bot,
@@ -162,7 +202,7 @@ export class Survey {
       .filter(
         (e) =>
           e !== b.entity &&
-          e.position.distanceTo(b.entity.position) <= 96 &&
+          e.position.distanceTo(b.entity.position) <= 288 &&
           (npcTypes.has(e.type) ||
             npcTypes.has(b.registry.entitiesByName[e.name ?? ""]?.type ?? "") ||
             e.type === "player" ||
@@ -184,9 +224,25 @@ export class Survey {
     const equipment = ["hand", "off-hand", "head", "torso", "legs", "feet"].map(
       (part) => b.inventory.slots[b.getEquipmentDestSlot(part)]?.name ?? null,
     );
+    const selected = b.quickBarSlot;
+    const slots = b.inventory.slots.slice(0, 46).map((item, index) =>
+      index < 5 || !item
+        ? null
+        : {
+            name: item.name,
+            count: item.count,
+            ...(item.maxDurability
+              ? {
+                  max: item.maxDurability,
+                  left: item.maxDurability - item.durabilityUsed,
+                }
+              : {}),
+          },
+    );
     // Share one small default model per visible block item, independent of count.
     const iconNames = new Set([
-      equipment[0],
+      ...equipment,
+      ...slots.map((i) => i?.name),
       ...entities.map((e) => ("drop" in e ? e.drop : undefined)),
     ]);
     const icons: Record<
@@ -208,6 +264,9 @@ export class Survey {
     return {
       ...this.context(),
       experience: b.experience.level,
+      experienceProgress: b.experience.progress,
+      slots,
+      selected,
       ping: b.player.ping,
       eye: b.entity.height ? b.entity.height - 0.18 : 1.62,
       durability: b.inventory
@@ -242,14 +301,21 @@ export class Survey {
     const p = new Vec3(0, 0, 0);
     const geometry = new Map<number, ReturnType<typeof displayBoxes>>();
     const base = Math.floor(center.y / 4) * 4 - 6;
-    // Keep full state geometry nearby. Sample distant chunks at fixed world
-    // coordinates so walking inside a chunk doesn't invalidate the replay cache.
-    const sample = (x: number, z: number, stride: number) => {
-      const width = stride === 1 ? 8 : 16;
+    const width = 16;
+    const cache = this.tiles;
+    const sample = (x: number, z: number) => {
       p.set(x, base, z);
       const column = b.world.getColumnAt(p) as unknown as
         { getBlockStateId(p: Vec3): number } | undefined;
       if (!column) return;
+      const key = [x, z].join(",");
+      const prev = cache.get(key);
+      if (
+        prev?.column === column &&
+        prev.slab.y === base &&
+        prev.dimension === b.game.dimension
+      )
+        return prev.slab;
       const palette: (string | null)[] = [null, "air"];
       const ids = new Map<number, number>();
       const models: Record<
@@ -260,11 +326,11 @@ export class Survey {
           boxes?: NonNullable<ReturnType<typeof displayBoxes>>;
         }
       > = {};
-      const data = new Uint16Array((width / stride) ** 2 * 18);
+      const data = new Uint16Array(width ** 2 * 18);
       let offset = 0;
       for (let y = base; y < base + 18; y++)
-        for (let i = 0; i < width; i += stride)
-          for (let j = 0; j < width; j += stride) {
+        for (let i = 0; i < width; i++)
+          for (let j = 0; j < width; j++) {
             if (y >= minY && y < minY + height) {
               p.set((x & 15) + i, y, (z & 15) + j);
               const stateId = column.getBlockStateId(p);
@@ -273,15 +339,12 @@ export class Survey {
                 const n = b.registry.blocksByStateId[stateId]?.name;
                 id = !n ? 0 : isAir(n) ? 1 : palette.push(n) - 1;
                 if (n && id > 1) {
-                  if (stride === 1 && !geometry.has(stateId))
+                  if (!geometry.has(stateId))
                     geometry.set(stateId, displayBoxes(b.registry, stateId));
-                  const boxes =
-                    stride === 1 ? geometry.get(stateId) : undefined;
+                  const boxes = geometry.get(stateId);
                   models[id] = {
                     layer: layerOf(n),
-                    ...(stride === 1
-                      ? { form: displayForm(b.registry, stateId) }
-                      : {}),
+                    form: displayForm(b.registry, stateId),
                     ...(boxes ? { boxes } : {}),
                   };
                 }
@@ -291,30 +354,45 @@ export class Survey {
             }
             offset++;
           }
-      return {
+      // Use runs only when smaller than the raw palette indices.
+      const runs = new Uint16Array(data.length);
+      let used = 0;
+      for (let i = 0; i < data.length && used < data.length;) {
+        const start = i,
+          id = data[i++] ?? 0;
+        while (i < data.length && data[i] === id) i++;
+        runs[used++] = i - start;
+        runs[used++] = id;
+      }
+      const rle = used < data.length;
+      const slab = {
         x,
         y: base,
         z,
-        stride,
+        side: width,
+        stride: 1,
         palette,
         models,
-        data: Buffer.from(data.buffer).toString("base64"),
+        rle,
+        data: (rle
+          ? Buffer.from(runs.buffer, 0, used * 2)
+          : Buffer.from(data.buffer)
+        ).toString("base64"),
       };
+      if (this.watched === b)
+        cache.set(key, { column, slab, dimension: b.game.dimension });
+      return slab;
     };
-    const parts: NonNullable<ReturnType<typeof sample>>[] = [];
-    const add = (x: number, z: number, stride: number) => {
-      const slab = sample(x, z, stride);
+    const parts: Slab[] = [];
+    const ox = Math.floor(center.x / 16) * 16,
+      oz = Math.floor(center.z / 16) * 16;
+    for (const { x, z } of offsets) {
+      const slab = sample(ox + x, oz + z);
       if (slab) parts.push(slab);
-    };
-    for (let dx = -6; dx <= 6; dx++)
-      for (let dz = -6; dz <= 6; dz++) {
-        const x = (Math.floor(center.x / 16) + dx) * 16,
-          z = (Math.floor(center.z / 16) + dz) * 16,
-          ring = Math.max(Math.abs(dx), Math.abs(dz));
-        if (ring <= 1) {
-          for (const i of [0, 8]) for (const j of [0, 8]) add(x + i, z + j, 1);
-        } else add(x, z, ring <= 3 ? 2 : 4);
-      }
+    }
+    for (const [key, { slab }] of cache)
+      if (Math.abs(slab.x - ox) > 272 || Math.abs(slab.z - oz) > 272)
+        cache.delete(key);
     return parts;
   }
   // One 16x16 slice per pull. Never load chunks, enumerate the whole world,

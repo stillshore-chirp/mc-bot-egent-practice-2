@@ -37,6 +37,7 @@ export const watchStyle = `
 #layerPanel select.active,.layers.active{border-color:#52d9c3;color:#62ead1}
 .camBadge,.camReadout{position:absolute;pointer-events:none;color:#f3ffff;background:#07151ed9;border:1px solid #ffffff1c;border-radius:6px;left:10px;padding:5px 8px;font:11px ui-monospace,monospace}
 .camBadge{top:10px;letter-spacing:.05em}
+.withHud .camReadout{bottom:auto;top:10px;max-width:42%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .camReadout{bottom:10px;right:10px;left:auto;max-width:94%}
 .camStatus{padding:7px 10px;color:#9eb6c0;font-size:12px}
 #guide{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px;min-width:0}
@@ -68,7 +69,7 @@ export const watchStyle = `
 `;
 export const cameraSettings = `
 <label>画質<select id="resolution"><option value=".6">省電力</option><option value="1" selected>標準</option><option value="1.5">精細</option></select></label>
-<label>3D距離<select id="horizon"><option>30</option><option>48</option><option selected>66</option><option>90</option></select></label>
+<label>3D距離<select id="horizon"><option>90</option><option>144</option><option selected>198</option><option>270</option></select></label>
 <label>地形の確認<select id="worldRate"><option value="2">2秒</option><option value="1" selected>1秒</option><option value=".5">0.5秒</option></select></label>
 `;
 export const layerButton =
@@ -114,7 +115,7 @@ function viewport(id: string, title: string, mode: string, wide = false) {
        `<option value="${v}"${v === mode ? " selected" : ""}>${n}</option>`,
    )
    .join("")}</select>
- <button class="center3">追従に戻す</button><button class="cut3" title="足元から2段目までを表示">屋内</button>${layerButton}
+ <button class="center3">追従に戻す</button><button class="cut3" title="足元から2段目までを表示">屋内</button><button class="hud3" title="手元と所持品の表示切替" aria-pressed="true">手元 ON</button>${layerButton}
  <span class="spacer"></span><button class="pop3" title="独立した閲覧ウィンドウで開く">別窓 ↗</button></div>
  <div class="viewport"><canvas aria-label="${title}の3D空間"></canvas><canvas aria-label="${title}の対象選択と経路"></canvas><span class="camBadge"></span><span class="camReadout">地形を取得中</span></div>
  <div class="camStatus"></div></section>`;

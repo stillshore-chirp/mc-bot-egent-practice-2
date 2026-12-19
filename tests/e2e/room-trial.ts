@@ -268,7 +268,7 @@ export async function verifyRoom(
     e.loadMs = Math.round(performance.now() - initialFrame);
     e.stage = "expanded-views";
     const path = process.env.COMPANION_SMOKE_ROOM_IMAGE;
-    await verifyRoomViews(page, rcon, path);
+    await verifyRoomViews(page, rcon, botName, path);
     e.expandedViews = true;
     e.stage = "cameras";
     const high = page.locator("#overviewCam .viewport canvas:last-of-type");
@@ -490,8 +490,18 @@ export async function verifyRoom(
     await rcon.command(
       "item replace block 2 70 0 container.0 with minecraft:oak_log 2",
     );
+    await page.click("#chatToggle");
     await page.fill("#text", "施工試験");
+    await page.click("#chatToggle");
+    if (await page.isVisible("#text")) throw Error();
+    await page.click("#chatToggle");
+    if ((await page.inputValue("#text")) !== "施工試験") throw Error();
+    if (path)
+      await page
+        .locator("#composer")
+        .screenshot({ path: path.replace(/\.png$/u, "-chat.png") });
     await page.click("#send");
+    await page.click("#chatToggle");
     await until(() => state().versions.length === 2);
     await page.click("#alerts");
     await page.getByRole("button", { name: "承認", exact: true }).waitFor();

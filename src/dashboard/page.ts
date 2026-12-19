@@ -2,6 +2,7 @@ import { activity, activityStyle } from "./activity.js";
 import { npcLabels } from "./npc.js";
 import { watchStyle } from "./observatory.js";
 import { perspective } from "./perspective.js";
+import { inventory } from "./inventory.js";
 import { station } from "./station.js";
 import { analytics } from "./analytics.js";
 import { consoleMarkup, consoleStyle } from "./console.js";
@@ -322,6 +323,7 @@ export function renderDashboardPage(
         ${perspective}
         ${analytics}
         ${activity}
+        ${inventory}
         ${station}
         function showLogin(message) {
           dashboard.hidden = true;
