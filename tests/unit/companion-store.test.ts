@@ -92,7 +92,7 @@ describe("CompanionStore", () => {
       sleeping = true,
       more = false,
     ) {
-      const operationId = "rest-" + ++n;
+      const operationId = "rest-" + String(++n);
       store.save({
         goal,
         plan: { purpose: "Rest", steps: more ? [step, step] : [step] },

@@ -85,7 +85,7 @@ it("keeps a zoomed orthographic camera above raised blocks and picks through cut
     rle: true,
     palette: [null, "air", "stone"],
   };
-  const result = new Script(
+  const result: unknown = new Script(
     perspective +
       `
     const w=blockScene([current]), old=blockScene([legacy],{});
@@ -109,7 +109,8 @@ it("keeps a zoomed orthographic camera above raised blocks and picks through cut
 });
 
 it("preserves model revisions and map cuts without replacing recorded slabs", () => {
-  const stairs = registry.blocksByName.oak_stairs!;
+  const stairs = registry.blocksByName.oak_stairs;
+  if (!stairs) throw Error();
   let state = stairs.defaultState;
   const column = {
     getBlockStateId: (p: Vec3) =>
@@ -119,7 +120,7 @@ it("preserves model revisions and map cuts without replacing recorded slabs", ()
   };
   const bot = {
     registry,
-    on: () => {},
+    on: () => undefined,
     game: { minY: -64, height: 384, dimension: "overworld" },
     entity: { position },
     world: {
