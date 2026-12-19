@@ -13,6 +13,7 @@
 
 | 作業対象 | 正本 |
 |---|---|
+| 描画・素材・依存・公開画像・配布の変更時は制作基準、台帳、実画像レビュー、権利ゲートを必ず適用 | [docs/assets/rights.md](docs/assets/rights.md) |
 | 製品の設計heuristic | [docs/agent-principles.md](docs/agent-principles.md) |
 | ルール配置、evidence、task-state、instruction budget | [docs/agent-harness.md](docs/agent-harness.md) |
 | 実環境のMinecraft・bot・LLM・記憶 | [.agents/skills/production-investigation/SKILL.md](.agents/skills/production-investigation/SKILL.md) |

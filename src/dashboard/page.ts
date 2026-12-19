@@ -154,7 +154,7 @@ export function renderDashboardPage(
         <div class="mark" aria-hidden="true">C</div>
         <div>
           <h1>統合制御室 <small hidden>コンパニオン運用状況</small></h1>
-          <p class="independent">Minecraftの非公式ツールです。Mojang・Microsoftの承認や提携はありません。<span>制作・運営　mc-bot-egent-practice-2</span></p>
+          <p class="independent">Minecraftの非公式ツールです。Mojang・Microsoftの承認や提携はありません。<span>制作・運営 mc-bot-egent-practice-2</span></p>
         </div>
       </div>
       <div class="header-actions">

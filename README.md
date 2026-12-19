@@ -84,6 +84,12 @@ LLMへ渡すのは型付きの状態と必要な会話・記憶だけです。cr
 
 `npm start` でBotを起動し、[統合制御室](http://127.0.0.1:4310/) を開くと、Minecraftクライアントを起動せずに複数の3D視点で観戦できます。既定は閲覧専用です。同じ端末の利用者とプログラムを信頼する環境では、`DASHBOARD_AUTH_TOKEN` を空にして `DASHBOARD_LOCAL_ACCESS=true` にすると入力なしで開けます。ローカルアクセスと従来のトークン認証のどちらでも判断の追跡、グラフ、時系列再現が使えます。さらに `DASHBOARD_CONTROL_ENABLED=true` にすると、[操作ガイド](docs/dashboard.md) に沿って相談、予約、3Dでの指示、直接操縦、建築、停止・再開を行えます。管理画面はloopback bind専用で、tokenの有無にかかわらず外部interfaceへの公開やreverse proxy経由の利用をサポートしません。`DASHBOARD_AUTH_TOKEN`を設定する場合は32文字以上とし、tokenをURLやログへ含めないでください。
 
+## 表示素材と公開条件
+
+[権利・制作・公開基準](docs/assets/rights.md) · [資産台帳と比較結果](docs/assets/review.md) · [権利表示](NOTICE.md)
+
+ゲーム本体やリソースパックは含みません。公開コード・画像の再利用条件と連絡方法の未解決事項は、公開基準を確認してください。
+
 ## 検証
 
 `npm run format:check`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`、`npm run audit:moderate` を使います。ローカルtest、fake provider、isolated acceptance、実Minecraft / OpenAI評価は別の証拠です。実環境での達成は、PlayerBodyの結果とMinecraft側の観測で確認します。

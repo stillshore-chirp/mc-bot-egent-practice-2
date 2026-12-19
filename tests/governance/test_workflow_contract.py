@@ -112,3 +112,14 @@ def test_product_audits_before_install_and_limits_node_22_scripts() -> None:
     assert steps[audit]["if"] == "matrix.node-version == '24.x'"
     assert steps[install]["if"] == "matrix.node-version != '22.x'"
     assert steps[legacy]["if"] == "matrix.node-version == '22.x'"
+
+
+def test_asset_checks_run_before_classification_and_after_build() -> None:
+    jobs = load_workflow()["jobs"]
+    steps = jobs["verification_scope"]["steps"]
+    checks = next(i for i, s in enumerate(steps) if "scripts/check_assets.py" in s.get("run", ""))
+    assert "if" not in steps[checks]
+    assert "test_assets.py" in steps[checks]["run"]
+    assert checks < next(i for i, s in enumerate(steps) if s.get("id") == "classify")
+    runs = [step.get("run") for step in jobs["product"]["steps"]]
+    assert runs.index("npm run build") < runs.index("npm run check:assets:dist")

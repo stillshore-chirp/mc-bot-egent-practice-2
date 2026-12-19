@@ -1,0 +1,535 @@
+{
+  "termsChecked": "2026-12-19",
+  "distribution": "source-only",
+  "contactAssessment": null,
+  "decision": "reviewed",
+  "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
+  "reviewSha256": "8b466268546fb842aba082bf35b86f7290b9d09b406c887fc203f50465a46c04",
+  "reviewedSet": "08269664774ef91bd0a27b01ba593816f30538672b7827e3be0211e2affd7f14",
+  "entries": {
+    "docs/observation-examples/ascent.webp": {
+      "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/ascent.webp"
+    },
+    "docs/observation-examples/circuit.webp": {
+      "sha256": "43f5a23063df078f7940857145f34b61d413b38e12cae6ff1666196bf597e1f2",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/circuit.webp"
+    },
+    "docs/observation-examples/control-activity.png": {
+      "sha256": "1207842b43410702835172ce17e26188dda7d6f53c598e0820a638487973ed76",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "docs/observation-examples/control-after.png": {
+      "sha256": "7b0effbb3bf149781232cb4165a059d65f661e779d60d79b3cb9a65be3818a32",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-after.png"
+    },
+    "docs/observation-examples/control-before.png": {
+      "sha256": "b4903419c0d13f224efc8b6edbea19326759756a14c7c3ea555e8301b12e392e",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-before.png"
+    },
+    "docs/observation-examples/control-layers.png": {
+      "sha256": "07b0b783a571ee7650a822d8c0b8a0715db4fe677d19fece98f11dd68a9a2d74",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-layers.png"
+    },
+    "docs/observation-examples/control-npcs.png": {
+      "sha256": "224b0daab1f32be59be28173fe974287e391129849b7002c9c5fff922e1a1279",
+      "source": "tests/e2e/room-views.ts",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-npcs.png"
+    },
+    "docs/observation-examples/control-solid.png": {
+      "sha256": "3dd769fc613792f0238a79e549114eca30a1523661fa93fa030803fd4b2259d9",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-solid.png"
+    },
+    "docs/observation-examples/crossing.webp": {
+      "sha256": "b90a82075d89bbba6f30088ade0cebe7676175cb15e638a534ac68a5106645d6",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/crossing.webp"
+    },
+    "docs/observation-examples/defense.webp": {
+      "sha256": "d73b9ccdbe2ead1763984e364c17229023d2064f850c43c335fc27367f06f28c",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/defense.webp"
+    },
+    "docs/observation-examples/door-closed.png": {
+      "sha256": "86bf6d99d8fe1de6ba795e57e5142ee2a889e692e93f7b7b05ae1f82a6caf5f0",
+      "source": "docs/ai-player-e2e.md",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/door-closed.png"
+    },
+    "docs/observation-examples/door-open.png": {
+      "sha256": "5303e967e57a5f2cec9c81e0cbd93d636fc8df4999a9573fbb9f51924ad8b1dc",
+      "source": "docs/ai-player-e2e.md",
+      "kind": "test-capture",
+      "method": "隔離サーバーの観測画面をPNGで記録",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/door-open.png"
+    },
+    "docs/observation-examples/magma.webp": {
+      "sha256": "e0be72cc268f3886c513c8ddc5e4e81e677aad5867d6ac05e4dfb0c0d156890e",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/magma.webp"
+    },
+    "docs/observation-examples/recovery.webp": {
+      "sha256": "905aeb37d9b672023d7cf3227082ec99cec4d895ebe4594e54ab58835967275f",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/recovery.webp"
+    },
+    "docs/observation-examples/refuge.webp": {
+      "sha256": "f3af28007c23a8d978a0090cd9ad501c6533b8d81b940bfee01175397924f0bb",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/refuge.webp"
+    },
+    "docs/observation-examples/return.webp": {
+      "sha256": "c9db72c5c8ab5518712a10baa039750f9a0c5db10307ec5df7910d2d8a6e4cc9",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/return.webp"
+    },
+    "docs/observation-examples/supplies.webp": {
+      "sha256": "0cdcbb1a8c8d17b247c6c31bf3aa6ca275cb8ac5bb8efdc014cc1dc8fd34cb94",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/supplies.webp"
+    },
+    "docs/observation-examples/victory.webp": {
+      "sha256": "7b95dd2330bf7d7a5730ea7b6bc272cd1c708eee7172b7fafc8145beff61e8f5",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/victory.webp"
+    },
+    "docs/observation-examples/view-animals.png": {
+      "sha256": "50895149cc237bc5409ad7ed98059cb5dab6f4a24826de7f8b6b597ac56db399",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "合成配置をヘッドレスChromeでWebGL描画",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-animals.png"
+    },
+    "docs/observation-examples/view-day.png": {
+      "sha256": "bdfc0b191660dcd6bd94563491c280890f77bcf867c8f1ea088cd91bcd38e3c4",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "合成配置をヘッドレスChromeでWebGL描画",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-day.png"
+    },
+    "docs/observation-examples/view-figures.png": {
+      "sha256": "852393ff536344399877d75999b6b037988b7d4322a68e2f8077cf7469312b2e",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "合成配置をヘッドレスChromeでWebGL描画",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-figures.png"
+    },
+    "docs/observation-examples/view-items.png": {
+      "sha256": "b68b8d600834f3570adbd8f4b2d6734d57e92d621af3b3699f83bf16406c7148",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "合成配置をヘッドレスChromeでWebGL描画",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-items.png"
+    },
+    "docs/observation-examples/view-materials.png": {
+      "sha256": "4bf784718f116b15c1b491e9f3f02b2a34ca47bbdac775e0a2b967c298ce792b",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "合成配置をヘッドレスChromeでWebGL描画",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-materials.png"
+    },
+    "docs/observation-examples/view-night.png": {
+      "sha256": "350f820006f7cf1f57396d270e1ca117682ab485d3dbf5ce9ec9b37bf44366c5",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "合成配置をヘッドレスChromeでWebGL描画",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-night.png"
+    },
+    "docs/observation-examples/view-sentries.png": {
+      "sha256": "d4c7b9ce11feed1feca3faf1c180b9e1ee53a6e73d2b0efae2d6dbe68f10d853",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "合成配置をヘッドレスChromeでWebGL描画",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-sentries.png"
+    },
+    "docs/observation-examples/workshop.webp": {
+      "sha256": "03f0d02f7964f2a2ef2aaf99a2c2b72164751a50fc4175a44c76cdd4be94a31a",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離試験の状態値からSceneKitで描画、無音WebPへ変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/workshop.webp"
+    },
+    "scripts/render-observation.sh": {
+      "sha256": "f25401e09aef345dde50d8901c391a1c94ad4dc8ff29b4747423c81500d302e7",
+      "source": "scripts/render-observation.sh",
+      "kind": "procedural",
+      "method": "隔離観測・記録とSceneKit描画",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/ascent.webp"
+    },
+    "scripts/render-observation.swift": {
+      "sha256": "bb985f890bf8258c7e6a573fbbf9eb5e9e1476d3cc410884d0b5d698d2498d96",
+      "source": "scripts/render-observation.swift",
+      "kind": "procedural",
+      "method": "隔離観測・記録とSceneKit描画",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/ascent.webp"
+    },
+    "scripts/review-dashboard.mjs": {
+      "sha256": "1801073810f2aa550a45c8e383dc61ecf8d41e1430664223fe334be8b35d5ab5",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-day.png"
+    },
+    "src/dashboard/activity.ts": {
+      "sha256": "d98e383529c83c2f44b2773ba631cfe3b995cf3a6815b808735b9c55220e36fe",
+      "source": "src/dashboard/activity.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/analytics.ts": {
+      "sha256": "cb04966a7755176c71bdad65a24659ec1c55c83777a0244efe0db3f1ffc0691c",
+      "source": "src/dashboard/analytics.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/console.ts": {
+      "sha256": "c927d0d5fb0d17710d6d1f5eac233109ff48eaa323c6e43e3e1cc3d06d9a403e",
+      "source": "src/dashboard/console.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/creatures.ts": {
+      "sha256": "73f3b098047982bd3c012b4727fb214a03cf16a7de92a6e216b0b2d1e070f3b7",
+      "source": "src/dashboard/creatures.ts",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-sentries.png"
+    },
+    "src/dashboard/furniture.ts": {
+      "sha256": "8d1518538e3d64057bb39dbbcb2d59408f93b029037f7bf0fcc8813814aa2835",
+      "source": "src/dashboard/furniture.ts",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-day.png"
+    },
+    "src/dashboard/http-server.ts": {
+      "sha256": "d339dc357750222263ce5cdbdc68b54aa970ab1dfbe62088bbeb69df162f541c",
+      "source": "src/dashboard/http-server.ts",
+      "kind": "original",
+      "method": "画面へのローカル配信・記録",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/item-models.ts": {
+      "sha256": "6f0e39f4652ccc3ad6a56d9e78a0458240bebd7684c7830d3811758bd18e1714",
+      "source": "src/dashboard/item-models.ts",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-items.png"
+    },
+    "src/dashboard/materials.ts": {
+      "sha256": "bd7021a2b9019210f0c8239a418f3532998b824038d3d9ef326ea6dc5ea870ad",
+      "source": "src/dashboard/materials.ts",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-materials.png"
+    },
+    "src/dashboard/monitor.ts": {
+      "sha256": "9de040c4a9dc101a68e75cae97e0c7796d7186271dea4b8c1791379dc7f7810f",
+      "source": "src/dashboard/monitor.ts",
+      "kind": "original",
+      "method": "画面へのローカル配信・記録",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/npc.ts": {
+      "sha256": "1cf4feef330c6b7abe08b792841f0c524ab9f5bf91360ccecfe9fccfdbc894c5",
+      "source": "src/dashboard/npc.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/observatory.ts": {
+      "sha256": "6c63d55e619979ce9ddf78d26742e277b6c9f8ea4631c859de7eea7c7b31c807",
+      "source": "src/dashboard/observatory.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/operator.ts": {
+      "sha256": "a39d78ad7525aeb84ab4cf8970ee1b134f592e154e5402ca2056d50f45bad028",
+      "source": "src/dashboard/operator.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/page.ts": {
+      "sha256": "d593fb5d0f3fc80f56e9b559dca8c151ad10ebd5a743861e2e0025a415babfed",
+      "source": "src/dashboard/page.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/panel-width.ts": {
+      "sha256": "4d8f907895eb4f5bff46936816f4013021f9228d0dd1fb7dd3b83e08603ad68e",
+      "source": "src/dashboard/panel-width.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/perspective.ts": {
+      "sha256": "0325802ae8c1c7de64ec30866af9e4c7164986b95e5b079fc48e9ed877154334",
+      "source": "src/dashboard/perspective.ts",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-day.png"
+    },
+    "src/dashboard/recorder.ts": {
+      "sha256": "c622f735e176414429e7ba363189960452890432fc7e0913e44f2ea52b6bd104",
+      "source": "src/dashboard/recorder.ts",
+      "kind": "original",
+      "method": "画面へのローカル配信・記録",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/scene.ts": {
+      "sha256": "bfa00c78d453d67c934bee85f42c4456debb039595c96b22956154ba8b8eaef3",
+      "source": "src/dashboard/scene.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/dashboard/station.ts": {
+      "sha256": "4e87ebdb3d24f2e666cfbd1fd0935c0be3c8415a02fb1379c72e8c44a01246e6",
+      "source": "src/dashboard/station.ts",
+      "kind": "original",
+      "method": "HTML、CSS、Canvas と観測UI",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-activity.png"
+    },
+    "src/minecraft/display-block.ts": {
+      "sha256": "c440e7136e74821f47a7a450ac428cb5d999713f3870e99e890e2e99bbf27c23",
+      "source": "src/minecraft/display-block.ts",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-day.png"
+    },
+    "src/minecraft/survey.ts": {
+      "sha256": "4a564ec1bc59a9af0605ab3722180560a0fd8369a4bc2f8d69a795e8c0f04778",
+      "source": "src/minecraft/survey.ts",
+      "kind": "procedural",
+      "method": "観測状態と独自部品・材質式による簡易表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/view-day.png"
+    },
+    "tests/e2e/recording.ts": {
+      "sha256": "c49e180d56798cfb38a07265623f462bd408bd07b228816ac49153d7fbc79e86",
+      "source": "tests/e2e/recording.ts",
+      "kind": "procedural",
+      "method": "隔離観測・記録とSceneKit描画",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/ascent.webp"
+    }
+  },
+  "excludedDependencyAssets": {
+    "node_modules/mineflayer-pathfinder/examples/tutorial/goalComposite-goals.png": "1dfba48b8a78e1978e2a9a6e936121622ea580077478e47621951da06548b34d",
+    "node_modules/mineflayer-pathfinder/test/schematics/parkour1.schem": "d48a28415262cb19660a47ffb43ceabb07bbf4a785deeb1a39727a14302d115c",
+    "node_modules/pino/favicon.ico": "c27c092d8b63286fcc2f3a75fee61da6f2bcdc9025d5e3bfd1df156f1fb1ded5",
+    "node_modules/playwright-core/lib/server/chromium/appIcon.png": "6ba994f05c5cf18e22d9b6bef9898fbdec6ad4d4d77f5187d0609cb42d72d01e",
+    "node_modules/playwright-core/lib/tools/dashboard/appIcon.png": "38037bcf18c7f9b950da2e1a2d8800d38fb27637ccda293d38368a3704b67f18",
+    "node_modules/playwright-core/lib/vite/dashboard/assets/codicon-DCmgc-ay.ttf": "0f1d5219934e96e83b8db162d60b4d8c09b5de1e7d38031cbafe4a3c0f2889c9",
+    "node_modules/playwright-core/lib/vite/dashboard/assets/firefox-1bWoP6pv.svg": "3f3742d1e78c0db6c2d3531250f70c30675ee5310de32fa89befaf738c54efd0",
+    "node_modules/playwright-core/lib/vite/dashboard/assets/firefox-beta-k3eOH_eK.svg": "7eab5ffdc25903ba33a7202f7fffa1999f119c7be45a39e9e703c118904f917a",
+    "node_modules/playwright-core/lib/vite/dashboard/assets/firefox-nightly-Cp5nfeDT.svg": "f311c074b0fa999fcd6b73441301fb54ee87a48ff3bf05f318647928110476da",
+    "node_modules/playwright-core/lib/vite/dashboard/assets/safari-na3_-uQk.svg": "80fd72ca5eb8545f1981277b31f4f92951d469d4efebd078e4086b676fe517dc",
+    "node_modules/playwright-core/lib/vite/dashboard/playwright-logo.svg": "511524a1c145819303a18fb71870a4307c3e740f9e9722f7686a2b42b0995b6c",
+    "node_modules/playwright-core/lib/vite/recorder/assets/codicon-DCmgc-ay.ttf": "0f1d5219934e96e83b8db162d60b4d8c09b5de1e7d38031cbafe4a3c0f2889c9",
+    "node_modules/playwright-core/lib/vite/recorder/playwright-logo.svg": "6b0a4367bdeab10995bc239278f04c68c10e48adbec15e799e01909a0d66dcb9",
+    "node_modules/playwright-core/lib/vite/traceViewer/codicon.DCmgc-ay.ttf": "0f1d5219934e96e83b8db162d60b4d8c09b5de1e7d38031cbafe4a3c0f2889c9",
+    "node_modules/playwright-core/lib/vite/traceViewer/playwright-logo.svg": "6b0a4367bdeab10995bc239278f04c68c10e48adbec15e799e01909a0d66dcb9",
+    "node_modules/prismarine-nbt/sample/bigtest.nbt": "5912d0b255bcf1215667a81c0b901c6f54a4623f88d513ee6c97078a53957b59",
+    "node_modules/prismarine-nbt/sample/bigtest.nbt.gz": "43629bb139ff0ed46e8dd24f7abbcacf0bc9deededb055d8105b3056ca3fc8df",
+    "node_modules/prismarine-nbt/sample/biome_definitions.le.nbt": "b5a4c9017b637821b3ef650e00d7c343a0927f92d49277e1e874f292baae24f4",
+    "node_modules/prismarine-nbt/sample/block_states.lev.nbt": "23ceac32f48fa15b5a8125a4455c84f1687ca93fd87cdf5b7e3ed1c72cc2c224",
+    "node_modules/prismarine-nbt/sample/emptyComp.nbt": "6630e884bb3a46b034db84b861a7ce6f3c3cd6d06e871bb2865e77d2af64ac9b",
+    "node_modules/thread-stream/test/dir with spaces/test-package.zip": "73d8900730e949ec07ad939237f65d601012381051624d075f66a896180bc3e5",
+    "node_modules/thread-stream/test/ts-commonjs-default-export.zip": "40a729852142d96aa9d48c34b296ca81b595425469dfa885345024349472ad9f"
+  }
+}
