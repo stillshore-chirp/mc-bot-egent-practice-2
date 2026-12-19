@@ -1,0 +1,432 @@
+import { key, type Point } from "../minecraft/survey.js";
+import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
+import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
+import { box, type RoomState } from "./model.js";
+import {
+  allocate,
+  allowed,
+  approach,
+  offLimits,
+  supportTable,
+  type Context,
+  type World,
+  type Step,
+} from "./planning.js";
+import type { Stores, Trip } from "./storage.js";
+import type { Execute } from "./room.js";
+
+const food = [
+  "bread",
+  "cooked_beef",
+  "cooked_porkchop",
+  "golden_carrot",
+  "cooked_mutton",
+  "cooked_chicken",
+  "baked_potato",
+  "cooked_salmon",
+  "cooked_cod",
+  "apple",
+  "carrot",
+  "beetroot",
+  "sweet_berries",
+  "melon_slice",
+  "pumpkin_pie",
+  "cooked_rabbit",
+  "cookie",
+  "glow_berries",
+];
+const equipment = (part: string, materials: string[]) =>
+  materials.map((m) => m + "_" + part);
+const tool = (item: string) =>
+  equipment(item, [
+    "netherite",
+    "diamond",
+    "iron",
+    "stone",
+    "copper",
+    "golden",
+    "wooden",
+  ]);
+const armor = (item: string) =>
+  equipment(item, [
+    "netherite",
+    "diamond",
+    "iron",
+    "chainmail",
+    "copper",
+    "golden",
+    "leather",
+  ]);
+const categories = [
+  food,
+  tool("sword"),
+  tool("pickaxe"),
+  ["shield"],
+  armor("chestplate"),
+  armor("leggings"),
+  armor("helmet"),
+  armor("boots"),
+  tool("axe"),
+  ["torch"],
+  tool("shovel"),
+];
+
+type Action = Step | Trip;
+type Unsafe = (p: Point) => boolean;
+const range = (p: Point, q: Point) =>
+  Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+
+function shortages(c: Context, v: View) {
+  const equipped = Object.values(v.self.equipment).filter(
+    (i) => i && i.durability !== 0,
+  );
+  return categories.flatMap((items) => {
+    const target = items === food ? 4 : items[0] === "torch" ? 8 : 1;
+    const held = items.reduce((n, i) => n + (c.stock[i] ?? 0), 0);
+    if (target === 1 && equipped.some((i) => i && items.includes(i.name)))
+      return [];
+    return held >= target ? [] : [{ items, count: target - held }];
+  });
+}
+
+// Rebuild the next prerequisite from fresh inventory on every wake. Nothing
+// is dequeued or marked complete on the strength of an attempted input.
+export class Provisioner {
+  private after = 0;
+  private failures = new Map<string, number>();
+  private previous = "";
+  private repeats = 0;
+  private steps = 0;
+  get due() {
+    return Date.now() >= this.after;
+  }
+  next(
+    s: RoomState,
+    w: World,
+    c: Context,
+    v: View,
+    stores: Stores,
+    unsafe: Unsafe,
+  ): Action | undefined {
+    const now = Date.now();
+    if (
+      !this.due ||
+      s.mode !== "auto" ||
+      v.window ||
+      v.dimension !== c.dimension ||
+      c.health <= 0 ||
+      v.self.sleeping ||
+      v.self.inWater ||
+      v.self.inLava ||
+      v.self.onFire ||
+      v.self.suffocating ||
+      v.self.mountedEntityId != null ||
+      v.perception.nearbyHostiles?.entities.some(
+        (e) => e.distance < 12 && e.health !== 0,
+      )
+    )
+      return;
+    this.after = now + 20000;
+    if (this.steps >= 40) {
+      this.steps = 0;
+      return;
+    }
+    for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
+    const zones = s.zones.filter((z) => z.dimension === c.dimension);
+    const eligible = (a: Action | undefined): a is Action =>
+      !!a?.op &&
+      !this.failures.has(JSON.stringify(a.op)) &&
+      allowed(a.op, s, c.dimension) &&
+      !(a.op.kind === "move_to" && unsafe(a.op.position));
+    const choose = (a: Action) => {
+      this.after = 0;
+      return a;
+    };
+    const upgrade = findInventoryEquipmentUpgrade(v);
+    if (upgrade) {
+      const equip: Step = {
+        phase: "装備を整える",
+        op: {
+          kind: "equip",
+          item: upgrade.item.name,
+          destination: upgrade.destination,
+        },
+      };
+      if (eligible(equip)) return choose(equip);
+    }
+    if (c.stock.shield && !v.self.equipment["off-hand"]) {
+      const equip: Step = {
+        phase: "盾を構える",
+        op: { kind: "equip", item: "shield", destination: "off-hand" },
+      };
+      if (eligible(equip)) return choose(equip);
+    }
+    const needs = shortages(c, v);
+    if (!needs.length) {
+      this.steps = 0;
+      return;
+    }
+    stores.refresh(s, w, c, unsafe);
+    const scan = stores.inspect(c);
+    if (eligible(scan)) return choose(scan);
+    const available = stores.stock();
+    const free = { ...c.stock };
+    for (const job of allocate(s, c, w))
+      for (const [item, n] of Object.entries(job.reserved))
+        free[item] = Math.max(0, (free[item] ?? 0) - n);
+    const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
+    const take = (items: string[], n: number) => stores.fetch(c, items, n);
+    for (const { items, count } of needs) {
+      const ready = take(items, count);
+      if (eligible(ready)) return choose(ready);
+    }
+    const drop = (items: string[]): Step | undefined => {
+      const e = v.perception.nearbyDroppedItems?.entities.find(
+        (d) =>
+          d.droppedItem &&
+          items.includes(d.droppedItem.name) &&
+          d.distance <= 24 &&
+          d.position.dimension === c.dimension &&
+          !unsafe(d.position) &&
+          !offLimits(
+            {
+              x: Math.floor(d.position.x),
+              y: Math.floor(d.position.y),
+              z: Math.floor(d.position.z),
+            },
+            zones,
+          ),
+      );
+      if (e)
+        return {
+          phase: "必需品の回収・" + String(e.droppedItem?.name),
+          op: { kind: "collect_item", entityId: e.id },
+        };
+    };
+    for (const { items } of needs) {
+      const found = drop(items);
+      if (eligible(found)) return choose(found);
+    }
+    const choices = { ...free };
+    for (const name of Object.keys(available)) choices[name] = total(name);
+    const wood = Object.keys(choices).filter(
+      (k) => k.endsWith("_log") && total(k) > 0,
+    );
+    const dig = (p: Point, name: string, phase: string): Step => ({
+      ...approach(c, p, { kind: "dig", position: p }, phase),
+      expectedBlock: name,
+    });
+    let localTrees: Point[] | undefined;
+    const tree = () => {
+      for (const p of (localTrees ??= w.trees?.() ?? [])) {
+        if (range(c.position, p) > 36 || offLimits(p, zones) || unsafe(p))
+          continue;
+        const name = w.block(p);
+        if (
+          !name?.endsWith("_log") ||
+          !["grass_block", "podzol", "dirt", "rooted_dirt"].includes(
+            w.block({ ...p, y: p.y - 1 }) ?? "",
+          )
+        )
+          continue;
+        let crown = false;
+        for (let i = 1; i <= 9; i++) {
+          const segment = w.block({ ...p, y: p.y + i });
+          if (segment !== name) {
+            crown = !!segment?.endsWith("_leaves");
+            break;
+          }
+        }
+        if (!crown) continue;
+        const a = dig(p, name, "生活用の原木を採取");
+        if (eligible(a)) return a;
+      }
+    };
+    const sources = zones
+      .filter((z) => z.kind === "source")
+      .flatMap((z) => Array.from(box(z)))
+      .filter((p) => !offLimits(p, zones) && !unsafe(p));
+    // Require explicit source areas for mining so foundations stay intact.
+    const materials = (
+      name: string,
+      n: number,
+      path: string[] = [],
+    ): Action | undefined => {
+      if (path.length >= 6 || path.includes(name)) return;
+      const found = take([name], n) ?? drop([name]);
+      if (found) return found;
+      const source = sources.find(
+        (p) =>
+          w.block(p) === name ||
+          (name === "cobblestone" && w.block(p) === "stone"),
+      );
+      if (source) {
+        const block = w.block(source);
+        if (block === "stone" || block === "cobblestone") {
+          const pick = tool("pickaxe").find((t) => free[t]);
+          if (!pick) return;
+          if (v.self.equipment.hand?.name !== pick)
+            return {
+              phase: "採石の準備",
+              op: { kind: "equip", item: pick, destination: "hand" },
+            };
+        }
+        if (block && block !== "wheat")
+          return dig(source, block, "指定範囲で資材を採取");
+      }
+      if (name.endsWith("_planks")) {
+        const log = wood[0];
+        if (log) {
+          const item = log.replace(/_log$/u, "_planks");
+          const r = w.recipe(item, free);
+          if (r?.input[log]) {
+            if (!r.missing)
+              return {
+                phase: "原木を板材に加工",
+                op: { kind: "craft", item, count: r.count },
+              };
+            return take([log], Math.ceil(n / r.count));
+          }
+        }
+        const fallen =
+          v.perception.nearbyDroppedItems?.entities.flatMap((e) =>
+            e.droppedItem?.name.endsWith("_log") ? [e.droppedItem.name] : [],
+          ) ?? [];
+        return drop(fallen) ?? tree();
+      }
+      const recipe = w.recipe(name, choices);
+      if (!recipe) return;
+      const branch = [...path, name];
+      const batches = Math.ceil(n / recipe.count);
+      for (const [ingredient, qty] of Object.entries(recipe.input)) {
+        const missing = qty * batches - (free[ingredient] ?? 0);
+        if (missing > 0) return materials(ingredient, missing, branch);
+      }
+      if (recipe.table) {
+        const table = supportTable({ ...c, stock: free }, w, zones);
+        if (table?.ask && !free.crafting_table)
+          return materials("crafting_table", 1, branch);
+        if (table) return table;
+      }
+      if (w.recipe(name, free)?.missing === 0)
+        return {
+          phase: "必需品を加工・" + name,
+          op: { kind: "craft", item: name, count: recipe.count },
+        };
+    };
+    // Prefer already available ingredients. Never spend diamonds, gold or
+    // netherite to make basic equipment, even when the registry allows it.
+    const cobble = total("cobblestone") + total("cobbled_deepslate");
+    const stoneSource = sources.some((p) => w.block(p) === "stone");
+    const useful = drop([
+      "leather",
+      "iron_ingot",
+      "copper_ingot",
+      "coal",
+      "charcoal",
+      "stick",
+      "cobblestone",
+    ]);
+    if (eligible(useful)) return choose(useful);
+    for (const { items } of needs) {
+      let craft: string[] = [];
+      if (items === food) {
+        if (
+          total("wheat") >= 3 ||
+          total("hay_block") ||
+          sources.some((p) => w.block(p) === "hay_block")
+        )
+          craft = ["bread"];
+        else {
+          const wheat = drop(["wheat", "hay_block"]);
+          if (eligible(wheat)) return choose(wheat);
+          for (const bush of w.ripeBerries?.() ?? []) {
+            if (
+              offLimits(bush, zones) ||
+              unsafe(bush) ||
+              s.locks.includes("use")
+            )
+              continue;
+            const berries = {
+              ...approach(
+                c,
+                bush,
+                { kind: "use", target: { kind: "block", position: bush } },
+                "熟した実を摘む",
+              ),
+              expectedBlock: "sweet_berry_bush",
+            };
+            if (eligible(berries)) return choose(berries);
+          }
+        }
+      } else if (items[0] === "shield") {
+        if (total("iron_ingot")) craft = ["shield"];
+      } else if (items[0] === "torch") {
+        if (total("charcoal") || total("coal")) craft = ["torch"];
+      } else if (items.some((i) => i.startsWith("leather_"))) {
+        craft = items.filter(
+          (i) =>
+            /^(iron|leather|copper)_/u.test(i) &&
+            w.recipe(i, choices)?.missing === 0,
+        );
+      } else {
+        const stone = items.find((i) => i.startsWith("stone_"));
+        const wooden = items.find((i) => i.startsWith("wooden_"));
+        if (stone && (cobble || stoneSource)) {
+          const recipe = w.recipe(stone, {
+            ...choices,
+            cobblestone: Math.max(1, total("cobblestone")),
+          });
+          if (
+            recipe &&
+            Object.entries(recipe.input).every(
+              ([k, n]) => k === "stick" || total(k) >= n || stoneSource,
+            )
+          ) {
+            if (!cobble) choices.cobblestone = 1;
+            craft.push(stone);
+          }
+        }
+        if (wooden) craft.push(wooden);
+      }
+      for (const name of craft) {
+        const a = materials(name, 1);
+        if (eligible(a))
+          return choose({ ...a, phase: "準備・" + name + " / " + a.phase });
+      }
+    }
+    this.steps = 0;
+  }
+  async run(
+    a: Action,
+    s: RoomState,
+    w: World,
+    stores: Stores,
+    execute: Execute,
+    current: () => boolean,
+  ) {
+    if (
+      !current() ||
+      !a.op ||
+      !allowed(a.op, s, w.context().dimension) ||
+      s.mode !== "auto"
+    )
+      return;
+    this.steps++;
+    const op = a.op;
+    const before = w.context();
+    const stamp = JSON.stringify([op, before.stock, key(before.position)]);
+    this.repeats = this.previous === stamp ? this.repeats + 1 : 0;
+    this.previous = stamp;
+    const ok =
+      this.repeats < 3 &&
+      ("storage" in a
+        ? await stores.run(s, w, a, execute, current)
+        : !!(await execute(op, a.phase, a.expectedBlock)));
+    if (!current()) return;
+    if (!ok) {
+      this.failures.set(JSON.stringify(op), Date.now() + 60000);
+      this.after = Date.now() + 500;
+    }
+  }
+}

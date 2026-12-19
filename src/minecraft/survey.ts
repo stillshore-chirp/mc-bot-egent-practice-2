@@ -211,6 +211,14 @@ export class Survey {
       )
       .map(point);
   }
+  ripeBerries() {
+    return findBlocksByName(this.current(), {
+      matchesName: (n) => n === "sweet_berry_bush",
+      matchesBlock: (b) => Number(b.getProperties().age) === 3,
+      maxDistance: 24,
+      count: 12,
+    }).map(point);
+  }
   trees() {
     const b = this.current();
     return findBlocksByName(b, {

@@ -10,7 +10,15 @@ import type {
 
 export type World = Pick<Survey, "block" | "context" | "recipe"> &
   Partial<
-    Pick<Survey, "cropAge" | "trees" | "beds" | "thunderstorm" | "baseChests">
+    Pick<
+      Survey,
+      | "cropAge"
+      | "trees"
+      | "beds"
+      | "thunderstorm"
+      | "baseChests"
+      | "ripeBerries"
+    >
   >;
 export type Context = ReturnType<World["context"]>;
 const distance = (a: Point, b: Point) =>
@@ -341,7 +349,8 @@ export function supportTable(
 ): Step | undefined {
   for (const p of nearby(c, 10)) {
     if (world.block(p) !== "crafting_table" || offLimits(p, zones)) continue;
-    if (distance(p, c.position) > 4) return move(p, "観測した作業台へ");
+    if (distance({ ...p, x: p.x + 0.5, z: p.z + 0.5 }, c.position) > 3.1)
+      return move(p, "観測した作業台へ", 1.5);
     return;
   }
   if (!c.stock.crafting_table)

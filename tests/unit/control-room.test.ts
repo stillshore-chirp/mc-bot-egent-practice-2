@@ -1,3 +1,6 @@
+import type { Bot } from "mineflayer";
+import minecraftData from "minecraft-data";
+import { Survey } from "../../src/minecraft/survey.js";
 import { randomUUID } from "node:crypto";
 import { it, expect, afterEach, vi } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
@@ -637,6 +640,121 @@ it("collects dropped bones, crafts, equips and applies meal only until the obser
   expect(ops).toEqual(["collect_item", "craft", "equip", "use"]);
 });
 
+it("works backwards from tool and food recipes, protects reservations and yields to new owner work", async () => {
+  const { world, store, agent, blocks, add } = setup();
+  const plot = { ...origin, x: 3 };
+  const ctx = world.context();
+  const stock: Record<string, number> = { birch_log: 1 };
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const w = {
+    ...world,
+    context: () => ({ ...ctx, stock }),
+    recipe: survey.recipe.bind(survey),
+    trees: () => [plot],
+  };
+  const room = new ControlRoom(store, w, agent);
+  const next = () => room.provision(view, () => false);
+  blocks.set(key(target), "crafting_table");
+  expect(next()?.op).toMatchObject({
+    kind: "craft",
+    item: "birch_planks",
+    count: 4,
+  });
+  delete stock.birch_log;
+  stock.birch_planks = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  stock.birch_planks = 2;
+  stock.stick = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "wooden_sword" });
+  stock.wheat = 3;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "bread" });
+  await add(
+    { kind: "supply", item: "wheat", count: 3 },
+    { when: "at", time: Date.now() + 100000 },
+  );
+  const reserved = new ControlRoom(store, w, agent);
+  expect(reserved.provision(view, () => false)?.op).toMatchObject({
+    kind: "craft",
+    item: "wooden_sword",
+  });
+  delete stock.birch_planks;
+  delete stock.stick;
+  delete stock.wheat;
+  blocks.set(key(plot), "spruce_log");
+  blocks.set(key({ ...plot, y: 69 }), "grass_block");
+  blocks.set(key({ ...plot, y: 71 }), "spruce_log");
+  blocks.set(key({ ...plot, y: 72 }), "spruce_leaves");
+  const pending = next();
+  if (!pending) throw Error();
+  expect(pending.op).toMatchObject({ kind: "dig", position: plot });
+  await room.command(
+    {
+      command: {
+        op: "add",
+        plan: {
+          title: "move",
+          goal: "",
+          priority: 50,
+          schedule: { when: "now" },
+          deadline: null,
+          intent: { kind: "move", target },
+        },
+        urgent: true,
+      },
+      request: randomUUID(),
+      dimension: ctx.dimension,
+    },
+    {
+      interrupted: vi.fn(),
+      stop: async () => false,
+      resume: async () => false,
+      stopped: () => false,
+    },
+  );
+  const exec = vi.fn();
+  await room.supply(pending, exec, () => true);
+  expect(exec).not.toHaveBeenCalled();
+  expect(next()).toBeUndefined();
+  expect(agent.consult).not.toHaveBeenCalled();
+});
+
+it("uses ripe food without destroying its source and avoids recent danger", () => {
+  const { world, store, agent } = setup();
+  const w = { ...world, ripeBerries: () => [target] };
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false)?.op,
+  ).toEqual({ kind: "use", target: { kind: "block", position: target } });
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => true),
+  ).toBeUndefined();
+});
+
+it("does not treat an isolated structural log, protected chest or locked equipment as available", async () => {
+  const { world, store, agent, blocks, send } = setup();
+  blocks.set(key(origin), "chest");
+  blocks.set(key(target), "spruce_log");
+  blocks.set(key({ ...target, y: 69 }), "dirt");
+  await send({ op: "zone", zone: { kind: "protect", a: origin, b: origin } });
+  const w = {
+    ...world,
+    trees: () => [target],
+    baseChests: () => [origin],
+    context: () => ({ ...world.context(), stock: { shield: 1 } }),
+  };
+  const s = roomSchema.parse(store.readRoom());
+  s.locks = ["equip"];
+  store.writeRoom(s);
+  const room = new ControlRoom(store, w, agent);
+  expect(room.provision(view, () => false)).toBeUndefined();
+  s.mode = "manual";
+  s.locks = [];
+  store.writeRoom(s);
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false),
+  ).toBeUndefined();
+});
+
 it("keeps growth pending across restarts, releases the body, verifies actual age and respects protected plots", async () => {
   const { world, store, add, agent, blocks, room, run } = setup();
   const plot = { ...target, y: 69 };
@@ -706,6 +824,83 @@ it("reports the growing task ahead of older unanswered high-priority controls", 
   expect(await active.gameRequest("そのまま進めて", operator)).toContain(
     "#" + String(j.id),
   );
+});
+it("checks base storage for fertilizer, limits the withdrawal and keeps growing after a failed use", async () => {
+  const { world, store, agent, add, blocks } = setup();
+  const plot = { ...target, y: 69 };
+  blocks.set(key(plot), "farmland");
+  blocks.set(key(target), "wheat");
+  blocks.set(key(origin), "chest");
+  await add({ ...fieldRequest, target: plot });
+  let held = 0,
+    inChest = 8;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      cropAge: () => 2,
+      baseChests: () => [origin],
+      context: () => ({ ...world.context(), stock: { bone_meal: held } }),
+    },
+    agent,
+  );
+  const j = room.ready();
+  if (!j) throw Error();
+  let hand = false;
+  const ops: string[] = [];
+  const observation = (open: boolean) =>
+    ({
+      ...view,
+      self: {
+        ...view.self,
+        equipment: { hand: hand ? { name: "bone_meal" } : null },
+      },
+      window: open
+        ? {
+            type: "chest",
+            inventoryStart: 27,
+            inventoryEnd: 63,
+            id: 1,
+            slots: [
+              { name: "bone_meal", count: inChest },
+              ...Array<null>(62).fill(null),
+            ],
+          }
+        : null,
+    }) as unknown as PlayerBodyObservation;
+  for (let i = 0; i < 4; i++) {
+    j.next = 0;
+    await room.run(
+      j,
+      observation(false),
+      async (op) => {
+        ops.push(op.kind);
+        if (op.kind === "window_transfer") {
+          held += op.count;
+          inChest -= op.count;
+        }
+        if (op.kind === "equip") hand = true;
+        if (op.kind === "use") return null;
+        return observation(
+          op.kind === "open_window" || op.kind === "window_transfer",
+        );
+      },
+      () => true,
+    );
+  }
+  expect(ops).toEqual([
+    "open_window",
+    "window_close",
+    "open_window",
+    "window_transfer",
+    "window_close",
+    "equip",
+    "use",
+  ]);
+  expect(inChest).toBe(5);
+  expect(j.phase).toContain("自然成長");
+  expect(j.status).toBe("queued");
+  expect(j.tries).toBe(0);
 });
 it("requires container-side stock evidence, closes the window and does not deposit twice", async () => {
   const { world, store, add, agent, blocks, send } = setup();

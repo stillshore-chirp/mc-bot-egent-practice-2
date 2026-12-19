@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { Provisioner } from "./provision.js";
 import { Stores } from "./storage.js";
 import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
@@ -93,6 +94,56 @@ export class ControlRoom {
   private lastSample = 0;
   private lastUsage = 0;
   private stores = new Stores();
+  private provisioner = new Provisioner();
+  private supplying = false;
+  get provisionDue() {
+    return this.mode === "auto" && this.provisioner.due;
+  }
+  provision(view: PlayerBodyObservation, unsafe: (p: Point) => boolean) {
+    if (
+      !this.provisionDue ||
+      this.running ||
+      this.idle ||
+      this.ready() ||
+      this.store.snapshot().stopped
+    )
+      return;
+    return this.provisioner.next(
+      this.data,
+      this.world,
+      this.world.context(),
+      view,
+      this.stores,
+      unsafe,
+    );
+  }
+  async supply(
+    action: Parameters<Provisioner["run"]>[0],
+    execute: Execute,
+    current: () => boolean,
+  ) {
+    if (
+      this.ready() ||
+      this.idle ||
+      this.store.snapshot().stopped ||
+      !current()
+    )
+      return;
+    try {
+      this.supplying = true;
+      await this.provisioner.run(
+        action,
+        this.data,
+        this.world,
+        this.stores,
+        execute,
+        current,
+      );
+    } finally {
+      this.supplying = false;
+      this.save();
+    }
+  }
   private fertilizerAfter = 0;
   constructor(
     private store: CompanionStore,
@@ -1120,7 +1171,7 @@ export class ControlRoom {
     );
   }
   get active() {
-    return this.running !== undefined;
+    return this.running !== undefined || this.supplying;
   }
   sample() {
     if (Date.now() - this.lastSample < 1000) return;

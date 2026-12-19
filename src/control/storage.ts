@@ -140,7 +140,48 @@ export class Stores {
     } = t;
     const k = key(p);
     if (!op || !current()) return false;
-    const after = await execute(op, t.phase);
+    let after = await execute(op, t.phase);
+    if (!current()) return false;
+    if (!after) {
+      // The centre ray is often occluded by a workstation between us and the
+      // container. Try one adjacent standing cell before marking it unavailable.
+      if (op.kind === "open_window") {
+        const ctx = w.context();
+        const zones = s.zones.filter((x) => x.dimension === ctx.dimension);
+        const candidates = [
+          { ...p, x: p.x + 1 },
+          { ...p, x: p.x - 1 },
+          { ...p, z: p.z + 1 },
+          { ...p, z: p.z - 1 },
+        ].filter(
+          (q) =>
+            !offLimits(q, zones) &&
+            ["air", "cave_air"].includes(w.block(q) ?? "") &&
+            ["air", "cave_air"].includes(w.block({ ...q, y: q.y + 1 }) ?? "") &&
+            /^(?:grass_block|dirt|stone|cobblestone|stone_bricks|[a-z_]+_planks)$/u.test(
+              w.block({ ...q, y: q.y - 1 }) ?? "",
+            ) &&
+            Math.hypot(ctx.position.x - q.x - 0.5, ctx.position.z - q.z - 0.5) >
+              0.9,
+        );
+        const spot = candidates.sort(
+          (a, b) => distance(a, ctx.position) - distance(b, ctx.position),
+        )[0];
+        if (spot && !s.locks.includes("move_to")) {
+          const moved = await execute(
+            {
+              kind: "move_to",
+              position: { x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 },
+              range: 0.5,
+            },
+            "保管庫の脇へ回り込む",
+          );
+          if (!current()) return false;
+          if (moved && ["chest", "barrel"].includes(w.block(p) ?? ""))
+            after = await execute(op, t.phase);
+        }
+      }
+    }
     if (!current()) return false;
     if (!after) {
       this.blocked.set(k, Date.now() + 60000);

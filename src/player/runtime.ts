@@ -1,5 +1,5 @@
 import type { Recorder } from "../dashboard/recorder.js";
-import type { ControlRoom } from "../control/room.js";
+import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -1413,6 +1413,26 @@ export class CompanionRuntime {
     return true;
   }
 
+  #dailySupplies(room: ControlRoom, observation: PlayerBodyObservation) {
+    if (
+      !room.provisionDue ||
+      this.#runnablePendingOwnerRequest() ||
+      this.#waterRecoveryTrigger ||
+      (observation.self.food !== null &&
+        observation.self.food < 20 &&
+        observation.self.inventory.some((i) => this.#isRoutineFood(i.name)))
+    )
+      return;
+    return room.provision(observation, (p) =>
+      this.#unsafePickups.some(
+        (a) =>
+          a.dimension === observation.dimension &&
+          a.until > Date.now() &&
+          Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z) < 16,
+      ),
+    );
+  }
+
   async #checkMaintenance(): Promise<void> {
     if (this.#room && this.#started && !this.#disposed && !this.#isStopped()) {
       try {
@@ -1478,6 +1498,11 @@ export class CompanionRuntime {
       )
         return;
 
+      // A failed inventory search must not wake the model or reset its budget timer.
+      if (this.#room && this.#dailySupplies(this.#room, observation)) {
+        this.#fireWake({ reason: "Check daily supplies from fresh inventory" });
+        return;
+      }
       this.#maintenanceActionInFlight = true;
       let finishMaintenanceAction!: () => void;
       this.#maintenanceActionFinished = new Promise<void>((resolve) => {
@@ -1756,10 +1781,22 @@ export class CompanionRuntime {
         const room = this.#room;
         room.sample();
         const job = room.ready();
-        if (job) {
+        const stock =
+          !job &&
+          !snapshot.plan &&
+          !snapshot.activeOperation &&
+          !this.#maintenanceActionInFlight &&
+          this.#store.work()?.status !== "active"
+            ? this.#dailySupplies(room, observation)
+            : undefined;
+        if (job || stock) {
+          const origin = job ? this.#recorder?.id(job) : undefined;
+          const purpose = job
+            ? "Dashboard mission " + String(job.id)
+            : "生活物資の調達 ・ " + String(stock?.phase);
           const current = () => this.#isBodyDispatchAllowed(generation);
           let latest = observation;
-          if (this.#body.worksite && !job.urgent && !latest.window) {
+          if (this.#body.worksite && !job?.urgent && !latest.window) {
             const reaction = this.#defense.next(
               latest,
               this.#body.worksite(),
@@ -1786,71 +1823,76 @@ export class CompanionRuntime {
               return;
             }
           }
-          await room.run(
-            job,
-            observation,
-            async (op, phase, expected) => {
-              if (!current()) return null;
-              const aim =
-                (op.kind === "open_window" || op.kind === "use") &&
-                op.target.kind === "block"
-                  ? op.target.position
-                  : op.kind === "place" ||
-                      op.kind === "dig" ||
-                      op.kind === "sleep"
-                    ? op.position
-                    : null;
-              if (aim) {
-                const looked = await this.#executeLocalAction(
-                  {
-                    kind: "look",
-                    target: {
-                      x: aim.x + 0.5,
-                      y: aim.y + (op.kind === "place" ? 0 : 0.5),
-                      z: aim.z + 0.5,
-                    },
+          const execute: Execute = async (op, phase, expected) => {
+            if (!current()) return null;
+            const aim =
+              (op.kind === "open_window" || op.kind === "use") &&
+              op.target.kind === "block"
+                ? op.target.position
+                : op.kind === "place" ||
+                    op.kind === "dig" ||
+                    op.kind === "sleep"
+                  ? op.position
+                  : null;
+            if (aim) {
+              const looked = await this.#executeLocalAction(
+                {
+                  kind: "look",
+                  target: {
+                    x: aim.x + 0.5,
+                    y: aim.y + (op.kind === "place" ? 0 : 0.5),
+                    z: aim.z + 0.5,
                   },
-                  "Face the interaction site before checking visibility.",
-                  generation,
-                  "Inspect mission site",
-                  latest,
-                  undefined,
-                  this.#recorder?.id(job),
-                );
-                if (
-                  !current() ||
-                  !looked.confirmed ||
-                  looked.observation?.dimension !== job.dimension
-                )
-                  return null;
-                latest = looked.observation;
-              }
-              const checks =
-                op.kind === "dig" && expected
-                  ? {
-                      confirmDig: () =>
-                        room.matches(
-                          op.position,
-                          expected,
-                          observation.dimension,
-                        ),
-                    }
-                  : undefined;
-              const result = await this.#executeLocalAction(
-                op,
-                phase,
+                },
+                "Face the interaction site before checking visibility.",
                 generation,
-                "Dashboard mission " + String(job.id),
+                "Inspect mission site",
                 latest,
-                checks,
-                this.#recorder?.id(job),
+                undefined,
+                origin,
               );
-              if (!result.confirmed || !result.observation) return null;
-              latest = result.observation;
-              return latest;
-            },
-            current,
-          );
+              if (
+                !current() ||
+                !looked.confirmed ||
+                looked.observation?.dimension !== observation.dimension
+              )
+                return null;
+              latest = looked.observation;
+              if (
+                op.kind === "use" &&
+                expected &&
+                (!room.matches(aim, expected, observation.dimension) ||
+                  (expected !== "sweet_berry_bush" &&
+                    latest.self.equipment.hand?.name !== "bone_meal"))
+              )
+                return null;
+            }
+            const checks =
+              op.kind === "dig" && expected
+                ? {
+                    confirmDig: () =>
+                      room.matches(
+                        op.position,
+                        expected,
+                        observation.dimension,
+                      ),
+                  }
+                : undefined;
+            const result = await this.#executeLocalAction(
+              op,
+              phase,
+              generation,
+              purpose,
+              latest,
+              checks,
+              origin,
+            );
+            if (!result.confirmed || !result.observation) return null;
+            latest = result.observation;
+            return latest;
+          };
+          if (job) await room.run(job, observation, execute, current);
+          else if (stock) await room.supply(stock, execute, current);
           if (current())
             this.#setWakeTimer(
               240,

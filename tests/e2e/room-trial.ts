@@ -2,6 +2,7 @@ import {
   CompanionAgent,
   type CompanionResponsesClient,
 } from "../../src/player/agent.js";
+import { randomUUID } from "node:crypto";
 import { Recorder } from "../../src/dashboard/recorder.js";
 
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,6 +28,12 @@ import {
 export interface RoomEvidence {
   cultivated?: boolean;
   fertilized?: boolean;
+  dailyOps?: string[];
+  dailyReadback?: number[];
+  supplied?: boolean;
+  crafted?: boolean;
+  gathered?: boolean;
+  escaped?: number;
   slept?: boolean;
   concurrentJob?: boolean;
   recent?: string[];
@@ -84,6 +91,7 @@ export async function verifyRoom(
   botName: string,
   owner: string,
   e: RoomEvidence,
+  dailyOnly = false,
 ) {
   const executablePath = process.env.COMPANION_SMOKE_CHROME;
   if (!executablePath) throw new SmokeError("ISOLATED_SETUP_FAILED");
@@ -231,6 +239,7 @@ export async function verifyRoom(
     executablePath,
     args: ["--mute-audio", "--disable-background-networking", "--no-first-run"],
   });
+  let dailyStart = 0;
   try {
     await server.start();
     await runtime.start();
@@ -261,6 +270,195 @@ export async function verifyRoom(
     await page.goto(root);
     await page.waitForSelector("#dashboard:visible");
     if (await page.locator("#token-input").count()) throw Error();
+    if (dailyOnly) {
+      const command = (command: unknown) =>
+        runtime.control({
+          request: randomUUID(),
+          dimension: client.survey.context().dimension,
+          command,
+        });
+      const mode = (mode: string) => command({ op: "mode", mode, locks: [] });
+      dailyStart = Date.now();
+      e.stage = "daily-setup";
+      await rcon.command("time set day");
+      await until(() => !runtime.status().currentOperation);
+      for (const zone of state().zones)
+        await command({ op: "remove", id: zone.id });
+      await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
+      await rcon.command(`clear ${botName}`);
+      await rcon.command("setblock 1 70 0 crafting_table");
+      await rcon.command("setblock 2 70 0 air");
+      await rcon.command("setblock 2 70 0 chest");
+      for (const [slot, item] of [
+        "bread 10",
+        "iron_helmet",
+        "oak_log 6",
+      ].entries())
+        await rcon.command(
+          "item replace block 2 70 0 container." +
+            String(slot) +
+            " with minecraft:" +
+            item,
+        );
+      await until(
+        () =>
+          client.survey.baseChests().some((p) => p.x === 2 && p.z === 0) &&
+          !client.survey.context().stock.bread,
+      );
+      const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
+      if (prefix) {
+        await page.click("#bagToggle");
+        await page.waitForSelector("#barSlots button");
+        await page
+          .locator("#bag")
+          .screenshot({ path: prefix + "-empty.png", animations: "disabled" });
+        await page.keyboard.press("Escape");
+      }
+      e.stage = "daily-withdraw";
+      await mode("auto");
+      await until(
+        () =>
+          client.survey.live().equipment.includes("iron_helmet") &&
+          client.survey.context().stock.bread === 4,
+        35000,
+      );
+      await rcon.command(
+        "execute store result score #left fixture if items block 2 70 0 container.* minecraft:bread",
+      );
+      if ((await readScore(rcon, "#left", "fixture")) !== 6) throw Error();
+      e.supplied = true;
+      e.stage = "daily-craft";
+      await until(() => !!client.survey.context().stock.wooden_pickaxe, 55000);
+      if (
+        !(await readInventoryCount(
+          rcon,
+          botName,
+          "wooden_pickaxe",
+          "#pick",
+          "fixture",
+        ))
+      )
+        throw Error();
+      e.crafted = true;
+      await mode("queue");
+
+      if (prefix) {
+        e.stage = "daily-bag";
+        await page.click("#bagToggle");
+        await page.waitForSelector('#bag [title*="wooden_pickaxe"]');
+        await page
+          .locator("#bag")
+          .screenshot({ path: prefix + "-provision.png" });
+        await page.keyboard.press("Escape");
+      }
+      e.stage = "daily-harvest";
+      await until(() => !runtime.status().currentOperation);
+      await rcon.command("item replace block 2 70 0 container.2 with air");
+      for (const item of ["oak_log", "oak_planks", "stick", "wooden_axe"])
+        await rcon.command(`clear ${botName} ${item}`);
+      for (const x of [-3, -1]) {
+        await rcon.command(`fill ${x} 70 1 ${x} 72 1 birch_log`);
+        await rcon.command(`setblock ${x} 73 1 birch_leaves[persistent=true]`);
+      }
+      await until(
+        () =>
+          !["oak_log", "oak_planks", "stick", "wooden_axe"].some(
+            (item) => client.survey.context().stock[item],
+          ),
+      );
+      const harvestAt = Date.now();
+      await mode("auto");
+      await until(() => !!client.survey.context().stock.wooden_axe, 55000);
+      const collected = store.readOutcomeHistory({
+        from: new Date(harvestAt).toISOString(),
+        to: new Date(Date.now() + 1).toISOString(),
+        limit: 80,
+      }).records;
+      if (
+        !collected.some(
+          (o) => o.operation.kind === "dig" && o.status === "successful",
+        ) ||
+        !(await readInventoryCount(
+          rcon,
+          botName,
+          "wooden_axe",
+          "#axe",
+          "fixture",
+        ))
+      )
+        throw Error();
+      e.gathered = true;
+      await mode("queue");
+      // Deliberately hostile isolated fixture. No movement command is given to
+      // the bot after the new life begins. Read back separation on the server.
+      e.stage = "escape-setup";
+      await rcon.command("difficulty normal");
+      await rcon.command("time set midnight");
+      await rcon.command("fill -35 70 6 12 74 20 air");
+      await rcon.command("fill -35 69 6 12 69 20 stone");
+      await rcon.command(`spawnpoint ${botName} 0 70 9`);
+      for (const z of [8, 10])
+        await rcon.command(
+          "summon zombie 2.5 70 " +
+            String(z) +
+            '.5 {PersistenceRequired:1b,Tags:["respawn_test"]}',
+        );
+      await until(
+        () =>
+          client.survey.live().entities.filter((e) => e.name === "zombie")
+            .length >= 2,
+      );
+      await mode("auto");
+      const deathStart = Date.now();
+      await rcon.command(`kill ${botName}`);
+      e.stage = "escape-respawn";
+      await until(
+        () =>
+          state().events.some(
+            (event) => event.at >= deathStart && event.text.includes("再出現"),
+          ),
+        15000,
+      );
+      e.stage = "escape-walk";
+      await until(
+        () =>
+          client.isConnected &&
+          client.survey.context().position.x < -10 &&
+          store
+            .readRecentOutcomes()
+            .filter(
+              (o) =>
+                o.operation.kind === "move_to" &&
+                o.status === "successful" &&
+                Date.parse(o.observedAt) >= deathStart,
+            ).length >= 2,
+        20000,
+      );
+      const final = await readServerPosition(rcon, botName);
+      e.escaped = Math.round(Math.hypot(final.x - 0.5, final.z - 9.5));
+      if (
+        e.escaped < 10 ||
+        client.survey.context().health <= 0 ||
+        state().events.filter(
+          (event) => event.at >= deathStart && event.text.includes("再出現"),
+        ).length !== 1
+      )
+        throw Error();
+      await mode("queue");
+      if (prefix) {
+        await page
+          .locator("#desk")
+          .getByRole("button", { name: "観戦", exact: true })
+          .click();
+        await page.waitForTimeout(900);
+        await page
+          .locator("#overviewCam")
+          .screenshot({ path: prefix + "-escape.png" });
+      }
+      if (e.errors) throw Error();
+      e.stage = "done";
+      return;
+    }
     e.stage = "spectator";
     await verifySpectator(page);
     await page.locator("#canvas").scrollIntoViewIfNeeded();
@@ -1120,6 +1318,37 @@ export async function verifyRoom(
     e.tileMaxMs = Math.round(maxMs * 100) / 100;
     e.stage = "done";
   } finally {
+    if (dailyStart) {
+      e.dailyOps = store
+        .readOutcomeHistory({
+          from: new Date(dailyStart).toISOString(),
+          to: new Date(Date.now() + 1).toISOString(),
+          limit: 90,
+        })
+        .records.map(
+          (o) =>
+            o.operation.kind +
+            (o.operation.kind === "craft" ? "/" + o.operation.item : "") +
+            "/" +
+            o.status +
+            ("/" + (o.bodyEvidence.reasonCode ?? "")),
+        );
+      if (client.isConnected) {
+        const live = client.survey.live();
+        e.dailyReadback = [
+          live.stock.bread ?? 0,
+          Number(live.equipment.includes("iron_helmet")),
+          live.stock.iron_helmet ?? 0,
+          live.stock.oak_log ?? 0,
+          live.stock.wooden_pickaxe ?? 0,
+          live.stock.wooden_axe ?? 0,
+          live.stock.stick ?? 0,
+          live.stock.birch_planks ?? 0,
+          live.stock.oak_planks ?? 0,
+          Math.round(Math.hypot(live.position.x - 1.5, live.position.z - 0.5)),
+        ];
+      }
+    }
     e.recent = store
       .readRecentOutcomes()
       .slice(0, 14)
