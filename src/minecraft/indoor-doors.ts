@@ -145,9 +145,12 @@ function indoorApproach(
   blocked: (p: Vec3) => boolean,
 ) {
   const origin = bot.entity.position.floored();
-  const queue = [{ p: origin, route: [] as Vec3[] }];
+  // A player can wake up standing on a bed in a row of beds. Allow
+  // descending from that platform, never climb onto beds from the floor.
+  const onBed = bot.blockAt(origin, false)?.name.endsWith("_bed") === true;
+  const queue = [{ p: origin, route: [] as Vec3[], bed: onBed }];
   const seen = new Set([origin.toString()]);
-  for (const { p, route } of queue) {
+  for (const { p, route, bed } of queue) {
     if (route.length >= 24) continue;
     for (const [dx, dz] of axes) {
       const q = p.offset(dx, 0, dz);
@@ -167,7 +170,14 @@ function indoorApproach(
         const first = route[0];
         if (!first) continue;
         let goal = first;
+        const leavingBed =
+          onBed && bot.blockAt(first, false)?.name.endsWith("_bed");
         for (const step of route.slice(1, Math.min(route.length - 1, 10))) {
+          if (leavingBed) {
+            goal = step;
+            if (!bot.blockAt(goal, false)?.name.endsWith("_bed")) break;
+            continue;
+          }
           if (
             (first.x === origin.x && step.x !== origin.x) ||
             (first.z === origin.z && step.z !== origin.z)
@@ -175,10 +185,16 @@ function indoorApproach(
             break;
           goal = step;
         }
+        if (bot.blockAt(goal, false)?.name.endsWith("_bed")) continue;
         return { position: q, approach: goal.offset(0.5, 0, 0.5) };
       }
+      const nextBed =
+        bed &&
+        foot.name.endsWith("_bed") &&
+        foot.getProperties().occupied === false;
       if (
-        !/^(?:cave_)?air$/.test(foot.name) ||
+        (!nextBed && !/^(?:cave_)?air$/.test(foot.name)) ||
+        (nextBed && bot.blockAt(q.offset(0, 2, 0), false)?.name !== "air") ||
         !/^(?:cave_)?air$/.test(
           bot.blockAt(q.offset(0, 1, 0), false)?.name ?? "",
         )
@@ -193,7 +209,7 @@ function indoorApproach(
         !permit(q)
       )
         continue;
-      queue.push({ p: q, route: [...route, q] });
+      queue.push({ p: q, route: [...route, q], bed: nextBed });
     }
   }
 }

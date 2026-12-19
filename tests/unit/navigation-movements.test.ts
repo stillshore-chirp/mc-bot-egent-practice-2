@@ -672,6 +672,18 @@ describe("indoor door upkeep", () => {
       in_wall: false,
     });
     expect(attempt()?.approach?.z).toBe(10.5);
+    const bed = (z: number, occupied = false) =>
+      put(new Vec3(0, 64, z), "white_bed", {
+        part: z === 0 ? "head" : "foot",
+        facing: "north",
+        occupied,
+      });
+    bed(1);
+    expect(attempt()).toBeUndefined();
+    bed(0);
+    expect(attempt()?.approach?.z).toBe(2.5);
+    bed(1, true);
+    expect(attempt()).toBeUndefined();
   });
   it("checks protection, occupants, movement and line of sight again just before use", () => {
     const { raw, entities, bot, next } = room();

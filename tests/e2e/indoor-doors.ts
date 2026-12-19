@@ -207,6 +207,17 @@ export async function verifyIndoorDoors(
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     e.stage = "distant-door";
+    // Start on a bed with the only exit across its unoccupied foot.
+    await cmd("fill -1 70 0 1 71 2 birch_planks");
+    await cmd("fill 0 70 0 0 71 2 air");
+    await cmd("setblock 0 70 0 white_bed[part=head,facing=north] strict");
+    await cmd("setblock 0 70 1 white_bed[part=foot,facing=north] strict");
+    await cmd("tp " + botName + " 0.5 70.5625 0.5");
+    await until(
+      () =>
+        client.survey.context().position.y > 70.5 &&
+        client.survey.block({ x: 0, y: 70, z: 0 }) === "white_bed",
+    );
     await cmd("fill -3 69 4 3 73 21 birch_planks hollow");
     await cmd("fill -2 70 4 2 72 20 air");
     for (const half of pair(0, "spruce_door", true))
