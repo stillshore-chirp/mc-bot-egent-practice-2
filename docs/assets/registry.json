@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "f382191de7f22786f2186d65b14144b74a407271040719e1784493cd8eee945b",
-  "reviewedSet": "29f1a4812bac788bb54bfc809317ddd3ff637d524ea3e41a5ed36cb0a2ee982a",
+  "reviewSha256": "cb88d2b3077bf1c21bf417d6c37a354ad9cb13139d62617f48845879b5ee085f",
+  "reviewedSet": "af5126bbf0bee42ea6158d17e00991149f3cecc6f502723dc079e45b9923f31c",
   "entries": {
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
@@ -217,6 +217,26 @@
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/door-open.png"
     },
+    "docs/observation-examples/farm-growing.png": {
+      "sha256": "71c7643910a7d3604bfb594aa6d357e1f23d13e077c3fc0427b136c5915c6f6d",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で栽培工程を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/farm-growing.png"
+    },
+    "docs/observation-examples/farm-replanted.png": {
+      "sha256": "6001d11dc3a03509f89fe21a8b1302ef0f9a58bbb70b62d37bd8bcf0422cad6f",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で栽培工程を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/farm-replanted.png"
+    },
     "docs/observation-examples/kit-back.png": {
       "sha256": "05722bf9f6c5d48d3ab58f088597ef9654720437ecddaa8a80e1a61c722207ff",
       "source": "tests/e2e/room-views.ts",
@@ -266,6 +286,26 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/magma.webp"
+    },
+    "docs/observation-examples/mission-after.png": {
+      "sha256": "022f833270e243ef33c3f8fb056ce114825e8e718fa222219b9f7c81110f5302",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "制御室の合成予定3件を同条件で撮影（変更後）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/mission-after.png"
+    },
+    "docs/observation-examples/mission-before.png": {
+      "sha256": "a87c132d721e5a8075f37a13551cfacd34164f64466c6e84ff832792f53dfabc",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "制御室の合成予定3件を同条件で撮影（変更前 6256e22）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/mission-before.png"
     },
     "docs/observation-examples/recovery.webp": {
       "sha256": "905aeb37d9b672023d7cf3227082ec99cec4d895ebe4594e54ab58835967275f",
@@ -449,14 +489,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "7bdf344d660ec6890c04410ed567700796785ac782131f07d9cb5d51483ad940",
+      "sha256": "4b8b76135d316dbcc50abacb8aec33dd5164a95697bf6421e090c082739f952b",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png"
+      "evidence": "docs/observation-examples/mission-after.png"
     },
     "src/dashboard/creatures.ts": {
       "sha256": "73f3b098047982bd3c012b4727fb214a03cf16a7de92a6e216b0b2d1e070f3b7",
@@ -562,14 +602,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "c393125a859fc2a4abd2553de8ef92d0e84a7b176c86b75230fa4573b46c3e75",
+      "sha256": "7745c02b43656f57dfb49d4e824ee24e49d1022c006961191262d6ed7fa75c7f",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-gateway.png"
+      "evidence": "docs/observation-examples/mission-after.png"
     },
     "src/dashboard/page.ts": {
       "sha256": "9e81424067100cab49f1400b3769248e9ef9a6e8f110579ac38baf9d75e68dcc",
