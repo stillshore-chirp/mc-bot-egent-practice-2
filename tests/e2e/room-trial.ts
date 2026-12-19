@@ -315,7 +315,12 @@ export async function verifyRoom(
       await rcon.command(
         'summon cow 0.5 70 2.5 {Tags:["herd_trial"],Silent:1b,NoAI:1b}',
       );
-      await delay(450);
+      e.stage = "herd-observe";
+      await delay(400);
+      await body.execute({
+        kind: "look",
+        target: { x: 0.5, y: 70.85, z: 2.5 },
+      });
       const cow = (await body.observe()).perception.entities.find(
         (v) => v.name === "cow" && v.distance < 3,
       );
@@ -330,7 +335,25 @@ export async function verifyRoom(
             ).trim(),
           )?.[1],
         );
+      const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
+      const captureHerd = async (when: string) => {
+        if (!prefix) return;
+        e.stage = "herd-" + when + "-panel";
+        await page
+          .locator("#desk")
+          .getByRole("button", { name: "観戦", exact: true })
+          .click();
+        const cam = page.locator("#eyeCam");
+        await cam.scrollIntoViewIfNeeded();
+        e.stage = "herd-" + when + "-capture";
+        await delay(1200);
+        await cam
+          .locator(".viewport")
+          .screenshot({ path: prefix + "-herd-" + when + ".png" });
+      };
       const hp = await herdHealth();
+      await captureHerd("before");
+      e.stage = "herd-health";
       const attempt = await body.execute({ kind: "attack", entityId: cow.id });
       const spared = (await body.observe()).perception.entities.find(
         (v) => v.id === cow.id,
@@ -344,6 +367,7 @@ export async function verifyRoom(
       )
         throw Error();
       e.herdProtected = true;
+      await captureHerd("after");
       await rcon.command("tp @e[tag=herd_trial] 12 70 12");
       e.stage = "daily-setup";
       await rcon.command("setblock 1 70 0 crafting_table");
@@ -365,7 +389,6 @@ export async function verifyRoom(
           client.survey.baseChests().some((p) => p.x === 2 && p.z === 0) &&
           !client.survey.context().stock.bread,
       );
-      const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
       if (prefix) {
         await page.click("#bagToggle");
         await page.waitForSelector("#barSlots button");

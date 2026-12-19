@@ -114,6 +114,8 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/map-after.png",
     "docs/observation-examples/goal-before.png",
     "docs/observation-examples/goal-after.png",
+    "docs/observation-examples/herd-before.png",
+    "docs/observation-examples/herd-after.png",
     "docs/observation-examples/daily-empty.png",
     "docs/observation-examples/daily-provision.png",
     "docs/observation-examples/daily-iron.png",
