@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "392e6158af35ec2a4c9a2cdd4678caac6f061fdd0aa115f5bf04afb2f859ea06",
-  "reviewedSet": "44983abc4a1b6361e42821b7e9cc9bed498899439622d952b9e634b77dac97ec",
+  "reviewSha256": "0c5f84a13d4b8863f33f27ad7edcc52102730d8bd77a68010306b606535323d1",
+  "reviewedSet": "7527f1c62f321a385e466c5fcded407c1afdf4c82c0aa8cb0b0d18e42b6238bd",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -602,14 +602,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/npc.ts": {
-      "sha256": "1cf4feef330c6b7abe08b792841f0c524ab9f5bf91360ccecfe9fccfdbc894c5",
+      "sha256": "db4e0b25c16decb2bbb1c11df23ba350f6fd8a84f3c39192d098b32d346c1fb5",
       "source": "src/dashboard/npc.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/expedition-mine.png"
     },
     "src/dashboard/observatory.ts": {
       "sha256": "bd2bf8e8b528e9296d359fcbee78d03068c92263d028600c2ae1a8c4ba864211",
@@ -653,14 +653,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/perspective.ts": {
-      "sha256": "a307f40ee2cca575c196f0cb57139df183a35657b88bfb780abb27e7c06a8260",
+      "sha256": "f671da6edaeddfcf5d0f8be3bc66847d8bc31ef2cd71ad812f2bcff0950054e6",
       "source": "src/dashboard/perspective.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-cut.png"
+      "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "src/dashboard/recorder.ts": {
       "sha256": "9e73c9b045bc3b5774f8fb7d2caff19f571bb23dc8e0d8d065f890eb4d56b9d2",
@@ -673,24 +673,24 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/scene.ts": {
-      "sha256": "0c80a0f7343b8f0bbf205e7b6a3b1b2bcd823ec87e1d1b464eb11438290e9fcb",
+      "sha256": "4d2c910497ca03aa8690add0708b881bd0e508535bdbfaf6befa3c959aff4a54",
       "source": "src/dashboard/scene.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-gateway.png"
+      "evidence": "docs/observation-examples/expedition-mine.png"
     },
     "src/dashboard/station.ts": {
-      "sha256": "5a3311b4d6672d5e16f9ef6c2863ca0c797bad99f3f791b6a13f27fcff33c478",
+      "sha256": "f137e7e4b741a5c4aa91c91ced6e1c2a639bd5a3c0f1c26a36ffbd4bc158bf44",
       "source": "src/dashboard/station.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png"
+      "evidence": "docs/observation-examples/expedition-manual.png"
     },
     "src/minecraft/display-block.ts": {
       "sha256": "c440e7136e74821f47a7a450ac428cb5d999713f3870e99e890e2e99bbf27c23",
@@ -703,14 +703,14 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/minecraft/survey.ts": {
-      "sha256": "1418f3086e85c59471133dc6cd96e51df6d2f9836a9c29cfc28f10bc2ca4a562",
+      "sha256": "795a010a399a7e641400be3c829ba27576bb150747ca2905b755b493ced873de",
       "source": "src/minecraft/survey.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-cut.png"
+      "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "tests/e2e/recording.ts": {
       "sha256": "c49e180d56798cfb38a07265623f462bd408bd07b228816ac49153d7fbc79e86",
@@ -863,14 +863,14 @@
       "evidence": "docs/observation-examples/herd-after.png"
     },
     "src/dashboard/goal-graph.ts": {
-      "sha256": "bbfee3d6ddc48b7e7a594b6b73429858d6d70c436b5d4a75ded2344a6bae130f",
+      "sha256": "2b446320f9a8818e4287c79d0ca690d65468cda4d6b2d0eb2d55d46a0b75207c",
       "source": "src/dashboard/goal-graph.ts",
       "kind": "ai-assisted",
       "method": "観測値から独自の関係図を構築。曲線と光点の移動、操作記号をSVGとCSSで描画",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/route-live.gif",
+      "evidence": "docs/observation-examples/expedition-route.png",
       "inputsReviewed": "実装内の判断記録を使う独自の図。既存のゲーム素材、ロゴ、外部フォントや外部図版の取り込みなし。"
     },
     "docs/observation-examples/route-before.png": {
@@ -932,6 +932,56 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/route-layers.png"
+    },
+    "docs/observation-examples/route-desk.gif": {
+      "sha256": "062c6c284e5c25f8e5e99763996725d06afa70116959618159e0784e12a5faed",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "架空の位置・向き・動物の観測を変化させて制御室をChromeで撮影。FFmpegで5秒、毎秒10枚に変換",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/route-desk.gif"
+    },
+    "docs/observation-examples/expedition-sleep.png": {
+      "sha256": "664bf94b78a485337bbde32fe99e1c09d4362a46fbe93276d3752baaa7920f14",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "合成観測をヘッドレスChromeに渡し就寝中の姿勢を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/expedition-sleep.png"
+    },
+    "docs/observation-examples/expedition-mine.png": {
+      "sha256": "c0d7ffe82092f80bd034a6ca58f4bd914517c1fbfbd71c42e40007d8918d46c7",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "合成観測をヘッドレスChromeに渡し地下の自動断面を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/expedition-mine.png"
+    },
+    "docs/observation-examples/expedition-manual.png": {
+      "sha256": "e6a942ff924891be6c8d1f8e7e8a2578cdb53c5cb8119c730bf3e658f603beac",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "合成観測をヘッドレスChromeに渡し断面解除後を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/expedition-manual.png"
+    },
+    "docs/observation-examples/expedition-route.png": {
+      "sha256": "1b65428fe634585be2754b5d6c68ead1a6d3acd1d596c45a0944e05ca3e1ba41",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "合成観測をヘッドレスChromeに渡し採掘と製作の依存関係を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/expedition-route.png"
     }
   },
   "excludedDependencyAssets": {

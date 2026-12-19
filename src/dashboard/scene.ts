@@ -302,7 +302,8 @@ function frame(t) {
   ctx.drawImage(surface, 0, 0);
   const marks = markerLayer(ctx,canvas.width,canvas.height,true);
   const dot = (p, color, size, label) => marks.mark(project(p),label,color,size);
-  dot(shown, "#4effda", 8, "BOT");
+  dot(shown, "#4effda", 8, live.sleeping?"BOT・就寝中":"BOT");
+  navigationMarks(marks,live,project,canvas.width,canvas.height);
   for (const tile of terrain.values())
     for (const [x, y, z, name] of tile.features) {
       if (/chest|barrel|table|furnace|lever|bed$/.test(name))
@@ -434,19 +435,22 @@ byId("center").onclick = () => {
   dirty = true;
 };
 byId("camera").onchange = () => (dirty = true);
+let manualSection=false;
 byId("roof").onclick = () => {
+  manualSection=true;
   byId("cut").value = val("cut") === "0" ? 6 : 0;
   resetScene();
 };
-byId("cut").oninput = resetScene;
+byId("cut").oninput = ()=>{manualSection=true;resetScene()};
 async function tileLoop() {
   tilePending=true;
   const cycle=mapCycle;
   try {
     if (!visible() || !live || !online) return;
+    if(!live.underground)manualSection=false;
     const pos = live.position,
       r = Number(val("radius")),
-      cut = Number(val("cut"));
+      cut = live.underground&&!manualSection?0:Number(val("cut"));
     const tag = [r, cut, live.dimension, Math.floor(pos.y)].join("/");
     if (tag !== viewKey) {
       clearTerrain();
@@ -499,7 +503,7 @@ async function tileLoop() {
     const tile = terrain.get(pick.id);
     if (tile) tile.time = Date.now();
     setText("coverage", terrain.size + "/" + needed.size);
-    setText("height", "Y " + (Math.floor(pos.y) + cut));
+    setText("height", (live.underground&&!manualSection?"地下断面 Y ":"Y ") + (Math.floor(pos.y) + cut));
   } catch {
     setText("coverage", "更新待ち");
   } finally {

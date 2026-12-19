@@ -380,3 +380,15 @@ it("checks each camera ray against visible opaque boxes and stops at missing obs
     false,
   ]);
 });
+
+it("cuts only underground high views automatically and preserves manual control", () => {
+  const poses: unknown = new Script(
+    perspective +
+      `
+ const v={position:{x:0,y:-30,z:0},yaw:0,pitch:0,underground:true};
+ const c={mode:"high",turn:0,zoom:1,tilt:0,cut:null};
+ [cameraPose(c,v,{},1).cut,cameraPose({...c,surface:true},v,{},1).cut,cameraPose({...c,cut:1},v,{},1).cut,cameraPose(c,{...v,underground:false},{},1).cut,cameraPose({...c,mode:"eye"},v,{},1).cut]
+ `,
+  ).runInNewContext();
+  expect(poses).toEqual([-30, Infinity, -29, Infinity, Infinity]);
+});

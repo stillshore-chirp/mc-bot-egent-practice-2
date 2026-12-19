@@ -872,10 +872,12 @@ function figure(view, first, action, step, pose, range = Infinity) {
     for (const [nx, ny, nz, l] of normals)
       face(out, x, y, z, w / 2, h / 2, d / 2, nx, ny, nz, color, l, angle);
   }
-  const p = view.position,
-    yaw = view.yaw;
+  const bed = view.sleeping && view.bedPose;
+  const p = bed ? {x:bed.head.x+.5,y:bed.head.y,z:bed.head.z+.5} : view.position,
+    yaw = bed ? bed.yaw : view.yaw;
   if (!first) {
-    const part = (x, y, z, w, h, d, c) =>
+    const part = (x, y, z, w, h, d, c) => {
+      if(bed) [y,z,h,d]=[.86-z,1.5-y,d,h];
       box(
         p.x + x * Math.cos(yaw) + z * Math.sin(yaw),
         p.y + y,
@@ -886,8 +888,9 @@ function figure(view, first, action, step, pose, range = Infinity) {
         c,
         yaw,
       );
-    const swing = 0.18 * Math.sin(step * 6);
-    const working = /dig|place|use|attack|craft/.test(action || "");
+    };
+    const swing = bed ? 0 : 0.18 * Math.sin(step * 6);
+    const working = !bed && /dig|place|use|attack|craft/.test(action || "");
     for (const sign of [-1, 1]) {
       part(0.138 * sign, 0.34, sign * swing, 0.255, 0.68, 0.29, 0x254255);
       part(
@@ -926,7 +929,7 @@ function figure(view, first, action, step, pose, range = Infinity) {
     part(0, 1.54, -0.264, 0.42, 0.1, 0.025, 0x214358);
     for (const sign of [-1, 1])
       part(sign * 0.105, 1.54, -0.28, 0.06, 0.055, 0.02, 0x83f5e0);
-    for(const hand of [0,1]){
+    if(!bed) for(const hand of [0,1]){
       const item=view.equipment[hand], sign=hand?-1:1;
       if(!item) continue;
       for (const [x, y, z, w, h, d, c] of itemParts(item, view.icons?.[item]))
@@ -938,7 +941,7 @@ function figure(view, first, action, step, pose, range = Infinity) {
           c,
         );
     }
-    part(0, 2.15, 0, 0.13, 0.13, 0.13, 0x36f5da);
+    if(!bed) part(0, 2.15, 0, 0.13, 0.13, 0.13, 0x36f5da);
   }
   return actorsInView(out, view, pose, range);
 }
@@ -953,7 +956,7 @@ function cameraPose(cam, v, world, aspect) {
   const pitch = first
     ? v.pitch
     : high
-      ? -0.91
+      ? (v.underground && !cam.surface ? -1.34 : -0.91)
       : follow
         ? -0.3 + cam.tilt
         : cam.tilt - 0.42;
@@ -968,7 +971,8 @@ function cameraPose(cam, v, world, aspect) {
     ? (cam.target ??= [p.x, p.y + 1, p.z])
     : [p.x, p.y + (first ? v.eye || 1.62 : 1.12), p.z];
   let distance = first ? 0 : cam.zoom * (high ? 22 : free ? 10 : 4.8);
-  const cut = cam.cut === null ? Infinity : Math.floor(p.y) + cam.cut;
+  const automatic=high && v.underground && !cam.surface && cam.cut===null;
+  const cut=automatic?Math.floor(p.y):cam.cut===null?Infinity:Math.floor(p.y)+cam.cut;
   // Zoom controls the orthographic window. Keep its entire near plane
   // above the observed band, even when zoomed into a hillside.
   if (high && Number.isFinite(world.ceiling)) {

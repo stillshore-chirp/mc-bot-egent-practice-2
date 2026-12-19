@@ -619,7 +619,7 @@ export class MineflayerClient {
     }
   }
 
-  private requireBot(): Bot {
+  public requireBot(): Bot {
     if (this.botInstance === undefined || !this.spawned) {
       throw new AppError({
         category: "connection",

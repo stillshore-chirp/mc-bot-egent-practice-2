@@ -16,7 +16,10 @@ let unregisterShutdown: (() => void) | undefined;
 try {
   const loadedConfig = loadConfig();
   const { createApplication } = await import("./app/application.js");
-  const app = createApplication(loadedConfig);
+  const expedition = process.argv.includes("--diamond-expedition")
+    ? (await import("./minecraft/diamond-expedition.js")).loadExpedition()
+    : undefined;
+  const app = createApplication(loadedConfig, expedition);
   application = app;
   unregisterShutdown = registerGracefulShutdown(() => app.shutdown());
   await app.start();

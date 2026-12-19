@@ -177,6 +177,14 @@ export class ControlRoom {
         else j.status = "queued";
       }
   }
+  get landmarks() {
+    return this.data.landmarks;
+  }
+  rememberLandmarks(value: NonNullable<RoomState["landmarks"]>) {
+    if (isDeepStrictEqual(value, this.data.landmarks)) return;
+    this.data.landmarks = { ...value };
+    this.save();
+  }
   get mode() {
     return this.data.mode;
   }
@@ -1229,6 +1237,25 @@ export class ControlRoom {
           ? "unchecked"
           : "empty",
     };
+  }
+  expeditionControl(input: unknown) {
+    const { command } = envelope.parse(input);
+    return (
+      command.op === "stop" ||
+      (command.op === "mode" && command.mode === "pause")
+    );
+  }
+  expeditionAllowed(p: Point, dimension: string) {
+    return (
+      this.mode === "auto" &&
+      !this.data.locks.length &&
+      !this.data.zones.some(
+        (z) =>
+          z.dimension === dimension &&
+          ["deny", "protect", "noUse"].includes(z.kind) &&
+          inside(p, z),
+      )
+    );
   }
   excludes(p: Point, dimension: string) {
     return this.data.zones.some(

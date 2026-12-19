@@ -263,7 +263,10 @@ function makeCamera(panel) {
   };
   panel.querySelector(".center3").onclick = reset;
   cut.onclick = () => {
-    cam.cut = cam.cut === null ? 1 : null;
+    if(cam.autoSection){
+      cam.surface=!cam.surface;
+      cam.cut=null;
+    }else cam.cut = cam.cut === null ? 1 : null;
     sync();
   };
   panel.querySelector(".pop3").onclick = () =>
@@ -453,7 +456,20 @@ function annotate(c, v, r, w, h) {
       g.setLineDash([]);
     }
     const marker = (p, label, color) => marks.mark(xy(p), label, color);
-    if (visibleMark(v.position, [1.5, 0.8, 0.2])) marker(v.position, "BOT", "#60f5db");
+    if (v.underground||visibleMark(v.position, [1.5, 0.8, 0.2])) marker(v.position, v.sleeping?"BOT・就寝中":"BOT", "#60f5db");
+    if(pose.mode==="high"){
+      navigationMarks(marks,v,q=>{
+        const [x,y]=projectView(pose,q.x,q.y,q.z);return [(1+x)*w/2,(1-y)*h/2];
+      },w,h);
+      if(v.underground){
+        const a=xy(v.position),b=xy({...v.position,x:v.position.x-1.4*Math.sin(v.yaw),z:v.position.z-1.4*Math.cos(v.yaw)});
+        if(a&&b){
+          const t=Math.atan2(b[1]-a[1],b[0]-a[0]);
+          g.save();g.translate(...a);g.rotate(t);g.fillStyle="#60f5db";g.strokeStyle="#123331";g.beginPath();
+          g.moveTo(19,0);g.lineTo(7,-5);g.lineTo(7,5);g.closePath();g.fill();g.stroke();g.restore();
+        }
+      }
+    }
     path(
       r ? r.points.map((p) => ({ x: p[5], y: v.position.y, z: p[6] })) : trail,
       "#a3e5ff",
@@ -599,12 +615,18 @@ function drawStation(now) {
     c.dimension = v.dimension;
     c.at = v.at;
     c.terrainAt = worldTime;
+    c.autoSection=c.mode==="high"&&v.underground&&c.cut===null;
+    if(!c.autoSection)c.surface=false;
+    const section=c.panel.querySelector(".cut3");
+    section.textContent=c.autoSection?(c.surface?"地下断面":"断面解除"):"屋内";
+    section.title=c.autoSection?(c.surface?"Botの高さで切る":"自動断面を解除"):"足元から2段目までを表示";
+    section.classList.toggle("selected",c.cut!==null||!!(c.autoSection&&!c.surface));
     const pose = (c.pose = cameraPose(c, v, world3, w / h));
     const action = (currentRecord?.sample?.status ?? lastRuntime)?.currentOperation
       ?.kind;
     const sky = sun.sky;
     // Timestamps, trail and labels can change without changing any 3D pixels.
-    actorKey ??= JSON.stringify([p, v.yaw, v.equipment, v.entities, action, sky]);
+    actorKey ??= JSON.stringify([p, v.yaw, v.sleeping,v.bedPose, v.equipment, v.entities, action, sky]);
     const sceneKey = JSON.stringify([
       pose,
       c.step,
@@ -671,6 +693,8 @@ function drawStation(now) {
         (c.zoom !== 1 ? c.zoom.toFixed(1) + "× " : "") +
         (readout.title.includes("未読込") ? "一部未読込" : sun.label);
     }
+    if(v.sleeping||v.justSlept)badge.textContent=(v.sleeping?"就寝中":"就寝を確認")+" · "+badge.textContent;
+    if(c.autoSection&&!c.surface)readout.textContent="地下断面 Y"+pose.cut+" · "+(c.soft?"CPU":"3D");
   }
   renderMs = Math.round((performance.now() - stamp) * 10) / 10;
 }

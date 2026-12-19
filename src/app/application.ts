@@ -1,3 +1,10 @@
+import type { Bot } from "mineflayer";
+import type { Point } from "../minecraft/survey.js";
+import type { Expedition } from "../player/runtime.js";
+export type ExpeditionFactory = (
+  bot: Bot,
+  allowed: (p: Point) => boolean,
+) => Expedition;
 import { Recorder } from "../dashboard/recorder.js";
 import { ControlRoom } from "../control/room.js";
 import { mkdirSync } from "node:fs";
@@ -68,6 +75,7 @@ class PlayerCompanionApplication implements CompanionApplication {
     private readonly store: CompanionStore,
     private readonly dashboard: DashboardHttpServer | undefined,
     private readonly logger: Logger,
+    private readonly expedition?: () => Expedition,
   ) {}
 
   public async start(): Promise<void> {
@@ -84,7 +92,7 @@ class PlayerCompanionApplication implements CompanionApplication {
             );
           });
       });
-      await this.runtime.start();
+      await this.runtime.start(this.expedition?.());
       this.logger.info("Minecraft companion is running");
     } catch (error) {
       await this.shutdown("startup_failed").catch((shutdownError: unknown) => {
@@ -132,7 +140,10 @@ class PlayerCompanionApplication implements CompanionApplication {
   }
 }
 
-export function createApplication(config: AppConfig): CompanionApplication {
+export function createApplication(
+  config: AppConfig,
+  expedition?: ExpeditionFactory,
+): CompanionApplication {
   const logger = createLogger(config);
   const persona = loadPersona(config.personaPath);
   if (config.databasePath !== ":memory:") {
@@ -191,6 +202,10 @@ export function createApplication(config: AppConfig): CompanionApplication {
       : undefined;
   if (room)
     minecraft.animalCheck = (p, dimension) => room.animalContext(p, dimension);
+  if (room)
+    minecraft.survey.useLandmarks(room.landmarks, (value) =>
+      room.rememberLandmarks(value),
+    );
   if (room) minecraft.excluded = (p, dimension) => room.excludes(p, dimension);
   const runtime = new CompanionRuntime({
     recorder,
@@ -242,6 +257,18 @@ export function createApplication(config: AppConfig): CompanionApplication {
     store,
     dashboard,
     logger,
+    expedition
+      ? () => {
+          if (!room) throw Error("Expedition requires control room policy");
+          const bot = minecraft.requireBot();
+          return expedition(
+            bot,
+            (p) =>
+              minecraft.isConnected &&
+              room.expeditionAllowed(p, bot.game.dimension),
+          );
+        }
+      : undefined,
   );
 }
 
