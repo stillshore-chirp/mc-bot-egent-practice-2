@@ -26,6 +26,7 @@ import {
 
 export interface RoomEvidence {
   cultivated?: boolean;
+  fertilized?: boolean;
   slept?: boolean;
   concurrentJob?: boolean;
   recent?: string[];
@@ -921,9 +922,39 @@ export async function verifyRoom(
     );
     if (cropJob()?.status === "done") throw Error();
     e.concurrentJob = true;
+    e.stage = "farm-fertilizer";
+    const crop = { ...soil, y: soil.y + 1 };
+    const age = client.survey.cropAge(crop);
+    if (age === null || age >= 7) throw Error();
+    await rcon.command(`give ${botName} bone 1`);
+    await until(
+      () =>
+        store
+          .readRecentOutcomes()
+          .some(
+            (o) =>
+              o.operation.kind === "use" &&
+              o.operation.target.kind === "block" &&
+              o.operation.target.position.y === crop.y &&
+              o.status === "successful",
+          ) && (client.survey.cropAge(crop) ?? -1) > age,
+      32000,
+    );
+    if (
+      (await readInventoryCount(
+        rcon,
+        botName,
+        "bone_meal",
+        "#meal",
+        "fixture",
+      )) >= 3
+    )
+      throw Error();
+    e.fertilized = true;
     e.stage = "farm-yield";
     // Only accelerate maturation. The bot has to harvest, collect and sow again.
-    await rcon.command(`setblock ${plant} wheat[age=7]`);
+    if ((client.survey.cropAge(crop) ?? -1) < 7)
+      await rcon.command(`setblock ${plant} wheat[age=7]`);
     await until(() => cropJob()?.status === "done", 45000);
     await checkPlant();
     if (
@@ -1036,10 +1067,22 @@ export async function verifyRoom(
     await rcon.command("time set noon");
     await rcon.command("fill 2 70 -4 6 72 -2 air");
     await rcon.command("fill 2 69 -4 6 69 -2 stone");
+    await rcon.command("fill 3 73 -5 6 73 -1 stone");
+    await rcon.command("fill 6 70 -5 6 72 -1 stone");
+    await rcon.command("fill 3 70 -5 6 72 -5 stone");
+    await rcon.command("fill 3 70 -1 6 72 -1 stone");
+    await rcon.command("setblock 1 70 2 white_bed[facing=east,part=head]");
+    await rcon.command("setblock 0 70 2 white_bed[facing=east,part=foot]");
     await rcon.command("setblock 5 70 -3 white_bed[facing=east,part=head]");
     await rcon.command("setblock 4 70 -3 white_bed[facing=east,part=foot]");
-    await until(() =>
-      client.survey.beds().some((b) => b.head.x === 5 && b.head.z === -3),
+    await until(
+      () =>
+        client.survey
+          .beds()
+          .some((b) => b.indoor && b.head.x === 5 && b.head.z === -3) &&
+        client.survey
+          .beds()
+          .some((b) => !b.indoor && b.head.x === 1 && b.head.z === 2),
     );
     await second.click("#chatToggle");
     await second.fill("#text", "夜になったらベッドで寝て");
@@ -1063,6 +1106,8 @@ export async function verifyRoom(
         .some(
           (o) =>
             o.operation.kind === "sleep" &&
+            o.operation.position.x === 5 &&
+            o.operation.position.z === -3 &&
             o.status === "successful" &&
             o.bodyEvidence.after.sleeping === true,
         )

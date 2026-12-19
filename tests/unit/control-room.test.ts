@@ -567,6 +567,76 @@ it("accepts an explicit numbered question once and never reuses consent after a 
   expect(room.ready()).toBeUndefined();
   expect(state().jobs[0]?.approved).toHaveLength(1);
 });
+it("collects dropped bones, crafts, equips and applies meal only until the observed plant matures", async () => {
+  const { world, store, agent, add, blocks } = setup();
+  const plot = { ...target, y: 69 };
+  blocks.set(key(plot), "farmland");
+  blocks.set(key(target), "wheat");
+  await add({ ...fieldRequest, target: plot });
+  let age = 2;
+  const stock: Record<string, number> = {};
+  const farm = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      cropAge: () => age,
+      recipe: () => ({
+        input: { bone: 1 },
+        count: 3,
+        missing: stock.bone ? 0 : 1,
+        table: false,
+      }),
+    },
+    agent,
+  );
+  const job = farm.ready();
+  if (!job) throw Error();
+  let held = false;
+  const ops: string[] = [];
+  const drop = {
+    id: 33,
+    position: { ...target, dimension: "overworld" },
+    distance: 2,
+    droppedItem: { name: "bone", count: 1 },
+  };
+  const run = async () => {
+    job.next = 0;
+    const v = {
+      ...view,
+      perception: { nearbyDroppedItems: { entities: [drop] } },
+      self: {
+        ...view.self,
+        equipment: { hand: held ? { name: "bone_meal" } : null },
+      },
+    } as unknown as PlayerBodyObservation;
+    await farm.run(
+      job,
+      v,
+      async (op) => {
+        ops.push(op.kind);
+        if (op.kind === "collect_item") stock.bone = 1;
+        if (op.kind === "craft") {
+          stock.bone = 0;
+          stock.bone_meal = 3;
+        }
+        if (op.kind === "equip") held = true;
+        if (op.kind === "use") {
+          expect(op.target).toEqual({ kind: "block", position: target });
+          age = 7;
+        }
+        return v;
+      },
+      () => true,
+    );
+  };
+  for (let i = 0; i < 4; i++) await run();
+  expect(job.status).not.toBe("done");
+  await run();
+  expect(job.status).toBe("done");
+  expect(ops).toEqual(["collect_item", "craft", "equip", "use"]);
+});
+
 it("keeps growth pending across restarts, releases the body, verifies actual age and respects protected plots", async () => {
   const { world, store, add, agent, blocks, room, run } = setup();
   const plot = { ...target, y: 69 };
@@ -784,7 +854,7 @@ it("prefers a more distant covered bed and rejects it if threatened", async () =
   expect(run).toHaveBeenCalledWith(
     expect.objectContaining({
       kind: "move_to",
-      position: expect.objectContaining({ x: 8.5 }),
+      position: { x: 8.5, y: 70, z: 0.5 },
     }),
     expect.anything(),
     undefined,

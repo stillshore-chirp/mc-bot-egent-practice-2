@@ -9,7 +9,9 @@ import type {
 } from "../minecraft/player-body.js";
 
 export type World = Pick<Survey, "block" | "context" | "recipe"> &
-  Partial<Pick<Survey, "cropAge" | "trees" | "beds" | "thunderstorm">>;
+  Partial<
+    Pick<Survey, "cropAge" | "trees" | "beds" | "thunderstorm" | "baseChests">
+  >;
 export type Context = ReturnType<World["context"]>;
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -283,6 +285,7 @@ export function allowed(
 }
 export interface Step {
   delay?: number;
+  growing?: { plant: Point; age: number };
   deposit?: { item: string; count: number };
   phase: string;
   op?: PlayerOperation;
@@ -293,7 +296,7 @@ export interface Step {
   chest?: { zone: number; item: string };
   expectedBlock?: string;
 }
-const move = (p: Point, phase: string, range = 2.8): Step => ({
+export const move = (p: Point, phase: string, range = 2.8): Step => ({
   phase,
   op: {
     kind: "move_to",
@@ -302,7 +305,7 @@ const move = (p: Point, phase: string, range = 2.8): Step => ({
   },
 });
 const blockAt = (p: Point): Point => ({ x: p.x, y: p.y, z: p.z });
-function approach(
+export function approach(
   c: Context,
   p: Point,
   op: PlayerOperation,
@@ -326,12 +329,12 @@ function* nearby(c: Context, range: number) {
           yield { x: base.x + dx, y: base.y + dy, z: base.z + dz };
       }
 }
-function offLimits(p: Point, zones: Zone[]) {
+export function offLimits(p: Point, zones: Zone[]) {
   return zones.some(
     (z) => ["deny", "protect", "noUse"].includes(z.kind) && inside(p, z),
   );
 }
-function supportTable(
+export function supportTable(
   c: Context,
   world: World,
   zones: Zone[],
@@ -569,7 +572,7 @@ export function sleepPlan(
   }
   safe.sort(
     (a, b) =>
-      Number(Boolean(b.indoor)) - Number(Boolean(a.indoor)) ||
+      Number(b.indoor) - Number(a.indoor) ||
       distance(c.position, a.head) - distance(c.position, b.head),
   );
   const bed = safe.find((b) => !job?.skipped.includes(key(b.head)));

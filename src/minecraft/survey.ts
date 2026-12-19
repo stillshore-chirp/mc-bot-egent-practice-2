@@ -193,6 +193,24 @@ export class Survey {
       ];
     });
   }
+  baseChests() {
+    const bot = this.current();
+    const anchors = findBlocksByName(bot, {
+      matchesName: (name) => name.endsWith("_bed") || name === "crafting_table",
+      maxDistance: 64,
+      count: 32,
+    });
+    if (!anchors.length) return [];
+    return findBlocksByName(bot, {
+      matchesName: (name) => name === "chest" || name === "barrel",
+      maxDistance: 48,
+      count: 48,
+    })
+      .filter((p) =>
+        anchors.some((a) => a.distanceTo(p) <= 16 && Math.abs(a.y - p.y) <= 5),
+      )
+      .map(point);
+  }
   trees() {
     const b = this.current();
     return findBlocksByName(b, {

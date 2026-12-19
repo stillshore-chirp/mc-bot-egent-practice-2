@@ -5,6 +5,7 @@ import type {
 import { isAir, key, type Point } from "../minecraft/survey.js";
 import { inside, type Intent, type Job, type RoomState } from "./model.js";
 import type { World, Context, Step } from "./planning.js";
+import type { Stores, Trip } from "./storage.js";
 type Farm = Extract<Intent, { kind: "farm" }>;
 const crops = {
   wheat: ["wheat_seeds", "wheat", 7],
@@ -96,6 +97,69 @@ function plots(i: Farm, job: Job, c: Context, w: World, state: RoomState) {
   }
   return [...good, ...dry].slice(0, i.count);
 }
+// Optional work only while an actual immature plant has been observed.
+// Do not dig up bone blocks or schedule combat to obtain fertiliser.
+export function fertilizer(
+  growing: NonNullable<Step["growing"]>,
+  state: RoomState,
+  c: Context,
+  w: World,
+  view: PlayerBodyObservation,
+  stores: Stores,
+): Step | Trip | undefined {
+  const { plant } = growing;
+  if (state.locks.includes("use") || view.window || restricted(state, c, plant))
+    return;
+  if (c.stock.bone_meal) {
+    if (dist(plant, c.position) > 3.7)
+      return {
+        phase: "施肥する株へ接近",
+        op: {
+          kind: "move_to",
+          position: { x: plant.x + 0.5, y: plant.y, z: plant.z + 0.5 },
+          range: 2,
+        },
+      };
+    if (view.self.equipment.hand?.name !== "bone_meal")
+      return {
+        phase: "骨粉を手に持つ",
+        op: { kind: "equip", item: "bone_meal", destination: "hand" },
+      };
+    return {
+      phase: "未成熟の株に骨粉を使用",
+      op: { kind: "use", target: { kind: "block", position: plant } },
+    };
+  }
+  if (c.stock.bone || c.stock.bone_block) {
+    const r = w.recipe("bone_meal", c.stock);
+    if (r && !r.missing && !r.table && (r.input.bone || r.input.bone_block))
+      return {
+        phase: "骨粉を作成",
+        op: { kind: "craft", item: "bone_meal", count: r.count },
+      };
+  }
+  for (const item of ["bone_meal", "bone", "bone_block"]) {
+    const drop = view.perception.nearbyDroppedItems?.entities.find(
+      (e) =>
+        e.droppedItem?.name === item &&
+        e.position.dimension === c.dimension &&
+        e.distance <= 20 &&
+        dist(plant, e.position) <= 24 &&
+        !restricted(state, c, e.position),
+    );
+    if (drop)
+      return {
+        phase: "施肥用の素材を回収",
+        op: { kind: "collect_item", entityId: drop.id },
+      };
+  }
+  stores.refresh(state, w, c, (p) => dist(plant, p) > 40);
+  return (
+    stores.fetch(c, ["bone_meal"], 3) ??
+    stores.fetch(c, ["bone", "bone_block"], 1) ??
+    stores.inspect(c)
+  );
+}
 export function farmStep(
   i: Farm,
   j: Job,
@@ -174,6 +238,7 @@ export function farmStep(
       (x) => x.droppedItem?.name === name,
     );
   const needReplant = i.finish === "replant";
+  let growing: Step["growing"];
   let mature = 0,
     observed = 0,
     ageSum = 0;
@@ -192,6 +257,8 @@ export function farmStep(
         observed++;
         ageSum += seenAge;
         if (seenAge >= age) mature++;
+        else if (seenAge >= 0 && !growing)
+          growing = { plant: planted, age: seenAge };
       }
       continue;
     }
@@ -302,6 +369,7 @@ export function farmStep(
               " / " +
               String(age * i.count)
             : " ・ 段階を確認できた株 " + String(observed)),
+      ...(growing ? { growing } : {}),
       delay: 8000,
     };
   }
