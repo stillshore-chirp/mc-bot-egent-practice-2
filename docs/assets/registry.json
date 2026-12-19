@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "078f38f18bd5cb2f91eec076eb3dbf181f00a46b4727323f04091cf12923f9c9",
-  "reviewedSet": "f501a01279d9266bf3b5d85a1d22b83751d1c08e2abfc89072e385ca9227220e",
+  "reviewSha256": "0c5f84a13d4b8863f33f27ad7edcc52102730d8bd77a68010306b606535323d1",
+  "reviewedSet": "7527f1c62f321a385e466c5fcded407c1afdf4c82c0aa8cb0b0d18e42b6238bd",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -863,7 +863,7 @@
       "evidence": "docs/observation-examples/herd-after.png"
     },
     "src/dashboard/goal-graph.ts": {
-      "sha256": "4f1ee8d21f10f555a65f99f667d3e03b3c760f38c61ddc9e3f9b3549aedc7573",
+      "sha256": "2b446320f9a8818e4287c79d0ca690d65468cda4d6b2d0eb2d55d46a0b75207c",
       "source": "src/dashboard/goal-graph.ts",
       "kind": "ai-assisted",
       "method": "観測値から独自の関係図を構築。曲線と光点の移動、操作記号をSVGとCSSで描画",

@@ -387,3 +387,35 @@ it("preserves the supply route without claiming a live action while wheat grows"
   expect(g.nodes[g.current]?.state).toBe("waiting");
   expect(g.live).toBe(false);
 });
+
+it("connects composting and recovery to the pending diamond trip after smelting", () => {
+  const g = diagram({
+    dailyTask: { title: "遠征", phase: "堆肥化" },
+    expedition: {
+      phase: "補給",
+      health: 8,
+      food: 13,
+      active: true,
+      tool: true,
+      iron: 5,
+      stone: 3,
+      sticks: 5,
+      wheat: 2,
+      greens: 21,
+      meal: 1,
+      composting: true,
+      converting: true,
+      diamond: 0,
+    },
+  });
+  const input = g.nodes.findIndex((n) => n.label.startsWith("体力回復"));
+  expect(input).toBeGreaterThan(0);
+  expect(
+    g.nodes.find((n) => n.label.startsWith("鉄の原石"))?.parents,
+  ).not.toContain(input);
+  expect(
+    g.nodes.find((n) => n.label.startsWith("ダイヤ 0"))?.parents,
+  ).toContain(input);
+  expect(g.nodes.find((n) => n.label === "骨粉 1 個")?.state).toBe("path");
+  expect(g.nodes.find((n) => n.label === "草と葉 21 個")?.state).toBe("path");
+});

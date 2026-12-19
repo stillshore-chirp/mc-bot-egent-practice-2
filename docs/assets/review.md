@@ -174,3 +174,9 @@
 同じカメラと地形で[通常表示](../observation-examples/expedition-manual.png)と[自動断面](../observation-examples/expedition-mine.png)を切り替え、坑道の分岐、向きと地上の目印を確認した。[行動経路](../observation-examples/expedition-route.png)は木材と採掘の枝を分け、合流先の精錬と選択中の操作が読める。描画距離・形状の解像度は維持。専用 GPU の負荷は未計測。
 
 審査した台帳の reviewedSet は `f501a01279d9266bf3b5d85a1d22b83751d1c08e2abfc89072e385ca9227220e`。
+
+## 2026-12-20 採掘前の食料補給
+
+合成した同じ補給状態を幅460pxでヘッドレス Chrome に表示し、変更前の14項目と変更後の16項目を比較した。葉の採取と小麦の間に骨粉を表示し、回復後の接続先を未着手のダイヤ採掘へ変更。実行中の項目を食料の枝の隣に置き、他の経路との交差を減らした。キーボードでの項目選択と動きを減らす設定を確認。外部素材や3D処理の追加なし。
+
+審査した台帳の reviewedSet は `7527f1c62f321a385e466c5fcded407c1afdf4c82c0aa8cb0b0d18e42b6238bd`。

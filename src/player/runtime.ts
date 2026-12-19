@@ -244,6 +244,10 @@ export interface Progress {
   health: number;
   food: number;
   wheat: number;
+  greens?: number;
+  meal?: number;
+  composting?: boolean;
+  converting?: boolean;
   bread: number;
   planks: number;
   phase: string;
