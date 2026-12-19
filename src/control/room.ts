@@ -102,6 +102,10 @@ export class ControlRoom {
           title: j.title,
           goal: design ? design.title + "を建築" : j.title,
           condition: j.goal,
+          supply:
+            j.intent.kind === "supply"
+              ? { item: j.intent.item, count: j.intent.count }
+              : undefined,
           selected: this.selected,
           phase: j.phase,
           status: j.status,

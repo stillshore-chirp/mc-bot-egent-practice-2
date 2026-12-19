@@ -361,6 +361,7 @@ export function renderDashboardPage(
             else scheduleRefresh(30000);
           }, delay);
         }
+        let lastMemories="";
         function renderSnapshot(snapshot) {
           const runtime = snapshot.runtime;
           const state = runtime.stopped
@@ -401,7 +402,7 @@ export function renderDashboardPage(
           setText("outcome-summary", outcome ? outcome.summary : "まだ観測された結果はありません。");
           setText("outcome-meta", outcome ? (outcomeLabels[outcome.status] || "結果") + " · " + (operationLabels[outcome.operationKind] || outcome.operationKind) + " · " + formatTime(outcome.observedAt) : "");
 
-          const usage = runtime.usage;
+          const usage = runtime.usage||{};
           setText("usage-requests", formatCount(usage.requests));
           setText("usage-reports", formatCount(usage.usageResponses));
           setText("input-tokens", formatCount(usage.inputTokens));
@@ -434,6 +435,8 @@ export function renderDashboardPage(
 
           const memories = Array.isArray(snapshot.memories) ? snapshot.memories : [];
           const memoryList = byId("memory-list");
+          const key=JSON.stringify(memories);
+          if(key!==lastMemories){lastMemories=key;
           memoryList.replaceChildren();
           for (const memory of memories) {
             const item = document.createElement("li");
@@ -452,6 +455,7 @@ export function renderDashboardPage(
             metadata.append(source, time);
             item.append(content, metadata);
             memoryList.append(item);
+          }
           }
           byId("memory-empty").hidden = memories.length > 0;
           setText("updated-at", formatTime(snapshot.generatedAt) || "更新済み");

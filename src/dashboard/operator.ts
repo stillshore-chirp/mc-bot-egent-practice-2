@@ -83,6 +83,7 @@ async function api(url, command) {
     cache: "no-store",
     redirect: "error",
     credentials: "omit",
+    signal: command ? undefined : AbortSignal.timeout(5000),
     method: command ? "POST" : "GET",
     body: command
       ? JSON.stringify({
@@ -103,8 +104,11 @@ let roomAt = 0,
 function freshPosition() {
   return online && Date.now() - positionAt < 3000;
 }
+function roomFresh() {
+  return !!roomAt && Date.now() - roomAt <= 5000;
+}
 function syncCommands() {
-  const stale = !roomAt || Date.now() - roomAt > 5000;
+  const stale = !roomFresh();
   const writable = canWrite && !stale && !historyAt;
   for (const b of document.querySelectorAll("[data-control],[data-move]")) {
     const stop = b.id === "stop" || b.id === "liveStop";
@@ -240,6 +244,10 @@ async function update() {
 async function send(command) {
   if (!canWrite) {
     hint("閲覧専用です");
+    return false;
+  }
+  if (command.op !== "stop" && !roomFresh()) {
+    hint("制御の再接続を待っています");
     return false;
   }
   try {
@@ -427,8 +435,8 @@ function refreshOrder() {
     area = "a" in i,
     stock = val("when") === "stock";
   const fields = {
-    a: area || "target" in i || val("pick")==="area",
-    b: area || val("pick")==="area",
+    a: area || "target" in i || val("pick") === "area",
+    b: area || val("pick") === "area",
     item: stock || "item" in i,
     amount: stock || k === "supply",
     slot: k === "equip",
@@ -779,7 +787,7 @@ function bill() {
 }
 function reveal(id) {
   byId(id).hidden = false;
-  if(!historyAt)saveLayout();
+  if (!historyAt) saveLayout();
   byId(id).scrollIntoView({ block: "nearest" });
   layoutMenu();
 }
@@ -1035,7 +1043,7 @@ byId("alerts").onclick = () => {
     "question";
   thread = null;
   messages();
-  if(byId("chat").hidden)compose(true);
+  if (byId("chat").hidden) compose(true);
   else reveal("chat");
 };
 byId("sound").onclick = async () => {

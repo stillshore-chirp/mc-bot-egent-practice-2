@@ -139,7 +139,7 @@ export const watchMarkup =
   `
 <section id="watchStats" class="widget historic tall" data-label="観測値と推移">
 <div class="content"><div class="line"><select id="metric" aria-label="グラフ"><option value="1">体力</option><option value="2">満腹度</option><option value="3">酸素</option><option value="4" selected>水平速度</option><option value="7">敵対数</option><option value="8">通信遅延</option><option value="9">LLM呼び出し</option><option value="10">所持数</option><option value="11">作業進捗</option></select><span class="muted" id="interval"></span></div>
-<canvas id="trendChart" tabindex="0" aria-label="直近の観測推移"></canvas><div id="issues"></div><div id="observed"></div></div>
+<canvas id="trendChart" tabindex="0" aria-label="直近の観測推移。左右キーで値、Enterで再現"></canvas><output id="chartValue" aria-live="polite"></output><details id="readings"><summary>観測値一覧　× 失敗　＼ 中断・未確認</summary><pre id="values"></pre></details><div id="issues"></div><div id="observed"></div></div>
 </section>
 <section id="chronicle" class="widget historic tall" data-label="行動タイムライン">
 <div class="content stack"><div class="line"><select id="eventType" aria-label="記録の種類"><option value="">すべて</option><option>LLM</option><option>指令</option><option>操作</option><option>結果</option><option>照合</option><option>世界</option><option>記憶</option><option>実行系</option><option>自律</option></select><button id="backEvent">前の事象</button><button id="nextEvent">次の事象</button></div><div id="eventList" class="scroll"></div></div>

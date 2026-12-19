@@ -269,3 +269,68 @@ it("sends only changed columns, recovering a complete map for an expired revisio
     parts: [{ x: -16 }, { x: 0 }],
   });
 });
+it("keeps autonomous changes separate from completed or unrelated design counts", () => {
+  const s = fixture(),
+    r = new Recorder();
+  const work = {
+    activity: "timber",
+    changes: 3,
+    status: "active",
+    origin: { x: 2 },
+  };
+  const mission = { matched: 5, status: "done", id: 4, total: 10 };
+  const status = () => ({ work, mission });
+  r.capture(s, status);
+  s.tick(1500);
+  work.changes++;
+  r.capture(s, status);
+  s.tick(2000);
+  mission.status = "working";
+  r.capture(s, status);
+  s.tick(2500);
+  mission.id++;
+  r.capture(s, status);
+  s.tick(3000);
+  mission.total = 0;
+  r.capture(s, status);
+  const view = r.read("?at=0");
+  if (!view || !("points" in view)) throw Error();
+  expect(view.points.map((p) => p.slice(11))).toEqual([
+    [3, 1000, 2],
+    [4, 1000, 2],
+    [5, 2000, 1],
+    [5, 2500, 1],
+    [-1, 3000, 0],
+  ]);
+  expect(view.points[0]?.[4]).toBe(-1);
+  r.close();
+});
+it("locates the adjacent events of the selected type without replaying future labels", () => {
+  const s = fixture(),
+    r = new Recorder();
+  const now = vi.spyOn(Date, "now");
+  try {
+    r.capture(s, () => ({}));
+    for (const t of [1100, 1200, 1700, 1800]) {
+      now.mockReturnValue(t);
+      r.event(
+        t === 1200 || t === 1700 ? "操作" : "結果",
+        t > 1500 ? "future" : "past",
+        {},
+      );
+    }
+    s.tick(2000);
+    r.capture(s, () => ({}));
+    const frame = r.read("?at=1500");
+    expect(frame).toMatchObject({
+      bySource: {
+        操作: { previous: 1200, next: 1700 },
+        結果: { previous: 1100, next: 1800 },
+      },
+    });
+    expect(JSON.stringify(frame)).not.toContain("future");
+  } finally {
+    now.mockRestore();
+    r.close();
+  }
+});

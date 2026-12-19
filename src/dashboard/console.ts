@@ -118,7 +118,9 @@ export const consoleMarkup = `
   <b id="signal">○ 接続待ち</b><span id="clock" class="metric"></span><span class="metric" id="threat"></span><span id="current" class="metric"></span><span id="budget"></span><span class="spacer"></span>
   <span id="vitalLine"></span><button id="statusLink">稼働詳細</button><button id="filmToggle" aria-expanded="false">時刻・再生</button>
  </div>
+ <div id="interruption" role="status" hidden></div>
  <div id="tray" hidden>
+  <p id="freshness"></p>
   <div class="muted widthHelp">見出しをドラッグして入れ替え　／　右端で幅、右下で高さを調整　／　••• でも入れ替え・寸法変更　／　以前の配置は「一覧」</div>
   <div id="widgets" class="line"></div>
   <div class="line">

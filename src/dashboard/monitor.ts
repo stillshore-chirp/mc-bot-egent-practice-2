@@ -100,9 +100,14 @@ function arrange() {
   panels.classList.toggle("cinema", cinema);
   panels.classList.toggle("free", freeGrid);
   byId("freeLayout").hidden = !cinema;
-  for (const w of initial) delete w.dataset.slot;
+  for (const w of initial) {
+    delete w.dataset.slot;
+    w.classList.remove("trailingGrip");
+  }
   if (cinema) {
     list.slice(0, 5).forEach((w, i) => (w.dataset.slot = String(i)));
+    if (list.length >= 4)
+      list[Math.min(4, list.length - 1)].classList.add("trailingGrip");
     syncRail();
   }
 }
@@ -389,18 +394,23 @@ function telemetry(v) {
   const nearest = Math.min(
     ...threats.map((e) => Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z)),
   );
+  const hit =
+    !historyAt &&
+    currentRecord?.events?.findLast(
+      (e) => e.source === "世界" && e.label === "被弾" && v.at - e.at < 30000,
+    );
   setText(
     "threat",
-    threats.length
+    (threats.length
       ? "敵対 " + threats.length + "体 ・ 最寄り " + nearest.toFixed(1) + " m"
-      : "敵対 0体",
+      : "敵対 0体") + (hit ? " ・ 被弾 " + clockLabel(hit.at) : ""),
   );
   byId("threat").title = "観測範囲内の合計 ・ 距離は壁や高低差を含む直線距離";
   setText(
     "vitalLine",
     "体力 " + (v.health ?? "—") + " / 20　 満腹 " + (v.food ?? "—") + " / 20",
   );
-  byId("threat").className = nearest <= 8 ? "metric danger" : "metric";
+  byId("threat").className = hit || nearest <= 8 ? "metric danger" : "metric";
   setText(
     "coords",
     v.dimension + " " + [p.x, p.y, p.z].map((n) => n.toFixed(1)).join(" / "),

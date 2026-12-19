@@ -36,6 +36,8 @@ body:has(#dashboard.detached)>header:after{content:"閲覧専用";margin-left:au
 #dashboard[data-workspace="観戦"] #current{display:none}
 #dashboard[data-workspace="観戦"]:not(.showFilm,.past) #film,#dashboard:not([data-workspace="観戦"]) #filmToggle{display:none}
 #film #returnLive{background:#17363d;color:var(--mint);border-color:#326b63}
+#interruption{padding:6px 10px;color:#ffd0da;background:#411d36;border-inline-start:3px solid var(--danger);margin-bottom:8px;font-size:13px}
+#freshness{margin:0 0 12px;color:var(--mint)}
 #tray{background:#211b3c;padding:14px;border-radius:8px;border:1px solid var(--rim)}
 #widgets{margin-top:9px}
 #panelTools{background:#211d3c;color:var(--ink);border:1px solid #9074d0;border-radius:10px;padding:18px;width:min(360px,94vw)}
@@ -135,12 +137,19 @@ body:has(#dashboard.detached)>header:after{content:"閲覧専用";margin-left:au
 #runtimeDetail>summary{cursor:pointer;padding:10px 0 14px;color:var(--muted);font-size:12px}
 #dashboard.past #runtimeDetail,#dashboard.past #runtimeLink,#dashboard.detached :is(#runtimeDetail,#chatToggle,#composer,#tray){display:none}
 #dashboard.past #bar,#dashboard.past .panelHead :is(.panelConfig,button:last-child){display:none}
-#dashboard.detached #panels>.popped{height:calc(100dvh - 192px)!important;resize:none}
+#dashboard.detached #panels>.popped{height:calc(100dvh - var(--popup-top,192px) - 66px)!important;resize:none}
 #dashboard.detached,#dashboard.detached #console{margin-bottom:0}
 body:has(#dashboard.detached) :is(main,#page-notice){padding-bottom:0;min-height:0;margin-bottom:0}
 body:has(#dashboard.detached) #page-notice:empty{display:none}
 body:has(#dashboard.detached) .camStatus{padding-right:110px}
 #console .line:has(>input[hidden]):not(:has(>:not([hidden]))){display:none}
+#observed pre,#values{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+#values{max-height:180px;overflow:auto}
+#taskAmount .track{height:9px;border-radius:1px;transform:skew(-18deg);margin:6px 3px}
+#taskAmount .track i{background:repeating-linear-gradient(90deg,var(--mint) 0 28px,#2d2346 28px 31px)}
+#taskAmount b{color:var(--mint)}
+#chartValue:not(:empty){display:block;color:var(--mint);padding:4px}
+#trendChart:focus-visible{outline:2px solid #ffda9c}
 #previewOrder,#receipt,#editStatus{line-height:1.65;overflow-wrap:anywhere}
 #receipt,#editStatus{color:var(--mint)}
 #editStatus{padding-inline:10px}
@@ -149,9 +158,9 @@ body:has(#dashboard.detached) .camStatus{padding-right:110px}
   #panels.cinema{--hero:var(--main,336)}
   #panels.cinema [data-slot="0"]{grid-column:1 / span var(--hero);grid-row:1;height:clamp(330px,calc(74dvh - 174px),80vw)}
   #panels.cinema [data-slot="1"]{grid-column:calc(var(--hero) + 1) / -1;grid-row:1/3;height:auto;contain:size;align-self:stretch}
-  #panels.cinema [data-slot="1"]>.widthGrip{left:0;right:auto}
-  #panels.cinema [data-slot="1"]>.widthGrip:before{right:auto;left:1px}
-  #panels.cinema [data-slot="1"]>.widthGrip:after{left:14px;right:auto}
+  #panels.cinema :is([data-slot="1"],.trailingGrip)>.widthGrip{left:0;right:auto}
+  #panels.cinema :is([data-slot="1"],.trailingGrip)>.widthGrip:before{right:auto;left:1px}
+  #panels.cinema :is([data-slot="1"],.trailingGrip)>.widthGrip:after{left:14px;right:auto}
   #panels.cinema :is([data-slot="2"],[data-slot="3"],[data-slot="4"]){height:clamp(164px,calc(26dvh - 53px),320px);--preset:max(var(--left),var(--min-span,1));grid-row:2;grid-column:span var(--lower,110)}
 
   #panels.cinema #watchStats .panelHead{height:31px}

@@ -31,7 +31,7 @@ export const activityMarkup = `
       <div><span id="goalLabel">最終目標</span><div id="actGoal" class="clip"></div></div>
       <span class="actArrow" aria-hidden="true">→</span>
       <div><span id="phaseLabel">目先の目標</span><div id="actPhase" class="clip"></div></div>
-      <button type="button" id="expandActivity" aria-expanded="false">全文</button>
+      <button type="button" id="expandActivity" aria-expanded="false">手順と達成条件</button>
     </div>
     <div id="actSteps" aria-label="行動の流れ"></div>
     <div id="actCondition"></div>
@@ -400,7 +400,7 @@ const activityBox = byId("activity");
 byId("expandActivity").onclick = function () {
   const expanded = activityBox.classList.toggle("expanded");
   this.setAttribute("aria-expanded", String(expanded));
-  this.textContent = expanded ? "省略" : "全文";
+  this.textContent = expanded ? "手順を閉じる" : "手順と達成条件";
 };
 function actText(id, value) {
   const el = byId(id);
@@ -457,10 +457,41 @@ function resultChart(r) {
   );
   key.title = "1本5秒。高さは操作件数、右端が最新。中断等は中断・取消・未確認。";
 }
+byId("actBars").onkeydown=e=>{
+  if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+  const choices=bars.filter(b=>!b.disabled),n=choices.indexOf(e.target);
+  if(n<0)return;
+  e.preventDefault();
+  choices[clamp(({Home:0,End:choices.length-1,ArrowLeft:n-1,ArrowRight:n+1})[e.key],0,choices.length-1)].focus();
+};
+function showTaskAmount(s,v){
+  const box=byId("taskAmount"),job=s.mission?.status==="working"?s.mission:null;
+  let total,count,task,unit;
+  if(job?.total){
+    total=job.total;count=job.matched;task="設計一致";unit="ブロック";
+  }else if(job?.supply&&v?.stock){
+    total=job.supply.count;count=v.stock[job.supply.item]||0;
+    task=(actItems[job.supply.item]||job.supply.item)+" ・ 所持";unit="個";
+  }else if(!job&&s.work?.activity==="timber"&&s.work.status==="active"&&v?.stock){
+    total=s.work.targetLogs;
+    count=Object.entries(v.stock).reduce((n,[key,value])=>key.endsWith("_log")?n+value:n,0);
+    task="原木 ・ 所持";unit="個";
+  }
+  box.hidden=!(total>0&&Number.isFinite(count));
+  if(box.hidden)return;
+  const text=task+"　"+count+" / "+total+" "+unit+"　"+(count<total?"残り "+(total-count):"数量到達");
+  if(box.title===text)return;
+  box.title=text;box.replaceChildren(elt("b",text));
+  const gauge=elt("div",undefined,"track"),fill=elt("i");
+  fill.style.width=Math.min(100,100*count/total)+"%";
+  gauge.append(fill);box.append(gauge);
+  if(unit==="個")box.append(elt("small","所持数のみ ・ 納品は別途確認"));
+}
 let activityTimer;
 function resetActivity(reason) {
   if (popup) return;
   clearTimeout(activityTimer);
+  byId("taskAmount").hidden=true;
   for (const id of [
     "nowTime",
     "nowTarget",
@@ -493,10 +524,14 @@ function showActivity(r) {
     r.results || [],
     r.sample.view?.position,
   );
-  actText("nowLabel", historyAt ? "再現時の行動 ・ " + clockLabel(r.at) : "今していること");
-  actText("nowVerb", a.verb);
+  actText("nowLabel", historyAt ? "再現時の行動 ・ " + clockLabel(r.at) : "今していること ・ "+clockLabel(r.at));
+  const status=r.sample.status;
+  const blocked=status.work?.status==="blocked"&&a.judgment[0]==="作業を保留";
+  actText("nowVerb", blocked?"待機中 ・ 作業保留":a.verb);
+  showTaskAmount(status,r.sample.view);
   actText("nowTime", a.elapsed);
-  actText("nowTarget", a.target);
+  const wake=Date.parse(status.nextWakeAt);
+  actText("nowTarget",a.target+(blocked&&wake>r.at?" ・ 次の確認 "+clockLabel(wake):""));
   actText("nowLast", a.recent);
   actText("goalLabel", a.goalLabel);
   actText("phaseLabel", a.phaseLabel);
@@ -516,7 +551,7 @@ function showActivity(r) {
   actText("actJudgment", a.judgment[0]);
   byId("actJudgment").dataset.tone = a.judgment[2];
   actText("actProgress", a.progress);
-  actText("actReason", a.judgment[1]);
+  actText("actReason", a.judgment[1]+(r.sample.speed===0&&status.currentOperation?.kind==="move_to"?" ・ 直近の水平移動なし":""));
   byId("actBars").hidden = !r.results;
   if (r.results) resultChart(r);
   else actText("actKey", "操作の推移には観測記録が必要です");
