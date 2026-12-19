@@ -1,11 +1,11 @@
 export const analytics = String.raw`
-const clockLabel = (t) =>
-  new Date(t).toLocaleTimeString("ja-JP", {
-    hour12: false,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+const clockFormat = new Intl.DateTimeFormat("ja-JP", {
+  hour12: false,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const clockLabel = (t) => clockFormat.format(t);
 const signed = (n) => (n > 0 ? "+" + n : String(n));
 let traceSelection = null,
   traceEpoch = 0,
@@ -152,12 +152,9 @@ function diagnostics(record) {
     "周囲（敵対 " + v.entities.filter((e) => e.hostile).length + "）",
     count(v.entities.slice(0, 6).map((e) => e.name)),
   );
-  pair(list, "目標", s.goal?.title || mission?.title || "—");
-  pair(
-    list,
-    "現在の操作",
-    s.currentOperation?.kind || s.work?.phase || mission?.phase || "待機",
-  );
+  const activity = activityAt(s,record.at,speed,record.results || [],v.position);
+  pair(list, activity.goalLabel, activity.goal);
+  pair(list, "現在の操作", record.gap ? "観測の空白" : activity.verb);
   pair(list, "計画", s.plan?.purpose || s.wakeReason || "—");
   pair(
     list,

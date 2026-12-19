@@ -4335,6 +4335,11 @@ describe("CompanionRuntime", () => {
     await eventually(() => body.executed.length === 1);
     expect(body.executed[0]).toEqual({ kind: "follow_owner" });
     expect(runtime.status().currentOperation?.kind).toBe("follow_owner");
+    expect(runtime.recordingStatus()).toMatchObject({
+      executingHead: true,
+      interrupting: false,
+      currentOperation: { kind: "follow_owner" },
+    });
     expect(agent.inputs).toHaveLength(0);
 
     await runtime.receiveChat("Builder", "ついてきて");

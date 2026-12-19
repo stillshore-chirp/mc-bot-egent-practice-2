@@ -271,25 +271,6 @@ setInterval(() => void update(), 1400);
 queueMicrotask(() => void positionLoop());
 function monitorRuntime(runtime) {
   refreshPilot();
-  const op = runtime.currentOperation?.kind;
-  setText(
-    "current",
-    runtime.stopped
-      ? "永続停止中"
-      : op
-        ? operationLabels[op] || op
-        : runtime.thinking
-          ? "判断中"
-          : state.mode === "pause"
-            ? "一時停止中"
-            : "待機",
-  );
-  const task = state.jobs.find((j) => j.status === "working");
-  const target = task ? task.title + " ・ " + task.phase : runtime.goal?.title;
-  if (target && !runtime.stopped)
-    byId("current").append(
-      document.createTextNode(" / " + target.slice(0, 45)),
-    );
   setText("budget", "LLM " + runtime.usage.requests + " 回");
   void update();
 }

@@ -171,3 +171,51 @@ it("links playback to the prior frame without leaking later outcomes or crossing
     now.mockRestore();
   }
 });
+
+it("counts operations between samples, bounded by the displayed frame and any capture gap", () => {
+  const now = vi.spyOn(Date, "now");
+  try {
+    const r = new Recorder(),
+      s = fixture(),
+      status = () => ({ running: true });
+    now.mockReturnValue(1000);
+    r.capture(s, status);
+    now.mockReturnValue(1100);
+    r.result("move_to", "successful", { note: "private detail" });
+    now.mockReturnValue(1300);
+    r.result("dig", "unverified", {});
+    s.tick(1500);
+    now.mockReturnValue(1500);
+    r.capture(s, status);
+    // Even events recorded in the same millisecond after capture belong to the next frame.
+    r.result("look", "successful", {});
+    now.mockReturnValue(1600);
+    r.result("follow_owner", "interrupted", {});
+    expect(r.read("?at=1400")).toMatchObject({ at: 1000, results: [] });
+    const lite = r.read("?at=0&lite=1");
+    expect(lite).toMatchObject({
+      at: 1500,
+      results: [
+        { at: 1100, kind: "move_to", status: "successful" },
+        { at: 1300, kind: "dig", status: "unverified" },
+      ],
+    });
+    expect(lite).not.toHaveProperty("parts");
+    expect(JSON.stringify(lite)).not.toContain("private detail");
+    s.tick(2000);
+    now.mockReturnValue(2000);
+    r.capture(s, status);
+    const end = r.read("?at=2000");
+    expect(end && "results" in end && end.results.at(-1)).toEqual({
+      at: 1600,
+      kind: "follow_owner",
+      status: "interrupted",
+    });
+    s.tick(5500);
+    now.mockReturnValue(5500);
+    r.capture(s, status);
+    expect(r.read("?at=0")).toMatchObject({ results: [] });
+  } finally {
+    now.mockRestore();
+  }
+});

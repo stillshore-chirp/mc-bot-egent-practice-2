@@ -544,6 +544,7 @@ function seek(at) {
   }
   waitingForFrame = past;
   historyAt = at;
+  resetActivity("観測待ち");
   clearTrace();
   dashboard.classList.toggle("past", past);
   byId("liveStop").hidden = !past || !!popup;
@@ -581,6 +582,7 @@ function seek(at) {
 function applyRecord(r) {
   waitingForFrame = false;
   currentRecord = r;
+  showActivity(r);
   if (r.parts) {
     world3 = blockScene(r.parts);
     lastPublicVolume = "";
@@ -666,8 +668,13 @@ async function refreshClock() {
       !historyAt &&
       !camerasVisible() &&
       ["watchStats", "chronicle", "inspectPanel"].every((id) => byId(id).hidden)
-    )
+    ) {
+      if (!popup) {
+        const sample = await api("/api/history?at=0&lite=1");
+        if (epoch === clockEpoch && !sample.empty) showActivity(sample);
+      }
       return;
+    }
     if (playing && currentRecord) {
       const t = performance.now();
       historyAt = Math.min(
@@ -691,6 +698,8 @@ async function refreshClock() {
     if (historyAt && !playing) wait = 3500;
     if (playing) wait = clamp(450 / Number(val("rate")), 85, 500);
   } catch {
+    if (epoch !== clockEpoch) return;
+    resetActivity("観測中断");
     setText("filmMessage", "記録の取得中断 ・ 前回値");
     wait = 2500;
     if (playing) {

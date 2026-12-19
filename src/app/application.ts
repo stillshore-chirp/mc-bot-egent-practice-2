@@ -212,12 +212,7 @@ export function createApplication(config: AppConfig): CompanionApplication {
         recording: recorder
           ? {
               recorder,
-              status: () => ({
-                ...runtime.status(),
-                work: store.work(),
-                plan: store.snapshot().plan,
-                mission: room?.progress(),
-              }),
+              status: () => runtime.recordingStatus(),
             }
           : undefined,
         ...(room

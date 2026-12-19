@@ -4,6 +4,7 @@ import {
   cameraSettings,
   layerButton,
 } from "./observatory.js";
+import { activityMarkup } from "./activity.js";
 import { widthTracks } from "./panel-width.js";
 export const consoleStyle = `
 :root{--ink:#dce9eb;--sea:#52dec4;--line:#2d3c44;--quiet:#96adb7;--body:#0a1015;--surface:#111a21}
@@ -105,6 +106,7 @@ export const consoleMarkup = `
   </div>
  </div>
  ${deskMarkup}
+ ${activityMarkup}
  <div id="hint" role="status"></div>
  <div id="panels">
   ${watchMarkup}
