@@ -217,13 +217,12 @@ export class Recorder {
       const work =
         !job && counters?.work?.status === "active" ? counters.work : undefined;
       const progressKey = job?.total
-        ? "design:" + job.id
+        ? "design:" + String(job.id)
         : work
           ? JSON.stringify([work.activity, work.origin])
           : "";
       const sequence =
         !gap &&
-        last &&
         last.progressKey === progressKey &&
         (!work || work.changes >= (last.stats[11] ?? 0))
           ? (last.stats[12] ?? at)

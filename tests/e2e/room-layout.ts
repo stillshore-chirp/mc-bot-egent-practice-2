@@ -116,6 +116,10 @@ export async function verifySpectator(page: Page) {
   const original = await size();
   assert(original.view.width > original.info.width);
   assert(original.view.y < 200);
+  await page.dragAndDrop("#mainCam .panelTitle", "#overviewCam .panelTitle");
+  assert.equal(await page.getAttribute("#overviewCam", "data-slot"), "0");
+  await page.dragAndDrop("#overviewCam .panelTitle", "#mainCam .panelTitle");
+  assert.equal(await main.getAttribute("data-slot"), "0");
   await main.locator(".widthGrip").press("ArrowLeft");
   const adjusted = await size();
   assert(adjusted.view.width < original.view.width);

@@ -121,7 +121,7 @@ export const consoleMarkup = `
  <div id="interruption" role="status" hidden></div>
  <div id="tray" hidden>
   <p id="freshness"></p>
-  <div class="muted widthHelp">見出しをドラッグして入れ替え　／　右端で幅、右下で高さを調整　／　••• でも入れ替え・寸法変更　／　以前の配置は「一覧」</div>
+  <div class="muted widthHelp">見出しをドラッグして入れ替え&emsp;／&emsp;右端で幅、右下で高さを調整&emsp;／&emsp;••• でも入れ替え・寸法変更&emsp;／&emsp;以前の配置は「一覧」</div>
   <div id="widgets" class="line"></div>
   <div class="line">
    <label>半径<select id="radius"><option>48</option><option selected>96</option><option>144</option><option>192</option></select></label>

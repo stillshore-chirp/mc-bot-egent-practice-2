@@ -34,7 +34,7 @@ body:has(#dashboard.detached)>header:after{content:"閲覧専用";margin-left:au
 #bar .spacer{order:1}
 #bar #current,#bar #budget{order:1}
 #dashboard[data-workspace="観戦"] #current{display:none}
-#dashboard[data-workspace="観戦"]:not(.showFilm,.past) #film,#dashboard:not([data-workspace="観戦"]) #filmToggle{display:none}
+#dashboard:is([data-workspace="観戦"],[data-workspace="指令"],[data-workspace="協業"],[data-workspace="建築"]):not(.showFilm,.past) #film,#dashboard:is([data-workspace="一覧"],[data-workspace="分析"]) #filmToggle{display:none}
 #film #returnLive{background:#17363d;color:var(--mint);border-color:#326b63}
 #interruption{padding:6px 10px;color:#ffd0da;background:#411d36;border-inline-start:3px solid var(--danger);margin-bottom:8px;font-size:13px}
 #freshness{margin:0 0 12px;color:var(--mint)}
@@ -92,6 +92,16 @@ body:has(#dashboard.detached)>header:after{content:"閲覧専用";margin-left:au
 }
 #console .missionBody{display:flex;flex-direction:column;flex:1;overflow:auto;padding:8px clamp(12px,4.5cqw,24px);gap:13px}
 #panels :where(#activity){height:510px}
+@media(min-width:941px){
+  #dashboard[data-workspace="分析"] :is(#watchStats,#chronicle){height:510px}
+  #dashboard[data-workspace="建築"] :is(#design,#resources),#dashboard[data-workspace="指令"] :is(#orders,#mission){height:476px}
+}
+@media(min-width:941px) and (max-width:1300px){
+  #dashboard[data-workspace="分析"] #watchStats.wide{--preset:var(--column)}
+}
+#dashboard[data-workspace="分析"] #watchStats #trendChart{height:184px}
+#dashboard[data-workspace="分析"] #actCondition:not(:empty){display:block}
+#dashboard[data-workspace="分析"] #watchStats .line{justify-content:space-between}
 #panels #activity{background:linear-gradient(155deg,#452786,#231f40 42%,#1b1830)}
 #activity .missionBody>div{background:none;padding:0;gap:8px;flex-shrink:0;box-shadow:none}
 #activity .missionBody .nowBlock{padding-top:5px;gap:10px}
@@ -142,6 +152,7 @@ body:has(#dashboard.detached)>header:after{content:"閲覧専用";margin-left:au
 #runtimeDetail>summary{cursor:pointer;padding:10px 0 14px;color:var(--muted);font-size:12px}
 #dashboard.past #runtimeDetail,#dashboard.past #runtimeLink,#dashboard.detached :is(#runtimeDetail,#chatToggle,#composer,#tray){display:none}
 #dashboard.past #bar,#dashboard.past .panelHead :is(.panelConfig,button:last-child){display:none}
+#dashboard.detached .panelConfig{display:none}
 #dashboard.detached #panels>.popped{height:calc(100dvh - var(--popup-top,192px) - 66px)!important;resize:none}
 #dashboard.detached,#dashboard.detached #console{margin-bottom:0}
 body:has(#dashboard.detached) :is(main,#page-notice){padding-bottom:0;min-height:0;margin-bottom:0}

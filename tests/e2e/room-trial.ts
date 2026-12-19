@@ -392,7 +392,7 @@ export async function verifyRoom(
     e.hidden = tiles === e.tiles;
     if (!e.hidden) throw Error();
     await page.click("#layout");
-    await page.click("#widgets button:first-child");
+    await page.click("#widgets [data-panel=scene]");
     await page.click("#layout");
     e.stage = "zone";
     await page.fill("#a", "2,70,0");
@@ -560,8 +560,19 @@ export async function verifyRoom(
     await until(() => store.snapshot().stopped);
     e.stage = "map";
     await page.selectOption("#aimMode", "point");
+    // Wait for a new tile in the current viewport. Earlier requests may
+    // predate the map leaving the screen and losing its selection targets.
+    const centerTile = page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return (
+        r.ok() &&
+        url.pathname === "/api/terrain" &&
+        url.searchParams.get("x") === "0" &&
+        url.searchParams.get("z") === "0"
+      );
+    });
     await page.locator("#canvas").scrollIntoViewIfNeeded();
-    await until(() => e.tiles > tiles + 3);
+    await centerTile;
     await page.selectOption("#camera", "top");
     await delay(400);
     const box = await page.locator("#canvas").boundingBox();
@@ -570,7 +581,12 @@ export async function verifyRoom(
       position: { x: box.width / 2 + 135, y: box.height / 2 },
     });
     e.browserPicked = (await page.inputValue("#a")) === "9,70,0";
-    if (!e.browserPicked) throw Error();
+    if (!e.browserPicked) {
+      e.stage = (await page.inputValue("#a"))
+        ? "map-coordinate"
+        : "map-unavailable";
+      throw Error();
+    }
     await page.selectOption("#camera", "follow");
     await page.click("#alerts");
     await page.click("#go");
@@ -609,6 +625,7 @@ export async function verifyRoom(
       (slider as HTMLInputElement).value = String(at);
       slider.dispatchEvent(new Event("input"));
     }, actionFrame.at);
+    await page.click("#expandActivity");
     await page.waitForSelector("#actSteps .running");
     e.activityReplay =
       (await page.locator("#actGoal").textContent()) === actionFrame.goal &&
@@ -706,6 +723,7 @@ export async function verifyRoom(
     await page.click("#zones button");
     await until(() => state().zones.length === 0);
     await rcon.command("setblock 11 70 1 oak_log");
+    await page.selectOption("#aimMode", "area");
     await page.fill("#a", "11,70,1");
     await page.fill("#b", "");
     await page.selectOption("#zoneType", "source");

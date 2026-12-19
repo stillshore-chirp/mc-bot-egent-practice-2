@@ -68,7 +68,9 @@ function restoreLayout(name, layout) {
     w.hidden = item ? item.hidden === true : !ids.includes(id);
     const size = item
       ? item.size
-      : ["journal", "scene", "resources", "mainCam", "inspectPanel"].includes(id)
+      : (name === "分析" && id === "watchStats") ||
+          (name === "建築" && id === "design") ||
+          ["journal", "scene", "resources", "mainCam", "inspectPanel"].includes(id)
         ? "wide"
         : "";
     w.classList.toggle("wide", size === "wide");
@@ -92,7 +94,9 @@ function restoreLayout(name, layout) {
   dirty = true;
 }
 function visiblePanels() {
-  return [...panels.children].filter((w) => !w.hidden);
+  return [...panels.children].filter(
+    (w) => !w.hidden && (!historyAt || w.classList.contains("historic")),
+  );
 }
 function arrange() {
   const list = visiblePanels();
@@ -197,6 +201,12 @@ const toolsDialog = byId("panelTools");
 function editPanel(w) {
   const list = visiblePanels().filter((p) => p !== w);
   setText("toolsTitle", w.dataset.label + "の配置");
+  for (const control of toolsDialog.querySelectorAll('[data-axis="w"]')) {
+    control.disabled = matchMedia("(max-width:760px)").matches;
+    control.title = control.disabled
+      ? "狭い画面では全幅表示です"
+      : "横幅を約40pxずつ調整";
+  }
   const target = clear("swapTarget");
   for (const p of list) target.append(new Option(p.dataset.label, p.id));
   byId("swapPanel").disabled = !list.length;
@@ -408,7 +418,7 @@ function telemetry(v) {
   byId("threat").title = "観測範囲内の合計 ・ 距離は壁や高低差を含む直線距離";
   setText(
     "vitalLine",
-    "体力 " + (v.health ?? "—") + " / 20　 満腹 " + (v.food ?? "—") + " / 20",
+    "体力 " + (v.health ?? "—") + " / 20   満腹 " + (v.food ?? "—") + " / 20",
   );
   byId("threat").className = hit || nearest <= 8 ? "metric danger" : "metric";
   setText(

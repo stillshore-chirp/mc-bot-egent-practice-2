@@ -697,17 +697,17 @@ function healthLine() {
   e.hidden = !flags.length;
   setText(
     "interruption",
-    flags.length ? "再取得中 ・ 最終観測　" + flags.join("　／　") : "",
+    flags.length ? "再取得中 ・ 最終観測  " + flags.join("  ／  ") : "",
   );
   setText(
     "freshness",
-    "最終観測　位置 " +
+    "最終観測  位置 " +
       stamp(positionAt) +
-      "　地形 " +
+      "  地形 " +
       stamp(worldTime) +
-      "　履歴 " +
+      "  履歴 " +
       stamp(recordAt) +
-      "　指令 " +
+      "  指令 " +
       stamp(roomAt),
   );
   if (!freshPosition() || !roomFresh()) syncCommands();
@@ -879,6 +879,7 @@ async function refreshClock() {
           historyFailed = !!sample.empty;
           if (!sample.empty) {
             recordAt = sample.at;
+            currentRecord = sample;
             showActivity(sample);
           } else resetActivity("最初の観測待ち");
         }

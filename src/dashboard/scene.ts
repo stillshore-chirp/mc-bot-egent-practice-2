@@ -37,7 +37,7 @@ try {
   if (stored?.length === normalLayers.length && /^[012]+$/.test(stored))
     setLayers(stored);
 } catch {}
-let mapVisible=false;
+let mapVisible=false, tileTimer, tilePending=false;
 const mapObserver=new IntersectionObserver(entries=>{
   const next=entries.at(-1).isIntersecting;
   if(mapVisible===next)return;
@@ -47,6 +47,7 @@ const mapObserver=new IntersectionObserver(entries=>{
   terrain.clear();
   dirty=true;
   setText("coverage","再取得中");
+  if(next&&!tilePending){clearTimeout(tileTimer);void tileLoop();}
 });
 mapObserver.observe(canvas);
 function visible() {
@@ -464,6 +465,8 @@ byId("roof").onclick = () => {
 };
 byId("cut").oninput = resetScene;
 async function tileLoop() {
+  tilePending=true;
+  const cycle=mapCycle;
   try {
     if (!visible() || !live || !online) return;
     const pos = live.position,
@@ -524,7 +527,8 @@ async function tileLoop() {
   } catch {
     setText("coverage", "更新待ち");
   } finally {
-    setTimeout(tileLoop, visible() ? Number(val("tileRate")) : 700);
+    tilePending=false;
+    tileTimer=setTimeout(tileLoop, visible() ? (cycle===mapCycle?Number(val("tileRate")):0) : 700);
   }
 }
 requestAnimationFrame(frame);

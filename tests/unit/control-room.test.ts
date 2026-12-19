@@ -263,9 +263,7 @@ it("gates eligibility, makes recurrence explicit and holds manual operation behi
 it("requires opt-in, exact origin, bearer and JSON and rejects extra authority fields", async () => {
   const { room, operator } = setup();
   const token = randomUUID(),
-    dispatch = vi.fn(async (data: unknown) => {
-      await room.command(data, operator);
-    });
+    dispatch = vi.fn((data: unknown) => room.command(data, operator));
   const server = new DashboardHttpServer({
     host: "127.0.0.1",
     port: 0,

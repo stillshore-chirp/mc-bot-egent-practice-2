@@ -47,7 +47,7 @@ function sparkline(points, results = []) {
     duration = Math.round((latest[0] - points[0][0]) / 1000);
   setText(
     "interval",
-    duration + " 秒　" + (latest[metric] >= 0 ? latest[metric] + " " + unit : "未観測"),
+    duration + " 秒  " + (latest[metric] >= 0 ? latest[metric] + " " + unit : "未観測"),
   );
   const series = points.map((p) => p[metric]);
   const values = series.filter((v) => Number.isFinite(v) && v >= 0);
@@ -157,7 +157,7 @@ function sparkline(points, results = []) {
     setText(
       "chartValue",
       clockLabel(cursor) +
-        "　" +
+        "  " +
         (p[metric] >= 0 ? p[metric] + " " + unit : "未観測") +
         " ・ Enterで再現",
     );
@@ -192,7 +192,7 @@ function diagnostics(record) {
       .map(
         (p) =>
           clockLabel(p[0]) +
-          "　" +
+          "  " +
           (p[metric] >= 0 ? p[metric] + " " + chartUnit(metric, p) : "未観測"),
       )
       .join("\n");
@@ -215,7 +215,10 @@ function diagnostics(record) {
     .reduce((n, p, i) => n + Math.hypot(p[5] - pts[i][5], p[6] - pts[i][6]), 0);
   const net = Math.hypot(pts[0][5] - pts.at(-1)[5], pts[0][6] - pts.at(-1)[6]);
   const progress = pts.at(-1)[11],
-    idleSince = pts.findLast((p) => p[11] !== progress)?.[0] ?? pts[0][0];
+    idleSince = Math.max(
+      pts.at(-1)[12] ?? 0,
+      pts.findLast((p) => p[11] !== progress)?.[0] ?? pts[0][0],
+    );
   const idle = Math.floor((pts.at(-1)[0] - idleSince) / 1000);
   const warnings = [];
   if (moved > 12 && net < moved * 0.18)
@@ -271,7 +274,9 @@ function diagnostics(record) {
   pair(
     list,
     "進捗 / 変化なし",
-    progress < 0 ? "対象外" : progress + " 件 / " + idle + " 秒以上",
+    progress < 0
+      ? "対象外"
+      : progress + " " + chartUnit(11, pts.at(-1)) + " / " + idle + " 秒以上",
   );
   pair(list, "失敗等 / 直近の記録", failures.length + " / " + ev.length + " 件");
   pair(
@@ -381,7 +386,10 @@ function showEvents(r) {
   if (key !== eventKey) {
     eventKey = key;
     const list = byId("eventList"),
-      scroll = list.scrollTop;
+      scroll = list.scrollTop,
+      focusId = list.contains(document.activeElement)
+        ? document.activeElement.dataset.event
+        : null;
     list.replaceChildren();
     for (const e of events) {
       const b = button("", () => {
@@ -400,8 +408,18 @@ function showEvents(r) {
     }
     if (!events.length) list.append(elt("p", "選択範囲に記録がありません", "muted"));
     list.scrollTop = scroll;
+    if (focusId)
+      (
+        [...list.children].find((b) => b.dataset.event === focusId) || byId("eventType")
+      ).focus({ preventScroll: true });
   }
-  if (!tracePinned && events.length && events[0].id !== traceSelection?.id)
+  if (
+    !tracePinned &&
+    events.length &&
+    events[0].id !== traceSelection?.id &&
+    !byId("inspector").contains(document.activeElement) &&
+    !byId("chain").contains(document.activeElement)
+  )
     void inspectEvent(events[0]);
   if (!events.length && !tracePinned && traceSelection) clearTrace();
 }

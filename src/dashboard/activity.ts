@@ -43,7 +43,7 @@ export const activityMarkup = `
     <div id="actBars" role="group" aria-label="直近60秒の操作結果。5秒ごとの棒を選択して再現"></div>
     <div id="actKey"></div>
   </div>
-  <div class="actActions"><button id="recordsLink">判断と実行の記録　→</button><button id="runtimeLink">稼働詳細</button></div>
+  <div class="actActions"><button id="recordsLink">判断と実行の記録  →</button><button id="runtimeLink">稼働詳細</button></div>
   </div>
 </section>`;
 
@@ -480,7 +480,7 @@ function showTaskAmount(s,v){
   }
   box.hidden=!(total>0&&Number.isFinite(count));
   if(box.hidden)return;
-  const text=task+"　"+count+" / "+total+" "+unit+"　"+(count<total?"残り "+(total-count):"数量到達");
+  const text=task+"  "+count+" / "+total+" "+unit+"  "+(count<total?"残り "+(total-count):"数量到達");
   if(box.title===text)return;
   box.title=text;box.replaceChildren(elt("b",text));
   const gauge=elt("div",undefined,"track"),fill=elt("i");

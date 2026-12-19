@@ -291,13 +291,13 @@ function syncDestination() {
     editing = ["add", "delete"].includes(val("pick"));
   const ok =
     canWrite && freshPosition() && roomAt && Date.now() - roomAt <= 5000 && !historyAt;
-  const source = selected ? "選択 " + fmt(selected) + "　" : "";
+  const source = selected ? "選択 " + fmt(selected) + "  " : "";
   setText(
     "targetName",
     editing
       ? "設計のみ ・ " + draft.size + " ブロック"
       : move
-        ? source + "移動 " + fmt(move) + "　注視 " + fmt(look)
+        ? source + "移動 " + fmt(move) + "  注視 " + fmt(look)
         : "3Dまたは地図で選択",
   );
   for (const id of ["go", "look", "go3", "look3"]) {
@@ -313,13 +313,13 @@ function syncDestination() {
   byId("editStatus").hidden = !editing && val("pick") !== "area";
   byId("editStatus").textContent =
     (val("version") ? "v" + val("version") : "下書き") +
-    "　" +
+    "  " +
     label("pick") +
-    "　" +
+    "  " +
     val("block") +
-    "　Y " +
+    "  Y " +
     (val("layer") || "自動") +
-    "　" +
+    "  " +
     draft.size +
     "個 ・ " +
     [val("a"), val("b")].filter(Boolean).join(" → ");
@@ -327,11 +327,10 @@ function syncDestination() {
 function selectCell(c, ghost) {
   const { x, y, z } = c,
     base = { x, y, z };
-  selected = base;
   if (ghost && !["add", "delete"].includes(val("pick"))) {
-    selected = null;
     return hint("設計の重ね表示を外して現地を選択してください");
   }
+  selected = base;
   setText("cursor", fmt(base) + " " + (c.name || c.item));
   const action = val("pick");
   if (action === "add" || action === "delete") {
@@ -405,6 +404,7 @@ byId("when").onchange = () => {
   f.type = s === "at" ? "datetime-local" : "number";
   f.value = "";
   f.placeholder = { game: "tick 0–23999", after: "先行番号" }[s] || "秒数 15以上";
+  refreshOrder();
 };
 function intent() {
   const kind = val("action"),
@@ -1010,7 +1010,7 @@ function messages() {
         b.disabled = !!historyAt || !canWrite;
       });
       if (questions.includes(m))
-        copy.prepend(elt("strong", "要回答　" + topics[m.topic]));
+        copy.prepend(elt("strong", "要回答  " + topics[m.topic]));
       inbox.append(copy);
     }
   }

@@ -99,7 +99,7 @@ export interface DashboardHttpServerOptions {
     { recorder: Recorder; status: () => unknown } | undefined;
   readonly control?: {
     read(since: number, version: number): unknown;
-    send(input: unknown): Promise<void | { jobId: number }>;
+    send(input: unknown): Promise<undefined | { jobId: number }>;
   };
   readonly getSnapshot: (
     query: string,
