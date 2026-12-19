@@ -1231,6 +1231,47 @@ export class CompanionRuntime {
     return block.dimension === dimension && block.entityId === entityId;
   }
 
+  async #closeIndoorDoor(
+    view: PlayerBodyObservation,
+    generation: number,
+  ): Promise<boolean> {
+    if (
+      !this.#body.indoorDoor ||
+      !this.#isBodyDispatchAllowed(generation) ||
+      !isSafeForEquipmentUpkeep(view) ||
+      view.self.inWater ||
+      view.self.mountedEntityId !== null ||
+      view.window ||
+      this.#runnablePendingOwnerRequest() ||
+      this.#waterRecoveryTrigger ||
+      this.#pendingWake ||
+      this.#activeBody ||
+      this.#room?.idle ||
+      this.#store.snapshot().plan
+    )
+      return false;
+    const door = this.#body.indoorDoor(
+      (position) =>
+        this.#isBodyDispatchAllowed(generation) &&
+        (!this.#room ||
+          (this.#room.mode === "auto" &&
+            this.#room.permits(
+              { kind: "use", target: { kind: "block", position } },
+              view.dimension,
+            ))),
+    );
+    if (!door) return false;
+    await this.#executeLocalAction(
+      { kind: "use", target: { kind: "block", position: door.position } },
+      "対象の開閉状態が閉に変化したことを確認",
+      generation,
+      "屋内の戸締まり",
+      view,
+      { closeDoor: door },
+    );
+    return true;
+  }
+
   async #checkMaintenance(): Promise<void> {
     if (this.#room && this.#started && !this.#disposed && !this.#isStopped()) {
       try {
@@ -1307,6 +1348,7 @@ export class CompanionRuntime {
         observation = food.observation ?? observation;
         if (this.#hasActiveBodyRun() || this.#store.snapshot().plan !== null)
           return;
+        if (await this.#closeIndoorDoor(observation, generation)) return;
         await this.#runEquipmentUpkeep(observation, generation, false, false);
       } finally {
         this.#maintenanceActionInFlight = false;
@@ -1617,6 +1659,18 @@ export class CompanionRuntime {
           });
           return;
         }
+      }
+      if (
+        automaticEquipmentEligible &&
+        (await this.#closeIndoorDoor(observation, generation))
+      ) {
+        if (this.#isBodyDispatchAllowed(generation))
+          this.#setWakeTimer(
+            1250,
+            { reason: "recheck after securing entrance" },
+            true,
+          );
+        return;
       }
       if (
         automaticEquipmentEligible &&
@@ -2299,6 +2353,12 @@ export class CompanionRuntime {
     // An owner can adopt the current project during an operation.
     if (!work.owner && this.#store.work()?.owner) work.owner = true;
     this.#store.saveWork(work, { plan: null, goal: goalFor(work) });
+    // The move is finished and its outcome recorded. Never close a door
+    // underneath the pathfinder or count the closure as work progress.
+    if (op.kind === "move_to" && result.confirmed && result.observation) {
+      await this.#closeIndoorDoor(result.observation, generation);
+      if (!this.#isBodyDispatchAllowed(generation)) return;
+    }
     this.#setWakeTimer(
       result.confirmed ? (op.kind === "dig" ? 1000 : 180) : 1200,
       { reason: "continue fieldwork" },
@@ -3714,7 +3774,9 @@ export class CompanionRuntime {
         startedAt,
         controller,
         promise:
-          (this.#room?.active || this.#store.work()?.status === "active") &&
+          (checks?.closeDoor ||
+            this.#room?.active ||
+            this.#store.work()?.status === "active") &&
           !damageReflex
             ? checks
               ? this.#body.execute(operation, controller.signal, true, checks)

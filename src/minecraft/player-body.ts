@@ -41,6 +41,7 @@ import {
   queryPlayerKnowledge,
   type PlayerKnowledge,
 } from "./player-body-knowledge.js";
+import { IndoorDoors, type DoorClosure } from "./indoor-doors.js";
 import { openPassage } from "./door-passage.js";
 import { isHandOperableDoor } from "./navigation-movements.js";
 
@@ -469,6 +470,7 @@ export interface FieldActionChecks {
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
+  readonly closeDoor?: DoorClosure;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
 }
 
@@ -477,6 +479,9 @@ export interface PlayerBody {
   trackContact?(entityId: number): () => boolean;
   recentDamageFrom?(entityId: number): boolean;
   worksite?(): Worksite;
+  indoorDoor?(
+    permit: (position: BodyBlockCoordinates) => boolean,
+  ): DoorClosure | undefined;
   hasRepeatedDamageFrom?(entityId: number): boolean;
   observe(
     options?: PlayerBodyObservationOptions,
@@ -1794,6 +1799,8 @@ function operationEvidence(
           observed?.stateId === update.stateId;
         const openedWindow =
           after.window !== null && before.window?.id !== after.window.id;
+        if (active.checks?.closeDoor)
+          return blockChanged && active.checks.closeDoor.closed(bot);
         return blockChanged || openedWindow;
       }
       if (operation.target.kind === "item") {
@@ -2020,6 +2027,7 @@ function captureServerBlockUpdates(
 
 export class MineflayerPlayerBody implements PlayerBody {
   private readonly water = new WaterRecovery();
+  private doors = new IndoorDoors();
   private waterEnabled = false;
   private active: ActiveOperation | undefined;
   private lifeGeneration = 0;
@@ -2083,6 +2091,13 @@ export class MineflayerPlayerBody implements PlayerBody {
   /** @internal MineflayerClient uses this to keep lifecycle events across reconnects. */
   public attach(bot: Bot): void {
     this.bindBot(bot);
+  }
+
+  public indoorDoor(permit: (position: BodyBlockCoordinates) => boolean) {
+    if (this.active || this.water.active || this.isUsingItem()) return;
+    const bot = this.getBot();
+    this.bindBot(bot);
+    return this.doors.next(bot, permit);
   }
 
   public worksite(): Worksite {
@@ -2518,12 +2533,21 @@ export class MineflayerPlayerBody implements PlayerBody {
           operation.target.kind === "block" &&
           active.targetBlockStateIdBefore !== undefined &&
           blockEvidence !== undefined
-        )
-          await blockEvidence.waitForTargetStateChange(
+        ) {
+          const changed = await blockEvidence.waitForTargetStateChange(
             active.targetBlockStateIdBefore,
             controller.signal,
             useBlockUpdateGraceMs,
           );
+          // Door halves can arrive in separate packets. Wait for the second
+          // half without sending another toggle or relaxing server evidence.
+          const door = active.checks?.closeDoor;
+          if (changed && door) {
+            const until = Date.now() + useBlockUpdateGraceMs;
+            while (!door.closed(bot) && Date.now() < until)
+              await waitTicks(1, controller.signal);
+          }
+        }
       }
     } catch (error) {
       commandError = error;
@@ -3444,8 +3468,29 @@ export class MineflayerPlayerBody implements PlayerBody {
           return;
         }
         if (operation.target.kind === "block") {
-          const block = requireReachableBlock(bot, operation.target.position);
-          await activateBlockCancellable(bot, block, signal);
+          const door = active.checks?.closeDoor;
+          const block = requireReachableBlock(
+            bot,
+            operation.target.position,
+            !door,
+          );
+          if (door) {
+            // The entrance may now be behind us. Turn towards the observed
+            // block, then revalidate line of sight and state before toggling.
+            if (
+              blockKey(door.position) !== blockKey(block.position) ||
+              !door.canClose(bot)
+            )
+              throw Error("Entrance is no longer safe to close");
+            await activateBlockCancellable(
+              bot,
+              block,
+              signal,
+              undefined,
+              1,
+              () => door.canClose(bot),
+            );
+          } else await activateBlockCancellable(bot, block, signal);
           return;
         }
         const entity = requireVisibleEntity(
@@ -4263,6 +4308,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     this.pendingBotDeath = undefined;
     this.deathAwaitingRespawn = undefined;
     this.boundBot = bot;
+    this.doors = new IndoorDoors();
     this.boundBotEnded = false;
     this.botLifeDead = !Number.isFinite(bot.health) || bot.health <= 0;
     this.lifeGeneration += 1;

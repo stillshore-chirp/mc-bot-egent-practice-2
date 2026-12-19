@@ -24,6 +24,7 @@ import type {
   PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
 import { CompanionStore } from "../../src/player/store.js";
+import { verifyIndoorDoors, type DoorEvidence } from "./indoor-doors.js";
 import { verifyRoom, type RoomEvidence } from "./room-trial.js";
 import { CompanionRuntime } from "../../src/player/runtime.js";
 
@@ -75,6 +76,7 @@ const logFileName = "server-private.log";
 
 interface SmokeEvidence {
   room?: RoomEvidence;
+  doors?: DoorEvidence;
   traversals?: Traversal[];
   mob?: MobEvidence;
   journey?: JourneyEvidence;
@@ -246,8 +248,8 @@ async function runScenario(
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
       actions:
-        scenario === "room"
-          ? ["room"]
+        scenario === "room" || scenario === "doors"
+          ? [scenario]
           : isMob(scenario) || isAmplified(scenario)
             ? [scenario]
             : scenario === "route-fixtures"
@@ -289,9 +291,15 @@ async function executeSmoke(
     ((!isJourney(scenario) &&
       !isMob(scenario) &&
       !isAmplified(scenario) &&
-      !["tank", "shore", "edge", "chest", "route-fixtures", "room"].includes(
-        scenario,
-      )) ||
+      ![
+        "tank",
+        "shore",
+        "edge",
+        "chest",
+        "route-fixtures",
+        "room",
+        "doors",
+      ].includes(scenario)) ||
       ((isJourney(scenario) || isMob(scenario) || isAmplified(scenario)) &&
         (process.env.COMPANION_SMOKE_RESTART === "1" ||
           process.env.COMPANION_SMOKE_BIRCH === "1")) ||
@@ -541,6 +549,26 @@ async function executeSmoke(
   }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (scenario === "doors") {
+    const store = CompanionStore.open(":memory:", { ownerUsername });
+    const runtime = offlineRuntime(body, ownerUsername, store);
+    state.evidence.doors = { stage: "fixture", uses: 0, confirmed: 0 };
+    try {
+      await verifyIndoorDoors(
+        client,
+        body,
+        rcon,
+        botName,
+        runtime,
+        store,
+        state.evidence.doors,
+      );
+    } finally {
+      await runtime.shutdown();
+      store.close();
+    }
+    return;
+  }
   if (scenario === "room") {
     state.evidence.room = { stage: "start", errors: 0, live: 0, tiles: 0 };
     await verifyRoom(

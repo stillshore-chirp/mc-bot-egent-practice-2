@@ -1,3 +1,4 @@
+import { IndoorDoors } from "../../src/minecraft/indoor-doors.js";
 import { passage, openPassage } from "../../src/minecraft/door-passage.js";
 import { createRequire } from "node:module";
 import type { Bot } from "mineflayer";
@@ -528,5 +529,190 @@ describe("powered passage", () => {
       await expect(attempt).rejects.toThrow();
       expect(activated).toBe(false);
     }
+  });
+});
+
+describe("indoor door upkeep", () => {
+  const p = new Vec3(0, 64, -2);
+  const allow = () => true;
+  function room() {
+    const blocks = new Map<string, Block>();
+    const put = (
+      at: Vec3,
+      name: string,
+      props: Record<string, string | boolean> = {},
+    ) => {
+      const b = blockFactory.fromProperties(name, props, 0);
+      b.position = at;
+      blocks.set(blockKey(at), b);
+    };
+    const pair = (name = "oak_door", open = true, powered = false) => {
+      for (const half of ["upper", "lower"] as const) {
+        const at = p.offset(0, half === "lower" ? 0 : 1, 0);
+        blocks.set(
+          blockKey(at),
+          makeDoorBlock(name, half, at, { open, powered }),
+        );
+      }
+    };
+    const roof = new Vec3(0, 67, 0);
+    for (const at of [
+      roof,
+      new Vec3(-3, 65, 0),
+      new Vec3(3, 65, 0),
+      new Vec3(0, 65, 3),
+    ])
+      put(at, "stone");
+    pair();
+    const entities: Record<number, unknown> = {};
+    const entity = {
+      position: new Vec3(0.5, 64, 0.5),
+      onGround: true,
+      isValid: true,
+      height: 1.8,
+      width: 0.6,
+      type: "player",
+    };
+    const raw = {
+      entity,
+      entities,
+      health: 20,
+      game: { dimension: "overworld" },
+      heldItem: null as { name: string } | null,
+      blockAt: (pos: Vec3) =>
+        blocks.get(blockKey(pos)) ?? blockFactory.fromProperties("air", {}, 0),
+      getControlState: () => false,
+      pathfinder: { isMoving: () => false },
+      canSeeBlock: () => true,
+    };
+    const bot = raw as unknown as Bot;
+    const next = () => new IndoorDoors().next(bot, allow);
+    return { bot, raw, entities, pair, put, roof, next };
+  }
+  it("requires both halves closed and consistent, throttles a reopening and permits another door", () => {
+    const { bot, pair, put, raw, next } = room();
+    const doors = new IndoorDoors();
+    pair("waxed_copper_door");
+    const door = doors.next(bot, allow, 100);
+    expect(door?.canClose(bot)).toBe(true);
+    expect(door?.closed(bot)).toBe(false);
+    raw.heldItem = { name: "iron_axe" };
+    expect(door?.canClose(bot)).toBe(false);
+    raw.heldItem = { name: "honeycomb" };
+    expect(next()).toBeUndefined();
+    raw.heldItem = null;
+    put(p, "waxed_copper_door", {
+      half: "lower",
+      open: false,
+      powered: false,
+      hinge: "left",
+      facing: "north",
+    });
+    expect(door?.canClose(bot)).toBe(false);
+    expect(door?.closed(bot)).toBe(false);
+    pair("waxed_copper_door", false);
+    expect(door?.closed(bot)).toBe(true);
+    pair("waxed_copper_door");
+    expect(doors.next(bot, allow, 2000)).toBeUndefined();
+    const other = new Vec3(2, 64, 0);
+    put(other, "oak_fence_gate", {
+      open: true,
+      powered: false,
+      facing: "east",
+      in_wall: false,
+    });
+    expect(doors.next(bot, allow, 3000)?.position).toEqual({
+      x: 2,
+      y: 64,
+      z: 0,
+    });
+    expect(doors.next(bot, allow, 31000)?.position).toEqual({
+      x: 0,
+      y: 64,
+      z: -2,
+    });
+  });
+  it("checks protection, occupants, movement and line of sight again just before use", () => {
+    const { raw, entities, bot, next } = room();
+    let permitted = true;
+    const permit = (at: { y: number }) => permitted || at.y === 64;
+    const door = new IndoorDoors().next(bot, permit);
+    expect(door?.canClose(bot)).toBe(true);
+    permitted = false;
+    expect(new IndoorDoors().next(bot, permit)).toBeUndefined();
+    expect(door?.canClose(bot)).toBe(false);
+    permitted = true;
+    entities[1] = { ...raw.entity, position: p.offset(0.5, 0, -0.5) };
+    expect(next()).toBeUndefined();
+    expect(door?.canClose(bot)).toBe(false);
+    delete entities[1];
+    raw.entity.position = p.offset(0.5, 0, 0.5);
+    expect(next()).toBeUndefined();
+    raw.entity.position = new Vec3(0.5, 64, 0.5);
+    raw.pathfinder.isMoving = () => true;
+    expect(door?.canClose(bot)).toBe(false);
+    raw.pathfinder.isMoving = () => false;
+    raw.canSeeBlock = () => false;
+    expect(door?.canClose(bot)).toBe(false);
+    expect(next()).toBeUndefined();
+  });
+  it("ignores outdoors, leaf cover, partial doors, mismatches, closed and redstone doors", () => {
+    const { pair, put, next, roof } = room();
+    pair("iron_door");
+    expect(next()).toBeUndefined();
+    pair("oak_door", true, true);
+    expect(next()).toBeUndefined();
+    pair("oak_door", false);
+    expect(next()).toBeUndefined();
+    pair();
+    put(p.offset(0, 1, 0), "oak_door", {
+      half: "upper",
+      open: true,
+      powered: false,
+      hinge: "right",
+      facing: "north",
+    });
+    expect(next()).toBeUndefined();
+    put(p.offset(0, 1, 0), "air");
+    expect(next()).toBeUndefined();
+    pair();
+    put(roof, "oak_leaves", {
+      persistent: true,
+      distance: "1",
+      waterlogged: false,
+    });
+    expect(next()).toBeUndefined();
+    put(roof, "air");
+    expect(next()).toBeUndefined();
+  });
+  it("distinguishes ladder hatches from trim, iron and waterlogged trapdoors", () => {
+    const { put, pair, next, bot } = room();
+    pair("oak_door", false);
+    const hatch = p.offset(0, -1, 0);
+    const props = {
+      open: true,
+      powered: false,
+      waterlogged: false,
+      half: "top",
+      facing: "north",
+    };
+    put(hatch, "oak_trapdoor", props);
+    expect(next()).toBeUndefined();
+    put(hatch.offset(0, -1, 0), "ladder", {
+      facing: "east",
+      waterlogged: false,
+    });
+    expect(next()?.position).toEqual({ x: 0, y: 63, z: -2 });
+    const candidate = next();
+    put(hatch.offset(0, -1, 0), "air");
+    expect(candidate?.canClose(bot)).toBe(false);
+    put(hatch.offset(0, -1, 0), "ladder", {
+      facing: "east",
+      waterlogged: false,
+    });
+    put(hatch, "iron_trapdoor", props);
+    expect(next()).toBeUndefined();
+    put(hatch, "oak_trapdoor", { ...props, waterlogged: true });
+    expect(next()).toBeUndefined();
   });
 });
