@@ -105,8 +105,9 @@ it("rejects stale coordinates, storage failures and dispatch after durable stop"
   expect(operator.interrupted).not.toHaveBeenCalled();
   expect(room.ready()).toBeUndefined();
   expect(state().zones).toHaveLength(0);
-  await add({ kind: "move", target });
+  const receipt = await add({ kind: "move", target });
   const job = room.ready();
+  expect(receipt?.jobId).toEqual(job?.id);
   if (!job) throw Error();
   await send({ op: "stop" });
   expect(room.ready()).toBeUndefined();

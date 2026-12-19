@@ -1,3 +1,4 @@
+import { deckStyle } from "./deck.js";
 import { activity, activityStyle } from "./activity.js";
 import { npcLabels } from "./npc.js";
 import { watchStyle } from "./observatory.js";
@@ -160,6 +161,7 @@ export function renderDashboardPage(
         .independent span { display: block; margin: 0; }
         .brand { align-items: flex-start; }
       }
+      ${deckStyle}
     </style>
   </head>
   <body>
@@ -170,6 +172,11 @@ export function renderDashboardPage(
           <h1>統合制御室 <small hidden>コンパニオン運用状況</small></h1>
           <p class="independent">Minecraftの非公式ツールです。Mojang・Microsoftの承認や提携はありません。<span>制作・運営 mc-bot-egent-practice-2</span></p>
         </div>
+      </div>
+      <div id="navSlot"></div>
+      <div id="commands">
+        <button id="alerts">通知 0</button><button id="layout" aria-expanded="false">表示設定</button>
+        <button id="pause" data-control>一時停止</button><button class="emergency" id="stop" data-control>■ 永続停止</button>
       </div>
       <div class="header-actions">
         <time class="updated" id="updated-at">更新待ち</time>
@@ -183,6 +190,7 @@ export function renderDashboardPage(
       </section>
       <section id="dashboard" hidden>
         ${consoleMarkup}
+        <details id="runtimeDetail"><summary>稼働状態・直近の結果・LLM利用・記憶を確認</summary>
         <div class="overview">
           <div>
             <h2>現在の稼働状態</h2>
@@ -243,7 +251,7 @@ export function renderDashboardPage(
             <p id="memory-empty" class="empty">一致する有効な記憶はありません。</p>
           </section>
         </div>
-      </section>
+      </details></section>
       <p id="page-notice" class="notice" role="status" aria-live="polite"></p>
     </main>
     <script nonce="__NONCE__">
@@ -263,7 +271,8 @@ export function renderDashboardPage(
         let hasSnapshot = false;
 
         const setText = (id, value) => {
-          byId(id).innerText = value === null || value === undefined || value === "" ? "—" : String(value);
+          const el=byId(id), text=value === null || value === undefined || value === "" ? "—" : String(value);
+          if(el.textContent!==text)el.innerText=text;
         };
         const formatCount = (value) => value === null || value === undefined ? "未報告" : Number(value).toLocaleString("ja-JP");
         const formatTime = (value) => {

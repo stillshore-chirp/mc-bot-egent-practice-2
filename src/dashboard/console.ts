@@ -116,11 +116,10 @@ export const consoleMarkup = `
 <div id="console">
  <div id="bar">
   <b id="signal">○ 接続待ち</b><span id="clock" class="metric"></span><span class="metric" id="threat"></span><span id="current" class="metric"></span><span id="budget"></span><span class="spacer"></span>
-  <button id="alerts">通知 0</button><button id="layout">表示設定</button>
-  <button id="pause" data-control>一時停止</button><button class="emergency" id="stop" data-control>■ 永続停止</button>
+  <span id="vitalLine"></span><button id="statusLink">稼働詳細</button><button id="filmToggle" aria-expanded="false">時刻・再生</button>
  </div>
  <div id="tray" hidden>
-  <div class="muted widthHelp">右端をドラッグして幅を調整 ・ ダブルクリックでその行の幅を戻す ・ 見出しをドラッグして並べ替え</div>
+  <div class="muted widthHelp">見出しをドラッグして入れ替え　／　右端で幅、右下で高さを調整　／　••• でも入れ替え・寸法変更　／　以前の配置は「一覧」</div>
   <div id="widgets" class="line"></div>
   <div class="line">
    <label>半径<select id="radius"><option>48</option><option selected>96</option><option>144</option><option>192</option></select></label>
@@ -128,14 +127,20 @@ export const consoleMarkup = `
    <label>位置更新<select id="hz"><option>2</option><option selected>10</option><option>20</option></select>Hz</label>
    <label>地形更新<select id="tileRate"><option value="250">省電力</option><option value="80" selected>標準</option><option value="32">高速</option></select></label>
    ${cameraSettings}
-   <button id="sound">通知音 オフ</button><button id="resetLayout">配置を戻す</button>
+   <button id="sound">通知音 オフ</button><button id="freeLayout">自由配置に展開</button><button id="resetLayout">この画面を初期化</button><button id="undoLayout">配置を元に戻す</button>
   </div>
  </div>
  ${deskMarkup}
- ${activityMarkup}
+ <dialog id="panelTools" aria-labelledby="toolsTitle">
+  <form method="dialog"><h2 id="toolsTitle"></h2><button aria-label="閉じる">×</button></form>
+  <div class="line"><select id="swapTarget" aria-label="入れ替え先"></select><button id="swapPanel" class="primary">入れ替え</button></div>
+  <div class="line"><button data-axis="w" data-delta="-40">幅 −</button><button data-axis="w" data-delta="40">幅 ＋</button><button data-axis="h" data-delta="-40">高さ −</button><button data-axis="h" data-delta="40">高さ ＋</button></div>
+  <div class="line"><output id="panelSize"></output><button id="autoSize">標準寸法</button></div>
+ </dialog>
  <div id="hint" role="status"></div>
  <div id="panels">
   ${watchMarkup}
+  ${activityMarkup}
   <section id="scene" class="widget wide tall" data-label="周辺地形">
    <div class="content">
     <div class="line"><select id="camera" aria-label="カメラ"><option value="follow">追従</option><option value="free">自由</option><option value="top">真上</option></select>

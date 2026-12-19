@@ -17,13 +17,14 @@ const terraces = [
 
 // The snapshot used by read-only viewers has no private plan details or replay.
 export const activityMarkup = `
-<section id="activity" aria-label="行動と進み具合">
+<section id="activity" class="widget historic" data-label="行動と目標" aria-label="行動と進み具合">
+  <div class="missionBody">
   <div class="nowBlock">
     <div class="strata" aria-hidden="true">${terraces.map(() => "<i></i>").join("")}</div>
     <div class="actLine"><span id="nowLabel">今していること</span><span id="nowTime"></span></div>
     <div id="nowVerb" role="status">観測待ち</div>
     <div id="nowTarget" class="clip"></div>
-    <div id="nowLast" class="clip"></div>
+    <div id="nowLast" class="clip"></div><div id="taskAmount" hidden></div>
   </div>
   <div class="goalBlock">
     <div class="actGoals">
@@ -42,12 +43,14 @@ export const activityMarkup = `
     <div id="actBars" role="group" aria-label="直近60秒の操作結果。5秒ごとの棒を選択して再現"></div>
     <div id="actKey"></div>
   </div>
+  <div class="actActions"><button id="recordsLink">判断と実行の記録　→</button><button id="runtimeLink">稼働詳細</button></div>
+  </div>
 </section>`;
 
 export const activityStyle = `
 #current{max-width:min(100%,420px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#activity{display:grid;grid-template-columns:1.05fr 2fr 1.1fr;gap:1px;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:10px;background:var(--line);font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45}
-#activity>div{padding:10px 14px;min-width:0;background:var(--surface);display:flex;flex-direction:column;gap:4px;justify-content:space-between}
+#activity{overflow:hidden;resize:vertical;font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45}
+#activity .missionBody>div{padding:10px 14px;min-width:0;background:var(--surface);display:flex;flex-direction:column;gap:4px;justify-content:space-between}
 #activity .nowBlock{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 94% 55%,#7442bd,transparent 63%),linear-gradient(110deg,#32205e,#48238f);box-shadow:inset 3px 0 #b593ff;text-shadow:0 1px 3px #1e083e}
 .nowBlock .strata{position:absolute;z-index:-1;pointer-events:none;bottom:0;right:0;width:39%;aspect-ratio:172/124;max-height:100%;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 62%);opacity:.75}
 .strata i{position:absolute;width:25.58%;height:50%;clip-path:polygon(50% 0,100% 19.35%,100% 80.65%,50% 100%,0 80.65%,0 19.35%);background:linear-gradient(90deg,#7140c8 49%,#a47beb 50%,#351774 51%)}
@@ -99,7 +102,7 @@ ${terraces.map(([x, y], i) => `.strata i:nth-child(${i + 1}){left:${((x - 22) * 
 #dashboard.past #activity .nowBlock span{color:#ffd093}
 #dashboard.detached #activity,#dashboard.past #current{display:none}
 @media(max-width:1140px){#activity{grid-template-columns:1fr 1fr}#activity .goalBlock{grid-area:2/1/3/3}}
-@media(max-width:620px){#activity{display:flex;flex-direction:column}#activity>div{padding:9px 11px}#activity .actGoals{gap:5px}#actGoal,#actPhase{font-size:13px}#activity .actGoals>div>.clip,#activity #nowTarget,#activity #nowLast{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:620px){#activity{display:flex;flex-direction:column}#activity .missionBody>div{padding:9px 11px}#activity .actGoals{gap:5px}#actGoal,#actPhase{font-size:13px}#activity .actGoals>div>.clip,#activity #nowTarget,#activity #nowLast{white-space:normal;overflow-wrap:anywhere}
 #activity:not(.expanded) .clip:not(span){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}#actSteps{flex-wrap:wrap}#activity #actReason,#activity #actNext{white-space:normal;overflow-wrap:anywhere}}
 `;
 

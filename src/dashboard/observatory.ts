@@ -93,7 +93,7 @@ ${layers.map(([name]) => `<label>${name}<select aria-label="${name}"><option val
 <p>半透明のブロックは選択できます。奥を選ぶときは非表示にしてください。移動時の障害物は残ります。</p>
 <button id="resetLayers">すべて通常に戻す</button>
 </div>
-<div id="desk" aria-label="表示モード"><span class="modeLabel">WORKSPACE</span></div>
+<div id="desk" aria-label="表示モード"></div>
 <div id="film">
  <span class="caption">TIMELINE</span><button id="returnLive">● LIVE</button>
  <span id="positionTime">接続待ち</span><span id="filmMessage" class="filmHint"></span>
@@ -108,7 +108,7 @@ ${layers.map(([name]) => `<label>${name}<select aria-label="${name}"><option val
  <select id="aimMode" aria-label="3D操作"><option value="point">地点選択</option><option value="area">範囲 A → B</option><option value="route">巡回点</option><option value="add">ブロック追加</option><option value="delete">ブロック削除</option></select>
  <span id="targetName" class="muted">3Dまたは地図で選択</span>
  <button id="go3" data-control>割込移動</button><button id="look3" data-control>割込注視</button>
- <button id="orders3">作業指示へ</button><span class="spacer"></span>
+ <button id="orders3" class="primary">作業指示</button><span class="spacer"></span>
  <button id="takeover" data-control>直接操縦</button>
  <div id="pilotPad" hidden><button data-move="left">←</button><button data-move="forward">↑</button><button data-move="back">↓</button><button data-move="right">→</button><button data-move="jump">跳</button><button id="releasePilot" data-control>操縦終了</button></div>
 </div>`;
@@ -126,7 +126,7 @@ function viewport(id: string, title: string, mode: string, wide = false) {
        `<option value="${v}"${v === mode ? " selected" : ""}>${n}</option>`,
    )
    .join("")}</select>
- <button class="center3">追従に戻す</button><button class="cut3" title="足元から2段目までを表示">屋内</button><button class="hud3" title="手元と所持品の表示切替" aria-pressed="true">手元 ON</button>${layerButton}
+ <button class="center3">追従に戻す</button><button class="cut3" title="足元から2段目までを表示">屋内断面</button><button class="hud3" title="手元と所持品の表示切替" aria-pressed="true">手元 ON</button>${layerButton}
  <span class="spacer"></span><button class="pop3" title="独立した閲覧ウィンドウで開く">別窓 ↗</button></div>
  <div class="viewport"><canvas aria-label="${title}の3D空間"></canvas><canvas aria-label="${title}の対象選択と経路"></canvas><span class="camBadge"></span><span class="camReadout">地形を取得中</span></div>
  <div class="camStatus"></div></section>`;
@@ -137,8 +137,8 @@ export const watchMarkup =
   viewport("eyeCam", "観測カメラ", "eye") +
   `
 <section id="watchStats" class="widget historic tall" data-label="観測値と推移">
-<div class="content"><div class="line"><select id="metric" aria-label="グラフ"><option value="1">体力</option><option value="2">満腹度</option><option value="3">酸素</option><option value="4">速度</option><option value="7">敵対数</option><option value="8">通信遅延</option><option value="9">LLM呼び出し</option><option value="10">所持数</option><option value="11">作業進捗</option></select><span class="muted" id="interval"></span></div>
-<canvas id="trendChart" aria-label="直近の観測推移"></canvas><div id="issues"></div><div id="observed"></div></div>
+<div class="content"><div class="line"><select id="metric" aria-label="グラフ"><option value="1">体力</option><option value="2">満腹度</option><option value="3">酸素</option><option value="4" selected>水平速度</option><option value="7">敵対数</option><option value="8">通信遅延</option><option value="9">LLM呼び出し</option><option value="10">所持数</option><option value="11">作業進捗</option></select><span class="muted" id="interval"></span></div>
+<canvas id="trendChart" tabindex="0" aria-label="直近の観測推移"></canvas><div id="issues"></div><div id="observed"></div></div>
 </section>
 <section id="chronicle" class="widget historic tall" data-label="行動タイムライン">
 <div class="content stack"><div class="line"><select id="eventType" aria-label="記録の種類"><option value="">すべて</option><option>LLM</option><option>指令</option><option>操作</option><option>結果</option><option>照合</option><option>世界</option><option>記憶</option><option>実行系</option><option>自律</option></select><button id="backEvent">前の事象</button><button id="nextEvent">次の事象</button></div><div id="eventList" class="scroll"></div></div>

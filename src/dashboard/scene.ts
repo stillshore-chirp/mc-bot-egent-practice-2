@@ -37,9 +37,21 @@ try {
   if (stored?.length === normalLayers.length && /^[012]+$/.test(stored))
     setLayers(stored);
 } catch {}
+let mapVisible=false;
+const mapObserver=new IntersectionObserver(entries=>{
+  const next=entries.at(-1).isIntersecting;
+  if(mapVisible===next)return;
+  mapVisible=next;
+  mapCycle++;
+  targets.length=0;
+  terrain.clear();
+  dirty=true;
+  setText("coverage","再取得中");
+});
+mapObserver.observe(canvas);
 function visible() {
   return (
-    !historyAt &&
+    mapVisible && !historyAt &&
     !popup &&
     !document.hidden &&
     !dashboard.hidden &&
@@ -421,7 +433,7 @@ canvas.addEventListener("pointerup", (e) => {
   pan = null;
   if (!click) return;
   const t = cellAt(e);
-  if (!t || !online || t.p.old)
+  if (!visible() || !terrain.size || !t || !freshPosition() || t.p.old)
     return hint("最新の観測がある場所を選択してください");
   selectCell(t.p, t.ghost);
 });

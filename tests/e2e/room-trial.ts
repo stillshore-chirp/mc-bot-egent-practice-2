@@ -7,7 +7,7 @@ import { Recorder } from "../../src/dashboard/recorder.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { verifyRoomViews } from "./room-views.js";
-import { verifyPanelWidths } from "./room-layout.js";
+import { verifyPanelWidths, verifySpectator } from "./room-layout.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
 import { createDashboardSnapshot } from "../../src/app/application.js";
@@ -254,8 +254,12 @@ export async function verifyRoom(
     await page.goto(root);
     await page.waitForSelector("#dashboard:visible");
     if (await page.locator("#token-input").count()) throw Error();
+    e.stage = "spectator";
+    await verifySpectator(page);
+    await page.locator("#canvas").scrollIntoViewIfNeeded();
     e.stage = "live";
     await until(() => e.tiles >= 5 && e.live > 2);
+    await page.evaluate(() => window.scrollTo(0, 0));
     e.stage = "cameras";
     const initialFrame = performance.now();
     await page.waitForFunction(() =>
@@ -396,6 +400,7 @@ export async function verifyRoom(
     await page.click("#mark");
     await until(() => state().zones.length === 1);
     e.stage = "design";
+    await page.selectOption("#aimMode", "area");
     await page.fill("#a", "0,70,2");
     await page.fill("#b", "1,70,2");
     await page.fill("#project", "作業床");
@@ -504,7 +509,10 @@ export async function verifyRoom(
     await page.click("#chatToggle");
     await until(() => state().versions.length === 2);
     await page.click("#alerts");
-    await page.getByRole("button", { name: "承認", exact: true }).waitFor();
+    await page
+      .locator("#messages")
+      .getByRole("button", { name: "承認", exact: true })
+      .waitFor();
     e.proposalHeld = state().jobs.length === 2;
     if (!e.proposalHeld) throw Error();
     await page.selectOption("#when", "stock");
@@ -551,6 +559,9 @@ export async function verifyRoom(
     await page.click("#stop");
     await until(() => store.snapshot().stopped);
     e.stage = "map";
+    await page.selectOption("#aimMode", "point");
+    await page.locator("#canvas").scrollIntoViewIfNeeded();
+    await until(() => e.tiles > tiles + 3);
     await page.selectOption("#camera", "top");
     await delay(400);
     const box = await page.locator("#canvas").boundingBox();
@@ -778,6 +789,7 @@ export async function verifyRoom(
     await second.goto(root);
     await second.waitForSelector("#dashboard:visible");
     if (await second.locator("#token-input").count()) throw Error();
+    await second.locator("#desk").getByRole("button", { name: "分析" }).click();
     await second.waitForSelector("#eventList button");
     const modes = [
       ["観戦", "#eyeCam"],

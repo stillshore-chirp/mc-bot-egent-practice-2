@@ -19,18 +19,17 @@ let currentRecord = null,
 const presets = {
   観戦: [
     "mainCam",
+    "activity",
     "overviewCam",
     "eyeCam",
     "watchStats",
-    "chronicle",
-    "inspectPanel",
   ],
   指令: [
     "scene",
-    "mainCam",
     "orders",
     "mission",
     "manual",
+    "mainCam",
     "chat",
     "vitals",
     "journal",
@@ -58,6 +57,7 @@ const presets = {
     "vitals",
   ],
   分析: [
+    "activity",
     "watchStats",
     "chronicle",
     "inspectPanel",
@@ -89,16 +89,18 @@ function chooseMode(name) {
     seek(Math.max(currentRecord.first, currentRecord.last - 30000));
     return;
   }
-  for (const w of initial) w.hidden = !ids.includes(w.id);
-  for (const id of ids) panels.append(byId(id));
-  for (const b of byId("desk").querySelectorAll("button"))
-    b.classList.toggle("selected", b.textContent === name);
-  layoutMenu();
-  dirty = true;
+  if(historyAt)seek(0);
+  restoreLayout(name,layouts.get(name));
+  if(currentRecord)diagnostics(currentRecord);
   saveLayout();
 }
 for (const name of Object.keys(presets))
   byId("desk").append(button(name, () => chooseMode(name)));
+if(!popup){
+  const start=Object.hasOwn(presets,saved?.workspace)&&saved.workspace!=="リプレイ"?saved.workspace:"観戦";
+  restoreLayout(start,layouts.get(start));
+  saveLayout();
+}
 if (popup) {
   dashboard.classList.add("detached");
   for (const w of initial) {
@@ -107,6 +109,21 @@ if (popup) {
   }
   document.title = "観測専用 · " + byId(popup[1]).dataset.label;
 }
+byId("navSlot").append(byId("desk"));
+byId("guide").prepend(byId("orders3"));
+byId("filmToggle").onclick=()=>{
+  const open=dashboard.classList.toggle("showFilm");
+  byId("filmToggle").setAttribute("aria-expanded",String(open));
+};
+byId("statusLink").onclick=byId("runtimeLink").onclick=()=>{
+  byId("runtimeDetail").open=true;
+  byId("runtimeDetail").querySelector("summary").focus();
+  byId("runtimeDetail").scrollIntoView({block:"start"});
+};
+byId("recordsLink").onclick=()=>{
+  if(!historyAt)chooseMode("分析");
+  reveal("inspectPanel");
+};
 const observedCameras = new IntersectionObserver((entries) => {
   for (const item of entries) {
     const c = cameras.find((c) => c.panel === item.target);
@@ -160,6 +177,16 @@ function makeCamera(panel) {
   } catch {}
   if (popup && panel.id === popup[1]) cam.mode = popup[2];
   select.value = cam.mode;
+  const title=panel.querySelector(".panelTitle");
+  const toggle=button("設定",()=>{
+    const open=panel.classList.toggle("editingCamera");
+    toggle.setAttribute("aria-expanded",String(open));cam.dirty=true;
+  });
+  toggle.className="editCamera";toggle.setAttribute("aria-label",panel.dataset.label+"のカメラ設定");toggle.setAttribute("aria-expanded","false");
+  title.after(toggle);
+  panel.addEventListener("keydown",e=>{
+    if(e.key==="Escape"&&panel.classList.contains("editingCamera")){toggle.click();toggle.focus()}
+  });
   const cut = panel.querySelector(".cut3");
   const hand = panel.querySelector(".hud3");
   hand.onclick = () => {
@@ -167,6 +194,7 @@ function makeCamera(panel) {
     sync();
   };
   function sync() {
+    title.textContent=select.selectedOptions[0].textContent;
     cut.classList.toggle("selected", cam.cut !== null);
     hand.hidden = cam.mode !== "eye" && cam.mode !== "back";
     hand.classList.toggle("selected", cam.hud);
@@ -425,6 +453,7 @@ function drawStation(now) {
     if (!w || !h) continue;
     const key = [
       v?.at,
+      freshPosition(),
       waitingForFrame,
       Date.now() - worldTime > 4500,
       frameSeq,
@@ -445,7 +474,7 @@ function drawStation(now) {
       !world3 ||
       currentRecord?.gap ||
       (!historyAt &&
-        (!online ||
+        (!freshPosition() ||
           Date.now() - worldTime > 4500 ||
           v.dimension !== mapDimension));
     const badge = c.panel.querySelector(".camBadge");
@@ -546,9 +575,16 @@ function drawStation(now) {
       (pose.cut === Infinity ? "" : "断面 Y" + pose.cut + " · ") +
       (world3.coverage < (2*Math.ceil(Number(val("horizon"))/16)+1)**2 ? "一部未読込 · " : "") +
       (c.zoom !== 1 ? c.zoom.toFixed(1) + "× · " : "") +
-      (action || v.equipment[0] || "空手") +
+      (operationLabels[action] || action || v.equipment[0] || "空手") +
       "  " +
       (c.soft ? "CPU" : "3D");
+    const readout=c.panel.querySelector(".camReadout");
+    readout.title=readout.textContent;
+    badge.title=badge.textContent;
+    if(w<570 && panels.classList.contains("cinema")&&!c.panel.classList.contains("editingCamera")){
+      badge.textContent=historyAt?"◷ "+clockLabel(v.at):"● LIVE";
+      readout.textContent=(pose.cut!==Infinity?"断面 ":"")+(c.zoom!==1?c.zoom.toFixed(1)+"× ":"")+(readout.title.includes("未読込")?"一部未読込":sun.label);
+    }
   }
   renderMs = Math.round((performance.now() - stamp) * 10) / 10;
 }
@@ -580,6 +616,7 @@ function seek(at) {
   byId("liveStop").hidden = !past || !!popup;
   if (past && !popup) {
     for (const id of [
+      "activity",
       "mainCam",
       "overviewCam",
       "eyeCam",
@@ -589,6 +626,7 @@ function seek(at) {
     ])
       byId(id).hidden = false;
   }
+  arrange();
   if (!past) {
     online = false;
     currentRecord = null;
@@ -607,6 +645,7 @@ function seek(at) {
   syncCommands();
   setText("returnLive", past ? "● LIVEに戻る" : "● LIVE");
   setText("positionTime", at ? "再現 " + clockLabel(at) : "LIVE");
+  if(!past&&!popup)layoutMenu();
   setText("playback", "▶");
   scheduleClock(0);
 }
@@ -836,13 +875,17 @@ syncCommands();
 byId("aimMode").onchange = () => {
   put("pick", val("aimMode"));
   byId("pick").onchange();
+  if(["add","delete"].includes(val("pick"))&&byId("design").hidden){chooseMode("建築");reveal("design")}
 };
-byId("pick").addEventListener("change", () => put("aimMode", val("pick")));
+byId("pick").addEventListener("change", () => {
+  put("aimMode",val("pick"));
+  if(["add","delete"].includes(val("pick"))&&byId("design").hidden){chooseMode("建築");reveal("design")}
+});
 byId("go3").onclick = () => byId("go").click();
 byId("look3").onclick = () => byId("look").click();
 byId("orders3").onclick = () => {
-  byId("orders").hidden = false;
-  byId("orders").scrollIntoView({ block: "center" });
+  chooseMode("指令");
+  reveal("orders");
 };
 let priorMode = null;
 function refreshPilot() {

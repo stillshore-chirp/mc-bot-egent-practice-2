@@ -427,8 +427,8 @@ function refreshOrder() {
     area = "a" in i,
     stock = val("when") === "stock";
   const fields = {
-    a: area || "target" in i,
-    b: area,
+    a: area || "target" in i || val("pick")==="area",
+    b: area || val("pick")==="area",
     item: stock || "item" in i,
     amount: stock || k === "supply",
     slot: k === "equip",
@@ -779,6 +779,7 @@ function bill() {
 }
 function reveal(id) {
   byId(id).hidden = false;
+  if(!historyAt)saveLayout();
   byId(id).scrollIntoView({ block: "nearest" });
   layoutMenu();
 }
@@ -1034,7 +1035,8 @@ byId("alerts").onclick = () => {
     "question";
   thread = null;
   messages();
-  reveal("chat");
+  if(byId("chat").hidden)compose(true);
+  else reveal("chat");
 };
 byId("sound").onclick = async () => {
   if (audio) {
