@@ -4253,11 +4253,40 @@ describe("player body", () => {
     }
   });
 
-  it("uses source-attributed server hit events and distinguishes a hit from target death", async () => {
+  it("checks the herd after aiming and withholds an attack on a lone cow", async () => {
     const fake = makeFakeBot();
     const target = {
       id: 2,
       name: "cow",
+      type: "mob",
+      metadata: [],
+      position: new Vec3(0, 64, -2),
+      velocity: new Vec3(0, 0, 0),
+      height: 1.4,
+    };
+    Object.assign(fake.bot.registry.entitiesByName, {
+      cow: { metadataKeys: ["baby"] },
+    });
+    Object.assign(fake.bot.entities, { 2: target });
+    const context = vi.fn(() => ({ managed: false, stores: "empty" as const }));
+    const body = new MineflayerPlayerBody(
+      () => fake.bot,
+      undefined,
+      undefined,
+      context,
+    );
+    const result = await body.execute({ kind: "attack", entityId: 2 });
+    expect(context).toHaveBeenCalledOnce();
+    expect(result.status).toBe("failed");
+    expect(result.detail).toContain("動物の保全");
+    expect(fake.bot.attack).not.toHaveBeenCalled();
+  });
+
+  it("uses source-attributed server hit events and distinguishes a hit from target death", async () => {
+    const fake = makeFakeBot();
+    const target = {
+      id: 2,
+      name: "zombie",
       type: "mob",
       position: new Vec3(0, 64, -2),
       velocity: new Vec3(0, 0, 0),

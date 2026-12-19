@@ -95,7 +95,10 @@ function containsPoint(b, x, y, z) {
 // indices and never become millions of independent JavaScript objects.
 let lastTiles = new Map(),
   tileSerial = 0;
-function blockScene(parts) {
+function blockScene(parts, cache) {
+  const previous = cache ? cache.tiles : lastTiles;
+  const bounds=cache?.bounds;
+  const inside=(x,z)=>x>=bounds[0] && x<=bounds[1] && z>=bounds[2] && z<=bounds[3];
   const cells = new Map(),
     chunks = [],
     features = [],
@@ -103,6 +106,7 @@ function blockScene(parts) {
     meshes = new Map();
   const key = (x, z) => (x >> 3) * 8388608 + (z >> 3);
   function lookup(x, y, z, position = false) {
+    if(bounds&&!inside(x,z))return null;
     const t = cells.get(key(x, z));
     if (!t) return null;
     const i = ((y - t.y) * t.side + x - t.x) * t.side + z - t.z;
@@ -115,7 +119,14 @@ function blockScene(parts) {
   function decode(slab, signature) {
     const bytes = atob(slab.data),
       side = slab.side || 8;
-    const ids = new Uint16Array(slab.rle ? side * side * 18 : bytes.length / 2);
+    // Original recordings had no explicit height. Count their runs so
+    // both encodings continue to work without assuming a fixed band.
+    let length = bytes.length / 2;
+    if (slab.rle) {
+      length = 0;
+      for(let i=0;i<bytes.length;i+=4)length += bytes.charCodeAt(i) + bytes.charCodeAt(i+1)*256;
+    }
+    const ids = new Uint16Array(length);
     const word = (n) => bytes.charCodeAt(n) + 256 * bytes.charCodeAt(n + 1);
     for (let n = 0, i = 0; n < bytes.length;) {
       if (slab.rle) {
@@ -164,6 +175,7 @@ function blockScene(parts) {
       x: slab.x,
       y: slab.y,
       z: slab.z,
+      height: ids.length / (side * side),
       serial: ++tileSerial,
       signature,
       side,
@@ -189,8 +201,8 @@ function blockScene(parts) {
     return tile;
   }
   for (const slab of parts) {
-    const signature = JSON.stringify(slab),
-      old = lastTiles.get(key(slab.x, slab.z));
+    const signature = cache ? slab : JSON.stringify(slab),
+      old = previous?.get(key(slab.x, slab.z));
     const t = old?.signature === signature ? old : decode(slab, signature);
     chunks.push(t);
     for (let i = 0; i < t.side; i += 8)
@@ -199,7 +211,8 @@ function blockScene(parts) {
     if (lamps.length < 64) lamps.push(...t.lamps.slice(0, 64 - lamps.length));
     t.lights = new Map();
   }
-  lastTiles = cells;
+  if (cache) cache.tiles = cells;
+  else lastTiles = cells;
   for (const lamp of lamps) {
     for (let dx = -3; dx <= 3; dx++)
       for (let dz = -3; dz <= 3; dz++)
@@ -229,21 +242,33 @@ function blockScene(parts) {
     ].join("/");
   }
   function build(t, cut) {
-    const id = [cut, layerModes, t.edges].join("/");
+    const clipped = bounds && (!inside(t.x,t.z)||!inside(t.x+t.side-1,t.z+t.side-1));
+    const id = [cut, layerModes, t.edges,clipped?bounds:""].join("/");
     if (t.cache?.id === id) return t.cache;
     const solid = [],
       faded = [],
       { side: size, ids, models } = t;
-    for (let i = 0; i < ids.length; i++) {
+    const plane=size*size;
+    const end=Math.min(ids.length,(cut-t.y+1)*plane);
+    const covers = models.map(m=>m.name && m.name!=="air" && !m.boxes &&
+      m.alpha===1 && !m.name.endsWith("_leaves") ? layerModes[m.layer] : null);
+    for (let i = 0; i < end; i++) {
       const b = models[ids[i]];
       if (!b?.name || b.name === "air") continue;
       const { name, boxes } = b,
         mode = layerModes[b.layer];
       const y = t.y + Math.floor(i / (size * size));
-      if (y > cut) break;
       if (mode === "2") continue;
       const x = t.x + (Math.floor(i / size) % size),
         z = t.z + (i % size);
+      if (clipped && !inside(x,z)) continue;
+      // Skip buried cells in the interior without allocating face data
+      // or looking up neighbouring chunks. Include cut and glass surfaces.
+      if (!clipped && !boxes && i >= plane && i+plane < end &&
+          x>t.x && x<t.x+size-1 && z>t.z && z<t.z+size-1 &&
+          covers[ids[i-plane]]===mode && covers[ids[i+plane]]===mode &&
+          covers[ids[i-size]]===mode && covers[ids[i+size]]===mode &&
+          covers[ids[i-1]]===mode && covers[ids[i+1]]===mode) continue;
       const opacity = mode === "1" ? b.alpha * 0.32 : b.alpha;
       const output = opacity < 1 ? faded : solid;
       let color, shadeTop;
@@ -354,9 +379,10 @@ function blockScene(parts) {
       if (pose) {
         // Conservative sphere test includes the entire column, even when
         // looking down, panning or orbiting across a chunk boundary.
-        const r = 17,
+        const half = Math.min(t.height, cut + 1 - t.y) / 2,
+          r = Math.hypot(t.side / Math.SQRT2, half) + 1,
           dx = x - pose.eye[0],
-          dy = t.y + 9 - pose.eye[1],
+          dy = t.y + half - pose.eye[1],
           dz = z - pose.eye[2];
         const dot = (v) => dx * v[0] + dy * v[1] + dz * v[2],
           depth = dot(pose.forward);
@@ -392,7 +418,7 @@ function blockScene(parts) {
   let floor=Infinity, ceiling=-Infinity;
   for(const t of chunks){
     floor=Math.min(floor,t.y);
-    ceiling=Math.max(ceiling,t.y+t.ids.length/(t.side*t.side));
+    ceiling=Math.max(ceiling,t.y+t.height);
   }
   function sight(pose, point){
     const top=Math.min(ceiling,pose.cut+1);
@@ -409,7 +435,7 @@ function blockScene(parts) {
       const [x,y,z]=pos;
       if(y>=top||y<floor)return true;
       const tile=cells.get(key(x,z));
-      if(!tile||y<tile.y||y>=tile.y+tile.ids.length/(tile.side*tile.side))return false;
+      if(!tile||y<tile.y||y>=tile.y+tile.height)return false;
       const cell=lookup(x,y,z);
       const exit=Math.min(1,...next);
       if(cell&&cell.alpha===1&&layerModes[cell.layer]==="0"&&exit>enter){
@@ -432,7 +458,7 @@ function blockScene(parts) {
     }
     return true;
   }
-  return { mesh, at, sight, coverage: parts.length, features };
+  return { mesh, at, sight, floor, ceiling, coverage: parts.length, features };
 }
 const normals = [
   [0, 1, 0, 1],
@@ -943,6 +969,12 @@ function cameraPose(cam, v, world, aspect) {
     : [p.x, p.y + (first ? v.eye || 1.62 : 1.12), p.z];
   let distance = first ? 0 : cam.zoom * (high ? 22 : free ? 10 : 4.8);
   const cut = cam.cut === null ? Infinity : Math.floor(p.y) + cam.cut;
+  // Zoom controls the orthographic window. Keep its entire near plane
+  // above the observed band, even when zoomed into a hillside.
+  if (high && Number.isFinite(world.ceiling)) {
+    const headroom = Math.min(world.ceiling, cut+1) - target[1];
+    distance = Math.max(distance, (headroom + 11*cam.zoom*f + 2) / -up);
+  }
   if (follow) {
     for (let t = 0.2; t < distance; t += 0.18) {
       const point = target.map((v, i) => v - t * forward[i]);
@@ -1278,7 +1310,9 @@ function pickBlock(pose, world, x, y, range, maxDepth = Infinity) {
     range + Math.hypot(...anchor.map((n, i) => n - eye[i])),
   );
   const step = 0.045 / Math.hypot(...dir);
-  for (let t = 0.06; t < limit; t += step) {
+  const entry = dir[1] < 0 && Number.isFinite(world.ceiling)
+    ? (Math.min(world.ceiling,pose.cut+1)-eye[1])/dir[1] : 0;
+  for (let t = Math.max(0.06,entry); t < limit; t += step) {
     const point = eye.map((c, i) => c + dir[i] * t);
     if (
       (point[0] - anchor[0]) ** 2 +

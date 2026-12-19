@@ -25,6 +25,7 @@ const tile = z
       .length(layers.length)
       .regex(/^[012]+$/u)
       .optional(),
+    detail: z.literal("1").optional(),
     rev: z.string().max(24).optional(),
   })
   .strict();
@@ -77,7 +78,9 @@ function appearance(b: Bot, e: Bot["entity"]) {
 function isItem(e: { type: string; name?: string | undefined }) {
   return e.type === "item" || e.name === "item";
 }
+const slabHeight = 54;
 export interface Slab {
+  height: number;
   x: number;
   y: number;
   z: number;
@@ -147,7 +150,7 @@ export class Survey {
     return b.isRaining && b.thunderState > 0;
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
-  safeApproach(p: Point) {
+  safeApproach(p: Point, purpose: "travel" | "rest" = "travel") {
     const b = this.current(),
       a = b.entity.position;
     const dx = p.x - a.x,
@@ -164,12 +167,50 @@ export class Survey {
         0,
         Math.min(1, (x * dx + y * dy + z * dz) / (length || 1)),
       );
-      return (
-        Math.hypot(x - dx * t, y - dy * t, z - dz * t) <
-        (/^(skeleton|stray|drowned|pillager|bogged)$/u.test(e.name ?? "")
-          ? 16
-          : 8)
-      );
+      const reach = /^(skeleton|stray|drowned|pillager|bogged)$/u.test(
+        e.name ?? "",
+      )
+        ? 16
+        : 8;
+      if (Math.hypot(x - dx * t, y - dy * t, z - dz * t) >= reach) return false;
+      // A submerged or underground mob can be close to the *start* of
+      // every route. Only discount it for short trips to a bed, when
+      // a full block shields every sampled position and both endpoints.
+      if (
+        purpose !== "rest" ||
+        length > 64 ||
+        (e.position.y >= Math.min(a.y, p.y) - 6 &&
+          e.position.y <= Math.max(a.y, p.y) + 6)
+      )
+        return true;
+      const steps = Math.max(1, Math.ceil(Math.sqrt(length)));
+      const source = e.position.offset(0, e.height * 0.85, 0);
+      for (let i = 0; i <= steps; i++) {
+        const f = i / steps;
+        for (const h of [0.35, 1.62]) {
+          const point = a.offset((dx + 0.5) * f, dy * f + h, (dz + 0.5) * f);
+          const ray = point.minus(source);
+          if (
+            !b.world.raycast(
+              source,
+              ray.normalize(),
+              ray.norm() - 0.1,
+              (block) =>
+                block.shapes.some(
+                  ([x0, y0, z0, x1, y1, z1]) =>
+                    x0 === 0 &&
+                    y0 === 0 &&
+                    z0 === 0 &&
+                    x1 === 1 &&
+                    y1 === 1 &&
+                    z1 === 1,
+                ),
+            )
+          )
+            return true;
+        }
+      }
+      return false;
     });
   }
   beds() {
@@ -473,25 +514,26 @@ export class Survey {
     };
   }
   // Fixed cells share unchanged slabs across frames. Null cells are unknown, never air.
-  volume() {
-    const b = this.current(),
-      center = b.entity.position;
+  private sampler(b: Bot, base: number, cache?: Survey["tiles"]) {
     const { minY, height } = b.game as typeof b.game & {
       minY: number;
       height: number;
     };
     const p = new Vec3(0, 0, 0);
     const geometry = new Map<number, ReturnType<typeof displayBoxes>>();
-    const base = Math.floor(center.y / 4) * 4 - 6;
     const width = 16;
-    const cache = this.tiles;
-    const sample = (x: number, z: number) => {
+    return (x: number, z: number) => {
       p.set(x, base, z);
       const column = b.world.getColumnAt(p) as unknown as
-        { getBlockStateId(p: Vec3): number } | undefined;
+        | {
+            getBlockStateId(p: Vec3): number;
+            minY?: number;
+            sections?: readonly { data?: { value?: number } }[];
+          }
+        | undefined;
       if (!column) return;
       const key = [x, z].join(",");
-      const prev = cache.get(key);
+      const prev = cache?.get(key);
       if (
         prev?.column === column &&
         prev.slab.y === base &&
@@ -508,34 +550,48 @@ export class Survey {
           boxes?: NonNullable<ReturnType<typeof displayBoxes>>;
         }
       > = {};
-      const data = new Uint16Array(width ** 2 * 18);
-      let offset = 0;
-      for (let y = base; y < base + 18; y++)
+      const data = new Uint16Array(width ** 2 * slabHeight);
+      const index = (stateId: number) => {
+        let id = ids.get(stateId);
+        if (id === undefined) {
+          const n = b.registry.blocksByStateId[stateId]?.name;
+          id = !n ? 0 : isAir(n) ? 1 : palette.push(n) - 1;
+          if (n && id > 1) {
+            if (!geometry.has(stateId))
+              geometry.set(stateId, displayBoxes(b.registry, stateId));
+            const boxes = geometry.get(stateId);
+            models[id] = {
+              layer: layerOf(n),
+              form: displayForm(b.registry, stateId),
+              ...(boxes ? { boxes } : {}),
+            };
+          }
+          ids.set(stateId, id);
+        }
+        return id;
+      };
+      for (
+        let y = Math.max(minY, base);
+        y < Math.min(minY + height, base + slabHeight);
+        y++
+      ) {
+        let offset = (y - base) * width * width;
+        // Prismarine's single-valued sections (usually sky) need one
+        // palette lookup per plane. Other column implementations fall back.
+        const uniform =
+          column.minY === minY
+            ? column.sections?.[(y - minY) >> 4]?.data?.value
+            : undefined;
+        if (typeof uniform === "number") {
+          data.fill(index(uniform), offset, offset + width * width);
+          continue;
+        }
         for (let i = 0; i < width; i++)
           for (let j = 0; j < width; j++) {
-            if (y >= minY && y < minY + height) {
-              p.set((x & 15) + i, y, (z & 15) + j);
-              const stateId = column.getBlockStateId(p);
-              let id = ids.get(stateId);
-              if (id === undefined) {
-                const n = b.registry.blocksByStateId[stateId]?.name;
-                id = !n ? 0 : isAir(n) ? 1 : palette.push(n) - 1;
-                if (n && id > 1) {
-                  if (!geometry.has(stateId))
-                    geometry.set(stateId, displayBoxes(b.registry, stateId));
-                  const boxes = geometry.get(stateId);
-                  models[id] = {
-                    layer: layerOf(n),
-                    form: displayForm(b.registry, stateId),
-                    ...(boxes ? { boxes } : {}),
-                  };
-                }
-                ids.set(stateId, id);
-              }
-              data[offset] = id;
-            }
-            offset++;
+            p.set(i, y, j);
+            data[offset++] = index(column.getBlockStateId(p));
           }
+      }
       // Use runs only when smaller than the raw palette indices.
       const runs = new Uint16Array(data.length);
       let used = 0;
@@ -552,6 +608,7 @@ export class Survey {
         y: base,
         z,
         side: width,
+        height: slabHeight,
         stride: 1,
         palette,
         models,
@@ -562,9 +619,15 @@ export class Survey {
         ).toString("base64"),
       };
       if (this.watched === b)
-        cache.set(key, { column, slab, dimension: b.game.dimension });
+        cache?.set(key, { column, slab, dimension: b.game.dimension });
       return slab;
     };
+  }
+  volume() {
+    const b = this.current(),
+      center = b.entity.position;
+    const cache = this.tiles;
+    const sample = this.sampler(b, Math.floor(center.y / 4) * 4 - 18, cache);
     const parts: Slab[] = [];
     const ox = Math.floor(center.x / 16) * 16,
       oz = Math.floor(center.z / 16) * 16;
@@ -594,7 +657,15 @@ export class Survey {
       height: number;
     };
     const top = Math.min(minY + height - 1, origin.y + cut);
-    const bottom = Math.max(minY, top - 47);
+    if (parsed.data.detail && (x % 16 !== 0 || z % 16 !== 0)) return null;
+    const bottom = Math.max(
+      minY,
+      top - (parsed.data.detail ? slabHeight - 1 : 47),
+    );
+    // A movable map cut must not evict the recorder's bot-centred slabs.
+    const slab = parsed.data.detail
+      ? this.sampler(b, top - slabHeight + 1)(x, z)
+      : undefined;
     const columns: [number, number, number, string][] = [];
     const features: [number, number, number, string][] = [];
     const overlays: typeof columns = [];
@@ -656,6 +727,7 @@ export class Survey {
       z,
       dimension: b.game.dimension,
       top,
+      ...(slab ? { slab } : {}),
       columns,
       features,
       openings,

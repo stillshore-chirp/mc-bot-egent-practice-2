@@ -99,6 +99,39 @@ it("separates mission and field progress from raw operation success", () => {
   expect(read({}).judgment[0]).toBe("判定保留");
 });
 
+it("does not promote a saved success condition over a pending question or a live step", () => {
+  const saved = {
+    title: "夜の休息",
+    successCondition: "入眠の確認",
+    source: "self",
+  };
+  expect(read({ goal: saved })).toMatchObject({
+    goal: saved.title,
+    phase: "次の行動は未決定",
+  });
+  const mission = { title: "畑の整備", status: "waiting", phase: "範囲を確認" };
+  expect(read({ goal: saved, mission })).toMatchObject({
+    goal: mission.title,
+    phase: mission.phase,
+    verb: "確認待ち",
+    goalLabel: "回答待ちの目標",
+  });
+  expect(read({ goal: saved, mission, currentOperation })).toMatchObject({
+    phase: "採掘",
+  });
+  expect(
+    read({
+      goal: saved,
+      mission,
+      plan,
+      dailyTask: { title: "生活物資の調達", phase: "在庫を確認" },
+    }),
+  ).toMatchObject({ goal: "生活物資の調達", phase: "在庫を確認" });
+  expect(read({ goal: { ...saved, source: "owner" }, mission }).goal).toBe(
+    saved.title,
+  );
+});
+
 it("explains idle and paused states without presenting old work as running", () => {
   const idle = read({
     workGoal: goal,

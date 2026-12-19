@@ -28,6 +28,7 @@ import {
 export interface RoomEvidence {
   cultivated?: boolean;
   fertilized?: boolean;
+  herdProtected?: boolean;
   dailyOps?: string[];
   dailyReadback?: number[];
   supplied?: boolean;
@@ -186,6 +187,7 @@ export async function verifyRoom(
     } as unknown as CompanionResponsesClient,
   });
   const room = new ControlRoom(store, client.survey, agent, recorder);
+  client.animalCheck = (p, dim) => room.animalContext(p, dim);
   client.excluded = (p, dim) => room.excludes(p, dim);
   const runtime = new CompanionRuntime({
     recorder,
@@ -309,6 +311,65 @@ export async function verifyRoom(
         await command({ op: "remove", id: zone.id });
       await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
       await rcon.command(`clear ${botName}`);
+      e.stage = "herd";
+      await rcon.command(
+        'summon cow 0.5 70 2.5 {Tags:["herd_trial"],Silent:1b,NoAI:1b}',
+      );
+      e.stage = "herd-observe";
+      await delay(400);
+      await body.execute({
+        kind: "look",
+        target: { x: 0.5, y: 70.85, z: 2.5 },
+      });
+      const cow = (await body.observe()).perception.entities.find(
+        (v) => v.name === "cow" && v.distance < 3,
+      );
+      if (!cow?.animal) throw Error();
+      const herdHealth = async () =>
+        Number(
+          /([0-9.]+)f$/u.exec(
+            (
+              await rcon.command(
+                "data get entity @e[tag=herd_trial,limit=1] Health",
+              )
+            ).trim(),
+          )?.[1],
+        );
+      const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
+      const captureHerd = async (when: string) => {
+        if (!prefix) return;
+        e.stage = "herd-" + when + "-panel";
+        await page
+          .locator("#desk")
+          .getByRole("button", { name: "観戦", exact: true })
+          .click();
+        const cam = page.locator("#eyeCam");
+        await cam.scrollIntoViewIfNeeded();
+        e.stage = "herd-" + when + "-capture";
+        await delay(1200);
+        await cam
+          .locator(".viewport")
+          .screenshot({ path: prefix + "-herd-" + when + ".png" });
+      };
+      const hp = await herdHealth();
+      await captureHerd("before");
+      e.stage = "herd-health";
+      const attempt = await body.execute({ kind: "attack", entityId: cow.id });
+      const spared = (await body.observe()).perception.entities.find(
+        (v) => v.id === cow.id,
+      );
+      if (
+        !attempt.detail?.includes("動物の保全") ||
+        attempt.status !== "failed" ||
+        !spared ||
+        !(hp > 0) ||
+        (await herdHealth()) !== hp
+      )
+        throw Error();
+      e.herdProtected = true;
+      await captureHerd("after");
+      await rcon.command("tp @e[tag=herd_trial] 12 70 12");
+      e.stage = "daily-setup";
       await rcon.command("setblock 1 70 0 crafting_table");
       await rcon.command("setblock 2 70 0 air");
       await rcon.command("setblock 2 70 0 chest");
@@ -328,7 +389,6 @@ export async function verifyRoom(
           client.survey.baseChests().some((p) => p.x === 2 && p.z === 0) &&
           !client.survey.context().stock.bread,
       );
-      const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
       if (prefix) {
         await page.click("#bagToggle");
         await page.waitForSelector("#barSlots button");
@@ -470,6 +530,13 @@ export async function verifyRoom(
       e.stage = "rest";
       await until(() => !runtime.status().currentOperation);
       await makeBedrooms();
+      store.save({
+        goal: {
+          source: "self",
+          title: "寝床で眠る",
+          successCondition: "睡眠開始を確認する",
+        },
+      });
       // The common fixture freezes time. Only this case also checks waking up.
       const rule = await rcon.command("gamerule minecraft:advance_time true");
       if (/incorrect|unknown|invalid/i.test(rule))
@@ -479,6 +546,7 @@ export async function verifyRoom(
       await until(
         () =>
           state().rested !== undefined &&
+          store.snapshot().goal === null &&
           store
             .readRecentOutcomes()
             .some(

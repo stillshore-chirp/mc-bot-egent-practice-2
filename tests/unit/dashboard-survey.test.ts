@@ -3,6 +3,46 @@ import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { Survey } from "../../src/minecraft/survey.js";
 
+it("only discounts a distant floor-separated threat for a short sheltered bed approach", () => {
+  const position = new Vec3(0.5, 65, 0.5);
+  const drowned = {
+    name: "drowned",
+    type: "hostile",
+    height: 1.9,
+    position: new Vec3(7, 56, 1),
+  };
+  let covered = true,
+    full = true;
+  const bot = {
+    registry: { entitiesByName: {} },
+    entity: { position },
+    entities: { 2: drowned },
+    world: {
+      raycast: (
+        _a: Vec3,
+        _b: Vec3,
+        _c: number,
+        match: (b: { shapes: number[][] }) => boolean,
+      ) =>
+        covered && match({ shapes: [[0, 0, 0, 1, full ? 1 : 0.5, 1]] })
+          ? {}
+          : null,
+    },
+  };
+  const s = new Survey(() => bot as unknown as Bot, "test");
+  const bed = new Vec3(3, 65, 1);
+  expect(s.safeApproach(bed)).toBe(false);
+  expect(s.safeApproach(bed, "rest")).toBe(true);
+  expect(s.safeApproach(new Vec3(14, 65, 0), "rest")).toBe(false);
+  covered = false;
+  expect(s.safeApproach(bed, "rest")).toBe(false);
+  covered = true;
+  full = false;
+  expect(s.safeApproach(bed, "rest")).toBe(false);
+  full = true;
+  drowned.position.y = 64;
+  expect(s.safeApproach(bed, "rest")).toBe(false);
+});
 it("bounds terrain reads and differentiates missing, changed and sliced columns", () => {
   let roof = true,
     reads = 0;

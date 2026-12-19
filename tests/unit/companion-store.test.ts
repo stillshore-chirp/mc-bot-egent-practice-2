@@ -56,6 +56,83 @@ function outcome(
 }
 
 describe("CompanionStore", () => {
+  it("retires only verified single-step self rest across a restart", () => {
+    const { path } = freshDatabase();
+    const store = CompanionStore.open(path, { now: fixedNow });
+    const operation = playerOperationSchema.parse({
+      kind: "sleep",
+      position: { x: 1, y: 64, z: 2 },
+    });
+    const before = {
+      source: "minecraft" as const,
+      observedAt: fixedNow(),
+      dimension: "overworld",
+      position: { x: 1, y: 64, z: 2 },
+      yaw: 0,
+      pitch: 0,
+      health: 20,
+      food: 20,
+      oxygen: 20,
+      inWater: false,
+      inLava: false,
+      onFire: false,
+      suffocating: false,
+      sleeping: false,
+    };
+    const step = { operation, expectedOutcome: "Rest" };
+    const base = {
+      title: "ベッドで休む",
+      successCondition: "入眠したことを観測で確認",
+      source: "self" as const,
+    };
+    let n = 0;
+    function attempt(
+      goal: typeof base | (Omit<typeof base, "source"> & { source: "owner" }),
+      overrides: Partial<CompanionOutcomeInput> = {},
+      sleeping = true,
+      more = false,
+    ) {
+      const operationId = "rest-" + String(++n);
+      store.save({
+        goal,
+        plan: { purpose: "Rest", steps: more ? [step, step] : [step] },
+        activeOperation: { operationId, ...step },
+      });
+      return store.recordOutcome(
+        outcome({
+          ...step,
+          operationId,
+          bodyEvidence: {
+            source: "body_result",
+            startedAt: fixedNow(),
+            completedAt: fixedNow(),
+            sameLife: true,
+            recoveryRequired: false,
+            reasonCode: null,
+            before,
+            after: { ...before, sleeping },
+          },
+          ...overrides,
+        }),
+      ).goal;
+    }
+    expect(attempt({ ...base, source: "owner" })).toBeTruthy();
+    expect(
+      attempt({ ...base, successCondition: "入眠した後に収穫する" }),
+    ).toBeTruthy();
+    expect(attempt(base, { status: "failed" })).toBeTruthy();
+    expect(attempt(base, {}, false)).toBeTruthy();
+    expect(attempt(base, {}, true, true)).toBeTruthy();
+    expect(attempt(base)).toBeNull();
+    store.close();
+    const reopened = CompanionStore.open(path, { now: fixedNow });
+    expect(reopened.snapshot().goal).toBeNull();
+    expect(reopened.snapshot().lastOutcome?.bodyEvidence?.after.sleeping).toBe(
+      true,
+    );
+    reopened.close();
+  });
+
   it("persists owner stop, gates resume by generation, and rejects writes while stopped", () => {
     const { path } = freshDatabase();
     let store = CompanionStore.open(path, { now: fixedNow });

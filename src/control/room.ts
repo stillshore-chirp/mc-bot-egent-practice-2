@@ -1,4 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
+import {
+  hasMeal,
+  type AnimalContext,
+} from "../decision/animal-conservation.js";
 import { nearLoss } from "./recovery.js";
 import { Provisioner } from "./provision.js";
 import { Stores } from "./storage.js";
@@ -96,7 +100,10 @@ export class ControlRoom {
   private lastUsage = 0;
   private stores = new Stores();
   private provisioner = new Provisioner();
-  private supplying = false;
+  private supplying?: { title: string; phase: string } | undefined;
+  get dailyTask() {
+    return this.supplying;
+  }
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
   }
@@ -131,7 +138,15 @@ export class ControlRoom {
     )
       return;
     try {
-      this.supplying = true;
+      this.supplying = {
+        title:
+          "bed" in action
+            ? "安全な場所で休む"
+            : "loss" in action
+              ? "落とした所持品の回収"
+              : "生活物資の調達",
+        phase: action.phase,
+      };
       await this.provisioner.run(
         action,
         this.data,
@@ -141,7 +156,7 @@ export class ControlRoom {
         current,
       );
     } finally {
-      this.supplying = false;
+      this.supplying = undefined;
       this.save();
     }
   }
@@ -1153,6 +1168,41 @@ export class ControlRoom {
       this.world.block(p) === expected
     );
   }
+  animalContext(p: Point, dimension: string): AnimalContext {
+    const c = this.world.context();
+    const zones = this.data.zones.filter((z) => z.dimension === dimension);
+    const center = {
+      x: Math.floor(p.x),
+      y: Math.floor(p.y),
+      z: Math.floor(p.z),
+    };
+    const managed = { managed: true, stores: "unchecked" } as const;
+    if (c.dimension !== dimension || zones.some((z) => inside(center, z)))
+      return managed;
+    // Bounded check in loaded blocks only. Enclosure behind the camera
+    // counts even when the animal is the only object in view.
+    for (let x = center.x - 6; x <= center.x + 6; x++)
+      for (let z = center.z - 6; z <= center.z + 6; z++)
+        for (let y = center.y - 1; y <= center.y + 1; y++) {
+          const block = this.world.block({ x, y, z });
+          if (
+            block === null ||
+            /(?:_fence|_fence_gate|_bed|_wall|hay_block|chest|barrel|farmland)$/u.test(
+              block,
+            )
+          )
+            return managed;
+        }
+    this.stores.refresh(this.data, this.world, c);
+    return {
+      managed: false,
+      stores: hasMeal(this.stores.stock())
+        ? "food"
+        : this.stores.inspect(c) || this.data.locks.includes("open_window")
+          ? "unchecked"
+          : "empty",
+    };
+  }
   excludes(p: Point, dimension: string) {
     return this.data.zones.some(
       (z) => z.dimension === dimension && z.kind === "deny" && inside(p, z),
@@ -1172,7 +1222,7 @@ export class ControlRoom {
     );
   }
   get active() {
-    return this.running !== undefined || this.supplying;
+    return this.running !== undefined || !!this.supplying;
   }
   sample() {
     if (Date.now() - this.lastSample < 1000) return;

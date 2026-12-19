@@ -189,6 +189,8 @@ export function createApplication(config: AppConfig): CompanionApplication {
     access && config.dashboard.controlEnabled
       ? new ControlRoom(store, minecraft.survey, agent, recorder)
       : undefined;
+  if (room)
+    minecraft.animalCheck = (p, dimension) => room.animalContext(p, dimension);
   if (room) minecraft.excluded = (p, dimension) => room.excludes(p, dimension);
   const runtime = new CompanionRuntime({
     recorder,
