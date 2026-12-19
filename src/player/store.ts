@@ -309,6 +309,39 @@ const goalSchema = z
   })
   .strict();
 
+// The current goal predates local plans such as inventory upkeep. Only
+// retire a self-assigned, single sleep objective on positive Body evidence.
+// A bed location, a night-long watch or a subsequent task is not equivalent.
+function completesRest(
+  goal: CompanionSnapshot["goal"],
+  result: z.output<typeof outcomeSchema>,
+) {
+  const evidence = result.bodyEvidence;
+  if (
+    goal?.source !== "self" ||
+    result.operation.kind !== "sleep" ||
+    result.status !== "successful" ||
+    evidence.source !== "body_result" ||
+    evidence.sameLife !== true ||
+    evidence.recoveryRequired ||
+    evidence.after.source !== "minecraft" ||
+    evidence.after.sleeping !== true
+  )
+    return false;
+  const compact = (value: string) =>
+    value.normalize("NFKC").replace(/[\s。.!！]/gu, "");
+  const title = compact(goal.title);
+  const condition = compact(goal.successCondition);
+  return (
+    /^(?:今夜は?|夜に?)?(?:安全な)?(?:ベッド|寝床)?(?:で|に)?(?:休む|眠る|寝る|就寝する|睡眠を取る|就寝|入眠|休息する)$/u.test(
+      title,
+    ) &&
+    /^(?:ベッドで)?(?:眠り始めた|眠っている|寝ている|寝た|就寝した|入眠した|睡眠(?:の)?開始|就寝|入眠|睡眠状態)(?:こと|状態)?(?:を|が)?(?:(?:新しい|最新の)?(?:Body|身体)?観測で)?(?:確認(?:する|できる|した)?)?$/u.test(
+      condition,
+    )
+  );
+}
+
 const planStepSchema = z
   .object({
     operation: playerOperationSchema,
@@ -1589,6 +1622,13 @@ export class CompanionStore {
           planHead.expectedOutcome === active.expectedOutcome;
         const next: CompanionSnapshot = {
           ...current,
+          goal:
+            matchesPlanHead &&
+            current.plan?.steps.length === 1 &&
+            !current.stopped &&
+            completesRest(current.goal, outcome)
+              ? null
+              : current.goal,
           plan:
             matchesActive &&
             outcome.status === "successful" &&

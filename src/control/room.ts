@@ -96,7 +96,10 @@ export class ControlRoom {
   private lastUsage = 0;
   private stores = new Stores();
   private provisioner = new Provisioner();
-  private supplying = false;
+  private supplying?: { title: string; phase: string } | undefined;
+  get dailyTask() {
+    return this.supplying;
+  }
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
   }
@@ -131,7 +134,15 @@ export class ControlRoom {
     )
       return;
     try {
-      this.supplying = true;
+      this.supplying = {
+        title:
+          "bed" in action
+            ? "安全な場所で休む"
+            : "loss" in action
+              ? "落とした所持品の回収"
+              : "生活物資の調達",
+        phase: action.phase,
+      };
       await this.provisioner.run(
         action,
         this.data,
@@ -141,7 +152,7 @@ export class ControlRoom {
         current,
       );
     } finally {
-      this.supplying = false;
+      this.supplying = undefined;
       this.save();
     }
   }
@@ -1172,7 +1183,7 @@ export class ControlRoom {
     );
   }
   get active() {
-    return this.running !== undefined || this.supplying;
+    return this.running !== undefined || !!this.supplying;
   }
   sample() {
     if (Date.now() - this.lastSample < 1000) return;

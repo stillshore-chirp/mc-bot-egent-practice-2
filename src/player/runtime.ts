@@ -413,6 +413,7 @@ export class CompanionRuntime {
       lastReason: lastOutcome?.bodyEvidence?.reasonCode,
       mode: this.#room?.mode,
       mission: this.#room?.progress(),
+      dailyTask: this.#room?.dailyTask,
     };
   }
 

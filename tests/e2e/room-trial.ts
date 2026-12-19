@@ -470,6 +470,13 @@ export async function verifyRoom(
       e.stage = "rest";
       await until(() => !runtime.status().currentOperation);
       await makeBedrooms();
+      store.save({
+        goal: {
+          source: "self",
+          title: "寝床で眠る",
+          successCondition: "睡眠開始を確認する",
+        },
+      });
       // The common fixture freezes time. Only this case also checks waking up.
       const rule = await rcon.command("gamerule minecraft:advance_time true");
       if (/incorrect|unknown|invalid/i.test(rule))
@@ -479,6 +486,7 @@ export async function verifyRoom(
       await until(
         () =>
           state().rested !== undefined &&
+          store.snapshot().goal === null &&
           store
             .readRecentOutcomes()
             .some(

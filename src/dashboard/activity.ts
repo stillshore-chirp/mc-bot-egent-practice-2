@@ -200,17 +200,22 @@ function activityAt(s, at, speed, results, position) {
   }
   const work = !job && s.work?.status === "active" ? s.work : null;
   // An old completed job must not take over a new, unrelated goal.
-  const idle = !job && !work && !op && !s.goal && !s.thinking && !steps.length;
+  const daily = !job && !work && s.dailyTask;
+  const idle = !daily && !job && !work && !op && !s.thinking && !steps.length;
+  const awaiting = idle && s.goal?.source === "self" &&
+    ["waiting", "queued", "paused"].includes(s.mission?.status);
   const prior =
-    idle && ["waiting", "queued", "paused", "done"].includes(s.mission?.status)
+    idle && (!s.goal || awaiting) && ["waiting", "queued", "paused", "done"].includes(s.mission?.status)
       ? s.mission
       : null;
-  const previousWork = idle && !prior && s.work;
+  const previousWork = idle && !s.goal && !prior && s.work;
+  const activeGoal = prior || daily ? null : s.goal;
   const goal =
     job?.goal ||
     job?.title ||
     (work && s.workGoal?.title) ||
-    s.goal?.title ||
+    daily?.title ||
+    activeGoal?.title ||
     prior?.goal ||
     prior?.title ||
     (previousWork && s.workGoal?.title) ||
@@ -218,11 +223,12 @@ function activityAt(s, at, speed, results, position) {
   const phase =
     job?.phase ||
     work?.phase ||
+    daily?.phase ||
     s.plan?.purpose ||
-    s.goal?.successCondition ||
+    (op && actName(op)) ||
     prior?.phase ||
     previousWork?.phase ||
-    "未設定";
+    (paused ? "停止中" : s.thinking ? "次の行動を判断中" : "次の行動は未決定");
   const blocked = previousWork?.status === "blocked";
   const reason = {
     no_path: "経路が見つからない",
@@ -373,7 +379,7 @@ function activityAt(s, at, speed, results, position) {
       ? mission.condition
       : field
         ? s.workGoal?.successCondition
-        : s.goal?.successCondition,
+        : activeGoal?.successCondition,
     intention,
     route,
     pastResults,
@@ -382,6 +388,7 @@ function activityAt(s, at, speed, results, position) {
     goalLabel:
       prior?.status === "queued"
         ? "予約の目標"
+        : prior?.status === "waiting" ? "回答待ちの目標"
         : prior || previousWork
           ? "前の作業"
           : "最終目標",
