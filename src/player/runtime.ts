@@ -401,6 +401,12 @@ export class CompanionRuntime {
       ...status,
       work,
       workGoal: work && goalFor(work),
+      workInterrupted: !!(
+        work?.status === "active" &&
+        run &&
+        (activeOperation?.operationId !== run.operationId ||
+          activeOperation.purpose !== title[work.activity])
+      ),
       plan,
       executingHead: !!(
         run &&
@@ -1937,7 +1943,7 @@ export class CompanionRuntime {
           if (first === "camp" || first === "timber") {
             this.#workOrigin = undefined;
             await this.#stepWork(
-              startWork(first, observation, false),
+              startWork(first, observation, false, "手ぶらから作業を始める"),
               observation,
               generation,
             );
@@ -2278,7 +2284,16 @@ export class CompanionRuntime {
             : null);
         if (activity && (owner || prior?.activity !== activity)) {
           this.#workOrigin = decision.activity ? verified : undefined;
-          const work = startWork(activity, observation, owner);
+          const work = startWork(
+            activity,
+            observation,
+            owner,
+            decision.activity
+              ? decision.goal?.title
+              : activity === "explore"
+                ? undefined
+                : "手ぶらから作業を始める",
+          );
           this.#store.saveWork(work, {
             goal: goalFor(work),
             plan: null,
@@ -2450,7 +2465,12 @@ export class CompanionRuntime {
             if (activity) {
               this.#workOrigin = undefined;
               await this.#stepWork(
-                startWork(activity, current, false),
+                startWork(
+                  activity,
+                  current,
+                  false,
+                  activity === "explore" ? undefined : "手ぶらから作業を始める",
+                ),
                 current,
                 generation,
               );

@@ -454,7 +454,7 @@ function buildInstructions(persona: PersonaCore): string {
     "ownerQuoteは、今回のowner発言からそのまま切り出した短い連続部分だけを設定してください。world observationや推測をownerQuoteとして書かないでください。その他の記憶更新は仮説・推測として扱われます。",
     "registry knowledge queryは、行動判断に必要なMinecraft registry情報が観測にない場合だけ、短い検索語で依頼してください。queryと操作計画を同じ応答に含めないでください。",
     "registryKnowledgeに以前の同一queryと回答が含まれる場合は、その回答を使って判断し、同じqueryを繰り返さないでください。",
-    "まとまった活動はactivityで選択してください。campは木材と石を集め屋根付き作業場を1棟建てる、timberは原木4個を追加、exploreは周囲24ブロックの探索です。activityを選ぶときはplanとknowledgeQueryをnullにしてください。作業中の会話はanswer_onlyとし、依頼変更のときだけupdate_goalを返してください。workのstatusとphaseを見て、完了済みの建築や行き詰まった活動の反復を避け、経験・興味・約束に応じて次を選んでください。その他の活動はactivityをnullにしてください。",
+    "まとまった活動はactivityで選択してください。campは木材と石を集め屋根付き作業場を1棟建てる、timberは原木4個を追加、exploreは周囲24ブロックの探索です。activityを選ぶときはplanとknowledgeQueryをnullにしてください。その活動で達成しようとする上位目的がある場合はgoalにその目的と判定条件を記し、用途未定ならgoalはnullにしてください。作業中の会話はanswer_onlyとし、依頼変更のときだけupdate_goalを返してください。workのstatusとphaseを見て、完了済みの建築や行き詰まった活動の反復を避け、経験・興味・約束に応じて次を選んでください。その他の活動はactivityをnullにしてください。",
     "次の確認時刻はwaitMsで選んでください。安全な待機では短い間隔でポーリングせず、イベントで起きるまで十分に待ってください。",
   ].join("\n");
 }

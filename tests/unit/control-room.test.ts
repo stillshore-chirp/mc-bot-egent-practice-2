@@ -673,7 +673,10 @@ it("works backwards from tool and food recipes, protects reservations and yields
   const room = new ControlRoom(store, w, agent);
   const next = () => room.provision(view, () => false);
   blocks.set(key(target), "crafting_table");
-  expect(next()?.op).toMatchObject({
+  const starter = next();
+  expect(starter?.trace?.route).toContain("wooden_sword");
+  expect(starter?.trace?.route.at(-1)).toMatch(/_planks$/);
+  expect(starter?.op).toMatchObject({
     kind: "craft",
     item: "birch_planks",
     count: 4,
@@ -907,6 +910,8 @@ it("leaves an occupied furnace untouched and checks a prior batch before withdra
   const room = new ControlRoom(store, w, agent);
   const pending = room.provision(view, () => false);
   if (!pending) throw Error();
+  expect(pending.trace?.iron?.map((x) => x.item)).toContain("iron_pickaxe");
+  expect(pending.trace?.route).toEqual(["鉄の確保", "製錬"]);
   const kinds: string[] = [];
   await room.supply(
     pending,

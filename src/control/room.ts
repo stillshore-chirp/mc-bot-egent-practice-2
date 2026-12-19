@@ -4,7 +4,7 @@ import {
   type AnimalContext,
 } from "../decision/animal-conservation.js";
 import { nearLoss } from "./recovery.js";
-import { Provisioner } from "./provision.js";
+import { Provisioner, type SupplyTrace } from "./provision.js";
 import { Stores } from "./storage.js";
 import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
@@ -100,7 +100,8 @@ export class ControlRoom {
   private lastUsage = 0;
   private stores = new Stores();
   private provisioner = new Provisioner();
-  private supplying?: { title: string; phase: string } | undefined;
+  private supplying?:
+    { title: string; phase: string; trace?: SupplyTrace } | undefined;
   get dailyTask() {
     return this.supplying;
   }
@@ -146,6 +147,7 @@ export class ControlRoom {
               ? "落とした所持品の回収"
               : "生活物資の調達",
         phase: action.phase,
+        ...(action.trace ? { trace: action.trace } : {}),
       };
       await this.provisioner.run(
         action,
@@ -204,6 +206,31 @@ export class ControlRoom {
             j.intent.kind === "supply"
               ? { item: j.intent.item, count: j.intent.count }
               : undefined,
+          cultivation:
+            j.intent.kind === "farm" && j.field
+              ? {
+                  stage: j.field.stage,
+                  finish: j.intent.finish,
+                  store: j.intent.store,
+                  count: j.intent.count,
+                  sown: j.field.sown.length,
+                  harvested: j.field.harvested.length,
+                }
+              : undefined,
+          // Snapshot primitives only: the replay must not observe later mutations.
+          family: this.data.jobs
+            .filter(
+              (x) =>
+                x.id !== j.id &&
+                (x.parent === (j.parent ?? j.id) || x.parent === j.id),
+            )
+            .slice(0, 8)
+            .map((x) => ({
+              title: x.title,
+              status: x.status,
+              child: x.parent === j.id,
+            })),
+          parentTitle: this.data.jobs.find((x) => x.id === j.parent)?.title,
           selected: this.selected,
           phase: j.phase,
           status: j.status,

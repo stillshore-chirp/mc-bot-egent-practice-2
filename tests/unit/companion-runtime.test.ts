@@ -7960,6 +7960,37 @@ describe("exploration across terrain", () => {
     };
   }
   const unknown = { cell: () => null, targets: () => [] };
+  it("records observed shared material costs, persists the choice, and clears stale branches", () => {
+    const view = at(0.5);
+    const empty = { ...view, self: { ...view.self, inventory: [] } };
+    const work = startWork("camp", empty, false, "建築の準備");
+    nextWork(work, empty, unknown);
+    const stored = workSchema.parse(JSON.parse(JSON.stringify(work)));
+    expect(stored).toMatchObject({
+      objective: "建築の準備",
+      method: "search",
+      resource: "log",
+      needs: { wood: 16, table: true, pick: true, walls: 7 },
+    });
+    const tree = {
+      ...unknown,
+      targets: () => [{ position: { x: 1, y: 70, z: 0 }, name: "oak_log" }],
+    };
+    nextWork(stored, empty, tree);
+    expect(stored.method).toBe("extract");
+    nextWork(
+      stored,
+      {
+        ...empty,
+        self: { ...empty.self, inventory: [foodItem("oak_log", 9, 4)] },
+      },
+      unknown,
+    );
+    expect(stored.method).toBeUndefined();
+    expect(
+      workSchema.parse(startWork("timber", empty, true)).objective,
+    ).toBeUndefined();
+  });
   it("returns to interrupted timber work once without digging a stale block", () => {
     const tree = {
       ...unknown,
