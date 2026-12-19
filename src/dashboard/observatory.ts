@@ -1,3 +1,4 @@
+import { layers } from "../minecraft/display-block.js";
 export const watchStyle = `
 #desk{margin:0 0 10px;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 #desk button{font-weight:600;border-color:transparent;background:transparent;color:#a3b9c5}
@@ -25,6 +26,13 @@ export const watchStyle = `
 .cameraBar{display:flex;align-items:center;gap:5px;padding:7px 9px;flex-wrap:wrap}
 .cameraBar button,.cameraBar select{font-size:12px}
 .camFeed{overflow:hidden}
+#layerPanel{width:min(350px,92vw);max-height:88vh;overflow:auto;background:#0e202b;color:#deedf2;border:1px solid #46707a;border-radius:14px;padding:16px;box-shadow:0 16px 55px #0009}
+#layerPanel::backdrop{background:#04101933}
+#layerPanel label,#layerPanel header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0}
+#layerPanel label{border-bottom:1px solid #27414a}
+#console #layerPanel select{width:118px}
+#layerPanel p{font-size:12px;line-height:1.6;color:#a9c4ce}
+#layerPanel select.active,.layers.active{border-color:#52d9c3;color:#62ead1}
 .camBadge,.camReadout{position:absolute;pointer-events:none;color:#f3ffff;background:#07151ed9;border:1px solid #ffffff1c;border-radius:6px;left:10px;padding:5px 8px;font:11px ui-monospace,monospace}
 .camBadge{top:10px;letter-spacing:.05em}
 .camReadout{bottom:10px;right:10px;left:auto;max-width:94%}
@@ -61,7 +69,16 @@ export const cameraSettings = `
 <label>3D距離<select id="horizon"><option>10</option><option>16</option><option selected>22</option><option>30</option></select></label>
 <label>地形の確認<select id="worldRate"><option value="2">2秒</option><option value="1" selected>1秒</option><option value=".5">0.5秒</option></select></label>
 `;
+export const layerButton =
+  '<button class="layers" popovertarget="layerPanel">透過</button>';
 export const deskMarkup = `
+<div id="layerPanel" popover aria-label="ブロックの表示">
+<header><strong>ブロックの表示</strong><button popovertarget="layerPanel" popovertargetaction="hide" aria-label="表示設定を閉じる">閉じる</button></header>
+<p>この画面の全視点と周辺地形に反映します。建材は種類で分類し、設置者は判定しません。</p>
+${layers.map(([name]) => `<label>${name}<select aria-label="${name}"><option value="0">通常</option><option value="1">半透明</option><option value="2">非表示</option></select></label>`).join("")}
+<p>半透明のブロックは選択できます。奥を選ぶときは非表示にしてください。移動時の障害物は残ります。</p>
+<button id="resetLayers">すべて通常に戻す</button>
+</div>
 <div id="desk" aria-label="表示モード"><span class="modeLabel">WORKSPACE</span></div>
 <div id="film">
  <span class="caption">TIMELINE</span><button id="returnLive">● LIVE</button>
@@ -94,7 +111,7 @@ function viewport(id: string, title: string, mode: string, wide = false) {
        `<option value="${v}"${v === mode ? " selected" : ""}>${n}</option>`,
    )
    .join("")}</select>
- <button class="center3">追従に戻す</button><button class="cut3" title="足元から2段目までを表示">屋内</button>
+ <button class="center3">追従に戻す</button><button class="cut3" title="足元から2段目までを表示">屋内</button>${layerButton}
  <span class="spacer"></span><button class="pop3" title="独立した閲覧ウィンドウで開く">別窓 ↗</button></div>
  <div class="viewport"><canvas aria-label="${title}の3D空間"></canvas><canvas aria-label="${title}の対象選択と経路"></canvas><span class="camBadge"></span><span class="camReadout">地形を取得中</span></div>
  <div class="camStatus"></div></section>`;

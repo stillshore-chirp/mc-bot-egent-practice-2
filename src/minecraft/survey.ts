@@ -1,3 +1,4 @@
+import { displayBoxes, layerOf, layers } from "./display-block.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { createHash } from "node:crypto";
 import type { Bot } from "mineflayer";
@@ -17,6 +18,11 @@ const tile = z
     x: z.coerce.number().int().min(-30000000).max(30000000),
     z: z.coerce.number().int().min(-30000000).max(30000000),
     cut: z.coerce.number().int().min(-48).max(48),
+    layers: z
+      .string()
+      .length(layers.length)
+      .regex(/^[012]+$/u)
+      .optional(),
     rev: z.string().max(24).optional(),
   })
   .strict();
@@ -164,6 +170,7 @@ export class Survey {
     };
     const p = new Vec3(0, 0, 0);
     const parts = [];
+    const geometry = new Map<number, ReturnType<typeof displayBoxes>>();
     const base = Math.floor(center.y / 4) * 4 - 6;
     for (let dx = -2; dx <= 2; dx++)
       for (let dz = -2; dz <= 2; dz++) {
@@ -171,10 +178,17 @@ export class Survey {
           z = (Math.floor(center.z / 8) + dz) * 8;
         p.set(x, base, z);
         const column = b.world.getColumnAt(p) as unknown as
-          { getBlockType(p: Vec3): number } | undefined;
+          { getBlockStateId(p: Vec3): number } | undefined;
         if (!column) continue;
         const palette: (string | null)[] = [null, "air"];
         const ids = new Map<number, number>();
+        const models: Record<
+          number,
+          {
+            layer: number;
+            boxes?: NonNullable<ReturnType<typeof displayBoxes>>;
+          }
+        > = {};
         const data = new Uint16Array(8 * 8 * 18);
         let offset = 0;
         for (let y = base; y < base + 18; y++)
@@ -182,12 +196,21 @@ export class Survey {
             for (let j = 0; j < 8; j++) {
               if (y >= minY && y < minY + height) {
                 p.set((x & 15) + i, y, (z & 15) + j);
-                const type = column.getBlockType(p);
-                let id = ids.get(type);
+                const stateId = column.getBlockStateId(p);
+                let id = ids.get(stateId);
                 if (id === undefined) {
-                  const n = b.registry.blocks[type]?.name;
+                  const n = b.registry.blocksByStateId[stateId]?.name;
                   id = !n ? 0 : isAir(n) ? 1 : palette.push(n) - 1;
-                  ids.set(type, id);
+                  if (n && id > 1) {
+                    if (!geometry.has(stateId))
+                      geometry.set(stateId, displayBoxes(b.registry, stateId));
+                    const boxes = geometry.get(stateId);
+                    models[id] = {
+                      layer: layerOf(n),
+                      ...(boxes ? { boxes } : {}),
+                    };
+                  }
+                  ids.set(stateId, id);
                 }
                 data[offset] = id;
               }
@@ -198,6 +221,7 @@ export class Survey {
           y: base,
           z,
           palette,
+          models,
           data: Buffer.from(data.buffer).toString("base64"),
         });
       }
@@ -223,6 +247,9 @@ export class Survey {
     const bottom = Math.max(minY, top - 47);
     const columns: [number, number, number, string][] = [];
     const features: [number, number, number, string][] = [];
+    const overlays: typeof columns = [];
+    const modes = parsed.data.layers;
+    const mask = new Map<number, string>();
     const openings: [number, number, number, string | null][] = [];
     const p = new Vec3(0, 0, 0);
     for (let i = x; i < x + 16; i++)
@@ -234,12 +261,23 @@ export class Survey {
         if (!column) continue;
         p.x = i & 15;
         p.z = j & 15;
+        let overlay = false;
         for (let y = top; y >= bottom; y--) {
           p.y = y;
           const id = column.getBlockType(p);
           if (!id) continue;
           const name = b.registry.blocks[id]?.name;
           if (!name || isAir(name)) continue;
+          if (modes) {
+            if (!mask.has(id)) mask.set(id, modes[layerOf(name)] ?? "0");
+            const mode = mask.get(id);
+            if (mode === "2") continue;
+            if (mode === "1") {
+              if (!overlay) overlays.push([i, y, j, name]);
+              overlay = true;
+              continue;
+            }
+          }
           columns.push([i, y, j, name]);
           if (facility.test(name) || danger.test(name))
             features.push([i, y, j, name]);
@@ -252,7 +290,7 @@ export class Survey {
               let floor: string | null = null;
               for (; p.y >= Math.max(bottom, y - 12); p.y--) {
                 const n = b.registry.blocks[column.getBlockType(p)]?.name;
-                if (n && !isAir(n)) {
+                if (n && !isAir(n) && (!modes || modes[layerOf(n)] === "0")) {
                   floor = n;
                   break;
                 }
@@ -271,6 +309,7 @@ export class Survey {
       columns,
       features,
       openings,
+      overlays,
     };
     const hash = createHash("sha256")
       .update(JSON.stringify(terrain))

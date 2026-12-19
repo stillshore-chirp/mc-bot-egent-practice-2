@@ -13,12 +13,17 @@ function fixture() {
         entity: { position: new Vec3(-1, 64, -1) },
         game: { minY: 0, height: 256 },
         registry: {
-          blocks: [{ name: "air" }, { name: "stone" }, { name: "grass_block" }],
+          blockCollisionShapes: { blocks: {}, shapes: {} },
+          blocksByStateId: [
+            { name: "air" },
+            { name: "stone" },
+            { name: "grass_block" },
+          ],
         },
         world: {
           getColumnAt: (p: Vec3) =>
             p.x === -8 && p.z === -8
-              ? { getBlockType: (v: Vec3) => (v.y === 63 ? material : 0) }
+              ? { getBlockStateId: (v: Vec3) => (v.y === 63 ? material : 0) }
               : null,
         },
       }) as unknown as Bot,

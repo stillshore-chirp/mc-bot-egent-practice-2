@@ -256,7 +256,7 @@ COMPANION_SMOKE_SCENARIO=room npm run test:e2e
 - 永続停止中に真上から移動先を選び、過去の時刻、再生中の時刻の進行、操作ロック、ライブ復帰を確認します。採取範囲と後続の施工を予約します。明示的に再開してブラウザを閉じ、到着、原木の採取、板材3個の施工、所持3個を照合します。
 - 再接続後に6モードを切り替え、再現画面からライブに戻ります。位置を基準点に揃えた後に直接操縦で前進し、サーバーで水平移動量を確かめて予約運転に戻します。
 
-`COMPANION_SMOKE_ROOM_IMAGE` に試験専用のPNG出力先を指定すると、同じディレクトリに `-before.png` を付けた[施工前](observation-examples/control-before.png)と、指定名の[施工後・停止中](observation-examples/control-after.png)を保存します。制御室画面の静止画2枚で、ゲームクライアント映像や全工程の記録ではありません。合否にはサーバー側のブロック・収納・所持数・位置の照合を使います。実環境での推論品質やゲーム同時起動時の描画負荷は測りません。
+`COMPANION_SMOKE_ROOM_IMAGE` に試験専用のPNG出力先を指定すると、同じディレクトリに `-before.png` を付けた[施工前](observation-examples/control-before.png)と、指定名の[施工後・停止中](observation-examples/control-after.png)を保存します。さらに同じ視点で通常表示（`-solid.png`）と植生を隠して建材を半透明にした表示（`-layers.png`）を保存します。4枚とも隔離環境の制御室画面です。合否にはサーバー側のブロック・収納・所持数・位置の照合を使います。実環境での推論品質やゲーム同時起動時の描画負荷は測りません。
 
 ## 標準の観戦録画
 

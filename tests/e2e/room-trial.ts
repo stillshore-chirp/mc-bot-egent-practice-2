@@ -78,12 +78,34 @@ export async function verifyRoom(
 ) {
   const executablePath = process.env.COMPANION_SMOKE_CHROME;
   if (!executablePath) throw new SmokeError("ISOLATED_SETUP_FAILED");
+  await rcon.command("weather clear");
   await rcon.command("fill -13 69 -13 13 69 13 grass_block");
   await rcon.command("fill -10 69 -8 -6 69 7 water");
   await rcon.command("fill -6 70 -9 5 71 -6 stone_bricks");
   await rcon.command("fill -6 72 -9 5 72 -6 moss_block");
   await rcon.command("fill 6 70 4 7 72 5 oak_log");
   await rcon.command("fill 5 73 3 8 74 6 oak_leaves[persistent=true]");
+  // Distinct silhouettes and a foreground canopy for the visibility controls.
+  for (let step = 0; step < 3; step++) {
+    const z = -3 - step;
+    if (step)
+      await rcon.command(`fill -1 70 ${z} 1 ${69 + step} ${z} stone_bricks`);
+    await rcon.command(
+      `fill -1 ${70 + step} ${z} 1 ${70 + step} ${z} birch_stairs[facing=north]`,
+    );
+    for (const x of [-2, 2])
+      await rcon.command(
+        `fill ${x} 70 ${z} ${x} ${70 + step} ${z} stone_bricks`,
+      );
+  }
+  for (const x of [-2, 2]) await rcon.command(`setblock ${x} 73 -5 lantern`);
+  await rcon.command("fill -6 70 3 -2 70 3 oak_fence[east=true,west=true]");
+  await rcon.command("fill 2 70 3 5 70 3 oak_fence[east=true,west=true]");
+  await rcon.command("fill 3 70 -4 3 71 -2 glass_pane[north=true,south=true]");
+  await rcon.command("fill -5 70 -4 -5 73 -4 birch_log");
+  await rcon.command("fill -6 73 -5 -4 74 -3 cherry_leaves[persistent=true]");
+  await rcon.command("fill -4 70 4 -4 72 4 oak_log");
+  await rcon.command("fill -5 73 3 -2 74 5 oak_leaves[persistent=true]");
   await rcon.command("setblock 2 70 0 chest[facing=west]");
   await rcon.command(
     "item replace block 2 70 0 container.0 with minecraft:oak_log 2",
@@ -246,6 +268,37 @@ export async function verifyRoom(
         ?.textContent.includes("断面"),
     );
     await page.click("#mainCam .cut3");
+    e.stage = "layers";
+    await page.selectOption("#mainCam select", "orbit");
+    await delay(350);
+    const sample = () =>
+      page
+        .locator("#mainCam canvas")
+        .first()
+        .evaluate((el) => (el as HTMLCanvasElement).toDataURL());
+    const normal = await sample();
+    await page.click("#mainCam .layers");
+    const trees = page.getByLabel("葉・草花", { exact: true });
+    const buildings = page.getByLabel("建材・柵・扉", { exact: true });
+    e.stage = "layer-options";
+    await trees.selectOption("1");
+    await buildings.selectOption("2");
+    await delay(450);
+    e.stage = "layer-pixels";
+    if (
+      (await sample()) === normal ||
+      (await trees.inputValue()) !== "1" ||
+      (await page.locator(".layers.active").count()) !== 4
+    )
+      throw Error();
+    e.stage = "layer-reset";
+    await page.click("#resetLayers");
+    if (
+      (await buildings.inputValue()) !== "0" ||
+      (await trees.inputValue()) !== "0"
+    )
+      throw Error();
+    await page.locator("#layerPanel button").first().click();
     e.stage = "window";
     const [other] = await Promise.all([
       page.context().waitForEvent("page", { timeout: 6500 }),
@@ -337,6 +390,12 @@ export async function verifyRoom(
     if (path) {
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.selectOption("#mainCam select", "orbit");
+      const viewport = page.locator("#mainCam .viewport canvas:last-of-type");
+      await viewport.dragTo(viewport, {
+        sourcePosition: { x: 300, y: 165 },
+        targetPosition: { x: 354, y: 131 },
+      });
+      await viewport.dispatchEvent("wheel", { deltaY: -155 });
       await delay(1200);
       await page.screenshot({ path: path.replace(/\.png$/u, "-before.png") });
     }
@@ -464,6 +523,17 @@ export async function verifyRoom(
       await page.evaluate(() => window.scrollTo(0, 0));
       await delay(1300);
       await page.screenshot({ path });
+      const main = page.locator("#mainCam");
+      await main.screenshot({ path: path.replace(/\.png$/u, "-solid.png") });
+      await page.click("#mainCam .layers");
+      await trees.selectOption("2");
+      await buildings.selectOption("1");
+      await page.locator("#layerPanel button").first().click();
+      await delay(650);
+      await main.screenshot({ path: path.replace(/\.png$/u, "-layers.png") });
+      await page.click("#mainCam .layers");
+      await page.click("#resetLayers");
+      await page.locator("#layerPanel button").first().click();
     }
     e.stage = "review";
     await page.click("#back30");
