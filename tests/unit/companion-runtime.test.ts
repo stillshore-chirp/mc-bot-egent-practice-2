@@ -4,6 +4,8 @@ import {
   nextWork,
   workSchema,
 } from "../../src/player/fieldwork.js";
+import { ControlRoom } from "../../src/control/room.js";
+import type { CompanionAgent } from "../../src/player/agent.js";
 import { InferenceBlocked } from "../../src/player/inference-budget.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -498,6 +500,7 @@ type ExecuteHandler = (
 ) => Promise<PlayerOperationResult>;
 
 class FakeBody implements PlayerBody {
+  indoorDoor?: NonNullable<PlayerBody["indoorDoor"]>;
   readonly executed: PlayerOperation[] = [];
   readonly results: PlayerOperationResult[] = [];
   readonly bodyResultIds: string[] = [];
@@ -2727,6 +2730,96 @@ describe("CompanionRuntime", () => {
 
     expect(agent.inputs).toHaveLength(1);
     await runtime.stop("Builder");
+  });
+
+  it.each([
+    { mode: "manual", locks: [], uses: 0 },
+    { mode: "pause", locks: [], uses: 0 },
+    { mode: "queue", locks: [], uses: 0 },
+    { mode: "auto", locks: ["use"], uses: 0 },
+    { mode: "auto", locks: [], uses: 1 },
+  ])(
+    "honors indoor interaction permissions in $mode with locks $locks",
+    async ({ mode, locks, uses }) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      store.writeRoom({ mode, locks });
+      const body = new FakeBody(store);
+      const position = { x: 1, y: 64, z: 0 };
+      const room = new ControlRoom(
+        store,
+        {
+          block: () => "air",
+          recipe: () => undefined,
+          context: () => ({
+            dimension: "overworld",
+            position,
+            stock: {},
+            day: 1,
+            tick: 1,
+            away: true,
+            health: 20,
+            food: 20,
+            rain: false,
+          }),
+        },
+        {
+          consult: vi.fn<CompanionAgent["consult"]>(),
+          status: () =>
+            ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+        },
+      );
+      let open = true;
+      body.indoorDoor = (permit) => {
+        if (!open || !permit(position)) return;
+        open = false;
+        return { position, canClose: () => true, closed: () => true };
+      };
+      const runtime = new CompanionRuntime({
+        ownerUsername: "Builder",
+        store,
+        body,
+        room,
+        agent: new FakeAgent([{ ...emptyDecision(), waitMs: 20000 }]),
+        say: async () => undefined,
+      });
+      runtimes.push(runtime);
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(5500);
+      expect(body.executed.map((op) => op.kind)).toEqual(uses ? ["use"] : []);
+      await runtime.stop("Builder");
+    },
+  );
+
+  it("closes a newly opened entrance during idle time without inference or rescheduling and respects stop", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    const agent = new FakeAgent([{ ...emptyDecision(), waitMs: 20_000 }]);
+    const runtime = createRuntime(store, body, agent, undefined, 10_000);
+    await runtime.start();
+    await eventuallyWithFakeTimers(
+      () =>
+        agent.inputs.length === 1 &&
+        !runtime.status().thinking &&
+        runtime.status().nextWakeAt !== null,
+    );
+    const wake = runtime.status().nextWakeAt;
+    const position = { x: 1, y: 64, z: 0 };
+    body.indoorDoor = (permit) =>
+      permit(position)
+        ? { position, canClose: () => true, closed: () => true }
+        : undefined;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(body.executed).toEqual([
+      { kind: "use", target: { kind: "block", position } },
+    ]);
+    expect(agent.inputs).toHaveLength(1);
+    expect(runtime.status().nextWakeAt).toBe(wake);
+    expect(store.snapshot().lastOutcome?.status).toBe("successful");
+    await runtime.stop("Builder");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(body.executed).toHaveLength(1);
   });
 
   it("preserves the pending normal wake across periodic food maintenance", async () => {

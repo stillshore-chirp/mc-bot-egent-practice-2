@@ -102,6 +102,8 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/control-npcs.png",
     "docs/observation-examples/control-solid.png",
     "docs/observation-examples/crossing.webp",
+    "docs/observation-examples/door-closed.png",
+    "docs/observation-examples/door-open.png",
     "docs/observation-examples/defense.webp",
     "docs/observation-examples/magma.webp",
     "docs/observation-examples/recovery.webp",
