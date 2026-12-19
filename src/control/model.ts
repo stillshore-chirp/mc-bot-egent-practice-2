@@ -214,6 +214,13 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  landmarks: z
+    .object({
+      home: position.optional(),
+      bed: position.optional(),
+      respawn: position.optional(),
+    })
+    .optional(),
   seq: z.int().default(0),
   mode: mode.default("auto"),
   locks: restrictions.default([]),

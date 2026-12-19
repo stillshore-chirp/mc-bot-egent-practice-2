@@ -102,7 +102,99 @@ const offsets = Array.from({ length: 35 * 35 }, (_, i) => ({
   x: ((i % 35) - 17) * 16,
   z: (Math.floor(i / 35) - 17) * 16,
 })).sort((a, b) => a.x * a.x + a.z * a.z - b.x * b.x - b.z * b.z);
+interface Landmarks {
+  home?: Point | undefined;
+  bed?: Point | undefined;
+  respawn?: Point | undefined;
+}
 export class Survey {
+  private landmarks: Landmarks = {};
+  private persist: ((value: Landmarks) => void) | undefined;
+  private spawnPoint: Point | undefined;
+  private nextBase = 0;
+  private sleptAt = 0;
+  useLandmarks(known: Landmarks | undefined, persist: (v: Landmarks) => void) {
+    this.landmarks = { ...known };
+    this.persist = persist;
+  }
+  private remember(update: Landmarks) {
+    this.landmarks = { ...this.landmarks, ...update };
+    this.persist?.(this.landmarks);
+  }
+  private locations(b: Bot) {
+    if (b !== this.watched) return {};
+    const here = b.entity.position.floored();
+    let rock = 0;
+    for (let n = 2; n < 13; n++) {
+      const name = b.blockAt(here.offset(0, n, 0), false)?.name;
+      if (
+        name &&
+        /^(?:stone|deepslate|granite|andesite|diorite|calcite|tuff|dirt|gravel|grass_block|netherrack|.*_ore)$/u.test(
+          name,
+        )
+      )
+        rock++;
+    }
+    const overworld = b.game.dimension === "overworld";
+    const now = Date.now();
+    if (overworld && now >= this.nextBase) {
+      this.nextBase = now + 12000;
+      const home = this.landmarks.home;
+      const block = home && b.blockAt(new Vec3(home.x, home.y, home.z), false);
+      if (!home || (block && !["chest", "barrel"].includes(block.name))) {
+        const next = this.baseChests()[0];
+        if (home || next) this.remember({ home: next });
+      }
+      const bed = this.landmarks.bed;
+      if (bed) {
+        const cell = b.blockAt(new Vec3(bed.x, bed.y, bed.z), false);
+        if (cell && !cell.name.endsWith("_bed"))
+          this.remember({ bed: undefined });
+      }
+    }
+    const sleeping = b.isSleeping;
+    const place = sleeping ? this.bedAt(b) : undefined;
+    if (
+      sleeping &&
+      place &&
+      overworld &&
+      (!this.landmarks.bed || key(this.landmarks.bed) !== key(place.head))
+    )
+      this.remember({ bed: place.head });
+    return {
+      sleeping,
+      bedPose: place,
+      justSlept: !sleeping && now - this.sleptAt < 3800,
+      underground: rock >= 3,
+      landmarks: overworld
+        ? { ...this.landmarks, spawn: this.spawnPoint }
+        : undefined,
+    };
+  }
+  private bedAt(bot: Bot) {
+    const p = bot.entity.position.floored();
+    for (const y of [0, -1, 1]) {
+      const cell = bot.blockAt(p.offset(0, y, 0));
+      if (!cell?.name.endsWith("_bed")) continue;
+      const props = cell.getProperties();
+      const yaw = {
+        north: 0,
+        east: -Math.PI / 2,
+        south: Math.PI,
+        west: Math.PI / 2,
+      }[String(props.facing)];
+      if (yaw === undefined) continue;
+      const head =
+        props.part === "head"
+          ? cell.position
+          : cell.position.offset(
+              -Math.round(Math.sin(yaw)),
+              0,
+              -Math.round(Math.cos(yaw)),
+            );
+      return { head: point(head), yaw };
+    }
+  }
   private watched?: Bot;
   private tiles = new Map<
     string,
@@ -110,6 +202,38 @@ export class Survey {
   >();
   watch(bot: Bot) {
     this.watched = bot;
+    this.nextBase = 0;
+    this.sleptAt = 0;
+    this.spawnPoint = undefined;
+    let died = false;
+    bot.on("death", () => {
+      died = true;
+    });
+    bot.on("spawn", () => {
+      if (this.watched !== bot || !died) return;
+      died = false;
+      if (bot.game.dimension === "overworld")
+        this.remember({ respawn: point(bot.entity.position.floored()) });
+    });
+    bot.on("game", () => {
+      const spawn = bot.spawnPoint;
+      if (
+        this.watched === bot &&
+        bot.game.dimension === "overworld" &&
+        (spawn.x || spawn.y || spawn.z)
+      )
+        this.spawnPoint = point(spawn);
+    });
+    bot.on("spawnReset", () => {
+      if (this.watched === bot) this.remember({ bed: undefined });
+    });
+    bot.on("sleep", () => {
+      if (this.watched !== bot) return;
+      this.sleptAt = Date.now();
+      const pose = this.bedAt(bot);
+      if (pose && bot.game.dimension === "overworld")
+        this.remember({ bed: pose.head });
+    });
     this.tiles.clear();
     const invalidate = (p: Vec3) => {
       if (this.watched === bot)
@@ -486,6 +610,7 @@ export class Survey {
     }
     return {
       ...this.context(),
+      ...this.locations(b),
       experience: b.experience.level,
       experienceProgress: b.experience.progress,
       slots,

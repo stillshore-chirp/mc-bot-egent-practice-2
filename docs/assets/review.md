@@ -166,3 +166,11 @@
 [移動中の観戦画面](../observation-examples/route-desk.gif) は上記の合成地形を使用。三視点の移動と行動経路の発光を確認した。通常環境の記録、公式素材、音声は含まない。910×630、5秒のループ。READMEに原寸の静止画も用意した。表示実装の変更なし。
 
 審査した台帳の reviewedSet は `e0c2bea68e6d052b5b6b3491d8d07334ab355ccb078c3085dcb0046ddfd7f6b2`。
+
+## 2026-12-20 採掘・就寝・地下断面
+
+人工の地形と作業状況をヘッドレス Chrome で撮影。公式モデルや外部素材、実際のワールド情報は使用していない。既存の独自モデルをベッドの向きに合わせて寝かせ、状態名を併記した。[就寝](../observation-examples/expedition-sleep.png)で頭と足、寝具との位置を確認。
+
+同じカメラと地形で[通常表示](../observation-examples/expedition-manual.png)と[自動断面](../observation-examples/expedition-mine.png)を切り替え、坑道の分岐、向きと地上の目印を確認した。[行動経路](../observation-examples/expedition-route.png)は木材と採掘の枝を分け、合流先の精錬と選択中の操作が読める。描画距離・形状の解像度は維持。専用 GPU の負荷は未計測。
+
+審査した台帳の reviewedSet は `f501a01279d9266bf3b5d85a1d22b83751d1c08e2abfc89072e385ca9227220e`。

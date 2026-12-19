@@ -31,6 +31,33 @@ function goalDiagram(s, a, replay) {
     nodes.push({ label, parents, state, detail });
     return id;
   }
+  if(s.expedition){
+    const e=s.expedition, stage=e.phase;
+    const root=add("ダイヤのツルハシを作り帰宅");
+    const recovering=stage==="補給";
+    const rest=recovering?add("食料を確保",[root],"pending","空腹度 "+e.food+" / 20 ・ 体力 "+e.health+" / 20"):root;
+    const food=recovering&&e.wheat?add("小麦 "+e.wheat+" / 3",[rest],e.wheat>=3?"done":"pending","パンの材料。成熟を確認して収穫し、植え直す"):rest;
+    const ready=recovering?add("体力回復 "+e.health+" / 20",[food],e.health>=12?"done":"pending"):root;
+    const source=add("木材・棒 "+e.sticks+" 本",[root],e.sticks>=4||e.crafted?"done":"pending");
+    const stone=add("石のツルハシ "+e.stone+" 本",[root],e.stone||e.iron>=3?"done":"pending");
+    const fuel=add("燃料・かまど",[source,stone],e.tool||e.ingots>=3?"done":"pending",e.planks===undefined?"":"板材 "+e.planks+" 枚");
+    const ore=add("鉄の原石 "+e.iron+" / 3",recovering?[stone,ready]:[stone],e.iron>=3?"done":"pending","採掘とドロップの回収を照合");
+    const smelt=add("鉄を精錬",[ore,fuel],e.tool||e.ingots>=3?"done":"pending");
+    const tool=add("鉄のツルハシ",[smelt,source],e.tool?"done":"pending");
+    const diamond=add("ダイヤ "+e.diamond+" / 3",[tool],e.diamond>=3?"done":"pending","鉱石の露出、採掘、回収を照合");
+    const make=add("ダイヤのツルハシ",[diamond,source],e.crafted?"done":"pending");
+    const back=add("屋内で所持確認",[make],e.home?"done":"pending");
+    const currentBranch=({補給:e.wheat&&e.wheat<3?food:ready,木材:source,石工具:stone,鉄採掘:ore,鉄搬送:ore,精錬:smelt,鉄工具:tool,ダイヤ採掘:diamond,ダイヤ搬送:diamond,製作:make,帰宅:back,完了:back})[stage]??root;
+    const current=e.home?back:add(daily?.phase||stage,[currentBranch],stopped?"paused":running?"current":"waiting");
+    function illuminate(i) {
+      const node=nodes[i];
+      if(node.state==="path")return;
+      node.state="path";
+      node.parents.forEach(illuminate);
+    }
+    if((running||e.active&&!stopped)&&!e.home)illuminate(currentBranch);
+    return {nodes,current,replay,live:running&&!replay&&!e.home};
+  }
   const itemName = (i) => {
     if (Object.hasOwn(actItems, i)) return actItems[i];
     const [mat, part] = i.split("_");

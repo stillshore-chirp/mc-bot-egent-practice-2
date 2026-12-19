@@ -90,3 +90,49 @@ it("bounds terrain reads and differentiates missing, changed and sliced columns"
     columns: [[-1, 65, 0, "chest"]],
   });
 });
+
+it("records the head of a slept-in bed separately from a witnessed respawn and retires stale listeners", async () => {
+  const { EventEmitter } = await import("node:events");
+  const bed = new Vec3(6, 62, 8);
+  function player() {
+    return Object.assign(new EventEmitter(), {
+      game: { dimension: "overworld" },
+      entity: { position: bed },
+      blockAt: (p: Vec3) =>
+        p.equals(bed)
+          ? {
+              name: "red_bed",
+              position: p,
+              getProperties: () => ({ part: "foot", facing: "east" }),
+            }
+          : null,
+    });
+  }
+  const first = player(),
+    second = player();
+  const survey = new Survey(() => first as unknown as Bot, "test");
+  let saved: unknown;
+  survey.useLandmarks({ home: { x: 0, y: 0, z: 0 } }, (s) => {
+    saved = s;
+  });
+  survey.watch(first as unknown as Bot);
+  first.emit("spawn");
+  expect(saved).toBeUndefined();
+  first.emit("sleep");
+  expect(saved).toEqual({
+    home: { x: 0, y: 0, z: 0 },
+    bed: { x: 7, y: 62, z: 8 },
+  });
+  first.emit("death");
+  first.entity.position = new Vec3(5.25, 62, 7.5);
+  first.emit("spawn");
+  expect(saved).toMatchObject({ respawn: { x: 5, y: 62, z: 7 } });
+  survey.watch(second as unknown as Bot);
+  first.emit("spawnReset");
+  expect(saved).toMatchObject({ bed: { x: 7, y: 62, z: 8 } });
+  second.emit("spawnReset");
+  expect(saved).toEqual({
+    home: { x: 0, y: 0, z: 0 },
+    respawn: { x: 5, y: 62, z: 7 },
+  });
+});

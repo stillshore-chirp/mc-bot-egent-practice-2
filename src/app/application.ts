@@ -191,6 +191,10 @@ export function createApplication(config: AppConfig): CompanionApplication {
       : undefined;
   if (room)
     minecraft.animalCheck = (p, dimension) => room.animalContext(p, dimension);
+  if (room)
+    minecraft.survey.useLandmarks(room.landmarks, (value) =>
+      room.rememberLandmarks(value),
+    );
   if (room) minecraft.excluded = (p, dimension) => room.excludes(p, dimension);
   const runtime = new CompanionRuntime({
     recorder,

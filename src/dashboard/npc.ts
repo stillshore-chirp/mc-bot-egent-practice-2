@@ -164,6 +164,26 @@ function showNearby(v) {
 
 // BOT, landmarks and creatures use the same dot, outlined lettering and
 // placement rules. Keep the original offset whenever the label fits.
+function navigationMarks(marks,v,project,w,h) {
+  const loc=v.landmarks||{},p=v.position;
+  const targets=[
+    [loc.home,"拠点","#ffcf75"],
+    [loc.bed,"リスポーン候補・就寝","#eda8ff"],
+    [loc.respawn,"前回の復帰位置","#a6e4ff"],
+    [!loc.bed&&!loc.respawn&&loc.spawn,"初期スポーン","#b8caff"]
+  ];
+  for(const [q,name,color] of targets){
+    if(!q)continue;
+    const dy=Math.floor(q.y)-Math.floor(p.y);
+    const flat=v.underground||Math.abs(dy)>10;
+    const a=project({x:q.x+.5,y:flat?p.y:q.y+1,z:q.z+.5});
+    if(!a)continue;
+    const x=a[0]-w/2,y=a[1]-h/2;
+    const k=Math.max(1,Math.abs(x)/Math.max(1,w/2-16),Math.abs(y)/Math.max(1,h/2-45));
+    const distance=Math.round(Math.hypot(q.x+.5-p.x,q.z+.5-p.z));
+    marks.mark([w/2+x/k,h/2+y/k],name+(k>1?" "+distance+"m":"")+(flat&&dy?" "+(dy>0?"↑":"↓")+Math.abs(dy):""),color,5);
+  }
+}
 function markerLayer(g, w, h, map = false) {
   const labels = [],
     blocked = [];

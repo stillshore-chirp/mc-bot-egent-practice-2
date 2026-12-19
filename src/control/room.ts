@@ -177,6 +177,14 @@ export class ControlRoom {
         else j.status = "queued";
       }
   }
+  get landmarks() {
+    return this.data.landmarks;
+  }
+  rememberLandmarks(value: NonNullable<RoomState["landmarks"]>) {
+    if (isDeepStrictEqual(value, this.data.landmarks)) return;
+    this.data.landmarks = { ...value };
+    this.save();
+  }
   get mode() {
     return this.data.mode;
   }

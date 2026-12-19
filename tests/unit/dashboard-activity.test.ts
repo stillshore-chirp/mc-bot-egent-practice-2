@@ -331,3 +331,59 @@ it("links only related missions, preserves waiting branches and lights selected 
   expect(g.nodes.find((n) => n.label === "鉄の確保")?.parents).toHaveLength(2);
   expect(g.nodes.map((n) => n.label)).toContain("石のツルハシ");
 });
+
+it("connects the actual expedition branches, live pickups and final return", () => {
+  const status = {
+    dailyTask: { title: "ダイヤ採掘と帰宅", phase: "掘削" },
+    expedition: {
+      phase: "ダイヤ採掘",
+      sticks: 4,
+      stone: 2,
+      iron: 3,
+      ingots: 0,
+      tool: true,
+      diamond: 1,
+    },
+    currentOperation: { kind: "dig", startedAt: new Date(at).toISOString() },
+  };
+  const g = diagram(status);
+  expect(
+    g.nodes.filter((n) => n.parents.length === 2).length,
+  ).toBeGreaterThanOrEqual(3);
+  expect(g.nodes.find((n) => n.label === "ダイヤ 1 / 3")?.state).toBe("path");
+  expect(g.nodes[g.current]?.label).toBe("掘削");
+  expect(diagram(status, true).live).toBe(false);
+  expect(diagram({ ...status, stopped: true }).live).toBe(false);
+  const done = diagram({
+    ...status,
+    expedition: {
+      ...status.expedition,
+      phase: "完了",
+      crafted: true,
+      home: true,
+    },
+  });
+  expect(done.nodes[done.current]?.state).toBe("done");
+  expect(done.live).toBe(false);
+});
+
+it("preserves the supply route without claiming a live action while wheat grows", () => {
+  const g = diagram({
+    dailyTask: { title: "ダイヤ採掘と帰宅", phase: "小麦の生育待ち" },
+    expedition: {
+      phase: "補給",
+      health: 8,
+      food: 17,
+      wheat: 1,
+      active: true,
+      sticks: 11,
+      stone: 1,
+      iron: 0,
+      diamond: 0,
+    },
+    currentOperation: null,
+  });
+  expect(g.nodes.find((n) => n.label === "小麦 1 / 3")?.state).toBe("path");
+  expect(g.nodes[g.current]?.state).toBe("waiting");
+  expect(g.live).toBe(false);
+});
