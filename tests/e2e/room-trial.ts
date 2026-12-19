@@ -3,7 +3,7 @@ import {
   type CompanionResponsesClient,
 } from "../../src/player/agent.js";
 import { Recorder } from "../../src/dashboard/recorder.js";
-import { randomUUID } from "node:crypto";
+
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { ControlRoom } from "../../src/control/room.js";
@@ -155,12 +155,12 @@ export async function verifyRoom(
     agent,
     say: async () => undefined,
   });
-  const authToken = randomUUID();
+
   let maxMs = 0;
   const server = new DashboardHttpServer({
     host: "127.0.0.1",
     port: 0,
-    authToken,
+    localAccess: true,
     recording: {
       recorder,
       status: () => ({
@@ -214,13 +214,10 @@ export async function verifyRoom(
         await delay(200);
       }
     }
-    e.stage = "login";
+    e.stage = "local-open";
     await page.goto(root);
-    await page
-      .waitForResponse((r) => r.status() === 401, { timeout: 1600 })
-      .catch(() => undefined);
-    await page.fill("#token-input", authToken);
-    await page.click("#auth-form button");
+    await page.waitForSelector("#dashboard:visible");
+    if (await page.locator("#token-input").count()) throw Error();
     e.stage = "live";
     await until(() => e.tiles >= 5 && e.live > 2);
     e.stage = "cameras";
@@ -257,9 +254,8 @@ export async function verifyRoom(
     try {
       other.setDefaultTimeout(6500);
       other.on("pageerror", () => e.errors++);
-      await other.waitForSelector("#auth-panel");
-      await other.fill("#token-input", authToken);
-      await other.click("#auth-form button");
+      await other.waitForSelector("#dashboard:visible");
+      if (await other.locator("#token-input").count()) throw Error();
       await other.waitForSelector("#dashboard.detached .popped");
       await other.selectOption("#eyeCam select", "high");
       e.detached =
@@ -628,11 +624,8 @@ export async function verifyRoom(
     second.setDefaultTimeout(7800);
     second.on("pageerror", () => e.errors++);
     await second.goto(root);
-    await second
-      .waitForResponse((r) => r.status() === 401, { timeout: 1300 })
-      .catch(() => undefined);
-    await second.fill("#token-input", authToken);
-    await second.click("#auth-form button");
+    await second.waitForSelector("#dashboard:visible");
+    if (await second.locator("#token-input").count()) throw Error();
     await second.waitForSelector("#eventList button");
     const modes = [
       ["観戦", "#eyeCam"],

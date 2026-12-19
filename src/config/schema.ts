@@ -59,6 +59,7 @@ export const environmentSchema = z
     CONNECT_TIMEOUT_MS: integerFromEnvironment(1_000, 300_000).default(60_000),
     MEMORY_CONTEXT_LIMIT: integerFromEnvironment(1, 50).default(12),
     DASHBOARD_ENABLED: booleanFromEnvironment.default(true),
+    DASHBOARD_LOCAL_ACCESS: booleanFromEnvironment.default(false),
     DASHBOARD_CONTROL_ENABLED: booleanFromEnvironment.default(false),
     DASHBOARD_HOST: z.string().trim().default("127.0.0.1"),
     DASHBOARD_PORT: integerFromEnvironment(1, 65_535).default(4_310),
@@ -94,7 +95,18 @@ export const environmentSchema = z
       });
     }
     if (
+      environment.DASHBOARD_LOCAL_ACCESS &&
+      environment.DASHBOARD_AUTH_TOKEN
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["DASHBOARD_LOCAL_ACCESS"],
+        message: "choose local dashboard access or a dashboard token, not both",
+      });
+    }
+    if (
       environment.DASHBOARD_CONTROL_ENABLED &&
+      !environment.DASHBOARD_LOCAL_ACCESS &&
       !environment.DASHBOARD_AUTH_TOKEN
     ) {
       context.addIssue({
@@ -140,6 +152,7 @@ export interface AppConfig {
   };
   readonly memoryContextLimit: number;
   readonly dashboard: {
+    readonly localAccess?: boolean;
     readonly controlEnabled?: boolean;
     readonly enabled: boolean;
     readonly host: string;

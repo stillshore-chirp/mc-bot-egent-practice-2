@@ -371,6 +371,67 @@ describe("DashboardHttpServer", () => {
     expect(server.address()?.address).toBe("127.0.0.1");
   });
 
+  it("opens local mode without a login and confines API access to same-origin UI requests", async () => {
+    const send = vi.fn(async () => undefined);
+    const getSnapshot = vi.fn(() => fixture());
+    const server = new DashboardHttpServer({
+      host: "127.0.0.1",
+      port: 0,
+      localAccess: true,
+      getSnapshot,
+      control: { read: () => ({}), send },
+    });
+    servers.push(server);
+    await server.start();
+    const port = boundPort(server);
+    const home = await rawRequest(port, "/", "GET", {});
+    expect(await home.text()).not.toContain('id="token-input"');
+    const fields = {
+      "Sec-Fetch-Site": "same-origin",
+      "X-Companion-Dashboard": "1",
+    };
+    const get = (headers: OutgoingHttpHeaders) =>
+      rawRequest(port, "/api/snapshot", "GET", headers);
+    expect((await get({})).status).toBe(403);
+    expect((await get({ "Sec-Fetch-Site": "same-origin" })).status).toBe(403);
+    expect(
+      (await get({ ...fields, "Sec-Fetch-Site": "cross-site" })).status,
+    ).toBe(403);
+    expect(
+      (await get({ ...fields, Host: "example.invalid:" + String(port) }))
+        .status,
+    ).toBe(421);
+    expect(getSnapshot).not.toHaveBeenCalled();
+    expect((await get(fields)).status).toBe(200);
+    const origin = "http://127.0.0.1:" + String(port);
+    const post = (headers: OutgoingHttpHeaders) =>
+      rawRequest(
+        port,
+        "/api/control",
+        "POST",
+        {
+          "Content-Length": "2",
+          "Content-Type": "application/json",
+          ...fields,
+          ...headers,
+        },
+        "{}",
+      );
+    expect((await post({})).status).toBe(403);
+    expect((await post({ Origin: "https://example.invalid" })).status).toBe(
+      403,
+    );
+    expect(
+      (await post({ Origin: origin, "Sec-Fetch-Site": "same-site" })).status,
+    ).toBe(403);
+    expect(
+      (await post({ Origin: origin, "Content-Type": "text/plain" })).status,
+    ).toBe(400);
+    expect(send).not.toHaveBeenCalled();
+    expect((await post({ Origin: origin })).status).toBe(200);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("allows an unauthenticated data request on loopback when no token is configured", async () => {
     const server = new DashboardHttpServer({
       host: "127.0.0.1",

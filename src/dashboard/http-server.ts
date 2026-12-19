@@ -91,6 +91,7 @@ export interface DashboardSnapshot {
 export interface DashboardHttpServerOptions {
   readonly host: string;
   readonly port: number;
+  readonly localAccess?: boolean;
   readonly authToken?: string | undefined;
   readonly survey?: Pick<Survey, "live" | "terrain"> &
     Partial<Pick<Survey, "volume">>;
@@ -147,6 +148,7 @@ export class DashboardHttpServer {
   readonly #recording: DashboardHttpServerOptions["recording"];
   readonly #host: string;
   readonly #port: number;
+  readonly #localAccess: boolean;
   readonly #authToken: string | undefined;
   readonly #survey: DashboardHttpServerOptions["survey"];
   readonly #control: DashboardHttpServerOptions["control"];
@@ -170,10 +172,14 @@ export class DashboardHttpServer {
     }
     this.#host = normalizeBindHost(options.host);
     this.#port = options.port;
+    this.#localAccess = options.localAccess === true;
+    if (this.#localAccess && options.authToken !== undefined)
+      throw new Error("Conflicting dashboard access settings.");
+    const access = this.#localAccess || options.authToken;
     this.#authToken = options.authToken;
-    this.#control = options.authToken ? options.control : undefined;
+    this.#control = access ? options.control : undefined;
     this.#survey = options.survey;
-    this.#recording = options.authToken ? options.recording : undefined;
+    this.#recording = access ? options.recording : undefined;
     this.#getSnapshot = options.getSnapshot;
   }
 
@@ -318,11 +324,15 @@ export class DashboardHttpServer {
           "style-src 'nonce-" + nonce + "'",
         ].join("; "),
       );
-      response.end(renderDashboardPage(nonce));
+      response.end(renderDashboardPage(nonce, this.#localAccess));
       return;
     }
 
     if (requestUrl.pathname.startsWith("/api/") && !this.#authorized(request)) {
+      if (this.#localAccess) {
+        sendJson(response, 403, { error: "local_dashboard_required" });
+        return;
+      }
       response.setHeader(
         "WWW-Authenticate",
         'Bearer realm="companion-dashboard"',
@@ -413,6 +423,13 @@ export class DashboardHttpServer {
   }
 
   #authorized(request: IncomingMessage): boolean {
+    // Local mode trusts processes on this machine. Require a same-origin
+    // browser fetch, including on reads. Navigations cannot supply this marker.
+    if (this.#localAccess)
+      return (
+        request.headers["sec-fetch-site"] === "same-origin" &&
+        request.headers["x-companion-dashboard"] === "1"
+      );
     if (this.#authToken === undefined) return true;
     const header = request.headers.authorization;
     if (typeof header !== "string" || !header.startsWith("Bearer "))

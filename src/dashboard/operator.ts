@@ -72,6 +72,7 @@ function hint(message) {
 async function api(url, command) {
   if (command && (popup || (historyAt && command.op !== "stop"))) throw Error();
   const headers = new Headers();
+  if (localAccess) headers.set("X-Companion-Dashboard", "1");
   if (bearerToken) headers.set("Authorization", "Bearer " + bearerToken);
   if (command) headers.set("Content-Type", "application/json");
   const t = bearerToken;

@@ -64,7 +64,7 @@ LLMへ渡すのは型付きの状態と必要な会話・記憶だけです。cr
 
 ## 管理画面
 
-`npm start` でBotを起動し、[統合制御室](http://127.0.0.1:4310/) を開くと、Minecraftクライアントを起動せずに複数の3D視点で観戦できます。所有者認証を設定すると、判断と結果の追跡、グラフ、時系列再現が使えます。既定は閲覧専用です。認証を設定し `DASHBOARD_CONTROL_ENABLED=true` にすると、[操作ガイド](docs/dashboard.md) に沿って相談、予約、3Dでの指示、直接操縦、建築、停止・再開を行えます。管理画面はloopback bind専用で、tokenの有無にかかわらず外部interfaceへの公開やreverse proxy経由の利用をサポートしません。`DASHBOARD_AUTH_TOKEN`を設定する場合は32文字以上とし、tokenをURLやログへ含めないでください。
+`npm start` でBotを起動し、[統合制御室](http://127.0.0.1:4310/) を開くと、Minecraftクライアントを起動せずに複数の3D視点で観戦できます。既定は閲覧専用です。同じ端末の利用者とプログラムを信頼する環境では、`DASHBOARD_AUTH_TOKEN` を空にして `DASHBOARD_LOCAL_ACCESS=true` にすると入力なしで開けます。ローカルアクセスと従来のトークン認証のどちらでも判断の追跡、グラフ、時系列再現が使えます。さらに `DASHBOARD_CONTROL_ENABLED=true` にすると、[操作ガイド](docs/dashboard.md) に沿って相談、予約、3Dでの指示、直接操縦、建築、停止・再開を行えます。管理画面はloopback bind専用で、tokenの有無にかかわらず外部interfaceへの公開やreverse proxy経由の利用をサポートしません。`DASHBOARD_AUTH_TOKEN`を設定する場合は32文字以上とし、tokenをURLやログへ含めないでください。
 
 ## 検証
 

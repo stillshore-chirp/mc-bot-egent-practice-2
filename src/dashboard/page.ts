@@ -6,7 +6,20 @@ import { consoleMarkup, consoleStyle } from "./console.js";
 import { operator } from "./operator.js";
 import { scene } from "./scene.js";
 import { monitor } from "./monitor.js";
-const page = `<!doctype html>
+const loginForm = `        <h2 id="auth-title">ダッシュボード認証</h2>
+        <p>設定済みの場合は、環境変数のダッシュボード認証トークンを入力してください。トークンはこのページ内だけで使います。</p>
+        <form id="auth-form" class="auth-form">
+          <label for="token-input">認証トークン</label>
+          <input id="token-input" name="token" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false">
+          <button type="submit">接続</button>
+        </form>
+`;
+
+export function renderDashboardPage(
+  nonce: string,
+  localAccess = false,
+): string {
+  const page = `<!doctype html>
 <html lang="ja">
   <head>
     <meta charset="utf-8">
@@ -141,13 +154,7 @@ const page = `<!doctype html>
     </header>
     <main>
       <section id="auth-panel" class="auth-card" aria-labelledby="auth-title">
-        <h2 id="auth-title">ダッシュボード認証</h2>
-        <p>設定済みの場合は、環境変数のダッシュボード認証トークンを入力してください。トークンはこのページ内だけで使います。</p>
-        <form id="auth-form" class="auth-form">
-          <label for="token-input">認証トークン</label>
-          <input id="token-input" name="token" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false">
-          <button type="submit">接続</button>
-        </form>
+        ${localAccess ? '<h2 id="auth-title">制御室に接続中</h2>' : loginForm}
         <p id="auth-notice" class="notice" role="status" aria-live="polite">接続を確認しています。</p>
       </section>
       <section id="dashboard" hidden>
@@ -224,6 +231,7 @@ const page = `<!doctype html>
         const authNotice = byId("auth-notice");
         const pageNotice = byId("page-notice");
         const queryInput = byId("memory-query");
+        const localAccess = ${localAccess};
         let bearerToken = "";
         let refreshTimer = 0;
         let searchTimer = 0;
@@ -292,7 +300,7 @@ const page = `<!doctype html>
           authPanel.hidden = false;
           authNotice.innerText = message;
           byId("logout").hidden = true;
-          if (hasSnapshot) tokenInput.focus();
+          if (hasSnapshot) tokenInput?.focus();
         }
         function scheduleRefresh(delay) {
           window.clearTimeout(refreshTimer);
@@ -408,6 +416,7 @@ const page = `<!doctype html>
           loading = true;
           try {
             const headers = new Headers();
+            if (localAccess) headers.set("X-Companion-Dashboard", "1");
             if (bearerToken.length > 0) headers.set("Authorization", "Bearer " + bearerToken);
             const query = queryInput.value.trim();
             const suffix = query.length === 0 ? "" : "?q=" + encodeURIComponent(query);
@@ -418,6 +427,10 @@ const page = `<!doctype html>
               credentials: "omit",
               redirect: "error",
             });
+            if (response.status === 403 && localAccess) {
+              showLogin("この端末の管理画面を直接開き直してください。");
+              return;
+            }
             if (response.status === 401) {
               bearerToken = "";
               showLogin("認証トークンを入力してください。");
@@ -435,7 +448,7 @@ const page = `<!doctype html>
             loading = false;
           }
         }
-        byId("auth-form").addEventListener("submit", (event) => {
+        byId("auth-form")?.addEventListener("submit", (event) => {
           event.preventDefault();
           bearerToken = tokenInput.value;
           tokenInput.value = "";
@@ -464,6 +477,5 @@ const page = `<!doctype html>
   </body>
 </html>`;
 
-export function renderDashboardPage(nonce: string): string {
   return page.replaceAll("__NONCE__", nonce);
 }
