@@ -228,19 +228,7 @@ function telemetry(v) {
   }
   const eq = clear("equipment");
   pair(eq, "装備", v.equipment.filter(Boolean).join(" · ") || "なし");
-  setText(
-    "nearby",
-    v.entities
-      .slice(0, 5)
-      .map(
-        (e) =>
-          e.name +
-          " " +
-          Math.round(Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z)) +
-          "m",
-      )
-      .join(" / ") || "周囲に対象なし",
-  );
+  showNearby(v);
   const stock = clear("stock");
   for (const [name, n] of Object.entries(v.stock)) pair(stock, name, n);
   if (!stock.children.length) stock.append(elt("small", "所持品なし"));

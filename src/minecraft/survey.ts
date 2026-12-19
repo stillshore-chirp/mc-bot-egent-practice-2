@@ -32,6 +32,24 @@ const facility =
   /chest$|barrel$|furnace$|crafting_table$|_bed$|_door$|lever$|_button$|shulker_box$/u;
 const danger =
   /lava|fire$|magma_block|powder_snow|cactus|wither_rose|berry_bush/u;
+// Registry categories include passive, ambient and aquatic mobs. Keep UUIDs,
+// usernames, custom display text and entity metadata out of dashboard frames.
+export const npcTypes = new Set([
+  "mob",
+  "animal",
+  "hostile",
+  "living",
+  "ambient",
+  "water_creature",
+  "passive",
+  "water_ambient",
+  "creature",
+  "monster",
+  "npc",
+]);
+function isItem(e: { type: string; name?: string | undefined }) {
+  return e.type === "item" || e.name === "item";
+}
 export class Survey {
   private path: Point[] = [];
   constructor(
@@ -115,22 +133,27 @@ export class Survey {
   }
   live() {
     const b = this.current();
+    let items = 0;
     const entities = Object.values(b.entities)
       .filter(
         (e) =>
           e !== b.entity &&
           e.position.distanceTo(b.entity.position) <= 96 &&
-          ["player", "mob", "animal", "hostile", "item"].includes(e.type),
+          (npcTypes.has(e.type) ||
+            npcTypes.has(b.registry.entitiesByName[e.name ?? ""]?.type ?? "") ||
+            e.type === "player" ||
+            isItem(e)),
       )
       .sort(
         (a, c) =>
           a.position.distanceTo(b.entity.position) -
           c.position.distanceTo(b.entity.position),
       )
-      .slice(0, 96)
+      .filter((e) => !isItem(e) || ++items <= 96)
       .map((e) => ({
         ...point(e.position),
         name: e.type === "player" ? "player" : (e.name ?? e.type),
+        ...(e.type === "player" || isItem(e) ? {} : { number: e.id }),
         hostile: isHostileEntity(e.name ?? "", e.type, b.registry),
       }));
     return {

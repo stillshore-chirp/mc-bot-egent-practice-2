@@ -107,7 +107,7 @@ const actItems = {
 };
 function actVerb(op, name) {
   if (!op) return "";
-  const noun = actItems[name] || name;
+  const noun = op.kind === "attack" && name ? npcName(name) : actItems[name] || name;
   const verb = {
     dig: "採掘",
     attack: "攻撃",

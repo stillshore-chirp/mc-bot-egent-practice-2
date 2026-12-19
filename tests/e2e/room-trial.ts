@@ -6,6 +6,7 @@ import { Recorder } from "../../src/dashboard/recorder.js";
 
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { verifyRoomViews } from "./room-views.js";
 import { verifyPanelWidths } from "./room-layout.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
@@ -26,6 +27,7 @@ import {
 export interface RoomEvidence {
   recent?: string[];
   perspectives?: number;
+  expandedViews?: boolean;
   history?: boolean;
   replayLocked?: boolean;
   activityReplay?: boolean;
@@ -230,6 +232,7 @@ export async function verifyRoom(
     await runtime.start();
     const root = `http://127.0.0.1:${server.address()?.port ?? 0}`;
     const page = await browser.newPage({
+      locale: "ja-JP",
       viewport: { width: 1520, height: 1020 },
     });
     page.setDefaultTimeout(7500);
@@ -263,6 +266,11 @@ export async function verifyRoom(
     e.perspectives = await page.locator(".camFeed:visible").count();
     if (e.perspectives !== 3) throw Error();
     e.loadMs = Math.round(performance.now() - initialFrame);
+    e.stage = "expanded-views";
+    const path = process.env.COMPANION_SMOKE_ROOM_IMAGE;
+    await verifyRoomViews(page, rcon, path);
+    e.expandedViews = true;
+    e.stage = "cameras";
     const high = page.locator("#overviewCam .viewport canvas:last-of-type");
     const bounds = await high.boundingBox();
     if (!bounds) throw Error();
@@ -322,6 +330,13 @@ export async function verifyRoom(
       if (await other.locator("#token-input").count()) throw Error();
       await other.waitForSelector("#dashboard.detached .popped");
       await other.selectOption("#eyeCam select", "high");
+      await other.selectOption("#npcLanguage", "raw");
+      await page.waitForFunction(
+        () =>
+          document.querySelector<HTMLSelectElement>("#npcLanguage")?.value ===
+          "raw",
+      );
+      await page.selectOption("#npcLanguage", "auto");
       e.detached =
         (await other.locator(".camFeed:visible").count()) === 1 &&
         !(await other.isVisible("#takeover")) &&
@@ -412,7 +427,6 @@ export async function verifyRoom(
       );
     if (!e.phased) throw Error();
     await phase.press("End");
-    const path = process.env.COMPANION_SMOKE_ROOM_IMAGE;
     if (path) {
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.selectOption("#mainCam select", "orbit");
@@ -604,6 +618,8 @@ export async function verifyRoom(
       !(await page.isVisible("#takeover")) &&
       (await page.isVisible("#liveStop"));
     if (!e.replayLocked) throw Error();
+    await page.selectOption("#npcLanguage", "raw");
+    await page.selectOption("#npcLanguage", "auto");
     const beforeReplay = Number(await page.inputValue("#scrub"));
     await page.selectOption("#rate", "5");
     await page.click("#playback");

@@ -286,22 +286,6 @@ function track(points, color, dash) {
   ctx.stroke();
   ctx.setLineDash([]);
 }
-function dot(p, color, size, label) {
-  const [x, y] = project(p);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, y, size, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#0a131b";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  if (label) {
-    ctx.font = "bold 11px system-ui";
-    ctx.lineWidth = 3;
-    ctx.strokeText(label, x + 10, y - 6);
-    ctx.fillText(label, x + 10, y - 6);
-  }
-}
 function frame(t) {
   requestAnimationFrame(frame);
   if (
@@ -335,6 +319,9 @@ function frame(t) {
   }
   if (dirty) rebuild();
   ctx.drawImage(surface, 0, 0);
+  const marks = markerLayer(ctx,canvas.width,canvas.height,true);
+  const dot = (p, color, size, label) => marks.mark(project(p),label,color,size);
+  dot(shown, "#4effda", 8, "BOT");
   for (const tile of terrain.values())
     for (const [x, y, z, name] of tile.features) {
       if (/chest|barrel|table|furnace|lever|bed$/.test(name))
@@ -364,16 +351,11 @@ function frame(t) {
   track(trail, "#b0e6fc99", []);
   track([p, ...live.path], "#fff59e", [5, 4]);
   track(route, "#e8b9ff", [3, 3]);
-  for (const e of live.entities)
-    dot(
-      e,
-      e.hostile ? "#ff736b" : e.name === "player" ? "#b19afa" : "#d8ecf4",
-      4,
-      e.hostile || e.name === "player" ? e.name : "",
-    );
+  for (const e of live.entities) if(e.name === "item") dot(e,"#d8ecf4",4,"");
   const a = readPoint("a");
   if (a) dot({ x: a.x + 0.5, z: a.z + 0.5, y: a.y }, "#ffca68", 5, "A");
-  dot(shown, "#4effda", 8, "BOT");
+  marks.creatures(live.entities,project);
+  marks.draw();
   track(
     [
       shown,

@@ -10,6 +10,9 @@ export const watchStyle = `
 #film #returnLive{color:#69e4c6;background:#12312e}
 #film #positionTime{color:#b4cad2;font-variant-numeric:tabular-nums}
 #film .muted{font-variant-numeric:tabular-nums}
+#film .npcSetting{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:#bfd4db}
+#console #npcLanguage{font-size:12px;padding-inline:5px;min-height:28px}
+#nearby{max-height:7em;overflow:auto;overflow-wrap:anywhere}
 #dashboard.past #film{border-color:#ca9950;background:#302719;position:sticky;top:0;z-index:7}
 #dashboard.past #film input{accent-color:#ffbe68}
 #dashboard.past #bar{position:relative;top:auto}
@@ -86,6 +89,7 @@ ${layers.map(([name]) => `<label>${name}<select aria-label="${name}"><option val
  <button id="prior" aria-label="前の観測">Ι◀</button><button id="playback" aria-label="再生・一時停止">▶</button><button id="later" aria-label="次の観測">▶Ι</button>
  <select id="rate" aria-label="再生速度"><option value=".25">0.25×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option></select>
  <span id="fromTime" class="muted"></span><input type="range" aria-label="観測時刻" id="scrub" min="0" max="1" step="1" value="1"><span id="toTime" class="muted"></span>
+ <label class="npcSetting">NPC名<select id="npcLanguage"><option value="auto">自動</option><option value="ja">日本語</option><option value="raw">原名</option></select></label>
  <button id="lastDeath">死亡の30秒前</button><button id="liveStop" class="emergency" data-control hidden>現在のBotを永続停止</button>
 </div>
 <div id="guide" class="liveOnly">

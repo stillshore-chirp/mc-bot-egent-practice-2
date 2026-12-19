@@ -150,7 +150,7 @@ function diagnostics(record) {
   pair(
     list,
     "周囲（敵対 " + v.entities.filter((e) => e.hostile).length + "）",
-    count(v.entities.slice(0, 6).map((e) => e.name)),
+    count(v.entities.filter(e=>e.name!=="item").map(npcLabel)),
   );
   const activity = activityAt(s,record.at,speed,record.results || [],v.position);
   pair(list, activity.goalLabel, activity.goal);
