@@ -175,6 +175,7 @@ export function farmStep(
     );
   const needReplant = i.finish === "replant";
   let mature = 0,
+    observed = 0,
     ageSum = 0;
   for (const [n, p] of f.plots.entries()) {
     const planted = up(p),
@@ -188,6 +189,7 @@ export function farmStep(
       if (!f.sown.includes(n)) f.sown.push(n);
       const seenAge = w.cropAge?.(planted);
       if (seenAge != null && Number.isSafeInteger(seenAge)) {
+        observed++;
         ageSum += seenAge;
         if (seenAge >= age) mature++;
       }
@@ -245,7 +247,21 @@ export function farmStep(
       );
     return {
       phase:
-        "成長待ち ・ 成熟 " + String(mature) + " / " + String(i.count) + " 株",
+        "成長待ち ・ 成熟 " +
+        String(mature) +
+        " / " +
+        String(i.count) +
+        " 株" +
+        (i.count === 1
+          ? observed === 1
+            ? " ・ 生育段階 " + String(ageSum) + " / " + String(age)
+            : " ・ 生育段階を再確認中"
+          : observed === i.count
+            ? " ・ 生育段階の合計 " +
+              String(ageSum) +
+              " / " +
+              String(age * i.count)
+            : " ・ 段階を確認できた株 " + String(observed)),
       delay: 8000,
     };
   }

@@ -107,15 +107,19 @@ export class ControlRoom {
   get mode() {
     return this.data.mode;
   }
+  private currentJob() {
+    const active = this.data.jobs.filter(unfinished).sort(order);
+    return (
+      active.find((j) => j.id === this.running) ??
+      active.find((j) => j.status === "working") ??
+      active.find((j) => j.status === "queued" && j.triggered) ??
+      active.find((j) => j.status === "queued") ??
+      active.find((j) => j.intent.kind !== "control") ??
+      active[0]
+    );
+  }
   progress() {
-    const j =
-      this.data.jobs.find((job) => job.id === this.running) ??
-      this.data.jobs
-        .filter(unfinished)
-        .sort(order)
-        .find((j) => j.status === "working") ??
-      this.data.jobs.find(unfinished) ??
-      this.data.jobs[0];
+    const j = this.currentJob() ?? this.data.jobs[0];
     const design = j && version(this.data, j);
     return j
       ? {
@@ -556,13 +560,13 @@ export class ControlRoom {
           m.at - x.at <= 45 * 60_000 &&
           x.id < m.id,
       );
-      const active = s.jobs.filter(unfinished).sort(order);
+      const active = this.currentJob();
       if (
         /^(?:今の|現在の)?(?:作業状況|進捗|何してる|何をしている)[？?。]*$/u.test(
           m.text,
         )
       ) {
-        const j = active.find((x) => x.status === "working") ?? active[0];
+        const j = active;
         return finish(
           j
             ? "#" +
@@ -570,7 +574,14 @@ export class ControlRoom {
                 " " +
                 taskName(j.intent) +
                 " ・ " +
-                (game ? j.status : j.phase)
+                (game &&
+                !(
+                  j.intent.kind === "farm" &&
+                  j.field?.stage === "grow" &&
+                  j.phase.startsWith("成長待ち")
+                )
+                  ? j.status
+                  : j.phase)
             : "現在、登録中の依頼はありません。",
         );
       }
@@ -646,7 +657,7 @@ export class ControlRoom {
           x.id === history.at(-1)?.id ||
           (m.thread !== null && x.thread === m.thread),
       );
-      if (go && !last && !active.length)
+      if (go && !last && !active)
         return finish("開始する依頼を一つ指定してください。", { draft: true });
       if (
         go &&
@@ -659,9 +670,8 @@ export class ControlRoom {
         changed = true;
         return finish("直前の条件で進めます。" + result);
       }
-      if (go && !last && active.length) {
-        const j = active.find((x) => x.status === "working") ?? active[0];
-        if (!j) throw Error();
+      if (go && !last && active) {
+        const j = active;
         if (j.status === "waiting" || j.status === "paused")
           return finish(
             "#" +

@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "0b999ce93c1b5299d222a106438db96201ecbe8507929494486beb7d138fb8a6",
-  "reviewedSet": "400878dc9002a55fa601c3bf6181a088df5f84de59f2f8d5fb3359e5eb801062",
+  "reviewSha256": "fe36d92b8f8d1f74ae543a17ce18e4c496418e1bbe204815783017d6ff2177cb",
+  "reviewedSet": "3e97b9ddd494055865b207111e5012bf7eb02b684c232726d77aafbb6217d6fd",
   "entries": {
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
@@ -218,7 +218,7 @@
       "evidence": "docs/observation-examples/door-open.png"
     },
     "docs/observation-examples/farm-growing.png": {
-      "sha256": "71c7643910a7d3604bfb594aa6d357e1f23d13e077c3fc0427b136c5915c6f6d",
+      "sha256": "47aa17df62a773ddeb685f2cf77ba2547e38058f760333c9a7eed3ebf930c73f",
       "source": "tests/e2e/room-trial.ts",
       "kind": "test-capture",
       "method": "隔離Paperの制御室で栽培工程を撮影",

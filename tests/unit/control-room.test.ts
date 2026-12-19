@@ -592,6 +592,7 @@ it("keeps growth pending across restarts, releases the body, verifies actual age
   const exec = vi.fn();
   await restored.run(j, view, exec, () => true);
   expect(j.status).toBe("queued");
+  expect(restored.progress()?.phase).toContain("生育段階 6 / 7");
   age = 7;
   j.next = 0;
   await restored.run(j, view, exec, () => true);
@@ -603,6 +604,36 @@ it("keeps growth pending across restarts, releases the body, verifies actual age
   await s.add({ ...fieldRequest, target: plot });
   await s.run();
   expect(s.state().jobs[0]?.status).toBe("waiting");
+});
+it("reports the growing task ahead of older unanswered high-priority controls", async () => {
+  const { world, store, agent, add, blocks, operator } = setup();
+  const plot = { ...target, y: 69 };
+  const ctx = world.context();
+  blocks.set(key(plot), "farmland");
+  blocks.set(key(target), "wheat");
+  await add({ kind: "move", target }, { when: "now" }, 100);
+  await add({ ...fieldRequest, target: plot });
+  const db = roomSchema.parse(store.readRoom());
+  const past = db.jobs[1];
+  if (!past) throw Error();
+  past.intent = { kind: "control", key: "forward" };
+  past.status = "waiting";
+  store.writeRoom(db);
+  const active = new ControlRoom(
+    store,
+    { ...world, context: () => ctx, cropAge: () => 3 },
+    agent,
+  );
+  const j = active.ready();
+  if (!j) throw Error();
+  await active.run(j, view, vi.fn(), () => true);
+  expect(active.progress()?.id).toBe(j.id);
+  expect(await active.gameRequest("作業状況", operator)).toContain(
+    "生育段階 3 / 7",
+  );
+  expect(await active.gameRequest("そのまま進めて", operator)).toContain(
+    "#" + String(j.id),
+  );
 });
 it("requires container-side stock evidence, closes the window and does not deposit twice", async () => {
   const { world, store, add, agent, blocks, send } = setup();
