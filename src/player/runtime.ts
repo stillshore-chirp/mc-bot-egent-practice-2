@@ -1691,14 +1691,30 @@ export class CompanionRuntime {
         await delay(90, undefined, { signal: controller.signal });
         if (!this.#isBodyDispatchAllowed(generation)) return;
       }
-      const observation = await this.#body.observe({
-        ownerPositionException: true,
-        ...(this.#store.work()?.status === "active" &&
-        wake.ownerMessage === undefined &&
-        !wake.mode
-          ? { closeRange: true }
-          : {}),
-      });
+      // The spawn callback precedes chunk admission on recent servers.
+      // Bound retries to this life and cancel immediately on owner stop.
+      let observation: PlayerBodyObservation;
+      for (;;) {
+        try {
+          observation = await this.#body.observe({
+            ownerPositionException: true,
+            ...(this.#store.work()?.status === "active" &&
+            wake.ownerMessage === undefined &&
+            !wake.mode
+              ? { closeRange: true }
+              : {}),
+          });
+          break;
+        } catch (error) {
+          if (
+            !this.#respawnAt ||
+            Date.now() - this.#respawnAt >= 5000 ||
+            !this.#isBodyDispatchAllowed(generation)
+          )
+            throw error;
+          await delay(150, undefined, { signal: controller.signal });
+        }
+      }
       if (!this.#isCurrent(generation)) return;
       if (
         ownerReplyInterruptedByDamage &&

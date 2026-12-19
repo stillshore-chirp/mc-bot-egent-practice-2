@@ -7193,8 +7193,13 @@ describe("CompanionRuntime", () => {
         causeKey: "death.attack.trident",
       },
     });
+    let attempts = 0;
+    body.observeHandler = () => {
+      if (attempts++ < 2) throw Error("Spawn chunks not ready");
+    };
     body.emit({ type: "bot_respawn", at, deathAt: at });
-    await eventually(() => body.executed.length > 0, 3000);
+    await eventually(() => body.executed.length > 0, 3500);
+    expect(attempts).toBeGreaterThan(2);
     expect(body.executed[0]).toMatchObject({
       kind: "move_to",
       position: { z: -6.5 },
