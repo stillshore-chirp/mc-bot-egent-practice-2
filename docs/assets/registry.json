@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "eb28197e211eec07aed16e9991067da69e8850d9a252b653db81d479b7e50a99",
-  "reviewedSet": "bf9e89a41766621e46370c4463b2f2e845c27704ee53e2b9a998a602689b42ec",
+  "reviewSha256": "0b999ce93c1b5299d222a106438db96201ecbe8507929494486beb7d138fb8a6",
+  "reviewedSet": "400878dc9002a55fa601c3bf6181a088df5f84de59f2f8d5fb3359e5eb801062",
   "entries": {
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
@@ -701,6 +701,26 @@
       "scope": "source",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/ascent.webp"
+    },
+    "docs/observation-examples/sleep-wait.png": {
+      "sha256": "54734c5fe4ec98c24eb3d57b46745a08052be7b3e920f7791278848d12f74075",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で就寝予約と入眠の確認を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/sleep-wait.png"
+    },
+    "docs/observation-examples/slept.png": {
+      "sha256": "47a37447ab30f4b782e202074091760a4feebea5b934b743973c4842e2bc0089",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で就寝予約と入眠の確認を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/slept.png"
     }
   },
   "excludedDependencyAssets": {
