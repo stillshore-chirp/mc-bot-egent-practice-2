@@ -1,0 +1,328 @@
+import { createHash } from "node:crypto";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
+import type { CompanionMemory } from "../player/contracts.js";
+import type { Survey } from "../minecraft/survey.js";
+import { assertNoCredentialLikeContent } from "../player/store.js";
+
+type View = ReturnType<Survey["live"]>;
+type Slabs = ReturnType<Survey["volume"]>;
+interface Event {
+  id: number;
+  at: number;
+  parent: number | null;
+  label: string;
+  source: string;
+  data: string;
+}
+interface Frame {
+  at: number;
+  data: Buffer;
+  map: string[];
+  rev: string;
+  terrainAt: number;
+  stats: number[];
+  gap: boolean;
+}
+interface Slice {
+  data: Buffer;
+  refs: number;
+}
+const size = (s: string) => Buffer.byteLength(s, "utf8");
+const hash = (s: string) =>
+  createHash("sha256").update(s).digest("hex").slice(0, 24);
+const pack = (s: string) => deflateRawSync(s, { level: 1 });
+const unpack = (b: Buffer): unknown => JSON.parse(inflateRawSync(b).toString());
+const clampText = (s: string) => s.slice(0, 120);
+
+/** Owner-only session history. Data never enters the persistent world, logs or model context. */
+export class Recorder {
+  private frames: Frame[] = [];
+  private slices = new Map<string, Slice>();
+  private events = new Map<number, Event>();
+  private next = 1;
+  private bytes = 0;
+  private eventBytes = 0;
+  private broken = true;
+  private timer?: NodeJS.Timeout;
+  private links = new WeakMap<object, number>();
+  private previous: View | undefined;
+  private tickCost = 0;
+  constructor(
+    private readonly secrets: readonly string[] = [],
+    private readonly limit = 64 * 1024 * 1024,
+  ) {}
+  link(value: object, id: number) {
+    if (id) this.links.set(value, id);
+  }
+  id(value: object) {
+    return this.links.get(value);
+  }
+  private safe(value: unknown) {
+    return JSON.stringify(value, (k, v: unknown): unknown => {
+      if (
+        /^(?:.*token|authorization|cookie|api.?key|password|secret|private.?key|headers)$/iu.test(
+          k,
+        )
+      )
+        return "[非表示]";
+      if (typeof v === "string") {
+        if (
+          this.secrets.some((s) => s && v.includes(s)) ||
+          /(?:token|passphrase|passwd|cookie|credential|パスワード)\s*[:=]|(?:https?:\/\/)[^\s/]+@|-----BEGIN|\beyJ[\w-]+\.[\w-]+\./iu.test(
+            v,
+          )
+        )
+          return "[非表示]";
+        try {
+          assertNoCredentialLikeContent(v);
+        } catch {
+          return "[非表示]";
+        }
+      }
+      return v;
+    });
+  }
+  event(source: string, label: string, detail: unknown, parent?: number) {
+    // Diagnostics must never change the outcome of an operation.
+    try {
+      const id = this.next++,
+        at = Date.now();
+      let data = this.safe(detail);
+      if (size(data) > 256 * 1024) data = '{"omitted":"記録上限超過"}';
+      const event = {
+        id,
+        at,
+        parent: parent ?? null,
+        label: clampText(label),
+        source,
+        data,
+      };
+      this.events.set(id, event);
+      this.eventBytes += size(data);
+      for (const [key, e] of this.events) {
+        if (this.events.size <= 4096 && this.eventBytes <= 16 * 1024 * 1024)
+          break;
+        this.eventBytes -= size(e.data);
+        this.events.delete(key);
+      }
+      return id;
+    } catch {
+      return 0;
+    }
+  }
+  memories(saved: readonly CompanionMemory[], parent?: number) {
+    this.event(
+      "記憶",
+      "保存済み",
+      {
+        updates: saved.map(
+          ({ kind, source, content, importance, updatedAt }) => ({
+            kind,
+            source,
+            content,
+            importance,
+            updatedAt,
+          }),
+        ),
+      },
+      parent,
+    );
+  }
+  start(survey: Pick<Survey, "live" | "volume">, status: () => unknown) {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.capture(survey, status), 500);
+    this.timer.unref();
+  }
+  close() {
+    clearInterval(this.timer);
+    delete this.timer;
+    this.frames = [];
+    this.slices.clear();
+    this.events.clear();
+    this.bytes = this.eventBytes = 0;
+    this.previous = undefined;
+    this.broken = true;
+  }
+  capture(survey: Pick<Survey, "live" | "volume">, status: () => unknown) {
+    const start = performance.now();
+    try {
+      const view = survey.live(),
+        at = view.at,
+        last = this.frames.at(-1);
+      if (last && at <= last.at) {
+        this.broken = true;
+        return;
+      }
+      const prev = this.previous;
+      const gap =
+        this.broken ||
+        !last ||
+        prev?.dimension !== view.dimension ||
+        at - last.at > 1500;
+      const speed = gap
+        ? 0
+        : (Math.hypot(
+            view.position.x - prev.position.x,
+            view.position.z - prev.position.z,
+          ) *
+            1000) /
+          (at - last.at);
+      const state = status();
+      const counters = state as
+        | {
+            usage?: { requests?: number };
+            mission?: { matched: number };
+            work?: { changes: number };
+          }
+        | undefined;
+      const data = pack(
+        this.safe({ view, status: state, speed, captureMs: this.tickCost }),
+      );
+      let map = last?.map ?? [],
+        terrainAt = last?.terrainAt ?? 0;
+      if (gap || at - terrainAt >= 1000) {
+        const slabs = survey.volume();
+        terrainAt = at;
+        map = slabs.map((part) => {
+          const raw = JSON.stringify(part);
+          const key = hash(raw);
+          if (!this.slices.has(key)) {
+            const b = pack(raw);
+            this.slices.set(key, { refs: 0, data: b });
+            this.bytes += b.length;
+          }
+          return key;
+        });
+      }
+      for (const k of map) {
+        const row = this.slices.get(k);
+        if (row) row.refs++;
+      }
+      const frame = {
+        at,
+        data,
+        map,
+        rev: hash(map.join()),
+        terrainAt,
+        gap,
+        stats: [
+          at,
+          view.health,
+          view.food,
+          view.oxygen ?? -1,
+          Math.round(speed * 10) / 10,
+          view.position.x,
+          view.position.z,
+          view.entities.filter((e) => e.hostile).length,
+          view.ping,
+          counters?.usage?.requests ?? -1,
+          Object.values(view.stock).reduce((a, b) => a + b, 0),
+          counters?.mission?.matched ?? counters?.work?.changes ?? -1,
+        ],
+      };
+      this.frames.push(frame);
+      this.bytes += data.length + 128 + map.length * 32;
+      if (!gap && prev.health > view.health)
+        this.event("世界", view.health <= 0 ? "死亡" : "被弾", {
+          before: prev.health,
+          after: view.health,
+        });
+      this.previous = view;
+      this.broken = false;
+      while (
+        this.frames.length > 1 &&
+        (this.bytes > this.limit || this.frames.length > 28800)
+      ) {
+        const old = this.frames.shift();
+        if (!old) break;
+        this.bytes -= old.data.length + 128 + old.map.length * 32;
+        for (const k of old.map) {
+          const row = this.slices.get(k);
+          if (row && --row.refs === 0) {
+            this.bytes -= row.data.length;
+            this.slices.delete(k);
+          }
+        }
+      }
+    } catch {
+      this.broken = true;
+    }
+    this.tickCost = Math.round((performance.now() - start) * 100) / 100;
+  }
+  read(query: string) {
+    const detail = /^\?event=(\d{1,12})$/u.exec(query);
+    if (detail) {
+      const result = [];
+      let id = Number(detail[1]);
+      while (id && result.length < 16) {
+        const e = this.events.get(id);
+        if (!e) break;
+        result.push({ ...e, data: JSON.parse(e.data) as unknown });
+        id = e.parent ?? 0;
+      }
+      return { chain: result, missing: !!id };
+    }
+    const match = /^\?at=(\d{1,14})(?:&rev=([a-f0-9]{24}))?$/u.exec(query);
+    if (!match) return null;
+    const at = Number(match[1]),
+      f = this.frames,
+      first = f[0],
+      last = f.at(-1);
+    if (!first || !last) return { empty: true };
+    let low = 0,
+      high = f.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if ((f[mid]?.at ?? Infinity) <= (at || last.at)) low = mid + 1;
+      else high = mid;
+    }
+    const i = Math.max(0, low - 1),
+      frame = f[i] ?? first;
+    const parts: Slabs = [];
+    if (match[2] !== frame.rev)
+      for (const k of frame.map) {
+        const part = this.slices.get(k);
+        if (part) parts.push(unpack(part.data) as Slabs[number]);
+      }
+    const events = [];
+    let death: number | undefined,
+      previousEvent: number | undefined,
+      nextEvent: number | undefined;
+    const until = at ? Math.min(at, last.at) : Date.now();
+    for (const { id, at: ts, parent, source, label } of this.events.values()) {
+      if (ts > until) {
+        nextEvent = ts;
+        break;
+      }
+      if (label === "死亡") death = ts;
+      if (ts < until) previousEvent = ts;
+      events.push({ id, at: ts, parent, source, label });
+    }
+    const window = f.slice(Math.max(0, i - 119), i + 1);
+    const cut = window.findLastIndex((v) => v.gap);
+    return {
+      first: first.at,
+      last: last.at,
+      at: frame.at,
+      prev: f[i - 1]?.at,
+      next: f[i + 1]?.at,
+      gap: at
+        ? at < first.at || at > last.at || at - frame.at > 1500
+        : this.broken || Date.now() - last.at > 1500,
+      bytes: this.bytes + this.eventBytes,
+      terrainAt: frame.terrainAt,
+      rev: frame.rev,
+      ...(match[2] !== frame.rev ? { parts } : {}),
+      previousStock:
+        !frame.gap && i > 0
+          ? (unpack((f[i - 1] ?? frame).data) as { view: View }).view.stock
+          : null,
+      sample: unpack(frame.data),
+      death,
+      previousEvent,
+      nextEvent,
+      events: events.slice(-64),
+      points: window.slice(Math.max(0, cut)).map((v) => v.stats),
+    };
+  }
+}

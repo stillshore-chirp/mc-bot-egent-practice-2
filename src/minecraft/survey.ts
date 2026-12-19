@@ -129,6 +129,18 @@ export class Survey {
       }));
     return {
       ...this.context(),
+      experience: b.experience.level,
+      ping: b.player.ping,
+      eye: b.entity.height ? b.entity.height - 0.18 : 1.62,
+      durability: b.inventory
+        .items()
+        .filter((i) => i.maxDurability)
+        .map((i) => ({
+          name: i.name,
+          slot: i.slot,
+          left: i.maxDurability - i.durabilityUsed,
+          max: i.maxDurability,
+        })),
       yaw: b.entity.yaw,
       pitch: b.entity.pitch,
       oxygen:
@@ -141,6 +153,55 @@ export class Survey {
       path: b.pathfinder.isMoving() ? this.path : [],
       at: Date.now(),
     };
+  }
+  // Fixed cells share unchanged slabs across frames. Null cells are unknown, never air.
+  volume() {
+    const b = this.current(),
+      center = b.entity.position;
+    const { minY, height } = b.game as typeof b.game & {
+      minY: number;
+      height: number;
+    };
+    const p = new Vec3(0, 0, 0);
+    const parts = [];
+    const base = Math.floor(center.y / 4) * 4 - 6;
+    for (let dx = -2; dx <= 2; dx++)
+      for (let dz = -2; dz <= 2; dz++) {
+        const x = (Math.floor(center.x / 8) + dx) * 8,
+          z = (Math.floor(center.z / 8) + dz) * 8;
+        p.set(x, base, z);
+        const column = b.world.getColumnAt(p) as unknown as
+          { getBlockType(p: Vec3): number } | undefined;
+        if (!column) continue;
+        const palette: (string | null)[] = [null, "air"];
+        const ids = new Map<number, number>();
+        const data = new Uint16Array(8 * 8 * 18);
+        let offset = 0;
+        for (let y = base; y < base + 18; y++)
+          for (let i = 0; i < 8; i++)
+            for (let j = 0; j < 8; j++) {
+              if (y >= minY && y < minY + height) {
+                p.set((x & 15) + i, y, (z & 15) + j);
+                const type = column.getBlockType(p);
+                let id = ids.get(type);
+                if (id === undefined) {
+                  const n = b.registry.blocks[type]?.name;
+                  id = !n ? 0 : isAir(n) ? 1 : palette.push(n) - 1;
+                  ids.set(type, id);
+                }
+                data[offset] = id;
+              }
+              offset++;
+            }
+        parts.push({
+          x,
+          y: base,
+          z,
+          palette,
+          data: Buffer.from(data.buffer).toString("base64"),
+        });
+      }
+    return parts;
   }
   // One 16x16 slice per pull. Never load chunks, enumerate the whole world,
   // or inspect signs, player identities, chat, NBT or container contents.

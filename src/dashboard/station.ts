@@ -1,0 +1,773 @@
+export const station = String.raw`
+const cameras = [],
+  clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+let currentRecord = null,
+  world3 = null,
+  worldRev = "",
+  clockEpoch = 0,
+  playing = false,
+  playStamp = 0,
+  last3 = 0,
+  clockTimer = 0,
+  clockBusy = false,
+  playStart = 0,
+  frameSeq = 0,
+  waitingForFrame = false,
+  restoredPanels = null;
+const presets = {
+  観戦: [
+    "mainCam",
+    "overviewCam",
+    "eyeCam",
+    "watchStats",
+    "chronicle",
+    "inspectPanel",
+  ],
+  指令: [
+    "scene",
+    "mainCam",
+    "orders",
+    "mission",
+    "manual",
+    "chat",
+    "vitals",
+    "journal",
+    "resources",
+  ],
+  協業: [
+    "mainCam",
+    "vitals",
+    "chat",
+    "scene",
+    "mission",
+    "manual",
+    "orders",
+    "journal",
+  ],
+  建築: [
+    "scene",
+    "design",
+    "resources",
+    "mainCam",
+    "orders",
+    "chat",
+    "mission",
+    "manual",
+    "vitals",
+  ],
+  分析: [
+    "watchStats",
+    "chronicle",
+    "inspectPanel",
+    "mainCam",
+    "overviewCam",
+    "eyeCam",
+    "journal",
+    "mission",
+  ],
+  リプレイ: [
+    "mainCam",
+    "overviewCam",
+    "eyeCam",
+    "watchStats",
+    "chronicle",
+    "inspectPanel",
+  ],
+  一覧: initial.map((w) => w.id),
+};
+function camerasVisible() {
+  return cameras.some((c) => !c.panel.hidden && c.visible);
+}
+function chooseMode(name) {
+  const ids = presets[name];
+  if (!ids || popup) return;
+  if (name === "リプレイ" && !currentRecord)
+    return hint("所有者認証と観測記録が必要です");
+  if (name === "リプレイ") {
+    seek(Math.max(currentRecord.first, currentRecord.last - 30000));
+    return;
+  }
+  for (const w of initial) w.hidden = !ids.includes(w.id);
+  for (const id of ids) panels.append(byId(id));
+  for (const b of byId("desk").querySelectorAll("button"))
+    b.classList.toggle("selected", b.textContent === name);
+  layoutMenu();
+  dirty = true;
+  saveLayout();
+}
+for (const name of Object.keys(presets))
+  byId("desk").append(button(name, () => chooseMode(name)));
+if (popup) {
+  dashboard.classList.add("detached");
+  for (const w of initial) {
+    w.hidden = w.id !== popup[1];
+    if (!w.hidden) w.classList.add("popped");
+  }
+  document.title = "観測専用 · " + byId(popup[1]).dataset.label;
+}
+const observedCameras = new IntersectionObserver((entries) => {
+  for (const item of entries) {
+    const c = cameras.find((c) => c.panel === item.target);
+    if (c) {
+      c.visible = item.isIntersecting;
+      if (!c.visible) {
+        c.base.hidden = true;
+        c.pose = null;
+        c.g.clearRect(0, 0, c.overlay.width, c.overlay.height);
+      } else if (!world3 || (!historyAt && Date.now() - worldTime > 2000))
+        scheduleClock(0);
+      c.dirty = true;
+    }
+  }
+});
+function makeCamera(panel) {
+  const select = panel.querySelector(".cameraMode"),
+    [base, overlay] = panel.querySelectorAll("canvas"),
+    g = overlay.getContext("2d");
+  const key = pref + "." + panel.id;
+  const cam = {
+    panel,
+    base,
+    overlay,
+    g,
+    turn: 0,
+    tilt: 0,
+    zoom: 1,
+    mode: select.value,
+    visible: false,
+    dirty: true,
+    cut: null,
+    step: 0,
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (saved && [...select.options].some((o) => o.value === saved.mode)) {
+      cam.mode = saved.mode;
+      for (const [prop, lo, hi] of [
+        ["turn", -7, 7],
+        ["tilt", -0.95, 1],
+        ["zoom", 0.35, 2],
+      ])
+        if (Number.isFinite(saved[prop]))
+          cam[prop] = clamp(saved[prop], lo, hi);
+      if (saved.cut === 1) cam.cut = 1;
+    }
+  } catch {}
+  if (popup && panel.id === popup[1]) cam.mode = popup[2];
+  select.value = cam.mode;
+  const cut = panel.querySelector(".cut3");
+  function sync() {
+    cut.classList.toggle("selected", cam.cut !== null);
+    cam.dirty = true;
+    const { mode, turn, tilt, zoom, cut: height } = cam;
+    try {
+      localStorage.setItem(
+        key,
+        JSON.stringify({ mode, turn, tilt, zoom, cut: height }),
+      );
+    } catch {}
+    panel.querySelector(".camStatus").textContent =
+      cam.mode === "eye"
+        ? "目線に追従  ·  中央は視線方向"
+        : cam.mode === "orbit"
+          ? "ドラッグで旋回  ·  Shift＋ドラッグで移動"
+          : "ドラッグで旋回  ·  ホイールで拡大";
+  }
+  const reset = () => {
+    cam.turn = 0;
+    cam.tilt = 0;
+    cam.zoom = 1;
+    cam.target = null;
+    sync();
+  };
+  select.onchange = () => {
+    cam.mode = select.value;
+    reset();
+  };
+  panel.querySelector(".center3").onclick = reset;
+  cut.onclick = () => {
+    cam.cut = cam.cut === null ? 1 : null;
+    sync();
+  };
+  panel.querySelector(".pop3").onclick = () =>
+    window.open(
+      "/#view=" + panel.id + "&mode=" + cam.mode,
+      "_blank",
+      "noopener,popup,width=940,height=680",
+    );
+  if (popup) panel.querySelector(".pop3").hidden = true;
+  let drag;
+  overlay.onpointerdown = (e) => {
+    if (e.button !== 0 || !cam.pose) return;
+    overlay.setPointerCapture(e.pointerId);
+    drag = {
+      x: e.clientX,
+      y: e.clientY,
+      turn: cam.turn,
+      tilt: cam.tilt,
+      shift: e.shiftKey,
+      target: cam.target?.slice(),
+      moved: false,
+    };
+  };
+  overlay.onpointermove = (e) => {
+    if (!drag || !cam.pose) return;
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    if (cam.mode === "eye") return;
+    if (drag.shift && cam.mode === "orbit" && drag.target) {
+      cam.target = drag.target.map(
+        (v, i) =>
+          v +
+          (-dx * cam.pose.right[i] + dy * cam.pose.above[i]) * 0.03 * cam.zoom,
+      );
+    } else {
+      cam.turn = (drag.turn + dx * 0.007) % (2 * Math.PI);
+      cam.tilt = clamp(drag.tilt + dy * 0.005, -0.95, 1);
+    }
+    cam.dirty = true;
+  };
+  overlay.onpointercancel = () => (drag = null);
+  overlay.onpointerup = (e) => {
+    const click = drag && !drag.moved;
+    drag = null;
+    sync();
+    if (!click || !cam.pose || !world3) return;
+    const b = pickBlock(
+      cam.pose,
+      world3,
+      (e.offsetX * 2) / overlay.clientWidth - 1,
+      1 - (e.offsetY * 2) / overlay.clientHeight,
+      Number(val("horizon")),
+    );
+    if (!b) return hint("観測範囲内のブロックを選択してください");
+    if (historyAt || popup) return hint("観測専用  " + fmt(b) + " " + b.name);
+    if (
+      !online ||
+      cam.dimension !== live?.dimension ||
+      Date.now() - cam.terrainAt > 4000
+    )
+      return hint("地形の再取得を待っています");
+    selectCell(b, false);
+  };
+  overlay.onwheel = (e) => {
+    e.preventDefault();
+    cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.001), 0.35, 2);
+    sync();
+  };
+  new ResizeObserver(() => (cam.dirty = true)).observe(overlay);
+  base.onwebglcontextlost = (e) => {
+    e.preventDefault();
+    cam.draw = null;
+    cam.lost = true;
+  };
+  base.onwebglcontextrestored = () => {
+    cam.dirty = true;
+    cam.lost = false;
+  };
+  sync();
+  observedCameras.observe(panel);
+  return cam;
+}
+for (const panel of document.querySelectorAll(".camFeed"))
+  cameras.push(makeCamera(panel));
+function annotate(c, v, r, w, h) {
+  const g = c.g,
+    pose = c.pose;
+  g.clearRect(0, 0, w, h);
+  const xy = (p) => {
+    const [x, y, z] = projectView(pose, p.x, p.y, p.z);
+    if (z < 0.08 || Math.abs(x) > 1.1 || Math.abs(y) > 1.1) return null;
+    return [(x + 1) * w * 0.5, (1 - y) * h * 0.5];
+  };
+  if (pose.first) {
+    g.strokeStyle = "#ffffffdb";
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.moveTo(w / 2 - 7, h / 2);
+    g.lineTo(w / 2 + 7, h / 2);
+    g.moveTo(w / 2, h / 2 - 7);
+    g.lineTo(w / 2, h / 2 + 7);
+    g.stroke();
+  }
+  if (pose.mode === "high" || pose.mode === "orbit") {
+    function path(points, color, dash = []) {
+      g.setLineDash(dash);
+      g.beginPath();
+      let line = false;
+      for (const p of points) {
+        const a = xy(p);
+        if (!a) {
+          line = false;
+          continue;
+        }
+        if (line) g.lineTo(...a);
+        else g.moveTo(...a);
+        line = true;
+      }
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      g.stroke();
+      g.setLineDash([]);
+    }
+    function marker(p, label, color) {
+      const a = xy(p);
+      if (!a) return;
+      g.beginPath();
+      g.fillStyle = color;
+      g.arc(...a, 4, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#092533";
+      g.lineWidth = 1.5;
+      g.stroke();
+      if (!label) return;
+      g.font = "bold 11px system-ui";
+      g.strokeStyle = "#0a1924";
+      g.lineWidth = 3;
+      g.strokeText(label, a[0] + 7, a[1] + 3);
+      g.fillText(label, a[0] + 7, a[1] + 3);
+    }
+    path(
+      r ? r.points.map((p) => ({ x: p[5], y: v.position.y, z: p[6] })) : trail,
+      "#a3e5ff",
+    );
+    path([v.position, ...v.path], "#ffeb75", [6, 4]);
+    for (const e of v.entities.filter((e) => e.hostile).slice(0, 15))
+      marker(e, e.name, "#ff9688");
+    for (const b of world3.features
+      .filter((b) => b.y <= pose.cut && b.y >= Math.floor(v.position.y) - 1)
+      .slice(0, 22)) {
+      marker(
+        { x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5 },
+        /chest|_ore/.test(b.name) ? b.name : "",
+        /fire|lava|magma|cactus/.test(b.name) ? "#fe715f" : "#ffdc78",
+      );
+    }
+    if (!historyAt) {
+      const a = readPoint("a"),
+        b = readPoint("b");
+      if (a) marker(a, "A", "#ffe773");
+      if (b) marker(b, "B", "#ffe773");
+      if (a && b)
+        path([a, { ...a, x: b.x }, b, { ...b, x: a.x }, a], "#ffe773", [4, 3]);
+      path(route, "#d8aaff");
+    }
+    marker(v.position, "BOT", "#60f5db");
+  }
+}
+function drawStation(now) {
+  requestAnimationFrame(drawStation);
+  if (
+    document.hidden ||
+    dashboard.hidden ||
+    now - last3 < 1000 / Number(val("fps")) - 1
+  )
+    return;
+  last3 = now;
+  const v = historyAt ? currentRecord?.sample?.view : live;
+  const stamp = performance.now();
+  for (const c of cameras) {
+    if (!c.visible || c.panel.hidden || c.lost) continue;
+    const w = c.overlay.clientWidth,
+      h = c.overlay.clientHeight;
+    if (!w || !h) continue;
+    const key = [
+      v?.at,
+      waitingForFrame,
+      Date.now() - worldTime > 4500,
+      frameSeq,
+      val("resolution"),
+      val("horizon"),
+      val("a"),
+      val("b"),
+      historyAt,
+      online,
+    ].join("/");
+    if (!c.dirty && key === c.key) continue;
+    c.key = key;
+    c.dirty = false;
+    const stale =
+      waitingForFrame ||
+      !v ||
+      !world3 ||
+      currentRecord?.gap ||
+      (!historyAt &&
+        (!online ||
+          Date.now() - worldTime > 4500 ||
+          v.dimension !== mapDimension));
+    const badge = c.panel.querySelector(".camBadge");
+    badge.textContent = stale
+      ? "○ 未観測"
+      : (historyAt ? "◷ REPLAY" : "● LIVE") +
+        "   " +
+        (v ? clockLabel(v.at) : "");
+    c.base.hidden = stale;
+    if (stale) {
+      c.g.clearRect(0, 0, c.overlay.width, c.overlay.height);
+      c.pose = null;
+      c.panel.querySelector(".camReadout").textContent = currentRecord?.gap
+        ? "観測の空白"
+        : "地形の観測待ち";
+      continue;
+    }
+    if (!c.draw) {
+      const render = gpu(c.base);
+      if (render) c.draw = render;
+      else {
+        const fresh = c.base.cloneNode();
+        c.base.replaceWith(fresh);
+        c.base = fresh;
+        c.draw = software(fresh);
+        c.soft = true;
+      }
+    }
+    const ratio = Number(val("resolution"));
+    for (const [canvas, factor] of [
+      [c.base, ratio],
+      [c.overlay, 1],
+    ]) {
+      const x = Math.round(w * factor),
+        y = Math.round(h * factor);
+      if (canvas.width !== x || canvas.height !== y) {
+        canvas.width = x;
+        canvas.height = y;
+      }
+    }
+    const p = v.position;
+    if (
+      c.dimension !== v.dimension ||
+      (historyAt && Math.abs(v.at - (c.at || 0)) > 1500)
+    )
+      c.target = null;
+    if (c.last)
+      c.step += Math.min(0.65, Math.hypot(p.x - c.last.x, p.z - c.last.z));
+    c.last = p;
+    c.dimension = v.dimension;
+    c.at = v.at;
+    c.terrainAt = worldTime;
+    const pose = (c.pose = cameraPose(c, v, world3, w / h));
+    const action = (currentRecord?.sample?.status ?? lastRuntime)
+      ?.currentOperation?.kind;
+    const sky =
+      v.tick > 13000 && v.tick < 23000
+        ? [0.12, 0.18, 0.27]
+        : v.rain
+          ? [0.42, 0.57, 0.64]
+          : [0.53, 0.76, 0.87];
+    c.draw(
+      world3.mesh(pose.cut),
+      figure(v, pose.first, action, c.step),
+      pose,
+      sky,
+      Number(val("horizon")),
+    );
+    annotate(c, v, currentRecord, w, h);
+    c.panel.querySelector(".camReadout").textContent =
+      (pose.cut === Infinity ? "" : "断面 Y" + pose.cut + " · ") +
+      (world3.coverage < 25 ? "一部未読込 · " : "") +
+      (action || v.equipment[0] || "空手") +
+      "  " +
+      (c.soft ? "CPU" : "3D");
+  }
+  renderMs = Math.round((performance.now() - stamp) * 10) / 10;
+}
+requestAnimationFrame(drawStation);
+
+let worldTime = 0,
+  mapDimension = "";
+function scheduleClock(ms) {
+  clearTimeout(clockTimer);
+  clockTimer = setTimeout(() => void refreshClock(), ms);
+}
+function seek(at) {
+  if (at && !bearerToken) return hint("履歴には所有者認証が必要です");
+  const past = !!at;
+  playing = false;
+  clockEpoch++;
+  if (past && !historyAt && !popup)
+    restoredPanels = initial.filter((w) => w.hidden);
+  if (!past && restoredPanels) {
+    for (const w of restoredPanels) w.hidden = true;
+    restoredPanels = null;
+  }
+  waitingForFrame = past;
+  historyAt = at;
+  clearTrace();
+  dashboard.classList.toggle("past", past);
+  byId("liveStop").hidden = !past || !!popup;
+  if (past && !popup) {
+    for (const id of [
+      "mainCam",
+      "overviewCam",
+      "eyeCam",
+      "watchStats",
+      "chronicle",
+      "inspectPanel",
+    ])
+      byId(id).hidden = false;
+  }
+  if (!past) {
+    online = false;
+    currentRecord = null;
+    worldRev = "";
+    world3 = null;
+    dirty = true;
+    void loadSnapshot();
+  }
+  for (const c of cameras) {
+    c.pose = null;
+    c.base.hidden = true;
+    c.g.clearRect(0, 0, c.overlay.width, c.overlay.height);
+  }
+  refreshPilot();
+  setText("returnLive", past ? "● LIVEに戻る" : "● LIVE");
+  setText("positionTime", at ? "再現 " + clockLabel(at) : "LIVE");
+  setText("playback", "▶");
+  scheduleClock(0);
+}
+function applyRecord(r) {
+  waitingForFrame = false;
+  currentRecord = r;
+  if (r.parts) {
+    world3 = blockScene(r.parts);
+    worldRev = r.rev;
+  }
+  mapDimension = r.sample.view.dimension;
+  worldTime = r.terrainAt;
+  const scrub = byId("scrub");
+  scrub.min = r.first;
+  scrub.max = r.last;
+  scrub.value = historyAt || r.last;
+  setText("fromTime", clockLabel(r.first));
+  setText("toTime", clockLabel(r.last));
+  setText(
+    "positionTime",
+    historyAt ? "再現 " + clockLabel(historyAt) : clockLabel(r.at),
+  );
+  setText(
+    "filmMessage",
+    r.gap
+      ? "未観測 ・ 直近の記録 " + clockLabel(r.at)
+      : historyAt
+        ? "過去を表示中 ・ 現地は進行中"
+        : "",
+  );
+  byId("lastDeath").disabled = !r.death;
+  if (!tracePinned && r.gap) clearTrace();
+  if (!popup) {
+    diagnostics(r);
+    showEvents(r);
+  }
+  frameSeq++;
+}
+async function refreshClock() {
+  if (clockBusy) return;
+  if (dashboard.hidden || document.hidden) {
+    scheduleClock(950);
+    return;
+  }
+  const epoch = clockEpoch;
+  clockBusy = true;
+  let wait = 1000 * Number(val("worldRate"));
+  try {
+    if (!bearerToken) {
+      setText("filmMessage", "履歴と判断詳細は所有者認証後に利用できます");
+      for (const el of document.querySelectorAll(
+        "#film button,#film input,#film select,#watchStats select,#chronicle button,#chronicle select,#inspectPanel button",
+      ))
+        el.disabled = true;
+      if (!popup && !byId("trendChart").hidden) {
+        byId("trendChart").hidden = true;
+        setText(
+          "observed",
+          "現在の値は「状態と所持品」で確認できます。グラフには所有者認証が必要です。",
+        );
+        setText(
+          "eventList",
+          "記録は無効です。認証を設定すると、起動中の活動をさかのぼれます。",
+        );
+        setText("decisionTitle", "履歴の設定");
+        setText(
+          "summaryTrace",
+          "Botの設定で DASHBOARD_AUTH_TOKEN を指定して再起動し、管理画面で認証してください。観測と再現は閲覧専用でも使えます。",
+        );
+      }
+      if (camerasVisible() && online) {
+        const dim = live?.dimension;
+        const r = await api("/api/volume");
+        if (epoch !== clockEpoch || dim !== live?.dimension) return;
+        world3 = blockScene(r.parts);
+        worldTime = Date.now();
+        mapDimension = dim;
+        frameSeq++;
+      }
+      return;
+    }
+    if (
+      !historyAt &&
+      !camerasVisible() &&
+      ["watchStats", "chronicle", "inspectPanel"].every((id) => byId(id).hidden)
+    )
+      return;
+    if (playing && currentRecord) {
+      const t = performance.now();
+      historyAt = Math.min(
+        currentRecord.last,
+        Math.round(playStart + (t - playStamp) * Number(val("rate"))),
+      );
+      if (historyAt >= currentRecord.last) {
+        playing = false;
+        setText("playback", "▶");
+      }
+    }
+    const r = await api(
+      "/api/history?at=" + historyAt + (worldRev ? "&rev=" + worldRev : ""),
+    );
+    if (epoch !== clockEpoch) return;
+    if (r.empty) {
+      setText("filmMessage", "最初の観測待ち");
+      return;
+    }
+    applyRecord(r);
+    if (historyAt && !playing) wait = 3500;
+    if (playing) wait = clamp(450 / Number(val("rate")), 85, 500);
+  } catch {
+    setText("filmMessage", "記録の取得中断 ・ 前回値");
+    wait = 2500;
+    if (playing) {
+      playing = false;
+      setText("playback", "▶");
+    }
+  } finally {
+    clockBusy = false;
+    scheduleClock(epoch === clockEpoch ? wait : 0);
+  }
+}
+scheduleClock(0);
+document.addEventListener("visibilitychange", () => {
+  if (!historyAt) {
+    for (const c of cameras) {
+      c.dirty = true;
+      c.base.hidden = true;
+      c.pose = null;
+    }
+    if (document.hidden) {
+      online = false;
+      refreshPilot();
+    }
+  }
+  if (!document.hidden) scheduleClock(0);
+});
+byId("returnLive").onclick = () => seek(0);
+byId("scrub").oninput = () => {
+  if (currentRecord) seek(Number(val("scrub")));
+};
+byId("rate").onchange = () => {
+  playStamp = performance.now();
+  playStart = historyAt;
+};
+byId("playback").onclick = () => {
+  if (!currentRecord) return;
+  if (playing) {
+    playing = false;
+    setText("playback", "▶");
+    return;
+  }
+  if (!historyAt || historyAt >= currentRecord.last)
+    seek(Math.max(currentRecord.first, currentRecord.last - 30000));
+  playing = true;
+  playStamp = performance.now();
+  playStart = historyAt;
+  tracePinned = false;
+  setText("playback", "Ⅱ");
+  scheduleClock(0);
+};
+byId("prior").onclick = () => {
+  if (currentRecord) seek(currentRecord.prev || currentRecord.first);
+};
+byId("later").onclick = () => {
+  if (currentRecord) seek(currentRecord.next || currentRecord.last);
+};
+byId("back30").onclick = () => {
+  if (currentRecord)
+    seek(
+      Math.max(currentRecord.first, (historyAt || currentRecord.last) - 30000),
+    );
+};
+byId("lastDeath").onclick = () => {
+  if (currentRecord?.death)
+    seek(Math.max(currentRecord.first, currentRecord.death - 30000));
+};
+byId("backEvent").onclick = () => {
+  if (currentRecord?.previousEvent) seek(currentRecord.previousEvent);
+};
+byId("nextEvent").onclick = () => {
+  if (currentRecord?.nextEvent) seek(currentRecord.nextEvent);
+};
+byId("metric").onchange = () => {
+  if (currentRecord) sparkline(currentRecord.points);
+};
+byId("eventType").onchange = byId("followTrace").onclick = () => {
+  clearTrace();
+  if (currentRecord) showEvents(currentRecord);
+};
+byId("seekTrace").onclick = () => {
+  if (traceSelection) seek(traceSelection.at);
+};
+byId("liveStop").onclick = () => send({ op: "stop" });
+byId("aimMode").onchange = () => {
+  put("pick", val("aimMode"));
+  byId("pick").onchange();
+};
+byId("pick").addEventListener("change", () => put("aimMode", val("pick")));
+byId("go3").onclick = () => byId("go").click();
+byId("look3").onclick = () => byId("look").click();
+byId("orders3").onclick = () => {
+  byId("orders").hidden = false;
+  byId("orders").scrollIntoView({ block: "center" });
+};
+let priorMode = null;
+function refreshPilot() {
+  const blocked =
+    !canWrite ||
+    !online ||
+    !!historyAt ||
+    state.mode === "pause" ||
+    !!lastRuntime?.stopped;
+  byId("takeover").disabled = blocked;
+  for (const b of document.querySelectorAll("[data-move]"))
+    b.disabled =
+      blocked || (!!b.closest("#pilotPad") && state.mode !== "manual");
+}
+byId("takeover").onclick = async () => {
+  const before = state.mode;
+  if (before === "pause" || lastRuntime?.stopped)
+    return hint("停止状態を確認してください");
+  if (!online) return hint("接続と現在位置の確認が必要です");
+  if (await send({ op: "mode", mode: "manual", locks: state.locks })) {
+    priorMode = before;
+    setText(
+      "releasePilot",
+      before === "auto"
+        ? "自律に戻す"
+        : before === "queue"
+          ? "予約に戻す"
+          : "操縦終了",
+    );
+    byId("pilotPad").hidden = false;
+    byId("takeover").hidden = true;
+  }
+};
+byId("releasePilot").onclick = async () => {
+  if (
+    state.mode !== "manual" ||
+    (await send({ op: "mode", mode: priorMode || "auto", locks: state.locks }))
+  ) {
+    priorMode = null;
+    byId("pilotPad").hidden = true;
+    byId("takeover").hidden = false;
+  }
+};
+`;

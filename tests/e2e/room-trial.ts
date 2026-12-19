@@ -1,3 +1,8 @@
+import {
+  CompanionAgent,
+  type CompanionResponsesClient,
+} from "../../src/player/agent.js";
+import { Recorder } from "../../src/dashboard/recorder.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
@@ -19,6 +24,20 @@ import {
 
 export interface RoomEvidence {
   recent?: string[];
+  perspectives?: number;
+  history?: boolean;
+  replayLocked?: boolean;
+  historyBytes?: number;
+  detached?: boolean;
+  presetCount?: number;
+  pilotDistance?: number;
+  captureMs?: number;
+  loadMs?: number;
+  clicked3D?: boolean;
+  replayDelta?: number;
+  controls?: boolean;
+  linkedProposal?: boolean;
+  traceChecks?: Record<string, boolean>;
   stage: string;
   errors: number;
   live: number;
@@ -71,54 +90,69 @@ export async function verifyRoom(
   );
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   store.writeRoom({ mode: "queue" });
-  const room = new ControlRoom(store, client.survey, {
-    // A deterministic suggestion exercises the approval boundary without a provider.
-    async consult() {
-      const span = (from: number, to: number, y: number, end: number) => ({
-        a: { x: -2, y, z: from },
-        b: { x: -2, y: end, z: to },
-        stage: "shell" as const,
-        item: "oak_planks",
-        hollow: false,
-      });
-      return {
-        text: "設計案を確認してください。",
-        question: true,
-        proposal: null,
-        design: {
-          title: "門型フレーム",
-          parts: [
-            span(-1, -1, 70, 71),
-            span(1, 1, 70, 71),
-            span(-1, 1, 72, 72),
-          ],
+  const recorder = new Recorder();
+  // Only the provider transport is replaced. Build and validate a real consultation.
+  const agent = new CompanionAgent({
+    recorder,
+    model: "fixture",
+    persona: {
+      version: 1,
+      name: "Builder",
+      speakingStyle: "簡潔に話す",
+      values: ["観測"],
+      operatingPrinciples: ["結果を確かめる"],
+      prohibitions: ["秘密を保存しない"],
+    },
+    client: {
+      responses: {
+        async create({ input }: { input: string }) {
+          if (
+            (JSON.parse(input) as { request?: string }).request !== "施工試験"
+          )
+            throw Error();
+          const span = (from: number, to: number, y: number, end: number) => ({
+            a: { x: -2, y, z: from },
+            b: { x: -2, y: end, z: to },
+            stage: "shell" as const,
+            item: "oak_planks",
+            hollow: false,
+          });
+          const proposal = {
+            rationale: "通路を確保するため中央を空ける",
+            text: "設計案を確認してください。",
+            question: true,
+            proposal: null,
+            design: {
+              title: "門型フレーム",
+              parts: [
+                span(-1, -1, 70, 71),
+                span(1, 1, 70, 71),
+                span(-1, 1, 72, 72),
+              ],
+            },
+          };
+          return {
+            status: "completed",
+            output_text: JSON.stringify(proposal),
+            usage: {
+              input_tokens: 120,
+              output_tokens: 90,
+              input_tokens_details: { cached_tokens: 0 },
+            },
+          };
         },
-      };
-    },
-    status() {
-      return {
-        requests: 0,
-        errors: 0,
-        usageResponses: 0,
-        missingUsageRequests: 0,
-        inputTokens: null,
-        outputTokens: null,
-        cachedInputTokens: null,
-        lastErrorCode: null,
-      };
-    },
+      },
+    } as unknown as CompanionResponsesClient,
   });
+  const room = new ControlRoom(store, client.survey, agent, recorder);
   client.excluded = (p, dim) => room.excludes(p, dim);
   const runtime = new CompanionRuntime({
+    recorder,
     ownerUsername: owner,
     body,
     store,
     room,
-    agent: {
-      async decide() {
-        throw Error();
-      },
-    },
+    agent,
     say: async () => undefined,
   });
   const authToken = randomUUID();
@@ -127,7 +161,17 @@ export async function verifyRoom(
     host: "127.0.0.1",
     port: 0,
     authToken,
+    recording: {
+      recorder,
+      status: () => ({
+        ...runtime.status(),
+        work: store.work(),
+        plan: store.snapshot().plan,
+        mission: room.progress(),
+      }),
+    },
     survey: {
+      volume: () => client.survey.volume(),
       live: () => client.survey.live(),
       terrain: (params) => {
         const start = performance.now();
@@ -179,6 +223,62 @@ export async function verifyRoom(
     await page.click("#auth-form button");
     e.stage = "live";
     await until(() => e.tiles >= 5 && e.live > 2);
+    e.stage = "cameras";
+    const initialFrame = performance.now();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll(".camReadout")].every((el) =>
+        /3D|CPU/u.test(el.textContent),
+      ),
+    );
+    e.perspectives = await page.locator(".camFeed:visible").count();
+    if (e.perspectives !== 3) throw Error();
+    e.loadMs = Math.round(performance.now() - initialFrame);
+    const high = page.locator("#overviewCam .viewport canvas:last-of-type");
+    const bounds = await high.boundingBox();
+    if (!bounds) throw Error();
+    await high.click({
+      position: { x: bounds.width / 2, y: bounds.height / 2 + 50 },
+    });
+    e.clicked3D = (await page.inputValue("#a")).length > 0;
+    if (!e.clicked3D) throw Error();
+    await page.fill("#a", "");
+    await page.click("#mainCam .cut3");
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#mainCam .camReadout")
+        ?.textContent.includes("断面"),
+    );
+    await page.click("#mainCam .cut3");
+    e.stage = "window";
+    const [other] = await Promise.all([
+      page.context().waitForEvent("page", { timeout: 6500 }),
+      page.click("#eyeCam .pop3"),
+    ]);
+    try {
+      other.setDefaultTimeout(6500);
+      other.on("pageerror", () => e.errors++);
+      await other.waitForSelector("#auth-panel");
+      await other.fill("#token-input", authToken);
+      await other.click("#auth-form button");
+      await other.waitForSelector("#dashboard.detached .popped");
+      await other.selectOption("#eyeCam select", "high");
+      e.detached =
+        (await other.locator(".camFeed:visible").count()) === 1 &&
+        !(await other.isVisible("#takeover")) &&
+        (await page.inputValue("#eyeCam select")) === "eye";
+      if (!e.detached) throw Error();
+    } finally {
+      await other.close();
+    }
+    e.stage = "cameras";
+    await page.selectOption("#mainCam select", "orbit");
+    if ((await page.inputValue("#eyeCam select")) !== "eye") throw Error();
+    await page.selectOption("#mainCam select", "back");
+    await page.click("#takeover");
+    await until(() => state().mode === "manual");
+    await page.click("#releasePilot");
+    await until(() => state().mode === "queue");
+    e.controls = true;
     const start = performance.now(),
       samples = e.live;
     await delay(2400);
@@ -240,6 +340,7 @@ export async function verifyRoom(
     const path = process.env.COMPANION_SMOKE_ROOM_IMAGE;
     if (path) {
       await page.evaluate(() => window.scrollTo(0, 0));
+      await page.selectOption("#mainCam select", "orbit");
       await delay(1200);
       await page.screenshot({ path: path.replace(/\.png$/u, "-before.png") });
     }
@@ -365,8 +466,81 @@ export async function verifyRoom(
     if (!e.stopHeld) throw Error();
     if (path) {
       await page.evaluate(() => window.scrollTo(0, 0));
+      await delay(1300);
       await page.screenshot({ path });
     }
+    e.stage = "review";
+    await page.click("#back30");
+    await page.waitForSelector("#dashboard.past .camBadge");
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#mainCam .camBadge")
+        ?.textContent.includes("REPLAY"),
+    );
+    e.replayLocked =
+      !(await page.isVisible("#go")) &&
+      !(await page.isVisible("#takeover")) &&
+      (await page.isVisible("#liveStop"));
+    if (!e.replayLocked) throw Error();
+    const beforeReplay = Number(await page.inputValue("#scrub"));
+    await page.selectOption("#rate", "5");
+    await page.click("#playback");
+    await delay(500);
+    await page.click("#playback");
+    e.replayDelta = Number(await page.inputValue("#scrub")) - beforeReplay;
+    if (e.replayDelta <= 0) throw Error();
+    await page.click("#returnLive");
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#mainCam .camBadge")
+        ?.textContent.includes("LIVE"),
+    );
+    await page.selectOption("#eventType", "結果");
+    await page.locator("#eventList button").first().click();
+    e.stage = "trace";
+    const chain = page.locator("#chain");
+    await chain.getByRole("button", { name: "送信コンテキスト" }).click();
+    const expanded = page.locator("#traceDetail details[open]");
+    if (!(await expanded.innerText()).includes("施工試験")) throw Error();
+    await chain.getByRole("button", { name: "明示された根拠" }).click();
+    if (!(await expanded.innerText()).includes("中央を空ける")) throw Error();
+    await chain.getByRole("button", { name: "所持品の差分" }).click();
+    const detail = await page.locator("#traceDetail").textContent();
+    // Item updates can arrive after block confirmation. Compare the panel with
+    // both recorded observations, then use the server readback for the build.
+    const resultId = await page
+      .locator("#eventList .selected")
+      .getAttribute("data-event");
+    const result = recorder.read("?event=" + String(resultId));
+    if (!result || !("chain" in result)) throw Error();
+    const observed = result.chain[0]?.data as {
+      inventoryBefore: [string, number][];
+      inventoryAfter: [string, number][];
+    };
+    const count = (items: [string, number][]) =>
+      items.reduce(
+        (sum, [name, n]) => sum + (name === "oak_planks" ? n : 0),
+        0,
+      );
+    const delta = JSON.parse(
+      await expanded.locator("pre").innerText(),
+    ) as Record<string, number>;
+    e.traceChecks = {
+      deltaMatches:
+        (delta.oak_planks ?? 0) ===
+        count(observed.inventoryAfter) - count(observed.inventoryBefore),
+      beforeAndAfter:
+        !!detail?.includes("inventoryAfter") &&
+        detail.includes("inventoryBefore"),
+      accepted: !!detail?.includes("受付 #"),
+      chosen: !!detail?.includes("操作選択"),
+      decision: !!detail?.includes("相談 判断"),
+      sent: !!detail?.includes("相談 入力"),
+      oneRequest: agent.status().requests === 1,
+    };
+    e.linkedProposal = Object.values(e.traceChecks).every(Boolean);
+    if (!e.linkedProposal) throw Error();
+    await page.selectOption("#eventType", "");
     e.stage = "reserve";
     const predecessor = state().jobs[0]?.id;
     if (!predecessor) throw Error();
@@ -434,6 +608,78 @@ export async function verifyRoom(
     );
     if (!e.harvested || e.dependentBuild !== 3 || e.finalStock !== 3)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const history = recorder.read("?at=0");
+    if (
+      !history ||
+      !("sample" in history) ||
+      history.gap ||
+      !history.parts?.length ||
+      history.last <= history.first ||
+      e.errors
+    )
+      throw Error();
+    e.history = true;
+    e.historyBytes = history.bytes;
+    e.captureMs = (history.sample as { captureMs: number }).captureMs;
+    e.stage = "reopen";
+    const second = await browser.newPage({
+      viewport: { width: 1520, height: 1020 },
+    });
+    second.setDefaultTimeout(7800);
+    second.on("pageerror", () => e.errors++);
+    await second.goto(root);
+    await second
+      .waitForResponse((r) => r.status() === 401, { timeout: 1300 })
+      .catch(() => undefined);
+    await second.fill("#token-input", authToken);
+    await second.click("#auth-form button");
+    await second.waitForSelector("#eventList button");
+    const modes = [
+      ["観戦", "#eyeCam"],
+      ["指令", "#orders"],
+      ["協業", "#chat"],
+      ["建築", "#design"],
+      ["分析", "#chain"],
+      ["リプレイ", "#dashboard.past"],
+    ];
+    e.presetCount = 0;
+    for (const [mode, selector] of modes) {
+      if (!mode || !selector) throw Error();
+      await second
+        .locator("#desk")
+        .getByRole("button", { name: mode, exact: true })
+        .click();
+      await second.waitForSelector(selector);
+      e.presetCount++;
+    }
+    await second.click("#returnLive");
+    e.stage = "pilot-position";
+    await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
+    await until(() => Math.abs(client.survey.live().position.x - 0.5) < 0.1);
+    const startPoint = await readServerPosition(rcon, botName);
+    e.stage = "pilot-ready";
+    await second.waitForSelector("#takeover:enabled");
+    e.stage = "pilot-mode";
+    await second.click("#takeover");
+    await until(() => state().mode === "manual");
+    e.stage = "pilot-move";
+    await second.click('#pilotPad [data-move="forward"]');
+    await until(
+      () =>
+        state().jobs[0]?.intent.kind === "control" &&
+        state().jobs[0]?.status === "done",
+    );
+    const endPoint = await readServerPosition(rcon, botName);
+    e.pilotDistance =
+      Math.round(
+        Math.hypot(endPoint.x - startPoint.x, endPoint.z - startPoint.z) * 100,
+      ) / 100;
+    if (e.pilotDistance < 0.1) throw Error();
+    e.stage = "pilot-return";
+    await second.click("#releasePilot");
+    await until(() => state().mode === "queue");
+    await second.close();
+    if (e.errors) throw Error();
     e.tileMaxMs = Math.round(maxMs * 100) / 100;
     e.stage = "done";
   } finally {

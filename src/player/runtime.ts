@@ -1,3 +1,4 @@
+import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom } from "../control/room.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -205,6 +206,7 @@ export interface CompanionRuntimeStatus {
 }
 
 export interface CompanionRuntimeOptions {
+  readonly recorder?: Recorder | undefined;
   readonly room?: ControlRoom | undefined;
   readonly ownerUsername: string;
   readonly body: PlayerBody;
@@ -236,6 +238,8 @@ export class CompanionRuntime {
   readonly #ownerUsername: string;
   readonly #body: PlayerBody;
   readonly #room: ControlRoom | undefined;
+  readonly #recorder: Recorder | undefined;
+  #workOrigin: number | undefined;
   public control(input: unknown) {
     if (!this.#room || this.#disposed || !this.#started) throw Error();
     return this.#room.command(input, {
@@ -311,6 +315,7 @@ export class CompanionRuntime {
 
   public constructor(options: CompanionRuntimeOptions) {
     this.#room = options.room;
+    this.#recorder = options.recorder;
     this.#ownerUsername = options.ownerUsername;
     this.#body = options.body;
     this.#store = options.store;
@@ -1452,6 +1457,8 @@ export class CompanionRuntime {
                   generation,
                   "Inspect mission site",
                   latest,
+                  undefined,
+                  this.#recorder?.id(job),
                 );
                 if (
                   !current() ||
@@ -1479,6 +1486,7 @@ export class CompanionRuntime {
                 "Dashboard mission " + String(job.id),
                 latest,
                 checks,
+                this.#recorder?.id(job),
               );
               if (!result.confirmed || !result.observation) return null;
               latest = result.observation;
@@ -1516,6 +1524,7 @@ export class CompanionRuntime {
         ) {
           const first = initiative(observation, null, this.#body.worksite());
           if (first === "camp" || first === "timber") {
+            this.#workOrigin = undefined;
             await this.#stepWork(
               startWork(first, observation, false),
               observation,
@@ -1530,6 +1539,7 @@ export class CompanionRuntime {
             isExplicitResumeCommand(wake.ownerMessage));
         if (request || resume) {
           if (request) this.#defense = new FieldDefense();
+          if (request) this.#workOrigin = undefined;
           const work = request ? startWork(request, observation, true) : saved;
           if (!work) return;
           if (wake.ownerMessageSequence !== undefined) {
@@ -1740,6 +1750,7 @@ export class CompanionRuntime {
       )
         return;
 
+      const origin = this.#recorder?.id(controller.signal);
       let refreshAfterDecision = false;
       if (
         wake.mode !== "damage_reflex" &&
@@ -1788,13 +1799,31 @@ export class CompanionRuntime {
         !this.#isCurrent(generation)
       )
         return;
+      const verified = this.#recorder?.event(
+        origin ? "実行系" : "自律",
+        refreshAfterDecision
+          ? "現地変化・計画中止"
+          : repeatedKnowledgeRequest
+            ? "照会重複"
+            : "判断検証",
+        {
+          goal: decision.goal,
+          activity: decision.activity,
+          plan: decision.plan,
+          knowledge: decision.knowledgeQuery,
+          wait: decision.waitMs,
+        },
+        origin,
+      );
+      if (verified) this.#recorder?.link(decision, verified);
       this.#failureCount = 0;
       if (decision.memoryUpdates.length > 0) {
-        this.#store.remember(decision.memoryUpdates, {
+        const recorded = this.#store.remember(decision.memoryUpdates, {
           ...(wake.ownerMessage === undefined
             ? {}
             : { ownerMessage: wake.ownerMessage }),
         });
+        this.#recorder?.memories(recorded, verified);
       }
       if (
         this.#body.worksite &&
@@ -1814,6 +1843,7 @@ export class CompanionRuntime {
             ? initiative(observation, prior, this.#body.worksite())
             : null);
         if (activity && (owner || prior?.activity !== activity)) {
+          this.#workOrigin = decision.activity ? verified : undefined;
           const work = startWork(activity, observation, owner);
           this.#store.saveWork(work, {
             goal: goalFor(work),
@@ -1984,6 +2014,7 @@ export class CompanionRuntime {
               this.#body.worksite(),
             );
             if (activity) {
+              this.#workOrigin = undefined;
               await this.#stepWork(
                 startWork(activity, current, false),
                 current,
@@ -2136,9 +2167,10 @@ export class CompanionRuntime {
         "　" +
         work.phase +
         (work.discoveries.length ? " 観測 " + work.discoveries.join("、") : "");
-      this.#store.remember([
+      const recorded = this.#store.remember([
         { kind: "episode", content: summary, importance: 4, ownerQuote: null },
       ]);
+      this.#recorder?.memories(recorded, this.#workOrigin);
       if (work.status === "complete") this.#agent.recordProgress?.();
       if (work.owner) await this.#speakDecision(summary, generation);
       if (this.#isBodyDispatchAllowed(generation))
@@ -2228,6 +2260,7 @@ export class CompanionRuntime {
         title[work.activity],
         view,
         checks,
+        this.#workOrigin,
       );
     } finally {
       if (exploring && op.kind === "dig") trail.dispatched();
@@ -3278,6 +3311,7 @@ export class CompanionRuntime {
     purpose = "Perform one deterministic food or equipment upkeep step from fresh Body observations.",
     beforeObservation?: PlayerBodyObservation,
     checks?: FieldActionChecks,
+    origin?: number,
   ): Promise<EquipmentStepResult> {
     if (!this.#isBodyDispatchAllowed(generation))
       return { observation: null, confirmed: false };
@@ -3303,6 +3337,13 @@ export class CompanionRuntime {
       waitMs: this.#minWaitMs,
       knowledgeQuery: null,
     };
+    const local = this.#recorder?.event(
+      "実行系",
+      "操作選択",
+      { purpose, operation, expectedOutcome },
+      origin,
+    );
+    if (local) this.#recorder?.link(decision, local);
     const preserveWakeTimer = this.#maintenanceActionInFlight;
     this.#clearTimers(preserveWakeTimer);
     const result: {
@@ -3458,6 +3499,10 @@ export class CompanionRuntime {
     }
     if (!this.#isCurrent(generation) || this.#isStopped()) return;
 
+    const following = this.#recorder?.event("操作", "追従", {
+      ...activeOperation,
+      operationId: undefined,
+    });
     const controller = new AbortController();
     const promise = Promise.resolve().then(() =>
       this.#body.execute(operation, controller.signal),
@@ -3484,6 +3529,15 @@ export class CompanionRuntime {
 
     let updated: CompanionSnapshot;
     try {
+      this.#recorder?.event(
+        "結果",
+        "追従終了",
+        {
+          status: result.status,
+          after: result.after ? bodyObservationEvidence(result.after) : null,
+        },
+        following,
+      );
       updated = this.#store.recordOutcome(
         outcomeFromResult(
           result,
@@ -3525,7 +3579,14 @@ export class CompanionRuntime {
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
     const plannedSteps = decision.plan?.steps ?? [];
+    let trace = this.#recorder?.id(decision);
     const reportPlanNotConfirmed = async (): Promise<void> => {
+      this.#recorder?.event(
+        "照合",
+        "計画未確認",
+        { plan: decision.plan },
+        trace,
+      );
       if (this.#isCurrent(generation) && !this.#isStopped())
         await onPlanNotConfirmed?.();
     };
@@ -3612,6 +3673,12 @@ export class CompanionRuntime {
         await reportPlanNotConfirmed();
         return;
       }
+      trace = this.#recorder?.event(
+        "操作",
+        operation.kind,
+        { ...activeOperation, operationId: undefined },
+        trace,
+      );
       const controller = new AbortController();
       const run: ActiveBodyRun = {
         operationId,
@@ -3673,6 +3740,24 @@ export class CompanionRuntime {
       let updated: CompanionSnapshot;
       try {
         updated = this.#store.recordOutcome(outcome);
+        trace = this.#recorder?.event(
+          "結果",
+          operation.kind + " · " + outcome.status,
+          {
+            ...outcome,
+            operationId: undefined,
+            interrupted: controller.signal.aborted,
+            inventoryBefore: result.before?.self.inventory.map((i) => [
+              i.name,
+              i.count,
+            ]),
+            inventoryAfter: result.after?.self.inventory.map((i) => [
+              i.name,
+              i.count,
+            ]),
+          },
+          trace,
+        );
       } catch (error) {
         // recordOutcome may report failure after its transaction committed.
         // Do not retry the current plan until stop/restart resolves that state.
@@ -3749,6 +3834,20 @@ export class CompanionRuntime {
               freshObservation,
               nextStep?.operation,
             ));
+      this.#recorder?.event(
+        "照合",
+        operation.kind +
+          (canContinue && result.sameLife === true
+            ? " · 再観測"
+            : " · 状態変化"),
+        {
+          fresh: bodyObservationEvidence(freshObservation),
+          sameLife: result.sameLife,
+          canContinue,
+          next: nextStep,
+        },
+        trace,
+      );
       if (result.after === null || result.sameLife !== true || !canContinue) {
         this.#store.save({ plan: null });
         await reportPlanNotConfirmed();
@@ -3800,6 +3899,11 @@ export class CompanionRuntime {
     ) {
       try {
         this.#store.recordObservedLifeEvent(event);
+        this.#recorder?.event(
+          "世界",
+          event.type === "bot_respawn" ? "再出現" : "死亡",
+          {},
+        );
         this.#room?.life(event.type === "bot_respawn" ? "再出現" : "死亡");
       } catch (error) {
         this.#logError(error, "Observed life event could not be persisted");

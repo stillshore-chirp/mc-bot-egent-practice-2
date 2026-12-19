@@ -1,3 +1,4 @@
+import { Recorder } from "../../src/dashboard/recorder.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -200,7 +201,9 @@ it("uses the conversation budget and strict structured suggestions for private p
       );
     const budget = store.inferenceBudget();
     const reserve = vi.spyOn(budget, "reserve");
+    const recorder = new Recorder();
     const agent = new CompanionAgent({
+      recorder,
       client: { responses: { create } } as unknown as CompanionResponsesClient,
       model: "test",
       persona,
@@ -210,6 +213,14 @@ it("uses the conversation budget and strict structured suggestions for private p
     await expect(agent.consult({ request: "test" }, signal)).resolves.toEqual(
       value,
     );
+    expect(
+      recorder.read("?event=" + String(recorder.id(signal))),
+    ).toMatchObject({
+      chain: [
+        { data: { output: value } },
+        { data: { input: { request: "test" } } },
+      ],
+    });
     expect(reserve).toHaveBeenCalledWith(
       "conversation",
       expect.any(Number),
@@ -1338,4 +1349,70 @@ describe("CompanionAgent", () => {
       lastErrorCode: "request_failed",
     });
   });
+});
+
+it("links the actual compact input and explicit basis to this call, excluding private fields and failed output", async () => {
+  const recorder = new Recorder(["synthetic-protected-value"]);
+  const create = vi
+    .fn()
+    .mockResolvedValueOnce(
+      response(
+        {
+          speech: null,
+          rationale: "observed a missing block",
+          goal: null,
+          plan: null,
+          waitMs: 6000,
+          relationshipSummary: null,
+          knowledgeQuery: null,
+          memoryUpdates: [],
+        },
+        {
+          input_tokens: 23,
+          output_tokens: 4,
+          input_tokens_details: { cached_tokens: 2 },
+        },
+      ),
+    )
+    .mockResolvedValueOnce(response({ raw: "do-not-retain" }));
+  const agent = new CompanionAgent({
+    client: { responses: { create } } as unknown as CompanionResponsesClient,
+    model: "test",
+    persona,
+    recorder,
+  });
+  const input = {
+    ...createInput(),
+    ownerMessage: "synthetic-protected-value",
+    recentOutcomes: Array.from({ length: 7 }, (_, i) => syntheticOutcome(i)),
+  };
+  const ctrl = new AbortController();
+  await agent.decide(input, ctrl.signal);
+  const event = recorder.read("?event=" + String(recorder.id(ctrl.signal)));
+  expect(event).toMatchObject({
+    chain: [
+      {
+        data: {
+          usage: { input: 23, output: 4, cached: 2 },
+          output: { rationale: "observed a missing block" },
+        },
+      },
+      {
+        data: {
+          sourceCounts: { recentOutcomes: 7 },
+          input: { ownerMessage: "[非表示]" },
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(event)).not.toContain("synthetic-protected-value");
+  const other = new AbortController();
+  await expect(agent.decide(input, other.signal)).rejects.toMatchObject({
+    code: "invalid_response",
+  });
+  const invalid = recorder.read("?event=" + String(recorder.id(other.signal)));
+  expect(invalid).toMatchObject({
+    chain: [{ label: "応答 検証拒否" }, { label: "応答 入力" }],
+  });
+  expect(JSON.stringify(invalid)).not.toContain("do-not-retain");
 });

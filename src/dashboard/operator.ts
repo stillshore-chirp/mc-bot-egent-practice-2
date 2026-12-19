@@ -70,6 +70,7 @@ function hint(message) {
   timer = setTimeout(() => (byId("hint").textContent = ""), 4000);
 }
 async function api(url, command) {
+  if (command && (popup || (historyAt && command.op !== "stop"))) throw Error();
   const headers = new Headers();
   if (bearerToken) headers.set("Authorization", "Bearer " + bearerToken);
   if (command) headers.set("Content-Type", "application/json");
@@ -104,9 +105,10 @@ async function update() {
     const data = await api(
       "/api/room?since=" + revision + "&version=" + requestedVersion,
     );
-    canWrite = data.enabled !== false;
+    canWrite = !popup && data.enabled !== false;
     for (const b of document.querySelectorAll("[data-control],[data-move]"))
       b.disabled = !canWrite;
+    refreshPilot();
     byId("send").disabled = !canWrite || data.busy;
     byId("send").textContent = data.busy ? "相談中…" : "送信 ↗";
     if (!canWrite) {
@@ -120,6 +122,7 @@ async function update() {
       state = data.state;
       revision = data.revision;
       refreshState();
+      refreshPilot();
     }
     const el = clear("ledger");
     const p = data.preview;
@@ -226,6 +229,7 @@ function selectCell(c, ghost) {
   const { x, y, z } = c,
     base = { x, y, z };
   selected = base;
+  setText("targetName", fmt(base) + " · " + (c.name || c.item || "地点"));
   setText("cursor", fmt(base) + " " + (c.name || c.item));
   const action = val("pick");
   if (action === "add" || action === "delete") {

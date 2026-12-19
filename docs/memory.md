@@ -17,6 +17,8 @@ Agentへ渡す記憶と会話は検索と件数で制限されます。ownerが�
 
 ## 操作結果の履歴
 
+所有者認証を設定した[統合制御室](dashboard.md)は、起動中の一時領域に時系列の観測やモデルへ渡した入力、返答、判断根拠、操作結果、実際に保存した記憶を関連付けて保持します。この調査用の記録は再起動で消え、長期記憶の検索や次の推論の入力には使いません。以下はSQLiteに残る履歴の仕様です。
+
 `companion_journal` は `message` と `outcome` を別々に保持します。既定256件、設定上限は種類ごとに最大2,000件です。outcomeにはBody dispatch前に保存した宣言目的と限定観測、選択操作、Body開始・完了時刻と出所、前後の限定観測、状態・成否・失敗理由を記録し、未観測値はunknownとして扱います。active markerの `bodyStartedAt` はdispatch前にmarkerを保存した時刻であり、Bodyが実際に開始した証拠ではありません。通常の `bodyEvidence.startedAt` はBody結果に含まれる値を使い、stop/restartで結果を受け取っていない場合は `null` のままです。前後観測は位置・dimension・yaw/pitch・health/food/oxygen・水中等の状態だけです。任意NBT、全inventory、owner会話やcredentialを複製しません。
 
 Agentには直近5件のoutcomeを毎回渡し、それより古い目的は宣言目的を含めた既存episode memoryのlexical recallで参照できます。記憶件数・会話入力上限と256件のoutcome保持境界を超える履歴の到達は保証しません。欠けた記録から目的や過去の理由を推測しません。

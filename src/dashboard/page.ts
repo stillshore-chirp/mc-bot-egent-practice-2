@@ -1,3 +1,7 @@
+import { watchStyle } from "./observatory.js";
+import { perspective } from "./perspective.js";
+import { station } from "./station.js";
+import { analytics } from "./analytics.js";
 import { consoleMarkup, consoleStyle } from "./console.js";
 import { operator } from "./operator.js";
 import { scene } from "./scene.js";
@@ -118,6 +122,7 @@ const page = `<!doctype html>
         *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
       }
       ${consoleStyle}
+      ${watchStyle}
     </style>
   </head>
   <body>
@@ -274,9 +279,14 @@ const page = `<!doctype html>
           cancelled: "取消",
           unverified: "未確認",
         };
+        let historyAt=0, lastRuntime=null;
+        const popup=location.hash.match(/^#view=(mainCam|eyeCam|overviewCam)&mode=(back|eye|high|orbit)$/);
         ${operator}
         ${scene}
         ${monitor}
+        ${perspective}
+        ${analytics}
+        ${station}
         function showLogin(message) {
           dashboard.hidden = true;
           authPanel.hidden = false;
@@ -390,6 +400,7 @@ const page = `<!doctype html>
           byId("logout").hidden = bearerToken.length === 0;
           pageNotice.innerText = "";
           hasSnapshot = true;
+          lastRuntime=runtime;
           monitorRuntime(runtime);
         }
         async function loadSnapshot() {
