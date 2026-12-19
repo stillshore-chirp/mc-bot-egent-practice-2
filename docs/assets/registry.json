@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "2a6c9a7e6524cafd887450a143cb6bc01d97c05821e9e0c69ef2849109098523",
-  "reviewedSet": "c3e4786af5aa41a1120f72ad7c9846d94516cc1cbf5eb80fa7e8e574ee4bdd15",
+  "reviewSha256": "48ed422b3ccff52a96918156f276a42ae4c1cbf356f8e42511de914554b3ab29",
+  "reviewedSet": "b73136b6bf904fb1244ff2a2a6a21d1d964f50295863e5602aad01fe1abcbfef",
   "entries": {
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
@@ -86,6 +86,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/control-solid.png"
+    },
+    "docs/observation-examples/control-theme.png": {
+      "sha256": "8a11e1f55f8ddacea1d3cf875ba1fc1267772c3e96e6d9661545924eb6a2c971",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "ヘッドレスChromeで観測画面に架空の値を設定し、操作部をPNGで撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-theme.png"
     },
     "docs/observation-examples/crossing.webp": {
       "sha256": "b90a82075d89bbba6f30088ade0cebe7676175cb15e638a534ac68a5106645d6",
@@ -338,17 +348,18 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "d98e383529c83c2f44b2773ba631cfe3b995cf3a6815b808735b9c55220e36fe",
+      "sha256": "ce3271e9ff3a8ace75785155a12f2c24ae8b8cb4b2d11a353dcaa889c7ca0238",
       "source": "src/dashboard/activity.ts",
-      "kind": "original",
-      "method": "HTML、CSS、Canvas と観測UI",
+      "kind": "ai-assisted",
+      "method": "CSSの多角形と陰影による観測画面の意匠",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-theme.png",
+      "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/analytics.ts": {
-      "sha256": "cb04966a7755176c71bdad65a24659ec1c55c83777a0244efe0db3f1ffc0691c",
+      "sha256": "87c2cbf4ffccc6d4b799c7fa33015969b2a8a7edb1c495bf2fd5bf70a73c5159",
       "source": "src/dashboard/analytics.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -358,14 +369,14 @@
       "evidence": "docs/observation-examples/control-activity.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "26ccf72e927b568884d889417c0c44aa5978047c80bf8dc934593fa51b310000",
+      "sha256": "6d36f3690ae3304c3c396592e75fb90a5ffb63a89bac46080fbf84c9bab25004",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-theme.png"
     },
     "src/dashboard/creatures.ts": {
       "sha256": "73f3b098047982bd3c012b4727fb214a03cf16a7de92a6e216b0b2d1e070f3b7",
@@ -448,14 +459,14 @@
       "evidence": "docs/observation-examples/control-activity.png"
     },
     "src/dashboard/observatory.ts": {
-      "sha256": "32977f67ce1571c6529f94d315f6788cbfe308b901193ba49800c1c13eef29f3",
+      "sha256": "6a79eff595565455c073dae98a069972ad0e307ce6a105ee20e04b4edf7484ee",
       "source": "src/dashboard/observatory.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-theme.png"
     },
     "src/dashboard/operator.ts": {
       "sha256": "9f280ffbc3661f93fcb72a1252425ae8a84046cf5b72f59af20deaf050e06616",
@@ -468,14 +479,15 @@
       "evidence": "docs/observation-examples/control-activity.png"
     },
     "src/dashboard/page.ts": {
-      "sha256": "782febc4b0eb87d3961a7a03c45bf281a48d8280fffab71da0b273404d5a8708",
+      "sha256": "a357416e89f99001716fce3a4c4362681ce8d7b0434d8c950bc2b2cba62c37cd",
       "source": "src/dashboard/page.ts",
-      "kind": "original",
-      "method": "HTML、CSS、Canvas と観測UI",
+      "kind": "ai-assisted",
+      "method": "CSSの多角形と陰影による観測画面の意匠",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-theme.png",
+      "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/panel-width.ts": {
       "sha256": "4d8f907895eb4f5bff46936816f4013021f9228d0dd1fb7dd3b83e08603ad68e",
@@ -518,14 +530,14 @@
       "evidence": "docs/observation-examples/control-activity.png"
     },
     "src/dashboard/station.ts": {
-      "sha256": "2cc12225bd71634061de4af25fbe23c46a17b87da882448ce3739a0d59ade8f9",
+      "sha256": "fbe7907775a1ff7e2504fab1f4270dc9ed3f5a9cb108a86b6f19e75e033a21b0",
       "source": "src/dashboard/station.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-theme.png"
     },
     "src/minecraft/display-block.ts": {
       "sha256": "c440e7136e74821f47a7a450ac428cb5d999713f3870e99e890e2e99bbf27c23",

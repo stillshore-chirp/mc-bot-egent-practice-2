@@ -1,7 +1,25 @@
+// Back to front, in a 172 × 124 design grid. No image or animation loop.
+const terraces = [
+  [86, 17],
+  [64, 48],
+  [108, 40],
+  [42, 75],
+  [86, 68],
+  [130, 61],
+  [20, 100],
+  [64, 89],
+  [108, 83],
+  [152, 87],
+  [42, 117],
+  [86, 111],
+  [130, 110],
+] as const;
+
 // The snapshot used by read-only viewers has no private plan details or replay.
 export const activityMarkup = `
 <section id="activity" aria-label="行動と進み具合">
   <div class="nowBlock">
+    <div class="strata" aria-hidden="true">${terraces.map(() => "<i></i>").join("")}</div>
     <div class="actLine"><span id="nowLabel">今していること</span><span id="nowTime"></span></div>
     <div id="nowVerb" role="status">観測待ち</div>
     <div id="nowTarget" class="clip"></div>
@@ -28,45 +46,53 @@ export const activityMarkup = `
 
 export const activityStyle = `
 #current{max-width:min(100%,420px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#activity{display:grid;grid-template-columns:1.05fr 2fr 1.1fr;gap:1px;border:1px solid #31464e;border-radius:10px;overflow:hidden;margin-bottom:10px;background:#30414b;font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45}
-#activity>div{padding:10px 14px;min-width:0;background:#111d25;display:flex;flex-direction:column;gap:4px;justify-content:space-between}
-#activity .nowBlock{background:linear-gradient(105deg,#123933,#10272a);box-shadow:inset 3px 0 var(--sea)}
+#activity{display:grid;grid-template-columns:1.05fr 2fr 1.1fr;gap:1px;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:10px;background:var(--line);font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45}
+#activity>div{padding:10px 14px;min-width:0;background:var(--surface);display:flex;flex-direction:column;gap:4px;justify-content:space-between}
+#activity .nowBlock{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 94% 55%,#7442bd,transparent 63%),linear-gradient(110deg,#32205e,#48238f);box-shadow:inset 3px 0 #b593ff;text-shadow:0 1px 3px #1e083e}
+.nowBlock .strata{position:absolute;z-index:-1;pointer-events:none;bottom:0;right:0;width:39%;aspect-ratio:172/124;max-height:100%;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 62%);opacity:.75}
+.strata i{position:absolute;width:25.58%;height:50%;clip-path:polygon(50% 0,100% 19.35%,100% 80.65%,50% 100%,0 80.65%,0 19.35%);background:linear-gradient(90deg,#7140c8 49%,#a47beb 50%,#351774 51%)}
+.strata i:before{content:"";position:absolute;inset:0 0 61.3%;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);background:linear-gradient(120deg,#9470eb,#d2bbff)}
+${terraces.map(([x, y], i) => `.strata i:nth-child(${i + 1}){left:${((x - 22) * 100) / 172}%;top:${((y - 12) * 100) / 124}%}`).join("\n")}
+#activity .nowBlock #nowLast{color:#e4ddfa}
+#activity .nowBlock #nowVerb{text-shadow:0 2px 0 #4c2292,0 0 8px #230d49}
+#activity.expanded .strata,#activity .nowBlock:has(#nowTime:not(:empty)) .strata{opacity:.32}
+#dashboard.past #activity .strata{display:none}
 #activity .actLine,#activity .actGoals,#actSteps,#actKey{display:flex;gap:9px;align-items:center}
 #activity .actGoals>div{flex:1;min-width:0}
-#activity .actGoals span,#activity .actLine>span,#nowLast,#actKey{color:#a4bcc7;font-size:12px}
+#activity .actGoals span,#activity .actLine>span,#nowLast,#actKey{color:var(--quiet);font-size:12px}
 #activity .actGoals .actArrow{font-size:19px}
 #activity .actLine>span{flex:none}
-#activity .actLine #nowLabel,#activity .actLine #nowTime{color:#86eed3}
+#activity .actLine #nowLabel,#activity .actLine #nowTime{color:#e4dbff}
 #nowTime,#actProgress{margin-left:auto}
-#activity #nowVerb{font-weight:750;font-size:clamp(20px,1.6vw,25px);letter-spacing:.02em;color:#ecfffa;line-height:1.2;overflow-wrap:anywhere}
+#activity #nowVerb{font-weight:750;font-size:clamp(20px,1.6vw,25px);letter-spacing:.02em;color:#ffffff;line-height:1.2;overflow-wrap:anywhere}
 #actGoal,#actPhase{font-size:15px;font-weight:650}
 #activity #expandActivity{font-size:12px;min-height:26px;padding:2px 7px}
 #activity .clip,#actSteps{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 #activity.expanded .clip,#activity.expanded #actSteps{white-space:normal;overflow-wrap:anywhere;flex-wrap:wrap}
-#actSteps{gap:6px;color:#9db1bd}
-#actSteps:before{content:"手順";font-size:12px;flex:none;color:#a4bcc7}
+#actSteps{gap:6px;color:var(--quiet)}
+#actSteps:before{content:"手順";font-size:12px;flex:none;color:var(--quiet)}
 #actSteps.pastResults:before{content:"直近"}
-#actSteps span:not(.running):not(.upcoming){color:#9ab2bc}
-#actSteps span{padding:3px 9px;border:1px solid #304550;border-radius:6px;background:#192b36;color:#bcd0db;font-size:12px}
-#actSteps .running{border-color:#388d7c;background:#143931;color:#7cf3d5}
-#actSteps .upcoming{border-style:dashed;color:#b0d6ff}
-#actNext{color:#c3d8e8}
+#actSteps span:not(.running):not(.upcoming){color:#c2bfdb}
+#actSteps span{padding:3px 9px;border:1px solid #534a74;border-radius:6px;background:#2a2644;color:#d2cbea;font-size:12px}
+#actSteps .running{border-color:#ae8bff;background:#482d7d;color:#f6f1ff}
+#actSteps .upcoming{border-style:dashed;color:#d5c7ff}
+#actNext{color:#dfdafa}
 #activity:not(.expanded) #actCondition,#actCondition:empty{display:none}
-#actCondition{color:#bbccd5;overflow-wrap:anywhere}
-#actJudgment{font-size:16px;color:#c1d4de}
-#actJudgment[data-tone=good]{color:#75e1bc}
-#actJudgment[data-tone=warn]{color:#ffc074}
-#actJudgment[data-tone=bad]{color:#ff9d91}
+#actCondition{color:#cecce8;overflow-wrap:anywhere}
+#actJudgment{font-size:16px;color:#ded9fa}
+#actJudgment[data-tone=good]{color:#86ebc9}
+#actJudgment[data-tone=warn]{color:#ffcc78}
+#actJudgment[data-tone=bad]{color:#ff91a9}
 #actBars[hidden]{display:none}
 #actBars{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;align-items:end}
-#console #actBars button{height:30px;min-height:0;padding:0;border:0;border-radius:3px;background:#20313b;display:flex;flex-direction:column-reverse;overflow:hidden;width:100%}
-#console #actBars button:disabled{background:#17242c}
-#actBars button:enabled:hover,#actBars button:focus-visible{outline:2px solid #c7f4ff}
+#console #actBars button{height:30px;min-height:0;padding:0;border:0;border-radius:3px;background:#362f53;box-shadow:inset 0 1px 3px #140a2a99;display:flex;flex-direction:column-reverse;overflow:hidden;width:100%}
+#console #actBars button:disabled{background:linear-gradient(#17152a,#2f2a48)}
+#actBars button:enabled:hover,#actBars button:focus-visible{outline:2px solid #eedfff}
 #actBars i{display:block;width:100%}
 #actKey{justify-content:space-between;gap:3px;flex-wrap:wrap}
 #actKey span:before{content:"";display:inline-block;background:var(--color);width:7px;height:7px;border-radius:1px;margin-right:4px}
-#activity .confirmed{--color:#59cfb2}
-#activity .failure{--color:#ff8c81}
+#activity .confirmed{--color:#74dec3}
+#activity .failure{--color:#ff83a1}
 #activity .otherResult{--color:#f4c16c}
 #actBars i{background:var(--color)}
 #dashboard.past #activity .nowBlock{background:#302719;box-shadow:inset 3px 0 #ffbe68}
