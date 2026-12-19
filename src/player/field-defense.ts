@@ -131,11 +131,11 @@ export function visibleThreats(v: View, owner: string) {
 export function escapeRoute(
   view: View,
   map: Worksite,
-  mobs: readonly Mob[],
+  hazards: readonly { x: number; z: number }[],
   allowed: (p: { x: number; y: number; z: number }) => boolean,
   avoid: readonly { x: number; z: number }[] = [],
 ): PlayerOperation | undefined {
-  if (!mobs.length) return;
+  if (!hazards.length) return;
   const p = view.self.position;
   const nodes = [
     {
@@ -147,9 +147,7 @@ export function escapeRoute(
     },
   ];
   const separation = (x: number, z: number) =>
-    Math.min(
-      ...mobs.map((m) => Math.hypot(m.position.x - x, m.position.z - z)),
-    );
+    Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
   const start = separation(p.x, p.z);
   const seen = new Map<string, number>();
   const air = (name: string | null) =>

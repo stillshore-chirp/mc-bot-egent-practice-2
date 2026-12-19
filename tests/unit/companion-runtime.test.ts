@@ -7169,6 +7169,38 @@ describe("CompanionRuntime", () => {
     },
   );
 
+  it("uses the last projectile death and received hazards for movement only, without an attack ray", async () => {
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({
+        cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+        rangedHazards: () => [{ x: 0, y: 60, z: 18 }],
+        targets: () => [],
+      }),
+    });
+    const agent = new FakeAgent([emptyDecision()]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await eventually(() => runtime.status().nextWakeAt !== null);
+    const at = new Date().toISOString();
+    body.emit({
+      type: "bot_death",
+      at,
+      cause: {
+        confidence: "observed",
+        source: null,
+        provenance: "death_notification",
+        causeKey: "death.attack.trident",
+      },
+    });
+    body.emit({ type: "bot_respawn", at, deathAt: at });
+    await eventually(() => body.executed.length > 0, 3000);
+    expect(body.executed[0]).toMatchObject({
+      kind: "move_to",
+      position: { z: -6.5 },
+    });
+    await runtime.shutdown();
+  });
   it("leaves a respawn site at full health before damage, turning around a wall and climbing a step", async () => {
     const { store } = freshStore();
     const body = Object.assign(new FakeBody(store), {

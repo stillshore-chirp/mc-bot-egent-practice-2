@@ -7,6 +7,9 @@ export interface Worksite {
   // Short range readback of cells in the received chunk, for footing and
   // construction only. Never included in the model's observation.
   cell(point: Point): string | null;
+  // For defensive movement only. A received mob behind terrain is neither
+  // a confirmed shooter nor a target for an attack.
+  rangedHazards?(): Point[];
   trackFootsteps?(remember: (point: Point) => void): () => void;
   // Unoccluded targets in a bounded radius, independent of head direction.
   targets(kind: "log" | "stone"): { position: Point; name: string }[];
@@ -15,6 +18,26 @@ export interface Worksite {
 export function observeWorksite(bot: Bot): Worksite {
   const origin = bot.entity.position.clone();
   return {
+    rangedHazards() {
+      return Object.values(bot.entities)
+        .filter(
+          (e) =>
+            e.type !== "player" &&
+            e.username === undefined &&
+            e.health !== 0 &&
+            ["drowned", "skeleton", "stray", "bogged", "pillager"].includes(
+              e.name ?? "",
+            ) &&
+            Math.abs(e.position.y - origin.y) <= 8 &&
+            e.position.distanceTo(origin) <= 24,
+        )
+        .sort(
+          (a, b) =>
+            a.position.distanceTo(origin) - b.position.distanceTo(origin),
+        )
+        .slice(0, 8)
+        .map(({ position: { x, y, z } }) => ({ x, y, z }));
+    },
     trackFootsteps(remember) {
       let previous: Vec3 | undefined;
       const sample = () => {

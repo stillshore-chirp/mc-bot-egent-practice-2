@@ -293,7 +293,9 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   #respawnAt = 0;
   #escapeUntil = 0;
-  #escaping = false;
+  #escapingSince = 0;
+  #projectileUntil = 0;
+  #lastWound = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1574,7 +1576,6 @@ export class CompanionRuntime {
       return true;
     }
     if (
-      !near ||
       s.inLava !== false ||
       s.inWater !== false ||
       s.sleeping ||
@@ -1582,18 +1583,48 @@ export class CompanionRuntime {
       (s.health ?? 0) <= 0
     )
       return false;
-    const chase = now < this.#escapeUntil && near.distance < 15;
+    const map = this.#body.worksite();
+    const repeated = hurt && now - this.#lastWound < 6000;
+    if (hurt) this.#lastWound = now;
+    const unseen = hurt && !near && (repeated || (s.health ?? 20) <= 12);
+    if (unseen) this.#projectileUntil = now + 6000;
+    const missiles =
+      now < this.#projectileUntil || hurt || freshLife
+        ? (map.rangedHazards?.() ?? [])
+        : [];
+    const rangedDanger =
+      missiles.length > 0 && (hurt || now < this.#projectileUntil);
+    const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
       outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
-    if (!chase && !crisis && !(freshLife && near.distance <= 12)) return false;
-    if (!chase) this.#failedExits = [];
+    if (
+      !chase &&
+      !crisis &&
+      !(freshLife && near && near.distance <= 12) &&
+      !unseen &&
+      !rangedDanger
+    )
+      return false;
+    if (now >= this.#escapeUntil) {
+      this.#failedExits = [];
+      this.#unsafePickups.unshift({
+        ...s.position,
+        dimension: v.dimension,
+        until: now + unsafePickupDuration,
+      });
+      this.#unsafePickups.splice(12);
+    }
+    const hazards = [...mobs.map((m) => m.position), ...missiles];
+    // If no source can be seen, leave the location of the repeated hit.
+    // This never supplies a target for an attack.
+    if (!hazards.length) hazards.push(s.position);
     this.#escapeUntil = now + 6500;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : escapeRoute(
           v,
-          this.#body.worksite(),
-          mobs,
+          map,
+          hazards,
           (p) => !this.#room?.excludes(p, v.dimension),
           this.#failedExits,
         );
@@ -1602,7 +1633,7 @@ export class CompanionRuntime {
       // With no walkable exit, allow the normal contact / damage defence.
       if (
         !hurt &&
-        near.distance > 3 &&
+        (!near || near.distance > 3) &&
         freshLife &&
         now - this.#respawnAt < 1800
       ) {
@@ -1611,7 +1642,7 @@ export class CompanionRuntime {
       }
       return false;
     }
-    this.#escaping = true;
+    this.#escapingSince = now;
     try {
       const result = await this.#executeLocalAction(
         op,
@@ -1627,7 +1658,7 @@ export class CompanionRuntime {
         retry();
       }
     } finally {
-      this.#escaping = false;
+      this.#escapingSince = 0;
     }
     return true;
   }
@@ -4268,6 +4299,12 @@ export class CompanionRuntime {
     }
     if (!this.#started || this.#isStopped()) return;
     if (
+      (event.type === "bot_death" ||
+        event.type === "bot_death_cause_updated") &&
+      /\.(?:trident|arrow)(?:\.|$)/u.test(event.cause?.causeKey ?? "")
+    )
+      this.#projectileUntil = Date.now() + 18000;
+    if (
       event.type === "bot_respawn" &&
       this.#body.worksite &&
       (!this.#room || this.#room.mode === "auto")
@@ -4281,7 +4318,7 @@ export class CompanionRuntime {
     }
     if (event.type === "bot_damaged") {
       if (
-        this.#escaping ||
+        (this.#escapingSince > 0 && Date.now() - this.#escapingSince < 1800) ||
         this.#waterRecoveryActive ||
         this.#activeBody?.operation.kind === "attack" ||
         this.#damageReflexPending ||
