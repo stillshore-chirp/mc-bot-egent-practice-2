@@ -651,6 +651,59 @@ it("requires container-side stock evidence, closes the window and does not depos
   ]);
   expect(j.field?.deposited).toBe(1);
 });
+it("makes hoe materials from available tree species instead of demanding the first recipe", async () => {
+  const { store, agent, add, world, blocks } = setup();
+  const plot = { ...target, y: 69 };
+  blocks.set(key(plot), "dirt");
+  blocks.set(key(origin), "birch_log");
+  blocks.set(key({ ...origin, y: 69 }), "dirt");
+  blocks.set(key({ ...origin, y: 71 }), "birch_leaves");
+  const stock: Record<string, number> = { wheat_seeds: 1 };
+  const materials: Record<string, string> = {
+    wooden_hoe: "cherry_planks",
+    cherry_planks: "cherry_log",
+    birch_planks: "birch_log",
+  };
+  await add({ ...fieldRequest, target: plot });
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      recipe: (item) => {
+        const k = materials[item];
+        if (!k) return;
+        return {
+          input: { [k]: 1 },
+          missing: stock[k] ? 0 : 1,
+          count: item.endsWith("_planks") ? 4 : 1,
+          table: false,
+        };
+      },
+    },
+    agent,
+  );
+  const job = room.ready();
+  if (!job) throw Error();
+  const execute: Parameters<ControlRoom["run"]>[2] = async (
+    op,
+    _,
+    expected,
+  ) => {
+    if (op.kind === "dig") {
+      expect(expected).toBe("birch_log");
+      blocks.set(key(op.position), "air");
+      stock.birch_log = 1;
+    } else if (op.kind === "craft") {
+      expect(op.item).toBe("birch_planks");
+      stock.birch_planks = 4;
+    }
+    return view;
+  };
+  await room.run(job, view, execute, () => true);
+  await room.run(job, view, execute, () => true);
+  expect(stock.birch_planks).toBe(4);
+});
 it("limits unsuccessful gathering across different targets and successful walks, even after restarting", async () => {
   const { add, world, store, agent, blocks, room } = setup();
   const plot = { ...origin, y: 69 };

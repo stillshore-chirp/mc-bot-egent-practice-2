@@ -9,7 +9,7 @@ import type {
 } from "../minecraft/player-body.js";
 
 export type World = Pick<Survey, "block" | "context" | "recipe"> &
-  Partial<Pick<Survey, "cropAge">>;
+  Partial<Pick<Survey, "cropAge" | "trees">>;
 export type Context = ReturnType<World["context"]>;
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -446,9 +446,34 @@ function gather(
     }
   }
   if (item.endsWith("_log") && job.intent.kind === "farm") {
-    for (const p of nearby(c, 12)) {
+    // The first recipe can require a wood species which does not grow here.
+    // Use a single species the registry can actually turn into planks.
+    const planksFor = (name: string) => name.replace(/_log$/u, "_planks");
+    const logs = Object.keys(c.stock).filter(
+      (k) => k.endsWith("_log") && c.stock[k],
+    );
+    for (const log of logs) {
+      const planks = planksFor(log);
+      const r = world.recipe(planks, c.stock);
+      if (r?.missing === 0 && r.input[log])
+        return {
+          phase: "農具用の板材を加工",
+          op: { kind: "craft", item: planks, count: r.count },
+        };
+    }
+    const fallen = view.perception.nearbyDroppedItems?.entities.find((e) =>
+      e.droppedItem?.name.endsWith("_log"),
+    );
+    if (fallen)
+      return {
+        phase: "農具用の原木を回収",
+        op: { kind: "collect_item", entityId: fallen.id },
+      };
+    for (const p of world.trees?.() ?? nearby(c, 12)) {
+      const species = world.block(p);
       if (
-        world.block(p) !== item ||
+        !species?.endsWith("_log") ||
+        !world.recipe(planksFor(species), c.stock)?.input[species] ||
         offLimits(p, zones) ||
         job.skipped.includes(key(p))
       )
@@ -462,7 +487,7 @@ function gather(
       let crown = false;
       for (let y = p.y + 1; y < p.y + 10; y++) {
         const name = world.block({ ...p, y });
-        if (name !== item) {
+        if (name !== species) {
           crown = !!name?.endsWith("_leaves");
           break;
         }
@@ -470,7 +495,7 @@ function gather(
       if (crown)
         return {
           ...approach(c, p, { kind: "dig", position: p }, "農具用に立木を採取"),
-          expectedBlock: item,
+          expectedBlock: species,
         };
     }
   }

@@ -1,4 +1,5 @@
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
+import { findBlocksByName } from "./block-search.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { createHash } from "node:crypto";
 import type { Bot } from "mineflayer";
@@ -139,6 +140,14 @@ export class Survey {
     v.x &= 15;
     v.z &= 15;
     return b.registry.blocks[column.getBlockType(v)]?.name ?? null;
+  }
+  trees() {
+    const b = this.current();
+    return findBlocksByName(b, {
+      matchesName: (name) => name.endsWith("_log"),
+      maxDistance: 72,
+      count: 384,
+    }).map(point);
   }
   cropAge(p: Point) {
     const b = this.current().blockAt(new Vec3(p.x, p.y, p.z));
