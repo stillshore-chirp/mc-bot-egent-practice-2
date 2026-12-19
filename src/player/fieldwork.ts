@@ -26,6 +26,7 @@ export const workSchema = z
     status: z.enum(["active", "complete", "blocked"]),
     phase: z.string().max(80),
     attempts: counter,
+    replans: counter.optional(),
     idle: counter,
     changes: counter,
     looks: counter.default(0),
@@ -103,6 +104,28 @@ export function initiative(
   return "explore";
 }
 
+// Preserve the original goal, inventory target and return point on a bounded retry.
+export function recoverWork(work: Work, v: View) {
+  if (
+    work.status !== "blocked" ||
+    work.dimension !== v.dimension ||
+    (work.replans ?? 0) >= 2 ||
+    v.window ||
+    v.self.sleeping ||
+    v.self.inWater ||
+    v.self.mountedEntityId !== null ||
+    !v.self.health
+  )
+    return false;
+  work.replans = (work.replans ?? 0) + 1;
+  work.status = "active";
+  work.direction++;
+  work.attempts = 0;
+  work.idle = 0;
+  work.failedAttempts = 0;
+  work.phase = "現地を再確認し別の経路を試す";
+  return true;
+}
 function count(v: View, name: string) {
   return v.self.inventory.reduce(
     (n, i) => n + (i.name === name ? i.count : 0),

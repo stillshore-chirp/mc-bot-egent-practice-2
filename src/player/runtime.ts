@@ -54,6 +54,7 @@ import {
   recordWork,
   startWork,
   title,
+  recoverWork,
   workCommand,
   type Work,
 } from "./fieldwork.js";
@@ -463,6 +464,24 @@ export class CompanionRuntime {
       return;
     }
 
+    if (
+      this.#room &&
+      !workCommand(message) &&
+      (message !== "作業状況" || this.#room.progress())
+    ) {
+      const reply = await this.#room.gameRequest(message, {
+        stopped: () => this.#isStopped() || this.#disposed,
+        stop: () => this.stop(username),
+        resume: () => this.resume(username),
+        interrupted: () => this.#fireWake({ reason: "owner changed mission" }),
+      });
+      if (reply !== undefined) {
+        this.#store.recordMessage("owner", message);
+        if (reply && !this.#isStopped() && this.#started)
+          await this.#speakControlMessage(reply);
+        return;
+      }
+    }
     if (message === "作業状況") {
       this.#store.recordMessage("owner", message);
       const work = this.#store.work();
@@ -1556,7 +1575,8 @@ export class CompanionRuntime {
             async (op, phase, expected) => {
               if (!current()) return null;
               const aim =
-                op.kind === "open_window" && op.target.kind === "block"
+                (op.kind === "open_window" || op.kind === "use") &&
+                op.target.kind === "block"
                   ? op.target.position
                   : op.kind === "place" || op.kind === "dig"
                     ? op.position
@@ -1650,6 +1670,16 @@ export class CompanionRuntime {
             );
             return;
           }
+        }
+        if (
+          !wake.ownerMessage &&
+          saved &&
+          !this.#runnablePendingOwnerRequest() &&
+          recoverWork(saved, observation)
+        ) {
+          this.#store.saveWork(saved, { goal: goalFor(saved), plan: null });
+          await this.#stepWork(saved, observation, generation);
+          return;
         }
         const resume =
           saved?.status === "active" &&
@@ -2302,6 +2332,10 @@ export class CompanionRuntime {
       ]);
       this.#recorder?.memories(recorded, this.#workOrigin);
       if (work.status === "complete") this.#agent.recordProgress?.();
+      if (work.status === "blocked" && (work.replans ?? 0) >= 2)
+        this.#room?.life(
+          summary + " ・ 安全な経路や作業場所を指定してください",
+        );
       if (work.owner) await this.#speakDecision(summary, generation);
       if (this.#isBodyDispatchAllowed(generation))
         this.#setWakeTimer(work.status === "complete" ? 10_000 : 180000, {

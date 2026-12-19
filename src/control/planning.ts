@@ -1,3 +1,4 @@
+import { farmStep } from "./farm.js";
 import type { Survey, Point } from "../minecraft/survey.js";
 import { key, isAir } from "../minecraft/survey.js";
 import type { Job, RoomState, Stock, Cell, Zone } from "./model.js";
@@ -7,7 +8,8 @@ import type {
   PlayerBodyObservation,
 } from "../minecraft/player-body.js";
 
-export type World = Pick<Survey, "block" | "context" | "recipe">;
+export type World = Pick<Survey, "block" | "context" | "recipe"> &
+  Partial<Pick<Survey, "cropAge">>;
 export type Context = ReturnType<World["context"]>;
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -20,6 +22,28 @@ export function due(job: Job, state: RoomState, c: Context, now: number) {
     return false;
   if (state.mode === "pause" || (state.mode === "manual" && !job.urgent))
     return false;
+  if (
+    state.jobs.some(
+      (ch) =>
+        ch.parent === job.id &&
+        ch.status !== "done" &&
+        ch.status !== "cancelled" &&
+        !ch.cycles,
+    )
+  )
+    return false;
+  let parent = job.parent;
+  for (let depth = 0; parent !== undefined; depth++) {
+    const p = state.jobs.find((x) => x.id === parent);
+    if (
+      !p ||
+      depth >= state.jobs.length ||
+      p.status === "paused" ||
+      p.status === "cancelled"
+    )
+      return false;
+    parent = p.parent;
+  }
   if (job.triggered) return true;
   const s = job.schedule;
   switch (s.when) {
@@ -48,6 +72,7 @@ export function order(a: Job, b: Job) {
   return (
     Number(b.urgent) - Number(a.urgent) ||
     b.priority - a.priority ||
+    (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
     (a.deadline ?? Infinity) - (b.deadline ?? Infinity) ||
     a.id - b.id
   );
@@ -252,6 +277,8 @@ export function allowed(
   );
 }
 export interface Step {
+  delay?: number;
+  deposit?: { item: string; count: number };
   phase: string;
   op?: PlayerOperation;
   ask?: string;
@@ -280,6 +307,57 @@ function approach(
     ? move(p, "移動・" + phase)
     : { phase, op };
 }
+function* nearby(c: Context, range: number) {
+  const base = {
+    x: Math.floor(c.position.x),
+    y: Math.floor(c.position.y),
+    z: Math.floor(c.position.z),
+  };
+  for (let r = 0; r <= range; r++)
+    for (let dx = -r; dx <= r; dx++)
+      for (let dz = -r; dz <= r; dz++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        for (const dy of [0, 1, -1, 2, -2])
+          yield { x: base.x + dx, y: base.y + dy, z: base.z + dz };
+      }
+}
+function offLimits(p: Point, zones: Zone[]) {
+  return zones.some(
+    (z) => ["deny", "protect", "noUse"].includes(z.kind) && inside(p, z),
+  );
+}
+function supportTable(
+  c: Context,
+  world: World,
+  zones: Zone[],
+): Step | undefined {
+  for (const p of nearby(c, 10)) {
+    if (world.block(p) !== "crafting_table" || offLimits(p, zones)) continue;
+    if (distance(p, c.position) > 4) return move(p, "観測した作業台へ");
+    return;
+  }
+  if (!c.stock.crafting_table)
+    return { phase: "作業台を準備", ask: "作業台がありません" };
+  for (const p of nearby(c, 2)) {
+    const below = world.block({ ...p, y: p.y - 1 });
+    if (
+      !below ||
+      !["dirt", "grass_block", "stone", "gravel"].includes(below) ||
+      offLimits(p, zones) ||
+      distance(c.position, p) < 1.3 ||
+      !isAir(world.block(p) ?? "")
+    )
+      continue;
+    return {
+      phase: "作業台を設置",
+      op: { kind: "place", item: "crafting_table", position: p, face: "up" },
+    };
+  }
+  return {
+    phase: "作業台の置き場所を確認",
+    ask: "作業台を置ける平らな場所が必要です",
+  };
+}
 function gather(
   item: string,
   count: number,
@@ -291,6 +369,10 @@ function gather(
   depth = 0,
 ): Step {
   const phase = "調達・" + item;
+  const drop = view.perception.nearbyDroppedItems?.entities.find(
+    (e) => e.droppedItem?.name === item,
+  );
+  if (drop) return { phase, op: { kind: "collect_item", entityId: drop.id } };
   const chest = zones.find(
     (z) =>
       z.kind === "supply" && !job.skipped.includes(String(z.id) + "/" + item),
@@ -313,15 +395,32 @@ function gather(
     );
     if (recipe.table && table && distance(table.a, c.position) > 4)
       return move(table.a, "作業台へ");
+    if (recipe.table && !table) {
+      const prep = supportTable(c, world, zones);
+      if (
+        prep?.ask &&
+        !c.stock.crafting_table &&
+        depth < 4 &&
+        item !== "crafting_table"
+      )
+        return gather(
+          "crafting_table",
+          1,
+          job,
+          c,
+          world,
+          zones,
+          view,
+          depth + 1,
+        );
+      if (prep) return prep;
+    }
     return {
       phase: "加工・" + item,
       op: { kind: "craft", item, count: Math.min(count, recipe.count) },
     };
   }
-  const drops = view.perception.nearbyDroppedItems?.entities.find(
-    (e) => e.droppedItem?.name === item,
-  );
-  if (drops) return { phase, op: { kind: "collect_item", entityId: drops.id } };
+
   for (const area of zones.filter((z) => z.kind === "source")) {
     for (const p of box(area)) {
       const actual = world.block(p);
@@ -344,6 +443,35 @@ function gather(
         ...approach(c, p, { kind: "dig", position: p }, phase),
         expectedBlock: actual,
       };
+    }
+  }
+  if (item.endsWith("_log") && job.intent.kind === "farm") {
+    for (const p of nearby(c, 12)) {
+      if (
+        world.block(p) !== item ||
+        offLimits(p, zones) ||
+        job.skipped.includes(key(p))
+      )
+        continue;
+      const base = world.block({ ...p, y: p.y - 1 });
+      if (
+        !base ||
+        !["grass_block", "dirt", "podzol", "rooted_dirt"].includes(base)
+      )
+        continue;
+      let crown = false;
+      for (let y = p.y + 1; y < p.y + 10; y++) {
+        const name = world.block({ ...p, y });
+        if (name !== item) {
+          crown = !!name?.endsWith("_leaves");
+          break;
+        }
+      }
+      if (crown)
+        return {
+          ...approach(c, p, { kind: "dig", position: p }, "農具用に立木を採取"),
+          expectedBlock: item,
+        };
     }
   }
   if (recipe && depth < 4) {
@@ -379,6 +507,10 @@ export function step(
   const i = job.intent,
     phase = job.title,
     zones = state.zones.filter((z) => z.dimension === c.dimension);
+  if (i.kind === "farm")
+    return farmStep(i, job, c, world, state, view, (item, count) =>
+      gather(item, count, job, c, world, zones, view),
+    );
   if (i.kind === "control")
     return {
       phase,
@@ -411,7 +543,14 @@ export function step(
         continue;
       if (i.kind === "clear" && /^(water|lava|bedrock)$/u.test(actual))
         return { phase, ask: "整地できない地形です" };
-      if (!job.approved.includes("area"))
+      if (
+        !job.approved.includes("area") &&
+        !(
+          i.kind === "clear" &&
+          /^(?:dirt|grass_block|short_grass|tall_grass|fern)$/u.test(actual) &&
+          p.y >= Math.floor(c.position.y)
+        )
+      )
         return {
           phase,
           ask: "範囲内の対象ブロックを撤去します。範囲を再確認してください",

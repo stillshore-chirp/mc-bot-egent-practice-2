@@ -1,4 +1,5 @@
 import {
+  recoverWork,
   startWork,
   recordWork,
   nextWork,
@@ -740,6 +741,70 @@ describe("persistent fieldwork", () => {
     ]);
   });
 
+  it("bounds re-plans across restarts and still dispatches authorized room work after no progress", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore(),
+      body = Object.assign(new FakeBody(store), { worksite: ground });
+    const w = startWork("explore", body.observation, false);
+    for (const n of [1, 2]) {
+      w.status = "blocked";
+      expect(recoverWork(w, body.observation)).toBe(true);
+      expect(w.direction).toBe(n);
+    }
+    w.status = "blocked";
+    store.saveWork(w);
+    expect(recoverWork(workSchema.parse(store.work()), body.observation)).toBe(
+      false,
+    );
+    const agent = new FakeAgent([
+      async () => {
+        throw new InferenceBlocked("no_progress");
+      },
+    ]);
+    const room = new ControlRoom(
+      store,
+      {
+        block: () => "air",
+        recipe: () => undefined,
+        context: () => ({
+          dimension: "overworld",
+          position: body.observation.self.position,
+          stock: {},
+          day: 1,
+          tick: 10,
+          away: true,
+          health: 20,
+          food: 20,
+          rain: false,
+        }),
+      },
+      {
+        consult: vi.fn<CompanionAgent["consult"]>(),
+        status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+      },
+    );
+    const runtime = new CompanionRuntime({
+      ownerUsername: "Builder",
+      store,
+      body,
+      room,
+      agent,
+      say: async () => undefined,
+    });
+    runtimes.push(runtime);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(agent.inputs).toHaveLength(1);
+    await runtime.receiveChat("Visitor", "周りを見回して");
+    expect(room.progress()).toBeNull();
+    await runtime.receiveChat("Builder", "周りを見回して");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(body.executed.map((o) => o.kind)).toContain("look_sweep");
+    expect(room.progress()?.status).toBe("done");
+    await runtime.stop("Builder");
+    await runtime.receiveChat("Builder", "小麦を育てて");
+    expect(room.progress()?.status).toBe("done");
+  });
   it("can leave an established home to explore on an exhausted inference budget", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();

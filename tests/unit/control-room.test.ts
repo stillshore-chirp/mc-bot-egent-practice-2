@@ -401,3 +401,260 @@ it("never releases a late suggestion after stop", async () => {
   expect(state().messages).toHaveLength(1);
   expect(state().jobs).toHaveLength(0);
 });
+const postRequest = (
+  text: string,
+  thread: number | null = null,
+  consult = true,
+) => ({
+  op: "post",
+  text,
+  consult,
+  thread,
+  topic: "general",
+  version: null,
+  important: false,
+});
+const fieldRequest = {
+  kind: "farm",
+  crop: "wheat",
+  count: 1,
+  finish: "mature",
+  target: null,
+  store: false,
+} as const;
+const answer = {
+  text: "場所を任せますか",
+  question: true,
+  proposal: fieldRequest,
+  design: null,
+};
+const direction = {
+  id: null,
+  other: null,
+  schedule: null,
+  title: null,
+  priority: null,
+  action: "start" as const,
+};
+it("preserves dialogue turns, supersedes a clarification and starts once, ignoring notes and private channels", async () => {
+  const { send, state, room, agent, operator } = setup();
+  await send(postRequest("記録用の覚え書き", null, false));
+  agent.consult.mockResolvedValueOnce(answer).mockResolvedValueOnce({
+    ...answer,
+    text: "広さも任せますか",
+    proposal: { ...fieldRequest, count: 2 },
+  });
+  await send(postRequest("農地の相談をしたい"));
+  await vi.waitFor(() => expect(state().messages[0]?.draft).toBe(true));
+  const thread = state().messages[0]?.thread;
+  await send(postRequest("二株に変更", thread));
+  await vi.waitFor(() =>
+    expect(state().messages[0]?.text).toBe("広さも任せますか"),
+  );
+  expect(agent.consult.mock.calls[1]?.[0]).toMatchObject({
+    thread: [{ from: "owner" }, { from: "bot", text: answer.text }],
+  });
+  expect(state().jobs).toHaveLength(0);
+  await send(postRequest("今すぐ進めて"));
+  await send(postRequest("そのまま進めて"));
+  expect(state().jobs).toHaveLength(1);
+  expect(room.ready()?.intent).toEqual({ ...fieldRequest, count: 2 });
+  expect(state().messages.filter((m) => m.draft && !m.resolved)).toHaveLength(
+    0,
+  );
+  agent.consult.mockResolvedValueOnce({
+    ...answer,
+    question: false,
+    text: "説明します",
+    proposal: null,
+  });
+  await room.gameRequest("畑の条件を教えて", operator);
+  expect(agent.consult.mock.calls.at(-1)?.[0]).toMatchObject({
+    thread: [],
+    memories: [],
+    pending: [],
+    relationship: "",
+  });
+});
+it("does not dispatch a question, an abandoned proposal, a stopped command or a stale decision", async () => {
+  const { send, room, state, agent, operator } = setup();
+  agent.consult.mockResolvedValueOnce({
+    ...answer,
+    question: false,
+    decision: direction,
+  });
+  await send(postRequest("小麦を育てることはできますか？"));
+  await vi.waitFor(() => expect(state().messages[0]?.from).toBe("bot"));
+  expect(room.ready()).toBeUndefined();
+  const id = state().messages[0]?.id;
+  await send(postRequest("#" + String(id) + "を却下"));
+  await send(postRequest("#" + String(id) + "を承認"));
+  expect(state().jobs).toHaveLength(0);
+  await send({ op: "stop" });
+  await room.gameRequest("畑を作って", operator);
+  await expect(send(postRequest("小麦を育てて"))).rejects.toThrow();
+  expect(state().jobs).toHaveLength(0);
+});
+it("uses one plan for local tasks and structured chat edits, and keeps superseded work out of the queue", async () => {
+  const { send, state, agent, room, operator, store, world } = setup();
+  await room.gameRequest("ベッドを作って", operator);
+  const id = room.ready()?.id;
+  if (!id) throw Error();
+  expect(room.ready()?.intent.kind).toBe("supply");
+  agent.consult.mockResolvedValueOnce({
+    ...answer,
+    question: false,
+    decision: { ...direction, action: "replace", id },
+  });
+  await send(postRequest("対象を小麦栽培に訂正"));
+  await vi.waitFor(() => expect(room.ready()?.intent).toEqual(fieldRequest));
+  await room.gameRequest("小麦を育てて", operator);
+  expect(state().jobs).toHaveLength(1);
+  await room.gameRequest("#" + String(id) + "を保留", operator);
+  expect(room.ready()).toBeUndefined();
+  await send(postRequest("#" + String(id) + "を再開"));
+  const restored = new ControlRoom(store, world, agent);
+  expect(restored.ready()?.intent.kind).toBe("farm");
+  await restored.gameRequest("#" + String(id) + "を中止", operator);
+  expect(restored.ready()).toBeUndefined();
+  expect(state().jobs[0]?.status).toBe("cancelled");
+});
+it("shares ordering, dependencies, insertion and split, rejects cycles atomically and resumes the original cursor", async () => {
+  const { send, state, add, room, operator, run } = setup();
+  await add({ kind: "patrol", route: [origin, target] });
+  await run();
+  expect(room.ready()?.cursor).toBe(1);
+  await add({ kind: "move", target: origin });
+  await add({ kind: "look", target });
+  await send({ op: "arrange", action: "before", id: 3, other: 1 });
+  expect(room.ready()?.id).toBe(3);
+  await room.gameRequest("#2を#1の途中に挿入", operator);
+  expect(state().jobs.find((j) => j.id === 2)?.parent).toBe(1);
+  await send({ op: "arrange", action: "after", id: 3, other: 1 });
+  const before = state();
+  await expect(
+    send({ op: "arrange", action: "after", id: 2, other: 1 }),
+  ).rejects.toThrow();
+  await expect(
+    send({ op: "arrange", action: "insert", id: 3, other: 2 }),
+  ).rejects.toThrow();
+  expect(state()).toEqual(before);
+  await room.gameRequest("#2を分割", operator);
+  expect(state().jobs.find((j) => j.id === 2)?.parent).toBeUndefined();
+  await send({ op: "arrange", action: "insert", id: 2, other: 1 });
+  await room.gameRequest("#1を保留", operator);
+  expect(room.ready()).toBeUndefined();
+  await room.gameRequest("#1を再開", operator);
+  expect(room.ready()?.id).toBe(2);
+  await run();
+  expect(room.ready()).toMatchObject({ id: 1, cursor: 1 });
+  await room.gameRequest("#3を最優先", operator);
+  expect(room.ready()?.id).toBe(1);
+  expect(state().changes.length).toBeGreaterThan(5);
+});
+it("accepts an explicit numbered question once and never reuses consent after a world change", async () => {
+  const { send, room, state, add, blocks, run } = setup();
+  blocks.set(key(target), "stone");
+  await send({ op: "save", design });
+  await add({ kind: "build", version: 1 });
+  await run();
+  const id = state().messages[0]?.id;
+  await send(postRequest("#" + String(id) + "を承認"));
+  expect(room.ready()?.approved).toHaveLength(1);
+  blocks.set(key(target), "chest");
+  await run();
+  await send(postRequest("#" + String(id) + "を承認"));
+  expect(room.ready()).toBeUndefined();
+  expect(state().jobs[0]?.approved).toHaveLength(1);
+});
+it("keeps growth pending across restarts, releases the body, verifies actual age and respects protected plots", async () => {
+  const { world, store, add, agent, blocks, room, run } = setup();
+  const plot = { ...target, y: 69 };
+  blocks.set(key(plot), "farmland");
+  blocks.set(key(target), "wheat");
+  await add({ ...fieldRequest, target: plot });
+  await run();
+  expect(room.ready()).toBeUndefined();
+  const saved = roomSchema.parse(store.readRoom());
+  const first = saved.jobs[0];
+  if (!first) throw Error();
+  expect(first.field?.sown).toEqual([0]);
+  first.next = 0;
+  store.writeRoom(saved);
+  let age = 6;
+  const restored = new ControlRoom(
+    store,
+    { ...world, cropAge: () => age },
+    agent,
+  );
+  const j = restored.ready();
+  if (!j) throw Error();
+  const exec = vi.fn();
+  await restored.run(j, view, exec, () => true);
+  expect(j.status).toBe("queued");
+  age = 7;
+  j.next = 0;
+  await restored.run(j, view, exec, () => true);
+  expect(j.status).toBe("done");
+  expect(exec).not.toHaveBeenCalled();
+  const s = setup();
+  s.blocks.set(key(plot), "dirt");
+  await s.send({ op: "zone", zone: { kind: "protect", a: plot, b: plot } });
+  await s.add({ ...fieldRequest, target: plot });
+  await s.run();
+  expect(s.state().jobs[0]?.status).toBe("waiting");
+});
+it("requires container-side stock evidence, closes the window and does not deposit twice", async () => {
+  const { world, store, add, agent, blocks, send } = setup();
+  const plot = { ...target, y: 69 };
+  await send({ op: "zone", zone: { kind: "supply", a: origin, b: origin } });
+  await add({ ...fieldRequest, target: plot, finish: "harvest", store: true });
+  blocks.set(key(plot), "farmland");
+  blocks.set(key(target), "wheat");
+  blocks.set(key(origin), "chest");
+  let wheat = 0;
+  const active = new ControlRoom(
+    store,
+    {
+      ...world,
+      cropAge: () => 7,
+      context: () => ({ ...world.context(), stock: { wheat } }),
+    },
+    agent,
+  );
+  const j = active.ready();
+  if (!j) throw Error();
+  const operations: string[] = [];
+  const execute: Parameters<ControlRoom["run"]>[2] = async (op) => {
+    operations.push(op.kind);
+    if (op.kind === "dig") {
+      blocks.set(key(target), "air");
+      wheat++;
+    }
+    if (op.kind === "window_transfer") wheat--;
+    return {
+      ...view,
+      window: {
+        id: 1,
+        inventoryStart: 1,
+        slots: wheat ? [null] : [{ name: "wheat", count: 1 }],
+      },
+    } as unknown as PlayerBodyObservation;
+  };
+  for (let i = 0; i < 3; i++) await active.run(j, view, execute, () => true);
+  expect(j.status).toBe("done");
+  expect(operations).toEqual([
+    "dig",
+    "open_window",
+    "window_transfer",
+    "window_close",
+  ]);
+  expect(j.field?.deposited).toBe(1);
+});
+it("bounds false successes with no movement and exposes an actionable wait", async () => {
+  const { add, run, state, room } = setup();
+  await add({ kind: "move", target });
+  for (let n = 0; n < 5; n++) await run();
+  expect(state().jobs[0]?.phase).toContain("経路");
+  expect(room.ready()).toBeUndefined();
+});

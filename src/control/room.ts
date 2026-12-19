@@ -1,3 +1,19 @@
+import { isDeepStrictEqual } from "node:util";
+import { placedName } from "../minecraft/planting.js";
+import {
+  asPlan,
+  consultHistory,
+  isGo,
+  localTask,
+  localEdit,
+  inquiry,
+  sessionJobs,
+  taskName,
+  isTaskTurn,
+  type Direction,
+} from "./dialogue.js";
+
+import { revise, rememberPlan, unfinished } from "./queue.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { CompanionAgent, Suggestion } from "../player/agent.js";
 import {
@@ -93,14 +109,20 @@ export class ControlRoom {
   progress() {
     const j =
       this.data.jobs.find((job) => job.id === this.running) ??
-      this.data.jobs.find((job) => job.status === "working") ??
+      this.data.jobs
+        .filter(unfinished)
+        .sort(order)
+        .find((j) => j.status === "working") ??
+      this.data.jobs.find(unfinished) ??
       this.data.jobs[0];
     const design = j && version(this.data, j);
     return j
       ? {
           id: j.id,
           title: j.title,
-          goal: design ? design.title + "を建築" : j.title,
+          goal:
+            this.data.jobs.find((x) => x.id === j.parent)?.title ??
+            (design ? design.title + "を建築" : j.title),
           condition: j.goal,
           supply:
             j.intent.kind === "supply"
@@ -112,7 +134,9 @@ export class ControlRoom {
           matched: j.matched,
           total:
             j.triggered || j.status === "done"
-              ? design?.cells.length
+              ? j.intent.kind === "farm"
+                ? j.intent.count
+                : design?.cells.length
               : undefined,
           tries: j.tries,
           cursor: j.cursor,
@@ -170,6 +194,7 @@ export class ControlRoom {
   }
   private ask(j: Job, text: string, approval: string | null = null) {
     j.status = "waiting";
+    rememberPlan(this.data, j, "確認待ち ・ " + text);
     j.phase = text;
     this.post("question", j.title + " ・ " + text, {
       job: j.id,
@@ -205,18 +230,27 @@ export class ControlRoom {
       i = plan.intent,
       t = plan.schedule;
     if ("a" in i && volume(i) > 4096) throw Error();
+    if (i.kind === "farm" && i.store && ["sow", "mature"].includes(i.finish))
+      throw Error();
     if (
       i.kind === "build" &&
       !s.versions.some((v) => v.id === i.version && v.dimension === c.dimension)
     )
       throw Error();
-    if (t.when === "after" && !s.jobs.some((j) => j.id === t.id)) throw Error();
+    if (
+      t.when === "after" &&
+      !s.jobs.some((j) => j.id === t.id && j.status !== "cancelled")
+    )
+      throw Error();
     if (s.jobs.length >= 128) {
       const old = s.jobs.findLastIndex(
         (j) =>
           ["done", "cancelled"].includes(j.status) &&
+          !(t.when === "after" && t.id === j.id) &&
           !s.jobs.some(
-            (k) => k.schedule.when === "after" && k.schedule.id === j.id,
+            (k) =>
+              k.parent === j.id ||
+              (k.schedule.when === "after" && k.schedule.id === j.id),
           ),
       );
       if (old < 0) throw Error();
@@ -251,19 +285,402 @@ export class ControlRoom {
     );
     if (trace) this.recorder?.link(job, trace);
     s.jobs.unshift(job);
+    rememberPlan(s, job, urgent ? "即時割り込みで追加" : "作業を追加");
     this.log("受付 #" + String(job.id) + " " + plan.title);
     return job.id;
   }
-  private async reply(m: Message, signal: AbortSignal) {
+  private resolveWait(
+    j: Job,
+    m: Message,
+    action: "reject" | "accept" | "retry" | "resolve",
+  ) {
+    if (!unfinished(j) || m.resolved || j.status !== "waiting") throw Error();
+    if (action === "reject" || action === "resolve") {
+      revise(
+        this.data,
+        {
+          op: "job",
+          id: j.id,
+          action: "cancel",
+          priority: j.priority,
+          deadline: j.deadline,
+        },
+        this.world.context(),
+        "回答",
+      );
+    } else {
+      if (action === "accept" && m.approval) j.approved.push(m.approval);
+      j.status = "queued";
+      j.tries = 0;
+      delete j.stall;
+      j.next = 0;
+      j.skipped = [];
+      if (j.field) {
+        j.field.check = 0;
+        j.field.unchanged = 0;
+      }
+      rememberPlan(
+        this.data,
+        j,
+        action === "retry" ? "再試行 ・ 現地を照合" : "回答を受けて再確認",
+      );
+    }
+    m.resolved = true;
+    m.read = true;
+  }
+  private surroundings(position: Point) {
+    const result = new Map<string, Point>();
+    for (let r = 0; r <= 8; r++)
+      for (let dx = -r; dx <= r; dx++)
+        for (let dz = -r; dz <= r; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          for (const dy of [-1, 0, 1]) {
+            const p = {
+              x: Math.floor(position.x) + dx,
+              y: Math.floor(position.y) + dy,
+              z: Math.floor(position.z) + dz,
+            };
+            const name = this.world.block(p);
+            if (name && !isAir(name) && !result.has(name) && result.size < 36)
+              result.set(name, p);
+          }
+        }
+    return Object.fromEntries(result);
+  }
+  private planUpdate(m: Message, proposal: Message["proposal"], d?: Direction) {
+    const s = this.data,
+      c = this.world.context();
+    const control = d?.action;
+    if (control === "accept" || control === "reject" || control === "retry") {
+      const candidate = s.messages.find(
+        (x) => x.id === d?.id && !x.resolved && x.from !== "owner",
+      );
+      if (candidate?.job) {
+        const j = s.jobs.find(
+          (x) => x.id === candidate.job && x.dimension === c.dimension,
+        );
+        if (
+          !j ||
+          candidate.topic !== "question" ||
+          !m.text.normalize("NFKC").includes("#" + String(candidate.id))
+        )
+          throw Error();
+        this.resolveWait(j, candidate, control);
+        return (
+          "#" +
+          String(j.id) +
+          (control === "reject" ? " を取り消しました" : " の対象を再確認します")
+        );
+      }
+      if (
+        !candidate ||
+        candidate.job ||
+        !candidate.proposal ||
+        candidate.proposalDimension !== c.dimension
+      )
+        throw Error();
+      if (control === "reject") {
+        candidate.resolved = true;
+        return "案を取り下げました";
+      }
+      proposal = candidate.proposal;
+      d = undefined;
+    }
+    if (d?.id && d.action !== "start") {
+      const j = s.jobs.find(
+        (x) => x.id === d.id && unfinished(x) && x.dimension === c.dimension,
+      );
+      if (!j) throw Error();
+      const action = d.action;
+      if (
+        action === "pause" ||
+        action === "cancel" ||
+        action === "resume" ||
+        action === "interrupt" ||
+        action === "edit"
+      ) {
+        return revise(
+          s,
+          {
+            op: "job",
+            id: j.id,
+            action,
+            priority: d.priority ?? j.priority,
+            deadline: j.deadline,
+          },
+          c,
+          "会話",
+        );
+      }
+      if (
+        action === "before" ||
+        action === "after" ||
+        action === "insert" ||
+        action === "detach" ||
+        action === "replace" ||
+        action === "schedule"
+      ) {
+        return revise(
+          s,
+          {
+            op: "arrange",
+            action,
+            id: j.id,
+            other: d.other ?? undefined,
+            schedule: d.schedule ?? undefined,
+            intent: proposal ?? undefined,
+            title: d.title ?? undefined,
+          },
+          c,
+          "会話",
+        );
+      }
+      throw Error();
+    }
+    if (!proposal || (d && d.action !== "start" && d.action !== "insert"))
+      throw Error();
+    const plan = asPlan(proposal, m.text, d);
+    const parent =
+      d?.action === "insert"
+        ? s.jobs.find(
+            (x) =>
+              x.id === d.other && unfinished(x) && x.dimension === c.dimension,
+          )
+        : undefined;
+    if (d?.action === "insert" && (!parent || plan.schedule.when === "after"))
+      throw Error();
+    const same = s.jobs.find(
+      (j) =>
+        unfinished(j) &&
+        j.dimension === c.dimension &&
+        j.parent === parent?.id &&
+        isDeepStrictEqual(j.intent, proposal) &&
+        isDeepStrictEqual(j.schedule, plan.schedule),
+    );
+    if (same) {
+      if (control === "accept") {
+        const pending = s.messages.find((x) => x.proposal === proposal);
+        if (pending) pending.resolved = true;
+      }
+      return (
+        "#" +
+        String(same.id) +
+        " に登録済みです。" +
+        (m.channel === "game" ? same.status : same.phase)
+      );
+    }
+    const id = this.add(
+      plan,
+      m.topic === "urgent" || /今すぐ|最優先|割り込/u.test(m.text),
+    );
+    const j = s.jobs[0];
+    if (!j) throw Error();
+    if (parent)
+      revise(
+        s,
+        { op: "arrange", action: "insert", id, other: parent.id },
+        c,
+        "会話",
+      );
+    if (control === "accept" || control === "retry") {
+      const pending = s.messages.find((x) => x.proposal === proposal);
+      if (pending) pending.resolved = true;
+    }
+    return (
+      "#" +
+      String(id) +
+      " 受付 ・ " +
+      taskName(j.intent) +
+      (parent ? " を #" + String(parent.id) + " の途中に追加" : "") +
+      (s.mode === "pause" || (s.mode === "manual" && !j.urgent)
+        ? "（運転モードにより待機）"
+        : "")
+    );
+  }
+  async gameRequest(text: string, operator: Operator) {
+    const previous = this.data.messages.find((x) => x.channel === "game");
+    if (
+      !isTaskTurn(text) &&
+      !(
+        previous?.draft &&
+        !previous.resolved &&
+        Date.now() - previous.at < 45 * 60_000
+      )
+    )
+      return;
+    if (this.conversation && !localTask(text))
+      return "前の確認が続いています。少し待ってください。";
+    if (operator.stopped()) return;
+
+    const msg = this.post("general", text.slice(0, 1600), {
+      from: "owner",
+      channel: "game",
+      read: true,
+    });
+    this.save();
+    // Local orders are synchronous and must not cancel a consultation in the other channel.
+    const controller = new AbortController();
+    this.conversation ??= controller;
+    return (await this.reply(msg, controller.signal, operator)) ?? "";
+  }
+  private async reply(m: Message, signal: AbortSignal, operator: Operator) {
+    const channel = m.channel ?? "dashboard",
+      game = channel === "game";
+    let changed = false;
+    const finish = (text: string, info: Partial<Message> = {}) => {
+      const posted = this.post(info.draft ? "question" : m.topic, text, {
+        thread: m.thread ?? m.id,
+        from: "bot",
+        channel,
+        ...info,
+      });
+      const trace = this.recorder?.id(signal);
+      if (trace) this.recorder?.link(posted, trace);
+      return text;
+    };
     try {
       const s = this.data,
         c = this.world.context();
       const selected = s.versions.find((v) => v.id === m.version);
+      const history = consultHistory(s, m);
+      const pending = s.messages.filter(
+        (x) =>
+          !x.resolved &&
+          x.from !== "owner" &&
+          (x.proposal ?? x.approval ?? x.draft) &&
+          (history.some((v) => v.id === x.id) || x.approval !== null) &&
+          (x.channel ?? "dashboard") === channel &&
+          m.at - x.at <= 45 * 60_000 &&
+          x.id < m.id,
+      );
+      const active = s.jobs.filter(unfinished).sort(order);
+      if (
+        /^(?:今の|現在の)?(?:作業状況|進捗|何してる|何をしている)[？?。]*$/u.test(
+          m.text,
+        )
+      ) {
+        const j = active.find((x) => x.status === "working") ?? active[0];
+        return finish(
+          j
+            ? "#" +
+                String(j.id) +
+                " " +
+                taskName(j.intent) +
+                " ・ " +
+                (game ? j.status : j.phase)
+            : "現在、登録中の依頼はありません。",
+        );
+      }
+      const reply =
+        /^#(\d+)\s*(?:を)?(承認|却下|再試行|実行)(?:する|して|します)?[。!]?$/u.exec(
+          m.text.normalize("NFKC").trim(),
+        );
+      if (reply) {
+        const id = Number(reply[1]);
+        const x = s.messages.find((v) => v.id === id && !v.resolved);
+        if (!x || (!x.job && (x.channel ?? "dashboard") !== channel))
+          throw Error();
+        const result = this.planUpdate(m, null, {
+          action:
+            reply[2] === "却下"
+              ? "reject"
+              : reply[2] === "再試行"
+                ? "retry"
+                : "accept",
+          id,
+          other: null,
+          title: null,
+          priority: null,
+          schedule: null,
+        });
+        changed = true;
+        return finish(result);
+      }
+      const edit = localEdit(m.text, s.jobs);
+      if (edit) {
+        const result = revise(s, edit, c, "会話");
+        changed = true;
+        return finish("#" + String(edit.id) + " " + result);
+      }
+      const direct = localTask(m.text);
+      if (direct) {
+        if (direct.kind === "explore")
+          direct.target = {
+            x: Math.floor(c.position.x),
+            y: Math.floor(c.position.y),
+            z: Math.floor(c.position.z),
+          };
+        const result = this.planUpdate(m, direct);
+        const clarified = pending.find(
+          (x) =>
+            x.draft &&
+            x.id === history.at(-1)?.id &&
+            x.proposal?.kind === direct.kind,
+        );
+        if (clarified) clarified.resolved = true;
+        changed = true;
+        return finish(result);
+      }
+      const go = isGo(m.text);
+      const last = pending.find(
+        (x) =>
+          x.id === history.at(-1)?.id ||
+          (m.thread !== null && x.thread === m.thread),
+      );
+      if (go && !last && !active.length)
+        return finish("開始する依頼を一つ指定してください。", { draft: true });
+      if (
+        go &&
+        last?.proposal &&
+        last.proposalDimension === c.dimension &&
+        (last.draft || last.draft === false)
+      ) {
+        const result = this.planUpdate(m, last.proposal);
+        last.resolved = true;
+        changed = true;
+        return finish("直前の条件で進めます。" + result);
+      }
+      if (go && !last && active.length) {
+        const j = active.find((x) => x.status === "working") ?? active[0];
+        if (!j) throw Error();
+        if (j.status === "waiting" || j.status === "paused")
+          return finish(
+            "#" +
+              String(j.id) +
+              " は保留中です。" +
+              (game ? "作業一覧を確認してください。" : j.phase),
+          );
+        changed = true;
+        return finish(
+          "#" +
+            String(j.id) +
+            " を継続します。" +
+            (game ? taskName(j.intent) : j.phase),
+        );
+      }
+      const ids = sessionJobs(s, m);
+      const currentPlan = JSON.stringify(ids);
+      const unresolved = pending.slice(0, 6).map((x) => ({
+        id: x.id,
+        question: x.draft,
+        text: x.text,
+        proposal: x.proposal,
+      }));
       const result = await this.agent.consult(
         {
           request: m.text,
+          proceed: go,
+          pending: unresolved,
           topic: m.topic,
           world: c,
+          nearby: this.surroundings(c.position),
+          constraints: {
+            mode: s.mode,
+            locks: s.locks,
+            zones: s.zones
+              .filter((z) => z.dimension === c.dimension)
+              .map((z) => ({ kind: z.kind, a: z.a, b: z.b })),
+          },
           design: selected
             ? {
                 title: selected.design.title,
@@ -271,64 +688,126 @@ export class ControlRoom {
                 sample: selected.design.cells.slice(0, 256),
               }
             : null,
-          thread: s.messages
-            .filter(
-              (x) =>
-                x.id !== m.id &&
-                (x.id === m.thread ||
-                  (x.topic === m.topic && x.thread === m.thread)),
-            )
-            .slice(0, 12)
-            .reverse()
-            .map((x) => ({ from: x.from, text: x.text })),
-          missions: s.jobs
-            .slice(0, 16)
-            .map((j) => ({ id: j.id, title: j.title, phase: j.phase })),
-          memories: this.store.recall(m.text, 6).map((x) => x.content),
-          relationship: this.store.snapshot().relationshipSummary,
+          thread: history,
+          missions: ids,
+          memories: game
+            ? []
+            : this.store
+                .recall(
+                  [history.at(-1)?.text, m.text].join(" ").slice(-1900),
+                  6,
+                )
+                .map((x) => x.content),
+          relationship: game ? "" : this.store.snapshot().relationshipSummary,
         },
         signal,
       );
-      if (signal.aborted) return;
+      if (signal.aborted || operator.stopped()) return;
+      if (c.dimension !== this.world.context().dimension)
+        return finish("世界が変わったため作業登録を見送りました。");
       assertNoCredentialLikeContent(JSON.stringify(result));
-      const design = result.design
-        ? this.register(expand(result.design), c.dimension)
-        : null;
-      const proposal = design
-        ? { kind: "build" as const, version: design }
-        : result.proposal;
-      const posted = this.post(
-        result.question ? "question" : m.topic,
-        result.text,
-        {
-          thread: m.thread ?? m.id,
-          from: "bot",
-          important: result.question || !!proposal,
-          version: design,
-          proposal,
-          proposalDimension: c.dimension,
-        },
-      );
+      const design =
+        result.design && result.decision?.action !== "answer"
+          ? this.register(expand(result.design), c.dimension)
+          : null;
+      const proposal =
+        result.decision?.action === "answer"
+          ? null
+          : design
+            ? { kind: "build" as const, version: design }
+            : result.proposal;
+      const d = result.decision;
+      const question = result.question || d?.action === "clarify";
+      if (
+        d &&
+        !question &&
+        (!go || last?.draft) &&
+        d.action !== "suggest" &&
+        d.action !== "answer" &&
+        !inquiry.test(m.text)
+      ) {
+        if (
+          d.action !== "start" &&
+          currentPlan !== JSON.stringify(sessionJobs(s, m))
+        )
+          return finish(
+            "作業の状態が変わりました。最新の作業を指定してください。",
+          );
+        if (
+          d.action === "reject" ||
+          d.action === "accept" ||
+          d.action === "retry"
+        )
+          return finish(
+            "対象の確認番号に続けて承認・却下・再試行を指定してください。",
+          );
+        const resultText = this.planUpdate(m, proposal, d);
+        if (last?.draft) last.resolved = true;
+        changed = true;
+        return finish(resultText);
+      }
+      if (question && go && proposal && last?.draft && !last.proposal) {
+        const resultText = this.planUpdate(m, proposal);
+        last.resolved = true;
+        changed = true;
+        return finish("現時点の条件で進めます。" + resultText);
+      }
+      const duplicate =
+        proposal &&
+        pending.find((x) => isDeepStrictEqual(x.proposal, proposal));
+      if (duplicate) {
+        if (question && duplicate.text !== result.text)
+          duplicate.resolved = true;
+        else
+          return finish(
+            "同じ案が未決です。#" +
+              String(duplicate.id) +
+              " の条件変更か承認を指定してください。",
+          );
+      }
+      if (last?.draft && question) last.resolved = true;
+      const posted = this.post(question ? "question" : m.topic, result.text, {
+        thread: m.thread ?? m.id,
+        from: "bot",
+        channel,
+        draft: question,
+        important: question || !!proposal,
+        version: design,
+        proposal,
+        proposalDimension: c.dimension,
+      });
       const trace = this.recorder?.id(signal);
       if (trace) this.recorder?.link(posted, trace);
-      const recorded = this.store.remember([
-        {
-          kind: "episode",
-          content: result.text.slice(0, 310),
-          importance: 2,
-          ownerQuote: null,
-        },
-      ]);
-      this.recorder?.memories(recorded, trace);
+      if (!game && !question && !proposal) {
+        const recorded = this.store.remember([
+          {
+            kind: "episode",
+            content: result.text.slice(0, 310),
+            importance: 2,
+            ownerQuote: null,
+          },
+        ]);
+        this.recorder?.memories(recorded, trace);
+      }
+      return result.text;
     } catch {
-      if (!signal.aborted)
-        this.post(
-          "question",
-          "相談の回答を取得できません。利用枠や設計範囲を確認してください。",
-          { thread: m.id, important: true },
+      if (!signal.aborted && !operator.stopped())
+        return finish(
+          "依頼を確定できません。対象・前提条件と相談の利用状況を確認してください。",
+          { important: true, draft: true },
         );
     } finally {
-      if (!signal.aborted) this.save();
+      if (!signal.aborted) {
+        this.save();
+        if (
+          changed &&
+          !operator.stopped() &&
+          (!this.running ||
+            this.ready()?.id !== this.running ||
+            this.ready()?.status !== "working")
+        )
+          operator.interrupted();
+      }
       if (this.conversation?.signal === signal) this.conversation = undefined;
     }
   }
@@ -383,6 +862,7 @@ export class ControlRoom {
             throw Error();
           const m = this.post(cmd.topic, cmd.text, {
             from: "owner",
+            channel: cmd.consult ? "dashboard" : "note",
             read: true,
             thread: cmd.thread,
             important: cmd.important,
@@ -422,15 +902,8 @@ export class ControlRoom {
             throw Error();
           if (action !== "read" && !m.resolved) {
             const j = s.jobs.find((x) => x.id === m.job);
-            if (j?.status === "waiting") {
-              if (action === "accept" && m.approval)
-                j.approved.push(m.approval);
-              j.status =
-                action === "reject" || action === "resolve"
-                  ? "cancelled"
-                  : "queued";
-              j.tries = 0;
-              j.skipped = [];
+            if (j?.status === "waiting" && m.topic === "question") {
+              this.resolveWait(j, m, action);
               wake = true;
             } else if (m.proposal && action === "accept") {
               if (
@@ -503,40 +976,33 @@ export class ControlRoom {
           jobId = this.add(cmd.plan, cmd.urgent);
           wake = cmd.urgent || !this.running;
           break;
-        case "job": {
-          const j = s.jobs.find((j) => j.id === cmd.id);
-          if (!j || ["cancelled", "done"].includes(j.status)) throw Error();
-          if (cmd.action === "edit") {
-            j.priority = cmd.priority;
-            j.deadline = cmd.deadline;
-          } else if (cmd.action === "pause" || cmd.action === "cancel")
-            j.status = cmd.action === "pause" ? "paused" : "cancelled";
-          else {
-            if (j.status === "waiting") throw Error();
-            j.status = "queued";
-            j.urgent = cmd.action === "interrupt";
-            if (j.urgent) {
-              j.priority = 100;
-              j.triggered = true;
-              j.next = 0;
-            }
-          }
-          if (cmd.action === "cancel")
-            for (const m of s.messages) if (m.job === j.id) m.resolved = true;
+        case "arrange":
+        case "job":
+          revise(s, cmd, this.world.context(), "指令");
           wake = true;
           break;
-        }
       }
     }
     s.requests = [request, ...s.requests.slice(0, 127)];
     this.save();
     const requestEvent = this.recorder?.event("指令", cmd.op, { command: cmd });
-    if (wake && !operator.stopped()) operator.interrupted();
+    if (
+      wake &&
+      !operator.stopped() &&
+      (!this.running ||
+        this.ready()?.id !== this.running ||
+        cmd.op === "mode" ||
+        cmd.op === "zone" ||
+        cmd.op === "remove" ||
+        (cmd.op === "arrange" &&
+          (cmd.action === "replace" || cmd.action === "schedule")))
+    )
+      operator.interrupted();
     if (consult) {
       this.conversation = new AbortController();
       if (requestEvent)
         this.recorder?.link(this.conversation.signal, requestEvent);
-      void this.reply(consult, this.conversation.signal).catch(() =>
+      void this.reply(consult, this.conversation.signal, operator).catch(() =>
         this.cancel(),
       );
     }
@@ -580,6 +1046,7 @@ export class ControlRoom {
               messages: s.messages,
               jobs: s.jobs,
               versions: s.versions,
+              changes: s.changes,
               zones: s.zones,
               events: s.events,
               chests: s.chests,
@@ -677,7 +1144,18 @@ export class ControlRoom {
     j.triggered = false;
     j.urgent = false;
     j.status = "done";
+    rememberPlan(this.data, j, "観測照合 ・ " + j.phase + " 完了");
     if (s.when === "theme" || s.when === "repeat") {
+      if (j.field) {
+        j.field = {
+          plots: j.field.plots,
+          sown: [],
+          harvested: [],
+          stage: "prepare",
+          baseline: 0,
+          check: 0,
+        };
+      }
       j.next = Date.now() + 1000 * s.seconds;
       j.status = "queued";
     }
@@ -692,6 +1170,40 @@ export class ControlRoom {
       job: j.id,
       version: j.intent.kind === "build" ? j.intent.version : null,
     });
+  }
+  private async deposit(
+    j: Job,
+    item: string,
+    count: number,
+    view: PlayerBodyObservation,
+    execute: Execute,
+  ) {
+    const w = view.window;
+    if (!w || !j.field) return false;
+    const field = j.field;
+    const total = (v: typeof w) =>
+      v.slots
+        .slice(0, v.inventoryStart)
+        .reduce((n, s) => n + (s?.name === item ? s.count : 0), 0);
+    const before = total(w);
+    try {
+      const after = await execute(
+        {
+          kind: "window_transfer",
+          direction: "inventory_to_window",
+          item,
+          count,
+        },
+        "収穫物を預ける",
+      );
+      if (after?.window?.id !== w.id || total(after.window) !== before + count)
+        return false;
+      field.deposited = (field.deposited ?? 0) + count;
+      this.save();
+      return true;
+    } finally {
+      await execute({ kind: "window_close" }, "保管庫を閉じる");
+    }
   }
   private async withdraw(
     j: Job,
@@ -781,10 +1293,30 @@ export class ControlRoom {
           ].join(""),
         );
       }
+      for (const previous of s.jobs)
+        if (previous !== j && previous.status === "working") {
+          previous.status = "queued";
+          rememberPlan(
+            s,
+            previous,
+            "#" + String(j.id) + "の実行中。終了後に再選択",
+          );
+        }
+      if (j.status !== "working" && j.triggered && j.field?.stage !== "grow")
+        rememberPlan(s, j, "作業を再開 ・ 進捗と現地を照合");
       j.status = "working";
       j.triggered = true;
       const action = step(s, j, view, this.world, c);
+      const last = j.phase;
       j.phase = action.phase;
+      if (action.delay) {
+        j.status = "queued";
+        j.next = Date.now() + action.delay;
+        if (last !== action.phase)
+          rememberPlan(s, j, action.phase + " ・ 再観測まで別の依頼を優先");
+        return;
+      }
+      j.next = 0;
       if (action.ask) {
         this.ask(j, action.ask, action.approval);
         return;
@@ -813,6 +1345,26 @@ export class ControlRoom {
         this.ask(j, "操作制限または保護範囲を確認してください");
         return;
       }
+      const fingerprint = JSON.stringify([
+        op,
+        action.phase,
+        j.cursor,
+        j.matched,
+        c.stock,
+        Math.floor(c.position.x),
+        Math.floor(c.position.y),
+        Math.floor(c.position.z),
+      ]);
+      if (j.stall?.key === fingerprint) j.stall.count++;
+      else j.stall = { key: fingerprint, count: 1 };
+      if (j.stall.count > 4) {
+        this.ask(
+          j,
+          action.phase +
+            " が進みません。作業場所への経路や道具を確認して再試行してください",
+        );
+        return;
+      }
       this.save();
       // The runtime may first look at the site before attempting this interaction.
       this.selected = op;
@@ -820,6 +1372,14 @@ export class ControlRoom {
       this.selected = undefined;
       if (!current()) return;
       let ok = !!after;
+      if (after && op.kind === "open_window" && action.deposit)
+        ok = await this.deposit(
+          j,
+          action.deposit.item,
+          action.deposit.count,
+          after,
+          execute,
+        );
       if (after && op.kind === "open_window" && action.chest)
         ok = await this.withdraw(
           j,
@@ -830,15 +1390,40 @@ export class ControlRoom {
         );
       if (!current()) return;
       if (op.kind === "place")
-        ok = ok && this.world.block(op.position) === op.item;
+        ok = ok && this.world.block(op.position) === placedName(op.item);
       if (op.kind === "dig")
         ok = ok && this.world.block(op.position) !== action.expectedBlock;
+      if (j.intent.kind === "farm" && j.field) {
+        const f = j.field;
+        if (op.kind === "use" && op.target.kind === "block")
+          ok = ok && this.world.block(op.target.position) === "farmland";
+        if (op.kind === "dig" && action.expectedBlock === j.intent.crop && ok) {
+          const n = f.plots.findIndex(
+            (p) => key({ ...p, y: p.y + 1 }) === key(op.position),
+          );
+          ok = n >= 0 && isAir(this.world.block(op.position) ?? "");
+          if (ok && !f.harvested.includes(n)) f.harvested.push(n);
+        }
+      }
       if (op.kind === "craft")
         ok =
           ok &&
           (this.world.context().stock[op.item] ?? 0) > (c.stock[op.item] ?? 0);
       if (!ok) {
-        if (++j.tries >= 3 || j.intent.kind === "control")
+        j.tries++;
+        if (
+          j.tries >= 2 &&
+          j.intent.kind === "farm" &&
+          op.kind === "dig" &&
+          action.expectedBlock !== j.intent.crop &&
+          j.skipped.length < 32
+        ) {
+          j.skipped.push(key(op.position));
+          j.tries = 0;
+          rememberPlan(s, j, "到達できない採取場所を除外して再探索");
+          return;
+        }
+        if (j.tries >= 3 || j.intent.kind === "control")
           this.ask(
             j,
             "現地で結果を確認できません。作業位置・道具・足場を確認してください",

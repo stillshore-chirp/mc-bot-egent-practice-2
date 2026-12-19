@@ -140,6 +140,11 @@ export class Survey {
     v.z &= 15;
     return b.registry.blocks[column.getBlockType(v)]?.name ?? null;
   }
+  cropAge(p: Point) {
+    const b = this.current().blockAt(new Vec3(p.x, p.y, p.z));
+    const age = b?.getProperties().age;
+    return age === undefined ? null : Number(age);
+  }
   recipe(name: string, stock: Record<string, number>) {
     const registry = this.current().registry;
     const target = registry.itemsByName[name];
