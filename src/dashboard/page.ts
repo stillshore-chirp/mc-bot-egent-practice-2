@@ -139,6 +139,13 @@ export function renderDashboardPage(
       ${consoleStyle}
       ${watchStyle}
       ${activityStyle}
+      .independent { color: #b0c7d2; font-size: 12px; line-height: 1.5; margin-top: 3px; }
+      .independent span { display: inline-block; color: #92b3c0; margin-inline-start: 6px; }
+      @media(max-width:760px) {
+        body > header { flex-wrap: wrap; }
+        .independent span { display: block; margin: 0; }
+        .brand { align-items: flex-start; }
+      }
     </style>
   </head>
   <body>
@@ -147,7 +154,7 @@ export function renderDashboardPage(
         <div class="mark" aria-hidden="true">C</div>
         <div>
           <h1>統合制御室 <small hidden>コンパニオン運用状況</small></h1>
-          <p class="subtitle">MINECRAFT / AI COMPANION</p>
+          <p class="independent">Minecraftの非公式ツールです。Mojang・Microsoftの承認や提携はありません。<span>制作・運営 mc-bot-egent-practice-2</span></p>
         </div>
       </div>
       <div class="header-actions">

@@ -25,7 +25,12 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "tsx tests/e2e/companion-smoke.ts",
     "audit:high": "npm audit --audit-level=high",
-    "audit:moderate": "npm audit --audit-level=moderate"
+    "audit:moderate": "npm audit --audit-level=moderate",
+    "postbuild:server": "node -e \"require('node:fs').copyFileSync('NOTICE.md','dist/NOTICE.md')\"",
+    "check:assets": "python3 scripts/check_assets.py && python3 -m unittest discover -s tests/governance -p test_assets.py",
+    "check:assets:dist": "python3 scripts/check_assets.py --dist",
+    "review:dashboard": "node --import tsx scripts/review-dashboard.mjs",
+    "prepack": "npm run check:assets:dist"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",
@@ -64,5 +69,9 @@
     "yggdrasil@1.8.0": {
       "uuid": "11.1.1"
     }
-  }
+  },
+  "files": [
+    "dist",
+    "NOTICE.md"
+  ]
 }

@@ -30,6 +30,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify asset provenance and visual review
+        run: |
+          python3 scripts/check_assets.py
+          python3 -m unittest discover -s tests/governance -p test_assets.py
+
       - name: Classify verification inputs
         id: classify
         env:
@@ -99,6 +104,10 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Compare distribution with compiler output and inspect package
+        if: matrix.node-version == '24.x'
+        run: npm run check:assets:dist
 
   governance:
     name: Governance

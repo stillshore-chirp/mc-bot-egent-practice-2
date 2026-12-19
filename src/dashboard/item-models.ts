@@ -253,7 +253,11 @@ function itemParts(item, icon) {
               ? dark
               : 0xf6ead0,
     );
-  } else if (item === "totem_of_undying" || item === "armor_stand") {
+  } else if (item === "totem_of_undying") {
+    put(0, 0, 0, 3, 7, 2, gold);
+    pair(2, 1, 0, 1.4, 4, 1.5, 0x319f94);
+    put(0, 1, -1, 2, 2, 1, 0xffedc5);
+  } else if (item === "armor_stand") {
     put(0, 0, 0, 2, 6, 1.5, gold);
     put(0, 2, 0, 7, 1.5, 1.5, wood);
     put(0, 3, 0, 3, 3, 2, gold);

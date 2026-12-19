@@ -1,5 +1,9 @@
 # 実Minecraftでの確認
 
+> **Minecraftの非公式ツールです。Mojang・Microsoftの承認や提携はありません。** 制作・運営責任は mc-bot-egent-practice-2 プロジェクトにあります。
+>
+> NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
 この文書は現行の確認範囲と証拠境界を示します。過去のE2E runner、tool/skill runtime、trace artifactは削除済みで、過去runの結果は現行HEADの機能を証明しません。
 
 ## 現行の確認方法
