@@ -382,3 +382,68 @@ it("backs out of a dead end without losing the route home or revisiting the reje
   expect(blocked.has(pos.offset(12, 0, 0).toString())).toBe(true);
   expect(blocked.size).toBe(10);
 });
+
+it("makes 36 torches and leaves enough sticks and planks for the two picks and smelt", async () => {
+  const { plan, bot, pos } = scenario();
+  const stock = {
+    birch_log: 13,
+    stick: 2,
+    stone_axe: 1,
+    birch_planks: 0,
+    torch: 0,
+    charcoal: 0,
+  };
+  Object.assign(bot, {
+    inventory: {
+      items: () =>
+        Object.entries(stock).map(([name, count], type) => ({
+          name,
+          count,
+          type,
+        })),
+    },
+  });
+  let output = 0;
+  Object.assign(bot, {
+    openFurnace: async () => ({
+      inputItem: () => null,
+      fuelItem: () => null,
+      outputItem: () => (output ? { name: "charcoal", count: output } : null),
+      putFuel: async (_: number, meta: unknown, n: number) => {
+        expect(n).toBe(6);
+        stock.birch_planks -= n;
+      },
+      putInput: async (_: number, meta: unknown, n: number) => {
+        stock.birch_log -= n;
+        output = n;
+      },
+      takeOutput: async () => {
+        stock.charcoal = output;
+      },
+      close: async () => undefined,
+    }),
+  });
+  Object.assign(plan, {
+    report: () => undefined,
+    walk: async () => undefined,
+    wait: async () => undefined,
+    block: () => ({ position: pos }),
+    furnaceSite: async () => pos,
+  });
+  plan.craft = async (n) => {
+    if (n === "stick") stock.birch_planks -= 2;
+    if (n === "birch_planks") stock.birch_log--;
+    if (n === "torch") {
+      stock.stick--;
+      stock.charcoal--;
+    }
+    if (n !== "stick" && n !== "torch" && n !== "birch_planks")
+      throw Error("unexpected recipe");
+    stock[n] += 4;
+  };
+  await plan.makeLights();
+  expect(stock.torch).toBe(36);
+  expect(stock.stick).toBeGreaterThanOrEqual(4);
+  expect(stock.birch_planks).toBeGreaterThanOrEqual(2);
+  expect(stock.birch_log).toBe(0);
+});

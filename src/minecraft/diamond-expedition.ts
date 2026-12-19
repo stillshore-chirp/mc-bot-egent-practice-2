@@ -1348,12 +1348,12 @@ export class DiamondExpedition implements Expedition {
       const stone = chest
         .containerItems()
         .find((i) => i.name === "cobblestone");
-      if (stone && this.count("cobblestone") < 16) {
+      if (stone && this.count("cobblestone") < 24) {
         this.check(p);
         await chest.withdraw(
           stone.type,
           null,
-          Math.min(stone.count, 16 - this.count("cobblestone")),
+          Math.min(stone.count, 24 - this.count("cobblestone")),
         );
       }
       const reserve = chest.containerItems().find((i) => i.name === "torch");
@@ -1419,15 +1419,21 @@ export class DiamondExpedition implements Expedition {
       if (this.count("stick") < 4) await this.craft("stick");
       await this.craft("stone_axe");
     }
+    // Three charcoal cook cycles per two planks. Reserve enough planks for
+    // the sticks and iron smelt even after starting empty-handed.
+    const batches = 9;
+    const logs = batches + 4;
     const wood = () =>
-      b.inventory.items().find((i) => i.name.endsWith("_log") && i.count >= 7);
-    if (!wood()) await this.timber(false, false, 7);
+      b.inventory
+        .items()
+        .find((i) => i.name.endsWith("_log") && i.count >= logs);
+    if (!wood()) await this.timber(false, false, logs);
     await this.walk(this.table, 2);
     const log = wood();
-    const p = dirs
-      .map((d) => this.table.plus(d))
-      .find((p) => this.allowed(p) && this.name(p) === "furnace");
-    if (!log || !p) throw Error("charcoal");
+    if (!log) throw Error("charcoal");
+    for (let i = 0; i < logs - batches; i++)
+      await this.craft(log.name.replace(/_log$/u, "_planks"));
+    const p = await this.furnaceSite();
     this.report((this.stage = "原木から木炭を作り、たいまつを補充"));
     await this.walk(p, 2);
     const f = await b.openFurnace(this.block(p));
@@ -1439,14 +1445,14 @@ export class DiamondExpedition implements Expedition {
         throw Error("occupied");
       const fuel = b.inventory
         .items()
-        .find((i) => i.name.endsWith("_planks") && i.count >= 4);
+        .find((i) => i.name.endsWith("_planks") && i.count >= 6);
       if (!fuel) throw Error("fuel");
-      await f.putFuel(fuel.type, null, 4);
+      await f.putFuel(fuel.type, null, 6);
       this.check(p);
-      await f.putInput(log.type, null, 6);
-      for (let n = 0; n < 85 && (output()?.count ?? 0) < 6; n++)
+      await f.putInput(log.type, null, batches);
+      for (let n = 0; n < 115 && (output()?.count ?? 0) < batches; n++)
         await this.wait(1000);
-      if (output()?.name !== "charcoal" || output()?.count !== 6)
+      if (output()?.name !== "charcoal" || output()?.count !== batches)
         throw Error("charcoal");
       await f.takeOutput();
     } finally {
@@ -1454,8 +1460,7 @@ export class DiamondExpedition implements Expedition {
     }
     await this.wait(400);
     await this.walk(this.table, 2);
-    await this.craft(log.name.replace(/_log$/u, "_planks"));
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < batches; i++) {
       if (this.count("stick") < 5) await this.craft("stick");
       await this.craft("torch");
     }
@@ -1931,15 +1936,7 @@ export class DiamondExpedition implements Expedition {
     await this.wait();
   }
 
-  async smelt(need: 2 | 3 = 3) {
-    if (
-      this.credit("raw_iron") < need ||
-      this.credit("raw_iron") !== this.count("raw_iron") ||
-      this.count("iron_ingot") !== 0
-    )
-      throw Error("iron_origin");
-    this.report((this.stage = "拠点で鉄を精錬"));
-    await this.walk(this.table, 2);
+  async furnaceSite() {
     let site = dirs
       .map((d) => this.table.plus(d))
       .find((p) => this.allowed(p) && this.name(p) === "furnace");
@@ -1968,6 +1965,18 @@ export class DiamondExpedition implements Expedition {
     }
     await this.walk(site, 2);
     if (this.name(site) !== "furnace") throw Error("furnace");
+    return site;
+  }
+  async smelt(need: 2 | 3 = 3) {
+    if (
+      this.credit("raw_iron") < need ||
+      this.credit("raw_iron") !== this.count("raw_iron") ||
+      this.count("iron_ingot") !== 0
+    )
+      throw Error("iron_origin");
+    this.report((this.stage = "拠点で鉄を精錬"));
+    await this.walk(this.table, 2);
+    const site = await this.furnaceSite();
     const f = await this.bot.openFurnace(this.block(site));
     try {
       await this.wait(300);
