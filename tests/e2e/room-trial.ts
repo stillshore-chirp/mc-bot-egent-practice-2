@@ -28,6 +28,7 @@ import {
 export interface RoomEvidence {
   cultivated?: boolean;
   fertilized?: boolean;
+  herdProtected?: boolean;
   dailyOps?: string[];
   dailyReadback?: number[];
   supplied?: boolean;
@@ -186,6 +187,7 @@ export async function verifyRoom(
     } as unknown as CompanionResponsesClient,
   });
   const room = new ControlRoom(store, client.survey, agent, recorder);
+  client.animalCheck = (p, dim) => room.animalContext(p, dim);
   client.excluded = (p, dim) => room.excludes(p, dim);
   const runtime = new CompanionRuntime({
     recorder,
@@ -309,6 +311,41 @@ export async function verifyRoom(
         await command({ op: "remove", id: zone.id });
       await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
       await rcon.command(`clear ${botName}`);
+      e.stage = "herd";
+      await rcon.command(
+        'summon cow 0.5 70 2.5 {Tags:["herd_trial"],Silent:1b,NoAI:1b}',
+      );
+      await delay(450);
+      const cow = (await body.observe()).perception.entities.find(
+        (v) => v.name === "cow" && v.distance < 3,
+      );
+      if (!cow?.animal) throw Error();
+      const herdHealth = async () =>
+        Number(
+          /([0-9.]+)f$/u.exec(
+            (
+              await rcon.command(
+                "data get entity @e[tag=herd_trial,limit=1] Health",
+              )
+            ).trim(),
+          )?.[1],
+        );
+      const hp = await herdHealth();
+      const attempt = await body.execute({ kind: "attack", entityId: cow.id });
+      const spared = (await body.observe()).perception.entities.find(
+        (v) => v.id === cow.id,
+      );
+      if (
+        !attempt.detail?.includes("動物の保全") ||
+        attempt.status !== "failed" ||
+        !spared ||
+        !(hp > 0) ||
+        (await herdHealth()) !== hp
+      )
+        throw Error();
+      e.herdProtected = true;
+      await rcon.command("tp @e[tag=herd_trial] 12 70 12");
+      e.stage = "daily-setup";
       await rcon.command("setblock 1 70 0 crafting_table");
       await rcon.command("setblock 2 70 0 air");
       await rcon.command("setblock 2 70 0 chest");

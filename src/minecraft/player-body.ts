@@ -11,6 +11,11 @@ import type { Item } from "prismarine-item";
 import type { Window } from "prismarine-windows";
 import pathfinderPackage from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
+import {
+  animalInfo,
+  conserve,
+  type AnimalCheck,
+} from "../decision/animal-conservation.js";
 import { AppError } from "../domain/errors.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import {
@@ -2091,6 +2096,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     private readonly getBot: () => Bot,
     private readonly ownerUsername?: string,
     private readonly getAuthoritativeOxygen?: () => number | null,
+    private readonly checkAnimal?: AnimalCheck,
   ) {}
 
   /** @internal MineflayerClient uses this to keep lifecycle events across reconnects. */
@@ -3073,6 +3079,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     )
       throw new Error("No clear contact");
     requireVisibleEntity(bot, id, 16);
+    protectLineOfFire(bot);
     bot.activateItem(false);
     await waitTicks(9, signal);
   }
@@ -3450,6 +3457,11 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw new Error("Guard item changed");
           if (item !== null && item !== undefined)
             active.effectItemName = item.name;
+          if (
+            item &&
+            ["bow", "crossbow", "trident", "spear"].includes(item.name)
+          )
+            protectLineOfFire(bot);
           const client = bot._client as unknown as PacketClient;
           const onStatus = (packet: unknown) => {
             const status = packet as {
@@ -3540,7 +3552,23 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error("Attack target changed while aiming");
         if (active.checks?.sameContact && !active.checks.sameContact())
           throw new Error("Contact ended before dispatch");
-        bot.attack(requireVisibleEntity(bot, operation.entityId, attackRange));
+        // Re-evaluate the same individual after turning, on the dispatch tick.
+        const target = requireVisibleEntity(
+          bot,
+          operation.entityId,
+          attackRange,
+          (view, candidate) => {
+            if (!candidate.animal || this.hasRepeatedDamageFrom(candidate.id))
+              return;
+            const reason = conserve(
+              view,
+              candidate,
+              this.checkAnimal?.(entity.position, view.dimension),
+            );
+            if (reason) throw new Error("動物の保全 ・ " + reason);
+          },
+        );
+        bot.attack(target);
         await waitTicks(6, signal);
         return;
       }
@@ -4727,16 +4755,28 @@ function requireReachableBlock(
   return block;
 }
 
+function protectLineOfFire(bot: Bot) {
+  const first = (bot as Partial<Bot>).entityAtCursor?.(48);
+  if (first && animalInfo(bot, first))
+    throw new Error("動物の保全 ・ 射線上の個体を保護");
+}
+
 function requireVisibleEntity(
   bot: Bot,
   entityId: number,
   reach: number,
+  check?: (
+    view: PlayerBodyObservation,
+    target: PlayerBodyObservation["perception"]["entities"][number],
+  ) => void,
 ): Entity {
   const entity = requireReachableEntity(bot, entityId, reach);
-  const visible = observePlayerBody(bot, undefined).perception.entities.some(
+  const view = observePlayerBody(bot, undefined);
+  const visible = view.perception.entities.find(
     (candidate) => candidate.id === entityId,
   );
   if (!visible) throw new Error(`Entity ${entityId} is not currently visible`);
+  check?.(view, visible);
   return entity;
 }
 
@@ -4985,6 +5025,8 @@ async function activateEntityCancellable(
     signal,
   );
   throwIfAborted(signal);
+  if (entity.name === "mooshroom" && heldItemOrNull(bot)?.name === "shears")
+    throw new Error("動物の保全 ・ ムーシュルームの変化を防止");
   const client = bot._client as unknown as PacketClient;
   client.write("use_entity", {
     target: entity.id,

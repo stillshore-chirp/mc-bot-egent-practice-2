@@ -90,6 +90,22 @@ function setup() {
   };
   return { room, world, agent, store, send, add, state, run, blocks, operator };
 }
+it("checks protected zones, nearby pens and uninspected storage before treating animals as wild", async () => {
+  const { room, send, blocks } = setup();
+  const inspect = () => room.animalContext(origin, "overworld");
+  expect(inspect()).toEqual({ managed: false, stores: "empty" });
+  blocks.set(key(target), "oak_fence_gate");
+  expect(inspect().managed).toBe(true);
+  blocks.clear();
+  blocks.set(key({ ...origin, x: 8 }), "chest");
+  await send({
+    op: "zone",
+    zone: { kind: "supply", a: { ...origin, x: 8 }, b: { ...origin, x: 8 } },
+  });
+  expect(inspect().stores).toBe("unchecked");
+  await send({ op: "zone", zone: { kind: "protect", a: origin, b: target } });
+  expect(inspect().managed).toBe(true);
+});
 it("rejects stale coordinates, storage failures and dispatch after durable stop", async () => {
   const { room, store, send, operator, add, state } = setup();
   await expect(

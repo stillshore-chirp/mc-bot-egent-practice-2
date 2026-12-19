@@ -4,6 +4,7 @@ import type { Item } from "prismarine-item";
 import type { Window } from "prismarine-windows";
 import { z } from "zod";
 import { Vec3 } from "vec3";
+import { animalInfo } from "../decision/animal-conservation.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import { isHandOperableDoor } from "./navigation-movements.js";
@@ -192,6 +193,7 @@ export interface BodyPlacementCandidate {
 }
 
 export interface BodyVisibleEntity {
+  readonly animal?: NonNullable<ReturnType<typeof animalInfo>>;
   /** Living entity's current item-use animation, if tracked by the protocol. */
   readonly usingItem?: boolean;
   readonly id: number;
@@ -882,6 +884,7 @@ function bodyVisibleEntity(
   dimension: string,
 ): BodyVisibleEntity {
   const name = entityName(entity);
+  const animal = animalInfo(bot, entity);
   const equipment = visibleEntityEquipment(entity);
   const droppedItem = visibleDroppedItem(bot, entity);
   const flagsIndex = bot.registry.entitiesByName[name]?.metadataKeys?.indexOf(
@@ -895,6 +898,7 @@ function bodyVisibleEntity(
     ...(entity.username === undefined && typeof flags === "number"
       ? { usingItem: (flags & 1) !== 0 }
       : {}),
+    ...(animal ? { animal } : {}),
     id: entity.id,
     name,
     kind: entity.type,

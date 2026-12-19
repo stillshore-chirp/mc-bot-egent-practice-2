@@ -8,6 +8,7 @@ import {
   correctOpenDoorPath,
   NavigationMovements,
 } from "./navigation-movements.js";
+import type { AnimalCheck } from "../decision/animal-conservation.js";
 import { MineflayerPlayerBody, type PlayerBody } from "./player-body.js";
 
 export interface MineflayerClientOptions {
@@ -216,6 +217,7 @@ export class MineflayerClient {
   >();
   private readonly disconnectListeners = new Set<(reason: string) => void>();
 
+  public animalCheck?: AnimalCheck;
   public excluded?: (
     p: { x: number; y: number; z: number },
     dimension: string,
@@ -241,6 +243,7 @@ export class MineflayerClient {
       () => this.requireBot(),
       this.options.ownerUsername,
       () => this.authoritativeOxygen ?? null,
+      (point, dimension) => this.animalCheck?.(point, dimension),
     );
     if (this.botInstance !== undefined)
       this.playerBodyInstance.attach(this.botInstance);
