@@ -1,0 +1,132 @@
+import { it, expect, vi } from "vitest";
+import { Vec3 } from "vec3";
+import type { Bot } from "mineflayer";
+import { Survey } from "../../src/minecraft/survey.js";
+import { Recorder } from "../../src/dashboard/recorder.js";
+import { DashboardHttpServer } from "../../src/dashboard/http-server.js";
+function fixture() {
+  let at = 1000,
+    material = 1;
+  const world = new Survey(
+    () =>
+      ({
+        entity: { position: new Vec3(-1, 64, -1) },
+        game: { minY: 0, height: 256 },
+        registry: {
+          blocks: [{ name: "air" }, { name: "stone" }, { name: "grass_block" }],
+        },
+        world: {
+          getColumnAt: (p: Vec3) =>
+            p.x === -8 && p.z === -8
+              ? { getBlockType: (v: Vec3) => (v.y === 63 ? material : 0) }
+              : null,
+        },
+      }) as unknown as Bot,
+    "test",
+  );
+  return {
+    volume: () => world.volume(),
+    live: () =>
+      ({
+        at,
+        dimension: "overworld",
+        entities: [],
+        ping: 12,
+        position: { x: 0, y: 64, z: 0 },
+        health: 20,
+        food: 18,
+      }) as unknown as ReturnType<Survey["live"]>,
+    tick: (t: number, m = 1) => {
+      at = t;
+      material = m;
+    },
+  };
+}
+it("reconstructs old slabs independently, bounds retention and marks missing samples", () => {
+  const r = new Recorder(),
+    s = fixture(),
+    status = () => ({ goal: "test" });
+  r.capture(s, status);
+  const first = r.read("?at=0");
+  if (!first || !("rev" in first)) throw Error();
+  expect(first.parts).toHaveLength(1);
+  expect(first.parts?.[0]?.palette).toContain("stone");
+  s.tick(1500);
+  r.capture(s, status);
+  expect(r.read("?at=0&rev=" + first.rev)).not.toHaveProperty("parts");
+  s.tick(2000, 2);
+  r.capture(s, status);
+  expect(JSON.stringify(r.read("?at=2000"))).toContain("grass_block");
+  expect(JSON.stringify(r.read("?at=1600"))).not.toContain("grass_block");
+  expect(r.read("?at=500")).toMatchObject({ gap: true });
+  r.capture(s, () => {
+    throw Error();
+  });
+  expect(r.read("?at=0")).toMatchObject({ gap: true });
+  s.tick(6000);
+  r.capture(s, status);
+  expect(r.read("?at=4000")).toMatchObject({ gap: true });
+  expect(r.read("?at=0&at=0")).toBeNull();
+  const small = new Recorder([], 1);
+  for (let t = 1; t < 12; t++) {
+    s.tick(t * 1000);
+    small.capture(s, status);
+  }
+  expect(small.read("?at=0")).toMatchObject({
+    first: 11000,
+    parts: [{ x: -8 }],
+  });
+  small.close();
+  expect(small.read("?at=0")).toEqual({ empty: true });
+});
+it("follows explicit parents only and filters sensitive fields before retention", () => {
+  const r = new Recorder(["synthetic-private"]);
+  const a = r.event("LLM", "入力", {
+    input: "synthetic-private",
+    cookie: "hidden",
+    text: "ok",
+  });
+  r.event("LLM", "別の判断", { text: "unrelated" });
+  const b = r.event("操作", "移動", { ok: true }, a);
+  const result = r.read("?event=" + String(b));
+  expect(result).toMatchObject({
+    chain: [{ id: b }, { id: a, data: { text: "ok" } }],
+  });
+  expect(JSON.stringify(result)).not.toMatch(
+    /synthetic-private|hidden|unrelated/u,
+  );
+  for (let i = 0; i < 4100; i++) r.event("操作", "移動", {});
+  expect(r.read("?event=" + String(a))).toEqual({ missing: true, chain: [] });
+});
+it.each([true, false])(
+  "keeps detailed history behind owner auth even on loopback (%s)",
+  async (enabled) => {
+    const authToken = "synthetic-private-observation-test-value";
+    const recorder = new Recorder();
+    recorder.event("LLM", "入力", { text: "private-detail" });
+    const server = new DashboardHttpServer({
+      host: "127.0.0.1",
+      port: 0,
+      authToken: enabled ? authToken : undefined,
+      recording: { recorder, status: vi.fn() },
+      getSnapshot: () => {
+        throw Error();
+      },
+    });
+    try {
+      await server.start();
+      const base =
+        "http://127.0.0.1:" +
+        String(server.address()?.port) +
+        "/api/history?event=1";
+      expect((await fetch(base)).status).toBe(enabled ? 401 : 404);
+      const res = await fetch(base, {
+        headers: { Authorization: "Bearer " + authToken },
+      });
+      expect(res.status).toBe(enabled ? 200 : 404);
+      expect((await res.text()).includes("private-detail")).toBe(enabled);
+    } finally {
+      await server.close();
+    }
+  },
+);

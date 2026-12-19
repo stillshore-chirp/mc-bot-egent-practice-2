@@ -1,3 +1,4 @@
+import { Recorder } from "../../src/dashboard/recorder.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -200,7 +201,9 @@ it("uses the conversation budget and strict structured suggestions for private p
       );
     const budget = store.inferenceBudget();
     const reserve = vi.spyOn(budget, "reserve");
+    const recorder = new Recorder();
     const agent = new CompanionAgent({
+      recorder,
       client: { responses: { create } } as unknown as CompanionResponsesClient,
       model: "test",
       persona,
@@ -210,6 +213,14 @@ it("uses the conversation budget and strict structured suggestions for private p
     await expect(agent.consult({ request: "test" }, signal)).resolves.toEqual(
       value,
     );
+    expect(
+      recorder.read("?event=" + String(recorder.id(signal))),
+    ).toMatchObject({
+      chain: [
+        { data: { output: value } },
+        { data: { input: { request: "test" } } },
+      ],
+    });
     expect(reserve).toHaveBeenCalledWith(
       "conversation",
       expect.any(Number),

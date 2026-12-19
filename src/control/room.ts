@@ -1,3 +1,4 @@
+import type { Recorder } from "../dashboard/recorder.js";
 import type { CompanionAgent, Suggestion } from "../player/agent.js";
 import {
   assertNoCredentialLikeContent,
@@ -75,6 +76,7 @@ export class ControlRoom {
     private store: CompanionStore,
     private world: World,
     private agent: Pick<CompanionAgent, "consult" | "status">,
+    private recorder?: Recorder,
   ) {
     this.data = roomSchema.parse(store.readRoom());
     for (const j of this.data.jobs)
@@ -83,6 +85,24 @@ export class ControlRoom {
           this.ask(j, "手動操作の結果が不明です。再試行しますか");
         else j.status = "queued";
       }
+  }
+  progress() {
+    const j =
+      this.data.jobs.find((job) => job.id === this.running) ??
+      this.data.jobs.find((job) => job.status === "working") ??
+      this.data.jobs[0];
+    return j
+      ? {
+          id: j.id,
+          title: j.title,
+          phase: j.phase,
+          status: j.status,
+          matched: j.matched,
+          tries: j.tries,
+          cursor: j.cursor,
+          cycles: j.cycles,
+        }
+      : null;
   }
   private save() {
     try {
@@ -163,7 +183,7 @@ export class ControlRoom {
     );
     return id;
   }
-  private add(plan: Plan, urgent: boolean) {
+  private add(plan: Plan, urgent: boolean, parent?: number) {
     const s = this.data,
       c = this.world.context(),
       i = plan.intent,
@@ -207,6 +227,13 @@ export class ControlRoom {
       matched: 0,
       triggered: false,
     };
+    const trace = this.recorder?.event(
+      "指令",
+      "受付 #" + String(job.id),
+      { plan, urgent },
+      parent,
+    );
+    if (trace) this.recorder?.link(job, trace);
     s.jobs.unshift(job);
     this.log("受付 #" + String(job.id) + " " + plan.title);
   }
@@ -253,14 +280,20 @@ export class ControlRoom {
       const proposal = design
         ? { kind: "build" as const, version: design }
         : result.proposal;
-      this.post(result.question ? "question" : m.topic, result.text, {
-        thread: m.thread ?? m.id,
-        from: "bot",
-        important: result.question || !!proposal,
-        version: design,
-        proposal,
-        proposalDimension: c.dimension,
-      });
+      const posted = this.post(
+        result.question ? "question" : m.topic,
+        result.text,
+        {
+          thread: m.thread ?? m.id,
+          from: "bot",
+          important: result.question || !!proposal,
+          version: design,
+          proposal,
+          proposalDimension: c.dimension,
+        },
+      );
+      const trace = this.recorder?.id(signal);
+      if (trace) this.recorder?.link(posted, trace);
       this.store.remember([
         {
           kind: "episode",
@@ -397,6 +430,7 @@ export class ControlRoom {
                   deadline: cmd.op === "reserve" ? cmd.deadline : null,
                 },
                 false,
+                this.recorder?.id(m),
               );
               wake = true;
             }
@@ -477,6 +511,7 @@ export class ControlRoom {
     }
     s.requests = [request, ...s.requests.slice(0, 127)];
     this.save();
+    this.recorder?.event("指令", cmd.op, { command: cmd });
     if (wake && !operator.stopped()) operator.interrupted();
     if (consult) {
       this.conversation = new AbortController();
@@ -624,6 +659,12 @@ export class ControlRoom {
       j.next = Date.now() + 1000 * s.seconds;
       j.status = "queued";
     }
+    this.recorder?.event(
+      "照合",
+      "作業完了 #" + String(j.id),
+      { phase: j.phase, matched: j.matched },
+      this.recorder.id(j),
+    );
     this.log("完了 #" + String(j.id) + " " + j.title + " " + j.phase);
     this.post("mission", j.title + " ・ " + j.phase + " 完了", {
       job: j.id,

@@ -1,3 +1,4 @@
+import { Recorder } from "../dashboard/recorder.js";
 import { ControlRoom } from "../control/room.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -166,7 +167,12 @@ export function createApplication(config: AppConfig): CompanionApplication {
     config.connection.reconnectEnabled,
   );
   const body = minecraft.createPlayerBody();
+  const recorder =
+    config.dashboard.enabled && config.dashboard.authToken
+      ? new Recorder([config.openai.apiKey, config.dashboard.authToken])
+      : undefined;
   const agent = new CompanionAgent({
+    recorder,
     budget: store.inferenceBudget(config.openai.limits),
     client: new OpenAI({ apiKey: config.openai.apiKey }),
     model: config.openai.model,
@@ -177,10 +183,11 @@ export function createApplication(config: AppConfig): CompanionApplication {
     config.dashboard.enabled &&
     config.dashboard.controlEnabled &&
     config.dashboard.authToken
-      ? new ControlRoom(store, minecraft.survey, agent)
+      ? new ControlRoom(store, minecraft.survey, agent, recorder)
       : undefined;
   if (room) minecraft.excluded = (p, dimension) => room.excludes(p, dimension);
   const runtime = new CompanionRuntime({
+    recorder,
     room,
     ownerUsername: config.ownerUsername,
     body,
@@ -197,6 +204,17 @@ export function createApplication(config: AppConfig): CompanionApplication {
     ? new DashboardHttpServer({
         host: config.dashboard.host,
         survey: minecraft.survey,
+        recording: recorder
+          ? {
+              recorder,
+              status: () => ({
+                ...runtime.status(),
+                work: store.work(),
+                plan: store.snapshot().plan,
+                mission: room?.progress(),
+              }),
+            }
+          : undefined,
         ...(room
           ? {
               control: {

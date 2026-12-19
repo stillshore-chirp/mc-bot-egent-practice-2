@@ -8,6 +8,7 @@ import { isIP } from "node:net";
 import type { AddressInfo } from "node:net";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 
+import type { Recorder } from "./recorder.js";
 import type { Survey } from "../minecraft/survey.js";
 import type { BudgetStatus } from "../player/inference-budget.js";
 import { renderDashboardPage } from "./page.js";
@@ -91,7 +92,10 @@ export interface DashboardHttpServerOptions {
   readonly host: string;
   readonly port: number;
   readonly authToken?: string | undefined;
-  readonly survey?: Pick<Survey, "live" | "terrain">;
+  readonly survey?: Pick<Survey, "live" | "terrain"> &
+    Partial<Pick<Survey, "volume">>;
+  readonly recording?:
+    { recorder: Recorder; status: () => unknown } | undefined;
   readonly control?: {
     read(since: number, version: number): unknown;
     send(input: unknown): Promise<void>;
@@ -140,6 +144,7 @@ const maximumMemoryLength = 4_000;
  * allowlist before it leaves this process.
  */
 export class DashboardHttpServer {
+  readonly #recording: DashboardHttpServerOptions["recording"];
   readonly #host: string;
   readonly #port: number;
   readonly #authToken: string | undefined;
@@ -168,6 +173,7 @@ export class DashboardHttpServer {
     this.#authToken = options.authToken;
     this.#control = options.authToken ? options.control : undefined;
     this.#survey = options.survey;
+    this.#recording = options.authToken ? options.recording : undefined;
     this.#getSnapshot = options.getSnapshot;
   }
 
@@ -189,12 +195,20 @@ export class DashboardHttpServer {
       server.once("error", onError);
       server.listen(this.#port, this.#host, () => {
         server.off("error", onError);
+        const survey = this.#survey,
+          recording = this.#recording;
+        if (survey?.volume && recording)
+          recording.recorder.start(
+            { live: () => survey.live(), volume: survey.volume.bind(survey) },
+            recording.status,
+          );
         resolve();
       });
     });
   }
 
   public close(): Promise<void> {
+    this.#recording?.recorder.close();
     const server = this.#server;
     if (server === undefined) return Promise.resolve();
     this.#server = undefined;
@@ -314,6 +328,28 @@ export class DashboardHttpServer {
         'Bearer realm="companion-dashboard"',
       );
       sendJson(response, 401, { error: "authentication_required" });
+      return;
+    }
+    if (requestUrl.pathname === "/api/history" && this.#recording) {
+      try {
+        const result = this.#recording.recorder.read(requestUrl.search);
+        if (result) sendJson(response, 200, result);
+        else sendJson(response, 400, { error: "invalid_query" });
+      } catch {
+        sendJson(response, 503, { error: "history_unavailable" });
+      }
+      return;
+    }
+    if (
+      requestUrl.pathname === "/api/volume" &&
+      this.#survey?.volume &&
+      !requestUrl.search
+    ) {
+      try {
+        sendJson(response, 200, { parts: this.#survey.volume() });
+      } catch {
+        sendJson(response, 503, { error: "world_unavailable" });
+      }
       return;
     }
     if (
