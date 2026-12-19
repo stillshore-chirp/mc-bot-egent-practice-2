@@ -7121,13 +7121,16 @@ describe("CompanionRuntime", () => {
   );
 
   it.each([
-    ["drowned", true, "move_to"],
-    ["skeleton", true, "move_to"],
-    ["drowned", false, "look_sweep"],
-    ["zombie", true, "look_sweep"],
+    ["drowned", 8, 20, true, "move_to"],
+    ["skeleton", 8, 20, true, "move_to"],
+    ["drowned", 8, 20, false, "look_sweep"],
+    ["zombie", 8, 20, true, "look_sweep"],
+    ["zombie", 2, 6, true, "move_to"],
+    ["zombie", 2, 6, false, "attack"],
+    ["zombie", 2, 20, true, "attack"],
   ] as const)(
-    "responds once to distant %s while idle (known ground %s)",
-    async (name, loaded, kind) => {
+    "reacts once to %s at %i blocks while idle (health %i, known ground %s)",
+    async (name, range, health, loaded, kind) => {
       const { store } = freshStore();
       const body = Object.assign(new FakeBody(store), {
         worksite: () => ({
@@ -7137,7 +7140,10 @@ describe("CompanionRuntime", () => {
         }),
       });
       body.observation = makeObservation({
-        nearbyHostiles: makeNearbyHostiles([{ ...hostileEntity(55, 8), name }]),
+        health,
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(55, range), name },
+        ]),
       });
       const agent = new FakeAgent([emptyDecision()]);
       const runtime = createRuntime(store, body, agent);

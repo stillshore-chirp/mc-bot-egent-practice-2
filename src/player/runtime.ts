@@ -9,7 +9,7 @@ import { ReturnTrail } from "./return-trail.js";
 import {
   FieldDefense,
   outmatched,
-  rangedExit,
+  damageExit,
   visibleThreats,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -4545,8 +4545,22 @@ export class CompanionRuntime {
           entity.distance <= damageReflexAttackRange,
       )
       .sort((left, right) => left.distance - right.distance)[0];
+    const escape =
+      this.#body.worksite && (!this.#room || this.#room.mode === "auto")
+        ? damageExit(
+            observation,
+            this.#body.worksite(),
+            this.#ownerUsername,
+            !!target,
+          )
+        : undefined;
+    const exit =
+      escape?.kind === "move_to" &&
+      (!this.#room || this.#room.permits(escape, observation.dimension))
+        ? escape
+        : undefined;
     const weaponUpgrade =
-      target === undefined ? null : findRetaliationWeaponUpgrade(observation);
+      !target || exit ? null : findRetaliationWeaponUpgrade(observation);
     const steps: DamageReflexPlanStep[] = [];
     if (weaponUpgrade !== null) {
       steps.push({
@@ -4559,20 +4573,11 @@ export class CompanionRuntime {
           "Equip and observe the best available owned melee weapon before retaliation.",
       });
     }
-    const exit =
-      !target &&
-      this.#body.worksite &&
-      (!this.#room || this.#room.mode === "auto")
-        ? rangedExit(observation, this.#body.worksite(), this.#ownerUsername)
-        : undefined;
-    if (
-      exit?.kind === "move_to" &&
-      (!this.#room || this.#room.permits(exit, observation.dimension))
-    ) {
+    if (exit) {
       steps.push({
         operation: exit,
         expectedOutcome:
-          "Check the new position after a short retreat from a visible ranged threat.",
+          "Check the new position after a short retreat from a visible threat.",
       });
     } else if (target) {
       steps.push({

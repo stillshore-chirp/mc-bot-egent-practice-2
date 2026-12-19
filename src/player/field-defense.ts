@@ -127,7 +127,12 @@ export function visibleThreats(v: View, owner: string) {
 
 // A queued job (e.g. waiting for wheat) has no active fieldwork guard.
 // On damage, use one checked exit without assuming who fired the projectile.
-export function rangedExit(view: View, map: Worksite, owner: string) {
+export function damageExit(
+  view: View,
+  map: Worksite,
+  owner: string,
+  melee: boolean,
+) {
   const self = view.self;
   if (
     view.window ||
@@ -139,6 +144,8 @@ export function rangedExit(view: View, map: Worksite, owner: string) {
   )
     return;
   const threats = visibleThreats(view, owner);
+  if (melee)
+    return outmatched(view, threats) ? retreat(view, map, threats) : undefined;
   const shooter = threats.find(
     (m) => ranged.has(m.name) || m.name === "drowned",
   );
