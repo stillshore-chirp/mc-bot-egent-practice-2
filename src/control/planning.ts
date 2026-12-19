@@ -9,7 +9,20 @@ import type {
 } from "../minecraft/player-body.js";
 
 export type World = Pick<Survey, "block" | "context" | "recipe"> &
-  Partial<Pick<Survey, "cropAge" | "trees" | "beds" | "thunderstorm">>;
+  Partial<
+    Pick<
+      Survey,
+      | "cropAge"
+      | "trees"
+      | "beds"
+      | "thunderstorm"
+      | "baseChests"
+      | "ripeBerries"
+      | "safeApproach"
+      | "ironSites"
+      | "exposedStone"
+    >
+  >;
 export type Context = ReturnType<World["context"]>;
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -283,6 +296,7 @@ export function allowed(
 }
 export interface Step {
   delay?: number;
+  growing?: { plant: Point; age: number };
   deposit?: { item: string; count: number };
   phase: string;
   op?: PlayerOperation;
@@ -293,7 +307,7 @@ export interface Step {
   chest?: { zone: number; item: string };
   expectedBlock?: string;
 }
-const move = (p: Point, phase: string, range = 2.8): Step => ({
+export const move = (p: Point, phase: string, range = 2.8): Step => ({
   phase,
   op: {
     kind: "move_to",
@@ -302,7 +316,7 @@ const move = (p: Point, phase: string, range = 2.8): Step => ({
   },
 });
 const blockAt = (p: Point): Point => ({ x: p.x, y: p.y, z: p.z });
-function approach(
+export function approach(
   c: Context,
   p: Point,
   op: PlayerOperation,
@@ -326,23 +340,33 @@ function* nearby(c: Context, range: number) {
           yield { x: base.x + dx, y: base.y + dy, z: base.z + dz };
       }
 }
-function offLimits(p: Point, zones: Zone[]) {
+export function offLimits(p: Point, zones: Zone[]) {
   return zones.some(
     (z) => ["deny", "protect", "noUse"].includes(z.kind) && inside(p, z),
   );
 }
-function supportTable(
+export function supportTable(
   c: Context,
   world: World,
   zones: Zone[],
 ): Step | undefined {
   for (const p of nearby(c, 10)) {
     if (world.block(p) !== "crafting_table" || offLimits(p, zones)) continue;
-    if (distance(p, c.position) > 4) return move(p, "観測した作業台へ");
+    if (distance({ ...p, x: p.x + 0.5, z: p.z + 0.5 }, c.position) > 3.1)
+      return move(p, "観測した作業台へ", 1.5);
     return;
   }
   if (!c.stock.crafting_table)
     return { phase: "作業台を準備", ask: "作業台がありません" };
+  return placeStation(c, world, zones, "crafting_table");
+}
+export function placeStation(
+  c: Context,
+  world: World,
+  zones: Zone[],
+  item: "furnace" | "crafting_table",
+): Step {
+  const station = item === "furnace" ? "かまど" : "作業台";
   for (const p of nearby(c, 2)) {
     const below = world.block({ ...p, y: p.y - 1 });
     if (
@@ -354,13 +378,13 @@ function supportTable(
     )
       continue;
     return {
-      phase: "作業台を設置",
-      op: { kind: "place", item: "crafting_table", position: p, face: "up" },
+      phase: station + "を設置",
+      op: { kind: "place", item, position: p, face: "up" },
     };
   }
   return {
-    phase: "作業台の置き場所を確認",
-    ask: "作業台を置ける平らな場所が必要です",
+    phase: station + "の置き場所を確認",
+    ask: station + "を置ける平らな場所が必要です",
   };
 }
 function gather(
@@ -532,6 +556,7 @@ export function sleepPlan(
   world: World,
   c: Context,
   job?: Job,
+  accept?: (head: Point) => boolean,
 ): Step {
   const zones = state.zones.filter((z) => z.dimension === c.dimension);
   const phase = "ベッドを確認";
@@ -555,7 +580,7 @@ export function sleepPlan(
   if (!usable.length)
     return { phase, ask: "確認したベッドはすべて保護・使用禁止区域です" };
   const free = usable.filter((b) => !b.occupied);
-  const safe = free.filter((b) => !b.unsafe);
+  const safe = free.filter((b) => !b.unsafe && (!accept || accept(b.head)));
   if (!safe.length) {
     const why = free.length
       ? "ベッドの近くに敵がいます"
@@ -567,6 +592,11 @@ export function sleepPlan(
       ask: why + "。安全な空きベッドを用意して再試行してください",
     };
   }
+  safe.sort(
+    (a, b) =>
+      Number(b.indoor) - Number(a.indoor) ||
+      distance(c.position, a.head) - distance(c.position, b.head),
+  );
   const bed = safe.find((b) => !job?.skipped.includes(key(b.head)));
   if (!bed)
     return {

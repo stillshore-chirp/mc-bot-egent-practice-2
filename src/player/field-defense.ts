@@ -125,6 +125,98 @@ export function visibleThreats(v: View, owner: string) {
     .sort((a, b) => a.distance - b.distance);
 }
 
+// Search a small, loaded neighbourhood. A bed against a wall often requires
+// a lateral step or a turn before separation improves. Never extrapolate
+// from a missing floor, or accept a drop larger than one block.
+export function escapeRoute(
+  view: View,
+  map: Worksite,
+  hazards: readonly { x: number; z: number }[],
+  allowed: (p: { x: number; y: number; z: number }) => boolean,
+  avoid: readonly { x: number; z: number }[] = [],
+): PlayerOperation | undefined {
+  if (!hazards.length) return;
+  const p = view.self.position;
+  const nodes = [
+    {
+      x: Math.floor(p.x),
+      y: Math.floor(p.y + 0.08),
+      z: Math.floor(p.z),
+      steps: 0,
+      risk: 0,
+    },
+  ];
+  const separation = (x: number, z: number) =>
+    Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
+  const start = separation(p.x, p.z);
+  const seen = new Map<string, number>();
+  const air = (name: string | null) =>
+    clear(name) ||
+    /^(short_grass|tall_grass|fern|torch|wall_torch|snow|dandelion|poppy|[a-z_]+_torch)$/u.test(
+      name ?? "",
+    );
+  let best = -Infinity;
+  let result: PlayerOperation | undefined;
+  for (const n of nodes) {
+    if (n.steps >= 7) continue;
+    for (const [dx, dz] of [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ] as const) {
+      const x = n.x + dx,
+        z = n.z + dz;
+      for (const y of [n.y, n.y + 1, n.y - 1]) {
+        const cell = (h: number) => map.cell({ x, y: h, z });
+        const foot = cell(y);
+        const head = cell(y + 1);
+        const door =
+          foot?.endsWith("_door") && foot !== "iron_door" && head === foot;
+        if (!(door || (air(foot) && air(head))) || !allowed({ x, y, z }))
+          continue;
+        const base = cell(y - 1);
+        if (
+          !usableFloor.test(base ?? "") &&
+          !/^(?:dirt_path|farmland|polished_andesite|[a-z_]+_(?:bricks|concrete|terracotta|wool|tiles)|smooth_stone|cobbled_deepslate)$/u.test(
+            base ?? "",
+          )
+        )
+          continue;
+        if (y > n.y && !air(map.cell({ x: n.x, y: y + 1, z: n.z }))) continue;
+        if (y < n.y && !air(cell(n.y + 1))) continue;
+        const id = [x, y, z].join(",");
+        const gap = separation(x + 0.5, z + 0.5);
+        const risk =
+          n.risk +
+          Math.max(0, Math.min(2, start) - gap) * 2 +
+          (door ? 0.3 : 0) +
+          Math.abs(y - n.y) * 0.15;
+        if ((seen.get(id) ?? Infinity) <= risk) break;
+        seen.set(id, risk);
+        nodes.push({ x, y, z, risk, steps: n.steps + 1 });
+        if (
+          door ||
+          gap <= start + 0.4 ||
+          avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
+        )
+          break;
+        const score = gap - risk - 0.08 * n.steps;
+        if (score > best) {
+          best = score;
+          result = {
+            kind: "move_to",
+            position: { x: x + 0.5, y, z: z + 0.5 },
+            range: 0.5,
+          };
+        }
+        break;
+      }
+    }
+  }
+  return result;
+}
+
 // A queued job (e.g. waiting for wheat) has no active fieldwork guard.
 // On damage, use one checked exit without assuming who fired the projectile.
 export function damageExit(

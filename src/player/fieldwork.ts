@@ -412,7 +412,17 @@ export function nextWork(
   }
 
   const table = count(v, "crafting_table") > 0;
-  const pick = v.self.inventory.find((i) => i.name.endsWith("_pickaxe"));
+  const pick = [
+    "netherite_pickaxe",
+    "diamond_pickaxe",
+    "iron_pickaxe",
+    "stone_pickaxe",
+    "wooden_pickaxe",
+  ]
+    .map((name) =>
+      v.self.inventory.find((i) => i.name === name && i.durability !== 0),
+    )
+    .find(Boolean);
   const planks = v.self.inventory.find((i) => i.name.endsWith("_planks"));
   const log = v.self.inventory.find((i) => i.name.endsWith("_log"));
   const stone = count(v, "cobblestone") > 0;

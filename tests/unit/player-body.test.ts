@@ -1546,6 +1546,31 @@ describe("player body", () => {
     expect(goto).toHaveBeenCalledTimes(1);
   });
 
+  it("closes the last horizontal gap to a dropped ingredient after the adjacent goal failed to collect", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeBot();
+      const item = addItemEntity(fake.bot, 2, new Vec3(0.5, 64, -5.9));
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const goto = vi.spyOn(fake.bot.pathfinder, "goto");
+      goto
+        .mockImplementationOnce(async () => {
+          fake.bot.entity.position = new Vec3(0.5, 64, -4.5);
+          await fake.bot.lookAt(item.position);
+        })
+        .mockImplementationOnce(async () => {
+          fake.bot.entity.position = new Vec3(0.5, 64, -5.5);
+          emitItemPickup(fake, item);
+          removeItemEntity(fake.bot, item.id);
+        });
+      const pending = body.execute({ kind: "collect_item", entityId: 2 });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await pending).itemCollectionOutcome).toBe("collected");
+      expect(goto.mock.calls[1]?.[0]).toMatchObject({ rangeSq: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("returns a bounded out-of-range result when a nearby goal is reached without pickup", async () => {
     vi.useFakeTimers();
     try {

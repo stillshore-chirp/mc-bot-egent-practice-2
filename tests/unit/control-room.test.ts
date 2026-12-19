@@ -1,6 +1,10 @@
+import type { Bot } from "mineflayer";
+import minecraftData from "minecraft-data";
+import { Survey } from "../../src/minecraft/survey.js";
 import { randomUUID } from "node:crypto";
 import { it, expect, afterEach, vi } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
+import { Prospect } from "../../src/control/prospect.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
@@ -567,6 +571,416 @@ it("accepts an explicit numbered question once and never reuses consent after a 
   expect(room.ready()).toBeUndefined();
   expect(state().jobs[0]?.approved).toHaveLength(1);
 });
+it("collects dropped bones, crafts, equips and applies meal only until the observed plant matures", async () => {
+  const { world, store, agent, add, blocks } = setup();
+  const plot = { ...target, y: 69 };
+  blocks.set(key(plot), "farmland");
+  blocks.set(key(target), "wheat");
+  await add({ ...fieldRequest, target: plot });
+  let age = 2;
+  const stock: Record<string, number> = {};
+  const farm = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      cropAge: () => age,
+      recipe: () => ({
+        input: { bone: 1 },
+        count: 3,
+        missing: stock.bone ? 0 : 1,
+        table: false,
+      }),
+    },
+    agent,
+  );
+  const job = farm.ready();
+  if (!job) throw Error();
+  let held = false;
+  const ops: string[] = [];
+  const drop = {
+    id: 33,
+    position: { ...target, dimension: "overworld" },
+    distance: 2,
+    droppedItem: { name: "bone", count: 1 },
+  };
+  const run = async () => {
+    job.next = 0;
+    const v = {
+      ...view,
+      perception: { nearbyDroppedItems: { entities: [drop] } },
+      self: {
+        ...view.self,
+        equipment: { hand: held ? { name: "bone_meal" } : null },
+      },
+    } as unknown as PlayerBodyObservation;
+    await farm.run(
+      job,
+      v,
+      async (op) => {
+        ops.push(op.kind);
+        if (op.kind === "collect_item") stock.bone = 1;
+        if (op.kind === "craft") {
+          stock.bone = 0;
+          stock.bone_meal = 3;
+        }
+        if (op.kind === "equip") held = true;
+        if (op.kind === "use") {
+          expect(op.target).toEqual({ kind: "block", position: target });
+          age = 7;
+        }
+        return v;
+      },
+      () => true,
+    );
+  };
+  for (let i = 0; i < 4; i++) await run();
+  expect(job.status).not.toBe("done");
+  await run();
+  expect(job.status).toBe("done");
+  expect(ops).toEqual(["collect_item", "craft", "equip", "use"]);
+});
+
+it("works backwards from tool and food recipes, protects reservations and yields to new owner work", async () => {
+  const { world, store, agent, blocks, add } = setup();
+  const plot = { ...origin, x: 3 };
+  const ctx = world.context();
+  const stock: Record<string, number> = { birch_log: 1 };
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const w = {
+    ...world,
+    context: () => ({ ...ctx, stock }),
+    recipe: survey.recipe.bind(survey),
+    trees: () => [plot],
+  };
+  const room = new ControlRoom(store, w, agent);
+  const next = () => room.provision(view, () => false);
+  blocks.set(key(target), "crafting_table");
+  expect(next()?.op).toMatchObject({
+    kind: "craft",
+    item: "birch_planks",
+    count: 4,
+  });
+  delete stock.birch_log;
+  stock.birch_planks = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  stock.birch_planks = 2;
+  stock.stick = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "wooden_sword" });
+  stock.wheat = 3;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "bread" });
+  await add(
+    { kind: "supply", item: "wheat", count: 3 },
+    { when: "at", time: Date.now() + 100000 },
+  );
+  const reserved = new ControlRoom(store, w, agent);
+  expect(reserved.provision(view, () => false)?.op).toMatchObject({
+    kind: "craft",
+    item: "wooden_sword",
+  });
+  delete stock.birch_planks;
+  delete stock.stick;
+  delete stock.wheat;
+  blocks.set(key(plot), "spruce_log");
+  blocks.set(key({ ...plot, y: 69 }), "grass_block");
+  blocks.set(key({ ...plot, y: 71 }), "spruce_log");
+  blocks.set(key({ ...plot, y: 72 }), "spruce_leaves");
+  const pending = next();
+  if (!pending) throw Error();
+  expect(pending.op).toMatchObject({ kind: "dig", position: plot });
+  await room.command(
+    {
+      command: {
+        op: "add",
+        plan: {
+          title: "move",
+          goal: "",
+          priority: 50,
+          schedule: { when: "now" },
+          deadline: null,
+          intent: { kind: "move", target },
+        },
+        urgent: true,
+      },
+      request: randomUUID(),
+      dimension: ctx.dimension,
+    },
+    {
+      interrupted: vi.fn(),
+      stop: async () => false,
+      resume: async () => false,
+      stopped: () => false,
+    },
+  );
+  const exec = vi.fn();
+  await room.supply(pending, exec, () => true);
+  expect(exec).not.toHaveBeenCalled();
+  expect(next()).toBeUndefined();
+  expect(agent.consult).not.toHaveBeenCalled();
+});
+
+it("rests in the safer room without a queued job and verifies sleep once per day", async () => {
+  const { world, store, agent } = setup();
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x: 0.5, z: 0.5 },
+      tick: 14500,
+    }),
+    beds: () =>
+      [origin, target].map((head) => ({
+        head,
+        foot: head,
+        indoor: head === target,
+        occupied: false,
+        unsafe: false,
+      })),
+  };
+  const room = new ControlRoom(store, w, agent);
+  const pending = room.provision(view, () => false);
+  if (!pending) throw Error();
+  expect(pending.op).toEqual({ kind: "sleep", position: target });
+  await room.supply(
+    pending,
+    async () => ({ ...view, self: { ...view.self, sleeping: true } }),
+    () => true,
+  );
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false),
+  ).toBeUndefined();
+  expect(agent.consult).not.toHaveBeenCalled();
+});
+it("weighs value, duplicate gear, distance, health and a repeated loss before returning", async () => {
+  const { world, store, agent } = setup();
+  const drops = ["wooden_pickaxe", "iron_pickaxe", "diamond_sword"].map(
+    (name, id) => ({
+      id,
+      distance: 20,
+      position: { ...origin, dimension: "overworld" },
+      droppedItem: { name, count: 1 },
+    }),
+  );
+  const nearby = {
+    ...view,
+    perception: { nearbyDroppedItems: { entities: drops } },
+  } as unknown as PlayerBodyObservation;
+  let clear = true,
+    health = 20;
+  const stock: Record<string, number> = {};
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x: 20 },
+      health,
+      stock,
+    }),
+    safeApproach: () => clear,
+  };
+  const record = () => new ControlRoom(store, world, agent).life("死亡", true);
+  record();
+  const age = () => {
+    const state = roomSchema.parse(store.readRoom());
+    for (const loss of state.losses) loss.at -= 10000;
+    store.writeRoom(state);
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(nearby, () => false);
+  expect(next()).toBeUndefined();
+  age();
+  expect(next()?.op).toEqual({ kind: "collect_item", entityId: 2 });
+  drops.pop();
+  clear = false;
+  expect(next()).toBeUndefined();
+  clear = true;
+  health = 6;
+  expect(next()).toBeUndefined();
+  health = 20;
+  stock.iron_pickaxe = 1;
+  expect(next()).toBeUndefined();
+  delete stock.iron_pickaxe;
+  const room = new ControlRoom(store, w, agent);
+  const a = room.provision(nearby, () => false);
+  expect(a?.op).toEqual({ kind: "collect_item", entityId: 1 });
+  if (!a) throw Error();
+  await room.supply(
+    a,
+    async () => null,
+    () => true,
+  );
+  expect(next()).toBeUndefined();
+  record();
+  age();
+  expect(next()).toBeUndefined();
+});
+it("keeps iron as the floor for tools and armor; preserves stronger gear and never duplicates starter tools", () => {
+  const { world, store, agent, blocks } = setup();
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  blocks.set(key(target), "crafting_table");
+  let stock: Record<string, number> = {
+    stick: 64,
+    iron_ingot: 36,
+    wooden_pickaxe: 1,
+    stone_pickaxe: 1,
+    golden_pickaxe: 1,
+    copper_pickaxe: 1,
+    wooden_sword: 1,
+    copper_helmet: 1,
+    diamond_boots: 1,
+    netherite_shovel: 1,
+  };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    recipe: survey.recipe.bind(survey),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false)?.op;
+  for (const item of [
+    "iron_pickaxe",
+    "iron_sword",
+    "shield",
+    "iron_chestplate",
+    "iron_leggings",
+    "iron_helmet",
+    "iron_axe",
+    "iron_hoe",
+  ]) {
+    if (item === "shield") {
+      stock.shield = 1;
+      continue;
+    }
+    const op = new ControlRoom(store, w, agent).provision(
+      {
+        ...view,
+        self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    )?.op;
+    expect(op).toMatchObject({ kind: "craft", item });
+    stock[item] = 1;
+  }
+  stock = {
+    copper_ingot: 99,
+    gold_ingot: 99,
+    oak_planks: 64,
+    stick: 64,
+    wooden_sword: 1,
+    wooden_pickaxe: 1,
+    stone_axe: 1,
+    wooden_shovel: 1,
+    stone_hoe: 1,
+  };
+  expect(next()).toBeUndefined();
+  stock.iron_ingot = 2;
+  expect(next()).toBeUndefined();
+  stock.iron_ingot = 3;
+  expect(next()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
+});
+it("leaves an occupied furnace untouched and checks a prior batch before withdrawing", async () => {
+  const { world, store, agent, blocks } = setup();
+  blocks.set(key(target), "furnace");
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock: { raw_iron: 3, coal: 1 } }),
+    ironSites: () => [target],
+  };
+  const room = new ControlRoom(store, w, agent);
+  const pending = room.provision(view, () => false);
+  if (!pending) throw Error();
+  const kinds: string[] = [];
+  await room.supply(
+    pending,
+    async (op) => {
+      kinds.push(op.kind);
+      return {
+        ...view,
+        window:
+          op.kind === "open_window"
+            ? {
+                type: "minecraft:furnace",
+                inventoryStart: 3,
+                selectedItem: null,
+                slots: [null, null, { name: "iron_ingot", count: 2 }],
+              }
+            : null,
+      } as unknown as PlayerBodyObservation;
+    },
+    () => true,
+  );
+  expect(kinds).toEqual(["open_window", "window_close"]);
+  expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
+});
+it("bounds a daylight resource search, evaluates each approach and returns to known storage", () => {
+  const { world } = setup();
+  const w = {
+    ...world,
+    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+    safeApproach: (p: Point) => p.x <= 0,
+  };
+  const c = world.context();
+  const trip = new Prospect();
+  const next = () => trip.plan(w, c, origin, () => false);
+  expect(trip.plan(w, c, undefined, () => false)).toBeUndefined();
+  expect(trip.plan(w, c, origin, () => true)).toBeUndefined();
+  expect(
+    trip.plan(w, { ...c, tick: 14000 }, origin, () => false),
+  ).toBeUndefined();
+  for (let i = 0; i < 3; i++) {
+    const a = next();
+    if (!a) throw Error("expected a bounded trip");
+    expect(a.returning).toBe(false);
+    expect(a.survey.x).toBeLessThanOrEqual(0);
+    expect(next()?.survey).toEqual(a.survey);
+    trip.dispatched(a);
+    c.position = a.survey;
+  }
+  const home = next();
+  if (!home) throw Error();
+  expect(home.survey).toEqual(origin);
+  expect(home.returning).toBe(true);
+  trip.dispatched(home);
+  expect(next()).toBeUndefined();
+});
+it("uses ripe food without destroying its source and avoids recent danger", () => {
+  const { world, store, agent } = setup();
+  const w = { ...world, ripeBerries: () => [target] };
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false)?.op,
+  ).toEqual({ kind: "use", target: { kind: "block", position: target } });
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => true),
+  ).toBeUndefined();
+});
+
+it("does not treat an isolated structural log, protected chest or locked equipment as available", async () => {
+  const { world, store, agent, blocks, send } = setup();
+  blocks.set(key(origin), "chest");
+  blocks.set(key(target), "spruce_log");
+  blocks.set(key({ ...target, y: 69 }), "dirt");
+  await send({ op: "zone", zone: { kind: "protect", a: origin, b: origin } });
+  const w = {
+    ...world,
+    trees: () => [target],
+    baseChests: () => [origin],
+    context: () => ({ ...world.context(), stock: { shield: 1 } }),
+  };
+  const s = roomSchema.parse(store.readRoom());
+  s.locks = ["equip"];
+  store.writeRoom(s);
+  const room = new ControlRoom(store, w, agent);
+  expect(room.provision(view, () => false)).toBeUndefined();
+  s.mode = "manual";
+  s.locks = [];
+  store.writeRoom(s);
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false),
+  ).toBeUndefined();
+});
+
 it("keeps growth pending across restarts, releases the body, verifies actual age and respects protected plots", async () => {
   const { world, store, add, agent, blocks, room, run } = setup();
   const plot = { ...target, y: 69 };
@@ -636,6 +1050,83 @@ it("reports the growing task ahead of older unanswered high-priority controls", 
   expect(await active.gameRequest("そのまま進めて", operator)).toContain(
     "#" + String(j.id),
   );
+});
+it("checks base storage for fertilizer, limits the withdrawal and keeps growing after a failed use", async () => {
+  const { world, store, agent, add, blocks } = setup();
+  const plot = { ...target, y: 69 };
+  blocks.set(key(plot), "farmland");
+  blocks.set(key(target), "wheat");
+  blocks.set(key(origin), "chest");
+  await add({ ...fieldRequest, target: plot });
+  let held = 0,
+    inChest = 8;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      cropAge: () => 2,
+      baseChests: () => [origin],
+      context: () => ({ ...world.context(), stock: { bone_meal: held } }),
+    },
+    agent,
+  );
+  const j = room.ready();
+  if (!j) throw Error();
+  let hand = false;
+  const ops: string[] = [];
+  const observation = (open: boolean) =>
+    ({
+      ...view,
+      self: {
+        ...view.self,
+        equipment: { hand: hand ? { name: "bone_meal" } : null },
+      },
+      window: open
+        ? {
+            type: "chest",
+            inventoryStart: 27,
+            inventoryEnd: 63,
+            id: 1,
+            slots: [
+              { name: "bone_meal", count: inChest },
+              ...Array<null>(62).fill(null),
+            ],
+          }
+        : null,
+    }) as unknown as PlayerBodyObservation;
+  for (let i = 0; i < 4; i++) {
+    j.next = 0;
+    await room.run(
+      j,
+      observation(false),
+      async (op) => {
+        ops.push(op.kind);
+        if (op.kind === "window_transfer") {
+          held += op.count;
+          inChest -= op.count;
+        }
+        if (op.kind === "equip") hand = true;
+        if (op.kind === "use") return null;
+        return observation(
+          op.kind === "open_window" || op.kind === "window_transfer",
+        );
+      },
+      () => true,
+    );
+  }
+  expect(ops).toEqual([
+    "open_window",
+    "window_close",
+    "open_window",
+    "window_transfer",
+    "window_close",
+    "equip",
+    "use",
+  ]);
+  expect(inChest).toBe(5);
+  expect(j.phase).toContain("自然成長");
+  expect(j.status).toBe("queued");
+  expect(j.tries).toBe(0);
 });
 it("requires container-side stock evidence, closes the window and does not deposit twice", async () => {
   const { world, store, add, agent, blocks, send } = setup();
@@ -752,6 +1243,52 @@ it("answers sleep questions without starting work and distinguishes requests fro
   });
   expect(agent.consult).not.toHaveBeenCalled();
 });
+it("prefers a more distant covered bed and rejects it if threatened", async () => {
+  const { world, store, agent, add } = setup();
+  await add({ kind: "sleep" });
+  const bed = {
+    head: { ...origin, x: 1 },
+    foot: target,
+    occupied: false,
+    unsafe: false,
+    indoor: false,
+  };
+  const shelter = {
+    ...bed,
+    head: { ...origin, x: 8 },
+    foot: { ...origin, x: 9 },
+    indoor: true,
+  };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), tick: 14000 }),
+      beds: () => [bed, shelter],
+    },
+    agent,
+  );
+  const j = room.ready();
+  if (!j) throw Error();
+  const run = vi.fn(async () => view);
+  await room.run(j, view, run, () => true);
+  expect(run).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "move_to",
+      position: { x: 8.5, y: 70, z: 0.5 },
+    }),
+    expect.anything(),
+    undefined,
+  );
+  j.next = 0;
+  shelter.unsafe = true;
+  await room.run(j, view, run, () => true);
+  expect(run).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "sleep", position: bed.head }),
+    expect.anything(),
+    undefined,
+  );
+});
 it("rechecks occupied, hostile and missing beds, refuses unsafe dimensions and requires actual sleep", async () => {
   const { world, store, agent, add } = setup();
   const bed = {
@@ -759,6 +1296,7 @@ it("rechecks occupied, hostile and missing beds, refuses unsafe dimensions and r
     foot: target,
     occupied: true,
     unsafe: false,
+    indoor: false,
   };
   let beds = [bed];
   await add({ kind: "sleep" });

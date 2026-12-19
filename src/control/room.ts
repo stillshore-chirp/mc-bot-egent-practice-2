@@ -1,4 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
+import { nearLoss } from "./recovery.js";
+import { Provisioner } from "./provision.js";
+import { Stores } from "./storage.js";
+import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
 import {
   asPlan,
@@ -90,6 +94,58 @@ export class ControlRoom {
   private revision = Math.floor(Date.now() / 1000);
   private lastSample = 0;
   private lastUsage = 0;
+  private stores = new Stores();
+  private provisioner = new Provisioner();
+  private supplying = false;
+  get provisionDue() {
+    return this.mode === "auto" && this.provisioner.due;
+  }
+  provision(view: PlayerBodyObservation, unsafe: (p: Point) => boolean) {
+    if (
+      !this.provisionDue ||
+      this.running ||
+      this.idle ||
+      this.ready() ||
+      this.store.snapshot().stopped
+    )
+      return;
+    return this.provisioner.next(
+      this.data,
+      this.world,
+      this.world.context(),
+      view,
+      this.stores,
+      unsafe,
+    );
+  }
+  async supply(
+    action: Parameters<Provisioner["run"]>[0],
+    execute: Execute,
+    current: () => boolean,
+  ) {
+    if (
+      this.ready() ||
+      this.idle ||
+      this.store.snapshot().stopped ||
+      !current()
+    )
+      return;
+    try {
+      this.supplying = true;
+      await this.provisioner.run(
+        action,
+        this.data,
+        this.world,
+        this.stores,
+        execute,
+        current,
+      );
+    } finally {
+      this.supplying = false;
+      this.save();
+    }
+  }
+  private fertilizerAfter = 0;
   constructor(
     private store: CompanionStore,
     private world: World,
@@ -1116,7 +1172,7 @@ export class ControlRoom {
     );
   }
   get active() {
-    return this.running !== undefined;
+    return this.running !== undefined || this.supplying;
   }
   sample() {
     if (Date.now() - this.lastSample < 1000) return;
@@ -1159,7 +1215,23 @@ export class ControlRoom {
       this.save();
     }
   }
-  life(type: string) {
+  atLoss(p: Point, dimension: string) {
+    return nearLoss(this.data, p, dimension);
+  }
+  life(type: string, death = false) {
+    if (death) {
+      const { position: p, dimension } = this.world.context();
+      const at = Date.now();
+      this.data.losses = this.data.losses
+        .filter((x) => at - x.at < 300000)
+        .slice(0, 7);
+      this.data.losses.unshift({
+        at,
+        dimension,
+        site: { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },
+        failed: false,
+      });
+    }
     this.log(type);
     this.save();
   }
@@ -1350,6 +1422,62 @@ export class ControlRoom {
       const action = step(s, j, view, this.world, c);
       const last = j.phase;
       j.phase = action.phase;
+      if (
+        action.growing &&
+        j.intent.kind === "farm" &&
+        Date.now() >= this.fertilizerAfter
+      ) {
+        const optional = fertilizer(
+          action.growing,
+          s,
+          c,
+          this.world,
+          view,
+          this.stores,
+        );
+        if (optional?.op && this.permits(optional.op, c.dimension)) {
+          const { plant, age } = action.growing;
+          j.phase = optional.phase;
+          this.selected = optional.op;
+          this.save();
+          let ok;
+          if ("storage" in optional)
+            ok = await this.stores.run(
+              s,
+              this.world,
+              optional,
+              execute,
+              current,
+            );
+          else
+            ok = !!(await execute(optional.op, optional.phase, j.intent.crop));
+          if (!current()) return;
+          if (optional.op.kind === "use") {
+            const seen = this.world.cropAge?.(plant);
+            ok =
+              ok &&
+              this.world.block(plant) === j.intent.crop &&
+              seen != null &&
+              seen > age;
+            if (ok)
+              rememberPlan(
+                s,
+                j,
+                "骨粉使用後の生育段階を確認 ・ " +
+                  String(age) +
+                  " → " +
+                  String(seen),
+              );
+          }
+          if (ok) {
+            j.status = "queued";
+            j.next = Date.now() + 250;
+            return;
+          }
+          this.fertilizerAfter = Date.now() + 60000;
+          j.phase = action.phase + " ・ 施肥を見送り自然成長を継続";
+        }
+      }
       if (action.delay) {
         j.status = "queued";
         j.next = Date.now() + action.delay;

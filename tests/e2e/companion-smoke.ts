@@ -247,7 +247,7 @@ async function runScenario(
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
       actions:
-        scenario === "room" || scenario === "doors"
+        scenario === "room" || scenario === "daily" || scenario === "doors"
           ? [scenario]
           : isMob(scenario) || isAmplified(scenario)
             ? [scenario]
@@ -297,6 +297,7 @@ async function executeSmoke(
         "chest",
         "route-fixtures",
         "room",
+        "daily",
         "doors",
       ].includes(scenario)) ||
       ((isJourney(scenario) || isMob(scenario) || isAmplified(scenario)) &&
@@ -565,7 +566,7 @@ async function executeSmoke(
     }
     return;
   }
-  if (scenario === "room") {
+  if (scenario === "room" || scenario === "daily") {
     state.evidence.room = { stage: "start", errors: 0, live: 0, tiles: 0 };
     await verifyRoom(
       client,
@@ -574,6 +575,7 @@ async function executeSmoke(
       botName,
       ownerUsername,
       state.evidence.room,
+      scenario === "daily",
     );
     return;
   }

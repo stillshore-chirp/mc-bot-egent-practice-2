@@ -2,6 +2,7 @@ import {
   CompanionAgent,
   type CompanionResponsesClient,
 } from "../../src/player/agent.js";
+import { randomUUID } from "node:crypto";
 import { Recorder } from "../../src/dashboard/recorder.js";
 
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,6 +27,15 @@ import {
 
 export interface RoomEvidence {
   cultivated?: boolean;
+  fertilized?: boolean;
+  dailyOps?: string[];
+  dailyReadback?: number[];
+  supplied?: boolean;
+  crafted?: boolean;
+  gathered?: boolean;
+  escaped?: number;
+  iron?: boolean;
+  rested?: boolean;
   slept?: boolean;
   concurrentJob?: boolean;
   recent?: string[];
@@ -83,6 +93,7 @@ export async function verifyRoom(
   botName: string,
   owner: string,
   e: RoomEvidence,
+  dailyOnly = false,
 ) {
   const executablePath = process.env.COMPANION_SMOKE_CHROME;
   if (!executablePath) throw new SmokeError("ISOLATED_SETUP_FAILED");
@@ -230,6 +241,7 @@ export async function verifyRoom(
     executablePath,
     args: ["--mute-audio", "--disable-background-networking", "--no-first-run"],
   });
+  let dailyStart = 0;
   try {
     await server.start();
     await runtime.start();
@@ -260,6 +272,303 @@ export async function verifyRoom(
     await page.goto(root);
     await page.waitForSelector("#dashboard:visible");
     if (await page.locator("#token-input").count()) throw Error();
+    const makeBedrooms = async () => {
+      await rcon.command("fill 2 70 -4 6 72 -2 air");
+      await rcon.command("fill 2 69 -4 6 69 -2 stone");
+      await rcon.command("fill 3 73 -5 6 73 -1 stone");
+      await rcon.command("fill 6 70 -5 6 72 -1 stone");
+      await rcon.command("fill 3 70 -5 6 72 -5 stone");
+      await rcon.command("fill 3 70 -1 6 72 -1 stone");
+      await rcon.command("setblock 1 70 2 white_bed[facing=east,part=head]");
+      await rcon.command("setblock 0 70 2 white_bed[facing=east,part=foot]");
+      await rcon.command("setblock 5 70 -3 white_bed[facing=east,part=head]");
+      await rcon.command("setblock 4 70 -3 white_bed[facing=east,part=foot]");
+      await until(
+        () =>
+          client.survey
+            .beds()
+            .some((b) => b.indoor && b.head.x === 5 && b.head.z === -3) &&
+          client.survey
+            .beds()
+            .some((b) => !b.indoor && b.head.x === 1 && b.head.z === 2),
+      );
+    };
+    if (dailyOnly) {
+      const command = (command: unknown) =>
+        runtime.control({
+          request: randomUUID(),
+          dimension: client.survey.context().dimension,
+          command,
+        });
+      const mode = (mode: string) => command({ op: "mode", mode, locks: [] });
+      dailyStart = Date.now();
+      e.stage = "daily-setup";
+      await rcon.command("time set day");
+      await until(() => !runtime.status().currentOperation);
+      for (const zone of state().zones)
+        await command({ op: "remove", id: zone.id });
+      await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
+      await rcon.command(`clear ${botName}`);
+      await rcon.command("setblock 1 70 0 crafting_table");
+      await rcon.command("setblock 2 70 0 air");
+      await rcon.command("setblock 2 70 0 chest");
+      for (const [slot, item] of [
+        "bread 10",
+        "iron_helmet",
+        "oak_log 6",
+      ].entries())
+        await rcon.command(
+          "item replace block 2 70 0 container." +
+            String(slot) +
+            " with minecraft:" +
+            item,
+        );
+      await until(
+        () =>
+          client.survey.baseChests().some((p) => p.x === 2 && p.z === 0) &&
+          !client.survey.context().stock.bread,
+      );
+      const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
+      if (prefix) {
+        await page.click("#bagToggle");
+        await page.waitForSelector("#barSlots button");
+        await page
+          .locator("#bag")
+          .screenshot({ path: prefix + "-empty.png", animations: "disabled" });
+        await page.keyboard.press("Escape");
+      }
+      e.stage = "daily-withdraw";
+      await mode("auto");
+      await until(
+        () =>
+          client.survey.live().equipment.includes("iron_helmet") &&
+          client.survey.context().stock.bread === 4,
+        35000,
+      );
+      await rcon.command(
+        "execute store result score #left fixture if items block 2 70 0 container.* minecraft:bread",
+      );
+      if ((await readScore(rcon, "#left", "fixture")) !== 6) throw Error();
+      e.supplied = true;
+      e.stage = "daily-craft";
+      await until(() => !!client.survey.context().stock.wooden_pickaxe, 55000);
+      if (
+        !(await readInventoryCount(
+          rcon,
+          botName,
+          "wooden_pickaxe",
+          "#pick",
+          "fixture",
+        ))
+      )
+        throw Error();
+      e.crafted = true;
+      await mode("queue");
+
+      if (prefix) {
+        e.stage = "daily-bag";
+        await page.click("#bagToggle");
+        await page.waitForSelector('#bag [title*="wooden_pickaxe"]');
+        await page
+          .locator("#bag")
+          .screenshot({ path: prefix + "-provision.png" });
+        await page.keyboard.press("Escape");
+      }
+      e.stage = "daily-harvest";
+      await until(() => !runtime.status().currentOperation);
+      await rcon.command("item replace block 2 70 0 container.2 with air");
+      for (const item of ["oak_log", "oak_planks", "stick", "wooden_axe"])
+        await rcon.command(`clear ${botName} ${item}`);
+      for (const x of [-3, -1]) {
+        await rcon.command(`fill ${x} 70 1 ${x} 72 1 birch_log`);
+        await rcon.command(`setblock ${x} 73 1 birch_leaves[persistent=true]`);
+      }
+      await until(
+        () =>
+          !["oak_log", "oak_planks", "stick", "wooden_axe"].some(
+            (item) => client.survey.context().stock[item],
+          ),
+      );
+      const harvestAt = Date.now();
+      await mode("auto");
+      await until(() => !!client.survey.context().stock.wooden_axe, 55000);
+      const collected = store.readOutcomeHistory({
+        from: new Date(harvestAt).toISOString(),
+        to: new Date(Date.now() + 1).toISOString(),
+        limit: 80,
+      }).records;
+      if (
+        !collected.some(
+          (o) => o.operation.kind === "dig" && o.status === "successful",
+        ) ||
+        !(await readInventoryCount(
+          rcon,
+          botName,
+          "wooden_axe",
+          "#axe",
+          "fixture",
+        ))
+      )
+        throw Error();
+      e.gathered = true;
+      await mode("queue");
+      e.stage = "iron-setup";
+      await until(() => !runtime.status().currentOperation);
+      await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
+      await rcon.command("setblock -1 70 0 furnace");
+      await rcon.command("fill -1 70 3 1 70 3 iron_ore");
+      for (const item of ["cobblestone 3", "stick 4", "coal", "golden_pickaxe"])
+        await rcon.command(`give ${botName} ${item}`);
+      await until(
+        () =>
+          client.survey.context().stock.golden_pickaxe === 1 &&
+          client.survey.ironSites().length >= 4,
+      );
+      const ironAt = Date.now();
+      e.stage = "iron-mining";
+      await mode("auto");
+      await until(() => !!state().smelting, 60000);
+      e.stage = "iron-smelting";
+      await until(() => !!client.survey.context().stock.iron_pickaxe, 75000);
+      await mode("queue");
+      const ironHistory = store
+        .readOutcomeHistory({
+          from: new Date(ironAt).toISOString(),
+          to: new Date(Date.now() + 1).toISOString(),
+          limit: 120,
+        })
+        .records.filter((o) => o.status === "successful")
+        .map((o) => o.operation);
+      if (
+        !ironHistory.some(
+          (o) => o.kind === "craft" && o.item === "stone_pickaxe",
+        ) ||
+        ironHistory.filter((o) => o.kind === "dig").length < 3 ||
+        !ironHistory.some(
+          (o) =>
+            o.kind === "window_transfer" &&
+            o.item === "iron_ingot" &&
+            o.count === 3 &&
+            o.direction === "window_to_inventory",
+        ) ||
+        !(await readInventoryCount(
+          rcon,
+          botName,
+          "iron_pickaxe",
+          "#iron",
+          "fixture",
+        ))
+      )
+        throw Error();
+      e.iron = true;
+      if (prefix) {
+        await page.click("#bagToggle");
+        await page.waitForSelector('#bag [title*="iron_pickaxe"]');
+        await page.locator("#bag").screenshot({ path: prefix + "-iron.png" });
+        await page.keyboard.press("Escape");
+      }
+      e.stage = "rest";
+      await until(() => !runtime.status().currentOperation);
+      await makeBedrooms();
+      // The common fixture freezes time. Only this case also checks waking up.
+      const rule = await rcon.command("gamerule minecraft:advance_time true");
+      if (/incorrect|unknown|invalid/i.test(rule))
+        await rcon.command("gamerule doDaylightCycle true");
+      await rcon.command("time set night");
+      await mode("auto");
+      await until(
+        () =>
+          state().rested !== undefined &&
+          store
+            .readRecentOutcomes()
+            .some(
+              (o) =>
+                o.operation.kind === "sleep" &&
+                o.operation.position.x === 5 &&
+                o.operation.position.z === -3 &&
+                o.status === "successful" &&
+                o.bodyEvidence.after.sleeping === true,
+            ),
+        45000,
+      );
+      await mode("queue");
+      e.rested = true;
+      await until(() => client.survey.context().tick < 12000, 12000);
+      // Deliberately hostile isolated fixture. No movement command is given to
+      // the bot after the new life begins. Read back separation on the server.
+      e.stage = "escape-setup";
+      await rcon.command("difficulty normal");
+      // Keep the new spawnpoint stable while handing control back, even when
+      // the test clock changes the day counter.
+      await rcon.command("fill 0 70 2 1 70 2 air");
+      await rcon.command("fill 4 70 -3 5 70 -3 air");
+      await until(() => client.survey.beds().length === 0);
+      await rcon.command("time set midnight");
+      await rcon.command("fill -35 70 6 12 74 20 air");
+      await rcon.command("fill -35 69 6 12 69 20 stone");
+      await rcon.command(`spawnpoint ${botName} 0 70 9`);
+      for (const z of [8, 10])
+        await rcon.command(
+          "summon zombie 2.5 70 " +
+            String(z) +
+            '.5 {PersistenceRequired:1b,Tags:["respawn_test"]}',
+        );
+      await until(
+        () =>
+          client.survey.live().entities.filter((e) => e.name === "zombie")
+            .length >= 2,
+      );
+      await mode("auto");
+      const deathStart = Date.now();
+      await rcon.command(`kill ${botName}`);
+      e.stage = "escape-respawn";
+      await until(
+        () =>
+          state().events.some(
+            (event) => event.at >= deathStart && event.text.includes("再出現"),
+          ),
+        15000,
+      );
+      e.stage = "escape-walk";
+      await until(
+        () =>
+          client.isConnected &&
+          client.survey.context().position.x < -10 &&
+          store
+            .readRecentOutcomes()
+            .filter(
+              (o) =>
+                o.operation.kind === "move_to" &&
+                o.status === "successful" &&
+                Date.parse(o.observedAt) >= deathStart,
+            ).length >= 2,
+        20000,
+      );
+      const final = await readServerPosition(rcon, botName);
+      e.escaped = Math.round(Math.hypot(final.x - 0.5, final.z - 9.5));
+      if (
+        e.escaped < 10 ||
+        client.survey.context().health <= 0 ||
+        state().events.filter(
+          (event) => event.at >= deathStart && event.text.includes("再出現"),
+        ).length !== 1
+      )
+        throw Error();
+      await mode("queue");
+      if (prefix) {
+        await page
+          .locator("#desk")
+          .getByRole("button", { name: "観戦", exact: true })
+          .click();
+        await page.waitForTimeout(900);
+        await page
+          .locator("#overviewCam")
+          .screenshot({ path: prefix + "-escape.png" });
+      }
+      if (e.errors) throw Error();
+      e.stage = "done";
+      return;
+    }
     e.stage = "spectator";
     await verifySpectator(page);
     await page.locator("#canvas").scrollIntoViewIfNeeded();
@@ -921,9 +1230,39 @@ export async function verifyRoom(
     );
     if (cropJob()?.status === "done") throw Error();
     e.concurrentJob = true;
+    e.stage = "farm-fertilizer";
+    const crop = { ...soil, y: soil.y + 1 };
+    const age = client.survey.cropAge(crop);
+    if (age === null || age >= 7) throw Error();
+    await rcon.command(`give ${botName} bone 1`);
+    await until(
+      () =>
+        store
+          .readRecentOutcomes()
+          .some(
+            (o) =>
+              o.operation.kind === "use" &&
+              o.operation.target.kind === "block" &&
+              o.operation.target.position.y === crop.y &&
+              o.status === "successful",
+          ) && (client.survey.cropAge(crop) ?? -1) > age,
+      32000,
+    );
+    if (
+      (await readInventoryCount(
+        rcon,
+        botName,
+        "bone_meal",
+        "#meal",
+        "fixture",
+      )) >= 3
+    )
+      throw Error();
+    e.fertilized = true;
     e.stage = "farm-yield";
     // Only accelerate maturation. The bot has to harvest, collect and sow again.
-    await rcon.command(`setblock ${plant} wheat[age=7]`);
+    if ((client.survey.cropAge(crop) ?? -1) < 7)
+      await rcon.command(`setblock ${plant} wheat[age=7]`);
     await until(() => cropJob()?.status === "done", 45000);
     await checkPlant();
     if (
@@ -1034,13 +1373,7 @@ export async function verifyRoom(
     await replyBox.waitFor({ state: "detached" });
     e.stage = "sleep-day";
     await rcon.command("time set noon");
-    await rcon.command("fill 2 70 -4 6 72 -2 air");
-    await rcon.command("fill 2 69 -4 6 69 -2 stone");
-    await rcon.command("setblock 5 70 -3 white_bed[facing=east,part=head]");
-    await rcon.command("setblock 4 70 -3 white_bed[facing=east,part=foot]");
-    await until(() =>
-      client.survey.beds().some((b) => b.head.x === 5 && b.head.z === -3),
-    );
+    await makeBedrooms();
     await second.click("#chatToggle");
     await second.fill("#text", "夜になったらベッドで寝て");
     await second.check("#consult");
@@ -1063,6 +1396,8 @@ export async function verifyRoom(
         .some(
           (o) =>
             o.operation.kind === "sleep" &&
+            o.operation.position.x === 5 &&
+            o.operation.position.z === -3 &&
             o.status === "successful" &&
             o.bodyEvidence.after.sleeping === true,
         )
@@ -1075,6 +1410,37 @@ export async function verifyRoom(
     e.tileMaxMs = Math.round(maxMs * 100) / 100;
     e.stage = "done";
   } finally {
+    if (dailyStart) {
+      e.dailyOps = store
+        .readOutcomeHistory({
+          from: new Date(dailyStart).toISOString(),
+          to: new Date(Date.now() + 1).toISOString(),
+          limit: 90,
+        })
+        .records.map(
+          (o) =>
+            o.operation.kind +
+            (o.operation.kind === "craft" ? "/" + o.operation.item : "") +
+            "/" +
+            o.status +
+            ("/" + (o.bodyEvidence.reasonCode ?? "")),
+        );
+      if (client.isConnected) {
+        const live = client.survey.live();
+        e.dailyReadback = [
+          live.stock.bread ?? 0,
+          Number(live.equipment.includes("iron_helmet")),
+          live.stock.iron_helmet ?? 0,
+          live.stock.oak_log ?? 0,
+          live.stock.wooden_pickaxe ?? 0,
+          live.stock.wooden_axe ?? 0,
+          live.stock.stick ?? 0,
+          live.stock.birch_planks ?? 0,
+          live.stock.oak_planks ?? 0,
+          Math.round(Math.hypot(live.position.x - 1.5, live.position.z - 0.5)),
+        ];
+      }
+    }
     e.recent = store
       .readRecentOutcomes()
       .slice(0, 14)

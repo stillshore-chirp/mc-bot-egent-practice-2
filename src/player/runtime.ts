@@ -1,5 +1,5 @@
 import type { Recorder } from "../dashboard/recorder.js";
-import type { ControlRoom } from "../control/room.js";
+import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -10,6 +10,7 @@ import {
   FieldDefense,
   outmatched,
   damageExit,
+  escapeRoute,
   visibleThreats,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -290,6 +291,12 @@ export class CompanionRuntime {
   #ownerFollowRequested = false;
   #returnTrail = new ReturnTrail();
   #defense = new FieldDefense();
+  #respawnAt = 0;
+  #escapeUntil = 0;
+  #escapingSince = 0;
+  #projectileUntil = 0;
+  #lastWound = 0;
+  #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
   #waterRecoveryAttempted = false;
@@ -1062,7 +1069,7 @@ export class CompanionRuntime {
         this.#damagedCollectionCandidate?.operationId ===
           activeBody.operationId);
     const ownerMaintenanceInterrupt =
-      ownerWake &&
+      (ownerWake || wake.mode === "damage_reflex") &&
       (activeBody?.operation.kind === "look_sweep" ||
         activeBody?.operation.kind === "collect_item");
     let maintenanceInterruptGeneration: number | undefined;
@@ -1179,18 +1186,27 @@ export class CompanionRuntime {
       Date.parse(outcome.observedAt ?? new Date(now).toISOString()) +
       unsafePickupDuration;
     if (!Number.isFinite(until) || until <= now) return;
-    const p = after.position;
+    this.#rememberRisk(after.position, after.dimension, until, announce);
+  }
+
+  #rememberRisk(
+    p: { x: number; y: number; z: number },
+    dimension: string,
+    until: number,
+    announce = false,
+  ) {
+    const now = Date.now();
     this.#unsafePickups = this.#unsafePickups.filter((z) => z.until > now);
     const nearby = this.#unsafePickups.find(
       (z) =>
-        z.dimension === after.dimension &&
+        z.dimension === dimension &&
         Math.hypot(z.x - p.x, z.y - p.y, z.z - p.z) < 5,
     );
     if (nearby) {
       nearby.until = Math.max(nearby.until, until);
       return;
     }
-    this.#unsafePickups.push({ ...p, dimension: after.dimension, until });
+    this.#unsafePickups.push({ ...p, dimension, until });
     this.#unsafePickups.sort((a, b) => b.until - a.until).splice(12);
     if (announce)
       this.#room?.life(
@@ -1199,7 +1215,14 @@ export class CompanionRuntime {
   }
 
   #avoidPickup(entity: BodyVisibleEntity, dimension: string) {
+    if (
+      this.#respawnAt &&
+      Date.now() - this.#respawnAt < 60000 &&
+      entity.distance > 16
+    )
+      return true;
     const p = entity.position;
+    if (this.#room?.atLoss(p, dimension)) return true;
     return this.#unsafePickups.some(
       (z) =>
         z.dimension === dimension &&
@@ -1406,6 +1429,26 @@ export class CompanionRuntime {
     return true;
   }
 
+  #dailySupplies(room: ControlRoom, observation: PlayerBodyObservation) {
+    if (
+      !room.provisionDue ||
+      this.#runnablePendingOwnerRequest() ||
+      this.#waterRecoveryTrigger ||
+      (observation.self.food !== null &&
+        observation.self.food < 20 &&
+        observation.self.inventory.some((i) => this.#isRoutineFood(i.name)))
+    )
+      return;
+    return room.provision(observation, (p) =>
+      this.#unsafePickups.some(
+        (a) =>
+          a.dimension === observation.dimension &&
+          a.until > Date.now() &&
+          Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z) < 16,
+      ),
+    );
+  }
+
   async #checkMaintenance(): Promise<void> {
     if (this.#room && this.#started && !this.#disposed && !this.#isStopped()) {
       try {
@@ -1471,6 +1514,11 @@ export class CompanionRuntime {
       )
         return;
 
+      // A failed inventory search must not wake the model or reset its budget timer.
+      if (this.#room && this.#dailySupplies(this.#room, observation)) {
+        this.#fireWake({ reason: "Check daily supplies from fresh inventory" });
+        return;
+      }
       this.#maintenanceActionInFlight = true;
       let finishMaintenanceAction!: () => void;
       this.#maintenanceActionFinished = new Promise<void>((resolve) => {
@@ -1537,6 +1585,120 @@ export class CompanionRuntime {
     }
   }
 
+  async #escapeDanger(
+    v: PlayerBodyObservation,
+    generation: number,
+    hurt: boolean,
+  ) {
+    if (
+      !this.#body.worksite ||
+      this.#waterRecoveryTrigger ||
+      (this.#room && this.#room.mode !== "auto")
+    )
+      return false;
+    const now = Date.now(),
+      s = v.self;
+    const freshLife = now - this.#respawnAt < 15000;
+    const mobs = visibleThreats(v, this.#ownerUsername);
+    const near = mobs[0];
+    const retry = () =>
+      this.#setWakeTimer(
+        180,
+        { reason: "Recheck position and threats after escape" },
+        true,
+      );
+    // A spawn packet can arrive before the new entities, health and terrain.
+    if (
+      freshLife &&
+      now - this.#respawnAt < 1300 &&
+      (!near || (s.health ?? 0) <= 0)
+    ) {
+      retry();
+      return true;
+    }
+    if (
+      s.inLava !== false ||
+      s.inWater !== false ||
+      s.sleeping ||
+      s.mountedEntityId !== null ||
+      (s.health ?? 0) <= 0
+    )
+      return false;
+    const map = this.#body.worksite();
+    const repeated = hurt && now - this.#lastWound < 6000;
+    if (hurt) this.#lastWound = now;
+    const unseen = hurt && !near && (repeated || (s.health ?? 20) <= 12);
+    if (unseen) this.#projectileUntil = now + 6000;
+    const missiles =
+      now < this.#projectileUntil || hurt || freshLife
+        ? (map.rangedHazards?.() ?? [])
+        : [];
+    const rangedDanger =
+      missiles.length > 0 && (hurt || now < this.#projectileUntil);
+    const chase = now < this.#escapeUntil && !!near && near.distance < 15;
+    const crisis =
+      outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
+    if (
+      !chase &&
+      !crisis &&
+      !(freshLife && near && near.distance <= 12) &&
+      !unseen &&
+      !rangedDanger
+    )
+      return false;
+    if (now >= this.#escapeUntil) {
+      this.#failedExits = [];
+      this.#rememberRisk(s.position, v.dimension, now + unsafePickupDuration);
+    }
+    const hazards = [...mobs.map((m) => m.position), ...missiles];
+    // If no source can be seen, leave the location of the repeated hit.
+    // This never supplies a target for an attack.
+    if (!hazards.length) hazards.push(s.position);
+    this.#escapeUntil = now + 6500;
+    const op: PlayerOperation | undefined = v.window
+      ? { kind: "window_close" }
+      : escapeRoute(
+          v,
+          map,
+          hazards,
+          (p) => !this.#room?.excludes(p, v.dimension),
+          this.#failedExits,
+        );
+    if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
+      this.#failedExits = [];
+      // With no walkable exit, allow the normal contact / damage defence.
+      if (
+        !hurt &&
+        (!near || near.distance > 3) &&
+        freshLife &&
+        now - this.#respawnAt < 1800
+      ) {
+        retry();
+        return true;
+      }
+      return false;
+    }
+    this.#escapingSince = now;
+    try {
+      const result = await this.#executeLocalAction(
+        op,
+        "退避後の位置と敵との距離を再確認",
+        generation,
+        "包囲・復活地点の危険から離脱",
+        v,
+      );
+      if (this.#isBodyDispatchAllowed(generation)) {
+        if (op.kind === "move_to" && !result.confirmed)
+          this.#failedExits = [...this.#failedExits.slice(-2), op.position];
+        else this.#failedExits = [];
+        retry();
+      }
+    } finally {
+      this.#escapingSince = 0;
+    }
+    return true;
+  }
+
   async #think(wake: PendingWake, generation: number): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
     const controller = new AbortController();
@@ -1565,14 +1727,30 @@ export class CompanionRuntime {
         await delay(90, undefined, { signal: controller.signal });
         if (!this.#isBodyDispatchAllowed(generation)) return;
       }
-      const observation = await this.#body.observe({
-        ownerPositionException: true,
-        ...(this.#store.work()?.status === "active" &&
-        wake.ownerMessage === undefined &&
-        !wake.mode
-          ? { closeRange: true }
-          : {}),
-      });
+      // The spawn callback precedes chunk admission on recent servers.
+      // Bound retries to this life and cancel immediately on owner stop.
+      let observation: PlayerBodyObservation;
+      for (;;) {
+        try {
+          observation = await this.#body.observe({
+            ownerPositionException: true,
+            ...(this.#store.work()?.status === "active" &&
+            wake.ownerMessage === undefined &&
+            !wake.mode
+              ? { closeRange: true }
+              : {}),
+          });
+          break;
+        } catch (error) {
+          if (
+            !this.#respawnAt ||
+            Date.now() - this.#respawnAt >= 5000 ||
+            !this.#isBodyDispatchAllowed(generation)
+          )
+            throw error;
+          await delay(150, undefined, { signal: controller.signal });
+        }
+      }
       if (!this.#isCurrent(generation)) return;
       if (
         ownerReplyInterruptedByDamage &&
@@ -1583,6 +1761,16 @@ export class CompanionRuntime {
       this.#rememberVisibleBeds(observation);
       this.#refreshAutomaticPickupSuppressions(observation);
       this.#refreshWaterRecoveryLatch(observation);
+      if (
+        !wake.ownerMessage &&
+        (await this.#escapeDanger(
+          observation,
+          generation,
+          wake.mode === "damage_reflex",
+        ))
+      )
+        return;
+      if (!this.#isBodyDispatchAllowed(generation)) return;
       if (
         wake.mode === "damage_reflex" &&
         this.#body.worksite &&
@@ -1604,10 +1792,22 @@ export class CompanionRuntime {
         const room = this.#room;
         room.sample();
         const job = room.ready();
-        if (job) {
+        const stock =
+          !job &&
+          !snapshot.plan &&
+          !snapshot.activeOperation &&
+          !this.#maintenanceActionInFlight &&
+          this.#store.work()?.status !== "active"
+            ? this.#dailySupplies(room, observation)
+            : undefined;
+        if (job || stock) {
+          const origin = job ? this.#recorder?.id(job) : undefined;
+          const purpose = job
+            ? "Dashboard mission " + String(job.id)
+            : "生活物資の調達 ・ " + String(stock?.phase);
           const current = () => this.#isBodyDispatchAllowed(generation);
           let latest = observation;
-          if (this.#body.worksite && !job.urgent && !latest.window) {
+          if (this.#body.worksite && !job?.urgent && !latest.window) {
             const reaction = this.#defense.next(
               latest,
               this.#body.worksite(),
@@ -1634,71 +1834,76 @@ export class CompanionRuntime {
               return;
             }
           }
-          await room.run(
-            job,
-            observation,
-            async (op, phase, expected) => {
-              if (!current()) return null;
-              const aim =
-                (op.kind === "open_window" || op.kind === "use") &&
-                op.target.kind === "block"
-                  ? op.target.position
-                  : op.kind === "place" ||
-                      op.kind === "dig" ||
-                      op.kind === "sleep"
-                    ? op.position
-                    : null;
-              if (aim) {
-                const looked = await this.#executeLocalAction(
-                  {
-                    kind: "look",
-                    target: {
-                      x: aim.x + 0.5,
-                      y: aim.y + (op.kind === "place" ? 0 : 0.5),
-                      z: aim.z + 0.5,
-                    },
+          const execute: Execute = async (op, phase, expected) => {
+            if (!current()) return null;
+            const aim =
+              (op.kind === "open_window" || op.kind === "use") &&
+              op.target.kind === "block"
+                ? op.target.position
+                : op.kind === "place" ||
+                    op.kind === "dig" ||
+                    op.kind === "sleep"
+                  ? op.position
+                  : null;
+            if (aim) {
+              const looked = await this.#executeLocalAction(
+                {
+                  kind: "look",
+                  target: {
+                    x: aim.x + 0.5,
+                    y: aim.y + (op.kind === "place" ? 0 : 0.5),
+                    z: aim.z + 0.5,
                   },
-                  "Face the interaction site before checking visibility.",
-                  generation,
-                  "Inspect mission site",
-                  latest,
-                  undefined,
-                  this.#recorder?.id(job),
-                );
-                if (
-                  !current() ||
-                  !looked.confirmed ||
-                  looked.observation?.dimension !== job.dimension
-                )
-                  return null;
-                latest = looked.observation;
-              }
-              const checks =
-                op.kind === "dig" && expected
-                  ? {
-                      confirmDig: () =>
-                        room.matches(
-                          op.position,
-                          expected,
-                          observation.dimension,
-                        ),
-                    }
-                  : undefined;
-              const result = await this.#executeLocalAction(
-                op,
-                phase,
+                },
+                "Face the interaction site before checking visibility.",
                 generation,
-                "Dashboard mission " + String(job.id),
+                "Inspect mission site",
                 latest,
-                checks,
-                this.#recorder?.id(job),
+                undefined,
+                origin,
               );
-              if (!result.confirmed || !result.observation) return null;
-              latest = result.observation;
-              return latest;
-            },
-            current,
-          );
+              if (
+                !current() ||
+                !looked.confirmed ||
+                looked.observation?.dimension !== observation.dimension
+              )
+                return null;
+              latest = looked.observation;
+              if (
+                op.kind === "use" &&
+                expected &&
+                (!room.matches(aim, expected, observation.dimension) ||
+                  (expected !== "sweet_berry_bush" &&
+                    latest.self.equipment.hand?.name !== "bone_meal"))
+              )
+                return null;
+            }
+            const checks =
+              op.kind === "dig" && expected
+                ? {
+                    confirmDig: () =>
+                      room.matches(
+                        op.position,
+                        expected,
+                        observation.dimension,
+                      ),
+                  }
+                : undefined;
+            const result = await this.#executeLocalAction(
+              op,
+              phase,
+              generation,
+              purpose,
+              latest,
+              checks,
+              origin,
+            );
+            if (!result.confirmed || !result.observation) return null;
+            latest = result.observation;
+            return latest;
+          };
+          if (job) await room.run(job, observation, execute, current);
+          else if (stock) await room.supply(stock, execute, current);
           if (current())
             this.#setWakeTimer(
               240,
@@ -4155,15 +4360,38 @@ export class CompanionRuntime {
           event.type === "bot_respawn" ? "再出現" : "死亡",
           {},
         );
-        this.#room?.life(event.type === "bot_respawn" ? "再出現" : "死亡");
+        if (event.type !== "bot_death_cause_updated")
+          this.#room?.life(
+            event.type === "bot_respawn" ? "再出現" : "死亡",
+            event.type === "bot_death",
+          );
       } catch (error) {
         this.#logError(error, "Observed life event could not be persisted");
         return;
       }
     }
     if (!this.#started || this.#isStopped()) return;
+    if (
+      (event.type === "bot_death" ||
+        event.type === "bot_death_cause_updated") &&
+      /\.(?:trident|arrow)(?:\.|$)/u.test(event.cause?.causeKey ?? "")
+    )
+      this.#projectileUntil = Date.now() + 18000;
+    if (
+      event.type === "bot_respawn" &&
+      this.#body.worksite &&
+      (!this.#room || this.#room.mode === "auto")
+    ) {
+      this.#respawnAt = Date.now();
+      this.#escapeUntil = 0;
+      this.#failedExits = [];
+      if (!this.#pendingWake?.ownerMessage)
+        this.#fireWake({ reason: "Observe new life immediately for threats" });
+      return;
+    }
     if (event.type === "bot_damaged") {
       if (
+        (this.#escapingSince > 0 && Date.now() - this.#escapingSince < 1800) ||
         this.#waterRecoveryActive ||
         this.#activeBody?.operation.kind === "attack" ||
         this.#damageReflexPending ||
