@@ -1,3 +1,4 @@
+import { Prospect, type Walk } from "./prospect.js";
 import { heat, smelt, type Heat } from "./smelting.js";
 import { nearLoss, recovery, type Recovery } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -62,7 +63,7 @@ const categories = [
 interface Rest extends Step {
   bed: Point;
 }
-type Action = Step | Trip | Recovery | Rest | Heat;
+type Action = Step | Trip | Recovery | Rest | Heat | Walk;
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
   Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
@@ -84,6 +85,7 @@ function shortages(c: Context, v: View) {
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
   private after = 0;
+  private prospect = new Prospect();
   private beds = new Map<string, number>();
   private failures = new Map<string, number>();
   private previous = "";
@@ -603,6 +605,19 @@ export class Provisioner {
           return choose({ ...a, phase: "準備・" + name + " / " + a.phase });
       }
     }
+    if (
+      !s.smelting &&
+      !s.locks.includes("move_to") &&
+      (wantIron > 0 || needs.some((n) => n.items === food))
+    ) {
+      const walk = this.prospect.plan(
+        w,
+        c,
+        stores.base(),
+        (p) => unsafe(p) || offLimits(p, zones),
+      );
+      if (eligible(walk)) return choose(walk);
+    }
     this.steps = 0;
   }
   async run(
@@ -621,6 +636,7 @@ export class Provisioner {
     )
       return;
     this.steps++;
+    if ("survey" in a) this.prospect.dispatched(a);
     const op = a.op;
     const before = w.context();
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);

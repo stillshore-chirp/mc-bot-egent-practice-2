@@ -4,6 +4,7 @@ import { Survey } from "../../src/minecraft/survey.js";
 import { randomUUID } from "node:crypto";
 import { it, expect, afterEach, vi } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
+import { Prospect } from "../../src/control/prospect.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
@@ -912,6 +913,37 @@ it("leaves an occupied furnace untouched and checks a prior batch before withdra
   );
   expect(kinds).toEqual(["open_window", "window_close"]);
   expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
+});
+it("bounds a daylight resource search, evaluates each approach and returns to known storage", () => {
+  const { world } = setup();
+  const w = {
+    ...world,
+    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+    safeApproach: (p: Point) => p.x <= 0,
+  };
+  const c = world.context();
+  const trip = new Prospect();
+  const next = () => trip.plan(w, c, origin, () => false);
+  expect(trip.plan(w, c, undefined, () => false)).toBeUndefined();
+  expect(trip.plan(w, c, origin, () => true)).toBeUndefined();
+  expect(
+    trip.plan(w, { ...c, tick: 14000 }, origin, () => false),
+  ).toBeUndefined();
+  for (let i = 0; i < 3; i++) {
+    const a = next();
+    if (!a) throw Error("expected a bounded trip");
+    expect(a.returning).toBe(false);
+    expect(a.survey.x).toBeLessThanOrEqual(0);
+    expect(next()?.survey).toEqual(a.survey);
+    trip.dispatched(a);
+    c.position = a.survey;
+  }
+  const home = next();
+  if (!home) throw Error();
+  expect(home.survey).toEqual(origin);
+  expect(home.returning).toBe(true);
+  trip.dispatched(home);
+  expect(next()).toBeUndefined();
 });
 it("uses ripe food without destroying its source and avoids recent danger", () => {
   const { world, store, agent } = setup();

@@ -109,6 +109,9 @@ export class Stores {
     const entry = this.known.get(key(p));
     return entry && entry.expires > Date.now() ? entry.stock : undefined;
   }
+  base() {
+    return this.accessible.find((x) => this.read(x.position))?.position;
+  }
   inspect(c: Context) {
     const next = this.accessible.find((x) => !this.read(x.position));
     if (next) return this.trip(c, next);
