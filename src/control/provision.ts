@@ -154,7 +154,9 @@ export class Provisioner {
         c,
         undefined,
         (p) =>
-          !this.beds.has(key(p)) && !unsafe(p) && w.safeApproach?.(p) !== false,
+          !this.beds.has(key(p)) &&
+          !unsafe(p) &&
+          w.safeApproach?.(p, "rest") !== false,
       );
       if (
         eligible(plan) &&

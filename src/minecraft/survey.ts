@@ -150,7 +150,7 @@ export class Survey {
     return b.isRaining && b.thunderState > 0;
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
-  safeApproach(p: Point) {
+  safeApproach(p: Point, purpose: "travel" | "rest" = "travel") {
     const b = this.current(),
       a = b.entity.position;
     const dx = p.x - a.x,
@@ -167,12 +167,50 @@ export class Survey {
         0,
         Math.min(1, (x * dx + y * dy + z * dz) / (length || 1)),
       );
-      return (
-        Math.hypot(x - dx * t, y - dy * t, z - dz * t) <
-        (/^(skeleton|stray|drowned|pillager|bogged)$/u.test(e.name ?? "")
-          ? 16
-          : 8)
-      );
+      const reach = /^(skeleton|stray|drowned|pillager|bogged)$/u.test(
+        e.name ?? "",
+      )
+        ? 16
+        : 8;
+      if (Math.hypot(x - dx * t, y - dy * t, z - dz * t) >= reach) return false;
+      // A submerged or underground mob can be close to the *start* of
+      // every route. Only discount it for short trips to a bed, when
+      // a full block shields every sampled position and both endpoints.
+      if (
+        purpose !== "rest" ||
+        length > 64 ||
+        (e.position.y >= Math.min(a.y, p.y) - 6 &&
+          e.position.y <= Math.max(a.y, p.y) + 6)
+      )
+        return true;
+      const steps = Math.max(1, Math.ceil(Math.sqrt(length)));
+      const source = e.position.offset(0, e.height * 0.85, 0);
+      for (let i = 0; i <= steps; i++) {
+        const f = i / steps;
+        for (const h of [0.35, 1.62]) {
+          const point = a.offset((dx + 0.5) * f, dy * f + h, (dz + 0.5) * f);
+          const ray = point.minus(source);
+          if (
+            !b.world.raycast(
+              source,
+              ray.normalize(),
+              ray.norm() - 0.1,
+              (block) =>
+                block.shapes.some(
+                  ([x0, y0, z0, x1, y1, z1]) =>
+                    x0 === 0 &&
+                    y0 === 0 &&
+                    z0 === 0 &&
+                    x1 === 1 &&
+                    y1 === 1 &&
+                    z1 === 1,
+                ),
+            )
+          )
+            return true;
+        }
+      }
+      return false;
     });
   }
   beds() {
