@@ -17,7 +17,6 @@ export const watchStyle = `
 #dashboard.past #bar button,#dashboard.past #desk,#dashboard.past #tray,#dashboard.past>.overview,#dashboard.past>.grid,#dashboard.past #panels>.widget:not(.historic),#dashboard.past .liveOnly{display:none!important}
 #dashboard.past #panels .historic:not([hidden]){border-color:#896d44}
 #dashboard.past .filmHint{color:#ffce8d}
-#dashboard.past #inspectPanel{grid-column:span 2}
 #dashboard.past #inspectPanel,#dashboard.past #watchStats,#dashboard.past #chronicle{order:1}
 #dashboard.past #film button#returnLive{background:#193f38;color:#82ebcd}
 #dashboard.past #panels{margin-top:8px}
@@ -62,7 +61,7 @@ export const watchStyle = `
 #dashboard.detached #panels{display:block}
 #dashboard.detached #panels>.widget:not(.popped),#dashboard.detached>.grid,#dashboard.detached>.overview,#dashboard.detached #desk,#dashboard.detached #guide,#dashboard.detached #bar,#dashboard.detached .panelHead button{display:none!important}
 #dashboard.detached #panels>.popped{height:calc(100vh - 150px)!important;min-height:290px}
-@media(max-width:590px){#dashboard.past #inspectPanel{grid-column:auto}#desk .modeLabel,#film .caption{display:none}}
+@media(max-width:590px){#desk .modeLabel,#film .caption{display:none}}
 `;
 export const cameraSettings = `
 <label>画質<select id="resolution"><option value=".6">省電力</option><option value="1" selected>標準</option><option value="1.5">精細</option></select></label>

@@ -4,6 +4,7 @@ import {
   cameraSettings,
   layerButton,
 } from "./observatory.js";
+import { widthTracks } from "./panel-width.js";
 export const consoleStyle = `
 :root{--ink:#dce9eb;--sea:#52dec4;--line:#2d3c44;--quiet:#96adb7;--body:#0a1015;--surface:#111a21}
 body{background:var(--body);color:var(--ink);font-size:13px}
@@ -29,12 +30,23 @@ button.emergency{background:#491f26;color:#ffc9c6;border-color:#a84a51;font-weig
 #bar b,#console strong,.accent{color:var(--sea)}
 #bar .warn,.warn{color:#ffbd70}
 #console .danger{color:#ff8f86}
-#panels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:stretch;grid-auto-flow:dense}
+#panels{--gutter:10px;--column:${widthTracks / 4};display:grid;grid-template-columns:repeat(${widthTracks},minmax(0,1fr));row-gap:var(--gutter);margin-inline:calc(var(--gutter)/-2);align-items:stretch;grid-auto-flow:dense}
+#panels.sizing{user-select:none}
+#panels.sizing,#panels.atGrip{cursor:ew-resize}
+.widget{cursor:auto;position:relative;margin-inline:calc(var(--gutter)/2);--preset:var(--column);grid-column:span max(var(--min-span,1),var(--panel-span,var(--preset)))}
+.widthGrip{position:absolute;right:0;top:0;bottom:17px;width:8px;z-index:2;cursor:ew-resize;touch-action:none;user-select:none}
+.widthGrip:before{content:"";position:absolute;right:1px;top:calc(50% - 17px);height:34px;width:5px;border-radius:4px;background:#63828c}
+.widthGrip:hover:before,.widthGrip:focus-visible:before,.widthGrip.moving:before{background:var(--sea);box-shadow:0 0 0 2px #153f3a}
+.widthGrip:hover,.widthGrip:focus-visible,.widthGrip.moving{background:#52dec41c;outline:none}
+.widthGrip.moving:after,.widthGrip:focus-visible:after{content:attr(data-width);position:absolute;right:12px;top:46px;white-space:nowrap;padding:5px 9px;border-radius:5px;background:var(--sea);color:#08211c;font:bold 13px monospace;pointer-events:none}
+.widget:has(>.widthGrip.moving){border-color:var(--sea)}
+@media(pointer:coarse){.widthGrip{width:18px}.widthGrip:before{width:6px;right:3px}}
 .widget{border:1px solid var(--line);background:var(--surface);border-radius:10px;min-width:0;display:flex;flex-direction:column;height:362px;overflow:auto;resize:vertical;min-height:155px}
-.widget.wide{grid-column:span 2}
-.widget.full{grid-column:1/-1}
+.widget.wide{--preset:calc(2*var(--column))}
+.widget.full{--preset:${widthTracks}}
 .widget.tall{height:476px}
 .panelHead{height:40px;flex-shrink:0;gap:8px;border-bottom:1px solid var(--line);background:#152029;padding:0 10px;cursor:grab;font-weight:650;flex-wrap:nowrap}
+.panelHead>div:first-of-type{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .panelHead span{font:11px ui-monospace,monospace;letter-spacing:.06em;color:var(--sea)}
 .panelHead button{border:0;background:none;padding:1px 4px;color:var(--quiet);font:15px system-ui;min-height:22px}
 .spacer{flex:1}
@@ -69,9 +81,9 @@ button.emergency{background:#491f26;color:#ffc9c6;border-color:#a84a51;font-weig
 #console .pills button{font-size:12px;min-height:25px;padding:3px 7px}
 #console [data-move]{font-size:15px;min-width:32px}
 .card{border-radius:10px}
-@media(max-width:1300px){#panels{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:940px){#panels{grid-template-columns:repeat(2,minmax(0,1fr))}header,main{width:calc(100% - 18px)}.widget.tall{height:420px}}
-@media(max-width:590px){#panels{grid-template-columns:1fr}.widget.wide{grid-column:auto}#bar{position:static}.subtitle{display:none}}
+@media(max-width:1300px){#panels{--column:${widthTracks / 3}}}
+@media(max-width:940px){#panels{--column:${widthTracks / 2}}header,main{width:calc(100% - 18px)}.widget.tall{height:420px}}
+@media(max-width:590px){#panels{grid-template-columns:1fr}.widget{grid-column:auto}.widthGrip,.widthPreset,.widthHelp{display:none}#bar{position:static}.subtitle{display:none}}
 `;
 export const consoleMarkup = `
 <div id="console">
@@ -81,6 +93,7 @@ export const consoleMarkup = `
   <button id="pause" data-control>一時停止</button><button class="emergency" id="stop" data-control>■ 永続停止</button>
  </div>
  <div id="tray" hidden>
+  <div class="muted widthHelp">右端をドラッグして幅を調整 ・ ダブルクリックでその行の幅を戻す ・ 見出しをドラッグして並べ替え</div>
   <div id="widgets" class="line"></div>
   <div class="line">
    <label>半径<select id="radius"><option>16</option><option selected>32</option><option>48</option><option>64</option></select></label>

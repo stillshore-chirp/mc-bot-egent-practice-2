@@ -6,6 +6,7 @@ import { Recorder } from "../../src/dashboard/recorder.js";
 
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { verifyPanelWidths } from "./room-layout.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
 import { createDashboardSnapshot } from "../../src/app/application.js";
@@ -314,6 +315,7 @@ export async function verifyRoom(
       e.detached =
         (await other.locator(".camFeed:visible").count()) === 1 &&
         !(await other.isVisible("#takeover")) &&
+        !(await other.isVisible("#eyeCam .widthGrip")) &&
         (await page.inputValue("#eyeCam select")) === "eye";
       if (!e.detached) throw Error();
     } finally {
@@ -340,6 +342,9 @@ export async function verifyRoom(
     );
     await page.setViewportSize({ width: 1520, height: 1020 });
     if (!e.narrow) throw Error();
+    e.stage = "panel-width";
+    await verifyPanelWidths(page);
+    await page.waitForSelector("#mainCam .viewport canvas:first-child:visible");
     await page.click("#scene .panelHead button:last-child");
     await delay(300);
     const tiles = e.tiles;
