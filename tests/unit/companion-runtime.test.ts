@@ -4354,6 +4354,41 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(0);
   });
 
+  it("remembers pickup damage across respawns and restarts without blocking distant drops or waiting indefinitely", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const first = new FakeBody(store);
+    first.observation = makeObservation({
+      entities: [droppedItemEntity(8, 2)],
+    });
+    first.executeHandler = async (op, _, b) =>
+      b.result(op, "hurt", "interrupted", makeObservation({ health: 0 }));
+    const a = createRuntime(store, first, new FakeAgent([emptyDecision()]));
+    await a.start();
+    await eventuallyWithFakeTimers(() => first.results.length > 0);
+    await a.shutdown();
+    const check = async () => {
+      const body = new FakeBody(store);
+      body.observation = makeObservation({
+        nearbyDroppedItems: makeNearbyDroppedItems([
+          droppedItemEntity(91, 2),
+          droppedItemEntity(92, 22),
+        ]),
+      });
+      const runtime = createRuntime(
+        store,
+        body,
+        new FakeAgent([emptyDecision()]),
+      );
+      await runtime.start();
+      await eventuallyWithFakeTimers(() => body.executed.length > 0);
+      await runtime.shutdown();
+      return body.executed[0];
+    };
+    expect(await check()).toEqual({ kind: "collect_item", entityId: 92 });
+    await vi.advanceTimersByTimeAsync(301000);
+    expect(await check()).toEqual({ kind: "collect_item", entityId: 91 });
+  });
   it("gives a damage reflex priority over an automatic pickup", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);

@@ -103,6 +103,7 @@ const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
 );
 const damageReflexAttackRange = 3.2;
 const waterRiskObservationCooldownMs = 1_000;
+const unsafePickupDuration = 5 * 60_000;
 const waterRecoveryDryMinimumIntervalMs = 2_000;
 const waterRecoveryDryMaximumAgeMs = 10_000;
 const damageReflexPlanPurpose =
@@ -300,6 +301,13 @@ export class CompanionRuntime {
   #damagedCollectionCandidate: DamagedCollectionCandidate | undefined;
   #damageReflexContext: DamageReflexContext | undefined;
   #equipmentUpkeepQueued = false;
+  #unsafePickups: {
+    dimension: string;
+    x: number;
+    y: number;
+    z: number;
+    until: number;
+  }[] = [];
   #automaticPickupSuppressed = new Map<string, true>();
   #foodPickupSuppressed = new Set<string>();
   #foodPickupSuppressedAtFood: number | undefined;
@@ -404,6 +412,15 @@ export class CompanionRuntime {
   public async start(): Promise<void> {
     if (!this.#activate()) return;
     if (this.#isStopped()) return;
+    // New item entity IDs are assigned after death. Restore recent damage
+    // sites as well as re-observing the items before autonomous pickup.
+    const now = Date.now();
+    for (const record of this.#store.readOutcomeHistory({
+      from: new Date(now - unsafePickupDuration).toISOString(),
+      to: new Date(now + 1).toISOString(),
+      limit: 200,
+    }).records)
+      this.#notePickupRisk(record, false);
     this.#armMaintenanceTimer();
     const recoveredReply = this.#recoverableReplyAfterRestart();
     if (recoveredReply !== null) {
@@ -1143,6 +1160,53 @@ export class CompanionRuntime {
     this.#maintenanceTimer = undefined;
   }
 
+  #notePickupRisk(outcome: CompanionOutcomeInput | null, announce = true) {
+    if (outcome?.operation.kind !== "collect_item" || !outcome.bodyEvidence)
+      return;
+    const { before, after } = outcome.bodyEvidence;
+    if (
+      before.health === null ||
+      after.health === null ||
+      after.health >= before.health ||
+      !after.position ||
+      !after.dimension ||
+      after.dimension !== before.dimension
+    )
+      return;
+    const now = Date.now();
+    const until =
+      Date.parse(outcome.observedAt ?? new Date(now).toISOString()) +
+      unsafePickupDuration;
+    if (!Number.isFinite(until) || until <= now) return;
+    const p = after.position;
+    this.#unsafePickups = this.#unsafePickups.filter((z) => z.until > now);
+    const nearby = this.#unsafePickups.find(
+      (z) =>
+        z.dimension === after.dimension &&
+        Math.hypot(z.x - p.x, z.y - p.y, z.z - p.z) < 5,
+    );
+    if (nearby) {
+      nearby.until = Math.max(nearby.until, until);
+      return;
+    }
+    this.#unsafePickups.push({ ...p, dimension: after.dimension, until });
+    this.#unsafePickups.sort((a, b) => b.until - a.until).splice(12);
+    if (announce)
+      this.#room?.life(
+        "落とし物の回収中に被害を確認。付近の自動回収を5分間見合わせます",
+      );
+  }
+
+  #avoidPickup(entity: BodyVisibleEntity, dimension: string) {
+    const p = entity.position;
+    return this.#unsafePickups.some(
+      (z) =>
+        z.dimension === dimension &&
+        z.until > Date.now() &&
+        Math.hypot(p.x - z.x, p.y - z.y, p.z - z.z) <= 16,
+    );
+  }
+
   #refreshAutomaticPickupSuppressions(
     observation: PlayerBodyObservation,
   ): void {
@@ -1774,6 +1838,7 @@ export class CompanionRuntime {
             (entity) =>
               entity.droppedItem !== undefined &&
               entity.droppedItem.name !== "rotten_flesh" &&
+              !this.#avoidPickup(entity, observation.dimension) &&
               Number.isFinite(entity.distance) &&
               entity.distance <= automaticPickupRange,
           )
@@ -2558,6 +2623,7 @@ export class CompanionRuntime {
         observation.perception.nearbyDroppedItems?.maxDistance ??
         observation.perception.maxDistance;
       const eligibleFoodDrop = (entity: BodyVisibleEntity): boolean =>
+        !this.#avoidPickup(entity, observation.dimension) &&
         entity.droppedItem !== undefined &&
         entity.droppedItem.count > 0 &&
         this.#isRoutineFood(entity.droppedItem.name) &&
@@ -3123,6 +3189,11 @@ export class CompanionRuntime {
           )
             return false;
           for (const candidate of candidates) {
+            if (
+              !explicit &&
+              this.#avoidPickup(candidate, observation.dimension)
+            )
+              continue;
             const item = candidate.droppedItem;
             if (item === undefined) continue;
             const targetKey = automaticPickupFingerprint(
@@ -3721,6 +3792,8 @@ export class CompanionRuntime {
           activeOperation.preActionObservation,
         ),
       );
+      if (operation.kind === "collect_item")
+        this.#notePickupRisk(updated.lastOutcome);
     } catch (error) {
       this.#outcomePersistenceBlocked = true;
       if (this.#isCurrent(generation)) this.#ownerFollowRequested = false;
@@ -3916,6 +3989,7 @@ export class CompanionRuntime {
       let updated: CompanionSnapshot;
       try {
         updated = this.#store.recordOutcome(outcome);
+        this.#notePickupRisk(outcome);
         trace = this.#recorder?.result(
           operation.kind,
           outcome.status,
