@@ -8,6 +8,12 @@ export async function verifyRoomViews(
   rcon: LocalRcon,
   path?: string,
 ) {
+  const disclosure = page.locator("body > header .independent");
+  assert.ok(await disclosure.isVisible());
+  assert.match(
+    await disclosure.innerText(),
+    /Minecraftの非公式.*Mojang・Microsoft/u,
+  );
   assert.equal(await page.inputValue("#horizon"), "66");
   assert.equal(await page.inputValue("#radius"), "96");
   assert.equal(await page.inputValue("#npcLanguage"), "auto");

@@ -1,5 +1,9 @@
 # mc-bot-egent-practice-2
 
+> **Minecraftの非公式ツールです。Mojang・Microsoftの承認や提携はありません。** 制作・運営責任は mc-bot-egent-practice-2 プロジェクトにあります。
+>
+> NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
 Minecraft Java Edition の世界で暮らし続ける、一人の日本語AIコンパニオンです。人格、ownerとの関係、共有経験、目標、記憶をSQLiteへ保存し、Minecraft上の状態を観測して次の判断を行います。
 
 ## ブラウザで見守る、指示する
