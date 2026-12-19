@@ -265,7 +265,11 @@ export function farmStep(
       delay: 8000,
     };
   }
-  if (i.finish === "mature") return { done: true, phase: "全株の成熟を確認" };
+  if (i.finish === "mature") {
+    f.ageSum = ageSum;
+    f.unchanged = 0;
+    return { done: true, phase: "全株の成熟を確認" };
+  }
   if (f.stage !== "store") f.stage = "harvest";
   for (const [n, p] of f.plots.entries()) {
     if (f.harvested.includes(n)) continue;

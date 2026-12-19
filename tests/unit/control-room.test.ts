@@ -597,6 +597,8 @@ it("keeps growth pending across restarts, releases the body, verifies actual age
   j.next = 0;
   await restored.run(j, view, exec, () => true);
   expect(j.status).toBe("done");
+  expect(j.field?.ageSum).toBe(7);
+  expect(roomSchema.parse(store.readRoom()).jobs[0]?.field?.ageSum).toBe(7);
   expect(exec).not.toHaveBeenCalled();
   const s = setup();
   s.blocks.set(key(plot), "dirt");
