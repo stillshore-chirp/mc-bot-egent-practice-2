@@ -85,6 +85,31 @@ it("reconstructs old slabs independently, bounds retention and marks missing sam
   small.close();
   expect(small.read("?at=0")).toEqual({ empty: true });
 });
+it("shares the enlarged terrain index until the last frame referring to it expires", () => {
+  const s = fixture();
+  const expanded = {
+    live: s.live,
+    volume: () => {
+      const tile = s.volume()[0];
+      if (!tile) throw Error("missing tile");
+      return Array.from({ length: 196 }, (_, i) => ({ ...tile, x: 8 * i }));
+    },
+  };
+  const r = new Recorder([], 60000);
+  for (let i = 1; i <= 10; i++) {
+    s.tick(i * 1000);
+    r.capture(expanded, () => ({}));
+  }
+  expect(r.read("?at=0")).toMatchObject({ first: 1000, last: 10000 });
+  for (let i = 11; i <= 16; i++) {
+    s.tick(i * 1000, (i % 2) + 1);
+    r.capture(expanded, () => ({}));
+  }
+  const current = r.read("?at=0");
+  expect(current).toMatchObject({ last: 16000 });
+  expect(JSON.stringify(current)).toContain("stone");
+  expect(JSON.stringify(current)).not.toContain("grass_block");
+});
 it("follows explicit parents only and filters sensitive fields before retention", () => {
   const r = new Recorder(["synthetic-private"]);
   const a = r.event("LLM", "入力", {

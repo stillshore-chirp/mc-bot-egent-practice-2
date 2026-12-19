@@ -217,16 +217,28 @@ export class Recorder {
           return key;
         });
       }
-      for (const k of map) {
-        const row = this.slices.get(k);
-        if (row) row.refs++;
+      // Consecutive frames often share every slab, even after resampling.
+      // Retain one index and one set of slice references per such run.
+      if (
+        last &&
+        map !== last.map &&
+        map.length === last.map.length &&
+        map.every((key, i) => key === last.map[i])
+      )
+        map = last.map;
+      if (map !== last?.map) {
+        this.bytes += map.length * 32;
+        for (const k of map) {
+          const row = this.slices.get(k);
+          if (row) row.refs++;
+        }
       }
       const frame = {
         at,
         eventLimit: this.next,
         data,
         map,
-        rev: hash(map.join()),
+        rev: map === last?.map ? last.rev : hash(map.join()),
         terrainAt,
         gap,
         stats: [
@@ -245,7 +257,7 @@ export class Recorder {
         ],
       };
       this.frames.push(frame);
-      this.bytes += data.length + 128 + map.length * 32;
+      this.bytes += data.length + 128;
       if (!gap && prev.health > view.health)
         this.event("世界", view.health <= 0 ? "死亡" : "被弾", {
           before: prev.health,
@@ -259,7 +271,9 @@ export class Recorder {
       ) {
         const old = this.frames.shift();
         if (!old) break;
-        this.bytes -= old.data.length + 128 + old.map.length * 32;
+        this.bytes -= old.data.length + 128;
+        if (old.map === this.frames[0]?.map) continue;
+        this.bytes -= old.map.length * 32;
         for (const k of old.map) {
           const row = this.slices.get(k);
           if (row && --row.refs === 0) {

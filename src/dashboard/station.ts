@@ -121,6 +121,7 @@ const observedCameras = new IntersectionObserver((entries) => {
     }
   }
 });
+const maxZoom = 6;
 function makeCamera(panel) {
   const select = panel.querySelector(".cameraMode"),
     [base, overlay] = panel.querySelectorAll("canvas"),
@@ -147,7 +148,7 @@ function makeCamera(panel) {
       for (const [prop, lo, hi] of [
         ["turn", -7, 7],
         ["tilt", -0.95, 1],
-        ["zoom", 0.35, 2],
+        ["zoom", 0.35, maxZoom],
       ])
         if (Number.isFinite(saved[prop]))
           cam[prop] = clamp(saved[prop], lo, hi);
@@ -252,10 +253,11 @@ function makeCamera(panel) {
     )
       return hint("地形の再取得を待っています");
     selectCell(b, false);
+    if (b.stride > 1) hint("遠景の代表地点を選択 ・ " + fmt(b));
   };
   overlay.onwheel = (e) => {
     e.preventDefault();
-    cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.001), 0.35, 2);
+    cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.001), 0.35, maxZoom);
     sync();
   };
   new ResizeObserver(() => (cam.dirty = true)).observe(overlay);
@@ -495,7 +497,7 @@ function drawStation(now) {
       c.base.height,
       val("horizon"),
     ]);
-    const mesh = world3.mesh(pose.cut);
+    const mesh = world3.mesh(pose.cut, Number(val("horizon")),pose.anchor);
     if (
       c.lastMesh !== mesh ||
       c.actorKey !== actorKey ||
@@ -515,7 +517,8 @@ function drawStation(now) {
     annotate(c, v, currentRecord, w, h);
     c.panel.querySelector(".camReadout").textContent =
       (pose.cut === Infinity ? "" : "断面 Y" + pose.cut + " · ") +
-      (world3.coverage < 25 ? "一部未読込 · " : "") +
+      (world3.coverage < 676 ? "一部未読込 · " : "") +
+      (c.zoom !== 1 ? c.zoom.toFixed(1) + "× · " : "") +
       (action || v.equipment[0] || "空手") +
       "  " +
       (c.soft ? "CPU" : "3D");

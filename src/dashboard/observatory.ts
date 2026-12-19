@@ -65,7 +65,7 @@ export const watchStyle = `
 `;
 export const cameraSettings = `
 <label>画質<select id="resolution"><option value=".6">省電力</option><option value="1" selected>標準</option><option value="1.5">精細</option></select></label>
-<label>3D距離<select id="horizon"><option>10</option><option>16</option><option selected>22</option><option>30</option></select></label>
+<label>3D距離<select id="horizon"><option>30</option><option>48</option><option selected>66</option><option>90</option></select></label>
 <label>地形の確認<select id="worldRate"><option value="2">2秒</option><option value="1" selected>1秒</option><option value=".5">0.5秒</option></select></label>
 `;
 export const layerButton =

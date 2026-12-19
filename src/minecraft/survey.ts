@@ -169,61 +169,76 @@ export class Survey {
       height: number;
     };
     const p = new Vec3(0, 0, 0);
-    const parts = [];
     const geometry = new Map<number, ReturnType<typeof displayBoxes>>();
     const base = Math.floor(center.y / 4) * 4 - 6;
-    for (let dx = -2; dx <= 2; dx++)
-      for (let dz = -2; dz <= 2; dz++) {
-        const x = (Math.floor(center.x / 8) + dx) * 8,
-          z = (Math.floor(center.z / 8) + dz) * 8;
-        p.set(x, base, z);
-        const column = b.world.getColumnAt(p) as unknown as
-          { getBlockStateId(p: Vec3): number } | undefined;
-        if (!column) continue;
-        const palette: (string | null)[] = [null, "air"];
-        const ids = new Map<number, number>();
-        const models: Record<
-          number,
-          {
-            layer: number;
-            boxes?: NonNullable<ReturnType<typeof displayBoxes>>;
-          }
-        > = {};
-        const data = new Uint16Array(8 * 8 * 18);
-        let offset = 0;
-        for (let y = base; y < base + 18; y++)
-          for (let i = 0; i < 8; i++)
-            for (let j = 0; j < 8; j++) {
-              if (y >= minY && y < minY + height) {
-                p.set((x & 15) + i, y, (z & 15) + j);
-                const stateId = column.getBlockStateId(p);
-                let id = ids.get(stateId);
-                if (id === undefined) {
-                  const n = b.registry.blocksByStateId[stateId]?.name;
-                  id = !n ? 0 : isAir(n) ? 1 : palette.push(n) - 1;
-                  if (n && id > 1) {
-                    if (!geometry.has(stateId))
-                      geometry.set(stateId, displayBoxes(b.registry, stateId));
-                    const boxes = geometry.get(stateId);
-                    models[id] = {
-                      layer: layerOf(n),
-                      ...(boxes ? { boxes } : {}),
-                    };
-                  }
-                  ids.set(stateId, id);
+    // Keep full state geometry nearby. Sample distant chunks at fixed world
+    // coordinates so walking inside a chunk doesn't invalidate the replay cache.
+    const sample = (x: number, z: number, stride: number) => {
+      const width = stride === 1 ? 8 : 16;
+      p.set(x, base, z);
+      const column = b.world.getColumnAt(p) as unknown as
+        { getBlockStateId(p: Vec3): number } | undefined;
+      if (!column) return;
+      const palette: (string | null)[] = [null, "air"];
+      const ids = new Map<number, number>();
+      const models: Record<
+        number,
+        {
+          layer: number;
+          boxes?: NonNullable<ReturnType<typeof displayBoxes>>;
+        }
+      > = {};
+      const data = new Uint16Array((width / stride) ** 2 * 18);
+      let offset = 0;
+      for (let y = base; y < base + 18; y++)
+        for (let i = 0; i < width; i += stride)
+          for (let j = 0; j < width; j += stride) {
+            if (y >= minY && y < minY + height) {
+              p.set((x & 15) + i, y, (z & 15) + j);
+              const stateId = column.getBlockStateId(p);
+              let id = ids.get(stateId);
+              if (id === undefined) {
+                const n = b.registry.blocksByStateId[stateId]?.name;
+                id = !n ? 0 : isAir(n) ? 1 : palette.push(n) - 1;
+                if (n && id > 1) {
+                  if (stride === 1 && !geometry.has(stateId))
+                    geometry.set(stateId, displayBoxes(b.registry, stateId));
+                  const boxes =
+                    stride === 1 ? geometry.get(stateId) : undefined;
+                  models[id] = {
+                    layer: layerOf(n),
+                    ...(boxes ? { boxes } : {}),
+                  };
                 }
-                data[offset] = id;
+                ids.set(stateId, id);
               }
-              offset++;
+              data[offset] = id;
             }
-        parts.push({
-          x,
-          y: base,
-          z,
-          palette,
-          models,
-          data: Buffer.from(data.buffer).toString("base64"),
-        });
+            offset++;
+          }
+      return {
+        x,
+        y: base,
+        z,
+        stride,
+        palette,
+        models,
+        data: Buffer.from(data.buffer).toString("base64"),
+      };
+    };
+    const parts: NonNullable<ReturnType<typeof sample>>[] = [];
+    const add = (x: number, z: number, stride: number) => {
+      const slab = sample(x, z, stride);
+      if (slab) parts.push(slab);
+    };
+    for (let dx = -6; dx <= 6; dx++)
+      for (let dz = -6; dz <= 6; dz++) {
+        const x = (Math.floor(center.x / 16) + dx) * 16,
+          z = (Math.floor(center.z / 16) + dz) * 16,
+          ring = Math.max(Math.abs(dx), Math.abs(dz));
+        if (ring <= 1) {
+          for (const i of [0, 8]) for (const j of [0, 8]) add(x + i, z + j, 1);
+        } else add(x, z, ring <= 3 ? 2 : 4);
       }
     return parts;
   }
@@ -236,7 +251,7 @@ export class Survey {
     const { x, z, cut, rev } = parsed.data;
     const b = this.current(),
       origin = b.entity.position.floored();
-    if (Math.max(Math.abs(x + 8 - origin.x), Math.abs(z + 8 - origin.z)) > 80)
+    if (Math.max(Math.abs(x + 8 - origin.x), Math.abs(z + 8 - origin.z)) > 200)
       return null;
     // Mineflayer's game plugin exposes modern dimension bounds at login.
     const { minY, height } = b.game as typeof b.game & {

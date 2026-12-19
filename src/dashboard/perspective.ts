@@ -20,34 +20,38 @@ function blockScene(parts) {
   const cells = new Map(),
     blocks = [],
     meshes = new Map();
-  const key = (x, y, z) => (x & 63) * 4096 + (y & 63) * 64 + (z & 63);
+  // The sampled window spans 208 blocks. Verify absolute coordinates too,
+  // so a ray beyond the window can never wrap onto a recorded block.
+  const key = (x, y, z) => (x & 255) * 16384 + (y & 63) * 256 + (z & 255);
+  const strides = new Map();
   const at = (x, y, z) => {
-    const b = cells.get(key(Math.floor(x), Math.floor(y), Math.floor(z)));
-    return b &&
-      b.x === Math.floor(x) &&
-      b.y === Math.floor(y) &&
-      b.z === Math.floor(z)
-      ? b
-      : null;
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    const stride = strides.get(key(x >> 4, 0, z >> 4)) || 1;
+    x &= -stride; z &= -stride;
+    const b = cells.get(key(x, y, z));
+    return b && b.x === x && b.y === y && b.z === z ? b : null;
   };
   for (const slab of parts) {
     const bytes = atob(slab.data);
+    const stride = slab.stride || 1, side = stride === 1 ? 8 : 16 / stride;
+    strides.set(key(slab.x >> 4, 0, slab.z >> 4), stride);
     const tiles = slab.palette.map((name) => (name ? pattern(name) : 0));
     for (let n = 0; n < bytes.length; n += 2) {
       const id = bytes.charCodeAt(n) + 256 * bytes.charCodeAt(n + 1);
       const name = slab.palette[id];
       if (!name || name === "air") continue;
       const i = n / 2,
-        x = slab.x + ((i >> 3) & 7),
-        y = slab.y + (i >> 6),
-        z = slab.z + (i & 7);
+        x = slab.x + (Math.floor(i / side) % side) * stride,
+        y = slab.y + Math.floor(i / (side * side)),
+        z = slab.z + (i % side) * stride;
       const model = slab.models?.[id];
       const block = {
         x,
         y,
         z,
         name,
-        tile: tiles[id],
+        stride,
+        tile: stride === 1 ? tiles[id] : 0,
         layer: model?.layer ?? layerModes.length - 1,
         boxes: model?.boxes,
       };
@@ -55,15 +59,17 @@ function blockScene(parts) {
       blocks.push(block);
     }
   }
-  function mesh(cut) {
-    const id = cut + "/" + layerModes;
+  function mesh(cut, range = Infinity, anchor = [0,0,0]) {
+    // Cull once per focus chunk, not for every camera movement.
+    const cx=Math.floor(anchor[0]/16)*16+8, cz=Math.floor(anchor[2]/16)*16+8;
+    const id = [cut, layerModes, range,cx,cz].join("/");
     if (meshes.has(id)) return meshes.get(id);
     const solid = [],
       faded = [];
     for (const b of blocks) {
-      const { x, y, z, name, boxes } = b;
+      const { x, y, z, name, boxes, stride } = b;
       const mode = layerModes[b.layer];
-      if (y > cut || mode === "2") continue;
+      if (y > cut || mode === "2" || Math.abs(x-cx)>range+12 || Math.abs(z-cz)>range+12) continue;
       const output = mode === "1" ? faded : solid;
       let color, shadeTop;
       for (const [a, l, c, A, L, C] of boxes || unitCube) {
@@ -80,10 +86,10 @@ function blockScene(parts) {
                 ? C === 16
                 : c === 0;
           if (boundary) {
-            const near = at(x + nx, y + ny, z + nz);
+            const near = at(x + (nx > 0 ? stride : nx), y + ny, z + (nz > 0 ? stride : nz));
             if (
               near &&
-              near.y <= cut &&
+              near.y <= cut && near.stride >= stride &&
               !near.boxes &&
               layerModes[near.layer] === mode &&
               !(near.name === "water" && name !== "water")
@@ -91,7 +97,7 @@ function blockScene(parts) {
               continue;
           }
           color ??= shade(name, x, y, z);
-          const tile =
+          const tile = stride > 1 ? 0 :
             ny === 0 && name === "grass_block"
               ? grain.bank
               : ny && name.endsWith("_log")
@@ -117,12 +123,12 @@ function blockScene(parts) {
           }
           face(
             output,
-            x + (a + A) / 32,
+            x + stride * (a + A) / 32,
             y + (l + L) / 32,
-            z + (c + C) / 32,
-            (A - a) / 32,
+            z + stride * (c + C) / 32,
+            stride * (A - a) / 32,
             (L - l) / 32,
-            (C - c) / 32,
+            stride * (C - c) / 32,
             nx,
             ny,
             nz,
@@ -134,7 +140,7 @@ function blockScene(parts) {
         }
       }
     }
-    if (meshes.size >= 2) meshes.delete(meshes.keys().next().value);
+    if (meshes.size >= 3) meshes.delete(meshes.keys().next().value);
     const buffer = {
       solid: new Float32Array(solid),
       faded: new Float32Array(faded),
@@ -145,7 +151,7 @@ function blockScene(parts) {
   return {
     mesh,
     at,
-    coverage: parts.length,
+    coverage: parts.reduce((n,p) => n + (p.stride > 1 ? 4 : 1),0),
     features: blocks.filter((b) =>
       /chest|_ore$|barrel|furnace|table|magma|lava|cactus|fire$/.test(b.name),
     ),
@@ -417,6 +423,7 @@ function cameraPose(cam, v, world, aspect) {
     mode,
     first: first || (follow && distance < 0.7),
     eye,
+    anchor: target,
     right,
     above,
     forward,
@@ -428,18 +435,19 @@ function cameraPose(cam, v, world, aspect) {
 }
 const vertexSource = [
   "attribute vec3 xyz, color;attribute vec2 uv;",
-  "uniform vec3 eye,right,above,forward; uniform float aspect,focal,ortho,range;",
+  "uniform vec3 eye,right,above,forward,anchor; uniform float aspect,focal,ortho,range;",
   "varying mediump vec3 rgb;varying mediump vec2 edge;varying mediump vec2 fade;",
   "void main(){vec3 d=xyz-eye;float z=dot(d,forward);vec2 v=vec2(dot(d,right)/aspect,dot(d,above));",
   "float w=ortho>0.?1.:z; vec2 xy=ortho>0.?v/ortho:v*focal;",
-  "gl_Position=vec4(xy,ortho>0.?z/55.-1.:1.002*z-.12,w);",
-  "float dist=length(d);fade=ortho>0.?vec2(0.,.58):vec2(smoothstep(range*.62,range,dist),smoothstep(11.,22.,dist));",
+  "gl_Position=vec4(xy,ortho>0.?z/160.-1.:1.0005*z-.12,w);",
+  "float dist=length(xyz-anchor);fade=vec2(smoothstep(range*.78,range,dist),ortho>0. ? .58 : smoothstep(11.,22.,dist));",
   "rgb=color;edge=uv;}",
 ].join("\n");
 const fragmentSource = [
   "precision mediump float; varying mediump vec3 rgb;varying mediump vec2 edge;varying mediump vec2 fade;",
   "uniform vec3 sky;uniform float opacity; uniform sampler2D pixels;",
   "void main(){",
+  "if(fade.x>=1.)discard;",
   "vec3 c=rgb*mix(texture2D(pixels,edge).rgb*1.9921875,vec3(1.),fade.y);",
   "gl_FragColor=vec4(mix(c,sky,fade.x),opacity);}",
 ].join("\n");
@@ -503,6 +511,7 @@ function gpu(canvas) {
   const uniforms = Object.fromEntries(
     [
       "eye",
+      "anchor",
       "right",
       "above",
       "forward",
@@ -546,7 +555,7 @@ function gpu(canvas) {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(...sky, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    for (const key of ["eye", "right", "above", "forward"])
+    for (const key of ["eye", "anchor", "right", "above", "forward"])
       gl.uniform3fv(uniforms[key], pose[key]);
     gl.uniform3fv(uniforms.sky, sky);
     for (const key of ["aspect", "focal", "ortho"])
@@ -596,6 +605,8 @@ function software(canvas) {
     const faces = [];
     for (const a of [terrain.solid, terrain.faded, actor])
       for (let i = 0; i < a.length; i += 32) {
+        const origin = pose.anchor || pose.eye;
+        if ((a[i]-origin[0])**2 + (a[i+1]-origin[1])**2 + (a[i+2]-origin[2])**2 > (range+4)**2) continue;
         const v = [0, 8, 16, 24].map((k) => [
           a[i + k],
           a[i + k + 1],
@@ -603,8 +614,7 @@ function software(canvas) {
         ]);
         const depth = v.map((p) => projectView(pose, ...p)[2]);
         if (
-          Math.max(...depth) < 0.06 ||
-          (!pose.ortho && Math.min(...depth) > range)
+          Math.max(...depth) < 0.06
         )
           continue;
         const poly = [];
@@ -659,8 +669,12 @@ function pickBlock(pose, world, x, y, range) {
     (c, i) =>
       c + pose.ortho * (pose.right[i] * x * pose.aspect + pose.above[i] * y),
   );
-  for (let t = 0.06; t < (pose.ortho ? 86 : range); t += 0.045) {
+  const anchor=pose.anchor || pose.eye;
+  const limit=range + Math.hypot(...anchor.map((n,i)=>n-eye[i]));
+  const step=0.045 / Math.hypot(...dir);
+  for (let t = 0.06; t < limit; t += step) {
     const point = eye.map((c, i) => c + dir[i] * t);
+    if ((point[0]-anchor[0])**2+(point[1]-anchor[1])**2+(point[2]-anchor[2])**2 > range*range) continue;
     const cell = world.at(...point);
     if (
       cell &&
