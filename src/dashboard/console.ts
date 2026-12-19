@@ -1,4 +1,9 @@
-import { watchMarkup, deskMarkup, cameraSettings } from "./observatory.js";
+import {
+  watchMarkup,
+  deskMarkup,
+  cameraSettings,
+  layerButton,
+} from "./observatory.js";
 export const consoleStyle = `
 :root{--ink:#dce9eb;--sea:#52dec4;--line:#2d3c44;--quiet:#96adb7;--body:#0a1015;--surface:#111a21}
 body{background:var(--body);color:var(--ink);font-size:13px}
@@ -95,7 +100,7 @@ export const consoleMarkup = `
     <div class="line"><select id="camera" aria-label="カメラ"><option value="follow">追従</option><option value="free">自由</option><option value="top">真上</option></select>
     <button id="turn">↻ 90°</button><button id="center">中央</button>
     <label>断面<input id="cut" type="range" min="-48" max="48" value="6"><span id="height"></span></label>
-    <button id="roof">屋内</button><span id="coverage" class="mono muted"></span></div>
+    <button id="roof">屋内</button>${layerButton}<span id="coverage" class="mono muted"></span></div>
     <canvas id="canvas" aria-label="周辺の立体図。ドラッグで移動、ホイールで拡大、クリックで選択"></canvas>
     <div class="line"><b id="cursor" class="mono">地形を選択</b><span class="spacer"></span>
     <select aria-label="地図操作" id="pick"><option value="point">地点選択</option><option value="area">範囲 A → B</option><option value="route">巡回点追加</option><option value="add">ブロック追加</option><option value="delete">ブロック削除</option></select>

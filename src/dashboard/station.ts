@@ -4,6 +4,7 @@ const cameras = [],
 let currentRecord = null,
   world3 = null,
   worldRev = "",
+  lastPublicVolume = "",
   clockEpoch = 0,
   playing = false,
   playStamp = 0,
@@ -273,6 +274,21 @@ function makeCamera(panel) {
 }
 for (const panel of document.querySelectorAll(".camFeed"))
   cameras.push(makeCamera(panel));
+function changeLayers(modes) {
+  setLayers(modes);
+  try {
+    localStorage.setItem(layerKey, modes);
+  } catch {}
+  for (const c of cameras) c.dirty = true;
+  mapCycle++;
+  terrain.clear();
+  targets.length = 0;
+  dirty = true;
+}
+for (const control of layerControls)
+  control.onchange = () =>
+    changeLayers(layerControls.map((c) => c.value).join(""));
+byId("resetLayers").onclick = () => changeLayers(normalLayers);
 function annotate(c, v, r, w, h) {
   const g = c.g,
     pose = c.pose;
@@ -337,7 +353,12 @@ function annotate(c, v, r, w, h) {
     for (const e of v.entities.filter((e) => e.hostile).slice(0, 15))
       marker(e, e.name, "#ff9688");
     for (const b of world3.features
-      .filter((b) => b.y <= pose.cut && b.y >= Math.floor(v.position.y) - 1)
+      .filter(
+        (b) =>
+          layerModes[b.layer] !== "2" &&
+          b.y <= pose.cut &&
+          b.y >= Math.floor(v.position.y) - 1,
+      )
       .slice(0, 22)) {
       marker(
         { x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5 },
@@ -368,6 +389,7 @@ function drawStation(now) {
   last3 = now;
   const v = historyAt ? currentRecord?.sample?.view : live;
   const stamp = performance.now();
+  let actorKey;
   for (const c of cameras) {
     if (!c.visible || c.panel.hidden || c.lost) continue;
     const w = c.overlay.clientWidth,
@@ -413,6 +435,7 @@ function drawStation(now) {
       continue;
     }
     if (!c.draw) {
+      c.lastMesh = null;
       const render = gpu(c.base);
       if (render) c.draw = render;
       else {
@@ -456,13 +479,39 @@ function drawStation(now) {
         : v.rain
           ? [0.42, 0.57, 0.64]
           : [0.53, 0.76, 0.87];
-    c.draw(
-      world3.mesh(pose.cut),
-      figure(v, pose.first, action, c.step),
-      pose,
+    // Timestamps, trail and labels can change without changing any 3D pixels.
+    actorKey ??= JSON.stringify([
+      p,
+      v.yaw,
+      v.equipment,
+      v.entities,
+      action,
       sky,
-      Number(val("horizon")),
-    );
+    ]);
+    const sceneKey = JSON.stringify([
+      pose,
+      c.step,
+      c.base.width,
+      c.base.height,
+      val("horizon"),
+    ]);
+    const mesh = world3.mesh(pose.cut);
+    if (
+      c.lastMesh !== mesh ||
+      c.actorKey !== actorKey ||
+      c.sceneKey !== sceneKey
+    ) {
+      c.draw(
+        mesh,
+        figure(v, pose.first, action, c.step),
+        pose,
+        sky,
+        Number(val("horizon")),
+      );
+      c.lastMesh = mesh;
+      c.actorKey = actorKey;
+      c.sceneKey = sceneKey;
+    }
     annotate(c, v, currentRecord, w, h);
     c.panel.querySelector(".camReadout").textContent =
       (pose.cut === Infinity ? "" : "断面 Y" + pose.cut + " · ") +
@@ -482,7 +531,8 @@ function scheduleClock(ms) {
   clockTimer = setTimeout(() => void refreshClock(), ms);
 }
 function seek(at) {
-  if (at && !localAccess && !bearerToken) return hint("履歴には所有者認証が必要です");
+  if (at && !localAccess && !bearerToken)
+    return hint("履歴には所有者認証が必要です");
   const past = !!at;
   playing = false;
   clockEpoch++;
@@ -513,6 +563,7 @@ function seek(at) {
     currentRecord = null;
     worldRev = "";
     world3 = null;
+    lastPublicVolume = "";
     dirty = true;
     void loadSnapshot();
   }
@@ -532,6 +583,7 @@ function applyRecord(r) {
   currentRecord = r;
   if (r.parts) {
     world3 = blockScene(r.parts);
+    lastPublicVolume = "";
     worldRev = r.rev;
   }
   mapDimension = r.sample.view.dimension;
@@ -598,7 +650,12 @@ async function refreshClock() {
         const dim = live?.dimension;
         const r = await api("/api/volume");
         if (epoch !== clockEpoch || dim !== live?.dimension) return;
-        world3 = blockScene(r.parts);
+        // Public snapshots have no recorder revision. Retain the mesh when unchanged.
+        const signature = JSON.stringify(r.parts);
+        if (!world3 || signature !== lastPublicVolume || dim !== mapDimension) {
+          world3 = blockScene(r.parts);
+          lastPublicVolume = signature;
+        }
         worldTime = Date.now();
         mapDimension = dim;
         frameSeq++;

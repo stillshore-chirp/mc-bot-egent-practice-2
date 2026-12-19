@@ -15,6 +15,28 @@ let rotation = 0,
   shown = null,
   mapCycle = 0,
   viewKey = "";
+const layerControls = [...document.querySelectorAll("#layerPanel select")];
+const layerKey = "companion.layers.v1." + (popup?.[1] || "desk");
+let layerModes = "";
+function setLayers(modes) {
+  layerModes = modes;
+  layerControls.forEach((control, i) => {
+    control.value = modes[i];
+    control.classList.toggle("active", modes[i] !== "0");
+  });
+  const count = modes.replaceAll("0", "").length;
+  for (const button of document.querySelectorAll(".layers")) {
+    button.classList.toggle("active", count > 0);
+    button.textContent = count ? "透過 · " + count : "透過";
+  }
+}
+const normalLayers = "0".repeat(layerControls.length);
+setLayers(normalLayers);
+try {
+  const stored = localStorage.getItem(layerKey);
+  if (stored?.length === normalLayers.length && /^[012]+$/.test(stored))
+    setLayers(stored);
+} catch {}
 function visible() {
   return (
     !historyAt &&
@@ -82,7 +104,7 @@ function poly(g, points, fill, stroke) {
     g.stroke();
   }
 }
-function drawTile(p, color, depth, ghost, old = false) {
+function drawTile(p, color, depth, ghost, old = false, faded = false) {
   const [x, y] = project({ x: p.x + 0.5, y: p.y + 1, z: p.z + 0.5 }),
     d = scale;
   if (
@@ -108,7 +130,7 @@ function drawTile(p, color, depth, ghost, old = false) {
         [x - d, y],
       ];
   const g = brush;
-  g.globalAlpha = ghost ? 0.68 : old ? 0.36 : 1;
+  g.globalAlpha = ghost ? 0.68 : (old ? 0.36 : 1) * (faded ? 0.32 : 1);
   if (!top) {
     const down = ([u, v]) => [u, v + d * depth];
     for (const side of [1, 2]) {
@@ -178,6 +200,14 @@ function rebuild() {
     }
     drawTile(cell, tint(name, y), under ? 1 : Math.min(drop, 24), false, old);
   }
+  for (const tile of terrain.values())
+    for (const [x, y, z, name] of tile.overlays || []) {
+      if (Math.abs(x - focus.x) > r || Math.abs(z - focus.z) > r) continue;
+      const old =
+        now - tile.time >
+        Math.max(8000, terrain.size * Number(val("tileRate")) * 3);
+      drawTile({ x, y, z, name, old }, tint(name, y), 1, false, old, true);
+    }
   if (byId("ghost").checked)
     for (const c of [...draft.values()]
       .filter((p) => phaseKeys.indexOf(p.stage) < Number(val("step")))
@@ -458,7 +488,14 @@ async function tileLoop() {
     const rev = terrain.get(pick.id)?.rev || "",
       epoch = mapCycle;
     const result = await api(
-      "/api/terrain?" + new URLSearchParams({ x: pick.x, z: pick.z, cut, rev }),
+      "/api/terrain?" +
+        new URLSearchParams({
+          x: pick.x,
+          z: pick.z,
+          cut,
+          rev,
+          ...(layerModes === normalLayers ? {} : { layers: layerModes }),
+        }),
     );
     if (!visible() || epoch !== mapCycle) return;
     if (result.dimension && result.dimension !== live.dimension) return;
