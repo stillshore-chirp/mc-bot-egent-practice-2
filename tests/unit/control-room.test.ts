@@ -848,6 +848,63 @@ it("limits unsuccessful gathering across different targets and successful walks,
   expect(saved.messages.filter((m) => m.topic === "question")).toHaveLength(1);
   expect(saved.jobs[0]?.phase).toContain("採取制限");
 });
+it("tries a different safe stance once after failed tilling and never mistakes walking for progress", async () => {
+  const { add, send, blocks, store, agent, world } = setup();
+  const plot = { ...target, y: 69 };
+  for (const x of [1, 2, 3]) blocks.set(key({ ...plot, x }), "dirt");
+  const banned = { ...plot, x: 1 };
+  await send({ op: "zone", zone: { kind: "protect", a: banned, b: banned } });
+  await add({ ...fieldRequest, target: plot });
+  const equipped: PlayerBodyObservation = {
+    ...view,
+    self: {
+      ...view.self,
+      equipment: {
+        ...view.self.equipment,
+        hand: {
+          name: "wooden_hoe",
+          slot: 36,
+          itemId: 1,
+          count: 1,
+          metadata: 0,
+          durability: 59,
+          maxDurability: 59,
+          customName: null,
+          enchantments: [],
+        },
+      },
+    },
+  };
+  let position = origin;
+  const observed = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position,
+      stock: { wooden_hoe: 1, wheat_seeds: 1 },
+    }),
+  };
+  const actions: string[] = [];
+  const run: Parameters<ControlRoom["run"]>[2] = async (op) => {
+    actions.push(op.kind);
+    if (op.kind !== "move_to") return null;
+    expect(op.position).toEqual({ x: 3.5, y: 70, z: 0.5 });
+    position = op.position;
+    return equipped;
+  };
+  for (let n = 0; n < 5; n++) {
+    const saved = roomSchema.parse(store.readRoom());
+    if (!saved.jobs[0]) throw Error();
+    saved.jobs[0].next = 0;
+    store.writeRoom(saved);
+    const room = new ControlRoom(store, observed, agent);
+    const current = room.ready();
+    if (!current) throw Error();
+    await room.run(current, equipped, run, () => true);
+  }
+  expect(actions).toEqual(["use", "move_to", "use", "use", "use"]);
+  expect(roomSchema.parse(store.readRoom()).jobs[0]?.status).toBe("waiting");
+});
 it("bounds false successes with no movement and exposes an actionable wait", async () => {
   const { add, run, state, room } = setup();
   await add({ kind: "move", target });

@@ -220,6 +220,46 @@ export function farmStep(
           phase: "クワを装備",
           op: { kind: "equip", item: hoe, destination: "hand" },
         };
+      // The centre of a nearby soil block can be occluded from this angle.
+      // Change stance once per plot; a successful walk resets j.tries.
+      const stance = "till/" + key(p);
+      if (j.tries && !j.skipped.includes(stance)) {
+        const alternative = [
+          { ...p, x: p.x - 1 },
+          { ...p, x: p.x + 1 },
+          { ...p, z: p.z - 1 },
+          { ...p, z: p.z + 1 },
+        ]
+          .filter(
+            (q) =>
+              Math.floor(c.position.y) === q.y + 1 &&
+              Math.hypot(c.position.x - q.x - 0.5, c.position.z - q.z - 0.5) >
+                0.85 &&
+              !f.plots.some((plot) => key(plot) === key(q)) &&
+              ["grass_block", "stone", "dirt", "cobblestone"].includes(
+                w.block(q) ?? "",
+              ) &&
+              isAir(w.block(up(q)) ?? "") &&
+              isAir(w.block(up(up(q))) ?? "") &&
+              ![q, up(q), up(up(q))].some((cell) => restricted(state, c, cell)),
+          )
+          .sort((a, b) => dist(a, c.position) - dist(b, c.position))[0];
+        if (alternative) {
+          j.skipped.push(stance);
+          return {
+            phase: "耕す位置を変えて再確認",
+            op: {
+              kind: "move_to",
+              position: {
+                x: alternative.x + 0.5,
+                y: alternative.y + 1,
+                z: alternative.z + 0.5,
+              },
+              range: 0.45,
+            },
+          };
+        }
+      }
       return act(
         p,
         { kind: "use", target: { kind: "block", position: p } },
