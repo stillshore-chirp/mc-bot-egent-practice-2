@@ -1,3 +1,4 @@
+import { panelWidths } from "./panel-width.js";
 export const monitor = String.raw`
 const panels = byId("panels"),
   initial = [...panels.children],
@@ -11,24 +12,27 @@ const panels = byId("panels"),
     "worldRate",
   ];
 const pref = popup ? "companion.pop." + popup[1] : "companion.ui.v2";
+${panelWidths}
 let saved;
 try {
   saved = JSON.parse(localStorage.getItem(pref) || "null");
 } catch {}
-function saveLayout() {
-  if (historyAt || popup) return;
+function saveLayout({ widthChange = false } = {}) {
+  if (popup || widthDrag || (historyAt && !widthChange)) return;
   try {
     localStorage.setItem(
       pref,
       JSON.stringify({
         items: [...panels.children].map((w) => ({
           id: w.id,
-          hidden: w.hidden,
+          // Replay temporarily reveals cameras that may be hidden in live mode.
+          hidden: historyAt ? restoredPanels.includes(w) : w.hidden,
           size: w.classList.contains("wide")
             ? "wide"
             : w.classList.contains("full")
               ? "full"
               : "",
+          span: customSpan(w),
           height: w.style.height,
         })),
         options: Object.fromEntries(settings.map((id) => [id, val(id)])),
@@ -62,6 +66,7 @@ for (const [index, w] of initial.entries()) {
     elt("div", "", "spacer"),
   );
   const resize = button("⤢", () => {
+    setSpan(w);
     const prev = w.classList.contains("wide")
       ? "wide"
       : w.classList.contains("full")
@@ -69,9 +74,11 @@ for (const [index, w] of initial.entries()) {
         : "";
     w.classList.remove("wide", "full");
     if (prev !== "full") w.classList.add(prev === "wide" ? "full" : "wide");
-    saveLayout();
+    saveLayout({ widthChange: true });
   });
-  resize.title = "横幅を変更";
+  resize.className = "widthPreset";
+  resize.title = "幅を切替 ／ 右端のドラッグで微調整";
+  resize.setAttribute("aria-label", w.dataset.label + "の幅を切り替え");
   const hide = button("×", () => {
     w.hidden = true;
     layoutMenu();
@@ -80,6 +87,7 @@ for (const [index, w] of initial.entries()) {
   hide.title = "非表示";
   head.append(resize, hide);
   w.prepend(head);
+  installWidthGrip(w);
   head.ondragstart = (e) => {
     dragging = w;
     e.dataTransfer.setData("text/plain", w.id);
@@ -107,6 +115,7 @@ if (Array.isArray(saved?.items))
     if (!w) continue;
     panels.append(w);
     w.hidden = item.hidden === true;
+    setSpan(w, item.span);
     w.classList.remove("wide", "full");
     if (["wide", "full"].includes(item.size)) w.classList.add(item.size);
     if (/^\d{2,4}px$/.test(item.height)) w.style.height = item.height;
@@ -123,12 +132,15 @@ byId("layout").onclick = () => {
   byId("tray").hidden = !byId("tray").hidden;
   layoutMenu();
 };
-panels.addEventListener("pointerup", () => saveLayout());
+panels.addEventListener("pointerup", (e) => {
+  if (!e.target.closest(".widthGrip")) saveLayout();
+});
 byId("resetLayout").onclick = () => {
   for (const w of initial) {
     panels.append(w);
     w.hidden = false;
     w.style.height = "";
+    setSpan(w);
     w.classList.remove("full");
     w.classList.toggle(
       "wide",
