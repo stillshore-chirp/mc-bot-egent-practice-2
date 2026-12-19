@@ -9,6 +9,7 @@ import { ReturnTrail } from "./return-trail.js";
 import {
   FieldDefense,
   outmatched,
+  rangedExit,
   visibleThreats,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -4558,17 +4559,34 @@ export class CompanionRuntime {
           "Equip and observe the best available owned melee weapon before retaliation.",
       });
     }
-    const operation: DamageReflexPlanStep["operation"] =
-      target === undefined
-        ? { kind: "look_sweep" }
-        : { kind: "attack", entityId: target.id };
-    steps.push({
-      operation,
-      expectedOutcome:
-        target === undefined
-          ? "Complete one bounded look sweep; consider threats on a later wake."
-          : "Attempt one nearby hostile attack and rely on Body for confirmation.",
-    });
+    const exit =
+      !target &&
+      this.#body.worksite &&
+      (!this.#room || this.#room.mode === "auto")
+        ? rangedExit(observation, this.#body.worksite(), this.#ownerUsername)
+        : undefined;
+    if (
+      exit?.kind === "move_to" &&
+      (!this.#room || this.#room.permits(exit, observation.dimension))
+    ) {
+      steps.push({
+        operation: exit,
+        expectedOutcome:
+          "Check the new position after a short retreat from a visible ranged threat.",
+      });
+    } else if (target) {
+      steps.push({
+        operation: { kind: "attack", entityId: target.id },
+        expectedOutcome:
+          "Attempt one nearby hostile attack and rely on Body for confirmation.",
+      });
+    } else {
+      steps.push({
+        operation: { kind: "look_sweep" },
+        expectedOutcome:
+          "Complete one bounded look sweep; consider threats on a later wake.",
+      });
+    }
     return {
       speech: null,
       goal: snapshot.goal,

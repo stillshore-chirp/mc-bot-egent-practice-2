@@ -7120,6 +7120,49 @@ describe("CompanionRuntime", () => {
     },
   );
 
+  it.each([
+    ["drowned", true, "move_to"],
+    ["skeleton", true, "move_to"],
+    ["drowned", false, "look_sweep"],
+    ["zombie", true, "look_sweep"],
+  ] as const)(
+    "responds once to distant %s while idle (known ground %s)",
+    async (name, loaded, kind) => {
+      const { store } = freshStore();
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({
+          cell: ({ y }: { y: number }) =>
+            !loaded ? null : y === 63 ? "grass_block" : "air",
+          targets: () => [],
+        }),
+      });
+      body.observation = makeObservation({
+        nearbyHostiles: makeNearbyHostiles([{ ...hostileEntity(55, 8), name }]),
+      });
+      const agent = new FakeAgent([emptyDecision()]);
+      const runtime = createRuntime(store, body, agent);
+      await runtime.start();
+      await eventually(() => runtime.status().nextWakeAt !== null);
+      body.emit({
+        type: "bot_damaged",
+        at: new Date().toISOString(),
+        source: null,
+        confidence: "unknown",
+      });
+      await eventually(
+        () => store.snapshot().lastOutcome?.operation.kind === kind,
+      );
+      expect(body.executed).toHaveLength(1);
+      if (kind === "move_to")
+        expect(body.executed[0]).toMatchObject({
+          kind,
+          position: { x: -6.5, y: 64, z: 0.5 },
+          range: 0.5,
+        });
+      expect(agent.inputs).toHaveLength(1);
+    },
+  );
+
   it("attacks one nearby unoccluded hostile from a fresh observation when damage source is unknown", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
