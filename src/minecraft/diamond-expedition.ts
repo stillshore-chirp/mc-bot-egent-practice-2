@@ -868,6 +868,15 @@ export class DiamondExpedition implements Expedition {
     if (this.name(p) !== "chest") throw Error("chest");
     const chest = await this.bot.openContainer(this.block(p));
     try {
+      const reserve = chest.containerItems().find((i) => i.name === "torch");
+      if (reserve && this.count("torch") < 32) {
+        this.check(p);
+        await chest.withdraw(
+          reserve.type,
+          null,
+          Math.min(reserve.count, 32 - this.count("torch")),
+        );
+      }
       for (const name of [
         "raw_iron",
         "iron_ingot",
@@ -1084,14 +1093,51 @@ export class DiamondExpedition implements Expedition {
     }
     await this.walk(this.table, 2);
   }
+  knownSteps: Vec3[] = [];
+  async retrace() {
+    const start = this.knownSteps[0];
+    if (!start || start.distanceTo(point(this.base.entry)) > 1)
+      throw Error("entrance");
+    this.report((this.stage = "前回の坑道をたどる"));
+    await this.walk(start);
+    this.trail = [start];
+    for (let i = 1; i < this.knownSteps.length;) {
+      if (this.danger() || this.bot.health < 7) break;
+      const next = this.knownSteps.slice(i, i + 5);
+      let last = this.pos;
+      for (const p of next) {
+        if (
+          !this.allowed(p) ||
+          p.distanceTo(last) > 1.45 ||
+          !air.test(this.name(p)) ||
+          !air.test(this.name(p.offset(0, 1, 0))) ||
+          !natural.test(this.name(p.offset(0, -1, 0)))
+        )
+          break;
+        last = p;
+      }
+      if (last.equals(this.pos)) break;
+      const count = next.indexOf(last) + 1;
+      await this.walk(last);
+      this.trail.push(...next.slice(0, count));
+      i += count;
+      if (count < next.length) break;
+    }
+  }
   async search(item: "diamond" | "raw_iron") {
     const label = item === "diamond" ? "ダイヤ" : "鉄";
+    if (!this.trail.length && this.knownSteps.length) await this.retrace();
     if (this.trail.length === 0) {
       await this.walk(point(this.base.entry), 1);
       this.trail = [this.pos];
     } else if (!this.trail.at(-1)?.equals(this.pos)) throw Error("off_trail");
     let course = this.base.outward;
     const depth = item === "diamond" ? -54 : 16;
+    const prev = this.trail.at(-2);
+    if (prev?.y === this.pos.y && this.pos.y === depth) {
+      const dir = dirs.findIndex((d) => prev.plus(d).equals(this.pos));
+      if (dir >= 0) course = dir;
+    }
     const minimum =
       this.bot.health < 12 && item === "raw_iron" && this.shelteredWork()
         ? 7
@@ -1140,7 +1186,33 @@ export class DiamondExpedition implements Expedition {
     await this.wait(700);
     this.begin(item === "diamond" ? "ダイヤ搬送" : "鉄搬送");
     await this.back();
-    if (this.credit(item) < 3) throw Error("resupply");
+    this.knownSteps = this.trail;
+    this.trail = [];
+  }
+  async acquire(item: "raw_iron" | "diamond") {
+    for (let trip = 0; trip < 4; trip++) {
+      const size = this.knownSteps.length;
+      this.begin(item === "raw_iron" ? "鉄採掘" : "ダイヤ採掘");
+      await this.search(item);
+      if (this.credit(item) >= 3) return;
+      if (this.knownSteps.length <= size || trip === 3) break;
+      await this.walk(this.home);
+      while (
+        this.bot.time.timeOfDay >= 10500 &&
+        this.bot.time.timeOfDay < 11400
+      )
+        await this.wait(2000);
+      await this.rest();
+      await this.provisions(item === "raw_iron");
+      await this.walk(this.table, 2);
+      while (
+        this.count("stone_pickaxe") < 2 &&
+        this.count("cobblestone") >= 3 &&
+        this.count("stick") >= (item === "diamond" ? 4 : 6)
+      )
+        await this.craft("stone_pickaxe");
+    }
+    throw Error("resupply");
   }
   async light(previous: Vec3) {
     if (
@@ -1315,8 +1387,7 @@ export class DiamondExpedition implements Expedition {
         while (this.count("stone_pickaxe") < 3)
           await this.craft("stone_pickaxe");
       }
-      this.begin("鉄採掘");
-      await this.search("raw_iron");
+      await this.acquire("raw_iron");
       this.begin("精錬");
       await this.smelt();
       while (this.count("stone_pickaxe") < 2) {
@@ -1328,9 +1399,10 @@ export class DiamondExpedition implements Expedition {
         await this.rest();
         await this.provisions();
       }
-      this.trail = [];
-      this.begin("ダイヤ採掘");
-      await this.search("diamond");
+      // Leave the horizontal iron branch where the descent ended.
+      const foot = this.knownSteps.findIndex((p) => p.y <= 16);
+      if (foot >= 0) this.knownSteps = this.knownSteps.slice(0, foot + 1);
+      await this.acquire("diamond");
       this.begin("製作");
       await this.finish();
     } finally {

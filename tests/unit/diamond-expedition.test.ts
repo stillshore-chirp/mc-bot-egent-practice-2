@@ -165,3 +165,19 @@ it("rejects a resumed route with an unobserved gap before moving or digging", as
   expect(bot.listenerCount("itemDrop")).toBe(0);
   expect(plan.active).toBe(false);
 });
+
+it("follows previously visited steps only up to a blocked cell", async () => {
+  const { bot, plan, pos } = scenario();
+  plan.report = () => undefined;
+  plan.knownSteps = Array.from({ length: 12 }, (_, i) => pos.offset(i, 0, 0));
+  plan.name = (v) => (v.y === 59 || v.x === 8 ? "stone" : "air");
+  const visits: Vec3[] = [];
+  plan.walk = async (p) => {
+    visits.push(p);
+    bot.entity.position = p;
+  };
+  plan.danger = () => false;
+  await plan.retrace();
+  expect(plan.trail).toHaveLength(7);
+  expect(visits.map((p) => p.x)).toEqual([1, 6, 7]);
+});
