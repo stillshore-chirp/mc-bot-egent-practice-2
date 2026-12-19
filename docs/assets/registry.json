@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "48ed422b3ccff52a96918156f276a42ae4c1cbf356f8e42511de914554b3ab29",
-  "reviewedSet": "b73136b6bf904fb1244ff2a2a6a21d1d964f50295863e5602aad01fe1abcbfef",
+  "reviewSha256": "bb5b2cadba2a209830c1a11f422d4d48acd9f86ed84e545a3532ca6bc90686b7",
+  "reviewedSet": "0569a17e2e108c0a822fc224a1dcf8da2ed11bf66d4b037405034003bad1c6a6",
   "entries": {
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
@@ -47,6 +47,16 @@
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/control-after.png"
     },
+    "docs/observation-examples/control-all.png": {
+      "sha256": "51d0d0386764dfbb9dc4393463d28b48379a8f95d16d3fecb8aaa13ffb149c73",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "ヘッドレスChromeに架空の観測値を設定し、独自の制御室を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-all.png"
+    },
     "docs/observation-examples/control-before.png": {
       "sha256": "b4903419c0d13f224efc8b6edbea19326759756a14c7c3ea555e8301b12e392e",
       "source": "tests/e2e/room-trial.ts",
@@ -56,6 +66,56 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/control-before.png"
+    },
+    "docs/observation-examples/control-cut.png": {
+      "sha256": "c54f944d05e0fd15daf48522ace10a99f09c539663535c83b2bc35887d6a0896",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "ヘッドレスChromeに架空の観測値を設定し、独自の制御室を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-cut.png"
+    },
+    "docs/observation-examples/control-deck.png": {
+      "sha256": "e30f1862a2df2e7cf8e81ff95f487a11ec534f815f8cf3a7a30ae9eaf382161d",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "ヘッドレスChromeに架空の観測値を設定し、独自の制御室を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-deck.png"
+    },
+    "docs/observation-examples/control-foundation.png": {
+      "sha256": "12c8f5854a25ab64010b58a31af278848d81e01e9c75eda53c5d807840fabb1a",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離した一時ワールドの施工試験をヘッドレスChromeで撮影。外部モデル呼出なし",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-foundation.png"
+    },
+    "docs/observation-examples/control-gateway.png": {
+      "sha256": "d74b0fbebbf2f9509828bcca66be66abad0f8dfabe1b4375a8f28c8ff8485a75",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離した一時ワールドの施工試験をヘッドレスChromeで撮影。外部モデル呼出なし",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-gateway.png"
+    },
+    "docs/observation-examples/control-items.png": {
+      "sha256": "ff28082853fca0a4c7844bc5f1f0497ad0f9784d62ef67425c984a235e08b2fd",
+      "source": "src/dashboard/inventory.ts",
+      "kind": "test-capture",
+      "method": "登録された品目名から独自の立体形状と手続き生成した材質を投影し、比較用に配列",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-items.png"
     },
     "docs/observation-examples/control-layers.png": {
       "sha256": "07b0b783a571ee7650a822d8c0b8a0715db4fe677d19fece98f11dd68a9a2d74",
@@ -76,6 +136,26 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/control-npcs.png"
+    },
+    "docs/observation-examples/control-prior.png": {
+      "sha256": "3cfd2ba5106bb13f3c24d0ae768713b466b7647531f845f824310051e0451d04",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "ヘッドレスChromeに架空の観測値を設定し、独自の制御室を撮影（82a639f）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-prior.png"
+    },
+    "docs/observation-examples/control-roof.png": {
+      "sha256": "74137f31c59725c322bed0de32c7ebdde9c19c720bb9bdf2bebeeadb37a63316",
+      "source": "src/dashboard/page.ts",
+      "kind": "test-capture",
+      "method": "ヘッドレスChromeに架空の観測値を設定し、独自の制御室を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-roof.png"
     },
     "docs/observation-examples/control-solid.png": {
       "sha256": "3dd769fc613792f0238a79e549114eca30a1523661fa93fa030803fd4b2259d9",
@@ -348,35 +428,35 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "ce3271e9ff3a8ace75785155a12f2c24ae8b8cb4b2d11a353dcaa889c7ca0238",
+      "sha256": "962d40e7801f09a673d5a3c295523c3cfa45379c85885f5063db9272b6957cbc",
       "source": "src/dashboard/activity.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-theme.png",
+      "evidence": "docs/observation-examples/control-deck.png",
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/analytics.ts": {
-      "sha256": "87c2cbf4ffccc6d4b799c7fa33015969b2a8a7edb1c495bf2fd5bf70a73c5159",
+      "sha256": "6f57e69eb3d4047ca3b2a5b9e58ca6ab4c84e716f18379bcd730acceb833a240",
       "source": "src/dashboard/analytics.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "6d36f3690ae3304c3c396592e75fb90a5ffb63a89bac46080fbf84c9bab25004",
+      "sha256": "7bdf344d660ec6890c04410ed567700796785ac782131f07d9cb5d51483ad940",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-theme.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/creatures.ts": {
       "sha256": "73f3b098047982bd3c012b4727fb214a03cf16a7de92a6e216b0b2d1e070f3b7",
@@ -387,6 +467,17 @@
       "scope": "source",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/view-sentries.png"
+    },
+    "src/dashboard/deck.ts": {
+      "sha256": "bddb0331d8bebd40f183409ae7aa9522856e02d63f21c282d59310534519b9ad",
+      "source": "src/dashboard/deck.ts",
+      "kind": "ai-assisted",
+      "method": "独自の観戦画面の構成、操作と状態表示をCSSで作図",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/control-deck.png",
+      "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/furniture.ts": {
       "sha256": "8d1518538e3d64057bb39dbbcb2d59408f93b029037f7bf0fcc8813814aa2835",
@@ -399,34 +490,36 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/http-server.ts": {
-      "sha256": "d339dc357750222263ce5cdbdc68b54aa970ab1dfbe62088bbeb69df162f541c",
+      "sha256": "5ad80ddcd3bb6f93af0698024fc90244766cd1ebf6bb63258d4156b971b3cb30",
       "source": "src/dashboard/http-server.ts",
       "kind": "original",
       "method": "画面へのローカル配信・記録",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/inventory.ts": {
-      "sha256": "7dfd48e10ba09e1933dce7efbbc1ff9ff1623202eb6d86b7edea55043b4beea8",
+      "sha256": "46685a8e410528c7d3c223f15e30736262576e9235063537581fd6f424128ca5",
       "source": "src/dashboard/inventory.ts",
-      "kind": "procedural",
-      "method": "独自の立体部品を投影した手持ち表示と所持枠、曲線で描く状態記号",
+      "kind": "ai-assisted",
+      "method": "自作の立体部品と既存の手続き生成模様から品目を描画",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/kit-eye.png"
+      "evidence": "docs/observation-examples/control-items.png",
+      "inputsReviewed": "品目の識別子と一般的な物の形を入力に使用。ゲームの画像・モデルを入力せず切り口、輪郭、色を設計した。"
     },
     "src/dashboard/item-models.ts": {
-      "sha256": "32fe7508e55e50046eeebf2441e418114607a99f7099e80bebc8d27c55a63d6b",
+      "sha256": "5bd76d198bb3dbe50eb2a4acef35855e71022b4712badb2e692e917ce9beff25",
       "source": "src/dashboard/item-models.ts",
-      "kind": "procedural",
-      "method": "観測状態と独自部品・材質式による簡易表示",
+      "kind": "ai-assisted",
+      "method": "自作の立体部品と既存の手続き生成模様から品目を描画",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/view-items.png"
+      "evidence": "docs/observation-examples/control-items.png",
+      "inputsReviewed": "品目の識別子と一般的な物の形を入力に使用。ゲームの画像・モデルを入力せず切り口、輪郭、色を設計した。"
     },
     "src/dashboard/materials.ts": {
       "sha256": "bd7021a2b9019210f0c8239a418f3532998b824038d3d9ef326ea6dc5ea870ad",
@@ -439,14 +532,14 @@
       "evidence": "docs/observation-examples/view-materials.png"
     },
     "src/dashboard/monitor.ts": {
-      "sha256": "ac1e990912fe157aa0f258cf72a2f109d5f9409754aaab63c081ba5abaed210e",
+      "sha256": "beab59466fc0b1d042d99b944075150d5d8583ff7a92f430afb53327833f8079",
       "source": "src/dashboard/monitor.ts",
       "kind": "original",
-      "method": "画面へのローカル配信・記録",
+      "method": "パネルの配置・復元と観測状態をHTMLで表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/npc.ts": {
       "sha256": "1cf4feef330c6b7abe08b792841f0c524ab9f5bf91360ccecfe9fccfdbc894c5",
@@ -459,85 +552,85 @@
       "evidence": "docs/observation-examples/control-activity.png"
     },
     "src/dashboard/observatory.ts": {
-      "sha256": "6a79eff595565455c073dae98a069972ad0e307ce6a105ee20e04b4edf7484ee",
+      "sha256": "bd2bf8e8b528e9296d359fcbee78d03068c92263d028600c2ae1a8c4ba864211",
       "source": "src/dashboard/observatory.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-theme.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "9f280ffbc3661f93fcb72a1252425ae8a84046cf5b72f59af20deaf050e06616",
+      "sha256": "c393125a859fc2a4abd2553de8ef92d0e84a7b176c86b75230fa4573b46c3e75",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-gateway.png"
     },
     "src/dashboard/page.ts": {
-      "sha256": "a357416e89f99001716fce3a4c4362681ce8d7b0434d8c950bc2b2cba62c37cd",
+      "sha256": "9e81424067100cab49f1400b3769248e9ef9a6e8f110579ac38baf9d75e68dcc",
       "source": "src/dashboard/page.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-theme.png",
+      "evidence": "docs/observation-examples/control-deck.png",
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/panel-width.ts": {
-      "sha256": "4d8f907895eb4f5bff46936816f4013021f9228d0dd1fb7dd3b83e08603ad68e",
+      "sha256": "3b7f6c4387011009221b0291c8c89c14d6adc08649347dba10a16f301539d035",
       "source": "src/dashboard/panel-width.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/perspective.ts": {
-      "sha256": "f85ce50b1d94ea5c528e57151fae22fe77ca4872abe2691cb056f73183d25042",
+      "sha256": "4b819da82442974fc5b9c3d34afebe94ee338df11335f0d590518173fe1956ba",
       "source": "src/dashboard/perspective.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/view-day.png"
+      "evidence": "docs/observation-examples/control-cut.png"
     },
     "src/dashboard/recorder.ts": {
-      "sha256": "eedec978534d6eca25299a6523f16e318d23a65746a22cdef24c8e1eebb001d3",
+      "sha256": "9e73c9b045bc3b5774f8fb7d2caff19f571bb23dc8e0d8d065f890eb4d56b9d2",
       "source": "src/dashboard/recorder.ts",
       "kind": "original",
       "method": "画面へのローカル配信・記録",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/scene.ts": {
-      "sha256": "bfa00c78d453d67c934bee85f42c4456debb039595c96b22956154ba8b8eaef3",
+      "sha256": "3255b68061444323c77c4f686e7f3d24fcd698bd75f4ae0172744072f9e0a453",
       "source": "src/dashboard/scene.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-activity.png"
+      "evidence": "docs/observation-examples/control-gateway.png"
     },
     "src/dashboard/station.ts": {
-      "sha256": "fbe7907775a1ff7e2504fab1f4270dc9ed3f5a9cb108a86b6f19e75e033a21b0",
+      "sha256": "5a3311b4d6672d5e16f9ef6c2863ca0c797bad99f3f791b6a13f27fcff33c478",
       "source": "src/dashboard/station.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-theme.png"
+      "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/minecraft/display-block.ts": {
       "sha256": "c440e7136e74821f47a7a450ac428cb5d999713f3870e99e890e2e99bbf27c23",
@@ -550,14 +643,14 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/minecraft/survey.ts": {
-      "sha256": "ea5a2264d7ed6fec0ca128a47251e5330fdcaebedaeda745001d64fdd6d286ac",
+      "sha256": "851f4e8f6dff7772b8ad67d93237250986a88817f352dae0ecc96cbd160482bd",
       "source": "src/minecraft/survey.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/view-day.png"
+      "evidence": "docs/observation-examples/control-cut.png"
     },
     "tests/e2e/recording.ts": {
       "sha256": "c49e180d56798cfb38a07265623f462bd408bd07b228816ac49153d7fbc79e86",

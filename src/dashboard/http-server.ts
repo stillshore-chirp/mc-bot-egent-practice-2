@@ -99,7 +99,7 @@ export interface DashboardHttpServerOptions {
     { recorder: Recorder; status: () => unknown } | undefined;
   readonly control?: {
     read(since: number, version: number): unknown;
-    send(input: unknown): Promise<void>;
+    send(input: unknown): Promise<undefined | { jobId: number }>;
   };
   readonly getSnapshot: (
     query: string,
@@ -277,10 +277,10 @@ export class DashboardHttpServer {
           if (!Buffer.isBuffer(chunk)) throw Error();
           chunks.push(chunk);
         }
-        await this.#control.send(
+        const receipt = await this.#control.send(
           JSON.parse(Buffer.concat(chunks).toString("utf8")),
         );
-        sendJson(response, 200, { accepted: true });
+        sendJson(response, 200, { accepted: true, jobId: receipt?.jobId });
       } catch {
         sendJson(response, 409, { error: "control_rejected" });
       }

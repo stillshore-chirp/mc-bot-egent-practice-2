@@ -692,11 +692,18 @@ describe("indoor door upkeep", () => {
     const door = new IndoorDoors().next(bot, permit);
     expect(door?.canClose(bot)).toBe(true);
     permitted = false;
-    expect(new IndoorDoors().next(bot, permit)).toBeUndefined();
+    const skipped: string[] = [];
+    const check = () =>
+      new IndoorDoors().next(bot, permit, 1000, false, (reason) =>
+        skipped.push(reason),
+      );
+    expect(check()).toBeUndefined();
+    expect(skipped).toEqual(["権限外"]);
     expect(door?.canClose(bot)).toBe(false);
     permitted = true;
     entities[1] = { ...raw.entity, position: p.offset(0.5, 0, -0.5) };
-    expect(next()).toBeUndefined();
+    expect(check()).toBeUndefined();
+    expect(skipped.at(-1)).toBe("通行中");
     expect(door?.canClose(bot)).toBe(false);
     delete entities[1];
     raw.entity.position = p.offset(0.5, 0, 0.5);

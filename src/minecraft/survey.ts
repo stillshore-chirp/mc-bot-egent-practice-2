@@ -63,6 +63,7 @@ function appearance(b: Bot, e: Bot["entity"]) {
   const scale =
     normal && e.height > 0 ? Math.max(0.35, Math.min(4, e.height / normal)) : 1;
   return {
+    ...(normal ? { height: Math.round(normal * scale * 100) / 100 } : {}),
     ...(Number.isFinite(e.yaw)
       ? { yaw: (Math.round((e.yaw * 16) / Math.PI) * Math.PI) / 16 }
       : {}),

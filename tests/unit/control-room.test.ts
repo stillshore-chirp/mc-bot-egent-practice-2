@@ -105,8 +105,9 @@ it("rejects stale coordinates, storage failures and dispatch after durable stop"
   expect(operator.interrupted).not.toHaveBeenCalled();
   expect(room.ready()).toBeUndefined();
   expect(state().zones).toHaveLength(0);
-  await add({ kind: "move", target });
+  const receipt = await add({ kind: "move", target });
   const job = room.ready();
+  expect(receipt?.jobId).toEqual(job?.id);
   if (!job) throw Error();
   await send({ op: "stop" });
   expect(room.ready()).toBeUndefined();
@@ -262,9 +263,7 @@ it("gates eligibility, makes recurrence explicit and holds manual operation behi
 it("requires opt-in, exact origin, bearer and JSON and rejects extra authority fields", async () => {
   const { room, operator } = setup();
   const token = randomUUID(),
-    dispatch = vi.fn(async (data: unknown) => {
-      await room.command(data, operator);
-    });
+    dispatch = vi.fn((data: unknown) => room.command(data, operator));
   const server = new DashboardHttpServer({
     host: "127.0.0.1",
     port: 0,

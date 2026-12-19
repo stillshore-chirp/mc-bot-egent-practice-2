@@ -69,7 +69,7 @@ it("draws all registered items with bounded geometry and distinguishes tools, dr
    const parts=itemParts(name,icons[name]);
    if(!parts.length||parts.length>40||parts.some(p=>p.slice(0,7).some(n=>!Number.isFinite(n))||p.slice(3,6).some(n=>n<=0)))bad.push(name);
  }
- const distinct=["diamond_pickaxe","iron_axe","golden_sword","iron_sword","wooden_hoe","bucket","water_bucket","apple","bread","chest","lantern","crafting_table","stone","oak_planks","oak_fence","red_bed"];
+ const distinct=["diamond_pickaxe","iron_axe","golden_sword","iron_sword","wooden_hoe","bucket","water_bucket","apple","carrot","beetroot","sweet_berries","glow_berries","flint","coal","charcoal","wheat_seeds","pumpkin_seeds","paper","map","filled_map","book","written_book","writable_book","bread","chest","lantern","crafting_table","stone","oak_planks","oak_fence","red_bed"];
  if(new Set(distinct.map(n=>JSON.stringify(itemParts(n,icons[n])))).size!==distinct.length)bad.push("similar");
  bad`,
     { items, icons },

@@ -97,3 +97,68 @@ export async function verifyPanelWidths(page: Page) {
   assert(replayWidth && replayWidth.width > original.left.width);
   await reset();
 }
+
+// Run before the all-panel exercise. Each page has isolated browser storage.
+export async function verifySpectator(page: Page) {
+  const mode = async (name: string) =>
+    page.locator("#desk").getByRole("button", { name, exact: true }).click();
+  const main = page.locator("#mainCam"),
+    side = page.locator("#activity");
+  await page.waitForSelector(
+    '#dashboard[data-workspace="観戦"] #mainCam .viewport',
+  );
+  const size = async () => {
+    const view = await main.boundingBox(),
+      info = await side.boundingBox();
+    assert(view && info);
+    return { view, info };
+  };
+  const original = await size();
+  assert(original.view.width > original.info.width);
+  assert(original.view.y < 200);
+  await page.dragAndDrop("#mainCam .panelTitle", "#overviewCam .panelTitle");
+  assert.equal(await page.getAttribute("#overviewCam", "data-slot"), "0");
+  await page.dragAndDrop("#overviewCam .panelTitle", "#mainCam .panelTitle");
+  assert.equal(await main.getAttribute("data-slot"), "0");
+  await main.locator(".widthGrip").press("ArrowLeft");
+  const adjusted = await size();
+  assert(adjusted.view.width < original.view.width);
+  assert(adjusted.info.width > original.info.width);
+  await main.locator(".panelConfig").click();
+  await page.click('[data-axis="h"][data-delta="40"]');
+  await page.selectOption("#swapTarget", "eyeCam");
+  await page.click("#swapPanel");
+  const eye = page.locator("#eyeCam");
+  assert.equal(await eye.getAttribute("data-slot"), "0");
+  const top = await eye.boundingBox();
+  assert(top && top.height > original.view.height + 35);
+  await page.click("#layout");
+  const hide = page.locator('#widgets [data-panel="overviewCam"]');
+  await hide.focus();
+  await hide.press("Enter");
+  assert(await hide.evaluate((b) => b === document.activeElement));
+  await page.click("#layout");
+  await mode("指令");
+  await mode("観戦");
+  await page.reload();
+  await eye.waitFor();
+  assert(await page.isHidden("#overviewCam"));
+  assert.equal(await eye.getAttribute("data-slot"), "0");
+  assert.equal((await eye.boundingBox())?.height, top.height);
+  assert.equal((await eye.boundingBox())?.width, top.width);
+  await page.click("#layout");
+  await page.click("#resetLayout");
+  assert.equal(await main.getAttribute("data-slot"), "0");
+  await page.click("#undoLayout");
+  assert.equal(await eye.getAttribute("data-slot"), "0");
+  await page.click("#resetLayout");
+  await page.click("#layout");
+  const viewport = page.viewportSize();
+  assert(viewport);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobile = await size();
+  assert(mobile.view.y + mobile.view.height < 520 && mobile.info.y < 540);
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await page.setViewportSize(viewport);
+  await mode("一覧");
+}

@@ -1,6 +1,35 @@
 export const inventory = String.raw`
 // The same geometry drives the in-world objects, hand silhouettes and slot art.
 const sprites = new Map();
+// Project the same hand-made material atlas as the world onto each large face.
+// Small details remain flat. Only build tiles on a sprite cache miss.
+function slotTexture(kind, color, light, name) {
+  const tex = document.createElement("canvas");
+  tex.width = tex.height = 16;
+  const ctx = tex.getContext("2d"),
+    image = ctx.createImageData(16, 16),
+    pixels = materialPixels();
+  for (let i = 0; i < 256; i++) {
+    const x = i % 16,
+      y = i >> 4;
+    const src = 4 * ((16 * (kind >> 3) + y) * 128 + 16 * (kind % 8) + x);
+    let c = color;
+    if (kind === grain.ore && (x < 4 || x > 11 || y < 3 || y > 12))
+      c = name.startsWith("deepslate") ? 0x393645 : 0x949598;
+    if (name.startsWith("waxed_") && (x < 2 || y < 2)) c = 0xf1b762;
+    if (
+      name.startsWith("cracked_") &&
+      Math.abs(7 + Math.round(2 * Math.sin(y * 0.7)) - x) < 1
+    )
+      c = 0x302939;
+    for (let k = 0; k < 3; k++)
+      image.data[4 * i + k] =
+        (((c >> (16 - k * 8)) & 255) * light * pixels[src + k]) / 128;
+    image.data[4 * i + 3] = pixels[src + 3] * 2;
+  }
+  ctx.putImageData(image, 0, 0);
+  return tex;
+}
 function itemSprite(name, icons) {
   const key = name + ":" + !!icons?.[name];
   if (sprites.has(key)) return sprites.get(key);
@@ -8,8 +37,9 @@ function itemSprite(name, icons) {
   canvas.width = canvas.height = 144;
   const g = canvas.getContext("2d");
   // Orthographic view from above the front right corner.
-  const faces = [];
-  for (const [x, y, z, w, h, d, c] of itemParts(name, icons?.[name])) {
+  const faces = [],
+    tiles = new Map();
+  for (const [x, y, z, w, h, d, c, tile] of itemParts(name, icons?.[name])) {
     const corners = Array.from({ length: 8 }, (_, i) => {
       const X = x + (i & 1 ? w : -w) / 2,
         Y = y + (i & 2 ? h : -h) / 2,
@@ -26,8 +56,14 @@ function itemSprite(name, icons) {
       [[2, 3, 7, 6], 1.21],
     ]) {
       const points = idx.map((i) => corners[i]);
+      const kind =
+        light > 1 && tile === grain.bark && name.endsWith("_log") ? grain.rings : tile;
+      const textureKey = [kind, c, light].join("/");
+      if (kind && Math.max(w, h, d) > 0.16 && !tiles.has(textureKey))
+        tiles.set(textureKey, slotTexture(kind, c, light, name));
       faces.push({
         points,
+        texture: tiles.get(textureKey),
         depth: points.reduce((s, p) => s + p[2], 0),
         color:
           "rgb(" +
@@ -53,7 +89,21 @@ function itemSprite(name, icons) {
       g.lineTo((x - (l + r) / 2) * scale, (y - (t + b) / 2) * scale);
     g.closePath();
     g.fillStyle = face.color;
-    g.fill();
+    if (face.texture) {
+      const [a, edge, , d] = face.points;
+      g.save();
+      g.transform(
+        (edge[0] - a[0]) * scale,
+        (edge[1] - a[1]) * scale,
+        (d[0] - a[0]) * scale,
+        (d[1] - a[1]) * scale,
+        (a[0] - (l + r) / 2) * scale,
+        (a[1] - (t + b) / 2) * scale,
+      );
+      g.imageSmoothingEnabled = false;
+      g.drawImage(face.texture, 0, 0, 1, 1);
+      g.restore();
+    } else g.fill();
     g.strokeStyle = "#06161c55";
     g.lineWidth = 1.1;
     g.stroke();
@@ -92,9 +142,26 @@ function slotArt(g, v, i, x, y, s) {
 const bagDialog = byId("bag");
 let bagKey = "",
   bagFocus = 36;
+const bagSearch = byId("bagSearch");
+function findSlots() {
+  const needle = bagSearch.value.trim().toLowerCase().replaceAll(" ", "_");
+  let matches = 0;
+  for (const button of bagDialog.querySelectorAll("button[data-slot]")) {
+    const found = needle && button.dataset.terms.includes(needle);
+    if (found) matches++;
+    button.classList.toggle("match", !!found);
+    button.classList.toggle("dim", !!needle && !found);
+  }
+  setText("bagCount", needle ? matches + " 枠" : "");
+}
+bagSearch.oninput = findSlots;
 function refreshBag(v) {
   if (!bagDialog.open) return;
-  if (waitingForFrame || currentRecord?.gap || (!historyAt && !online))
+  if (
+    waitingForFrame ||
+    (historyAt && (currentRecord?.gap || historyFailed)) ||
+    (!historyAt && !freshPosition())
+  )
     v = null;
   const slots = v?.slots;
   byId("bagTime").textContent = slots
@@ -141,8 +208,12 @@ function refreshBag(v) {
       canvas.width = canvas.height = 96;
       const item = slots[i];
       button.dataset.slot = i;
+      const label = actItems[item?.name] || "";
+      button.dataset.terms = item ? item.name + " " + label : "";
+
       button.title =
         bagLabel(i) + " · " + (item ? item.name + " × " + item.count : "空き");
+      if (label) button.title += " ・ " + label;
       button.setAttribute("aria-label", button.title);
       if (i === 36 + v.selected) {
         button.className = "current";
@@ -159,6 +230,7 @@ function refreshBag(v) {
       if (String(i) === focus) button.focus({ preventScroll: true });
     }
   }
+  findSlots();
   describe(bagFocus);
 }
 byId("bagToggle").onclick = () => {
@@ -201,13 +273,7 @@ function drawInventory(g, v, w, h, first) {
       if (name) {
         g.shadowBlur = 6;
         g.shadowColor = "#0a1019bb";
-        g.drawImage(
-          itemSprite(name, v.icons),
-          -size * 0.5,
-          -size * 1.02,
-          size,
-          size,
-        );
+        g.drawImage(itemSprite(name, v.icons), -size * 0.5, -size * 1.02, size, size);
       }
       g.restore();
     }
@@ -257,13 +323,7 @@ function drawInventory(g, v, w, h, first) {
   meter(0, v.health, "#ff6a71", false);
   meter(5.13, v.food, "#ffb757", true);
   rect(left, y - s * 0.21, 9 * s, s * 0.15, "#07131c");
-  rect(
-    left,
-    y - s * 0.19,
-    9 * s * (v.experienceProgress || 0),
-    s * 0.09,
-    "#9cf578",
-  );
+  rect(left, y - s * 0.19, 9 * s * (v.experienceProgress || 0), s * 0.09, "#9cf578");
   function label(text, x, base, width, color) {
     g.textAlign = "center";
     g.font = "bold " + Math.max(10, Math.round(s * 0.34)) + "px system-ui";
@@ -288,5 +348,4 @@ function drawInventory(g, v, w, h, first) {
   label(text, w / 2, y - s * 0.64, 8.8 * s, "#fff4d8");
   g.restore();
 }
-
 `;

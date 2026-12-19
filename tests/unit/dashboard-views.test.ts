@@ -247,3 +247,54 @@ it("serializes only canonical drop types, anonymous players and finite poses", (
   expect(live.entities[4]).not.toHaveProperty("yaw");
   expect(JSON.stringify(live)).not.toContain("private");
 });
+
+it("checks each camera ray against visible opaque boxes and stops at missing observations", () => {
+  const probe = new Script(
+    perspective +
+      `
+    const eye=[3.5,9,3.5],origin=[3.5,.5,3.5],top={eye,forward:[0,-1,0],ortho:11,cut:Infinity};
+    const cases=[];
+    for(const [name,boxes] of [["stone",null],["glass",null],["stone",[[0,0,0,4,16,16]]]]){
+      const world=blockScene([{x:0,y:0,z:0,data,palette:[null,name],models:{1:{layer:0,boxes}}}]);
+      for(const mode of ["0","1","2"]){
+        layerModes=mode;
+        cases.push(world.sight(top,origin));
+      }
+      layerModes="0";
+      cases.push(world.sight({...top,cut:1},origin));
+      cases.push(world.sight({...top,ortho:0},origin));
+      cases.push(world.sight({...top,ortho:0,eye:[12,.8,3.5]},origin));
+    }
+    cases
+  `,
+  );
+  const ids = new Uint16Array(8 * 8 * 4);
+  ids[2 * 64 + 3 * 8 + 3] = 1;
+  expect(
+    probe.runInNewContext({
+      atob,
+      data: Buffer.from(ids.buffer).toString("base64"),
+      layerModes: "0",
+      tint: () => "#fff",
+    }),
+  ).toEqual([
+    false,
+    true,
+    true,
+    true,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+  ]);
+});

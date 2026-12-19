@@ -32,6 +32,7 @@ interface Frame {
   terrainAt: number;
   stats: number[];
   gap: boolean;
+  progressKey: string;
 }
 interface Slice {
   data: Buffer;
@@ -195,10 +196,37 @@ export class Recorder {
       const counters = state as
         | {
             usage?: { requests?: number };
-            mission?: { matched: number };
-            work?: { changes: number };
+            mission?: {
+              id: number;
+              status: string;
+              matched: number;
+              total?: number;
+            };
+            work?: {
+              status: string;
+              activity: string;
+              origin: unknown;
+              changes: number;
+              attempts: number;
+            };
           }
         | undefined;
+      // A completed reservation may still be the latest one while autonomous work runs.
+      const job =
+        counters?.mission?.status === "working" ? counters.mission : undefined;
+      const work =
+        !job && counters?.work?.status === "active" ? counters.work : undefined;
+      const progressKey = job?.total
+        ? "design:" + String(job.id)
+        : work
+          ? JSON.stringify([work.activity, work.origin])
+          : "";
+      const sequence =
+        !gap &&
+        last.progressKey === progressKey &&
+        (!work || work.changes >= (last.stats[11] ?? 0))
+          ? (last.stats[12] ?? at)
+          : at;
       const data = pack(
         this.safe({ view, status: state, speed, captureMs: this.tickCost }),
       );
@@ -240,6 +268,7 @@ export class Recorder {
       const frame = {
         at,
         eventLimit: this.next,
+        progressKey,
         data,
         map,
         rev: map === last?.map ? last.rev : hash(map.join()),
@@ -250,14 +279,16 @@ export class Recorder {
           view.health,
           view.food,
           view.oxygen ?? -1,
-          Math.round(speed * 10) / 10,
+          gap ? -1 : Math.round(speed * 10) / 10,
           view.position.x,
           view.position.z,
           view.entities.filter((e) => e.hostile).length,
           view.ping,
           counters?.usage?.requests ?? -1,
           Object.values(view.stock).reduce((a, b) => a + b, 0),
-          counters?.mission?.matched ?? counters?.work?.changes ?? -1,
+          job?.total ? job.matched : (work?.changes ?? -1),
+          sequence,
+          job?.total ? 1 : work ? 2 : 0,
         ],
       };
       this.frames.push(frame);
@@ -344,6 +375,11 @@ export class Recorder {
     const since = Math.max(frame.at - 60_000, points[0]?.[0] ?? frame.at);
     const results: (Result & { at: number })[] = [];
     const events = [];
+    const bySource: Record<string, { previous?: number; next?: number }> =
+      Object.create(null) as Record<
+        string,
+        { previous?: number; next?: number }
+      >;
     let death: number | undefined,
       previousEvent: number | undefined,
       nextEvent: number | undefined;
@@ -358,10 +394,13 @@ export class Recorder {
     } of this.events.values()) {
       if (result && id < frame.eventLimit && ts >= since && ts <= frame.at)
         results.push({ at: ts, ...result });
+      const times = (bySource[source] ??= {});
       if (ts > until) {
-        nextEvent = ts;
-        break;
+        nextEvent ??= ts;
+        times.next ??= ts;
+        continue;
       }
+      if (ts < until) times.previous = ts;
       if (label === "死亡") death = ts;
       if (ts < until) previousEvent = ts;
       events.push({ id, at: ts, parent, source, label });
@@ -389,6 +428,7 @@ export class Recorder {
       death,
       previousEvent,
       nextEvent,
+      bySource,
       events: events.slice(-64),
       results,
       points,

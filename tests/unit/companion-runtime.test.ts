@@ -4,6 +4,7 @@ import {
   nextWork,
   workSchema,
 } from "../../src/player/fieldwork.js";
+import { Recorder } from "../../src/dashboard/recorder.js";
 import { ControlRoom } from "../../src/control/room.js";
 import type { CompanionAgent } from "../../src/player/agent.js";
 import { InferenceBlocked } from "../../src/player/inference-budget.js";
@@ -2775,7 +2776,10 @@ describe("CompanionRuntime", () => {
         open = false;
         return { position, canClose: () => true, closed: () => true };
       };
+      const recorder = new Recorder();
+      const events = vi.spyOn(recorder, "event");
       const runtime = new CompanionRuntime({
+        recorder,
         ownerUsername: "Builder",
         store,
         body,
@@ -2787,7 +2791,14 @@ describe("CompanionRuntime", () => {
       await runtime.start();
       await vi.advanceTimersByTimeAsync(5500);
       expect(body.executed.map((op) => op.kind)).toEqual(uses ? ["use"] : []);
+      expect(
+        events.mock.calls.some(([, label]) => label.includes("閉鎖を選択")),
+      ).toBe(uses === 1);
+      expect(
+        events.mock.calls.some(([, label]) => label.includes("閉鎖を確認")),
+      ).toBe(uses === 1);
       await runtime.stop("Builder");
+      recorder.close();
     },
   );
 

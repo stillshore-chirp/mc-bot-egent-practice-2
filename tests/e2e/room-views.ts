@@ -25,6 +25,7 @@ export async function verifyRoomViews(
     ),
   );
   await page.reload();
+  await page.locator("#desk").getByRole("button", { name: "一覧" }).click();
   await page.waitForSelector("#dashboard:visible");
   assert.equal(await page.inputValue("#horizon"), "270");
   assert.equal(await page.inputValue("#radius"), "144");
@@ -107,6 +108,13 @@ export async function verifyRoomViews(
     await page.waitForSelector('#armorSlots [title*="shield"]');
     await page.click('#bagSlots [data-slot="9"]');
     await page.waitForSelector('#bagSlots [title*="apple × 4"]');
+    await page.fill("#bagSearch", "リンゴ");
+    assert.equal(
+      await page.locator("#bagSlots .match").getAttribute("data-slot"),
+      "9",
+    );
+    assert.equal(await page.locator("#bagSlots button").count(), 27);
+    await page.fill("#bagSearch", "");
     if (path)
       await page
         .locator("#bag")
@@ -186,6 +194,7 @@ export async function verifyRoomViews(
     await page.selectOption("#horizon", "90", { force: true });
     await page.selectOption("#radius", "48", { force: true });
     await page.reload();
+    await page.locator("#desk").getByRole("button", { name: "一覧" }).click();
     await page.waitForSelector("#dashboard:visible");
     await roster(["cow", "villager", "chicken"]);
     assert.equal(await page.inputValue("#horizon"), "90");

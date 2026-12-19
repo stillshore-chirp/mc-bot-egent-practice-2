@@ -20,6 +20,11 @@ function setSpan(w, span) {
   else w.style.removeProperty("--panel-span");
 }
 function widthPlan(w) {
+  const cinema=panels.classList.contains("cinema")&&matchMedia("(min-width:1100px)").matches;
+  const slot=Number(w.dataset.slot);
+  if(cinema && slot===1)return {...widthPlan(panels.querySelector('[data-slot="0"]')),reverse:true};
+  if(cinema&&slot>2&&!panels.querySelector('[data-slot="'+(slot+1)+'"]'))
+    return {...widthPlan(panels.querySelector('[data-slot="'+(slot-1)+'"]')),reverse:true};
   const grid = panels.getBoundingClientRect();
   const rect = w.getBoundingClientRect();
   const step = grid.width / tracks;
@@ -33,14 +38,28 @@ function widthPlan(w) {
       original: customSpan(panel),
     }));
   const items = row.slice(row.findIndex((item) => item.panel === w));
+  const main=cinema?panels.querySelector('[data-slot="0"]'):null;
   const limit =
-    tracks - Math.round((rect.left - grid.left - gutter / 2) / step);
-  return { row, items, step, limit, minimum: minimumSpan(step) };
+    (main&&slot>=2&&slot<=4?Math.round((main.getBoundingClientRect().width+gutter)/step):tracks) - Math.round((rect.left - grid.left - gutter / 2) / step);
+  return { row, items, step, limit, minimum: minimumSpan(step), split:cinema&&slot===0,lower:cinema&&slot>=2&&slot<=4 };
 }
 function adjustWidth(plan, delta) {
   const { items, minimum, limit } = plan;
   const [first, ...neighbors] = items;
-  const span = Math.max(minimum, Math.min(limit, first.span + delta));
+  const span = Math.max(plan.split?minimum*3:minimum, Math.min(plan.split?limit-minimum:limit, first.span + delta));
+  if(plan.split){
+    setSpan(first.panel,span);syncRail();return;
+  }
+  if(plan.lower){
+    const n=Math.min(span,limit-minimum*neighbors.length);
+    let diff=n-first.span;
+    setSpan(first.panel,n);
+    for(const item of neighbors){
+      const d=Math.min(diff,item.span-minimum);
+      setSpan(item.panel,item.span-d);diff-=d;
+    }
+    syncRail();return;
+  }
   // Keep as many neighbors alongside as can still meet the minimum.
   // Restore wrapped panels to their original spans, even after reversing a drag.
   const count = Math.floor((limit - span) / minimum);
@@ -66,7 +85,7 @@ function finishWidth(commit) {
   grip.classList.remove("moving");
   panels.classList.remove("sizing");
   if (commit) saveLayout({ widthChange: true });
-  else for (const item of plan.items) setSpan(item.panel, item.original);
+  else { for (const item of plan.items) setSpan(item.panel, item.original); syncRail(); }
 }
 window.addEventListener("keydown", (e) => {
   if (widthDrag && e.key === "Escape") {
@@ -82,6 +101,7 @@ const widthObserver = new ResizeObserver((entries) => {
       const step = contentRect.width / tracks;
       if (widthDrag && widthDrag.plan.step !== step) finishWidth(false);
       panels.style.setProperty("--min-span", String(minimumSpan(step)));
+      syncRail();
     } else {
       const grip = w.querySelector(".widthGrip");
       const box = w.getBoundingClientRect();
@@ -103,7 +123,7 @@ const widthObserver = new ResizeObserver((entries) => {
 // Make the gap between panels part of the same drag target, without
 // covering the controls or the native height grip in the next panel.
 function gripAtGap(e) {
-  if (popup || e.target !== panels || matchMedia("(max-width:590px)").matches)
+  if (popup || e.target !== panels || matchMedia("(max-width:760px)").matches)
     return;
   const left = initial.find((w) => {
     const b = w.getBoundingClientRect();
@@ -119,6 +139,7 @@ function gripAtGap(e) {
 }
 function beginWidth(e, grip) {
   if (!grip || widthDrag || !e.isPrimary || e.button !== 0) return;
+  rememberLayout();
   grip.setPointerCapture(e.pointerId);
   widthDrag = {
     grip,
@@ -174,7 +195,9 @@ function installWidthGrip(w) {
     if (matches(e)) finishWidth(false);
   };
   function resetRow() {
+    rememberLayout();
     for (const { panel } of widthPlan(w).row) setSpan(panel);
+    syncRail();
     saveLayout({ widthChange: true });
   }
   grip.ondblclick = resetRow;
@@ -186,6 +209,7 @@ function installWidthGrip(w) {
       return;
     e.preventDefault();
     if (e.key === "Enter") return resetRow();
+    rememberLayout();
     const plan = widthPlan(w);
     const step = e.shiftKey ? 1 : Math.round(24 / plan.step);
     adjustWidth(

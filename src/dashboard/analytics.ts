@@ -12,21 +12,44 @@ let traceSelection = null,
   tracePinned = false,
   eventKey = "",
   renderMs = 0;
-function sparkline(points) {
+function chartUnit(metric, p) {
+  return {
+    1: "HP",
+    2: "点",
+    3: "点",
+    4: "m/s",
+    7: "体",
+    8: "ms",
+    9: "回",
+    10: "個",
+    11: p[13] === 1 ? "設計一致数" : p[13] === 2 ? "進展回数" : "記録なし",
+  }[metric];
+}
+function sparkline(points, results = []) {
   const chart = byId("trendChart"),
     w = Math.max(200, chart.clientWidth),
-    h = 138,
+    h = Math.max(88, chart.clientHeight || 138),
     density = Math.min(2, window.devicePixelRatio || 1);
   chart.width = Math.round(w * density);
   chart.height = Math.round(h * density);
   chart.onclick = null;
+  chart.onkeydown = null;
   const ctx = chart.getContext("2d"),
     left = 12,
     right = w - 10,
     top = 20,
     bottom = h - 23;
-  const metric = Number(val("metric")),
-    series = points.map((p) => p[metric]);
+  const metric = Number(val("metric"));
+  if (metric === 11) points = points.filter((p) => p[12] === points.at(-1)[12]);
+  const latest = points.at(-1);
+  if (!latest) return;
+  const unit = chartUnit(metric, latest),
+    duration = Math.round((latest[0] - points[0][0]) / 1000);
+  setText(
+    "interval",
+    duration + " 秒  " + (latest[metric] >= 0 ? latest[metric] + " " + unit : "未観測"),
+  );
+  const series = points.map((p) => p[metric]);
   const values = series.filter((v) => Number.isFinite(v) && v >= 0);
   ctx.scale(chart.width / w, chart.height / h);
   ctx.font = "11px ui-monospace,monospace";
@@ -40,8 +63,7 @@ function sparkline(points) {
   const low = metric < 4 ? 0 : min,
     first = points[0][0],
     last = points.at(-1)[0];
-  const px = (t) =>
-    left + ((right - left) * (t - first)) / Math.max(1, last - first);
+  const px = (t) => left + ((right - left) * (t - first)) / Math.max(1, last - first);
   const py = (n) => bottom - ((bottom - top) * (n - low)) / (max - low);
   for (let n = 0; n < 4; n++) {
     ctx.strokeStyle = "#42395e";
@@ -92,7 +114,60 @@ function sparkline(points) {
   ctx.fillText(clockLabel(last), right, h - 5);
   ctx.fillStyle = "#dac8ff";
   ctx.fillText("最小 " + min + "   最大 " + Math.max(...values), right, 12);
-  setText("interval", Math.round((last - first) / 1000) + " 秒");
+  for (const event of results) {
+    if (
+      !["failed", "interrupted", "unverified"].includes(event.status) ||
+      event.at < first ||
+      event.at > last
+    )
+      continue;
+    const x = px(event.at);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = event.status === "failed" ? "#ff87ab" : "#ffcb77";
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.stroke();
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 4, top - 7);
+    ctx.lineTo(x + 4, top + 1);
+    if (event.status === "failed") {
+      ctx.moveTo(x + 4, top - 7);
+      ctx.lineTo(x - 4, top + 1);
+    }
+    ctx.stroke();
+  }
+  let cursor = Number(chart.dataset?.cursor ?? last);
+  chart.onkeydown = (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(e.key)) return;
+    e.preventDefault();
+    const idx = points.findIndex((p) => p[0] >= cursor);
+    const current = idx < 0 ? points.length - 1 : idx;
+    const offset =
+      {
+        ArrowLeft: current - 1,
+        ArrowRight: current + 1,
+        Home: 0,
+        End: points.length - 1,
+      }[e.key] ?? current;
+    const p = points[Math.max(0, Math.min(points.length - 1, offset))];
+    cursor = p[0];
+    chart.dataset.cursor = String(cursor);
+    setText(
+      "chartValue",
+      clockLabel(cursor) +
+        "  " +
+        (p[metric] >= 0 ? p[metric] + " " + unit : "未観測") +
+        " ・ Enterで再現",
+    );
+    if (e.key === "Enter") seek(cursor);
+  };
+  chart.onblur = () => {
+    delete chart.dataset.cursor;
+    byId("chartValue").textContent = "";
+  };
+
   chart.onclick = (e) =>
     seek(
       Math.round(
@@ -106,10 +181,26 @@ function diagnostics(record) {
   const { status: s, view: v, speed, captureMs } = record.sample,
     pts = record.points,
     ev = record.events;
-  if (!byId("watchStats").hidden) sparkline(pts);
-  const list = clear("observed"),
+  if (byId("watchStats").hidden) return;
+  sparkline(pts, record.results);
+  const metric = Number(val("metric"));
+  const table = byId("readings");
+  if (table.open) {
+    const block = byId("values");
+    block.textContent = pts
+      .filter((p) => metric !== 11 || p[12] === pts.at(-1)[12])
+      .map(
+        (p) =>
+          clockLabel(p[0]) +
+          "  " +
+          (p[metric] >= 0 ? p[metric] + " " + chartUnit(metric, p) : "未観測"),
+      )
+      .join("\n");
+  }
+  const list = document.createDocumentFragment(),
     pre = record.previousStock || {},
-    mission = s.mission;
+    mission =
+      s.work?.status === "active" && s.mission?.status !== "working" ? null : s.mission;
   const count = (names) => names.filter(Boolean).join(" · ") || "なし";
 
   const changes = Object.keys({ ...pre, ...v.stock })
@@ -118,15 +209,16 @@ function diagnostics(record) {
   const failures = ev.filter(
     (e) => e.source === "結果" && /failed|interrupted|unverified/.test(e.label),
   );
-  const calls = ev.filter(
-    (e) => e.source === "LLM" && e.label.endsWith("入力"),
-  );
+  const calls = ev.filter((e) => e.source === "LLM" && e.label.endsWith("入力"));
   const moved = pts
     .slice(1)
     .reduce((n, p, i) => n + Math.hypot(p[5] - pts[i][5], p[6] - pts[i][6]), 0);
   const net = Math.hypot(pts[0][5] - pts.at(-1)[5], pts[0][6] - pts.at(-1)[6]);
   const progress = pts.at(-1)[11],
-    idleSince = pts.findLast((p) => p[11] !== progress)?.[0] ?? pts[0][0];
+    idleSince = Math.max(
+      pts.at(-1)[12] ?? 0,
+      pts.findLast((p) => p[11] !== progress)?.[0] ?? pts[0][0],
+    );
   const idle = Math.floor((pts.at(-1)[0] - idleSince) / 1000);
   const warnings = [];
   if (moved > 12 && net < moved * 0.18)
@@ -153,9 +245,7 @@ function diagnostics(record) {
   pair(
     list,
     "位置 / 速度",
-    [v.position.x, v.position.y, v.position.z]
-      .map((n) => n.toFixed(1))
-      .join(" / ") +
+    [v.position.x, v.position.y, v.position.z].map((n) => n.toFixed(1)).join(" / ") +
       " · " +
       speed.toFixed(1) +
       " m/s",
@@ -175,22 +265,20 @@ function diagnostics(record) {
   pair(
     list,
     "周囲（敵対 " + v.entities.filter((e) => e.hostile).length + "）",
-    count(v.entities.filter(e=>e.name!=="item").map(npcLabel)),
+    count(v.entities.filter((e) => e.name !== "item").map(npcLabel)),
   );
-  const activity = activityAt(s,record.at,speed,record.results || [],v.position);
+  const activity = activityAt(s, record.at, speed, record.results || [], v.position);
   pair(list, activity.goalLabel, activity.goal);
   pair(list, "現在の操作", record.gap ? "観測の空白" : activity.verb);
   pair(list, "計画", s.plan?.purpose || s.wakeReason || "—");
   pair(
     list,
     "進捗 / 変化なし",
-    progress < 0 ? "対象外" : progress + " 件 / " + idle + " 秒以上",
+    progress < 0
+      ? "対象外"
+      : progress + " " + chartUnit(11, pts.at(-1)) + " / " + idle + " 秒以上",
   );
-  pair(
-    list,
-    "失敗等 / 直近の記録",
-    failures.length + " / " + ev.length + " 件",
-  );
+  pair(list, "失敗等 / 直近の記録", failures.length + " / " + ev.length + " 件");
   pair(
     list,
     "作業",
@@ -201,7 +289,7 @@ function diagnostics(record) {
   pair(
     list,
     "試行 / 失敗",
-    s.work
+    s.work && !mission
       ? [s.work.attempts, s.work.failedAttempts].join(" / ")
       : mission
         ? "再試行 " + mission.tries
@@ -214,11 +302,7 @@ function diagnostics(record) {
     "耐久",
     count((v.durability || []).map((i) => i.name + " " + i.left + "/" + i.max)),
   );
-  pair(
-    list,
-    "所持品",
-    count(Object.entries(v.stock).map(([k, n]) => k + " ×" + n)),
-  );
+  pair(list, "所持品", count(Object.entries(v.stock).map(([k, n]) => k + " ×" + n)));
   pair(
     list,
     "前回との差",
@@ -247,21 +331,37 @@ function diagnostics(record) {
   );
   pair(list, "記録量（概算）", (record.bytes / 1048576).toFixed(1) + " MiB");
   pair(list, "エラー", count((s.recentErrors || []).map((e) => e.code)));
-  const mem = elt("details");
-  mem.append(elt("summary", "関係性・関心・活動と判断の詳細"));
-  mem.append(
-    elt("p", s.relationshipSummary || "関係性の記録なし"),
-    elt("p", count(s.interests || [])),
-  );
-  const raw = elt("pre", JSON.stringify(s, null, 2));
-  raw.style.whiteSpace = "pre-wrap";
-  raw.style.overflowWrap = "anywhere";
-  mem.append(raw);
-  const expanded = byId("watchStats").dataset.expanded === "yes";
-  mem.open = expanded;
-  mem.ontoggle = () =>
-    (byId("watchStats").dataset.expanded = mem.open ? "yes" : "no");
-  list.append(mem);
+  const root = byId("observed");
+  let mem = root.querySelector("details");
+  if (!mem) {
+    mem = elt("details");
+    mem.append(
+      elt("summary", "関係性・関心・活動と判断の詳細"),
+      elt("p"),
+      elt("p"),
+      elt("pre"),
+    );
+    root.append(mem);
+  }
+  const previous = [...root.querySelectorAll(".kv")];
+  const countRows = list.childElementCount;
+  for (const [i, row] of [...list.children].entries()) {
+    if (!previous[i]) root.insertBefore(row, mem);
+    else if (row.textContent !== previous[i].textContent) previous[i].replaceWith(row);
+  }
+  for (const row of previous.slice(countRows)) row.remove();
+  mem.children[1].textContent = s.relationshipSummary || "関係性の記録なし";
+  mem.children[2].textContent = count(s.interests || []);
+  if (mem.open) mem.lastChild.textContent = JSON.stringify(s, null, 2);
+  mem.ontoggle = () => {
+    if (mem.open) mem.lastChild.textContent = JSON.stringify(s, null, 2);
+  };
+}
+function eventLabel(text) {
+  return text
+    .split(" · ")
+    .map((part) => operationLabels[part] || outcomeLabels[part] || part)
+    .join(" · ");
 }
 function clearTrace() {
   traceEpoch++;
@@ -277,11 +377,19 @@ function clearTrace() {
 function showEvents(r) {
   const filter = val("eventType"),
     events = r.events.filter((e) => !filter || filter === e.source).reverse();
+  const times = filter
+    ? r.bySource?.[filter]
+    : { previous: r.previousEvent, next: r.nextEvent };
+  byId("backEvent").disabled = !times?.previous;
+  byId("nextEvent").disabled = !times?.next;
   const key = filter + "-" + events[0]?.id + "-" + events.at(-1)?.id;
   if (key !== eventKey) {
     eventKey = key;
     const list = byId("eventList"),
-      scroll = list.scrollTop;
+      scroll = list.scrollTop,
+      focusId = list.contains(document.activeElement)
+        ? document.activeElement.dataset.event
+        : null;
     list.replaceChildren();
     for (const e of events) {
       const b = button("", () => {
@@ -294,15 +402,24 @@ function showEvents(r) {
       b.append(
         elt("time", clockLabel(e.at)),
         elt("b", e.source),
-        elt("span", e.label),
+        elt("span", eventLabel(e.label)),
       );
       list.append(b);
     }
-    if (!events.length)
-      list.append(elt("p", "選択範囲に記録がありません", "muted"));
+    if (!events.length) list.append(elt("p", "選択範囲に記録がありません", "muted"));
     list.scrollTop = scroll;
+    if (focusId)
+      (
+        [...list.children].find((b) => b.dataset.event === focusId) || byId("eventType")
+      ).focus({ preventScroll: true });
   }
-  if (!tracePinned && events.length && events[0].id !== traceSelection?.id)
+  if (
+    !tracePinned &&
+    events.length &&
+    events[0].id !== traceSelection?.id &&
+    !byId("inspector").contains(document.activeElement) &&
+    !byId("chain").contains(document.activeElement)
+  )
     void inspectEvent(events[0]);
   if (!events.length && !tracePinned && traceSelection) clearTrace();
 }
@@ -312,7 +429,7 @@ async function inspectEvent(e) {
   traceSelection = e;
   for (const row of byId("eventList").children)
     row.classList.toggle("selected", row.dataset.event === String(e.id));
-  setText("decisionTitle", clockLabel(e.at) + "  " + e.label);
+  setText("decisionTitle", clockLabel(e.at) + "  " + eventLabel(e.label));
   const panel = clear("traceDetail"),
     flow = clear("chain");
   setText("summaryTrace", "照合中…");
@@ -329,10 +446,9 @@ async function inspectEvent(e) {
   const record = chain.findLast((n) => n.data.input)?.data;
   const decision = chain.findLast((n) => n.data.output)?.data;
   const summary = [];
-  function node(name, value) {
+  function node(name, value, step = false) {
     if (value === null || value === undefined) return;
-    if (!first) flow.append(elt("span", "→", "arrow"));
-    first = false;
+
     const detail = elt("details"),
       head = elt("summary", name);
     const content = elt(
@@ -341,6 +457,9 @@ async function inspectEvent(e) {
     );
     detail.append(head, content);
     panel.append(detail);
+    if (!step) return;
+    if (!first) flow.append(elt("span", "→", "arrow"));
+    first = false;
     const tag = button(name, () => {
       for (const d of panel.children) d.open = false;
       detail.open = true;
@@ -373,8 +492,7 @@ async function inspectEvent(e) {
           inventory: input.observation?.self?.inventory,
           blocks: input.observation?.perception?.blocks,
           entities: input.observation?.perception?.entities,
-          placementCandidates:
-            input.observation?.perception?.placementCandidates,
+          placementCandidates: input.observation?.perception?.placementCandidates,
           recentOutcomes: input.recentOutcomes,
         };
         node(
@@ -391,9 +509,9 @@ async function inspectEvent(e) {
           ),
         );
       }
-      node("送信コンテキスト", input);
+      node("送信コンテキスト", input, true);
     } else if (data.output) {
-      node("明示された根拠", data.output.rationale || "申告なし");
+      node("明示された根拠", data.output.rationale || "申告なし", true);
       node("構造化出力", data.output);
       node(
         "目標と手順",
@@ -407,10 +525,7 @@ async function inspectEvent(e) {
     }
     if (data.inventoryBefore && data.inventoryAfter) {
       const totals = (items) =>
-        items.reduce(
-          (acc, [k, n]) => acc.set(k, (acc.get(k) || 0) + n),
-          new Map(),
-        );
+        items.reduce((acc, [k, n]) => acc.set(k, (acc.get(k) || 0) + n), new Map());
       const before = totals(data.inventoryBefore),
         after = totals(data.inventoryAfter);
       const delta = Object.fromEntries(
@@ -418,7 +533,7 @@ async function inspectEvent(e) {
           .map((k) => [k, (after.get(k) || 0) - (before.get(k) || 0)])
           .filter(([, n]) => n),
       );
-      node("所持品の差分", delta);
+      node("所持品の差分", delta, true);
       if (Object.keys(delta).length)
         summary.push(
           Object.entries(delta)
@@ -428,9 +543,17 @@ async function inspectEvent(e) {
     }
     if (data.bodyEvidence) node("前後の観測", data.bodyEvidence);
     if (data.updates) node("保存済み記憶", data.updates);
-    node(source + " · " + label, { at: clockLabel(at), ...data });
+    node(
+      source + " · " + eventLabel(label),
+      { at: clockLabel(at), ...data },
+      !data.input && !data.output,
+    );
   }
-  if (record) summary.push(record.model + " / " + record.effort);
+  if (record)
+    summary.push(
+      (record.model || "モデル未記録") + " / " + (record.effort || "強度未記録"),
+    );
+  else summary.push(items.missing ? "前段の記録なし" : "この記録にLLM入力なし");
   if (decision)
     summary.push(
       decision.elapsedMs +
@@ -444,8 +567,7 @@ async function inspectEvent(e) {
   if (last?.expectedOutcome) summary.push("期待  " + last.expectedOutcome);
   setText(
     "summaryTrace",
-    summary.join("\n") ||
-      "各項目を選択すると当時の観測値と操作を展開できます。",
+    summary.join("\n") || "各項目を選択すると当時の観測値と操作を展開できます。",
   );
 }
 `;
