@@ -1,0 +1,500 @@
+// The snapshot used by read-only viewers has no private plan details or replay.
+export const activityMarkup = `
+<section id="activity" aria-label="行動と進み具合">
+  <div class="nowBlock">
+    <div class="actLine"><span id="nowLabel">今していること</span><span id="nowTime"></span></div>
+    <div id="nowVerb" role="status">観測待ち</div>
+    <div id="nowTarget" class="clip"></div>
+    <div id="nowLast" class="clip"></div>
+  </div>
+  <div class="goalBlock">
+    <div class="actGoals">
+      <div><span id="goalLabel">最終目標</span><div id="actGoal" class="clip"></div></div>
+      <span class="actArrow" aria-hidden="true">→</span>
+      <div><span id="phaseLabel">目先の目標</span><div id="actPhase" class="clip"></div></div>
+      <button type="button" id="expandActivity" aria-expanded="false">全文</button>
+    </div>
+    <div id="actSteps" aria-label="行動の流れ"></div>
+    <div id="actCondition"></div>
+    <div class="actLine"><span>次の一手</span><div id="actNext" class="clip"></div></div>
+  </div>
+  <div class="resultBlock">
+    <div class="actLine"><b id="actJudgment"></b><span id="actProgress"></span></div>
+    <div id="actReason" class="clip"></div>
+    <div id="actBars" role="group" aria-label="直近60秒の操作結果。5秒ごとの棒を選択して再現"></div>
+    <div id="actKey"></div>
+  </div>
+</section>`;
+
+export const activityStyle = `
+#current{max-width:min(100%,420px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#activity{display:grid;grid-template-columns:1.05fr 2fr 1.1fr;gap:1px;border:1px solid #31464e;border-radius:10px;overflow:hidden;margin-bottom:10px;background:#30414b;font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45}
+#activity>div{padding:10px 14px;min-width:0;background:#111d25;display:flex;flex-direction:column;gap:4px;justify-content:space-between}
+#activity .nowBlock{background:linear-gradient(105deg,#123933,#10272a);box-shadow:inset 3px 0 var(--sea)}
+#activity .actLine,#activity .actGoals,#actSteps,#actKey{display:flex;gap:9px;align-items:center}
+#activity .actGoals>div{flex:1;min-width:0}
+#activity .actGoals span,#activity .actLine>span,#nowLast,#actKey{color:#a4bcc7;font-size:12px}
+#activity .actGoals .actArrow{font-size:19px}
+#activity .actLine>span{flex:none}
+#activity .actLine #nowLabel,#activity .actLine #nowTime{color:#86eed3}
+#nowTime,#actProgress{margin-left:auto}
+#activity #nowVerb{font-weight:750;font-size:clamp(20px,1.6vw,25px);letter-spacing:.02em;color:#ecfffa;line-height:1.2;overflow-wrap:anywhere}
+#actGoal,#actPhase{font-size:15px;font-weight:650}
+#activity #expandActivity{font-size:12px;min-height:26px;padding:2px 7px}
+#activity .clip,#actSteps{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#activity.expanded .clip,#activity.expanded #actSteps{white-space:normal;overflow-wrap:anywhere;flex-wrap:wrap}
+#actSteps{gap:6px;color:#9db1bd}
+#actSteps:before{content:"手順";font-size:12px;flex:none;color:#a4bcc7}
+#actSteps.pastResults:before{content:"直近"}
+#actSteps span:not(.running):not(.upcoming){color:#9ab2bc}
+#actSteps span{padding:3px 9px;border:1px solid #304550;border-radius:6px;background:#192b36;color:#bcd0db;font-size:12px}
+#actSteps .running{border-color:#388d7c;background:#143931;color:#7cf3d5}
+#actSteps .upcoming{border-style:dashed;color:#b0d6ff}
+#actNext{color:#c3d8e8}
+#activity:not(.expanded) #actCondition,#actCondition:empty{display:none}
+#actCondition{color:#bbccd5;overflow-wrap:anywhere}
+#actJudgment{font-size:16px;color:#c1d4de}
+#actJudgment[data-tone=good]{color:#75e1bc}
+#actJudgment[data-tone=warn]{color:#ffc074}
+#actJudgment[data-tone=bad]{color:#ff9d91}
+#actBars[hidden]{display:none}
+#actBars{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;align-items:end}
+#console #actBars button{height:30px;min-height:0;padding:0;border:0;border-radius:3px;background:#20313b;display:flex;flex-direction:column-reverse;overflow:hidden;width:100%}
+#console #actBars button:disabled{background:#17242c}
+#actBars button:enabled:hover,#actBars button:focus-visible{outline:2px solid #c7f4ff}
+#actBars i{display:block;width:100%}
+#actKey{justify-content:space-between;gap:3px;flex-wrap:wrap}
+#actKey span:before{content:"";display:inline-block;background:var(--color);width:7px;height:7px;border-radius:1px;margin-right:4px}
+#activity .confirmed{--color:#59cfb2}
+#activity .failure{--color:#ff8c81}
+#activity .otherResult{--color:#f4c16c}
+#actBars i{background:var(--color)}
+#dashboard.past #activity .nowBlock{background:#302719;box-shadow:inset 3px 0 #ffbe68}
+#dashboard.past #activity .nowBlock span{color:#ffd093}
+#dashboard.detached #activity,#dashboard.past #current{display:none}
+@media(max-width:1140px){#activity{grid-template-columns:1fr 1fr}#activity .goalBlock{grid-area:2/1/3/3}}
+@media(max-width:620px){#activity{display:flex;flex-direction:column}#activity>div{padding:9px 11px}#activity .actGoals{gap:5px}#actGoal,#actPhase{font-size:13px}#activity .actGoals>div>.clip,#activity #nowTarget,#activity #nowLast{white-space:normal;overflow-wrap:anywhere}
+#activity:not(.expanded) .clip:not(span){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}#actSteps{flex-wrap:wrap}#activity #actReason,#activity #actNext{white-space:normal;overflow-wrap:anywhere}}
+`;
+
+export const activityModel = String.raw`
+function actDuration(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds >= 3600)
+    return Math.floor(seconds / 3600) + "時間" + Math.floor((seconds % 3600) / 60) + "分";
+  return (seconds >= 60 ? Math.floor(seconds / 60) + "分" : "") + (seconds % 60) + "秒";
+}
+function actName(op) {
+  return operationLabels[op?.kind] || op?.kind || "操作";
+}
+const actItems = {
+  oak_log: "オークの原木",
+  birch_log: "シラカバの原木",
+  spruce_log: "トウヒの原木",
+  oak_planks: "オークの板材",
+  cobblestone: "丸石",
+  stone: "石",
+  dirt: "土",
+  crafting_table: "作業台",
+  chest: "チェスト",
+  torch: "松明",
+  wooden_pickaxe: "木のツルハシ",
+  stone_pickaxe: "石のツルハシ",
+  player: "プレイヤー",
+  zombie: "ゾンビ",
+  skeleton: "スケルトン",
+  creeper: "クリーパー",
+};
+function actVerb(op, name) {
+  if (!op) return "";
+  const noun = actItems[name] || name;
+  const verb = {
+    dig: "採掘",
+    attack: "攻撃",
+    collect_item: "回収",
+    place: "設置",
+    equip: "装備",
+    craft: "クラフト",
+    consume: "食べる",
+    toss: "落とす",
+  }[op.kind];
+  return noun && verb ? noun + "を" + verb : actName(op);
+}
+function actTarget(op) {
+  if (!op) return "";
+  const p = op.position || op.offset || op.target?.position || op.target;
+  const entity = op.entityId ?? op.target?.entityId;
+  const keys = {
+    forward: "前進",
+    back: "後退",
+    left: "左",
+    right: "右",
+    jump: "ジャンプ",
+    sprint: "ダッシュ",
+    sneak: "スニーク",
+  };
+  return [
+    op.item && op.item + (op.count ? " ×" + op.count : ""),
+    Number.isFinite(p?.x) &&
+      (op.offset ? "相対 " : "") + [p.x, p.y, p.z].map((n) => +n.toFixed(1)).join(", "),
+    entity && "対象 #" + entity,
+    op.controls &&
+      Object.keys(keys)
+        .filter((k) => op.controls[k])
+        .map((k) => keys[k])
+        .join("・"),
+    op.slot != null && "スロット " + op.slot,
+    op.sourceSlot != null && "スロット " + op.sourceSlot + " → " + op.destinationSlot,
+  ]
+    .filter(Boolean)
+    .join(" ・ ");
+}
+function actDescription(op) {
+  return [actName(op), actTarget(op)].filter(Boolean).join(" ・ ");
+}
+// The operation that is running is still the first saved step until recordOutcome.
+function activityAt(s, at, speed, results, position) {
+  const paused = s.stopped || !s.running || s.mode === "pause";
+  const op = !paused && s.currentOperation;
+  const steps = s.plan?.steps || [];
+  const running = op && s.executingHead ? steps[0]?.operation : null;
+  const job = s.mission?.status === "working" ? s.mission : null;
+  const next = paused || s.interrupting ? [] : op ? (running ? steps.slice(1) : []) : steps;
+  if (
+    running?.kind === "look" &&
+    !s.interrupting &&
+    !next.length &&
+    ["dig", "place", "open_window"].includes(job?.selected?.kind)
+  ) {
+    next.push({ operation: job.selected, expectedOutcome: "現地確認後に試行" });
+  }
+  const work = !job && s.work?.status === "active" ? s.work : null;
+  // An old completed job must not take over a new, unrelated goal.
+  const idle = !job && !work && !op && !s.goal && !s.thinking && !steps.length;
+  const prior =
+    idle && ["waiting", "queued", "paused", "done"].includes(s.mission?.status)
+      ? s.mission
+      : null;
+  const previousWork = idle && !prior && s.work;
+  const goal =
+    job?.goal ||
+    job?.title ||
+    (work && s.workGoal?.title) ||
+    s.goal?.title ||
+    prior?.goal ||
+    prior?.title ||
+    (previousWork && s.workGoal?.title) ||
+    "未設定";
+  const phase =
+    job?.phase ||
+    work?.phase ||
+    s.plan?.purpose ||
+    s.goal?.successCondition ||
+    prior?.phase ||
+    previousWork?.phase ||
+    "未設定";
+  const blocked = previousWork?.status === "blocked";
+  const reason = {
+    no_path: "経路が見つからない",
+    path_timeout: "経路探索が時間切れ",
+    path_failed: "経路探索に失敗",
+    target_unobservable: "対象を観測できない",
+    entity_removed: "対象が消失",
+    goto_rejected: "移動できない",
+    pickup_out_of_range: "回収範囲外",
+    item_not_in_inventory: "所持品にない",
+    no_recipe_for_current_inventory_and_surface: "素材または作業台が不足",
+    deadline_expired: "制限時間を超過",
+  }[s.lastReason];
+  const verb = s.stopped
+    ? "永続停止中"
+    : !s.running
+      ? "停止中"
+      : s.mode === "pause"
+        ? "一時停止中"
+        : op
+          ? actVerb(op, s.targetName || running?.item) +
+            (s.interrupting ? " ・ 中断処理中" : "")
+          : s.thinking
+            ? "次の行動を判断中"
+            : s.mode === "manual"
+              ? "手動入力待ち"
+              : prior?.status === "waiting"
+                ? "確認待ち"
+                : prior?.status === "queued" || s.mode === "queue"
+                  ? "予約待ち"
+                  : "待機中";
+  const since = Date.parse(op?.startedAt);
+  const elapsed = Number.isFinite(since) ? actDuration(at - since) + " 経過" : "";
+  const wake = Date.parse(s.nextWakeAt);
+  const dest = running?.kind === "move_to" && running.position;
+  const target =
+    [
+      actTarget(running),
+      op && !Number.isFinite(speed) && !running && "操作中",
+      dest &&
+        position &&
+        "直線 " +
+          Math.hypot(position.x - dest.x, position.y - dest.y, position.z - dest.z).toFixed(1) +
+          " m",
+      op && Number.isFinite(speed) && "水平 " + speed.toFixed(1) + " m/s",
+    ]
+      .filter(Boolean)
+      .join(" ・ ") ||
+    (paused
+      ? "操作を停止しています"
+      : s.thinking
+        ? "判断の完了待ち"
+        : blocked && s.usage?.budget?.lastBlock === "no_progress"
+          ? "前回の自律判断制限 ・ 進展なし"
+          : blocked
+            ? "前の作業を保留中"
+            : prior?.status === "waiting"
+              ? prior.phase
+              : wake > at
+                ? "次の確認まで " + actDuration(wake - at)
+                : "実行中の操作なし");
+  const last = s.lastOutcome;
+  const ago = Date.parse(last?.observedAt);
+  const recent =
+    last && ago <= at
+      ? "直前 " +
+        (operationLabels[last.operationKind] || last.operationKind) +
+        " ・ " +
+        (outcomeLabels[last.status] || last.status) +
+        (reason ? "（" + reason + "）" : "") +
+        " ・ " +
+        actDuration(at - ago) +
+        "前"
+      : "直前の操作記録なし";
+  const proposed = next[0]?.operation;
+  const intention = paused
+    ? "再開後に再判断"
+    : s.interrupting
+      ? "中断後に再判断"
+      : proposed
+        ? actDescription(proposed) +
+          (next[0].expectedOutcome ? " ／ " + next[0].expectedOutcome : "")
+        : op
+          ? "操作結果を確認後に再判断"
+          : s.thinking
+            ? "判断待ち"
+            : prior?.status === "waiting"
+              ? "回答待ち"
+              : prior?.status === "queued"
+                ? "開始条件待ち"
+                : "未決定";
+  const route = [];
+  const pastResults = !op && !next.length && results.length > 0;
+  if (op && results.length) {
+    const prev = results.at(-1);
+    route.push(["直前 " + actName(prev) + "・" + outcomeLabels[prev.status], ""]);
+  }
+  if (op) route.push([(s.interrupting ? "中断中 " : "実行中 ") + actName(op), "running"]);
+  for (const [i, step] of next.entries())
+    route.push([(i ? "" : "候補 ") + actName(step.operation), "upcoming"]);
+  if (!route.length) {
+    for (const r of results.slice(-3))
+      route.push([actName(r) + "・" + outcomeLabels[r.status], ""]);
+    if (!route.length) route.push([paused ? "停止中" : "操作計画なし", ""]);
+  }
+  const mission = job || prior;
+  const field = work || previousWork;
+  const progress = mission?.total
+    ? "設計一致 " + mission.matched + " / " + mission.total
+    : job
+      ? "再試行 " + job.tries + " 回"
+      : field
+        ? "進展 " + field.changes + " 回"
+        : "";
+  const judge = () => {
+    if (paused) return ["停止中", "再開まで判定を保留", ""];
+    if (prior?.status === "waiting" || prior?.status === "paused")
+      return ["要確認", prior.phase, "warn"];
+    if (blocked) return ["作業を保留", previousWork.phase, "warn"];
+    if (prior?.status === "done" || previousWork?.status === "complete")
+      return ["前の作業は完了", phase, "good"];
+    if (job?.tries >= 2) return ["苦戦中", job.tries + " 回連続で再試行", "bad"];
+    if (work?.idle >= 4) return ["進展が停滞", work.idle + " 操作連続で進展なし", "warn"];
+    if (job?.tries) return ["再試行中", job.phase, "warn"];
+    if (work?.changes > 0 && work.idle === 0) return ["順調", "直近の作業で進展を確認", "good"];
+    const tail = results.slice(-3);
+    if (tail.length >= 2 && tail.slice(-2).every((x) => x.status === "failed"))
+      return ["操作に苦戦", "直近の操作が2回連続で失敗", "bad"];
+    if (tail.length === 3 && tail.every((x) => x.status === "successful"))
+      return ["操作は順調", "直近3操作の成功を確認", "good"];
+
+    if (tail.at(-1)?.status === "failed")
+      return ["直近の操作に失敗", reason || actName(tail.at(-1)) + " の結果を確認", "warn"];
+    return [
+      "判定保留",
+      results.length ? "操作の成否と目標の進展は別集計" : "観測範囲に操作結果なし",
+      "",
+    ];
+  };
+  return {
+    verb,
+    elapsed,
+    target,
+    recent,
+    goal,
+    phase: blocked ? s.workGoal?.successCondition || phase : phase,
+    condition: mission
+      ? mission.condition
+      : field
+        ? s.workGoal?.successCondition
+        : s.goal?.successCondition,
+    intention,
+    route,
+    pastResults,
+    progress,
+    judgment: judge(),
+    goalLabel:
+      prior?.status === "queued"
+        ? "予約の目標"
+        : prior || previousWork
+          ? "前の作業"
+          : "最終目標",
+    phaseLabel:
+      blocked && s.workGoal?.successCondition
+        ? "達成条件"
+        : prior || previousWork
+          ? "作業の状態"
+          : "目先の目標",
+  };
+}
+`;
+
+export const activity = String.raw`
+${activityModel}
+const activityBox = byId("activity");
+byId("expandActivity").onclick = function () {
+  const expanded = activityBox.classList.toggle("expanded");
+  this.setAttribute("aria-expanded", String(expanded));
+  this.textContent = expanded ? "省略" : "全文";
+};
+function actText(id, value) {
+  const el = byId(id);
+  if (el.textContent !== value) el.textContent = el.title = value;
+}
+const resultClasses = ["confirmed", "failure", "otherResult"];
+const bars = Array.from({ length: 12 }, () => {
+  const bar = button("", () => seek(Number(bar.dataset.at)));
+  bar.disabled = true;
+  for (const className of resultClasses) bar.append(elt("i", "", className));
+  byId("actBars").append(bar);
+  return bar;
+});
+function resultChart(r) {
+  const totals = [0, 0, 0],
+    start = r.at - 60000;
+  const buckets = bars.map(() => ({ counts: [0, 0, 0], items: [] }));
+  for (const item of r.results) {
+    const pos = Math.min(11, Math.floor((item.at - start) / 5000));
+    if (pos < 0) continue;
+    const k = item.status === "successful" ? 0 : item.status === "failed" ? 1 : 2;
+    totals[k]++;
+    buckets[pos].counts[k]++;
+    buckets[pos].items.push(item);
+  }
+  const peak = Math.max(1, ...buckets.map((b) => b.items.length));
+  const first = r.points[0]?.[0] ?? r.at;
+  bars.forEach((bar, i) => {
+    const b = buckets[i],
+      from = start + i * 5000,
+      until = from + 5000;
+    bar.disabled = until < first;
+    bar.dataset.at = String(Math.max(from, first));
+    const info = b.items.map((x) => actName(x) + "・" + outcomeLabels[x.status]);
+    const tip =
+      clockLabel(from) +
+      " ～ " +
+      clockLabel(until) +
+      " ／ " +
+      (bar.disabled ? "未観測" : info.join(" → ") || "操作結果なし") +
+      (bar.disabled ? "" : " ／ 選択して再現");
+    bar.title = tip;
+    bar.setAttribute("aria-label", tip);
+    b.counts.forEach((n, k) => {
+      bar.children[k].style.height = (100 * n) / peak + "%";
+    });
+  });
+  const key = clear("actKey");
+  key.append(
+    document.createTextNode("直近" + Math.min(60, Math.round((r.at - first) / 1000)) + "秒"),
+  );
+  ["成功", "失敗", "中断等"].forEach((v, k) =>
+    key.append(elt("span", v + " " + totals[k], resultClasses[k])),
+  );
+  key.title = "1本5秒。高さは操作件数、右端が最新。中断等は中断・取消・未確認。";
+}
+let activityTimer;
+function resetActivity(reason) {
+  if (popup) return;
+  clearTimeout(activityTimer);
+  for (const id of [
+    "nowTime",
+    "nowTarget",
+    "nowLast",
+    "actGoal",
+    "actPhase",
+    "actNext",
+    "actJudgment",
+    "actProgress",
+    "actReason",
+  ])
+    actText(id, "");
+  clear("actSteps");
+  actText("actKey", "");
+  byId("actBars").hidden = true;
+  actText("nowLabel", historyAt ? "再現時の行動" : "今していること");
+  actText("actCondition", "");
+  actText("goalLabel", "最終目標");
+  actText("phaseLabel", "目先の目標");
+  actText("nowVerb", reason);
+  if (!historyAt) actText("current", reason);
+}
+function showActivity(r) {
+  if (popup) return;
+  if (r.gap) return resetActivity("観測の空白");
+  const a = activityAt(
+    r.sample.status,
+    r.at,
+    r.sample.speed,
+    r.results || [],
+    r.sample.view?.position,
+  );
+  actText("nowLabel", historyAt ? "再現時の行動 ・ " + clockLabel(r.at) : "今していること");
+  actText("nowVerb", a.verb);
+  actText("nowTime", a.elapsed);
+  actText("nowTarget", a.target);
+  actText("nowLast", a.recent);
+  actText("goalLabel", a.goalLabel);
+  actText("phaseLabel", a.phaseLabel);
+  actText("actGoal", a.goal);
+  actText("actPhase", a.phase);
+  actText(
+    "actCondition",
+    a.condition && a.condition !== a.phase ? "達成条件 ・ " + a.condition : "",
+  );
+  actText("actNext", a.intention);
+  const steps = clear("actSteps");
+  steps.classList.toggle("pastResults", a.pastResults);
+  for (const [label, cls] of a.route) {
+    if (steps.childElementCount) steps.append(document.createTextNode("→"));
+    steps.append(elt("span", label, "clip " + cls));
+  }
+  actText("actJudgment", a.judgment[0]);
+  byId("actJudgment").dataset.tone = a.judgment[2];
+  actText("actProgress", a.progress);
+  actText("actReason", a.judgment[1]);
+  byId("actBars").hidden = !r.results;
+  if (r.results) resultChart(r);
+  else actText("actKey", "操作の推移には観測記録が必要です");
+  clearTimeout(activityTimer);
+  if (!historyAt) {
+    actText("current", a.verb + (r.sample.status.currentOperation ? " ・ " + a.target : ""));
+    activityTimer = setTimeout(() => resetActivity("観測中断"), 5000);
+  }
+}
+`;

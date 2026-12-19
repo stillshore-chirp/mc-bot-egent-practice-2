@@ -118,6 +118,7 @@ interface PendingWake {
 }
 
 interface ActiveBodyRun {
+  readonly targetName?: string | undefined;
   readonly operationId: string;
   readonly operation: PlayerOperation;
   readonly startedAt: string;
@@ -370,6 +371,31 @@ export class CompanionRuntime {
             },
       recentErrors: this.#recentErrors.map((error) => ({ ...error })),
       usage: this.#agent.status?.() ?? null,
+    };
+  }
+
+  /** Owner-only recording. A saved plan alone is not evidence of a running action. */
+  public recordingStatus() {
+    const status = this.status();
+    const { plan, activeOperation, lastOutcome } = this.#store.snapshot();
+    const work = this.#store.work();
+    const run = this.#activeBody;
+    return {
+      ...status,
+      work,
+      workGoal: work && goalFor(work),
+      plan,
+      executingHead: !!(
+        run &&
+        activeOperation?.operationId === run.operationId &&
+        plan?.steps[0] &&
+        sameOperation(run.operation, plan.steps[0].operation)
+      ),
+      targetName: run?.targetName,
+      interrupting: run?.controller.signal.aborted ?? false,
+      lastReason: lastOutcome?.bodyEvidence?.reasonCode,
+      mode: this.#room?.mode,
+      mission: this.#room?.progress(),
     };
   }
 
@@ -3529,9 +3555,9 @@ export class CompanionRuntime {
 
     let updated: CompanionSnapshot;
     try {
-      this.#recorder?.event(
-        "結果",
-        "追従終了",
+      this.#recorder?.result(
+        operation.kind,
+        result.status,
         {
           status: result.status,
           after: result.after ? bodyObservationEvidence(result.after) : null,
@@ -3681,6 +3707,8 @@ export class CompanionRuntime {
       );
       const controller = new AbortController();
       const run: ActiveBodyRun = {
+        targetName:
+          this.#recorder && observedTarget(operation, beforeObservation),
         operationId,
         operation,
         startedAt,
@@ -3740,9 +3768,9 @@ export class CompanionRuntime {
       let updated: CompanionSnapshot;
       try {
         updated = this.#store.recordOutcome(outcome);
-        trace = this.#recorder?.event(
-          "結果",
-          operation.kind + " · " + outcome.status,
+        trace = this.#recorder?.result(
+          operation.kind,
+          outcome.status,
           {
             ...outcome,
             operationId: undefined,
@@ -4996,6 +5024,26 @@ function isChestBlockName(name: string): boolean {
 
 function isBedBlockName(name: string): boolean {
   return /(?:^|:)[a-z0-9_]+_bed$/iu.test(name);
+}
+
+// Only registry names from the observation that preceded this exact operation.
+function observedTarget(op: PlayerOperation, view: PlayerBodyObservation) {
+  if (op.kind === "dig")
+    return view.perception.blocks.find((block) =>
+      sameBlockAtPosition(block, op.position),
+    )?.name;
+  if (op.kind === "collect_item")
+    return visibleDroppedItems(view).find((e) => e.id === op.entityId)
+      ?.droppedItem?.name;
+  if (op.kind === "attack") {
+    const target =
+      view.perception.entities.find((e) => e.id === op.entityId) ??
+      view.perception.nearbyHostiles?.entities.find(
+        (e) => e.id === op.entityId,
+      );
+    return target?.isPlayer ? "player" : target?.name;
+  }
+  return undefined;
 }
 
 function sameBlockAtPosition(

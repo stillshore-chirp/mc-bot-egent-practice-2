@@ -28,6 +28,7 @@ export interface RoomEvidence {
   perspectives?: number;
   history?: boolean;
   replayLocked?: boolean;
+  activityReplay?: boolean;
   historyBytes?: number;
   detached?: boolean;
   presetCount?: number;
@@ -60,6 +61,7 @@ export interface RoomEvidence {
   held?: number;
   chest?: number;
   operation?: string;
+  lastReason?: string;
   status?: string;
   job?: string;
   phase?: string;
@@ -180,18 +182,26 @@ export async function verifyRoom(
   });
 
   let maxMs = 0;
+  let actionFrame: { at: number; goal: string; kind: string } | undefined;
   const server = new DashboardHttpServer({
     host: "127.0.0.1",
     port: 0,
     localAccess: true,
     recording: {
       recorder,
-      status: () => ({
-        ...runtime.status(),
-        work: store.work(),
-        plan: store.snapshot().plan,
-        mission: room.progress(),
-      }),
+      status: () => {
+        const frame = runtime.recordingStatus();
+        const kind = frame.currentOperation?.kind;
+        if (
+          kind &&
+          frame.executingHead &&
+          frame.mission?.status === "working" &&
+          (kind === "place" || actionFrame?.kind !== "place")
+        ) {
+          actionFrame = { at: Date.now(), goal: frame.mission.goal, kind };
+        }
+        return frame;
+      },
     },
     survey: {
       volume: () => client.survey.volume(),
@@ -315,6 +325,7 @@ export async function verifyRoom(
       e.detached =
         (await other.locator(".camFeed:visible").count()) === 1 &&
         !(await other.isVisible("#takeover")) &&
+        !(await other.isVisible("#activity")) &&
         !(await other.isVisible("#eyeCam .widthGrip")) &&
         (await page.inputValue("#eyeCam select")) === "eye";
       if (!e.detached) throw Error();
@@ -343,7 +354,17 @@ export async function verifyRoom(
     await page.setViewportSize({ width: 1520, height: 1020 });
     if (!e.narrow) throw Error();
     e.stage = "panel-width";
-    await verifyPanelWidths(page);
+    try {
+      await verifyPanelWidths(page);
+    } catch (error) {
+      const line =
+        error instanceof Error
+          ? /room-layout\.ts:(\d+)/u.exec(error.stack ?? "")?.[1]
+          : undefined;
+      if (line) e.stage = "panel-width-" + line;
+      throw error;
+    }
+    e.stage = "panel-restore";
     await page.waitForSelector("#mainCam .viewport canvas:first-child:visible");
     await page.click("#scene .panelHead button:last-child");
     await delay(300);
@@ -540,6 +561,36 @@ export async function verifyRoom(
       await page.click("#resetLayers");
       await page.locator("#layerPanel button").first().click();
     }
+    e.stage = "activity";
+    await page
+      .getByText("永続停止中", { exact: true })
+      .and(page.locator("#nowVerb"))
+      .waitFor();
+    await page.locator("#actBars button:enabled").first().click();
+    await page.waitForSelector("#dashboard.past #nowLabel");
+    if (!actionFrame) throw Error();
+    // The live bot remains stopped while reviewing an actual recorded operation.
+    await page.locator("#scrub").evaluate((slider, at) => {
+      (slider as HTMLInputElement).value = String(at);
+      slider.dispatchEvent(new Event("input"));
+    }, actionFrame.at);
+    await page.waitForSelector("#actSteps .running");
+    e.activityReplay =
+      (await page.locator("#actGoal").textContent()) === actionFrame.goal &&
+      !actionFrame.goal.startsWith("提案 #") &&
+      (await page.locator("#nowLabel").innerText()).includes("再現") &&
+      (await page.locator("#nowTime").innerText()).includes("経過") &&
+      (await page.locator("#actBars button").count()) === 12 &&
+      (await page.locator("#nowVerb").innerText()) !== "永続停止中" &&
+      store.snapshot().stopped;
+    if (!e.activityReplay) throw Error();
+    if (path) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await delay(500);
+      await page.screenshot({ path: path.replace(/\.png$/u, "-activity.png") });
+    }
+    await page.click("#returnLive");
+    await page.waitForSelector("#nowVerb:text-is('永続停止中')");
     e.stage = "review";
     await page.click("#back30");
     await page.waitForSelector("#dashboard.past .camBadge");
@@ -758,6 +809,8 @@ export async function verifyRoom(
     const last = store.snapshot().lastOutcome;
     e.status = last?.status ?? "none";
     e.operation = last?.operation.kind ?? "none";
+    if (last?.bodyEvidence?.reasonCode)
+      e.lastReason = last.bodyEvidence.reasonCode;
     const job = roomSchema.parse(store.readRoom()).jobs[0];
     e.job = job?.status ?? "none";
     e.phase = job?.phase ?? "none";

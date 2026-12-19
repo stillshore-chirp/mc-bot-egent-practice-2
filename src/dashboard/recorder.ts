@@ -1,12 +1,21 @@
 import { createHash } from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
-import type { CompanionMemory } from "../player/contracts.js";
+import type { PlayerOperation } from "../minecraft/player-body.js";
+import type {
+  CompanionMemory,
+  CompanionOutcomeStatus,
+} from "../player/contracts.js";
 import type { Survey } from "../minecraft/survey.js";
 import { assertNoCredentialLikeContent } from "../player/store.js";
 
 type View = ReturnType<Survey["live"]>;
 type Slabs = ReturnType<Survey["volume"]>;
+interface Result {
+  kind: PlayerOperation["kind"];
+  status: CompanionOutcomeStatus;
+}
 interface Event {
+  result?: Result;
   id: number;
   at: number;
   parent: number | null;
@@ -16,6 +25,7 @@ interface Event {
 }
 interface Frame {
   at: number;
+  eventLimit: number;
   data: Buffer;
   map: string[];
   rev: string;
@@ -110,6 +120,19 @@ export class Recorder {
       return 0;
     }
   }
+  // Keep short operations between two samples without decoding event detail on every read.
+  result(
+    kind: Result["kind"],
+    status: Result["status"],
+    detail: unknown,
+    parent?: number,
+  ) {
+    const label = kind === "follow_owner" ? "追従終了" : kind + " · " + status;
+    const id = this.event("結果", label, detail, parent);
+    const event = this.events.get(id);
+    if (event) event.result = { kind, status };
+    return id;
+  }
   memories(saved: readonly CompanionMemory[], parent?: number) {
     this.event(
       "記憶",
@@ -200,6 +223,7 @@ export class Recorder {
       }
       const frame = {
         at,
+        eventLimit: this.next,
         data,
         map,
         rev: hash(map.join()),
@@ -262,7 +286,10 @@ export class Recorder {
       }
       return { chain: result, missing: !!id };
     }
-    const match = /^\?at=(\d{1,14})(?:&rev=([a-f0-9]{24}))?$/u.exec(query);
+    const lite = query === "?at=0&lite=1";
+    const match = /^\?at=(\d{1,14})(?:&rev=([a-f0-9]{24}))?$/u.exec(
+      lite ? "?at=0" : query,
+    );
     if (!match) return null;
     const at = Number(match[1]),
       f = this.frames,
@@ -279,17 +306,32 @@ export class Recorder {
     const i = Math.max(0, low - 1),
       frame = f[i] ?? first;
     const parts: Slabs = [];
-    if (match[2] !== frame.rev)
+    const includeTerrain = !lite && match[2] !== frame.rev;
+    if (includeTerrain)
       for (const k of frame.map) {
         const part = this.slices.get(k);
         if (part) parts.push(unpack(part.data) as Slabs[number]);
       }
+    const window = f.slice(Math.max(0, i - 119), i + 1);
+    const cut = window.findLastIndex((v) => v.gap);
+    const points = window.slice(Math.max(0, cut)).map((v) => v.stats);
+    const since = Math.max(frame.at - 60_000, points[0]?.[0] ?? frame.at);
+    const results: (Result & { at: number })[] = [];
     const events = [];
     let death: number | undefined,
       previousEvent: number | undefined,
       nextEvent: number | undefined;
     const until = at ? Math.min(at, last.at) : Date.now();
-    for (const { id, at: ts, parent, source, label } of this.events.values()) {
+    for (const {
+      id,
+      at: ts,
+      parent,
+      source,
+      label,
+      result,
+    } of this.events.values()) {
+      if (result && id < frame.eventLimit && ts >= since && ts <= frame.at)
+        results.push({ at: ts, ...result });
       if (ts > until) {
         nextEvent = ts;
         break;
@@ -298,8 +340,6 @@ export class Recorder {
       if (ts < until) previousEvent = ts;
       events.push({ id, at: ts, parent, source, label });
     }
-    const window = f.slice(Math.max(0, i - 119), i + 1);
-    const cut = window.findLastIndex((v) => v.gap);
     return {
       first: first.at,
       last: last.at,
@@ -312,7 +352,7 @@ export class Recorder {
       bytes: this.bytes + this.eventBytes,
       terrainAt: frame.terrainAt,
       rev: frame.rev,
-      ...(match[2] !== frame.rev ? { parts } : {}),
+      ...(includeTerrain ? { parts } : {}),
       previousStock:
         !frame.gap && i > 0
           ? (unpack((f[i - 1] ?? frame).data) as { view: View }).view.stock
@@ -322,7 +362,8 @@ export class Recorder {
       previousEvent,
       nextEvent,
       events: events.slice(-64),
-      points: window.slice(Math.max(0, cut)).map((v) => v.stats),
+      results,
+      points,
     };
   }
 }

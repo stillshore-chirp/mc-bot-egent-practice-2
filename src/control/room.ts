@@ -69,6 +69,7 @@ export class ControlRoom {
   private data: RoomState;
   private conversation: AbortController | undefined;
   private running: number | undefined;
+  private selected: PlayerOperation | undefined;
   private revision = Math.floor(Date.now() / 1000);
   private lastSample = 0;
   private lastUsage = 0;
@@ -86,18 +87,29 @@ export class ControlRoom {
         else j.status = "queued";
       }
   }
+  get mode() {
+    return this.data.mode;
+  }
   progress() {
     const j =
       this.data.jobs.find((job) => job.id === this.running) ??
       this.data.jobs.find((job) => job.status === "working") ??
       this.data.jobs[0];
+    const design = j && version(this.data, j);
     return j
       ? {
           id: j.id,
           title: j.title,
+          goal: design ? design.title + "を建築" : j.title,
+          condition: j.goal,
+          selected: this.selected,
           phase: j.phase,
           status: j.status,
           matched: j.matched,
+          total:
+            j.triggered || j.status === "done"
+              ? design?.cells.length
+              : undefined,
           tries: j.tries,
           cursor: j.cursor,
           cycles: j.cycles,
@@ -795,7 +807,10 @@ export class ControlRoom {
         return;
       }
       this.save();
+      // The runtime may first look at the site before attempting this interaction.
+      this.selected = op;
       const after = await execute(op, action.phase, action.expectedBlock);
+      this.selected = undefined;
       if (!current()) return;
       let ok = !!after;
       if (after && op.kind === "open_window" && action.chest)
@@ -831,6 +846,7 @@ export class ControlRoom {
       )
         this.complete(j);
     } finally {
+      this.selected = undefined;
       this.running = undefined;
       this.save();
     }

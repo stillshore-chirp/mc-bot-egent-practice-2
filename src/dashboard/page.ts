@@ -1,3 +1,4 @@
+import { activity, activityStyle } from "./activity.js";
 import { watchStyle } from "./observatory.js";
 import { perspective } from "./perspective.js";
 import { station } from "./station.js";
@@ -136,6 +137,7 @@ export function renderDashboardPage(
       }
       ${consoleStyle}
       ${watchStyle}
+      ${activityStyle}
     </style>
   </head>
   <body>
@@ -278,7 +280,23 @@ export function renderDashboardPage(
           sleep: "眠る",
           trade: "取引",
           fish: "釣り",
-          follow_owner: "ownerに追従",
+          follow_owner: "オーナーに追従",
+          scan_home: "拠点を調査",
+          open_window: "収納や設備を開く",
+          window_click: "スロットを操作",
+          window_transfer: "アイテムを出し入れ",
+          window_close: "画面を閉じる",
+          transfer: "所持品を整理",
+          toss: "アイテムを落とす",
+          wake: "起床",
+          mount: "乗る",
+          dismount: "降りる",
+          move_vehicle: "乗り物で移動",
+          elytra_fly: "滑空",
+          enchant: "エンチャント",
+          anvil: "金床を使う",
+          write_book: "本を書く",
+          update_sign: "看板を更新",
         };
         const outcomeLabels = {
           successful: "確認済み",
@@ -294,6 +312,7 @@ export function renderDashboardPage(
         ${monitor}
         ${perspective}
         ${analytics}
+        ${activity}
         ${station}
         function showLogin(message) {
           dashboard.hidden = true;
@@ -313,7 +332,7 @@ export function renderDashboardPage(
           const runtime = snapshot.runtime;
           const state = runtime.stopped
             ? ["停止中", "stopped"]
-            : runtime.currentOperation !== null || snapshot.activeOperation !== null
+            : runtime.currentOperation !== null
               ? ["操作中", "busy"]
               : runtime.thinking
                 ? ["判断中", "busy"]
@@ -336,10 +355,10 @@ export function renderDashboardPage(
           const stages={active:runtime.stopped?"中断":"作業中",complete:"完了",blocked:"保留"};
           const projects={camp:"作業場",timber:"木材収集",explore:"探索"};
           setText("work-progress", work?(projects[work.activity]||"活動")+" · "+(stages[work.status]||"")+" · "+work.phase+" | 操作 "+work.attempts+" 回・進展 "+work.changes+" 回・連続未進展 "+work.idle:"");
-          const action = snapshot.activeOperation
+          const action = snapshot.activeOperation && runtime.currentOperation && !runtime.stopped
             ? { value: snapshot.activeOperation, state: "実行中の操作" }
-            : snapshot.plan && snapshot.plan.firstStep
-              ? { value: snapshot.plan.firstStep, state: "次の操作" }
+            : !runtime.stopped && !snapshot.activeOperation && snapshot.plan && snapshot.plan.firstStep
+              ? { value: snapshot.plan.firstStep, state: "計画の候補" }
               : null;
           setText("action-state", action ? action.state : "操作なし");
           setText("action-description", action ? (operationLabels[action.value.kind] || action.value.kind) + " — " + action.value.expectedOutcome : "目標の再判断または待機中です。");
@@ -410,6 +429,12 @@ export function renderDashboardPage(
           hasSnapshot = true;
           lastRuntime=runtime;
           monitorRuntime(runtime);
+          if (!localAccess && !bearerToken && !historyAt) {
+            const plan = snapshot.plan;
+            showActivity({at: Date.parse(snapshot.generatedAt),sample:{status:{...runtime,
+              plan: plan && {purpose:plan.purpose,steps:plan.firstStep?[{operation:plan.firstStep,expectedOutcome:plan.firstStep.expectedOutcome}]:[]}
+            }}});
+          }
         }
         async function loadSnapshot() {
           if (loading) return;
