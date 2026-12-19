@@ -207,16 +207,16 @@ export async function verifyIndoorDoors(
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     e.stage = "distant-door";
-    await cmd("fill -3 69 4 3 73 12 birch_planks hollow");
-    await cmd("fill -2 70 4 2 72 11 air");
+    await cmd("fill -3 69 4 3 73 21 birch_planks hollow");
+    await cmd("fill -2 70 4 2 72 20 air");
     for (const half of pair(0, "spruce_door", true))
-      await cmd("setblock " + half.replace(" -2 ", " 12 ") + " strict");
+      await cmd("setblock " + half.replace(" -2 ", " 21 ") + " strict");
     await until(() => e.confirmed >= 3, 35000);
     e.approached =
-      client.survey.context().position.z > 7 &&
+      client.survey.context().position.z > 16 &&
       (await check(
         pair(0, "spruce_door", false)
-          .map((b) => "if block " + b.replace(" -2 ", " 12 "))
+          .map((b) => "if block " + b.replace(" -2 ", " 21 "))
           .join(" "),
       ));
     if (!e.approached || !(await matches(-2, "iron_door", true)))

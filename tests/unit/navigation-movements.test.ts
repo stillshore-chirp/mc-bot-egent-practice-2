@@ -659,6 +659,19 @@ describe("indoor door upkeep", () => {
     put(new Vec3(0, 67, 6), "stone");
     put(new Vec3(0, 63, 5), "magma_block");
     expect(attempt()).toBeUndefined();
+    for (let z = 5; z <= 20; z++) {
+      put(new Vec3(0, 63, z), "stone");
+      put(new Vec3(0, 64, z), "air");
+      put(new Vec3(0, 65, z), "air");
+      put(new Vec3(0, 67, z), "stone");
+    }
+    put(new Vec3(0, 64, 21), "oak_fence_gate", {
+      open: true,
+      powered: false,
+      facing: "east",
+      in_wall: false,
+    });
+    expect(attempt()?.approach?.z).toBe(10.5);
   });
   it("checks protection, occupants, movement and line of sight again just before use", () => {
     const { raw, entities, bot, next } = room();

@@ -148,7 +148,7 @@ function indoorApproach(
   const queue = [{ p: origin, route: [] as Vec3[] }];
   const seen = new Set([origin.toString()]);
   for (const { p, route } of queue) {
-    if (route.length >= 14) continue;
+    if (route.length >= 24) continue;
     for (const [dx, dz] of axes) {
       const q = p.offset(dx, 0, dz);
       if (seen.has(q.toString())) continue;
@@ -167,7 +167,7 @@ function indoorApproach(
         const first = route[0];
         if (!first) continue;
         let goal = first;
-        for (const step of route.slice(1, -1)) {
+        for (const step of route.slice(1, Math.min(route.length - 1, 10))) {
           if (
             (first.x === origin.x && step.x !== origin.x) ||
             (first.z === origin.z && step.z !== origin.z)
