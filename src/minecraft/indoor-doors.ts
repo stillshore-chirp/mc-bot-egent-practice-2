@@ -8,6 +8,7 @@ import {
 } from "./player-body-observation.js";
 
 type Permit = (position: BodyBlockCoordinates) => boolean;
+export type DoorSkip = "権限外" | "通行中" | "手が届かない";
 export interface DoorClosure {
   readonly approach?: BodyBlockCoordinates;
   readonly position: BodyBlockCoordinates;
@@ -224,6 +225,7 @@ export class IndoorDoors {
     permit: Permit,
     now = Date.now(),
     walk = false,
+    skipped?: (reason: DoorSkip) => void,
   ): DoorClosure | undefined {
     if (now < this.nextScan) return;
     this.nextScan = now + 1000;
@@ -242,18 +244,25 @@ export class IndoorDoors {
         }
     const distance = (b: Block) =>
       b.position.offset(0.5, 0, 0.5).distanceTo(bot.entity.position);
+    let reason: DoorSkip | undefined;
     for (const b of nearby.sort((a, b) => distance(a) - distance(b))) {
       const key = dimension + "/" + b.position.toString();
       if (this.cooldown.has(key)) continue;
       const cells = parts(bot, b);
-      if (
-        !cells ||
-        !cells.every((c) => permit(c.position)) ||
-        occupied(bot, b.position, cells.length)
-      )
+      if (!cells) continue;
+      if (!cells.every((c) => permit(c.position))) {
+        reason ??= "権限外";
         continue;
+      }
+      if (occupied(bot, b.position, cells.length)) {
+        reason ??= "通行中";
+        continue;
+      }
       const target = cells.find((c) => reachable(bot, c));
-      if (!target) continue;
+      if (!target) {
+        reason ??= "手が届かない";
+        continue;
+      }
       const { x, y, z } = target.position;
       // A rejected interaction or another player's reopening must not cause
       // a rapid stream of toggle packets.
@@ -297,12 +306,18 @@ export class IndoorDoors {
         },
       };
     }
-    if (!walk || now < this.nextWalk) return;
+    if (!walk || now < this.nextWalk) {
+      if (reason) skipped?.(reason);
+      return;
+    }
     this.nextWalk = now + 4000;
     const target = indoorApproach(bot, permit, (q) =>
       this.cooldown.has(dimension + "/" + q.toString()),
     );
-    if (!target) return;
+    if (!target) {
+      if (reason) skipped?.(reason);
+      return;
+    }
     return { ...target, canClose: () => false, closed: () => false };
   }
 }

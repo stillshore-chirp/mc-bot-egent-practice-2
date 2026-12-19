@@ -1231,6 +1231,7 @@ export class CompanionRuntime {
     return block.dimension === dimension && block.entityId === entityId;
   }
 
+  readonly #doorNoticeAt = new Map<string, number>();
   async #closeIndoorDoor(
     view: PlayerBodyObservation,
     generation: number,
@@ -1266,6 +1267,13 @@ export class CompanionRuntime {
               view.dimension,
             ))),
       walk,
+      (reason) => {
+        const now = Date.now();
+        if (!this.#recorder || now < (this.#doorNoticeAt.get(reason) ?? 0))
+          return;
+        this.#doorNoticeAt.set(reason, now + 30000);
+        this.#recorder.event("世界", "戸締まり見送り ・ " + reason, { reason });
+      },
     );
     if (!door) return false;
     if (door.approach) {
@@ -1277,22 +1285,39 @@ export class CompanionRuntime {
         range: 0.55,
       } as const;
       if (this.#room && !this.#room.permits(op, view.dimension)) return false;
+      const approach = this.#recorder?.event(
+        "実行系",
+        "戸締まり ・ 接近を選択",
+        { position: door.position, approach: door.approach },
+      );
       await this.#executeLocalAction(
         op,
         "屋内の通路から開いた戸口の手前まで移動し、次の観測で再確認",
         generation,
         "戸締まりのため屋内を移動",
         view,
+        undefined,
+        approach,
       );
       return true;
     }
-    await this.#executeLocalAction(
+    const attempt = this.#recorder?.event("実行系", "戸締まり ・ 閉鎖を選択", {
+      position: door.position,
+    });
+    const result = await this.#executeLocalAction(
       { kind: "use", target: { kind: "block", position: door.position } },
       "対象の開閉状態が閉に変化したことを確認",
       generation,
       "屋内の戸締まり",
       view,
       { closeDoor: door },
+      attempt,
+    );
+    this.#recorder?.event(
+      "世界",
+      result.confirmed ? "戸締まり ・ 閉鎖を確認" : "戸締まり ・ 閉鎖未確認",
+      { position: door.position, confirmed: result.confirmed },
+      attempt,
     );
     return true;
   }

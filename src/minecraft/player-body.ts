@@ -41,7 +41,11 @@ import {
   queryPlayerKnowledge,
   type PlayerKnowledge,
 } from "./player-body-knowledge.js";
-import { IndoorDoors, type DoorClosure } from "./indoor-doors.js";
+import {
+  IndoorDoors,
+  type DoorClosure,
+  type DoorSkip,
+} from "./indoor-doors.js";
 import { openPassage } from "./door-passage.js";
 import { isHandOperableDoor } from "./navigation-movements.js";
 
@@ -482,6 +486,7 @@ export interface PlayerBody {
   indoorDoor?(
     permit: (position: BodyBlockCoordinates) => boolean,
     walk?: boolean,
+    skipped?: (reason: DoorSkip) => void,
   ): DoorClosure | undefined;
   hasRepeatedDamageFrom?(entityId: number): boolean;
   observe(
@@ -2097,11 +2102,12 @@ export class MineflayerPlayerBody implements PlayerBody {
   public indoorDoor(
     permit: (position: BodyBlockCoordinates) => boolean,
     walk = false,
+    skipped?: (reason: DoorSkip) => void,
   ) {
     if (this.active || this.water.active || this.isUsingItem()) return;
     const bot = this.getBot();
     this.bindBot(bot);
-    return this.doors.next(bot, permit, Date.now(), walk);
+    return this.doors.next(bot, permit, Date.now(), walk, skipped);
   }
 
   public worksite(): Worksite {
