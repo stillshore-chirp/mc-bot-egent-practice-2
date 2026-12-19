@@ -1717,6 +1717,22 @@ export class DiamondExpedition implements Expedition {
     this.report((this.stage = "明かりをたどり拠点へ帰還"));
     for (let i = this.trail.length - 1; i > 0;) {
       // Take the first two steps back along the known route before batching.
+      if (
+        i <= 10 &&
+        i > 5 &&
+        this.bot.time.timeOfDay >= 11400 &&
+        this.bot.time.timeOfDay < 23200 &&
+        !this.danger()
+      ) {
+        this.report((this.stage = "坑口の手前で夜明けを待つ"));
+        while (
+          this.bot.time.timeOfDay >= 11400 &&
+          this.bot.time.timeOfDay < 23200 &&
+          !this.danger()
+        )
+          await this.wait(2000);
+        this.report((this.stage = "明かりをたどり拠点へ帰還"));
+      }
       const next = Math.max(0, i - (i >= this.trail.length - 2 ? 1 : 5));
       try {
         await this.attempt(this.trail[next] ?? this.pos);
@@ -1762,6 +1778,33 @@ export class DiamondExpedition implements Expedition {
       if (count < next.length) break;
     }
   }
+  async branchAway(rejected: Set<string>) {
+    if (this.trail.length < 16 || this.danger()) return false;
+    this.report((this.stage = "通った道を戻り別の枝から探索"));
+    for (let turn = 0; turn < 10; turn++) {
+      const last = this.trail.at(-1);
+      const prev = this.trail.at(-2);
+      if (
+        !last ||
+        !prev ||
+        !last.equals(this.pos) ||
+        !this.allowed(prev) ||
+        this.danger()
+      )
+        return false;
+      if (
+        !natural.test(this.name(prev.offset(0, -1, 0))) ||
+        !air.test(this.name(prev)) ||
+        !air.test(this.name(prev.offset(0, 1, 0)))
+      )
+        return false;
+      await this.walk(prev);
+      if (!this.pos.equals(prev)) return false;
+      rejected.add(last.toString());
+      this.trail.pop();
+    }
+    return true;
+  }
   async search(item: "diamond" | "raw_iron") {
     const label = item === "diamond" ? "ダイヤ" : "鉄";
     if (!this.trail.length && this.knownSteps.length) await this.retrace();
@@ -1779,6 +1822,8 @@ export class DiamondExpedition implements Expedition {
     const sheltered =
       item === "raw_iron" ? this.shelteredWork() : this.canResumeDescent();
     const minimum = this.bot.health < 12 && sheltered ? this.bot.health : 12;
+    const rejected = new Set<string>();
+    let forks = 0;
     for (let i = this.trail.length - 1; i < 380; i++) {
       this.check();
       if (
@@ -1812,13 +1857,31 @@ export class DiamondExpedition implements Expedition {
       let stepped = false;
       for (const turn of [0, 1, 3]) {
         const d = heading(down ? i : 0, course + turn);
+        if (
+          rejected.has(
+            this.pos
+              .plus(d)
+              .offset(0, down ? -1 : 0, 0)
+              .toString(),
+          )
+        )
+          continue;
         if (await this.step(d, down)) {
           course = (course + turn) % 4;
           stepped = true;
           break;
         }
       }
-      if (!stepped) break;
+      if (!stepped) {
+        if (
+          item !== "diamond" ||
+          forks >= 5 ||
+          !(await this.branchAway(rejected))
+        )
+          break;
+        forks++;
+        course = (course + 1) % 4;
+      }
     }
     await this.wait(700);
     this.begin(item === "diamond" ? "ダイヤ搬送" : "鉄搬送");
@@ -2168,17 +2231,11 @@ export class DiamondExpedition implements Expedition {
         await this.wait(2000);
       await this.rest();
     }
-    // Leave the horizontal iron branch where the descent ended.
-    const foot = this.knownSteps.findIndex((p) => p.y <= 16);
-    if (foot >= 0) {
-      // Branch from a straight section, away from the exposed staircase end.
-      const branch = this.knownSteps.findIndex(
-        (p, i) => i >= foot + 24 && p.y === 16,
-      );
-      this.knownSteps = this.knownSteps.slice(
-        0,
-        (branch >= 0 ? branch : foot) + 1,
-      );
+    // Branch near the far end of the already travelled iron gallery.
+    const end = this.knownSteps.findLastIndex((p) => p.y === 16);
+    if (end >= 0) {
+      const from = this.knownSteps[end - 6]?.y === 16 ? end - 6 : end;
+      this.knownSteps = this.knownSteps.slice(0, from + 1);
     }
     await this.acquire("diamond");
     this.begin("製作");

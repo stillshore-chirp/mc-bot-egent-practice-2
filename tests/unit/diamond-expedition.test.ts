@@ -364,3 +364,21 @@ it("backs away one step at a time at the end of an excavation", async () => {
   await plan.back();
   expect(hops).toEqual([10, 9, 4, 0]);
 });
+
+it("backs out of a dead end without losing the route home or revisiting the rejected branch", async () => {
+  const { plan, bot, pos } = scenario();
+  plan.trail = Array.from({ length: 22 }, (_, i) => pos.offset(i, 0, 0));
+  bot.entity.position = pos.offset(21, 0, 0);
+  plan.report = () => undefined;
+  plan.danger = () => false;
+  plan.walk = async (p) => {
+    bot.entity.position = p;
+  };
+  plan.name = (p) => (p.y === pos.y - 1 ? "stone" : "air");
+  const blocked = new Set<string>();
+  expect(await plan.branchAway(blocked)).toBe(true);
+  expect(plan.trail).toHaveLength(12);
+  expect(plan.pos).toEqual(pos.offset(11, 0, 0));
+  expect(blocked.has(pos.offset(12, 0, 0).toString())).toBe(true);
+  expect(blocked.size).toBe(10);
+});
