@@ -215,3 +215,56 @@ it("separates a time-bound inventory gain from dropped-item receipts and rejects
   plan.mined.diamond = 2;
   expect(plan.recovered("diamond")).toBe(1);
 });
+
+it("counts only the selected compost inputs and restores reporting after cancellation", async () => {
+  const { plan, bot } = scenario();
+  bot.inventory.items = () => [
+    { name: "birch_leaves", count: 4 },
+    { name: "short_grass", count: 2 },
+    { name: "wheat_seeds", count: 3 },
+    { name: "wheat", count: 2 },
+    { name: "bone_meal", count: 1 },
+  ];
+  expect(plan.leaves()).toBe(6);
+  plan.makeMeal = async () => {
+    expect(plan.composting).toBe(true);
+    plan.converting = true;
+    throw Error("abort");
+  };
+  await expect(plan.compost()).rejects.toThrow("abort");
+  expect(plan.composting).toBe(false);
+  expect(plan.converting).toBe(false);
+});
+it("keeps building stone and earned materials when unloading into limited space", async () => {
+  const { plan, bot, pos } = scenario();
+  const deposits: number[] = [];
+  let closed = false;
+  Object.assign(bot, {
+    inventory: {
+      emptySlotCount: () => 3,
+      items: () =>
+        ["cobblestone", "raw_iron", "diamond", "iron_pickaxe"].map(
+          (name, type) => ({ name, type, count: 64, stackSize: 64 }),
+        ),
+    },
+    openContainer: async () => ({
+      slots: [{ type: 0, stackSize: 64, count: 43 }],
+      inventoryStart: 1,
+      deposit: async (type: number, _: unknown, n: number) => {
+        expect(type).toBe(0);
+        deposits.push(n);
+      },
+      close: async () => {
+        closed = true;
+      },
+    }),
+  });
+  plan.wait = async () => undefined;
+  plan.indoor = () => true;
+  plan.see = () => "chest";
+  plan.walk = async () => undefined;
+  Object.assign(plan, { block: () => ({ position: pos }) });
+  await plan.unload();
+  expect(deposits).toEqual([21]);
+  expect(closed).toBe(true);
+});
