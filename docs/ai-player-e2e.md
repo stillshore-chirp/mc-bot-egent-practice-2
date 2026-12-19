@@ -48,7 +48,7 @@ current e2eとbody acceptanceの違いは [testing](testing.md)、実操作の�
 | 直接           | Java 21、Paper 1.21.11                        | Bot 1.21.11、サバイバル、イージー |
 | バージョン変換 | Java 25、Paper 26.3、ViaVersion、ViaBackwards | Bot 1.21.11、サバイバル、ノーマル |
 
-共通で `JAVA_HOME`、`COMPANION_SMOKE_SERVER_JAR`、`COMPANION_SMOKE_EULA_FILE` を指定します。変換時は `COMPANION_SMOKE_MOJANG_JAR` に対応する `mojang_26.3.jar`、`COMPANION_SMOKE_VIAVERSION_JAR` と `COMPANION_SMOKE_VIABACKWARDS_JAR` に両プラグインのJARを指定します。`COMPANION_SMOKE_TREEGUARD_JAR` は任意です。信頼できる配布物だけを使用します。変換時はサーバーの版と指定プラグインの有効化を起動記録で確認します。
+共通で `JAVA_HOME`、`COMPANION_SMOKE_SERVER_JAR`、`COMPANION_SMOKE_EULA_FILE` を指定します。変換時は `COMPANION_SMOKE_MOJANG_JAR` に対応する `mojang_26.3.jar`、`COMPANION_SMOKE_VIAVERSION_JAR` と `COMPANION_SMOKE_VIABACKWARDS_JAR` に両プラグインのJARを指定します。信頼できる配布物だけを使用します。変換時はサーバーの版と指定プラグインの有効化を起動記録で確認します。
 
 試験用のアカウントと平地を作り、自然なモブの出現を止めます。普段のワールド、記憶、プラグイン設定を持ち込みません。RCON は試験場の準備とサーバー側の照合に限定し、Bot には渡しません。通常の接続を調べるときは `npm run preflight:local` でサーバーの既定モードと各プレイヤーの保存モードを区別してください。隔離試験だけでは実際の地形、権限、遅延、外部モデルの判断や公式画面の表示までは確認できません。
 
@@ -296,6 +296,16 @@ bash scripts/render-observation.sh --follow test-results/observation-XXXXXX/sess
 - 描画にはmacOSのMetal、Swift、SceneKitとFFmpegのlibx264を使います。映像は独自の形状で観測値を再現した無音の3D映像です。カメラ、歩行、腕の動き、装備や水面の外見は模式表現です。公式クライアント画面や操作UIの録画ではありません。入力に `-` を指定すると同じ形式の逐次入力も描画できます。
 - 観戦の欠落、1秒を超える記録の空白、後始末の失敗は不完全として扱います。映像から成否を推測せず、同じ実行のサーバー側の読み戻しと照合します。観戦者による差を調べる場合は録画なしでも試します。
 - 観戦記録と動画の原本はローカルの `test-results/` で扱います。接続先、名前、会話、NBT、認証情報、サーバーログを記録に含めません。原本をGitやCIに追加したり、そのまま公開したりしません。
+
+### 依頼と栽培の照合
+
+旧版の専用プラグインが残ると、通常のプレイヤーには許される採取や設置でも、Botだけ拒否されることがある。通常サーバーの `preflight:local` はプラグイン名から候補を警告する。稼働状態や拒否原因の断定はせず、保護設定、対象、サーバー応答と実際の地形を照合する。隔離試験にこの旧版は導入しない。
+
+`room` は隔離ワールドで、種とクワの供給後に通常の送信欄で小麦の栽培を依頼する。予定地の草刈り・耕地・播種を確認し、待機中に所有者のチャット受信経路から別の操作を依頼する。試験側で作物だけを成熟させた後、収穫、再植付け、手荷物の増加を照合する。成長に要する自然時間、外部モデルの応答、別クライアントからの通信は試験対象外。続いて降雨待ちの2件を画面から登録し、ドラッグ、キー操作、工程の挿入・分割、受信経路からの取消を照合する。
+
+就寝試験では、昼間に制御室から依頼し、未実行のまま夜を待つことを確かめる。試験ワールドの時刻を夜に進め、空きベッドへの移動と就寝後の身体状態を照合する。就寝は入眠確認までで、全員が就寝して朝になることは条件に含めない。
+
+`COMPANION_SMOKE_FARM_IMAGE` に拡張子を含まない試験用パスを指定すると、成長待ちと再植付け後のミッションをそれぞれ `-growing.png`、`-replanted.png` として保存できる。就寝予約と入眠確認は同じ接頭辞で `-sleep-wait.png`、`-slept.png` に出力する。本文や画像には通常のワールドの記録を使用しない。
 
 ### IssueとPRへの掲載
 

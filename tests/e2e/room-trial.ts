@@ -25,6 +25,9 @@ import {
 } from "./server-checks.js";
 
 export interface RoomEvidence {
+  cultivated?: boolean;
+  slept?: boolean;
+  concurrentJob?: boolean;
   recent?: string[];
   perspectives?: number;
   expandedViews?: boolean;
@@ -242,10 +245,13 @@ export async function verifyRoom(
       if (r.ok() && r.url().includes("/api/terrain?")) e.tiles++;
     });
     const state = () => roomSchema.parse(store.readRoom());
-    async function until(fn: () => boolean, ms = 7000) {
+    async function until(fn: () => boolean, ms = 7000, allowWaiting = false) {
       const end = Date.now() + ms;
       while (!fn()) {
-        if (Date.now() > end || state().jobs[0]?.status === "waiting")
+        if (
+          Date.now() > end ||
+          (!allowWaiting && state().jobs[0]?.status === "waiting")
+        )
           throw Error();
         await delay(200);
       }
@@ -853,6 +859,217 @@ export async function verifyRoom(
     e.stage = "pilot-return";
     await second.click("#releasePilot");
     await until(() => state().mode === "queue");
+    e.stage = "farm-setup";
+    await rcon.command(`tp ${botName} 0.5 70 0.5 0 0`);
+    await rcon.command("setblock 1 69 1 dirt");
+    await rcon.command("setblock 2 69 1 water");
+    await rcon.command("setblock 1 70 1 air");
+    // Force the first irrigated plot to need clearing on the translated server too.
+    await rcon.command("setblock -1 69 -1 dirt");
+    await rcon.command("setblock -1 70 -1 short_grass");
+    await rcon.command(`give ${botName} wooden_hoe 1`);
+    await rcon.command(`give ${botName} wheat_seeds 4`);
+    await until(() => Math.abs(client.survey.live().position.z - 0.5) < 0.1);
+    const wheat = () =>
+      readInventoryCount(rcon, botName, "wheat", "#wheat", "fixture");
+    const beforeWheat = await wheat();
+    e.stage = "farm-chat";
+    await second.click("#chatToggle");
+    await second.fill("#text", "小麦を1株育てて収穫して植え直して");
+    await second.check("#consult");
+    await second.click("#send");
+    await second.click("#chatToggle");
+    await until(() => state().jobs[0]?.intent.kind === "farm");
+    const farmId = state().jobs[0]?.id;
+    if (!farmId) throw Error();
+    const cropJob = () => state().jobs.find((j) => j.id === farmId);
+    e.stage = "farm-grow";
+    await until(() => cropJob()?.field?.stage === "grow", 35000);
+    const soil = cropJob()?.field?.plots[0];
+    if (!soil) throw Error();
+    if (soil.x !== -1 || soil.z !== -1) throw Error();
+    const plant = [soil.x, soil.y + 1, soil.z].join(" ");
+    const checkPlant = async () => {
+      await rcon.command("scoreboard players set #farm fixture 0");
+      await rcon.command(
+        `execute if block ${soil.x} ${soil.y} ${soil.z} minecraft:farmland if block ${plant} minecraft:wheat run scoreboard players set #farm fixture 1`,
+      );
+      if ((await readScore(rcon, "#farm", "fixture")) !== 1) throw Error();
+    };
+    await checkPlant();
+    await second
+      .locator("#desk")
+      .getByRole("button", { name: "指令", exact: true })
+      .click();
+    const sampleJob = async (
+      label: string,
+      stage: string,
+      id: number = farmId,
+    ) => {
+      const row = second.locator("#job" + String(id));
+      await row.getByText(stage, { exact: false }).first().waitFor();
+      const prefix = process.env.COMPANION_SMOKE_FARM_IMAGE;
+      if (prefix) await row.screenshot({ path: prefix + "-" + label + ".png" });
+    };
+    await sampleJob("growing", "成長待ち");
+    e.stage = "farm-other";
+    await runtime.receiveChat(owner, "その場で周りを見回して");
+    await until(
+      () =>
+        state().jobs[0]?.intent.kind === "explore" &&
+        state().jobs[0]?.status === "done",
+    );
+    if (cropJob()?.status === "done") throw Error();
+    e.concurrentJob = true;
+    e.stage = "farm-yield";
+    // Only accelerate maturation. The bot has to harvest, collect and sow again.
+    await rcon.command(`setblock ${plant} wheat[age=7]`);
+    await until(() => cropJob()?.status === "done", 45000);
+    await checkPlant();
+    if (
+      (await wheat()) <= beforeWheat ||
+      cropJob()?.field?.harvested.length !== 1
+    )
+      throw Error();
+    await sampleJob("replanted", "収穫物と植え直しを確認");
+    e.cultivated = true;
+    e.stage = "mission-order";
+    // Future jobs exercise editing without sending another body action.
+    await second.selectOption("#action", "farm");
+    await second.fill("#a", "");
+    await second.selectOption("#when", "event");
+    await second.selectOption("#event", "rain");
+    await second.selectOption("#finishCrop", "replant");
+    await second.check("#storeCrop");
+    const ids: number[] = [];
+    for (const n of [2, 3]) {
+      await second.fill("#plants", String(n));
+      await second.click("#enqueue");
+      await until(() => {
+        const i = state().jobs[0]?.intent;
+        return i?.kind === "farm" && i.store && i.count === n;
+      });
+      const latest = state().jobs[0];
+      if (!latest) throw Error();
+      ids.push(latest.id);
+    }
+    const [firstJob, lastJob] = ids;
+    if (!firstJob || !lastJob) throw Error();
+    const nodes = second.locator("#queue .planNode");
+    await nodes.nth(1).waitFor();
+    await nodes.nth(1).locator(".grip").dragTo(nodes.nth(0));
+    await until(() => state().jobs.find((j) => j.id === lastJob)?.rank === 1);
+    await second
+      .getByRole("button", {
+        name: "#" + String(lastJob) + " を下へ",
+        exact: true,
+      })
+      .press("Enter");
+    await until(() => state().jobs.find((j) => j.id === firstJob)?.rank === 1);
+    const editor = second.locator("#editJob" + String(lastJob));
+    await editor.locator("summary").click();
+    await editor.getByText("この中へ挿入").click();
+    await until(
+      () => state().jobs.find((j) => j.id === lastJob)?.parent === firstJob,
+    );
+    await editor.getByText("独立させる").click();
+    await until(() => !state().jobs.find((j) => j.id === lastJob)?.parent);
+    for (const id of ids)
+      await runtime.receiveChat(owner, "#" + String(id) + "を中止");
+    if (
+      state()
+        .jobs.filter((j) => ids.includes(j.id))
+        .some((j) => j.status !== "cancelled")
+    )
+      throw Error();
+    e.stage = "mission-answer";
+    await runtime.receiveChat(owner, "ビートルートを植えて");
+    await until(() => state().jobs[0]?.status === "waiting");
+    const pendingJob = state().jobs[0];
+    const question = state().messages.find(
+      (m) => m.job === pendingJob?.id && !m.resolved && m.topic === "question",
+    );
+    if (
+      !pendingJob ||
+      !question ||
+      !pendingJob.phase.includes("beetroot_seeds")
+    )
+      throw Error();
+    const replyBox = second.locator("#answer" + String(pendingJob.id));
+    await second.locator("#jump" + String(pendingJob.id)).press("Enter");
+    if (!(await replyBox.evaluate((el) => el === document.activeElement)))
+      throw Error();
+    await replyBox.getByRole("button", { name: "返信する" }).click();
+    if (
+      !(await second.locator("#replyTo").innerText()).includes(
+        "#" + String(question.id),
+      ) ||
+      state().jobs[0]?.status !== "waiting"
+    )
+      throw Error();
+    await second.click("#replyTo button");
+    await second.selectOption("#toTopic", "general");
+    await second.click("#closeChat");
+    await rcon.command(`give ${botName} beetroot_seeds 3`);
+    await until(
+      () => Boolean(client.survey.context().stock.beetroot_seeds),
+      7000,
+      true,
+    );
+    await replyBox
+      .getByRole("button", { name: "再確認して再開" })
+      .press("Enter");
+    await until(
+      () => state().messages.some((m) => m.id === question.id && m.resolved),
+      7000,
+      true,
+    );
+    await until(() => state().jobs[0]?.status === "done", 30000);
+    if (
+      state().jobs[0]?.id !== pendingJob.id ||
+      !state().messages.find((m) => m.id === question.id)?.resolved ||
+      state().jobs[0]?.field?.sown.length !== 1
+    )
+      throw Error();
+    await replyBox.waitFor({ state: "detached" });
+    e.stage = "sleep-day";
+    await rcon.command("time set noon");
+    await rcon.command("fill 2 70 -4 6 72 -2 air");
+    await rcon.command("fill 2 69 -4 6 69 -2 stone");
+    await rcon.command("setblock 5 70 -3 white_bed[facing=east,part=head]");
+    await rcon.command("setblock 4 70 -3 white_bed[facing=east,part=foot]");
+    await until(() =>
+      client.survey.beds().some((b) => b.head.x === 5 && b.head.z === -3),
+    );
+    await second.click("#chatToggle");
+    await second.fill("#text", "夜になったらベッドで寝て");
+    await second.check("#consult");
+    await second.click("#send");
+    await until(
+      () =>
+        state().jobs[0]?.intent.kind === "sleep" &&
+        state().jobs[0]?.phase.includes("夜か雷雨") === true,
+    );
+    await second.click("#chatToggle");
+    const sleepId = state().jobs[0]?.id;
+    if (!sleepId) throw Error();
+    await sampleJob("sleep-wait", "夜か雷雨", sleepId);
+    e.stage = "sleep-night";
+    await rcon.command("time set night");
+    await until(() => state().jobs[0]?.status === "done", 35000);
+    if (
+      !store
+        .readRecentOutcomes()
+        .some(
+          (o) =>
+            o.operation.kind === "sleep" &&
+            o.status === "successful" &&
+            o.bodyEvidence.after.sleeping === true,
+        )
+    )
+      throw Error();
+    await sampleJob("slept", "就寝を確認", sleepId);
+    e.slept = true;
     await second.close();
     if (e.errors) throw Error();
     e.tileMaxMs = Math.round(maxMs * 100) / 100;

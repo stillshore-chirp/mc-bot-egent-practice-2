@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
 
@@ -24,6 +24,7 @@ export interface LocalPlayReport {
   savedOwnerModeMatches: boolean;
   difficultyMatches: boolean;
   peacefulSurvival: boolean;
+  treeGuardPresent: boolean;
 }
 
 function parseProperties(contents: string): Record<string, string> {
@@ -123,6 +124,13 @@ export async function inspectLocalPlay(
   const properties = parseProperties(
     await readFile(join(serverDir, "server.properties"), "utf8"),
   );
+  // Inspect names only. A legacy build may require a retired permission protocol.
+  const plugins = await readdir(join(serverDir, "plugins"), { withFileTypes: true }).catch((e: unknown) => {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  });
+  const treeGuardPresent = plugins.some((p) =>
+    !p.isDirectory() && /tree[-_]?guard.*\.jar$/iu.test(p.name));
   const defaultMode = gameMode(properties.gamemode);
   const serverDifficulty = difficulty(properties.difficulty);
   const localOnly =
@@ -152,6 +160,7 @@ export async function inspectLocalPlay(
   ]);
 
   return {
+    treeGuardPresent,
     localOnly,
     portMatches,
     defaultMode,
@@ -211,6 +220,9 @@ async function main(): Promise<void> {
       `利用者の保存済みコマンド権限: ${report.ownerOpLevel === null ? "なし/未確認" : `OP level ${report.ownerOpLevel}`}\n`,
     );
     process.stdout.write("利用者とBotの現在のモード・権限: 接続後にゲーム内で確認してください\n");
+    if (report.treeGuardPresent) {
+      process.stdout.write("TreeGuardの候補を検出。旧版は現行Botの採取・設置を拒否する場合があります。管理者が対象・保護設定と動作を確認してください。\n");
+    }
     if (report.peacefulSurvival) {
       process.stdout.write("サバイバルでも peaceful では敵対Mobは自然出現しません。\n");
     }

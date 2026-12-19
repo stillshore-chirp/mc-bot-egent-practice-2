@@ -125,6 +125,34 @@ export function visibleThreats(v: View, owner: string) {
     .sort((a, b) => a.distance - b.distance);
 }
 
+// A queued job (e.g. waiting for wheat) has no active fieldwork guard.
+// On damage, use one checked exit without assuming who fired the projectile.
+export function damageExit(
+  view: View,
+  map: Worksite,
+  owner: string,
+  melee: boolean,
+) {
+  const self = view.self;
+  if (
+    view.window ||
+    self.sleeping ||
+    self.mountedEntityId !== null ||
+    self.inWater !== false ||
+    self.inLava !== false ||
+    (self.health ?? 0) <= 0
+  )
+    return;
+  const threats = visibleThreats(view, owner);
+  if (melee)
+    return outmatched(view, threats) ? retreat(view, map, threats) : undefined;
+  const shooter = threats.find(
+    (m) => ranged.has(m.name) || m.name === "drowned",
+  );
+  if (!shooter) return;
+  return retreat(view, map, threats, shooter) ?? retreat(view, map, threats);
+}
+
 export function outmatched(v: View, mobs: readonly Mob[]) {
   return (
     mobs.some((m) => m.distance <= 8 && m.name === "creeper") ||

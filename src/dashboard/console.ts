@@ -90,6 +90,32 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #console .record{border-bottom:1px solid var(--line);padding:9px 0;overflow-wrap:anywhere;line-height:1.6}
 #console .record p{white-space:pre-wrap;margin:4px 0}
 #console .record button{min-height:24px;font-size:12px;padding:2px 7px;margin:3px 3px 0 0}
+#queue .planMap{padding:0;margin:6px 0 12px;list-style:none}
+#queue .planNode{position:relative;display:flex;align-items:center;gap:6px;padding:5px 3px 5px 14px;margin-left:6px;border-left:2px solid #786598}
+#queue .planNode:before{content:"";position:absolute;left:-5px;top:calc(50% - 4px);width:8px;height:8px;transform:rotate(45deg);background:var(--nodeColor,var(--accent));box-shadow:0 0 0 3px #211c3b}
+#queue [data-status=working]{--nodeColor:#72efc3}
+#queue [data-status=waiting],#queue [data-status=paused]{--nodeColor:#ffba7d}
+#queue .planNode.over{box-shadow:inset 0 3px 0 var(--accent);background:#433368}
+#queue .planNode button{min-width:30px;min-height:32px}
+#queue .planNode .jump{flex:1;text-align:left;white-space:normal;overflow-wrap:anywhere;background:transparent;border:none;box-shadow:none;min-width:0;padding:4px}
+#queue .jump:hover{background:#342959}
+#queue .jump b,#queue .jump small{display:block}
+#queue .jump b,#queue .edge{color:var(--nodeColor,var(--accent))}
+#queue .grip{padding:6px 2px;cursor:grab;font:700 16px monospace;color:var(--quiet)}
+#queue .record:focus{outline:2px solid var(--accent);outline-offset:-2px}
+#queue .record select{max-width:100%}
+#queue .answerLink{display:inline-block;color:#ffcb92;text-decoration:underline;text-underline-offset:3px;margin-top:4px}
+#queue .answerJob{margin:7px 0;padding:8px 10px;background:#342940;border-left:3px solid #ffbc7b;font-size:13px;scroll-margin:8px}
+#queue .answerJob:focus{outline:2px solid #ffcb92;outline-offset:1px}
+#queue .answerJob strong{color:#ffcb92}
+#queue .answerActions{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 5px}
+#console #queue .answerActions button{margin:0;min-height:34px;padding:4px 9px;font-size:13px}
+#console #queue .answerActions button:first-child{background:#ffd09c;color:#291b30;border-color:#ffe7c9;text-shadow:none;font-weight:700}
+#console #queue .answerActions button:first-child:hover{background:#ffe3bf}
+#queue .planHistory{border-bottom:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+#queue .planHistory p{margin:6px 0 10px;line-height:1.6}
+#queue .edges{display:block;margin:0;padding:0 0 0 11px;border-left:2px solid #786598}
+#queue .edge{display:block;font-size:12px;line-height:1.8}
 #console .record.unread{border-left:2px solid var(--sea);padding-left:8px}
 #console .track{height:6px;border-radius:5px;background:#322d4c;overflow:hidden;margin:2px 0 7px}
 .track i{display:block;height:100%;background:linear-gradient(90deg,#8757f6,#c8a5ff)}
@@ -172,8 +198,15 @@ export const consoleMarkup = `
   <section id="orders" class="widget" data-label="作業指示">
    <div class="content">
     <div class="line"><input id="title" aria-label="作業名" class="stretch" placeholder="作業名・テーマ" maxlength="96">
-    <select id="action" aria-label="作業種別"><option value="move">移動</option><option value="explore">探索</option><option value="patrol">巡回</option><option value="timber">伐採</option><option value="dig">掘削</option><option value="clear">整地</option><option value="supply">調達</option><option value="equip">装備</option><option value="build">建築・修復</option><option value="look">注視</option></select></div>
+    <select id="action" aria-label="作業種別"><option value="move">移動</option><option value="explore">探索</option><option value="patrol">巡回</option><option value="timber">伐採</option><option value="dig">掘削</option><option value="clear">整地</option><option value="farm">栽培</option><option value="supply">調達</option><option value="equip">装備</option><option value="build">建築・修復</option><option value="look">注視</option></select></div>
     <div class="line"><input id="a" aria-label="地点 A" class="stretch" placeholder="地点 A x,y,z"><input id="b" aria-label="終点 B" class="stretch" placeholder="終点 B"></div>
+    <div id="farmOptions" hidden>
+     <div class="line"><select id="crop" aria-label="作物"><option value="wheat">小麦</option><option value="carrots">ニンジン</option><option value="potatoes">ジャガイモ</option><option value="beetroots">ビートルート</option></select>
+     <label>株数<input id="plants" type="number" min="1" max="64" value="1"></label>
+     <select id="finishCrop" aria-label="栽培の完了条件"><option value="mature">成熟まで</option><option value="sow">播種まで</option><option value="harvest">収穫まで</option><option value="replant">収穫して植え直す</option></select>
+     <label><input type="checkbox" id="storeCrop">収穫物を保管</label></div>
+     <p class="muted">地点 A は土の位置。空欄なら近くで選びます。保管には供給元の登録が必要です。</p>
+    </div>
     <div id="route" class="muted"></div>
     <div class="line"><input id="item" aria-label="アイテム ID" class="stretch" placeholder="アイテム ID"><input type="number" id="amount" min="1" max="1024" value="1" aria-label="個数">
     <select id="slot" aria-label="装備先"><option>hand</option><option>off-hand</option><option>head</option><option>torso</option><option>legs</option><option>feet</option></select></div>
@@ -217,8 +250,8 @@ export const consoleMarkup = `
  <div class="line"><strong>メッセージ</strong><select id="toTopic" aria-label="送信先"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
  <div id="inbox"></div><div id="postStatus" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
  <div class="line" id="replyTo"></div>
-    <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="相談、計画、質問への返信"></textarea></div>
-    <div class="line"><label><input id="consult" type="checkbox" checked><span id="consultLabel">Botへ相談</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
+    <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="例 小麦を2株育てて ／ #3を保留"></textarea></div>
+    <div class="line"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
  </section>
  <dialog id="bag" aria-labelledby="bagTitle">
  <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>

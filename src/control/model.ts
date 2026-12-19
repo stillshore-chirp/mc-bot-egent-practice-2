@@ -39,7 +39,7 @@ export const blueprint = z.strictObject({
   at: z.number(),
   design,
 });
-const schedule = z.discriminatedUnion("when", [
+export const schedule = z.discriminatedUnion("when", [
   z.strictObject({ when: z.literal("now") }),
   z.strictObject({ when: z.literal("after"), id }),
   z.strictObject({ when: z.literal("at"), time: z.int().nonnegative() }),
@@ -59,6 +59,7 @@ const schedule = z.discriminatedUnion("when", [
   }),
 ]);
 export const intent = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("sleep") }),
   z.strictObject({
     kind: z.enum(["move", "look", "explore"]),
     target: position,
@@ -69,6 +70,14 @@ export const intent = z.discriminatedUnion("kind", [
   }),
   range.extend({ kind: z.enum(["clear", "dig", "timber"]) }),
   z.strictObject({ kind: z.literal("build"), version: id }),
+  z.strictObject({
+    kind: z.literal("farm"),
+    crop: z.enum(["wheat", "carrots", "potatoes", "beetroots"]),
+    target: position.nullable(),
+    count: id.max(64),
+    finish: z.enum(["sow", "mature", "harvest", "replant"]),
+    store: z.boolean(),
+  }),
   z.strictObject({
     kind: z.literal("supply"),
     item: itemName,
@@ -92,7 +101,7 @@ export const intent = z.discriminatedUnion("kind", [
     ]),
   }),
 ]);
-const plan = z.strictObject({
+export const plan = z.strictObject({
   title,
   priority,
   schedule,
@@ -101,7 +110,41 @@ const plan = z.strictObject({
   goal: z.string().max(180),
 });
 const numbers = z.record(itemName, z.int().nonnegative());
+export const rearrange = z.strictObject({
+  op: z.literal("arrange"),
+  id,
+  action: z.enum([
+    "before",
+    "after",
+    "insert",
+    "detach",
+    "schedule",
+    "replace",
+  ]),
+  other: id.optional(),
+  schedule: schedule.optional(),
+  intent: intent.optional(),
+  title: title.optional(),
+});
 const job = plan.extend({
+  field: z
+    .strictObject({
+      plots: z.array(position).max(64),
+      harvested: z.array(z.int()),
+      sown: z.array(z.int()),
+      stage: z.enum(["prepare", "grow", "harvest", "replant", "store"]),
+      baseline: z.int(),
+      ageSum: z.int().optional(),
+      unchanged: z.int().optional(),
+      deposited: z.int().optional(),
+      yieldCount: z.int().optional(),
+      failedGather: z.int().optional(),
+      check: z.int().default(0),
+    })
+    .optional(),
+  parent: id.optional(),
+  rank: z.int().optional(),
+  reason: z.string().optional(),
   id,
   dimension: z.string(),
   status: z.enum([
@@ -115,6 +158,8 @@ const job = plan.extend({
   next: z.number(),
   cursor: z.int(),
   tries: z.int(),
+  sleptDay: z.int().optional(),
+  stall: z.strictObject({ key: z.string(), count: z.int() }).optional(),
   phase: z.string(),
   approved: z.array(z.string()),
   cycles: z.int(),
@@ -150,6 +195,8 @@ const restrictions = z
   )
   .max(12);
 const message = z.strictObject({
+  channel: z.enum(["dashboard", "game", "note"]).optional(),
+  draft: z.boolean().optional(),
   id,
   at: z.number(),
   topic,
@@ -182,9 +229,11 @@ export const roomSchema = z.strictObject({
     .array(z.strictObject({ at: z.number(), zone: id, stock: numbers }))
     .default([]),
   visited: z.array(z.string()).default([]),
+  changes: z.array(event).default([]),
   requests: z.array(z.string()).default([]),
 });
 export const command = z.discriminatedUnion("op", [
+  rearrange,
   z.strictObject({ op: z.enum(["stop", "resume", "retreat", "seen"]) }),
   z.strictObject({ op: z.literal("mode"), mode, locks: restrictions }),
   z.strictObject({

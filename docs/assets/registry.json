@@ -4,9 +4,29 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "bb5b2cadba2a209830c1a11f422d4d48acd9f86ed84e545a3532ca6bc90686b7",
-  "reviewedSet": "0569a17e2e108c0a822fc224a1dcf8da2ed11bf66d4b037405034003bad1c6a6",
+  "reviewSha256": "697185abd0deef3af780fed39f25fef9e51e5a415ef3a19b58174304a831e0cf",
+  "reviewedSet": "cadf3b15b9db580e0dd69a53b749442daa7cc8118298597fd352675b324653c7",
   "entries": {
+    "docs/observation-examples/answer-after.png": {
+      "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "合成した資材不足と撤去確認の2件を450px幅で撮影（変更後）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/answer-after.png"
+    },
+    "docs/observation-examples/answer-before.png": {
+      "sha256": "3684da0bdc6b865754cb820ef8e1737004cabf41eaadec0a1f6bd07ffb653e0a",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "合成した資材不足と撤去確認の2件を450px幅で撮影（変更前）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/answer-before.png"
+    },
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
       "source": "scripts/render-observation.swift",
@@ -217,6 +237,26 @@
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/door-open.png"
     },
+    "docs/observation-examples/farm-growing.png": {
+      "sha256": "47aa17df62a773ddeb685f2cf77ba2547e38058f760333c9a7eed3ebf930c73f",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で栽培工程を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/farm-growing.png"
+    },
+    "docs/observation-examples/farm-replanted.png": {
+      "sha256": "6001d11dc3a03509f89fe21a8b1302ef0f9a58bbb70b62d37bd8bcf0422cad6f",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で栽培工程を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/farm-replanted.png"
+    },
     "docs/observation-examples/kit-back.png": {
       "sha256": "05722bf9f6c5d48d3ab58f088597ef9654720437ecddaa8a80e1a61c722207ff",
       "source": "tests/e2e/room-views.ts",
@@ -266,6 +306,26 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/magma.webp"
+    },
+    "docs/observation-examples/mission-after.png": {
+      "sha256": "022f833270e243ef33c3f8fb056ce114825e8e718fa222219b9f7c81110f5302",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "制御室の合成予定3件を同条件で撮影（変更後）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/mission-after.png"
+    },
+    "docs/observation-examples/mission-before.png": {
+      "sha256": "a87c132d721e5a8075f37a13551cfacd34164f64466c6e84ff832792f53dfabc",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "制御室の合成予定3件を同条件で撮影（変更前 6256e22）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/mission-before.png"
     },
     "docs/observation-examples/recovery.webp": {
       "sha256": "905aeb37d9b672023d7cf3227082ec99cec4d895ebe4594e54ab58835967275f",
@@ -449,14 +509,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "7bdf344d660ec6890c04410ed567700796785ac782131f07d9cb5d51483ad940",
+      "sha256": "476a48b1f9e90d2c2c52c53c742df2e779b246583dc36a1ba18a01e994148d63",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png"
+      "evidence": "docs/observation-examples/mission-after.png"
     },
     "src/dashboard/creatures.ts": {
       "sha256": "73f3b098047982bd3c012b4727fb214a03cf16a7de92a6e216b0b2d1e070f3b7",
@@ -562,14 +622,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "c393125a859fc2a4abd2553de8ef92d0e84a7b176c86b75230fa4573b46c3e75",
+      "sha256": "ca4359a48a0bc87d6c014a75c47dc668a110d9ebc75402daa1e70392a1aec679",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-gateway.png"
+      "evidence": "docs/observation-examples/mission-after.png"
     },
     "src/dashboard/page.ts": {
       "sha256": "9e81424067100cab49f1400b3769248e9ef9a6e8f110579ac38baf9d75e68dcc",
@@ -643,7 +703,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/minecraft/survey.ts": {
-      "sha256": "851f4e8f6dff7772b8ad67d93237250986a88817f352dae0ecc96cbd160482bd",
+      "sha256": "8145ae5c612944352fa177ddd3c8b2f1c17fa404db132f75814589d0b995674a",
       "source": "src/minecraft/survey.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
@@ -661,6 +721,26 @@
       "scope": "source",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/ascent.webp"
+    },
+    "docs/observation-examples/sleep-wait.png": {
+      "sha256": "54734c5fe4ec98c24eb3d57b46745a08052be7b3e920f7791278848d12f74075",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で就寝予約と入眠の確認を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/sleep-wait.png"
+    },
+    "docs/observation-examples/slept.png": {
+      "sha256": "47a37447ab30f4b782e202074091760a4feebea5b934b743973c4842e2bc0089",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で就寝予約と入眠の確認を撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/slept.png"
     }
   },
   "excludedDependencyAssets": {

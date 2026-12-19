@@ -68,6 +68,24 @@ afterEach(async () => {
 });
 
 describe("local play preflight", () => {
+  it("warns about legacy guard jars without reporting a disabled copy", async () => {
+    const dir = await fixture();
+    await mkdir(join(dir, "plugins"));
+    const inspect = () =>
+      inspectLocalPlay(
+        dir,
+        "OWNER_USERNAME=ExampleOwner",
+        "survival",
+        "normal",
+      );
+    await writeFile(
+      join(dir, "plugins", "companion-tree-guard.jar.disabled"),
+      "",
+    );
+    expect((await inspect()).treeGuardPresent).toBe(false);
+    await writeFile(join(dir, "plugins", "CompanionTreeGuard-1.jar"), "");
+    expect((await inspect()).treeGuardPresent).toBe(true);
+  });
   it("distinguishes server defaults from the owner's saved mode and OP permission", async () => {
     const directory = await fixture({ ownerMode: 1, opLevel: 4 });
     const report = await inspectLocalPlay(

@@ -9,6 +9,7 @@ import { ReturnTrail } from "./return-trail.js";
 import {
   FieldDefense,
   outmatched,
+  damageExit,
   visibleThreats,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -54,6 +55,7 @@ import {
   recordWork,
   startWork,
   title,
+  recoverWork,
   workCommand,
   type Work,
 } from "./fieldwork.js";
@@ -102,6 +104,7 @@ const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
 );
 const damageReflexAttackRange = 3.2;
 const waterRiskObservationCooldownMs = 1_000;
+const unsafePickupDuration = 5 * 60_000;
 const waterRecoveryDryMinimumIntervalMs = 2_000;
 const waterRecoveryDryMaximumAgeMs = 10_000;
 const damageReflexPlanPurpose =
@@ -299,6 +302,13 @@ export class CompanionRuntime {
   #damagedCollectionCandidate: DamagedCollectionCandidate | undefined;
   #damageReflexContext: DamageReflexContext | undefined;
   #equipmentUpkeepQueued = false;
+  #unsafePickups: {
+    dimension: string;
+    x: number;
+    y: number;
+    z: number;
+    until: number;
+  }[] = [];
   #automaticPickupSuppressed = new Map<string, true>();
   #foodPickupSuppressed = new Set<string>();
   #foodPickupSuppressedAtFood: number | undefined;
@@ -403,6 +413,15 @@ export class CompanionRuntime {
   public async start(): Promise<void> {
     if (!this.#activate()) return;
     if (this.#isStopped()) return;
+    // New item entity IDs are assigned after death. Restore recent damage
+    // sites as well as re-observing the items before autonomous pickup.
+    const now = Date.now();
+    for (const record of this.#store.readOutcomeHistory({
+      from: new Date(now - unsafePickupDuration).toISOString(),
+      to: new Date(now + 1).toISOString(),
+      limit: 200,
+    }).records)
+      this.#notePickupRisk(record, false);
     this.#armMaintenanceTimer();
     const recoveredReply = this.#recoverableReplyAfterRestart();
     if (recoveredReply !== null) {
@@ -463,6 +482,24 @@ export class CompanionRuntime {
       return;
     }
 
+    if (
+      this.#room &&
+      !workCommand(message) &&
+      (message !== "作業状況" || this.#room.progress())
+    ) {
+      const reply = await this.#room.gameRequest(message, {
+        stopped: () => this.#isStopped() || this.#disposed,
+        stop: () => this.stop(username),
+        resume: () => this.resume(username),
+        interrupted: () => this.#fireWake({ reason: "owner changed mission" }),
+      });
+      if (reply !== undefined) {
+        this.#store.recordMessage("owner", message);
+        if (reply && !this.#isStopped() && this.#started)
+          await this.#speakControlMessage(reply);
+        return;
+      }
+    }
     if (message === "作業状況") {
       this.#store.recordMessage("owner", message);
       const work = this.#store.work();
@@ -1124,6 +1161,53 @@ export class CompanionRuntime {
     this.#maintenanceTimer = undefined;
   }
 
+  #notePickupRisk(outcome: CompanionOutcomeInput | null, announce = true) {
+    if (outcome?.operation.kind !== "collect_item" || !outcome.bodyEvidence)
+      return;
+    const { before, after } = outcome.bodyEvidence;
+    if (
+      before.health === null ||
+      after.health === null ||
+      after.health >= before.health ||
+      !after.position ||
+      !after.dimension ||
+      after.dimension !== before.dimension
+    )
+      return;
+    const now = Date.now();
+    const until =
+      Date.parse(outcome.observedAt ?? new Date(now).toISOString()) +
+      unsafePickupDuration;
+    if (!Number.isFinite(until) || until <= now) return;
+    const p = after.position;
+    this.#unsafePickups = this.#unsafePickups.filter((z) => z.until > now);
+    const nearby = this.#unsafePickups.find(
+      (z) =>
+        z.dimension === after.dimension &&
+        Math.hypot(z.x - p.x, z.y - p.y, z.z - p.z) < 5,
+    );
+    if (nearby) {
+      nearby.until = Math.max(nearby.until, until);
+      return;
+    }
+    this.#unsafePickups.push({ ...p, dimension: after.dimension, until });
+    this.#unsafePickups.sort((a, b) => b.until - a.until).splice(12);
+    if (announce)
+      this.#room?.life(
+        "落とし物の回収中に被害を確認。付近の自動回収を5分間見合わせます",
+      );
+  }
+
+  #avoidPickup(entity: BodyVisibleEntity, dimension: string) {
+    const p = entity.position;
+    return this.#unsafePickups.some(
+      (z) =>
+        z.dimension === dimension &&
+        z.until > Date.now() &&
+        Math.hypot(p.x - z.x, p.y - z.y, p.z - z.z) <= 16,
+    );
+  }
+
   #refreshAutomaticPickupSuppressions(
     observation: PlayerBodyObservation,
   ): void {
@@ -1556,9 +1640,12 @@ export class CompanionRuntime {
             async (op, phase, expected) => {
               if (!current()) return null;
               const aim =
-                op.kind === "open_window" && op.target.kind === "block"
+                (op.kind === "open_window" || op.kind === "use") &&
+                op.target.kind === "block"
                   ? op.target.position
-                  : op.kind === "place" || op.kind === "dig"
+                  : op.kind === "place" ||
+                      op.kind === "dig" ||
+                      op.kind === "sleep"
                     ? op.position
                     : null;
               if (aim) {
@@ -1651,6 +1738,16 @@ export class CompanionRuntime {
             return;
           }
         }
+        if (
+          !wake.ownerMessage &&
+          saved &&
+          !this.#runnablePendingOwnerRequest() &&
+          recoverWork(saved, observation)
+        ) {
+          this.#store.saveWork(saved, { goal: goalFor(saved), plan: null });
+          await this.#stepWork(saved, observation, generation);
+          return;
+        }
         const resume =
           saved?.status === "active" &&
           (wake.ownerMessage === undefined ||
@@ -1742,6 +1839,7 @@ export class CompanionRuntime {
             (entity) =>
               entity.droppedItem !== undefined &&
               entity.droppedItem.name !== "rotten_flesh" &&
+              !this.#avoidPickup(entity, observation.dimension) &&
               Number.isFinite(entity.distance) &&
               entity.distance <= automaticPickupRange,
           )
@@ -2302,6 +2400,10 @@ export class CompanionRuntime {
       ]);
       this.#recorder?.memories(recorded, this.#workOrigin);
       if (work.status === "complete") this.#agent.recordProgress?.();
+      if (work.status === "blocked" && (work.replans ?? 0) >= 2)
+        this.#room?.life(
+          summary + " ・ 安全な経路や作業場所を指定してください",
+        );
       if (work.owner) await this.#speakDecision(summary, generation);
       if (this.#isBodyDispatchAllowed(generation))
         this.#setWakeTimer(work.status === "complete" ? 10_000 : 180000, {
@@ -2522,6 +2624,7 @@ export class CompanionRuntime {
         observation.perception.nearbyDroppedItems?.maxDistance ??
         observation.perception.maxDistance;
       const eligibleFoodDrop = (entity: BodyVisibleEntity): boolean =>
+        !this.#avoidPickup(entity, observation.dimension) &&
         entity.droppedItem !== undefined &&
         entity.droppedItem.count > 0 &&
         this.#isRoutineFood(entity.droppedItem.name) &&
@@ -3087,6 +3190,11 @@ export class CompanionRuntime {
           )
             return false;
           for (const candidate of candidates) {
+            if (
+              !explicit &&
+              this.#avoidPickup(candidate, observation.dimension)
+            )
+              continue;
             const item = candidate.droppedItem;
             if (item === undefined) continue;
             const targetKey = automaticPickupFingerprint(
@@ -3685,6 +3793,8 @@ export class CompanionRuntime {
           activeOperation.preActionObservation,
         ),
       );
+      if (operation.kind === "collect_item")
+        this.#notePickupRisk(updated.lastOutcome);
     } catch (error) {
       this.#outcomePersistenceBlocked = true;
       if (this.#isCurrent(generation)) this.#ownerFollowRequested = false;
@@ -3880,6 +3990,7 @@ export class CompanionRuntime {
       let updated: CompanionSnapshot;
       try {
         updated = this.#store.recordOutcome(outcome);
+        this.#notePickupRisk(outcome);
         trace = this.#recorder?.result(
           operation.kind,
           outcome.status,
@@ -4434,8 +4545,22 @@ export class CompanionRuntime {
           entity.distance <= damageReflexAttackRange,
       )
       .sort((left, right) => left.distance - right.distance)[0];
+    const escape =
+      this.#body.worksite && (!this.#room || this.#room.mode === "auto")
+        ? damageExit(
+            observation,
+            this.#body.worksite(),
+            this.#ownerUsername,
+            !!target,
+          )
+        : undefined;
+    const exit =
+      escape?.kind === "move_to" &&
+      (!this.#room || this.#room.permits(escape, observation.dimension))
+        ? escape
+        : undefined;
     const weaponUpgrade =
-      target === undefined ? null : findRetaliationWeaponUpgrade(observation);
+      !target || exit ? null : findRetaliationWeaponUpgrade(observation);
     const steps: DamageReflexPlanStep[] = [];
     if (weaponUpgrade !== null) {
       steps.push({
@@ -4448,17 +4573,25 @@ export class CompanionRuntime {
           "Equip and observe the best available owned melee weapon before retaliation.",
       });
     }
-    const operation: DamageReflexPlanStep["operation"] =
-      target === undefined
-        ? { kind: "look_sweep" }
-        : { kind: "attack", entityId: target.id };
-    steps.push({
-      operation,
-      expectedOutcome:
-        target === undefined
-          ? "Complete one bounded look sweep; consider threats on a later wake."
-          : "Attempt one nearby hostile attack and rely on Body for confirmation.",
-    });
+    if (exit) {
+      steps.push({
+        operation: exit,
+        expectedOutcome:
+          "Check the new position after a short retreat from a visible threat.",
+      });
+    } else if (target) {
+      steps.push({
+        operation: { kind: "attack", entityId: target.id },
+        expectedOutcome:
+          "Attempt one nearby hostile attack and rely on Body for confirmation.",
+      });
+    } else {
+      steps.push({
+        operation: { kind: "look_sweep" },
+        expectedOutcome:
+          "Complete one bounded look sweep; consider threats on a later wake.",
+      });
+    }
     return {
       speech: null,
       goal: snapshot.goal,

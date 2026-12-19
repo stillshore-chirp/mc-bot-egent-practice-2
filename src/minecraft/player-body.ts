@@ -1,3 +1,4 @@
+import { placedName, isSeed } from "./planting.js";
 import { WaterRecovery } from "./water-recovery.js";
 import { observeWorksite, type Worksite } from "./worksite.js";
 import { findBlocksByName } from "./block-search.js";
@@ -1596,9 +1597,7 @@ function operationEvidence(
     case "place": {
       const update = serverBlockUpdates.get(blockKey(operation.position));
       const observed = bot.blockAt(blockPosition(operation.position));
-      const bucketBlock = operation.item.endsWith("_bucket")
-        ? operation.item.slice(0, -"_bucket".length)
-        : operation.item;
+      const bucketBlock = placedName(operation.item);
       const expectedBlock = bot.registry.blocksByName[bucketBlock];
       return (
         update !== undefined &&
@@ -2529,9 +2528,7 @@ export class MineflayerPlayerBody implements PlayerBody {
             digServerUpdateGraceMs,
           );
         if (operation.kind === "place" && blockEvidence !== undefined) {
-          const expectedBlockName = operation.item.endsWith("_bucket")
-            ? operation.item.slice(0, -"_bucket".length)
-            : operation.item;
+          const expectedBlockName = placedName(operation.item);
           await blockEvidence.waitForTargetNamedUpdate(
             controller.signal,
             placeServerUpdateGraceMs,
@@ -3598,7 +3595,10 @@ export class MineflayerPlayerBody implements PlayerBody {
           if (
             candidate !== null &&
             candidate.boundingBox === "block" &&
-            visibleBlockKeys.has(blockKey(candidate.position)) &&
+            (visibleBlockKeys.has(blockKey(candidate.position)) ||
+              (isSeed(operation.item) &&
+                candidate.name === "farmland" &&
+                face.y === 1)) &&
             (bot.canSeeBlock(candidate) ||
               visibleSupportFace(bot, candidate, face))
           ) {
@@ -3799,6 +3799,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         await waitTicks(4, signal);
         return;
       case "sleep": {
+        if (!["overworld", "minecraft:overworld"].includes(bot.game.dimension))
+          throw new Error("Sleeping is restricted to the overworld");
         const bed = requireReachableBlock(bot, operation.position);
         if (!bot.isABed(bed)) throw new Error(`${bed.name} is not a bed`);
         await bot.sleep(bed);

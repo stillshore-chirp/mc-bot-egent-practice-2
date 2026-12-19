@@ -1,4 +1,5 @@
 import {
+  recoverWork,
   startWork,
   recordWork,
   nextWork,
@@ -740,6 +741,70 @@ describe("persistent fieldwork", () => {
     ]);
   });
 
+  it("bounds re-plans across restarts and still dispatches authorized room work after no progress", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore(),
+      body = Object.assign(new FakeBody(store), { worksite: ground });
+    const w = startWork("explore", body.observation, false);
+    for (const n of [1, 2]) {
+      w.status = "blocked";
+      expect(recoverWork(w, body.observation)).toBe(true);
+      expect(w.direction).toBe(n);
+    }
+    w.status = "blocked";
+    store.saveWork(w);
+    expect(recoverWork(workSchema.parse(store.work()), body.observation)).toBe(
+      false,
+    );
+    const agent = new FakeAgent([
+      async () => {
+        throw new InferenceBlocked("no_progress");
+      },
+    ]);
+    const room = new ControlRoom(
+      store,
+      {
+        block: () => "air",
+        recipe: () => undefined,
+        context: () => ({
+          dimension: "overworld",
+          position: body.observation.self.position,
+          stock: {},
+          day: 1,
+          tick: 10,
+          away: true,
+          health: 20,
+          food: 20,
+          rain: false,
+        }),
+      },
+      {
+        consult: vi.fn<CompanionAgent["consult"]>(),
+        status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+      },
+    );
+    const runtime = new CompanionRuntime({
+      ownerUsername: "Builder",
+      store,
+      body,
+      room,
+      agent,
+      say: async () => undefined,
+    });
+    runtimes.push(runtime);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(agent.inputs).toHaveLength(1);
+    await runtime.receiveChat("Visitor", "周りを見回して");
+    expect(room.progress()).toBeNull();
+    await runtime.receiveChat("Builder", "周りを見回して");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(body.executed.map((o) => o.kind)).toContain("look_sweep");
+    expect(room.progress()?.status).toBe("done");
+    await runtime.stop("Builder");
+    await runtime.receiveChat("Builder", "小麦を育てて");
+    expect(room.progress()?.status).toBe("done");
+  });
   it("can leave an established home to explore on an exhausted inference budget", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
@@ -4289,6 +4354,41 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(0);
   });
 
+  it("remembers pickup damage across respawns and restarts without blocking distant drops or waiting indefinitely", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const first = new FakeBody(store);
+    first.observation = makeObservation({
+      entities: [droppedItemEntity(8, 2)],
+    });
+    first.executeHandler = async (op, _, b) =>
+      b.result(op, "hurt", "interrupted", makeObservation({ health: 0 }));
+    const a = createRuntime(store, first, new FakeAgent([emptyDecision()]));
+    await a.start();
+    await eventuallyWithFakeTimers(() => first.results.length > 0);
+    await a.shutdown();
+    const check = async () => {
+      const body = new FakeBody(store);
+      body.observation = makeObservation({
+        nearbyDroppedItems: makeNearbyDroppedItems([
+          droppedItemEntity(91, 2),
+          droppedItemEntity(92, 22),
+        ]),
+      });
+      const runtime = createRuntime(
+        store,
+        body,
+        new FakeAgent([emptyDecision()]),
+      );
+      await runtime.start();
+      await eventuallyWithFakeTimers(() => body.executed.length > 0);
+      await runtime.shutdown();
+      return body.executed[0];
+    };
+    expect(await check()).toEqual({ kind: "collect_item", entityId: 92 });
+    await vi.advanceTimersByTimeAsync(301000);
+    expect(await check()).toEqual({ kind: "collect_item", entityId: 91 });
+  });
   it("gives a damage reflex priority over an automatic pickup", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -7017,6 +7117,55 @@ describe("CompanionRuntime", () => {
       expect(body.executed).toHaveLength(1);
       await runtime.stop("Builder");
       expect(runtime.status().stopped).toBe(true);
+    },
+  );
+
+  it.each([
+    ["drowned", 8, 20, true, "move_to"],
+    ["skeleton", 8, 20, true, "move_to"],
+    ["drowned", 8, 20, false, "look_sweep"],
+    ["zombie", 8, 20, true, "look_sweep"],
+    ["zombie", 2, 6, true, "move_to"],
+    ["zombie", 2, 6, false, "attack"],
+    ["zombie", 2, 20, true, "attack"],
+  ] as const)(
+    "reacts once to %s at %i blocks while idle (health %i, known ground %s)",
+    async (name, range, health, loaded, kind) => {
+      const { store } = freshStore();
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({
+          cell: ({ y }: { y: number }) =>
+            !loaded ? null : y === 63 ? "grass_block" : "air",
+          targets: () => [],
+        }),
+      });
+      body.observation = makeObservation({
+        health,
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(55, range), name },
+        ]),
+      });
+      const agent = new FakeAgent([emptyDecision()]);
+      const runtime = createRuntime(store, body, agent);
+      await runtime.start();
+      await eventually(() => runtime.status().nextWakeAt !== null);
+      body.emit({
+        type: "bot_damaged",
+        at: new Date().toISOString(),
+        source: null,
+        confidence: "unknown",
+      });
+      await eventually(
+        () => store.snapshot().lastOutcome?.operation.kind === kind,
+      );
+      expect(body.executed).toHaveLength(1);
+      if (kind === "move_to")
+        expect(body.executed[0]).toMatchObject({
+          kind,
+          position: { x: -6.5, y: 64, z: 0.5 },
+          range: 0.5,
+        });
+      expect(agent.inputs).toHaveLength(1);
     },
   );
 
