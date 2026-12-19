@@ -104,6 +104,14 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #queue .grip{padding:6px 2px;cursor:grab;font:700 16px monospace;color:var(--quiet)}
 #queue .record:focus{outline:2px solid var(--accent);outline-offset:-2px}
 #queue .record select{max-width:100%}
+#queue .answerLink{display:inline-block;color:#ffcb92;text-decoration:underline;text-underline-offset:3px;margin-top:4px}
+#queue .answerJob{margin:7px 0;padding:8px 10px;background:#342940;border-left:3px solid #ffbc7b;font-size:13px;scroll-margin:8px}
+#queue .answerJob:focus{outline:2px solid #ffcb92;outline-offset:1px}
+#queue .answerJob strong{color:#ffcb92}
+#queue .answerActions{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 5px}
+#console #queue .answerActions button{margin:0;min-height:34px;padding:4px 9px;font-size:13px}
+#console #queue .answerActions button:first-child{background:#ffd09c;color:#291b30;border-color:#ffe7c9;text-shadow:none;font-weight:700}
+#console #queue .answerActions button:first-child:hover{background:#ffe3bf}
 #queue .planHistory{border-bottom:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
 #queue .planHistory p{margin:6px 0 10px;line-height:1.6}
 #queue .edges{display:block;margin:0;padding:0 0 0 11px;border-left:2px solid #786598}

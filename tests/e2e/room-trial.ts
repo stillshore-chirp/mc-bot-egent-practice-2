@@ -245,10 +245,13 @@ export async function verifyRoom(
       if (r.ok() && r.url().includes("/api/terrain?")) e.tiles++;
     });
     const state = () => roomSchema.parse(store.readRoom());
-    async function until(fn: () => boolean, ms = 7000) {
+    async function until(fn: () => boolean, ms = 7000, allowWaiting = false) {
       const end = Date.now() + ms;
       while (!fn()) {
-        if (Date.now() > end || state().jobs[0]?.status === "waiting")
+        if (
+          Date.now() > end ||
+          (!allowWaiting && state().jobs[0]?.status === "waiting")
+        )
           throw Error();
         await delay(200);
       }
@@ -979,6 +982,56 @@ export async function verifyRoom(
         .some((j) => j.status !== "cancelled")
     )
       throw Error();
+    e.stage = "mission-answer";
+    await runtime.receiveChat(owner, "ビートルートを植えて");
+    await until(() => state().jobs[0]?.status === "waiting");
+    const pendingJob = state().jobs[0];
+    const question = state().messages.find(
+      (m) => m.job === pendingJob?.id && !m.resolved && m.topic === "question",
+    );
+    if (
+      !pendingJob ||
+      !question ||
+      !pendingJob.phase.includes("beetroot_seeds")
+    )
+      throw Error();
+    const replyBox = second.locator("#answer" + String(pendingJob.id));
+    await second.locator("#jump" + String(pendingJob.id)).press("Enter");
+    if (!(await replyBox.evaluate((el) => el === document.activeElement)))
+      throw Error();
+    await replyBox.getByRole("button", { name: "返信する" }).click();
+    if (
+      !(await second.locator("#replyTo").innerText()).includes(
+        "#" + String(question.id),
+      ) ||
+      state().jobs[0]?.status !== "waiting"
+    )
+      throw Error();
+    await second.click("#replyTo button");
+    await second.selectOption("#toTopic", "general");
+    await second.click("#closeChat");
+    await rcon.command(`give ${botName} beetroot_seeds 3`);
+    await until(
+      () => Boolean(client.survey.context().stock.beetroot_seeds),
+      7000,
+      true,
+    );
+    await replyBox
+      .getByRole("button", { name: "再確認して再開" })
+      .press("Enter");
+    await until(
+      () => state().messages.some((m) => m.id === question.id && m.resolved),
+      7000,
+      true,
+    );
+    await until(() => state().jobs[0]?.status === "done", 30000);
+    if (
+      state().jobs[0]?.id !== pendingJob.id ||
+      !state().messages.find((m) => m.id === question.id)?.resolved ||
+      state().jobs[0]?.field?.sown.length !== 1
+    )
+      throw Error();
+    await replyBox.waitFor({ state: "detached" });
     e.stage = "sleep-day";
     await rcon.command("time set noon");
     await rcon.command("fill 2 70 -4 6 72 -2 air");

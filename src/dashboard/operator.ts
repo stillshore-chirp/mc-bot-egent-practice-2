@@ -964,12 +964,7 @@ function messages() {
         }),
       );
     e.append(
-      button("返信", () => {
-        thread = m.thread || m.id;
-        topic = m.topic;
-        messages();
-        compose(true);
-      }),
+      button("返信", () => replyToMessage(m)),
     );
     const act = (name, action) =>
       e.append(button(name, () => send({ op: "message", id: m.id, action })));
@@ -1006,7 +1001,8 @@ function messages() {
           }),
         );
       if (m.job && j?.status === "waiting") act("再確認", "retry");
-      if (m.proposal || j?.status === "waiting") act("却下", "reject");
+      if (j?.status === "waiting") act("作業を取り消す", "reject");
+      else if (m.proposal) act("却下", "reject");
       else act("解決", "resolve");
     }
     if (items.includes(m)) root.append(e);
@@ -1064,6 +1060,65 @@ byId("sound").onclick = async () => {
   }
   byId("sound").textContent = audio ? "通知音 オン" : "通知音 オフ";
 };
+function replyToMessage(m){
+  thread=m.thread||m.id;
+  topic=m.topic;
+  messages();
+  compose(true);
+}
+function pendingQuestions(){
+  return new Map(state.messages.filter(m=>m.job&&m.topic==="question"&&!m.resolved&&m.from!=="owner").reverse().map(m=>[m.job,m]));
+}
+function queueSignature(){
+  return JSON.stringify([state.jobs,state.changes,[...pendingQuestions().values()].map(m=>m.id)]);
+}
+function displayPhase(j){
+  if(j.status!=="waiting")return j.phase;
+  const items={beetroot_seeds:"ビートルートの種",wheat_seeds:"小麦の種",wooden_hoe:"木のクワ",carrot:"ニンジン",potato:"ジャガイモ"};
+  return j.phase.replace(/^([a-z_]+) が不足。手渡すか供給元を指定して再開してください$/,(_,item)=>(items[item]||item)+"が足りません。");
+}
+function answerJob(row,j,m){
+  const section=elt("div",undefined,"answerJob");
+  section.id="answer"+j.id;
+  section.tabIndex=-1;
+  section.setAttribute("role","group");
+  section.setAttribute("aria-label","作業 #"+j.id+" の回答");
+  row.append(section);
+  if(!m){
+    section.append(elt("p","対応する確認が見つかりません。通知と最新の作業状況をご確認ください。"));
+    return;
+  }
+  const supply=/手渡すか供給元|供給元に登録/.test(j.phase);
+  const caption=elt("strong","確認 #"+m.id);
+  const help=elt("p",m.approval?"承認すると、この変更を許可して作業を再開します。":supply?
+    (j.phase.includes("手渡す")?"品物を渡すか、地図でチェストを選び、供給保管庫に登録してください。":"保管先のチェストを地図で選び、供給保管庫に登録してください。"):
+    "条件が整ったら再確認してください。");
+  help.id="answerHelp"+j.id;
+  const actions=elt("div",undefined,"answerActions");
+  const act=(label,fn)=>{
+    const b=button(label,fn);
+    b.dataset.control="";
+    b.id="answerButton"+m.id+"n"+actions.childElementCount;
+    actions.append(b);
+    return b;
+  };
+  const submit=act(m.approval?"承認して再開":"再確認して再開",async()=>{
+    if(historyAt||!roomFresh()||pendingQuestions().get(j.id)?.id!==m.id)return;
+    const ok=await send({op:"message",id:m.id,action:m.approval?"accept":"retry"});
+    if(!ok&&info.isConnected)info.textContent="処理を確認できません。接続と最新の作業状況を確認してください。";
+  });
+  submit.setAttribute("aria-describedby",help.id);
+  act("返信する",()=>replyToMessage(m));
+  if(supply)act("供給保管庫の設定",()=>{
+    put("zoneType","supply");
+    reveal("manual");
+    byId("zoneType").focus();
+    hint("チェストの位置を確認し「地点・範囲登録」を押してください");
+  });
+  const info=elt("small","返信は相談のみ。再開には上の操作が必要です。");
+  info.setAttribute("role","status");
+  section.append(caption,help,actions,info);
+}
 let movingJob, drawnQueue;
 function planMap(queue,jobs,statuses){
   if(!jobs.length)return;
@@ -1086,7 +1141,7 @@ function planMap(queue,jobs,statuses){
       e.dataTransfer.effectAllowed="move";
       e.stopPropagation();
     };
-    handle.ondragend=()=>{movingJob=null;for(const n of list.children)n.classList.remove("over");if(drawnQueue!==JSON.stringify([state.jobs,state.changes]))refreshState()};
+    handle.ondragend=()=>{movingJob=null;for(const n of list.children)n.classList.remove("over");if(drawnQueue!==queueSignature())refreshState()};
     node.ondragover=e=>{
       if(!movingJob||movingJob===j.id)return;
       e.preventDefault();e.stopPropagation();node.classList.add("over");
@@ -1098,7 +1153,11 @@ function planMap(queue,jobs,statuses){
       if(j.id!==movingJob)void moveJob(movingJob,j.id,movingJob);
       handle.ondragend();
     };
-    const jump=button("",()=>byId("job"+j.id)?.focus());
+    const jump=button("",()=>{
+      const target=byId("answer"+j.id)||byId("job"+j.id);
+      target?.focus({preventScroll:true});
+      target?.scrollIntoView({block:"center"});
+    });
     jump.id="jump"+j.id;
     jump.className="jump";
     jump.append(elt("b",statuses[j.status]+"  #"+j.id+"  "+j.title));
@@ -1111,8 +1170,9 @@ function planMap(queue,jobs,statuses){
     }
     if(edges.childElementCount)jump.append(edges);
     const children=jobs.filter(x=>x.parent===j.id&&!x.cycles);
-    const reason=children.length?"工程 "+children.map(x=>"#"+x.id).join("・")+" の終了待ち":j.phase;
+    const reason=children.length?"工程 "+children.map(x=>"#"+x.id).join("・")+" の終了待ち":displayPhase(j);
     jump.append(elt("small",reason+(j.schedule.when!=="now"?" ／ "+scheduleText(j.schedule):"")));
+    if(j.status==="waiting")jump.append(elt("span","回答する ↓","answerLink"));
     const up=button("↑",()=>moveJob(j.id,jobs[idx-1].id,j.id));
     const down=button("↓",()=>moveJob(jobs[idx+1].id,j.id,j.id));
     up.disabled=!idx;down.disabled=idx+1===jobs.length;
@@ -1197,7 +1257,8 @@ function refreshState() {
     );
     zones.append(row);
   }
-  const signature=JSON.stringify([state.jobs,state.changes]);
+  const signature=queueSignature();
+  const questions=pendingQuestions();
   if(!movingJob&&signature!==drawnQueue){
   const open=new Set([...queue.querySelectorAll("details[open]")].map(d=>d.id));
   const activeId=document.activeElement?.closest("#queue [id]")?.id;
@@ -1237,7 +1298,7 @@ function refreshState() {
       elt("span", " " + j.title),
       elt(
         "p",
-        j.phase +
+        displayPhase(j) +
           " ・ 優先 " +
           j.priority +
           (j.cycles ? " ・ " + j.cycles + " 回" : "") +
@@ -1245,6 +1306,7 @@ function refreshState() {
         "muted",
       ),
     );
+    if(j.status==="waiting")answerJob(row,j,questions.get(j.id));
     if(j.field)row.append(elt("p",actionText(j.intent)+" ／ 播種 "+j.field.sown.length+" ・ 収穫 "+j.field.harvested.length,"edge"));
     if (j.goal) row.append(elt("p", j.goal));
     if (j.deadline) row.append(elt("p", "期限 " + time(j.deadline), "warn"));
@@ -1301,7 +1363,7 @@ function refreshState() {
       }
       act("この予約に反映", "edit");
       planEditor(edit,j,activeJobs);
-      act("取消", "cancel");
+      act(j.status==="waiting"?"作業を取り消す":"取消", "cancel");
     }
     queue.append(row);
   }

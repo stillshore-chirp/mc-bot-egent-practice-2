@@ -4,9 +4,29 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "fe36d92b8f8d1f74ae543a17ce18e4c496418e1bbe204815783017d6ff2177cb",
-  "reviewedSet": "3e97b9ddd494055865b207111e5012bf7eb02b684c232726d77aafbb6217d6fd",
+  "reviewSha256": "697185abd0deef3af780fed39f25fef9e51e5a415ef3a19b58174304a831e0cf",
+  "reviewedSet": "cadf3b15b9db580e0dd69a53b749442daa7cc8118298597fd352675b324653c7",
   "entries": {
+    "docs/observation-examples/answer-after.png": {
+      "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "合成した資材不足と撤去確認の2件を450px幅で撮影（変更後）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/answer-after.png"
+    },
+    "docs/observation-examples/answer-before.png": {
+      "sha256": "3684da0bdc6b865754cb820ef8e1737004cabf41eaadec0a1f6bd07ffb653e0a",
+      "source": "src/dashboard/operator.ts",
+      "kind": "test-capture",
+      "method": "合成した資材不足と撤去確認の2件を450px幅で撮影（変更前）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/answer-before.png"
+    },
     "docs/observation-examples/ascent.webp": {
       "sha256": "c58a85977c3ba40064893981a4ec7fd2f0c4f16f375e0810c9cf48bed5a861a7",
       "source": "scripts/render-observation.swift",
@@ -489,7 +509,7 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "4b8b76135d316dbcc50abacb8aec33dd5164a95697bf6421e090c082739f952b",
+      "sha256": "476a48b1f9e90d2c2c52c53c742df2e779b246583dc36a1ba18a01e994148d63",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -602,7 +622,7 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "46fb60d618b54ab3a85bfc4970903655fd214f75dad814164cbf2ec9013d4f58",
+      "sha256": "ca4359a48a0bc87d6c014a75c47dc668a110d9ebc75402daa1e70392a1aec679",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
