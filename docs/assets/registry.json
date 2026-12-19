@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "b6c6bb2b8cb4bbd0f4dc8fdae689a256c0835bc6a9ce9c4e8ae99968e6c41464",
-  "reviewedSet": "547b52b7f446b49be0aa49eba72779754ca5a9b98e11d7eab569ea0d28ff7799",
+  "reviewSha256": "dedfcac49775348dac270dacd2818c3b9e4c3005c425fa973a971a1b3ec484f5",
+  "reviewedSet": "e00df1aac213ca1c694d757938551578c111c7cefd24eb380cccfb19af3590e7",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -741,6 +741,46 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/slept.png"
+    },
+    "docs/observation-examples/daily-empty.png": {
+      "sha256": "40d828641052a5b01f6d2d9346e60145d4ef0227e0921a6d3c910d05decf1102",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で撮影した調達開始前の空のバッグ",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/daily-empty.png"
+    },
+    "docs/observation-examples/daily-provision.png": {
+      "sha256": "16a546a0c92d5165802374abe506f75c3925c28ae6c013ed65af7802e09bda48",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で撮影した拠点での補充と加工の後のバッグ",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/daily-provision.png"
+    },
+    "docs/observation-examples/daily-iron.png": {
+      "sha256": "0df7b01ff821dae13af7cb033112ae31472c582be969c1770911b422a1b9a99b",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で撮影した鉄のツルハシを作成後のバッグ",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/daily-iron.png"
+    },
+    "docs/observation-examples/daily-escape.png": {
+      "sha256": "a2e38702769b3bd51173d89a2502856a15c50c6bb2857a37c752850e0c01e609",
+      "source": "tests/e2e/room-trial.ts",
+      "kind": "test-capture",
+      "method": "隔離Paperの制御室で撮影したゾンビ2体のいる復活地点からの離脱中の俯瞰",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/daily-escape.png"
     }
   },
   "excludedDependencyAssets": {
