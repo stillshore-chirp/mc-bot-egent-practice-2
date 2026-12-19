@@ -51,6 +51,43 @@ export async function verifyRoomViews(
       await page
         .locator("#mainCam")
         .screenshot({ path: path.replace(/\.png$/u, "-npcs.png") });
+    // The isolated world starts at noon. Check all cameras against the
+    // server clock and verify the actual pixels change as well as the badge.
+    const clock = async (phase: string) =>
+      page.waitForFunction(
+        (label) =>
+          [
+            ...document.querySelectorAll(".camFeed:not([hidden]) .camBadge"),
+          ].filter(
+            (b) =>
+              b.getClientRects().length > 0 && b.textContent.includes(label),
+          ).length === 3,
+        phase,
+      );
+    const brightness = () =>
+      page
+        .locator("#mainCam .viewport canvas")
+        .first()
+        .evaluate((node) => {
+          const sample = document.createElement("canvas");
+          sample.width = 48;
+          sample.height = 32;
+          const ctx = sample.getContext("2d");
+          if (!ctx) throw Error("Cannot measure camera lighting");
+          ctx.drawImage(node as HTMLCanvasElement, 0, 0, 48, 32);
+          const pixels = ctx.getImageData(0, 0, 48, 32).data;
+          return pixels.reduce((v, n, i) => v + (i % 4 === 3 ? 0 : n), 0);
+        });
+    await clock("昼");
+    const noon = await brightness();
+    try {
+      await rcon.command("time set midnight");
+      await clock("夜");
+      assert.ok((await brightness()) < noon * 0.85);
+    } finally {
+      await rcon.command("time set noon");
+    }
+    await clock("昼");
     await page.selectOption("#npcLanguage", "raw");
     await roster(["cow", "villager", "chicken"]);
     // Save a new minimum whose numeric value is also a legacy maximum.

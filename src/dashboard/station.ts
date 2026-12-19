@@ -198,9 +198,15 @@ function makeCamera(panel) {
       "noopener,popup,width=940,height=680",
     );
   if (popup) panel.querySelector(".pop3").hidden = true;
-  let drag;
+  let drag, hoverTimer;
+  function hideHint() {
+    clearTimeout(hoverTimer);
+    overlay.removeAttribute("title");
+  }
+  overlay.onpointerleave = hideHint;
   overlay.onpointerdown = (e) => {
     if (e.button !== 0 || !cam.pose) return;
+    hideHint();
     overlay.setPointerCapture(e.pointerId);
     drag = {
       x: e.clientX,
@@ -213,7 +219,20 @@ function makeCamera(panel) {
     };
   };
   overlay.onpointermove = (e) => {
-    if (!drag || !cam.pose) return;
+    if (!cam.pose) return;
+    if (!drag) {
+      hideHint();
+      if (e.pointerType === "mouse") {
+        const x = e.offsetX * 2 / overlay.clientWidth - 1,
+          y = 1 - e.offsetY * 2 / overlay.clientHeight;
+        hoverTimer = setTimeout(() => {
+          const view = historyAt ? currentRecord?.sample?.view : live;
+          if (view && cam.pose && world3 && !drag && !cam.base.hidden)
+            overlay.title = inspectAt(cam.pose, world3, view, x, y, Number(val("horizon")));
+        }, 160);
+      }
+      return;
+    }
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
@@ -256,6 +275,7 @@ function makeCamera(panel) {
     if (b.stride > 1) hint("遠景の代表地点を選択 ・ " + fmt(b));
   };
   overlay.onwheel = (e) => {
+    hideHint();
     e.preventDefault();
     cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.001), 0.35, maxZoom);
     sync();
@@ -386,6 +406,7 @@ function drawStation(now) {
   last3 = now;
   const v = historyAt ? currentRecord?.sample?.view : live;
   const stamp = performance.now();
+  const sun = v && daylight(v);
   let actorKey;
   for (const c of cameras) {
     if (!c.visible || c.panel.hidden || c.lost) continue;
@@ -421,11 +442,12 @@ function drawStation(now) {
       ? "○ 未観測"
       : (historyAt ? "◷ REPLAY" : "● LIVE") +
         "   " +
-        (v ? clockLabel(v.at) : "");
+        (v ? clockLabel(v.at) + " · " + sun.label : "");
     c.base.hidden = stale;
     if (stale) {
       c.g.clearRect(0, 0, c.overlay.width, c.overlay.height);
       c.pose = null;
+      c.overlay.removeAttribute("title");
       c.panel.querySelector(".camReadout").textContent = currentRecord?.gap
         ? "観測の空白"
         : "地形の観測待ち";
@@ -470,12 +492,7 @@ function drawStation(now) {
     const pose = (c.pose = cameraPose(c, v, world3, w / h));
     const action = (currentRecord?.sample?.status ?? lastRuntime)
       ?.currentOperation?.kind;
-    const sky =
-      v.tick > 13000 && v.tick < 23000
-        ? [0.12, 0.18, 0.27]
-        : v.rain
-          ? [0.42, 0.57, 0.64]
-          : [0.53, 0.76, 0.87];
+    const sky = sun.sky;
     // Timestamps, trail and labels can change without changing any 3D pixels.
     actorKey ??= JSON.stringify([
       p,
@@ -500,10 +517,11 @@ function drawStation(now) {
     ) {
       c.draw(
         mesh,
-        figure(v, pose.first, action, c.step),
+        figure(v, pose.first, action, c.step, pose, Number(val("horizon"))),
         pose,
         sky,
         Number(val("horizon")),
+        sun,
       );
       c.lastMesh = mesh;
       c.actorKey = actorKey;

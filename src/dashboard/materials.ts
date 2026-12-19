@@ -26,8 +26,18 @@ const grain = {
   furnace: 21,
   birch: 22,
   lava: 23,
+  shelves: 24,
+  grid: 25,
+  bench: 26,
+  staves: 27,
+  chart: 28,
+  lattice: 29,
+  web: 30,
+  window: 31,
 };
 const patterns = [
+  [/cobweb/, grain.web],
+  [/_grate$/, grain.lattice],
   [/leaves|azalea/, grain.leaves],
   [/grass_block|moss_block/, grain.grass],
   [/dirt|mud|farmland|podzol/, grain.soil],
@@ -109,6 +119,13 @@ function materialPixels() {
             v = m > 6 ? 0.55 : m % 3 < 1 ? 0.81 : 1 + tiny * 0.16;
             break;
           }
+          case grain.lattice:
+            v = edge ? 0.7 : 1 + tiny * 0.3;
+            break;
+          case grain.web:
+            v = 1.2;
+            break;
+          case grain.window:
           case grain.door:
             if (x === 2 || x === 13 || y === 2 || y === 13) v = 0.69;
             else v += field[x] * 0.15 + tiny * 0.1;
@@ -177,14 +194,100 @@ function materialPixels() {
           case grain.furnace:
             v = y > 7 && y < 14 && x > 2 && x < 13 ? 0.19 : 1 + 0.3 * coarse;
             break;
+          case grain.shelves: {
+            if (y % 8 === 0 || y === 15 || x === 0 || x === 15)
+              v = 0.65 + tiny * 0.2;
+            else {
+              const k = (x >> 1) + (y >> 3) * 8;
+              if (y % 8 < 1 + (k % 3)) v = 0.22;
+              else {
+                const colors = [
+                  [0.73, 0.26, 0.34],
+                  [0.2, 0.64, 0.96],
+                  [0.36, 0.79, 0.52],
+                  [0.96, 0.73, 0.29],
+                  [0.72, 0.49, 0.85],
+                ];
+                [r, g, b] = colors[(k * 3 + 1) % 5];
+                v = y % 8 === 5 ? 1.26 : x % 2 ? 0.73 : 1;
+              }
+            }
+            break;
+          }
+          case grain.grid:
+            v = edge
+              ? 0.34
+              : x === 2 ||
+                  x === 6 ||
+                  x === 10 ||
+                  x === 13 ||
+                  y === 2 ||
+                  y === 6 ||
+                  y === 10 ||
+                  y === 13
+                ? 0.45
+                : 1 + tiny * 0.24;
+            break;
+          case grain.chart:
+            if (coarse > 0.2) {
+              r = 0.56;
+              g = 0.76;
+              b = 0.63;
+            } else if (coarse < -0.3) {
+              r = 0.52;
+              g = 0.8;
+              b = 1.3;
+            }
+            break;
+          case grain.bench:
+            v =
+              x < 2 || x > 13 || y === 4 || y === 14
+                ? 0.45
+                : 1.35 + streak * 0.22;
+            if (y >= 6 && y <= 12 && (x === 5 || x === 10)) v = 0.31;
+            if (
+              (y === 6 || y === 7) &&
+              ((x >= 3 && x <= 6) || (x >= 9 && x < 12))
+            ) {
+              r = 1.4;
+              g = 2.1;
+              b = 2.9;
+              v = 1;
+            }
+            break;
+          case grain.staves:
+            v = x % 4 === 0 ? 0.55 : 1 + tiny * 0.24;
+            break;
           case grain.lava:
             g += 0.84 * coarse + 0.6 * tiny;
             break;
         }
         atlas.set(
-          [r * v, g * v, b * v, 1].map((n) =>
-            Math.min(255, Math.max(0, Math.round(n * 128))),
-          ),
+          [
+            r * v,
+            g * v,
+            b * v,
+            kind === grain.glass && (edge || (x + y) % 12 < 2)
+              ? edge
+                ? 1.92
+                : 1.42
+              : (kind === grain.leaves && tiny < -0.29) ||
+                  (kind === grain.lattice && x % 4 > 0 && y % 4 > 0) ||
+                  (kind === grain.web &&
+                    x !== y &&
+                    x + y !== 15 &&
+                    (x + y) % 6 &&
+                    (x - y) % 6) ||
+                  (kind === grain.window &&
+                    x >= 3 &&
+                    x < 13 &&
+                    y >= 3 &&
+                    y < 13 &&
+                    x !== 7 &&
+                    y !== 7)
+                ? 0
+                : 1,
+          ].map((n) => Math.min(255, Math.max(0, Math.round(n * 128)))),
           i * 4,
         );
       }

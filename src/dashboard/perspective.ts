@@ -1,6 +1,81 @@
 import { materials as pixelMaterials } from "./materials.js";
+import { creatures } from "./creatures.js";
+import { itemModels } from "./item-models.js";
+import { furnitureModels } from "./furniture.js";
 export const perspective = String.raw`
 ${pixelMaterials}
+${creatures}
+${itemModels}
+${furnitureModels}
+// Natural transparency is independent of the operator's additional layer fade.
+function materialOpacity(name) {
+  if (name === "glass" || name === "glass_pane") return 0.18;
+  if (name === "tinted_glass") return 0.69;
+  if (name.includes("stained_glass")) return 0.39;
+  if (name === "water" || name === "bubble_column") return 0.56;
+  if (name === "ice" || name === "frosted_ice") return 0.53;
+  if (name === "honey_block" || name === "slime_block") return 0.64;
+  if (name === "nether_portal") return 0.72;
+  if (name === "cobweb") return 0.36;
+  if (name.endsWith("_grate")) return 0.48;
+  return 1;
+}
+const phases = [
+  [0, [1, 0.69, 0.48], [1, 0.81, 0.68]],
+  [1300, [0.52, 0.76, 0.95], [1, 1, 1]],
+  [11000, [0.52, 0.76, 0.95], [1, 1, 1]],
+  [12150, [0.97, 0.49, 0.3], [0.99, 0.69, 0.56]],
+  [13200, [0.28, 0.22, 0.42], [0.58, 0.52, 0.72]],
+  [14000, [0.055, 0.092, 0.203], [0.38, 0.48, 0.7]],
+  [22000, [0.055, 0.092, 0.203], [0.38, 0.48, 0.7]],
+  [23000, [0.38, 0.33, 0.53], [0.61, 0.6, 0.76]],
+  [24000, [1, 0.69, 0.48], [1, 0.81, 0.68]],
+];
+function daylight(view) {
+  const dim = view.dimension || "";
+  if (dim.endsWith("nether"))
+    return { sky: [0.36, 0.12, 0.11], light: [1, 0.73, 0.63], label: "ネザー" };
+  if (dim.endsWith("end"))
+    return {
+      sky: [0.13, 0.09, 0.2],
+      light: [0.78, 0.7, 0.86],
+      label: "エンド",
+    };
+  if (!Number.isFinite(view.tick))
+    return { sky: phases[1][1], light: [1, 1, 1], label: "時刻未取得" };
+  const tick = (((Math.floor(view.tick / 50) * 50) % 24000) + 24000) % 24000;
+  const i = phases.findIndex(([t]) => t > tick),
+    left = phases[i - 1],
+    right = phases[i],
+    u = (tick - left[0]) / (right[0] - left[0]);
+  const mix = (k) => left[k].map((a, j) => a + (right[k][j] - a) * u);
+  let sky = mix(1),
+    light = mix(2);
+  if (view.rain) {
+    const grey = (sky[0] + sky[1] + sky[2]) / 3;
+    sky = sky.map((v) => 0.4 * v + 0.35 * grey);
+    light = light.map((v) => v * 0.85);
+  }
+  const label =
+    tick < 1000 || tick >= 23000
+      ? "朝焼け"
+      : tick < 11500
+        ? "☀ 昼"
+        : tick < 13000
+          ? "夕暮れ"
+          : "☾ 夜";
+  const minutes = Math.floor(((view.tick + 6000) % 24000) * 0.06);
+  return {
+    sky,
+    light,
+    label:
+      label +
+      " " +
+      String(Math.floor(minutes / 60)).padStart(2, "0") +
+      ":" +
+      String(minutes % 60).padStart(2, "0"),
+  };
+}
 const unitCube = [[0, 0, 0, 16, 16, 16]];
 function containsPoint(b, x, y, z) {
   return (
@@ -25,17 +100,49 @@ function blockScene(parts) {
   const key = (x, y, z) => (x & 255) * 16384 + (y & 63) * 256 + (z & 255);
   const strides = new Map();
   const at = (x, y, z) => {
-    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    x = Math.floor(x);
+    y = Math.floor(y);
+    z = Math.floor(z);
     const stride = strides.get(key(x >> 4, 0, z >> 4)) || 1;
-    x &= -stride; z &= -stride;
+    x &= -stride;
+    z &= -stride;
     const b = cells.get(key(x, y, z));
     return b && b.x === x && b.y === y && b.z === z ? b : null;
   };
+  const lamps = [];
   for (const slab of parts) {
     const bytes = atob(slab.data);
-    const stride = slab.stride || 1, side = stride === 1 ? 8 : 16 / stride;
+    const stride = slab.stride || 1,
+      side = stride === 1 ? 8 : 16 / stride;
     strides.set(key(slab.x >> 4, 0, slab.z >> 4), stride);
-    const tiles = slab.palette.map((name) => (name ? pattern(name) : 0));
+    const tiles = slab.palette.map((name, i) => {
+      if (!name) return 0;
+      if (
+        slab.models?.[i]?.form?.half === "upper" &&
+        /^(oak|iron|acacia|mangrove|cherry|.*copper)_door$/.test(name)
+      )
+        return grain.window;
+      return pattern(name);
+    });
+    const models = slab.palette.map((name, id) => {
+      const model = slab.models?.[id];
+      const boxes =
+        name && stride === 1
+          ? furniture(name, model?.form, model?.boxes)
+          : model?.boxes;
+      return {
+        boxes,
+        lamp: boxes?.some((b) => b[8]),
+        alpha: name ? materialOpacity(name) : 1,
+        layer: model?.layer ?? layerModes.length - 1,
+        glow:
+          !!name &&
+          ((model?.form?.lit === true && /_lamp$|bulb$/.test(name)) ||
+            /^(glowstone|sea_lantern|shroomlight|lava|fire|soul_fire|jack_o_lantern|ochre_froglight|verdant_froglight|pearlescent_froglight)$/.test(
+              name,
+            )),
+      };
+    });
     for (let n = 0; n < bytes.length; n += 2) {
       const id = bytes.charCodeAt(n) + 256 * bytes.charCodeAt(n + 1);
       const name = slab.palette[id];
@@ -44,7 +151,7 @@ function blockScene(parts) {
         x = slab.x + (Math.floor(i / side) % side) * stride,
         y = slab.y + Math.floor(i / (side * side)),
         z = slab.z + (i % side) * stride;
-      const model = slab.models?.[id];
+      const model = models[id];
       const block = {
         x,
         y,
@@ -52,27 +159,61 @@ function blockScene(parts) {
         name,
         stride,
         tile: stride === 1 ? tiles[id] : 0,
-        layer: model?.layer ?? layerModes.length - 1,
-        boxes: model?.boxes,
+        layer: model.layer,
+        boxes: model.boxes,
+        alpha: model.alpha,
+        glow: model.glow,
+        illumination: 0,
       };
       cells.set(key(x, y, z), block);
       blocks.push(block);
+      if (
+        stride === 1 &&
+        lamps.length < 64 &&
+        (model.lamp || (model.glow && name !== "lava"))
+      )
+        lamps.push(block);
     }
   }
-  function mesh(cut, range = Infinity, anchor = [0,0,0]) {
+  // Small pools of light, baked once per observation, shared by every
+  // camera. Use the brightest neighbor and bound work even in lamp farms.
+  for (const lamp of lamps) {
+    for (let dx = -3; dx <= 3; dx++)
+      for (let dz = -3; dz <= 3; dz++)
+        for (let dy = -3; dy <= 3; dy++) {
+          const distance2 = dx * dx + dy * dy + dz * dz;
+          if (distance2 >= 16) continue;
+          const b = at(lamp.x + dx, lamp.y + dy, lamp.z + dz);
+          if (b && b.stride === 1)
+            b.illumination = Math.max(
+              b.illumination,
+              Math.round(7 / (1 + distance2 * 0.32)),
+            );
+        }
+  }
+  function mesh(cut, range = Infinity, anchor = [0, 0, 0]) {
     // Cull once per focus chunk, not for every camera movement.
-    const cx=Math.floor(anchor[0]/16)*16+8, cz=Math.floor(anchor[2]/16)*16+8;
-    const id = [cut, layerModes, range,cx,cz].join("/");
+    const cx = Math.floor(anchor[0] / 16) * 16 + 8,
+      cz = Math.floor(anchor[2] / 16) * 16 + 8;
+    const id = [cut, layerModes, range, cx, cz].join("/");
     if (meshes.has(id)) return meshes.get(id);
     const solid = [],
       faded = [];
     for (const b of blocks) {
       const { x, y, z, name, boxes, stride } = b;
       const mode = layerModes[b.layer];
-      if (y > cut || mode === "2" || Math.abs(x-cx)>range+12 || Math.abs(z-cz)>range+12) continue;
-      const output = mode === "1" ? faded : solid;
+      if (
+        y > cut ||
+        mode === "2" ||
+        Math.abs(x - cx) > range + 12 ||
+        Math.abs(z - cz) > range + 12
+      )
+        continue;
+      const opacity = mode === "1" ? b.alpha * 0.32 : b.alpha;
+      const output = opacity < 1 ? faded : solid;
       let color, shadeTop;
-      for (const [a, l, c, A, L, C] of boxes || unitCube) {
+      for (const [a, l, c, A, L, C, partColor, partTile, lit] of boxes ||
+        unitCube) {
         for (const [nx, ny, nz, light] of normals) {
           const boundary = nx
             ? nx > 0
@@ -86,23 +227,31 @@ function blockScene(parts) {
                 ? C === 16
                 : c === 0;
           if (boundary) {
-            const near = at(x + (nx > 0 ? stride : nx), y + ny, z + (nz > 0 ? stride : nz));
+            const near = at(
+              x + (nx > 0 ? stride : nx),
+              y + ny,
+              z + (nz > 0 ? stride : nz),
+            );
             if (
               near &&
-              near.y <= cut && near.stride >= stride &&
+              near.y <= cut &&
+              near.stride >= stride &&
               !near.boxes &&
               layerModes[near.layer] === mode &&
-              !(near.name === "water" && name !== "water")
+              ((near.alpha === 1 && !near.name.endsWith("_leaves")) ||
+                near.name === name)
             )
               continue;
           }
-          color ??= shade(name, x, y, z);
-          const tile = stride > 1 ? 0 :
-            ny === 0 && name === "grass_block"
-              ? grain.bank
-              : ny && name.endsWith("_log")
-                ? grain.rings
-                : b.tile;
+          if (partColor === undefined) color ??= shade(name, x, y, z);
+          const tile =
+            stride > 1
+              ? 0
+              : ny === 0 && name === "grass_block"
+                ? grain.bank
+                : ny && name.endsWith("_log")
+                  ? grain.rings
+                  : b.tile;
           const side =
             ny === 0 && name === "grass_block"
               ? 0x947251
@@ -115,7 +264,11 @@ function blockScene(parts) {
             shadeTop = 1;
             for (let step = 2; step <= 5 && y + step <= cut; step++) {
               const above = at(x, y + step, z);
-              if (above && layerModes[above.layer] === "0") {
+              if (
+                above &&
+                above.alpha === 1 &&
+                layerModes[above.layer] === "0"
+              ) {
                 shadeTop = 0.77;
                 break;
               }
@@ -123,19 +276,21 @@ function blockScene(parts) {
           }
           face(
             output,
-            x + stride * (a + A) / 32,
+            x + (stride * (a + A)) / 32,
             y + (l + L) / 32,
-            z + stride * (c + C) / 32,
-            stride * (A - a) / 32,
+            z + (stride * (c + C)) / 32,
+            (stride * (A - a)) / 32,
             (L - l) / 32,
-            stride * (C - c) / 32,
+            (stride * (C - c)) / 32,
             nx,
             ny,
             nz,
-            side,
+            partColor ?? side,
             ny === 1 ? (shadeTop ?? 1) : light,
             0,
-            tile,
+            ny && partTile === grain.shelves ? grain.plank : (partTile ?? tile),
+            opacity,
+            lit || b.glow ? true : b.illumination,
           );
         }
       }
@@ -151,7 +306,7 @@ function blockScene(parts) {
   return {
     mesh,
     at,
-    coverage: parts.reduce((n,p) => n + (p.stride > 1 ? 4 : 1),0),
+    coverage: parts.reduce((n, p) => n + (p.stride > 1 ? 4 : 1), 0),
     features: blocks.filter((b) =>
       /chest|_ore$|barrel|furnace|table|magma|lava|cactus|fire$/.test(b.name),
     ),
@@ -165,7 +320,145 @@ const normals = [
   [0, 0, 1, 0.76],
   [0, 0, -1, 0.9],
 ];
+// Material families share geometry; hue and grain disambiguate adjacent blocks.
+const mineralTints = {
+  stone: 0x919396,
+  granite: 0xaa786a,
+  calcite: 0xe2e0d7,
+  andesite: 0x8b8e90,
+  diorite: 0xd5d3d2,
+  tuff: 0x73786f,
+  dripstone_block: 0x956e5b,
+  pointed_dripstone: 0xb98a76,
+  gravel: 0x897e7b,
+  bedrock: 0x494854,
+  obsidian: 0x251f38,
+  crying_obsidian: 0x47266b,
+  clay: 0xa2acc7,
+  coarse_dirt: 0x865737,
+  rooted_dirt: 0x966449,
+  path: 0xc29c59,
+  dirt_path: 0xac8855,
+  podzol: 0x795335,
+  farmland: 0x69432a,
+  mud: 0x554c50,
+  packed_mud: 0x8c6752,
+  mycelium: 0x938491,
+  sand: 0xe8d398,
+  red_sand: 0xc66a31,
+  terracotta: 0xab6349,
+  packed_ice: 0x8db6ef,
+  blue_ice: 0x608cdc,
+  snow: 0xeef8ff,
+  snow_block: 0xf0f9ff,
+  powder_snow: 0xd6ecff,
+  netherrack: 0x7b3536,
+  nether_wart_block: 0x8d1921,
+  warped_wart_block: 0x157372,
+  soul_sand: 0x574036,
+  soul_soil: 0x483733,
+  basalt: 0x525264,
+  smooth_basalt: 0x4c4f53,
+  glowstone: 0xf2c366,
+  sea_lantern: 0xaef2e9,
+  lapis_block: 0x284d9f,
+  iron_block: 0xcdd3d6,
+  raw_iron_block: 0xb69884,
+  gold_block: 0xf9d23a,
+  raw_gold_block: 0xdfad3d,
+  coal_block: 0x292831,
+  emerald_block: 0x2ac47d,
+  diamond_block: 0x56d8de,
+  netherite_block: 0x493d42,
+  redstone_block: 0xb8251c,
+  redstone_wire: 0xd12428,
+  ancient_debris: 0x684438,
+  scaffolding: 0xd6ac40,
+  moss_block: 0x62873e,
+  hay_block: 0xd3a434,
+  sponge: 0xe2c452,
+  wet_sponge: 0xa7a349,
+  dried_kelp_block: 0x354132,
+  cactus: 0x4d943c,
+  melon: 0xa1ac32,
+  pumpkin: 0xe48117,
+  jack_o_lantern: 0xff9821,
+  carved_pumpkin: 0xd57214,
+  honeycomb_block: 0xe48d24,
+  bone_block: 0xe1d5b3,
+  bookshelf: 0xdbaa69,
+  ladder: 0xaf783d,
+  tnt: 0xdc392b,
+  beacon: 0x61eee4,
+  end_stone: 0xe2e2a4,
+  end_portal: 0x17202b,
+  end_portal_frame: 0x3c6966,
+  shulker_box: 0x9763a4,
+  amethyst_block: 0x9367cb,
+  budding_amethyst: 0x8158b3,
+  crafting_table: 0xd99958,
+  tinted_glass: 0x413755,
+  slime_block: 0x75c855,
+  honey_block: 0xffb237,
+  nether_portal: 0x993ccc,
+  bubble_column: 0x60b7fa,
+  stick: 0x976542,
+  dirt: 0x96684b,
+  spruce_leaves: 0x326550,
+  birch_leaves: 0x7e9c52,
+  jungle_leaves: 0x48923c,
+  mangrove_leaves: 0x467a32,
+  pale_oak_leaves: 0x9fa194,
+  azalea_leaves: 0x639f43,
+  flowering_azalea_leaves: 0x928c61,
+  cherry_leaves: 0xf2a9c5,
+  oak_log: 0x765132,
+  birch_log: 0xe5e2d4,
+  spruce_log: 0x493320,
+  dark_oak_log: 0x43291d,
+  pale_oak_log: 0x6d695e,
+  cherry_log: 0x56313c,
+  acacia_log: 0x6e6558,
+  mangrove_log: 0x514438,
+  jungle_log: 0x644f34,
+};
 const materialColors = [
+  [/oxidized_copper|oxidized_cut_copper/, 0x4aa994],
+  [/weathered_copper|weathered_cut_copper/, 0x72a080],
+  [/exposed_copper|exposed_cut_copper/, 0xa27a60],
+  [/dark_prismarine/, 0x335a58],
+  [/prismarine_brick/, 0x63aaa1],
+  [/prismarine/, 0x549b8c],
+  [/nether_brick/, 0x552731],
+  [/end_stone/, 0xe2daa6],
+  [/purpur/, 0xab75a0],
+  [/pale_oak/, 0xe2d9cc],
+  [/jungle/, 0xb77b54],
+  [/bamboo/, 0xd5b654],
+  [/crimson/, 0x8b395c],
+  [/warped/, 0x287575],
+  [/red_sandstone/, 0xc87837],
+  [/granite/, 0xa57262],
+  [/tuff/, 0x73796c],
+  [/mud_brick/, 0x886351],
+  [/basalt/, 0x5c5d64],
+  [/sculk/, 0x13393b],
+  [/resin/, 0xdb6530],
+  [/amethyst/, 0x9971c5],
+  [/copper_torch/, 0x68e5af],
+  [/iron_/, 0xabb0b9],
+  [/gold_/, 0xe6ab36],
+  [/lightning_rod/, 0xd78258],
+  [/dead_.*coral/, 0x86817c],
+  [/tube_coral/, 0x3556ce],
+  [/brain_coral/, 0xdf6fba],
+  [/bubble_coral/, 0xa03ab2],
+  [/fire_coral/, 0xd3383f],
+  [/horn_coral/, 0xd5be35],
+  [/pink_tulip|pink_petals|peony/, 0xe98bb8],
+  [/allium|lilac/, 0xba78cf],
+  [/orchid|cornflower/, 0x5581db],
+  [/lily|daisy|white_tulip/, 0xf7f2df],
   [/glass|ice$/, 0x9edce7],
   [/iron_bars|iron_door|iron_trapdoor/, 0xa7b8c6],
   [/torch|lantern/, 0xffb343],
@@ -178,7 +471,7 @@ const materialColors = [
   [/acacia/, 0xc26940],
   [/cherry/, 0xf2bdbe],
   [/mangrove/, 0x994338],
-  [/oak|jungle|bamboo_/, 0xcca16b],
+  [/oak/, 0xcca16b],
   [/deepslate|blackstone/, 0x484a5b],
   [/stone_brick|cobblestone|andesite/, 0x919596],
   [/bricks/, 0xb96b53],
@@ -210,8 +503,9 @@ function shade(name, x, y, z) {
       name,
     );
   if (dye && Object.hasOwn(dyes, dye[1])) return dyes[dye[1]];
-  if (name === "cherry_leaves") return 0xf2a9c5;
-  if (name === "birch_log") return 0xe5e2d4;
+  if (Object.hasOwn(mineralTints, name)) return mineralTints[name];
+  if (name === "cobweb") return 0xe3e6ea;
+  if (name.endsWith("_candle")) return dyes[name.slice(0, -7)] || 0xf5ecd8;
   if (/leaves|moss/.test(name))
     return [0x41775a, 0x478060, 0x507f53][Math.abs(x * 7 + z * 3 + y) % 3];
   if (/grass/.test(name))
@@ -220,9 +514,9 @@ function shade(name, x, y, z) {
     ];
   if (/water/.test(name)) return 0x4194bc;
   if (/lava|fire/.test(name)) return 0xff782d;
-  if (/chest/.test(name)) return 0xf9b553;
-  if (/spruce_log|dark_oak_log/.test(name)) return 0x62462e;
-  if (/log/.test(name)) return 0x896443;
+  if (/chest$/.test(name) && !name.includes("copper")) return 0xf9b553;
+  if (/log/.test(name) && !name.startsWith("stripped_")) return 0x896443;
+  if (/diamond_ore/.test(name)) return 0x64dcdb;
   if (/coal_ore/.test(name)) return 0x414246;
   if (/gold_ore/.test(name)) return 0xeecc55;
   if (/iron_ore/.test(name)) return 0xd2a489;
@@ -250,6 +544,9 @@ function face(
   light,
   angle,
   tile = 0,
+  opacity = 1,
+  glow = false,
+  miniature = false,
 ) {
   const a = Math.cos(angle),
     b = Math.sin(angle);
@@ -259,10 +556,16 @@ function face(
   // Sub-block parts sample a portion of the same tile, keeping a uniform pixel scale.
   const across = !tile ? 0.5 : nx ? z : x,
     up = !tile ? 0.5 : ny ? z : y;
-  const left = ((tile % 8) + across - Math.floor(across)) / 8;
-  const top = ((tile >> 3) + 1 - (up - Math.floor(up))) / 4;
-  const du = (nx ? d : w) * 0.122,
-    dv = (ny ? d : h) * 0.244;
+  // The integer part of the texture coordinate carries per-face material
+  // flags. Decode in the vertex shader to keep the existing 32-byte stride.
+  const left =
+    Math.round((1 - opacity) * 100) +
+    ((tile % 8) + (miniature ? 0.5 : across - Math.floor(across))) / 8;
+  const top =
+    (glow === true ? 8 : Number(glow)) +
+    ((tile >> 3) + 1 - (miniature ? 0.5 : up - Math.floor(up))) / 4;
+  const du = tile ? (miniature ? 0.5 : nx ? d : w) * 0.122 : 0,
+    dv = tile ? (miniature ? 0.5 : ny ? d : h) * 0.244 : 0;
   for (const [u, v] of [
     [-1, -1],
     [1, -1],
@@ -284,7 +587,138 @@ function face(
     );
   }
 }
-function figure(view, first, action, step) {
+// Bake faces once per species and level of detail. At draw time transform
+// only the vertices inside this camera, including in a multi-view layout.
+const creatureCache = new Map();
+function actorVertices(e, detail, icons) {
+  const item = e.name === "item",
+    key =
+      (detail ? "+" : "-") +
+      (item
+        ? "item/" + (icons?.[e.drop] ? "block/" : "") + (e.drop || "")
+        : e.name);
+  if (creatureCache.has(key)) return creatureCache.get(key);
+  const boxes = item
+    ? detail
+      ? itemParts(e.drop || "item", icons?.[e.drop])
+      : [[0, 0, 0, 0.27, 0.25, 0.27, 0xffc54e]]
+    : makeCreature(e.name, detail) || [
+        [0, 0.45, 0, 0.65, 0.9, 0.65, e.hostile ? 0xc44842 : 0xe7c486],
+      ];
+  const data = [];
+  for (const [x, y, z, w, h, d, c, t] of boxes)
+    for (const [nx, ny, nz, l] of normals)
+      face(
+        data,
+        x,
+        y,
+        z,
+        w / 2,
+        h / 2,
+        d / 2,
+        nx,
+        ny,
+        nz,
+        c,
+        l,
+        0,
+        t,
+        1,
+        false,
+        !!t,
+      );
+  const template = new Float32Array(data);
+  if (creatureCache.size >= 384)
+    creatureCache.delete(creatureCache.keys().next().value);
+  creatureCache.set(key, template);
+  return template;
+}
+function actorsInView(out, view, pose, range) {
+  const visible = [];
+  let total = out.length;
+  for (const e of view.entities) {
+    const scale = e.scale || 1,
+      radius =
+        (e.name === "ender_dragon"
+          ? 9
+          : e.name === "giant"
+            ? 6
+            : e.name.includes("ghast")
+              ? 4
+              : 1.85) * scale;
+    const y = e.y + (e.name === "item" ? 0.31 : 0);
+    let distance = 0;
+    if (pose) {
+      const dx = e.x - pose.anchor[0],
+        dy = y - pose.anchor[1],
+        dz = e.z - pose.anchor[2];
+      if (dx * dx + dy * dy + dz * dz > (range + radius) ** 2) continue;
+      const [u, v, depth] = projectView(pose, e.x, y + radius * 0.5, e.z);
+      if (depth < -radius) continue;
+      const extent = pose.ortho || depth / pose.focal;
+      if (
+        (pose.ortho || depth > radius) &&
+        (Math.abs(u) * extent * pose.aspect >
+          extent * pose.aspect + radius * 2 ||
+          Math.abs(v) * extent > extent + radius * 2)
+      )
+        continue;
+      distance = pose.ortho || depth;
+    }
+    const template = actorVertices(
+      e,
+      distance < (e.name === "item" ? 12 : 22) * scale,
+      view.icons,
+    );
+    // At most one of each pair of opposing faces is visible.
+    total += pose ? template.length / 2 : template.length;
+    visible.push([e, y, scale, template]);
+  }
+  const buffer = new Float32Array(total);
+  buffer.set(out);
+  let off = out.length;
+  for (const [e, y, scale, template] of visible) {
+    const angle = e.name === "item" ? -2.9 : e.yaw || 0,
+      c = Math.cos(angle) * scale,
+      s = Math.sin(angle) * scale;
+    // Transform the camera into actor space once. For orthographic views
+    // all rays have a common direction regardless of the actor's position.
+    let cx, cy, cz;
+    if (pose) {
+      const dx = pose.ortho ? -pose.forward[0] * 1e6 : pose.eye[0] - e.x;
+      const dz = pose.ortho ? -pose.forward[2] * 1e6 : pose.eye[2] - e.z;
+      cx = (dx * c - dz * s) / (scale * scale);
+      cy = pose.ortho ? -pose.forward[1] * 1e6 : (pose.eye[1] - y) / scale;
+      cz = (dz * c + dx * s) / (scale * scale);
+    }
+    for (let f = 0; f < template.length; f += 32) {
+      if (pose) {
+        const [nx, ny, nz] = normals[(f / 32) % 6];
+        if (
+          nx * (cx - template[f]) +
+            ny * (cy - template[f + 1]) +
+            nz * (cz - template[f + 2]) <=
+          0
+        )
+          continue;
+      }
+      for (let i = f; i < f + 32; i += 8) {
+        const x = template[i],
+          z = template[i + 2];
+        buffer[off++] = e.x + x * c + z * s;
+        buffer[off++] = y + template[i + 1] * scale;
+        buffer[off++] = e.z + z * c - x * s;
+        buffer[off++] = template[i + 3];
+        buffer[off++] = template[i + 4];
+        buffer[off++] = template[i + 5];
+        buffer[off++] = template[i + 6];
+        buffer[off++] = template[i + 7];
+      }
+    }
+  }
+  return buffer.subarray(0, off);
+}
+function figure(view, first, action, step, pose, range = Infinity) {
   const out = [];
   function box(x, y, z, w, h, d, color, angle = 0) {
     for (const [nx, ny, nz, l] of normals)
@@ -344,36 +778,22 @@ function figure(view, first, action, step) {
     part(0, 1.54, -0.264, 0.42, 0.1, 0.025, 0x214358);
     for (const sign of [-1, 1])
       part(sign * 0.105, 1.54, -0.28, 0.06, 0.055, 0.02, 0x83f5e0);
-    if (view.equipment[0]) part(0.39, 0.82, -0.47, 0.12, 0.46, 0.12, 0xf6cc74);
+    if (view.equipment[0]) {
+      const item = view.equipment[0];
+      for (const [x, y, z, w, h, d, c] of itemParts(item, view.icons?.[item]))
+        part(
+          0.43 + x,
+          0.82 + y,
+          (working ? -0.55 : -0.28) - swing + z,
+          w,
+          h,
+          d,
+          c,
+        );
+    }
     part(0, 2.15, 0, 0.13, 0.13, 0.13, 0x36f5da);
   }
-  for (const e of view.entities) {
-    const c = e.hostile ? 0xf46853 : e.name === "item" ? 0xffdb77 : 0xd4c3a3;
-    if (e.name === "item") {
-      box(e.x, e.y + 0.22, e.z, 0.26, 0.25, 0.25, c);
-      continue;
-    }
-    if (e.name === "player") {
-      box(e.x, e.y + 1.55, e.z, 0.52, 0.5, 0.52, 0xe3b380);
-      box(e.x, e.y + 1.74, e.z, 0.55, 0.17, 0.55, 0x453449);
-      box(e.x, e.y + 1, e.z, 0.8, 0.65, 0.38, 0x9785ee);
-      for (const sign of [-1, 1])
-        box(e.x + sign * 0.15, e.y + 0.34, e.z, 0.27, 0.68, 0.3, 0x344261);
-      continue;
-    }
-    box(e.x, e.y + 0.53, e.z, 0.52, 0.85, 0.51, c);
-    box(
-      e.x,
-      e.y + 1.17,
-      e.z,
-      0.55,
-      0.48,
-      0.55,
-      e.hostile ? 0xba4143 : 0xf2e5cb,
-    );
-    if (e.hostile) box(e.x, e.y + 1.75, e.z, 0.11, 0.3, 0.11, 0xff3434);
-  }
-  return new Float32Array(out);
+  return actorsInView(out, view, pose, range);
 }
 function cameraPose(cam, v, world, aspect) {
   const p = v.position,
@@ -435,21 +855,27 @@ function cameraPose(cam, v, world, aspect) {
 }
 const vertexSource = [
   "attribute vec3 xyz, color;attribute vec2 uv;",
+  "uniform vec3 ambient;varying mediump float alpha;",
   "uniform vec3 eye,right,above,forward,anchor; uniform float aspect,focal,ortho,range;",
   "varying mediump vec3 rgb;varying mediump vec2 edge;varying mediump vec2 fade;",
   "void main(){vec3 d=xyz-eye;float z=dot(d,forward);vec2 v=vec2(dot(d,right)/aspect,dot(d,above));",
   "float w=ortho>0.?1.:z; vec2 xy=ortho>0.?v/ortho:v*focal;",
   "gl_Position=vec4(xy,ortho>0.?z/160.-1.:1.0005*z-.12,w);",
   "float dist=length(xyz-anchor);fade=vec2(smoothstep(range*.78,range,dist),ortho>0. ? .58 : smoothstep(11.,22.,dist));",
-  "rgb=color;edge=uv;}",
+  "float pool=floor(uv.y)*.125;",
+  "vec3 light=mix(ambient,vec3(1.,.86,.69),pool*(1.-ambient.r));",
+  "alpha=1.-floor(uv.x)*.01;rgb=color*mix(light,vec3(1.),step(1.,pool));edge=fract(uv);}",
 ].join("\n");
 const fragmentSource = [
   "precision mediump float; varying mediump vec3 rgb;varying mediump vec2 edge;varying mediump vec2 fade;",
-  "uniform vec3 sky;uniform float opacity; uniform sampler2D pixels;",
+  "uniform vec3 sky;varying mediump float alpha; uniform sampler2D pixels;",
   "void main(){",
   "if(fade.x>=1.)discard;",
-  "vec3 c=rgb*mix(texture2D(pixels,edge).rgb*1.9921875,vec3(1.),fade.y);",
-  "gl_FragColor=vec4(mix(c,sky,fade.x),opacity);}",
+  "vec4 sampleColor=texture2D(pixels,edge);",
+  "if(sampleColor.a<.1 && fade.y<.85)discard;",
+  "vec3 c=rgb*mix(sampleColor.rgb*1.9921875,vec3(1.),fade.y);",
+  "float sheen=max(0.,sampleColor.a-.505)*(1.-fade.y);",
+  "gl_FragColor=vec4(mix(c,sky,fade.x),min(1.,alpha*(1.+4.*sheen)));}",
 ].join("\n");
 function gpu(canvas) {
   const gl = canvas.getContext("webgl", {
@@ -520,7 +946,7 @@ function gpu(canvas) {
       "focal",
       "ortho",
       "range",
-      "opacity",
+      "ambient",
     ].map((k) => [k, gl.getUniformLocation(program, k)]),
   );
   let last;
@@ -551,7 +977,7 @@ function gpu(canvas) {
       );
     }
   }
-  return (terrain, actor, pose, sky, range) => {
+  return (terrain, actor, pose, sky, range, sun) => {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(...sky, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -561,8 +987,7 @@ function gpu(canvas) {
     for (const key of ["aspect", "focal", "ortho"])
       gl.uniform1f(uniforms[key], pose[key]);
     gl.uniform1f(uniforms.range, range);
-    const opacity = uniforms.opacity;
-    gl.uniform1f(opacity, 1);
+    gl.uniform3fv(uniforms.ambient, sun?.light || [1, 1, 1]);
     paint(ground, terrain.solid, terrain !== last);
     paint(actors, actor, true);
     if (terrain.faded.length) {
@@ -573,7 +998,6 @@ function gpu(canvas) {
       gl.depthFunc(gl.EQUAL);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform1f(opacity, 0.32);
       paint(glass, terrain.faded, false);
       gl.disable(gl.BLEND);
       gl.depthFunc(gl.LESS);
@@ -597,7 +1021,7 @@ function projectView(pose, x, y, z) {
 // Software path for browsers without WebGL. Clip faces at the near plane before division.
 function software(canvas) {
   const g = canvas.getContext("2d");
-  return (terrain, actor, pose, sky, range) => {
+  return (terrain, actor, pose, sky, range, sun) => {
     const w = canvas.width,
       h = canvas.height;
     g.fillStyle = "rgb(" + sky.map((c) => Math.round(c * 255)).join(",") + ")";
@@ -606,17 +1030,20 @@ function software(canvas) {
     for (const a of [terrain.solid, terrain.faded, actor])
       for (let i = 0; i < a.length; i += 32) {
         const origin = pose.anchor || pose.eye;
-        if ((a[i]-origin[0])**2 + (a[i+1]-origin[1])**2 + (a[i+2]-origin[2])**2 > (range+4)**2) continue;
+        if (
+          (a[i] - origin[0]) ** 2 +
+            (a[i + 1] - origin[1]) ** 2 +
+            (a[i + 2] - origin[2]) ** 2 >
+          (range + 4) ** 2
+        )
+          continue;
         const v = [0, 8, 16, 24].map((k) => [
           a[i + k],
           a[i + k + 1],
           a[i + k + 2],
         ]);
         const depth = v.map((p) => projectView(pose, ...p)[2]);
-        if (
-          Math.max(...depth) < 0.06
-        )
-          continue;
+        if (Math.max(...depth) < 0.06) continue;
         const poly = [];
         for (let j = 0; j < 4; j++) {
           const k = (j + 1) % 4;
@@ -635,13 +1062,23 @@ function software(canvas) {
           continue;
         const color =
           "rgb(" +
-          [3, 4, 5].map((k) => Math.floor(255 * a[i + k])).join(",") +
+          [3, 4, 5]
+            .map((k) =>
+              Math.floor(
+                255 * a[i + k] * (a[i + 7] >= 8 ? 1 : (sun?.light[k - 3] ?? 1)),
+              ),
+            )
+            .join(",") +
           ")";
         faces.push([
           depth.reduce((x, y) => x + y),
           q,
           color,
-          a === terrain.faded ? 0.17 : 1,
+          a === terrain.faded
+            ? a[i + 6] < 1
+              ? 0.17
+              : 1 - Math.sqrt(Math.floor(a[i + 6]) * 0.01)
+            : 1,
         ]);
       }
     for (const [, q, color, opacity] of faces.sort((a, b) => b[0] - a[0])) {
@@ -657,7 +1094,36 @@ function software(canvas) {
     g.globalAlpha = 1;
   };
 }
-function pickBlock(pose, world, x, y, range) {
+// Inspect the nearest observed drop or block without changing click targeting.
+function inspectAt(pose, world, view, x, y, range) {
+  let distance = Infinity,
+    drop;
+  for (const e of view.entities) {
+    if (!e.drop) continue;
+    const center = e.y + 0.31;
+    if (
+      Math.hypot(
+        e.x - pose.anchor[0],
+        center - pose.anchor[1],
+        e.z - pose.anchor[2],
+      ) > range
+    )
+      continue;
+    const [u, v, depth] = projectView(pose, e.x, center, e.z);
+    if (depth <= 0 || depth >= distance) continue;
+    if (
+      Math.hypot((u - x) * pose.aspect, v - y) *
+        (pose.ortho || depth / pose.focal) >
+      0.28
+    )
+      continue;
+    distance = depth;
+    drop = e.drop;
+  }
+  const b = pickBlock(pose, world, x, y, range, distance);
+  return b?.name || drop || "";
+}
+function pickBlock(pose, world, x, y, range, maxDepth = Infinity) {
   const dir = pose.forward.map(
     (f, i) =>
       f +
@@ -669,12 +1135,21 @@ function pickBlock(pose, world, x, y, range) {
     (c, i) =>
       c + pose.ortho * (pose.right[i] * x * pose.aspect + pose.above[i] * y),
   );
-  const anchor=pose.anchor || pose.eye;
-  const limit=range + Math.hypot(...anchor.map((n,i)=>n-eye[i]));
-  const step=0.045 / Math.hypot(...dir);
+  const anchor = pose.anchor || pose.eye;
+  const limit = Math.min(
+    maxDepth,
+    range + Math.hypot(...anchor.map((n, i) => n - eye[i])),
+  );
+  const step = 0.045 / Math.hypot(...dir);
   for (let t = 0.06; t < limit; t += step) {
     const point = eye.map((c, i) => c + dir[i] * t);
-    if ((point[0]-anchor[0])**2+(point[1]-anchor[1])**2+(point[2]-anchor[2])**2 > range*range) continue;
+    if (
+      (point[0] - anchor[0]) ** 2 +
+        (point[1] - anchor[1]) ** 2 +
+        (point[2] - anchor[2]) ** 2 >
+      range * range
+    )
+      continue;
     const cell = world.at(...point);
     if (
       cell &&
