@@ -481,6 +481,7 @@ export interface PlayerBody {
   worksite?(): Worksite;
   indoorDoor?(
     permit: (position: BodyBlockCoordinates) => boolean,
+    walk?: boolean,
   ): DoorClosure | undefined;
   hasRepeatedDamageFrom?(entityId: number): boolean;
   observe(
@@ -2093,11 +2094,14 @@ export class MineflayerPlayerBody implements PlayerBody {
     this.bindBot(bot);
   }
 
-  public indoorDoor(permit: (position: BodyBlockCoordinates) => boolean) {
+  public indoorDoor(
+    permit: (position: BodyBlockCoordinates) => boolean,
+    walk = false,
+  ) {
     if (this.active || this.water.active || this.isUsingItem()) return;
     const bot = this.getBot();
     this.bindBot(bot);
-    return this.doors.next(bot, permit);
+    return this.doors.next(bot, permit, Date.now(), walk);
   }
 
   public worksite(): Worksite {

@@ -9,6 +9,7 @@ import {
 
 type Permit = (position: BodyBlockCoordinates) => boolean;
 export interface DoorClosure {
+  readonly approach?: BodyBlockCoordinates;
   readonly position: BodyBlockCoordinates;
   canClose(bot: Bot): boolean;
   closed(bot: Bot): boolean;
@@ -24,23 +25,21 @@ function solid(b: Block | null) {
   return b?.boundingBox === "block" && !b.name.endsWith("_leaves");
 }
 
-// A small, loaded enclosure is sufficient; no bed, remembered home or
-// player-built material is required. Never search or walk to a distant door.
-function indoors(bot: Bot) {
-  const p = bot.entity.position.floored();
-  let roof = false;
+function covered(bot: Bot, p: Vec3) {
   for (let y = 2; y <= 8; y++) {
     const block = bot.blockAt(p.offset(0, y, 0), false);
     if (!block) return false;
-    if (solid(block)) {
-      roof = true;
-      break;
-    }
+    if (solid(block)) return true;
   }
-  if (!roof) return false;
+  return false;
+}
+
+function indoors(bot: Bot) {
+  const p = bot.entity.position.floored();
+  if (!covered(bot, p)) return false;
   let walls = 0;
   for (const [dx, dz] of axes) {
-    for (let i = 1; i <= 8; i++) {
+    for (let i = 1; i <= 16; i++) {
       const b = bot.blockAt(p.offset(i * dx, 1, i * dz), false);
       if (!b) break;
       if (solid(b)) {
@@ -137,11 +136,79 @@ function reachable(bot: Bot, b: Block) {
   );
 }
 
+// Search the connected indoor floor, never target the threshold itself.
+// Return only the first straight leg. The next observation must validate
+// the room and the door again after each move.
+function indoorApproach(
+  bot: Bot,
+  permit: Permit,
+  blocked: (p: Vec3) => boolean,
+) {
+  const origin = bot.entity.position.floored();
+  const queue = [{ p: origin, route: [] as Vec3[] }];
+  const seen = new Set([origin.toString()]);
+  for (const { p, route } of queue) {
+    if (route.length >= 14) continue;
+    for (const [dx, dz] of axes) {
+      const q = p.offset(dx, 0, dz);
+      if (seen.has(q.toString())) continue;
+      seen.add(q.toString());
+      const foot = bot.blockAt(q, false);
+      if (!foot) continue;
+      if (isHandOperableDoor(foot.name) || foot.name.endsWith("_fence_gate")) {
+        if (route.length < 3 || blocked(q)) continue;
+        const cells = parts(bot, foot);
+        if (
+          !cells ||
+          !cells.every((c) => permit(c.position)) ||
+          occupied(bot, q, cells.length)
+        )
+          continue;
+        const first = route[0];
+        if (!first) continue;
+        let goal = first;
+        for (const step of route.slice(1, -1)) {
+          if (
+            (first.x === origin.x && step.x !== origin.x) ||
+            (first.z === origin.z && step.z !== origin.z)
+          )
+            break;
+          goal = step;
+        }
+        return { position: q, approach: goal.offset(0.5, 0, 0.5) };
+      }
+      if (
+        !/^(?:cave_)?air$/.test(foot.name) ||
+        !/^(?:cave_)?air$/.test(
+          bot.blockAt(q.offset(0, 1, 0), false)?.name ?? "",
+        )
+      )
+        continue;
+      const floor = bot.blockAt(q.offset(0, -1, 0), false);
+      if (
+        !floor ||
+        !solid(floor) ||
+        /magma|campfire|cactus|powder_snow|_trapdoor/.test(floor.name) ||
+        !covered(bot, q) ||
+        !permit(q)
+      )
+        continue;
+      queue.push({ p: q, route: [...route, q] });
+    }
+  }
+}
+
 export class IndoorDoors {
   private nextScan = 0;
+  private nextWalk = 0;
   private readonly cooldown = new Map<string, number>();
 
-  next(bot: Bot, permit: Permit, now = Date.now()): DoorClosure | undefined {
+  next(
+    bot: Bot,
+    permit: Permit,
+    now = Date.now(),
+    walk = false,
+  ): DoorClosure | undefined {
     if (now < this.nextScan) return;
     this.nextScan = now + 1000;
     if (!available(bot) || !indoors(bot)) return;
@@ -214,5 +281,12 @@ export class IndoorDoors {
         },
       };
     }
+    if (!walk || now < this.nextWalk) return;
+    this.nextWalk = now + 4000;
+    const target = indoorApproach(bot, permit, (q) =>
+      this.cooldown.has(dimension + "/" + q.toString()),
+    );
+    if (!target) return;
+    return { ...target, canClose: () => false, closed: () => false };
   }
 }

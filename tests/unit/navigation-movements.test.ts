@@ -632,6 +632,34 @@ describe("indoor door upkeep", () => {
       z: -2,
     });
   });
+  it("only approaches along a covered, permitted floor while idle", () => {
+    const { bot, put, pair } = room();
+    pair("oak_door", false);
+    for (let z = 0; z < 11; z++) {
+      put(new Vec3(0, 63, z), "stone");
+      put(new Vec3(0, 67, z), "stone");
+      if (z > 0) put(new Vec3(0, 65, z), "air");
+    }
+    for (const half of ["lower", "upper"] as const)
+      put(new Vec3(0, half === "lower" ? 64 : 65, 11), "oak_door", {
+        open: true,
+        hinge: "left",
+        half,
+        powered: false,
+        facing: "south",
+      });
+    const attempt = () => new IndoorDoors().next(bot, allow, 1000, true);
+    expect(new IndoorDoors().next(bot, allow)).toBeUndefined();
+    expect(attempt()?.approach?.z).toBe(9.5);
+    expect(
+      new IndoorDoors().next(bot, (t) => t.z !== 5, 1000, true),
+    ).toBeUndefined();
+    put(new Vec3(0, 67, 6), "air");
+    expect(attempt()).toBeUndefined();
+    put(new Vec3(0, 67, 6), "stone");
+    put(new Vec3(0, 63, 5), "magma_block");
+    expect(attempt()).toBeUndefined();
+  });
   it("checks protection, occupants, movement and line of sight again just before use", () => {
     const { raw, entities, bot, next } = room();
     let permitted = true;

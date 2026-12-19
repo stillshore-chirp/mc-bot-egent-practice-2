@@ -1250,6 +1250,12 @@ export class CompanionRuntime {
       this.#store.snapshot().plan
     )
       return false;
+    const walk =
+      this.#maintenanceActionInFlight &&
+      this.#store.work()?.status !== "active" &&
+      !view.perception.nearbyHostiles?.entities.some(
+        (e) => e.distance < 8 && e.health !== 0,
+      );
     const door = this.#body.indoorDoor(
       (position) =>
         this.#isBodyDispatchAllowed(generation) &&
@@ -1259,8 +1265,27 @@ export class CompanionRuntime {
               { kind: "use", target: { kind: "block", position } },
               view.dimension,
             ))),
+      walk,
     );
     if (!door) return false;
+    if (door.approach) {
+      if (!walk) return false;
+      const { x, y, z } = door.approach;
+      const op = {
+        kind: "move_to",
+        position: { x, y, z },
+        range: 0.55,
+      } as const;
+      if (this.#room && !this.#room.permits(op, view.dimension)) return false;
+      await this.#executeLocalAction(
+        op,
+        "屋内の通路から開いた戸口の手前まで移動し、次の観測で再確認",
+        generation,
+        "戸締まりのため屋内を移動",
+        view,
+      );
+      return true;
+    }
     await this.#executeLocalAction(
       { kind: "use", target: { kind: "block", position: door.position } },
       "対象の開閉状態が閉に変化したことを確認",
