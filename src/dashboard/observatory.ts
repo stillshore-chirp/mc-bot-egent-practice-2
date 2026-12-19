@@ -1,16 +1,24 @@
 import { layers } from "../minecraft/display-block.js";
 export const watchStyle = `
 #desk{margin:0 0 10px;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-#desk button{font-weight:600;border-color:transparent;background:transparent;color:#a3b9c5}
-#desk button.selected,#desk button:hover{background:#163a39;color:#92f0d8;border-color:#295b54}
-#desk .modeLabel,.caption{font:600 10px ui-monospace,monospace;letter-spacing:.12em;color:#92aeb8;margin:0 9px}
-#film{background:#111d25;border:1px solid var(--line);border-radius:9px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 9px;margin-bottom:10px}
+#desk button{box-shadow:none;font-weight:600;border-color:transparent;background:transparent;color:#dedaf4}
+#desk button.selected,#desk button:hover{background:#42306b;color:#e8dbff;border-color:#8569c4}
+#desk .modeLabel,.caption{font:600 10px ui-monospace,monospace;letter-spacing:.12em;color:#bdb2df;margin:0 9px}
+#film{background:var(--surface);border:1px solid var(--line);border-radius:9px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 9px;margin-bottom:10px}
 #film input[type=range]{min-width:110px;flex:1}
+@media (forced-colors:none){
+  #console #scrub{appearance:none;background:transparent;border-color:transparent;cursor:pointer;--played:#b091ff;--rail:repeating-linear-gradient(to right,transparent 0 13px,#231a4c 13px 15px),linear-gradient(to right,var(--played) var(--at,100%),#524873 var(--at,100%))}
+  #scrub::-webkit-slider-runnable-track{height:4px;background:var(--rail)}
+  #scrub::-moz-range-track{height:4px;background:var(--rail)}
+  #scrub::-webkit-slider-thumb{appearance:none;width:13px;height:13px;margin-top:-4.5px;transform:rotate(45deg);border:1px solid #ffd5e8;background:#f34678;box-shadow:0 0 5px #190724}
+  #scrub::-moz-range-thumb{width:11px;height:11px;transform:rotate(45deg);border-radius:0;border:1px solid #ffd5e8;background:#f34678}
+  #dashboard.past #console #scrub{--played:#ffbe68}
+}
 #film button{font-size:12px;padding:3px 9px}
-#film #returnLive{color:#69e4c6;background:#12312e}
-#film #positionTime{color:#b4cad2;font-variant-numeric:tabular-nums}
+#film #returnLive{border-color:#ab446b;color:var(--rose);background:#441e3b}
+#film #positionTime{color:#d5cdea;font-variant-numeric:tabular-nums}
 #film .muted{font-variant-numeric:tabular-nums}
-#film .npcSetting{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:#bfd4db}
+#film .npcSetting{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--quiet)}
 #console #npcLanguage{font-size:12px;padding-inline:5px;min-height:28px}
 #nearby{max-height:7em;overflow:auto;overflow-wrap:anywhere}
 #dashboard.past #film{border-color:#ca9950;background:#302719;position:sticky;top:0;z-index:7}
@@ -21,47 +29,50 @@ export const watchStyle = `
 #dashboard.past #panels .historic:not([hidden]){border-color:#896d44}
 #dashboard.past .filmHint{color:#ffce8d}
 #dashboard.past #inspectPanel,#dashboard.past #watchStats,#dashboard.past #chronicle{order:1}
-#dashboard.past #film button#returnLive{background:#193f38;color:#82ebcd}
+#dashboard.past #film button#returnLive{background:#473562;color:#e3cdff}
 #dashboard.past #panels{margin-top:8px}
-.viewport{display:flex;flex-direction:column;position:relative;min-height:80px;flex:1;overflow:hidden;background:#0c1820}
+.viewport{display:flex;flex-direction:column;position:relative;min-height:80px;flex:1;overflow:hidden;background:#111024}
 .viewport canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
 .cameraBar{display:flex;align-items:center;gap:5px;padding:7px 9px;flex-wrap:wrap}
 .cameraBar button,.cameraBar select{font-size:12px}
 .camFeed{overflow:hidden}
-#layerPanel{width:min(350px,92vw);max-height:88vh;overflow:auto;background:#0e202b;color:#deedf2;border:1px solid #46707a;border-radius:14px;padding:16px;box-shadow:0 16px 55px #0009}
+#layerPanel{width:min(350px,92vw);max-height:88vh;overflow:auto;background:var(--surface);color:#deedf2;border:1px solid var(--key-edge);border-radius:14px;padding:16px;box-shadow:0 16px 55px #0009}
 #layerPanel::backdrop{background:#04101933}
 #layerPanel label,#layerPanel header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0}
-#layerPanel label{border-bottom:1px solid #27414a}
+#layerPanel label{border-bottom:1px solid var(--line)}
 #console #layerPanel select{width:118px}
-#layerPanel p{font-size:12px;line-height:1.6;color:#a9c4ce}
-#layerPanel select.active,.layers.active{border-color:#52d9c3;color:#62ead1}
-.camBadge,.camReadout{position:absolute;pointer-events:none;color:#f3ffff;background:#07151ed9;border:1px solid #ffffff1c;border-radius:6px;left:10px;padding:5px 8px;font:11px ui-monospace,monospace}
+#layerPanel p{font-size:12px;line-height:1.6;color:var(--quiet)}
+#layerPanel select.active,.layers.active{border-color:#b193ff;color:#d3baff}
+.camBadge,.camReadout{position:absolute;pointer-events:none;color:#f3ffff;background:#100b26e6;border:1px solid #ffffff1c;border-radius:6px;left:10px;padding:5px 8px;font:11px ui-monospace,monospace}
 .camBadge{top:10px;letter-spacing:.05em}
 .withHud .camReadout{bottom:auto;top:10px;max-width:42%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .camReadout{bottom:10px;right:10px;left:auto;max-width:94%}
-.camStatus{padding:7px 10px;color:#9eb6c0;font-size:12px}
+.camStatus{padding:7px 10px;color:var(--quiet);font-size:12px}
 #guide{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px;min-width:0}
 #guide #targetName{overflow-wrap:anywhere}
 #pilotPad{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 #pilotPad button{touch-action:manipulation}
 #inspector{overflow:auto}
-#inspector pre{background:#0b151d;border:1px solid #2a3c46;border-radius:7px;color:#cfe1e8;font:12px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:6px 0;max-height:340px;overflow:auto}
+#inspector pre{background:#121028;border:1px solid var(--line);border-radius:7px;color:#dad6f5;font:12px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:6px 0;max-height:340px;overflow:auto}
 #chain{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:9px}
-#chain button{border-color:#336058;padding:5px 9px;line-height:1.55;font-size:12px}
-#chain .arrow{color:#58d9b9}
+#chain button{border-color:transparent;background:#332657;border-radius:3px;box-shadow:inset 0 -2px #a78bfa;padding:5px 9px;line-height:1.55;font-size:12px}
+#chain button:last-child{box-shadow:inset 0 -2px var(--rose)}
+#chain button.selected{background:var(--violet);border-color:#cbb5ff;box-shadow:var(--key-light)}
+#chain button:hover:enabled{background:#51377c;border-color:var(--sea)}
+#chain .arrow{color:var(--accent)}
 #eventList{display:flex;flex-direction:column;gap:3px}
 #console .story{display:grid;grid-template-columns:78px 55px 1fr;gap:5px;align-items:center;text-align:left;background:transparent;border-color:transparent;font-size:12px;padding:3px 5px}
-#console .story:hover,#console .story.selected{background:#1b393b;border-color:#39615e}
-.story time{color:#a1b6c1;font-variant-numeric:tabular-nums}
-.story b{color:#75d5bf}
-.story[data-source="LLM"] b{color:#bca2f4}
+#console .story:hover,#console .story.selected{background:#38265f;border-color:#966ae2}
+.story time{color:var(--quiet);font-variant-numeric:tabular-nums}
+.story b{color:#c1a3ff}
+.story[data-source="LLM"] b{color:#ffa4cb}
 .story span{overflow-wrap:anywhere}
 #trendChart{width:100%;height:138px;display:block}
 #watchStats .kv b{text-align:right}
 #watchStats .kv{gap:12px}
 #issues{color:#ffbf77;line-height:1.65}
 #inspectPanel .record{white-space:pre-wrap}
-#film .filmHint{font-size:12px;color:#a1b6c1}
+#film .filmHint{font-size:12px;color:var(--quiet)}
 #dashboard.detached #panels{display:block}
 #dashboard.detached #panels>.widget:not(.popped),#dashboard.detached>.grid,#dashboard.detached>.overview,#dashboard.detached #desk,#dashboard.detached #guide,#dashboard.detached #bar,#dashboard.detached .panelHead button{display:none!important}
 #dashboard.detached #panels>.popped{height:calc(100vh - 150px)!important;min-height:290px}

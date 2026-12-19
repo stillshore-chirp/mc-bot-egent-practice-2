@@ -633,6 +633,7 @@ function applyRecord(r) {
   scrub.min = r.first;
   scrub.max = r.last;
   scrub.value = historyAt || r.last;
+  paintScrub(scrub);
   setText("fromTime", clockLabel(r.first));
   setText("toTime", clockLabel(r.last));
   setText(
@@ -768,7 +769,13 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) scheduleClock(0);
 });
 byId("returnLive").onclick = () => seek(0);
-byId("scrub").oninput = () => {
+function paintScrub(input) {
+  const duration = input.max - input.min;
+  const at = duration > 0 ? (input.valueAsNumber - input.min) / duration : 1;
+  input.style.setProperty("--at", at * 100 + "%");
+}
+byId("scrub").oninput = (event) => {
+  paintScrub(event.currentTarget);
   if (currentRecord) seek(Number(val("scrub")));
 };
 byId("rate").onchange = () => {

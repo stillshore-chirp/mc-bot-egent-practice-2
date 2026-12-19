@@ -14,8 +14,12 @@ let traceSelection = null,
   renderMs = 0;
 function sparkline(points) {
   const chart = byId("trendChart"),
-    w = (chart.width = Math.max(200, chart.clientWidth)),
-    h = (chart.height = 138);
+    w = Math.max(200, chart.clientWidth),
+    h = 138,
+    density = Math.min(2, window.devicePixelRatio || 1);
+  chart.width = Math.round(w * density);
+  chart.height = Math.round(h * density);
+  chart.onclick = null;
   const ctx = chart.getContext("2d"),
     left = 12,
     right = w - 10,
@@ -24,8 +28,9 @@ function sparkline(points) {
   const metric = Number(val("metric")),
     series = points.map((p) => p[metric]);
   const values = series.filter((v) => Number.isFinite(v) && v >= 0);
+  ctx.scale(chart.width / w, chart.height / h);
   ctx.font = "11px ui-monospace,monospace";
-  ctx.fillStyle = "#abc0c9";
+  ctx.fillStyle = "#cbc5e0";
   if (!values.length) {
     ctx.fillText("記録なし", left, 52);
     return;
@@ -39,33 +44,53 @@ function sparkline(points) {
     left + ((right - left) * (t - first)) / Math.max(1, last - first);
   const py = (n) => bottom - ((bottom - top) * (n - low)) / (max - low);
   for (let n = 0; n < 4; n++) {
-    ctx.strokeStyle = "#283a42";
+    ctx.strokeStyle = "#42395e";
     ctx.beginPath();
     const y = top + ((bottom - top) * n) / 3;
     ctx.moveTo(left, y);
     ctx.lineTo(right, y);
     ctx.stroke();
   }
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#62e1c8";
+  // Close each observed segment independently. Missing samples must stay blank.
+  const wash = ctx.createLinearGradient(0, top, 0, bottom);
+  wash.addColorStop(0, "#a270ff80");
+  wash.addColorStop(1, "#7c3aed08");
+  ctx.fillStyle = wash;
+  const line = new Path2D();
   ctx.beginPath();
-  let pen = false;
+  let end = null;
+  function finish() {
+    if (!end) return;
+    ctx.lineTo(end.x, bottom);
+    ctx.closePath();
+    end = null;
+  }
   for (const p of points) {
-    if (!(p[metric] >= 0)) {
-      pen = false;
+    if (!Number.isFinite(p[metric]) || p[metric] < 0) {
+      finish();
       continue;
     }
     const x = px(p[0]),
       y = py(p[metric]);
-    if (pen) ctx.lineTo(x, y);
-    else ctx.moveTo(x, y);
-    pen = true;
+    if (!end) {
+      ctx.moveTo(x, bottom);
+      line.moveTo(x, y);
+    }
+    ctx.lineTo(x, y);
+    line.lineTo(x, y);
+    end = { x, y };
   }
-  ctx.stroke();
+  finish();
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.lineJoin = ctx.lineCap = "round";
+  ctx.strokeStyle = "#c3a5ff";
+  ctx.stroke(line);
+  ctx.fillStyle = "#cbc5e0";
   ctx.fillText(clockLabel(first), left, h - 5);
   ctx.textAlign = "right";
   ctx.fillText(clockLabel(last), right, h - 5);
-  ctx.fillStyle = "#95f2dc";
+  ctx.fillStyle = "#dac8ff";
   ctx.fillText("最小 " + min + "   最大 " + Math.max(...values), right, 12);
   setText("interval", Math.round((last - first) / 1000) + " 秒");
   chart.onclick = (e) =>
