@@ -3968,6 +3968,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     let pathPromise: Promise<void> | undefined;
     let pathTargetKey: string | undefined;
     let settledTargetKey: string | undefined;
+    let exactPickup = false;
     let settledTargetSince: number | undefined;
     let pathFailurePromise: Promise<never> | undefined;
     let rejectPathFailure: ((error: ItemCollectionError) => void) | undefined;
@@ -4182,10 +4183,22 @@ export class MineflayerPlayerBody implements PlayerBody {
             await waitForItemCollectionPoll(signal);
             continue;
           }
-          throw new ItemCollectionError(
-            "pickup_out_of_range",
-            "The pathfinder reached a nearby block, but the observed item remained outside pickup range.",
-          );
+          // A neighbouring block can still leave a resting drop outside the
+          // pickup box. Tighten the goal once, without assuming arrival is pickup.
+          if (
+            !exactPickup &&
+            Math.floor(playerPosition.y) === Math.floor(targetPosition.y) &&
+            Math.hypot(
+              playerPosition.x - targetPosition.x,
+              playerPosition.z - targetPosition.z,
+            ) > itemCollectionPickupDistance
+          ) {
+            exactPickup = true;
+          } else
+            throw new ItemCollectionError(
+              "pickup_out_of_range",
+              "The pathfinder reached a nearby block, but the observed item remained outside pickup range.",
+            );
         }
 
         if (pathPromise === undefined) {
@@ -4201,7 +4214,7 @@ export class MineflayerPlayerBody implements PlayerBody {
               targetPosition.x,
               targetPosition.y,
               targetPosition.z,
-              itemCollectionGoalRange,
+              exactPickup ? 0 : itemCollectionGoalRange,
             ),
           );
         }
