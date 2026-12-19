@@ -1,0 +1,167 @@
+import { it, expect } from "vitest";
+import { Vec3 } from "vec3";
+import {
+  crafted,
+  heading,
+  visibleFace,
+} from "../../src/minecraft/mine-route.js";
+
+it("accepts only a first-hit exposed face in reach", () => {
+  const eye = new Vec3(0.5, 65.62, 0.5),
+    rock = new Vec3(1, 65, 0),
+    cell = new Vec3(2, 65, 0);
+  for (const name of ["stone", "iron_ore", "deepslate_diamond_ore"]) {
+    expect(
+      visibleFace(eye, cell, () => ({ position: rock, name })),
+    ).toBeUndefined();
+    expect(visibleFace(eye, cell, () => ({ position: cell, name }))).toBe(name);
+  }
+  expect(visibleFace(eye, cell, () => null)).toBeUndefined();
+  expect(
+    visibleFace(eye, new Vec3(6, 65, 0), () => {
+      throw Error("too far");
+    }),
+  ).toBeUndefined();
+});
+it("uses the same excavation headings independent of ore placement", () => {
+  const steps = Array.from({ length: 57 }, (_, i) => heading(i, 0));
+  expect(steps[0]).toEqual(new Vec3(1, 0, 0));
+  expect(steps[14]).toEqual(new Vec3(0, 0, 1));
+  expect(steps[56]).toEqual(steps[0]);
+});
+it("requires full pickup credit and material and product deltas", () => {
+  const before = { diamond: 3, sticks: 4, pickaxes: 0 },
+    after = { diamond: 0, sticks: 2, pickaxes: 1 };
+  expect(crafted(before, after, 3)).toBe(true);
+  expect(crafted(before, after, 2)).toBe(false);
+  expect(crafted({ ...before, diamond: 4 }, { ...after, diamond: 1 }, 3)).toBe(
+    false,
+  );
+  for (const change of [{ diamond: 3 }, { sticks: 4 }, { pickaxes: 0 }])
+    expect(crafted(before, { ...after, ...change }, 3)).toBe(false);
+});
+
+import { EventEmitter } from "node:events";
+import type { Bot } from "mineflayer";
+import { DiamondExpedition } from "../../src/minecraft/diamond-expedition.js";
+
+function scenario() {
+  const pos = new Vec3(1, 60, 2);
+  const bot = Object.assign(new EventEmitter(), {
+    entity: { position: pos, id: 9 },
+    health: 20,
+    food: 19,
+    game: { dimension: "overworld" },
+    time: { timeOfDay: 700 },
+    inventory: { items: () => [{ name: "diamond", count: 5 }] },
+  });
+  const plan = new DiamondExpedition(bot as unknown as Bot, (p) => p.x >= 0, {
+    home: pos,
+    table: pos,
+    chest: pos,
+    entry: pos,
+    outward: 0,
+  });
+  const controller = new AbortController();
+  plan.signal = controller.signal;
+  return { bot, plan, pos, controller };
+}
+
+it("requires a fresh nearby matching drop collected by this player and an actual dig", () => {
+  const { bot, plan, pos } = scenario();
+  const release = plan.evidence();
+  const drop = (id: number, v = pos) => ({
+    id,
+    position: v,
+    getDroppedItem: () => ({ name: "diamond" }),
+  });
+  const collect = (e: ReturnType<typeof drop>, player = 9) => {
+    bot.emit("itemDrop", e);
+    bot.emit("playerCollect", { id: player }, e);
+  };
+  collect(drop(1));
+  plan.observed.push({ v: pos, item: "raw_iron", at: Date.now() });
+  collect(drop(2));
+  plan.observed.push({ v: pos, item: "diamond", at: Date.now() - 5000 });
+  collect(drop(3));
+  plan.observed.push({ v: pos, item: "diamond", at: Date.now() });
+  collect(drop(4), 12);
+  collect(drop(5, pos.offset(5, 0, 1)));
+  expect(plan.pickups.diamond).toBe(0);
+  collect(drop(6));
+  bot.emit("playerCollect", { id: 9 }, drop(6));
+  expect(plan.pickups.diamond).toBe(1);
+  expect(plan.credit("diamond")).toBe(0);
+  plan.mined.diamond = 1;
+  expect(plan.credit("diamond")).toBe(1);
+  release();
+  expect(bot.listenerCount("itemDrop")).toBe(0);
+  expect(bot.listenerCount("playerCollect")).toBe(0);
+});
+it("stops before protected terrain, abort, death or dimension changes", () => {
+  const { bot, plan, controller } = scenario();
+  expect(() => plan.check()).not.toThrow();
+  expect(() => plan.check(new Vec3(-1, 60, 2))).toThrow();
+  bot.game.dimension = "the_nether";
+  expect(() => plan.check()).toThrow();
+  bot.game.dimension = "overworld";
+  bot.health = 0;
+  expect(() => plan.check()).toThrow();
+  bot.health = 20;
+  controller.abort();
+  expect(() => plan.check()).toThrow();
+});
+it("recalls a wood search before dusk or at low health", () => {
+  const { bot, plan } = scenario();
+  expect(plan.unsafeOutside()).toBe(false);
+  bot.time.timeOfDay = 11500;
+  expect(plan.unsafeOutside()).toBe(true);
+  bot.time.timeOfDay = 500;
+  bot.health = 9;
+  expect(plan.unsafeOutside()).toBe(true);
+});
+
+it("reserves sticks once per missing spare instead of counting completed tools twice", () => {
+  const { bot, plan } = scenario();
+  let stone = 1;
+  bot.inventory.items = () => [
+    { name: "stick", count: 7 },
+    { name: "stone_pickaxe", count: stone },
+    { name: "torch", count: 1 },
+  ];
+  Object.assign(bot, { entities: {} });
+  expect(plan.sticksNeeded()).toBe(8);
+  expect(plan.shelteredWork()).toBe(false);
+  stone = 3;
+  expect(plan.sticksNeeded()).toBe(4);
+  expect(plan.shelteredWork()).toBe(true);
+  bot.time.timeOfDay = 12000;
+  expect(plan.shelteredWork()).toBe(false);
+});
+
+it("casts the full eye-to-step distance before normalizing the direction", () => {
+  const cell = new Vec3(0, 62, -1);
+  expect(
+    visibleFace(new Vec3(0.5, 64.62, 0.5), cell, (_origin, d, r) => {
+      expect(d.norm()).toBeCloseTo(1);
+      return r >= 2.3 && r <= 4.5
+        ? { position: cell, name: "grass_block" }
+        : null;
+    }),
+  ).toBe("grass_block");
+});
+
+it("rejects a resumed route with an unobserved gap before moving or digging", async () => {
+  const { plan, bot, pos } = scenario();
+  Object.assign(bot, {
+    inventory: { items: () => [] },
+    pathfinder: { setGoal: () => undefined },
+    clearControlStates: () => undefined,
+  });
+  plan.trail = [pos, pos.offset(10, 0, 0), pos];
+  await expect(
+    plan.run(new AbortController().signal, () => undefined),
+  ).rejects.toThrow("unverified_trail");
+  expect(bot.listenerCount("itemDrop")).toBe(0);
+  expect(plan.active).toBe(false);
+});

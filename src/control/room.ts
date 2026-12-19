@@ -1238,6 +1238,25 @@ export class ControlRoom {
           : "empty",
     };
   }
+  expeditionControl(input: unknown) {
+    const { command } = envelope.parse(input);
+    return (
+      command.op === "stop" ||
+      (command.op === "mode" && command.mode === "pause")
+    );
+  }
+  expeditionAllowed(p: Point, dimension: string) {
+    return (
+      this.mode === "auto" &&
+      !this.data.locks.length &&
+      !this.data.zones.some(
+        (z) =>
+          z.dimension === dimension &&
+          ["deny", "protect", "noUse"].includes(z.kind) &&
+          inside(p, z),
+      )
+    );
+  }
   excludes(p: Point, dimension: string) {
     return this.data.zones.some(
       (z) => z.dimension === dimension && z.kind === "deny" && inside(p, z),

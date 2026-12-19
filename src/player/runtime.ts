@@ -239,7 +239,34 @@ export interface CompanionDecisionPort {
  * before cancellation; successful plans continue only after Body confirms the
  * operation and a fresh observation still matches its result.
  */
+export interface Progress {
+  active: boolean;
+  health: number;
+  food: number;
+  wheat: number;
+  bread: number;
+  planks: number;
+  phase: string;
+  operation: string | null;
+  startedAt: string;
+  iron: number;
+  diamond: number;
+  stone: number;
+  sticks: number;
+  ingots: number;
+  tool: boolean;
+  crafted: boolean;
+  home: boolean;
+}
+export interface Expedition {
+  progress?(): Progress;
+  run(signal: AbortSignal, report: (stage: string) => void): Promise<void>;
+}
 export class CompanionRuntime {
+  #expedition: AbortController | undefined;
+  #stage = "";
+  #task: Expedition | undefined;
+
   readonly #ownerUsername: string;
   readonly #body: PlayerBody;
   readonly #room: ControlRoom | undefined;
@@ -247,12 +274,15 @@ export class CompanionRuntime {
   #workOrigin: number | undefined;
   public control(input: unknown) {
     if (!this.#room || this.#disposed || !this.#started) throw Error();
+    if (this.#expedition && !this.#room.expeditionControl(input)) throw Error();
     return this.#room.command(input, {
       stopped: () => this.#isStopped(),
       stop: () => this.stop(this.#ownerUsername),
       resume: () => this.resume(this.#ownerUsername),
-      interrupted: () =>
-        this.#fireWake({ reason: "operator changed queue or policy" }),
+      interrupted: () => {
+        if (this.#expedition) this.#expedition.abort();
+        else this.#fireWake({ reason: "operator changed queue or policy" });
+      },
     });
   }
   readonly #store: CompanionStore;
@@ -358,6 +388,7 @@ export class CompanionRuntime {
     const snapshot = this.#store.snapshot();
     const stopped = snapshot.stopped || this.#runtimeStopLatched;
     const outcome = snapshot.lastOutcome;
+    const remote = this.#task?.progress?.();
     return {
       running: this.#started && !this.#disposed && !stopped,
       stopped,
@@ -365,16 +396,24 @@ export class CompanionRuntime {
         this.#activeInterleavedOwnerReply !== undefined ||
         (this.#activeDecision !== undefined &&
           !(this.#activeBody && this.#store.work()?.status === "active")),
-      goal: snapshot.goal,
+      goal: this.#expedition
+        ? {
+            title: "新規採掘でダイヤのツルハシを作り帰宅",
+            source: "owner",
+            successCondition: this.#stage,
+          }
+        : snapshot.goal,
       relationshipSummary: snapshot.relationshipSummary,
       interests: snapshot.interests,
       currentOperation:
-        this.#activeBody === undefined
-          ? null
-          : {
-              kind: this.#activeBody.operation.kind,
-              startedAt: this.#activeBody.startedAt,
-            },
+        !stopped && remote?.operation && !this.#expedition?.signal.aborted
+          ? { kind: remote.operation, startedAt: remote.startedAt }
+          : this.#activeBody === undefined
+            ? null
+            : {
+                kind: this.#activeBody.operation.kind,
+                startedAt: this.#activeBody.startedAt,
+              },
       nextWakeAt: this.#wakeAt,
       wakeReason: this.#wakeReason,
       lastOutcome:
@@ -399,7 +438,8 @@ export class CompanionRuntime {
     const run = this.#activeBody;
     return {
       ...status,
-      work,
+      work: this.#task ? null : work,
+      expedition: this.#task?.progress?.(),
       workGoal: work && goalFor(work),
       workInterrupted: !!(
         work?.status === "active" &&
@@ -407,7 +447,7 @@ export class CompanionRuntime {
         (activeOperation?.operationId !== run.operationId ||
           activeOperation.purpose !== title[work.activity])
       ),
-      plan,
+      plan: this.#task ? null : plan,
       executingHead: !!(
         run &&
         activeOperation?.operationId === run.operationId &&
@@ -418,13 +458,37 @@ export class CompanionRuntime {
       interrupting: run?.controller.signal.aborted ?? false,
       lastReason: lastOutcome?.bodyEvidence?.reasonCode,
       mode: this.#room?.mode,
-      mission: this.#room?.progress(),
-      dailyTask: this.#room?.dailyTask,
+      mission: this.#task ? null : this.#room?.progress(),
+      dailyTask: this.#expedition
+        ? { title: "ダイヤ採掘と帰宅", phase: this.#stage }
+        : this.#room?.dailyTask,
     };
   }
 
   /** Starts one fresh judgment; persisted plans are context, never replay instructions. */
-  public async start(): Promise<void> {
+  public async start(expedition?: Expedition): Promise<void> {
+    if (expedition) {
+      if (this.#started || this.#disposed) return;
+      this.#started = true;
+      this.#task = expedition;
+      const controller = (this.#expedition = new AbortController());
+      this.#stage = "停止中";
+      if (this.#isStopped()) return;
+      controller.signal.addEventListener(
+        "abort",
+        () => {
+          this.#stage = "遠征中断";
+        },
+        { once: true },
+      );
+      const report = (stage: string) => {
+        if (!controller.signal.aborted) this.#stage = stage;
+      };
+      void expedition
+        .run(controller.signal, report)
+        .catch(() => report("遠征を保留・要確認"));
+      return;
+    }
     if (!this.#activate()) return;
     if (this.#isStopped()) return;
     // New item entity IDs are assigned after death. Restore recent damage
@@ -476,6 +540,7 @@ export class CompanionRuntime {
       return;
     }
 
+    if (this.#expedition) return;
     if (this.#outcomePersistenceBlocked) {
       await this.#speakControlMessage(
         "操作結果の記録状態を確認できないため、自律行動を保留中だよ。停止してからBotを再起動してね。",
@@ -617,6 +682,7 @@ export class CompanionRuntime {
     }
     this.#room?.cancel();
     this.#runtimeStopLatched = true;
+    this.#expedition?.abort();
     this.#defense = new FieldDefense();
     this.#returnTrail = new ReturnTrail();
     this.#body.setWaterRecoveryEnabled?.(false);
@@ -674,6 +740,7 @@ export class CompanionRuntime {
     if (!sameMinecraftIdentity(actorUsername, this.#ownerUsername))
       return false;
     if (this.#disposed) return false;
+    if (this.#expedition) return false;
     if (!this.#started) this.#activate();
     const snapshot = this.#store.snapshot();
     if (!snapshot.stopped) return false;
@@ -1007,6 +1074,7 @@ export class CompanionRuntime {
     this.#room?.cancel();
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#expedition?.abort();
     this.#body.setWaterRecoveryEnabled?.(false);
     this.#cancelInterleavedOwnerReply("Companion runtime shutdown");
     this.#pendingOwnerRequest = undefined;

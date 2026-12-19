@@ -8063,3 +8063,32 @@ describe("exploration across terrain", () => {
     );
   });
 });
+
+it("keeps the expedition exclusive, honors owner stop and never wakes inference", async () => {
+  const { store } = freshStore();
+  const agent = new FakeAgent([]),
+    runtime = createRuntime(store, new FakeBody(store), agent);
+  let signal: AbortSignal | undefined;
+  await runtime.start({
+    async run(s, report) {
+      signal = s;
+      report("採掘中");
+    },
+  });
+  await runtime.receiveChat("Builder", "状況を確認");
+  expect(runtime.recordingStatus().dailyTask?.phase).toBe("採掘中");
+  expect(await runtime.stop("Other")).toBe(false);
+  expect(signal?.aborted).toBe(false);
+  expect(await runtime.stop("Builder")).toBe(true);
+  expect(signal?.aborted).toBe(true);
+  expect(store.snapshot().stopped).toBe(true);
+  const next = createRuntime(store, new FakeBody(store), agent);
+  let ran = false;
+  await next.start({
+    async run() {
+      ran = true;
+    },
+  });
+  expect(ran).toBe(false);
+  expect(agent.inputs).toEqual([]);
+});
