@@ -752,6 +752,52 @@ it("answers sleep questions without starting work and distinguishes requests fro
   });
   expect(agent.consult).not.toHaveBeenCalled();
 });
+it("prefers a more distant covered bed and rejects it if threatened", async () => {
+  const { world, store, agent, add } = setup();
+  await add({ kind: "sleep" });
+  const bed = {
+    head: { ...origin, x: 1 },
+    foot: target,
+    occupied: false,
+    unsafe: false,
+    indoor: false,
+  };
+  const shelter = {
+    ...bed,
+    head: { ...origin, x: 8 },
+    foot: { ...origin, x: 9 },
+    indoor: true,
+  };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), tick: 14000 }),
+      beds: () => [bed, shelter],
+    },
+    agent,
+  );
+  const j = room.ready();
+  if (!j) throw Error();
+  const run = vi.fn(async () => view);
+  await room.run(j, view, run, () => true);
+  expect(run).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "move_to",
+      position: expect.objectContaining({ x: 8.5 }),
+    }),
+    expect.anything(),
+    undefined,
+  );
+  j.next = 0;
+  shelter.unsafe = true;
+  await room.run(j, view, run, () => true);
+  expect(run).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "sleep", position: bed.head }),
+    expect.anything(),
+    undefined,
+  );
+});
 it("rechecks occupied, hostile and missing beds, refuses unsafe dimensions and requires actual sleep", async () => {
   const { world, store, agent, add } = setup();
   const bed = {
@@ -759,6 +805,7 @@ it("rechecks occupied, hostile and missing beds, refuses unsafe dimensions and r
     foot: target,
     occupied: true,
     unsafe: false,
+    indoor: false,
   };
   let beds = [bed];
   await add({ kind: "sleep" });

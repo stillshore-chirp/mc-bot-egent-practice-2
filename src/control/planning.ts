@@ -567,6 +567,11 @@ export function sleepPlan(
       ask: why + "。安全な空きベッドを用意して再試行してください",
     };
   }
+  safe.sort(
+    (a, b) =>
+      Number(Boolean(b.indoor)) - Number(Boolean(a.indoor)) ||
+      distance(c.position, a.head) - distance(c.position, b.head),
+  );
   const bed = safe.find((b) => !job?.skipped.includes(key(b.head)));
   if (!bed)
     return {

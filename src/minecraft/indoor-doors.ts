@@ -35,8 +35,7 @@ function covered(bot: Bot, p: Vec3) {
   return false;
 }
 
-function indoors(bot: Bot) {
-  const p = bot.entity.position.floored();
+export function indoors(bot: Bot, p = bot.entity.position.floored()) {
   if (!covered(bot, p)) return false;
   let walls = 0;
   for (const [dx, dz] of axes) {

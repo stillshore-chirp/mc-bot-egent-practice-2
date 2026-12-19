@@ -1,4 +1,5 @@
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
+import { indoors } from "./indoor-doors.js";
 import { findBlocksByName } from "./block-search.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { createHash } from "node:crypto";
@@ -178,6 +179,7 @@ export class Survey {
         {
           head: point(p),
           foot: point(foot),
+          indoor: indoors(b, p) && indoors(b, foot),
           occupied:
             String(props.occupied) === "true" ||
             String(lower.getProperties().occupied) === "true",
