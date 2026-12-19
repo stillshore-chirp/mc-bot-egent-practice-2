@@ -31,6 +31,7 @@ function fixture() {
         at,
         dimension: "overworld",
         entities: [],
+        stock: {},
         ping: 12,
         position: { x: 0, y: 64, z: 0 },
         health: 20,
@@ -130,3 +131,38 @@ it.each([true, false])(
     }
   },
 );
+
+it("links playback to the prior frame without leaking later outcomes or crossing gaps", () => {
+  const now = vi.spyOn(Date, "now");
+  try {
+    const r = new Recorder(),
+      s = fixture();
+    now.mockReturnValue(1000);
+    r.capture(s, () => ({}));
+    r.event("世界", "死亡", {});
+    now.mockReturnValue(1500);
+    s.tick(1500);
+    r.capture(s, () => ({}));
+    r.event("世界", "再出現", {});
+    expect(r.read("?at=1100")).toMatchObject({
+      at: 1000,
+      next: 1500,
+      events: [{ label: "死亡" }],
+      death: 1000,
+      nextEvent: 1500,
+    });
+    expect(r.read("?at=1500")).toMatchObject({
+      previousEvent: 1000,
+      previousStock: {},
+      prev: 1000,
+    });
+    s.tick(6000);
+    r.capture(s, () => ({}));
+    expect(r.read("?at=6000")).toMatchObject({
+      previousStock: null,
+      points: [expect.any(Array)],
+    });
+  } finally {
+    now.mockRestore();
+  }
+});

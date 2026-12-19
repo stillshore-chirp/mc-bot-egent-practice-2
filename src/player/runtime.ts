@@ -1818,11 +1818,12 @@ export class CompanionRuntime {
       if (verified) this.#recorder?.link(decision, verified);
       this.#failureCount = 0;
       if (decision.memoryUpdates.length > 0) {
-        this.#store.remember(decision.memoryUpdates, {
+        const recorded = this.#store.remember(decision.memoryUpdates, {
           ...(wake.ownerMessage === undefined
             ? {}
             : { ownerMessage: wake.ownerMessage }),
         });
+        this.#recorder?.memories(recorded, verified);
       }
       if (
         this.#body.worksite &&
@@ -2166,9 +2167,10 @@ export class CompanionRuntime {
         "　" +
         work.phase +
         (work.discoveries.length ? " 観測 " + work.discoveries.join("、") : "");
-      this.#store.remember([
+      const recorded = this.#store.remember([
         { kind: "episode", content: summary, importance: 4, ownerQuote: null },
       ]);
+      this.#recorder?.memories(recorded, this.#workOrigin);
       if (work.status === "complete") this.#agent.recordProgress?.();
       if (work.owner) await this.#speakDecision(summary, generation);
       if (this.#isBodyDispatchAllowed(generation))

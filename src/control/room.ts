@@ -294,7 +294,7 @@ export class ControlRoom {
       );
       const trace = this.recorder?.id(signal);
       if (trace) this.recorder?.link(posted, trace);
-      this.store.remember([
+      const recorded = this.store.remember([
         {
           kind: "episode",
           content: result.text.slice(0, 310),
@@ -302,6 +302,7 @@ export class ControlRoom {
           ownerQuote: null,
         },
       ]);
+      this.recorder?.memories(recorded, trace);
     } catch {
       if (!signal.aborted)
         this.post(
@@ -511,10 +512,12 @@ export class ControlRoom {
     }
     s.requests = [request, ...s.requests.slice(0, 127)];
     this.save();
-    this.recorder?.event("指令", cmd.op, { command: cmd });
+    const requestEvent = this.recorder?.event("指令", cmd.op, { command: cmd });
     if (wake && !operator.stopped()) operator.interrupted();
     if (consult) {
       this.conversation = new AbortController();
+      if (requestEvent)
+        this.recorder?.link(this.conversation.signal, requestEvent);
       void this.reply(consult, this.conversation.signal).catch(() =>
         this.cancel(),
       );

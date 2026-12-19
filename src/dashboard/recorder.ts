@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
+import type { CompanionMemory } from "../player/contracts.js";
 import type { Survey } from "../minecraft/survey.js";
 import { assertNoCredentialLikeContent } from "../player/store.js";
 
@@ -109,6 +110,24 @@ export class Recorder {
       return 0;
     }
   }
+  memories(saved: readonly CompanionMemory[], parent?: number) {
+    this.event(
+      "記憶",
+      "保存済み",
+      {
+        updates: saved.map(
+          ({ kind, source, content, importance, updatedAt }) => ({
+            kind,
+            source,
+            content,
+            importance,
+            updatedAt,
+          }),
+        ),
+      },
+      parent,
+    );
+  }
   start(survey: Pick<Survey, "live" | "volume">, status: () => unknown) {
     if (this.timer) return;
     this.timer = setInterval(() => this.capture(survey, status), 500);
@@ -148,8 +167,16 @@ export class Recorder {
           ) *
             1000) /
           (at - last.at);
+      const state = status();
+      const counters = state as
+        | {
+            usage?: { requests?: number };
+            mission?: { matched: number };
+            work?: { changes: number };
+          }
+        | undefined;
       const data = pack(
-        this.safe({ view, status: status(), speed, captureMs: this.tickCost }),
+        this.safe({ view, status: state, speed, captureMs: this.tickCost }),
       );
       let map = last?.map ?? [],
         terrainAt = last?.terrainAt ?? 0;
@@ -188,6 +215,9 @@ export class Recorder {
           view.position.z,
           view.entities.filter((e) => e.hostile).length,
           view.ping,
+          counters?.usage?.requests ?? -1,
+          Object.values(view.stock).reduce((a, b) => a + b, 0),
+          counters?.mission?.matched ?? counters?.work?.changes ?? -1,
         ],
       };
       this.frames.push(frame);
@@ -224,7 +254,7 @@ export class Recorder {
     if (detail) {
       const result = [];
       let id = Number(detail[1]);
-      while (id && result.length < 8) {
+      while (id && result.length < 16) {
         const e = this.events.get(id);
         if (!e) break;
         result.push({ ...e, data: JSON.parse(e.data) as unknown });
@@ -255,9 +285,17 @@ export class Recorder {
         if (part) parts.push(unpack(part.data) as Slabs[number]);
       }
     const events = [];
+    let death: number | undefined,
+      previousEvent: number | undefined,
+      nextEvent: number | undefined;
     const until = at ? Math.min(at, last.at) : Date.now();
     for (const { id, at: ts, parent, source, label } of this.events.values()) {
-      if (ts > until) break;
+      if (ts > until) {
+        nextEvent = ts;
+        break;
+      }
+      if (label === "死亡") death = ts;
+      if (ts < until) previousEvent = ts;
       events.push({ id, at: ts, parent, source, label });
     }
     const window = f.slice(Math.max(0, i - 119), i + 1);
@@ -275,7 +313,14 @@ export class Recorder {
       terrainAt: frame.terrainAt,
       rev: frame.rev,
       ...(match[2] !== frame.rev ? { parts } : {}),
+      previousStock:
+        !frame.gap && i > 0
+          ? (unpack((f[i - 1] ?? frame).data) as { view: View }).view.stock
+          : null,
       sample: unpack(frame.data),
+      death,
+      previousEvent,
+      nextEvent,
       events: events.slice(-64),
       points: window.slice(Math.max(0, cut)).map((v) => v.stats),
     };
