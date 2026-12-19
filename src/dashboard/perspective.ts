@@ -387,7 +387,52 @@ function blockScene(parts) {
     meshes.set(id, buffer);
     return buffer;
   }
-  return { mesh, at, coverage: parts.length, features };
+  // Traverse only the segment inside the observed vertical band. An elevated
+  // orthographic camera uses parallel rays, not rays to a common eye.
+  let floor=Infinity, ceiling=-Infinity;
+  for(const t of chunks){
+    floor=Math.min(floor,t.y);
+    ceiling=Math.max(ceiling,t.y+t.ids.length/(t.side*t.side));
+  }
+  function sight(pose, point){
+    const top=Math.min(ceiling,pose.cut+1);
+    if(point[1]<floor||point[1]>=top)return false;
+    const d=pose.eye.map((v,i)=>v-point[i]);
+    if(pose.ortho){
+      const depth=-d.reduce((s,n,i)=>s+n*pose.forward[i],0);
+      for(let i=0;i<3;i++)d[i]=-pose.forward[i]*depth;
+    }
+    const pos=point.map(Math.floor),step=d.map(Math.sign);
+    const delta=d.map(v=>v?1/Math.abs(v):Infinity);
+    const next=pos.map((n,i)=>d[i]?(n+(step[i]>0?1:0)-point[i])/d[i]:Infinity);
+    for(let enter=0;enter<1;){
+      const [x,y,z]=pos;
+      if(y>=top||y<floor)return true;
+      const tile=cells.get(key(x,z));
+      if(!tile||y<tile.y||y>=tile.y+tile.ids.length/(tile.side*tile.side))return false;
+      const cell=lookup(x,y,z);
+      const exit=Math.min(1,...next);
+      if(cell&&cell.alpha===1&&layerModes[cell.layer]==="0"&&exit>enter){
+        for(const box of cell.boxes||unitCube){
+          let near=enter,far=exit;
+          for(let i=0;i<3&&near<far;i++){
+            const lo=pos[i]+box[i]/16-point[i],hi=pos[i]+box[i+3]/16-point[i];
+            if(!d[i]){if(lo>0||hi<=0)far=-1;continue}
+            const a=lo/d[i],b=hi/d[i];
+            near=Math.max(near,Math.min(a,b));
+            far=Math.min(far,Math.max(a,b));
+          }
+          if(near<far)return false;
+        }
+      }
+      for(let i=0;i<3;i++)if(next[i]<=exit){
+        pos[i]+=step[i];next[i]+=delta[i];
+      }
+      enter=exit;
+    }
+    return true;
+  }
+  return { mesh, at, sight, coverage: parts.length, features };
 }
 const normals = [
   [0, 1, 0, 1],

@@ -126,6 +126,7 @@ function viewport(id: string, title: string, mode: string, wide = false) {
        `<option value="${v}"${v === mode ? " selected" : ""}>${n}</option>`,
    )
    .join("")}</select>
+ <button class="labelScope" aria-pressed="false" title="カメラから見える名称のみ / 範囲内すべて">名称・可視のみ</button>
  <button class="center3">追従に戻す</button><button class="cut3" title="足元から2段目までを表示">屋内断面</button><button class="hud3" title="手元と所持品の表示切替" aria-pressed="true">手元 ON</button>${layerButton}
  <span class="spacer"></span><button class="pop3" title="独立した閲覧ウィンドウで開く">別窓 ↗</button></div>
  <div class="viewport"><canvas aria-label="${title}の3D空間"></canvas><canvas aria-label="${title}の対象選択と経路"></canvas><span class="camBadge"></span><span class="camReadout">地形を取得中</span></div>

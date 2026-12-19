@@ -130,6 +130,7 @@ const observedCameras = new IntersectionObserver((entries) => {
     if (c) {
       c.visible = item.isIntersecting;
       if (!c.visible) {
+        c.sightWorld=null;
         c.base.hidden = true;
         c.pose = null;
         c.g.clearRect(0, 0, c.overlay.width, c.overlay.height);
@@ -155,6 +156,7 @@ function makeCamera(panel) {
     zoom: 1,
     mode: select.value,
     hud: true,
+    allNames:false,
     visible: false,
     dirty: true,
     cut: null,
@@ -165,6 +167,7 @@ function makeCamera(panel) {
     if (saved && [...select.options].some((o) => o.value === saved.mode)) {
       cam.mode = saved.mode;
       cam.hud = saved.hud !== false;
+      cam.allNames=saved.allNames===true;
       for (const [prop, lo, hi] of [
         ["turn", -7, 7],
         ["tilt", -0.95, 1],
@@ -189,6 +192,8 @@ function makeCamera(panel) {
   });
   const cut = panel.querySelector(".cut3");
   const hand = panel.querySelector(".hud3");
+  const scope=panel.querySelector(".labelScope");
+  scope.onclick=()=>{cam.allNames=!cam.allNames;sync()};
   hand.onclick = () => {
     cam.hud = !cam.hud;
     sync();
@@ -196,6 +201,10 @@ function makeCamera(panel) {
   function sync() {
     title.textContent=select.selectedOptions[0].textContent;
     cut.classList.toggle("selected", cam.cut !== null);
+    scope.hidden=cam.mode==="eye"||cam.mode==="back";
+    scope.setAttribute("aria-pressed",String(cam.allNames));
+    scope.textContent=cam.allNames?"名称・範囲内すべて":"名称・可視のみ";
+    scope.classList.toggle("selected",cam.allNames);
     hand.hidden = cam.mode !== "eye" && cam.mode !== "back";
     hand.classList.toggle("selected", cam.hud);
     hand.setAttribute("aria-pressed",String(cam.hud));
@@ -205,7 +214,7 @@ function makeCamera(panel) {
     try {
       localStorage.setItem(
         key,
-        JSON.stringify({ mode, turn, tilt, zoom, cut: height, hud: cam.hud }),
+        JSON.stringify({ mode, turn, tilt, zoom, cut: height, hud: cam.hud, allNames:cam.allNames }),
       );
     } catch {}
     panel.querySelector(".camStatus").textContent =
@@ -361,6 +370,7 @@ function annotate(c, v, r, w, h) {
     return [(x + 1) * w * 0.5, (1 - y) * h * 0.5];
   };
   if (pose.mode === "eye" || pose.mode === "back") {
+    c.sightWorld=null;
     if (!pose.first || !c.hud) return;
     g.strokeStyle = "#ffffffdb";
     g.lineWidth = 1;
@@ -373,6 +383,19 @@ function annotate(c, v, r, w, h) {
     return;
   }
   const marks = markerLayer(g,w,h);
+  const sightKey=JSON.stringify([pose,layerModes]);
+  if(c.sightWorld!==world3||c.sightKey!==sightKey){
+    c.sightKey=sightKey;c.sightWorld=world3;c.sightCache=new Map();
+  }
+  const visibleMark=(p,offsets)=>{
+    if(c.allNames)return true;
+    const key=[p.x,p.y,p.z,offsets[0]].join(",");
+    if(!c.sightCache.has(key)){
+      if(c.sightCache.size>=1024)c.sightCache.clear();
+      c.sightCache.set(key,offsets.some(y=>world3.sight(pose,[p.x,p.y+y,p.z])));
+    }
+    return c.sightCache.get(key);
+  };
   if (pose.mode === "high" || pose.mode === "orbit") {
     function path(points, color, dash = []) {
       g.setLineDash(dash);
@@ -394,7 +417,7 @@ function annotate(c, v, r, w, h) {
       g.setLineDash([]);
     }
     const marker = (p, label, color) => marks.mark(xy(p), label, color);
-    marker(v.position, "BOT", "#60f5db");
+    if(visibleMark(v.position,[1.5,.8,.2]))marker(v.position, "BOT", "#60f5db");
     path(
       r ? r.points.map((p) => ({ x: p[5], y: v.position.y, z: p[6] })) : trail,
       "#a3e5ff",
@@ -408,8 +431,10 @@ function annotate(c, v, r, w, h) {
           b.y >= Math.floor(v.position.y) - 1,
       )
       .slice(0, 22)) {
+      const point={x:b.x+.5,y:b.y+1,z:b.z+.5};
+      if(!xy(point)||!visibleMark(point,[.01]))continue;
       marker(
-        { x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5 },
+        point,
         /chest|_ore/.test(b.name) ? b.name : "",
         /fire|lava|magma|cactus/.test(b.name) ? "#fe715f" : "#ffdc78",
       );
@@ -427,8 +452,10 @@ function annotate(c, v, r, w, h) {
   const range = Number(val("horizon"));
   marks.creatures(v.entities, (e) => {
     if (Math.hypot(e.x - pose.anchor[0],e.y - pose.anchor[1],e.z - pose.anchor[2])>range) return;
-    const at = xy(e);
-    return at && at[1] <= h ? at : xy({ x: e.x, y: e.y + 1.5, z: e.z });
+    const at=xy(e), height=e.height||1.55;
+    const anchor=at&&at[1]<=h?at:xy({x:e.x,y:e.y+height,z:e.z});
+    if(!anchor||!visibleMark(e,[height*.88,height*.48,.14]))return;
+    return anchor;
   });
   marks.draw();
 }
