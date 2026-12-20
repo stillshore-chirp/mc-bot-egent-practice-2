@@ -1,6 +1,6 @@
 {
-  "inputs": "5ed12570cd2f3cd1109f50992ca3ed675f3dcc54644579af7bb2439e57a3a2f5",
-  "completed": "2026-12-20T22:07:08.138Z",
+  "inputs": "22748a3aaba98613524d8c5e6d64e66ff8d4f0f0b1c23926a75530c6e912a1ca",
+  "completed": "2026-12-20T22:40:46.230Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",
@@ -27,12 +27,12 @@
         "emptyVisits": 2,
         "beforeRestVisits": 1,
         "torchLight": 14,
-        "peakDistance": 40,
-        "found": 8,
-        "acquired": 8,
+        "peakDistance": 41,
+        "found": 11,
+        "acquired": 10,
         "crafted": true,
         "worn": 1,
-        "steps": 165
+        "steps": 212
       }
     },
     "cleanup": {
