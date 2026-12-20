@@ -465,6 +465,39 @@ it("preserves a distant initial bed target even when the overnight trial fails",
   expect(row?.values).not.toHaveProperty("location");
 });
 
+it("preserves a chest left open after a successful transfer", () => {
+  const [row] = trialRows(
+    "chest-release",
+    {
+      botConnected: true,
+      release: {
+        openedChest: true,
+        helmetTransferred: true,
+        inspectionClosed: false,
+        helmetWorn: false,
+        releaseMs: null,
+        blockedDecisions: 1,
+        contents: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "chest-release",
+    status: "unmet",
+    values: {
+      openedChest: 1,
+      helmetTransferred: 1,
+      inspectionClosed: 0,
+      helmetWorn: 0,
+      releaseMs: null,
+      blockedDecisions: 1,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("contents");
+});
+
 it("records a failed escape even if a potion landed and the player survived", () => {
   const [row] = trialRows(
     "potion-exit",

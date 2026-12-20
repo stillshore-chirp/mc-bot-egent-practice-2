@@ -4937,6 +4937,43 @@ describe("player body", () => {
     expect(clicked.status).toBe("successful");
   });
 
+  it.each(["id", "type", "cursor"])(
+    "protects a changed inspection %s at dispatch",
+    async (mode) => {
+      const fake = makeFakeBot();
+      const window = makeWindow();
+      window.type = "minecraft:generic_9x3";
+      if (mode === "cursor")
+        window.selectedItem = {
+          type: potionItem().type,
+          name: "potion",
+          count: 1,
+          metadata: 0,
+          maxDurability: 0,
+          durabilityUsed: 0,
+          enchants: [],
+          customName: null,
+        } as never;
+      fake.setWindow(window);
+      fake.emitWindowOpen();
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const closed = await body.execute(
+        { kind: "window_close" },
+        undefined,
+        true,
+        {
+          closeInspection: {
+            id: mode === "id" ? 8 : window.id,
+            type: mode === "type" ? "chest" : window.type,
+          },
+        },
+      );
+      expect(closed.status).toBe("failed");
+      expect(fake.bot.closeWindow).not.toHaveBeenCalled();
+      expect(fake.bot.currentWindow).toBe(window);
+    },
+  );
+
   it("awaits a rejected async close and releases the operation for a replacement", async () => {
     const fake = makeFakeBot();
     fake.setWindow(makeWindow());

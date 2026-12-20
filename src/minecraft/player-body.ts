@@ -484,6 +484,7 @@ export interface FieldActionChecks {
   readonly stopOnStall?: boolean;
   readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
+  readonly closeInspection?: { readonly id: number; readonly type: string };
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
   readonly confirmPlacement?: () => boolean;
@@ -3898,6 +3899,14 @@ export class MineflayerPlayerBody implements PlayerBody {
       }
       case "window_close": {
         const window = requireOpenWindow(bot);
+        const expected = active.checks?.closeInspection;
+        if (
+          expected &&
+          (window.id !== expected.id ||
+            window.type !== expected.type ||
+            window.selectedItem != null)
+        )
+          throw new Error("Inspected window changed before close");
         await bot.closeWindow(window);
         await waitTicks(2, signal);
         return;

@@ -2606,6 +2606,17 @@ export class CompanionRuntime {
         });
         return;
       }
+      // Only this autonomous plan may release a chest it opened. Local
+      // equipment and storage routines have their own multi-step lifetimes.
+      const inspection: { opened?: PlayerBodyObservation } | undefined =
+        wake.mode === undefined &&
+        wake.ownerMessage === undefined &&
+        observation.window === null &&
+        snapshot.goal?.source !== "owner" &&
+        decision.goal?.source !== "owner" &&
+        !this.#runnablePendingOwnerRequest()
+          ? {}
+          : undefined;
       await this.#executePlan(
         decision,
         generation,
@@ -2651,7 +2662,11 @@ export class CompanionRuntime {
               );
             },
         observation,
+        undefined,
+        inspection,
       );
+      if (inspection?.opened)
+        await this.#releaseInspection(inspection.opened, generation);
     } catch (error) {
       if (!controller.signal.aborted && this.#isCurrent(generation)) {
         if (
@@ -4063,7 +4078,8 @@ export class CompanionRuntime {
       origin,
     );
     if (local) this.#recorder?.link(decision, local);
-    const preserveWakeTimer = this.#maintenanceActionInFlight;
+    const preserveWakeTimer =
+      this.#maintenanceActionInFlight || !!checks?.closeInspection;
     this.#clearTimers(preserveWakeTimer);
     const result: {
       observation: PlayerBodyObservation | null;
@@ -4101,6 +4117,48 @@ export class CompanionRuntime {
         ? {}
         : { lookSweep: result.bodyResult.lookSweep }),
     };
+  }
+
+  async #releaseInspection(opened: PlayerBodyObservation, generation: number) {
+    if (!this.#isBodyDispatchAllowed(generation)) return;
+    // One retry covers a rejected close. The first request may have
+    // succeeded without confirmation, so re-observe before each dispatch.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let fresh: PlayerBodyObservation;
+      try {
+        fresh = await this.#body.observe({ ownerPositionException: true });
+      } catch (error) {
+        this.#logError(error, "Inspection window state could not be observed");
+        if (!this.#isBodyDispatchAllowed(generation)) return;
+        continue;
+      }
+      if (!this.#isBodyDispatchAllowed(generation)) return;
+      const state = this.#store.snapshot();
+      const window = fresh.window;
+      if (
+        state.plan ||
+        state.activeOperation ||
+        state.goal?.source === "owner" ||
+        this.#pendingWake?.ownerMessage !== undefined ||
+        this.#runnablePendingOwnerRequest() ||
+        (this.#room && this.#room.mode !== "auto") ||
+        fresh.dimension !== opened.dimension ||
+        !isSafeForEquipmentUpkeep(fresh) ||
+        !isChestEquipmentWindow(window) ||
+        window.selectedItem !== null ||
+        !sameEquipmentChestWindow(opened.window, window)
+      )
+        return;
+      const closed = await this.#executeLocalAction(
+        { kind: "window_close" },
+        "Verify the autonomous inspection window has closed.",
+        generation,
+        "Release the inspected chest before resuming daily tasks.",
+        fresh,
+        { closeInspection: { id: window.id, type: window.type } },
+      );
+      if (closed.confirmed || !this.#isBodyDispatchAllowed(generation)) return;
+    }
   }
 
   async #closeEquipmentWindow(
@@ -4298,8 +4356,14 @@ export class CompanionRuntime {
     onPlanNotConfirmed?: () => void | Promise<void>,
     initialObservation?: PlayerBodyObservation,
     checks?: FieldActionChecks,
+    inspection?: { opened?: PlayerBodyObservation },
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
+    // Inspection cleanup owns its bounded retry. Do not replace the agent's
+    // scheduled wake or change its backoff when a close goes unconfirmed.
+    const scheduleRetry = (wake: PendingWake) => {
+      if (!checks?.closeInspection) this.#scheduleRetry(wake);
+    };
     const plannedSteps = decision.plan?.steps ?? [];
     let trace = this.#recorder?.id(decision);
     const reportPlanNotConfirmed = async (): Promise<void> => {
@@ -4324,19 +4388,21 @@ export class CompanionRuntime {
         step.expectedOutcome !== plannedStep.expectedOutcome
       ) {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "persisted plan no longer matches next action",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "persisted plan no longer matches next action",
+            generation,
+          );
         return;
       }
       const operation = playerOperationSchema.parse(step.operation);
       if (operation.kind === "follow_owner") {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "Agent cannot issue the internal owner-follow operation",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "Agent cannot issue the internal owner-follow operation",
+            generation,
+          );
         return;
       }
       if (beforeObservation === undefined) {
@@ -4347,7 +4413,7 @@ export class CompanionRuntime {
         } catch (error) {
           this.#logError(error, "Pre-action Body observation failed");
           await reportPlanNotConfirmed();
-          this.#scheduleRetry({ reason: "pre-action observation failed" });
+          scheduleRetry({ reason: "pre-action observation failed" });
           return;
         }
       }
@@ -4361,10 +4427,11 @@ export class CompanionRuntime {
         latestStep.expectedOutcome !== step.expectedOutcome
       ) {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "persisted plan changed before operation dispatch",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "persisted plan changed before operation dispatch",
+            generation,
+          );
         return;
       }
       if (
@@ -4434,6 +4501,7 @@ export class CompanionRuntime {
               travel,
             )
           : (checks?.closeDoor ||
+                checks?.closeInspection ||
                 this.#room?.active ||
                 this.#store.work()?.status === "active") &&
               !damageReflex
@@ -4526,19 +4594,33 @@ export class CompanionRuntime {
       )
         return;
       this.#rememberChestObservations(result);
-      this.#rememberChestContents(operation, result);
+      const opened = this.#rememberChestContents(operation, result);
+      if (inspection) {
+        if (
+          opened &&
+          result.before?.window === null &&
+          outcome.status === "successful"
+        )
+          inspection.opened = opened;
+        else if (
+          result.sameLife !== true ||
+          operation.kind === "window_close" ||
+          operation.kind === "open_window"
+        )
+          delete inspection.opened;
+      }
       this.#rememberBedObservations(result);
       this.#rememberHomePoiScan(operation, result, generation);
       if (updated.activeOperation !== null) {
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "Body outcome did not match the persisted active operation",
         });
         return;
       }
       if (outcome.status !== "successful") {
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({ reason: "Body outcome was not confirmed" });
+        scheduleRetry({ reason: "Body outcome was not confirmed" });
         return;
       }
 
@@ -4553,7 +4635,7 @@ export class CompanionRuntime {
       } catch (error) {
         this.#logError(error, "Fresh Body observation failed");
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "fresh observation after Body action failed",
         });
         return;
@@ -4602,7 +4684,7 @@ export class CompanionRuntime {
       if (result.after === null || result.sameLife !== true || !canContinue) {
         this.#store.save({ plan: null });
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "Body result or next-step prerequisites changed",
         });
         return;
@@ -4621,7 +4703,7 @@ export class CompanionRuntime {
           await onPlanConfirmed(freshObservation, result);
           return;
         }
-        if (!this.#maintenanceActionInFlight)
+        if (!this.#maintenanceActionInFlight && !checks?.closeInspection)
           this.#setWakeTimer(this.#waitFromSnapshot(updated), {
             reason: "current companion plan completed with observed outcomes",
           });
@@ -5455,7 +5537,7 @@ export class CompanionRuntime {
   #rememberChestContents(
     operation: PlayerOperation,
     result: PlayerOperationResult,
-  ): void {
+  ): PlayerBodyObservation | undefined {
     const before = result.before;
     const after = result.after;
     if (
@@ -5499,6 +5581,7 @@ export class CompanionRuntime {
       observedAt: after.observedAt,
       contents,
     });
+    return after;
   }
 
   #rememberChest(input: {

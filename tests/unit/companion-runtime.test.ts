@@ -1298,6 +1298,135 @@ describe("CompanionRuntime", () => {
     expect(body.executed).toHaveLength(0);
   });
 
+  describe("autonomous storage", () => {
+    function inspection(mode = "inspect") {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = new FakeBody(store);
+      const target = { x: 1, y: 64, z: 0 };
+      const chest = {
+        name: "chest",
+        stateId: 1,
+        position: { ...target, dimension: "overworld" },
+        distance: 1,
+        properties: {},
+      };
+      const item = gearItem("diamond", 0);
+      const open = playerOperationSchema.parse({
+        kind: "open_window",
+        target: { kind: "block", position: target },
+      });
+      const transfer = playerOperationSchema.parse({
+        kind: "window_transfer",
+        direction: "window_to_inventory",
+        item: "diamond",
+        count: 1,
+      });
+      const decision = makeDecision(
+        mode.startsWith("transfer") ? [open, transfer] : [open],
+      );
+      const agent = new FakeAgent([
+        mode === "retry" ? { ...decision, waitMs: 30000 } : decision,
+        async () => {
+          throw new InferenceBlocked("day");
+        },
+      ]);
+      if (mode === "existing")
+        body.observation = { ...body.observation, window: chestWindow(null) };
+      body.executeHandler = async (op, _signal, b) => {
+        const before = {
+          ...makeObservation({ blocks: [chest] }),
+          window: b.observation.window,
+        };
+        const failed =
+          (mode === "retry" &&
+            op.kind === "window_close" &&
+            b.executed.length === 2) ||
+          (mode === "transfer-failed" && op.kind === "window_transfer");
+        const window =
+          op.kind === "open_window"
+            ? chestWindow(item)
+            : op.kind === "window_close" && !failed
+              ? null
+              : failed
+                ? before.window
+                : chestWindow(null, gearItem("diamond", 27));
+        const after = { ...before, window };
+        b.observation = { ...after, perception: b.observation.perception };
+        if (window && mode === "changed")
+          b.observation = { ...after, window: { ...window, id: 11 } };
+        if (window && mode === "cursor")
+          b.observation = {
+            ...after,
+            window: { ...window, selectedItem: item },
+          };
+        return b.result(
+          op,
+          "inspection",
+          failed ? "failed" : "successful",
+          after,
+          before,
+          mode !== "respawn",
+        );
+      };
+      return { store, body, agent, runtime: createRuntime(store, body, agent) };
+    }
+    it.each(["inspect", "transfer", "transfer-failed"])(
+      "releases after %s before the next blocked judgment",
+      async (mode) => {
+        const { body, agent, runtime, store } = inspection(mode);
+        await runtime.start();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(body.executed.map((op) => op.kind)).toEqual([
+          "open_window",
+          ...(mode.startsWith("transfer") ? ["window_transfer"] : []),
+          "window_close",
+        ]);
+        expect(body.observation.window).toBeNull();
+        expect(store.snapshot().plan).toBeNull();
+        expect(agent.inputs).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(30000);
+        expect(agent.inputs).toHaveLength(2);
+      },
+    );
+    it("rechecks the window before retrying a rejected close", async () => {
+      const { body, runtime, agent } = inspection("retry");
+      const start = Date.now();
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(body.executed.map((op) => op.kind)).toEqual([
+        "open_window",
+        "window_close",
+        "window_close",
+      ]);
+      expect(body.observation.window).toBeNull();
+      expect(runtime.status().nextWakeAt).toBe(
+        new Date(start + 30000).toISOString(),
+      );
+      await vi.advanceTimersByTimeAsync(29000);
+      expect(agent.inputs).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(agent.inputs).toHaveLength(2);
+    });
+    it.each(["existing", "changed", "cursor", "respawn", "owner", "stop"])(
+      "does not release after %s",
+      async (mode) => {
+        const { body, runtime } = inspection(mode);
+        if (mode === "owner")
+          await runtime.receiveChat("Builder", "収納を調べて");
+        else {
+          if (mode === "stop")
+            body.observeHandler = (b) => {
+              if (b.observation.window) void runtime.stop("Builder");
+            };
+          await runtime.start();
+        }
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(body.executed.map((op) => op.kind)).toEqual(["open_window"]);
+      },
+    );
+  });
+
   it("saves only a successful chest window's container slots as past observation", async () => {
     const { store } = freshStore();
     const chest: BodyVisibleBlock = {
