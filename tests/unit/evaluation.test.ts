@@ -464,3 +464,42 @@ it("preserves a distant initial bed target even when the overnight trial fails",
   });
   expect(row?.values).not.toHaveProperty("location");
 });
+
+it("keeps a chase that ends outside the house even when movement succeeds", () => {
+  const [row] = trialRows(
+    "pursuit-home",
+    {
+      botConnected: true,
+      pursuit: {
+        enemyAdvanced: true,
+        escapeMoves: 4,
+        peakDistance: 51,
+        escapeHomeDistance: 38,
+        atHome: false,
+        returnedMs: null,
+        patrolFinished: false,
+        minHealth: 19,
+        deaths: 0,
+        path: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "pursuit-home",
+    status: "unmet",
+    values: {
+      enemyAdvanced: 1,
+      escapeMoves: 4,
+      peakDistance: 51,
+      escapeHomeDistance: 38,
+      atHome: 0,
+      returnedMs: null,
+      patrolFinished: 0,
+      minHealth: 19,
+      deaths: 0,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("path");
+});
