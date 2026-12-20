@@ -1669,7 +1669,11 @@ export function observePlayerBody(
           ? null
           : !["air", "cave_air", "void_air", "water", "lava"].includes(
               head.name,
-            ) && head.boundingBox === "block",
+            ) &&
+            // Both halves of a door have a block bounding box even when
+            // the player stands in the clear part of an open doorway.
+            !head.name.endsWith("_door") &&
+            head.boundingBox === "block",
       sleeping: bot.isSleeping,
       mountedEntityId:
         (bot.entity as EntityWithOptionalVehicle).vehicle?.id ?? null,

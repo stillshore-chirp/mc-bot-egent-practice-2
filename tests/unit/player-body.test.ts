@@ -5725,3 +5725,47 @@ it("rechecks the actual hand after equipping food, before the use packet", async
   );
   expect(consume).not.toHaveBeenCalled();
 });
+
+it("does not treat a door at eye level as a suffocating full block", async () => {
+  const fake = makeFakeBot(),
+    body = new MineflayerPlayerBody(() => fake.bot);
+  const p = fake.bot.entity.position.offset(0, 1, 0);
+  for (const name of ["oak_door", "iron_door", "stone"]) {
+    addHomeBlock(fake, name, p, { half: "upper", open: true });
+    expect((await body.observe()).self.suffocating).toBe(name === "stone");
+  }
+});
+
+it("stops stalled supply travel after 20 seconds without movement, resetting on progress", async () => {
+  vi.useFakeTimers();
+  try {
+    const fake = makeFakeBot(),
+      body = new MineflayerPlayerBody(() => fake.bot);
+    let finish!: () => void;
+    vi.spyOn(fake.bot.pathfinder, "goto").mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const result = body.execute(
+      { kind: "move_to", position: { x: 8, y: 64, z: 0 }, range: 1 },
+      undefined,
+      false,
+      { stopOnStall: true },
+    );
+    const ended = vi.fn();
+    void result.then(ended);
+    await vi.advanceTimersByTimeAsync(14000);
+    fake.bot.entity.position.x += 1;
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    finish();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(ended).toHaveBeenCalledOnce();
+    expect((await result).status).toBe("unverified");
+  } finally {
+    vi.useRealTimers();
+  }
+});

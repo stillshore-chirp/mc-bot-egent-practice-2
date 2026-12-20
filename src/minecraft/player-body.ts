@@ -481,6 +481,7 @@ export interface FieldActionChecks {
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
+  readonly stopOnStall?: boolean;
   readonly closeDoor?: DoorClosure;
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
@@ -3023,6 +3024,16 @@ export class MineflayerPlayerBody implements PlayerBody {
           operation: active.operation.kind,
           elapsedMs: Date.now() - active.startedAtMs,
         });
+        if (
+          active.operation.kind === "move_to" &&
+          active.checks?.stopOnStall &&
+          !isAbortSignalAborted(active.controller.signal)
+        ) {
+          active.timedOut = true;
+          active.controller.abort(
+            new ActionTimeoutError(Date.now() - active.lastProgressAt),
+          );
+        }
       }
     }, stallCheckMs);
   }
