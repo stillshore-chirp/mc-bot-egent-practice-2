@@ -6,6 +6,7 @@ import type { PlayerBodyObservation as View } from "../minecraft/player-body.js"
 import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
 import { box, type RoomState } from "./model.js";
 import {
+  move,
   allocate,
   allowed,
   approach,
@@ -69,6 +70,7 @@ export interface SupplyTrace {
 }
 type Action = (Step | Trip | Recovery | Rest | Heat | Walk) & {
   trace?: SupplyTrace;
+  visitField?: boolean;
 };
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
@@ -91,6 +93,7 @@ function shortages(c: Context, v: View) {
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
   private after = 0;
+  private fieldCheck = 0;
   private prospect = new Prospect();
   private beds = new Map<string, number>();
   private failures = new Map<string, number>();
@@ -333,12 +336,7 @@ export class Provisioner {
     let localTrees: Point[] | undefined;
     const tree = () => {
       for (const p of (localTrees ??= w.trees?.() ?? [])) {
-        if (
-          range(c.position, p) > 56 ||
-          offLimits(p, zones) ||
-          unsafe(p) ||
-          w.safeApproach?.(p, "supply") === false
-        )
+        if (range(c.position, p) > 56 || offLimits(p, zones) || unsafe(p))
           continue;
         const name = w.block(p);
         if (
@@ -356,7 +354,7 @@ export class Provisioner {
             break;
           }
         }
-        if (!crown) continue;
+        if (!crown || w.safeApproach?.(p, "supply") === false) continue;
         const a = dig(p, name, "生活用の原木を採取");
         if (eligible(a)) return a;
       }
@@ -531,6 +529,50 @@ export class Provisioner {
           : (take(["bone_meal"], 3) ??
             (total("bone") ? materials("bone_meal", 1) : undefined));
         if (eligible(boost)) return choose(boost, "食料の補充", "小麦を育てる");
+      }
+      // Remember a plot the companion actually tended. Its current yield
+      // and maturity can only be used after observing the plant on site.
+      if (
+        !plots.length &&
+        now >= this.fieldCheck &&
+        c.tick < 10500 &&
+        c.health >= 14 &&
+        c.food >= 10 &&
+        !w.thunderstorm?.() &&
+        !s.locks.includes("dig") &&
+        !s.locks.includes("place") &&
+        w.safeApproach
+      ) {
+        const known = s.jobs.flatMap((j) =>
+          j.status === "done" &&
+          j.dimension === c.dimension &&
+          j.intent.kind === "farm" &&
+          j.intent.crop === "wheat"
+            ? (j.field?.plots ?? [])
+            : [],
+        );
+        for (const soil of known.sort(
+          (a, b) => range(c.position, a) - range(c.position, b),
+        )) {
+          const plant = { ...soil, y: soil.y + 1 };
+          const d = range(c.position, plant);
+          if (
+            d < 5 ||
+            d > 56 ||
+            unsafe(plant) ||
+            offLimits(soil, zones) ||
+            offLimits(plant, zones) ||
+            !w.safeApproach(plant, "supply")
+          )
+            continue;
+          const visit = move(plant, "栽培した畑へ戻って生育を確認", 2);
+          if (eligible(visit))
+            return choose(
+              { ...visit, visitField: true },
+              "食料の補充",
+              "畑の確認",
+            );
+        }
       }
     }
     if (
@@ -840,6 +882,7 @@ export class Provisioner {
     )
       return;
     this.steps++;
+    if (a.visitField) this.fieldCheck = Date.now() + 180000;
     if ("survey" in a) this.prospect.dispatched(a);
     const op = a.op;
     const before = w.context();

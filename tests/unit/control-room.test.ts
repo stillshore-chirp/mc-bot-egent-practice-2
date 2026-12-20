@@ -1735,3 +1735,46 @@ it("requires solid cover along the whole resupply corridor before discounting a 
   gaps = true;
   expect(map.safeApproach(end, "supply")).toBe(false);
 });
+
+it("uses a completed wheat plot as a destination only, with an observation and a revisit delay", async () => {
+  const { store, state, world, agent, add } = setup();
+  await add(fieldRequest);
+  const s = state(),
+    j = s.jobs[0];
+  if (!j) throw Error("missing field");
+  const soil = { ...origin, x: 39, y: 69 };
+  j.status = "done";
+  j.field = {
+    plots: [soil],
+    stage: "replant",
+    sown: [0],
+    harvested: [0],
+    baseline: 0,
+    check: 0,
+  };
+  store.writeRoom(s);
+  let clear = false;
+  const w = { ...world, foodCrops: () => [], safeApproach: () => clear };
+  const room = () => new ControlRoom(store, w, agent);
+  const next = (r = room()) => r.provision(view, () => false);
+  expect(next()?.op).toBeUndefined();
+  clear = true;
+  const r = room(),
+    visit = next(r);
+  expect(visit?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 39.5, y: 70 },
+  });
+  if (!visit) throw Error();
+  await r.supply(
+    visit,
+    async () => view,
+    () => true,
+  );
+  expect(next(r)?.op).toBeUndefined();
+  s.zones = [
+    { id: 1, a: soil, b: soil, kind: "protect", dimension: "overworld" },
+  ];
+  store.writeRoom(s);
+  expect(next()?.op).toBeUndefined();
+});
