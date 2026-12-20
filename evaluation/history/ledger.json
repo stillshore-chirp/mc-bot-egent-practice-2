@@ -1,0 +1,4314 @@
+{
+  "version": 1,
+  "start": "2026-08-24T13:16:19Z",
+  "end": "2026-12-20T13:39:28Z",
+  "cutoff": 351,
+  "total": 154,
+  "pulls": [
+    {
+      "pr": 2,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/2",
+      "sourceHash": "feb59ff7c80afc5d950523fe03ffeb0526d403396526a94a71a78120092ad6a9",
+      "references": 28,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 5,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/5",
+      "sourceHash": "236e7829a4e19f477c440c8a184e9910e46fe287489e9c1623de8b610e6e4bda",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "5.timber",
+          "environment": "normal",
+          "section": "原木の収集と帰還",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/5"
+          ],
+          "values": {
+            "gained_items": [1],
+            "held_items": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 7,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/7",
+      "sourceHash": "5ef5152c76ea4b7fd8d351e96ecf58ac4e8471a3b6b17957a9ec68648ba711de",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 9,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/9",
+      "sourceHash": "5817628bd01541e6c3000382143ad18a698ff4c66bb957d92e68c91fcd9386c9",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 11,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/11",
+      "sourceHash": "b894034e058e477cc5efa5a6ba92f59ba98e84c9027fd72605b183339f7264f5",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 15,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/15",
+      "sourceHash": "cd2a6719857c455984523b3e26e6764462b6cce95a1832b0f373f1bcb8b225f0",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "15.stop",
+          "environment": "normal",
+          "section": "停止要求後の確認時点で停止・概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/15"
+          ],
+          "values": {
+            "seconds": [0.25]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 17,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17",
+      "sourceHash": "7d25e6351ed3a327517eac0c2c69da0a6638a280f5a37e0cd7d39687f5fe8a75",
+      "references": 23,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "17.growth",
+          "environment": "isolated",
+          "section": "自然成長木の採取と回収・帰還",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 18,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/18",
+      "sourceHash": "ab6d66999bb3222300d6ab3c4577356929518ee291c64b6d26ddcdf921fb835a",
+      "references": 10,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "18.storage",
+          "environment": "isolated",
+          "section": "遠方からの帰還と収納・再照合",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/18"
+          ],
+          "values": {
+            "distance_blocks": [150],
+            "stored_items": [2],
+            "chest_delta_items": [2],
+            "held_items": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 28,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/28",
+      "sourceHash": "6dd34d7264a9ef80db3a6743685c12d3578b215e705f389caee63e9daade8f7f",
+      "references": 6,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "28.replay",
+          "environment": "normal",
+          "section": "再接続と送信上限到達中の応答",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/28"
+          ],
+          "values": {
+            "healthy_count": [4, 4]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 31,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31",
+      "sourceHash": "4486ec7c5c351d56f098f8a28cae64ca196c172957698d2839e461b3730c496b",
+      "references": 54,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "31.stop",
+          "environment": "isolated",
+          "section": "緊急停止・条件付き希望と区別・応答時間は概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31"
+          ],
+          "values": {
+            "stopped_count": [2],
+            "seconds": [0.02]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 32,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/32",
+      "sourceHash": "6ded3087c269fac1c02153bd69513f112f4ad566c7c6c8e37d722453a60ed33d",
+      "references": 12,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 34,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/34",
+      "sourceHash": "341518f04a9e863f72fb88906d1f510902350d6ae2259cf5e3495eca34f0783d",
+      "references": 23,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 36,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/36",
+      "sourceHash": "a50ae70c371715ada14c26172fc59255afa27d1e8c7d99457073fc75bcf8a748",
+      "references": 6,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 37,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/37",
+      "sourceHash": "0b712389374279d035aa81cd0645ff58ad959e6ffcf7715ce00682fc26238e0f",
+      "references": 8,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 38,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/38",
+      "sourceHash": "02ce3579dab846b65d3b5806d4803e013be37d4870d2c7cb5f1bf061ccc73593",
+      "references": 21,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "38.startup",
+          "environment": "normal",
+          "section": "統合版の参加・保護機能読み込み",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/38"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 39,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39",
+      "sourceHash": "4442d71e6f215dffc500c750b449114a358fa097dd7381e7c354a8ef6d703e5e",
+      "references": 9,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "39.expiry",
+          "environment": "isolated",
+          "section": "許可期限切れ注入時の取消",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 40,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/40",
+      "sourceHash": "8f3083c525050cfe796027b8dcac4457a1b2210ae61579f3e7d27f8288dec520",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "40.follow",
+          "environment": "isolated",
+          "section": "再追従開始と取消・移動完了未確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/40"
+          ],
+          "values": {
+            "replies_count": [4, 4]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 42,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/42",
+      "sourceHash": "b13a9a98c254b305e2380fe02bd7759768186d72dae6bea99f0969416f1e005c",
+      "references": 8,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "42.combat",
+          "environment": "isolated",
+          "section": "攻撃と退避・防具の再観測",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/42"
+          ],
+          "values": {
+            "equipped_count": [2]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 44,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/44",
+      "sourceHash": "1e73b96fe2dec5e99e8c228a3ebcbf41f6298f3858a6dc51725cc4e9ea496389",
+      "references": 10,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "44.approach",
+          "environment": "isolated",
+          "section": "先行版で接近成功・別試行で一時未達",
+          "revision": "d1f5784",
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/44",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/44#issuecomment-5780085559",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/44#issuecomment-5780274547"
+          ],
+          "values": {
+            "turns_count": [3],
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 45,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45",
+      "sourceHash": "61ce0ad5a76f41c44ddbb4c20118dcb32315c00a903172243c9417d8474db1da",
+      "references": 8,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "45.harvest",
+          "environment": "isolated",
+          "section": "種類未指定の調達・所持照合",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45"
+          ],
+          "values": {
+            "log_items": [1],
+            "iron_items": [1],
+            "copper_items": [1],
+            "coal_items": [2]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 46,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/46",
+      "sourceHash": "d8e094d3d30ea31a07664a94be22a05b41c92a748e26ac53b7af475b0eb5486a",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 47,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/47",
+      "sourceHash": "0228e5f4357cfe59789b5184632b43ca7c002e5802ccf4af035a1afa3bb9e3f5",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "47.descent",
+          "environment": "isolated",
+          "section": "安全な降下による帰還",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/47"
+          ],
+          "values": {
+            "before_blocks": [5.8],
+            "after_blocks": [1.9],
+            "min_hp": [18],
+            "after_hp": [20]
+          }
+        },
+        {
+          "key": "47.walk",
+          "environment": "isolated",
+          "section": "歩行帰還",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/47"
+          ],
+          "values": {
+            "before_blocks": [4],
+            "after_blocks": [2.1],
+            "before_hp": [20],
+            "after_hp": [20]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 48,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/48",
+      "sourceHash": "33082ec1dc64c15e6313925a2de2e48a3fac538e80eaf18f537324a4d3086d87",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "48.context",
+          "environment": "isolated",
+          "section": "建築の指示語・未着手を維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/48"
+          ],
+          "values": {
+            "turns_count": [4],
+            "new_tasks_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 49,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/49",
+      "sourceHash": "ad85494d883c11874ecec18449838602804fff6b3691792eaeb6e31f7e2ab45c",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "49.surface",
+          "environment": "isolated",
+          "section": "浮上で体力維持・閉じた水槽から陸上へは未達",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/49"
+          ],
+          "values": {
+            "surfaced_flag": [1],
+            "escaped_flag": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 51,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/51",
+      "sourceHash": "14ba238f275bf9480ec54a1f15fb80928211be4902a9a53759ce7d83cb0fcadc",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "51.planks",
+          "environment": "isolated",
+          "section": "原木から板材への加工",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/51"
+          ],
+          "values": {
+            "logs_items": [1],
+            "planks_items": [4]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 52,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/52",
+      "sourceHash": "84aff2b2417d9e8f101bb72e8d0e5d39565ca64b1b0d1e01cdeac8a76ee1ab35",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "52.recovery",
+          "environment": "isolated",
+          "section": "連続損傷時の同一原因の通知",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/52"
+          ],
+          "values": {
+            "notifications_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 54,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/54",
+      "sourceHash": "b96dfd3c3b4f19ab895f89cd8d296cb32431a59c37c3d09469dfc689dfe1f4f4",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 55,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/55",
+      "sourceHash": "7a2cb74713921c9cec84c6a24190155deab46555d7b442ba19ed65fefa5e7d01",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "55.memory",
+          "environment": "isolated",
+          "section": "希望の訂正と再起動後の保持・削除",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/55"
+          ],
+          "values": {
+            "repeated_requests_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 56,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/56",
+      "sourceHash": "e57239ee0c6ec1b7042fded611cb3c247b1ffb0d64fa3dd14d493cd379456c4f",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "56.bank",
+          "environment": "isolated",
+          "section": "通常の岸へ離水・乾燥状態維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/56"
+          ],
+          "values": {
+            "air_points": [20],
+            "health_hp": [20]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 57,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/57",
+      "sourceHash": "9c026a3480023ce5f5cd8c899586efc93a70adb923ef6326089a82a9a2e51ef8",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "57.collision",
+          "environment": "isolated",
+          "section": "同名拒否・別名での停止",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/57"
+          ],
+          "values": {
+            "replies_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 58,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/58",
+      "sourceHash": "288fba86aaca7ee1e4aa68b8f2a0712a4e7b946cc08f6a062eeec66c71c1c0e2",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "58.oxygen",
+          "environment": "isolated",
+          "section": "水中状態の主体別応答",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/58"
+          ],
+          "values": {
+            "cases_count": [3, 3],
+            "replies_per_case_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 59,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/59",
+      "sourceHash": "7617521a1a97eef663d73ee9ce30acbdc8489eb01b6ef00e7e1ef6402821fdfa",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 60,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/60",
+      "sourceHash": "40afa98a08ade2d525ad47dca02ef353a5ba5d48176afb3d5fb4b55a68e73800",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "60.retreat",
+          "environment": "isolated",
+          "section": "条件付き退避・観測理由に基づく判断",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/60"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 61,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/61",
+      "sourceHash": "cbd76b45b31b17bbd15f991911fe5a108354dceaf71f92a6d9c738d21d3185ad",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "61.house",
+          "environment": "isolated",
+          "section": "途中停止から再開した建築・サーバー照合",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/61"
+          ],
+          "values": {
+            "paused_count": [5],
+            "placed_count": [23, 23]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 62,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/62",
+      "sourceHash": "7e7f1dc85e26190baa91a2e1cbbb6cef972ca54fbd09978c85ff7075d6b213c8",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "62.helmet",
+          "environment": "isolated",
+          "section": "所持と頭装備の区別",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/62"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 64,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/64",
+      "sourceHash": "b857b1cd63465e8aaf10ff44a0c265af45a60b8e0e9bf0fdb76252a189485eef",
+      "references": 6,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "64.gather",
+          "environment": "normal",
+          "section": "作業開始後に死亡・採集完了未確認",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/64"
+          ],
+          "values": {
+            "died_flag": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 68,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/68",
+      "sourceHash": "e5ff752c97f7c770ed4d442ff6436cdd2c82863a3d0e07d31b4031edaa48fe24",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "68.equipment",
+          "environment": "isolated",
+          "section": "空き枠への装着と食事",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/68"
+          ],
+          "values": {
+            "equipped_items": [2]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 70,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/70",
+      "sourceHash": "21e780e592cf8c596e5c070fa75c3a799ad2ec48b9f6d2f50fe31026a417688e",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "70.stairs",
+          "environment": "isolated",
+          "section": "階段と木扉の往復・距離照合",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/70"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 73,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/73",
+      "sourceHash": "62f1a6ce0b33f51655e122c4231d59aadcb5cda016509e13c1afb65eb271455e",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "73.repair",
+          "environment": "isolated",
+          "section": "実推論による穴の補修・既知使用量",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/73"
+          ],
+          "values": {
+            "calls_count": [9],
+            "known_tokens": [59010],
+            "cleanup_count": [3, 3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 81,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/81",
+      "sourceHash": "410a263e9fe6c3c73e4b4235cf76b65db4bf95ed2b5cea95dbb5b4ac427d0359",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "81.meal",
+          "environment": "isolated",
+          "section": "空腹時の食事と満腹時の見送り・全体使用量未確定",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/81"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 82,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/82",
+      "sourceHash": "a04f49864236069accba868c39b6539a447d7b2125e763acf200837e089d6a56",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "82.runner",
+          "environment": "isolated",
+          "section": "進捗なしで中断・経過は概数",
+          "revision": null,
+          "status": "aborted",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/82"
+          ],
+          "values": {
+            "stalled_minutes": [13]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 84,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/84",
+      "sourceHash": "1c604d3253a0496df809e6807b5d9238fb1cfb3ecb66d5aec5c24e6b5eb19480",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 86,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/86",
+      "sourceHash": "bcf686757e77f21639aaa9d219b4493f265bd3df3b4da788245398c1f6371b4c",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "86.pending",
+          "environment": "isolated",
+          "section": "旧試行の受付済み・送信数未確定",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/86"
+          ],
+          "values": {
+            "reported_calls_count": [0],
+            "pending_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 88,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/88",
+      "sourceHash": "e8d3d7f6d47df84b8da233146cb0eba585e78c1edb2e2e08a8619d0f8c47e7e0",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "88.quota",
+          "environment": "synthetic",
+          "section": "並行呼出と受付拒否の境界・実使用量ではない",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/88"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 89,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/89",
+      "sourceHash": "e1fb320f80aa94ab48f551c06244502842e339a59e7b50715acae2d8ec405eda",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "89.damage-a",
+          "environment": "isolated",
+          "section": "被害後の判断と生存・既知使用量",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/89"
+          ],
+          "values": {
+            "calls_count": [5],
+            "known_tokens": [33807],
+            "cleanup_count": [3, 3]
+          }
+        },
+        {
+          "key": "89.damage-b",
+          "environment": "isolated",
+          "section": "被害後の再判断と生存・別試行",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/89"
+          ],
+          "values": {
+            "calls_count": [7],
+            "known_tokens": [44424],
+            "cleanup_count": [3, 3]
+          }
+        },
+        {
+          "key": "89.damage-read",
+          "environment": "isolated",
+          "section": "体力再読不一致",
+          "revision": null,
+          "status": "aborted",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/89"
+          ],
+          "values": {
+            "reported_calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 93,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/93",
+      "sourceHash": "27df22a9647f1aff3799670f24f3d630848ea83ec9957be9065310c327a9dc43",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "93.no-food",
+          "environment": "isolated",
+          "section": "空の所持品・操作後の再判断・再掲を除外",
+          "revision": "e2ec365",
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/93",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/97"
+          ],
+          "values": {
+            "calls_count": [8],
+            "input_tokens": [62966],
+            "output_tokens": [2505],
+            "known_tokens": [65471]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 94,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/94",
+      "sourceHash": "2bf1f3112e29e469c6a570d8fa03c053d9119e9b79a64e6051d4c2961cb69140",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 95,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/95",
+      "sourceHash": "7c5288b4fd3164771e49fc7741f9bdd656b76e25ba368b6db4db304f694036d0",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 97,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/97",
+      "sourceHash": "09cb27cee3726626d5bd018eed64fb4a4bc985be792f1dd4a06a9ec8aa8f8e2a",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "既存測定の再掲または観戦例・独立試行として算入しない",
+      "records": []
+    },
+    {
+      "pr": 98,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/98",
+      "sourceHash": "52d003f39f4a1bcc18fdc17fa337946c33a4db3ba0de6742a73743bc7d52b3df",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "98.probe",
+          "environment": "isolated",
+          "section": "途中失敗の検査・試行別の結果は合算不可",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/98"
+          ],
+          "values": {
+            "runs_count": [2],
+            "calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 99,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/99",
+      "sourceHash": "67066e37bb86a1b28347b1f0f1a85b8f6e7b5ee4cb7e83896ceecb8a76edc8e3",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 100,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/100",
+      "sourceHash": "8373e029a944f8f932f9e6ebb08925e4fa5913271db2ab3794ae6570f862c2c1",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 101,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/101",
+      "sourceHash": "a3cadf0c5db1be0da318f09c1d2c423d40a9173aff178f2b349f1623d0bccaa0",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "101.setup",
+          "environment": "isolated",
+          "section": "依存準備で中断・開始数の独立照合なし",
+          "revision": null,
+          "status": "aborted",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/101"
+          ],
+          "values": {
+            "reported_calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 102,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/102",
+      "sourceHash": "53bcd34c6cda01fcff07edaa678ab9ce5e3fd188f83e0f1f6186feaea02df372",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 103,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/103",
+      "sourceHash": "8d76d7bb13d89dbd1db36dffe983916343829a65c9b1ac21584b2e0e27070ad0",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "既存測定の再掲または観戦例・独立試行として算入しない",
+      "records": []
+    },
+    {
+      "pr": 104,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/104",
+      "sourceHash": "897d18250accd015873645da7549dc5675bce9701d38d96cd36e738491f01183",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "104.gather",
+          "environment": "isolated",
+          "section": "採集場所の準備不成立・依頼前",
+          "revision": null,
+          "status": "not-run",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/104"
+          ],
+          "values": {
+            "verified": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 105,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/105",
+      "sourceHash": "1cbdc250e0f14232f16fbe9afe1dd4100c708a8dff643befd0daa6139d8ac8f5",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 106,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/106",
+      "sourceHash": "e27cc9679becb337708ccdf9fa5242c5546c225c9674189648598a255dcfaeb5",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "106.compact",
+          "environment": "isolated",
+          "section": "参照証跡なし・後段未評価",
+          "revision": "10f2330",
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/106"
+          ],
+          "values": {
+            "reported_calls_count": [0]
+          }
+        },
+        {
+          "key": "106.reuse",
+          "environment": "isolated",
+          "section": "学習再利用・初回採掘後の仮説を確認できず",
+          "revision": "10f2330",
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/106"
+          ],
+          "values": {
+            "reported_calls_count": [14],
+            "known_tokens": [137640]
+          }
+        },
+        {
+          "key": "106.suite",
+          "environment": "isolated",
+          "section": "全体・使用量は下限・個別と重複",
+          "revision": "10f2330",
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/106"
+          ],
+          "values": {
+            "pass_count": [2, 16],
+            "not_selected_count": [12],
+            "reported_calls_count": [22],
+            "input_tokens": [204829],
+            "output_tokens": [6653],
+            "known_tokens": [211482]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 107,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/107",
+      "sourceHash": "445b9f41ce37f32a2d2319c7a0bd4c22afcfb6a04a7e7fcc5c28576df6bfc677",
+      "references": 4,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 108,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/108",
+      "sourceHash": "8d93828f82a7164c36bddca9dab5ef532602071917736f69e48b62b49e52e97b",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "108.budget",
+          "environment": "isolated",
+          "section": "被害応答・予算超過で中断・使用量は下限",
+          "revision": null,
+          "status": "aborted",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/108"
+          ],
+          "values": {
+            "calls_count": [25],
+            "input_tokens": [239984],
+            "output_tokens": [5930],
+            "known_tokens": [245914]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 109,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/109",
+      "sourceHash": "907397838c77fe27a355a5a948aa2459ddc743fd3ccc18a6e838e3b78e554ab6",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "109.stop",
+          "environment": "isolated",
+          "section": "移動確認前に期限切れ・停止未試験",
+          "revision": null,
+          "status": "not-run",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/109"
+          ],
+          "values": {
+            "verified": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 110,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/110",
+      "sourceHash": "a04e2c0f436552effc477cf233bca42675740093aa67eab77de41db3b4d4c7be",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "110.fixture",
+          "environment": "isolated",
+          "section": "採集場所不成立・修正前後の実行",
+          "revision": null,
+          "status": "not-run",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/110"
+          ],
+          "values": {
+            "incomplete_count": [2, 2],
+            "reported_calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 111,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/111",
+      "sourceHash": "545c1b25f5b89ac710e37e9d901a3fd09abc843e3655a30b191edd39ba3fa2be",
+      "references": 5,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/dde79bff52a8d762b24ea6586f421693644ea04c/docs/ai-player-e2e.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "111.exchange",
+          "environment": "isolated",
+          "section": "単独の技能交換・時間は概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/111"
+          ],
+          "values": {
+            "case_seconds": [107],
+            "suite_seconds": [144],
+            "reported_calls_count": [32],
+            "known_tokens": [314118]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 112,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/112",
+      "sourceHash": "f2d7c2f5a5693b1a7591ca7219c534219e034ba77abe0ac1e50d70d74a1a4e73",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "112.setup",
+          "environment": "isolated",
+          "section": "自然採集前に終了・直接使用量不明",
+          "revision": null,
+          "status": "not-run",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/112"
+          ],
+          "values": {
+            "incomplete_count": [2, 2],
+            "reported_calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 113,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/113",
+      "sourceHash": "2bbed1f01310c6f304f7d9eb1200c6849cc0818d2855dc1c32ca734b1c9fd301",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "113.latch",
+          "environment": "isolated",
+          "section": "停止後の静止・同一操作の中断記録なし",
+          "revision": "74cfdc7",
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/113"
+          ],
+          "values": {
+            "duration_ms": [8890],
+            "quiet_seconds": [8]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 114,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/114",
+      "sourceHash": "3e69d7b8c9bb63e8e86c2574bf82bbbe96c54a5526913c85cfa737c540207a51",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "114.gather",
+          "environment": "isolated",
+          "section": "オークと白樺の採集・数量照合",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/114",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/116"
+          ],
+          "values": {
+            "oak_items": [1],
+            "birch_items": [1],
+            "cleanup_count": [3, 3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 115,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/115",
+      "sourceHash": "18e2947a92786907c71772ddba5f13e3824a1e5496746b3b1c79fae7931f1b9c",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "115.door",
+          "environment": "isolated",
+          "section": "移動と扉の照合・記録された使用量",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/115"
+          ],
+          "values": {
+            "reported_calls_count": [29],
+            "known_tokens": [304770]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 116,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/116",
+      "sourceHash": "323fc4609881155d6eebb841203227df30e967c6ee359a86123d9ad0e34eda55",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "116.bread",
+          "environment": "isolated",
+          "section": "食事後の満腹段階は未確認",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/116"
+          ],
+          "values": {
+            "before_items": [1],
+            "after_items": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 117,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/117",
+      "sourceHash": "ebb864169b46fa2d4d3c9d36861fbd019f5151e876b3122e529afd37e3e1de2d",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "117.no-food",
+          "environment": "isolated",
+          "section": "食料なしの代案と再判断・既知使用量",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/117"
+          ],
+          "values": {
+            "calls_count": [11],
+            "known_tokens": [108148]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 118,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/118",
+      "sourceHash": "47b1ad87e647c3ae0511b27e10fe4a87d1a3816ae2373b45a3b513d5fcdc7a9a",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "118.death",
+          "environment": "isolated",
+          "section": "死亡記録と再探索・回収未確認",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/118"
+          ],
+          "values": {
+            "before_items": [0],
+            "after_items": [0],
+            "calls_count": [32],
+            "known_tokens": [327864]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 119,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/119",
+      "sourceHash": "0d6602c1ee039cbeca45d728117cbb44b1550681a999531dcf6e996388803920",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "119.water",
+          "environment": "isolated",
+          "section": "水中回収・乾地帰還と最終所持未確認",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/119"
+          ],
+          "values": {
+            "gain_items": [1],
+            "drops_items": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 120,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/120",
+      "sourceHash": "658f46202fb0792f0d080a91afefff74076e69357ba2e5c381bee9f8ffb08f08",
+      "references": 4,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "120.pickup",
+          "environment": "isolated",
+          "section": "視界外から再探索して対象回収",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/120"
+          ],
+          "values": {
+            "duration_seconds": [155.664],
+            "calls_count": [33],
+            "known_tokens": [353122],
+            "before_items": [0],
+            "after_items": [1]
+          }
+        },
+        {
+          "key": "120.suite",
+          "environment": "isolated",
+          "section": "全体・使用量不完全・対象回収を含む",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/120"
+          ],
+          "values": {
+            "duration_seconds": [235.189],
+            "calls_count": [42],
+            "known_tokens": [436953]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 122,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/122",
+      "sourceHash": "59b8ae0494de4a15f3d564910cafd05ca70584625df413fc9d37924519d04eff",
+      "references": 3,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 125,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/125",
+      "sourceHash": "6fded6c897dae65848b1354b3c231c9ded5697b3130de07d45e2dad70dfdb517",
+      "references": 2,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "依存関係と互換性の検査・動作測定なし",
+      "records": []
+    },
+    {
+      "pr": 127,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/127",
+      "sourceHash": "6f21a04f0cd912fefe73b90d56897983f56e043734cca3b67e4815c82b8bc55d",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "127.migrate",
+          "environment": "normal",
+          "section": "既存ワールドの移行・ファイル一致",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/127"
+          ],
+          "values": {
+            "files_count": [238]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 129,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/129",
+      "sourceHash": "3a3fc840926742eb5618610d5709d7adcc0e0893799ed24257977614f5f250ec",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 131,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/131",
+      "sourceHash": "f362b5633e4ddea8fb26420b9a00d0234119e97891a6bd09944fd7a1851b9ad4",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "131.combat",
+          "environment": "normal",
+          "section": "連続死亡対応・観測時間は概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/131"
+          ],
+          "values": {
+            "duration_seconds": [294],
+            "hits_count": [21]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 132,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/132",
+      "sourceHash": "bb0d5c8055a45bcaa02d56207f9e77f59d7ce744cf85db7d479962874419083b",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "132.visibility",
+          "environment": "normal",
+          "section": "通常クライアントの敵受信・逃走未確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/132"
+          ],
+          "values": {
+            "checks_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 133,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/133",
+      "sourceHash": "331ee1b6d0cc94e80b4c28aef8bdf5790a662c13a4465a032148b4477038dc8c",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "133.move",
+          "environment": "synthetic",
+          "section": "先行入力・状態変化時に解除",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/133"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 134,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/134",
+      "sourceHash": "48bdfd2738e65ba25d8105ad0e21f23429c976d20094ee5fc95558669a3065d0",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "134.explain",
+          "environment": "isolated",
+          "section": "空の記憶からの状態説明",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/134"
+          ],
+          "values": {
+            "calls_count": [6],
+            "replies_count": [6],
+            "duration_seconds": [46.149]
+          }
+        },
+        {
+          "key": "134.pickup",
+          "environment": "isolated",
+          "section": "道具回収・所持数照合",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/134"
+          ],
+          "values": {
+            "calls_count": [6],
+            "duration_seconds": [45.347],
+            "before_items": [0],
+            "after_items": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 136,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/136",
+      "sourceHash": "a60fb731df02ac21052c3ad8c5d12ae188a0c5c61e4f4470621278e9ef4fd8f1",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 138,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/138",
+      "sourceHash": "4a9e5ac888c18064cc2ea9a563b749201ec6f01f3956eba0d3eb12a03d8ed7f9",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "138.crowd",
+          "environment": "isolated",
+          "section": "固定敵の観測と詳細化",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/138"
+          ],
+          "values": {
+            "server_count": [100],
+            "body_count": [100],
+            "detail_count": [16]
+          }
+        },
+        {
+          "key": "138.retreat",
+          "environment": "isolated",
+          "section": "固定敵から離れる・同一生存区間",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/138"
+          ],
+          "values": {
+            "enemies_count": [4],
+            "before_blocks": [8],
+            "after_blocks": [10],
+            "before_hp": [20],
+            "after_hp": [20],
+            "calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 140,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/140",
+      "sourceHash": "d5b3d8a69a140fd01f9de04be739be6dc6d61789192da107d21a37c7119f6d79",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "140.consume",
+          "environment": "isolated",
+          "section": "採掘失敗後のパン回収と食事",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/140"
+          ],
+          "values": {
+            "before_food": [8],
+            "after_food": [13],
+            "health_hp": [20]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 142,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/142",
+      "sourceHash": "3a94bef882b93cc566feca9101f04ddbea8599c5848b14d8ac6b33e0ef327ec0",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 144,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/144",
+      "sourceHash": "2a55c5f5cec1c08404508307e6a64baab66fb6bfc198122920ee34f2ad72a7db",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "144.plan",
+          "environment": "isolated",
+          "section": "空箱確認と装備・所要時間は概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/144"
+          ],
+          "values": {
+            "duration_minutes": [6],
+            "sent_count": [60],
+            "replies_count": [57],
+            "successful_count": [17, 20],
+            "failed_count": [3, 20]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 146,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/146",
+      "sourceHash": "96b5c62dcf579f82193af4183787521ca60f8a812b3b415a993d11042d943059",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "146.equip",
+          "environment": "normal",
+          "section": "約八分・成功応答の使用量のみ・取得装備未確認",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/146"
+          ],
+          "values": {
+            "duration_minutes": [8],
+            "requests_count": [38],
+            "input_tokens": [1436621],
+            "output_tokens": [32494],
+            "verified_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 148,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/148",
+      "sourceHash": "e78acbd2d3ffff393f802f907c4a6f6408fd6a6597a6b86e4fd37b369372816d",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "148.provider",
+          "environment": "synthetic",
+          "section": "同一の模擬移動・開封・取得・装備・結果反映",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/148"
+          ],
+          "values": {
+            "before_calls": [5],
+            "after_calls": [3],
+            "before_chars": [163399],
+            "after_chars": [88994],
+            "final_state_flag": [1]
+          },
+          "protocol": "stub-sequence"
+        },
+        {
+          "key": "148.state",
+          "environment": "synthetic",
+          "section": "保存した目標部分・未完了項目を維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/148"
+          ],
+          "values": {
+            "before_chars": [28063],
+            "after_chars": [20039],
+            "active_count": [60]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 150,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/150",
+      "sourceHash": "9521e8aa53c34f8f0f4d33ae230aea30d9f283bd2a917b45c72c325b8665bd44",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "150.agent",
+          "environment": "synthetic",
+          "section": "合成場面の実推論・全作業分ではない",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/150"
+          ],
+          "values": {
+            "calls_count": [2]
+          }
+        },
+        {
+          "key": "150.look",
+          "environment": "normal",
+          "section": "参加後の見回し・身体操作のみ",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/150"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 156,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/156",
+      "sourceHash": "dc2c101506f0ffc523f6820a9083c7bbaaefdf0ae04d097ea0bf2aef22d94ad6",
+      "references": 2,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 158,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/158",
+      "sourceHash": "d3edcedb5fafaa3c004323143363dc03d3ce4face671865f293c034381dbd65b",
+      "references": 5,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 160,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/160",
+      "sourceHash": "7dc9d1630e0d173ac684c4ec7a6893cf74c5dc5a22ccedadd2529121da74264f",
+      "references": 2,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 161,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/161",
+      "sourceHash": "c6eab62ea6687f1d1739b4f1510886b47d3400904ba1bf8533f604f1347d9ebc",
+      "references": 2,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 166,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/166",
+      "sourceHash": "14547f6b387e2cc8d0dc2277140a2d23e92a9fb909851fb9433636cc29720150",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "166.armor",
+          "environment": "isolated",
+          "section": "回収・胴装備を独立照合",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/166"
+          ],
+          "values": {
+            "additional_calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 168,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/168",
+      "sourceHash": "9b73e6f69a3a414584caed84fa254beee68197a296e8f8d6506cf9ac42bab873",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "168.intent",
+          "environment": "synthetic",
+          "section": "合成入力と模擬身体・停止中断",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/168"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 172,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/172",
+      "sourceHash": "708e48b5fee6501ffcecda100238e1cb5e7e5c3b095e11451c34f064f3134d07",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "172.context",
+          "environment": "synthetic",
+          "section": "短期履歴と現在発言の分離",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/172"
+          ],
+          "values": {
+            "stored_count": [24],
+            "history_count": [23],
+            "current_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 174,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/174",
+      "sourceHash": "f90a0d352d997cb55c80da8a65eb89a2fd4b17540eb5ad5909122a451478d79d",
+      "references": 2,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "174.setup",
+          "environment": "isolated",
+          "section": "準備不成立で操作未実施・後片付け確認",
+          "revision": null,
+          "status": "not-run",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/174"
+          ],
+          "values": {
+            "cases_count": [2],
+            "actions_count": [0],
+            "calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 175,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/175",
+      "sourceHash": "4f2da99daef21c077019ed07579ba0aad746a6cc5c0d063c18584697b30d62cb",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "175.bank",
+          "environment": "isolated",
+          "section": "離水後の状態維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/175"
+          ],
+          "values": {
+            "seconds": [10],
+            "samples_count": [9],
+            "oxygen_points": [20],
+            "damage_count": [0],
+            "calls_count": [0],
+            "cleanup_count": [10, 10]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 177,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/177",
+      "sourceHash": "2868f49c833c130a2496ccda1d38c355593768eafdeabd3136e570981849af46",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "177.attack",
+          "environment": "isolated",
+          "section": "選択品と対象体力の減少",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/177"
+          ],
+          "values": {
+            "calls_count": [0],
+            "cleanup_count": [14, 14]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 178,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/178",
+      "sourceHash": "b53e40fbfa13293b15158cb226c3790e466c933c454afc564f9a01d41b1074ad",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
+      "records": []
+    },
+    {
+      "pr": 179,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/179",
+      "sourceHash": "999609950baef45d5800e57006b9e395e2ce965f0a3487b620d22b6ef96423b6",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "179.dialogue",
+          "environment": "synthetic",
+          "section": "合成入力の会話評価・外部採点",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/179"
+          ],
+          "values": {
+            "schema_count": [3, 3],
+            "consistency_count": [9, 9]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 180,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/180",
+      "sourceHash": "7c1f53c2e735f23f53ec5ff0f70e2da652de1ebd00d4205f5b6245de3fdc1287",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "180.bed",
+          "environment": "isolated",
+          "section": "視界外の保存記憶から到着を再観測",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/180"
+          ],
+          "values": {
+            "moved_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 181,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/181",
+      "sourceHash": "0fbe67d1c2a4410a112c5bd2ee36027c4547d7ab3e9ba192d3bb75300961ed83",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "181.food",
+          "environment": "isolated",
+          "section": "食料取得・再空腹からの回復",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/181"
+          ],
+          "values": {
+            "before_food": [14],
+            "after_food": [20]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 182,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/182",
+      "sourceHash": "513a3d35ba62058e41240b06d899217a7c183bbc49dd94fe71352583de8fb52f",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "182.follow",
+          "environment": "isolated",
+          "section": "追従停止と再開・位置の再計算不可",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/182"
+          ],
+          "values": {
+            "calls_count": [0],
+            "cleanup_count": [13, 13],
+            "log_errors_count": [4]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 183,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/183",
+      "sourceHash": "a36c6e9f5dd0126456326f5e88c58696e6b0cd5e1b2805cf4da304ead29b97be",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "183.reply",
+          "environment": "isolated",
+          "section": "初回は受信時刻比較で中断・再試験終了処理",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/183"
+          ],
+          "values": {
+            "cleanup_count": [13, 13]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 187,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/187",
+      "sourceHash": "b3059e0bcdaeb26630c7807c54f6e3eaf4644eb77088cde02fd83e7fc1e6985d",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "187.pickup",
+          "environment": "isolated",
+          "section": "質問後に元の回収を継続",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/187"
+          ],
+          "values": {
+            "before_items": [0],
+            "after_items": [1],
+            "drops_before_items": [1],
+            "drops_after_items": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 195,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/195",
+      "sourceHash": "faf0c267e7d739afa24e9b25bec37ed33f80753161ce22e77a25c8d8300d30a4",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "195.chest",
+          "environment": "isolated",
+          "section": "取得と装着・他装備維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/195"
+          ],
+          "values": {
+            "taken_items": [1],
+            "calls_count": [0],
+            "cleanup_count": [13, 13]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 196,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/196",
+      "sourceHash": "4aa6f903491c6c8fdc9c8429926d9db06af08b454426db51f8bdefba486d975e",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "196.stop",
+          "environment": "isolated",
+          "section": "停止区間の最終所持照合・初期時系列不明",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/196"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 197,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/197",
+      "sourceHash": "9f832a8c961829e5df9503a9898ff0e6cee399fe739cc804b302a1b259afbc5b",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "197.surface",
+          "environment": "isolated",
+          "section": "固定判断・取得中断と離水・停止後",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/197"
+          ],
+          "values": {
+            "quiet_seconds": [10]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 198,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/198",
+      "sourceHash": "1f24ad23ebef9ddd93c6bef63be84dc045ffa179dfcb2bbebaf8887b82151b16",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "198.pause",
+          "environment": "isolated",
+          "section": "停止中無応答・再開を別接続で確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/198"
+          ],
+          "values": {
+            "quiet_seconds": [10],
+            "cleanup_count": [13, 13]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 199,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/199",
+      "sourceHash": "90906d2a420c55f7e9c9e57af114e4191b83798a42aae2522846e1fe6a498a53",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "199.plan",
+          "environment": "isolated",
+          "section": "固定判断で計画後に開始・再開",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/199"
+          ],
+          "values": {
+            "first_actions_count": [2],
+            "calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 200,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/200",
+      "sourceHash": "0063f73db437fe6d4b1696bfb8d8231e881ffdab5f81dbf3ee856a384c0d26ca",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "200.journal",
+          "environment": "isolated",
+          "section": "移動記録の再読・終了時の別工程あり",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/200"
+          ],
+          "values": {
+            "target_rows_count": [1, 2],
+            "calls_count": [0],
+            "quiet_seconds": [10]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 201,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/201",
+      "sourceHash": "d6c2dbca32e253e9ecfc599733285eb04d51b2942d60220f4dc508ff76bece99",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "201.recall",
+          "environment": "isolated",
+          "section": "保存した目的を再利用・停止再開後の重複確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/201"
+          ],
+          "values": {
+            "quiet_seconds": [10],
+            "resent_count": [0],
+            "calls_count": [0],
+            "cleanup_count": [13, 13]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 202,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/202",
+      "sourceHash": "4e4ebd6f4ce6d025659f6e8ccad2eedcbaaa9c219cc235bbe9e2f31631d29b68",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "202.recall",
+          "environment": "isolated",
+          "section": "停止中抑止と記憶を使った回答の再開",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/202"
+          ],
+          "values": {
+            "quiet_seconds": [10],
+            "cleanup_count": [13, 13]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 203,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/203",
+      "sourceHash": "420cb217ddd08794c390df086684bd6c79f5c29d67774f34aa1ba3e9c41d1141",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "203.doors",
+          "environment": "isolated",
+          "section": "平床一室の記憶・入退室と停止",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/203"
+          ],
+          "values": {
+            "passed_count": [15, 15]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 205,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/205",
+      "sourceHash": "2f0068c9cdfeb04e5c4153c07dcdbd48971b9f721385d66921b9592b10bbf356",
+      "references": 3,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "依存関係と互換性の検査・動作測定なし",
+      "records": []
+    },
+    {
+      "pr": 207,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/207",
+      "sourceHash": "5d41597be83606a742da5a780eac8f6bebdd27f7dbe8d8195afb7152fe5b90e0",
+      "references": 4,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/d41685b011e77a604ed50667dec4a59b841ecea3/docs/ai-player-e2e.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/d41685b011e77a604ed50667dec4a59b841ecea3/docs/autonomous-player.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/d41685b011e77a604ed50667dec4a59b841ecea3/docs/operations.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "207.birch",
+          "environment": "isolated",
+          "section": "シラカバ・反対側に資源配置",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/207"
+          ],
+          "values": {
+            "operations_count": [33],
+            "fixed_count": [9],
+            "pick_items": [1],
+            "calls_count": [0]
+          }
+        },
+        {
+          "key": "207.oak",
+          "environment": "isolated",
+          "section": "オーク・途中停止と再起動後に再開",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/207"
+          ],
+          "values": {
+            "operations_count": [35],
+            "fixed_count": [9],
+            "pick_items": [1],
+            "calls_count": [0]
+          }
+        },
+        {
+          "key": "207.smoke",
+          "environment": "isolated",
+          "section": "移動・回収・製作",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/207"
+          ],
+          "values": {
+            "operations_count": [3],
+            "calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 209,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/209",
+      "sourceHash": "c91c9f1642d305aaa1ead816711259f159f931387e0b619e40884c2a82b58791",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/7f5d3a308e5169e4c1f83f6401141a97378400af/docs/operations.md"
+      ],
+      "decision": "excluded",
+      "reason": "依存関係と互換性の検査・動作測定なし",
+      "records": []
+    },
+    {
+      "pr": 211,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211",
+      "sourceHash": "9a0dfe06da64a247f6075936e9cf6f7730f055d5e7c017ee2948abcec9284cdc",
+      "references": 3,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/c28729802bac3327973141829a6af711521cd8c5/docs/memory.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/c28729802bac3327973141829a6af711521cd8c5/docs/testing.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "211.absent",
+          "environment": "synthetic",
+          "section": "記憶検索・該当なし",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [3.944],
+            "after_median_ms": [2.784],
+            "before_p95_ms": [8.853],
+            "after_p95_ms": [2.929]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.close",
+          "environment": "synthetic",
+          "section": "近距離観測",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [0.464],
+            "after_median_ms": [0.487],
+            "before_p95_ms": [0.56],
+            "after_p95_ms": [0.584]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.common",
+          "environment": "synthetic",
+          "section": "記憶検索・頻出語",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [12.578],
+            "after_median_ms": [7.1],
+            "before_p95_ms": [17.375],
+            "after_p95_ms": [9.323]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.empty",
+          "environment": "synthetic",
+          "section": "記憶検索・語句なし",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [2.549],
+            "after_median_ms": [0.141],
+            "before_p95_ms": [4.983],
+            "after_p95_ms": [0.165]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.file",
+          "environment": "synthetic",
+          "section": "ファイル上の合成記憶・統計量の指定なし",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "records_count": [50000],
+            "before_insert_ms": [103.276],
+            "after_insert_ms": [3.475],
+            "before_latest_ms": [15.48],
+            "after_latest_ms": [0.07],
+            "before_common_ms": [87.597],
+            "after_common_ms": [50.456],
+            "before_open_ms": [1.43],
+            "after_open_ms": [20.85],
+            "added_kib": [124]
+          },
+          "protocol": "file-db"
+        },
+        {
+          "key": "211.insert",
+          "environment": "synthetic",
+          "section": "新規記憶の一括保存",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [5.931],
+            "after_median_ms": [0.606],
+            "before_p95_ms": [6.18],
+            "after_p95_ms": [0.655]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.journal",
+          "environment": "synthetic",
+          "section": "履歴の追記",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [0.074],
+            "after_median_ms": [0.073],
+            "before_p95_ms": [0.084],
+            "after_p95_ms": [0.079]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.latest",
+          "environment": "synthetic",
+          "section": "直近の観測記憶",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [0.683],
+            "after_median_ms": [0.039],
+            "before_p95_ms": [0.72],
+            "after_p95_ms": [0.051]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.logs",
+          "environment": "synthetic",
+          "section": "原木探索",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [13.745],
+            "after_median_ms": [0.353],
+            "before_p95_ms": [14.054],
+            "after_p95_ms": [0.403]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.memory",
+          "environment": "synthetic",
+          "section": "合成地形・メモリ上の記憶",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "chunks_count": [49],
+            "records_count": [5000],
+            "pairs_count": [3],
+            "before_reads_count": [549760],
+            "after_reads_count": [896],
+            "sight_count": [71],
+            "visible_count": [61],
+            "blocks_count": [10],
+            "candidates_count": [9]
+          },
+          "protocol": "equivalence"
+        },
+        {
+          "key": "211.observation",
+          "environment": "synthetic",
+          "section": "通常観測",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [85.739],
+            "after_median_ms": [0.819],
+            "before_p95_ms": [87.721],
+            "after_p95_ms": [1.074]
+          },
+          "protocol": "paired-memory"
+        },
+        {
+          "key": "211.parity",
+          "environment": "synthetic",
+          "section": "探索・観測と記憶の一致・追加比較は別条件",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "observation_count": [148],
+            "recall_count": [114],
+            "file_count": [140]
+          },
+          "protocol": "equivalence"
+        },
+        {
+          "key": "211.snapshot",
+          "environment": "synthetic",
+          "section": "状態取得",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/211"
+          ],
+          "values": {
+            "before_median_ms": [0.006],
+            "after_median_ms": [0.006],
+            "before_p95_ms": [0.009],
+            "after_p95_ms": [0.009]
+          },
+          "protocol": "paired-memory"
+        }
+      ]
+    },
+    {
+      "pr": 213,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/213",
+      "sourceHash": "c6a53d78ad135f815da9c3122c13b8ef198a9547fd3eb1064ffe2fb3d65d3fb5",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "213.chest",
+          "environment": "isolated",
+          "section": "パン移送と再照合・土は維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/213"
+          ],
+          "values": {
+            "chest_before_items": [7],
+            "chest_after_items": [4],
+            "before_items": [0],
+            "after_items": [3],
+            "dirt_items": [4]
+          }
+        },
+        {
+          "key": "213.water",
+          "environment": "isolated",
+          "section": "変換経由・水槽と池の停止前・各条件",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/213"
+          ],
+          "values": {
+            "seconds": [12],
+            "samples_count": [30],
+            "air_points": [300],
+            "health_hp": [20]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 215,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/215",
+      "sourceHash": "d44f85c3035e0ba2667af4915e95696ac88b4b90b03ae67311383fe507b09792",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "215.barrier",
+          "environment": "isolated",
+          "section": "隔壁越し・録画なしの進捗間隔",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/215"
+          ],
+          "values": {
+            "max_seconds": [51.7],
+            "unverified_count": [1]
+          }
+        },
+        {
+          "key": "215.contact",
+          "environment": "isolated",
+          "section": "通常体力の敵・作業未達",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/215"
+          ],
+          "values": {
+            "damage_count": [9],
+            "response_count": [8],
+            "deaths_count": [1],
+            "kills_count": [0]
+          }
+        },
+        {
+          "key": "215.suite",
+          "environment": "isolated",
+          "section": "録画ありとなし・後始末の確認",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/215"
+          ],
+          "values": {
+            "cleanup_count": [8, 8]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 217,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/217",
+      "sourceHash": "c03ee51c92e97b569cbbc971b43232931e7e1625c84cc3d1e54b9ed4b5b828bc",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/60c9fc4bc17d406b7d6d8d3ee399e857ab84a22c/docs/ai-player-e2e.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "217.night",
+          "environment": "isolated",
+          "section": "夜間探索・通過後に未帰還",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/217",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
+          ],
+          "values": {
+            "max_blocks": [23.83]
+          }
+        },
+        {
+          "key": "217.routes",
+          "environment": "isolated",
+          "section": "連続作業・観測判定調整後に条件別再試験・後段未評価",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/217"
+          ],
+          "values": {
+            "complete_count": [6, 14],
+            "unmet_count": [8, 14],
+            "before_task_count": [1, 14],
+            "exit_count": [6, 14],
+            "after_exit_count": [1, 14]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 219,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219",
+      "sourceHash": "841ec46431aa38ea378a7ac61c3c5432b394f97c07d61694aa40f0c22c7b63e1",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/635f6a304f91c652ec42973c6160acded8730def/docs/ai-player-e2e.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "219.blocked",
+          "environment": "isolated",
+          "section": "完全閉塞・未帰還",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
+          ],
+          "values": {
+            "failed_moves_count": [3],
+            "damage_count": [0],
+            "deaths_count": [0]
+          }
+        },
+        {
+          "key": "219.night",
+          "environment": "isolated",
+          "section": "従来の夜間往復・再試験で帰還",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
+          ],
+          "values": {
+            "max_blocks": [29.83]
+          },
+          "retestOf": "217.night"
+        },
+        {
+          "key": "219.terrain",
+          "environment": "isolated",
+          "section": "地下再試験を含む新規条件・完全閉塞で保留",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
+          ],
+          "values": {
+            "returned_count": [8, 9]
+          }
+        },
+        {
+          "key": "219.water",
+          "environment": "isolated",
+          "section": "浸水後の帰還",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
+          ],
+          "values": {
+            "min_air_points": [295],
+            "final_air_points": [300]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 221,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/221",
+      "sourceHash": "856cd142682a999f6e18190d56d63a573a55bf1990d4a24c7250c34ca85e9c85",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "221.dig",
+          "environment": "isolated",
+          "section": "掘削して帰還した抜粋",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/221"
+          ],
+          "values": {
+            "return_seconds": [43.547],
+            "dig_seconds": [30.168],
+            "other_seconds": [13.379],
+            "digs_count": [4]
+          }
+        },
+        {
+          "key": "221.suite",
+          "environment": "isolated",
+          "section": "屋内・扉・地形の全条件・接触修正後の三条件再試験を含む",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/221"
+          ],
+          "values": {
+            "passed_count": [27, 27],
+            "indoor_count": [4, 4],
+            "routes_count": [14, 14],
+            "terrain_count": [9, 9],
+            "rerun_count": [3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 223,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/223",
+      "sourceHash": "5d64f84615f1c66a1689ac1c4d30f56f432a6985895ee1cb10859df76e19f99a",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "既存測定の再掲または観戦例・独立試行として算入しない",
+      "records": []
+    },
+    {
+      "pr": 225,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/225",
+      "sourceHash": "636066fdfe3307499e1bbebe1878df436c8d5568c067d10c8304d7748aafc2f9",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/3501005e2ec85c339a175aff1c261ff16658a396/docs/ai-player-e2e.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "225.threats",
+          "environment": "isolated",
+          "section": "隔離サバイバル・遠距離を別途再確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/225"
+          ],
+          "values": {
+            "passed_count": [11, 11],
+            "deaths_count": [0],
+            "calls_count": [0],
+            "ranged_count": [3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 227,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/227",
+      "sourceHash": "a519e7d7945c39c6b2a540ca5a0e6400934cab4b3d28d0864cf98e1be2374a71",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "227.shield",
+          "environment": "isolated",
+          "section": "盾で防御して討伐",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/227"
+          ],
+          "values": {
+            "skeleton_count": [1],
+            "stray_count": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 229,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/229",
+      "sourceHash": "f898d9287a47753c4eb6f5e5fa48be79dd03bb1a3ef6af7186dc965f1e5c0dc6",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/481a72d88eb94af12eda8968f9914246d9793d2a/docs/ai-player-e2e.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "229.final",
+          "environment": "isolated",
+          "section": "最終検証・移動・自然斜面と再現区間",
+          "revision": "166b8cc7",
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/229"
+          ],
+          "values": {
+            "natural_rounds": [2],
+            "replica_rounds": [56],
+            "legs_count": [116, 116],
+            "median_seconds": [8.7],
+            "max_seconds": [12.35],
+            "max_start_seconds": [0.43],
+            "max_stop_seconds": [0.647],
+            "max_ratio": [1.2],
+            "max_backtrack_blocks": [0.24],
+            "positions_count": [11005],
+            "frames_count": [21208],
+            "decoded_count": [58],
+            "calls_count": [0],
+            "deaths_count": [0],
+            "cleanup_count": [9]
+          },
+          "protocol": "amp-final"
+        },
+        {
+          "key": "229.magma",
+          "environment": "isolated",
+          "section": "修正後の観戦記録・深海の再現区間・映像用の別記録",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/229"
+          ],
+          "values": {
+            "out_seconds": [8.83],
+            "back_seconds": [8.87],
+            "max_stop_seconds": [0.31],
+            "speed_ratio": [4]
+          }
+        },
+        {
+          "key": "229.slope",
+          "environment": "isolated",
+          "section": "先行試験・自然斜面・修正前",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/229"
+          ],
+          "values": {
+            "rise_blocks": [17],
+            "out_seconds": [12.37],
+            "back_seconds": [11.36]
+          }
+        },
+        {
+          "key": "229.snow",
+          "environment": "isolated",
+          "section": "先行試験・雪のタイガ・修正前",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/229"
+          ],
+          "values": {
+            "out_seconds": [8.63],
+            "back_seconds": [8.88]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 231,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/231",
+      "sourceHash": "d223e9f515dd0ea90ec4d7d81f111d5f2a12209add39c476e583c3587348cef9",
+      "references": 3,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/f935b597cf2dbc979942e5ff4177365562d443c1/docs/ai-player-e2e.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/f935b597cf2dbc979942e5ff4177365562d443c1/docs/dashboard.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "231.construction",
+          "environment": "isolated",
+          "section": "調達と補修・門",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/231"
+          ],
+          "values": {
+            "floor_count": [2],
+            "repairs_count": [1],
+            "planks_count": [7],
+            "openings_count": [2]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 234,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/234",
+      "sourceHash": "e82b6541ad8be9c1c16259d390c061a9112e522046345f54f82afc4f2e782d36",
+      "references": 3,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/b25b3f3d23fffb5fab292b9b7edd124c9d34cd0d/docs/ai-player-e2e.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/b25b3f3d23fffb5fab292b9b7edd124c9d34cd0d/docs/dashboard.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "234.construction",
+          "environment": "isolated",
+          "section": "調達と門・再開後の施工",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/234"
+          ],
+          "values": {
+            "floor_count": [2],
+            "repairs_count": [1],
+            "planks_count": [7],
+            "openings_count": [2],
+            "resumed_count": [3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 236,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/236",
+      "sourceHash": "af0fd09ac08c3131ea03a07d19a3df3f45bef389ba5895d01593a2a19217d262",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "236.construction",
+          "environment": "isolated",
+          "section": "管理画面の静止画と照合・同試行の再掲有無不明",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/236"
+          ],
+          "values": {
+            "floor_count": [2],
+            "planks_count": [7],
+            "openings_count": [2]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 238,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/238",
+      "sourceHash": "a90913b00a202a395fbc51278273121692d4016838b770e7a906348dd27afc50",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "238.construction",
+          "environment": "isolated",
+          "section": "停止・再開後の施工",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/238"
+          ],
+          "values": {
+            "openings_count": [2],
+            "resumed_count": [3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 240,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/240",
+      "sourceHash": "ce14d3bb55cd62bf8ccf30a2ceed2198f2102927bbc91c4e8fe338da80435a80",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "240.construction",
+          "environment": "isolated",
+          "section": "寸法調整後の門と再開後の施工",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/240"
+          ],
+          "values": {
+            "planks_count": [7],
+            "openings_count": [2],
+            "resumed_count": [3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 242,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/242",
+      "sourceHash": "28ae424b2d69b3cc4ccef1e6c30433d5dccda35b9abf1046497fc2800016452a",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "242.construction",
+          "environment": "isolated",
+          "section": "再実行・停止と再開後に施工",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/242"
+          ],
+          "values": {
+            "resumed_count": [3]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 244,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/244",
+      "sourceHash": "028243fa3f91cf926f048ae243f30bedf1f00b9f983df08ecb229f35c63f89eb",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "244.construction",
+          "environment": "isolated",
+          "section": "施工と補修・門",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/244"
+          ],
+          "values": {
+            "floor_count": [2],
+            "planks_count": [7],
+            "openings_count": [2],
+            "browser_errors_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 246,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/246",
+      "sourceHash": "fb2cf9e02e0926a778d6c0ce2944f2129e2d3547bf3733ed386634e8891e03fa",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "246.doors",
+          "environment": "isolated",
+          "section": "木扉とゲート・鉄扉は維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/246"
+          ],
+          "values": {
+            "passed_count": [2, 2]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 248,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/248",
+      "sourceHash": "25b1da3fbf9e407b7f2f94a8ef3f1ccc4bf78b0f65b40be0f4429bb3b82c2713",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "248.eyes-large",
+          "environment": "synthetic",
+          "section": "一人称・読戻し",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/248"
+          ],
+          "values": {
+            "actors_count": [160],
+            "before_median_ms": [1.1],
+            "after_median_ms": [1.0],
+            "samples_count": [9]
+          }
+        },
+        {
+          "key": "248.eyes-small",
+          "environment": "synthetic",
+          "section": "一人称・読戻し",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/248"
+          ],
+          "values": {
+            "actors_count": [12],
+            "before_median_ms": [0.3],
+            "after_median_ms": [0.3],
+            "samples_count": [9]
+          }
+        },
+        {
+          "key": "248.free-large",
+          "environment": "synthetic",
+          "section": "自由・読戻し",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/248"
+          ],
+          "values": {
+            "actors_count": [160],
+            "before_median_ms": [1.3],
+            "after_median_ms": [1.0],
+            "samples_count": [9]
+          }
+        },
+        {
+          "key": "248.free-small",
+          "environment": "synthetic",
+          "section": "自由・読戻し",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/248"
+          ],
+          "values": {
+            "actors_count": [12],
+            "before_median_ms": [0.6],
+            "after_median_ms": [0.9],
+            "samples_count": [9]
+          }
+        },
+        {
+          "key": "248.map-large",
+          "environment": "synthetic",
+          "section": "俯瞰・読戻し",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/248"
+          ],
+          "values": {
+            "actors_count": [160],
+            "before_median_ms": [1.1],
+            "after_median_ms": [0.6],
+            "samples_count": [9]
+          }
+        },
+        {
+          "key": "248.map-small",
+          "environment": "synthetic",
+          "section": "俯瞰・読戻し",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/248"
+          ],
+          "values": {
+            "actors_count": [12],
+            "before_median_ms": [0.6],
+            "after_median_ms": [0.5],
+            "samples_count": [9]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 250,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/250",
+      "sourceHash": "854418fcb302316e58bddd3bfb6f9d48a644869dd9e79faf94e5f2426176b5f5",
+      "references": 3,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/b8d15b167f009c07cd68520cb597a24503b394bf/docs/assets/review.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/b8d15b167f009c07cd68520cb597a24503b394bf/docs/assets/rights.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "250.visual",
+          "environment": "synthetic",
+          "section": "合成場面・最大の描画時間中央値・毎秒枚数は概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/250"
+          ],
+          "values": {
+            "scenes_count": [14],
+            "before_gpu_ms": [0.256],
+            "after_gpu_ms": [0.256],
+            "frames_fps": [61]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 252,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/252",
+      "sourceHash": "ad4ee0b1b99d6da2f3be1b33c640f6a7288ff81a05261fa7a5c10dd7c9f353d7",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/059a00017df39105b79c028cf49202ec0733834b/docs/assets/review.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "252.doors",
+          "environment": "isolated",
+          "section": "木扉とゲートの閉鎖・鉄扉は維持",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/252"
+          ],
+          "values": {
+            "doors_count": [2]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 255,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/255",
+      "sourceHash": "ef99d977113e70ab5556eb6ca1953758c5c51dd317d2edd496a45e78fb26c35f",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/178aaa512f4a330ecdb81a034d8f4442bb3efa25/docs/assets/review.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "255.geometry",
+          "environment": "synthetic",
+          "section": "五幅で配置の一致",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/255"
+          ],
+          "values": {
+            "rectangles_count": [2319]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 257,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/257",
+      "sourceHash": "6ebffbe250b9a1d2b48262d9fc2c75b04cb866d3e3b999066dd7d71ed8faedb4",
+      "references": 4,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/67fff9b37984aa7940e373708762ed84ce72a192/docs/assets/review.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/67fff9b37984aa7940e373708762ed84ce72a192/docs/assets/rights.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/67fff9b37984aa7940e373708762ed84ce72a192/docs/dashboard.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "257.labels",
+          "environment": "synthetic",
+          "section": "同じ配置で可視対象の切替",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/257"
+          ],
+          "values": {
+            "actors_count": [5]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 261,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/261",
+      "sourceHash": "33e6e3e2559c27a3e4d1d5449457dc08340ef58190b8be41544d7dca9328a131",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "261.farm",
+          "environment": "normal",
+          "section": "採取と農具製作後に播種・長期収量は未確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/261"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        },
+        {
+          "key": "261.rest",
+          "environment": "isolated",
+          "section": "昼夜を設定した条件での就寝",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/261"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 264,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264",
+      "sourceHash": "ac996d50aaaf4849cc17adb16c90dc21c7efe9193fbb8b9dfa3334f123b81e1c",
+      "references": 3,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/f708beb6101bd74d3a401618bd186099f803b5ea/docs/ai-player-e2e.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/f708beb6101bd74d3a401618bd186099f803b5ea/docs/dashboard.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "264.daily",
+          "environment": "isolated",
+          "section": "食料・鉄工具と屋内優先の就寝",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264"
+          ],
+          "values": {
+            "chest_before_items": [10],
+            "chest_after_items": [6],
+            "bread_items": [4],
+            "digs_count": [3],
+            "iron_items": [3]
+          }
+        },
+        {
+          "key": "264.escape",
+          "environment": "isolated",
+          "section": "復活直後の離脱・距離は概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264"
+          ],
+          "values": {
+            "enemies_count": [2],
+            "distance_blocks": [14],
+            "moves_count": [2],
+            "respawn_count": [1]
+          }
+        },
+        {
+          "key": "264.respawn",
+          "environment": "normal",
+          "section": "調査開始時の死亡表示・独立した死亡数は不明",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264"
+          ],
+          "values": {
+            "window_seconds": [75],
+            "death_displays_count": [9]
+          }
+        },
+        {
+          "key": "264.room",
+          "environment": "isolated",
+          "section": "施肥後の成長は一部加速・収穫と再播種",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        },
+        {
+          "key": "264.supply",
+          "environment": "normal",
+          "section": "自律移動後の保管庫と就寝",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264"
+          ],
+          "values": {
+            "torches_items": [8],
+            "pick_items": [1],
+            "shovel_items": [1],
+            "hoe_items": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 267,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/267",
+      "sourceHash": "f8543456818589177dbfbb9617b18c230ae93edaa71f3b9e4f9d3745a1c38e00",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/1a861e8994c527ab52f284f9375660c54b41d3c9/docs/assets/review.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "267.animal",
+          "environment": "isolated",
+          "section": "攻撃を中止し体力不変",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/267"
+          ],
+          "values": {
+            "verified": [1]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 270,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/270",
+      "sourceHash": "003ef906c29e25022a6dd9b1ee96b9e7f6714ca9e839c1eb71ccd7a09d195c92",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/75a56146a178bd4e30bbe8b1b111b3507d7e0051/docs/assets/review.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "270.graph",
+          "environment": "synthetic",
+          "section": "単一パネル短時間・描画処理",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/270"
+          ],
+          "values": {
+            "before_fps": [60],
+            "after_fps": [60],
+            "window_seconds": [3.6],
+            "before_ms": [37],
+            "after_ms": [139]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 272,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/272",
+      "sourceHash": "f6025c8d82c32b836b6affdfbaac105a5108d2d3e7fe23a324987cd12debaea4",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "272.expedition",
+          "environment": "normal",
+          "section": "途中修正・再開あり・露出後の採掘と屋内帰還",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/272"
+          ],
+          "values": {
+            "iron_items": [3],
+            "digs_count": [3],
+            "diamonds_start_items": [0],
+            "diamonds_first_items": [1],
+            "diamonds_second_items": [2],
+            "diamonds_before_items": [3],
+            "diamonds_after_items": [0],
+            "sticks_before_items": [2],
+            "sticks_after_items": [0],
+            "pick_before_items": [0],
+            "pick_after_items": [1],
+            "pickup_events_count": [0],
+            "indoors_flag": [1],
+            "calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 275,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/275",
+      "sourceHash": "8192c05ff32f43b6b7c58fe479de1d4ba4498296a52e95b2c48e13f31b28da89",
+      "references": 4,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/1460c5e/docs/assets/review.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/9782b4e2db55667ab9091ac76af3fef0d5803480/docs/ai-player-e2e.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/fbe0602dc410cf0adfe7e284a9022199b6c25761/docs/autonomous-player.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "275.torch",
+          "environment": "normal",
+          "section": "生活再開後の松明製作",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/275"
+          ],
+          "values": {
+            "added_items": [4]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 277,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/277",
+      "sourceHash": "3f627f4061c277db1bfafc228444b13a879174b57351e43c18148a14831120e9",
+      "references": 3,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/b3de4f17ce83f574fcf0f6004b94b34908fcb3de/docs/ai-player-e2e.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/b3de4f17ce83f574fcf0f6004b94b34908fcb3de/docs/autonomous-player.md"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "277.repair-a",
+          "environment": "isolated",
+          "section": "一回目の爆発・資材と耐性あり",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/277"
+          ],
+          "values": {
+            "repaired_count": [16, 16]
+          }
+        },
+        {
+          "key": "277.repair-b",
+          "environment": "isolated",
+          "section": "二回目の爆発・資材と耐性あり",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/277"
+          ],
+          "values": {
+            "repaired_count": [17, 17],
+            "placements_count": [17],
+            "remaining_count": [0]
+          }
+        },
+        {
+          "key": "277.wheat",
+          "environment": "normal",
+          "section": "周辺の小麦・未播種一か所・長期収量不明",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/277"
+          ],
+          "values": {
+            "before_plants": [4],
+            "after_plants": [16],
+            "plot_count": [15, 16],
+            "outside_plants": [1],
+            "bread_items": [1],
+            "seeds_items": [1],
+            "periodic_calls": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 286,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/286",
+      "sourceHash": "8f0d79222922b5aa78cba547c7eede32b14819521bee0015498b9b4a57d096c2",
+      "references": 4,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/e706dd567724f703c674271e772c0c3ef22e28b0/docs/ai-player-e2e.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/e706dd567724f703c674271e772c0c3ef22e28b0/docs/assets/review.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/e706dd567724f703c674271e772c0c3ef22e28b0/tests/e2e/behavior-result.json"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "286.chest",
+          "environment": "normal",
+          "section": "再起動直後の開封・空かどうか未確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/286"
+          ],
+          "values": {
+            "opened_count": [2]
+          }
+        },
+        {
+          "key": "286.ordeal",
+          "environment": "isolated",
+          "section": "連続観測の最終時点・地面と鉄防具",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/286",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/e706dd567724f703c674271e772c0c3ef22e28b0/tests/e2e/behavior-result.json"
+          ],
+          "values": {
+            "operations_count": [178],
+            "repaired_count": [9, 9],
+            "torch_points": [14],
+            "iron_items": [8],
+            "worn_count": [1],
+            "calls_count": [0]
+          }
+        },
+        {
+          "key": "286.storage",
+          "environment": "isolated",
+          "section": "収納の増設と移送",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/286"
+          ],
+          "values": {
+            "slots_count": [27],
+            "before_items": [48],
+            "after_items": [32],
+            "moved_items": [16]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 319,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/319",
+      "sourceHash": "027793b629b941df8949d9caf7023ad03c0a14fac8434c6870afc5101abd7e65",
+      "references": 1,
+      "documents": [],
+      "decision": "excluded",
+      "reason": "開発運用または文書の変更・製品測定なし",
+      "records": []
+    },
+    {
+      "pr": 327,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/327",
+      "sourceHash": "6cdb393a366f96825fb299142462ccb863e74f531e72c33073a8cd32edec04ba",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/45e1451c811e538901ea8e035b8e6a212432ba7d/tests/e2e/behavior-result.json"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "327.birch",
+          "environment": "normal",
+          "section": "帰還・距離は概数・再生点での水の検出のみ",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/327"
+          ],
+          "values": {
+            "tree_blocks": [51],
+            "home_blocks": [2],
+            "duration_seconds": [64],
+            "samples_count": [127],
+            "water_count": [0]
+          }
+        },
+        {
+          "key": "327.ordeal",
+          "environment": "isolated",
+          "section": "生活試験・測定結果資料",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/327",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/45e1451c811e538901ea8e035b8e6a212432ba7d/tests/e2e/behavior-result.json"
+          ],
+          "values": {
+            "operations_count": [187],
+            "repaired_count": [9, 9],
+            "iron_items": [11],
+            "worn_count": [1],
+            "stored_items": [16]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 332,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/332",
+      "sourceHash": "82d8c32e1780f6d0ce84fb9a151cc6664c437c35ef78a6180fd4827659a0158b",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/a8f93f3433ad82de0f5383b156f76c4ad753401d/tests/e2e/behavior-result.json"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "332.escape",
+          "environment": "isolated",
+          "section": "閉塞時の開口・隣接土草の保全",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/332"
+          ],
+          "values": {
+            "adjacent_count": [2]
+          }
+        },
+        {
+          "key": "332.ordeal",
+          "environment": "isolated",
+          "section": "生活試験・測定結果資料",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/332",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/a8f93f3433ad82de0f5383b156f76c4ad753401d/tests/e2e/behavior-result.json"
+          ],
+          "values": {
+            "operations_count": [193],
+            "repaired_count": [9, 9],
+            "iron_items": [8],
+            "worn_count": [1],
+            "stored_items": [16]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 338,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/338",
+      "sourceHash": "12e41eb8e4119a742b38dec176194e4fa3dcabcc9fceb17a24b2a07a2b690ae7",
+      "references": 2,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/bc57b16e62fa39efc0fd49286e868b3204d9ca3b/tests/e2e/behavior-result.json"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "338.ordeal",
+          "environment": "isolated",
+          "section": "生活試験・地面・鉄防具・収納",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/338",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/bc57b16e62fa39efc0fd49286e868b3204d9ca3b/tests/e2e/behavior-result.json"
+          ],
+          "values": {
+            "operations_count": [243],
+            "repaired_count": [9, 9],
+            "torch_points": [14],
+            "iron_items": [8],
+            "worn_count": [1],
+            "stored_items": [16],
+            "calls_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 342,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/342",
+      "sourceHash": "2f2fa55d3f38dc367c0e678629f682c06debc119232245652286a4cda81522cb",
+      "references": 1,
+      "documents": [],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "342.history",
+          "environment": "synthetic",
+          "section": "完了表示抑止と待機中の表示",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/342"
+          ],
+          "values": {
+            "action_groups_count": [3],
+            "browser_errors_count": [0]
+          }
+        }
+      ]
+    },
+    {
+      "pr": 351,
+      "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/351",
+      "sourceHash": "d69e184639b8281bd327ae95009ac745e82231c58aa0b180ce69df34cbbd1bab",
+      "references": 3,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/3dc36ef0ad4b6fbe96ae5b97abe60e21b359cf8c/docs/assets/review.md",
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/3dc36ef0ad4b6fbe96ae5b97abe60e21b359cf8c/tests/e2e/behavior-result.json"
+      ],
+      "decision": "included",
+      "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
+      "records": [
+        {
+          "key": "351.ordeal",
+          "environment": "isolated",
+          "section": "生活試験・雨天と地面・防具",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/351",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/3dc36ef0ad4b6fbe96ae5b97abe60e21b359cf8c/tests/e2e/behavior-result.json"
+          ],
+          "values": {
+            "operations_count": [184],
+            "repaired_count": [9, 9],
+            "torch_points": [14],
+            "iron_items": [9],
+            "worn_count": [1],
+            "calls_count": [0]
+          }
+        },
+        {
+          "key": "351.upkeep",
+          "environment": "normal",
+          "section": "推論枠なし・連続観測・施工未完了を含む",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/351"
+          ],
+          "values": {
+            "duration_seconds": [402],
+            "actions_count": [196],
+            "digs_count": [18],
+            "pickups_count": [18],
+            "placed_count": [18],
+            "torch_count": [1],
+            "failed_placements_count": [3]
+          },
+          "derived": ["duration_seconds"]
+        }
+      ]
+    }
+  ]
+}
