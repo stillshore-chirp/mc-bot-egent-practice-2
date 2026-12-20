@@ -161,3 +161,35 @@ it("rechecks a capped stone face from a dry stand instead of hugging the overhan
   bot.entity.position = new Vec3(10.5, 64, 8.5);
   expect(survey.exposedStone()).toContainEqual({ x: 8, y: 64, z: 8 });
 });
+
+it.each([
+  [-1.5, 1, -0.34],
+  [-0.52, 0, -0.52],
+])(
+  "repositions when the next trunk segment occludes the stump from %s,%s,%s",
+  (dx, dy, dz) => {
+    const { bot } = banks();
+    const target = new Vec3(6, 64, 7);
+    const log = bot.registry.blocksByName.birch_log;
+    if (!log) throw Error();
+    for (let i = 0; i < 4; i++)
+      bot.world.setBlockStateId(target.offset(0, i, 0), log.defaultState);
+    bot.entity.position = target.offset(dx, dy, dz);
+    const grass = bot.registry.blocksByName.grass_block;
+    if (!grass) throw Error();
+    if (dy)
+      bot.world.setBlockStateId(
+        bot.entity.position.floored().offset(0, -1, 0),
+        grass.defaultState,
+      );
+    const stump = bot.blockAt(target);
+    if (!stump) throw Error();
+    expect(bot.canSeeBlock(stump)).toBe(false);
+    const route = timberRoute(bot, [target]);
+    if (!route?.via) throw Error("no stand");
+    const { x, y, z } = route.via;
+    bot.entity.position = new Vec3(x + 0.5, y, z + 0.5);
+    expect(bot.canSeeBlock(stump)).toBe(true);
+    expect(timberRoute(bot, [target])).toEqual({ target });
+  },
+);

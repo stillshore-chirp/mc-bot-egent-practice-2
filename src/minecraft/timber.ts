@@ -1,3 +1,4 @@
+import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
 import pathfinder, { type Move } from "mineflayer-pathfinder";
 import type { Point } from "./survey.js";
@@ -89,9 +90,22 @@ export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
         b.homeCost,
     )
     .slice(0, 32);
-  const close = options.find((g) => distance(g.trunk, from) <= 4);
-  if (close) return { target: close.trunk };
-  const goal = new pathfinder.goals.GoalCompositeAny(options);
+  const close = options.filter((g) => distance(g.trunk, from) <= 4);
+  for (const g of close) {
+    const { x, y, z } = g.trunk;
+    const block = bot.blockAt(new Vec3(x, y, z));
+    if (block?.name.endsWith("_log") && bot.canSeeBlock(block))
+      return { target: g.trunk };
+  }
+  // The next log above a stump hides its centre from a close or uphill
+  // eye. Walk out to a dry sightline and reobserve before digging.
+  if (close.length) {
+    const route = sightline(bot, close);
+    if (route) return route;
+  }
+  const distant = options.filter((g) => !close.includes(g));
+  if (!distant.length) return;
+  const goal = new pathfinder.goals.GoalCompositeAny(distant);
   const planner = bot.pathfinder;
   // The generator owns its search and does not replace the active goal.
   const step = planner
@@ -106,7 +120,7 @@ export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
   const { path, status } = step.value.result;
   const end = path.at(-1);
   if (!end) return;
-  const hit = options.find((g) => g.isEnd(end));
+  const hit = distant.find((g) => g.isEnd(end));
   if (status === "success" && hit && path.length <= 16)
     return { target: hit.trunk };
   // A partial search may authorize a short observed leg, never a guess
@@ -114,10 +128,76 @@ export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
   const next = path[Math.min(13, path.length - 1)];
   if (!next || distance(next, from) < 2) return;
   const candidate =
-    hit ?? options.sort((a, b) => a.heuristic(end) - b.heuristic(end))[0];
+    hit ?? distant.sort((a, b) => a.heuristic(end) - b.heuristic(end))[0];
   if (candidate)
     return {
       target: candidate.trunk,
       via: { x: next.x, y: next.y, z: next.z },
     };
+}
+
+function sightline(bot: Bot, close: TrunkGoal[]) {
+  const planner = bot.pathfinder;
+  const goals: {
+    goal: InstanceType<typeof pathfinder.goals.GoalBlock>;
+    target: Point;
+    via: Point;
+  }[] = [];
+  for (const { trunk } of close.slice(0, 4)) {
+    const center = new Vec3(trunk.x + 0.5, trunk.y + 0.5, trunk.z + 0.5);
+    for (const [x, z] of [
+      [2, 0],
+      [-2, 0],
+      [0, 2],
+      [0, -2],
+      [2, 1],
+      [2, -1],
+      [-2, 1],
+      [-2, -1],
+      [1, 2],
+      [-1, 2],
+      [1, -2],
+      [-1, -2],
+    ] as const) {
+      const foot = new Vec3(trunk.x + x, trunk.y, trunk.z + z);
+      if (
+        foot.equals(bot.entity.position.floored()) ||
+        !/^(grass_block|dirt|stone|podzol|rooted_dirt|coarse_dirt|andesite|granite|diorite|moss_block)$/u.test(
+          bot.blockAt(foot.offset(0, -1, 0))?.name ?? "",
+        ) ||
+        !["air", "short_grass"].includes(bot.blockAt(foot)?.name ?? "") ||
+        bot.blockAt(foot.offset(0, 1, 0))?.name !== "air"
+      )
+        continue;
+      const eye = foot.offset(0.5, 1.62, 0.5);
+      const ray = center.minus(eye);
+      const block = bot.world.raycast(eye, ray.unit(), ray.norm());
+      if (
+        !block ||
+        !("position" in block) ||
+        !(block.position instanceof Vec3) ||
+        !block.position.equals(center.floored())
+      )
+        continue;
+      goals.push({
+        goal: new pathfinder.goals.GoalBlock(foot.x, foot.y, foot.z),
+        target: trunk,
+        via: { x: foot.x, y: foot.y, z: foot.z },
+      });
+    }
+  }
+  if (!goals.length) return;
+  const step = planner
+    .getPathFromTo(
+      planner.movements,
+      bot.entity.position,
+      new pathfinder.goals.GoalCompositeAny(goals.map((g) => g.goal)),
+      { timeout: 35, tickTimeout: 30, searchRadius: 10, optimizePath: false },
+    )
+    .next();
+  if (step.done || step.value.result.status !== "success") return;
+  const last = step.value.result.path.at(-1);
+  if (!last) return;
+  const hit = goals.find((g) => g.goal.isEnd(last));
+  if (hit) return { target: hit.target, via: hit.via, precise: true };
 }

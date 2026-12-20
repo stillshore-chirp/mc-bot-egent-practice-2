@@ -362,7 +362,11 @@ export function timberStep(
   if (!log) return;
   if (via && w.safeApproach?.(via, "supply") === false) return;
   const step = via
-    ? move(via, "移動・" + phase, 1)
+    ? move(
+        via,
+        "移動・" + phase,
+        "precise" in route && route.precise ? 0.65 : 1,
+      )
     : approach(c, target, { kind: "dig", position: target }, phase);
   return { ...step, expectedBlock: log, timber: target };
 }
