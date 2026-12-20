@@ -26,6 +26,7 @@ import type {
 import { CompanionStore } from "../../src/player/store.js";
 import { verifyIndoorDoors, type DoorEvidence } from "./indoor-doors.js";
 import type { Blast } from "../../src/minecraft/blast-observer.js";
+import { prepareOrdeal, verifyOrdeal, type OrdealResult } from "./ordeal.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
 import { verifyRoom, type RoomEvidence } from "./room-trial.js";
@@ -84,6 +85,7 @@ interface SmokeEvidence {
   mob?: MobEvidence;
   journey?: JourneyEvidence;
   fixtureStage?: string;
+  ordeal?: OrdealResult;
   homestead?: {
     losses: number;
     materials: string[];
@@ -236,6 +238,13 @@ async function runScenario(
   try {
     await executeSmoke(state, scenario);
   } catch (error) {
+    if (
+      scenario === "ordeal" &&
+      error instanceof Error &&
+      /^RCON_[A-Z_]+$/u.test(error.message)
+    )
+      state.evidence.fixtureStage =
+        String(state.evidence.fixtureStage) + "-" + error.message;
     failure = error instanceof SmokeError ? error.code : "UNEXPECTED_FAILURE";
   }
   const cleanup = await cleanupSmoke(state);
@@ -259,6 +268,7 @@ async function runScenario(
       actions:
         scenario === "room" ||
         scenario === "daily" ||
+        scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "doors"
           ? [scenario]
@@ -313,6 +323,7 @@ async function executeSmoke(
         "daily",
         "doors",
         "homestead",
+        "ordeal",
       ].includes(scenario)) ||
       ((isJourney(scenario) || isMob(scenario) || isAmplified(scenario)) &&
         (process.env.COMPANION_SMOKE_RESTART === "1" ||
@@ -396,7 +407,7 @@ async function executeSmoke(
     "spawn-protection=0",
     "enable-command-block=false",
     "allow-flight=false",
-    bridge
+    bridge || scenario === "ordeal"
       ? "difficulty=normal"
       : scenario === undefined
         ? "difficulty=peaceful"
@@ -408,12 +419,14 @@ async function executeSmoke(
     "sync-chunk-writes=true",
     "level-name=companion-fixture",
     "level-seed=0",
-    ...(amplified
-      ? ["level-type=minecraft:amplified"]
-      : [
-          "level-type=minecraft:flat",
-          'generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}',
-        ]),
+    ...(scenario === "ordeal"
+      ? ["level-type=minecraft:normal"]
+      : amplified
+        ? ["level-type=minecraft:amplified"]
+        : [
+            "level-type=minecraft:flat",
+            'generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}',
+          ]),
     "generate-structures=false",
     "enable-rcon=true",
     `rcon.port=${rconPort}`,
@@ -498,7 +511,11 @@ async function executeSmoke(
       throw new SmokeError("BRIDGE_NOT_CONFIRMED");
   }
   if (amplified) await prepareAmplified(rcon, serverDirectory);
-  else await createFixtureWorld(rcon);
+  else if (scenario === "ordeal") {
+    state.evidence.fixtureStage = "terrain";
+    await prepareOrdeal(rcon);
+    state.evidence.fixtureStage = "connect";
+  } else await createFixtureWorld(rcon);
   if (scenario === "route-fixtures") {
     await rcon.command("setworldspawn 0 70 0");
     await verifyControls(rcon, minecraftPort, (stage) => {
@@ -562,6 +579,21 @@ async function executeSmoke(
   }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (scenario === "ordeal") {
+    await verifyOrdeal(
+      client,
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      serverDirectory,
+      offlineRuntime,
+      (stats) => {
+        state.evidence.ordeal = stats;
+      },
+    );
+    return;
+  }
   if (scenario === "homestead") {
     const store = CompanionStore.open(":memory:", { ownerUsername });
     const room = new ControlRoom(store, client.survey, {

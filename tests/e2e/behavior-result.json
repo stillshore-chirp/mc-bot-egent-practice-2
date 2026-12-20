@@ -1,0 +1,44 @@
+{
+  "inputs": "1566fc488234a50c22fe18534a7b9288a9b296c96e838cc79a9338f4b95ff2cb",
+  "completed": "2026-12-20T10:11:30.513Z",
+  "result": {
+    "status": "pass",
+    "scope": "isolated-local-minecraft-no-provider",
+    "actions": ["ordeal"],
+    "evidence": {
+      "serverReady": true,
+      "botConnected": true,
+      "providerCalls": 0,
+      "ordeal": {
+        "fixed": 9,
+        "structure": true,
+        "intact": true,
+        "coveredThreats": 2,
+        "dusk": true,
+        "rested": true,
+        "departureBeforeRest": 2,
+        "failures": 0,
+        "emptyVisits": 2,
+        "beforeRestVisits": 1,
+        "torchLight": 14,
+        "peakDistance": 40,
+        "found": 9,
+        "acquired": 8,
+        "crafted": true,
+        "worn": 1,
+        "steps": 222
+      }
+    },
+    "cleanup": {
+      "recordingClosed": true,
+      "bodyStopped": true,
+      "clientDisconnected": true,
+      "serverProcessExited": true,
+      "ownedProcessGroupGone": true,
+      "minecraftListenerClosed": true,
+      "rconListenerClosed": true,
+      "temporaryWorldRemoved": true,
+      "privateLogClosed": true
+    }
+  }
+}
