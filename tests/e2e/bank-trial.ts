@@ -1,0 +1,123 @@
+import { setTimeout as delay } from "node:timers/promises";
+import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import type { CompanionRuntime } from "../../src/player/runtime.js";
+import type { CompanionStore } from "../../src/player/store.js";
+import type { LocalRcon } from "./local-rcon.js";
+import {
+  expectRconSuccess,
+  readServerPosition,
+  readScore,
+  SmokeError,
+} from "./server-checks.js";
+
+export interface BankEvidence {
+  wetContact: boolean;
+  attacks: number;
+  hits: number;
+  minHealth: number | null;
+  landedMs: number | null;
+  dryAfter: boolean;
+}
+
+// Oxygen stays high. The hits are scripted, and stop once contact breaks.
+// No position writes or gear changes after the start of the encounter.
+export async function bankTrial(
+  r: LocalRcon,
+  bot: string,
+  store: CompanionStore,
+  body: PlayerBody,
+  runtime: CompanionRuntime,
+  e: BankEvidence,
+  requireAirUpdate: boolean,
+  record: () => Promise<void>,
+) {
+  for (const cmd of [
+    "time set 13700",
+    "fill -12 69 -12 12 70 12 stone",
+    "fill -6 70 -3 6 70 5 water",
+    "scoreboard objectives add lives deathCount",
+    `scoreboard players set ${bot} lives 0`,
+    `tp ${bot} 0.5 70 0.5`,
+    'summon drowned 0.5 70 2.5 {NoAI:1b,PersistenceRequired:1b,Tags:["trial"],attributes:[{id:"minecraft:knockback_resistance",base:1.0}]}',
+  ])
+    await expectRconSuccess(r, cmd);
+  if (requireAirUpdate) {
+    // A full breath is not always sent on connection. Dip the head once
+    // before starting the runtime and wait for a real oxygen update.
+    await expectRconSuccess(r, "fill -6 71 -3 6 71 5 water");
+    await delay(750);
+    await expectRconSuccess(r, "fill -6 71 -3 6 71 5 air");
+    await delay(1500);
+  }
+  await delay(650);
+  const contact = async () => {
+    const v = await body.observe();
+    return (
+      v.self.inWater === true &&
+      (v.self.oxygen === null || v.self.oxygen === 20) &&
+      v.perception.nearbyHostiles?.entities.some(
+        (m) => m.name === "drowned" && m.distance <= 3.2,
+      ) === true
+    );
+  };
+  if (!(await contact()) || (await body.observe()).self.inventory.length)
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  await record();
+  await runtime.start();
+  await delay(350);
+  if (!(await contact())) throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const oxygen = (await body.observe()).self.oxygen;
+  await r.command(
+    `execute store result score #air fixture run data get entity ${bot} Air`,
+  );
+  if (
+    (requireAirUpdate ? oxygen !== 20 : oxygen !== null) ||
+    (await readScore(r, "#air", "fixture")) !== 300
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  e.wetContact = true;
+  const start = Date.now();
+  let lastHit = 0;
+  while (Date.now() - start < 18000) {
+    const now = Date.now();
+    if (e.hits < 4 && now - lastHit >= 2200 && (await contact())) {
+      await expectRconSuccess(r, `damage ${bot} 4 minecraft:generic`);
+      lastHit = now;
+      e.hits++;
+    }
+    await delay(170);
+    const v = await body.observe();
+    const p = await readServerPosition(r, bot);
+    const hp = v.self.health;
+    if (hp === null || hp <= 0 || (await readScore(r, bot, "lives")) !== 0)
+      break;
+    e.minHealth = Math.min(e.minHealth ?? 20, Math.floor(hp));
+    const history = store.readOutcomeHistory({
+      from: new Date(start).toISOString(),
+      to: new Date().toISOString(),
+      limit: 100,
+    }).records;
+    e.attacks = history.filter((h) => h.operation.kind === "attack").length;
+    const landed = p.y >= 71 && p.z < -3.3 && v.self.inWater === false;
+    if (landed && e.landedMs === null) e.landedMs = Date.now() - start;
+    if (e.landedMs !== null && Date.now() - start - e.landedMs > 5000) {
+      // The chase response can continue beyond the raised bank onto
+      // dry ground one block lower. Require both server separation and
+      // dry feet, without tying survival to the initial landing height.
+      e.dryAfter = p.z < -3.3 && p.y >= 70 && v.self.inWater === false;
+      if (
+        e.dryAfter &&
+        e.hits > 0 &&
+        e.minHealth < 20 &&
+        e.attacks === 0 &&
+        history.some(
+          (h) => h.operation.kind === "move_to" && h.status === "successful",
+        )
+      )
+        return;
+      break;
+    }
+    if (e.hits === 4 && now - lastHit > 1800 && e.landedMs === null) break;
+  }
+  throw new SmokeError("SERVER_READBACK_MISMATCH");
+}
