@@ -1,0 +1,265 @@
+{
+  "version": 1,
+  "series": 1,
+  "context": {
+    "environment": "synthetic",
+    "protocol": 1,
+    "revision": "bad787accb55b9f99c7094da0846804868b9c069",
+    "dirty": false,
+    "node": "24.24.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "entry": "source",
+    "game": "1.21.11",
+    "flags": {
+      "via": false,
+      "record": false,
+      "birch": false,
+      "restart": false,
+      "fieldwork": false
+    }
+  },
+  "status": "finished",
+  "groups": [
+    {
+      "phase": "sample",
+      "subject": "observation",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 0.9750829999999837,
+          "p95": 1.4202499999999532,
+          "min": 0.862041999999974,
+          "max": 1.4914589999999635
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "close range",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 0.5583340000000021,
+          "p95": 0.7290840000000003,
+          "min": 0.466041999999959,
+          "max": 0.8930829999999901
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "worksite logs",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 0.41929199999998445,
+          "p95": 0.581292000000019,
+          "min": 0.3629169999999817,
+          "max": 0.6868339999999762
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "recall empty",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 0.151958000000036,
+          "p95": 0.17016699999999219,
+          "min": 0.14491599999996652,
+          "max": 0.1712079999999787
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "recall common",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 9.037374999999997,
+          "p95": 11.90058399999998,
+          "min": 7.9653749999999945,
+          "max": 15.72362499999997
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "recall absent",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 3.4252500000000055,
+          "p95": 4.947374999999965,
+          "min": 2.991166000000021,
+          "max": 13.726542000000109
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "latest observed memories",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 0.0437090000000353,
+          "p95": 0.14991699999995944,
+          "min": 0.03979200000003402,
+          "max": 0.1946250000000873
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "remember batch of 20",
+      "stage": "sample",
+      "denominator": 25,
+      "status": {
+        "complete": 25,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 25,
+          "missing": 0,
+          "median": 0.6788750000000618,
+          "p95": 1.1551249999999982,
+          "min": 0.6463750000000346,
+          "max": 1.2307909999999538
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "journal insert",
+      "stage": "sample",
+      "denominator": 100,
+      "status": {
+        "complete": 100,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 100,
+          "missing": 0,
+          "median": 0.08195800000021336,
+          "p95": 0.11220899999989342,
+          "min": 0.07641699999999219,
+          "max": 0.18658400000003894
+        }
+      }
+    },
+    {
+      "phase": "sample",
+      "subject": "snapshot",
+      "stage": "sample",
+      "denominator": 100,
+      "status": {
+        "complete": 100,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 100,
+          "missing": 0,
+          "median": 0.007166999999981272,
+          "p95": 0.029583000000002357,
+          "min": 0.005959000000075321,
+          "max": 0.06458300000008421
+        }
+      }
+    }
+  ]
+}
