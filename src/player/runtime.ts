@@ -152,6 +152,7 @@ interface EquipmentSweepChestCandidate {
 }
 
 interface FoodUpkeepResult extends EquipmentStepResult {
+  readonly exposed?: true;
   readonly handled: boolean;
 }
 
@@ -1633,6 +1634,7 @@ export class CompanionRuntime {
       });
       try {
         const food = await this.#runFoodUpkeep(observation, generation);
+        if (this.#recheckMealDanger(food, generation)) return;
         if (!this.#isCurrent(generation) || this.#isStopped()) return;
         observation = food.observation ?? observation;
         if (this.#hasActiveBodyRun() || this.#store.snapshot().plan !== null)
@@ -2247,6 +2249,7 @@ export class CompanionRuntime {
         isSafeForEquipmentUpkeep(observation)
       ) {
         const food = await this.#runFoodUpkeep(observation, generation);
+        if (this.#recheckMealDanger(food, generation)) return;
         if (food.handled) {
           this.#setWakeTimer(this.#minWaitMs, {
             reason: "food upkeep completed; continue after a fresh observation",
@@ -2848,6 +2851,7 @@ export class CompanionRuntime {
     ) {
       this.#store.saveWork(work, { goal: goalFor(work), plan: null });
       const food = await this.#runFoodUpkeep(view, generation);
+      if (this.#recheckMealDanger(food, generation)) return;
       if (!this.#isBodyDispatchAllowed(generation)) return;
       if (food.handled) {
         this.#setWakeTimer(500, { reason: "continue after food" }, true);
@@ -3037,6 +3041,17 @@ export class CompanionRuntime {
     }
   }
 
+  #recheckMealDanger(food: FoodUpkeepResult, generation: number) {
+    if (!food.exposed) return false;
+    if (this.#isBodyDispatchAllowed(generation))
+      this.#setWakeTimer(
+        150,
+        { reason: "Reassess threats after food retrieval" },
+        true,
+      );
+    return true;
+  }
+
   #mealExposed(observation: PlayerBodyObservation) {
     return !!mealThreat(visibleThreats(observation, this.#ownerUsername));
   }
@@ -3154,10 +3169,17 @@ export class CompanionRuntime {
           );
           if (collected.observation !== null)
             observation = collected.observation;
-          if (collected.confirmed) return;
+          if (collected.confirmed || this.#mealExposed(observation)) return;
         }
       };
+      const exposed = (): FoodUpkeepResult => ({
+        observation,
+        confirmed: false,
+        handled: true,
+        exposed: true,
+      });
       await collectFoodDrop(true);
+      if (this.#mealExposed(observation)) return exposed();
       if (ordinaryFoodInventory(observation).length === 0) {
         for (const block of visibleEquipmentChests(observation)) {
           const chestKey = JSON.stringify([
@@ -3192,6 +3214,7 @@ export class CompanionRuntime {
               inventoryCount(before, candidate.item.name),
           );
           observation = chest.observation;
+          if (this.#mealExposed(observation)) return exposed();
           if (!chest.cleanupConfirmed || observation.window !== null) {
             this.#failedFoodAttemptFingerprint = undefined;
             return { observation, confirmed: false, handled: true };
@@ -3202,6 +3225,7 @@ export class CompanionRuntime {
       }
       if (ordinaryFoodInventory(observation).length === 0)
         await collectFoodDrop(false);
+      if (this.#mealExposed(observation)) return exposed();
       edibleItems = ordinaryFoodInventory(observation);
       foodInventory = knownFoodInventory(observation);
       fingerprint = foodAttemptFingerprint(observation, foodInventory);
@@ -3251,10 +3275,6 @@ export class CompanionRuntime {
       }
     }
 
-    // A pickup or a chest transfer can take several seconds. Its fresh
-    // observation may already have a shooter in view.
-    if (observation !== initialObservation && this.#mealExposed(observation))
-      return { observation, confirmed: false, handled: true };
     const useRottenFleshLastResort =
       edibleItems.length > 0 &&
       edibleItems.every((item) => item.name === "rotten_flesh");

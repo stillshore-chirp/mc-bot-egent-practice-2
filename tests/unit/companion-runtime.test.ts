@@ -2466,6 +2466,54 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(0);
   });
 
+  it("rechecks danger promptly when a shooter appears during food pickup", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    const apple = droppedItemEntity(98, 2, "apple", 1);
+    body.foodNames.add("apple");
+    body.observation = makeObservation({
+      health: 14,
+      food: 17,
+      entities: [apple],
+      nearbyDroppedItems: makeNearbyDroppedItems([apple]),
+    });
+    body.executeHandler = async (operation, _signal, b) => {
+      const before = b.observation;
+      b.observation = makeObservation({
+        health: 14,
+        food: 17,
+        inventory: [foodItem("apple", 9)],
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(3, 10), name: "skeleton" },
+        ]),
+      });
+      return b.result(
+        operation,
+        "pickup-exposed",
+        "successful",
+        b.observation,
+        before,
+      );
+    };
+    const observation = vi.spyOn(body, "observe");
+    const runtime = createRuntime(
+      store,
+      body,
+      new FakeAgent([emptyDecision()]),
+      undefined,
+      10000,
+    );
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(body.executed.map((o) => o.kind)).toEqual(["collect_item"]);
+    observation.mockClear();
+    await vi.advanceTimersByTimeAsync(350);
+    expect(observation).toHaveBeenCalled();
+    expect(body.executed.map((o) => o.kind)).not.toContain("consume");
+    await runtime.shutdown();
+  });
+
   it("collects a nearby known food drop before consuming it", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
