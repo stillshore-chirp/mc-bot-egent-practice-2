@@ -268,7 +268,16 @@ export function repairExit(s: RoomState, w: World, c: Context) {
 
 // Reach a void from solid ground beside it. A path to its centre can
 // end inside the hole or under a wall and cannot establish placement.
-function nearSite(feet: Point, p: Point) {
+function nearSite(w: World, feet: Point, p: Point) {
+  // Reach alone is insufficient for the bottom of a narrow hole.
+  // Stand on a cardinal lip so the opposite support face is exposed.
+  if (
+    Math.floor(feet.y) - p.y >= 2 &&
+    sides(offset(p)).every((q) => ordinary(w.block(q) ?? ""))
+  ) {
+    const here = cell(feet);
+    if (Math.abs(here.x - p.x) + Math.abs(here.z - p.z) !== 1) return false;
+  }
   const center = offset(p, 0.5, 0.5, 0.5);
   return (
     distance(offset(feet, 0, 1.62), center) <= 4 &&
@@ -299,7 +308,7 @@ function stance(
           [feet, support, offset(feet)].some((q) =>
             reservedSite(s, c.dimension, q),
           ) ||
-          !nearSite(offset(feet, 0.5, 0, 0.5), p) ||
+          !nearSite(w, offset(feet, 0.5, 0, 0.5), p) ||
           distance(offset(feet, 0.5, 0, 0.5), c.position) <= 0.9 ||
           unsafe(feet) ||
           !w.safeApproach?.(feet, "supply")
@@ -414,7 +423,7 @@ export function repairStep(
     if (!eligible(action)) continue;
     if (
       !occupies(c.position) &&
-      nearSite(c.position, p) &&
+      nearSite(w, c.position, p) &&
       keepsExit(w, c.position, p)
     )
       return action;
