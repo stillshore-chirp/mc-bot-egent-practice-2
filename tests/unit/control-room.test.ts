@@ -1911,11 +1911,13 @@ it("brings charcoal supplies back to shelter, then requires an observed furnace"
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
   safe = false;
   expect(next()).toBeUndefined();
-  const detour = (blocked: boolean) =>
+  const detour = (blocked: boolean, thunder = false) =>
     new ControlRoom(
       store,
       {
         ...w,
+        context: () => ({ ...w.context(), rain: true }),
+        thunderstorm: () => thunder,
         block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
         safeApproach: (p: Point) => p.z > 3 && p.x > 40,
       },
@@ -1927,6 +1929,7 @@ it("brings charcoal supplies back to shelter, then requires an observed furnace"
   expect(leg.position.x).toBeLessThan(position.x - 5);
   expect(leg.position.z).toBeGreaterThan(3);
   expect(detour(true)).toBeUndefined();
+  expect(detour(false, true)).toBeUndefined();
   safe = true;
   position = origin;
   expect(next()).toBeUndefined();

@@ -253,12 +253,14 @@ export class Provisioner {
         if (eligible(home)) return home;
       }
       const head = beds[0]?.head;
+      // Rain rules out a new prospecting trip, but we are already
+      // exposed. Keep checking short routes to cover in ordinary rain.
       if (
         !head ||
         (this.beds.get(key(head)) ?? 0) > now ||
         c.health < 14 ||
         c.food < 10 ||
-        c.rain
+        w.thunderstorm?.()
       )
         return;
       const via = shelterLeg(
