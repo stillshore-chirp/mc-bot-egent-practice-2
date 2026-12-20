@@ -238,6 +238,7 @@ export function farmStep(
       (x) => x.droppedItem?.name === name,
     );
   const needReplant = i.finish === "replant";
+  const ripe: number[] = [];
   let growing: Step["growing"];
   let mature = 0,
     observed = 0,
@@ -252,12 +253,16 @@ export function farmStep(
     if (f.harvested.includes(n) && !needReplant) continue;
     if (plant === i.crop) {
       if (!f.sown.includes(n)) f.sown.push(n);
+      // The second generation must not hold up the original harvest.
+      if (f.harvested.includes(n)) continue;
       const seenAge = w.cropAge?.(planted);
       if (seenAge != null && Number.isSafeInteger(seenAge)) {
         observed++;
         ageSum += seenAge;
-        if (seenAge >= age) mature++;
-        else if (seenAge >= 0 && !growing)
+        if (seenAge >= age) {
+          mature++;
+          ripe.push(n);
+        } else if (seenAge >= 0 && !growing)
           growing = { plant: planted, age: seenAge };
       }
       continue;
@@ -347,8 +352,27 @@ export function farmStep(
     j.matched = f.sown.length;
     return { done: true, phase: "播種を確認" };
   }
-  j.matched = mature;
-  if (f.harvested.length === 0 && mature < i.count) {
+  j.matched = f.harvested.length + mature;
+  if (f.stage !== "store" && f.harvested.length) {
+    for (const name of new Set([produce, seed])) {
+      const drop = pick(name);
+      if (
+        drop &&
+        drop.position.dimension === c.dimension &&
+        f.plots.some((p) => dist(up(p), drop.position) <= 4) &&
+        !restricted(state, c, drop.position)
+      )
+        return {
+          phase: "次の株の成長中に収穫物を回収",
+          op: { kind: "collect_item", entityId: drop.id },
+        };
+    }
+  }
+  const remaining = i.count - f.harvested.length;
+  if (
+    remaining > 0 &&
+    (i.finish === "mature" ? mature < remaining : !ripe.length)
+  ) {
     f.stage = "grow";
     f.unchanged = f.ageSum === ageSum ? (f.unchanged ?? 0) + 1 : 0;
     f.ageSum = ageSum;
@@ -361,17 +385,20 @@ export function farmStep(
         "成長待ち ・ 成熟 " +
         String(mature) +
         " / " +
-        String(i.count) +
+        String(remaining) +
         " 株" +
-        (i.count === 1
+        (f.harvested.length
+          ? " ・ 収穫済み " + String(f.harvested.length) + " 株"
+          : "") +
+        (remaining === 1
           ? observed === 1
             ? " ・ 生育段階 " + String(ageSum) + " / " + String(age)
             : " ・ 生育段階を再確認中"
-          : observed === i.count
+          : observed === remaining
             ? " ・ 生育段階の合計 " +
               String(ageSum) +
               " / " +
-              String(age * i.count)
+              String(age * remaining)
             : " ・ 段階を確認できた株 " + String(observed)),
       ...(growing ? { growing } : {}),
       delay: 8000,
@@ -383,8 +410,8 @@ export function farmStep(
     return { done: true, phase: "全株の成熟を確認" };
   }
   if (f.stage !== "store") f.stage = "harvest";
-  for (const [n, p] of f.plots.entries()) {
-    if (f.harvested.includes(n)) continue;
+  for (const n of ripe) {
+    const p = f.plots[n]!;
     if (w.block(up(p)) !== i.crop || (w.cropAge?.(up(p)) ?? -1) < age)
       return ask("成熟が確認できないため収穫を保留");
     if (!f.harvested.length) {
@@ -393,15 +420,6 @@ export function farmStep(
     }
     return cut(up(p), i.crop, "成熟した作物を収穫");
   }
-  if (f.stage !== "store")
-    for (const name of new Set([produce, seed])) {
-      const drop = pick(name);
-      if (drop)
-        return {
-          phase: "収穫物を回収",
-          op: { kind: "collect_item", entityId: drop.id },
-        };
-    }
   if (qty(produce) <= f.baseline && f.stage === "harvest") {
     if (f.check++ < 5) return { phase: "収穫物を再確認", delay: 1000 };
     return ask("収穫物の増加を確認できません。付近と手荷物を確認してください");

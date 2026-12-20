@@ -301,19 +301,74 @@ export class Provisioner {
         if (eligible(a)) return choose(a);
       }
     }
-    // Do not let a general pickup or resource search carry the bot away
-    // from a working furnace. Check often enough to collect our own batch.
-    if (
-      batch &&
-      s.smelting &&
-      batch.dimension === c.dimension &&
-      batch.check > now &&
-      c.food >= 12
-    ) {
-      this.after = Math.min(batch.check, now + 3000);
+    const needs = shortages(c, v);
+    const free = { ...c.stock };
+    for (const job of allocate(s, c, w))
+      for (const [item, n] of Object.entries(job.reserved))
+        free[item] = Math.max(0, (free[item] ?? 0) - n);
+    const growing = s.jobs.filter(
+      (j) =>
+        j.dimension === c.dimension &&
+        j.intent.kind === "farm" &&
+        !["done", "cancelled"].includes(j.status),
+    );
+    for (const job of growing) {
+      // A partially harvested crop belongs to its mission until its yield
+      // has been verified and, if requested, delivered.
+      if (job.intent.kind === "farm" && job.intent.crop === "wheat") {
+        free.wheat_seeds = 0;
+        if (job.field?.harvested.length) free.wheat = 0;
+      }
+    }
+    const wait = Math.min(
+      s.smelting?.dimension === c.dimension && s.smelting.check > now
+        ? s.smelting.check
+        : Infinity,
+      ...growing
+        .filter(
+          (j) =>
+            j.status === "queued" && j.field?.stage === "grow" && j.next > now,
+        )
+        .map((j) => j.next),
+    );
+    if (Number.isFinite(wait) && c.food >= 12) {
+      // One inventory-only operation per decision. The queue and safety
+      // checks run again before the next operation, including furnace pickup.
+      const lighting = needs.some((n) => n.items[0] === "torch");
+      const pending = batch?.ore.endsWith("_log") && lighting && !free.stick;
+      const items = [
+        ...(pending ? ["stick"] : []),
+        ...(lighting && free.stick && (free.coal || free.charcoal)
+          ? ["torch"]
+          : []),
+        ...(!free.stick && (free.iron_ingot || batch?.ore.includes("iron"))
+          ? ["stick"]
+          : []),
+      ];
+      for (const item of items) {
+        const r = w.recipe(item, free);
+        if (
+          !r ||
+          r.table ||
+          r.missing ||
+          !Object.keys(r.input).length ||
+          !Object.entries(r.input).every(([k, n]) => (free[k] ?? 0) >= n)
+        )
+          continue;
+        const a: Step = {
+          phase: "待ち時間に加工・" + item,
+          op: { kind: "craft", item, count: r.count },
+        };
+        if (eligible(a))
+          return choose(
+            a,
+            "待ち時間を活用",
+            pending ? "松明の材料" : "必需品の準備",
+          );
+      }
+      this.after = Math.min(wait, now + 3000);
       return;
     }
-    const needs = shortages(c, v);
     const surplus = Object.entries(stoneReserve).some(
       ([name, n]) => (c.stock[name] ?? 0) > n,
     );
@@ -322,10 +377,6 @@ export class Provisioner {
       return;
     }
     stores.refresh(s, w, c, unsafe);
-    const free = { ...c.stock };
-    for (const job of allocate(s, c, w))
-      for (const [item, n] of Object.entries(job.reserved))
-        free[item] = Math.max(0, (free[item] ?? 0) - n);
     if (surplus && !s.locks.includes("open_window")) {
       const unload = stores.unload(c, free);
       if (eligible(unload)) return choose(unload, "帰宅後の整理");

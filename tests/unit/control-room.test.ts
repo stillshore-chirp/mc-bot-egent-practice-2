@@ -2059,3 +2059,86 @@ it("does not shuttle between a failed recipe and a failed tree while both cool d
     clock.mockRestore();
   }
 });
+
+it("harvests a ripe neighbour, yields to a different mission, then resumes the unfinished row", async () => {
+  const { store, blocks, agent, add, world } = setup();
+  const p = { ...target, y: 69 },
+    q = { ...p, z: 1 };
+  for (const plot of [p, q]) {
+    blocks.set(key(plot), "farmland");
+    blocks.set(key({ ...plot, y: 70 }), "wheat");
+  }
+  await add({ ...fieldRequest, target: p, count: 2, finish: "replant" });
+  await add({ kind: "look", target }, { when: "now" }, 10);
+  let ripe = false;
+  const stock = { wheat: 0, wheat_seeds: 2 };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    cropAge: (at: Point) => (at.z === 0 && !ripe ? 2 : 7),
+  };
+  const room = new ControlRoom(store, w, agent);
+  const job = room.ready()!;
+  const exec: Parameters<ControlRoom["run"]>[2] = async (op) => {
+    if (op.kind === "dig") {
+      blocks.set(key(op.position), "air");
+      stock.wheat++;
+    } else if (op.kind === "place") {
+      blocks.set(key(op.position), "wheat");
+      stock.wheat_seeds--;
+    }
+    return view;
+  };
+  await room.run(job, view, exec, () => true);
+  expect(job.field?.harvested).toEqual([1]);
+  await room.run(job, view, exec, () => true);
+  await room.run(job, view, exec, () => true);
+  expect(job.status).toBe("queued");
+  expect(room.ready()?.intent.kind).toBe("look");
+  await room.run(room.ready()!, view, exec, () => true);
+  expect(room.ready()).toBeUndefined();
+  ripe = true;
+  const saved = roomSchema.parse(store.readRoom());
+  saved.jobs.find((j) => j.id === job.id)!.next = 0;
+  store.writeRoom(saved);
+  const resumed = new ControlRoom(store, w, agent);
+  for (let n = 0; n < 3; n++)
+    await resumed.run(resumed.ready()!, view, exec, () => true);
+  expect(stock).toEqual({ wheat: 2, wheat_seeds: 0 });
+  expect(
+    roomSchema.parse(store.readRoom()).jobs.every((j) => j.status === "done"),
+  ).toBe(true);
+});
+it("uses furnace time to prepare torch handles but never consumes reserved boards or misses a ready batch", async () => {
+  const { store, agent, world, blocks, add } = setup();
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock: { birch_planks: 2 } }),
+    recipe: survey.recipe.bind(survey),
+  };
+  blocks.set(key(target), "furnace");
+  const state = roomSchema.parse(store.readRoom());
+  state.smelting = {
+    dimension: "overworld",
+    position: target,
+    ore: "birch_log",
+    count: 1,
+    check: Date.now() + 9000,
+  };
+  store.writeRoom(state);
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false);
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  await add(
+    { kind: "supply", item: "birch_planks", count: 2 },
+    { when: "at", time: Date.now() + 30000 },
+  );
+  state.jobs = roomSchema.parse(store.readRoom()).jobs;
+  store.writeRoom(state);
+  expect(next()).toBeUndefined();
+  state.smelting.check = 0;
+  store.writeRoom(state);
+  expect(next()?.op).toMatchObject({ kind: "open_window" });
+});
