@@ -578,12 +578,18 @@ function gather(
       " が不足。保管庫・採取範囲を指定するか、代替材を使った版を保存してください",
   };
 }
+export function inBedRange(position: Point, head: Point) {
+  return (
+    distance(position, { ...head, x: head.x + 0.5, z: head.z + 0.5 }) <= 2.4
+  );
+}
+
 export function sleepPlan(
   state: RoomState,
   world: World,
   c: Context,
   job?: Job,
-  accept?: (head: Point) => boolean,
+  accept?: (head: Point, indoor: boolean) => boolean,
 ): Step {
   const zones = state.zones.filter((z) => z.dimension === c.dimension);
   const phase = "ベッドを確認";
@@ -607,7 +613,9 @@ export function sleepPlan(
   if (!usable.length)
     return { phase, ask: "確認したベッドはすべて保護・使用禁止区域です" };
   const free = usable.filter((b) => !b.occupied);
-  const safe = free.filter((b) => !b.unsafe && (!accept || accept(b.head)));
+  const safe = free.filter(
+    (b) => !b.unsafe && (!accept || accept(b.head, b.indoor)),
+  );
   if (!safe.length) {
     const why = free.length
       ? "ベッドの近くに敵がいます"
@@ -631,7 +639,7 @@ export function sleepPlan(
       ask: "ベッドまでの経路か就寝結果を確認できません。入口や寝具周囲の空間を確認してください",
     };
   const head = bed.head;
-  if (distance(c.position, { ...head, x: head.x + 0.5, z: head.z + 0.5 }) > 2.4)
+  if (!inBedRange(c.position, head))
     return move(head, "空いているベッドへ移動", 1.5);
   return {
     phase: "ベッドで就寝を試行",

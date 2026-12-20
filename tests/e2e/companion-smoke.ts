@@ -11,6 +11,8 @@ import { respawnTrial, type RespawnEvidence } from "./respawn-trial.js";
 import {
   nightRestTrial,
   setupNightRest,
+  setupShelteredRest,
+  shelteredRestTrial,
   type RestEvidence,
 } from "./night-rest.js";
 import { sentryTrial, type SentryEvidence } from "./sentry-trial.js";
@@ -313,6 +315,7 @@ async function runScenario(
         scenario === "chest-release" ||
         scenario === "dawn-rest" ||
         scenario === "safe-meal" ||
+        scenario === "sheltered-rest" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
         scenario === "potion-exit" ||
@@ -378,6 +381,7 @@ async function executeSmoke(
         "chest-release",
         "dawn-rest",
         "safe-meal",
+        "sheltered-rest",
         "night-rest",
         "pursuit-home",
         "potion-exit",
@@ -769,29 +773,37 @@ async function executeSmoke(
     scenario === "bank-shots" ||
     scenario === "safe-meal" ||
     scenario === "patrol" ||
+    scenario === "sheltered-rest" ||
     scenario === "night-rest" ||
     scenario === "sentry"
   ) {
     const store = CompanionStore.open(":memory:", { ownerUsername });
     const clearAt =
-      scenario === "night-rest"
-        ? await setupNightRest(
-            rcon,
-            client.survey,
-            store,
-            (state.evidence.nightRest = {
-              localSleep: false,
-              occupiedReadback: false,
-              firstBedDistance: null,
-              beforeClearDistance: null,
-              sleepDelayMs: null,
-              safeBedChoices: null,
-            }),
-          ).catch((err: unknown) => {
-            store.close();
-            throw err;
-          })
-        : undefined;
+      scenario === "sheltered-rest"
+        ? await setupShelteredRest(rcon, client.survey, store).catch(
+            (err: unknown) => {
+              store.close();
+              throw err;
+            },
+          )
+        : scenario === "night-rest"
+          ? await setupNightRest(
+              rcon,
+              client.survey,
+              store,
+              (state.evidence.nightRest = {
+                localSleep: false,
+                occupiedReadback: false,
+                firstBedDistance: null,
+                beforeClearDistance: null,
+                sleepDelayMs: null,
+                safeBedChoices: null,
+              }),
+            ).catch((err: unknown) => {
+              store.close();
+              throw err;
+            })
+          : undefined;
     const room = new ControlRoom(store, client.survey, {
       consult: () => {
         throw Error("Unexpected consultation");
@@ -824,6 +836,25 @@ async function executeSmoke(
             () => undefined,
           );
       };
+      if (scenario === "sheltered-rest") {
+        await beginRecording();
+        await shelteredRestTrial(
+          rcon,
+          botName,
+          client.survey,
+          store,
+          runtime,
+          (state.evidence.nightRest = {
+            localSleep: false,
+            occupiedReadback: false,
+            firstBedDistance: null,
+            beforeClearDistance: null,
+            sleepDelayMs: null,
+            safeBedChoices: null,
+          }),
+        );
+        return;
+      }
       if (clearAt !== undefined && state.evidence.nightRest) {
         await beginRecording();
         await nightRestTrial(

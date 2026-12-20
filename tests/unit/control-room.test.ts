@@ -2923,3 +2923,68 @@ it("keeps an explicit dawn storm request and a sustained storm on a frozen clock
     undefined,
   );
 });
+
+it.each([
+  "safe",
+  "outdoor",
+  "unsafe",
+  "occupied",
+  "unknown",
+  "blocked",
+  "walk",
+  "reappeared",
+  "moved",
+] as const)(
+  "keeps the loss exclusion for trips while rechecking rest in place (%s)",
+  async (mode) => {
+    const { store, world, agent } = setup();
+    const state = roomSchema.parse(store.readRoom());
+    state.losses = [
+      {
+        dimension: "overworld",
+        at: Date.now() - 60000,
+        site: origin,
+        failed: false,
+      },
+    ];
+    store.writeRoom(state);
+    let x = 0.5;
+    const head = { ...origin, x: mode === "walk" ? 3 : 2 };
+    const bed = {
+      head,
+      foot: { ...head, z: 1 },
+      indoor: mode !== "outdoor",
+      unsafe: mode === "unsafe",
+      occupied: mode === "occupied",
+    };
+    const w = {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position: { ...origin, x, z: 0.5 },
+        tick: 15500,
+      }),
+      beds: () => [bed],
+      ...(mode === "unknown" ? {} : { safeApproach: () => mode !== "blocked" }),
+    };
+    const room = new ControlRoom(store, w, agent);
+    const action = room.provision(view, () => true);
+    if (mode !== "safe" && mode !== "reappeared" && mode !== "moved") {
+      expect(action?.op?.kind).not.toBe("sleep");
+      expect(action?.op?.kind).not.toBe("move_to");
+      return;
+    }
+    expect(action?.op).toEqual({ kind: "sleep", position: head });
+    if (!action) throw Error();
+    if (mode === "reappeared") bed.unsafe = true;
+    if (mode === "moved") x = -1;
+    const run = vi.fn(async () => ({
+      ...view,
+      self: { ...view.self, sleeping: true },
+    }));
+    await room.supply(action, run, () => true);
+    expect(run).toHaveBeenCalledTimes(mode === "safe" ? 1 : 0);
+    expect(roomSchema.parse(store.readRoom()).losses).toHaveLength(1);
+    expect(agent.consult).not.toHaveBeenCalled();
+  },
+);
