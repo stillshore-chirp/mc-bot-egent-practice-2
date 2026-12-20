@@ -335,6 +335,7 @@ export class CompanionRuntime {
   #projectileUntil = 0;
   #lastWound = 0;
   #potionRetreatUntil = 0;
+  #potionContact: (() => boolean) | undefined;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1740,8 +1741,15 @@ export class CompanionRuntime {
         : [];
     const rangedDanger =
       missiles.length > 0 && (hurt || now < this.#projectileUntil);
-    const throwing = mobs.some((m) => m.name === "witch" && m.distance <= 12);
-    if (throwing) this.#potionRetreatUntil = now + 18000;
+    const throwing = mobs.find((m) => m.name === "witch" && m.distance <= 12);
+    if (throwing) {
+      this.#potionRetreatUntil = now + 18000;
+      // Only keep a yes/no proximity check for a previously seen pursuer.
+      // No target or coordinates from behind a door.
+      this.#potionContact = this.#body.trackContact?.(throwing.id, 16);
+    } else if (now >= this.#potionRetreatUntil && !this.#potionContact?.()) {
+      this.#potionContact = undefined;
+    }
     const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
       outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
@@ -1930,7 +1938,7 @@ export class CompanionRuntime {
         if (
           !job &&
           room.mode === "auto" &&
-          Date.now() < this.#potionRetreatUntil &&
+          (Date.now() < this.#potionRetreatUntil || this.#potionContact?.()) &&
           !snapshot.plan &&
           !snapshot.activeOperation &&
           !observation.window &&

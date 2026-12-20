@@ -17,6 +17,9 @@ export interface PotionEvidence {
   withdrewMs: number | null;
   clearOfWitch: boolean;
   patrolFinished: boolean;
+  exitThreat: boolean;
+  earlyExit: boolean;
+  guardMs: number;
   deaths: number;
   minHealth: number | null;
 }
@@ -40,6 +43,8 @@ export async function potionTrial(
   await r.command("fill -11 70 -4 -11 72 1 oak_planks");
   await r.command("fill -16 73 -4 -11 73 3 oak_planks");
   for (const cmd of [
+    "fill -8 70 -2 -8 73 -2 oak_log",
+    "fill -9 74 -3 -7 74 -1 oak_leaves[persistent=true]",
     "fill -16 70 -4 -11 72 -4 oak_planks",
     "fill -16 70 -4 -16 72 3 oak_planks",
     "fill -16 70 3 -11 72 3 oak_planks",
@@ -102,7 +107,10 @@ export async function potionTrial(
     await delay(250);
     const p = await readServerPosition(r, bot);
     e.deaths = await readScore(r, bot, "splashDeath");
-    if (e.deaths) break;
+    if (e.deaths) {
+      e.minHealth = 0;
+      break;
+    }
     const outcomes = store.readOutcomeHistory({
       from,
       to: new Date().toISOString(),
@@ -151,8 +159,17 @@ export async function potionTrial(
       Math.abs(p.y - 70) < 0.3
     ) {
       stable ||= Date.now();
-      if (Date.now() - stable >= 4000) return;
-    } else stable = 0;
+      e.guardMs = Date.now() - stable;
+      if (e.guardMs >= 18000 && Math.hypot(w.x + 10.5, w.z - 2.5) <= 12)
+        e.exitThreat = true;
+      if (e.guardMs >= 23000 && e.exitThreat && !e.earlyExit) return;
+    } else if (stable) {
+      if (!closed || p.x >= -11) {
+        e.earlyExit = true;
+        break;
+      }
+      stable = 0;
+    }
   }
   throw new SmokeError("SERVER_READBACK_MISMATCH");
 }

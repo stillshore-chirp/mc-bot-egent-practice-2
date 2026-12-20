@@ -145,11 +145,13 @@ export function escapeRoute(
       z: Math.floor(p.z),
       steps: 0,
       risk: 0,
+      closest: Infinity,
     },
   ];
   const separation = (x: number, z: number) =>
     Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
   const start = separation(p.x, p.z);
+  const minimumGap = Math.min(8, start - 0.25);
   const seen = new Map<string, number>();
   const air = (name: string | null) =>
     clear(name) ||
@@ -160,6 +162,15 @@ export function escapeRoute(
   let result: PlayerOperation | undefined;
   // A succession of locally optimal exits can lead ever farther into the
   // wilderness. Keep the original exit as a fallback even during a chase.
+  // Only an observed shooter already present in the caller's threat set
+  // can favour cover. Unknown cells do not prove a wall.
+  const shooters = home
+    ? (view.perception.nearbyHostiles?.entities ?? []).filter(
+        (m) =>
+          ranged.has(m.name) &&
+          hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
+      )
+    : [];
   const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
@@ -196,8 +207,11 @@ export function escapeRoute(
           continue;
         if (y > n.y && !air(map.cell({ x: n.x, y: y + 1, z: n.z }))) continue;
         if (y < n.y && !air(cell(n.y + 1))) continue;
-        const id = [x, y, z].join(",");
         const gap = separation(x + 0.5, z + 0.5);
+        const closest = Math.min(n.closest, gap);
+        // Once a path loses clearance it cannot regain eligibility for
+        // the return leg. Keep the eligible approach to the same cell.
+        const id = [x, y, z, !!home && closest >= minimumGap].join(",");
         const risk =
           n.risk +
           Math.max(0, Math.min(2, start) - gap) * 2 +
@@ -205,28 +219,37 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        nodes.push({ x, y, z, risk, steps: n.steps + 1 });
+        nodes.push({ x, y, z, risk, closest, steps: n.steps + 1 });
         if (
           door ||
-          gap <= start + 0.4 ||
           avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
         )
           break;
         const score = gap - risk - 0.08 * n.steps;
-        if (score > best) {
+        if (gap > start + 0.4 && score > best) {
           best = score;
           result = exit(x, y, z);
         }
         if (
           home &&
-          distance > 12 &&
-          gap >= Math.max(9, start + 1) &&
+          // An arc around a pursuer can briefly increase the distance
+          // home. A retreat that always widens both gaps cannot turn back.
+          distance > 6 &&
+          gap >= Math.max(9, start - 1) &&
+          closest >= minimumGap &&
           risk <= 0.6
         ) {
           const gain =
             distance - Math.hypot(home.x - x - 0.5, home.z - z - 0.5);
-          const value = gain + score * 0.3;
-          if (gain >= -0.5 && value > returnScore) {
+          const screened =
+            shooters.length > 0 &&
+            shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
+          const value = gain + score * 0.3 + (screened ? 4 : 0);
+          if (
+            (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
+            (gain >= 2.5 || gap > start + 0.4) &&
+            value > returnScore
+          ) {
             returnScore = value;
             returnExit = exit(x, y, z);
           }

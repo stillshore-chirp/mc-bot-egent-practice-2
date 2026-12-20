@@ -2408,6 +2408,24 @@ describe("player body", () => {
     });
   });
 
+  it("drops the close pursuit guard on separation, death or replacement", () => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    body.onEvent(() => undefined);
+    const entity = addFakeZombieEntity(fake);
+    const close = body.trackContact(2, 16);
+    expect(close()).toBe(true);
+    entity.position.z = -19;
+    expect(close()).toBe(false);
+    entity.position.z = -2;
+    entity.health = 0;
+    expect(close()).toBe(false);
+    entity.health = 20;
+    addFakeZombieEntity(fake);
+    expect(close()).toBe(false);
+  });
+
   it("does not retain a contact across replacement or a new life", () => {
     const fake = makeFakeBot();
     registerFakeZombie(fake);

@@ -1,4 +1,5 @@
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
+import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import { potionTrial, type PotionEvidence } from "./potion-trial.js";
 import "../../src/runtime/node-version.js";
 
@@ -95,6 +96,7 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  pursuit?: PursuitEvidence;
   potion?: PotionEvidence;
   patrol?: PatrolEvidence;
   release?: ReleaseEvidence;
@@ -294,6 +296,7 @@ async function runScenario(
         scenario === "homestead" ||
         scenario === "chest-release" ||
         scenario === "night-rest" ||
+        scenario === "pursuit-home" ||
         scenario === "potion-exit" ||
         scenario === "patrol" ||
         scenario === "doors"
@@ -350,6 +353,7 @@ async function executeSmoke(
         "daily",
         "chest-release",
         "night-rest",
+        "pursuit-home",
         "potion-exit",
         "patrol",
         "doors",
@@ -658,6 +662,7 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "pursuit-home" ||
     scenario === "potion-exit" ||
     scenario === "patrol" ||
     scenario === "night-rest"
@@ -726,8 +731,34 @@ async function executeSmoke(
         );
         return;
       }
+      if (scenario === "pursuit-home") {
+        state.evidence.pursuit = {
+          enemyAdvanced: false,
+          escapeMoves: 0,
+          escapeHomeDistance: null,
+          peakDistance: 0,
+          atHome: false,
+          returnedMs: null,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await pursuitHome(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.pursuit,
+          beginRecording,
+        );
+        return;
+      }
       if (scenario === "potion-exit") {
         state.evidence.potion = {
+          exitThreat: false,
+          earlyExit: false,
+          guardMs: 0,
           potionEffect: false,
           withdrewMs: null,
           clearOfWitch: false,
