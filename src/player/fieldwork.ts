@@ -96,7 +96,8 @@ export function initiative(
     v.self.sleeping ||
     v.self.inWater ||
     v.self.mountedEntityId !== null ||
-    !v.self.health
+    !v.self.health ||
+    v.self.health < 12
   )
     return null;
   // The supply planner already reserves the evening for shelter. Do

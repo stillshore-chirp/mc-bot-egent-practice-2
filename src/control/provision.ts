@@ -307,6 +307,7 @@ export class Provisioner {
       };
       if (eligible(equip)) return choose(equip);
     }
+    const weakened = c.health < 12;
     const returnIndoors = (forWorkshop: boolean) => {
       if (!overworld || s.locks.includes("move_to") || !w.safeApproach) return;
       const beds = (w.beds?.() ?? [])
@@ -368,6 +369,32 @@ export class Provisioner {
         if (eligible(step)) return step;
       }
     };
+    if (weakened && overworld) {
+      // Seek food and shelter before risking another harvest trip.
+      // The next observation must reconfirm every intermediate leg.
+      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      if (
+        base &&
+        range(base, c.position) > 8 &&
+        !s.locks.includes("move_to") &&
+        w.safeApproach
+      ) {
+        const reject = (p: Point) => unsafe(p) || offLimits(p, zones);
+        const dest =
+          range(base, c.position) <= 24 &&
+          !reject(base) &&
+          w.safeApproach(base, "supply")
+            ? base
+            : shelterLeg(w, c.position, base, reject);
+        if (dest) {
+          const step = {
+            ...move(dest, "体力の回復を優先して拠点に戻る", 2),
+            bed: base,
+          };
+          if (eligible(step)) return choose(step, "安全な場所で回復");
+        }
+      }
+    }
     if (overworld && c.tick >= 9500 && c.tick < 12541) {
       const home = returnIndoors(false);
       if (home) return choose(home, "夜に備えて帰宅");
@@ -392,7 +419,7 @@ export class Provisioner {
         if (eligible(a)) return choose(a);
       }
     }
-    const needs = shortages(c, v);
+    const needs = shortages(c, v).filter((n) => !weakened || n.items === food);
     const free = { ...c.stock };
     for (const job of allocate(s, c, w))
       for (const [item, n] of Object.entries(job.reserved))
@@ -468,12 +495,9 @@ export class Provisioner {
         free,
         (p) =>
           unsafe(p) ||
-          !!(
-            this.blockedRepair &&
-            this.blockedRepair.dimension === c.dimension &&
+          (this.blockedRepair?.dimension === c.dimension &&
             this.blockedRepair.until > now &&
-            range(this.blockedRepair.p, p) < 4
-          ),
+            range(this.blockedRepair.p, p) < 4),
         eligible,
         local,
       );
@@ -668,7 +692,11 @@ export class Provisioner {
       items === food
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
-    if (eligible(scan)) return choose(scan, "不足品の在庫確認");
+    if (
+      eligible(scan) &&
+      (!weakened || range(scan.storage.position, c.position) <= 6)
+    )
+      return choose(scan, "不足品の在庫確認");
     if (expanding) {
       const fetch = seedDemand
         ? take(["wheat_seeds"], 8)
@@ -703,6 +731,7 @@ export class Provisioner {
     };
     let localTrees: Point[] | undefined;
     const tree = () => {
+      if (weakened) return;
       for (const p of (localTrees ??= w.trees?.() ?? [])) {
         if (range(c.position, p) > 56 || offLimits(p, zones) || unsafe(p))
           continue;
@@ -838,13 +867,9 @@ export class Provisioner {
     const stoneSource = sources.some((p) => w.block(p) === "stone");
     if (stoneSource || naturalStone())
       choices.cobblestone = Math.max(1, total("cobblestone"));
-    const useful = drop([
-      "iron_ingot",
-      "coal",
-      "charcoal",
-      "stick",
-      "cobblestone",
-    ]);
+    const useful = weakened
+      ? undefined
+      : drop(["iron_ingot", "coal", "charcoal", "stick", "cobblestone"]);
     if (eligible(useful)) return choose(useful);
     if (
       upkeep &&

@@ -2275,3 +2275,33 @@ it("retains explored ground across restarts and widens a dry search without usin
   );
   expect(other?.survey).not.toEqual(first.survey);
 });
+
+it("prefers recovery to more starter tools after a severe hit", () => {
+  const { store, world, agent, blocks } = setup();
+  const reg = minecraftData("1.21.11");
+  const survey = new Survey(
+    () => ({ registry: reg }) as unknown as Bot,
+    "test",
+  );
+  const stock = { oak_planks: 8, stick: 5 };
+  let health = 7;
+  const w = {
+    ...world,
+    safeApproach: () => true,
+    context: () => ({ ...world.context(), stock, health, food: 17 }),
+    recipe: survey.recipe.bind(survey),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(
+      { ...view, perception: { ...view.perception, blocks: [], entities: [] } },
+      () => false,
+    );
+  blocks.set(key(target), "crafting_table");
+  expect(next()).toBeUndefined();
+  store.writeRoom(
+    roomSchema.parse({ landmarks: { home: { ...origin, x: 20 } } }),
+  );
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 20.5 } });
+  health = 20;
+  expect(next()?.op).toMatchObject({ kind: "craft" });
+});
