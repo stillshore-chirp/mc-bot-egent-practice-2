@@ -1,0 +1,163 @@
+import { quarryStands } from "../../src/control/quarry.js";
+import pathfinder from "mineflayer-pathfinder";
+import { Vec3 } from "vec3";
+import { expect, it, vi } from "vitest";
+import { loadedWorld } from "../support/loaded-world.js";
+import { NavigationMovements } from "../../src/minecraft/navigation-movements.js";
+import { naturalTrunk, timberRoute } from "../../src/minecraft/timber.js";
+import { Survey, key } from "../../src/minecraft/survey.js";
+import { timberStep } from "../../src/control/planning.js";
+
+it("includes complete diagonal sections and the 168 block boundary after filtering posts", () => {
+  const bot = loadedWorld(0);
+  const survey = new Survey(() => bot, "test");
+  bot.entity.position = new Vec3(0, 64, 0);
+  Object.assign(bot.inventory, { items: () => [] });
+  const points = [
+    new Vec3(168, 64, 0),
+    new Vec3(169, 64, 0),
+    new Vec3(-118, 64, -118),
+  ];
+  for (const p of points) {
+    const col = bot.world.getColumn(0, 0);
+    bot.world.setColumn(p.x >> 4, p.z >> 4, col, false);
+    for (const [dy, n] of [
+      [-1, "dirt"],
+      [0, "oak_log"],
+      [1, "oak_leaves"],
+    ] as const) {
+      const id = bot.registry.blocksByName[n]?.defaultState;
+      if (id === undefined) throw Error("missing state");
+      bot.world.setBlockStateId(p.offset(0, dy, 0), id);
+    }
+  }
+  const candidates = () =>
+    survey.trees(
+      (p) => !!naturalTrunk((q) => survey.block(q), p) && Math.abs(p.x) > 100,
+    );
+  expect(candidates().map(key)).toEqual(["-118,64,-118", "168,64,0"]);
+  bot.entity.position = new Vec3(1, 64, 0);
+  expect(candidates().map(key)).toContain("169,64,0");
+});
+
+it("requires matching foliage at the top and excludes built corners even under leaves", () => {
+  const p = { x: 0, y: 0, z: 0 };
+  const cells = new Map([
+    ["0,-1,0", "dirt"],
+    ["0,0,0", "birch_log"],
+    ["0,1,0", "birch_log"],
+    ["0,2,0", "birch_log"],
+  ]);
+  const inspect = () => naturalTrunk((q) => cells.get(key(q)) ?? "air", p);
+  expect(inspect()).toBeUndefined();
+  for (const type of ["oak", "birch"]) {
+    for (let x = -1; x <= 1; x++)
+      for (let z = -1; z <= 1; z++)
+        if (x || z) cells.set([x, 2, z].join(), type + "_leaves");
+    expect(inspect()).toEqual(type === "oak" ? undefined : "birch_log");
+  }
+  cells.set("0,3,0", "birch_leaves");
+  cells.set("0,1,1", "oak_planks");
+  expect(inspect()).toBeUndefined();
+});
+
+function banks() {
+  const bot = loadedWorld();
+  Object.assign(bot, { clearControlStates: vi.fn() });
+  Object.assign(bot.inventory, { items: () => [] });
+  pathfinder.pathfinder(bot);
+  bot.pathfinder.setMovements(new NavigationMovements(bot));
+  const start = bot.entity.position;
+  const near = new Vec3(16, 64, 7),
+    dry = new Vec3(7, 64, 20);
+  const line = (z: number, name: string) => {
+    const id = bot.registry.blocksByName[name]?.defaultState;
+    if (id === undefined) throw Error();
+    for (let x = 11; x <= 13; x++)
+      bot.world.setBlockStateId(new Vec3(x, 63, z), id);
+  };
+  for (let z = -16; z < 32; z++) line(z, "water");
+  const path = () => {
+    const step = bot.pathfinder
+      .getPathFromTo(
+        bot.pathfinder.movements,
+        start,
+        new pathfinder.goals.GoalNear(near.x, near.y, near.z, 2.8),
+        { timeout: 500, tickTimeout: 500, optimizePath: false },
+      )
+      .next();
+    if (step.done) throw Error("no result");
+    return step.value.result;
+  };
+  return { bot, near, dry, line, path };
+}
+
+it("chooses the same bank over the nearer swim, but crosses on a bridge", () => {
+  const { bot, near, dry, line } = banks();
+  expect(timberRoute(bot, [near, dry])?.target).toEqual(dry);
+  line(7, "oak_planks");
+  expect(timberRoute(bot, [dry, near])?.target).toEqual(near);
+  expect(bot.pathfinder.goal).toBeFalsy();
+});
+
+it("takes a modest dry detour and still permits swimming when there is no alternative", () => {
+  const { bot, near, line, path } = banks();
+  const wet = () => {
+    const plan = path();
+    expect(plan.status).toBe("success");
+    return plan.path.some((p: { y: number }) => p.y < 64);
+  };
+  expect(wet()).toBe(true);
+  expect(timberRoute(bot, [near])?.target).toEqual(near);
+  line(10, "grass_block");
+  expect(wet()).toBe(false);
+});
+
+it("rejects unsafe and denied logs before scoring the route", () => {
+  const { bot } = banks();
+  const w = new Survey(() => bot, "test");
+  const points = [4, 7, 11].map((x) => ({ x, y: 64, z: 5 }));
+  vi.spyOn(w, "trees").mockReturnValue(points);
+  vi.spyOn(w, "block").mockImplementation((p) =>
+    p.y === 63
+      ? "dirt"
+      : p.y === 65
+        ? "oak_leaves"
+        : p.z === 5
+          ? "oak_log"
+          : "air",
+  );
+  vi.spyOn(w, "safeApproach").mockImplementation((p) => p.x !== 7);
+  const score = vi.spyOn(w, "timberRoute");
+  const plan = timberStep(w, w.context(), "test", (p) => p.x !== 4);
+  expect(score.mock.calls[0]?.[0]).toEqual([points[2]]);
+  expect(plan?.timber).toEqual(points[2]);
+});
+
+it("rechecks a capped stone face from a dry stand instead of hugging the overhang", () => {
+  const bot = loadedWorld();
+  const set = (x: number, y: number, z: number, name: string) => {
+    const id = bot.registry.blocksByName[name]?.defaultState;
+    if (id === undefined) throw Error();
+    bot.world.setBlockStateId(new Vec3(x, y, z), id);
+  };
+  const p = new Vec3(8, 64, 8);
+  set(8, 63, 8, "stone");
+  set(8, 64, 8, "stone");
+  set(8, 65, 8, "grass_block");
+  set(6, 63, 8, "water");
+  const survey = new Survey(() => bot, "test");
+  bot.entity.position = new Vec3(9.5, 64, 8.5);
+  expect(survey.exposedStone()).not.toContainEqual({ x: 8, y: 64, z: 8 });
+  const stands = quarryStands(
+    survey,
+    bot.entity.position,
+    p,
+    (q) => q.z === 10,
+  );
+  expect(stands).not.toContainEqual({ x: 6, y: 64, z: 8 });
+  expect(stands).not.toContainEqual({ x: 8, y: 64, z: 10 });
+  expect(stands[0]).toEqual({ x: 10, y: 64, z: 8 });
+  bot.entity.position = new Vec3(10.5, 64, 8.5);
+  expect(survey.exposedStone()).toContainEqual({ x: 8, y: 64, z: 8 });
+});

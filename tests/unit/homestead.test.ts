@@ -821,3 +821,107 @@ it.each(["torch", "iron_boots", "none", "ongoing", "blast"])(
     );
   },
 );
+
+it.each([true, false])(
+  "heads home after a distant timber attempt (success %s) rather than chaining destinations",
+  async (success) => {
+    vi.useFakeTimers();
+    const { c, open, put, stock } = fixture();
+    const tree = offset(origin, 60, 0);
+    c.position = offset(tree, -2, 0);
+    for (let x = 0; x <= 60; x++) put(offset(origin, x, -1), "grass_block");
+    const room = open();
+    await room.supply(
+      {
+        phase: "timber",
+        op: { kind: "dig", position: tree },
+        timber: tree,
+        expectedBlock: "oak_log",
+      },
+      async () => (success ? view : null),
+      () => true,
+    );
+    if (success) stock.oak_log = 1;
+    vi.advanceTimersByTime(1000);
+    const next = room.provision(view, () => false);
+    expect(next?.op?.kind).toBe("move_to");
+    if (next?.op?.kind === "move_to")
+      expect(next.op.position.x).toBeLessThan(50);
+    expect(next?.phase).toContain("拠点");
+  },
+);
+
+it("mines on reaching a visible iron face even when a distant repair quarry becomes visible again", async () => {
+  const { state, stock, c, put, store, w } = fixture();
+  const ore = offset(origin, 39, 0, 4),
+    stone = offset(origin, 18, 0, 14),
+    hole = offset(origin, 5, 0, 4);
+  state.repairs = [
+    {
+      dimension: c.dimension,
+      position: hole,
+      item: "cobblestone_wall",
+      at: Date.now() - 20000,
+      evidence: "blast",
+    },
+  ];
+  store.writeRoom(state);
+  c.position = offset(origin, 19, 0, 13);
+  put(offset(hole, 0, -1), "grass_block");
+  put(ore, "iron_ore");
+  put(stone, "stone");
+  Object.assign(stock, {
+    cobblestone: 5,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    bread: 4,
+    torch: 8,
+  });
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const room = new ControlRoom(
+    store,
+    {
+      ...w,
+      ironSites: () => [ore],
+      exposedStone: () => (c.position.x > 30 ? [stone] : []),
+      recipe: survey.recipe.bind(survey),
+    },
+    { consult: vi.fn(), status: vi.fn() },
+  );
+  const equipped = {
+    ...view,
+    self: { ...view.self, equipment: { hand: { name: "iron_pickaxe" } } },
+  } as unknown as PlayerBodyObservation;
+  const walk = room.provision(equipped, () => false);
+  expect(walk).toMatchObject({
+    expectedBlock: "iron_ore",
+    op: { kind: "move_to" },
+  });
+  if (!walk) throw Error();
+  await room.supply(
+    walk,
+    async () => equipped,
+    () => true,
+  );
+  c.position = offset(ore, -2, 0);
+  expect(room.provision(equipped, () => false)?.op).toEqual({
+    kind: "dig",
+    position: ore,
+  });
+});
+
+it("returns via safe land beyond the bed search after a restart at dusk", () => {
+  const { open, c, put, w } = fixture();
+  c.health = 13.8;
+  c.food = 17;
+  c.tick = 11000;
+  c.position = offset(origin, 90, 0);
+  for (let x = 0; x <= 90; x++) put(offset(origin, x, -1), "grass_block");
+  const next = () => open().provision(view, () => false)?.op;
+  expect(next()).toMatchObject({ kind: "move_to", position: { x: 68.5 } });
+  w.safeApproach = () => false;
+  expect(next()).toBeUndefined();
+});

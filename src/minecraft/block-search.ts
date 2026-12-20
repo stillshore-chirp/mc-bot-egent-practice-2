@@ -6,6 +6,7 @@ import { Vec3 } from "vec3";
 interface Search {
   point?: Vec3;
   elevation?: { min: number; max: number };
+  spherical?: boolean;
   maxDistance: number;
   count: number;
   matchesName: (name: string) => boolean;
@@ -72,7 +73,8 @@ export function findBlocksByName(bot: Bot, search: Search): Vec3[] {
     return fallback();
 
   const radiusSquared = maxDistance ** 2;
-  const point = (search.point ?? bot.entity.position).floored();
+  const center = search.point ?? bot.entity.position;
+  const point = search.spherical ? center : center.floored();
   const start = new Vec3(
     Math.floor(point.x / 16),
     Math.floor(point.y / 16),
@@ -122,6 +124,46 @@ export function findBlocksByName(bot: Bot, search: Search): Vec3[] {
     }
   }
 
+  // The native octahedron can miss diagonal sections. For long-range
+  // timber searches visit loaded sections by their minimum 3D distance
+  // and stop only once the nearest results cannot change.
+  if (search.spherical) {
+    const pending: { column: Column; p: Vec3; min: number }[] = [];
+    const gap = (n: number, i: number) =>
+      Math.max(0, i * 16 - n, n - i * 16 - 15) ** 2;
+    const r = Math.ceil(maxDistance / 16);
+    for (let x = start.x - r; x <= start.x + r; x++)
+      for (let z = start.z - r; z <= start.z + r; z++) {
+        const horizontal = gap(point.x, x) + gap(point.z, z);
+        if (horizontal > radiusSquared) continue;
+        const col = world.getColumn(x, z) as Partial<Column> | undefined;
+        if (!col) continue;
+        if (!supportsStateIds(col)) return fallback();
+        for (let i = 0; i < col.sections.length; i++) {
+          const part = col.sections[i];
+          const y = i + minY / 16;
+          const min = horizontal + gap(point.y, y);
+          if (part && min <= radiusSquared && mayMatch(part, matchesState))
+            pending.push({ column: col, p: new Vec3(x, y, z), min });
+        }
+      }
+    pending.sort((a, b) => a.min - b.min);
+    let limit = radiusSquared;
+    for (const entry of pending) {
+      if (entry.min > limit) break;
+      scanSection(entry.column, entry.p);
+      if (found.length >= count) {
+        found.sort(
+          (a, b) => a.distanceSquared(point) - b.distanceSquared(point),
+        );
+        found.length = count;
+        limit = found[count - 1]?.distanceSquared(point) ?? radiusSquared;
+      }
+    }
+    return found.sort(
+      (a, b) => a.distanceSquared(point) - b.distanceSquared(point),
+    );
+  }
   let previousLayer = 0;
   for (let p: Vec3 | null = start; p; p = sections.next()) {
     const key = p.toString();

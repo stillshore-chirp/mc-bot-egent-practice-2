@@ -1,3 +1,4 @@
+import { naturalTrunk, timberRadius } from "../minecraft/timber.js";
 import { farmStep } from "./farm.js";
 import type { Survey, Point } from "../minecraft/survey.js";
 import { key, isAir } from "../minecraft/survey.js";
@@ -14,6 +15,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       Survey,
       | "cropAge"
       | "trees"
+      | "timberRoute"
       | "beds"
       | "thunderstorm"
       | "baseChests"
@@ -329,6 +331,41 @@ export function approach(
     ? move(p, "移動・" + phase)
     : { phase, op };
 }
+export function timberStep(
+  w: World,
+  c: Context,
+  phase: string,
+  accept: (p: Point, log: string) => boolean,
+  home?: Point,
+  fallback: Iterable<Point> = [],
+) {
+  const logs = new Map<string, string>();
+  const include = (p: Point) => {
+    if (distance(c.position, p) > timberRadius) return false;
+    const log = naturalTrunk((q) => w.block(q), p);
+    if (!log || !accept(p, log) || w.safeApproach?.(p, "supply") === false)
+      return false;
+    logs.set(key(p), log);
+    return true;
+  };
+  const trees = Array.from(w.trees?.(include) ?? fallback).filter(
+    (p) => logs.has(key(p)) || include(p),
+  );
+  const first = trees[0];
+  if (!first) return;
+  const route = w.timberRoute
+    ? w.timberRoute(trees, home)
+    : { target: first, via: undefined };
+  if (!route) return;
+  const { target, via } = route;
+  const log = logs.get(key(target));
+  if (!log) return;
+  if (via && w.safeApproach?.(via, "supply") === false) return;
+  const step = via
+    ? move(via, "移動・" + phase, 1)
+    : approach(c, target, { kind: "dig", position: target }, phase);
+  return { ...step, expectedBlock: log, timber: target };
+}
 function* nearby(c: Context, range: number) {
   const base = {
     x: Math.floor(c.position.x),
@@ -501,35 +538,18 @@ function gather(
         phase: "農具用の原木を回収",
         op: { kind: "collect_item", entityId: fallen.id },
       };
-    for (const p of world.trees?.() ?? nearby(c, 12)) {
-      const species = world.block(p);
-      if (
-        !species?.endsWith("_log") ||
-        !world.recipe(planksFor(species), c.stock)?.input[species] ||
-        offLimits(p, zones) ||
-        job.skipped.includes(key(p))
-      )
-        continue;
-      const base = world.block({ ...p, y: p.y - 1 });
-      if (
-        !base ||
-        !["grass_block", "dirt", "podzol", "rooted_dirt"].includes(base)
-      )
-        continue;
-      let crown = false;
-      for (let y = p.y + 1; y < p.y + 10; y++) {
-        const name = world.block({ ...p, y });
-        if (name !== species) {
-          crown = !!name?.endsWith("_leaves");
-          break;
-        }
-      }
-      if (crown)
-        return {
-          ...approach(c, p, { kind: "dig", position: p }, "農具用に立木を採取"),
-          expectedBlock: species,
-        };
-    }
+    const tree = timberStep(
+      world,
+      c,
+      "農具用に立木を採取",
+      (p, species) =>
+        !offLimits(p, zones) &&
+        !job.skipped.includes(key(p)) &&
+        !!world.recipe(planksFor(species), c.stock)?.input[species],
+      undefined,
+      nearby(c, 12),
+    );
+    if (tree) return tree;
   }
   if (recipe && depth < 4) {
     const entry = Object.entries(recipe.input).find(

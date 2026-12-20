@@ -218,6 +218,10 @@ function unsafeSurface(block: SafeBlock): boolean {
 export class NavigationMovements extends Movements {
   public constructor(bot: Bot) {
     super(bot);
+    // Mineflayer charges this on departure from a liquid cell (including
+    // diagonals), never on a bridge deck. Keep swimming possible. The JS
+    // option is omitted from the upstream TypeScript declarations.
+    Object.assign(this, { liquidCost: 5 });
     this.canDig = false;
     this.allow1by1towers = false;
     this.allowParkour = false;

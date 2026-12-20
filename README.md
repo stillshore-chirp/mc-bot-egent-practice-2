@@ -8,11 +8,11 @@ Minecraft Java Edition の世界で暮らし続ける、一人の日本語AIコ�
 
 ## ダッシュボード
 
-Minecraftを起動せずに、ブラウザからBotの視点を見たり、作業を頼んだりできます。三人称の画面を見ながら、左下で周囲の地形、右側で行動の目的を確認できます。
+Minecraftを起動せずに、ブラウザからBotの様子を見たり、作業を頼んだりできます。下の映像では、Botが川沿いを歩き、石の斧でシラカバを切って、落ちた原木を拾います。右側の所持数が0個から1個に変わります。
 
-![統合制御室の観戦画面。三人称、戦略俯瞰、一人称、水平速度と、作業場を建てるための行動経路](docs/observation-examples/route-desk.gif)
+![川沿いでの伐採。Botがシラカバまで移動し、幹を切って原木を回収する様子と行動経路](docs/observation-examples/route-desk.gif)
 
-[観戦画面の静止画（原寸）](docs/observation-examples/route-desk.png)
+[原木を拾う直前の静止画（原寸）](docs/observation-examples/route-desk.png) ・ 隔離した試験ワールドでの[伐採試験](tests/e2e/timber-trial.ts)の観測を再生し、作業表示を各工程に合わせて撮影しました。
 
 ### 行動経路と目標
 
