@@ -75,12 +75,27 @@ npm run eval:summary -- --series 3 --stage after-exit
 公開可能な実行だけを選び、未使用の掲載番号を指定する。
 
 ```bash
-npm run eval:export -- --run "$RUN" --series 7
+npm run eval:export -- --run "$RUN" --series 13
 npm run eval:validate
-npm run eval:summary -- --series 7
+npm run eval:summary -- --series 13
 ```
 
-`RUN` は非公開の実行ディレクトリ名。公開先は `evaluation/results/result-7.json`。既存ファイルは上書きしない。出力は許可した集計値と比較条件だけ。未公開のコミット、少数事例の組合せや時系列から特定できる情報も[公開基準](../docs/security-publication-checklist.md)に従って目視で確認する。共有できない場合は公開しない。PRには測定版、仮説、比較元、条件、試行と失敗の数、測定方法、除外条件、再集計コマンドと未測定範囲を書く。数値だけがPRの文章に残らないようにする。
+`RUN` は非公開の実行ディレクトリ名。公開先は `evaluation/results/result-13.json`。既存ファイルは上書きしない。出力は許可した集計値と比較条件だけ。未公開のコミット、少数事例の組合せや時系列から特定できる情報も[公開基準](../docs/security-publication-checklist.md)に従って目視で確認する。共有できない場合は公開しない。PRには測定版、仮説、比較元、条件、試行と失敗の数、測定方法、除外条件、再集計コマンドと未測定範囲を書く。数値だけがPRの文章に残らないようにする。
+
+## 夜間の自律就寝と移動距離
+
+[#364](https://github.com/stillshore-chirp/mc-bot-egent-practice-2/issues/364) で自発的な移動の上限を設けた。[隔離試験](../docs/ai-player-e2e.md#夜間の寝床選択) では9・47ブロック先の屋内に空床を置き、近い寝床だけが直近の死亡記録で一時的に除外される状況を作った。試験用の死亡記録を使用し、敵の攻撃や実際の再出現は再現していない。
+
+| 系列・測定版                         | 最初の目標まで | 制限中の最大変位 | 制限解除後の就寝 | 判定                 |
+| ------------------------------------ | -------------: | ---------------: | ---------------: | -------------------- |
+| [11](results/result-11.json) ff5a7ff |             47 |               25 |             欠測 | 上限を超え中断       |
+| [12](results/result-12.json) 20a4540 |              9 |                0 |          4.506秒 | 使用状態と睡眠を確認 |
+
+両版とも同じ計測用コードで観戦録画なし。距離はブロック単位。各1試行、除外なし。変更前の25は中断時点までの実測で、最終到着距離ではない。通常の世界での生存率や全経路での効果は推定できない。録画を有効にした開発中の試行は別に扱う。
+
+```bash
+for n in 11 12; do npm run eval:summary -- --series "$n" --stage scenario; done
+```
 
 ## 木製ドア通過後の採木
 
