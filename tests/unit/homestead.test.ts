@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import minecraftData from "minecraft-data";
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import { canPatch, findBreach, surveyYard } from "../../src/control/repair.js";
 import { offset } from "../../src/control/homestead.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { CompanionAgent } from "../../src/player/agent.js";
-import { key, type Point } from "../../src/minecraft/survey.js";
+import { key, Survey, type Point } from "../../src/minecraft/survey.js";
 import { watchBlasts, type Blast } from "../../src/minecraft/blast-observer.js";
 import type {
   PlayerBodyObservation,
@@ -637,6 +638,64 @@ it("works on the nearest crater first and changes site after a failed approach",
   expect(next()).toMatchObject({ repair: { position: far } });
   vi.advanceTimersByTime(91000);
   expect(next()).toMatchObject({ repair: { position: close } });
+});
+
+it("returns to a base workbench after quarrying instead of leaving for another tree", () => {
+  const { state, stock, c, put, store, w } = fixture();
+  const bench = offset(origin, 0, 0, 3);
+  const tree = offset(origin, 0, 0, 22);
+  const wallSite = offset(origin, 5, 0, 4);
+  state.repairs = [
+    {
+      dimension: c.dimension,
+      position: wallSite,
+      item: "cobblestone_wall",
+      at: Date.now() - 20000,
+      evidence: "blast",
+    },
+  ];
+  store.writeRoom(state);
+  c.position = offset(origin, 6, 0, 15);
+  put(bench, "crafting_table");
+  put(offset(wallSite, 0, -1), "grass_block");
+  put(tree, "oak_log");
+  put(offset(tree, 0, -1), "dirt");
+  put(offset(tree), "oak_leaves");
+  delete stock.birch_planks;
+  Object.assign(stock, {
+    cobblestone: 6,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    bread: 4,
+    stick: 2,
+    torch: 8,
+  });
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  let blocked = false;
+  const next = () =>
+    new ControlRoom(
+      store,
+      {
+        ...w,
+        trees: () => [tree],
+        safeApproach: (p) => !blocked || key(bench) !== key(p),
+        recipe: survey.recipe.bind(survey),
+      },
+      { consult: vi.fn(), status: vi.fn() },
+    ).provision(view, () => false)?.op;
+  const toBench = { kind: "move_to", position: { x: 0.5, z: 3.5 } };
+  expect(next()).toMatchObject(toBench);
+  blocked = true;
+  expect(next()).not.toMatchObject(toBench);
+  blocked = false;
+  put(bench, "air");
+  expect(next()).not.toMatchObject(toBench);
+  c.position = offset(bench, 2, 0);
+  put(bench, "crafting_table");
+  expect(next()).toMatchObject({ kind: "craft", item: "cobblestone_wall" });
 });
 
 it("can regain higher ground without walking straight to a rejected repair site", () => {

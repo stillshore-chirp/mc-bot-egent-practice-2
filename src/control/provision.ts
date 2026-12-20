@@ -1,7 +1,7 @@
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
 import { soilBanks } from "./yard.js";
+import { offset, reservedSite } from "./homestead.js";
 import { canLight, lightStep, type LightWork } from "./lighting.js";
-import { reservedSite } from "./homestead.js";
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import {
   canPatch,
@@ -958,8 +958,40 @@ export class Provisioner {
       }
       if (recipe.table) {
         const table = supportTable({ ...c, stock: free }, w, zones);
-        if (table?.ask && !free.crafting_table)
+        if (table?.ask && !free.crafting_table) {
+          // Local search has a ten-block limit. When the ingredients are
+          // ready, check the workshop before leaving for more timber.
+          const base = s.landmarks?.home ?? s.landmarks?.bed;
+          if (
+            base &&
+            overworld &&
+            !local &&
+            range(base, c.position) <= 48 &&
+            !s.locks.includes("move_to") &&
+            w.safeApproach
+          ) {
+            for (let x = -5; x <= 5; x++)
+              for (let z = -5; z <= 5; z++)
+                for (const y of [0, 1, -1, 2, -2]) {
+                  const p = offset(base, x, y, z);
+                  if (
+                    w.block(p) !== "crafting_table" ||
+                    reservedSite(s, c.dimension, p) ||
+                    unsafe(p) ||
+                    !w.safeApproach(p, "supply")
+                  )
+                    continue;
+                  const home = move(p, "拠点の作業台で加工するために戻る", 1.5);
+                  if (eligible(home)) return home;
+                }
+          }
           return materials("crafting_table", 1, branch);
+        }
+        if (
+          table?.op?.kind === "move_to" &&
+          w.safeApproach?.(table.op.position, "supply") === false
+        )
+          return;
         if (table) return table;
       }
       if (w.recipe(name, free)?.missing === 0) return craft;
