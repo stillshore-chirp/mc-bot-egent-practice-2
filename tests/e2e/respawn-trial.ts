@@ -33,6 +33,18 @@ export interface RespawnEvidence {
   maxHomeDistance: number | null;
 }
 
+// A server reply can arrive after a second death. Commit no readings across
+// that boundary, even when the final scenario result would already be unmet.
+export async function confirmFirstLife<T>(
+  active: () => boolean,
+  read: () => Promise<T>,
+  commit: (value: T) => void,
+) {
+  if (!active()) return;
+  const value = await read();
+  if (active()) commit(value);
+}
+
 // Disposable server only. The first death starts the clock. Neither the player
 // nor the pursuers receive any intervention during the survival interval.
 export async function respawnTrial(
@@ -91,6 +103,8 @@ export async function respawnTrial(
   room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
   const runtime = create(body, owner, store, room);
   let born = 0;
+  const firstLife = () =>
+    born > 0 && e.deaths === 1 && e.respawns === 1 && client.isConnected;
   const detach = body.onEvent((event) => {
     if (
       process.env.COMPANION_SMOKE_PROGRESS === "1" &&
@@ -199,7 +213,7 @@ export async function respawnTrial(
         (e.deaths > 1 && born && Date.now() - born > 15000)
       )
         break;
-      if (!born || !client.isConnected || e.deaths > 1) continue;
+      if (!firstLife()) continue;
       const view = client.survey.live(),
         p = view.position;
       const elapsed = Date.now() - born;
@@ -229,9 +243,15 @@ export async function respawnTrial(
         gap >= 8 &&
         Number.isFinite(gap)
       ) {
-        const server = await readServerPosition(r, bot);
-        if (Math.hypot(server.x - 0.5, server.z - 1.5) > 6)
-          e.safeGapMs = Date.now() - born;
+        await confirmFirstLife(
+          firstLife,
+          () => readServerPosition(r, bot),
+          (server) => {
+            if (Math.hypot(server.x - 0.5, server.z - 1.5) > 6)
+              e.safeGapMs = Date.now() - born;
+          },
+        );
+        if (!firstLife()) continue;
       }
       const dist = Math.ceil(Math.hypot(p.x, p.z));
       e.maxHomeDistance = Math.max(e.maxHomeDistance ?? 0, dist);
@@ -273,21 +293,24 @@ export async function respawnTrial(
               o.status === "successful" &&
               o.operation.kind === "dig",
           );
-        if (dug && (await readScore(r, bot, "timber")) > 0) {
+        if (dug && (await readScore(r, bot, "timber")) > 0 && firstLife()) {
           await r.command("scoreboard players set #clear fixture 0");
+          if (!firstLife()) continue;
           await r.command(
             `execute at ${bot} unless entity @e[type=zombie,distance=..8] run scoreboard players set #clear fixture 1`,
           );
-          if ((await readScore(r, "#clear", "fixture")) !== 1) continue;
-          e.recoveredLogs = await readInventoryCount(
-            r,
-            bot,
-            "birch_log",
-            "#timber",
-            "fixture",
+          if (!firstLife() || (await readScore(r, "#clear", "fixture")) !== 1)
+            continue;
+          await confirmFirstLife(
+            firstLife,
+            () => readInventoryCount(r, bot, "birch_log", "#timber", "fixture"),
+            (count) => {
+              e.recoveredLogs = count;
+              e.resumedLife = count > 0;
+              if (e.resumedLife) e.resumeMs = Date.now() - born;
+            },
           );
-          e.resumedLife = e.recoveredLogs > 0;
-          if (e.resumedLife) e.resumeMs = Date.now() - born;
+          if (!firstLife()) continue;
         }
       }
       if (
@@ -297,8 +320,7 @@ export async function respawnTrial(
         break;
     }
     const deaths = await readScore(r, bot, "lives");
-    if (born && e.deaths === 1 && deaths === 1 && client.isConnected)
-      e.survivedMs = Date.now() - born;
+    if (firstLife() && deaths === 1) e.survivedMs = Date.now() - born;
     e.serverDeaths = deaths;
     if (
       deaths !== 1 ||

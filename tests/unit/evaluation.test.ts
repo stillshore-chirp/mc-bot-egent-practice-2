@@ -27,6 +27,7 @@ import {
   publish,
   readRun,
 } from "../../scripts/evaluation-data.js";
+import { confirmFirstLife } from "../e2e/respawn-trial.js";
 import { chestCheck, trialRows } from "../e2e/evaluation.js";
 import { coverage } from "../e2e/route-coverage.js";
 
@@ -433,4 +434,21 @@ it("keeps interrupted respawn measurements separate from zero and a later life",
     },
   });
   expect(JSON.stringify(rows)).not.toContain("private");
+});
+
+it("discards an in-flight server read if the first life ends before the reply", async () => {
+  for (const interrupted of [false, true]) {
+    let deaths = 1;
+    const observed: number[] = [];
+    const active = () => deaths === 1;
+    const update = confirmFirstLife(
+      active,
+      () => Promise.resolve(7),
+      (n) => observed.push(n),
+    );
+    if (interrupted) deaths++;
+    // The reply resumes in the next microtask.
+    await update;
+    expect(observed).toEqual(interrupted ? [] : [7]);
+  }
 });
