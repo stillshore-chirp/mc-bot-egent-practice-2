@@ -59,6 +59,15 @@ export function trialRows(
   Object.assign(values, metrics(cleanup));
   const journey = fields(e.journey);
   Object.assign(values, metrics(projectInterruptions.get(journey)));
+  const path = fields(journey.route);
+  if (fields(path.config).task === "timber") {
+    values.minedLogs =
+      typeof path.minedLogs === "number" ? path.minedLogs : null;
+    values.carriedLogs =
+      values.minedLogs !== null && typeof path.logs === "number"
+        ? path.logs
+        : null;
+  }
   const rows: Observation[] = [
     {
       phase: "scenario",

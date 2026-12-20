@@ -120,7 +120,7 @@ function initial(
     checksum: null,
     context: {
       environment,
-      protocol: 1,
+      protocol: smoke ? 2 : 1,
       revision: git("rev-parse", "HEAD"),
       dirty: status === null ? null : status !== "",
       entry,

@@ -1357,6 +1357,7 @@ async function verifyFieldwork(
       if (request.rejected) throw new SmokeError("JOURNEY_INCOMPLETE");
       const work = store.work();
       if (!work) {
+        if (journey && last >= 0) journey.checkWork(null);
         // An attempted decision at startup may predate the owner request.
         // Preserve the failure, but allow the work to be observed.
         if (route ? Date.now() > startDeadline : evidence.providerCalls > 0)

@@ -67,6 +67,7 @@ export const projectInterruptions = new WeakMap<
     attemptsRegressed: boolean;
     changesRegressed: boolean;
     siteChanged: boolean;
+    identityChanged: boolean;
   }
 >();
 
@@ -87,6 +88,10 @@ export class Journey {
   private progressAt?: number;
   private changesAtResponse = 0;
   private site?: Work["site"];
+  private initial?: Pick<
+    Work,
+    "workId" | "origin" | "dimension" | "objective" | "targetLogs"
+  >;
   private damagePending = false;
   private lastHit?: number;
   private responseAt = 0;
@@ -184,6 +189,12 @@ export class Journey {
       "scoreboard objectives add hurt minecraft.custom:minecraft.damage_taken",
       "scoreboard objectives add defeated minecraft.killed:minecraft.husk",
       "scoreboard objectives add lives deathCount",
+      ...(this.task === "timber"
+        ? [
+            `scoreboard objectives add felled minecraft.mined:minecraft.${this.route?.config.tree}_log`,
+            `scoreboard players set ${this.player} felled 0`,
+          ]
+        : []),
       `scoreboard players set ${this.player} hurt 0`,
       `scoreboard players set ${this.player} defeated 0`,
       `scoreboard players set ${this.player} lives 0`,
@@ -327,6 +338,7 @@ export class Journey {
   checkWork(work: Work | null) {
     this.checkEvents();
     if (!work) this.fail("no-project");
+    this.checkProject(work);
     if (this.route && !this.route.evidence.exitVerified) {
       const gate = this.route.evidence.passages.find((p) => !p.crossed);
       this.fail(
@@ -340,9 +352,20 @@ export class Journey {
     if (work.status !== "complete") this.fail("work-" + work.status);
   }
 
-  async observe(work: Work) {
-    this.checkEvents();
+  private checkProject(work: Work) {
+    const first = this.initial;
+    const { workId, dimension, origin, objective, targetLogs } = work;
     const mismatch = {
+      identityChanged:
+        !workId ||
+        (!!first &&
+          (workId !== first.workId ||
+            dimension !== first.dimension ||
+            objective !== first.objective ||
+            targetLogs !== first.targetLogs ||
+            origin.x !== first.origin.x ||
+            origin.y !== first.origin.y ||
+            origin.z !== first.origin.z)),
       ownerMissing: !work.owner,
       activityMismatch: work.activity !== this.task,
       attemptsRegressed: work.attempts < this.lastAttempts,
@@ -357,6 +380,20 @@ export class Journey {
       projectInterruptions.set(this.evidence, mismatch);
       this.fail("project-changed");
     }
+    this.initial ??= {
+      workId,
+      dimension,
+      origin: { ...origin },
+      objective,
+      targetLogs,
+    };
+    this.site = work.site && { ...work.site };
+    this.lastAttempts = work.attempts;
+  }
+
+  async observe(work: Work) {
+    this.checkEvents();
+    this.checkProject(work);
     // Work.changes tracks material changes. Looking around or retrying alone
     // must not reset this clock. Keep the longest gap even after a recovery.
     const now = performance.now();
@@ -368,8 +405,7 @@ export class Journey {
     }
     if (work.changes > this.lastChanges) this.progressAt = now;
     this.lastChanges = work.changes;
-    this.site = work.site;
-    this.lastAttempts = work.attempts;
+
     const e = this.evidence;
     await this.route?.observe();
     switch (e.milestones.at(-1)?.stage) {
@@ -434,6 +470,7 @@ export class Journey {
 
   // Camp callers must first verify all nine cells and the tool independently.
   async finish(work: Work) {
+    this.checkProject(work);
     await this.scores();
     if (this.evidence.deaths !== 0) this.fail("death");
     await this.equipped();
@@ -465,6 +502,11 @@ export class Journey {
     this.checkEvents();
     if (work.status !== "complete" || (this.task === "camp" && !this.site))
       this.fail("work-incomplete");
+    if (
+      this.task === "timber" &&
+      (work.targetLogs !== 4 || work.lastLogs !== 4)
+    )
+      this.fail("timber-count");
     await this.route?.finish();
     this.checkEvents();
     this.mark(
