@@ -570,3 +570,35 @@ it("collects missing dirt from a lower terrace without digging a flat lawn or pr
   store.writeRoom(state);
   expect(open().provision(view, () => false)?.op?.kind).not.toBe("dig");
 });
+
+it("resumes from shallow water only via safe dry land with headroom", () => {
+  const { put, open, c, store, state } = fixture();
+  for (let x = 0; x < 3; x++) {
+    put(offset(origin, x, 0), "water");
+    put(offset(origin, x, -1), "dirt");
+  }
+  const land = offset(origin, 3, 0);
+  put(land, "grass_block");
+  const step = (oxygen = 20) =>
+    open().provision(
+      { ...view, self: { ...view.self, inWater: true, oxygen } },
+      () => false,
+    );
+  expect(step()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 3.5, y: 65 },
+  });
+  expect(step(3)).toBeUndefined();
+  put(offset(origin, 1, -1), "water");
+  expect(step()).toBeUndefined();
+  put(offset(origin, 1, -1), "dirt");
+  state.zones.push({
+    kind: "protect",
+    dimension: c.dimension,
+    id: 1,
+    a: land,
+    b: land,
+  });
+  store.writeRoom(state);
+  expect(step()).toBeUndefined();
+});

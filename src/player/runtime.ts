@@ -1536,7 +1536,8 @@ export class CompanionRuntime {
       !room.provisionDue ||
       this.#runnablePendingOwnerRequest() ||
       this.#waterRecoveryTrigger ||
-      (observation.self.food !== null &&
+      (!observation.self.inWater &&
+        observation.self.food !== null &&
         observation.self.food < 20 &&
         observation.self.inventory.some((i) => this.#isRoutineFood(i.name)))
     )

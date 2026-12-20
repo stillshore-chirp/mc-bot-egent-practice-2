@@ -136,7 +136,6 @@ export class Provisioner {
       v.dimension !== c.dimension ||
       c.health <= 0 ||
       v.self.sleeping ||
-      v.self.inWater ||
       v.self.inLava ||
       v.self.onFire ||
       v.self.suffocating ||
@@ -146,12 +145,79 @@ export class Provisioner {
       )
     )
       return;
+    for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
+    if (v.self.inWater) {
+      // Shallow water does not trigger emergency surfacing. Move to the
+      // nearest dry bank without authorising any work from the water.
+      if (
+        s.locks.includes("move_to") ||
+        !w.safeApproach ||
+        (v.self.oxygen != null && v.self.oxygen <= 5)
+      )
+        return;
+      const p = {
+        x: Math.floor(c.position.x),
+        y: Math.floor(c.position.y),
+        z: Math.floor(c.position.z),
+      };
+      const dry = (q: Point) => w.block(q) === "air";
+      const solid = (q: Point) =>
+        /^(grass_block|dirt|stone|cobblestone|sand|[a-z_]+_planks)$/u.test(
+          w.block(q) ?? "",
+        );
+      if (
+        w.block(p) !== "water" ||
+        !dry({ ...p, y: p.y + 1 }) ||
+        !solid({ ...p, y: p.y - 1 })
+      )
+        return;
+      const exits: Point[] = [];
+      for (const [x, z] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        for (let d = 1; d <= 5; d++) {
+          const q = { x: p.x + x * d, y: p.y, z: p.z + z * d };
+          if (
+            reservedSite(s, c.dimension, q) ||
+            unsafe(q) ||
+            !dry({ ...q, y: q.y + 1 })
+          )
+            break;
+          if (w.block(q) === "water" && solid({ ...q, y: q.y - 1 })) continue;
+          const land = solid(q) ? { ...q, y: q.y + 1 } : q;
+          if (
+            dry(land) &&
+            dry({ ...land, y: land.y + 1 }) &&
+            solid({ ...land, y: land.y - 1 }) &&
+            !reservedSite(s, c.dimension, land) &&
+            w.safeApproach(land, "supply") &&
+            !nearLoss(s, land, c.dimension)
+          )
+            exits.push(land);
+          break;
+        }
+      }
+      for (const p of exits.sort(
+        (a, b) => range(a, c.position) - range(b, c.position),
+      )) {
+        const exit = move(p, "浅瀬から岸へ戻る", 0.65);
+        if (
+          !this.failures.has(JSON.stringify(exit.op)) &&
+          exit.op &&
+          allowed(exit.op, s, c.dimension)
+        )
+          return exit;
+      }
+      return;
+    }
     this.after = now + 20000;
     if (this.steps >= 40) {
       this.steps = 0;
       return;
     }
-    for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
     const overworld = ["overworld", "minecraft:overworld"].includes(
       c.dimension,
