@@ -102,6 +102,9 @@ export class Provisioner {
   private breachCheck = 0;
   private garden = new Garden();
   private prospect = new Prospect();
+  private restDay = -1;
+  private refusals = 0;
+  private retryRest = 0;
   private beds = new Map<string, number>();
   private failures = new Map<string, number>();
   private previous = "";
@@ -173,7 +176,13 @@ export class Provisioner {
     };
     const risk = unsafe;
     unsafe = (p) => risk(p) || nearLoss(s, p, c.dimension);
+    if (this.restDay !== c.day) {
+      this.restDay = c.day;
+      this.refusals = this.retryRest = 0;
+      this.beds.clear();
+    }
     if (
+      now >= this.retryRest &&
       s.rested !== c.day &&
       !s.locks.includes("use") &&
       !s.jobs.some(
@@ -1180,7 +1189,16 @@ export class Provisioner {
     if ("loss" in a && !ok) a.loss.failed = true;
     if ("bed" in a) {
       if (!ok) this.beds.set(key(a.bed), Date.now() + 60000);
-      else if (op.kind === "sleep") s.rested = before.day;
+      if (op.kind === "sleep") {
+        if (ok) {
+          s.rested = before.day;
+          this.refusals = this.retryRest = 0;
+        } else if (++this.refusals >= 2) {
+          // A server-wide refusal is not resolved by cycling through every
+          // bed in the village. Leave other maintenance and safety available.
+          this.retryRest = Date.now() + (this.refusals === 2 ? 90000 : 180000);
+        }
+      }
     }
     if (!ok) {
       this.failures.set(JSON.stringify(op), Date.now() + 60000);

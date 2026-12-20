@@ -2150,3 +2150,51 @@ it("uses furnace time to prepare torch handles but never consumes reserved board
   store.writeRoom(state);
   expect(next()?.op).toMatchObject({ kind: "open_window" });
 });
+
+it("backs off across the whole village after failed sleep and retries on recovery", async () => {
+  const { store, world, agent } = setup();
+  const clock = vi.spyOn(Date, "now");
+  const start = Date.now();
+  try {
+    const beds = Array.from({ length: 18 }, (_, i) => {
+      const head = { ...origin, x: (i % 3) - 1, z: Math.floor(i / 3) - 1 };
+      return { head, foot: head, indoor: true, occupied: false, unsafe: false };
+    });
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), tick: 14000 }),
+        beds: () => beds,
+        safeApproach: () => true,
+      },
+      agent,
+    );
+    let attempts = 0;
+    for (let i = 0; i < 40; i++) {
+      clock.mockReturnValue(start + i * 6000);
+      const step = room.provision(view, () => false);
+      if (step?.op?.kind === "sleep") {
+        attempts++;
+        await room.supply(
+          step,
+          async () => null,
+          () => true,
+        );
+      }
+    }
+    expect(attempts).toBe(3);
+    clock.mockReturnValue(start + 360000);
+    const retry = room.provision(view, () => false);
+    expect(retry?.op?.kind).toBe("sleep");
+    if (retry)
+      await room.supply(
+        retry,
+        async () => ({ ...view, self: { ...view.self, sleeping: true } }),
+        () => true,
+      );
+    expect(roomSchema.parse(store.readRoom()).rested).toBe(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
