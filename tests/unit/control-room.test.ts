@@ -2305,3 +2305,76 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   health = 20;
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
+
+it("uses short safe legs to return to known crops when rest cannot restore health", () => {
+  const { store, world, agent, state } = setup();
+  const anchor = { x: 44, y: 69, z: 0 };
+  const s = state();
+  s.landmarks = { home: origin };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  store.writeRoom(s);
+  let x = 0,
+    tick = 400,
+    food = 17,
+    health = 7,
+    safe = true,
+    seen = false;
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x },
+      stock: {},
+      tick,
+      food,
+      health,
+    }),
+    block: (p: Point) =>
+      p.x === 44 && seen
+        ? p.y === 70
+          ? "wheat"
+          : "farmland"
+        : p.y === 69
+          ? "grass_block"
+          : "air",
+    foodCrops: () => (seen ? [{ ...anchor, y: 70 }] : []),
+    cropAge: () => 7,
+    safeApproach: () => safe,
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false);
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
+  safe = false;
+  expect(next()).toBeUndefined();
+  safe = true;
+  tick = 14000;
+  expect(next()).toBeUndefined();
+  tick = 400;
+  food = 19;
+  expect(next()).toBeUndefined();
+  food = 17;
+  health = 3;
+  expect(next()).toBeUndefined();
+  health = 7;
+  s.zones = [
+    { id: 1, dimension: "overworld", kind: "protect", a: anchor, b: anchor },
+  ];
+  store.writeRoom(s);
+  expect(next()).toBeUndefined();
+  s.zones = [];
+  store.writeRoom(s);
+  x = 22;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 44.5 } });
+  x = 42;
+  seen = true;
+  expect(next()?.op).toMatchObject({ kind: "dig", position: { x: 44, y: 70 } });
+  food = 20;
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: expect.any(Number) },
+  });
+});

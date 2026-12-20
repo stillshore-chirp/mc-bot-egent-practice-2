@@ -369,7 +369,32 @@ export class Provisioner {
         if (eligible(step)) return step;
       }
     };
-    if (weakened && overworld) {
+    // Rest alone cannot refill health below the hunger threshold. Visit
+    // only known food plots, renewing the safety check after each leg.
+    const forage =
+      overworld &&
+      c.health >= 6 &&
+      c.health < 14 &&
+      c.food >= 10 &&
+      c.food < 18 &&
+      !c.rain &&
+      !w.thunderstorm?.() &&
+      c.tick < 9500 &&
+      !food.some((i) => c.stock[i]) &&
+      !s.locks.includes("move_to") &&
+      !s.locks.includes("dig") &&
+      !s.locks.includes("place") &&
+      (s.garden?.dimension === c.dimension ||
+        s.jobs.some(
+          (j) =>
+            j.dimension === c.dimension &&
+            j.status === "done" &&
+            j.intent.kind === "farm" &&
+            j.intent.crop === "wheat" &&
+            j.field?.plots.length,
+        ));
+    const retreat = () => {
+      if (!weakened || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
       // The next observation must reconfirm every intermediate leg.
       const base = s.landmarks?.home ?? s.landmarks?.bed;
@@ -394,6 +419,10 @@ export class Provisioner {
           if (eligible(step)) return choose(step, "安全な場所で回復");
         }
       }
+    };
+    if (!forage) {
+      const back = retreat();
+      if (back) return back;
     }
     if (overworld && c.tick >= 9500 && c.tick < 12541) {
       const home = returnIndoors(false);
@@ -957,7 +986,7 @@ export class Provisioner {
         !plots.length &&
         now >= this.fieldCheck &&
         c.tick < 10500 &&
-        c.health >= 14 &&
+        (c.health >= 14 || forage) &&
         c.food >= 10 &&
         !w.thunderstorm?.() &&
         !s.locks.includes("dig") &&
@@ -987,15 +1016,36 @@ export class Provisioner {
             !w.safeApproach(plant, "supply")
           )
             continue;
-          const visit = move(plant, "栽培した畑へ戻って生育を確認", 2);
+          const leg = forage && d > 24;
+          const dest = leg
+            ? shelterLeg(
+                w,
+                c.position,
+                plant,
+                (q) =>
+                  unsafe(q) ||
+                  offLimits(q, zones) ||
+                  nearLoss(s, q, c.dimension),
+              )
+            : plant;
+          if (
+            !dest ||
+            (forage && (!daylight(d) || nearLoss(s, plant, c.dimension)))
+          )
+            continue;
+          const visit = move(dest, "栽培した畑へ戻って生育を確認", 2);
           if (eligible(visit))
             return choose(
-              { ...visit, visitField: true },
+              { ...visit, visitField: !leg },
               "食料の補充",
               "畑の確認",
             );
         }
       }
+    }
+    if (forage) {
+      const back = retreat();
+      if (back) return back;
     }
     if (!needs.length) return;
     if (
