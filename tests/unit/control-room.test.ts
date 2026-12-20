@@ -2375,6 +2375,57 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
   food = 20;
   expect(next()?.op).toMatchObject({
     kind: "move_to",
-    position: { x: expect.any(Number) },
+    position: { x: 20.5 },
   });
+});
+
+it("searches beyond completed work for armour before making a spare wooden shovel", () => {
+  const { store, world, agent, state } = setup();
+  const observed = {
+    ...view,
+    perception: { ...view.perception, blocks: [], entities: [] },
+    self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+  } as unknown as PlayerBodyObservation;
+  const s = state();
+  s.landmarks = { home: origin };
+  store.writeRoom(s);
+  const stock = {
+    bread: 4,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    stone_axe: 1,
+    stick: 4,
+    torch: 8,
+    oak_planks: 2,
+  };
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x: 17 },
+      stock,
+    }),
+    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+    safeApproach: () => true,
+    recipe: survey.recipe.bind(survey),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(observed, () => false);
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 32.5 } });
+  Object.assign(stock, { raw_iron: 5, iron_ingot: 3, shield: 1 });
+  const furnace = { ...origin, x: 18 };
+  const batch = new ControlRoom(
+    store,
+    {
+      ...w,
+      ironSites: () => [furnace],
+      block: (p) => (key(p) === key(furnace) ? "furnace" : w.block(p)),
+    },
+    agent,
+  ).provision(observed, () => false);
+  expect(batch?.op).toMatchObject({ kind: "open_window" });
 });

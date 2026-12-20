@@ -1097,7 +1097,29 @@ export class Provisioner {
       const ready = materials(wearable.item, 1);
       if (eligible(ready)) return iron(ready, "防具を製作");
     }
+    // A short batch (e.g. two boards for three ingots) must not be
+    // exhausted by secondary tools before the next batch can make armour.
+    const armourMissing = upgrades.some((u) =>
+      /_(chestplate|leggings|helmet|boots)$/u.test(u.item),
+    );
+    const smeltable = ["raw_iron", "iron_ore", "deepslate_iron_ore"].reduce(
+      (n, i) => n + total(i),
+      0,
+    );
+    const geared =
+      !pickFirst &&
+      !upgrades.some((u) => u.item === "iron_sword") &&
+      tool("pickaxe").some((i) => free[i]) &&
+      tool("sword").some((i) => free[i]);
     for (const { item, n } of upgrades) {
+      if (
+        geared &&
+        armourMissing &&
+        smeltable > 0 &&
+        total("iron_ingot") + smeltable >= 4 &&
+        /_(axe|shovel|hoe)$/u.test(item)
+      )
+        continue;
       if (n > total("iron_ingot")) continue;
       if (
         pickFirst &&
@@ -1214,6 +1236,30 @@ export class Provisioner {
           }
         }
       }
+    }
+    // Once the essential kit is present, start looking for armour
+    // materials before embarking on a separate trip for a spare tool.
+    const prospect = () =>
+      this.prospect.plan(
+        w,
+        c,
+        stores.base() ?? s.landmarks?.home,
+        (p) => unsafe(p) || offLimits(p, zones),
+        s.prospect,
+      );
+    if (
+      geared &&
+      armourMissing &&
+      wantIron > 0 &&
+      !smeltable &&
+      !s.smelting &&
+      !s.locks.includes("move_to") &&
+      !hungry &&
+      !seedDemand &&
+      !expanding
+    ) {
+      const step = prospect();
+      if (eligible(step)) return iron(step, "防具の材料を探索");
     }
     let missingFurnace = false;
     for (const { items } of needs) {
@@ -1354,13 +1400,7 @@ export class Provisioner {
       !s.locks.includes("move_to") &&
       (wantIron > 0 || needs.some((n) => n.items === food))
     ) {
-      const walk = this.prospect.plan(
-        w,
-        c,
-        stores.base() ?? s.landmarks?.home,
-        (p) => unsafe(p) || offLimits(p, zones),
-        s.prospect,
-      );
+      const walk = prospect();
       if (eligible(walk))
         return wantIron > 0
           ? iron(

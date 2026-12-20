@@ -61,13 +61,24 @@ export class Prospect {
     if (this.visits.length < 3 && c.tick < 11000 && c.food >= 14) {
       // Sample the outer ring after a dry trip. Remember dispatched
       // ground positions across restarts, never the location of unseen ore.
-      for (const radius of this.visits.length === 1
-        ? recent.length > 3
-          ? [48, 32]
-          : [32, 44]
-        : [20, 30]) {
+      // Finishing a repair can already put us on the first ring.
+      // Continue out from that side rather than crossing the base again.
+      const outward = !this.visits.length && distance(c.position, home) >= 14;
+      const bearing = outward
+        ? Math.round(
+            (Math.atan2(c.position.z - home.z, c.position.x - home.x) * 6) /
+              Math.PI,
+          )
+        : this.turn;
+      for (const radius of outward
+        ? [32, 44, 20]
+        : this.visits.length === 1
+          ? recent.length > 3
+            ? [48, 32]
+            : [32, 44]
+          : [20, 30]) {
         for (let i = 0; i < 12; i++) {
-          const angle = ((this.turn + i) * Math.PI) / 6;
+          const angle = ((bearing + i) * Math.PI) / 6;
 
           const x = Math.floor(home.x + Math.cos(angle) * radius),
             z = Math.floor(home.z + Math.sin(angle) * radius);
