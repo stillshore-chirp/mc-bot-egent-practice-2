@@ -357,8 +357,7 @@ export function farmStep(
     for (const name of new Set([produce, seed])) {
       const drop = pick(name);
       if (
-        drop &&
-        drop.position.dimension === c.dimension &&
+        drop?.position.dimension === c.dimension &&
         f.plots.some((p) => dist(up(p), drop.position) <= 4) &&
         !restricted(state, c, drop.position)
       )
@@ -411,8 +410,8 @@ export function farmStep(
   }
   if (f.stage !== "store") f.stage = "harvest";
   for (const n of ripe) {
-    const p = f.plots[n]!;
-    if (w.block(up(p)) !== i.crop || (w.cropAge?.(up(p)) ?? -1) < age)
+    const p = f.plots[n];
+    if (!p || w.block(up(p)) !== i.crop || (w.cropAge?.(up(p)) ?? -1) < age)
       return ask("成熟が確認できないため収穫を保留");
     if (!f.harvested.length) {
       f.baseline = qty(produce);

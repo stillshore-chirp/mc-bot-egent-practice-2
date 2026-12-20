@@ -2078,7 +2078,8 @@ it("harvests a ripe neighbour, yields to a different mission, then resumes the u
     cropAge: (at: Point) => (at.z === 0 && !ripe ? 2 : 7),
   };
   const room = new ControlRoom(store, w, agent);
-  const job = room.ready()!;
+  const job = room.ready();
+  if (!job) throw Error();
   const exec: Parameters<ControlRoom["run"]>[2] = async (op) => {
     if (op.kind === "dig") {
       blocks.set(key(op.position), "air");
@@ -2095,15 +2096,22 @@ it("harvests a ripe neighbour, yields to a different mission, then resumes the u
   await room.run(job, view, exec, () => true);
   expect(job.status).toBe("queued");
   expect(room.ready()?.intent.kind).toBe("look");
-  await room.run(room.ready()!, view, exec, () => true);
+  const other = room.ready();
+  if (!other) throw Error();
+  await room.run(other, view, exec, () => true);
   expect(room.ready()).toBeUndefined();
   ripe = true;
   const saved = roomSchema.parse(store.readRoom());
-  saved.jobs.find((j) => j.id === job.id)!.next = 0;
+  const savedJob = saved.jobs.find((j) => j.id === job.id);
+  if (!savedJob) throw Error();
+  savedJob.next = 0;
   store.writeRoom(saved);
   const resumed = new ControlRoom(store, w, agent);
-  for (let n = 0; n < 3; n++)
-    await resumed.run(resumed.ready()!, view, exec, () => true);
+  for (let n = 0; n < 3; n++) {
+    const next = resumed.ready();
+    if (!next) throw Error();
+    await resumed.run(next, view, exec, () => true);
+  }
   expect(stock).toEqual({ wheat: 2, wheat_seeds: 0 });
   expect(
     roomSchema.parse(store.readRoom()).jobs.every((j) => j.status === "done"),
