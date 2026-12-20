@@ -1,5 +1,6 @@
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
 import { soilBanks } from "./yard.js";
+import { canLight, lightStep, type LightWork } from "./lighting.js";
 import { reservedSite } from "./homestead.js";
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import {
@@ -79,7 +80,15 @@ export interface SupplyTrace {
   iron?: { item: string; n: number }[];
 }
 type Action = (
-  Step | Trip | Recovery | Rest | Heat | Walk | RepairWork | GardenWork
+  | Step
+  | Trip
+  | Recovery
+  | Rest
+  | Heat
+  | Walk
+  | RepairWork
+  | GardenWork
+  | LightWork
 ) & {
   trace?: SupplyTrace;
   visitField?: boolean;
@@ -107,6 +116,7 @@ export class Provisioner {
   private after = 0;
   private fieldCheck = 0;
   private breachCheck = 0;
+  private lightCheck = 0;
   private blockedRepair:
     { p: Point; until: number; dimension: string } | undefined;
   private garden = new Garden();
@@ -499,6 +509,25 @@ export class Provisioner {
       surveyYard(s, w, c);
     }
     const local = Number.isFinite(wait);
+    // Take a short lighting opportunity on an existing route. Preserve a
+    // travel reserve in addition to all material allocated to missions.
+    if (
+      upkeep &&
+      !s.replant &&
+      now >= this.lightCheck &&
+      (free.torch ?? 0) > 4
+    ) {
+      this.lightCheck = now + 4000;
+      const step = lightStep(
+        s,
+        w,
+        c,
+        unsafe,
+        eligible,
+        local || !!s.repairs.length || !!s.smelting,
+      );
+      if (step) return choose(step, "拠点の安全確保", "湧き潰し");
+    }
     const bank = (distance: number) => {
       const base = s.landmarks?.home ?? s.landmarks?.bed;
       if (!base || s.locks.includes("dig")) return;
@@ -1496,6 +1525,19 @@ export class Provisioner {
     if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
     const before = w.context();
+    if ("lighting" in a) {
+      const reserved = allocate(s, before, w).reduce(
+        (n, j) => n + (j.reserved.torch ?? 0),
+        0,
+      );
+      if (
+        (before.stock.torch ?? 0) - reserved <= 4 ||
+        !canLight(s, w, before, a.lighting) ||
+        nearLoss(s, a.lighting, before.dimension)
+      )
+        return;
+      this.lightCheck = Date.now() + (op.kind === "place" ? 20000 : 1500);
+    }
     if (
       "repair" in a &&
       (!canPatch(s, w, before, a.repair) ||
@@ -1532,6 +1574,19 @@ export class Provisioner {
     if ("repair" in a && op.kind === "place") {
       ok = ok && w.block(op.position) === a.repair.item;
       if (ok) s.repairs = s.repairs.filter((cell) => cell !== a.repair);
+    }
+    if ("lighting" in a && op.kind === "place") {
+      // Block and light updates arrive in different packets. Never dispatch
+      // another placement while the first one is awaiting confirmation.
+      for (let n = 0; ok && n < 8 && !w.blockLight?.(op.position); n++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (!current()) return;
+      }
+      ok =
+        ok &&
+        w.block(op.position) === "torch" &&
+        (w.blockLight?.(op.position) ?? 0) > 0;
+      if (!ok) this.lightCheck = Date.now() + 60000;
     }
     if ("garden" in a) {
       if (op.kind === "use") ok = ok && w.block(a.garden) === "farmland";
