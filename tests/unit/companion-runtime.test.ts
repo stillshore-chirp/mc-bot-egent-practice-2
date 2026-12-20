@@ -8140,7 +8140,7 @@ it("releases the body once after expedition cleanup and secures the room before 
     say: async () => undefined,
   });
   runtimes.push(runtime);
-  const done = deferred<void>();
+  const done = deferred<undefined>();
   await runtime.start({ run: () => done.promise });
   body.emit({
     type: "state_changed",
@@ -8149,7 +8149,7 @@ it("releases the body once after expedition cleanup and secures the room before 
   });
   await vi.advanceTimersByTimeAsync(5100);
   expect(body.executed).toEqual([]);
-  done.resolve();
+  done.resolve(undefined);
   await vi.advanceTimersByTimeAsync(100);
   expect(runtime.recordingStatus().expedition).toBeUndefined();
   expect(body.executed.map((x) => x.kind)).toEqual(["use"]);
@@ -8166,7 +8166,7 @@ it.each(["bot_death", "disconnected"] as const)(
       agent = new FakeAgent([]);
     const runtime = createRuntime(store, body, agent);
     const at = new Date().toISOString();
-    const done = deferred<void>();
+    const done = deferred<undefined>();
     await runtime.start({ run: () => done.promise });
     body.emit(
       type === "bot_death" ? { type, at } : { type, at, reason: "lost" },
@@ -8189,10 +8189,10 @@ it("does not wake on late expedition completion after shutdown", async () => {
     body = new FakeBody(store),
     agent = new FakeAgent([]);
   const runtime = createRuntime(store, body, agent),
-    done = deferred<void>();
+    done = deferred<undefined>();
   await runtime.start({ run: () => done.promise });
   await runtime.shutdown();
-  done.resolve();
+  done.resolve(undefined);
   await Promise.resolve();
   expect(agent.inputs).toHaveLength(0);
   expect(body.executed).toEqual([]);

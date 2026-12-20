@@ -1,3 +1,4 @@
+import pathfinder from "mineflayer-pathfinder";
 import { EventEmitter } from "node:events";
 import { IndoorDoors } from "../../src/minecraft/indoor-doors.js";
 import { passage, openPassage } from "../../src/minecraft/door-passage.js";
@@ -632,7 +633,7 @@ describe("indoor door upkeep", () => {
       });
       const route = new IndoorDoors().travel(
         bot,
-        {} as Parameters<typeof bot.pathfinder.goto>[0],
+        new pathfinder.goals.GoalNear(0, 64, -6, 1),
         stop.signal,
         () => scenario !== "protected",
         async (_, valid) => {

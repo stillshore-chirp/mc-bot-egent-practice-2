@@ -365,10 +365,11 @@ export class IndoorDoors {
       signal.throwIfAborted();
       if (!current()) throw Error("route superseded");
       let crossed: Block | undefined;
-      let pause = false;
+      const transit = { pause: false };
       let previous = bot.entity.position.floored();
       const track = () => {
-        if (pause || signal.aborted || !current() || seen.size >= 4) return;
+        if (transit.pause || signal.aborted || !current() || seen.size >= 4)
+          return;
         const here = bot.entity.position.floored();
         if (here.equals(previous)) return;
         const from = previous;
@@ -402,19 +403,23 @@ export class IndoorDoors {
         )
           return;
         seen.add(crossed.position.toString());
-        pause = true;
+        transit.pause = true;
         bot.pathfinder.setGoal(null);
       };
       bot.on("move", track);
       try {
         await bot.pathfinder.goto(goal);
       } catch (error) {
-        if (!pause || !(error instanceof Error) || error.name !== "GoalChanged")
+        if (
+          !transit.pause ||
+          !(error instanceof Error) ||
+          error.name !== "GoalChanged"
+        )
           throw error;
       } finally {
         bot.removeListener("move", track);
       }
-      if (!pause || !crossed) return;
+      if (!transit.pause || !crossed) return;
       const door = this.select(
         bot,
         permit,

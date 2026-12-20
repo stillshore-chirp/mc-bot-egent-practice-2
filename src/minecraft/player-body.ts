@@ -3359,7 +3359,7 @@ export class MineflayerPlayerBody implements PlayerBody {
                   bot,
                   goal,
                   signal,
-                  active.checks?.securePassage,
+                  active.checks.securePassage,
                   (block, valid) =>
                     activateBlockCancellable(
                       bot,

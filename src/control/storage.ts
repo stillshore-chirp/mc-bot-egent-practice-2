@@ -260,8 +260,7 @@ export class Stores {
       );
       if (
         !current() ||
-        !moved?.window ||
-        moved.window.id !== window.id ||
+        moved?.window?.id !== window.id ||
         moved.dimension !== this.dimension
       ) {
         this.blocked.set(k, Date.now() + 60000);
