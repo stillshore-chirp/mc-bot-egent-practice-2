@@ -1,5 +1,6 @@
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
+import { potionTrial, type PotionEvidence } from "./potion-trial.js";
 import { bankShots, type BankShotsEvidence } from "./bank-shots.js";
 import "../../src/runtime/node-version.js";
 
@@ -97,6 +98,7 @@ interface SmokeEvidence {
   fixtureStage?: string;
   ordeal?: OrdealResult;
   pursuit?: PursuitEvidence;
+  potion?: PotionEvidence;
   bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
   release?: ReleaseEvidence;
@@ -297,6 +299,7 @@ async function runScenario(
         scenario === "chest-release" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
+        scenario === "potion-exit" ||
         scenario === "bank-shots" ||
         scenario === "patrol" ||
         scenario === "doors"
@@ -354,6 +357,7 @@ async function executeSmoke(
         "chest-release",
         "night-rest",
         "pursuit-home",
+        "potion-exit",
         "bank-shots",
         "patrol",
         "doors",
@@ -663,6 +667,7 @@ async function executeSmoke(
   if (
     scenario === "homestead" ||
     scenario === "pursuit-home" ||
+    scenario === "potion-exit" ||
     scenario === "bank-shots" ||
     scenario === "patrol" ||
     scenario === "night-rest"
@@ -750,6 +755,29 @@ async function executeSmoke(
           store,
           runtime,
           state.evidence.pursuit,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "potion-exit") {
+        state.evidence.potion = {
+          exitThreat: false,
+          earlyExit: false,
+          guardMs: 0,
+          potionEffect: false,
+          withdrewMs: null,
+          clearOfWitch: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await potionTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.potion,
           beginRecording,
         );
         return;

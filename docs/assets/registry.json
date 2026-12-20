@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "7445d7bc0b3ebf4c2ad444181eb79a6304590000d25d656349c4a26ecaa5dea3",
-  "reviewedSet": "e00695db0011ddfe8c0134eb741393d296b29e04da2cf9bad9e1d5c892ff88de",
+  "reviewSha256": "4eb17cf78e4ff4b62d6abb9f8c071a0d37460412c8bb6c9bf071ae6e7055f686",
+  "reviewedSet": "8a6f40a155fdf97e9fb72d778ddef48b5b9e06db1ed51a5ee25c134b542e5014",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -713,14 +713,14 @@
       "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "tests/e2e/recording.ts": {
-      "sha256": "5f2dc284cb38eb56f8f81c7a7d77ac58c2f69a59a07620315b442e984e0b3856",
+      "sha256": "619446ea35b631ddd2e5e5bb4fb10e7e444ef219170d917449fc99ca764286a2",
       "source": "tests/e2e/recording.ts",
       "kind": "procedural",
-      "method": "隔離観測・記録とSceneKit描画。帰路と追跡者2体の観測範囲を追加。",
+      "method": "隔離観測・記録とSceneKit描画",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/pursuit-check.jpg"
+      "evidence": "docs/observation-examples/ascent.webp"
     },
     "docs/observation-examples/sleep-wait.png": {
       "sha256": "54734c5fe4ec98c24eb3d57b46745a08052be7b3e920f7791278848d12f74075",
@@ -1052,6 +1052,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/pursuit-check.jpg"
+    },
+    "docs/observation-examples/potion-check.jpg": {
+      "sha256": "9154b0831a15d6534e7233d70a9a45291a3575652a2b7a959a2ef43fe9c86165",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの投擲後の離脱を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/potion-check.jpg"
     },
     "docs/observation-examples/bank-shots-check.jpg": {
       "sha256": "2c7f4d4d27293d05c7ec8f54b814523004ec3120210e71e1426120c4d5abddc0",
