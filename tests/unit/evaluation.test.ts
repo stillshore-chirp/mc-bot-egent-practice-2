@@ -464,3 +464,36 @@ it("preserves a distant initial bed target even when the overnight trial fails",
   });
   expect(row?.values).not.toHaveProperty("location");
 });
+
+it("records a failed escape even if a crossbow hit and the player survived", () => {
+  const [row] = trialRows(
+    "bank-shots",
+    {
+      botConnected: true,
+      bankShots: {
+        actualHit: true,
+        shelterMs: null,
+        protectedAfter: false,
+        patrolFinished: false,
+        deaths: 0,
+        minHealth: 8,
+        effects: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "bank-shots",
+    status: "unmet",
+    values: {
+      actualHit: 1,
+      shelterMs: null,
+      protectedAfter: 0,
+      patrolFinished: 0,
+      deaths: 0,
+      minHealth: 8,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("effects");
+});

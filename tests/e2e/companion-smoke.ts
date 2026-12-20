@@ -1,3 +1,4 @@
+import { bankShots, type BankShotsEvidence } from "./bank-shots.js";
 import "../../src/runtime/node-version.js";
 
 import {
@@ -93,6 +94,7 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
   nightRest?: RestEvidence;
   homestead?: {
@@ -289,6 +291,7 @@ async function runScenario(
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "night-rest" ||
+        scenario === "bank-shots" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -343,6 +346,7 @@ async function executeSmoke(
         "room",
         "daily",
         "night-rest",
+        "bank-shots",
         "patrol",
         "doors",
         "homestead",
@@ -620,6 +624,7 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "bank-shots" ||
     scenario === "patrol" ||
     scenario === "night-rest"
   ) {
@@ -684,6 +689,26 @@ async function executeSmoke(
           runtime,
           clearAt,
           state.evidence.nightRest,
+        );
+        return;
+      }
+      if (scenario === "bank-shots") {
+        state.evidence.bankShots = {
+          actualHit: false,
+          shelterMs: null,
+          protectedAfter: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await bankShots(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.bankShots,
+          beginRecording,
         );
         return;
       }
