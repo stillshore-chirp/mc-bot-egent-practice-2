@@ -1,3 +1,4 @@
+import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import "../../src/runtime/node-version.js";
@@ -97,6 +98,7 @@ interface SmokeEvidence {
   ordeal?: OrdealResult;
   pursuit?: PursuitEvidence;
   patrol?: PatrolEvidence;
+  dawn?: DawnEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
   homestead?: {
@@ -293,6 +295,7 @@ async function runScenario(
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "chest-release" ||
+        scenario === "dawn-rest" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
         scenario === "patrol" ||
@@ -349,6 +352,7 @@ async function executeSmoke(
         "room",
         "daily",
         "chest-release",
+        "dawn-rest",
         "night-rest",
         "pursuit-home",
         "patrol",
@@ -658,6 +662,7 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "dawn-rest" ||
     scenario === "pursuit-home" ||
     scenario === "patrol" ||
     scenario === "night-rest"
@@ -745,6 +750,26 @@ async function executeSmoke(
           store,
           runtime,
           state.evidence.pursuit,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "dawn-rest") {
+        state.evidence.dawn = {
+          localSleep: false,
+          occupiedReadback: false,
+          woke: false,
+          fadingStorm: false,
+          dawnAttempts: null,
+          dawnReady: false,
+        };
+        await dawnTrial(
+          rcon,
+          botName,
+          client.survey,
+          store,
+          runtime,
+          state.evidence.dawn,
           beginRecording,
         );
         return;

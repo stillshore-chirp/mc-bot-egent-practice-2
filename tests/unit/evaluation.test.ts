@@ -546,3 +546,36 @@ it("does not impute health when actions have no observation", () => {
   ).toBe(14);
   expect(minimumObservedHealth(null, 0)).toBe(0);
 });
+
+it("keeps failed dawn attempts separate from sleep and equipment readback", () => {
+  const [row] = trialRows(
+    "dawn-rest",
+    {
+      botConnected: true,
+      dawn: {
+        localSleep: true,
+        occupiedReadback: true,
+        woke: true,
+        fadingStorm: true,
+        dawnAttempts: 2,
+        dawnReady: true,
+        note: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "dawn-rest",
+    status: "unmet",
+    values: {
+      localSleep: 1,
+      occupiedReadback: 1,
+      woke: 1,
+      fadingStorm: 1,
+      dawnAttempts: 2,
+      dawnReady: 1,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("note");
+});
