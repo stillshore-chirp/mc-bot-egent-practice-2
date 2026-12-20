@@ -27,7 +27,7 @@ import {
   publish,
   readRun,
 } from "../../scripts/evaluation-data.js";
-import { trialRows } from "../e2e/evaluation.js";
+import { chestCheck, trialRows } from "../e2e/evaluation.js";
 import { coverage } from "../e2e/route-coverage.js";
 
 let root: string;
@@ -284,4 +284,36 @@ it("withdraws completion if a cancelled provider replies after the recording dra
   expect(late.problems).toContain("incomplete");
   expect(() => publish(late, 1)).toThrow();
   expect(warning).toHaveBeenCalled();
+});
+
+it("separates chest readback mismatch and interruption from a later cleanup failure", () => {
+  const passed = { phase: "initial", bread: 7 };
+  const mismatch = { phase: "partial", bread: 7 };
+  const pending = { phase: "settled" };
+  const unchanged = JSON.stringify([passed, mismatch]);
+  expect(chestCheck(passed, true)).toBe(true);
+  expect(chestCheck(mismatch, false)).toBe(false);
+  const samples = trialRows(
+    "chest",
+    { botConnected: true, chest: [passed, mismatch] },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(samples.map((r) => r.status)).toEqual(["unmet", "complete", "unmet"]);
+  expect(samples[2]?.reason).toBe("SERVER_READBACK_MISMATCH");
+  expect(JSON.stringify([passed, mismatch])).toBe(unchanged);
+  const aborted = trialRows(
+    "chest",
+    { chest: [passed, pending] },
+    {},
+    "UNEXPECTED_FAILURE",
+  );
+  expect(aborted[2]).toMatchObject({ status: "unknown", reason: "unobserved" });
+  const teardown = trialRows(
+    "chest",
+    { chest: [passed] },
+    {},
+    "CLEANUP_FAILED",
+  );
+  expect(teardown[1]?.status).toBe("complete");
 });

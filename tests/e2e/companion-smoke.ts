@@ -1,6 +1,6 @@
 import "../../src/runtime/node-version.js";
 
-import { SmokeEvaluation } from "./evaluation.js";
+import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import {
@@ -1035,16 +1035,16 @@ async function verifyChest(
     };
     samples.push(sample);
     const observed = await body.observe();
-    if (
-      observed.window !== null ||
-      sample.helmet !== Number(!equipped) ||
-      sample.head !== Number(equipped) ||
-      sample.bread !== 7 - amount ||
-      sample.carried !== amount ||
-      sample.untouched !== 4 ||
-      inventoryCount(observed, "bread") !== amount ||
-      (observed.self.equipment.head?.name === "diamond_helmet") !== equipped
-    )
+    const matched =
+      observed.window === null &&
+      sample.helmet === Number(!equipped) &&
+      sample.head === Number(equipped) &&
+      sample.bread === 7 - amount &&
+      sample.carried === amount &&
+      sample.untouched === 4 &&
+      inventoryCount(observed, "bread") === amount &&
+      (observed.self.equipment.head?.name === "diamond_helmet") === equipped;
+    if (!chestCheck(sample, matched))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
   }
   await check("initial", false, 0);

@@ -15,6 +15,14 @@ type Data = Record<string, unknown>;
 function fields(data: unknown): Data {
   return data && typeof data === "object" ? (data as Data) : {};
 }
+// Keep the original smoke result JSON unchanged. A sample can be collected
+// before the body readback fails or is interrupted.
+const verifiedChest = new WeakMap<object, boolean>();
+export function chestCheck(sample: object, matched: boolean) {
+  verifiedChest.set(sample, matched);
+  return matched;
+}
+
 export function trialRows(
   name: string | undefined,
   evidence: unknown,
@@ -73,14 +81,22 @@ export function trialRows(
   }
   if (Array.isArray(e.chest))
     for (const [i, item] of e.chest.entries()) {
+      const sample = fields(item);
+      const matched = verifiedChest.get(sample);
       rows.push({
         phase: "milestone",
         subject: scenario,
-        stage: stage.parse(fields(item).phase),
+        stage: stage.parse(sample.phase),
         trial: i + 1,
-        status: "complete",
-        reason: null,
-        values: metrics(item),
+        status:
+          matched === undefined ? "unknown" : matched ? "complete" : "unmet",
+        reason:
+          matched === undefined
+            ? "unobserved"
+            : matched
+              ? null
+              : "SERVER_READBACK_MISMATCH",
+        values: metrics(sample),
       });
     }
   const marks = fields(e.journey).milestones;
