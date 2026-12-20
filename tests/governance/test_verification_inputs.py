@@ -250,3 +250,8 @@ def test_shared_minecraft_fixture_selects_product_gate() -> None:
     assert result["classification_ok"] is True
     assert result["product"] is True
     assert result["unknown_paths"] == []
+
+
+def test_acceptance_script_selects_governance() -> None:
+    result = MODULE.classify_paths(["scripts/issue_acceptance.py"])
+    assert result["classification_ok"] and result["governance"]
