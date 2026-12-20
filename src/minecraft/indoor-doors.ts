@@ -365,29 +365,32 @@ export class IndoorDoors {
       signal.throwIfAborted();
       if (!current()) throw Error("route superseded");
       let crossed: Block | undefined;
+      let leftRoom = false;
       const transit = { pause: false };
       let previous = bot.entity.position.floored();
       const track = () => {
         if (transit.pause || signal.aborted || !current() || seen.size >= 4)
           return;
         const here = bot.entity.position.floored();
-        if (here.equals(previous)) return;
+        const changed = !here.equals(previous);
+        // We can land or clear the jamb while still in the same block.
+        if (!changed && !crossed) return;
         const from = previous;
         previous = here;
         if (from.distanceTo(here) > 2) {
           crossed = undefined;
           return;
         }
-        const block = bot.blockAt(here, false);
+        const block = changed ? bot.blockAt(here, false) : null;
         if (
           block &&
           isHandOperableDoor(block.name) &&
           !seen.has(here.toString()) &&
           parts(bot, block) &&
-          permit(here) &&
-          indoors(bot, from)
+          permit(here)
         ) {
           crossed = block;
+          leftRoom = indoors(bot, from);
           return;
         }
         if (!crossed) return;
@@ -395,9 +398,13 @@ export class IndoorDoors {
           crossed.position.offset(0.5, 0, 0.5),
         );
         if (range < 1.45) return;
+        if (range > 3.6) {
+          crossed = undefined;
+          return;
+        }
         if (
-          range > 3.6 ||
           !bot.entity.onGround ||
+          (!leftRoom && !indoors(bot, here)) ||
           !safe() ||
           occupied(bot, crossed.position, 2)
         )
