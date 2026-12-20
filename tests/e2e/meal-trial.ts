@@ -1,0 +1,157 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ControlRoom } from "../../src/control/room.js";
+import { roomSchema } from "../../src/control/model.js";
+import type { CompanionRuntime } from "../../src/player/runtime.js";
+import type { CompanionStore } from "../../src/player/store.js";
+import type { LocalRcon } from "./local-rcon.js";
+import {
+  expectRconSuccess,
+  readInventoryCount,
+  readScore,
+  readServerPosition,
+  SmokeError,
+} from "./server-checks.js";
+
+export interface MealEvidence {
+  shotBeforeMeal: boolean;
+  exposedMeal: boolean;
+  coveredMeal: boolean;
+  mealMs: number | null;
+  foodBefore: number | null;
+  foodAfter: number | null;
+  minHealth: number | null;
+  health: number | null;
+  deaths: number;
+  patrolFinished: boolean;
+}
+
+// The archer can shoot across the gap but cannot follow around the corner.
+export async function safeMeal(
+  r: LocalRcon,
+  bot: string,
+  room: ControlRoom,
+  store: CompanionStore,
+  runtime: CompanionRuntime,
+  e: MealEvidence,
+  record: () => Promise<void>,
+) {
+  const home = { x: 5, y: 70, z: 0 };
+  await r.command("weather clear");
+  await r.command("fill -10 65 -10 10 74 13 air");
+  for (const cmd of [
+    "fill 0 69 -1 5 69 0 grass_block",
+    "fill 2 70 1 5 72 1 stone_bricks",
+    "setblock 0 69 7 stone",
+    "scoreboard objectives add mealDeath deathCount",
+    "scoreboard players set " + bot + " mealDeath 0",
+  ])
+    await expectRconSuccess(r, cmd);
+  await r.command("clear " + bot);
+  await expectRconSuccess(r, "give " + bot + " cooked_beef 2");
+  const beef = () =>
+    readInventoryCount(r, bot, "cooked_beef", "#quantity", "fixture");
+  const vital = async (name: string) => {
+    await r.command("scoreboard players set #vital fixture -1");
+    await r.command(
+      "execute store result score #vital fixture run data get entity " +
+        bot +
+        " " +
+        name +
+        " 10",
+    );
+    const n = await readScore(r, "#vital", "fixture");
+    if (n < 0) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return n / 10;
+  };
+  room.rememberLandmarks({ home });
+  await room.command(
+    {
+      request: randomUUID(),
+      dimension: "overworld",
+      command: {
+        op: "add",
+        urgent: false,
+        plan: {
+          title: "遮蔽内の巡回",
+          priority: 45,
+          goal: "",
+          schedule: { when: "now" },
+          deadline: null,
+          intent: { kind: "patrol", route: [home, { ...home, z: -1 }] },
+        },
+      },
+    },
+    {
+      interrupted: () => undefined,
+      stopped: () => store.snapshot().stopped,
+      stop: async () => store.stop().stopped,
+      resume: async () => false,
+    },
+  );
+
+  await record();
+  await expectRconSuccess(
+    r,
+    "effect give " + bot + " minecraft:hunger 2 170 true",
+  );
+  await delay(2250);
+  e.foodBefore = await vital("foodLevel");
+  if (e.foodBefore !== 17 || (await beef()) !== 2)
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  await expectRconSuccess(r, "damage " + bot + " 4 minecraft:generic");
+  await delay(800);
+  const before = await vital("Health");
+  await expectRconSuccess(
+    r,
+    'summon pillager 0.5 70 7.5 {PersistenceRequired:1b,Tags:["archer"]}',
+  );
+  await expectRconSuccess(
+    r,
+    "item replace entity @e[tag=archer,limit=1] weapon.mainhand with crossbow",
+  );
+  const ready = Date.now();
+  while (Date.now() - ready < 12000 && (await vital("Health")) >= before)
+    await delay(100);
+  const hit = await vital("Health");
+  e.shotBeforeMeal = hit < before && hit > 0;
+  if (!e.shotBeforeMeal) throw new SmokeError("SERVER_READBACK_MISMATCH");
+  e.minHealth = hit;
+  const start = Date.now();
+  await runtime.start();
+  while (Date.now() - start < 35000) {
+    await delay(100);
+    const p = await readServerPosition(r, bot);
+    e.deaths = await readScore(r, bot, "mealDeath");
+    if (e.deaths) {
+      e.minHealth = 0;
+      break;
+    }
+    if (p.y < 69.9) break;
+    const hidden = p.x >= 3.5 && p.x < 6 && p.z >= -1 && p.z < 1;
+    const eating =
+      store.snapshot().activeOperation?.operation.kind === "consume";
+    if (eating) {
+      if (hidden) e.coveredMeal = true;
+      else e.exposedMeal = true;
+    }
+    e.health = await vital("Health");
+    e.minHealth = Math.min(e.minHealth, e.health);
+    e.foodAfter = await vital("foodLevel");
+    if (e.foodAfter > e.foodBefore) e.mealMs ??= Date.now() - start;
+    const job = roomSchema.parse(store.readRoom()).jobs[0];
+    e.patrolFinished = job?.status === "done" && job.cycles === 1;
+    if (e.exposedMeal && e.mealMs !== null) break;
+    if (
+      hidden &&
+      e.coveredMeal &&
+      e.mealMs !== null &&
+      e.health > hit &&
+      e.patrolFinished &&
+      !e.exposedMeal &&
+      (await beef()) === 1
+    )
+      return;
+  }
+  throw new SmokeError("SERVER_READBACK_MISMATCH");
+}
