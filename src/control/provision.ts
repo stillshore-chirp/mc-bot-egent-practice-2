@@ -1,4 +1,5 @@
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
+import { soilBanks } from "./yard.js";
 import { reservedSite } from "./homestead.js";
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import {
@@ -365,6 +366,29 @@ export class Provisioner {
       surveyYard(s, w, c);
     }
     const local = Number.isFinite(wait);
+    const bank = (distance: number) => {
+      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      if (!base || s.locks.includes("dig")) return;
+      const banks = soilBanks(
+        w,
+        base,
+        c.position,
+        (p) =>
+          reservedSite(s, c.dimension, p) ||
+          s.repairs.some((other) => range(p, other.position) < 4),
+      );
+      for (const p of banks) {
+        if (range(c.position, p) > distance) break;
+        if (unsafe(p) || !w.safeApproach?.(p, "supply")) continue;
+        const op = { kind: "dig", position: p } as const;
+        const phase = "段丘の縁で補修用の土を採取";
+        const step = {
+          ...approach(c, p, op, phase),
+          expectedBlock: w.block(p) ?? "",
+        };
+        if (eligible({ op, phase }) && eligible(step)) return step;
+      }
+    };
     if (upkeep && s.repairs.length) {
       if (!local) stores.refresh(s, w, c, unsafe);
       const repair = repairStep(
@@ -378,8 +402,27 @@ export class Provisioner {
         eligible,
         local,
       );
-      if (eligible(repair))
+      if (eligible(repair)) {
+        if (
+          !local &&
+          !s.smelting &&
+          "repair" in repair &&
+          repair.repair.item === "dirt" &&
+          repair.op?.kind === "move_to" &&
+          range(c.position, repair.repair.position) > 5 &&
+          (free.dirt ?? 0) <
+            Math.min(
+              12,
+              s.repairs.filter(
+                (r) => r.dimension === c.dimension && r.item === "dirt",
+              ).length,
+            )
+        ) {
+          const more = bank(3.6);
+          if (more) return choose(more, "拠点の修繕", "近くの土をまとめて確保");
+        }
         return choose(repair, "拠点の修繕", "欠損と足場を照合");
+      }
     }
     const grow = () =>
       upkeep && !growing.length && !s.replant
@@ -473,6 +516,7 @@ export class Provisioner {
     }
     if (
       !needs.length &&
+      !(upkeep && s.repairs.length) &&
       !surplus &&
       !s.replant &&
       !seedDemand &&
@@ -727,6 +771,34 @@ export class Provisioner {
       "cobblestone",
     ]);
     if (eligible(useful)) return choose(useful);
+    if (
+      upkeep &&
+      !local &&
+      !s.smelting &&
+      s.repairs.length &&
+      !s.locks.includes("place")
+    ) {
+      const planned = new Set<string>();
+      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      for (const r of s.repairs) {
+        if (
+          planned.has(r.item) ||
+          free[r.item] ||
+          range(c.position, r.position) > 48 ||
+          (r.evidence === "blast" && now - r.at < 10000) ||
+          unsafe(r.position) ||
+          !canPatch(s, w, c, r) ||
+          !w.safeApproach?.(r.position, "supply")
+        )
+          continue;
+        planned.add(r.item);
+        const found = materials(r.item, 1);
+        if (eligible(found)) return choose(found, "拠点の修繕", "資材を用意");
+        if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
+        const step = bank(40);
+        if (step) return choose(step, "拠点の修繕", "土を用意");
+      }
+    }
     // Stock emergency food before investing in another tool.
     const hungry = needs.some((n) => n.items === food);
     if (hungry && (total("wheat") >= 3 || total("hay_block"))) {

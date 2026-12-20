@@ -95,8 +95,7 @@ export function yardDamage(
         deep = false,
         nearWall = false;
       seen.add(key(seed));
-      for (let i = 0; i < queue.length; i++) {
-        const p = queue[i]!;
+      for (const p of queue) {
         const above = read(offset(p));
         const col = pillar(p);
         if (
@@ -176,4 +175,52 @@ export function yardDamage(
       }
   }
   return [...repairs.values()];
+}
+
+// Skim a raised edge down to its neighbour, never dig a new pit in
+// the walking surface. Keep away from buildings, paths and the repair.
+export function soilBanks(
+  w: World,
+  home: Point,
+  from: Point,
+  blocked: (p: Point) => boolean,
+) {
+  const choices: Point[] = [];
+  for (let x = -24; x <= 24; x++)
+    for (let z = -24; z <= 24; z++) {
+      const d = Math.hypot(x, z);
+      if (d < 10 || d > 26) continue;
+      for (let y = -6; y <= 3; y++) {
+        const p = offset(home, x, y, z);
+        const b = w.block(p);
+        if (
+          !b ||
+          !soil(b) ||
+          !soil(w.block(offset(p, 0, -1)) ?? "") ||
+          w.block(offset(p)) !== "air" ||
+          (Math.floor(from.x) === p.x && Math.floor(from.z) === p.z) ||
+          blocked(p)
+        )
+          continue;
+        let edge = false,
+          valid = true;
+        for (let i = -1; i <= 1; i++)
+          for (let j = -1; j <= 1; j++) {
+            const q = offset(p, i, 0, j);
+            const n = w.block(q) ?? "unknown";
+            if (
+              blocked(q) ||
+              (!soil(n) && n !== "air") ||
+              !soil(w.block(offset(q, 0, -1)) ?? "") ||
+              !/^(air|grass_block|dirt|short_grass)$/u.test(
+                w.block(offset(q)) ?? "",
+              )
+            )
+              valid = false;
+            if (!i || !j) edge ||= n === "air";
+          }
+        if (valid && edge) choices.push(p);
+      }
+    }
+  return choices.sort((a, b) => distance(a, from) - distance(b, from));
 }

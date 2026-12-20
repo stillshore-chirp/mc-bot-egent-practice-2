@@ -526,10 +526,47 @@ it("recognises old craters and missing boundary spans without a blast, ignoring 
     false,
   );
   expect(surveyYard(state, w, c)).toBe(0);
-  const post = state.repairs.find((r) => r.item === "cobblestone_wall")!;
+  const post = state.repairs.find((r) => r.item === "cobblestone_wall");
+  if (!post) throw Error("Missing post");
   expect(canPatch(state, w, c, post)).toBe(false);
   for (const r of state.repairs) if (r.item === "dirt") put(r.position, "dirt");
   expect(canPatch(state, w, c, post)).toBe(true);
   put(offset(origin, 6, 0, 5), "oak_fence_gate");
   expect(canPatch(state, w, c, post)).toBe(false);
+});
+
+it("collects missing dirt from a lower terrace without digging a flat lawn or protected land", () => {
+  const { state, put, c, stock, store, open } = fixture();
+  delete stock.dirt;
+  for (let x = 9; x <= 16; x++)
+    for (let z = -3; z <= 3; z++) {
+      put(offset(origin, x, -5, z), "grass_block");
+      if (x > 11) put(offset(origin, x, -4, z), "dirt");
+    }
+  state.repairs = [
+    {
+      evidence: "yard",
+      position: floor,
+      dimension: c.dimension,
+      item: "dirt",
+      at: Date.now(),
+    },
+  ];
+  store.writeRoom(state);
+  const step = open().provision(view, () => false);
+  expect(step?.op).toMatchObject({ kind: "move_to", position: { x: 12.5 } });
+  c.position = offset(origin, 10, -4, 0);
+  expect(open().provision(view, () => false)?.op).toMatchObject({
+    kind: "dig",
+    position: { x: 12, y: 60 },
+  });
+  state.zones.push({
+    kind: "protect",
+    dimension: c.dimension,
+    id: 1,
+    a: offset(origin, 11, -6, -6),
+    b: offset(origin, 17, 0, 6),
+  });
+  store.writeRoom(state);
+  expect(open().provision(view, () => false)?.op?.kind).not.toBe("dig");
 });
