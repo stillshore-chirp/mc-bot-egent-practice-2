@@ -216,12 +216,8 @@ export class Provisioner {
       };
       if (eligible(equip)) return choose(equip);
     }
-    if (
-      evening &&
-      c.tick < 12541 &&
-      !s.locks.includes("move_to") &&
-      w.safeApproach
-    ) {
+    const returnIndoors = (forWorkshop: boolean) => {
+      if (!overworld || s.locks.includes("move_to") || !w.safeApproach) return;
       const beds = (w.beds?.() ?? [])
         .filter(
           (b) =>
@@ -237,18 +233,29 @@ export class Provisioner {
         const d = range(head, c.position);
         // Use the same observed beds as sleepPlan. Consecutive supply
         // trips can end beyond the 64 block storage search radius.
-        if (d <= 4) break;
+        if (d <= (forWorkshop ? 32 : 4)) break;
+        if (!forWorkshop && !evening && c.tick + 12.5 * d + 600 < 11500) break;
         if (
           (this.beds.get(key(head)) ?? 0) > now ||
           !w.safeApproach(head, "rest")
         )
           continue;
         const home = {
-          ...move(head, "日暮れ前に屋内の寝床へ戻る", 2),
+          ...move(
+            head,
+            forWorkshop
+              ? "屋内の寝床に戻ってかまどを探す"
+              : "日暮れ前に屋内の寝床へ戻る",
+            2,
+          ),
           bed: head,
         };
-        if (eligible(home)) return choose(home, "夜に備えて帰宅");
+        if (eligible(home)) return home;
       }
+    };
+    if (overworld && c.tick >= 9500 && c.tick < 12541) {
+      const home = returnIndoors(false);
+      if (home) return choose(home, "夜に備えて帰宅");
     }
     const batch = s.smelting;
     if (
@@ -772,6 +779,7 @@ export class Provisioner {
         }
       }
     }
+    let missingFurnace = false;
     for (const { items } of needs) {
       let craft: string[] = [];
       if (items === food) {
@@ -850,6 +858,7 @@ export class Provisioner {
                 ? placeStation(c, w, zones, "furnace")
                 : materials("furnace", 1);
             if (eligible(fire)) return choose(fire, "照明を補充", "木炭の準備");
+            missingFurnace = !site && !free.furnace;
           }
         }
       } else {
@@ -892,6 +901,17 @@ export class Provisioner {
             items === food ? "食料の補充" : "必需品の準備",
           );
       }
+    }
+    // Chained gathering trips can move beyond the furnace and storage
+    // searches. A bed is a landmark, never proof that a furnace exists.
+    if (
+      missingFurnace &&
+      !evening &&
+      !s.smelting &&
+      !s.locks.includes("open_window")
+    ) {
+      const home = returnIndoors(true);
+      if (home) return choose(home, "照明を補充", "木炭の準備");
     }
     if (
       !s.smelting &&

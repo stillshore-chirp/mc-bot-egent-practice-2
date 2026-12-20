@@ -1859,6 +1859,10 @@ it("budgets daylight for a round trip, returns to shelter before dusk and sleeps
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 54.5 } });
   tick = 10000;
   expect(next()?.op).toBeUndefined();
+  position = chest;
+  tick = 10100;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
+  position = origin;
   tick = 10800;
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
   position = chest;
@@ -1871,6 +1875,50 @@ it("budgets daylight for a round trip, returns to shelter before dusk and sleeps
   expect(next()?.op).toBeUndefined();
   tick = 14000;
   expect(next()?.op).toEqual({ kind: "sleep", position: head });
+});
+
+it("brings charcoal supplies back to shelter, then requires an observed furnace", () => {
+  const { store, world, agent, blocks } = setup();
+  const stock = {
+    birch_log: 1,
+    birch_planks: 1,
+    stick: 2,
+    stone_axe: 1,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    wooden_shovel: 1,
+    wooden_hoe: 1,
+  };
+  let position = { ...origin, x: 76 };
+  let safe = true;
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock, position }),
+    safeApproach: () => safe,
+    beds: () => [
+      {
+        head: origin,
+        foot: origin,
+        indoor: true,
+        occupied: false,
+        unsafe: false,
+      },
+    ],
+    ironSites: () => (blocks.has(key(target)) ? [target] : []),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false);
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
+  safe = false;
+  expect(next()).toBeUndefined();
+  safe = true;
+  position = origin;
+  expect(next()).toBeUndefined();
+  blocks.set(key(target), "furnace");
+  expect(next()?.op).toMatchObject({
+    kind: "open_window",
+    target: { position: target },
+  });
 });
 
 it("turns withdrawn deepslate into a missing axe rather than returning it as surplus", async () => {
