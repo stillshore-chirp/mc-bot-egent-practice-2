@@ -76,6 +76,14 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it("keeps a safe approach to the same cell when another approach passes too close", () => {
+    expect(
+      escapeRoute(view([]), floor, [{ x: 3, z: -7 }], allowed, [], {
+        x: 25.5,
+        z: -24.5,
+      }),
+    ).toMatchObject({ kind: "move_to", position: { x: 6.5, z: 1.5 } });
+  });
   it.each([1, -1])(
     "turns back toward the house under a moving pursuit (side %i)",
     (side) => {

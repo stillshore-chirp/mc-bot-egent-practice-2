@@ -151,6 +151,7 @@ export function escapeRoute(
   const separation = (x: number, z: number) =>
     Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
   const start = separation(p.x, p.z);
+  const minimumGap = Math.min(8, start - 0.25);
   const seen = new Map<string, number>();
   const air = (name: string | null) =>
     clear(name) ||
@@ -206,8 +207,11 @@ export function escapeRoute(
           continue;
         if (y > n.y && !air(map.cell({ x: n.x, y: y + 1, z: n.z }))) continue;
         if (y < n.y && !air(cell(n.y + 1))) continue;
-        const id = [x, y, z].join(",");
         const gap = separation(x + 0.5, z + 0.5);
+        const closest = Math.min(n.closest, gap);
+        // Once a path loses clearance it cannot regain eligibility for
+        // the return leg. Keep the eligible approach to the same cell.
+        const id = [x, y, z, !!home && closest >= minimumGap].join(",");
         const risk =
           n.risk +
           Math.max(0, Math.min(2, start) - gap) * 2 +
@@ -215,7 +219,6 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        const closest = Math.min(n.closest, gap);
         nodes.push({ x, y, z, risk, closest, steps: n.steps + 1 });
         if (
           door ||
@@ -233,7 +236,7 @@ export function escapeRoute(
           // home. A retreat that always widens both gaps cannot turn back.
           distance > 6 &&
           gap >= Math.max(9, start - 1) &&
-          closest >= Math.min(8, start - 0.25) &&
+          closest >= minimumGap &&
           risk <= 0.6
         ) {
           const gain =
