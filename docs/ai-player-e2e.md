@@ -329,6 +329,14 @@ bash scripts/render-observation.sh --follow test-results/observation-XXXXXX/sess
 
 `COMPANION_SMOKE_FARM_IMAGE` に拡張子を含まない試験用パスを指定すると、成長待ちと再植付け後のミッションをそれぞれ `-growing.png`、`-replanted.png` として保存できる。就寝予約と入眠確認は同じ接頭辞で `-sleep-wait.png`、`-slept.png` に出力する。本文や画像には通常のワールドの記録を使用しない。
 
+### 射手からの退避と巡回の再開
+
+`COMPANION_SMOKE_SCENARIO=sentry npm run test:e2e` は日没後、正面に静止した射手、後方に壁がある試験。最初の退避後に射手が13超〜16ブロック先に見える場面を起点にする。射手から16以内に留まり、12秒以内に横の壁の裏へ入り、視線が切れたことを確認する。巡回の2地点に順番に到達し、依頼を1周完了して射手が元の場所に残ることも必要。射手はAI停止中で、実弾や追跡は検証しない。
+
+![退避前、壁の手前、遮蔽内への移動、巡回中の4場面](observation-examples/sentry-check.jpg)
+
+観戦用の別試行から0.2、1.9、3.8、16.9秒を抜粋。射手は画面外。経過時間の比較には観戦を切った[系列13・14](../evaluation/README.md)を使う。
+
 ### 巡回の到達と保留
 
 `COMPANION_SMOKE_SCENARIO=patrol npm run test:e2e` は隔離環境の夕刻に扉、柵、段差を組み合わせる。最初の2地点はサーバー上で順に到達し、1周完了したことを確認する。次の巡回では高台に囲いがあり、2地点目への移動は1回、35秒未満で地点を明示して保留、完了数は0が合格条件。移動開始を観測できなければ保留までの時間は欠測とする。
