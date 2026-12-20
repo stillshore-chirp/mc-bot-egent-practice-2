@@ -101,7 +101,7 @@ export function initiative(
     return null;
   // The supply planner already reserves the evening for shelter. Do
   // not start a competing excursion when that planner yields at dusk.
-  const tick = v.time?.timeOfDay;
+  const tick = v.time.timeOfDay;
   if (
     ["minecraft:overworld", "overworld"].includes(v.dimension) &&
     tick != null &&

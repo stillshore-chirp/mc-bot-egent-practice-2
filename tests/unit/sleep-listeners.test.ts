@@ -9,7 +9,7 @@ it("releases only the timed out attempt even if other listeners arrive while wai
   const bus = new EventEmitter().on("sleep", existing);
   const bot = Object.assign(bus, {
     sleep: async () => {
-      bus.once("sleep", () => {});
+      bus.once("sleep", vi.fn());
       await Promise.resolve();
       bus.once("sleep", independent);
       throw Error("timeout");
@@ -17,7 +17,7 @@ it("releases only the timed out attempt even if other listeners arrive while wai
   }) as unknown as Bot;
   for (let i = 0; i < 39; i++) {
     await expect(
-      sleepOnce(bot, {} as Parameters<Bot["sleep"]>[0]),
+      sleepOnce(bot, Object.create(null) as Parameters<Bot["sleep"]>[0]),
     ).rejects.toThrow("timeout");
     expect(bus.listenerCount("sleep")).toBe(2);
     bus.emit("sleep");

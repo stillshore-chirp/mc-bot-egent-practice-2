@@ -309,8 +309,7 @@ export class Survey {
       if (
         (purpose === "travel" && !leaving) ||
         length > (purpose === "rest" ? 8 ** 2 : 56 ** 2) ||
-        (!below && e.position.y <= Math.max(a.y, p.y) + 6) ||
-        !b.world?.raycast
+        (!below && e.position.y <= Math.max(a.y, p.y) + 6)
       )
         return true;
       const steps = Math.max(1, Math.ceil(Math.sqrt(length)));
