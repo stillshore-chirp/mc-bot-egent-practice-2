@@ -249,6 +249,8 @@ export const keys = [
   "intact",
   "rainyRepair",
   "repairEscape",
+  "atEdge",
+  "coverMs",
   "patrolVisits",
   "patrolFinished",
   "blockedAttempts",
