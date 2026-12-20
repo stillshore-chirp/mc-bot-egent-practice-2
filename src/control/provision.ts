@@ -107,6 +107,8 @@ export class Provisioner {
   private after = 0;
   private fieldCheck = 0;
   private breachCheck = 0;
+  private blockedRepair:
+    { p: Point; until: number; dimension: string } | undefined;
   private garden = new Garden();
   private prospect = new Prospect();
   private restDay = -1;
@@ -464,7 +466,14 @@ export class Provisioner {
         v,
         stores,
         free,
-        unsafe,
+        (p) =>
+          unsafe(p) ||
+          !!(
+            this.blockedRepair &&
+            this.blockedRepair.dimension === c.dimension &&
+            this.blockedRepair.until > now &&
+            range(this.blockedRepair.p, p) < 4
+          ),
         eligible,
         local,
       );
@@ -1335,6 +1344,13 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if (!ok && "repair" in a && op.kind === "move_to") {
+      this.blockedRepair = {
+        p: a.repair.position,
+        dimension: before.dimension,
+        until: Date.now() + 90000,
+      };
+    }
     if ("repair" in a && op.kind === "place") {
       ok = ok && w.block(op.position) === a.repair.item;
       if (ok) s.repairs = s.repairs.filter((cell) => cell !== a.repair);

@@ -602,3 +602,39 @@ it("resumes from shallow water only via safe dry land with headroom", () => {
   store.writeRoom(state);
   expect(step()).toBeUndefined();
 });
+
+it("works on the nearest crater first and changes site after a failed approach", async () => {
+  vi.useFakeTimers();
+  const { put, open, store, state, c } = fixture();
+  const close = offset(origin, 6, -1),
+    far = offset(origin, 18, -4);
+  for (const p of [close, far]) {
+    put(offset(p, 0, -1), "stone");
+    put(offset(p, -1, 0), "grass_block");
+    state.repairs.push({
+      evidence: "yard",
+      dimension: c.dimension,
+      position: p,
+      item: "dirt",
+      at: Date.now(),
+    });
+  }
+  store.writeRoom(state);
+  const room = open(),
+    next = () => room.provision(view, () => false);
+  const first = next();
+  expect(first).toMatchObject({
+    repair: { position: close },
+    op: { kind: "move_to" },
+  });
+  if (!first) throw Error();
+  await room.supply(
+    first,
+    async () => null,
+    () => true,
+  );
+  vi.advanceTimersByTime(1000);
+  expect(next()).toMatchObject({ repair: { position: far } });
+  vi.advanceTimersByTime(91000);
+  expect(next()).toMatchObject({ repair: { position: close } });
+});

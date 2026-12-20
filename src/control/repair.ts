@@ -248,6 +248,10 @@ export function repairStep(
     )
     .sort(
       (a, b) =>
+        // canPatch already enforces bottom-up support within a column.
+        // Finish the nearby site before crossing the base for a deeper one.
+        Math.floor(distance(a.position, c.position) / 5) -
+          Math.floor(distance(b.position, c.position) / 5) ||
         a.position.y - b.position.y ||
         distance(a.position, c.position) - distance(b.position, c.position),
     );
