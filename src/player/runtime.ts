@@ -13,6 +13,7 @@ import {
   damageExit,
   escapeRoute,
   visibleThreats,
+  mealThreat,
   shouldInterruptWork,
 } from "./field-defense.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
@@ -151,6 +152,7 @@ interface EquipmentSweepChestCandidate {
 }
 
 interface FoodUpkeepResult extends EquipmentStepResult {
+  readonly exposed?: true;
   readonly handled: boolean;
 }
 
@@ -1632,6 +1634,7 @@ export class CompanionRuntime {
       });
       try {
         const food = await this.#runFoodUpkeep(observation, generation);
+        if (this.#recheckMealDanger(food, generation)) return;
         if (!this.#isCurrent(generation) || this.#isStopped()) return;
         observation = food.observation ?? observation;
         if (this.#hasActiveBodyRun() || this.#store.snapshot().plan !== null)
@@ -1752,7 +1755,12 @@ export class CompanionRuntime {
     }
     const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
-      outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
+      ((s.food ?? 20) < 20 &&
+        !!this.#room &&
+        !!mealThreat(mobs) &&
+        (s.health ?? 20) < 16 &&
+        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))) ||
+      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1));
     if (
       !chase &&
       !crisis &&
@@ -2241,6 +2249,7 @@ export class CompanionRuntime {
         isSafeForEquipmentUpkeep(observation)
       ) {
         const food = await this.#runFoodUpkeep(observation, generation);
+        if (this.#recheckMealDanger(food, generation)) return;
         if (food.handled) {
           this.#setWakeTimer(this.#minWaitMs, {
             reason: "food upkeep completed; continue after a fresh observation",
@@ -2842,6 +2851,7 @@ export class CompanionRuntime {
     ) {
       this.#store.saveWork(work, { goal: goalFor(work), plan: null });
       const food = await this.#runFoodUpkeep(view, generation);
+      if (this.#recheckMealDanger(food, generation)) return;
       if (!this.#isBodyDispatchAllowed(generation)) return;
       if (food.handled) {
         this.#setWakeTimer(500, { reason: "continue after food" }, true);
@@ -3031,6 +3041,21 @@ export class CompanionRuntime {
     }
   }
 
+  #recheckMealDanger(food: FoodUpkeepResult, generation: number) {
+    if (!food.exposed) return false;
+    if (this.#isBodyDispatchAllowed(generation))
+      this.#setWakeTimer(
+        150,
+        { reason: "Reassess threats after food retrieval" },
+        true,
+      );
+    return true;
+  }
+
+  #mealExposed(observation: PlayerBodyObservation) {
+    return !!mealThreat(visibleThreats(observation, this.#ownerUsername));
+  }
+
   async #runFoodUpkeep(
     initialObservation: PlayerBodyObservation,
     generation: number,
@@ -3050,6 +3075,9 @@ export class CompanionRuntime {
         confirmed: false,
         handled: false,
       };
+
+    if (this.#mealExposed(observation))
+      return { observation, confirmed: false, handled: false };
 
     if (
       this.#foodPickupSuppressedAtFood !== undefined &&
@@ -3141,10 +3169,17 @@ export class CompanionRuntime {
           );
           if (collected.observation !== null)
             observation = collected.observation;
-          if (collected.confirmed) return;
+          if (collected.confirmed || this.#mealExposed(observation)) return;
         }
       };
+      const exposed = (): FoodUpkeepResult => ({
+        observation,
+        confirmed: false,
+        handled: true,
+        exposed: true,
+      });
       await collectFoodDrop(true);
+      if (this.#mealExposed(observation)) return exposed();
       if (ordinaryFoodInventory(observation).length === 0) {
         for (const block of visibleEquipmentChests(observation)) {
           const chestKey = JSON.stringify([
@@ -3179,6 +3214,7 @@ export class CompanionRuntime {
               inventoryCount(before, candidate.item.name),
           );
           observation = chest.observation;
+          if (this.#mealExposed(observation)) return exposed();
           if (!chest.cleanupConfirmed || observation.window !== null) {
             this.#failedFoodAttemptFingerprint = undefined;
             return { observation, confirmed: false, handled: true };
@@ -3189,6 +3225,7 @@ export class CompanionRuntime {
       }
       if (ordinaryFoodInventory(observation).length === 0)
         await collectFoodDrop(false);
+      if (this.#mealExposed(observation)) return exposed();
       edibleItems = ordinaryFoodInventory(observation);
       foodInventory = knownFoodInventory(observation);
       fingerprint = foodAttemptFingerprint(observation, foodInventory);
@@ -3309,10 +3346,18 @@ export class CompanionRuntime {
           after,
           knownFoodInventory(after),
         );
-      this.#failedFoodAttemptFingerprint = foodAttemptFingerprint(
-        after,
-        knownFoodInventory(after),
-      );
+      // Food and inventory can be identical before and after a hit.
+      // Let a fresh, safe observation retry that interrupted meal. Keep
+      // suppressing ordinary failures and consumed-but-unverified items.
+      const hurtWhileEating =
+        !step.confirmed &&
+        !inventoryChanged &&
+        after.self.health !== null &&
+        observation.self.health !== null &&
+        after.self.health < observation.self.health;
+      this.#failedFoodAttemptFingerprint = hurtWhileEating
+        ? undefined
+        : foodAttemptFingerprint(after, knownFoodInventory(after));
       return { observation: after, confirmed: false, handled: false };
     }
     this.#failedFoodAttemptFingerprint = undefined;

@@ -1,4 +1,5 @@
 import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
+import { safeMeal, type MealEvidence } from "./meal-trial.js";
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import { potionTrial, type PotionEvidence } from "./potion-trial.js";
@@ -103,6 +104,7 @@ interface SmokeEvidence {
   bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
   dawn?: DawnEvidence;
+  safeMeal?: MealEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
   homestead?: {
@@ -300,6 +302,7 @@ async function runScenario(
         scenario === "homestead" ||
         scenario === "chest-release" ||
         scenario === "dawn-rest" ||
+        scenario === "safe-meal" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
         scenario === "potion-exit" ||
@@ -359,6 +362,7 @@ async function executeSmoke(
         "daily",
         "chest-release",
         "dawn-rest",
+        "safe-meal",
         "night-rest",
         "pursuit-home",
         "potion-exit",
@@ -674,6 +678,7 @@ async function executeSmoke(
     scenario === "pursuit-home" ||
     scenario === "potion-exit" ||
     scenario === "bank-shots" ||
+    scenario === "safe-meal" ||
     scenario === "patrol" ||
     scenario === "night-rest"
   ) {
@@ -823,6 +828,30 @@ async function executeSmoke(
           store,
           runtime,
           state.evidence.dawn,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "safe-meal") {
+        state.evidence.safeMeal = {
+          shotBeforeMeal: false,
+          exposedMeal: false,
+          coveredMeal: false,
+          mealMs: null,
+          foodBefore: null,
+          foodAfter: null,
+          minHealth: null,
+          health: null,
+          deaths: 0,
+          patrolFinished: false,
+        };
+        await safeMeal(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.safeMeal,
           beginRecording,
         );
         return;

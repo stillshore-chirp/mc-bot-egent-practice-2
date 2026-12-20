@@ -125,6 +125,29 @@ export function visibleThreats(v: View, owner: string) {
     .sort((a, b) => a.distance - b.distance);
 }
 
+function canShoot(mob: Mob) {
+  const held = mob.equipment?.mainHand;
+  return (
+    ranged.has(mob.name) &&
+    (held === undefined || held === "bow" || held === "crossbow")
+  );
+}
+
+// The nearest mob alone does not tell us whether a stationary meal is
+// safe. An archer behind a slower pursuer can still interrupt eating.
+export function mealThreat(mobs: readonly Mob[]) {
+  return (
+    mobs.find(
+      (m) =>
+        canShoot(m) ||
+        (m.name === "witch" && m.distance <= 14) ||
+        (m.name === "drowned" &&
+          (m.equipment?.mainHand === undefined ||
+            m.equipment.mainHand === "trident")),
+    ) ?? mobs.find((m) => m.distance < (m.name === "creeper" ? 9 : 5))
+  );
+}
+
 // Search a small, loaded neighbourhood. A bed against a wall often requires
 // a lateral step or a turn before separation improves. Never extrapolate
 // from a missing floor, or accept a drop larger than one block.
@@ -593,6 +616,8 @@ export class FieldDefense {
       if (self.health < 16) {
         const item = food.find(has);
         if (item && self.food !== null && self.food < 20 && this.meals < 3) {
+          const threat = mealThreat(mobs);
+          if (threat) return withdraw(threat);
           this.meals++;
           return { operation: { kind: "consume", item }, wait: 250 };
         }
@@ -642,11 +667,7 @@ export class FieldDefense {
       };
     }
     const shield = self.equipment["off-hand"];
-    const held = mob.equipment?.mainHand;
-    const far =
-      ranged.has(mob.name) &&
-      mob.distance > 3 &&
-      (held === undefined || held === "bow" || held === "crossbow");
+    const far = mob.distance > 3 && canShoot(mob);
     const canGuard = shield?.name === "shield" && shield.durability !== 0;
     if (far && prepared && mob.distance <= 14 && !approach(v, map, mob)) {
       this.shelterUntil = now + 12000;

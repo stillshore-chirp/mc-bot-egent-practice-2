@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "c1da8ffbaedf5e0be60b4fc75fc521bee824e520d1fb70c517a3f883997bddb8",
-  "reviewedSet": "f54b5cf9da3b87afed45d9f0eda294955fef71520913e7587845330404ebc7b1",
+  "reviewSha256": "b08a3d69e5979d236aa5dc085dbb1ea7ae1f5d301da891a15966c12a0e0108a7",
+  "reviewedSet": "a08ab643e7cc096f168fb042b5c8d1b3f945122c99acfd14695c3a796261074d",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1082,6 +1082,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/dawn-rest-check.jpg"
+    },
+    "docs/observation-examples/meal-check.jpg": {
+      "sha256": "382010a07c518f68fcc67d1e46f86cdd76f97dd7638d7554d1968175f24f8540",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの被弾後の食事を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/meal-check.jpg"
     }
   },
   "excludedDependencyAssets": {

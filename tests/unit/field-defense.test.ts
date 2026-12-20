@@ -641,3 +641,57 @@ describe("incoming shots on a broken bank", () => {
     ).toMatchObject({ position: { x: 3.5, y: 70, z: 0.5 } });
   });
 });
+
+describe("eating while exposed", () => {
+  it.each(["skeleton", "pillager", "bogged", "stray", "witch", "drowned"])(
+    "keeps away from a %s even when a closer melee contact seems far enough",
+    (name) => {
+      const d = new FieldDefense();
+      const exposed = view(
+        [enemy("zombie", 9), enemy(name, 13, { id: 3 })],
+        7.3,
+        null,
+        ["bread"],
+      );
+      expect(
+        d.next(exposed, floor, body, "Other", false)?.operation?.kind,
+      ).toBe("move_to");
+      const hidden = view([], 7.3, null, ["bread"]);
+      expect(
+        d.next(hidden, floor, body, "Other", false)?.operation,
+      ).toMatchObject({ kind: "consume", item: "bread" });
+    },
+  );
+  it.each([
+    ["skeleton", null],
+    ["pillager", "iron_axe"],
+  ] as const)(
+    "can eat outside melee range of an unarmed %s",
+    (name, mainHand) => {
+      const v = view([enemy(name, 10, { equipment: { mainHand } })], 7, null, [
+        "bread",
+      ]);
+      expect(
+        new FieldDefense().next(
+          v,
+          { ...floor, cell: () => null },
+          body,
+          "Other",
+          false,
+        )?.operation,
+      ).toMatchObject({ kind: "consume" });
+    },
+  );
+  it("does not eat in front of a shooter even if the ground beyond the ledge is unknown", () => {
+    const v = view([enemy("skeleton", 10)], 7, null, ["bread"]);
+    const response = new FieldDefense().next(
+      v,
+      { ...floor, cell: () => null },
+      body,
+      "Other",
+      false,
+    );
+    expect(response?.operation).toBeUndefined();
+    expect(response?.wait).toBeGreaterThan(0);
+  });
+});

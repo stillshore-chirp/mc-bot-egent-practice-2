@@ -645,3 +645,40 @@ it("keeps failed dawn attempts separate from sleep and equipment readback", () =
   });
   expect(row?.values).not.toHaveProperty("note");
 });
+
+it("distinguishes a completed meal in the open from a safe recovery", () => {
+  const [row] = trialRows(
+    "safe-meal",
+    {
+      botConnected: true,
+      safeMeal: {
+        shotBeforeMeal: true,
+        exposedMeal: true,
+        coveredMeal: false,
+        foodBefore: 17,
+        foodAfter: 20,
+        mealMs: 2500,
+        minHealth: 11,
+        patrolFinished: false,
+        note: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "safe-meal",
+    status: "unmet",
+    values: {
+      shotBeforeMeal: 1,
+      exposedMeal: 1,
+      coveredMeal: 0,
+      foodBefore: 17,
+      foodAfter: 20,
+      mealMs: 2500,
+      minHealth: 11,
+      patrolFinished: 0,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("note");
+});

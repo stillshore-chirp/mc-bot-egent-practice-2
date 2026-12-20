@@ -118,6 +118,7 @@ export const scenarios = [
   "room",
   "chest-release",
   "dawn-rest",
+  "safe-meal",
   "night-rest",
   "pursuit-home",
   "potion-exit",
