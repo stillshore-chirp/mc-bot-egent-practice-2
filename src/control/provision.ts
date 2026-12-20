@@ -1,7 +1,12 @@
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
 import { soilBanks } from "./yard.js";
 import { offset, reservedSite } from "./homestead.js";
-import { canLight, lightStep, type LightWork } from "./lighting.js";
+import {
+  canLight,
+  lightStep,
+  torchReaches,
+  type LightWork,
+} from "./lighting.js";
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import {
   canPatch,
@@ -117,6 +122,7 @@ export class Provisioner {
   private fieldCheck = 0;
   private breachCheck = 0;
   private lightCheck = 0;
+  private recentTorches: Point[] = [];
   private blockedRepair:
     { p: Point; until: number; dimension: string } | undefined;
   private garden = new Garden();
@@ -522,7 +528,8 @@ export class Provisioner {
         s,
         w,
         c,
-        unsafe,
+        (p) =>
+          unsafe(p) || this.recentTorches.some((q) => torchReaches(w, q, p)),
         eligible,
         local || !!s.repairs.length || !!s.smelting,
       );
@@ -1565,6 +1572,7 @@ export class Provisioner {
       if (
         (before.stock.torch ?? 0) - reserved <= 4 ||
         !canLight(s, w, before, a.lighting) ||
+        this.recentTorches.some((q) => torchReaches(w, q, a.lighting)) ||
         nearLoss(s, a.lighting, before.dimension)
       )
         return;
@@ -1608,17 +1616,16 @@ export class Provisioner {
       if (ok) s.repairs = s.repairs.filter((cell) => cell !== a.repair);
     }
     if ("lighting" in a && op.kind === "place") {
-      // Block and light updates arrive in different packets. Never dispatch
-      // another placement while the first one is awaiting confirmation.
-      for (let n = 0; ok && n < 8 && !w.blockLight?.(op.position); n++) {
+      // Confirm the block itself. A fresh light array may never arrive.
+      for (let n = 0; ok && n < 8 && w.block(op.position) !== "torch"; n++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
         if (!current()) return;
       }
-      ok =
-        ok &&
-        w.block(op.position) === "torch" &&
-        (w.blockLight?.(op.position) ?? 0) > 0;
-      if (!ok) this.lightCheck = Date.now() + 60000;
+      ok = ok && w.block(op.position) === "torch";
+      if (ok) {
+        this.recentTorches.unshift(op.position);
+        this.recentTorches.length = Math.min(24, this.recentTorches.length);
+      } else this.lightCheck = Date.now() + 60000;
     }
     if ("garden" in a) {
       if (op.kind === "use") ok = ok && w.block(a.garden) === "farmland";

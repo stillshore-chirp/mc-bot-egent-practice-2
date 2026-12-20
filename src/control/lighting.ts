@@ -18,6 +18,33 @@ export interface LightWork extends Step {
   lighting: Point;
 }
 
+// Some servers send the new torch block without a replacement light array.
+// A clear shortest path of 13 steps still has at least one level of light.
+// Never infer that light travels through an unknown cell or a solid wall.
+export function torchReaches(w: World, source: Point, target: Point) {
+  const steps =
+    Math.abs(source.x - target.x) +
+    Math.abs(source.y - target.y) +
+    Math.abs(source.z - target.z);
+  if (steps >= 14 || w.block(source) !== "torch") return false;
+  const seen = new Set<string>();
+  function clear(p: Point): boolean {
+    if (p.x === target.x && p.y === target.y && p.z === target.z) return true;
+    for (const axis of ["x", "y", "z"] as const) {
+      if (p[axis] === target[axis]) continue;
+      const q = { ...p };
+      q[axis] += Math.sign(target[axis] - p[axis]);
+      const id = [q.x, q.y, q.z].join(",");
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const block = w.block(q);
+      if ((block === "air" || block === "torch") && clear(q)) return true;
+    }
+    return false;
+  }
+  return clear(source);
+}
+
 export function canLight(s: RoomState, w: World, c: Context, p: Point) {
   const base = s.landmarks?.home ?? s.landmarks?.bed ?? s.landmarks?.respawn;
   const under = offset(p, 0, -1);

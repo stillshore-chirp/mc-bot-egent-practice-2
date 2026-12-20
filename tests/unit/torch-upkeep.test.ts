@@ -5,6 +5,7 @@ import { roomSchema } from "../../src/control/model.js";
 import { Provisioner } from "../../src/control/provision.js";
 import { Stores } from "../../src/control/storage.js";
 import { offset } from "../../src/control/homestead.js";
+import { torchReaches } from "../../src/control/lighting.js";
 
 const origin = { x: 0, y: 70, z: 0 };
 const p = offset(origin, 2, 0);
@@ -73,7 +74,7 @@ it("rechecks stock, visibility and light just before dispatch", async () => {
   }
 });
 it.each([false, true])(
-  "waits for delayed light and backs off on a false placement confirmation (%s)",
+  "waits for the actual torch and backs off on a false placement confirmation (%s)",
   async (changed) => {
     vi.useFakeTimers();
     const { s, w, next, planner, stores, map } = fixture();
@@ -86,9 +87,8 @@ it.each([false, true])(
       stores,
       async () => {
         if (changed) {
-          map.set(key(p), "torch");
           setTimeout(() => {
-            w.blockLight = () => 14;
+            map.set(key(p), "torch");
           }, 200);
         }
         return view;
@@ -105,3 +105,36 @@ it.each([false, true])(
     expect(op?.kind === "place" && op.item === "torch").toBe(changed);
   },
 );
+it("does not duplicate a torch on stale light and rechecks walls and removal", async () => {
+  vi.useFakeTimers();
+  const { s, w, next, planner, stores, map, c } = fixture();
+  const plan = next();
+  if (!plan) throw Error("expected light plan");
+  await planner.run(
+    plan,
+    s,
+    w,
+    stores,
+    async () => {
+      map.set(key(p), "torch");
+      return view;
+    },
+    () => true,
+  );
+  const q = offset(p, 7, 0);
+  map.set(key(offset(q, 0, -1)), "grass_block");
+  c.position = offset(q, -2, 0);
+  await vi.advanceTimersByTimeAsync(21000);
+  expect(next()?.op).not.toMatchObject({ item: "torch" });
+  expect(torchReaches(w, p, offset(p, 13, 0))).toBe(true);
+  expect(torchReaches(w, p, offset(p, 14, 0))).toBe(false);
+  const wall = key(offset(p, 3, 0));
+  map.set(wall, "stone");
+  expect(torchReaches(w, p, q)).toBe(false);
+  expect(torchReaches(w, p, offset(q, 0, 0, 1))).toBe(true);
+  await vi.advanceTimersByTimeAsync(21000);
+  expect(next()?.op).toMatchObject({ item: "torch", position: q });
+  map.delete(wall);
+  map.delete(key(p));
+  expect(torchReaches(w, p, q)).toBe(false);
+});
