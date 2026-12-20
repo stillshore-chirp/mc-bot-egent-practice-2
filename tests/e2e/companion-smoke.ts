@@ -1,5 +1,10 @@
 import "../../src/runtime/node-version.js";
 
+import {
+  nightRestTrial,
+  setupNightRest,
+  type RestEvidence,
+} from "./night-rest.js";
 import { patrolTrial, type PatrolEvidence } from "./patrol-trial.js";
 import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
@@ -89,6 +94,7 @@ interface SmokeEvidence {
   fixtureStage?: string;
   ordeal?: OrdealResult;
   patrol?: PatrolEvidence;
+  nightRest?: RestEvidence;
   homestead?: {
     losses: number;
     materials: string[];
@@ -282,6 +288,7 @@ async function runScenario(
         scenario === "daily" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
+        scenario === "night-rest" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -335,6 +342,7 @@ async function executeSmoke(
         "route-fixtures",
         "room",
         "daily",
+        "night-rest",
         "patrol",
         "doors",
         "homestead",
@@ -610,8 +618,31 @@ async function executeSmoke(
     );
     return;
   }
-  if (scenario === "homestead" || scenario === "patrol") {
+  if (
+    scenario === "homestead" ||
+    scenario === "patrol" ||
+    scenario === "night-rest"
+  ) {
     const store = CompanionStore.open(":memory:", { ownerUsername });
+    const clearAt =
+      scenario === "night-rest"
+        ? await setupNightRest(
+            rcon,
+            client.survey,
+            store,
+            (state.evidence.nightRest = {
+              localSleep: false,
+              occupiedReadback: false,
+              firstBedDistance: null,
+              beforeClearDistance: null,
+              sleepDelayMs: null,
+              safeBedChoices: null,
+            }),
+          ).catch((err: unknown) => {
+            store.close();
+            throw err;
+          })
+        : undefined;
     const room = new ControlRoom(store, client.survey, {
       consult: () => {
         throw Error("Unexpected consultation");
@@ -630,6 +661,32 @@ async function executeSmoke(
     room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
     const runtime = offlineRuntime(body, ownerUsername, store, room);
     try {
+      const beginRecording = async () => {
+        if (process.env.COMPANION_SMOKE_RECORD === "1")
+          state.finishRecording = await startRecording(
+            minecraftPort,
+            rcon,
+            botName,
+            body,
+            scenario,
+            bridge,
+            () => false,
+            () => undefined,
+            () => undefined,
+          );
+      };
+      if (clearAt !== undefined && state.evidence.nightRest) {
+        await beginRecording();
+        await nightRestTrial(
+          rcon,
+          botName,
+          store,
+          runtime,
+          clearAt,
+          state.evidence.nightRest,
+        );
+        return;
+      }
       if (scenario === "patrol") {
         state.evidence.patrol = {
           patrolVisits: 0,
@@ -646,20 +703,7 @@ async function executeSmoke(
           body,
           runtime,
           state.evidence.patrol,
-          async () => {
-            if (process.env.COMPANION_SMOKE_RECORD === "1")
-              state.finishRecording = await startRecording(
-                minecraftPort,
-                rcon,
-                botName,
-                body,
-                scenario,
-                bridge,
-                () => false,
-                () => undefined,
-                () => undefined,
-              );
-          },
+          beginRecording,
         );
         return;
       }

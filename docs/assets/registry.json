@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "5ccb796749e56073a4f12b70672c942562275483da2e6e6de361944dacdff18f",
-  "reviewedSet": "9c950448e8f689df8c9e68f0605b18eb1994e6763a957caaa441db6098e6fce0",
+  "reviewSha256": "c6516899c3f1235501f763f9069a465f4f02d12cf6568a954f6e09399e50d2a8",
+  "reviewedSet": "ec14c6971140cfab1b2640338454f995b0f6b0a7dd4fbc078a820490d193fa15",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1022,6 +1022,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/patrol-check.jpg"
+    },
+    "docs/observation-examples/night-rest-check.jpg": {
+      "sha256": "1b0d765884bd4a5e235ac11516eaaf22a689f18e80d7d48da480a50acba24e1c",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの夜間の寝床選択を独自観測描画で記録。変更前後の4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/night-rest-check.jpg"
     }
   },
   "excludedDependencyAssets": {
