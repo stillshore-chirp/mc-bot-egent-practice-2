@@ -65,7 +65,7 @@ it.each([2, -2])(
           "Bot",
           { beds, safeApproach: () => true },
           { readRecentOutcomes },
-          { start: async () => {} },
+          { start: async () => undefined },
           e,
         ] as unknown as Parameters<typeof shelteredRestTrial>),
       ).then(

@@ -256,8 +256,7 @@ export async function shelteredRestTrial(
             b.indoor &&
             s.safeApproach(b.head, "rest") &&
             (!b.occupied ||
-              (used &&
-                b.head.x === used.x &&
+              (used?.x === b.head.x &&
                 b.head.y === used.y &&
                 b.head.z === used.z)),
         ).length;
