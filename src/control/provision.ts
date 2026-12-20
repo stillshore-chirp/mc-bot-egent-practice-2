@@ -12,6 +12,9 @@ import {
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import {
   canPatch,
+  keepsExit,
+  repairExit,
+  rememberSoil,
   findBreach,
   surveyYard,
   repairStep,
@@ -82,6 +85,7 @@ const categories = [
 
 interface Rest extends Step {
   bed: Point;
+  exitStep?: boolean;
 }
 export interface SupplyTrace {
   route: string[];
@@ -102,6 +106,7 @@ type Action = (
   extension?: Point;
   visitField?: boolean;
   timber?: Point;
+  reopen?: boolean;
 };
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
@@ -148,6 +153,14 @@ export class Provisioner {
   private garden = new Garden();
   private prospect = new Prospect();
   private restDay = -1;
+  // A blocked exit affects every bed, even before the first sleep attempt.
+  private blockedExit?: {
+    from: Point;
+    toward: Point;
+    dimension: string;
+    until: number;
+    failures: number;
+  };
   private refusals = 0;
   private retryRest = 0;
   private beds = new Map<string, number>();
@@ -287,11 +300,32 @@ export class Provisioner {
     };
     const risk = unsafe;
     unsafe = (p) => risk(p) || nearLoss(s, p, c.dimension);
+    if (s.lastSoilRepair && !unsafe(s.lastSoilRepair.position)) {
+      const step = repairExit(s, w, c);
+      if (step?.op) {
+        const action = {
+          ...step,
+          bed: s.lastSoilRepair.position,
+          exitStep: true,
+          reopen: true,
+        };
+        if (eligible(action)) return choose(action, "修繕箇所から退避");
+      }
+    }
     if (this.restDay !== c.day) {
       this.restDay = c.day;
       this.refusals = this.retryRest = 0;
       this.beds.clear();
     }
+    if (
+      this.blockedExit &&
+      (this.blockedExit.dimension !== c.dimension ||
+        this.blockedExit.until <= now ||
+        range(c.position, this.blockedExit.from) >= 0.9)
+    )
+      delete this.blockedExit;
+    const exit = this.blockedExit;
+    const reroute = exit && exit.failures >= 2;
     if (
       now >= this.retryRest &&
       s.rested !== c.day &&
@@ -309,6 +343,7 @@ export class Provisioner {
         c,
         undefined,
         (p) =>
+          (!reroute || range(c.position, offset(p, 0.5, 0, 0.5)) <= 2.4) &&
           !this.beds.has(key(p)) &&
           !unsafe(p) &&
           w.safeApproach?.(p, "rest") !== false,
@@ -343,9 +378,62 @@ export class Provisioner {
       };
       if (eligible(equip)) return choose(equip);
     }
+    if (reroute && overworld && !s.locks.includes("move_to")) {
+      // Get off the floor of the hollow first. A range below one forces
+      // an actual step, and failed landings remain excluded by eligible().
+      const here = {
+        x: Math.floor(c.position.x),
+        y: Math.floor(c.position.y),
+        z: Math.floor(c.position.z),
+      };
+      const options: Point[] = [];
+      const free = (p: Point) =>
+        ["air", "short_grass"].includes(w.block(p) ?? "");
+      for (const [x, z] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const q = offset(here, x, 0, z);
+        const up = !free(q);
+        const p = up ? offset(q) : q;
+        if (
+          !free(p) ||
+          !free(offset(p)) ||
+          (up && !free(offset(here, 0, 2))) ||
+          !/^(?:grass_block|dirt|stone|cobblestone|andesite|granite|diorite|gravel|[a-z_]+_planks)$/u.test(
+            w.block(offset(p, 0, -1)) ?? "",
+          ) ||
+          offLimits(p, zones) ||
+          unsafe(p) ||
+          !w.safeApproach?.(p, "rest")
+        )
+          continue;
+        if (up || range(p, exit.toward) < range(here, exit.toward))
+          options.push(p);
+      }
+      options.sort(
+        (a, b) => b.y - a.y || range(a, exit.toward) - range(b, exit.toward),
+      );
+      for (const p of options) {
+        const step = {
+          ...move(p, "帰路の段差から離脱", 0.65),
+          bed: exit.toward,
+          exitStep: true,
+        };
+        if (eligible(step)) return choose(step, "安全な足場に移る");
+      }
+    }
     const weakened = c.health < 12;
     const returnIndoors = (forWorkshop: boolean) => {
-      if (!overworld || s.locks.includes("move_to") || !w.safeApproach) return;
+      if (
+        reroute ||
+        !overworld ||
+        s.locks.includes("move_to") ||
+        !w.safeApproach
+      )
+        return;
       const beds = (w.beds?.() ?? [])
         .filter(
           (b) =>
@@ -1736,6 +1824,17 @@ export class Provisioner {
     if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
     const before = w.context();
+    if (a.reopen) {
+      const check = repairExit(s, w, before);
+      if (
+        !check ||
+        JSON.stringify(check.op) !== JSON.stringify(op) ||
+        check.expectedBlock !== a.expectedBlock ||
+        !s.lastSoilRepair ||
+        nearLoss(s, s.lastSoilRepair.position, before.dimension)
+      )
+        return;
+    }
     if (a.extension && op.kind === "place") {
       const free = { ...before.stock };
       for (const j of allocate(s, before, w))
@@ -1768,7 +1867,8 @@ export class Provisioner {
     }
     if (
       "repair" in a &&
-      (!canPatch(s, w, before, a.repair) ||
+      ((op.kind === "place" && !keepsExit(w, before.position, op.position)) ||
+        !canPatch(s, w, before, a.repair) ||
         w.safeApproach?.(a.repair.position, "supply") !== true)
     )
       return;
@@ -1839,9 +1939,41 @@ export class Provisioner {
         until: Date.now() + 90000,
       };
     }
+    if (a.reopen && s.lastSoilRepair && ok) {
+      if (op.kind === "dig" && w.block(op.position) === "air") {
+        s.lastSoilRepair.opened = true;
+        if (
+          !s.repairs.some(
+            (r) =>
+              r.dimension === before.dimension &&
+              key(r.position) === key(op.position),
+          ) &&
+          s.repairs.length < 128
+        )
+          s.repairs.push({
+            position: op.position,
+            dimension: before.dimension,
+            item: "dirt",
+            at: Date.now(),
+            evidence: "yard",
+          });
+      }
+      if (
+        op.kind === "move_to" &&
+        key({
+          x: Math.floor(w.context().position.x),
+          y: Math.floor(w.context().position.y),
+          z: Math.floor(w.context().position.z),
+        }) === key(s.lastSoilRepair.position)
+      )
+        delete s.lastSoilRepair;
+    }
     if ("repair" in a && op.kind === "place") {
       ok = ok && w.block(op.position) === a.repair.item;
-      if (ok) s.repairs = s.repairs.filter((cell) => cell !== a.repair);
+      if (ok) {
+        s.repairs = s.repairs.filter((cell) => cell !== a.repair);
+        if (a.repair.item === "dirt") rememberSoil(s, before, op.position);
+      }
     }
     if ("lighting" in a && op.kind === "place") {
       // Confirm the block itself. A fresh light array may never arrive.
@@ -1870,7 +2002,16 @@ export class Provisioner {
       delete s.replant;
     if ("loss" in a && !ok) a.loss.failed = true;
     if ("bed" in a) {
-      if (!ok) this.beds.set(key(a.bed), Date.now() + 60000);
+      if (op.kind === "move_to" && !a.exitStep && !ok) {
+        this.blockedExit = {
+          from: { ...before.position },
+          toward: a.bed,
+          dimension: before.dimension,
+          failures: (this.blockedExit?.failures ?? 0) + 1,
+          until: Date.now() + 60000,
+        };
+      }
+      if (!ok && !a.exitStep) this.beds.set(key(a.bed), Date.now() + 60000);
       if (op.kind === "sleep") {
         if (ok) {
           s.rested = before.day;

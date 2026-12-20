@@ -175,6 +175,97 @@ export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
   );
 }
 
+const sides = (p: Point) => [
+  offset(p, 1, 0),
+  offset(p, -1, 0),
+  offset(p, 0, 0, 1),
+  offset(p, 0, 0, -1),
+];
+const cell = (p: Point) => ({
+  x: Math.floor(p.x),
+  y: Math.floor(p.y),
+  z: Math.floor(p.z),
+});
+
+// Simulate the solid cell before placement. With only two blocks of
+// headroom even a one-block jump out of a depression is impossible.
+export function keepsExit(w: World, position: Point, fill: Point) {
+  const here = cell(position);
+  const dy = fill.y - here.y;
+  const horizontal = Math.abs(fill.x - here.x) + Math.abs(fill.z - here.z);
+  if (horizontal > 1 || dy < 0 || dy > 2) return true;
+  if (horizontal === 0 && dy < 2) return false;
+  const open = (p: Point) => key(p) !== key(fill) && clear(w, p);
+  if (open(offset(here, 0, 2))) return true;
+  return sides(here).some(
+    (q) =>
+      open(q) && open(offset(q)) && ordinary(w.block(offset(q, 0, -1)) ?? ""),
+  );
+}
+
+export function rememberSoil(s: RoomState, c: Context, p: Point) {
+  const from = cell(c.position);
+  if (!sides(from).some((q) => key(q) === key(p))) return;
+  s.lastSoilRepair = {
+    from,
+    position: p,
+    dimension: c.dimension,
+    at: Date.now(),
+    opened: false,
+  };
+}
+
+// Only undo the most recent confirmed dirt placement from this very cell.
+// The repair is restored to the queue once the opening actually exists.
+export function repairExit(s: RoomState, w: World, c: Context) {
+  const last = s.lastSoilRepair;
+  if (
+    last?.dimension !== c.dimension ||
+    !overworld(c.dimension) ||
+    Date.now() < last.at ||
+    Date.now() - last.at > 600000 ||
+    key(cell(c.position)) !== key(last.from) ||
+    s.locks.includes("move_to")
+  )
+    return;
+  const p = last.position,
+    here = last.from;
+  const neighbors = sides(here);
+  if (
+    !neighbors.some((q) => key(q) === key(p)) ||
+    !inBase(s, p) ||
+    reservedSite(s, c.dimension, p) ||
+    !w.safeApproach?.(p, "supply") ||
+    !ordinary(w.block(offset(p, 0, -1)) ?? "") ||
+    !clear(w, offset(p)) ||
+    !clear(w, offset(p, 0, 2)) ||
+    sides(p).some((q) =>
+      /^(?:water|lava|fire|powder_snow|cactus|unknown)$/u.test(
+        w.block(q) ?? "unknown",
+      ),
+    )
+  )
+    return;
+  if (last.opened)
+    return clear(w, p) ? move(p, "修繕した段差から外へ移る", 0.65) : undefined;
+  const roof = w.block(offset(here, 0, 2));
+  const block = w.block(p);
+  if (
+    !roof ||
+    !(ordinary(roof) || boundary(roof)) ||
+    !neighbors.every((q) => ordinary(w.block(q) ?? "")) ||
+    (block !== "dirt" && block !== "grass_block") ||
+    s.repairs.length >= 128 ||
+    s.locks.includes("place")
+  )
+    return;
+  return {
+    phase: "直前の補修を一か所戻して退路を開く",
+    op: { kind: "dig", position: p } as const,
+    expectedBlock: block,
+  };
+}
+
 // Reach a void from solid ground beside it. A path to its centre can
 // end inside the hole or under a wall and cannot establish placement.
 function nearSite(feet: Point, p: Point) {
@@ -203,6 +294,8 @@ function stance(
           !ordinary(w.block(support) ?? "") ||
           !clear(w, feet) ||
           !clear(w, offset(feet)) ||
+          !clear(w, offset(feet, 0, 2)) ||
+          !keepsExit(w, feet, p) ||
           [feet, support, offset(feet)].some((q) =>
             reservedSite(s, c.dimension, q),
           ) ||
@@ -319,7 +412,12 @@ export function repairStep(
       repair: r,
     };
     if (!eligible(action)) continue;
-    if (!occupies(c.position) && nearSite(c.position, p)) return action;
+    if (
+      !occupies(c.position) &&
+      nearSite(c.position, p) &&
+      keepsExit(w, c.position, p)
+    )
+      return action;
     if (!walk && !local && !s.locks.includes("move_to")) {
       const step = stance(s, w, c, p, unsafe, eligible);
       if (step) walk = { ...step, repair: r };

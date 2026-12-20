@@ -15,6 +15,7 @@ import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
+  repairEscape: boolean;
   dryTimber: boolean;
   escapeTurn: boolean;
   stored: number;
@@ -376,6 +377,118 @@ async function chaseTrial(
   }
 }
 
+// A late overhead obstruction can trap a worker after a previously safe
+// fill. Exercise real placement, restore the controller, open one exit,
+// then check position and the surrounding blocks on the server.
+async function hollowTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const here = { x: -18, y: 70, z: -19 },
+    p = { ...here, x: -17 };
+  const repair = {
+    position: p,
+    item: "dirt",
+    dimension: "overworld",
+    at: Date.now(),
+    evidence: "yard" as const,
+  };
+  const state = roomSchema.parse({
+    landmarks: { home: here },
+    repairs: [repair],
+  });
+  store.writeRoom(state);
+  let room = makeRoom(client, store);
+  const run = async (a: Parameters<ControlRoom["supply"]>[0]) => {
+    await room.supply(
+      a,
+      async (op) => {
+        if (op.kind === "place" || op.kind === "dig") {
+          const { x, y, z } = op.position;
+          const look = await body.execute({
+            kind: "look",
+            target: {
+              x: x + 0.5,
+              y: y + (op.kind === "place" ? 0 : 0.5),
+              z: z + 0.5,
+            },
+          });
+          if (look.status !== "successful")
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+        }
+        const result = await body.execute(op);
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+          console.log("exit step", op.kind, result.status);
+        if (result.status !== "successful")
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        return body.observe();
+      },
+      () => true,
+    );
+    await delay(350);
+  };
+  try {
+    for (const line of [
+      "time set 3500",
+      "fill -19 70 -20 -19 71 -18 dirt",
+      "setblock -18 70 -20 grass_block",
+      "setblock -18 70 -18 dirt",
+      "give " + bot + " dirt",
+      "tp " + bot + " -17.5 70 -18.5",
+    ])
+      await r.command(line);
+    await delay(650);
+    await run({
+      phase: "ground",
+      op: { kind: "place", position: p, item: "dirt" },
+      repair,
+      expectedBlock: "air",
+    });
+    if (
+      client.survey.block(p) !== "dirt" ||
+      !roomSchema.parse(store.readRoom()).lastSoilRepair
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("setblock -18 72 -19 cobblestone_wall");
+    await r.command("setblock -17 70 -19 grass_block");
+    await delay(500);
+    room = makeRoom(client, store);
+    for (const kind of ["dig", "move_to"]) {
+      const a = room.provision(await body.observe(), () => false);
+      if (!a?.reopen || a.op?.kind !== kind)
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await run(a);
+    }
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log("exit step readback");
+    await r.command("scoreboard players set #exit fixture 0");
+    await r.command(
+      "execute positioned -16.5 70 -18.5 if entity @a[name=" +
+        bot +
+        ",distance=..0.85] if block -17 70 -19 air if block -18 72 -19 cobblestone_wall if block -18 70 -18 dirt if block -18 70 -20 grass_block run scoreboard players set #exit fixture 1",
+    );
+    if (
+      (await readScore(r, "#exit", "fixture")) !== 1 ||
+      !roomSchema
+        .parse(store.readRoom())
+        .repairs.some((q) => q.position.x === p.x && q.position.z === p.z)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return true;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -19 70 -20 -17 72 -18 air");
+    await r.command("kill @e[type=item,x=-20,y=69,z=-21,dx=5,dy=4,dz=5]");
+    await delay(500);
+  }
+}
+
 export async function verifyOrdeal(
   client: MineflayerClient,
   body: PlayerBody,
@@ -387,6 +500,7 @@ export async function verifyOrdeal(
   publish: (s: OrdealResult) => void,
 ) {
   const dryTimber = await timberTrial(client.survey, body, r, bot);
+  const repairEscape = await hollowTrial(client, body, r, bot, owner);
   const stored = await storageTrial(client, body, r, bot, owner, create);
   const escapeTurn = await chaseTrial(client, body, r, bot, owner, create);
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -406,6 +520,7 @@ export async function verifyOrdeal(
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   const stats: OrdealResult = {
+    repairEscape,
     dryTimber,
     escapeTurn,
     stored,

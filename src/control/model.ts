@@ -232,6 +232,15 @@ export const roomSchema = z.strictObject({
     })
     .optional(),
   prospect: z.array(position).max(18).default([]),
+  lastSoilRepair: z
+    .strictObject({
+      dimension: z.string(),
+      position,
+      from: position,
+      at: z.number(),
+      opened: z.boolean(),
+    })
+    .optional(),
   repairs: z
     .array(
       z.strictObject({
