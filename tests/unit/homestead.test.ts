@@ -1047,3 +1047,44 @@ it("only reopens the last confirmed soil repair from the same trapped cell after
   expect(choose()?.op).toMatchObject({ kind: "move_to", position: { x: 1.5 } });
   expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
 });
+
+it.each([
+  [2, 0],
+  [-2, 1],
+])(
+  "steps to the rim of a two-deep single column before filling from %i,%i",
+  (x, z) => {
+    const { open, c, state, put, store } = fixture();
+    const bottom = offset(origin, 5, -2, 2);
+    for (let i = -3; i <= 3; i++)
+      for (let j = -2; j <= 2; j++) {
+        if (i || j) {
+          put(offset(bottom, i, 1, j), "grass_block");
+          put(offset(bottom, i, 0, j), "dirt");
+        }
+      }
+    put(offset(bottom, 0, -1), "dirt");
+    for (const position of [offset(bottom), bottom])
+      state.repairs.push({
+        position,
+        dimension: c.dimension,
+        item: "dirt",
+        evidence: "yard",
+        at: Date.now(),
+      });
+    store.writeRoom(state);
+    c.position = offset(bottom, x + 0.5, 2, z + 0.5);
+    const room = open();
+    const step = room.provision(view, () => false)?.op;
+    expect(step?.kind).toBe("move_to");
+    if (step?.kind !== "move_to") throw Error();
+    c.position = step.position;
+    expect(
+      Math.hypot(c.position.x - bottom.x - 0.5, c.position.z - bottom.z - 0.5),
+    ).toBe(1);
+    expect(room.provision(view, () => false)?.op).toMatchObject({
+      kind: "place",
+      position: bottom,
+    });
+  },
+);

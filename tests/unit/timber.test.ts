@@ -161,3 +161,71 @@ it("rechecks a capped stone face from a dry stand instead of hugging the overhan
   bot.entity.position = new Vec3(10.5, 64, 8.5);
   expect(survey.exposedStone()).toContainEqual({ x: 8, y: 64, z: 8 });
 });
+
+it.each([
+  [-1.5, 1, -0.34],
+  [-0.52, 0, -0.52],
+])(
+  "repositions when the next trunk segment occludes the stump from %s,%s,%s",
+  (dx, dy, dz) => {
+    const { bot } = banks();
+    const target = new Vec3(6, 64, 7);
+    const log = bot.registry.blocksByName.birch_log;
+    if (!log) throw Error();
+    for (let i = 0; i < 4; i++)
+      bot.world.setBlockStateId(target.offset(0, i, 0), log.defaultState);
+    bot.entity.position = target.offset(dx, dy, dz);
+    const grass = bot.registry.blocksByName.grass_block;
+    if (!grass) throw Error();
+    if (dy)
+      bot.world.setBlockStateId(
+        bot.entity.position.floored().offset(0, -1, 0),
+        grass.defaultState,
+      );
+    const stump = bot.blockAt(target);
+    if (!stump) throw Error();
+    expect(bot.canSeeBlock(stump)).toBe(false);
+    const route = timberRoute(bot, [target]);
+    if (!route?.via) throw Error("no stand");
+    const { x, y, z } = route.via;
+    bot.entity.position = new Vec3(x + 0.5, y, z + 0.5);
+    expect(bot.canSeeBlock(stump)).toBe(true);
+    expect(timberRoute(bot, [target])).toEqual({ target });
+  },
+);
+
+it("compares dry approaches when a truncated search points into water", () => {
+  const { bot, near, dry, line } = banks();
+  const planner = bot.pathfinder;
+  const first = planner
+    .getPathFromTo(
+      planner.movements,
+      bot.entity.position,
+      new pathfinder.goals.GoalNear(near.x, near.y, near.z, 2),
+      { timeout: 500, tickTimeout: 500, optimizePath: false },
+    )
+    .next();
+  if (first.done) throw Error("no path");
+  const partial = first.value.result.path.slice(0, 5);
+  expect(partial.some((p) => p.y < 64)).toBe(true);
+  const interrupted = vi
+    .spyOn(planner, "getPathFromTo")
+    .mockImplementation(function* () {
+      yield {
+        ...first.value,
+        result: {
+          ...first.value.result,
+          path: partial,
+          status: "timeout" as const,
+        },
+      };
+    });
+  try {
+    expect(timberRoute(bot, [near, dry])).toEqual({ target: dry });
+    expect(timberRoute(bot, [near])?.target).toEqual(near);
+    line(7, "oak_planks");
+    expect(timberRoute(bot, [near, dry])).toEqual({ target: near });
+  } finally {
+    interrupted.mockRestore();
+  }
+});
