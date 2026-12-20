@@ -111,6 +111,7 @@ jobs:
         if: matrix.node-version == '24.x'
         run: |
           npm run eval:validate
+          npm run eval:reports:check
           python3 -m unittest discover -s tests/governance -p test_evaluation_import.py
 
       - name: Test

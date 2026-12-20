@@ -1,0 +1,21 @@
+{
+  "articles": [
+    {
+      "slug": "llm-request-optimization",
+      "title": "LLM 呼び出しの最適化"
+    },
+    {
+      "slug": "observation-performance",
+      "title": "周辺観測と記憶検索の処理時間"
+    },
+    {
+      "slug": "terrain-navigation",
+      "title": "複雑な地形での往復"
+    }
+  ],
+  "featured": [
+    "llm-request-optimization",
+    "observation-performance",
+    "terrain-navigation"
+  ]
+}
