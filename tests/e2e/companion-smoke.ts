@@ -1,5 +1,9 @@
+import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
 import { safeMeal, type MealEvidence } from "./meal-trial.js";
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
+import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
+import { potionTrial, type PotionEvidence } from "./potion-trial.js";
+import { bankShots, type BankShotsEvidence } from "./bank-shots.js";
 import "../../src/runtime/node-version.js";
 
 import {
@@ -95,7 +99,11 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  pursuit?: PursuitEvidence;
+  potion?: PotionEvidence;
+  bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
+  dawn?: DawnEvidence;
   safeMeal?: MealEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
@@ -293,8 +301,12 @@ async function runScenario(
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "chest-release" ||
+        scenario === "dawn-rest" ||
         scenario === "safe-meal" ||
         scenario === "night-rest" ||
+        scenario === "pursuit-home" ||
+        scenario === "potion-exit" ||
+        scenario === "bank-shots" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -349,8 +361,12 @@ async function executeSmoke(
         "room",
         "daily",
         "chest-release",
+        "dawn-rest",
         "safe-meal",
         "night-rest",
+        "pursuit-home",
+        "potion-exit",
+        "bank-shots",
         "patrol",
         "doors",
         "homestead",
@@ -658,6 +674,10 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "dawn-rest" ||
+    scenario === "pursuit-home" ||
+    scenario === "potion-exit" ||
+    scenario === "bank-shots" ||
     scenario === "safe-meal" ||
     scenario === "patrol" ||
     scenario === "night-rest"
@@ -723,6 +743,92 @@ async function executeSmoke(
           runtime,
           clearAt,
           state.evidence.nightRest,
+        );
+        return;
+      }
+      if (scenario === "pursuit-home") {
+        state.evidence.pursuit = {
+          enemyAdvanced: false,
+          escapeMoves: 0,
+          escapeHomeDistance: null,
+          peakDistance: 0,
+          atHome: false,
+          returnedMs: null,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await pursuitHome(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.pursuit,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "potion-exit") {
+        state.evidence.potion = {
+          exitThreat: false,
+          earlyExit: false,
+          guardMs: 0,
+          potionEffect: false,
+          withdrewMs: null,
+          clearOfWitch: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await potionTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.potion,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "bank-shots") {
+        state.evidence.bankShots = {
+          actualHit: false,
+          shelterMs: null,
+          protectedAfter: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await bankShots(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.bankShots,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "dawn-rest") {
+        state.evidence.dawn = {
+          localSleep: false,
+          occupiedReadback: false,
+          woke: false,
+          fadingStorm: false,
+          dawnAttempts: null,
+          dawnReady: false,
+        };
+        await dawnTrial(
+          rcon,
+          botName,
+          client.survey,
+          store,
+          runtime,
+          state.evidence.dawn,
+          beginRecording,
         );
         return;
       }

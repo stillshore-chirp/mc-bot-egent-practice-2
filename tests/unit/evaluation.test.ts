@@ -1,3 +1,4 @@
+import { minimumObservedHealth } from "../e2e/pursuit-home.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -496,6 +497,153 @@ it("preserves a chest left open after a successful transfer", () => {
     },
   });
   expect(row?.values).not.toHaveProperty("contents");
+});
+
+it("keeps a chase that ends outside the house even when movement succeeds", () => {
+  const [row] = trialRows(
+    "pursuit-home",
+    {
+      botConnected: true,
+      pursuit: {
+        enemyAdvanced: true,
+        escapeMoves: 4,
+        peakDistance: 51,
+        escapeHomeDistance: 38,
+        atHome: false,
+        returnedMs: null,
+        patrolFinished: false,
+        minHealth: 19,
+        deaths: 0,
+        path: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "pursuit-home",
+    status: "unmet",
+    values: {
+      enemyAdvanced: 1,
+      escapeMoves: 4,
+      peakDistance: 51,
+      escapeHomeDistance: 38,
+      atHome: 0,
+      returnedMs: null,
+      patrolFinished: 0,
+      minHealth: 19,
+      deaths: 0,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("path");
+});
+
+it("does not impute health when actions have no observation", () => {
+  expect(minimumObservedHealth(null, null)).toBeNull();
+  expect(minimumObservedHealth(null, undefined)).toBeNull();
+  expect(
+    [null, 14.5, null, 17].reduce<number | null>(minimumObservedHealth, null),
+  ).toBe(14);
+  expect(minimumObservedHealth(null, 0)).toBe(0);
+});
+
+it("records a failed escape even if a potion landed and the player survived", () => {
+  const [row] = trialRows(
+    "potion-exit",
+    {
+      botConnected: true,
+      potion: {
+        potionEffect: true,
+        withdrewMs: null,
+        clearOfWitch: false,
+        patrolFinished: false,
+        deaths: 0,
+        minHealth: 8,
+        effects: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "potion-exit",
+    status: "unmet",
+    values: {
+      potionEffect: 1,
+      withdrewMs: null,
+      clearOfWitch: 0,
+      patrolFinished: 0,
+      deaths: 0,
+      minHealth: 8,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("effects");
+});
+
+it("records a failed escape even if a crossbow hit and the player survived", () => {
+  const [row] = trialRows(
+    "bank-shots",
+    {
+      botConnected: true,
+      bankShots: {
+        actualHit: true,
+        shelterMs: null,
+        protectedAfter: false,
+        patrolFinished: false,
+        deaths: 0,
+        minHealth: 8,
+        effects: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "bank-shots",
+    status: "unmet",
+    values: {
+      actualHit: 1,
+      shelterMs: null,
+      protectedAfter: 0,
+      patrolFinished: 0,
+      deaths: 0,
+      minHealth: 8,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("effects");
+});
+
+it("keeps failed dawn attempts separate from sleep and equipment readback", () => {
+  const [row] = trialRows(
+    "dawn-rest",
+    {
+      botConnected: true,
+      dawn: {
+        localSleep: true,
+        occupiedReadback: true,
+        woke: true,
+        fadingStorm: true,
+        dawnAttempts: 2,
+        dawnReady: true,
+        note: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "dawn-rest",
+    status: "unmet",
+    values: {
+      localSleep: 1,
+      occupiedReadback: 1,
+      woke: 1,
+      fadingStorm: 1,
+      dawnAttempts: 2,
+      dawnReady: 1,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("note");
 });
 
 it("distinguishes a completed meal in the open from a safe recovery", () => {

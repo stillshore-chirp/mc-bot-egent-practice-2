@@ -335,6 +335,8 @@ export class CompanionRuntime {
   #escapingSince = 0;
   #projectileUntil = 0;
   #lastWound = 0;
+  #potionRetreatUntil = 0;
+  #potionContact: (() => boolean) | undefined;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1740,6 +1742,15 @@ export class CompanionRuntime {
         : [];
     const rangedDanger =
       missiles.length > 0 && (hurt || now < this.#projectileUntil);
+    const throwing = mobs.find((m) => m.name === "witch" && m.distance <= 12);
+    if (throwing) {
+      this.#potionRetreatUntil = now + 18000;
+      // Only keep a yes/no proximity check for a previously seen pursuer.
+      // No target or coordinates from behind a door.
+      this.#potionContact = this.#body.trackContact?.(throwing.id, 16);
+    } else if (now >= this.#potionRetreatUntil && !this.#potionContact?.()) {
+      this.#potionContact = undefined;
+    }
     const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
       ((s.food ?? 20) < 20 &&
@@ -1765,6 +1776,7 @@ export class CompanionRuntime {
     // This never supplies a target for an attack.
     if (!hazards.length) hazards.push(s.position);
     this.#escapeUntil = now + 6500;
+    let clearance: number | undefined;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : escapeRoute(
@@ -1778,6 +1790,9 @@ export class CompanionRuntime {
             ["overworld", "minecraft:overworld"].includes(v.dimension)
             ? this.#room?.landmarks?.home
             : undefined,
+          (gap) => {
+            clearance = gap;
+          },
         );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -1793,6 +1808,7 @@ export class CompanionRuntime {
       }
       return false;
     }
+    const sprint = (s.food ?? 0) > 6 && op.kind === "move_to" && !!throwing;
     this.#escapingSince = now;
     try {
       const result = await this.#executeLocalAction(
@@ -1801,6 +1817,14 @@ export class CompanionRuntime {
         generation,
         "包囲・復活地点の危険から離脱",
         v,
+        clearance !== undefined || sprint
+          ? {
+              ...(clearance === undefined
+                ? {}
+                : { escapeGap: { hazards, minimum: clearance } }),
+              ...(sprint ? { escapeSprint: true } : {}),
+            }
+          : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (op.kind === "move_to" && !result.confirmed)
@@ -1925,6 +1949,27 @@ export class CompanionRuntime {
           return;
         }
         if (!this.#isBodyDispatchAllowed(generation)) return;
+        // Having closed a door on a pursuing witch, do not immediately
+        // open it again for an opportunistic supply trip.
+        if (
+          !job &&
+          room.mode === "auto" &&
+          (Date.now() < this.#potionRetreatUntil || this.#potionContact?.()) &&
+          !snapshot.plan &&
+          !snapshot.activeOperation &&
+          !observation.window &&
+          this.#store.work()?.status !== "active" &&
+          !this.#runnablePendingOwnerRequest() &&
+          !visibleThreats(observation, this.#ownerUsername).length &&
+          this.#body.worksite?.().sheltered?.()
+        ) {
+          this.#setWakeTimer(
+            1000,
+            { reason: "Recheck shelter after potion pursuit" },
+            true,
+          );
+          return;
+        }
         const stock =
           !job &&
           !snapshot.plan &&
@@ -4498,7 +4543,9 @@ export class CompanionRuntime {
               !!room?.active || this.#store.work()?.status === "active",
               travel,
             )
-          : (checks?.closeDoor ||
+          : (checks?.escapeGap ||
+                checks?.escapeSprint ||
+                checks?.closeDoor ||
                 checks?.closeInspection ||
                 this.#room?.active ||
                 this.#store.work()?.status === "active") &&
@@ -4774,6 +4821,7 @@ export class CompanionRuntime {
     ) {
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
+      this.#potionRetreatUntil = 0;
       this.#failedExits = [];
       if (!this.#pendingWake?.ownerMessage)
         this.#fireWake({ reason: "Observe new life immediately for threats" });

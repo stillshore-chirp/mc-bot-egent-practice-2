@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "84871944bc05ad862cf9e9b7fded644dc893639ef88f4ce729c35895553e7ab6",
-  "reviewedSet": "16703cada89295ca7d1aecc81ec7e60e3bcf80747de45a89fd71409ff9c25598",
+  "reviewSha256": "b08a3d69e5979d236aa5dc085dbb1ea7ae1f5d301da891a15966c12a0e0108a7",
+  "reviewedSet": "a08ab643e7cc096f168fb042b5c8d1b3f945122c99acfd14695c3a796261074d",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -713,7 +713,7 @@
       "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "tests/e2e/recording.ts": {
-      "sha256": "c49e180d56798cfb38a07265623f462bd408bd07b228816ac49153d7fbc79e86",
+      "sha256": "619446ea35b631ddd2e5e5bb4fb10e7e444ef219170d917449fc99ca764286a2",
       "source": "tests/e2e/recording.ts",
       "kind": "procedural",
       "method": "隔離観測・記録とSceneKit描画",
@@ -1042,6 +1042,46 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/release-check.jpg"
+    },
+    "docs/observation-examples/pursuit-check.jpg": {
+      "sha256": "3b80f118d1bc3879c170efea05a722175613547d79100a7c26b2a4ba28adcb19",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの追跡下の帰宅を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/pursuit-check.jpg"
+    },
+    "docs/observation-examples/potion-check.jpg": {
+      "sha256": "9154b0831a15d6534e7233d70a9a45291a3575652a2b7a959a2ef43fe9c86165",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの投擲後の離脱を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/potion-check.jpg"
+    },
+    "docs/observation-examples/bank-shots-check.jpg": {
+      "sha256": "2c7f4d4d27293d05c7ec8f54b814523004ec3120210e71e1426120c4d5abddc0",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの射撃時の横移動を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/bank-shots-check.jpg"
+    },
+    "docs/observation-examples/dawn-rest-check.jpg": {
+      "sha256": "b9d5551907aa552188cfea945fd1e526ce937315244caef985bebeef7852f2e3",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの夜明けの装備を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/dawn-rest-check.jpg"
     },
     "docs/observation-examples/meal-check.jpg": {
       "sha256": "382010a07c518f68fcc67d1e46f86cdd76f97dd7638d7554d1968175f24f8540",
