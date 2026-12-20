@@ -356,10 +356,12 @@ export async function startRecording(
         const status =
           flags !== undefined && flags >= 0 ? actor.metadata[flags] : undefined;
         const mob =
-          (trial ?? danger) &&
+          (trial ?? danger ?? scenario === "potion-exit") &&
           Object.values(viewer.entities).find(
             (entity) =>
-              entity.name === (danger?.species ?? "husk") &&
+              entity.name ===
+                (danger?.species ??
+                  (scenario === "potion-exit" ? "witch" : "husk")) &&
               inFixture(entity.position),
           )?.position;
         writeFileSync(
@@ -377,42 +379,50 @@ export async function startRecording(
                   mob: pursuers[0],
                   secondMob: pursuers[1],
                 }
-              : danger
+              : scenario === "potion-exit"
                 ? {
-                    stage: danger.stage,
-                    damaged: danger.damaged,
+                    stage: "nearby",
+                    damaged: (health ?? 20) < 20 ? 1 : 0,
                     placements: 0,
-                    blocked: danger.blocked,
-                    meals: danger.meals,
-                    ...(danger.encounterStarted
-                      ? {
-                          kills: danger.kills + danger.secondKills,
-                          logs: danger.logs,
-                        }
-                      : {}),
-                    ...(danger.stableMs
-                      ? { safeSeconds: Math.floor(danger.stableMs / 1000) }
-                      : {}),
-                    shield: equipment["off-hand"]?.name === "shield",
-                    guarding: typeof status === "number" && (status & 3) === 3,
-                    secondMob: second && {
-                      x: second.x,
-                      y: second.y,
-                      z: second.z,
-                    },
                     mob: mob && { x: mob.x, y: mob.y, z: mob.z },
                   }
-                : trial && {
-                    stage: trial.milestones.at(-1)?.stage ?? "preparing",
-                    task: trial.route?.config.task,
-                    terrain: trial.route?.terrain,
-                    crossed: trial.route?.passages.filter((p) => p.crossed)
-                      .length,
-                    failure: trial.failure,
-                    damaged: trial.damaged,
-                    placements: trial.placesAfterResponse,
-                    mob: mob && { x: mob.x, y: mob.y, z: mob.z },
-                  },
+                : danger
+                  ? {
+                      stage: danger.stage,
+                      damaged: danger.damaged,
+                      placements: 0,
+                      blocked: danger.blocked,
+                      meals: danger.meals,
+                      ...(danger.encounterStarted
+                        ? {
+                            kills: danger.kills + danger.secondKills,
+                            logs: danger.logs,
+                          }
+                        : {}),
+                      ...(danger.stableMs
+                        ? { safeSeconds: Math.floor(danger.stableMs / 1000) }
+                        : {}),
+                      shield: equipment["off-hand"]?.name === "shield",
+                      guarding:
+                        typeof status === "number" && (status & 3) === 3,
+                      secondMob: second && {
+                        x: second.x,
+                        y: second.y,
+                        z: second.z,
+                      },
+                      mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+                    }
+                  : trial && {
+                      stage: trial.milestones.at(-1)?.stage ?? "preparing",
+                      task: trial.route?.config.task,
+                      terrain: trial.route?.terrain,
+                      crossed: trial.route?.passages.filter((p) => p.crossed)
+                        .length,
+                      failure: trial.failure,
+                      damaged: trial.damaged,
+                      placements: trial.placesAfterResponse,
+                      mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+                    },
             hike:
               hike && route
                 ? {

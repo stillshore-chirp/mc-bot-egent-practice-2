@@ -2408,6 +2408,24 @@ describe("player body", () => {
     });
   });
 
+  it("drops the close pursuit guard on separation, death or replacement", () => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    body.onEvent(() => undefined);
+    const entity = addFakeZombieEntity(fake);
+    const close = body.trackContact(2, 16);
+    expect(close()).toBe(true);
+    entity.position.z = -19;
+    expect(close()).toBe(false);
+    entity.position.z = -2;
+    entity.health = 0;
+    expect(close()).toBe(false);
+    entity.health = 20;
+    addFakeZombieEntity(fake);
+    expect(close()).toBe(false);
+  });
+
   it("does not retain a contact across replacement or a new life", () => {
     const fake = makeFakeBot();
     registerFakeZombie(fake);
@@ -4145,6 +4163,26 @@ describe("player body", () => {
 
     expect(result.status).toBe("unverified");
     expect(pathUpdateListenerCount(fake.bot)).toBe(0);
+  });
+  it("limits sprint to the checked potion escape even when travel rejects", async () => {
+    const fake = makeFakeBot();
+    const movements = { allowSprinting: false };
+    Object.assign(fake.bot.pathfinder, { movements });
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    const flags: boolean[] = [];
+    vi.spyOn(fake.bot.pathfinder, "goto").mockImplementation(async () => {
+      flags.push(movements.allowSprinting);
+      throw new Error("NoPath: No path to the goal!");
+    });
+    const op = {
+      kind: "move_to",
+      position: { x: 5, y: 64, z: 0 },
+      range: 1,
+    } as const;
+    await body.execute(op, undefined, false, { escapeSprint: true });
+    expect(movements.allowSprinting).toBe(false);
+    await body.execute(op);
+    expect(flags).toEqual([true, false]);
   });
 
   it("removes the move_to path listener when goto rejects", async () => {

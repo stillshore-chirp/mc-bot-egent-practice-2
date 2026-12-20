@@ -546,3 +546,36 @@ it("does not impute health when actions have no observation", () => {
   ).toBe(14);
   expect(minimumObservedHealth(null, 0)).toBe(0);
 });
+
+it("records a failed escape even if a potion landed and the player survived", () => {
+  const [row] = trialRows(
+    "potion-exit",
+    {
+      botConnected: true,
+      potion: {
+        potionEffect: true,
+        withdrewMs: null,
+        clearOfWitch: false,
+        patrolFinished: false,
+        deaths: 0,
+        minHealth: 8,
+        effects: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "potion-exit",
+    status: "unmet",
+    values: {
+      potionEffect: 1,
+      withdrewMs: null,
+      clearOfWitch: 0,
+      patrolFinished: 0,
+      deaths: 0,
+      minHealth: 8,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("effects");
+});
