@@ -29,11 +29,11 @@ export async function dawnTrial(
   for (const x of [-2, 2]) {
     await expectRconSuccess(
       r,
-      "setblock " + x + " 70 1 red_bed[facing=north,part=foot]",
+      "setblock " + String(x) + " 70 1 red_bed[facing=north,part=foot]",
     );
     await expectRconSuccess(
       r,
-      "setblock " + x + " 70 0 red_bed[facing=north,part=head]",
+      "setblock " + String(x) + " 70 0 red_bed[facing=north,part=head]",
     );
   }
   await r.command("clear " + bot);
@@ -59,7 +59,7 @@ export async function dawnTrial(
       for (const x of [-2, 2])
         await r.command(
           "execute if block " +
-            x +
+            String(x) +
             " 70 0 red_bed[occupied=true] run scoreboard players set #occupied fixture 1",
         );
       e.occupiedReadback = (await readScore(r, "#occupied", "fixture")) === 1;
