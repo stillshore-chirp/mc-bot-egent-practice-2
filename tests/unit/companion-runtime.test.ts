@@ -8242,3 +8242,54 @@ it("does not wake on late expedition completion after shutdown", async () => {
   expect(agent.inputs).toHaveLength(0);
   expect(body.executed).toEqual([]);
 });
+
+it("shares a failed autonomous supply pickup with the subsequent idle pass", async () => {
+  vi.useFakeTimers();
+  const { store } = freshStore(),
+    body = new FakeBody(store),
+    agent = new FakeAgent([emptyDecision()]);
+  const item = droppedItemEntity(91, 1, "iron_pickaxe", 1);
+  body.observation = makeObservation({
+    entities: [item],
+    nearbyDroppedItems: makeNearbyDroppedItems([item]),
+  });
+  body.executeHandler = async (operation, _signal, self) =>
+    self.result(operation, "drop", "failed", null);
+  const room = new ControlRoom(
+    store,
+    {
+      block: () => "air",
+      recipe: () => undefined,
+      safeApproach: () => true,
+      context: () => ({
+        dimension: "overworld",
+        position: { x: 0, y: 64, z: 0 },
+        stock: {},
+        day: 1,
+        tick: 1000,
+        away: false,
+        health: 20,
+        food: 20,
+        rain: false,
+      }),
+    },
+    {
+      consult: vi.fn(),
+      status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+    },
+  );
+  const runtime = new CompanionRuntime({
+    ownerUsername: "Builder",
+    store,
+    room,
+    body,
+    agent,
+    say: async () => undefined,
+  });
+  runtimes.push(runtime);
+  await runtime.start();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(body.executed.filter((op) => op.kind === "collect_item")).toHaveLength(
+    1,
+  );
+});

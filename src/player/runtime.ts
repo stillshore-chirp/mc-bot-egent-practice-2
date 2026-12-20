@@ -2047,7 +2047,31 @@ export class CompanionRuntime {
               checks,
               origin,
             );
-            if (!result.confirmed || !result.observation) return null;
+            if (!result.confirmed || !result.observation) {
+              // The general idle pickup pass runs after provisioning. Share the
+              // rejection for this exact drop, never for other nearby items.
+              if (
+                !job &&
+                op.kind === "collect_item" &&
+                this.#automaticPickupSuppressed.size <
+                  automaticPickupSuppressionLimit
+              ) {
+                const item = visibleDroppedItems(latest).find(
+                  (e) => e.id === op.entityId,
+                )?.droppedItem;
+                if (item)
+                  this.#automaticPickupSuppressed.set(
+                    automaticPickupFingerprint(
+                      latest.dimension,
+                      op.entityId,
+                      item.name,
+                      item.count,
+                    ),
+                    true,
+                  );
+              }
+              return null;
+            }
             latest = result.observation;
             return latest;
           };

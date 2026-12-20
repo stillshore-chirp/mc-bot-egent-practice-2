@@ -4099,6 +4099,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     let pathTargetKey: string | undefined;
     let settledTargetKey: string | undefined;
     let exactPickup = false;
+    let nearSince: number | undefined;
     let triedEdge = false;
     let settledTargetSince: number | undefined;
     let pathFailurePromise: Promise<never> | undefined;
@@ -4296,13 +4297,29 @@ export class MineflayerPlayerBody implements PlayerBody {
         ).distanceTo(
           new Vec3(targetPosition.x, targetPosition.y, targetPosition.z),
         );
-        if (distance <= itemCollectionPickupDistance) {
-          await stopPath();
-          await waitForItemCollectionPoll(signal);
-          continue;
-        }
-
         const targetKey = blockKey(targetPosition);
+        // Euclidean proximity does not guarantee that the pickup boxes overlap.
+        // Allow the server pickup delay, then try the actual cell exactly once.
+        if (distance <= itemCollectionPickupDistance) {
+          nearSince ??= Date.now();
+          const elapsed = Date.now() - nearSince;
+          if (elapsed >= 2 * itemCollectionPickupGraceMs)
+            throw new ItemCollectionError(
+              "pickup_out_of_range",
+              "The nearby drop remained uncollected after approaching its cell.",
+            );
+          if (elapsed < itemCollectionPickupGraceMs && !exactPickup) {
+            await stopPath();
+            await waitForItemCollectionPoll(signal);
+            continue;
+          }
+          if (!exactPickup) {
+            await stopPath();
+            exactPickup = true;
+            settledTargetKey = undefined;
+          }
+        } else nearSince = undefined;
+
         if (pathPromise !== undefined && pathTargetKey !== targetKey)
           await stopPath();
 

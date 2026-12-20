@@ -1546,6 +1546,41 @@ describe("player body", () => {
     expect(goto).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])(
+    "bounds waiting inside the pickup radius and verifies pickup independently (%s)",
+    async (pickup) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        fake.bot.entity.position = new Vec3(0.5, 64, 0.5);
+        const item = addItemEntity(fake.bot, 2, new Vec3(0.5, 64, -0.72));
+        await fake.bot.lookAt(item.position);
+        const go = vi
+          .spyOn(fake.bot.pathfinder, "goto")
+          .mockImplementation(async () => {
+            if (pickup) {
+              emitItemPickup(fake, item);
+              removeItemEntity(fake.bot, item.id);
+            }
+          });
+        const pending = new MineflayerPlayerBody(() => fake.bot).execute({
+          kind: "collect_item",
+          entityId: 2,
+        });
+        await vi.advanceTimersByTimeAsync(2200);
+        expect(go).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(4200);
+        expect(go).toHaveBeenCalledTimes(1);
+        expect(go.mock.calls[0]?.[0]).toMatchObject({ rangeSq: 0 });
+        expect((await pending).itemCollectionOutcome).toBe(
+          pickup ? "collected" : "pickup_out_of_range",
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("closes the last horizontal gap to a dropped ingredient after the adjacent goal failed to collect", async () => {
     vi.useFakeTimers();
     try {
