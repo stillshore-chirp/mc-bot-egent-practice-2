@@ -441,3 +441,44 @@ describe("defense decisions during ordinary fieldwork", () => {
     ).toBeUndefined();
   });
 });
+
+describe("witch potion range", () => {
+  it.each([20, 9, 5])(
+    "leaves before another potion at health %s with food and a shield",
+    (health) => {
+      const v = view([enemy("witch", 9.5)], health, "shield", ["bread"]);
+      expect(shouldInterruptWork(v, "Other")).toBe(true);
+      const exit = new FieldDefense().next(
+        v,
+        floor,
+        body,
+        "Other",
+        false,
+      )?.operation;
+      expect(exit?.kind).toBe("move_to");
+      if (exit?.kind === "move_to") expect(exit.position.z).toBeLessThan(0);
+    },
+  );
+  it("does not walk over an unknown edge to leave a witch", () => {
+    const v = view([enemy("witch", 9.5)], 8, null, ["bread"]);
+    expect(
+      new FieldDefense().next(
+        v,
+        { ...floor, cell: () => null },
+        body,
+        "Other",
+        false,
+      ),
+    ).toEqual({ wait: 800 });
+  });
+  it("does not interrupt work for hidden or distant witches or player names", () => {
+    for (const mobs of [
+      [],
+      [enemy("witch", 15)],
+      [enemy("witch", 4, { isPlayer: true })],
+    ]) {
+      const v = view(mobs);
+      expect(shouldInterruptWork(v, "Other")).toBe(false);
+    }
+  });
+});

@@ -266,8 +266,13 @@ export function damageExit(
   return retreat(view, map, threats, shooter) ?? retreat(view, map, threats);
 }
 
+// Splash potions do not share the bow/shield decision. Allow a
+// margin beyond the observed 9–10 block exchange before resuming work.
+const potionThreat = (m: Mob) => m.name === "witch" && m.distance <= 12;
+
 export function outmatched(v: View, mobs: readonly Mob[]) {
   return (
+    mobs.some(potionThreat) ||
     mobs.some((m) => m.distance <= 8 && m.name === "creeper") ||
     mobs.filter((m) => m.distance <= 7).length >= 2 ||
     ((v.self.health ?? 0) <= 10 && mobs.some((m) => m.distance <= 12))
@@ -522,6 +527,11 @@ export class FieldDefense {
       this.nextRetreat = now + 10000;
       return { operation, wait: 150 };
     };
+    const witch = mobs.find(potionThreat);
+    if (witch) {
+      this.contact = undefined;
+      return withdraw(witch);
+    }
     if (this.crowd || this.avoiding || singleCreeper) this.contact = undefined;
     if (unsafe) {
       this.holdUntil = now + 4000;

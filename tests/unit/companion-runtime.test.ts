@@ -7168,6 +7168,8 @@ describe("CompanionRuntime", () => {
   it.each([
     ["drowned", 8, 20, true, "move_to"],
     ["skeleton", 8, 20, true, "move_to"],
+    ["witch", 9.5, 20, true, "move_to"],
+    ["witch", 9.5, 20, false, "look_sweep"],
     ["drowned", 8, 20, false, "look_sweep"],
     ["zombie", 8, 20, true, "look_sweep"],
     ["zombie", 2, 6, true, "move_to"],

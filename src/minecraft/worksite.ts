@@ -25,9 +25,14 @@ export function observeWorksite(bot: Bot): Worksite {
             e.type !== "player" &&
             e.username === undefined &&
             e.health !== 0 &&
-            ["drowned", "skeleton", "stray", "bogged", "pillager"].includes(
-              e.name ?? "",
-            ) &&
+            [
+              "drowned",
+              "skeleton",
+              "stray",
+              "bogged",
+              "pillager",
+              "witch",
+            ].includes(e.name ?? "") &&
             Math.abs(e.position.y - origin.y) <= 8 &&
             e.position.distanceTo(origin) <= 24,
         )
