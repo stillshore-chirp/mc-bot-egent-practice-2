@@ -177,6 +177,7 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/supplies.webp",
     "docs/observation-examples/timber-check.jpg",
     "docs/observation-examples/dawn-rest-check.jpg",
+    "docs/observation-examples/sheltered-rest-check.jpg",
     "docs/observation-examples/meal-check.jpg",
     "docs/observation-examples/release-check.jpg",
     "docs/observation-examples/pursuit-check.jpg",

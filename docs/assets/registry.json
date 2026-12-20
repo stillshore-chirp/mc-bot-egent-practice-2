@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "4b016b36bbe90fce82b8a19fccbbe9abd4431420ae12550717d0a2c205994e07",
-  "reviewedSet": "9b8bb97d3c8db1b37dcdc4d7937194d7647a0de31f14b90f698df840a6a09efb",
+  "reviewSha256": "455d00a32a4ad42dc783b9c0f77ebe0a3914fadff2ff48dd6ba34a60904868dd",
+  "reviewedSet": "0c35310f3b63f4d3a78b7f5396f8f2651c023f312e095c5d20d5f1e5a3d31727",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1122,6 +1122,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/bank-check.jpg"
+    },
+    "docs/observation-examples/sheltered-rest-check.jpg": {
+      "sha256": "ab55aab351da5856597749b7b7df2068cdee08bcb4bb7d064e41e0eb8e9f3c8d",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの危険解除後の就寝を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/sheltered-rest-check.jpg"
     }
   },
   "excludedDependencyAssets": {
