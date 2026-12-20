@@ -1159,13 +1159,22 @@ export class Provisioner {
       !upgrades.some((u) => u.item === "iron_sword") &&
       tool("pickaxe").some((i) => free[i]) &&
       tool("sword").some((i) => free[i]);
+    // A shield recipe can send us back out for six boards, consuming
+    // the fuel for the unfinished armour batch in the process.
+    const finishingArmour =
+      geared &&
+      smeltable > 0 &&
+      !s.locks.includes("open_window") &&
+      upgrades.some(
+        (u) =>
+          /_(chestplate|leggings|helmet|boots)$/u.test(u.item) &&
+          total("iron_ingot") < u.n &&
+          total("iron_ingot") + smeltable >= u.n,
+      );
     for (const { item, n } of upgrades) {
       if (
-        geared &&
-        armourMissing &&
-        smeltable > 0 &&
-        total("iron_ingot") + smeltable >= 4 &&
-        /_(axe|shovel|hoe)$/u.test(item)
+        finishingArmour &&
+        (item === "shield" || /_(axe|shovel|hoe)$/u.test(item))
       )
         continue;
       if (n > total("iron_ingot")) continue;
@@ -1204,7 +1213,13 @@ export class Provisioner {
           eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
       );
       // A short batch strands a player with a pickaxe and no armour.
-      const enough = raw && total(raw) >= Math.min(wantIron, pickFirst ? 3 : 8);
+      const enough =
+        raw &&
+        total(raw) >=
+          Math.min(
+            wantIron,
+            pickFirst ? 3 : finishingArmour ? 8 - total("iron_ingot") : 8,
+          );
       if (ore && (!raw || !enough)) {
         const picks = [
           "netherite_pickaxe",

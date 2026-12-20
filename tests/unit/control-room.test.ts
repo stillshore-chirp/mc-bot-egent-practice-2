@@ -2470,3 +2470,59 @@ it("searches beyond completed work for armour before making a spare wooden shove
   ).provision(observed, () => false);
   expect(batch?.op).toMatchObject({ kind: "open_window" });
 });
+
+it.each([true, false])(
+  "finishes a split smelt before preparing a shield or mining again (shield=%s)",
+  (shield) => {
+    const { store, world, agent } = setup();
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const ore = { ...origin, x: 13 };
+    const table = { ...origin, z: 12 };
+    const stock = {
+      bread: 4,
+      torch: 8,
+      iron_pickaxe: 1,
+      iron_sword: 1,
+      stone_axe: 1,
+      stick: 6,
+      oak_planks: 4,
+      raw_iron: 5,
+      iron_ingot: 3,
+      ...(shield ? { shield: 1 } : {}),
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock }),
+        block: (p) =>
+          key(p) === key(target)
+            ? "furnace"
+            : key(p) === key(ore)
+              ? "iron_ore"
+              : key(p) === key(table)
+                ? "crafting_table"
+                : "air",
+        safeApproach: () => true,
+        recipe: survey.recipe.bind(survey),
+        ironSites: () => [ore, target],
+      },
+      agent,
+    );
+    const observed = {
+      ...view,
+      perception: { ...view.perception, blocks: [], entities: [] },
+      self: {
+        ...view.self,
+        equipment: shield ? { "off-hand": { name: "shield" } } : {},
+      },
+    } as unknown as PlayerBodyObservation;
+    expect(room.provision(observed, () => false)).toMatchObject({
+      op: { kind: "open_window" },
+      input: { ore: "raw_iron", count: 5, fuel: "oak_planks", units: 4 },
+    });
+  },
+);
