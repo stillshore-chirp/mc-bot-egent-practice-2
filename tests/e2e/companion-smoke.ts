@@ -1,3 +1,4 @@
+import { potionTrial, type PotionEvidence } from "./potion-trial.js";
 import "../../src/runtime/node-version.js";
 
 import {
@@ -93,6 +94,7 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  potion?: PotionEvidence;
   patrol?: PatrolEvidence;
   nightRest?: RestEvidence;
   homestead?: {
@@ -289,6 +291,7 @@ async function runScenario(
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "night-rest" ||
+        scenario === "potion-exit" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -343,6 +346,7 @@ async function executeSmoke(
         "room",
         "daily",
         "night-rest",
+        "potion-exit",
         "patrol",
         "doors",
         "homestead",
@@ -620,6 +624,7 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "potion-exit" ||
     scenario === "patrol" ||
     scenario === "night-rest"
   ) {
@@ -684,6 +689,26 @@ async function executeSmoke(
           runtime,
           clearAt,
           state.evidence.nightRest,
+        );
+        return;
+      }
+      if (scenario === "potion-exit") {
+        state.evidence.potion = {
+          potionEffect: false,
+          withdrewMs: null,
+          clearOfWitch: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await potionTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.potion,
+          beginRecording,
         );
         return;
       }
