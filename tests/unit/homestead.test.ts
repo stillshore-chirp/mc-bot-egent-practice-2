@@ -972,3 +972,78 @@ it("leaves the last horizontal exit below a wall and finishes from outside, incl
   );
   expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(0);
 });
+
+it("only reopens the last confirmed soil repair from the same trapped cell after restart", async () => {
+  const { open, c, put, store, state } = fixture();
+  const p = offset(origin, 1, 0);
+  for (const q of [
+    offset(origin, -1, 0),
+    offset(origin, 0, 0, 1),
+    offset(origin, 0, 0, -1),
+  ])
+    put(q, "grass_block");
+  put(offset(p, 0, -1), "dirt");
+  state.repairs = [
+    {
+      position: p,
+      item: "dirt",
+      dimension: c.dimension,
+      evidence: "yard",
+      at: Date.now(),
+    },
+  ];
+  store.writeRoom(state);
+  const room = open();
+  const a = room.provision(view, () => false);
+  if (!a || a.op?.kind !== "place") throw Error();
+  await room.supply(
+    a,
+    async () => {
+      put(p, "dirt");
+      return view;
+    },
+    () => true,
+  );
+  const saved = roomSchema.parse(store.readRoom());
+  expect(saved.lastSoilRepair?.position).toEqual(p);
+  put(offset(origin, 0, 2), "cobblestone_wall");
+  put(p, "grass_block");
+  const choose = () => open().provision(view, () => false);
+  for (const override of [
+    { lastSoilRepair: undefined },
+    { lastSoilRepair: { ...saved.lastSoilRepair, at: Date.now() - 610000 } },
+    { locks: ["dig"] },
+    { locks: ["move_to"] },
+    { zones: [{ id: 1, a: p, b: p, kind: "protect", dimension: c.dimension }] },
+  ]) {
+    store.writeRoom({ ...saved, ...override });
+    expect(choose()?.reopen).toBeFalsy();
+  }
+  store.writeRoom(saved);
+  expect(open().provision(view, () => true)?.reopen).toBeFalsy();
+  c.position = offset(origin, 5, 0);
+  expect(choose()?.reopen).toBeFalsy();
+  c.position = origin;
+  put(offset(p, 1, 0), "water");
+  expect(choose()?.reopen).toBeFalsy();
+  put(offset(p, 1, 0), "air");
+  const restored = open();
+  const release = restored.provision(view, () => false);
+  expect(release?.op).toMatchObject({ kind: "dig", position: p });
+  if (!release) throw Error();
+  put(p, "oak_planks");
+  const execute = vi.fn(async () => view);
+  await restored.supply(release, execute, () => true);
+  expect(execute).not.toHaveBeenCalled();
+  put(p, "grass_block");
+  await restored.supply(
+    release,
+    async () => {
+      put(p, "air");
+      return view;
+    },
+    () => true,
+  );
+  expect(choose()?.op).toMatchObject({ kind: "move_to", position: { x: 1.5 } });
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
+});

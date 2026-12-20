@@ -203,6 +203,69 @@ export function keepsExit(w: World, position: Point, fill: Point) {
   );
 }
 
+export function rememberSoil(s: RoomState, c: Context, p: Point) {
+  const from = cell(c.position);
+  if (!sides(from).some((q) => key(q) === key(p))) return;
+  s.lastSoilRepair = {
+    from,
+    position: p,
+    dimension: c.dimension,
+    at: Date.now(),
+    opened: false,
+  };
+}
+
+// Only undo the most recent confirmed dirt placement from this very cell.
+// The repair is restored to the queue once the opening actually exists.
+export function repairExit(s: RoomState, w: World, c: Context) {
+  const last = s.lastSoilRepair;
+  if (
+    last?.dimension !== c.dimension ||
+    !overworld(c.dimension) ||
+    Date.now() < last.at ||
+    Date.now() - last.at > 600000 ||
+    key(cell(c.position)) !== key(last.from) ||
+    s.locks.includes("move_to")
+  )
+    return;
+  const p = last.position,
+    here = last.from;
+  const neighbors = sides(here);
+  if (
+    !neighbors.some((q) => key(q) === key(p)) ||
+    !inBase(s, p) ||
+    reservedSite(s, c.dimension, p) ||
+    !w.safeApproach?.(p, "supply") ||
+    !ordinary(w.block(offset(p, 0, -1)) ?? "") ||
+    !clear(w, offset(p)) ||
+    !clear(w, offset(p, 0, 2)) ||
+    sides(p).some((q) =>
+      /^(?:water|lava|fire|powder_snow|cactus|unknown)$/u.test(
+        w.block(q) ?? "unknown",
+      ),
+    )
+  )
+    return;
+  if (last.opened)
+    return clear(w, p) ? move(p, "修繕した段差から外へ移る", 0.65) : undefined;
+  const roof = w.block(offset(here, 0, 2));
+  const block = w.block(p);
+  if (
+    !roof ||
+    !(ordinary(roof) || boundary(roof)) ||
+    !neighbors.every((q) => ordinary(w.block(q) ?? "")) ||
+    (block !== "dirt" && block !== "grass_block") ||
+    s.repairs.length >= 128 ||
+    s.locks.includes("place")
+  )
+    return;
+  return {
+    phase: "直前の補修を一か所戻して退路を開く",
+    op: { kind: "dig", position: p } as const,
+    expectedBlock: block,
+  };
+}
+
 // Reach a void from solid ground beside it. A path to its centre can
 // end inside the hole or under a wall and cannot establish placement.
 function nearSite(feet: Point, p: Point) {

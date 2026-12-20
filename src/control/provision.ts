@@ -13,6 +13,8 @@ import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import {
   canPatch,
   keepsExit,
+  repairExit,
+  rememberSoil,
   findBreach,
   surveyYard,
   repairStep,
@@ -104,6 +106,7 @@ type Action = (
   extension?: Point;
   visitField?: boolean;
   timber?: Point;
+  reopen?: boolean;
 };
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
@@ -297,6 +300,18 @@ export class Provisioner {
     };
     const risk = unsafe;
     unsafe = (p) => risk(p) || nearLoss(s, p, c.dimension);
+    if (s.lastSoilRepair && !unsafe(s.lastSoilRepair.position)) {
+      const step = repairExit(s, w, c);
+      if (step?.op) {
+        const action = {
+          ...step,
+          bed: s.lastSoilRepair.position,
+          exitStep: true,
+          reopen: true,
+        };
+        if (eligible(action)) return choose(action, "修繕箇所から退避");
+      }
+    }
     if (this.restDay !== c.day) {
       this.restDay = c.day;
       this.refusals = this.retryRest = 0;
@@ -1809,6 +1824,17 @@ export class Provisioner {
     if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
     const before = w.context();
+    if (a.reopen) {
+      const check = repairExit(s, w, before);
+      if (
+        !check ||
+        JSON.stringify(check.op) !== JSON.stringify(op) ||
+        check.expectedBlock !== a.expectedBlock ||
+        !s.lastSoilRepair ||
+        nearLoss(s, s.lastSoilRepair.position, before.dimension)
+      )
+        return;
+    }
     if (a.extension && op.kind === "place") {
       const free = { ...before.stock };
       for (const j of allocate(s, before, w))
@@ -1913,9 +1939,41 @@ export class Provisioner {
         until: Date.now() + 90000,
       };
     }
+    if (a.reopen && s.lastSoilRepair && ok) {
+      if (op.kind === "dig" && w.block(op.position) === "air") {
+        s.lastSoilRepair.opened = true;
+        if (
+          !s.repairs.some(
+            (r) =>
+              r.dimension === before.dimension &&
+              key(r.position) === key(op.position),
+          ) &&
+          s.repairs.length < 128
+        )
+          s.repairs.push({
+            position: op.position,
+            dimension: before.dimension,
+            item: "dirt",
+            at: Date.now(),
+            evidence: "yard",
+          });
+      }
+      if (
+        op.kind === "move_to" &&
+        key({
+          x: Math.floor(w.context().position.x),
+          y: Math.floor(w.context().position.y),
+          z: Math.floor(w.context().position.z),
+        }) === key(s.lastSoilRepair.position)
+      )
+        delete s.lastSoilRepair;
+    }
     if ("repair" in a && op.kind === "place") {
       ok = ok && w.block(op.position) === a.repair.item;
-      if (ok) s.repairs = s.repairs.filter((cell) => cell !== a.repair);
+      if (ok) {
+        s.repairs = s.repairs.filter((cell) => cell !== a.repair);
+        if (a.repair.item === "dirt") rememberSoil(s, before, op.position);
+      }
     }
     if ("lighting" in a && op.kind === "place") {
       // Confirm the block itself. A fresh light array may never arrive.
