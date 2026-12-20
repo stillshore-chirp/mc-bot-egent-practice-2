@@ -144,6 +144,10 @@ export class Stores {
     const entry = this.known.get(key(p));
     return entry && entry.expires > Date.now() ? entry.stock : undefined;
   }
+  observedEmpty(p: Point, dimension: string) {
+    const stock = this.dimension === dimension ? this.read(p) : undefined;
+    return stock !== undefined && Object.keys(stock).length === 0;
+  }
   base() {
     return this.accessible.find((x) => this.read(x.position))?.position;
   }

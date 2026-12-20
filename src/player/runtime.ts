@@ -3669,8 +3669,15 @@ export class CompanionRuntime {
               if (!(await equipInventoryUpgrades())) break;
               continue;
             }
+            // A passive gear sweep can immediately follow a supply check.
+            // Explicit requests still inspect the contents afresh.
             const block = visibleEquipmentChests(observation).find(
               (candidate) =>
+                (explicit ||
+                  !this.#room?.observedEmpty(
+                    candidate.position,
+                    observation.dimension,
+                  )) &&
                 !this.#equipmentChestSuppressed.has(
                   equipmentChestFingerprint(observation.dimension, candidate),
                 ),
@@ -3711,6 +3718,14 @@ export class CompanionRuntime {
 
               const candidate = sweepChestCandidates.find((sweepCandidate) => {
                 if (sweepCandidate.position.dimension !== observation.dimension)
+                  return false;
+                if (
+                  !explicit &&
+                  this.#room?.observedEmpty(
+                    sweepCandidate.position,
+                    observation.dimension,
+                  )
+                )
                   return false;
                 const key = equipmentChestFingerprint(
                   observation.dimension,
@@ -3869,6 +3884,11 @@ export class CompanionRuntime {
             equipmentUpkeepStepLimit &&
           !visibleEquipmentChests(observation).some(
             (block) =>
+              (explicit ||
+                !this.#room?.observedEmpty(
+                  block.position,
+                  observation.dimension,
+                )) &&
               !this.#equipmentChestSuppressed.has(
                 equipmentChestFingerprint(observation.dimension, block),
               ),

@@ -2234,10 +2234,17 @@ it("does not interrupt work for unchanged storage every two minutes and refreshe
       );
       return true;
     };
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
     expect(await check(0)).toBe(true);
+    expect(room.observedEmpty(target, "overworld")).toBe(true);
+    expect(room.observedEmpty(origin, "overworld")).toBe(false);
+    expect(room.observedEmpty(target, "the_nether")).toBe(false);
+    clock.mockReturnValue(start + 120000);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
     expect(await check(2)).toBe(true);
     for (const minute of [4, 6, 8]) expect(await check(minute)).toBe(false);
     expect(await check(10, true)).toBe(true);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
     expect(room.provision(view, () => false)).toMatchObject({
       take: { item: "iron_helmet" },
     });

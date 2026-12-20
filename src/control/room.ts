@@ -117,6 +117,9 @@ export class ControlRoom {
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
   }
+  observedEmpty(p: Point, dimension: string) {
+    return this.stores.observedEmpty(p, dimension);
+  }
   provision(view: PlayerBodyObservation, unsafe: (p: Point) => boolean) {
     if (
       !this.provisionDue ||
