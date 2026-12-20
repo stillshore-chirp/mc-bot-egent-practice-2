@@ -63,10 +63,9 @@ export function trialRows(
   if (fields(path.config).task === "timber") {
     values.minedLogs =
       typeof path.minedLogs === "number" ? path.minedLogs : null;
-    values.carriedLogs =
-      values.minedLogs !== null && typeof path.logs === "number"
-        ? path.logs
-        : null;
+    // Inventory is read before the body and the mined statistic. A later
+    // read failure must not erase this independent observation.
+    values.carriedLogs = typeof path.logs === "number" ? path.logs : null;
   }
   const rows: Observation[] = [
     {

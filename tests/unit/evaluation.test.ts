@@ -372,17 +372,25 @@ it("keeps a journey failure separate from its outer exit code and drops free tex
 });
 
 it("keeps unmeasured timber distinct from zero mined and does not expose work identity", () => {
-  for (const minedLogs of [null, 0, 4]) {
-    const route = { config: { task: "timber" }, logs: 4, minedLogs };
+  for (const [minedLogs, logs] of [
+    [null, null],
+    [null, 0],
+    [null, 4],
+    [0, 4],
+    [4, null],
+    [4, 0],
+    [4, 4],
+  ] as const) {
+    const route = { config: { task: "timber" }, logs, minedLogs };
     const rows = trialRows(
       "route-wood",
       { journey: { route, workId: "private" } },
       {},
-      minedLogs === 4 ? undefined : "JOURNEY_INCOMPLETE",
+      minedLogs === 4 && logs === 4 ? undefined : "JOURNEY_INCOMPLETE",
     );
     expect(rows[0]?.values).toMatchObject({
       minedLogs,
-      carriedLogs: minedLogs === null ? null : 4,
+      carriedLogs: logs,
     });
     expect(JSON.stringify(rows)).not.toContain("private");
   }

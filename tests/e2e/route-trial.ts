@@ -145,7 +145,7 @@ export class RouteTrial {
       farthest: 0,
       returnMs: 0,
       returnTravelMs: 0,
-      logs: 0,
+      logs: null as number | null,
       minedLogs: null as number | null,
     };
   }
