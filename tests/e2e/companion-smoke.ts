@@ -1,3 +1,4 @@
+import { bankTrial, type BankEvidence } from "./bank-trial.js";
 import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
 import { safeMeal, type MealEvidence } from "./meal-trial.js";
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
@@ -101,6 +102,7 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  bank?: BankEvidence;
   respawn?: RespawnEvidence;
   pursuit?: PursuitEvidence;
   potion?: PotionEvidence;
@@ -306,6 +308,8 @@ async function runScenario(
         scenario === "respawn-mirror" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
+        scenario === "bank-air" ||
+        scenario === "bank" ||
         scenario === "chest-release" ||
         scenario === "dawn-rest" ||
         scenario === "safe-meal" ||
@@ -367,6 +371,8 @@ async function executeSmoke(
         "route-fixtures",
         "room",
         "daily",
+        "bank",
+        "bank-air",
         "respawn",
         "respawn-mirror",
         "chest-release",
@@ -680,6 +686,47 @@ async function executeSmoke(
         state.evidence.ordeal = stats;
       },
     );
+    return;
+  }
+  if (scenario === "bank" || scenario === "bank-air") {
+    const store = CompanionStore.open(":memory:", { ownerUsername });
+    const runtime = offlineRuntime(body, ownerUsername, store);
+    try {
+      state.evidence.bank = {
+        wetContact: false,
+        attacks: 0,
+        hits: 0,
+        minHealth: null,
+        landedMs: null,
+        dryAfter: false,
+      };
+      await bankTrial(
+        rcon,
+        botName,
+        store,
+        body,
+        runtime,
+        state.evidence.bank,
+        scenario === "bank-air",
+        async () => {
+          if (process.env.COMPANION_SMOKE_RECORD === "1")
+            state.finishRecording = await startRecording(
+              minecraftPort,
+              rcon,
+              botName,
+              body,
+              scenario,
+              bridge,
+              () => false,
+              () => undefined,
+              () => undefined,
+            );
+        },
+      );
+    } finally {
+      await runtime.shutdown();
+      store.close();
+    }
     return;
   }
   if (scenario === "respawn" || scenario === "respawn-mirror") {

@@ -6,6 +6,7 @@ import type {
 import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-observation.js";
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
+  bankExit,
   escapeRoute,
   FieldDefense,
   retreat,
@@ -544,6 +545,57 @@ describe("defense decisions during ordinary fieldwork", () => {
   });
 });
 
+describe("shoreline during combat", () => {
+  const state = view([enemy("drowned", 2)], 6);
+  const wet = { ...state, self: { ...state.self, inWater: true, oxygen: 20 } };
+  const hazards = [{ x: 0.5, z: 2.5 }];
+  const pond: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) =>
+      y > 70 ? "air" : Math.abs(z) < 4 && x < 3 ? "water" : "stone",
+  };
+  const open = () => true;
+  it("avoids a hostile at the landing and remembers failed exits", () => {
+    const second = { x: 0.5, z: -3.5 };
+    for (const choice of [
+      bankExit(wet, pond, hazards, open, [second]),
+      bankExit(wet, pond, [...hazards, second], open, []),
+      bankExit(wet, pond, hazards, (p) => p.z !== -2, []),
+    ])
+      expect(choice).toMatchObject({
+        kind: "move_to",
+        position: { x: 3.5, y: 71, z: 0.5 },
+      });
+  });
+  it("leaves low oxygen recovery in charge and rejects blind or blocked crossings", () => {
+    const eyes = (eyeHeight: number) => ({
+      ...wet,
+      self: { ...wet.self, eyeHeight, oxygen: null },
+    });
+    expect(bankExit(eyes(1.62), pond, hazards, open, [])).toMatchObject({
+      kind: "move_to",
+    });
+    expect(bankExit(eyes(0.4), pond, hazards, open, [])).toBeUndefined();
+    for (const oxygen of [null, 0, 5])
+      expect(
+        bankExit(
+          { ...wet, self: { ...wet.self, oxygen } },
+          pond,
+          hazards,
+          open,
+          [],
+        ),
+      ).toBeUndefined();
+    for (const ceiling of [null, "lava", "stone"]) {
+      const blocked = {
+        ...pond,
+        cell: (p: Parameters<Worksite["cell"]>[0]) =>
+          p.y === 72 && (p.x === 1 || p.z === -1) ? ceiling : pond.cell(p),
+      };
+      expect(bankExit(wet, blocked, hazards, open, [])).toBeUndefined();
+    }
+  });
+});
 describe("witch potion range", () => {
   it.each([20, 9, 5])(
     "leaves before another potion at health %s with food and a shield",

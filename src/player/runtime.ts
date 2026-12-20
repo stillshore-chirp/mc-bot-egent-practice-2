@@ -12,6 +12,8 @@ import {
   outmatched,
   damageExit,
   escapeRoute,
+  bankExit,
+  unarmed,
   visibleThreats,
   mealThreat,
   shouldInterruptWork,
@@ -1742,7 +1744,13 @@ export class CompanionRuntime {
     }
     if (
       s.inLava !== false ||
-      s.inWater !== false ||
+      (s.inWater !== false &&
+        !(
+          s.inWater === true &&
+          (s.oxygen === null || s.oxygen > 5) &&
+          near &&
+          near.distance <= damageReflexAttackRange
+        )) ||
       s.sleeping ||
       s.mountedEntityId !== null ||
       (s.health ?? 0) <= 0
@@ -1757,8 +1765,13 @@ export class CompanionRuntime {
       now < this.#projectileUntil || hurt || freshLife
         ? (map.rangedHazards?.() ?? [])
         : [];
+    // A nearby drowned also appears in rangedHazards without a trident.
+    // In water use the contact assessment to decide, and the full set of
+    // hazards for the direction of the swim.
     const rangedDanger =
-      missiles.length > 0 && (hurt || now < this.#projectileUntil);
+      !s.inWater &&
+      missiles.length > 0 &&
+      (hurt || now < this.#projectileUntil);
     const throwing = mobs.find((m) => m.name === "witch" && m.distance <= 12);
     if (throwing) {
       this.#potionRetreatUntil = now + 18000;
@@ -1775,7 +1788,12 @@ export class CompanionRuntime {
         !!mealThreat(mobs) &&
         (s.health ?? 20) < 16 &&
         s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))) ||
-      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1));
+      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1)) ||
+      (hurt &&
+        near &&
+        near.distance <= damageReflexAttackRange &&
+        (s.inWater || (s.health ?? 20) <= 17 || repeated) &&
+        unarmed(v));
     if (
       !chase &&
       !crisis &&
@@ -1807,22 +1825,30 @@ export class CompanionRuntime {
     let clearance: number | undefined;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
-      : escapeRoute(
-          v,
-          map,
-          hazards,
-          (p) => !this.#room?.excludes(p, v.dimension),
-          this.#failedExits,
-          chase &&
-            !freshLife &&
-            ["overworld", "minecraft:overworld"].includes(v.dimension)
-            ? this.#room?.landmarks?.home
-            : undefined,
-          sameSpawn ? fatal.to : undefined,
-          (gap) => {
-            clearance = gap;
-          },
-        );
+      : s.inWater
+        ? bankExit(
+            v,
+            map,
+            hazards,
+            (p) => !this.#room?.excludes(p, v.dimension),
+            this.#failedExits,
+          )
+        : escapeRoute(
+            v,
+            map,
+            hazards,
+            (p) => !this.#room?.excludes(p, v.dimension),
+            this.#failedExits,
+            chase &&
+              !freshLife &&
+              ["overworld", "minecraft:overworld"].includes(v.dimension)
+              ? this.#room?.landmarks?.home
+              : undefined,
+            sameSpawn ? fatal.to : undefined,
+            (gap) => {
+              clearance = gap;
+            },
+          );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
       // With no walkable exit, allow the normal contact / damage defence.

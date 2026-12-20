@@ -1,0 +1,289 @@
+{
+  "version": 1,
+  "series": 17,
+  "context": {
+    "environment": "isolated",
+    "protocol": 2,
+    "revision": "8e808a05164731ac866903ca837750424b7ffc46",
+    "dirty": false,
+    "node": "24.24.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "entry": "source",
+    "game": "1.21.11",
+    "flags": {
+      "via": false,
+      "record": false,
+      "birch": false,
+      "restart": false,
+      "fieldwork": false
+    }
+  },
+  "status": "failed",
+  "groups": [
+    {
+      "phase": "scenario",
+      "subject": "bank-air",
+      "stage": "scenario",
+      "denominator": 1,
+      "status": {
+        "complete": 0,
+        "unmet": 1,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": { "SERVER_READBACK_MISMATCH": 1 },
+      "metrics": {
+        "calls": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "serverStarted": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "serverReady": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "botConnected": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "moveBodyObserved": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "moveServerObserved": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "moveBodyServerMatch": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "droppedItemVisibleToBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "itemCollectionObservedByBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "droppedItemRemovedByServer": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "craftObservedByBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "inventoryMatchesServerReadback": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "recordingClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "bodyStopped": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "clientDisconnected": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "serverProcessExited": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "ownedProcessGroupGone": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "minecraftListenerClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "rconListenerClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "temporaryWorldRemoved": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "privateLogClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "wetContact": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "landedMs": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "dryAfter": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "minHealth": {
+          "n": 1,
+          "missing": 0,
+          "median": 7,
+          "p95": 7,
+          "min": 7,
+          "max": 7
+        },
+        "attacks": {
+          "n": 1,
+          "missing": 0,
+          "median": 4,
+          "p95": 4,
+          "min": 4,
+          "max": 4
+        },
+        "hits": {
+          "n": 1,
+          "missing": 0,
+          "median": 4,
+          "p95": 4,
+          "min": 4,
+          "max": 4
+        }
+      }
+    },
+    {
+      "phase": "coverage",
+      "subject": "bank-air",
+      "stage": "coverage",
+      "denominator": 1,
+      "status": {
+        "complete": 0,
+        "unmet": 0,
+        "aborted": 1,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": { "prior-failure": 1 },
+      "metrics": {
+        "planned": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "executed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        }
+      }
+    }
+  ]
+}

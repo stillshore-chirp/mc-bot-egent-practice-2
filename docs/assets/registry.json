@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "2bd8a6541e4c54f4e3d593b4201be1fec605489227975c4a42624303be653c08",
-  "reviewedSet": "e495faed22c346fd748c8dd38c8a22ef00ca2e13aae5c9c3a0b021d931d51dec",
+  "reviewSha256": "4b016b36bbe90fce82b8a19fccbbe9abd4431420ae12550717d0a2c205994e07",
+  "reviewedSet": "9b8bb97d3c8db1b37dcdc4d7937194d7647a0de31f14b90f698df840a6a09efb",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1112,6 +1112,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/sentry-check.jpg"
+    },
+    "docs/observation-examples/bank-check.jpg": {
+      "sha256": "5fa21014951586395a1fc0bcae60ad59835f580e32d6a3f3080dd2d9476cdc9e",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの水面での退避を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/bank-check.jpg"
     }
   },
   "excludedDependencyAssets": {

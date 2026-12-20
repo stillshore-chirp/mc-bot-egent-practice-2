@@ -7421,6 +7421,61 @@ describe("CompanionRuntime", () => {
   );
 
   it.each([
+    [20, false, "sand", "move_to"],
+    [17, false, "sand", "move_to"],
+    [14, false, "grass_block", "move_to"],
+    [6, true, "stone", "move_to"],
+    [17, true, "stone", "attack"],
+    [4, false, "lava", "attack"],
+    [4, false, "water", "attack"],
+    [4, false, null, "attack"],
+  ] as const)(
+    "reassesses a water melee with air remaining (hp %i, armed %s, bank %s)",
+    async (health, armed, bank, kind) => {
+      const { store } = freshStore();
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({
+          cell: ({ x, y }: { x: number; y: number }) =>
+            y > 64 ? "air" : y < 64 ? "clay" : x <= -3 ? bank : "water",
+          rangedHazards: () => [{ x: 2, y: 64, z: 0 }],
+          targets: () => [],
+        }),
+      });
+      const v = makeObservation({
+        health,
+        equipment: {
+          ...body.observation.self.equipment,
+          hand: armed ? gearItem("iron_sword", 0) : null,
+        },
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(55, 2), name: "drowned" },
+        ]),
+      });
+      const runtime = createRuntime(
+        store,
+        body,
+        new FakeAgent([emptyDecision()]),
+      );
+      await runtime.start();
+      await eventually(() => runtime.status().nextWakeAt !== null);
+      body.observation = { ...v, self: { ...v.self, inWater: true } };
+      body.emit({
+        type: "bot_damaged",
+        at: new Date().toISOString(),
+        source: null,
+        confidence: "unknown",
+      });
+      await eventually(() => body.executed.length > 0);
+      expect(body.executed[0]).toMatchObject(
+        kind === "attack"
+          ? { kind, entityId: 55 }
+          : { kind, position: { x: -2.5, y: 65, z: 0.5 } },
+      );
+      await runtime.shutdown();
+    },
+  );
+
+  it.each([
     ["drowned", 8, 20, true, "move_to"],
     ["skeleton", 8, 20, true, "move_to"],
     ["witch", 9.5, 20, true, "move_to"],
