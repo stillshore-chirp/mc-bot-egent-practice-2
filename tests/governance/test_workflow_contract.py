@@ -16,7 +16,15 @@ def load_workflow() -> dict[str, object]:
 
 
 def test_normal_pr_has_one_always_created_workflow() -> None:
-    workflows = sorted(path.name for path in WORKFLOW_DIR.glob("*.yml"))
+    workflows = sorted(
+        path.name for path in WORKFLOW_DIR.glob("*.yml")
+        if "pull_request" in yaml.load(path.read_text(), Loader=yaml.BaseLoader)["on"]
+    )
+    acceptance = yaml.load((WORKFLOW_DIR / "acceptance.yml").read_text(), Loader=yaml.BaseLoader)
+    assert set(acceptance["on"]) == {"issues"}
+    assert "closed" in acceptance["on"]["issues"]["types"]
+    assert set(acceptance["permissions"].values()) == {"read"}
+    assert "python3 scripts/issue_acceptance.py" in WORKFLOW.read_text()
 
     assert workflows == ["ci.yml"]
     document = load_workflow()
