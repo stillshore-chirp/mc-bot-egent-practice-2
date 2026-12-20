@@ -1,3 +1,4 @@
+import type { OutcomeSink } from "../evaluation/play.js";
 import type { PlayerOperation } from "../minecraft/player-body-schema.js";
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -304,6 +305,7 @@ export interface CompanionMessage {
 }
 
 export interface CompanionStoreOptions {
+  readonly evaluation?: OutcomeSink | undefined;
   readonly ownerUsername?: string | undefined;
   readonly now?: (() => string) | undefined;
   /** Entry cap applied independently to message and outcome journal rows. */

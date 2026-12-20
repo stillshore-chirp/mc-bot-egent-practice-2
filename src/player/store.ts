@@ -1,3 +1,4 @@
+import type { PlayerOperationResult } from "../minecraft/player-body.js";
 import { workSchema, type Work } from "./fieldwork.js";
 import { InferenceBudget, type InferenceLimits } from "./inference-budget.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -589,6 +590,7 @@ const emptySnapshot: CompanionSnapshot = {
 
 export class CompanionStore {
   readonly #database: Database.Database;
+  readonly #evaluation: CompanionStoreOptions["evaluation"];
   readonly #now: () => string;
   readonly #journalLimit: number;
   readonly #ownerUsername: string | undefined;
@@ -598,6 +600,7 @@ export class CompanionStore {
     options: CompanionStoreOptions,
   ) {
     this.#database = database;
+    this.#evaluation = options.evaluation;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#journalLimit = options.maxJournalEntries ?? DEFAULT_JOURNAL_LIMIT;
     this.#ownerUsername = options.ownerUsername?.trim();
@@ -715,7 +718,8 @@ export class CompanionStore {
 
   /** A stop latch is synchronous, durable, and clears all runnable work. */
   public stop(): CompanionSnapshot {
-    return this.#database
+    let recorded: CompanionOutcome | undefined;
+    const snapshot = this.#database
       .transaction(() => {
         const current = this.readSnapshot();
         const nextGeneration = nextStopGeneration(current.stopGeneration);
@@ -743,10 +747,13 @@ export class CompanionStore {
               "owner_stop_before_verification",
             ),
           };
-          this.insertJournalOutcome(
-            interrupted,
-            `owner-stop:${interrupted.operationId}`,
-          );
+          if (
+            this.insertJournalOutcome(
+              interrupted,
+              `owner-stop:${interrupted.operationId}`,
+            )
+          )
+            recorded = interrupted;
           this.insertMemory({
             kind: "episode",
             content: outcomeMemoryText(interrupted),
@@ -782,6 +789,8 @@ export class CompanionStore {
         return next;
       })
       .immediate();
+    if (recorded) this.#evaluation?.(recorded, undefined, true);
+    return snapshot;
   }
 
   /** Only an explicit owner path should call resume with the observed generation. */
@@ -1579,14 +1588,18 @@ export class CompanionStore {
    * stale or mismatched result is retained as history but cannot advance or
    * clear a newer active operation.
    */
-  public recordOutcome(input: CompanionOutcomeInput): CompanionSnapshot {
+  public recordOutcome(
+    input: CompanionOutcomeInput,
+    result?: PlayerOperationResult,
+  ): CompanionSnapshot {
     const observedAt = input.observedAt ?? this.#now();
     const outcomeResult = outcomeSchema.safeParse({ ...input, observedAt });
     if (!outcomeResult.success)
       throw invalidInput("Invalid operation outcome.");
     assertNoCredentialLikeContent(outcomeResult.data.summary);
     const outcome = outcomeResult.data;
-    return this.#database
+    const insertedEvent = { added: false };
+    const snapshot = this.#database
       .transaction(() => {
         const current = this.readSnapshot();
         const inserted = this.insertJournalOutcome(
@@ -1594,6 +1607,7 @@ export class CompanionStore {
           `body-outcome:${outcome.operationId}`,
         );
         if (!inserted) return current;
+        insertedEvent.added = true;
         this.insertMemory({
           kind: "episode",
           content: outcomeMemoryText(outcome),
@@ -1652,6 +1666,8 @@ export class CompanionStore {
         return next;
       })
       .immediate();
+    if (insertedEvent.added) this.#evaluation?.(outcome, result);
+    return snapshot;
   }
 
   private readSnapshot(): CompanionSnapshot {

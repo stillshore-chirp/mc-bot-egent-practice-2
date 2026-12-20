@@ -202,8 +202,10 @@ it("uses the conversation budget and strict structured suggestions for private p
     const budget = store.inferenceBudget();
     const reserve = vi.spyOn(budget, "reserve");
     const recorder = new Recorder();
+    const evaluation = vi.fn();
     const agent = new CompanionAgent({
       recorder,
+      evaluation,
       client: { responses: { create } } as unknown as CompanionResponsesClient,
       model: "test",
       persona,
@@ -221,6 +223,13 @@ it("uses the conversation budget and strict structured suggestions for private p
         { data: { input: { request: "test" } } },
       ],
     });
+    expect(evaluation).toHaveBeenCalledWith(
+      "相談",
+      "判断",
+      expect.any(Number),
+      null,
+      4096,
+    );
     expect(reserve).toHaveBeenCalledWith(
       "conversation",
       expect.any(Number),

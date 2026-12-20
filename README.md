@@ -32,6 +32,20 @@ Minecraftを起動せずに、ブラウザからBotの様子を見たり、作�
 
 ここまでの画像とGIFは、合成データを使って実際のダッシュボードで撮影した例です。隔離ワールドでの施工試験も、[施工前](docs/observation-examples/control-before.png)・[施工後](docs/observation-examples/control-after.png)・[操作記録](docs/observation-examples/control-activity.png) で確認できます。
 
+## 検証実績
+
+<!-- evidence -->
+
+| 検証テーマ                   | 主な結果                                                         | 条件・対象版                  | 詳細                                                |
+| ---------------------------- | ---------------------------------------------------------------- | ----------------------------- | --------------------------------------------------- |
+| LLM 呼び出しの最適化         | 5 → 3 回<br>総文字数 163,399 → 88,994（約45.5%減）               | 旧実装 #148<br>同一の模擬操作 | [読む](docs/evaluation/llm-request-optimization.md) |
+| 周辺観測と記憶検索の処理時間 | 通常観測 85.739 → 0.819 ms<br>記憶検索・頻出語 12.578 → 7.100 ms | 合成データ #211<br>中央値     | [読む](docs/evaluation/observation-performance.md)  |
+| 複雑な地形での往復           | 58 往復で片道 116/116 本成功<br>中央値 8.70 秒                   | 隔離 Paper・166b8cc7          | [読む](docs/evaluation/terrain-navigation.md)       |
+
+[全レポートと集計手順](docs/evaluation/README.md)　各行は当時の試験結果です。現行版の性能や実際の請求額はこの表から推定できません。
+
+<!-- /evidence -->
+
 ## 動作の流れ
 
 ```mermaid

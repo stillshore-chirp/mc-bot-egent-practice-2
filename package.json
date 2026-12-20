@@ -31,7 +31,14 @@
     "check:assets": "python3 scripts/check_assets.py && python3 -m unittest discover -s tests/governance -p test_assets.py",
     "check:assets:dist": "python3 scripts/check_assets.py --dist",
     "review:dashboard": "node --import tsx scripts/review-dashboard.mjs",
-    "prepack": "npm run check:assets:dist"
+    "prepack": "npm run check:assets:dist",
+    "eval:fetch": "python3 scripts/evaluation_fetch.py",
+    "eval:import": "python3 scripts/evaluation_import.py",
+    "eval:validate": "node --import tsx scripts/evaluation.ts validate",
+    "eval:summary": "node --import tsx scripts/evaluation.ts summary",
+    "eval:export": "node --import tsx scripts/evaluation.ts export",
+    "eval:reports": "node --import tsx scripts/evaluation-reports.ts",
+    "eval:reports:check": "node --import tsx scripts/evaluation-reports.ts --check"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

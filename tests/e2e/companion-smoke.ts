@@ -1,5 +1,6 @@
 import "../../src/runtime/node-version.js";
 
+import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import {
@@ -209,10 +210,17 @@ async function main(): Promise<void> {
   const selected = process.env.COMPANION_SMOKE_SCENARIO;
   const matrix = selectRoutes(selected);
   const results = new Map<RouteName, TrialResult>();
-  for (const scenario of matrix ??
+  const plan =
+    matrix ??
     selectMobs(selected) ??
-    (selected === "journeys" ? journeys : [selected])) {
-    if (!(await runScenario(scenario, results))) break;
+    (selected === "journeys" ? journeys : [selected]);
+  const evaluation = new SmokeEvaluation(plan);
+  try {
+    for (const scenario of plan) {
+      if (!(await runScenario(scenario, results, evaluation))) break;
+    }
+  } finally {
+    await evaluation.finish();
   }
   if (matrix) {
     const cases = coverage(matrix, results);
@@ -232,11 +240,12 @@ async function main(): Promise<void> {
 async function runScenario(
   scenario: string | undefined,
   results: Map<RouteName, TrialResult>,
+  evaluation: SmokeEvaluation,
 ): Promise<boolean> {
   const state: SmokeState = { evidence: freshEvidence() };
   let failure: SmokeCode | undefined;
   try {
-    await executeSmoke(state, scenario);
+    await executeSmoke(state, scenario, evaluation);
   } catch (error) {
     if (
       scenario === "ordeal" &&
@@ -257,6 +266,7 @@ async function runScenario(
       ...(state.evidence.journey ? { journey: state.evidence.journey } : {}),
       passed: status === "pass",
     });
+  evaluation.record(scenario, state.evidence, cleanup, failure, results);
   process.stdout.write(
     `${JSON.stringify({
       status,
@@ -307,6 +317,7 @@ async function runScenario(
 async function executeSmoke(
   state: SmokeState,
   scenario: string | undefined,
+  evaluation: SmokeEvaluation,
 ): Promise<void> {
   if (
     scenario !== undefined &&
@@ -574,6 +585,7 @@ async function executeSmoke(
       minecraftPort,
       state.evidence.traversals,
       bridge,
+      (trip) => evaluation.leg(scenario, trip),
     );
     return;
   }
@@ -1023,16 +1035,16 @@ async function verifyChest(
     };
     samples.push(sample);
     const observed = await body.observe();
-    if (
-      observed.window !== null ||
-      sample.helmet !== Number(!equipped) ||
-      sample.head !== Number(equipped) ||
-      sample.bread !== 7 - amount ||
-      sample.carried !== amount ||
-      sample.untouched !== 4 ||
-      inventoryCount(observed, "bread") !== amount ||
-      (observed.self.equipment.head?.name === "diamond_helmet") !== equipped
-    )
+    const matched =
+      observed.window === null &&
+      sample.helmet === Number(!equipped) &&
+      sample.head === Number(equipped) &&
+      sample.bread === 7 - amount &&
+      sample.carried === amount &&
+      sample.untouched === 4 &&
+      inventoryCount(observed, "bread") === amount &&
+      (observed.self.equipment.head?.name === "diamond_helmet") === equipped;
+    if (!chestCheck(sample, matched))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
   }
   await check("initial", false, 0);

@@ -58,6 +58,18 @@ export interface JourneyEvidence {
   failure?: string;
 }
 
+// Do not add site coordinates or change the public smoke JSON contract.
+export const projectInterruptions = new WeakMap<
+  object,
+  {
+    ownerMissing: boolean;
+    activityMismatch: boolean;
+    attemptsRegressed: boolean;
+    changesRegressed: boolean;
+    siteChanged: boolean;
+  }
+>();
+
 // Both the server and the normal Runtime must witness the interruption.
 // No test-issued movement, inventory operations, or resume after contact.
 export class Journey {
@@ -330,17 +342,21 @@ export class Journey {
 
   async observe(work: Work) {
     this.checkEvents();
-    if (
-      !work.owner ||
-      work.activity !== this.task ||
-      work.attempts < this.lastAttempts ||
-      work.changes < this.lastChanges ||
-      (this.site &&
+    const mismatch = {
+      ownerMissing: !work.owner,
+      activityMismatch: work.activity !== this.task,
+      attemptsRegressed: work.attempts < this.lastAttempts,
+      changesRegressed: work.changes < this.lastChanges,
+      siteChanged:
+        !!this.site &&
         (this.site.x !== work.site?.x ||
           this.site.y !== work.site.y ||
-          this.site.z !== work.site.z))
-    )
+          this.site.z !== work.site.z),
+    };
+    if (Object.values(mismatch).some(Boolean)) {
+      projectInterruptions.set(this.evidence, mismatch);
       this.fail("project-changed");
+    }
     // Work.changes tracks material changes. Looking around or retrying alone
     // must not reset this clock. Keep the longest gap even after a recovery.
     const now = performance.now();
