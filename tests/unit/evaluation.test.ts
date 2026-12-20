@@ -559,6 +559,39 @@ it("preserves a distant initial bed target even when the overnight trial fails",
   expect(row?.values).not.toHaveProperty("location");
 });
 
+it("retains a stationary missed night in the shelter comparison", () => {
+  const [row] = trialRows(
+    "sheltered-rest",
+    {
+      botConnected: true,
+      nightRest: {
+        firstBedDistance: null,
+        localSleep: false,
+        occupiedReadback: false,
+        beforeClearDistance: 0,
+        sleepDelayMs: null,
+        safeBedChoices: 2,
+        location: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "sheltered-rest",
+    status: "unmet",
+    values: {
+      firstBedDistance: null,
+      localSleep: 0,
+      occupiedReadback: 0,
+      beforeClearDistance: 0,
+      sleepDelayMs: null,
+      safeBedChoices: 2,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("location");
+});
+
 it("preserves a chest left open after a successful transfer", () => {
   const [row] = trialRows(
     "chest-release",
