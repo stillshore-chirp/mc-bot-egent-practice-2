@@ -278,7 +278,38 @@ async function rainyTrial(
       if (!missing) break;
       last = missing;
     }
-    if (!Object.values(ready()).every(Boolean))
+    // Server placement and client receipt are distinct prerequisites.
+    // Preserve the exact location, material and rain requirements.
+    await r.command("scoreboard players set #source fixture 0");
+    await r.command(
+      "execute if block 48 70 -18 dirt run scoreboard players set #source fixture 1",
+    );
+    await r.command(
+      "execute if block 48 70 -18 grass_block run scoreboard players set #source fixture 2",
+    );
+    const source = await readScore(r, "#source", "fixture");
+    const received = w.block({ x: 48, y: 70, z: -18 });
+    const missing = Object.entries(ready())
+      .filter(([, ok]) => !ok)
+      .map(([k]) => k);
+    if (
+      source !== 1 ||
+      missing.length ||
+      process.env.COMPANION_SMOKE_PROGRESS === "1"
+    )
+      console.log(
+        "rainy bank",
+        ["other", "dirt", "grass"][source] ?? "unknown",
+        received === "dirt"
+          ? "dirt"
+          : received === "grass_block"
+            ? "grass"
+            : received === null
+              ? "unloaded"
+              : "other",
+        missing.join(",") || "ready",
+      );
+    if (source !== 1 || missing.length)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const start = new Date().toISOString();
     await runtime.start();
@@ -708,7 +739,9 @@ export async function verifyOrdeal(
   const repairEscape = await withFixedGround(r, () =>
     hollowTrial(client, body, r, bot, owner),
   );
-  const rainyRepair = await rainyTrial(client, body, r, bot, owner);
+  const rainyRepair = await withFixedGround(r, () =>
+    rainyTrial(client, body, r, bot, owner),
+  );
   // Validate the next trial's weather only after a successful rain trial.
   // A failed rain assertion must retain its original diagnostic.
   for (let i = 0; i < 60 && client.survey.context().rain; i++) await delay(200);
