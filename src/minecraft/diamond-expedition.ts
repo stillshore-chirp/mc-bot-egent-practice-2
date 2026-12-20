@@ -11,7 +11,8 @@ import {
   heading,
   crafted,
 } from "./mine-route.js";
-import { indoors } from "./indoor-doors.js";
+import { activateBlockCancellable } from "./player-body.js";
+import { IndoorDoors, indoors } from "./indoor-doors.js";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Bot } from "mineflayer";
 import pathfinder from "mineflayer-pathfinder";
@@ -40,6 +41,7 @@ export function loadExpedition(): ExpeditionFactory {
   return (bot, allowed) => new DiamondExpedition(bot, allowed, base);
 }
 export class DiamondExpedition implements Expedition {
+  private doors = new IndoorDoors();
   signal!: AbortSignal;
   report!: (label: string) => void;
   get home() {
@@ -149,10 +151,16 @@ export class DiamondExpedition implements Expedition {
     const b = this.bot;
     const timer = setTimeout(() => b.pathfinder.setGoal(null), 16000);
     try {
-      await b.pathfinder.goto(
+      await this.doors.travel(
+        b,
         range
           ? new goals.GoalNear(p.x, p.y, p.z, range)
           : new goals.GoalBlock(p.x, p.y, p.z),
+        this.signal,
+        (at) => this.allowed(at),
+        (block, valid) =>
+          activateBlockCancellable(b, block, this.signal, undefined, 1, valid),
+        () => !this.lost && this.allowed(p),
       );
       await this.wait(220);
       if (this.pos.distanceTo(p) > range + 0.01) throw Error("short_walk");

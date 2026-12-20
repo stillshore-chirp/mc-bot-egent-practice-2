@@ -16,6 +16,7 @@ import {
 } from "./field-defense.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
 import type {
+  BodyBlockCoordinates,
   BodyItemStack,
   BodyVisibleEntity,
   BodyVisibleBlock,
@@ -4264,6 +4265,24 @@ export class CompanionRuntime {
         trace,
       );
       const controller = new AbortController();
+      const room = this.#room;
+      const dimension = beforeObservation.dimension;
+      const travel =
+        room &&
+        room.mode === "auto" &&
+        !damageReflex &&
+        (operation.kind === "move_to" || operation.kind === "collect_item")
+          ? {
+              ...checks,
+              securePassage: (position: BodyBlockCoordinates) =>
+                this.#isBodyDispatchAllowed(generation) &&
+                room.mode === "auto" &&
+                room.permits(
+                  { kind: "use", target: { kind: "block", position } },
+                  dimension,
+                ),
+            }
+          : undefined;
       const run: ActiveBodyRun = {
         targetName:
           this.#recorder && observedTarget(operation, beforeObservation),
@@ -4271,11 +4290,17 @@ export class CompanionRuntime {
         operation,
         startedAt,
         controller,
-        promise:
-          (checks?.closeDoor ||
-            this.#room?.active ||
-            this.#store.work()?.status === "active") &&
-          !damageReflex
+        promise: travel
+          ? this.#body.execute(
+              operation,
+              controller.signal,
+              !!room?.active || this.#store.work()?.status === "active",
+              travel,
+            )
+          : (checks?.closeDoor ||
+                this.#room?.active ||
+                this.#store.work()?.status === "active") &&
+              !damageReflex
             ? checks
               ? this.#body.execute(operation, controller.signal, true, checks)
               : this.#body.execute(operation, controller.signal, true)

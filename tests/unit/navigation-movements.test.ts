@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { IndoorDoors } from "../../src/minecraft/indoor-doors.js";
 import { passage, openPassage } from "../../src/minecraft/door-passage.js";
 import { createRequire } from "node:module";
@@ -589,6 +590,65 @@ describe("indoor door upkeep", () => {
     const next = () => new IndoorDoors().next(bot, allow);
     return { bot, raw, entities, pair, put, roof, next };
   }
+  it.each(["clear", "occupied", "protected", "powered", "interrupted"])(
+    "secures the actual crossed threshold before resuming the trip: %s",
+    async (scenario) => {
+      const { bot, raw, entities, pair, put } = room();
+      const events = new EventEmitter();
+      Object.assign(bot, {
+        on: events.on.bind(events),
+        removeListener: events.removeListener.bind(events),
+        registry: { entitiesByName: {} },
+      });
+      for (const q of [
+        new Vec3(0, 67, -1),
+        new Vec3(-3, 65, -1),
+        new Vec3(3, 65, -1),
+      ])
+        put(q, "stone");
+      const stop = new AbortController();
+      let runs = 0,
+        clicks = 0;
+      Object.assign(raw.pathfinder, {
+        setGoal: () => {
+          if (scenario === "interrupted") stop.abort();
+        },
+        goto: async () => {
+          runs++;
+          if (runs > 1) return;
+          if (scenario === "powered") pair("oak_door", true, true);
+          for (const z of [-0.5, -1.5, -2.5, -3.5]) {
+            raw.entity.position = new Vec3(0.5, 64, z);
+            if (scenario === "occupied" && z < -2)
+              entities[4] = {
+                ...raw.entity,
+                position: new Vec3(0.5, 64, -1.5),
+              };
+            events.emit("move");
+          }
+          if (scenario === "clear" || scenario === "interrupted")
+            throw Object.assign(Error(), { name: "GoalChanged" });
+        },
+      });
+      const route = new IndoorDoors().travel(
+        bot,
+        {} as Parameters<typeof bot.pathfinder.goto>[0],
+        stop.signal,
+        () => scenario !== "protected",
+        async (_, valid) => {
+          expect(valid()).toBe(true);
+          clicks++;
+          pair("oak_door", false);
+        },
+      );
+      if (scenario === "interrupted") await expect(route).rejects.toThrow();
+      else await route;
+      expect(clicks).toBe(scenario === "clear" ? 1 : 0);
+      expect(runs).toBe(scenario === "clear" ? 2 : 1);
+      expect(events.listenerCount("move")).toBe(0);
+    },
+  );
+
   it("requires both halves closed and consistent, throttles a reopening and permits another door", () => {
     const { bot, pair, put, raw, next } = room();
     const doors = new IndoorDoors();
