@@ -24,6 +24,7 @@ import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
 import { box, type RoomState } from "./model.js";
 import {
   move,
+  timberStep,
   allocate,
   allowed,
   approach,
@@ -99,6 +100,7 @@ type Action = (
   trace?: SupplyTrace;
   extension?: Point;
   visitField?: boolean;
+  timber?: Point;
 };
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
@@ -131,6 +133,9 @@ function shortages(c: Context, v: View) {
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
   private after = 0;
+  private timberTrip:
+    | { home: Point; dimension: string; returning: boolean; limit: number }
+    | undefined;
   private fieldCheck = 0;
   private breachCheck = 0;
   private lightCheck = 0;
@@ -430,8 +435,18 @@ export class Provisioner {
             j.intent.crop === "wheat" &&
             j.field?.plots.length,
         ));
+    // A restart or emergency can end an outbound trip beyond the bed
+    // survey. A remembered base is a direction, not proof of a safe bed.
+    const distantBase = s.landmarks?.home ?? s.landmarks?.bed;
+    const stranded =
+      overworld &&
+      distantBase &&
+      range(c.position, distantBase) > 56 &&
+      (evening ||
+        !daylight(range(c.position, distantBase)) ||
+        (c.health < 14 && c.food < 18));
     const retreat = () => {
-      if (!weakened || !overworld) return;
+      if ((!weakened && !stranded) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
       // The next observation must reconfirm every intermediate leg.
       const base = s.landmarks?.home ?? s.landmarks?.bed;
@@ -450,20 +465,78 @@ export class Provisioner {
             : shelterLeg(w, c.position, base, reject);
         if (dest) {
           const step = {
-            ...move(dest, "体力の回復を優先して拠点に戻る", 2),
+            ...move(
+              dest,
+              weakened
+                ? "体力の回復を優先して拠点に戻る"
+                : "安全な足場を経由して拠点に戻る",
+              2,
+            ),
             bed: base,
           };
           if (eligible(step)) return choose(step, "安全な場所で回復");
         }
       }
     };
-    if (!forage) {
+    if (!forage || stranded) {
       const back = retreat();
       if (back) return back;
     }
     if (overworld && c.tick >= 9500 && c.tick < 12541) {
       const home = returnIndoors(false);
       if (home) return choose(home, "夜に備えて帰宅");
+    }
+    const drop = (items: string[], incidental = false): Step | undefined => {
+      const e = v.perception.nearbyDroppedItems?.entities.find(
+        (d) =>
+          d.droppedItem &&
+          items.includes(d.droppedItem.name) &&
+          d.distance <= 24 &&
+          (!incidental || quickPickup(w, c.position, d.position)) &&
+          daylight(d.distance) &&
+          d.position.dimension === c.dimension &&
+          !unsafe(d.position) &&
+          !offLimits(
+            {
+              x: Math.floor(d.position.x),
+              y: Math.floor(d.position.y),
+              z: Math.floor(d.position.z),
+            },
+            zones,
+          ),
+      );
+      if (e)
+        return {
+          phase: "必需品の回収・" + String(e.droppedItem?.name),
+          op: { kind: "collect_item", entityId: e.id },
+        };
+    };
+    const fallenLogs =
+      v.perception.nearbyDroppedItems?.entities.flatMap((e) =>
+        e.droppedItem?.name.endsWith("_log") ? [e.droppedItem.name] : [],
+      ) ?? [];
+    const trip = this.timberTrip;
+    if (
+      trip &&
+      (trip.dimension !== c.dimension ||
+        (trip.returning && range(c.position, trip.home) <= 12))
+    )
+      this.timberTrip = undefined;
+    if (this.timberTrip?.returning && !s.locks.includes("move_to")) {
+      const pickup = drop(fallenLogs, true);
+      if (eligible(pickup)) return choose(pickup, "原木の回収");
+      const home = this.timberTrip.home;
+      const reject = (p: Point) => unsafe(p) || offLimits(p, zones);
+      const leg =
+        range(c.position, home) <= 24 &&
+        !reject(home) &&
+        w.safeApproach?.(home, "supply")
+          ? home
+          : shelterLeg(w, c.position, home, reject);
+      if (leg) {
+        const back = move(leg, "原木の調達から拠点へ戻る", 2);
+        if (eligible(back)) return choose(back, "資材の調達");
+      }
     }
     const batch = s.smelting;
     if (
@@ -764,31 +837,6 @@ export class Provisioner {
       const plot = grow();
       if (plot) return choose(plot, "食料の備蓄", "農地の拡張");
     }
-    const drop = (items: string[], incidental = false): Step | undefined => {
-      const e = v.perception.nearbyDroppedItems?.entities.find(
-        (d) =>
-          d.droppedItem &&
-          items.includes(d.droppedItem.name) &&
-          d.distance <= 24 &&
-          (!incidental || quickPickup(w, c.position, d.position)) &&
-          daylight(d.distance) &&
-          d.position.dimension === c.dimension &&
-          !unsafe(d.position) &&
-          !offLimits(
-            {
-              x: Math.floor(d.position.x),
-              y: Math.floor(d.position.y),
-              z: Math.floor(d.position.z),
-            },
-            zones,
-          ),
-      );
-      if (e)
-        return {
-          phase: "必需品の回収・" + String(e.droppedItem?.name),
-          op: { kind: "collect_item", entityId: e.id },
-        };
-    };
     const expanding =
       upkeep &&
       !local &&
@@ -919,32 +967,38 @@ export class Provisioner {
       if (!eligible({ phase, op })) return;
       return { ...approach(c, p, op, phase), expectedBlock: name };
     };
-    let localTrees: Point[] | undefined;
+    let timber: Action | undefined;
+    let searched = false;
     const tree = () => {
-      if (weakened) return;
-      for (const p of (localTrees ??= w.trees?.() ?? [])) {
-        if (range(c.position, p) > 56 || offLimits(p, zones) || unsafe(p))
-          continue;
-        const name = w.block(p);
-        if (
-          !name?.endsWith("_log") ||
-          !["grass_block", "podzol", "dirt", "rooted_dirt"].includes(
-            w.block({ ...p, y: p.y - 1 }) ?? "",
+      if (weakened || this.timberTrip?.returning) return;
+      if (searched) return timber;
+      searched = true;
+      const home = overworld
+        ? (s.landmarks?.home ?? s.landmarks?.bed)
+        : undefined;
+      const phase = "生活用の原木を採取";
+      const step = timberStep(
+        w,
+        c,
+        phase,
+        (p, name) => {
+          if (
+            offLimits(p, zones) ||
+            unsafe(p) ||
+            !eligible(dig(p, name, phase))
           )
-        )
-          continue;
-        let crown = false;
-        for (let i = 1; i <= 9; i++) {
-          const segment = w.block({ ...p, y: p.y + i });
-          if (segment !== name) {
-            crown = !!segment?.endsWith("_leaves");
-            break;
-          }
-        }
-        if (!crown || w.safeApproach?.(p, "supply") === false) continue;
-        const a = dig(p, name, "生活用の原木を採取");
-        if (eligible(a)) return a;
-      }
+            return false;
+          if (home && this.timberTrip && range(p, home) > this.timberTrip.limit)
+            return false;
+          return daylight(
+            Math.max(range(c.position, p), home ? range(p, home) : 0),
+          );
+        },
+        home,
+      );
+      if (eligible(step)) timber = step;
+      else if (this.timberTrip) this.timberTrip.returning = true;
+      return timber;
     };
     const sources = zones
       .filter((z) => z.kind === "source")
@@ -1024,11 +1078,7 @@ export class Provisioner {
             return take([log], Math.ceil(n / r.count));
           }
         }
-        const fallen =
-          v.perception.nearbyDroppedItems?.entities.flatMap((e) =>
-            e.droppedItem?.name.endsWith("_log") ? [e.droppedItem.name] : [],
-          ) ?? [];
-        return drop(fallen) ?? tree();
+        return drop(fallenLogs, true) ?? tree();
       }
       const recipe = w.recipe(name, choices);
       if (!recipe) return;
@@ -1719,6 +1769,24 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    const base = s.landmarks?.home ?? s.landmarks?.bed;
+    if (
+      a.timber &&
+      base &&
+      ["overworld", "minecraft:overworld"].includes(before.dimension)
+    ) {
+      // Do not reset the outward budget at each waypoint or failed dig.
+      const distance = range(a.timber, base);
+      if (distance > 24 || this.timberTrip) {
+        this.timberTrip ??= {
+          home: base,
+          dimension: before.dimension,
+          limit: distance + 4,
+          returning: false,
+        };
+        if (!ok || op.kind === "dig") this.timberTrip.returning = true;
+      }
+    }
     if (a.extension && op.kind === "place") {
       const present = w.block(op.position) === "chest";
       stores.placed(s, before, a.extension, op.position, ok && present);

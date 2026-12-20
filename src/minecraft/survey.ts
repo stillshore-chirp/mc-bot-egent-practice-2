@@ -1,4 +1,5 @@
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
+import { timberRadius, timberRoute, treeSoil } from "./timber.js";
 import { indoors } from "./indoor-doors.js";
 import { findBlocksByName } from "./block-search.js";
 import { networkBlockLight } from "./block-light.js";
@@ -499,12 +500,19 @@ export class Survey {
       count: 12,
     }).map(point);
   }
-  trees() {
+  timberRoute(trees: Point[], home?: Point) {
+    return timberRoute(this.current(), trees, home);
+  }
+  trees(accept?: (p: Point) => boolean) {
     const b = this.current();
     return findBlocksByName(b, {
       matchesName: (name) => name.endsWith("_log"),
-      maxDistance: 72,
-      count: 384,
+      matchesBlock: ({ position: p }) =>
+        treeSoil.has(this.block(p.offset(0, -1, 0)) ?? "") &&
+        (!accept || accept(point(p))),
+      spherical: true,
+      maxDistance: timberRadius,
+      count: 64,
     }).map(point);
   }
   cropAge(p: Point) {
