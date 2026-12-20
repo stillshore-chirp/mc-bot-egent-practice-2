@@ -334,6 +334,7 @@ export class CompanionRuntime {
   #escapingSince = 0;
   #projectileUntil = 0;
   #lastWound = 0;
+  #potionRetreatUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1739,6 +1740,8 @@ export class CompanionRuntime {
         : [];
     const rangedDanger =
       missiles.length > 0 && (hurt || now < this.#projectileUntil);
+    const throwing = mobs.some((m) => m.name === "witch" && m.distance <= 12);
+    if (throwing) this.#potionRetreatUntil = now + 18000;
     const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
       outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
@@ -1795,6 +1798,9 @@ export class CompanionRuntime {
         generation,
         "包囲・復活地点の危険から離脱",
         v,
+        (s.food ?? 0) > 6 && op.kind === "move_to" && throwing
+          ? { escapeSprint: true }
+          : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (op.kind === "move_to" && !result.confirmed)
@@ -1919,6 +1925,27 @@ export class CompanionRuntime {
           return;
         }
         if (!this.#isBodyDispatchAllowed(generation)) return;
+        // Having closed a door on a pursuing witch, do not immediately
+        // open it again for an opportunistic supply trip.
+        if (
+          !job &&
+          room.mode === "auto" &&
+          Date.now() < this.#potionRetreatUntil &&
+          !snapshot.plan &&
+          !snapshot.activeOperation &&
+          !observation.window &&
+          this.#store.work()?.status !== "active" &&
+          !this.#runnablePendingOwnerRequest() &&
+          !visibleThreats(observation, this.#ownerUsername).length &&
+          this.#body.worksite?.().sheltered?.()
+        ) {
+          this.#setWakeTimer(
+            1000,
+            { reason: "Recheck shelter after potion pursuit" },
+            true,
+          );
+          return;
+        }
         const stock =
           !job &&
           !snapshot.plan &&
@@ -4667,6 +4694,7 @@ export class CompanionRuntime {
     ) {
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
+      this.#potionRetreatUntil = 0;
       this.#failedExits = [];
       if (!this.#pendingWake?.ownerMessage)
         this.#fireWake({ reason: "Observe new life immediately for threats" });

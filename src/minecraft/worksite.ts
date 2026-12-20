@@ -1,3 +1,4 @@
+import { indoors } from "./indoor-doors.js";
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { findBlocksByName } from "./block-search.js";
@@ -9,6 +10,7 @@ export interface Worksite {
   cell(point: Point): string | null;
   // For defensive movement only. A received mob behind terrain is neither
   // a confirmed shooter nor a target for an attack.
+  sheltered?(): boolean;
   rangedHazards?(): Point[];
   trackFootsteps?(remember: (point: Point) => void): () => void;
   // Unoccluded targets in a bounded radius, independent of head direction.
@@ -18,6 +20,7 @@ export interface Worksite {
 export function observeWorksite(bot: Bot): Worksite {
   const origin = bot.entity.position.clone();
   return {
+    sheltered: () => indoors(bot),
     rangedHazards() {
       return Object.values(bot.entities)
         .filter(
