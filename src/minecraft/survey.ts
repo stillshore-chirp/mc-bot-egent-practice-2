@@ -1,6 +1,7 @@
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import { indoors } from "./indoor-doors.js";
 import { findBlocksByName } from "./block-search.js";
+import { networkBlockLight } from "./block-light.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { createHash } from "node:crypto";
 import type { Bot } from "mineflayer";
@@ -272,6 +273,18 @@ export class Survey {
   thunderstorm() {
     const b = this.current();
     return b.isRaining && b.thunderState > 0;
+  }
+  // Daylight is temporary. Only the light emitted by blocks remains at night.
+  blockLight(p: Point) {
+    return networkBlockLight(
+      this.current().world.getColumnAt(new Vec3(p.x, p.y, p.z)),
+      p,
+    );
+  }
+  visibleFloor(p: Point) {
+    const bot = this.current();
+    const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
+    return !!floor && floor.boundingBox === "block" && bot.canSeeBlock(floor);
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
   safeApproach(p: Point, purpose: "travel" | "rest" | "supply" = "travel") {

@@ -22,6 +22,8 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "safeApproach"
       | "ironSites"
       | "exposedStone"
+      | "blockLight"
+      | "visibleFloor"
     >
   >;
 export type Context = ReturnType<World["context"]>;
