@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "ddbe7ee69db3825ce008356a715c82c45849695e3d4580fc2ab0c971354c7eed",
-  "reviewedSet": "27c29f27b70884df1e9e96497248434f41b7f47161aa6fcac31262469b645329",
+  "reviewSha256": "81a1e8631d3efe358324ca700e6b99e8189e850b7962a47b76ddfba0b074eaae",
+  "reviewedSet": "d41812eef89245c5d3ca3a5e1ea401db1d28b44d12c1374bdfa0d5199b11740c",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1052,6 +1052,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/pursuit-check.jpg"
+    },
+    "docs/observation-examples/dawn-rest-check.jpg": {
+      "sha256": "b9d5551907aa552188cfea945fd1e526ce937315244caef985bebeef7852f2e3",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの夜明けの装備を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/dawn-rest-check.jpg"
     }
   },
   "excludedDependencyAssets": {
