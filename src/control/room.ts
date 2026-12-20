@@ -126,6 +126,7 @@ export class ControlRoom {
       this.store.snapshot().stopped
     )
       return;
+    const garden = this.data.garden;
     const count = this.data.repairs.length;
     const action = this.provisioner.next(
       this.data,
@@ -138,6 +139,14 @@ export class ControlRoom {
     if (count !== this.data.repairs.length) {
       this.log(
         "拠点修繕・現地照合後の候補 " + String(this.data.repairs.length),
+      );
+      this.save();
+    }
+    if (!garden && this.data.garden) {
+      this.log(
+        "既存の畑と水源を確認・小麦の計画区画 " +
+          String(this.data.garden.plots.length) +
+          " 株",
       );
       this.save();
     }
@@ -178,13 +187,15 @@ export class ControlRoom {
     try {
       this.supplying = {
         title:
-          "repair" in action
-            ? "拠点の修繕"
-            : "bed" in action
-              ? "安全な場所で休む"
-              : "loss" in action
-                ? "落とした所持品の回収"
-                : "生活物資の調達",
+          "garden" in action
+            ? "農地の拡張"
+            : "repair" in action
+              ? "拠点の修繕"
+              : "bed" in action
+                ? "安全な場所で休む"
+                : "loss" in action
+                  ? "落とした所持品の回収"
+                  : "生活物資の調達",
         phase: action.phase,
         ...(action.trace ? { trace: action.trace } : {}),
       };

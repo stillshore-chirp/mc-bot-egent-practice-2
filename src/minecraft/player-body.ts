@@ -485,6 +485,7 @@ export interface FieldActionChecks {
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
   readonly confirmPlacement?: () => boolean;
+  readonly confirmTilling?: () => boolean;
 }
 
 export interface PlayerBody {
@@ -3539,6 +3540,19 @@ export class MineflayerPlayerBody implements PlayerBody {
               undefined,
               1,
               () => door.canClose(bot),
+            );
+          } else if (active.checks?.confirmTilling) {
+            await activateBlockCancellable(
+              bot,
+              block,
+              signal,
+              undefined,
+              1,
+              () =>
+                active.checks?.confirmTilling?.() === true &&
+                bot.heldItem?.name.endsWith("_hoe") === true &&
+                bot.blockAt(block.position)?.name === block.name &&
+                bot.blockAt(block.position.offset(0, 1, 0))?.name === "air",
             );
           } else await activateBlockCancellable(bot, block, signal);
           return;

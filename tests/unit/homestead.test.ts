@@ -3,7 +3,8 @@ import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { afterEach, expect, it, vi } from "vitest";
 import { ControlRoom } from "../../src/control/room.js";
-import { roomSchema, type Stock } from "../../src/control/model.js";
+import { position, roomSchema, type Stock } from "../../src/control/model.js";
+import { designGarden } from "../../src/control/garden.js";
 import { findBreach } from "../../src/control/repair.js";
 import { offset } from "../../src/control/homestead.js";
 import { CompanionStore } from "../../src/player/store.js";
@@ -65,10 +66,15 @@ function fixture() {
     consult: vi.fn<CompanionAgent["consult"]>(),
     status: vi.fn<CompanionAgent["status"]>(),
   };
-  const open = (chests?: Point[]) =>
+  const open = (chests?: Point[], crops?: Point[], age?: number) =>
     new ControlRoom(
       store,
-      chests ? { ...w, baseChests: () => chests } : w,
+      {
+        ...w,
+        baseChests: () => chests ?? [],
+        foodCrops: () => crops ?? [],
+        cropAge: () => age ?? null,
+      },
       agent,
     );
   const event: Blast = {
@@ -292,4 +298,175 @@ it("inspects storage for the exact missing material and withdraws only the repai
     position: floor,
     item: "dirt",
   });
+});
+
+function gardenFixture() {
+  const f = fixture();
+  const anchor = offset(origin, 1, -1);
+  const at = (x: number, z: number) => offset(anchor, x, 0, z);
+  for (let z = -4; z <= 4; z++) {
+    f.put(at(-2, z), "water");
+    for (let x = -1; x <= 3; x++) f.put(at(x, z), "grass_block");
+  }
+  f.put(anchor, "farmland");
+  f.put(offset(anchor), "wheat");
+  f.stock.wheat_seeds = 35;
+  f.stock.wooden_hoe = 1;
+  const room = () => f.open([], [offset(anchor)]);
+  const plan = () => designGarden(f.state, f.w, f.c.dimension, anchor);
+  return { ...f, anchor, at, room, plan };
+}
+const withHoe = {
+  ...view,
+  self: { ...view.self, equipment: { hand: { name: "wooden_hoe" } } },
+} as unknown as PlayerBodyObservation;
+
+it("selects a reproducible irrigated rectangle and respects building, access, crop and protection boundaries", () => {
+  const { plan, at, put, state, c } = gardenFixture();
+  const wide = plan();
+  expect(wide?.plots).toHaveLength(24);
+  expect(plan()).toEqual(wide);
+  const path = at(1, 0);
+  put(path, "dirt_path");
+  put(offset(at(0, -1)), "carrots");
+  put(offset(at(-1, 1)), "white_bed");
+  put(offset(at(0, 1), 0, 2), "oak_fence");
+  state.zones = [
+    {
+      kind: "protect",
+      id: 3,
+      dimension: c.dimension,
+      a: at(2, 0),
+      b: at(2, 3),
+    },
+  ];
+  expect(plan()).toBeUndefined();
+  // Make just one side accessible, keeping the other obstacles.
+  put(offset(at(0, -1)), "air");
+  put(offset(at(1, -1)), "carrots");
+  const plots = plan()?.plots;
+  if (!plots) throw Error();
+  const xs = new Set(plots.map((p) => p.x)),
+    zs = new Set(plots.map((p) => p.z));
+  expect(xs.size * zs.size).toBe(plots.length);
+  expect(plots.every((p) => p.x < at(3, 0).x)).toBe(true);
+  for (const p of [path, at(1, -1), at(-1, 1), at(0, 1), at(2, 0)])
+    expect(plots).not.toContainEqual(p);
+  for (let z = -4; z <= 4; z++) put(at(-2, z), "air");
+  expect(plan()).toBeUndefined();
+});
+
+it("tills and sows in separate verified steps, resumes the same plot after restart and stops at capacity", async () => {
+  const { room, put, w, stock, store, c } = gardenFixture();
+  const execute = async (op: PlayerOperation) => {
+    if (op.kind === "move_to") c.position = op.position;
+    else if (op.kind === "use" && op.target.kind === "block") {
+      expect(w.block(op.target.position)).toBe("grass_block");
+      put(op.target.position, "farmland");
+    } else if (op.kind === "place") {
+      expect(w.block(offset(op.position, 0, -1))).toBe("farmland");
+      expect(w.block(op.position)).toBe("air");
+      put(op.position, "wheat");
+      stock.wheat_seeds = (stock.wheat_seeds ?? 0) - 1;
+    } else throw Error();
+    return withHoe;
+  };
+  const saved = () => roomSchema.parse(store.readRoom()).garden;
+  let n = 0;
+  for (; n < 90; n++) {
+    const r = room();
+    const a = r.provision(withHoe, () => false);
+    if (!a || !("garden" in a)) break;
+    if (n === 0) expect(a.op?.kind).toBe("use");
+    if (n === 1) expect(a.op?.kind).toBe("place");
+    await r.supply(a, execute, () => true);
+  }
+  expect(n).toBeLessThan(90);
+  expect(
+    saved()?.plots.filter((p) => w.block(offset(p)) === "wheat"),
+  ).toHaveLength(24);
+  expect(stock.wheat_seeds).toBe(12);
+  expect(room().provision(withHoe, () => false)).toBeUndefined();
+});
+it("defers expansion when seed is scarce or a new obstruction or danger appears", async () => {
+  const { room, stock, put, c } = gardenFixture();
+  stock.wheat_seeds = 1;
+  expect(room().provision(withHoe, () => false)).toBeUndefined();
+  stock.wheat_seeds = 2;
+  c.tick = 14500;
+  expect(room().provision(withHoe, () => false)).toBeUndefined();
+  c.tick = 100;
+  expect(room().provision(withHoe, () => true)).toBeUndefined();
+  const r = room();
+  const action = r.provision(view, () => false);
+  if (!action || !("garden" in action)) throw Error();
+  expect(action.op).toMatchObject({ kind: "equip", item: "wooden_hoe" });
+  put(offset(position.parse(action.garden)), "torch");
+  const run = vi.fn();
+  await r.supply(action, run, () => true);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("prepares one nearby plot while smelting without going on a trip or relying on an acknowledgement", async () => {
+  const { room, state, store, stock, put } = gardenFixture();
+  put(origin, "furnace");
+  state.smelting = {
+    dimension: "overworld",
+    ore: "raw_iron",
+    count: 3,
+    check: Date.now() + 30000,
+    position: origin,
+  };
+  store.writeRoom(state);
+  const r = room();
+  const a = r.provision(withHoe, () => false);
+  if (!a || !("garden" in a)) throw Error();
+  expect(a.op?.kind).toBe("use");
+  expect(a.trace?.route).toContain("待ち時間を活用");
+  await r.supply(
+    a,
+    async () => withHoe,
+    () => true,
+  );
+  expect(room().provision(withHoe, () => false)?.op?.kind).toBe("use");
+  expect(stock.wheat_seeds).toBe(35);
+});
+it("collects seed from a mature row even when fed, replants first and continues the same field", async () => {
+  const { open, stock, anchor, put, store } = gardenFixture();
+  stock.bread = 8;
+  stock.wheat_seeds = 1;
+  const p = offset(anchor);
+  const r = open([], [p], 7);
+  const next = () => r.provision(withHoe, () => false);
+  const a = next();
+  if (!a) throw Error();
+  expect(a.op).toMatchObject({ kind: "dig", position: p });
+  const plan = roomSchema.parse(store.readRoom()).garden;
+  await r.supply(
+    a,
+    async () => {
+      put(p, "air");
+      stock.wheat_seeds = 4;
+      return withHoe;
+    },
+    () => true,
+  );
+  const b = next();
+  if (!b) throw Error();
+  expect(b.op).toMatchObject({
+    kind: "place",
+    position: p,
+    item: "wheat_seeds",
+  });
+  await r.supply(
+    b,
+    async () => {
+      put(p, "wheat");
+      stock.wheat_seeds = 3;
+      return withHoe;
+    },
+    () => true,
+  );
+  expect(next()?.op?.kind).toBe("use");
+  expect(roomSchema.parse(store.readRoom()).garden).toEqual(plan);
 });

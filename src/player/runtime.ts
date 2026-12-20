@@ -1956,6 +1956,9 @@ export class CompanionRuntime {
           }
           const execute: Execute = async (op, phase, expected) => {
             if (!current()) return null;
+            const till =
+              op.kind === "use" &&
+              (expected === "dirt" || expected === "grass_block");
             const aim =
               (op.kind === "open_window" || op.kind === "use") &&
               op.target.kind === "block"
@@ -1993,31 +1996,42 @@ export class CompanionRuntime {
                 op.kind === "use" &&
                 expected &&
                 (!room.matches(aim, expected, observation.dimension) ||
-                  (expected !== "sweet_berry_bush" &&
-                    latest.self.equipment.hand?.name !== "bone_meal"))
+                  (till
+                    ? !latest.self.equipment.hand?.name.endsWith("_hoe")
+                    : expected !== "sweet_berry_bush" &&
+                      latest.self.equipment.hand?.name !== "bone_meal"))
               )
                 return null;
             }
             const checks =
-              op.kind === "place" && expected === "air"
+              till && aim
                 ? {
-                    confirmPlacement: () =>
+                    confirmTilling: () =>
                       current() &&
                       room.mode === "auto" &&
                       room.permits(op, observation.dimension) &&
-                      room.matches(op.position, "air", observation.dimension),
+                      room.matches(aim, expected, observation.dimension),
                   }
-                : op.kind === "dig" && expected
+                : op.kind === "place" && expected === "air"
                   ? {
-                      confirmDig: () =>
-                        room.matches(
-                          op.position,
-                          expected,
-                          observation.dimension,
-                        ) &&
-                        (expected !== "wheat" || room.matureWheat(op.position)),
+                      confirmPlacement: () =>
+                        current() &&
+                        room.mode === "auto" &&
+                        room.permits(op, observation.dimension) &&
+                        room.matches(op.position, "air", observation.dimension),
                     }
-                  : undefined;
+                  : op.kind === "dig" && expected
+                    ? {
+                        confirmDig: () =>
+                          room.matches(
+                            op.position,
+                            expected,
+                            observation.dimension,
+                          ) &&
+                          (expected !== "wheat" ||
+                            room.matureWheat(op.position)),
+                      }
+                    : undefined;
             const result = await this.#executeLocalAction(
               op,
               phase,
