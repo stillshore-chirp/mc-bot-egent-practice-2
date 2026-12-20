@@ -65,12 +65,19 @@ npm run eval:validate
 
 ## 公開と引き継ぎ
 
+[系列3](results/result-3.json) は、隔離した木製ドアの試験で関門は通過し、伐採は完了しなかった事例。次のコマンドでは、関門の開放・通過と、退出後の作業地点変更による試験中断を別々に確認できる。各段階の分母はそれぞれ1で、全体は1試行。失敗した試験も、保存が完全なら調査に再利用できる。
+
+```bash
+npm run eval:summary -- --series 3 --stage barrier
+npm run eval:summary -- --series 3 --stage after-exit
+```
+
 公開可能な実行だけを選び、未使用の掲載番号を指定する。
 
 ```bash
-npm run eval:export -- --run "$RUN" --series 3
+npm run eval:export -- --run "$RUN" --series 4
 npm run eval:validate
-npm run eval:summary -- --series 3
+npm run eval:summary -- --series 4
 ```
 
-`RUN` は非公開の実行ディレクトリ名。公開先は `evaluation/results/result-3.json`。既存ファイルは上書きしない。出力は許可した集計値と比較条件だけ。未公開のコミット、少数事例の組合せや時系列から特定できる情報も[公開基準](../docs/security-publication-checklist.md)に従って目視で確認する。共有できない場合は公開しない。PRには測定版、仮説、比較元、条件、試行と失敗の数、測定方法、除外条件、再集計コマンドと未測定範囲を書く。数値だけがPRの文章に残らないようにする。
+`RUN` は非公開の実行ディレクトリ名。公開先は `evaluation/results/result-4.json`。既存ファイルは上書きしない。出力は許可した集計値と比較条件だけ。未公開のコミット、少数事例の組合せや時系列から特定できる情報も[公開基準](../docs/security-publication-checklist.md)に従って目視で確認する。共有できない場合は公開しない。PRには測定版、仮説、比較元、条件、試行と失敗の数、測定方法、除外条件、再集計コマンドと未測定範囲を書く。数値だけがPRの文章に残らないようにする。
