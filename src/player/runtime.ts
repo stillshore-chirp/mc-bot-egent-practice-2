@@ -1759,6 +1759,7 @@ export class CompanionRuntime {
     // This never supplies a target for an attack.
     if (!hazards.length) hazards.push(s.position);
     this.#escapeUntil = now + 6500;
+    let clearance: number | undefined;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : escapeRoute(
@@ -1772,6 +1773,9 @@ export class CompanionRuntime {
             ["overworld", "minecraft:overworld"].includes(v.dimension)
             ? this.#room?.landmarks?.home
             : undefined,
+          (gap) => {
+            clearance = gap;
+          },
         );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -1795,6 +1799,9 @@ export class CompanionRuntime {
         generation,
         "包囲・復活地点の危険から離脱",
         v,
+        clearance === undefined
+          ? undefined
+          : { escapeGap: { hazards, minimum: clearance } },
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (op.kind === "move_to" && !result.confirmed)
@@ -4473,7 +4480,8 @@ export class CompanionRuntime {
               !!room?.active || this.#store.work()?.status === "active",
               travel,
             )
-          : (checks?.closeDoor ||
+          : (checks?.escapeGap ||
+                checks?.closeDoor ||
                 checks?.closeInspection ||
                 this.#room?.active ||
                 this.#store.work()?.status === "active") &&

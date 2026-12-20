@@ -135,6 +135,7 @@ export function escapeRoute(
   allowed: (p: { x: number; y: number; z: number }) => boolean,
   avoid: readonly { x: number; z: number }[] = [],
   home?: { x: number; z: number },
+  preserveClearance?: (gap: number) => void,
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -174,6 +175,8 @@ export function escapeRoute(
   let result: PlayerOperation | undefined;
   // A succession of locally optimal exits can lead ever farther into the
   // wilderness. Keep the original exit as a fallback even during a chase.
+  // Only an observed shooter already present in the caller's threat set
+  // can favour cover. Unknown cells do not prove a wall.
   const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
@@ -212,9 +215,12 @@ export function escapeRoute(
         if (y < n.y && !air(cell(n.y + 1))) continue;
         const gap = separation(x + 0.5, z + 0.5);
         const closest = Math.min(n.closest, gap);
-        const id = [x, y, z, shooters.length > 0 && closest >= minimumGap].join(
-          ",",
-        );
+        const id = [
+          x,
+          y,
+          z,
+          (!!home || shooters.length > 0) && closest >= minimumGap,
+        ].join(",");
         const risk =
           n.risk +
           Math.max(0, Math.min(2, start) - gap) * 2 +
@@ -246,22 +252,30 @@ export function escapeRoute(
             shelter = exit(x, y, z);
             shelterScore = score;
           }
-          break;
-        }
-        if (score > best) {
+        } else if (score > best) {
           best = score;
           result = exit(x, y, z);
         }
         if (
           home &&
-          distance > 12 &&
-          gap >= Math.max(9, start + 1) &&
+          // An arc around a pursuer can briefly increase the distance
+          // home. A retreat that always widens both gaps cannot turn back.
+          distance > 6 &&
+          gap >= Math.max(9, start - 1) &&
+          closest >= minimumGap &&
           risk <= 0.6
         ) {
           const gain =
             distance - Math.hypot(home.x - x - 0.5, home.z - z - 0.5);
-          const value = gain + score * 0.3;
-          if (gain >= -0.5 && value > returnScore) {
+          const screened =
+            shooters.length > 0 &&
+            shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
+          const value = gain + score * 0.3 + (screened ? 4 : 0);
+          if (
+            (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
+            (gain >= 2.5 || gap > start + 0.4) &&
+            value > returnScore
+          ) {
             returnScore = value;
             returnExit = exit(x, y, z);
           }
@@ -270,6 +284,9 @@ export function escapeRoute(
       }
     }
   }
+  // The body replans with its own movement costs, including diagonal
+  // moves. Carry the same constraint to every replan of the chosen exit.
+  if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   return returnExit ?? result ?? shelter;
 }
 
