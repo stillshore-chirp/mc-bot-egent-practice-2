@@ -8051,13 +8051,39 @@ describe("exploration across terrain", () => {
     };
     const w = startWork("timber", at(0.5), true);
     expect(nextWork(w, at(4.3), tree)?.kind).toBe("dig");
-    const resumed = workSchema.parse(w);
+    expect(w.site).toBeNull();
+    expect(w.timberReturn?.x).toBe(4);
+    const resumed = workSchema.parse(JSON.parse(JSON.stringify(w)));
+    expect(resumed.workId).toBe(w.workId);
+    expect(resumed.workId).not.toBe(startWork("timber", at(0.5), true).workId);
+    const legacy = workSchema.parse({
+      ...w,
+      workId: undefined,
+      site: w.timberReturn,
+      timberReturn: undefined,
+    });
+    expect(nextWork(legacy, at(31), unknown)).toMatchObject({
+      kind: "move_to",
+      position: { x: 4.5 },
+    });
+    expect(legacy.site).toBeNull();
     expect(nextWork(resumed, at(31), unknown)).toMatchObject({
       kind: "move_to",
       position: { x: 4.5, z: 0.5 },
       range: 2,
     });
     expect(resumed.site).toBeNull();
+    expect(resumed.timberReturn).toBeUndefined();
+    const finishedDig = workSchema.parse(w);
+    recordWork(
+      finishedDig,
+      { kind: "dig", position: { x: 6, y: 70, z: 0 } },
+      true,
+      at(4.3),
+      at(4.3),
+    );
+    expect(finishedDig.timberReturn).toBeUndefined();
+    expect(finishedDig.workId).toBe(w.workId);
     expect(nextWork(resumed, at(31), unknown)).not.toMatchObject({
       position: { x: 4.5, z: 0.5 },
     });
