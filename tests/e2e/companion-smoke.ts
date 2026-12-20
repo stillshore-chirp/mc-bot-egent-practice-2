@@ -1,3 +1,4 @@
+import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import "../../src/runtime/node-version.js";
 
@@ -96,6 +97,7 @@ interface SmokeEvidence {
   ordeal?: OrdealResult;
   pursuit?: PursuitEvidence;
   patrol?: PatrolEvidence;
+  release?: ReleaseEvidence;
   nightRest?: RestEvidence;
   homestead?: {
     losses: number;
@@ -290,6 +292,7 @@ async function runScenario(
         scenario === "daily" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
+        scenario === "chest-release" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
         scenario === "patrol" ||
@@ -345,6 +348,7 @@ async function executeSmoke(
         "route-fixtures",
         "room",
         "daily",
+        "chest-release",
         "night-rest",
         "pursuit-home",
         "patrol",
@@ -607,6 +611,36 @@ async function executeSmoke(
   }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (scenario === "chest-release") {
+    if (process.env.COMPANION_SMOKE_RECORD === "1")
+      state.finishRecording = await startRecording(
+        minecraftPort,
+        rcon,
+        botName,
+        body,
+        scenario,
+        bridge,
+        () => false,
+        () => undefined,
+        () => undefined,
+      );
+    state.evidence.release = {
+      openedChest: false,
+      helmetTransferred: false,
+      inspectionClosed: false,
+      helmetWorn: false,
+      releaseMs: null,
+      blockedDecisions: 0,
+    };
+    await chestReleaseTrial(
+      rcon,
+      botName,
+      ownerUsername,
+      body,
+      state.evidence.release,
+    );
+    return;
+  }
   if (scenario === "ordeal") {
     await verifyOrdeal(
       client,
