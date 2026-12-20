@@ -21,7 +21,16 @@ export interface PursuitEvidence {
   returnedMs: number | null;
   patrolFinished: boolean;
   deaths: number;
-  minHealth: number;
+  minHealth: number | null;
+}
+
+export function minimumObservedHealth(
+  minimum: number | null,
+  health: number | null | undefined,
+) {
+  return health == null
+    ? minimum
+    : Math.min(minimum ?? Infinity, Math.floor(health));
 }
 
 // The hostile pair starts between the player and home. Keep AI enabled.
@@ -110,9 +119,9 @@ export async function pursuitHome(
         );
     }
     for (const a of moves)
-      e.minHealth = Math.min(
+      e.minHealth = minimumObservedHealth(
         e.minHealth,
-        Math.floor(a.bodyEvidence.after.health ?? 20),
+        a.bodyEvidence.after.health,
       );
     if (!e.enemyAdvanced) {
       await r.command("scoreboard players set #pursue fixture 0");
@@ -138,6 +147,7 @@ export async function pursuitHome(
       e.patrolFinished &&
       e.atHome &&
       distance < 5 &&
+      e.minHealth !== null &&
       e.minHealth > 0 &&
       e.returnedMs !== null &&
       Date.now() - start - e.returnedMs >= 4000

@@ -702,7 +702,7 @@ async function executeSmoke(
           returnedMs: null,
           patrolFinished: false,
           deaths: 0,
-          minHealth: 20,
+          minHealth: null,
         };
         await pursuitHome(
           rcon,

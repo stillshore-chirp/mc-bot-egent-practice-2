@@ -1,3 +1,4 @@
+import { minimumObservedHealth } from "../e2e/pursuit-home.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -502,4 +503,13 @@ it("keeps a chase that ends outside the house even when movement succeeds", () =
     },
   });
   expect(row?.values).not.toHaveProperty("path");
+});
+
+it("does not impute health when actions have no observation", () => {
+  expect(minimumObservedHealth(null, null)).toBeNull();
+  expect(minimumObservedHealth(null, undefined)).toBeNull();
+  expect(
+    [null, 14.5, null, 17].reduce<number | null>(minimumObservedHealth, null),
+  ).toBe(14);
+  expect(minimumObservedHealth(null, 0)).toBe(0);
 });
