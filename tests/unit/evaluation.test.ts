@@ -395,3 +395,42 @@ it("keeps unmeasured timber distinct from zero mined and does not expose work id
     expect(JSON.stringify(rows)).not.toContain("private");
   }
 });
+
+it("keeps interrupted respawn measurements separate from zero and a later life", () => {
+  const rows = trialRows(
+    "respawn-mirror",
+    {
+      botConnected: true,
+      respawn: {
+        firstMoveMs: 0,
+        safeGapMs: null,
+        firstGap: 1.25,
+        minHealth: 3.16,
+        serverDeaths: 3,
+        deaths: 3,
+        respawns: 2,
+        recoveredLogs: null,
+        resumedLife: false,
+        position: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(rows[0])).toMatchObject({
+    subject: "respawn-mirror",
+    status: "unmet",
+    values: {
+      firstMoveMs: 0,
+      safeGapMs: null,
+      firstGap: 1.25,
+      minHealth: 3.16,
+      serverDeaths: 3,
+      deaths: 3,
+      respawns: 2,
+      recoveredLogs: null,
+      resumedLife: 0,
+    },
+  });
+  expect(JSON.stringify(rows)).not.toContain("private");
+});
