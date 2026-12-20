@@ -193,3 +193,39 @@ it.each([
     expect(timberRoute(bot, [target])).toEqual({ target });
   },
 );
+
+it("compares dry approaches when a truncated search points into water", () => {
+  const { bot, near, dry, line } = banks();
+  const planner = bot.pathfinder;
+  const first = planner
+    .getPathFromTo(
+      planner.movements,
+      bot.entity.position,
+      new pathfinder.goals.GoalNear(near.x, near.y, near.z, 2),
+      { timeout: 500, tickTimeout: 500, optimizePath: false },
+    )
+    .next();
+  if (first.done) throw Error("no path");
+  const partial = first.value.result.path.slice(0, 5);
+  expect(partial.some((p) => p.y < 64)).toBe(true);
+  const interrupted = vi
+    .spyOn(planner, "getPathFromTo")
+    .mockImplementation(function* () {
+      yield {
+        ...first.value,
+        result: {
+          ...first.value.result,
+          path: partial,
+          status: "timeout" as const,
+        },
+      };
+    });
+  try {
+    expect(timberRoute(bot, [near, dry])).toEqual({ target: dry });
+    expect(timberRoute(bot, [near])?.target).toEqual(near);
+    line(7, "oak_planks");
+    expect(timberRoute(bot, [near, dry])).toEqual({ target: near });
+  } finally {
+    interrupted.mockRestore();
+  }
+});

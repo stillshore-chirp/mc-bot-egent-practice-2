@@ -118,6 +118,10 @@ export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
     .next();
   if (step.done || step.value.result.status === "noPath") return;
   const { path, status } = step.value.result;
+  if (status !== "success" && distant.length > 1) {
+    const dry = directDryGoal(bot, distant);
+    if (dry) return { target: dry.trunk };
+  }
   const end = path.at(-1);
   if (!end) return;
   const hit = distant.find((g) => g.isEnd(end));
@@ -134,6 +138,54 @@ export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
       target: candidate.trunk,
       via: { x: next.x, y: next.y, z: next.z },
     };
+}
+
+// The frontier of an interrupted A* is chosen by remaining distance,
+// which ignores the cost already spent swimming. Check a few nearby
+// alternatives with the same movement rules before following that leg.
+// Only accept a complete level walk, never extrapolate across gaps.
+function directDryGoal(bot: Bot, options: TrunkGoal[]) {
+  const start = bot.entity.position.floored();
+  const movements = bot.pathfinder.movements;
+  for (const goal of options.slice(0, 4)) {
+    if (
+      goal.trunk.y !== start.y ||
+      start.distanceTo(new Vec3(goal.trunk.x, goal.trunk.y, goal.trunk.z)) > 16
+    )
+      continue;
+    let at: Move = {
+      x: start.x,
+      y: start.y,
+      z: start.z,
+      remainingBlocks: 0,
+      cost: 0,
+      toBreak: [],
+      toPlace: [],
+      parkour: false,
+      hash: [start.x, start.y, start.z].join(","),
+    };
+    for (let i = 0; i < 16; i++) {
+      const dx = Math.sign(goal.trunk.x - at.x);
+      const dz = Math.sign(goal.trunk.z - at.z);
+      const next = movements
+        .getNeighbors(at)
+        .find(
+          (p) =>
+            p.y === start.y &&
+            p.x === at.x + dx &&
+            p.z === at.z + dz &&
+            !p.toPlace.length &&
+            !p.toBreak.length &&
+            !p.parkour &&
+            p.cost <= Math.SQRT2 &&
+            !movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid &&
+            movements.getBlock(new Vec3(p.x, p.y, p.z), 0, -1, 0).physical,
+        );
+      if (!next) break;
+      if (goal.isEnd(next)) return goal;
+      at = next;
+    }
+  }
 }
 
 function sightline(bot: Bot, close: TrunkGoal[]) {
