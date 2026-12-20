@@ -2502,6 +2502,51 @@ describe("CompanionRuntime", () => {
     },
   );
 
+  it("leaves live fish in their chest even when the registry claims nutrition", async () => {
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    body.foodNames.add("cod_bucket");
+    body.observation = makeObservation({
+      food: 17,
+      blocks: [equipmentChestBlock(1)],
+    });
+    body.executeHandler = async (operation, _signal, fakeBody) => {
+      const before = fakeBody.observation;
+      const after = {
+        ...before,
+        window:
+          operation.kind === "open_window"
+            ? chestWindow(foodItem("cod_bucket", 0))
+            : null,
+      };
+      fakeBody.observation = after;
+      return fakeBody.result(
+        operation,
+        "fish-" + String(fakeBody.executed.length),
+        "successful",
+        after,
+        before,
+      );
+    };
+    const runtime = createRuntime(
+      store,
+      body,
+      new FakeAgent([emptyDecision()]),
+    );
+    await runtime.start();
+    await eventually(() =>
+      body.executed.some((op) => op.kind === "window_close"),
+    );
+    // Food and equipment may independently inspect the same container.
+    expect(
+      body.executed.every(
+        (op) => op.kind === "open_window" || op.kind === "window_close",
+      ),
+    ).toBe(true);
+    expect(body.observation.window).toBeNull();
+    await runtime.stop("Builder");
+  });
+
   it("uses the shared reachable-chest path to acquire and consume food", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);

@@ -1,3 +1,4 @@
+import { routineFood } from "../minecraft/food.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
@@ -3203,6 +3204,7 @@ export class CompanionRuntime {
   }
 
   #isKnownFood(name: string): boolean {
+    if (name !== "rotten_flesh" && !routineFood(name)) return false;
     return this.#body
       .knowledge(name)
       .facts.some(

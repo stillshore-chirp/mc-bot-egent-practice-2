@@ -1,3 +1,4 @@
+import { consumeHeld, edible, routineFood } from "./food.js";
 import { placedName, isSeed } from "./planting.js";
 import { WaterRecovery } from "./water-recovery.js";
 import { observeWorksite, type Worksite } from "./worksite.js";
@@ -3829,7 +3830,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         await bot.equip(food, "hand");
         if (signal.aborted) throw abortError(signal);
         active.consumeStatusCleanup = this.captureConsumeStatus(bot, active);
-        await bot.consume();
+        await consumeHeld(bot, food.name);
         return;
       }
       case "toss": {
@@ -4749,9 +4750,10 @@ function chooseFood(bot: Bot, requested?: string): Item {
     .items()
     .filter(
       (item) =>
+        edible(item.name) &&
         bot.registry.foodsByName[item.name] !== undefined &&
         (requested === undefined
-          ? item.name !== "rotten_flesh"
+          ? routineFood(item.name)
           : item.name === requested),
     );
   const food = candidates.sort(

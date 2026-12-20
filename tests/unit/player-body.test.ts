@@ -5609,3 +5609,40 @@ describe("server-confirmed container transfers", () => {
     expect(click).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  "cod_bucket",
+  "salmon_bucket",
+  "pufferfish_bucket",
+  "tropical_fish_bucket",
+  "water_bucket",
+  "lava_bucket",
+])("never equips or uses %s for an implicit or explicit meal", async (item) => {
+  const fake = makeFakeBot();
+  prepareConsumeFixture(fake, 17, item);
+  const consume = vi.fn();
+  Object.assign(fake.bot, { consume });
+  const body = new MineflayerPlayerBody(() => fake.bot);
+  for (const op of [{ kind: "consume" }, { kind: "consume", item }] as const) {
+    expect((await body.execute(op)).status).not.toBe("successful");
+  }
+  expect(fake.bot.equip).not.toHaveBeenCalled();
+  expect(consume).not.toHaveBeenCalled();
+});
+
+it("rechecks the actual hand after equipping food, before the use packet", async () => {
+  const fake = makeFakeBot();
+  const bread = prepareConsumeFixture(fake);
+  const consume = vi.fn();
+  Object.assign(fake.bot, {
+    consume,
+    equip: async () => {
+      Object.assign(fake.bot, { heldItem: { ...bread, name: "cod_bucket" } });
+    },
+  });
+  const body = new MineflayerPlayerBody(() => fake.bot);
+  expect((await body.execute({ kind: "consume" })).status).not.toBe(
+    "successful",
+  );
+  expect(consume).not.toHaveBeenCalled();
+});
