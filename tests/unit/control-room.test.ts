@@ -2852,3 +2852,74 @@ it("breaks a long night return into observed steps toward the base", () => {
     expect(step.op.position.x).toBeLessThan(49);
   }
 });
+
+it.each([
+  [40, true, 1, false],
+  [80, true, 1, false],
+  [40, false, 1, false],
+  [120, true, 1, true],
+  [40, true, 0, true],
+  [14000, false, 1, true],
+] as const)(
+  "distinguishes dawn after rest at %i, storm %s, last rest %i",
+  (tick, thunder, rested, canSleep) => {
+    const { world, store, agent } = setup();
+    store.writeRoom(roomSchema.parse({ rested }));
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), day: 2, tick, rain: thunder }),
+      thunderstorm: () => thunder,
+      beds: () =>
+        [origin, target].map((head) => ({
+          head,
+          foot: head,
+          indoor: true,
+          unsafe: false,
+          occupied: false,
+        })),
+    };
+    const room = new ControlRoom(store, w, agent);
+    expect(room.provision(view, () => false)?.op?.kind === "sleep").toBe(
+      canSleep,
+    );
+  },
+);
+
+it("keeps an explicit dawn storm request and a sustained storm on a frozen clock eligible", async () => {
+  const { world, store, agent, add } = setup();
+  store.writeRoom(roomSchema.parse({ rested: 1 }));
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), day: 2, tick: 40, rain: true }),
+    thunderstorm: () => true,
+    beds: () => [
+      {
+        head: origin,
+        foot: origin,
+        indoor: true,
+        unsafe: false,
+        occupied: false,
+      },
+    ],
+  };
+  const room = new ControlRoom(store, w, agent);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(50000);
+  try {
+    expect(room.provision(view, () => false)?.op?.kind).not.toBe("sleep");
+    clock.mockReturnValue(57000);
+    expect(room.provision(view, () => false)?.op?.kind).toBe("sleep");
+  } finally {
+    clock.mockRestore();
+  }
+  await add({ kind: "sleep" });
+  const explicit = new ControlRoom(store, w, agent);
+  const job = explicit.ready();
+  if (!job) throw Error("expected owner request");
+  const run = vi.fn(async () => view);
+  await explicit.run(job, view, run, () => true);
+  expect(run).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "sleep" }),
+    expect.anything(),
+    undefined,
+  );
+});
