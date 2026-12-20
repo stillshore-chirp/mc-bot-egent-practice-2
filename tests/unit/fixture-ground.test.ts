@@ -14,7 +14,9 @@ function fixture(broken: number[] = []) {
       if (cmd.startsWith("execute store")) score = speed;
       else if (cmd.startsWith("execute ") && !broken.includes(++n)) score = 1;
       if (cmd.startsWith("scoreboard players get"))
-        return cmd.split(" ")[3] + " has " + score + " [fixture]";
+        return (
+          String(cmd.split(" ")[3]) + " has " + String(score) + " [fixture]"
+        );
       return "";
     },
   } as unknown as LocalRcon;
@@ -40,7 +42,7 @@ it.each(["position", "opening", "wall", "dirt", "grass", "memory"])(
     const index =
       ["position", "opening", "wall", "dirt", "grass", "memory"].indexOf(key) +
       1;
-    const print = vi.spyOn(console, "error").mockImplementation(() => {});
+    const print = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       await expect(
         verifyExit(fixture([index]).r, "Bot", index !== 6),
@@ -52,7 +54,7 @@ it.each(["position", "opening", "wall", "dirt", "grass", "memory"])(
   },
 );
 it("keeps simultaneous failures distinct", async () => {
-  const print = vi.spyOn(console, "error").mockImplementation(() => {});
+  const print = vi.spyOn(console, "log").mockImplementation(() => undefined);
   try {
     await expect(verifyExit(fixture([2, 4]).r, "Bot", false)).rejects.toThrow(
       "SERVER_READBACK_MISMATCH",
@@ -61,4 +63,14 @@ it("keeps simultaneous failures distinct", async () => {
   } finally {
     print.mockRestore();
   }
+});
+it("rejects an unreadable score instead of reusing the preceding match", async () => {
+  const stale = fixture();
+  const command = stale.r.command.bind(stale.r);
+  vi.spyOn(stale.r, "command").mockImplementation(async (cmd) =>
+    cmd.startsWith("scoreboard players set #exit") ? "" : command(cmd),
+  );
+  await expect(verifyExit(stale.r, "Bot", true)).rejects.toThrow(
+    "WORLD_FIXTURE_FAILED",
+  );
 });

@@ -39,6 +39,14 @@ try {
   renameSync(reportPath + ".tmp", reportPath);
   console.log(JSON.stringify(result.evidence.ordeal));
 } catch {
+  if (process.env.COMPANION_SMOKE_PROGRESS !== "1") {
+    for (const line of output.split("\n")) {
+      // Never forward the server stream. Only allow the fixture's fixed labels.
+      if (/^exit mismatch (?:position|opening|wall|dirt|grass|memory)(?:,(?:position|opening|wall|dirt|grass|memory)){0,5}$/u.test(line) ||
+          /^rainy bank (?:other|dirt|grass|unknown) (?:dirt|grass|unloaded|other) (?:ready|(?:rain|calm|empty|arrived|protectedBank|interior|hole|bank)(?:,(?:rain|calm|empty|arrived|protectedBank|interior|hole|bank)){0,7})$/u.test(line))
+        console.error(line);
+    }
+  }
   const code = /"code":"([A-Z_]+)"/u.exec(output)?.[1];
   console.error("Paper acceptance failed", code ?? "CHECK_INPUTS_AND_RESULT");
   process.exitCode = 1;
