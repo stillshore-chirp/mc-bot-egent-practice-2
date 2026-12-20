@@ -43,6 +43,7 @@ GOVERNANCE_PATTERNS = (
     "docs/ai-governance/**",
     "requirements-agent-harness.txt",
     "scripts/validate_governance.py",
+    "scripts/issue_acceptance.py",
     "scripts/verify_task_skills.py",
     "scripts/validate_agent_frontmatter.py",
     "scripts/verify-agent-harness.sh",

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
     branches: [main]
 
 concurrency:
@@ -29,6 +30,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Reject automatic issue closure
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/issue_acceptance.py
+
+      - name: Test acceptance decisions
+        run: python3 -m unittest discover -s tests/governance -p test_issue_acceptance.py
 
       - name: Verify asset provenance and visual review
         run: |
