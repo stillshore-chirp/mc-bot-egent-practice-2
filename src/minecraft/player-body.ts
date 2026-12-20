@@ -3903,7 +3903,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error("Sleeping is restricted to the overworld");
         const bed = requireReachableBlock(bot, operation.position);
         if (!bot.isABed(bed)) throw new Error(`${bed.name} is not a bed`);
-        await bot.sleep(bed);
+        await sleepOnce(bot, bed);
         return;
       }
       case "wake":
@@ -5361,5 +5361,21 @@ function faceVector(
       return new Vec3(1, 0, 0);
     case "west":
       return new Vec3(-1, 0, 0);
+  }
+}
+
+// Mineflayer registers its once handler synchronously before activating
+// the bed. Its timeout rejects without unregistering that handler.
+export async function sleepOnce(bot: Bot, bed: Parameters<Bot["sleep"]>[0]) {
+  const before = new Set(bot.rawListeners("sleep"));
+  const attempt = bot.sleep(bed);
+  const added = bot
+    .rawListeners("sleep")
+    .filter((fn) => !before.has(fn) && "listener" in fn);
+  try {
+    await attempt;
+  } finally {
+    if (added.length === 1 && added[0])
+      bot.removeListener("sleep", added[0] as () => void);
   }
 }

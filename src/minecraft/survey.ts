@@ -1,6 +1,7 @@
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import { indoors } from "./indoor-doors.js";
 import { findBlocksByName } from "./block-search.js";
+import { networkBlockLight } from "./block-light.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { createHash } from "node:crypto";
 import type { Bot } from "mineflayer";
@@ -273,6 +274,18 @@ export class Survey {
     const b = this.current();
     return b.isRaining && b.thunderState > 0;
   }
+  // Daylight is temporary. Only the light emitted by blocks remains at night.
+  blockLight(p: Point) {
+    return networkBlockLight(
+      this.current().world.getColumnAt(new Vec3(p.x, p.y, p.z)),
+      p,
+    );
+  }
+  visibleFloor(p: Point) {
+    const bot = this.current();
+    const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
+    return !!floor && floor.boundingBox === "block" && bot.canSeeBlock(floor);
+  }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
   safeApproach(p: Point, purpose: "travel" | "rest" | "supply" = "travel") {
     const b = this.current(),
@@ -297,14 +310,23 @@ export class Survey {
         ? 16
         : 8;
       if (Math.hypot(x - dx * t, y - dy * t, z - dz * t) >= reach) return false;
-      // A submerged or underground mob can be close to the *start* of
-      // every route. For rest and local resupply require evidence that
-      // a full block shields every sampled position and both endpoints.
+      // An underground archer may already be within range at departure.
+      // Permit travel only out of its range, without moving closer. For
+      // local work the same solid cover must extend to the destination.
+      const below = e.position.y <= Math.min(a.y, p.y) - 2;
+      // A repair target may be the bottom of a crater. It isn't the
+      // player's standing elevation. Keep both ray checks down to its floor.
+      const lowerWork =
+        purpose === "supply" && e.position.y <= a.y - 2 && p.y > e.position.y;
+      const leaving =
+        reach === 16 &&
+        below &&
+        x * dx + y * dy + z * dz <= 0 &&
+        Math.hypot(x - dx, y - dy, z - dz) >= reach;
       if (
-        purpose === "travel" ||
+        (purpose === "travel" && !leaving) ||
         length > (purpose === "rest" ? 8 ** 2 : 56 ** 2) ||
-        (e.position.y >= Math.min(a.y, p.y) - 6 &&
-          e.position.y <= Math.max(a.y, p.y) + 6)
+        (!below && !lowerWork && e.position.y <= Math.max(a.y, p.y) + 6)
       )
         return true;
       const steps = Math.max(1, Math.ceil(Math.sqrt(length)));
@@ -314,6 +336,7 @@ export class Survey {
         for (const h of [0.35, 1.62]) {
           const point = a.offset((dx + 0.5) * f, dy * f + h, (dz + 0.5) * f);
           const ray = point.minus(source);
+          if (leaving && ray.norm() > reach + 2) continue;
           const reachToPoint = ray.norm() - 0.1;
           if (
             !b.world.raycast(source, ray.normalize(), reachToPoint, (block) =>
@@ -410,11 +433,11 @@ export class Survey {
     // surface or the ceiling, or a wall next to finished materials.
     return findBlocksByName(b, {
       matchesName: (n) => n === "stone",
-      maxDistance: 16,
-      count: 256,
-    })
-      .filter((p) => {
-        if (p.y < Math.floor(origin.y) || p.y > origin.y + 2) return false;
+      maxDistance: 30,
+      elevation: { min: Math.floor(origin.y), max: Math.floor(origin.y) + 2 },
+      count: 8,
+      matchesBlock: (block) => {
+        const p = block.position;
         const sides = [
           p.offset(0, 1, 0),
           p.offset(0, -1, 0),
@@ -423,7 +446,6 @@ export class Survey {
           p.offset(0, 0, 1),
           p.offset(0, 0, -1),
         ].map((q) => b.blockAt(q)?.name ?? "");
-        const block = b.blockAt(p);
         return (
           sides[1] === "stone" &&
           sides.slice(2).some(isAir) &&
@@ -440,12 +462,10 @@ export class Survey {
               name,
             ),
           ) &&
-          !!block &&
           b.canSeeBlock(block)
         );
-      })
-      .slice(0, 8)
-      .map(point);
+      },
+    }).map(point);
   }
   ironSites() {
     const b = this.current();

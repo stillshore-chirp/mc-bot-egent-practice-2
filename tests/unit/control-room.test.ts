@@ -2150,3 +2150,465 @@ it("uses furnace time to prepare torch handles but never consumes reserved board
   store.writeRoom(state);
   expect(next()?.op).toMatchObject({ kind: "open_window" });
 });
+
+it("backs off across the whole village after failed sleep and retries on recovery", async () => {
+  const { store, world, agent } = setup();
+  const clock = vi.spyOn(Date, "now");
+  const start = Date.now();
+  try {
+    const beds = Array.from({ length: 18 }, (_, i) => {
+      const head = { ...origin, x: (i % 3) - 1, z: Math.floor(i / 3) - 1 };
+      return { head, foot: head, indoor: true, occupied: false, unsafe: false };
+    });
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), tick: 14000 }),
+        beds: () => beds,
+        safeApproach: () => true,
+      },
+      agent,
+    );
+    let attempts = 0;
+    for (let i = 0; i < 40; i++) {
+      clock.mockReturnValue(start + i * 6000);
+      const step = room.provision(view, () => false);
+      if (step?.op?.kind === "sleep") {
+        attempts++;
+        await room.supply(
+          step,
+          async () => null,
+          () => true,
+        );
+      }
+    }
+    expect(attempts).toBe(3);
+    clock.mockReturnValue(start + 360000);
+    const retry = room.provision(view, () => false);
+    expect(retry?.op?.kind).toBe("sleep");
+    if (retry)
+      await room.supply(
+        retry,
+        async () => ({ ...view, self: { ...view.self, sleeping: true } }),
+        () => true,
+      );
+    expect(roomSchema.parse(store.readRoom()).rested).toBe(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("does not interrupt work for unchanged storage every two minutes and refreshes after restocking", async () => {
+  const { store, world, agent, blocks } = setup();
+  blocks.set(key(target), "chest");
+  const clock = vi.spyOn(Date, "now");
+  const start = Date.now();
+  try {
+    const room = new ControlRoom(
+      store,
+      { ...world, baseChests: () => [target] },
+      agent,
+    );
+    const check = async (minute: number, stock = false) => {
+      clock.mockReturnValue(start + minute * 60000);
+      const trip = room.provision(view, () => false);
+      if (trip?.op?.kind !== "open_window") return false;
+      await room.supply(
+        trip,
+        async () =>
+          ({
+            ...view,
+            window: {
+              id: 1,
+              type: "minecraft:generic_9x3",
+              selectedItem: null,
+              inventoryStart: 27,
+              inventoryEnd: 63,
+              slots: Array.from({ length: 63 }, (_, i) =>
+                stock && i === 0 ? { name: "iron_helmet", count: 1 } : null,
+              ),
+            },
+          }) as unknown as PlayerBodyObservation,
+        () => true,
+      );
+      return true;
+    };
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
+    expect(await check(0)).toBe(true);
+    expect(room.observedEmpty(target, "overworld")).toBe(true);
+    expect(room.observedEmpty(origin, "overworld")).toBe(false);
+    expect(room.observedEmpty(target, "the_nether")).toBe(false);
+    clock.mockReturnValue(start + 120000);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
+    expect(await check(2)).toBe(true);
+    for (const minute of [4, 6, 8]) expect(await check(minute)).toBe(false);
+    expect(await check(10, true)).toBe(true);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
+    expect(room.provision(view, () => false)).toMatchObject({
+      take: { item: "iron_helmet" },
+    });
+    expect(await check(12)).toBe(true);
+    clock.mockReturnValue(start + 21 * 60000);
+    const window = {
+      id: 1,
+      type: "minecraft:generic_9x3",
+      selectedItem: null,
+      inventoryStart: 27,
+      inventoryEnd: 63,
+      slots: Array.from({ length: 63 }, () => null),
+    };
+    const inspect = (dimension: string, p: Point) =>
+      room.noteInspection(p, {
+        ...view,
+        dimension,
+        window,
+      } as unknown as PlayerBodyObservation);
+    inspect("the_nether", target);
+    inspect("overworld", origin);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
+    inspect("overworld", target);
+    expect(room.observedEmpty(target, "overworld")).toBe(true);
+    expect(await check(21.1)).toBe(false);
+    expect(await check(30, true)).toBe(true);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("retains explored ground across restarts and widens a dry search without using a buried ore map", () => {
+  const { world } = setup();
+  const map = {
+    ...world,
+    safeApproach: () => true,
+    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+  };
+  const c = world.context();
+  const recent = [20, 22, 24].map((x) => ({ ...origin, x }));
+  const trip = new Prospect();
+  const first = trip.plan(map, c, origin, () => false, recent);
+  if (!first) throw Error("Expected a new bearing");
+  expect(first.survey.z).not.toBe(0);
+  trip.dispatched(first, recent);
+  c.position = first.survey;
+  const outer = trip.plan(map, c, origin, () => false, recent);
+  if (!outer) throw Error("Expected a longer second leg");
+  expect(Math.hypot(outer.survey.x, outer.survey.z)).toBeGreaterThan(40);
+  const saved = roomSchema.parse({ prospect: recent });
+  const other = new Prospect().plan(
+    map,
+    world.context(),
+    origin,
+    () => false,
+    saved.prospect,
+  );
+  expect(other?.survey).not.toEqual(first.survey);
+});
+
+it("prefers recovery to more starter tools after a severe hit", () => {
+  const { store, world, agent, blocks } = setup();
+  const reg = minecraftData("1.21.11");
+  const survey = new Survey(
+    () => ({ registry: reg }) as unknown as Bot,
+    "test",
+  );
+  const stock = { oak_planks: 8, stick: 5 };
+  let health = 7;
+  const w = {
+    ...world,
+    safeApproach: () => true,
+    context: () => ({ ...world.context(), stock, health, food: 17 }),
+    recipe: survey.recipe.bind(survey),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(
+      { ...view, perception: { ...view.perception, blocks: [], entities: [] } },
+      () => false,
+    );
+  blocks.set(key(target), "crafting_table");
+  expect(next()).toBeUndefined();
+  store.writeRoom(
+    roomSchema.parse({ landmarks: { home: { ...origin, x: 20 } } }),
+  );
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 20.5 } });
+  health = 20;
+  expect(next()?.op).toMatchObject({ kind: "craft" });
+});
+
+it("uses short safe legs to return to known crops when rest cannot restore health", () => {
+  const { store, world, agent, state } = setup();
+  const anchor = { x: 44, y: 69, z: 0 };
+  const s = state();
+  s.landmarks = { home: origin };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  store.writeRoom(s);
+  let wheat = 0,
+    x = 0,
+    tick = 400,
+    food = 17,
+    health = 7,
+    rain = false,
+    thunder = false,
+    safe = true,
+    seen = false;
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x },
+      stock: { wheat },
+      rain,
+      tick,
+      food,
+      health,
+    }),
+    block: (p: Point) =>
+      p.x === 44 && seen
+        ? p.y === 70
+          ? "wheat"
+          : "farmland"
+        : p.y === 69
+          ? "grass_block"
+          : "air",
+    foodCrops: () => (seen ? [{ ...anchor, y: 70 }] : []),
+    cropAge: () => 7,
+    safeApproach: () => safe,
+    thunderstorm: () => thunder,
+  };
+  const observed = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: {
+        entities: [],
+        candidateSearchMayBeTruncated: false,
+        omittedEntityCandidates: 0,
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(observed, () => false);
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
+  rain = true;
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false),
+  ).toBeUndefined();
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
+  thunder = true;
+  expect(next()).toBeUndefined();
+  thunder = false;
+  const danger = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: {
+        ...observed.perception.nearbyHostiles,
+        entities: [{ health: 20, distance: 14 }],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  expect(
+    new ControlRoom(store, w, agent).provision(danger, () => false),
+  ).toBeUndefined();
+  safe = false;
+  expect(next()).toBeUndefined();
+  safe = true;
+  tick = 14000;
+  expect(next()).toBeUndefined();
+  tick = 400;
+  food = 19;
+  expect(next()).toBeUndefined();
+  food = 17;
+  health = 3;
+  expect(next()).toBeUndefined();
+  health = 7;
+  s.zones = [
+    { id: 1, dimension: "overworld", kind: "protect", a: anchor, b: anchor },
+  ];
+  store.writeRoom(s);
+  expect(next()).toBeUndefined();
+  s.zones = [];
+  store.writeRoom(s);
+  x = 22;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 44.5 } });
+  wheat = 17;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
+  wheat = 2;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 44.5 } });
+  x = 42;
+  seen = true;
+  expect(next()?.op).toMatchObject({ kind: "dig", position: { x: 44, y: 70 } });
+  food = 20;
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 20.5 },
+  });
+});
+
+it("searches beyond completed work for armour before making a spare wooden shovel", () => {
+  const { store, world, agent, state } = setup();
+  const observed = {
+    ...view,
+    perception: { ...view.perception, blocks: [], entities: [] },
+    self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+  } as unknown as PlayerBodyObservation;
+  const s = state();
+  s.landmarks = { home: origin };
+  store.writeRoom(s);
+  const stock = {
+    bread: 4,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    stone_axe: 1,
+    stick: 4,
+    torch: 8,
+    oak_planks: 2,
+  };
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x: 17 },
+      stock,
+    }),
+    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+    safeApproach: () => true,
+    recipe: survey.recipe.bind(survey),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(observed, () => false);
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 32.5 } });
+  Object.assign(stock, { raw_iron: 5, iron_ingot: 3, shield: 1 });
+  const furnace = { ...origin, x: 18 };
+  const batch = new ControlRoom(
+    store,
+    {
+      ...w,
+      ironSites: () => [furnace],
+      block: (p) => (key(p) === key(furnace) ? "furnace" : w.block(p)),
+    },
+    agent,
+  ).provision(observed, () => false);
+  expect(batch?.op).toMatchObject({ kind: "open_window" });
+});
+
+it.each([true, false])(
+  "finishes a split smelt before preparing a shield or mining again (shield=%s)",
+  (shield) => {
+    const { store, world, agent } = setup();
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const ore = { ...origin, x: 13 };
+    const table = { ...origin, z: 12 };
+    const stock = {
+      bread: 4,
+      torch: 8,
+      iron_pickaxe: 1,
+      iron_sword: 1,
+      stone_axe: 1,
+      stick: 6,
+      oak_planks: 4,
+      raw_iron: 5,
+      iron_ingot: 3,
+      ...(shield ? { shield: 1 } : {}),
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock }),
+        block: (p) =>
+          key(p) === key(target)
+            ? "furnace"
+            : key(p) === key(ore)
+              ? "iron_ore"
+              : key(p) === key(table)
+                ? "crafting_table"
+                : "air",
+        safeApproach: () => true,
+        recipe: survey.recipe.bind(survey),
+        ironSites: () => [ore, target],
+      },
+      agent,
+    );
+    const observed = {
+      ...view,
+      perception: { ...view.perception, blocks: [], entities: [] },
+      self: {
+        ...view.self,
+        equipment: shield ? { "off-hand": { name: "shield" } } : {},
+      },
+    } as unknown as PlayerBodyObservation;
+    expect(room.provision(observed, () => false)).toMatchObject({
+      op: { kind: "open_window" },
+      input: { ore: "raw_iron", count: 5, fuel: "oak_planks", units: 4 },
+    });
+  },
+);
+
+it.each([
+  { x: 5, y: 0, safe: true, pickup: true },
+  { x: 17, y: -6, safe: true, pickup: false },
+  { x: 12, y: 0, safe: true, pickup: false },
+  { x: 3, y: -3, safe: true, pickup: false },
+  { x: 4, y: 0, safe: false, pickup: false },
+])(
+  "keeps mining unless a spare stick is on a short safe detour ($x, $y, $safe)",
+  ({ x, y, safe, pickup }) => {
+    const { store, world, agent } = setup();
+    const stock = {
+      iron_pickaxe: 1,
+      iron_sword: 1,
+      bread: 4,
+      raw_iron: 1,
+      torch: 5,
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock }),
+        block: (p) => (key(p) === key(target) ? "iron_ore" : "air"),
+        ironSites: () => [target],
+        safeApproach: (p) => key(p) === key(target) || safe,
+      },
+      agent,
+    );
+    const position = { ...origin, x, y: origin.y + y, dimension: "overworld" };
+    const observed = {
+      ...view,
+      self: { ...view.self, equipment: { hand: { name: "iron_pickaxe" } } },
+      perception: {
+        ...view.perception,
+        entities: [],
+        blocks: [],
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 17,
+              position,
+              distance: Math.hypot(x, y),
+              droppedItem: { name: "stick", count: 2 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    expect(room.provision(observed, () => false)?.op).toMatchObject(
+      pickup
+        ? { kind: "collect_item", entityId: 17 }
+        : { kind: "dig", position: target },
+    );
+  },
+);

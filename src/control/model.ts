@@ -214,6 +214,16 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  extraChests: z
+    .array(
+      z.strictObject({
+        dimension: z.string(),
+        anchor: position,
+        position,
+      }),
+    )
+    .max(12)
+    .optional(),
   garden: z
     .strictObject({
       dimension: z.string(),
@@ -221,6 +231,7 @@ export const roomSchema = z.strictObject({
       plots: z.array(position).min(4).max(24),
     })
     .optional(),
+  prospect: z.array(position).max(18).default([]),
   repairs: z
     .array(
       z.strictObject({
@@ -228,7 +239,7 @@ export const roomSchema = z.strictObject({
         item: itemName,
         at: z.number(),
         dimension: z.string(),
-        evidence: z.enum(["blast", "breach"]),
+        evidence: z.enum(["blast", "breach", "yard"]),
       }),
     )
     .max(128)

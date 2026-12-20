@@ -96,7 +96,18 @@ export function initiative(
     v.self.sleeping ||
     v.self.inWater ||
     v.self.mountedEntityId !== null ||
-    !v.self.health
+    !v.self.health ||
+    v.self.health < 12
+  )
+    return null;
+  // The supply planner already reserves the evening for shelter. Do
+  // not start a competing excursion when that planner yields at dusk.
+  const tick = v.time.timeOfDay;
+  if (
+    ["minecraft:overworld", "overworld"].includes(v.dimension) &&
+    tick != null &&
+    tick >= 10500 &&
+    tick <= 23458
   )
     return null;
   if (previous)

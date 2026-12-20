@@ -20,6 +20,7 @@ export class Prospect {
     c: Context,
     store: Point | undefined,
     reject: (p: Point) => boolean,
+    recent: Point[] = [],
   ): Walk | undefined {
     if (
       !w.safeApproach ||
@@ -58,28 +59,50 @@ export class Prospect {
       returning,
     });
     if (this.visits.length < 3 && c.tick < 11000 && c.food >= 14) {
-      for (let i = 0; i < 12; i++) {
-        const angle = ((this.turn + i) * Math.PI) / 6;
-        const radius = this.visits.length === 1 ? 32 : 20;
-        const x = Math.floor(home.x + Math.cos(angle) * radius),
-          z = Math.floor(home.z + Math.sin(angle) * radius);
-        const p = landing(
-          w,
-          c.position,
-          x,
-          z,
-          home.y,
-          (q) => reject(q) || this.visits.some((v) => distance(q, v) < 15),
-          reject,
-        );
-        if (p) return plan(p, false);
+      // Sample the outer ring after a dry trip. Remember dispatched
+      // ground positions across restarts, never the location of unseen ore.
+      // Finishing a repair can already put us on the first ring.
+      // Continue out from that side rather than crossing the base again.
+      const outward = !this.visits.length && distance(c.position, home) >= 14;
+      const bearing = outward
+        ? Math.round(
+            (Math.atan2(c.position.z - home.z, c.position.x - home.x) * 6) /
+              Math.PI,
+          )
+        : this.turn;
+      for (const radius of outward
+        ? [32, 44, 20]
+        : this.visits.length === 1
+          ? recent.length > 3
+            ? [48, 32]
+            : [32, 44]
+          : [20, 30]) {
+        for (let i = 0; i < 12; i++) {
+          const angle = ((bearing + i) * Math.PI) / 6;
+
+          const x = Math.floor(home.x + Math.cos(angle) * radius),
+            z = Math.floor(home.z + Math.sin(angle) * radius);
+          const p = landing(
+            w,
+            c.position,
+            x,
+            z,
+            home.y,
+            (q) =>
+              reject(q) ||
+              this.visits.some((v) => distance(q, v) < 15) ||
+              recent.slice(-9).some((v) => distance(q, v) < 11),
+            reject,
+          );
+          if (p) return plan(p, false);
+        }
       }
     }
     if (
       this.visits.length &&
       distance(c.position, home) > 5 &&
       !reject(home) &&
-      w.safeApproach(home)
+      w.safeApproach(home, "supply")
     )
       return plan(home, true);
     if (distance(c.position, home) <= 5 && this.visits.length) this.pause();
@@ -89,11 +112,13 @@ export class Prospect {
     this.next = Date.now() + 180000;
     this.home = undefined;
   }
-  dispatched(a: Walk) {
+  dispatched(a: Walk, recent: Point[] = []) {
     if (a.returning) this.pause();
     else {
       this.visits.push(a.survey);
-      this.turn = (this.turn + 2) % 12;
+      recent.push(a.survey);
+      if (recent.length > 18) recent.shift();
+      this.turn = (this.turn + (this.visits.length === 1 ? 1 : 2)) % 12;
     }
   }
 }
@@ -109,7 +134,7 @@ function landing(
   reject: (p: Point) => boolean,
   blocked: (p: Point) => boolean,
 ) {
-  for (let dy = 5; dy >= -5; dy--) {
+  for (let dy = 6; dy >= -8; dy--) {
     const y = Math.floor(elevation) + dy;
     const p = { x, y, z };
     if (

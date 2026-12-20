@@ -6,7 +6,7 @@ import {
 import { nearLoss } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
 import { recordBlast } from "./repair.js";
-import { Provisioner, type SupplyTrace } from "./provision.js";
+import { Provisioner, quickPickup, type SupplyTrace } from "./provision.js";
 import { Stores } from "./storage.js";
 import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
@@ -116,6 +116,15 @@ export class ControlRoom {
   }
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
+  }
+  quickPickup(from: Point, p: Point) {
+    return quickPickup(this.world, from, p);
+  }
+  observedEmpty(p: Point, dimension: string) {
+    return this.stores.observedEmpty(p, dimension);
+  }
+  noteInspection(p: Point, view: PlayerBodyObservation) {
+    if (view.window) this.stores.noteInspection(p, view.dimension, view.window);
   }
   provision(view: PlayerBodyObservation, unsafe: (p: Point) => boolean) {
     if (

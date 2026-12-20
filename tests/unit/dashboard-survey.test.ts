@@ -136,3 +136,78 @@ it("records the head of a slept-in bed separately from a witnessed respawn and r
     respawn: { x: 5, y: 62, z: 7 },
   });
 });
+
+it("leaves a covered cellar without ignoring an exposed section or another shooter", () => {
+  const shooter = (x: number, z: number) => ({
+    name: "pillager",
+    type: "hostile",
+    height: 1.95,
+    position: new Vec3(x, 62, z),
+  });
+  const position = new Vec3(0.5, 65, 0.5);
+  const entities = [shooter(-8, 0), shooter(-8, 1)];
+  let gap = false;
+  const s = new Survey(
+    () =>
+      ({
+        registry: { entitiesByName: {} },
+        entity: { position },
+        entities,
+        world: {
+          raycast: (src: Vec3, dir: Vec3, len: number) =>
+            gap && Math.abs(src.x + dir.x * len - 4.5) < 0.3 ? null : {},
+        },
+      }) as unknown as Bot,
+    "test",
+  );
+  const safe = new Vec3(24, 65, 0);
+  expect(s.safeApproach(safe)).toBe(true);
+  expect(s.safeApproach(new Vec3(5, 63, 0), "supply")).toBe(true);
+  expect(s.safeApproach(new Vec3(4, 65, 0), "supply")).toBe(true);
+  expect(s.safeApproach(new Vec3(-24, 65, 0))).toBe(false);
+  expect(s.safeApproach(new Vec3(24, 62, 0))).toBe(false);
+  gap = true;
+  expect(s.safeApproach(safe)).toBe(false);
+  gap = false;
+  entities.push(shooter(16, 0));
+  expect(s.safeApproach(safe)).toBe(false);
+});
+
+it("filters the rock mass before truncating visible natural stone candidates", () => {
+  const site = new Vec3(17, 70, 1);
+  let visible = true;
+  let top = "grass_block";
+  const blockAt = (p: Vec3) => ({
+    position: p,
+    name: p.y === 71 ? top : p.y < 70 || p.equals(site) ? "stone" : "air",
+  });
+  const candidates = [
+    ...Array.from(
+      { length: 330 },
+      (_, i) => new Vec3(i % 15, 66, Math.floor(i / 15)),
+    ),
+    site,
+  ];
+  const s = new Survey(
+    () =>
+      ({
+        entity: { position: new Vec3(0, 70, 0) },
+        blockAt,
+        canSeeBlock: () => visible,
+        findBlocks: ({
+          matching,
+          count,
+        }: {
+          matching: (b: ReturnType<typeof blockAt>) => boolean;
+          count: number;
+        }) => candidates.filter((p) => matching(blockAt(p))).slice(0, count),
+      }) as unknown as Bot,
+    "test",
+  );
+  expect(s.exposedStone()).toEqual([{ x: 17, y: 70, z: 1 }]);
+  visible = false;
+  expect(s.exposedStone()).toEqual([]);
+  visible = true;
+  top = "birch_planks";
+  expect(s.exposedStone()).toEqual([]);
+});

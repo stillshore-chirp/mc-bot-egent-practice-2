@@ -1536,7 +1536,8 @@ export class CompanionRuntime {
       !room.provisionDue ||
       this.#runnablePendingOwnerRequest() ||
       this.#waterRecoveryTrigger ||
-      (observation.self.food !== null &&
+      (!observation.self.inWater &&
+        observation.self.food !== null &&
         observation.self.food < 20 &&
         observation.self.inventory.some((i) => this.#isRoutineFood(i.name)))
     )
@@ -1765,6 +1766,11 @@ export class CompanionRuntime {
           hazards,
           (p) => !this.#room?.excludes(p, v.dimension),
           this.#failedExits,
+          chase &&
+            !freshLife &&
+            ["overworld", "minecraft:overworld"].includes(v.dimension)
+            ? this.#room?.landmarks?.home
+            : undefined,
         );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -2205,10 +2211,12 @@ export class CompanionRuntime {
               entity.droppedItem.name !== "rotten_flesh" &&
               !this.#avoidPickup(entity, observation.dimension) &&
               Number.isFinite(entity.distance) &&
-              entity.distance <=
-                (this.#room
-                  ? Math.min(8, automaticPickupRange)
-                  : automaticPickupRange),
+              entity.distance <= automaticPickupRange &&
+              (!this.#room ||
+                this.#room.quickPickup(
+                  observation.self.position,
+                  entity.position,
+                )),
           )
           .sort((left, right) => left.distance - right.distance)
           .find((entity) => {
@@ -3329,6 +3337,7 @@ export class CompanionRuntime {
   }> {
     let observation = initialObservation;
     const withdrawn: T[] = [];
+    let inspection: PlayerBodyObservation | undefined;
     let confirmed = true;
     let cleanupConfirmed = true;
     const targetBlock = block;
@@ -3415,6 +3424,7 @@ export class CompanionRuntime {
         confirmed = false;
       } else {
         observation = opened.observation;
+        inspection = observation;
         while (
           withdrawn.length < limit &&
           this.#isCurrent(generation) &&
@@ -3463,6 +3473,15 @@ export class CompanionRuntime {
       } else {
         observation = closed.observation;
       }
+    }
+    if (
+      confirmed &&
+      cleanupConfirmed &&
+      inspection &&
+      this.#isCurrent(generation) &&
+      observation.dimension === inspection.dimension
+    ) {
+      this.#room?.noteInspection(block.position, inspection);
     }
     return { observation, withdrawn, confirmed, cleanupConfirmed };
   }
@@ -3668,8 +3687,15 @@ export class CompanionRuntime {
               if (!(await equipInventoryUpgrades())) break;
               continue;
             }
+            // A passive gear sweep can immediately follow a supply check.
+            // Explicit requests still inspect the contents afresh.
             const block = visibleEquipmentChests(observation).find(
               (candidate) =>
+                (explicit ||
+                  !this.#room?.observedEmpty(
+                    candidate.position,
+                    observation.dimension,
+                  )) &&
                 !this.#equipmentChestSuppressed.has(
                   equipmentChestFingerprint(observation.dimension, candidate),
                 ),
@@ -3710,6 +3736,14 @@ export class CompanionRuntime {
 
               const candidate = sweepChestCandidates.find((sweepCandidate) => {
                 if (sweepCandidate.position.dimension !== observation.dimension)
+                  return false;
+                if (
+                  !explicit &&
+                  this.#room?.observedEmpty(
+                    sweepCandidate.position,
+                    observation.dimension,
+                  )
+                )
                   return false;
                 const key = equipmentChestFingerprint(
                   observation.dimension,
@@ -3868,6 +3902,11 @@ export class CompanionRuntime {
             equipmentUpkeepStepLimit &&
           !visibleEquipmentChests(observation).some(
             (block) =>
+              (explicit ||
+                !this.#room?.observedEmpty(
+                  block.position,
+                  observation.dimension,
+                )) &&
               !this.#equipmentChestSuppressed.has(
                 equipmentChestFingerprint(observation.dimension, block),
               ),

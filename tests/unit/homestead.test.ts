@@ -1,15 +1,16 @@
 import { EventEmitter } from "node:events";
+import minecraftData from "minecraft-data";
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { afterEach, expect, it, vi } from "vitest";
 import { ControlRoom } from "../../src/control/room.js";
 import { position, roomSchema, type Stock } from "../../src/control/model.js";
 import { designGarden } from "../../src/control/garden.js";
-import { findBreach } from "../../src/control/repair.js";
+import { canPatch, findBreach, surveyYard } from "../../src/control/repair.js";
 import { offset } from "../../src/control/homestead.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { CompanionAgent } from "../../src/player/agent.js";
-import { key, type Point } from "../../src/minecraft/survey.js";
+import { key, Survey, type Point } from "../../src/minecraft/survey.js";
 import { watchBlasts, type Blast } from "../../src/minecraft/blast-observer.js";
 import type {
   PlayerBodyObservation,
@@ -490,3 +491,333 @@ it("moves onto a solid edge to mend a distant pit and never aims a walk at the v
     item: "dirt",
   });
 });
+it("recognises old craters and missing boundary spans without a blast, ignoring flat gates, cliffs and crops", () => {
+  const { state, w, c, put } = fixture();
+  for (let x = -13; x <= 13; x++)
+    for (let z = -8; z <= 8; z++) {
+      for (let y = -5; y < 0; y++)
+        put(offset(origin, x, y, z), y === -1 ? "grass_block" : "dirt");
+    }
+  for (const x of [-10, -9, -8, -6, -5, 0, 1, 2, 8, 9, 10])
+    put(offset(origin, x, 0, 5), "cobblestone_wall");
+  for (let x = 3; x <= 7; x++)
+    for (let z = 4; z <= 6; z++)
+      for (let d = 1; d <= (x === 5 ? 4 : 2); d++)
+        put(offset(origin, x, -d, z), "air");
+  for (const x of [-11, -7, -3, 1]) {
+    for (let z = -5; z <= -2; z++)
+      for (let d = 1; d <= 3; d++) put(offset(origin, x, -d, z), "air");
+  }
+  put(offset(origin, -11, -2, -4), "water");
+  put(offset(origin, -7, -1, -6), "farmland");
+  state.zones.push({
+    id: 1,
+    dimension: c.dimension,
+    kind: "protect",
+    a: offset(origin, -3, -3, -3),
+    b: offset(origin, -3, 1, -3),
+  });
+  for (let x = 11; x <= 13; x++)
+    for (let z = -3; z <= 3; z++) put(offset(origin, x, -1, z), "air");
+  expect(surveyYard(state, w, c)).toBeGreaterThanOrEqual(41);
+  expect(
+    state.repairs.filter((r) => r.item === "cobblestone_wall"),
+  ).toHaveLength(5);
+  expect(state.repairs.some((r) => r.position.x < 0 || r.position.x > 10)).toBe(
+    false,
+  );
+  expect(surveyYard(state, w, c)).toBe(0);
+  const post = state.repairs.find((r) => r.item === "cobblestone_wall");
+  if (!post) throw Error("Missing post");
+  expect(canPatch(state, w, c, post)).toBe(false);
+  for (const r of state.repairs) if (r.item === "dirt") put(r.position, "dirt");
+  expect(canPatch(state, w, c, post)).toBe(true);
+  put(offset(origin, 6, 0, 5), "oak_fence_gate");
+  expect(canPatch(state, w, c, post)).toBe(false);
+});
+
+it("collects missing dirt from a lower terrace without digging a flat lawn or protected land", () => {
+  const { state, put, c, stock, store, open } = fixture();
+  delete stock.dirt;
+  for (let x = 9; x <= 16; x++)
+    for (let z = -3; z <= 3; z++) {
+      put(offset(origin, x, -5, z), "grass_block");
+      if (x > 11) put(offset(origin, x, -4, z), "dirt");
+    }
+  state.repairs = [
+    {
+      evidence: "yard",
+      position: floor,
+      dimension: c.dimension,
+      item: "dirt",
+      at: Date.now(),
+    },
+  ];
+  store.writeRoom(state);
+  const step = open().provision(view, () => false);
+  expect(step?.op).toMatchObject({ kind: "move_to", position: { x: 12.5 } });
+  c.position = offset(origin, 10, -4, 0);
+  expect(open().provision(view, () => false)?.op).toMatchObject({
+    kind: "dig",
+    position: { x: 12, y: 60 },
+  });
+  state.zones.push({
+    kind: "protect",
+    dimension: c.dimension,
+    id: 1,
+    a: offset(origin, 11, -6, -6),
+    b: offset(origin, 17, 0, 6),
+  });
+  store.writeRoom(state);
+  expect(open().provision(view, () => false)?.op?.kind).not.toBe("dig");
+});
+
+it("resumes from shallow water only via safe dry land with headroom", () => {
+  const { put, open, c, store, state } = fixture();
+  for (let x = 0; x < 3; x++) {
+    put(offset(origin, x, 0), "water");
+    put(offset(origin, x, -1), "dirt");
+  }
+  const land = offset(origin, 3, 0);
+  put(land, "grass_block");
+  const step = (oxygen = 20) =>
+    open().provision(
+      { ...view, self: { ...view.self, inWater: true, oxygen } },
+      () => false,
+    );
+  expect(step()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 3.5, y: 65 },
+  });
+  expect(step(3)).toBeUndefined();
+  put(offset(origin, 1, -1), "water");
+  expect(step()).toBeUndefined();
+  put(offset(origin, 1, -1), "dirt");
+  state.zones.push({
+    kind: "protect",
+    dimension: c.dimension,
+    id: 1,
+    a: land,
+    b: land,
+  });
+  store.writeRoom(state);
+  expect(step()).toBeUndefined();
+});
+
+it("works on the nearest crater first and changes site after a failed approach", async () => {
+  vi.useFakeTimers();
+  const { put, open, store, state, c } = fixture();
+  const close = offset(origin, 6, -1),
+    far = offset(origin, 18, -4);
+  for (const p of [close, far]) {
+    put(offset(p, 0, -1), "stone");
+    put(offset(p, -1, 0), "grass_block");
+    state.repairs.push({
+      evidence: "yard",
+      dimension: c.dimension,
+      position: p,
+      item: "dirt",
+      at: Date.now(),
+    });
+  }
+  store.writeRoom(state);
+  const room = open(),
+    next = () => room.provision(view, () => false);
+  const first = next();
+  expect(first).toMatchObject({
+    repair: { position: close },
+    op: { kind: "move_to" },
+  });
+  if (!first) throw Error();
+  await room.supply(
+    first,
+    async () => null,
+    () => true,
+  );
+  vi.advanceTimersByTime(1000);
+  expect(next()).toMatchObject({ repair: { position: far } });
+  vi.advanceTimersByTime(91000);
+  expect(next()).toMatchObject({ repair: { position: close } });
+});
+
+it("returns to a base workbench after quarrying instead of leaving for another tree", () => {
+  const { state, stock, c, put, store, w } = fixture();
+  const bench = offset(origin, 0, 0, 3);
+  const tree = offset(origin, 0, 0, 22);
+  const wallSite = offset(origin, 5, 0, 4);
+  state.repairs = [
+    {
+      dimension: c.dimension,
+      position: wallSite,
+      item: "cobblestone_wall",
+      at: Date.now() - 20000,
+      evidence: "blast",
+    },
+  ];
+  store.writeRoom(state);
+  c.position = offset(origin, 6, 0, 15);
+  put(bench, "crafting_table");
+  put(offset(wallSite, 0, -1), "grass_block");
+  put(tree, "oak_log");
+  put(offset(tree, 0, -1), "dirt");
+  put(offset(tree), "oak_leaves");
+  delete stock.birch_planks;
+  Object.assign(stock, {
+    cobblestone: 6,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    bread: 4,
+    stick: 2,
+    torch: 8,
+  });
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  let blocked = false;
+  const next = () =>
+    new ControlRoom(
+      store,
+      {
+        ...w,
+        trees: () => [tree],
+        safeApproach: (p) => !blocked || key(bench) !== key(p),
+        recipe: survey.recipe.bind(survey),
+      },
+      { consult: vi.fn(), status: vi.fn() },
+    ).provision(view, () => false)?.op;
+  const toBench = { kind: "move_to", position: { x: 0.5, z: 3.5 } };
+  expect(next()).toMatchObject(toBench);
+  blocked = true;
+  expect(next()).not.toMatchObject(toBench);
+  blocked = false;
+  put(bench, "air");
+  expect(next()).not.toMatchObject(toBench);
+  c.position = offset(bench, 2, 0);
+  put(bench, "crafting_table");
+  expect(next()).toMatchObject({ kind: "craft", item: "cobblestone_wall" });
+});
+
+it("can regain higher ground without walking straight to a rejected repair site", () => {
+  const { state, store, stock, c, w, put, open } = fixture();
+  c.position = { x: 2, y: 58, z: 27 };
+  const dst = { ...floor };
+  state.repairs = [
+    {
+      dimension: "overworld",
+      position: dst,
+      at: Date.now() - 40000,
+      evidence: "blast",
+      item: "dirt",
+    },
+  ];
+  store.writeRoom(state);
+  stock.bread = 4;
+  for (let z = 4; z <= 20; z++) put({ x: 2, y: 63, z }, "grass_block");
+  let safe = true;
+  const route = (p: Point) => safe && p.z >= 4;
+  const observe = () => {
+    Object.assign(w, { safeApproach: route });
+    return open().provision(view, () => false);
+  };
+  const choice = observe();
+  expect(choice?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 2.5, y: 64, z: 5.5 },
+  });
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
+  safe = false;
+  expect(observe()?.op?.kind).not.toBe("move_to");
+  safe = true;
+  state.locks = ["move_to"];
+  store.writeRoom(state);
+  expect(observe()?.op?.kind).not.toBe("move_to");
+});
+
+it.each(["torch", "iron_boots", "none", "ongoing", "blast"])(
+  "continues supplying %s while a large yard still needs repair, and resumes work",
+  async (supply) => {
+    const { state, put, store, stock, c, w } = fixture();
+    Object.assign(stock, {
+      dirt: 64,
+      wooden_axe: 1,
+      wooden_hoe: 1,
+      wooden_shovel: 1,
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      bread: 4,
+      torch: 4,
+      stick: 1,
+      ...(["torch", "blast"].includes(supply) ? { charcoal: 1 } : {}),
+      ...(supply === "ongoing" ? { charcoal: 20, stick: 20 } : {}),
+      ...(supply === "iron_boots" ? { iron_ingot: 4 } : {}),
+    });
+    c.rain = true;
+    put(offset(origin, 0, 0, 2), "crafting_table");
+    for (let x = -8; x < 8; x++)
+      for (let z = -4; z < 4; z++) {
+        const p = offset(origin, x, -1, z);
+        state.repairs.push({
+          evidence: "yard",
+          item: "dirt",
+          dimension: c.dimension,
+          position: p,
+          at: Date.now(),
+        });
+        put(offset(p, 0, -1), "dirt");
+      }
+    if (supply === "blast") {
+      const fresh = state.repairs[0];
+      if (!fresh) throw Error();
+      fresh.evidence = "blast";
+    }
+    store.writeRoom(state);
+    const registry = minecraftData("1.21.11");
+    const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+    const room = new ControlRoom(
+      store,
+      { ...w, recipe: survey.recipe.bind(survey) },
+      { consult: vi.fn(), status: vi.fn() },
+    );
+    const performed: string[] = [];
+    for (let i = 0; i < (supply === "ongoing" ? 33 : 16); i++) {
+      const action = room.provision(view, () => false);
+      if (!action) throw Error("unexpected wait");
+      await room.supply(
+        action,
+        async (op) => {
+          if (op.kind === "place") {
+            put(op.position, op.item);
+            stock.dirt = (stock.dirt ?? 0) - 1;
+            performed.push(op.item);
+          } else if (op.kind === "craft") {
+            stock[op.item] = (stock[op.item] ?? 0) + op.count;
+            if (op.item === "torch") {
+              stock.charcoal = (stock.charcoal ?? 0) - 1;
+              stock.stick = (stock.stick ?? 0) - 1;
+              // Continuous demand, e.g. another player taking each batch.
+              if (supply === "ongoing") stock.torch = 4;
+            }
+            if (op.item === "iron_boots") delete stock.iron_ingot;
+            performed.push(op.item);
+          } else performed.push(op.kind);
+          return view;
+        },
+        () => true,
+      );
+    }
+    expect(performed[0]).toBe("dirt");
+    if (supply === "ongoing") {
+      expect(performed.slice(12, 32)).toEqual(
+        Array.from({ length: 20 }, () => "torch"),
+      );
+      expect(performed[32]).toBe("dirt");
+    } else if (supply === "torch" || supply === "iron_boots") {
+      expect(performed).toContain(supply);
+      expect(performed.slice(performed.indexOf(supply) + 1)).toContain("dirt");
+    } else expect(performed.every((n) => n === "dirt")).toBe(true);
+    expect(roomSchema.parse(store.readRoom()).repairs.length).toBeGreaterThan(
+      100,
+    );
+  },
+);

@@ -63,10 +63,12 @@ export class Stores {
   private dimension = "";
   private locations: Stockroom[] = [];
   private searchAfter = 0;
+  private expandAfter = 0;
   private known = new Map<
     string,
     { stock: Stock; space: Stock; expires: number }
   >();
+  private visits = new Map<string, { signature: string; delay: number }>();
   private blocked = new Map<string, number>();
   private accessible: Stockroom[] = [];
   private setup = "";
@@ -84,6 +86,7 @@ export class Stores {
       this.setup = setup;
       this.searchAfter = 0;
       this.known.clear();
+      this.visits.clear();
       this.blocked.clear();
     }
     if (now >= this.searchAfter) {
@@ -94,6 +97,25 @@ export class Stores {
       this.locations = configured.length
         ? configured
         : (w.baseChests?.() ?? []).map((position) => ({ position }));
+      for (const box of s.extraChests ?? []) {
+        if (
+          box.dimension !== c.dimension ||
+          (configured.length &&
+            !configured.some((q) => key(q.position) === key(box.anchor))) ||
+          this.locations.some((q) => key(q.position) === key(box.position)) ||
+          w.block(box.position) !== "chest"
+        )
+          continue;
+        this.locations.push({ position: box.position });
+      }
+      const present = new Set(
+        this.locations.map((store) => key(store.position)),
+      );
+      for (const k of this.visits.keys())
+        if (!present.has(k)) {
+          this.visits.delete(k);
+          this.known.delete(k);
+        }
       for (const [k, v] of this.known)
         if (v.expires <= now) this.known.delete(k);
       for (const [k, v] of this.blocked) if (v <= now) this.blocked.delete(k);
@@ -134,12 +156,111 @@ export class Stores {
     const entry = this.known.get(key(p));
     return entry && entry.expires > Date.now() ? entry.stock : undefined;
   }
+  observedEmpty(p: Point, dimension: string) {
+    const stock = this.dimension === dimension ? this.read(p) : undefined;
+    return stock !== undefined && Object.keys(stock).length === 0;
+  }
+  private remember(k: string, win: BodyWindowSnapshot, passive: boolean) {
+    const stock = contents(win);
+    const space = Object.fromEntries(
+      Object.keys(stoneReserve).map((name) => [name, capacity(win, name)]),
+    );
+    // Only repeated passive reads of the same inventory back off.
+    // A transfer or changed contents restores the short refresh window.
+    const signature = JSON.stringify(
+      Object.entries(stock).sort(([a], [b]) => a.localeCompare(b)),
+    );
+    const last = this.visits.get(k);
+    const delay =
+      passive && last?.signature === signature
+        ? Math.min(1800000, last.delay * 4)
+        : 120000;
+    this.visits.set(k, { signature, delay });
+    this.known.set(k, { stock, space, expires: Date.now() + delay });
+    return stock;
+  }
+  noteInspection(p: Point, dimension: string, win: BodyWindowSnapshot) {
+    if (
+      dimension !== this.dimension ||
+      !isChestEquipmentWindow(win) ||
+      !this.locations.some((l) => key(l.position) === key(p))
+    )
+      return;
+    const k = key(p);
+    if (win.slots.slice(0, win.inventoryStart).some(Boolean)) {
+      // An equipment transfer may have changed this window. Let the
+      // stock planner count it afresh, especially if it used to be empty.
+      if (this.observedEmpty(p, dimension)) this.known.delete(k);
+      return;
+    }
+    this.remember(k, win, true);
+  }
   base() {
     return this.accessible.find((x) => this.read(x.position))?.position;
   }
   inspect(c: Context) {
     const next = this.accessible.find((x) => !this.read(x.position));
     if (next) return this.trip(c, next);
+  }
+  // An inaccessible, unchecked or stale chest is not a full chest.
+  // Include a partially filled stack in the available space before building.
+  shortage(s: RoomState, w: World, c: Context, free: Stock) {
+    const home = s.landmarks?.home ?? s.landmarks?.bed;
+    if (
+      !home ||
+      this.dimension !== c.dimension ||
+      Date.now() < this.expandAfter ||
+      distance(home, c.position) > 16 ||
+      s.locks.some((k) => k === "place" || k === "open_window") ||
+      (s.extraChests?.length ?? 0) >= 12 ||
+      !Object.entries(stoneReserve).some(([id, n]) => (free[id] ?? 0) > n) ||
+      this.unload(c, free)
+    )
+      return;
+    const nearby = this.locations.filter(
+      (q) => distance(q.position, home) <= 16,
+    );
+    if (
+      nearby.some(
+        (q) =>
+          !this.accessible.includes(q) ||
+          !this.read(q.position) ||
+          distance(c.position, q.position) > 16 ||
+          !["chest", "barrel"].includes(w.block(q.position) ?? ""),
+      )
+    )
+      return;
+    if (
+      !nearby.length &&
+      (!w.baseChests ||
+        this.locations.length ||
+        s.zones.some((z) => z.kind === "supply" && z.dimension === c.dimension))
+    )
+      return;
+    return (
+      nearby.find((q) => q.zone !== undefined)?.position ??
+      nearby[0]?.position ??
+      home
+    );
+  }
+  placed(
+    s: RoomState,
+    c: Context,
+    anchor: Point,
+    p: Point,
+    confirmed: boolean,
+  ) {
+    this.searchAfter = 0;
+    this.expandAfter = Date.now() + 120000;
+    if (!confirmed) return;
+    this.known.delete(key(p));
+    this.blocked.delete(key(p));
+    s.extraChests = [
+      { position: p, anchor, dimension: c.dimension },
+      ...(s.extraChests ?? []).filter(
+        (q) => q.dimension !== c.dimension || key(q.position) !== key(p),
+      ),
+    ].slice(0, 12);
   }
   unload(c: Context, surplus: Stock) {
     for (const storage of this.accessible) {
@@ -213,11 +334,7 @@ export class Stores {
         return false;
       }
       const update = (win: BodyWindowSnapshot) => {
-        const stock = contents(win);
-        const space = Object.fromEntries(
-          Object.keys(stoneReserve).map((name) => [name, capacity(win, name)]),
-        );
-        this.known.set(k, { stock, space, expires: Date.now() + 120000 });
+        const stock = this.remember(k, win, !take && !deposit);
         if (zone !== undefined)
           s.chests = [
             { zone, at: Date.now(), stock },

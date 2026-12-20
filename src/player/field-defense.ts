@@ -134,6 +134,7 @@ export function escapeRoute(
   hazards: readonly { x: number; z: number }[],
   allowed: (p: { x: number; y: number; z: number }) => boolean,
   avoid: readonly { x: number; z: number }[] = [],
+  home?: { x: number; z: number },
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -157,6 +158,16 @@ export function escapeRoute(
     );
   let best = -Infinity;
   let result: PlayerOperation | undefined;
+  // A succession of locally optimal exits can lead ever farther into the
+  // wilderness. Keep the original exit as a fallback even during a chase.
+  const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
+  let returnExit: PlayerOperation | undefined;
+  let returnScore = -Infinity;
+  const exit = (x: number, y: number, z: number): PlayerOperation => ({
+    kind: "move_to",
+    position: { x: x + 0.5, y, z: z + 0.5 },
+    range: 0.5,
+  });
   for (const n of nodes) {
     if (n.steps >= 7) continue;
     for (const [dx, dz] of [
@@ -204,17 +215,27 @@ export function escapeRoute(
         const score = gap - risk - 0.08 * n.steps;
         if (score > best) {
           best = score;
-          result = {
-            kind: "move_to",
-            position: { x: x + 0.5, y, z: z + 0.5 },
-            range: 0.5,
-          };
+          result = exit(x, y, z);
+        }
+        if (
+          home &&
+          distance > 12 &&
+          gap >= Math.max(9, start + 1) &&
+          risk <= 0.6
+        ) {
+          const gain =
+            distance - Math.hypot(home.x - x - 0.5, home.z - z - 0.5);
+          const value = gain + score * 0.3;
+          if (gain >= -0.5 && value > returnScore) {
+            returnScore = value;
+            returnExit = exit(x, y, z);
+          }
         }
         break;
       }
     }
   }
-  return result;
+  return returnExit ?? result;
 }
 
 // A queued job (e.g. waiting for wheat) has no active fieldwork guard.

@@ -5,6 +5,7 @@ import { Vec3 } from "vec3";
 
 interface Search {
   point?: Vec3;
+  elevation?: { min: number; max: number };
   maxDistance: number;
   count: number;
   matchesName: (name: string) => boolean;
@@ -49,7 +50,11 @@ export function findBlocksByName(bot: Bot, search: Search): Vec3[] {
       maxDistance,
       count,
       matching: (block) =>
-        matchesName(block.name) && (matchesBlock?.(block) ?? true),
+        (!search.elevation ||
+          (block.position.y >= search.elevation.min &&
+            block.position.y <= search.elevation.max)) &&
+        matchesName(block.name) &&
+        (matchesBlock?.(block) ?? true),
     });
   const { world, registry } = bot as Partial<Bot>;
   const game = bot.game as { minY?: number; height?: number } | undefined;
@@ -92,6 +97,11 @@ export function findBlocksByName(bot: Bot, search: Search): Vec3[] {
     for (local.x = 0; local.x < 16; local.x++) {
       const x = baseX + local.x;
       for (local.y = y0; local.y < y0 + 16; local.y++) {
+        if (
+          search.elevation &&
+          (local.y < search.elevation.min || local.y > search.elevation.max)
+        )
+          continue;
         const xy = (x - point.x) ** 2 + (local.y - point.y) ** 2;
         if (xy > radiusSquared) continue;
         for (local.z = 0; local.z < 16; local.z++) {
