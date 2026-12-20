@@ -1838,7 +1838,7 @@ export class CompanionRuntime {
     const sprint =
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
-      !!(throwing || (freshLife && near && near.distance <= 8));
+      !!(throwing ?? (freshLife && near && near.distance <= 8));
     this.#escapingSince = now;
     if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
       this.#spawnMove = { from: { ...s.position }, to: op.position };
