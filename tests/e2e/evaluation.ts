@@ -1,11 +1,13 @@
 import { Run } from "../../src/evaluation/run.js";
 import {
   classify,
+  journeyFailure,
   stage,
   metrics,
   subject,
   type Observation,
 } from "../../src/evaluation/schema.js";
+import { projectInterruptions } from "./journey.js";
 import { isRoute, type RouteName } from "./routes.js";
 import { coverage, type TrialResult } from "./route-coverage.js";
 import { courseNames, type Traversal } from "./amplified.js";
@@ -55,6 +57,8 @@ export function trialRows(
   ])
     Object.assign(values, metrics(e[key]));
   Object.assign(values, metrics(cleanup));
+  const journey = fields(e.journey);
+  Object.assign(values, metrics(projectInterruptions.get(journey)));
   const rows: Observation[] = [
     {
       phase: "scenario",
@@ -63,6 +67,9 @@ export function trialRows(
       status: failure ? (e.botConnected ? "unmet" : "aborted") : "complete",
       stage: stage.parse(route?.outcome ?? "scenario"),
       reason: failure ?? null,
+      ...(failure && journey.failure !== undefined
+        ? { detail: journeyFailure.safeParse(journey.failure).data ?? "other" }
+        : {}),
       values,
     },
   ];

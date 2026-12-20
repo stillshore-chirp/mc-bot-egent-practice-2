@@ -11,6 +11,7 @@ import {
   context,
   phase,
   reason,
+  journeyFailure,
   states,
   keys,
   percentile,
@@ -124,6 +125,7 @@ const group = z.strictObject({
   denominator: tally,
   status: z.record(states, tally),
   reasons: z.partialRecord(reason, tally),
+  details: z.partialRecord(journeyFailure, tally).optional(),
   metrics: z.partialRecord(z.enum(keys), distribution),
 });
 export type Group = z.infer<typeof group>;
@@ -151,6 +153,10 @@ export function aggregate(rows: Observation[]) {
     g.denominator++;
     g.status[r.status]++;
     if (r.reason) g.reasons[r.reason] = (g.reasons[r.reason] ?? 0) + 1;
+    if (r.detail) {
+      g.details ??= {};
+      g.details[r.detail] = (g.details[r.detail] ?? 0) + 1;
+    }
     bucket.rows.push(r);
     buckets.set(key, bucket);
   }
@@ -244,6 +250,13 @@ export const published = z
         invalid();
       seen.add(code);
       if (Object.values(g.reasons).reduce((x, y) => x + y, 0) > g.denominator)
+        invalid();
+      if (
+        g.details &&
+        (g.phase !== "scenario" ||
+          Object.values(g.details).reduce((a, b) => a + b, 0) >
+            g.denominator - g.status.complete)
+      )
         invalid();
       for (const m of Object.values(g.metrics)) {
         const { n, missing, min, max, median, p95 } = m;

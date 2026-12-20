@@ -342,3 +342,27 @@ it("distinguishes unopened and opened gates when traversal fails", () => {
     );
   }
 });
+
+it("keeps a journey failure separate from its outer exit code and drops free text", () => {
+  const rows = trialRows(
+    "route-wood",
+    { botConnected: true, journey: { failure: "project-changed" } },
+    {},
+    "JOURNEY_INCOMPLETE",
+  );
+  const [result] = aggregate(rows.map((r) => observation.parse(r)));
+  expect(result).toMatchObject({
+    denominator: 1,
+    status: { unmet: 1 },
+    reasons: { JOURNEY_INCOMPLETE: 1 },
+    details: { "project-changed": 1 },
+  });
+  const unknown = trialRows(
+    "route-wood",
+    { journey: { failure: "private text omitted" } },
+    {},
+    "JOURNEY_INCOMPLETE",
+  );
+  expect(unknown[0]?.detail).toBe("other");
+  expect(JSON.stringify(unknown)).not.toContain("private");
+});
