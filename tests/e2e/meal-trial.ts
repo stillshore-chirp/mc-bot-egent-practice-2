@@ -91,6 +91,9 @@ export async function safeMeal(
   );
 
   await record();
+  // Keep first-login immunity outside the damage and shooting window,
+  // including when observation recording is disabled.
+  await delay(2500);
   await expectRconSuccess(
     r,
     "effect give " + bot + " minecraft:hunger 2 170 true",
