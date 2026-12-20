@@ -145,15 +145,29 @@ export function escapeRoute(
       z: Math.floor(p.z),
       steps: 0,
       risk: 0,
+      closest: Infinity,
     },
   ];
   const separation = (x: number, z: number) =>
     Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
   const start = separation(p.x, p.z);
+  // Only a confirmed shooter qualifies for trading distance for cover.
+  const shooters = (view.perception.nearbyHostiles?.entities ?? []).filter(
+    (m) =>
+      !m.isPlayer &&
+      m.kind !== "player" &&
+      m.health !== 0 &&
+      m.position.dimension === view.dimension &&
+      ranged.has(m.name) &&
+      hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
+  );
+  const minimumGap = Math.min(8, start - 0.25);
+  let shelter: PlayerOperation | undefined;
+  let shelterScore = -Infinity;
   const seen = new Map<string, number>();
   const air = (name: string | null) =>
     clear(name) ||
-    /^(short_grass|tall_grass|fern|torch|wall_torch|snow|dandelion|poppy|[a-z_]+_torch)$/u.test(
+    /^(short_grass|tall_grass|fern|wildflowers|leaf_litter|pink_petals|torch|wall_torch|snow|dandelion|poppy|[a-z_]+_torch)$/u.test(
       name ?? "",
     );
   let best = -Infinity;
@@ -196,8 +210,11 @@ export function escapeRoute(
           continue;
         if (y > n.y && !air(map.cell({ x: n.x, y: y + 1, z: n.z }))) continue;
         if (y < n.y && !air(cell(n.y + 1))) continue;
-        const id = [x, y, z].join(",");
         const gap = separation(x + 0.5, z + 0.5);
+        const closest = Math.min(n.closest, gap);
+        const id = [x, y, z, shooters.length > 0 && closest >= minimumGap].join(
+          ",",
+        );
         const risk =
           n.risk +
           Math.max(0, Math.min(2, start) - gap) * 2 +
@@ -205,14 +222,32 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        nodes.push({ x, y, z, risk, steps: n.steps + 1 });
+        nodes.push({ x, y, z, risk, closest, steps: n.steps + 1 });
         if (
           door ||
-          gap <= start + 0.4 ||
           avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
         )
           break;
         const score = gap - risk - 0.08 * n.steps;
+        if (gap <= start + 0.4) {
+          // A bank can block every retreat that strictly increases distance.
+          // Accept a lateral move only if the entire route preserves the
+          // safety margin and two solid blocks screen every visible shooter.
+          if (
+            shooters.length &&
+            start >= 5 &&
+            closest >= minimumGap &&
+            gap >= start - 0.25 &&
+            risk <= 0.6 &&
+            Math.hypot(p.x - x - 0.5, p.z - z - 0.5) >= 1.5 &&
+            score > shelterScore &&
+            shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5))
+          ) {
+            shelter = exit(x, y, z);
+            shelterScore = score;
+          }
+          break;
+        }
         if (score > best) {
           best = score;
           result = exit(x, y, z);
@@ -235,7 +270,7 @@ export function escapeRoute(
       }
     }
   }
-  return returnExit ?? result;
+  return returnExit ?? result ?? shelter;
 }
 
 // A queued job (e.g. waiting for wheat) has no active fieldwork guard.
