@@ -1,3 +1,12 @@
+import { consumeHeld } from "./food.js";
+import {
+  kit,
+  protectiveGear,
+  provisions,
+  swords,
+  type Resource,
+  type Slot,
+} from "./expedition-kit.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { position } from "../control/model.js";
@@ -943,40 +952,76 @@ export class DiamondExpedition implements Expedition {
       !this.danger()
     );
   }
-  async provisions(shortTrip = false) {
+  worn(slot: Slot) {
+    return this.bot.inventory.slots[this.bot.getEquipmentDestSlot(slot)]?.name;
+  }
+  carried() {
+    const stock = new Map<string, number>();
+    for (const i of this.bot.inventory.items())
+      stock.set(i.name, (stock.get(i.name) ?? 0) + i.count);
+    return kit(
+      (name) => stock.get(name) ?? 0,
+      (slot) => this.worn(slot),
+    );
+  }
+  async dress() {
+    for (const { slot, names } of protectiveGear) {
+      this.check();
+      const current = this.worn(slot);
+      if (
+        current &&
+        (names.some((n) => n === current) ||
+          slot === "off-hand" ||
+          current === "elytra")
+      )
+        continue;
+      for (const name of names) {
+        const item = this.bot.inventory.items().find((i) => i.name === name);
+        if (!item) continue;
+        await this.bot.equip(item, slot);
+        await this.wait();
+        if (this.worn(slot) !== name) throw Error("gear");
+        break;
+      }
+    }
+  }
+  async provisions(shortTrip = false, reserve = 0) {
     for (let pass = 0; pass < 3; pass++) {
       const { health, food } = this.bot;
-      await this.restock(shortTrip);
-      if (
+      const meals = this.carried().meals;
+      await this.restock(shortTrip, reserve);
+      if (reserve) {
+        if (
+          this.carried().meals >= reserve &&
+          this.bot.health >= 14 &&
+          this.bot.food >= 14
+        )
+          return;
+      } else if (
         (this.bot.health >= 12 && this.bot.food >= 9) ||
         (shortTrip && this.shelteredWork()) ||
         (!shortTrip && this.canResumeDescent())
       )
         return;
-      if (this.bot.health <= health && this.bot.food <= food) break;
+      if (
+        this.bot.health <= health &&
+        this.bot.food <= food &&
+        this.carried().meals <= meals
+      )
+        break;
     }
     throw Error("restock_food");
   }
-  async restock(shortTrip: boolean) {
+  async restock(shortTrip: boolean, reserve = 0) {
     const b = this.bot;
-    const foods = [
-      "bread",
-      "cooked_beef",
-      "cooked_porkchop",
-      "cooked_chicken",
-      "baked_potato",
-      "carrot",
-      "apple",
-      "potato",
-      "sweet_berries",
-      "melon_slice",
-    ];
+    const foods = provisions;
     const available = () => foods.find((n) => this.count(n));
     const enoughWood = () =>
       this.count("stick") >= this.sticksNeeded() ||
       b.inventory.items().some((i) => i.name.endsWith("_log") && i.count >= 2);
     const needFood = () =>
-      b.food < 20 && !available() && this.count("wheat") < 3;
+      this.carried().meals + Math.floor(this.count("wheat") / 3) <
+      reserve + Number(b.food < 20);
     const seen = new Set<string>();
     for (const stop of [point(this.base.chest), this.table, this.home]) {
       if (!needFood() && enoughWood()) break;
@@ -1065,8 +1110,8 @@ export class DiamondExpedition implements Expedition {
         await this.wait();
       }
     }
-    if (shortTrip && needFood() && this.shelteredWork()) return;
-    if (needFood() && (b.health < 14 || b.food < 12)) {
+    if (!reserve && shortTrip && needFood() && this.shelteredWork()) return;
+    if (needFood() && (reserve || b.health < 14 || b.food < 12)) {
       this.begin("補給");
       try {
         if (
@@ -1082,7 +1127,10 @@ export class DiamondExpedition implements Expedition {
         }
         if (
           this.base.field &&
-          (this.count("wheat") >= 1 || this.count("shears") || this.leaves())
+          (reserve ||
+            this.count("wheat") >= 1 ||
+            this.count("shears") ||
+            this.leaves())
         ) {
           if (
             this.base.grove &&
@@ -1132,7 +1180,11 @@ export class DiamondExpedition implements Expedition {
                 await this.craft("bone_meal");
             }
             await this.harvest(true);
-            if (!needFood() || (!shortTrip && this.canResumeDescent())) break;
+            if (
+              !needFood() ||
+              (!reserve && !shortTrip && this.canResumeDescent())
+            )
+              break;
             await this.walk(this.home);
             this.report(
               (this.stage =
@@ -1147,7 +1199,7 @@ export class DiamondExpedition implements Expedition {
         await this.walk(this.home);
       }
     }
-    if (this.count("wheat") >= 3 && !available()) {
+    if (this.count("wheat") >= 3 && (reserve || !available())) {
       await this.walk(this.table, 2);
       for (let i = 0; i < 4 && this.count("wheat") >= 3; i++)
         await this.craft("bread");
@@ -1159,7 +1211,7 @@ export class DiamondExpedition implements Expedition {
         this.report((this.stage = "食事と体力の回復"));
         this.operation = "consume";
         try {
-          await b.consume();
+          await consumeHeld(b, food);
         } finally {
           this.operation = null;
         }
@@ -1364,6 +1416,20 @@ export class DiamondExpedition implements Expedition {
           Math.min(stone.count, 24 - this.count("cobblestone")),
         );
       }
+      for (const { names, slot } of [
+        ...protectiveGear,
+        { slot: null, names: swords },
+      ]) {
+        if (names.some((n) => this.count(n) || (slot && this.worn(slot) === n)))
+          continue;
+        for (const name of names) {
+          const gear = chest.containerItems().find((i) => i.name === name);
+          if (!gear) continue;
+          this.check(p);
+          await chest.withdraw(gear.type, null, 1);
+          break;
+        }
+      }
       const reserve = chest.containerItems().find((i) => i.name === "torch");
       if (reserve && this.count("torch") < 32) {
         this.check(p);
@@ -1399,6 +1465,7 @@ export class DiamondExpedition implements Expedition {
     )
       throw Error("mixed_inventory");
     await this.walk(this.table, 2);
+    await this.dress();
     if (!this.count("stone_pickaxe")) {
       if (
         this.count("stick") < 2 &&
@@ -1614,9 +1681,17 @@ export class DiamondExpedition implements Expedition {
     this.confirmGain();
     return Math.min(this.recovered(item), this.count(item));
   }
+  private ironGoal = 3;
+  target(item: Resource) {
+    return item === "diamond" ? 3 : this.ironGoal;
+  }
   async survey(item: "diamond" | "raw_iron") {
     const re = item === "diamond" ? /diamond_ore$/u : /iron_ore$/u;
-    for (let pass = 0; pass < 8 && this.credit(item) < 3; pass++) {
+    for (
+      let pass = 0;
+      pass < 8 && this.credit(item) < this.target(item);
+      pass++
+    ) {
       const here = this.pos;
       let found = false;
       for (const d of dirs) {
@@ -1634,7 +1709,7 @@ export class DiamondExpedition implements Expedition {
             found = true;
             await this.wait(650);
             if (
-              this.credit(item) < 3 &&
+              this.credit(item) < this.target(item) &&
               p.distanceTo(here) <= 1.5 &&
               air.test(this.name(center)) &&
               air.test(this.name(center.offset(0, 1, 0))) &&
@@ -1644,7 +1719,7 @@ export class DiamondExpedition implements Expedition {
               await this.wait(400);
               await this.walk(here);
             }
-            if (this.credit(item) >= 3) return;
+            if (this.credit(item) >= this.target(item)) return;
           }
       }
       if (!found) break;
@@ -1769,7 +1844,7 @@ export class DiamondExpedition implements Expedition {
     await this.walk(start);
     this.trail = [start];
     for (let i = 1; i < this.knownSteps.length;) {
-      if (this.danger() || this.bot.health < 7) break;
+      if (this.danger() || this.bot.health < 12 || this.bot.food < 12) break;
       const next = this.knownSteps.slice(i, i + 5);
       let last = this.pos;
       for (const p of next) {
@@ -1832,25 +1907,34 @@ export class DiamondExpedition implements Expedition {
       const dir = dirs.findIndex((d) => prev.plus(d).equals(this.pos));
       if (dir >= 0) course = dir;
     }
-    const sheltered =
-      item === "raw_iron" ? this.shelteredWork() : this.canResumeDescent();
-    const minimum = this.bot.health < 12 && sheltered ? this.bot.health : 12;
     const rejected = new Set<string>();
     let forks = 0;
     for (let i = this.trail.length - 1; i < 380; i++) {
       this.check();
       if (
-        this.bot.health < minimum ||
-        this.bot.food < 8 ||
+        this.bot.health < 12 ||
+        this.bot.food < 12 ||
         this.danger() ||
-        (minimum < 12 &&
-          (this.bot.time.timeOfDay >= (item === "diamond" ? 9700 : 10500) ||
-            this.bot.food < 12 ||
-            !this.count("torch")))
+        !this.carried().ready(item, false)
       )
         break;
+      if (this.bot.food <= 16 && this.carried().meals > 1) {
+        const meal = provisions.find((n) => this.count(n));
+        if (!meal) break;
+        const before = this.bot.food;
+        try {
+          await this.equip(meal);
+          this.check();
+          await consumeHeld(this.bot, meal);
+          await this.wait();
+        } catch {
+          this.check();
+          break;
+        }
+        if (this.danger() || this.bot.food <= before) break;
+      }
       await this.survey(item);
-      if (this.credit(item) >= 3) break;
+      if (this.credit(item) >= this.target(item)) break;
       if (
         !this.count("stone_pickaxe") &&
         (!this.count("iron_pickaxe") || item === "raw_iron")
@@ -1864,7 +1948,8 @@ export class DiamondExpedition implements Expedition {
           String(this.pos.y) +
           "・回収" +
           String(this.credit(item)) +
-          "/3"),
+          "/" +
+          String(this.target(item))),
       );
       const down = this.pos.y > depth;
       let stepped = false;
@@ -1902,13 +1987,42 @@ export class DiamondExpedition implements Expedition {
     this.knownSteps = this.trail;
     this.trail = [];
   }
+  async prepareTrip(item: Resource) {
+    const iron = item === "raw_iron";
+    this.begin("補給");
+    this.report((this.stage = "出発前に装備・携行食・照明を確認"));
+    await this.dress();
+    await this.makeLights();
+    if (iron && !this.carried().sword && !this.count("stone_sword")) {
+      await this.walk(this.table, 2);
+      if (!this.count("stick")) await this.craft("stick");
+      await this.craft("stone_sword");
+    }
+    await this.provisions(iron, iron ? 2 : 4);
+    if (
+      !this.carried().ready(item, true) ||
+      this.bot.health < 14 ||
+      this.bot.food < 14 ||
+      this.danger()
+    )
+      throw Error("expedition_kit");
+  }
   async acquire(item: "raw_iron" | "diamond") {
+    if (item === "raw_iron") this.ironGoal = this.carried().iron;
     for (let trip = 0; trip < 4; trip++) {
+      if (!this.trail.length) await this.prepareTrip(item);
       const size = this.knownSteps.length;
       this.begin(item === "raw_iron" ? "鉄採掘" : "ダイヤ採掘");
       await this.search(item);
-      if (this.credit(item) >= 3) return;
-      if (this.knownSteps.length <= size || trip === 3) break;
+      if (this.credit(item) >= this.target(item)) return;
+      if (
+        trip === 3 ||
+        (this.knownSteps.length <= size &&
+          this.carried().ready(item, false) &&
+          this.bot.food >= 12 &&
+          this.bot.health >= 12)
+      )
+        break;
       await this.walk(this.home);
       while (
         this.bot.time.timeOfDay >= 10500 &&
@@ -1975,13 +2089,43 @@ export class DiamondExpedition implements Expedition {
     if (this.name(site) !== "furnace") throw Error("furnace");
     return site;
   }
-  async smelt(need: 2 | 3 = 3) {
+  async smelt(need = this.carried().iron) {
+    const kit = this.carried();
+    const equipment = kit.craft;
+    // Two extra ingots are for composting shears only after the new
+    // pickaxe has already been made. Never divert the departure budget.
+    if (
+      need === 2
+        ? !this.count("iron_pickaxe") || this.recovered("raw_iron") < 5
+        : need !== kit.iron
+    )
+      throw Error("iron_budget");
     if (
       this.credit("raw_iron") < need ||
       this.credit("raw_iron") !== this.count("raw_iron") ||
       this.count("iron_ingot") !== 0
     )
       throw Error("iron_origin");
+    const units = Math.ceil(need / 1.5);
+    const planks =
+      units + (equipment.includes("shield") && need !== 2 ? 6 : 0) + 4;
+    const enough = () =>
+      this.bot.inventory
+        .items()
+        .some((i) => i.name.endsWith("_planks") && i.count >= planks);
+    if (!enough() && need !== 2) {
+      const logs = Math.ceil(planks / 4);
+      const wood = () =>
+        this.bot.inventory
+          .items()
+          .find((i) => i.name.endsWith("_log") && i.count >= logs);
+      if (!wood()) await this.timber(false, false, logs);
+      const log = wood();
+      if (!log) throw Error("fuel");
+      await this.walk(this.table, 2);
+      for (let i = 0; i < logs; i++)
+        await this.craft(log.name.replace(/_log$/u, "_planks"));
+    }
     this.report((this.stage = "拠点で鉄を精錬"));
     await this.walk(this.table, 2);
     const site = await this.furnaceSite();
@@ -1996,16 +2140,17 @@ export class DiamondExpedition implements Expedition {
         .items()
         .find(
           (i) =>
-            i.name === "coal" || (i.name.endsWith("_planks") && i.count >= 2),
+            (need === 2 && i.name === "coal") ||
+            (i.name.endsWith("_planks") && i.count >= units),
         );
       if (!fuel) throw Error("fuel");
-      await f.putFuel(fuel.type, null, fuel.name === "coal" ? 1 : 2);
+      await f.putFuel(fuel.type, null, fuel.name === "coal" ? 1 : units);
       this.check();
       const raw = this.bot.registry.itemsByName.raw_iron;
       if (!raw) throw Error("raw_iron");
       await f.putInput(raw.id, null, need);
       this.operation = "精錬";
-      for (let k = 0; k < 55 && (output()?.count ?? 0) < need; k++)
+      for (let k = 0; k < need * 11 + 20 && (output()?.count ?? 0) < need; k++)
         await this.wait(1000);
       if (output()?.name !== "iron_ingot" || output()?.count !== need)
         throw Error("smelt");
@@ -2026,6 +2171,11 @@ export class DiamondExpedition implements Expedition {
     if (this.count("iron_ingot") !== need) throw Error("smelt_delta");
     this.begin("鉄工具");
     await this.craft("iron_pickaxe");
+    for (const item of equipment) {
+      this.report((this.stage = "深部探索の装備を製作・" + item));
+      await this.craft(item);
+    }
+    await this.dress();
   }
 
   stock() {
@@ -2096,7 +2246,10 @@ export class DiamondExpedition implements Expedition {
         await this.continueMining();
         return;
       }
-      if (this.credit("raw_iron") >= 3) {
+      if (
+        this.credit("raw_iron") >= 3 &&
+        this.credit("raw_iron") >= this.carried().iron
+      ) {
         if (
           this.count(pick) ||
           this.count("diamond") ||
