@@ -97,13 +97,6 @@ npm run eval:summary -- --series 13
 for n in 11 12; do npm run eval:summary -- --series "$n" --stage scenario; done
 ```
 
-npm run eval:export -- --run "$RUN" --series 11
-npm run eval:validate
-npm run eval:summary -- --series 11
-```
-
-`RUN` は非公開の実行ディレクトリ名。公開先は `evaluation/results/result-11.json`。既存ファイルは上書きしない。出力は許可した集計値と比較条件だけ。未公開のコミット、少数事例の組合せや時系列から特定できる情報も[公開基準](../docs/security-publication-checklist.md)に従って目視で確認する。共有できない場合は公開しない。PRには測定版、仮説、比較元、条件、試行と失敗の数、測定方法、除外条件、再集計コマンドと未測定範囲を書く。数値だけがPRの文章に残らないようにする。
-
 ## 木製ドア通過後の採木
 
 [#355](https://github.com/stillshore-chirp/mc-bot-egent-practice-2/issues/355) では、退出後に作業が変わったという判定が実際の依頼消失を示すかを調べた。伐採に使う一時的な足場を建築地点と同じ欄に記録していたため、採掘後の消去で検査が停止していた。修正後は足場と固定地点を分けて記録し、識別子を含む[作業の継続と取得の照合](../docs/ai-player-e2e.md#採木依頼の継続と取得)を追加した。
