@@ -269,6 +269,8 @@ export interface Expedition {
 export class CompanionRuntime {
   #expedition: AbortController | undefined;
   #stage = "";
+  #awaitingLife = false;
+  #awaitingConnection = false;
   #task: Expedition | undefined;
 
   readonly #ownerUsername: string;
@@ -471,30 +473,45 @@ export class CompanionRuntime {
 
   /** Starts one fresh judgment; persisted plans are context, never replay instructions. */
   public async start(expedition?: Expedition): Promise<void> {
+    if (!this.#activate(!expedition)) return;
+    if (this.#isStopped()) return;
     if (expedition) {
-      if (this.#started || this.#disposed) return;
-      this.#started = true;
       this.#task = expedition;
       const controller = (this.#expedition = new AbortController());
-      this.#stage = "停止中";
-      if (this.#isStopped()) return;
-      controller.signal.addEventListener(
-        "abort",
-        () => {
-          this.#stage = "遠征中断";
-        },
-        { once: true },
+      this.#stage = "遠征準備";
+      void this.#runExpedition(expedition, controller).catch((error: unknown) =>
+        this.#logError(error, "Expedition handoff failed"),
       );
-      const report = (stage: string) => {
-        if (!controller.signal.aborted) this.#stage = stage;
-      };
-      void expedition
-        .run(controller.signal, report)
-        .catch(() => report("遠征を保留・要確認"));
       return;
     }
-    if (!this.#activate()) return;
-    if (this.#isStopped()) return;
+    this.#startDailyLife();
+  }
+
+  async #runExpedition(task: Expedition, controller: AbortController) {
+    const report = (stage: string) => {
+      if (!controller.signal.aborted && this.#expedition === controller)
+        this.#stage = stage;
+    };
+    let completed = false;
+    try {
+      await task.run(controller.signal, report);
+      completed = !controller.signal.aborted;
+    } catch {
+      // Includes death and a failed resupply. Never replay an unverified dig.
+    } finally {
+      // run() has released the pathfinder, window and mining listeners.
+      this.#task = undefined;
+      this.#expedition = undefined;
+    }
+    if (this.#disposed || this.#isStopped()) return;
+    this.#recorder?.event("世界", completed ? "遠征完了" : "遠征中断", {});
+    if (!this.#awaitingLife && !this.#awaitingConnection)
+      this.#startDailyLife();
+  }
+
+  #startDailyLife() {
+    if (this.#disposed || this.#isStopped()) return;
+    this.#body.setWaterRecoveryEnabled?.(true);
     // New item entity IDs are assigned after death. Restore recent damage
     // sites as well as re-observing the items before autonomous pickup.
     const now = Date.now();
@@ -744,7 +761,8 @@ export class CompanionRuntime {
     if (!sameMinecraftIdentity(actorUsername, this.#ownerUsername))
       return false;
     if (this.#disposed) return false;
-    if (this.#expedition) return false;
+    if (this.#expedition || this.#awaitingLife || this.#awaitingConnection)
+      return false;
     if (!this.#started) this.#activate();
     const snapshot = this.#store.snapshot();
     if (!snapshot.stopped) return false;
@@ -1109,6 +1127,8 @@ export class CompanionRuntime {
   }
 
   async #requestWake(wake: PendingWake): Promise<void> {
+    if (this.#expedition || this.#awaitingLife || this.#awaitingConnection)
+      return;
     if (wake.mode !== undefined || wake.ownerMessage !== undefined)
       this.#cancelInterleavedOwnerReply(
         "A newer owner action superseded reply",
@@ -1214,13 +1234,13 @@ export class CompanionRuntime {
     await drain;
   }
 
-  #activate(): boolean {
+  #activate(maintain = true): boolean {
     if (this.#disposed || this.#started) return false;
     this.#started = true;
     this.#unsubscribeBody = this.#body.onEvent((event) =>
       this.#onBodyEvent(event),
     );
-    if (!this.#isStopped()) {
+    if (maintain && !this.#isStopped()) {
       this.#body.setWaterRecoveryEnabled?.(true);
       this.#armMaintenanceTimer();
     }
@@ -1421,6 +1441,7 @@ export class CompanionRuntime {
   async #closeIndoorDoor(
     view: PlayerBodyObservation,
     generation: number,
+    allowApproach = false,
   ): Promise<boolean> {
     if (
       !this.#body.indoorDoor ||
@@ -1438,7 +1459,7 @@ export class CompanionRuntime {
     )
       return false;
     const walk =
-      this.#maintenanceActionInFlight &&
+      (allowApproach || this.#maintenanceActionInFlight) &&
       this.#store.work()?.status !== "active" &&
       !view.perception.nearbyHostiles?.entities.some(
         (e) => e.distance < 8 && e.health !== 0,
@@ -1871,6 +1892,24 @@ export class CompanionRuntime {
         const room = this.#room;
         room.sample();
         const job = room.ready();
+        // An idle supply trip can otherwise win every wake, including
+        // the first observation after returning home.
+        if (
+          !job &&
+          !snapshot.activeOperation &&
+          !this.#maintenanceActionInFlight &&
+          (observation.self.food ?? 0) >= 8 &&
+          (await this.#closeIndoorDoor(observation, generation, true))
+        ) {
+          if (this.#isBodyDispatchAllowed(generation))
+            this.#setWakeTimer(
+              1250,
+              { reason: "recheck after securing entrance" },
+              true,
+            );
+          return;
+        }
+        if (!this.#isBodyDispatchAllowed(generation)) return;
         const stock =
           !job &&
           !snapshot.plan &&
@@ -2093,6 +2132,7 @@ export class CompanionRuntime {
       }
       if (
         automaticEquipmentEligible &&
+        (!this.#room || (observation.self.food ?? 0) < 8) &&
         (await this.#closeIndoorDoor(observation, generation))
       ) {
         if (this.#isBodyDispatchAllowed(generation))
@@ -4462,6 +4502,21 @@ export class CompanionRuntime {
         this.#logError(error, "Observed life event could not be persisted");
         return;
       }
+    }
+    if (this.#expedition || this.#awaitingLife || this.#awaitingConnection) {
+      // Record deaths even while the expedition owns the body. A respawn
+      // can precede its async cleanup, or arrive after it has settled.
+      if (event.type === "bot_death") this.#awaitingLife = true;
+      if (event.type === "disconnected") this.#awaitingConnection = true;
+      if (event.type === "bot_respawn" || event.type === "reconnected") {
+        if (event.type === "reconnected") this.#awaitingConnection = false;
+        if (this.#awaitingLife) this.#respawnAt = Date.now();
+        this.#awaitingLife = false;
+      }
+      if (this.#awaitingLife || this.#awaitingConnection)
+        this.#expedition?.abort();
+      else if (!this.#expedition) this.#startDailyLife();
+      return;
     }
     if (!this.#started || this.#isStopped()) return;
     if (

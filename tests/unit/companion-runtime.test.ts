@@ -8073,6 +8073,9 @@ it("keeps the expedition exclusive, honors owner stop and never wakes inference"
     async run(s, report) {
       signal = s;
       report("採掘中");
+      await new Promise<void>((resolve) =>
+        s.addEventListener("abort", () => resolve(), { once: true }),
+      );
     },
   });
   await runtime.receiveChat("Builder", "状況を確認");
@@ -8091,4 +8094,106 @@ it("keeps the expedition exclusive, honors owner stop and never wakes inference"
   });
   expect(ran).toBe(false);
   expect(agent.inputs).toEqual([]);
+});
+
+it("releases the body once after expedition cleanup and secures the room before a supply trip", async () => {
+  vi.useFakeTimers();
+  const { store } = freshStore(),
+    body = new FakeBody(store),
+    agent = new FakeAgent([]);
+  const position = { x: 1, y: 64, z: 0 };
+  let open = true;
+  body.indoorDoor = (permit, walk) => {
+    if (!open || !walk || !permit(position)) return;
+    open = false;
+    return { position, canClose: () => true, closed: () => true };
+  };
+  const room = new ControlRoom(
+    store,
+    {
+      block: () => "chest",
+      recipe: () => undefined,
+      baseChests: () => [position],
+      context: () => ({
+        dimension: "overworld",
+        position,
+        stock: {},
+        day: 1,
+        tick: 1,
+        away: false,
+        health: 20,
+        food: 20,
+        rain: false,
+      }),
+    },
+    {
+      consult: vi.fn(),
+      status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+    },
+  );
+  const runtime = new CompanionRuntime({
+    ownerUsername: "Builder",
+    store,
+    room,
+    body,
+    agent,
+    say: async () => undefined,
+  });
+  runtimes.push(runtime);
+  const done = deferred<void>();
+  await runtime.start({ run: () => done.promise });
+  body.emit({
+    type: "state_changed",
+    reason: "inventory",
+    at: new Date().toISOString(),
+  });
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(body.executed).toEqual([]);
+  done.resolve();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(runtime.recordingStatus().expedition).toBeUndefined();
+  expect(body.executed.map((x) => x.kind)).toEqual(["use"]);
+  await vi.advanceTimersByTimeAsync(1300);
+  expect(body.executed.map((x) => x.kind)).toContain("open_window");
+  expect(agent.inputs).toHaveLength(0);
+});
+
+it.each(["bot_death", "disconnected"] as const)(
+  "waits for a new observation after expedition %s",
+  async (type) => {
+    const { store } = freshStore(),
+      body = new FakeBody(store),
+      agent = new FakeAgent([]);
+    const runtime = createRuntime(store, body, agent);
+    const at = new Date().toISOString();
+    const done = deferred<void>();
+    await runtime.start({ run: () => done.promise });
+    body.emit(
+      type === "bot_death" ? { type, at } : { type, at, reason: "lost" },
+    );
+    done.reject(Error("interrupted"));
+    await Promise.resolve();
+    expect(agent.inputs).toEqual([]);
+    body.emit(
+      type === "bot_death"
+        ? { type: "bot_respawn", at, deathAt: at }
+        : { type: "reconnected", at },
+    );
+    await eventually(() => agent.inputs.length === 1);
+    expect(runtime.recordingStatus().dailyTask).toBeUndefined();
+  },
+);
+
+it("does not wake on late expedition completion after shutdown", async () => {
+  const { store } = freshStore(),
+    body = new FakeBody(store),
+    agent = new FakeAgent([]);
+  const runtime = createRuntime(store, body, agent),
+    done = deferred<void>();
+  await runtime.start({ run: () => done.promise });
+  await runtime.shutdown();
+  done.resolve();
+  await Promise.resolve();
+  expect(agent.inputs).toHaveLength(0);
+  expect(body.executed).toEqual([]);
 });
