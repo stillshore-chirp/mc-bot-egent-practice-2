@@ -136,6 +136,8 @@ export class Provisioner {
   private timberTrip:
     | { home: Point; dimension: string; returning: boolean; limit: number }
     | undefined;
+  private oreArrival:
+    { target: Point; until: number; dimension: string } | undefined;
   private fieldCheck = 0;
   private breachCheck = 0;
   private lightCheck = 0;
@@ -1182,7 +1184,15 @@ export class Provisioner {
         }
       }
     };
-    if (!supplyTurn) {
+    // A quarry visible from the iron face can disappear behind the lip
+    // of the hill on arrival. Do not abandon an ore approach to repeat
+    // that detour before getting a chance to mine and pick up the ore.
+    const atOre =
+      this.oreArrival &&
+      this.oreArrival.until > now &&
+      this.oreArrival.dimension === c.dimension &&
+      range(c.position, this.oreArrival.target) <= 5;
+    if (!supplyTurn && !atOre) {
       const ready = prepareRepair();
       if (ready) return ready;
     }
@@ -1687,7 +1697,7 @@ export class Provisioner {
             )
           : choose(walk, "食料の探索");
     }
-    if (supplyTurn) {
+    if (supplyTurn || atOre) {
       const ready = patch() ?? prepareRepair();
       if (ready) return ready;
     }
@@ -1769,6 +1779,23 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if (
+      ok &&
+      op.kind === "move_to" &&
+      /^(deepslate_)?iron_ore$/u.test(a.expectedBlock ?? "")
+    )
+      this.oreArrival = {
+        target: op.position,
+        until: Date.now() + 15000,
+        dimension: before.dimension,
+      };
+    if (
+      this.oreArrival &&
+      (!ok ||
+        op.kind === "collect_item" ||
+        (op.kind === "move_to" && !a.expectedBlock))
+    )
+      this.oreArrival = undefined;
     const base = s.landmarks?.home ?? s.landmarks?.bed;
     if (
       a.timber &&
