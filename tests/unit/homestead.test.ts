@@ -638,3 +638,39 @@ it("works on the nearest crater first and changes site after a failed approach",
   vi.advanceTimersByTime(91000);
   expect(next()).toMatchObject({ repair: { position: close } });
 });
+
+it("can regain higher ground without walking straight to a rejected repair site", () => {
+  const { state, store, stock, c, w, put, open } = fixture();
+  c.position = { x: 2, y: 58, z: 27 };
+  const dst = { ...floor };
+  state.repairs = [
+    {
+      dimension: "overworld",
+      position: dst,
+      at: Date.now() - 40000,
+      evidence: "blast",
+      item: "dirt",
+    },
+  ];
+  store.writeRoom(state);
+  stock.bread = 4;
+  for (let z = 4; z <= 20; z++) put({ x: 2, y: 63, z }, "grass_block");
+  let safe = true;
+  const route = (p: Point) => safe && p.z >= 4;
+  const observe = () => {
+    Object.assign(w, { safeApproach: route });
+    return open().provision(view, () => false);
+  };
+  const choice = observe();
+  expect(choice?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 2.5, y: 64, z: 5.5 },
+  });
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
+  safe = false;
+  expect(observe()?.op?.kind).not.toBe("move_to");
+  safe = true;
+  state.locks = ["move_to"];
+  store.writeRoom(state);
+  expect(observe()?.op?.kind).not.toBe("move_to");
+});

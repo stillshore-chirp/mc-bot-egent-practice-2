@@ -552,6 +552,42 @@ export class Provisioner {
         return choose(repair, "拠点の修繕", "欠損と足場を照合");
       }
     }
+    // After a detour through lower ground a direct route can fail
+    // the safety check. Approach an independent, dry waypoint only.
+    if (
+      upkeep &&
+      !local &&
+      !s.smelting &&
+      w.safeApproach &&
+      !s.locks.includes("place") &&
+      !s.locks.includes("move_to")
+    ) {
+      const target = s.repairs.find(
+        (r) =>
+          r.dimension === c.dimension &&
+          r.position.y >= c.position.y + 3 &&
+          (r.evidence !== "blast" || now - r.at >= 10000) &&
+          range(c.position, r.position) >= 18 &&
+          range(c.position, r.position) <= 48 &&
+          !unsafe(r.position) &&
+          canPatch(s, w, c, r) &&
+          !w.safeApproach?.(r.position, "supply"),
+      );
+      if (target) {
+        const via = shelterLeg(
+          w,
+          c.position,
+          target.position,
+          (q) =>
+            unsafe(q) || offLimits(q, zones) || reservedSite(s, c.dimension, q),
+        );
+        if (via && via.y >= c.position.y && w.safeApproach(via, "supply")) {
+          const step = move(via, "修繕箇所の手前で安全を再確認", 1.5);
+          if (eligible(step))
+            return choose(step, "拠点の修繕", "安全な足場へ移動");
+        }
+      }
+    }
     const grow = () =>
       upkeep && !growing.length && !s.replant
         ? this.garden.next(s, w, c, v, free, unsafe, eligible, local)
