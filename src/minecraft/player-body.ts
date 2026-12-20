@@ -54,7 +54,11 @@ import {
   type DoorSkip,
 } from "./indoor-doors.js";
 import { openPassage } from "./door-passage.js";
-import { isHandOperableDoor } from "./navigation-movements.js";
+import {
+  isHandOperableDoor,
+  NavigationMovements,
+  type EscapeGap,
+} from "./navigation-movements.js";
 
 export {
   isPlayerOperationName,
@@ -477,6 +481,7 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly escapeGap?: EscapeGap;
   readonly guardAgainst?: number;
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
@@ -3359,6 +3364,14 @@ export class MineflayerPlayerBody implements PlayerBody {
           bot.removeListener("path_update", capturePathUpdate);
           signal.removeEventListener("abort", stopObservingPathUpdates);
         };
+        const gap = active.checks?.escapeGap;
+        const moves = bot.pathfinder.movements;
+        if (gap && !(moves instanceof NavigationMovements))
+          throw new Error("Missing protected escape navigation");
+        const release =
+          gap && moves instanceof NavigationMovements
+            ? moves.maintainGap(gap)
+            : undefined;
         bot.on("path_update", capturePathUpdate);
         if (signal.aborted) stopObservingPathUpdates();
         else
@@ -3459,6 +3472,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           }
         } finally {
           if (policy && sprint !== undefined) policy.allowSprinting = sprint;
+          release?.();
           stopObservingPathUpdates();
         }
         return;

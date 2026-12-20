@@ -1,6 +1,7 @@
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import { potionTrial, type PotionEvidence } from "./potion-trial.js";
+import { bankShots, type BankShotsEvidence } from "./bank-shots.js";
 import "../../src/runtime/node-version.js";
 
 import {
@@ -98,6 +99,7 @@ interface SmokeEvidence {
   ordeal?: OrdealResult;
   pursuit?: PursuitEvidence;
   potion?: PotionEvidence;
+  bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
@@ -298,6 +300,7 @@ async function runScenario(
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
         scenario === "potion-exit" ||
+        scenario === "bank-shots" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -355,6 +358,7 @@ async function executeSmoke(
         "night-rest",
         "pursuit-home",
         "potion-exit",
+        "bank-shots",
         "patrol",
         "doors",
         "homestead",
@@ -664,6 +668,7 @@ async function executeSmoke(
     scenario === "homestead" ||
     scenario === "pursuit-home" ||
     scenario === "potion-exit" ||
+    scenario === "bank-shots" ||
     scenario === "patrol" ||
     scenario === "night-rest"
   ) {
@@ -773,6 +778,26 @@ async function executeSmoke(
           store,
           runtime,
           state.evidence.potion,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "bank-shots") {
+        state.evidence.bankShots = {
+          actualHit: false,
+          shelterMs: null,
+          protectedAfter: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await bankShots(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.bankShots,
           beginRecording,
         );
         return;
