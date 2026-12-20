@@ -2394,6 +2394,35 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(2);
   });
 
+  it.each(["skeleton", "pillager", "witch", "zombie"])(
+    "holds routine food while exposed to %s, then eats with a fresh clear observation",
+    async (name) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = new FakeBody(store);
+      body.foodNames.add("bread");
+      const hungry = {
+        health: 7.3,
+        food: 17,
+        inventory: [foodItem("bread", 9, 2)],
+      };
+      body.observation = makeObservation({
+        ...hungry,
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(3, name === "zombie" ? 3 : 12), name },
+        ]),
+      });
+      const agent = new FakeAgent([emptyDecision()]);
+      const runtime = createRuntime(store, body, agent);
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed.map((a) => a.kind)).not.toContain("consume");
+      body.observation = makeObservation(hungry);
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed.map((a) => a.kind)).toContain("consume");
+      await runtime.shutdown();
+    },
+  );
   it("consumes known inventory food below full hunger and avoids model judgment", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -3332,6 +3361,55 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(1);
   });
 
+  it("retries an interrupted meal after damage once the shooter is hidden", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    body.foodNames.add("bread");
+    const supplies = { food: 17, inventory: [foodItem("bread", 9, 2)] };
+    body.observation = makeObservation({ ...supplies, health: 14 });
+    const agent = new FakeAgent([emptyDecision(), emptyDecision()]);
+    let attempts = 0;
+    body.executeHandler = async (op, signal, fake) => {
+      if (op.kind === "consume" && ++attempts === 1)
+        return new Promise<PlayerOperationResult>((resolve) => {
+          const finish = () =>
+            resolve(fake.result(op, "hit", "interrupted", null));
+          if (signal?.aborted) finish();
+          else signal?.addEventListener("abort", finish, { once: true });
+        });
+      if (op.kind === "consume")
+        fake.observation = makeObservation({
+          health: 10,
+          food: 20,
+          inventory: [foodItem("bread", 9)],
+        });
+      return fake.result(op, "after-hit", "successful", fake.observation);
+    };
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await eventuallyWithFakeTimers(() => attempts === 1);
+    body.observation = makeObservation({
+      ...supplies,
+      health: 10,
+      nearbyHostiles: makeNearbyHostiles([
+        { ...hostileEntity(3, 10), name: "skeleton" },
+      ]),
+    });
+    body.emit({
+      type: "bot_damaged",
+      at: new Date().toISOString(),
+      source: null,
+      confidence: "unknown",
+    });
+    await vi.advanceTimersByTimeAsync(5300);
+    expect(attempts).toBe(1);
+    body.observation = makeObservation({ ...supplies, health: 10 });
+    await vi.advanceTimersByTimeAsync(11000);
+    expect(attempts).toBe(2);
+    expect(body.observation.self.food).toBe(20);
+    await runtime.shutdown();
+  });
   it("does not consume at full hunger and suppresses an unchanged failed food attempt", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();

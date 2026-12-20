@@ -13,6 +13,7 @@ import {
   damageExit,
   escapeRoute,
   visibleThreats,
+  mealThreat,
   shouldInterruptWork,
 } from "./field-defense.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
@@ -1741,7 +1742,12 @@ export class CompanionRuntime {
       missiles.length > 0 && (hurt || now < this.#projectileUntil);
     const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
-      outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
+      ((s.food ?? 20) < 20 &&
+        !!this.#room &&
+        !!mealThreat(mobs) &&
+        (s.health ?? 20) < 16 &&
+        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))) ||
+      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1));
     if (
       !chase &&
       !crisis &&
@@ -2986,6 +2992,10 @@ export class CompanionRuntime {
     }
   }
 
+  #mealExposed(observation: PlayerBodyObservation) {
+    return !!mealThreat(visibleThreats(observation, this.#ownerUsername));
+  }
+
   async #runFoodUpkeep(
     initialObservation: PlayerBodyObservation,
     generation: number,
@@ -3005,6 +3015,9 @@ export class CompanionRuntime {
         confirmed: false,
         handled: false,
       };
+
+    if (this.#mealExposed(observation))
+      return { observation, confirmed: false, handled: false };
 
     if (
       this.#foodPickupSuppressedAtFood !== undefined &&
@@ -3193,6 +3206,10 @@ export class CompanionRuntime {
       }
     }
 
+    // A pickup or a chest transfer can take several seconds. Its fresh
+    // observation may already have a shooter in view.
+    if (observation !== initialObservation && this.#mealExposed(observation))
+      return { observation, confirmed: false, handled: true };
     const useRottenFleshLastResort =
       edibleItems.length > 0 &&
       edibleItems.every((item) => item.name === "rotten_flesh");
@@ -3264,10 +3281,18 @@ export class CompanionRuntime {
           after,
           knownFoodInventory(after),
         );
-      this.#failedFoodAttemptFingerprint = foodAttemptFingerprint(
-        after,
-        knownFoodInventory(after),
-      );
+      // Food and inventory can be identical before and after a hit.
+      // Let a fresh, safe observation retry that interrupted meal. Keep
+      // suppressing ordinary failures and consumed-but-unverified items.
+      const hurtWhileEating =
+        !step.confirmed &&
+        !inventoryChanged &&
+        after.self.health !== null &&
+        observation.self.health !== null &&
+        after.self.health < observation.self.health;
+      this.#failedFoodAttemptFingerprint = hurtWhileEating
+        ? undefined
+        : foodAttemptFingerprint(after, knownFoodInventory(after));
       return { observation: after, confirmed: false, handled: false };
     }
     this.#failedFoodAttemptFingerprint = undefined;
