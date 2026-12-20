@@ -1,3 +1,4 @@
+import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import { potionTrial, type PotionEvidence } from "./potion-trial.js";
@@ -101,6 +102,7 @@ interface SmokeEvidence {
   potion?: PotionEvidence;
   bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
+  dawn?: DawnEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
   homestead?: {
@@ -297,6 +299,7 @@ async function runScenario(
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "chest-release" ||
+        scenario === "dawn-rest" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
         scenario === "potion-exit" ||
@@ -355,6 +358,7 @@ async function executeSmoke(
         "room",
         "daily",
         "chest-release",
+        "dawn-rest",
         "night-rest",
         "pursuit-home",
         "potion-exit",
@@ -666,6 +670,7 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "dawn-rest" ||
     scenario === "pursuit-home" ||
     scenario === "potion-exit" ||
     scenario === "bank-shots" ||
@@ -798,6 +803,26 @@ async function executeSmoke(
           store,
           runtime,
           state.evidence.bankShots,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "dawn-rest") {
+        state.evidence.dawn = {
+          localSleep: false,
+          occupiedReadback: false,
+          woke: false,
+          fadingStorm: false,
+          dawnAttempts: null,
+          dawnReady: false,
+        };
+        await dawnTrial(
+          rcon,
+          botName,
+          client.survey,
+          store,
+          runtime,
+          state.evidence.dawn,
           beginRecording,
         );
         return;

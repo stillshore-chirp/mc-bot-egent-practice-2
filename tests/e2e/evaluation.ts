@@ -54,6 +54,7 @@ export function trialRows(
     "transfer",
     "room",
     "release",
+    "dawn",
     "nightRest",
     "pursuit",
     "potion",

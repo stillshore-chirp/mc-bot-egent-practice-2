@@ -612,3 +612,36 @@ it("records a failed escape even if a crossbow hit and the player survived", () 
   });
   expect(row?.values).not.toHaveProperty("effects");
 });
+
+it("keeps failed dawn attempts separate from sleep and equipment readback", () => {
+  const [row] = trialRows(
+    "dawn-rest",
+    {
+      botConnected: true,
+      dawn: {
+        localSleep: true,
+        occupiedReadback: true,
+        woke: true,
+        fadingStorm: true,
+        dawnAttempts: 2,
+        dawnReady: true,
+        note: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "dawn-rest",
+    status: "unmet",
+    values: {
+      localSleep: 1,
+      occupiedReadback: 1,
+      woke: 1,
+      fadingStorm: 1,
+      dawnAttempts: 2,
+      dawnReady: 1,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("note");
+});
