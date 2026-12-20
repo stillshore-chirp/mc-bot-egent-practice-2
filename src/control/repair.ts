@@ -1,0 +1,252 @@
+import type { Blast, LostBlock } from "../minecraft/blast-observer.js";
+import { key, type Point } from "../minecraft/survey.js";
+import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
+import type { RoomState, Stock } from "./model.js";
+import { approach, type World, type Context, type Step } from "./planning.js";
+import { distance, offset, overworld, reservedSite } from "./homestead.js";
+import type { Stores, Trip } from "./storage.js";
+
+type Repair = RoomState["repairs"][number];
+export interface RepairWork extends Step {
+  repair: Repair;
+}
+const wall =
+  /^(?:[a-z_]+_planks|cobblestone|mossy_cobblestone|bricks|stone_bricks|glass|[a-z_]+_stained_glass|[a-z_]+_concrete|[a-z_]+_terracotta|deepslate_bricks|smooth_stone|sandstone|polished_andesite)$/u;
+const terrain =
+  /^(?:dirt|grass_block|stone|andesite|diorite|granite|cobbled_deepslate)$/u;
+const ordinary = (name: string) => wall.test(name) || terrain.test(name);
+const adjacent = (p: Point) => [
+  offset(p, 0, -1),
+  offset(p, -1, 0),
+  offset(p, 1, 0),
+  offset(p, 0, 0, 1),
+  offset(p, 0, 0, -1),
+  offset(p),
+];
+const inBase = (s: RoomState, p: Point) =>
+  [s.landmarks?.home, s.landmarks?.bed].some(
+    (anchor) =>
+      anchor && distance(anchor, p) <= 40 && Math.abs(p.y - anchor.y) <= 10,
+  );
+const clear = (w: World, p: Point) => w.block(p) === "air";
+function remember(
+  s: RoomState,
+  w: World,
+  dimension: string,
+  at: number,
+  blocks: LostBlock[],
+  evidence: Repair["evidence"],
+) {
+  const start = s.repairs.length;
+  if (!overworld(dimension)) return 0;
+  const seen = new Set(
+    s.repairs
+      .filter((r) => r.dimension === dimension)
+      .map((r) => key(r.position)),
+  );
+  for (const { position, item } of blocks) {
+    if (s.repairs.length >= 128) break;
+    if (
+      !ordinary(item) ||
+      !inBase(s, position) ||
+      seen.has(key(position)) ||
+      !clear(w, position) ||
+      reservedSite(s, dimension, position)
+    )
+      continue;
+    seen.add(key(position));
+    s.repairs.push({
+      dimension,
+      at,
+      position,
+      item: item === "grass_block" ? "dirt" : item,
+      evidence,
+    });
+  }
+  return s.repairs.length - start;
+}
+export function recordBlast(s: RoomState, w: World, event: Blast) {
+  if (!inBase(s, event.center) || !overworld(event.dimension)) return 0;
+  return remember(s, w, event.dimension, event.at, event.cells, "blast");
+}
+
+// A pre-existing pit alone is ambiguous. Require a broken wall with
+// matching jambs, a lintel and a collapsed ground surface beside it.
+export function findBreach(s: RoomState, w: World, c: Context, v: View) {
+  if (!overworld(c.dimension) || !inBase(s, c.position)) return 0;
+  for (const b of v.perception.blocks) {
+    if (!wall.test(b.name) || b.distance > 7) continue;
+    const top = b.position;
+    for (const [dx, dz] of [
+      [1, 0],
+      [0, 1],
+    ] as const) {
+      const base = offset(top, 0, -3);
+      const gap = [offset(base), offset(base, 0, 2)];
+      if (
+        !clear(w, base) ||
+        !gap.every(
+          (p) =>
+            clear(w, p) &&
+            w.block(offset(p, dx, 0, dz)) === b.name &&
+            w.block(offset(p, -dx, 0, -dz)) === b.name,
+        )
+      )
+        continue;
+      const soil = (p: Point) =>
+        ["grass_block", "dirt"].includes(w.block(p) ?? "");
+      if (
+        !soil(offset(base, 0, -1)) ||
+        !soil(offset(base, dx, 0, dz)) ||
+        !soil(offset(base, -dx, 0, -dz))
+      )
+        continue;
+      for (const sign of [-1, 1]) {
+        const pit = offset(base, dz * sign, 0, dx * sign);
+        if (
+          !clear(w, pit) ||
+          !soil(offset(pit, 0, -1)) ||
+          !soil(offset(pit, dx, 0, dz)) ||
+          !soil(offset(pit, -dx, 0, -dz)) ||
+          !soil(offset(pit, dz * sign, 0, dx * sign)) ||
+          !clear(w, offset(pit))
+        )
+          continue;
+        const cells = [
+          { position: base, item: "dirt" },
+          { position: pit, item: "dirt" },
+          ...gap.map((position) => ({ position, item: b.name })),
+        ];
+        if (cells.some((cell) => reservedSite(s, c.dimension, cell.position)))
+          continue;
+        return remember(s, w, c.dimension, Date.now(), cells, "breach");
+      }
+    }
+  }
+  return 0;
+}
+
+export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
+  const p = r.position;
+  if (
+    !overworld(c.dimension) ||
+    r.dimension !== c.dimension ||
+    !ordinary(r.item) ||
+    !inBase(s, p) ||
+    reservedSite(s, c.dimension, p) ||
+    !clear(w, p)
+  )
+    return false;
+  const around = adjacent(p).map((q) => w.block(q));
+  return (
+    !around.some(
+      (n) =>
+        !n ||
+        /^(?:water|lava|fire|soul_fire|powder_snow|cactus|sand|gravel)$/u.test(
+          n,
+        ),
+    ) &&
+    around.some((n) => ordinary(n ?? "")) &&
+    !s.repairs.some(
+      (q) =>
+        q.dimension === r.dimension &&
+        q.position.x === p.x &&
+        q.position.z === p.z &&
+        q.position.y < p.y &&
+        clear(w, q.position),
+    )
+  );
+}
+
+export function repairStep(
+  s: RoomState,
+  w: World,
+  c: Context,
+  v: View,
+  stores: Stores,
+  free: Stock,
+  unsafe: (p: Point) => boolean,
+  eligible: (a: Step) => boolean,
+  local: boolean,
+): RepairWork | Trip | Step | undefined {
+  if (s.locks.includes("place") || !w.safeApproach) return;
+  const now = Date.now();
+  s.repairs = s.repairs.filter((r) => {
+    if (now - r.at > 7 * 86400000) return false;
+    if (r.dimension !== c.dimension) return true;
+    const current = w.block(r.position);
+    return current === null || current === "air";
+  });
+  const candidates = s.repairs
+    .filter(
+      (r) =>
+        r.dimension === c.dimension &&
+        (r.evidence !== "blast" || now - r.at >= 10000),
+    )
+    .sort(
+      (a, b) =>
+        a.position.y - b.position.y ||
+        distance(a.position, c.position) - distance(b.position, c.position),
+    );
+  let material: Step | Trip | undefined;
+  for (const r of candidates) {
+    const p = r.position;
+    if (
+      distance(c.position, p) > (local ? 3.3 : 48) ||
+      unsafe(p) ||
+      !canPatch(s, w, c, r) ||
+      !w.safeApproach(p, "supply")
+    )
+      continue;
+    if (!free[r.item]) {
+      if (local || material) continue;
+      const drop = v.perception.nearbyDroppedItems?.entities.find(
+        (e) =>
+          e.droppedItem?.name === r.item &&
+          e.distance < 12 &&
+          e.position.dimension === c.dimension &&
+          !reservedSite(s, c.dimension, e.position) &&
+          !unsafe(e.position) &&
+          w.safeApproach?.(e.position, "supply"),
+      );
+      if (drop)
+        material = {
+          phase: "修繕用の落下物を回収",
+          op: { kind: "collect_item", entityId: drop.id },
+        };
+      else if (!s.locks.includes("open_window"))
+        material =
+          stores.fetch(
+            c,
+            [r.item],
+            candidates.filter((b) => b.item === r.item).length,
+          ) ?? stores.inspect(c);
+      continue;
+    }
+    const center = offset(p, 0.5, 0.5, 0.5);
+    if (
+      [c.position, ...v.perception.entities.map((e) => e.position)].some(
+        (q) =>
+          Math.abs(center.x - q.x) < 0.95 &&
+          Math.abs(center.z - q.z) < 0.95 &&
+          q.y < p.y + 1 &&
+          q.y + 2 > p.y,
+      )
+    )
+      continue;
+    const action: RepairWork = {
+      expectedBlock: "air",
+      ...approach(
+        c,
+        p,
+        { kind: "place", item: r.item, position: p },
+        (wall.test(r.item) ? "拠点の壁と床を修繕" : "拠点の地面を修復") +
+          "・残り" +
+          String(candidates.length),
+      ),
+      repair: r,
+    };
+    if (eligible(action)) return action;
+  }
+  return material;
+}

@@ -1999,17 +1999,25 @@ export class CompanionRuntime {
                 return null;
             }
             const checks =
-              op.kind === "dig" && expected
+              op.kind === "place" && expected === "air"
                 ? {
-                    confirmDig: () =>
-                      room.matches(
-                        op.position,
-                        expected,
-                        observation.dimension,
-                      ) &&
-                      (expected !== "wheat" || room.matureWheat(op.position)),
+                    confirmPlacement: () =>
+                      current() &&
+                      room.mode === "auto" &&
+                      room.permits(op, observation.dimension) &&
+                      room.matches(op.position, "air", observation.dimension),
                   }
-                : undefined;
+                : op.kind === "dig" && expected
+                  ? {
+                      confirmDig: () =>
+                        room.matches(
+                          op.position,
+                          expected,
+                          observation.dimension,
+                        ) &&
+                        (expected !== "wheat" || room.matureWheat(op.position)),
+                    }
+                  : undefined;
             const result = await this.#executeLocalAction(
               op,
               phase,

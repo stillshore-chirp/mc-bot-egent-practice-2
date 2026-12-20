@@ -484,6 +484,7 @@ export interface FieldActionChecks {
   readonly closeDoor?: DoorClosure;
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
+  readonly confirmPlacement?: () => boolean;
 }
 
 export interface PlayerBody {
@@ -3669,7 +3670,19 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error(
             "No visible supporting block face exists next to the target",
           );
-        await placeBlockCancellable(bot, reference, selectedFace, signal);
+        await placeBlockCancellable(
+          bot,
+          reference,
+          selectedFace,
+          signal,
+          active.checks?.confirmPlacement
+            ? () =>
+                active.checks?.confirmPlacement?.() === true &&
+                bot.heldItem?.name === operation.item &&
+                bot.blockAt(destination)?.name === "air" &&
+                bot.blockAt(reference.position)?.stateId === reference.stateId
+            : undefined,
+        );
         return;
       }
       case "craft": {
@@ -5091,6 +5104,7 @@ async function placeBlockCancellable(
   referenceBlock: Block,
   face: Vec3,
   signal: AbortSignal,
+  recheck?: () => boolean,
 ): Promise<void> {
   const point = referenceBlock.position.offset(
     0.5 + face.x * 0.5,
@@ -5099,6 +5113,8 @@ async function placeBlockCancellable(
   );
   await waitForAction(bot.lookAt(point, true), signal);
   throwIfAborted(signal);
+  if (recheck && !recheck())
+    throw Error("Placement site changed before dispatch");
   const internal = bot as Bot & {
     _genericPlace?: (
       block: Block,

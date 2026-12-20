@@ -214,6 +214,18 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  repairs: z
+    .array(
+      z.strictObject({
+        position,
+        item: itemName,
+        at: z.number(),
+        dimension: z.string(),
+        evidence: z.enum(["blast", "breach"]),
+      }),
+    )
+    .max(128)
+    .default([]),
   landmarks: z
     .object({
       home: position.optional(),

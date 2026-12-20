@@ -1,4 +1,5 @@
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
+import { canPatch, findBreach, repairStep, type RepairWork } from "./repair.js";
 import { heat, smelt, type Heat } from "./smelting.js";
 import { nearLoss, recovery, type Recovery } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -68,7 +69,7 @@ export interface SupplyTrace {
   route: string[];
   iron?: { item: string; n: number }[];
 }
-type Action = (Step | Trip | Recovery | Rest | Heat | Walk) & {
+type Action = (Step | Trip | Recovery | Rest | Heat | Walk | RepairWork) & {
   trace?: SupplyTrace;
   visitField?: boolean;
 };
@@ -94,6 +95,7 @@ function shortages(c: Context, v: View) {
 export class Provisioner {
   private after = 0;
   private fieldCheck = 0;
+  private breachCheck = 0;
   private prospect = new Prospect();
   private beds = new Map<string, number>();
   private failures = new Map<string, number>();
@@ -331,7 +333,34 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
-    if (Number.isFinite(wait) && c.food >= 12) {
+    const upkeep =
+      overworld &&
+      !evening &&
+      c.health >= 14 &&
+      c.food >= 12 &&
+      !w.thunderstorm?.();
+    if (upkeep && now >= this.breachCheck) {
+      this.breachCheck = now + 30000;
+      findBreach(s, w, c, v);
+    }
+    const local = Number.isFinite(wait);
+    if (upkeep && s.repairs.length) {
+      if (!local) stores.refresh(s, w, c, unsafe);
+      const repair = repairStep(
+        s,
+        w,
+        c,
+        v,
+        stores,
+        free,
+        unsafe,
+        eligible,
+        local,
+      );
+      if (eligible(repair))
+        return choose(repair, "拠点の修繕", "欠損と足場を照合");
+    }
+    if (local && c.food >= 12) {
       // One inventory-only operation per decision. The queue and safety
       // checks run again before the next operation, including furnace pickup.
       const lighting = needs.some((n) => n.items[0] === "torch");
@@ -1031,10 +1060,16 @@ export class Provisioner {
     if ("survey" in a) this.prospect.dispatched(a);
     const op = a.op;
     const before = w.context();
+    if (
+      "repair" in a &&
+      (!canPatch(s, w, before, a.repair) ||
+        w.safeApproach?.(a.repair.position, "supply") !== true)
+    )
+      return;
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
     this.repeats = this.previous === stamp ? this.repeats + 1 : 0;
     this.previous = stamp;
-    const ok =
+    let ok =
       this.repeats < 3 &&
       ("furnace" in a
         ? await smelt(s, w, a, execute, current)
@@ -1044,6 +1079,10 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if ("repair" in a && op.kind === "place") {
+      ok = ok && w.block(op.position) === a.repair.item;
+      if (ok) s.repairs = s.repairs.filter((cell) => cell !== a.repair);
+    }
     if (ok && op.kind === "dig" && a.expectedBlock === "wheat")
       s.replant = { position: op.position, dimension: before.dimension };
     if (
