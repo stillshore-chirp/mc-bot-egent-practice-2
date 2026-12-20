@@ -1,3 +1,4 @@
+import { observedRain } from "./weather.js";
 import type { Bot } from "mineflayer";
 import type { Entity } from "prismarine-entity";
 import type { Item } from "prismarine-item";
@@ -1638,7 +1639,7 @@ export function observePlayerBody(
         ? bot.time.timeOfDay
         : null,
       isDay: typeof bot.time.isDay === "boolean" ? bot.time.isDay : null,
-      raining: typeof bot.isRaining === "boolean" ? bot.isRaining : null,
+      raining: observedRain(bot),
     },
     self: {
       username: bot.username,
