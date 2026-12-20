@@ -53,6 +53,7 @@ export function trialRows(
     "ordeal",
     "transfer",
     "room",
+    "bank",
     "patrol",
     "doors",
   ])

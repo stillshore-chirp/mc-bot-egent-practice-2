@@ -431,3 +431,39 @@ it("keeps missed patrol stops and unmeasured durations separate without exportin
     expect(row?.values).not.toHaveProperty("title");
   }
 });
+
+it("retains wet contact and attack counts separately from dry survival", () => {
+  for (const scenario of ["bank", "bank-air"]) {
+    for (const landedMs of [null, 2188]) {
+      const dryAfter = landedMs !== null;
+      const bank = {
+        wetContact: true,
+        attacks: dryAfter ? 0 : 4,
+        hits: dryAfter ? 1 : 4,
+        minHealth: dryAfter ? 16 : 7,
+        landedMs,
+        dryAfter,
+        position: "private",
+      };
+      const [row] = trialRows(
+        scenario,
+        { botConnected: true, bank },
+        {},
+        dryAfter ? undefined : "SERVER_READBACK_MISMATCH",
+      );
+      expect(observation.parse(row)).toMatchObject({
+        subject: scenario,
+        status: dryAfter ? "complete" : "unmet",
+        values: {
+          wetContact: 1,
+          attacks: bank.attacks,
+          hits: bank.hits,
+          minHealth: bank.minHealth,
+          landedMs,
+          dryAfter: Number(dryAfter),
+        },
+      });
+      expect(row?.values).not.toHaveProperty("position");
+    }
+  }
+});
