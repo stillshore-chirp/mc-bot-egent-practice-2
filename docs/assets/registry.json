@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "c62afbc51957cc2deb7256710fd5cf738c527d4211372552fb85465545444660",
-  "reviewedSet": "3adc9371e565a9b321bd2bbc2fd9fa2cca37159d0e92d48b8981a6e76bf92e16",
+  "reviewSha256": "84871944bc05ad862cf9e9b7fded644dc893639ef88f4ce729c35895553e7ab6",
+  "reviewedSet": "16703cada89295ca7d1aecc81ec7e60e3bcf80747de45a89fd71409ff9c25598",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1042,6 +1042,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/release-check.jpg"
+    },
+    "docs/observation-examples/meal-check.jpg": {
+      "sha256": "382010a07c518f68fcc67d1e46f86cdd76f97dd7638d7554d1968175f24f8540",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの被弾後の食事を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/meal-check.jpg"
     }
   },
   "excludedDependencyAssets": {
