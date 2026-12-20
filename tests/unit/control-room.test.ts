@@ -2556,3 +2556,59 @@ it.each([true, false])(
     });
   },
 );
+
+it.each([
+  { x: 5, y: 0, safe: true, pickup: true },
+  { x: 17, y: -6, safe: true, pickup: false },
+  { x: 12, y: 0, safe: true, pickup: false },
+  { x: 3, y: -3, safe: true, pickup: false },
+  { x: 4, y: 0, safe: false, pickup: false },
+])(
+  "keeps mining unless a spare stick is on a short safe detour ($x, $y, $safe)",
+  ({ x, y, safe, pickup }) => {
+    const { store, world, agent } = setup();
+    const stock = {
+      iron_pickaxe: 1,
+      iron_sword: 1,
+      bread: 4,
+      raw_iron: 1,
+      torch: 5,
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock }),
+        block: (p) => (key(p) === key(target) ? "iron_ore" : "air"),
+        ironSites: () => [target],
+        safeApproach: (p) => key(p) === key(target) || safe,
+      },
+      agent,
+    );
+    const position = { ...origin, x, y: origin.y + y, dimension: "overworld" };
+    const observed = {
+      ...view,
+      self: { ...view.self, equipment: { hand: { name: "iron_pickaxe" } } },
+      perception: {
+        ...view.perception,
+        entities: [],
+        blocks: [],
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 17,
+              position,
+              distance: Math.hypot(x, y),
+              droppedItem: { name: "stick", count: 2 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    expect(room.provision(observed, () => false)?.op).toMatchObject(
+      pickup
+        ? { kind: "collect_item", entityId: 17 }
+        : { kind: "dig", position: target },
+    );
+  },
+);

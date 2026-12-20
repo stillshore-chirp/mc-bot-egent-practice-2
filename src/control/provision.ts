@@ -102,6 +102,16 @@ type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
   Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
 
+// Opportunistic pickup is not a recovery mission. A small horizontal
+// distance alone can hide a long walk down a ledge and back.
+export function quickPickup(w: World, from: Point, p: Point) {
+  return (
+    range(from, p) <= 6 &&
+    Math.abs(from.y - p.y) <= 1.5 &&
+    w.safeApproach?.(p, "supply") === true
+  );
+}
+
 function shortages(c: Context, v: View) {
   const equipped = Object.values(v.self.equipment).filter(
     (i) => i && i.durability !== 0,
@@ -717,12 +727,13 @@ export class Provisioner {
       const plot = grow();
       if (plot) return choose(plot, "食料の備蓄", "農地の拡張");
     }
-    const drop = (items: string[]): Step | undefined => {
+    const drop = (items: string[], incidental = false): Step | undefined => {
       const e = v.perception.nearbyDroppedItems?.entities.find(
         (d) =>
           d.droppedItem &&
           items.includes(d.droppedItem.name) &&
           d.distance <= 24 &&
+          (!incidental || quickPickup(w, c.position, d.position)) &&
           daylight(d.distance) &&
           d.position.dimension === c.dimension &&
           !unsafe(d.position) &&
@@ -1043,7 +1054,7 @@ export class Provisioner {
       choices.cobblestone = Math.max(1, total("cobblestone"));
     const useful = weakened
       ? undefined
-      : drop(["iron_ingot", "coal", "charcoal", "stick", "cobblestone"]);
+      : drop(["iron_ingot", "coal", "charcoal", "stick", "cobblestone"], true);
     if (eligible(useful)) return choose(useful);
     const prepareRepair = () => {
       if (

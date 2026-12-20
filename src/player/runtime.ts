@@ -2206,10 +2206,12 @@ export class CompanionRuntime {
               entity.droppedItem.name !== "rotten_flesh" &&
               !this.#avoidPickup(entity, observation.dimension) &&
               Number.isFinite(entity.distance) &&
-              entity.distance <=
-                (this.#room
-                  ? Math.min(8, automaticPickupRange)
-                  : automaticPickupRange),
+              entity.distance <= automaticPickupRange &&
+              (!this.#room ||
+                this.#room.quickPickup(
+                  observation.self.position,
+                  entity.position,
+                )),
           )
           .sort((left, right) => left.distance - right.distance)
           .find((entity) => {
