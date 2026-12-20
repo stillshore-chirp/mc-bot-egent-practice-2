@@ -2317,7 +2317,8 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
     plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
   };
   store.writeRoom(s);
-  let x = 0,
+  let wheat = 0,
+    x = 0,
     tick = 400,
     food = 17,
     health = 7,
@@ -2330,7 +2331,7 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
     context: () => ({
       ...world.context(),
       position: { ...origin, x },
-      stock: {},
+      stock: { wheat },
       rain,
       tick,
       food,
@@ -2404,6 +2405,10 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
   s.zones = [];
   store.writeRoom(s);
   x = 22;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 44.5 } });
+  wheat = 17;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
+  wheat = 2;
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 44.5 } });
   x = 42;
   seen = true;

@@ -1029,6 +1029,9 @@ export class Provisioner {
       // and maturity can only be used after observing the plant on site.
       if (
         !plots.length &&
+        // Leaving sight of the field is expected on the way back to a
+        // crafting table. Count only unreserved ingredients in the bag.
+        !(forage && ((free.wheat ?? 0) >= 3 || free.hay_block)) &&
         now >= this.fieldCheck &&
         c.tick < 10500 &&
         (c.health >= 14 || forage) &&
