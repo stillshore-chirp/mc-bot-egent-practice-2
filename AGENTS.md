@@ -14,6 +14,7 @@
 | 作業対象 | 正本 |
 |---|---|
 | 描画・素材・依存・公開画像・配布の変更時は制作基準、台帳、実画像レビュー、権利ゲートを必ず適用 | [docs/assets/rights.md](docs/assets/rights.md) |
+| 自律行動の変更時は単体試験・複合再現・通常運転確認を必須とし、試験中の独立した不具合は発見時に各1件の新規Issueへ分割 | [実Minecraftでの確認](docs/ai-player-e2e.md#自律行動の複合再現試験) |
 | 製品の設計heuristic | [docs/agent-principles.md](docs/agent-principles.md) |
 | ルール配置、evidence、task-state、instruction budget | [docs/agent-harness.md](docs/agent-harness.md) |
 | 実環境のMinecraft・bot・LLM・記憶 | [.agents/skills/production-investigation/SKILL.md](.agents/skills/production-investigation/SKILL.md) |
