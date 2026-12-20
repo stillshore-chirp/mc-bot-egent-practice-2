@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "0c5f84a13d4b8863f33f27ad7edcc52102730d8bd77a68010306b606535323d1",
-  "reviewedSet": "7527f1c62f321a385e466c5fcded407c1afdf4c82c0aa8cb0b0d18e42b6238bd",
+  "reviewSha256": "ecd329c254027292cf2f919563b361773016977fd17917ce5b5c79705cfa2bc3",
+  "reviewedSet": "0e811decf2b96b2bd063fc7c27da60399f1f621d75552593fc2851ed698bd380",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -703,7 +703,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/minecraft/survey.ts": {
-      "sha256": "795a010a399a7e641400be3c829ba27576bb150747ca2905b755b493ced873de",
+      "sha256": "c80c56ff6302ed467ed45f1b0ff5da307cc33bc102f722b417a7595bbb93a7e0",
       "source": "src/minecraft/survey.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",

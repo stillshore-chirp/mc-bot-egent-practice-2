@@ -302,7 +302,7 @@ export class Survey {
       // a full block shields every sampled position and both endpoints.
       if (
         purpose === "travel" ||
-        length > (purpose === "rest" ? 24 ** 2 : 56 ** 2) ||
+        length > (purpose === "rest" ? 8 ** 2 : 56 ** 2) ||
         (e.position.y >= Math.min(a.y, p.y) - 6 &&
           e.position.y <= Math.max(a.y, p.y) + 6)
       )
