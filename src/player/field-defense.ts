@@ -144,13 +144,21 @@ export function visibleThreats(v: View, owner: string) {
     .sort((a, b) => a.distance - b.distance);
 }
 
+function canShoot(mob: Mob) {
+  const held = mob.equipment?.mainHand;
+  return (
+    ranged.has(mob.name) &&
+    (held === undefined || held === "bow" || held === "crossbow")
+  );
+}
+
 // The nearest mob alone does not tell us whether a stationary meal is
 // safe. An archer behind a slower pursuer can still interrupt eating.
 export function mealThreat(mobs: readonly Mob[]) {
   return (
     mobs.find(
       (m) =>
-        ranged.has(m.name) ||
+        canShoot(m) ||
         (m.name === "witch" && m.distance <= 14) ||
         (m.name === "drowned" &&
           (m.equipment?.mainHand === undefined ||
@@ -693,11 +701,7 @@ export class FieldDefense {
       };
     }
     const shield = self.equipment["off-hand"];
-    const held = mob.equipment?.mainHand;
-    const far =
-      ranged.has(mob.name) &&
-      mob.distance > 3 &&
-      (held === undefined || held === "bow" || held === "crossbow");
+    const far = mob.distance > 3 && canShoot(mob);
     const canGuard = shield?.name === "shield" && shield.durability !== 0;
     if (far && prepared && mob.distance <= 14 && !approach(v, map, mob)) {
       this.shelterUntil = now + 12000;
