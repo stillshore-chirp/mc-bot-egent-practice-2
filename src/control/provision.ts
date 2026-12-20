@@ -17,7 +17,7 @@ import {
   type World,
   type Step,
 } from "./planning.js";
-import type { Stores, Trip } from "./storage.js";
+import { stoneReserve, type Stores, type Trip } from "./storage.js";
 import type { Execute } from "./room.js";
 
 const food = [
@@ -223,22 +223,30 @@ export class Provisioner {
       }
     }
     const needs = shortages(c, v);
-    if (!needs.length) {
+    const surplus = Object.entries(stoneReserve).some(
+      ([name, n]) => (c.stock[name] ?? 0) > n,
+    );
+    if (!needs.length && !surplus) {
       this.steps = 0;
       return;
     }
     stores.refresh(s, w, c, unsafe);
+    const free = { ...c.stock };
+    for (const job of allocate(s, c, w))
+      for (const [item, n] of Object.entries(job.reserved))
+        free[item] = Math.max(0, (free[item] ?? 0) - n);
+    if (surplus && !s.locks.includes("open_window")) {
+      const unload = stores.unload(c, free);
+      if (eligible(unload)) return choose(unload, "帰宅後の整理");
+    }
     const scan = stores.inspect(c);
     const category = (items: string[]) =>
       items === food
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
     if (eligible(scan)) return choose(scan, "不足品の在庫確認");
+    if (!needs.length) return;
     const available = stores.stock();
-    const free = { ...c.stock };
-    for (const job of allocate(s, c, w))
-      for (const [item, n] of Object.entries(job.reserved))
-        free[item] = Math.max(0, (free[item] ?? 0) - n);
     const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
     const take = (items: string[], n: number) =>
       n > 0 ? stores.fetch(c, items, n) : undefined;

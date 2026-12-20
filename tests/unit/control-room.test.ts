@@ -1471,3 +1471,121 @@ it("bounds false successes with no movement and exposes an actionable wait", asy
   expect(state().jobs[0]?.phase).toContain("経路");
   expect(room.ready()).toBeUndefined();
 });
+
+it("stores only unreserved mining surplus up to the free stack space and checks the receipt", async () => {
+  const { world, agent, store, blocks, add } = setup();
+  blocks.set(key(target), "chest");
+  await add(
+    { kind: "supply", item: "cobblestone", count: 12 },
+    { when: "at", time: Date.now() + 60000 },
+  );
+  let n = 50;
+  const stock = { cobblestone: 60, diamond_pickaxe: 1, raw_iron: 2 };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      baseChests: () => [target],
+      context: () => ({ ...world.context(), stock }),
+    },
+    agent,
+  );
+  const next = () => room.provision(view, () => false);
+  const step = async (received = true) => {
+    const a = next();
+    if (!a) throw Error();
+    const ops: string[] = [];
+    await room.supply(
+      a,
+      async (op) => {
+        ops.push(op.kind);
+        if (op.kind === "window_transfer") {
+          expect(op).toMatchObject({
+            direction: "inventory_to_window",
+            item: "cobblestone",
+            count: 14,
+          });
+          if (received) {
+            n += 14;
+            stock.cobblestone -= 14;
+          }
+        }
+        const slots = Array.from({ length: 63 }, (_, i) =>
+          i === 0
+            ? { name: "cobblestone", count: n }
+            : i < 27
+              ? { name: "stone", count: 64 }
+              : null,
+        );
+        return {
+          ...view,
+          window: {
+            id: 1,
+            type: "minecraft:generic_9x3",
+            slots,
+            selectedItem: null,
+            inventoryStart: 27,
+            inventoryEnd: 63,
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+    return ops;
+  };
+  expect(await step()).toEqual(["open_window", "window_close"]);
+  expect(next()?.deposit).toEqual({ item: "cobblestone", count: 14 });
+  expect(await step()).toEqual([
+    "open_window",
+    "window_transfer",
+    "window_close",
+  ]);
+  expect(stock).toEqual({ cobblestone: 46, diamond_pickaxe: 1, raw_iron: 2 });
+  expect(next()?.deposit).toBeUndefined();
+});
+
+it("leaves the safety reserve and job materials in place even without any other tools", async () => {
+  const { world, agent, store, blocks, add } = setup();
+  await add(
+    { kind: "supply", item: "cobblestone", count: 12 },
+    { when: "at", time: Date.now() + 60000 },
+  );
+  blocks.set(key(target), "chest");
+  const stock = { cobblestone: 45 };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      baseChests: () => [target],
+      context: () => ({ ...world.context(), stock }),
+    },
+    agent,
+  );
+  const next = () => room.provision(view, () => false);
+  const scan = next();
+  if (!scan) throw Error();
+  const exec = vi.fn(
+    async () =>
+      ({
+        ...view,
+        window: {
+          id: 1,
+          type: "minecraft:generic_9x3",
+          slots: Array.from({ length: 63 }, () => null),
+          selectedItem: null,
+          inventoryStart: 27,
+          inventoryEnd: 63,
+        },
+      }) as unknown as PlayerBodyObservation,
+  );
+  await room.supply(scan, exec, () => true);
+  const deposit = next();
+  expect(deposit?.deposit).toEqual({ item: "cobblestone", count: 1 });
+  stock.cobblestone = 44;
+  if (!deposit) throw Error();
+  await room.supply(deposit, exec, () => true);
+  expect(exec.mock.calls.flat()).not.toContainEqual(
+    expect.objectContaining({ kind: "window_transfer" }),
+  );
+  expect(next()?.deposit).toBeUndefined();
+});

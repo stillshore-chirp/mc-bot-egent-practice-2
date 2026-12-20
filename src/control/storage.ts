@@ -2,6 +2,7 @@ import type { Point } from "../minecraft/survey.js";
 import { key } from "../minecraft/survey.js";
 import type { RoomState, Stock } from "./model.js";
 import {
+  allocate,
   move,
   offLimits,
   type World,
@@ -15,6 +16,25 @@ import { isChestEquipmentWindow } from "../player/equipment-upkeep.js";
 interface Request {
   item: string;
   count: number;
+}
+// Only common excavation by-products stack to 64 here. Never unload ore,
+// equipment, crafted blocks, or material reserved by a scheduled job.
+export const stoneReserve: Readonly<Record<string, number>> = {
+  cobblestone: 32,
+  cobbled_deepslate: 0,
+  andesite: 0,
+  granite: 0,
+  diorite: 0,
+  gravel: 0,
+  tuff: 0,
+};
+function capacity(w: BodyWindowSnapshot, item: string) {
+  return w.slots
+    .slice(0, w.inventoryStart)
+    .reduce(
+      (n, s) => n + (!s ? 64 : s.name === item ? Math.max(0, 64 - s.count) : 0),
+      0,
+    );
 }
 interface Stockroom {
   position: Point;
@@ -41,7 +61,10 @@ export class Stores {
   private dimension = "";
   private locations: Stockroom[] = [];
   private searchAfter = 0;
-  private known = new Map<string, { stock: Stock; expires: number }>();
+  private known = new Map<
+    string,
+    { stock: Stock; space: Stock; expires: number }
+  >();
   private blocked = new Map<string, number>();
   private accessible: Stockroom[] = [];
   private setup = "";
@@ -116,6 +139,30 @@ export class Stores {
     const next = this.accessible.find((x) => !this.read(x.position));
     if (next) return this.trip(c, next);
   }
+  unload(c: Context, surplus: Stock) {
+    for (const storage of this.accessible) {
+      if (
+        distance(c.position, storage.position) > 16 ||
+        !this.read(storage.position)
+      )
+        continue;
+      const room = this.known.get(key(storage.position))?.space;
+      for (const [item, reserve] of Object.entries(stoneReserve)) {
+        const count = Math.min(
+          64,
+          (surplus[item] ?? 0) - reserve,
+          room?.[item] ?? 0,
+        );
+        if (count <= 0) continue;
+        const trip = this.trip(c, storage);
+        return {
+          ...trip,
+          phase: "余剰石材を収納・" + item,
+          deposit: { item, count },
+        };
+      }
+    }
+  }
   stock() {
     const total: Stock = {};
     for (const { position } of this.accessible)
@@ -140,9 +187,11 @@ export class Stores {
       storage: { position: p, zone },
       op,
       take,
+      deposit,
     } = t;
     const k = key(p);
-    if (!op || !current()) return false;
+    if (!op || !current() || (deposit && s.locks.includes("open_window")))
+      return false;
     const after = await openContainer(s, w, p, t, execute, current);
     if (!current()) return false;
     if (!after) {
@@ -161,8 +210,12 @@ export class Stores {
         this.blocked.set(k, Date.now() + 60000);
         return false;
       }
-      const update = (stock: Stock) => {
-        this.known.set(k, { stock, expires: Date.now() + 120000 });
+      const update = (win: BodyWindowSnapshot) => {
+        const stock = contents(win);
+        const space = Object.fromEntries(
+          Object.keys(stoneReserve).map((name) => [name, capacity(win, name)]),
+        );
+        this.known.set(k, { stock, space, expires: Date.now() + 120000 });
         if (zone !== undefined)
           s.chests = [
             { zone, at: Date.now(), stock },
@@ -170,27 +223,57 @@ export class Stores {
           ];
       };
       const before = contents(window);
-      update(before);
-      if (!take || !before[take.item]) return true;
-      const item = take.item,
-        count = Math.min(before[item] ?? 0, take.count, 64);
+      update(window);
+      if (deposit && take) return false;
+      if (!deposit && (!take || !before[take.item])) return true;
+      const request = deposit ?? take;
+      if (!request || window.selectedItem || s.locks.includes("open_window"))
+        return false;
+      const { item } = request;
+      const count = Math.min(
+        request.count,
+        64,
+        deposit ? capacity(window, item) : (before[item] ?? 0),
+      );
+      if (deposit) {
+        const ctx = w.context();
+        const reserved = allocate(s, ctx, w).reduce(
+          (sum, a) => sum + (a.reserved[item] ?? 0),
+          0,
+        );
+        if (
+          !Object.hasOwn(stoneReserve, item) ||
+          ctx.dimension !== this.dimension ||
+          (ctx.stock[item] ?? 0) - reserved - count < (stoneReserve[item] ?? 0)
+        )
+          return false;
+      }
+      if (count <= 0) return false;
       const moved = await execute(
         {
           kind: "window_transfer",
-          direction: "window_to_inventory",
+          direction: deposit ? "inventory_to_window" : "window_to_inventory",
           item,
           count,
         },
         t.phase,
       );
-      if (!current() || moved?.window?.id !== window.id) {
+      if (
+        !current() ||
+        !moved?.window ||
+        moved.window.id !== window.id ||
+        moved.dimension !== this.dimension
+      ) {
         this.blocked.set(k, Date.now() + 60000);
         this.known.delete(k);
         return false;
       }
       const remaining = contents(moved.window);
-      update(remaining);
-      return (remaining[item] ?? 0) === (before[item] ?? 0) - count;
+      update(moved.window);
+      return (
+        (remaining[item] ?? 0) ===
+        (before[item] ?? 0) + (deposit ? count : -count)
+      );
     } finally {
       if (current()) await execute({ kind: "window_close" }, "保管庫を閉じる");
     }
