@@ -35,6 +35,7 @@ import {
   offLimits,
   supportTable,
   placeStation,
+  inBedRange,
   sleepPlan,
   type Context,
   type World,
@@ -394,18 +395,22 @@ export class Provisioner {
       )
     ) {
       for (const [k, t] of this.beds) if (t <= now) this.beds.delete(k);
-      const plan = sleepPlan(
-        s,
-        w,
-        c,
-        undefined,
-        (p) =>
-          (!reroute || range(c.position, offset(p, 0.5, 0, 0.5)) <= 2.4) &&
-          localBed(p) &&
-          !this.beds.has(key(p)) &&
-          !unsafe(p) &&
-          w.safeApproach?.(p, "rest") !== false,
-      );
+      const plan = sleepPlan(s, w, c, undefined, (p, indoor) => {
+        const here = inBedRange(c.position, p);
+        if ((reroute && !here) || !localBed(p) || this.beds.has(key(p)))
+          return false;
+        // A loss excludes travel and retrieval, even along a short route.
+        // Sleeping in place requires both a sheltered bed and a fresh,
+        // affirmative safety check. Never use this to approach a bed.
+        if (unsafe(p))
+          return (
+            here &&
+            indoor &&
+            nearLoss(s, p, c.dimension) &&
+            w.safeApproach?.(p, "rest") === true
+          );
+        return w.safeApproach?.(p, "rest") !== false;
+      });
       if (plan.op && (plan.op.kind === "sleep" || plan.op.kind === "move_to")) {
         const p = plan.op.position;
         const rest = {
@@ -1931,6 +1936,27 @@ export class Provisioner {
     if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
     const before = w.context();
+    if (op.kind === "sleep") {
+      const bed = w.beds?.().find((b) => key(b.head) === key(op.position));
+      if (
+        !bed ||
+        bed.unsafe ||
+        bed.occupied ||
+        !inBedRange(before.position, bed.head) ||
+        offLimits(
+          bed.foot,
+          s.zones.filter((z) => z.dimension === before.dimension),
+        )
+      )
+        return;
+      const safe = w.safeApproach?.(bed.head, "rest");
+      if (
+        safe === false ||
+        (nearLoss(s, bed.head, before.dimension) &&
+          (!bed.indoor || safe !== true))
+      )
+        return;
+    }
     if (a.reopen) {
       const check = repairExit(s, w, before);
       if (
