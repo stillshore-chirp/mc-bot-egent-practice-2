@@ -755,6 +755,18 @@ describe("indoor door upkeep", () => {
       in_wall: false,
     });
     expect(attempt()?.approach?.z).toBe(10.5);
+    const route = new IndoorDoors();
+    expect(route.next(bot, allow, 1000, true)?.approach?.z).toBe(10.5);
+    expect(route.next(bot, allow, 2100, true)).toBeUndefined();
+    for (const wall of [
+      new Vec3(3, 65, 10),
+      new Vec3(-3, 65, 10),
+      new Vec3(0, 65, -1),
+    ])
+      put(wall, "stone");
+    bot.entity.position = new Vec3(0.5, 64, 10.5);
+    expect(route.next(bot, allow, 3300, true)?.approach?.z).toBe(19.5);
+    bot.entity.position = new Vec3(0.5, 64, 0.5);
     const bed = (z: number, occupied = false) =>
       put(new Vec3(0, 64, z), "white_bed", {
         part: z === 0 ? "head" : "foot",

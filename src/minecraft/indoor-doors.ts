@@ -219,6 +219,7 @@ function indoorApproach(
 export class IndoorDoors {
   private nextScan = 0;
   private nextWalk = 0;
+  private waypoint: { dimension: string; position: Vec3 } | undefined;
   private readonly cooldown = new Map<string, number>();
 
   next(
@@ -321,11 +322,17 @@ export class IndoorDoors {
         },
       };
     }
-    if (!walk || now < this.nextWalk) {
+    // An indoor route may take several straight legs (e.g. stepping off
+    // beds). A confirmed arrival should not yield to a new supply trip.
+    const arrived =
+      this.waypoint?.dimension === dimension &&
+      bot.entity.position.distanceTo(this.waypoint.position) <= 0.65;
+    if (!walk || (now < this.nextWalk && !arrived)) {
       if (reason) skipped?.(reason);
       return;
     }
     this.nextWalk = now + 4000;
+    this.waypoint = undefined;
     const target = indoorApproach(bot, permit, (q) =>
       this.cooldown.has(dimension + "/" + q.toString()),
     );
@@ -333,6 +340,7 @@ export class IndoorDoors {
       if (reason) skipped?.(reason);
       return;
     }
+    this.waypoint = { dimension, position: target.approach };
     return { ...target, canClose: () => false, closed: () => false };
   }
 
