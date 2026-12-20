@@ -13,6 +13,7 @@ import {
   damageExit,
   escapeRoute,
   visibleThreats,
+  mealThreat,
   shouldInterruptWork,
 } from "./field-defense.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
@@ -349,6 +350,8 @@ export class CompanionRuntime {
   #escapingSince = 0;
   #projectileUntil = 0;
   #lastWound = 0;
+  #potionRetreatUntil = 0;
+  #potionContact: (() => boolean) | undefined;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1754,9 +1757,23 @@ export class CompanionRuntime {
         : [];
     const rangedDanger =
       missiles.length > 0 && (hurt || now < this.#projectileUntil);
+    const throwing = mobs.find((m) => m.name === "witch" && m.distance <= 12);
+    if (throwing) {
+      this.#potionRetreatUntil = now + 18000;
+      // Only keep a yes/no proximity check for a previously seen pursuer.
+      // No target or coordinates from behind a door.
+      this.#potionContact = this.#body.trackContact?.(throwing.id, 16);
+    } else if (now >= this.#potionRetreatUntil && !this.#potionContact?.()) {
+      this.#potionContact = undefined;
+    }
     const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
-      outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
+      ((s.food ?? 20) < 20 &&
+        !!this.#room &&
+        !!mealThreat(mobs) &&
+        (s.health ?? 20) < 16 &&
+        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))) ||
+      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1));
     if (
       !chase &&
       !crisis &&
@@ -1785,6 +1802,7 @@ export class CompanionRuntime {
         fatal.from.y - s.position.y,
         fatal.from.z - s.position.z,
       ) < 1.5;
+    let clearance: number | undefined;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : escapeRoute(
@@ -1793,10 +1811,15 @@ export class CompanionRuntime {
           hazards,
           (p) => !this.#room?.excludes(p, v.dimension),
           this.#failedExits,
-          chase && ["overworld", "minecraft:overworld"].includes(v.dimension)
+          chase &&
+            !freshLife &&
+            ["overworld", "minecraft:overworld"].includes(v.dimension)
             ? this.#room?.landmarks?.home
             : undefined,
           sameSpawn ? fatal.to : undefined,
+          (gap) => {
+            clearance = gap;
+          },
         );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -1812,6 +1835,10 @@ export class CompanionRuntime {
       }
       return false;
     }
+    const sprint =
+      (s.food ?? 0) > 6 &&
+      op.kind === "move_to" &&
+      !!(throwing || (freshLife && near && near.distance <= 8));
     this.#escapingSince = now;
     if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
       this.#spawnMove = { from: { ...s.position }, to: op.position };
@@ -1823,12 +1850,13 @@ export class CompanionRuntime {
         generation,
         "包囲・復活地点の危険から離脱",
         v,
-        freshLife &&
-          op.kind === "move_to" &&
-          (s.food ?? 0) > 6 &&
-          near &&
-          near.distance <= 8
-          ? { spawnEscape: true }
+        clearance !== undefined || sprint
+          ? {
+              ...(clearance === undefined
+                ? {}
+                : { escapeGap: { hazards, minimum: clearance } }),
+              ...(sprint ? { escapeSprint: true } : {}),
+            }
           : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
@@ -1959,6 +1987,27 @@ export class CompanionRuntime {
           return;
         }
         if (!this.#isBodyDispatchAllowed(generation)) return;
+        // Having closed a door on a pursuing witch, do not immediately
+        // open it again for an opportunistic supply trip.
+        if (
+          !job &&
+          room.mode === "auto" &&
+          (Date.now() < this.#potionRetreatUntil || this.#potionContact?.()) &&
+          !snapshot.plan &&
+          !snapshot.activeOperation &&
+          !observation.window &&
+          this.#store.work()?.status !== "active" &&
+          !this.#runnablePendingOwnerRequest() &&
+          !visibleThreats(observation, this.#ownerUsername).length &&
+          this.#body.worksite?.().sheltered?.()
+        ) {
+          this.#setWakeTimer(
+            1000,
+            { reason: "Recheck shelter after potion pursuit" },
+            true,
+          );
+          return;
+        }
         const stock =
           !job &&
           !snapshot.plan &&
@@ -2619,6 +2668,17 @@ export class CompanionRuntime {
         });
         return;
       }
+      // Only this autonomous plan may release a chest it opened. Local
+      // equipment and storage routines have their own multi-step lifetimes.
+      const inspection: { opened?: PlayerBodyObservation } | undefined =
+        wake.mode === undefined &&
+        wake.ownerMessage === undefined &&
+        observation.window === null &&
+        snapshot.goal?.source !== "owner" &&
+        decision.goal?.source !== "owner" &&
+        !this.#runnablePendingOwnerRequest()
+          ? {}
+          : undefined;
       await this.#executePlan(
         decision,
         generation,
@@ -2664,7 +2724,11 @@ export class CompanionRuntime {
               );
             },
         observation,
+        undefined,
+        inspection,
       );
+      if (inspection?.opened)
+        await this.#releaseInspection(inspection.opened, generation);
     } catch (error) {
       if (!controller.signal.aborted && this.#isCurrent(generation)) {
         if (
@@ -3011,6 +3075,10 @@ export class CompanionRuntime {
     }
   }
 
+  #mealExposed(observation: PlayerBodyObservation) {
+    return !!mealThreat(visibleThreats(observation, this.#ownerUsername));
+  }
+
   async #runFoodUpkeep(
     initialObservation: PlayerBodyObservation,
     generation: number,
@@ -3030,6 +3098,9 @@ export class CompanionRuntime {
         confirmed: false,
         handled: false,
       };
+
+    if (this.#mealExposed(observation))
+      return { observation, confirmed: false, handled: false };
 
     if (
       this.#foodPickupSuppressedAtFood !== undefined &&
@@ -3218,6 +3289,10 @@ export class CompanionRuntime {
       }
     }
 
+    // A pickup or a chest transfer can take several seconds. Its fresh
+    // observation may already have a shooter in view.
+    if (observation !== initialObservation && this.#mealExposed(observation))
+      return { observation, confirmed: false, handled: true };
     const useRottenFleshLastResort =
       edibleItems.length > 0 &&
       edibleItems.every((item) => item.name === "rotten_flesh");
@@ -3289,10 +3364,18 @@ export class CompanionRuntime {
           after,
           knownFoodInventory(after),
         );
-      this.#failedFoodAttemptFingerprint = foodAttemptFingerprint(
-        after,
-        knownFoodInventory(after),
-      );
+      // Food and inventory can be identical before and after a hit.
+      // Let a fresh, safe observation retry that interrupted meal. Keep
+      // suppressing ordinary failures and consumed-but-unverified items.
+      const hurtWhileEating =
+        !step.confirmed &&
+        !inventoryChanged &&
+        after.self.health !== null &&
+        observation.self.health !== null &&
+        after.self.health < observation.self.health;
+      this.#failedFoodAttemptFingerprint = hurtWhileEating
+        ? undefined
+        : foodAttemptFingerprint(after, knownFoodInventory(after));
       return { observation: after, confirmed: false, handled: false };
     }
     this.#failedFoodAttemptFingerprint = undefined;
@@ -4076,7 +4159,8 @@ export class CompanionRuntime {
       origin,
     );
     if (local) this.#recorder?.link(decision, local);
-    const preserveWakeTimer = this.#maintenanceActionInFlight;
+    const preserveWakeTimer =
+      this.#maintenanceActionInFlight || !!checks?.closeInspection;
     this.#clearTimers(preserveWakeTimer);
     const result: {
       observation: PlayerBodyObservation | null;
@@ -4114,6 +4198,48 @@ export class CompanionRuntime {
         ? {}
         : { lookSweep: result.bodyResult.lookSweep }),
     };
+  }
+
+  async #releaseInspection(opened: PlayerBodyObservation, generation: number) {
+    if (!this.#isBodyDispatchAllowed(generation)) return;
+    // One retry covers a rejected close. The first request may have
+    // succeeded without confirmation, so re-observe before each dispatch.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let fresh: PlayerBodyObservation;
+      try {
+        fresh = await this.#body.observe({ ownerPositionException: true });
+      } catch (error) {
+        this.#logError(error, "Inspection window state could not be observed");
+        if (!this.#isBodyDispatchAllowed(generation)) return;
+        continue;
+      }
+      if (!this.#isBodyDispatchAllowed(generation)) return;
+      const state = this.#store.snapshot();
+      const window = fresh.window;
+      if (
+        state.plan ||
+        state.activeOperation ||
+        state.goal?.source === "owner" ||
+        this.#pendingWake?.ownerMessage !== undefined ||
+        this.#runnablePendingOwnerRequest() ||
+        (this.#room && this.#room.mode !== "auto") ||
+        fresh.dimension !== opened.dimension ||
+        !isSafeForEquipmentUpkeep(fresh) ||
+        !isChestEquipmentWindow(window) ||
+        window.selectedItem !== null ||
+        !sameEquipmentChestWindow(opened.window, window)
+      )
+        return;
+      const closed = await this.#executeLocalAction(
+        { kind: "window_close" },
+        "Verify the autonomous inspection window has closed.",
+        generation,
+        "Release the inspected chest before resuming daily tasks.",
+        fresh,
+        { closeInspection: { id: window.id, type: window.type } },
+      );
+      if (closed.confirmed || !this.#isBodyDispatchAllowed(generation)) return;
+    }
   }
 
   async #closeEquipmentWindow(
@@ -4311,8 +4437,14 @@ export class CompanionRuntime {
     onPlanNotConfirmed?: () => void | Promise<void>,
     initialObservation?: PlayerBodyObservation,
     checks?: FieldActionChecks,
+    inspection?: { opened?: PlayerBodyObservation },
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
+    // Inspection cleanup owns its bounded retry. Do not replace the agent's
+    // scheduled wake or change its backoff when a close goes unconfirmed.
+    const scheduleRetry = (wake: PendingWake) => {
+      if (!checks?.closeInspection) this.#scheduleRetry(wake);
+    };
     const plannedSteps = decision.plan?.steps ?? [];
     let trace = this.#recorder?.id(decision);
     const reportPlanNotConfirmed = async (): Promise<void> => {
@@ -4337,19 +4469,21 @@ export class CompanionRuntime {
         step.expectedOutcome !== plannedStep.expectedOutcome
       ) {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "persisted plan no longer matches next action",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "persisted plan no longer matches next action",
+            generation,
+          );
         return;
       }
       const operation = playerOperationSchema.parse(step.operation);
       if (operation.kind === "follow_owner") {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "Agent cannot issue the internal owner-follow operation",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "Agent cannot issue the internal owner-follow operation",
+            generation,
+          );
         return;
       }
       if (beforeObservation === undefined) {
@@ -4360,7 +4494,7 @@ export class CompanionRuntime {
         } catch (error) {
           this.#logError(error, "Pre-action Body observation failed");
           await reportPlanNotConfirmed();
-          this.#scheduleRetry({ reason: "pre-action observation failed" });
+          scheduleRetry({ reason: "pre-action observation failed" });
           return;
         }
       }
@@ -4374,10 +4508,11 @@ export class CompanionRuntime {
         latestStep.expectedOutcome !== step.expectedOutcome
       ) {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "persisted plan changed before operation dispatch",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "persisted plan changed before operation dispatch",
+            generation,
+          );
         return;
       }
       if (
@@ -4446,8 +4581,10 @@ export class CompanionRuntime {
               !!room?.active || this.#store.work()?.status === "active",
               travel,
             )
-          : (checks?.spawnEscape ||
+          : (checks?.escapeGap ||
+                checks?.escapeSprint ||
                 checks?.closeDoor ||
+                checks?.closeInspection ||
                 this.#room?.active ||
                 this.#store.work()?.status === "active") &&
               !damageReflex
@@ -4540,19 +4677,33 @@ export class CompanionRuntime {
       )
         return;
       this.#rememberChestObservations(result);
-      this.#rememberChestContents(operation, result);
+      const opened = this.#rememberChestContents(operation, result);
+      if (inspection) {
+        if (
+          opened &&
+          result.before?.window === null &&
+          outcome.status === "successful"
+        )
+          inspection.opened = opened;
+        else if (
+          result.sameLife !== true ||
+          operation.kind === "window_close" ||
+          operation.kind === "open_window"
+        )
+          delete inspection.opened;
+      }
       this.#rememberBedObservations(result);
       this.#rememberHomePoiScan(operation, result, generation);
       if (updated.activeOperation !== null) {
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "Body outcome did not match the persisted active operation",
         });
         return;
       }
       if (outcome.status !== "successful") {
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({ reason: "Body outcome was not confirmed" });
+        scheduleRetry({ reason: "Body outcome was not confirmed" });
         return;
       }
 
@@ -4567,7 +4718,7 @@ export class CompanionRuntime {
       } catch (error) {
         this.#logError(error, "Fresh Body observation failed");
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "fresh observation after Body action failed",
         });
         return;
@@ -4616,7 +4767,7 @@ export class CompanionRuntime {
       if (result.after === null || result.sameLife !== true || !canContinue) {
         this.#store.save({ plan: null });
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "Body result or next-step prerequisites changed",
         });
         return;
@@ -4635,7 +4786,7 @@ export class CompanionRuntime {
           await onPlanConfirmed(freshObservation, result);
           return;
         }
-        if (!this.#maintenanceActionInFlight)
+        if (!this.#maintenanceActionInFlight && !checks?.closeInspection)
           this.#setWakeTimer(this.#waitFromSnapshot(updated), {
             reason: "current companion plan completed with observed outcomes",
           });
@@ -4716,6 +4867,7 @@ export class CompanionRuntime {
     ) {
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
+      this.#potionRetreatUntil = 0;
       this.#failedExits = [];
       if (!this.#pendingWake?.ownerMessage)
         this.#fireWake({ reason: "Observe new life immediately for threats" });
@@ -5476,7 +5628,7 @@ export class CompanionRuntime {
   #rememberChestContents(
     operation: PlayerOperation,
     result: PlayerOperationResult,
-  ): void {
+  ): PlayerBodyObservation | undefined {
     const before = result.before;
     const after = result.after;
     if (
@@ -5520,6 +5672,7 @@ export class CompanionRuntime {
       observedAt: after.observedAt,
       contents,
     });
+    return after;
   }
 
   #rememberChest(input: {

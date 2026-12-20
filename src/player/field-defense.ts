@@ -125,6 +125,21 @@ export function visibleThreats(v: View, owner: string) {
     .sort((a, b) => a.distance - b.distance);
 }
 
+// The nearest mob alone does not tell us whether a stationary meal is
+// safe. An archer behind a slower pursuer can still interrupt eating.
+export function mealThreat(mobs: readonly Mob[]) {
+  return (
+    mobs.find(
+      (m) =>
+        ranged.has(m.name) ||
+        (m.name === "witch" && m.distance <= 14) ||
+        (m.name === "drowned" &&
+          (m.equipment?.mainHand === undefined ||
+            m.equipment.mainHand === "trident")),
+    ) ?? mobs.find((m) => m.distance < (m.name === "creeper" ? 9 : 5))
+  );
+}
+
 // Search a small, loaded neighbourhood. A bed against a wall often requires
 // a lateral step or a turn before separation improves. Never extrapolate
 // from a missing floor, or accept a drop larger than one block.
@@ -136,6 +151,7 @@ export function escapeRoute(
   avoid: readonly { x: number; z: number }[] = [],
   home?: { x: number; z: number },
   fatal?: { x: number; z: number },
+  preserveClearance?: (gap: number) => void,
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -146,21 +162,37 @@ export function escapeRoute(
       z: Math.floor(p.z),
       steps: 0,
       risk: 0,
+      closest: Infinity,
     },
   ];
   const separation = (x: number, z: number) =>
     Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
   const start = separation(p.x, p.z);
+  // Only a confirmed shooter qualifies for trading distance for cover.
+  const shooters = (view.perception.nearbyHostiles?.entities ?? []).filter(
+    (m) =>
+      !m.isPlayer &&
+      m.kind !== "player" &&
+      m.health !== 0 &&
+      m.position.dimension === view.dimension &&
+      ranged.has(m.name) &&
+      hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
+  );
+  const minimumGap = Math.min(8, start - 0.25);
+  let shelter: PlayerOperation | undefined;
+  let shelterScore = -Infinity;
   const seen = new Map<string, number>();
   const air = (name: string | null) =>
     clear(name) ||
-    /^(short_grass|tall_grass|fern|torch|wall_torch|snow|dandelion|poppy|[a-z_]+_torch)$/u.test(
+    /^(short_grass|tall_grass|fern|wildflowers|leaf_litter|pink_petals|torch|wall_torch|snow|dandelion|poppy|[a-z_]+_torch)$/u.test(
       name ?? "",
     );
   let best = -Infinity;
   let result: PlayerOperation | undefined;
   // A succession of locally optimal exits can lead ever farther into the
   // wilderness. Keep the original exit as a fallback even during a chase.
+  // Only an observed shooter already present in the caller's threat set
+  // can favour cover. Unknown cells do not prove a wall.
   const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
@@ -197,8 +229,14 @@ export function escapeRoute(
           continue;
         if (y > n.y && !air(map.cell({ x: n.x, y: y + 1, z: n.z }))) continue;
         if (y < n.y && !air(cell(n.y + 1))) continue;
-        const id = [x, y, z].join(",");
         const gap = separation(x + 0.5, z + 0.5);
+        const closest = Math.min(n.closest, gap);
+        const id = [
+          x,
+          y,
+          z,
+          (!!home || shooters.length > 0) && closest >= minimumGap,
+        ].join(",");
         const risk =
           n.risk +
           Math.max(0, Math.min(2, start) - gap) * 2 +
@@ -206,10 +244,9 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        nodes.push({ x, y, z, risk, steps: n.steps + 1 });
+        nodes.push({ x, y, z, risk, closest, steps: n.steps + 1 });
         if (
           door ||
-          gap <= start + 0.4 ||
           avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
         )
           break;
@@ -224,20 +261,47 @@ export function escapeRoute(
               Math.hypot(ux, uz) *
               Math.hypot(fatal.x - p.x, fatal.z - p.z);
         const score = gap - risk - 0.08 * n.steps - (repeats ? 4 : 0);
-        if (score > best) {
+        if (gap <= start + 0.4) {
+          // A bank can block every retreat that strictly increases distance.
+          // Accept a lateral move only if the entire route preserves the
+          // safety margin and two solid blocks screen every visible shooter.
+          if (
+            shooters.length &&
+            start >= 5 &&
+            closest >= minimumGap &&
+            gap >= start - 0.25 &&
+            risk <= 0.6 &&
+            Math.hypot(p.x - x - 0.5, p.z - z - 0.5) >= 1.5 &&
+            score > shelterScore &&
+            shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5))
+          ) {
+            shelter = exit(x, y, z);
+            shelterScore = score;
+          }
+        } else if (score > best) {
           best = score;
           result = exit(x, y, z);
         }
         if (
           home &&
-          distance > 12 &&
-          gap >= Math.max(9, start + 1) &&
+          // An arc around a pursuer can briefly increase the distance
+          // home. A retreat that always widens both gaps cannot turn back.
+          distance > 6 &&
+          gap >= Math.max(9, start - 1) &&
+          closest >= minimumGap &&
           risk <= 0.6
         ) {
           const gain =
             distance - Math.hypot(home.x - x - 0.5, home.z - z - 0.5);
-          const value = gain + score * 0.3;
-          if (gain >= -0.5 && value > returnScore) {
+          const screened =
+            shooters.length > 0 &&
+            shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
+          const value = gain + score * 0.3 + (screened ? 4 : 0);
+          if (
+            (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
+            (gain >= 2.5 || gap > start + 0.4) &&
+            value > returnScore
+          ) {
             returnScore = value;
             returnExit = exit(x, y, z);
           }
@@ -246,7 +310,10 @@ export function escapeRoute(
       }
     }
   }
-  return returnExit ?? result;
+  // The body replans with its own movement costs, including diagonal
+  // moves. Carry the same constraint to every replan of the chosen exit.
+  if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
+  return returnExit ?? result ?? shelter;
 }
 
 // A queued job (e.g. waiting for wheat) has no active fieldwork guard.
@@ -277,8 +344,13 @@ export function damageExit(
   return retreat(view, map, threats, shooter) ?? retreat(view, map, threats);
 }
 
+// Splash potions do not share the bow/shield decision. Allow a
+// margin beyond the observed 9–10 block exchange before resuming work.
+const potionThreat = (m: Mob) => m.name === "witch" && m.distance <= 12;
+
 export function outmatched(v: View, mobs: readonly Mob[]) {
   return (
+    mobs.some(potionThreat) ||
     mobs.some((m) => m.distance <= 8 && m.name === "creeper") ||
     mobs.filter((m) => m.distance <= 7).length >= 2 ||
     ((v.self.health ?? 0) <= 10 && mobs.some((m) => m.distance <= 12))
@@ -533,6 +605,11 @@ export class FieldDefense {
       this.nextRetreat = now + 10000;
       return { operation, wait: 150 };
     };
+    const witch = mobs.find(potionThreat);
+    if (witch) {
+      this.contact = undefined;
+      return withdraw(witch);
+    }
     if (this.crowd || this.avoiding || singleCreeper) this.contact = undefined;
     if (unsafe) {
       this.holdUntil = now + 4000;
@@ -542,6 +619,8 @@ export class FieldDefense {
       if (self.health < 16) {
         const item = food.find(has);
         if (item && self.food !== null && self.food < 20 && this.meals < 3) {
+          const threat = mealThreat(mobs);
+          if (threat) return withdraw(threat);
           this.meals++;
           return { operation: { kind: "consume", item }, wait: 250 };
         }

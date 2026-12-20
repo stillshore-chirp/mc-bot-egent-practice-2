@@ -2408,6 +2408,24 @@ describe("player body", () => {
     });
   });
 
+  it("drops the close pursuit guard on separation, death or replacement", () => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    body.onEvent(() => undefined);
+    const entity = addFakeZombieEntity(fake);
+    const close = body.trackContact(2, 16);
+    expect(close()).toBe(true);
+    entity.position.z = -19;
+    expect(close()).toBe(false);
+    entity.position.z = -2;
+    entity.health = 0;
+    expect(close()).toBe(false);
+    entity.health = 20;
+    addFakeZombieEntity(fake);
+    expect(close()).toBe(false);
+  });
+
   it("does not retain a contact across replacement or a new life", () => {
     const fake = makeFakeBot();
     registerFakeZombie(fake);
@@ -4146,8 +4164,7 @@ describe("player body", () => {
     expect(result.status).toBe("unverified");
     expect(pathUpdateListenerCount(fake.bot)).toBe(0);
   });
-
-  it("limits sprint to the checked respawn escape even when travel rejects", async () => {
+  it("limits sprint to the checked potion escape even when travel rejects", async () => {
     const fake = makeFakeBot();
     const movements = { allowSprinting: false };
     Object.assign(fake.bot.pathfinder, { movements });
@@ -4162,7 +4179,7 @@ describe("player body", () => {
       position: { x: 5, y: 64, z: 0 },
       range: 1,
     } as const;
-    await body.execute(op, undefined, false, { spawnEscape: true });
+    await body.execute(op, undefined, false, { escapeSprint: true });
     expect(movements.allowSprinting).toBe(false);
     await body.execute(op);
     expect(flags).toEqual([true, false]);
@@ -4937,6 +4954,43 @@ describe("player body", () => {
     });
     expect(clicked.status).toBe("successful");
   });
+
+  it.each(["id", "type", "cursor"])(
+    "protects a changed inspection %s at dispatch",
+    async (mode) => {
+      const fake = makeFakeBot();
+      const window = makeWindow();
+      window.type = "minecraft:generic_9x3";
+      if (mode === "cursor")
+        window.selectedItem = {
+          type: potionItem().type,
+          name: "potion",
+          count: 1,
+          metadata: 0,
+          maxDurability: 0,
+          durabilityUsed: 0,
+          enchants: [],
+          customName: null,
+        } as never;
+      fake.setWindow(window);
+      fake.emitWindowOpen();
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const closed = await body.execute(
+        { kind: "window_close" },
+        undefined,
+        true,
+        {
+          closeInspection: {
+            id: mode === "id" ? 8 : window.id,
+            type: mode === "type" ? "chest" : window.type,
+          },
+        },
+      );
+      expect(closed.status).toBe("failed");
+      expect(fake.bot.closeWindow).not.toHaveBeenCalled();
+      expect(fake.bot.currentWindow).toBe(window);
+    },
+  );
 
   it("awaits a rejected async close and releases the operation for a replacement", async () => {
     const fake = makeFakeBot();

@@ -1,6 +1,17 @@
+import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
+import { safeMeal, type MealEvidence } from "./meal-trial.js";
+import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
+import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
+import { potionTrial, type PotionEvidence } from "./potion-trial.js";
+import { bankShots, type BankShotsEvidence } from "./bank-shots.js";
 import "../../src/runtime/node-version.js";
 
 import { respawnTrial, type RespawnEvidence } from "./respawn-trial.js";
+import {
+  nightRestTrial,
+  setupNightRest,
+  type RestEvidence,
+} from "./night-rest.js";
 import { patrolTrial, type PatrolEvidence } from "./patrol-trial.js";
 import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
@@ -90,7 +101,14 @@ interface SmokeEvidence {
   fixtureStage?: string;
   ordeal?: OrdealResult;
   respawn?: RespawnEvidence;
+  pursuit?: PursuitEvidence;
+  potion?: PotionEvidence;
+  bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
+  dawn?: DawnEvidence;
+  safeMeal?: MealEvidence;
+  release?: ReleaseEvidence;
+  nightRest?: RestEvidence;
   homestead?: {
     losses: number;
     materials: string[];
@@ -286,6 +304,13 @@ async function runScenario(
         scenario === "respawn-mirror" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
+        scenario === "chest-release" ||
+        scenario === "dawn-rest" ||
+        scenario === "safe-meal" ||
+        scenario === "night-rest" ||
+        scenario === "pursuit-home" ||
+        scenario === "potion-exit" ||
+        scenario === "bank-shots" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -341,6 +366,13 @@ async function executeSmoke(
         "daily",
         "respawn",
         "respawn-mirror",
+        "chest-release",
+        "dawn-rest",
+        "safe-meal",
+        "night-rest",
+        "pursuit-home",
+        "potion-exit",
+        "bank-shots",
         "patrol",
         "doors",
         "homestead",
@@ -601,6 +633,36 @@ async function executeSmoke(
   }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (scenario === "chest-release") {
+    if (process.env.COMPANION_SMOKE_RECORD === "1")
+      state.finishRecording = await startRecording(
+        minecraftPort,
+        rcon,
+        botName,
+        body,
+        scenario,
+        bridge,
+        () => false,
+        () => undefined,
+        () => undefined,
+      );
+    state.evidence.release = {
+      openedChest: false,
+      helmetTransferred: false,
+      inspectionClosed: false,
+      helmetWorn: false,
+      releaseMs: null,
+      blockedDecisions: 0,
+    };
+    await chestReleaseTrial(
+      rcon,
+      botName,
+      ownerUsername,
+      body,
+      state.evidence.release,
+    );
+    return;
+  }
   if (scenario === "ordeal") {
     await verifyOrdeal(
       client,
@@ -648,8 +710,36 @@ async function executeSmoke(
     );
     return;
   }
-  if (scenario === "homestead" || scenario === "patrol") {
+  if (
+    scenario === "homestead" ||
+    scenario === "dawn-rest" ||
+    scenario === "pursuit-home" ||
+    scenario === "potion-exit" ||
+    scenario === "bank-shots" ||
+    scenario === "safe-meal" ||
+    scenario === "patrol" ||
+    scenario === "night-rest"
+  ) {
     const store = CompanionStore.open(":memory:", { ownerUsername });
+    const clearAt =
+      scenario === "night-rest"
+        ? await setupNightRest(
+            rcon,
+            client.survey,
+            store,
+            (state.evidence.nightRest = {
+              localSleep: false,
+              occupiedReadback: false,
+              firstBedDistance: null,
+              beforeClearDistance: null,
+              sleepDelayMs: null,
+              safeBedChoices: null,
+            }),
+          ).catch((err: unknown) => {
+            store.close();
+            throw err;
+          })
+        : undefined;
     const room = new ControlRoom(store, client.survey, {
       consult: () => {
         throw Error("Unexpected consultation");
@@ -668,6 +758,142 @@ async function executeSmoke(
     room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
     const runtime = offlineRuntime(body, ownerUsername, store, room);
     try {
+      const beginRecording = async () => {
+        if (process.env.COMPANION_SMOKE_RECORD === "1")
+          state.finishRecording = await startRecording(
+            minecraftPort,
+            rcon,
+            botName,
+            body,
+            scenario,
+            bridge,
+            () => false,
+            () => undefined,
+            () => undefined,
+          );
+      };
+      if (clearAt !== undefined && state.evidence.nightRest) {
+        await beginRecording();
+        await nightRestTrial(
+          rcon,
+          botName,
+          store,
+          runtime,
+          clearAt,
+          state.evidence.nightRest,
+        );
+        return;
+      }
+      if (scenario === "pursuit-home") {
+        state.evidence.pursuit = {
+          enemyAdvanced: false,
+          escapeMoves: 0,
+          escapeHomeDistance: null,
+          peakDistance: 0,
+          atHome: false,
+          returnedMs: null,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await pursuitHome(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.pursuit,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "potion-exit") {
+        state.evidence.potion = {
+          exitThreat: false,
+          earlyExit: false,
+          guardMs: 0,
+          potionEffect: false,
+          withdrewMs: null,
+          clearOfWitch: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await potionTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.potion,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "bank-shots") {
+        state.evidence.bankShots = {
+          actualHit: false,
+          shelterMs: null,
+          protectedAfter: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await bankShots(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.bankShots,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "dawn-rest") {
+        state.evidence.dawn = {
+          localSleep: false,
+          occupiedReadback: false,
+          woke: false,
+          fadingStorm: false,
+          dawnAttempts: null,
+          dawnReady: false,
+        };
+        await dawnTrial(
+          rcon,
+          botName,
+          client.survey,
+          store,
+          runtime,
+          state.evidence.dawn,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "safe-meal") {
+        state.evidence.safeMeal = {
+          shotBeforeMeal: false,
+          exposedMeal: false,
+          coveredMeal: false,
+          mealMs: null,
+          foodBefore: null,
+          foodAfter: null,
+          minHealth: null,
+          health: null,
+          deaths: 0,
+          patrolFinished: false,
+        };
+        await safeMeal(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.safeMeal,
+          beginRecording,
+        );
+        return;
+      }
       if (scenario === "patrol") {
         state.evidence.patrol = {
           patrolVisits: 0,
@@ -684,20 +910,7 @@ async function executeSmoke(
           body,
           runtime,
           state.evidence.patrol,
-          async () => {
-            if (process.env.COMPANION_SMOKE_RECORD === "1")
-              state.finishRecording = await startRecording(
-                minecraftPort,
-                rcon,
-                botName,
-                body,
-                scenario,
-                bridge,
-                () => false,
-                () => undefined,
-                () => undefined,
-              );
-          },
+          beginRecording,
         );
         return;
       }

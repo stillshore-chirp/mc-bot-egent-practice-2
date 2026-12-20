@@ -2757,3 +2757,169 @@ it.each(["clear", "blocked", "denied", "hazard"] as const)(
     expect(state().jobs[0]?.status).toBe("done");
   },
 );
+
+it.each([
+  "recent loss",
+  "occupied",
+  "approach",
+  "hostile",
+  "thunder",
+  "outward step",
+])(
+  "does not leave the base for a distant free bed at night after %s",
+  (reason) => {
+    const { store, world, agent } = setup();
+    const state = roomSchema.parse(store.readRoom());
+    state.landmarks = { home: origin };
+    if (reason === "recent loss")
+      state.losses = [
+        { dimension: "overworld", at: Date.now(), site: origin, failed: false },
+      ];
+    store.writeRoom(state);
+    const bed = (x: number) => ({
+      head: { ...origin, x },
+      foot: { ...origin, x, z: 1 },
+      indoor: true,
+      unsafe: false,
+      occupied: false,
+    });
+    const near = bed(1),
+      far = bed(reason === "outward step" ? 33 : 61);
+    near.unsafe = reason === "hostile";
+    near.occupied = reason === "occupied";
+    const w = {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position: { ...origin, x: 13 },
+        tick: reason === "thunder" ? 4000 : 19340,
+      }),
+      beds: () => [far, near],
+      thunderstorm: () => reason === "thunder",
+      safeApproach: (p: Point) => p.x > 10 || reason !== "approach",
+    };
+    const next = () =>
+      new ControlRoom(store, w, agent).provision(
+        view,
+        (p) => (reason === "thunder" || reason === "outward step") && p.x < 10,
+      );
+    expect(next()?.op ?? {}).not.toMatchObject({
+      kind: "move_to",
+      position: { x: far.head.x + 0.5 },
+    });
+    near.occupied = near.unsafe = false;
+    state.losses = [];
+    store.writeRoom(state);
+    w.safeApproach = () => true;
+    expect(
+      new ControlRoom(store, w, agent).provision(view, () => false)?.op,
+    ).toMatchObject({ kind: "move_to", position: { x: 1.5 } });
+  },
+);
+
+it("breaks a long night return into observed steps toward the base", () => {
+  const { store, world, agent, blocks } = setup();
+  const state = roomSchema.parse(store.readRoom());
+  state.landmarks = { home: origin };
+  store.writeRoom(state);
+  for (let x = -4; x <= 60; x++)
+    for (let z = -5; z <= 5; z++)
+      blocks.set(key({ x, y: origin.y - 1, z }), "grass_block");
+  const step = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        tick: 19000,
+        position: { ...origin, x: 49 },
+      }),
+      safeApproach: () => true,
+      beds: () =>
+        [origin, { ...origin, x: 69 }].map((head) => ({
+          head,
+          foot: head,
+          indoor: true,
+          occupied: false,
+          unsafe: false,
+        })),
+    },
+    agent,
+  ).provision(view, () => false);
+  expect(step?.op?.kind).toBe("move_to");
+  if (step?.op?.kind === "move_to") {
+    expect(step.op.position.x).toBeGreaterThanOrEqual(25);
+    expect(step.op.position.x).toBeLessThan(49);
+  }
+});
+
+it.each([
+  [40, true, 1, false],
+  [80, true, 1, false],
+  [40, false, 1, false],
+  [120, true, 1, true],
+  [40, true, 0, true],
+  [14000, false, 1, true],
+] as const)(
+  "distinguishes dawn after rest at %i, storm %s, last rest %i",
+  (tick, thunder, rested, canSleep) => {
+    const { world, store, agent } = setup();
+    store.writeRoom(roomSchema.parse({ rested }));
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), day: 2, tick, rain: thunder }),
+      thunderstorm: () => thunder,
+      beds: () =>
+        [origin, target].map((head) => ({
+          head,
+          foot: head,
+          indoor: true,
+          unsafe: false,
+          occupied: false,
+        })),
+    };
+    const room = new ControlRoom(store, w, agent);
+    expect(room.provision(view, () => false)?.op?.kind === "sleep").toBe(
+      canSleep,
+    );
+  },
+);
+
+it("keeps an explicit dawn storm request and a sustained storm on a frozen clock eligible", async () => {
+  const { world, store, agent, add } = setup();
+  store.writeRoom(roomSchema.parse({ rested: 1 }));
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), day: 2, tick: 40, rain: true }),
+    thunderstorm: () => true,
+    beds: () => [
+      {
+        head: origin,
+        foot: origin,
+        indoor: true,
+        unsafe: false,
+        occupied: false,
+      },
+    ],
+  };
+  const room = new ControlRoom(store, w, agent);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(50000);
+  try {
+    expect(room.provision(view, () => false)?.op?.kind).not.toBe("sleep");
+    clock.mockReturnValue(57000);
+    expect(room.provision(view, () => false)?.op?.kind).toBe("sleep");
+  } finally {
+    clock.mockRestore();
+  }
+  await add({ kind: "sleep" });
+  const explicit = new ControlRoom(store, w, agent);
+  const job = explicit.ready();
+  if (!job) throw Error("expected owner request");
+  const run = vi.fn(async () => view);
+  await explicit.run(job, view, run, () => true);
+  expect(run).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "sleep" }),
+    expect.anything(),
+    undefined,
+  );
+});

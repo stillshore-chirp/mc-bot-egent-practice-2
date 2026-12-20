@@ -1,3 +1,4 @@
+import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
@@ -277,7 +278,38 @@ async function rainyTrial(
       if (!missing) break;
       last = missing;
     }
-    if (!Object.values(ready()).every(Boolean))
+    // Server placement and client receipt are distinct prerequisites.
+    // Preserve the exact location, material and rain requirements.
+    await r.command("scoreboard players set #source fixture 0");
+    await r.command(
+      "execute if block 48 70 -18 dirt run scoreboard players set #source fixture 1",
+    );
+    await r.command(
+      "execute if block 48 70 -18 grass_block run scoreboard players set #source fixture 2",
+    );
+    const source = await readScore(r, "#source", "fixture");
+    const received = w.block({ x: 48, y: 70, z: -18 });
+    const missing = Object.entries(ready())
+      .filter(([, ok]) => !ok)
+      .map(([k]) => k);
+    if (
+      source !== 1 ||
+      missing.length ||
+      process.env.COMPANION_SMOKE_PROGRESS === "1"
+    )
+      console.log(
+        "rainy bank",
+        ["other", "dirt", "grass"][source] ?? "unknown",
+        received === "dirt"
+          ? "dirt"
+          : received === "grass_block"
+            ? "grass"
+            : received === null
+              ? "unloaded"
+              : "other",
+        missing.join(",") || "ready",
+      );
+    if (source !== 1 || missing.length)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const start = new Date().toISOString();
     await runtime.start();
@@ -669,19 +701,18 @@ async function hollowTrial(
     }
     if (process.env.COMPANION_SMOKE_PROGRESS === "1")
       console.log("exit step readback");
-    await r.command("scoreboard players set #exit fixture 0");
-    await r.command(
-      "execute positioned -16.5 70 -18.5 if entity @a[name=" +
-        bot +
-        ",distance=..0.85] if block -17 70 -19 air if block -18 72 -19 cobblestone_wall if block -18 70 -18 dirt if block -18 70 -20 grass_block run scoreboard players set #exit fixture 1",
-    );
-    if (
-      (await readScore(r, "#exit", "fixture")) !== 1 ||
-      !roomSchema
+    await verifyExit(
+      r,
+      bot,
+      roomSchema
         .parse(store.readRoom())
-        .repairs.some((q) => q.position.x === p.x && q.position.z === p.z)
-    )
-      throw new SmokeError("SERVER_READBACK_MISMATCH");
+        .repairs.some(
+          (q) =>
+            q.position.x === p.x &&
+            q.position.y === p.y &&
+            q.position.z === p.z,
+        ),
+    );
     return true;
   } finally {
     store.close();
@@ -705,8 +736,12 @@ export async function verifyOrdeal(
 ) {
   const dryTimber = await timberTrial(client.survey, body, r, bot);
   const stumpPickup = await edgeTrial(client.survey, body, r, bot);
-  const repairEscape = await hollowTrial(client, body, r, bot, owner);
-  const rainyRepair = await rainyTrial(client, body, r, bot, owner);
+  const repairEscape = await withFixedGround(r, () =>
+    hollowTrial(client, body, r, bot, owner),
+  );
+  const rainyRepair = await withFixedGround(r, () =>
+    rainyTrial(client, body, r, bot, owner),
+  );
   // Validate the next trial's weather only after a successful rain trial.
   // A failed rain assertion must retain its original diagnostic.
   for (let i = 0; i < 60 && client.survey.context().rain; i++) await delay(200);

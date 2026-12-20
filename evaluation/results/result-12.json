@@ -1,0 +1,289 @@
+{
+  "version": 1,
+  "series": 12,
+  "context": {
+    "environment": "isolated",
+    "protocol": 2,
+    "revision": "20a4540ad83299ba9e025d0d4d29244d6d87c1a0",
+    "dirty": false,
+    "node": "24.24.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "entry": "source",
+    "game": "1.21.11",
+    "flags": {
+      "via": false,
+      "record": false,
+      "birch": false,
+      "restart": false,
+      "fieldwork": false
+    }
+  },
+  "status": "finished",
+  "groups": [
+    {
+      "phase": "scenario",
+      "subject": "night-rest",
+      "stage": "scenario",
+      "denominator": 1,
+      "status": {
+        "complete": 1,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "calls": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "serverStarted": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "serverReady": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "botConnected": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "moveBodyObserved": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "moveServerObserved": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "moveBodyServerMatch": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "droppedItemVisibleToBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "itemCollectionObservedByBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "droppedItemRemovedByServer": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "craftObservedByBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "inventoryMatchesServerReadback": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "recordingClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "bodyStopped": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "clientDisconnected": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "serverProcessExited": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "ownedProcessGroupGone": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "minecraftListenerClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "rconListenerClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "temporaryWorldRemoved": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "privateLogClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "firstBedDistance": {
+          "n": 1,
+          "missing": 0,
+          "median": 9,
+          "p95": 9,
+          "min": 9,
+          "max": 9
+        },
+        "beforeClearDistance": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "sleepDelayMs": {
+          "n": 1,
+          "missing": 0,
+          "median": 4506,
+          "p95": 4506,
+          "min": 4506,
+          "max": 4506
+        },
+        "safeBedChoices": {
+          "n": 1,
+          "missing": 0,
+          "median": 2,
+          "p95": 2,
+          "min": 2,
+          "max": 2
+        },
+        "localSleep": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "occupiedReadback": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        }
+      }
+    },
+    {
+      "phase": "coverage",
+      "subject": "night-rest",
+      "stage": "coverage",
+      "denominator": 1,
+      "status": {
+        "complete": 1,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "planned": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "executed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        }
+      }
+    }
+  ]
+}

@@ -215,7 +215,47 @@ function unsafeSurface(block: SafeBlock): boolean {
 }
 
 /** Walk-only navigation that can use ordinary doors without creating blocks. */
+export interface EscapeGap {
+  readonly hazards: readonly { x: number; z: number }[];
+  readonly minimum: number;
+}
+
 export class NavigationMovements extends Movements {
+  private gap: EscapeGap | undefined;
+
+  public maintainGap(gap: EscapeGap) {
+    this.gap = gap;
+    // Exclusion hooks disable pathfinder's optional path shortcutting.
+    const marker = () => 0;
+    this.exclusionAreasStep.push(marker);
+    return () => {
+      if (this.gap === gap) this.gap = undefined;
+      const i = this.exclusionAreasStep.indexOf(marker);
+      if (i >= 0) this.exclusionAreasStep.splice(i, 1);
+    };
+  }
+
+  public override getNeighbors(node: Move): Move[] {
+    const choices = super.getNeighbors(node);
+    const guard = this.gap;
+    if (!guard) return choices;
+    // Check the closest point on each edge between block centres. A
+    // diagonal shortcut may pass closer than either end of the step.
+    return choices.filter((next) => {
+      const dx = next.x - node.x,
+        dz = next.z - node.z;
+      const length2 = dx * dx + dz * dz;
+      return guard.hazards.every((h) => {
+        const x = node.x + 0.5 - h.x,
+          z = node.z + 0.5 - h.z;
+        const t = length2
+          ? Math.max(0, Math.min(1, -(x * dx + z * dz) / length2))
+          : 0;
+        return Math.hypot(x + dx * t, z + dz * t) >= guard.minimum;
+      });
+    });
+  }
+
   public constructor(bot: Bot) {
     super(bot);
     // Mineflayer charges this on departure from a liquid cell (including

@@ -1298,6 +1298,135 @@ describe("CompanionRuntime", () => {
     expect(body.executed).toHaveLength(0);
   });
 
+  describe("autonomous storage", () => {
+    function inspection(mode = "inspect") {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = new FakeBody(store);
+      const target = { x: 1, y: 64, z: 0 };
+      const chest = {
+        name: "chest",
+        stateId: 1,
+        position: { ...target, dimension: "overworld" },
+        distance: 1,
+        properties: {},
+      };
+      const item = gearItem("diamond", 0);
+      const open = playerOperationSchema.parse({
+        kind: "open_window",
+        target: { kind: "block", position: target },
+      });
+      const transfer = playerOperationSchema.parse({
+        kind: "window_transfer",
+        direction: "window_to_inventory",
+        item: "diamond",
+        count: 1,
+      });
+      const decision = makeDecision(
+        mode.startsWith("transfer") ? [open, transfer] : [open],
+      );
+      const agent = new FakeAgent([
+        mode === "retry" ? { ...decision, waitMs: 30000 } : decision,
+        async () => {
+          throw new InferenceBlocked("day");
+        },
+      ]);
+      if (mode === "existing")
+        body.observation = { ...body.observation, window: chestWindow(null) };
+      body.executeHandler = async (op, _signal, b) => {
+        const before = {
+          ...makeObservation({ blocks: [chest] }),
+          window: b.observation.window,
+        };
+        const failed =
+          (mode === "retry" &&
+            op.kind === "window_close" &&
+            b.executed.length === 2) ||
+          (mode === "transfer-failed" && op.kind === "window_transfer");
+        const window =
+          op.kind === "open_window"
+            ? chestWindow(item)
+            : op.kind === "window_close" && !failed
+              ? null
+              : failed
+                ? before.window
+                : chestWindow(null, gearItem("diamond", 27));
+        const after = { ...before, window };
+        b.observation = { ...after, perception: b.observation.perception };
+        if (window && mode === "changed")
+          b.observation = { ...after, window: { ...window, id: 11 } };
+        if (window && mode === "cursor")
+          b.observation = {
+            ...after,
+            window: { ...window, selectedItem: item },
+          };
+        return b.result(
+          op,
+          "inspection",
+          failed ? "failed" : "successful",
+          after,
+          before,
+          mode !== "respawn",
+        );
+      };
+      return { store, body, agent, runtime: createRuntime(store, body, agent) };
+    }
+    it.each(["inspect", "transfer", "transfer-failed"])(
+      "releases after %s before the next blocked judgment",
+      async (mode) => {
+        const { body, agent, runtime, store } = inspection(mode);
+        await runtime.start();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(body.executed.map((op) => op.kind)).toEqual([
+          "open_window",
+          ...(mode.startsWith("transfer") ? ["window_transfer"] : []),
+          "window_close",
+        ]);
+        expect(body.observation.window).toBeNull();
+        expect(store.snapshot().plan).toBeNull();
+        expect(agent.inputs).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(30000);
+        expect(agent.inputs).toHaveLength(2);
+      },
+    );
+    it("rechecks the window before retrying a rejected close", async () => {
+      const { body, runtime, agent } = inspection("retry");
+      const start = Date.now();
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(body.executed.map((op) => op.kind)).toEqual([
+        "open_window",
+        "window_close",
+        "window_close",
+      ]);
+      expect(body.observation.window).toBeNull();
+      expect(runtime.status().nextWakeAt).toBe(
+        new Date(start + 30000).toISOString(),
+      );
+      await vi.advanceTimersByTimeAsync(29000);
+      expect(agent.inputs).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(agent.inputs).toHaveLength(2);
+    });
+    it.each(["existing", "changed", "cursor", "respawn", "owner", "stop"])(
+      "does not release after %s",
+      async (mode) => {
+        const { body, runtime } = inspection(mode);
+        if (mode === "owner")
+          await runtime.receiveChat("Builder", "収納を調べて");
+        else {
+          if (mode === "stop")
+            body.observeHandler = (b) => {
+              if (b.observation.window) void runtime.stop("Builder");
+            };
+          await runtime.start();
+        }
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(body.executed.map((op) => op.kind)).toEqual(["open_window"]);
+      },
+    );
+  });
+
   it("saves only a successful chest window's container slots as past observation", async () => {
     const { store } = freshStore();
     const chest: BodyVisibleBlock = {
@@ -2265,6 +2394,35 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(2);
   });
 
+  it.each(["skeleton", "pillager", "witch", "zombie"])(
+    "holds routine food while exposed to %s, then eats with a fresh clear observation",
+    async (name) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = new FakeBody(store);
+      body.foodNames.add("bread");
+      const hungry = {
+        health: 7.3,
+        food: 17,
+        inventory: [foodItem("bread", 9, 2)],
+      };
+      body.observation = makeObservation({
+        ...hungry,
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(3, name === "zombie" ? 3 : 12), name },
+        ]),
+      });
+      const agent = new FakeAgent([emptyDecision()]);
+      const runtime = createRuntime(store, body, agent);
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed.map((a) => a.kind)).not.toContain("consume");
+      body.observation = makeObservation(hungry);
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed.map((a) => a.kind)).toContain("consume");
+      await runtime.shutdown();
+    },
+  );
   it("consumes known inventory food below full hunger and avoids model judgment", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -3203,6 +3361,55 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(1);
   });
 
+  it("retries an interrupted meal after damage once the shooter is hidden", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    body.foodNames.add("bread");
+    const supplies = { food: 17, inventory: [foodItem("bread", 9, 2)] };
+    body.observation = makeObservation({ ...supplies, health: 14 });
+    const agent = new FakeAgent([emptyDecision(), emptyDecision()]);
+    let attempts = 0;
+    body.executeHandler = async (op, signal, fake) => {
+      if (op.kind === "consume" && ++attempts === 1)
+        return new Promise<PlayerOperationResult>((resolve) => {
+          const finish = () =>
+            resolve(fake.result(op, "hit", "interrupted", null));
+          if (signal?.aborted) finish();
+          else signal?.addEventListener("abort", finish, { once: true });
+        });
+      if (op.kind === "consume")
+        fake.observation = makeObservation({
+          health: 10,
+          food: 20,
+          inventory: [foodItem("bread", 9)],
+        });
+      return fake.result(op, "after-hit", "successful", fake.observation);
+    };
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await eventuallyWithFakeTimers(() => attempts === 1);
+    body.observation = makeObservation({
+      ...supplies,
+      health: 10,
+      nearbyHostiles: makeNearbyHostiles([
+        { ...hostileEntity(3, 10), name: "skeleton" },
+      ]),
+    });
+    body.emit({
+      type: "bot_damaged",
+      at: new Date().toISOString(),
+      source: null,
+      confidence: "unknown",
+    });
+    await vi.advanceTimersByTimeAsync(5300);
+    expect(attempts).toBe(1);
+    body.observation = makeObservation({ ...supplies, health: 10 });
+    await vi.advanceTimersByTimeAsync(11000);
+    expect(attempts).toBe(2);
+    expect(body.observation.self.food).toBe(20);
+    await runtime.shutdown();
+  });
   it("does not consume at full hunger and suppresses an unchanged failed food attempt", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
@@ -7168,6 +7375,8 @@ describe("CompanionRuntime", () => {
   it.each([
     ["drowned", 8, 20, true, "move_to"],
     ["skeleton", 8, 20, true, "move_to"],
+    ["witch", 9.5, 20, true, "move_to"],
+    ["witch", 9.5, 20, false, "look_sweep"],
     ["drowned", 8, 20, false, "look_sweep"],
     ["zombie", 8, 20, true, "look_sweep"],
     ["zombie", 2, 6, true, "move_to"],
