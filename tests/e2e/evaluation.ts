@@ -76,7 +76,7 @@ export function trialRows(
         stage: "barrier",
         reason: !b.approached ? "unobserved" : null,
         status: b.crossed ? "complete" : b.approached ? "unmet" : "unknown",
-        values: metrics(b),
+        values: metrics({ ...b, openSeen: b.openObserved }),
       });
   }
   if (Array.isArray(e.chest))

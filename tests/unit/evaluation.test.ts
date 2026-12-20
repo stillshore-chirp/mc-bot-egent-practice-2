@@ -317,3 +317,28 @@ it("separates chest readback mismatch and interruption from a later cleanup fail
   );
   expect(teardown[1]?.status).toBe("complete");
 });
+
+it("distinguishes unopened and opened gates when traversal fails", () => {
+  const route = coverage(["route-wood"], new Map())[0];
+  if (!route?.barriers[0]) throw Error();
+  for (const openObserved of [true, false]) {
+    const gate = {
+      ...route.barriers[0],
+      approached: true,
+      crossed: false,
+      openObserved,
+    };
+    const rows = trialRows(
+      "route-wood",
+      { botConnected: true },
+      {},
+      "JOURNEY_INCOMPLETE",
+      { ...route, barriers: [gate] },
+    );
+    const barrier = observation.parse(rows[1]);
+    expect(barrier.status).toBe("unmet");
+    expect(aggregate([barrier])[0]?.metrics.openSeen?.median).toBe(
+      Number(openObserved),
+    );
+  }
+});
