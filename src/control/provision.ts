@@ -1,4 +1,4 @@
-import { Prospect, type Walk } from "./prospect.js";
+import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import { heat, smelt, type Heat } from "./smelting.js";
 import { nearLoss, recovery, type Recovery } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -233,8 +233,8 @@ export class Provisioner {
         const d = range(head, c.position);
         // Use the same observed beds as sleepPlan. Consecutive supply
         // trips can end beyond the 64 block storage search radius.
-        if (d <= (forWorkshop ? 32 : 4)) break;
-        if (!forWorkshop && !evening && c.tick + 12.5 * d + 600 < 11500) break;
+        if (d <= (forWorkshop ? 32 : 4)) return;
+        if (!forWorkshop && !evening && c.tick + 12.5 * d + 600 < 11500) return;
         if (
           (this.beds.get(key(head)) ?? 0) > now ||
           !w.safeApproach(head, "rest")
@@ -251,6 +251,28 @@ export class Provisioner {
           bed: head,
         };
         if (eligible(home)) return home;
+      }
+      const head = beds[0]?.head;
+      if (
+        !head ||
+        (this.beds.get(key(head)) ?? 0) > now ||
+        c.health < 14 ||
+        c.food < 10 ||
+        c.rain
+      )
+        return;
+      const via = shelterLeg(
+        w,
+        c.position,
+        head,
+        (q) => unsafe(q) || offLimits(q, zones),
+      );
+      if (via) {
+        const step = {
+          ...move(via, "安全な足場を経由して屋内へ戻る", 1.5),
+          bed: head,
+        };
+        if (eligible(step)) return step;
       }
     };
     if (overworld && c.tick >= 9500 && c.tick < 12541) {

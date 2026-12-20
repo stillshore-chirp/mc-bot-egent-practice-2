@@ -63,50 +63,16 @@ export class Prospect {
         const radius = this.visits.length === 1 ? 32 : 20;
         const x = Math.floor(home.x + Math.cos(angle) * radius),
           z = Math.floor(home.z + Math.sin(angle) * radius);
-        for (let dy = 5; dy >= -5; dy--) {
-          const y = Math.floor(home.y) + dy,
-            p = { x, y, z };
-          if (
-            !/^(?:grass_block|stone|dirt|podzol|gravel|andesite|granite)$/u.test(
-              w.block({ ...p, y: y - 1 }) ?? "",
-            )
-          )
-            continue;
-          if (
-            !/^(?:air|short_grass|fern)$/u.test(w.block(p) ?? "") ||
-            w.block({ ...p, y: y + 1 }) !== "air"
-          )
-            continue;
-          if (
-            distance(p, c.position) < 9 ||
-            distance(p, c.position) > 37 ||
-            this.visits.some((q) => distance(p, q) < 15) ||
-            reject(p) ||
-            !w.safeApproach(p)
-          )
-            break;
-          // Ignore destinations across open water, recent loss sites and
-          // protected corridors. The movement controller still verifies a path.
-          let clear = true;
-          for (let k = 1; k < 10; k++) {
-            const q = {
-              x: Math.floor(c.position.x + ((x - c.position.x) * k) / 10),
-              y: Math.floor(c.position.y + ((y - c.position.y) * k) / 10),
-              z: Math.floor(c.position.z + ((z - c.position.z) * k) / 10),
-            };
-            if (
-              reject(q) ||
-              /^(?:water|lava|fire|cactus|powder_snow|unknown)$/u.test(
-                w.block(q) ?? "unknown",
-              )
-            ) {
-              clear = false;
-              break;
-            }
-          }
-          if (clear) return plan(p, false);
-          break;
-        }
+        const p = landing(
+          w,
+          c.position,
+          x,
+          z,
+          home.y,
+          (q) => reject(q) || this.visits.some((v) => distance(q, v) < 15),
+          reject,
+        );
+        if (p) return plan(p, false);
       }
     }
     if (
@@ -128,6 +94,82 @@ export class Prospect {
     else {
       this.visits.push(a.survey);
       this.turn = (this.turn + 2) % 12;
+    }
+  }
+}
+
+// A surface waypoint is only a candidate. The movement controller still
+// verifies a path and the next decision uses fresh terrain and threats.
+function landing(
+  w: World,
+  from: Point,
+  x: number,
+  z: number,
+  elevation: number,
+  reject: (p: Point) => boolean,
+  blocked: (p: Point) => boolean,
+) {
+  for (let dy = 5; dy >= -5; dy--) {
+    const y = Math.floor(elevation) + dy;
+    const p = { x, y, z };
+    if (
+      !/^(?:grass_block|stone|dirt|podzol|gravel|andesite|granite)$/u.test(
+        w.block({ ...p, y: y - 1 }) ?? "",
+      ) ||
+      !/^(?:air|short_grass|fern)$/u.test(w.block(p) ?? "") ||
+      w.block({ ...p, y: y + 1 }) !== "air"
+    )
+      continue;
+    if (
+      distance(p, from) < 9 ||
+      distance(p, from) > 37 ||
+      reject(p) ||
+      !w.safeApproach?.(p)
+    )
+      return;
+    const steps = Math.ceil(distance(p, from));
+    for (let k = 1; k < steps; k++) {
+      const q = {
+        x: Math.floor(from.x + ((x - from.x) * k) / steps),
+        y: Math.floor(from.y + ((y - from.y) * k) / steps),
+        z: Math.floor(from.z + ((z - from.z) * k) / steps),
+      };
+      if (
+        blocked(q) ||
+        /^(?:water|lava|fire|cactus|powder_snow|unknown)$/u.test(
+          w.block(q) ?? "unknown",
+        )
+      )
+        return;
+    }
+    return p;
+  }
+}
+
+// Never override a rejected straight route. Every new leg must make
+// measurable progress, even when the pathfinder stops short of the target.
+export function shelterLeg(
+  w: World,
+  from: Point,
+  home: Point,
+  blocked: (p: Point) => boolean,
+) {
+  const remaining = distance(from, home);
+  if (remaining < 18) return;
+  const bearing = Math.atan2(home.z - from.z, home.x - from.x);
+  for (const radius of [22, 12]) {
+    for (const turn of [0, 1, -1, 2, -2, 3, -3]) {
+      const angle = bearing + (turn * Math.PI) / 9;
+      const p = landing(
+        w,
+        from,
+        Math.floor(from.x + radius * Math.cos(angle)),
+        Math.floor(from.z + radius * Math.sin(angle)),
+        from.y,
+        (q) => distance(q, home) > remaining - 5 || blocked(q),
+        blocked,
+      );
+      if (p) return p;
     }
   }
 }
