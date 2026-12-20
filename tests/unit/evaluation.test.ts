@@ -739,3 +739,35 @@ it("distinguishes a completed meal in the open from a safe recovery", () => {
   });
   expect(row?.values).not.toHaveProperty("note");
 });
+
+it("records the exposed stop even when cover and patrol are never reached", () => {
+  for (const coverMs of [null, 1089]) {
+    const finished = coverMs !== null;
+    const [row] = trialRows(
+      "sentry",
+      {
+        botConnected: true,
+        sentry: {
+          atEdge: true,
+          coverMs,
+          patrolVisits: finished ? 2 : 0,
+          patrolFinished: finished,
+          entityId: "private",
+        },
+      },
+      {},
+      finished ? undefined : "SERVER_READBACK_MISMATCH",
+    );
+    expect(observation.parse(row)).toMatchObject({
+      subject: "sentry",
+      status: finished ? "complete" : "unmet",
+      values: {
+        atEdge: 1,
+        coverMs,
+        patrolVisits: finished ? 2 : 0,
+        patrolFinished: Number(finished),
+      },
+    });
+    expect(row?.values).not.toHaveProperty("entityId");
+  }
+});

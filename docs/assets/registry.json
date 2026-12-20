@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "35569038cbb1e5804df562f29d181c029d3f7224429fe656f25566b8788b3a9c",
-  "reviewedSet": "cb6ddbea25e659c9eb61c15b5fcc2edc78ced5e9e7c5e2c9c7c38ad095c3aeb6",
+  "reviewSha256": "2bd8a6541e4c54f4e3d593b4201be1fec605489227975c4a42624303be653c08",
+  "reviewedSet": "e495faed22c346fd748c8dd38c8a22ef00ca2e13aae5c9c3a0b021d931d51dec",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1102,6 +1102,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/respawn-check.jpg"
+    },
+    "docs/observation-examples/sentry-check.jpg": {
+      "sha256": "ac2efbebeb37e3e9cd60bf632f055d9fb0386a2497dad2cfe483cf741555d9b8",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの射線離脱を独自観測描画で記録。退避から巡回まで4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/sentry-check.jpg"
     }
   },
   "excludedDependencyAssets": {

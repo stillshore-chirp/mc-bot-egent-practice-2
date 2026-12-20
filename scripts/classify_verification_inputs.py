@@ -183,6 +183,7 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/potion-check.jpg",
     "docs/observation-examples/bank-shots-check.jpg",
     "docs/observation-examples/respawn-check.jpg",
+    "docs/observation-examples/sentry-check.jpg",
     "docs/observation-examples/victory.webp",
     "docs/observation-examples/workshop.webp",
     "docs/simplification.md",

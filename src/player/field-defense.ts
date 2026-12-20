@@ -63,6 +63,7 @@ export function retreat(
   map: Worksite,
   mobs: readonly Mob[],
   cover?: Mob,
+  breakContact = false,
 ): PlayerOperation | undefined {
   const p = view.self.position;
   const y = Math.floor(p.y);
@@ -74,8 +75,9 @@ export function retreat(
   // A short sidestep to cover can be safer than a longer exposed retreat.
   // Keep other contacts and close-range approaches out of this exception.
   const sidestep = cover !== undefined && mobs.length === 1 && initial > 3;
-  const minimum = sidestep ? Math.max(2.7, initial - 1) : initial - 0.25;
-  let best = sidestep ? minimum : initial + 1;
+  const minimum =
+    sidestep && !breakContact ? Math.max(2.7, initial - 1) : initial - 0.25;
+  let best = sidestep || (breakContact && cover) ? minimum : initial + 1;
   let choice: PlayerOperation | undefined;
   for (const [dx, dz] of [
     [0, -1],
@@ -95,6 +97,23 @@ export function retreat(
       const dist = separation(x + 0.5, z + 0.5);
       if (dist < minimum) break;
       if (cover && !behindCover(map, cover, x + 0.5, y, z + 0.5)) continue;
+      // After the initial retreat, another exposed step is useful only
+      // when it can clear the observation radius (including arrival slack).
+      if (
+        breakContact &&
+        dist <= 16.5 &&
+        (!cover ||
+          mobs.some(
+            (other) =>
+              other !== cover &&
+              Math.hypot(
+                other.position.x - x - 0.5,
+                other.position.z - z - 0.5,
+              ) <= 16.5 &&
+              !behindCover(map, other, x + 0.5, y, z + 0.5),
+          ))
+      )
+        continue;
       if (dist > best) {
         best = dist;
         choice = {
@@ -605,8 +624,12 @@ export class FieldDefense {
       const limit = this.recovery && this.pursued ? 6 : 3;
       if (this.moves >= limit && now < this.nextRetreat) return { wait: 1500 };
       if (this.moves >= limit) this.moves = 0;
+      // A visible stationary archer 13–16 blocks away can keep the
+      // job suspended forever. Recheck the loaded corridor on each wake.
+      const breakContact = !!cover && !!from && cover.distance > 13;
       const operation =
-        (cover && retreat(v, map, mobs, cover)) ?? retreat(v, map, mobs);
+        (cover && retreat(v, map, mobs, cover, breakContact)) ??
+        retreat(v, map, mobs, undefined, breakContact);
       if (!operation) return { wait: 800 };
       this.lastExit = self.position;
       this.moves++;
@@ -767,7 +790,6 @@ export class FieldDefense {
     }
     if (far && (!canGuard || this.guarding || this.guards >= 4)) {
       this.shelterUntil = now + 12000;
-      if (this.moves >= 1 && mob.distance > 13) return { wait: 1200 };
       return withdraw(mob);
     }
     if (!preparing && !this.contact) return;

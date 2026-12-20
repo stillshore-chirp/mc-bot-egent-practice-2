@@ -283,6 +283,8 @@ export const keys = [
   "actualHit",
   "shelterMs",
   "protectedAfter",
+  "atEdge",
+  "coverMs",
   "patrolVisits",
   "patrolFinished",
   "blockedAttempts",

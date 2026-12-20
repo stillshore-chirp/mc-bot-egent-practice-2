@@ -12,6 +12,7 @@ import {
   setupNightRest,
   type RestEvidence,
 } from "./night-rest.js";
+import { sentryTrial, type SentryEvidence } from "./sentry-trial.js";
 import { patrolTrial, type PatrolEvidence } from "./patrol-trial.js";
 import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
@@ -109,6 +110,7 @@ interface SmokeEvidence {
   safeMeal?: MealEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
+  sentry?: SentryEvidence;
   homestead?: {
     losses: number;
     materials: string[];
@@ -311,6 +313,7 @@ async function runScenario(
         scenario === "pursuit-home" ||
         scenario === "potion-exit" ||
         scenario === "bank-shots" ||
+        scenario === "sentry" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -373,6 +376,7 @@ async function executeSmoke(
         "pursuit-home",
         "potion-exit",
         "bank-shots",
+        "sentry",
         "patrol",
         "doors",
         "homestead",
@@ -718,7 +722,8 @@ async function executeSmoke(
     scenario === "bank-shots" ||
     scenario === "safe-meal" ||
     scenario === "patrol" ||
-    scenario === "night-rest"
+    scenario === "night-rest" ||
+    scenario === "sentry"
   ) {
     const store = CompanionStore.open(":memory:", { ownerUsername });
     const clearAt =
@@ -890,6 +895,25 @@ async function executeSmoke(
           store,
           runtime,
           state.evidence.safeMeal,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "sentry") {
+        state.evidence.sentry = {
+          atEdge: false,
+          coverMs: null,
+          patrolVisits: 0,
+          patrolFinished: false,
+        };
+        await sentryTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          body,
+          runtime,
+          state.evidence.sentry,
           beginRecording,
         );
         return;

@@ -718,3 +718,100 @@ describe("eating while exposed", () => {
     expect(response?.wait).toBeGreaterThan(0);
   });
 });
+
+describe("ranged contact at the edge of perception", () => {
+  const cover: Worksite = {
+    ...floor,
+    cell: (p) =>
+      p.z === -8
+        ? null
+        : p.x >= 2 && p.z === -5 && p.y >= 70
+          ? "stone"
+          : floor.cell(p),
+  };
+  const edge = () => {
+    const v = view([
+      enemy("pillager", 14, {
+        position: { x: 0.5, y: 70, z: 7.5, dimension: "overworld" },
+      }),
+    ]);
+    Object.assign(v.self.position, { z: -6.5 });
+    return v;
+  };
+  const first = () => {
+    const d = new FieldDefense();
+    const step = d.next(
+      view([enemy("pillager", 7)]),
+      floor,
+      body,
+      "Other",
+      false,
+      100,
+    );
+    expect(step?.operation).toMatchObject({
+      kind: "move_to",
+      position: { z: -6.5 },
+    });
+    return d;
+  };
+  it("steps behind a wall even when a stationary shooter is now over 13 blocks away", () => {
+    const d = first();
+    expect(
+      d.next(edge(), cover, body, "Other", false, 4100)?.operation,
+    ).toMatchObject({
+      kind: "move_to",
+      position: { x: 7.5, z: -6.5 },
+    });
+    expect(d.next(view([]), floor, body, "Other", false, 8000)).toEqual({
+      wait: 750,
+    });
+    expect(
+      d.next(view([]), floor, body, "Other", false, 17000),
+    ).toBeUndefined();
+  });
+  it("uses a clear exit beyond all contacts when no cover exists", () => {
+    const d = first();
+    expect(
+      d.next(edge(), floor, body, "Other", false, 4100)?.operation,
+    ).toMatchObject({
+      kind: "move_to",
+      position: { z: -13.5 },
+    });
+  });
+  it("does not cross an unknown floor, then rechecks after the path opens", () => {
+    const d = first();
+    const blocked = { ...floor, cell: () => null };
+    const wait = d.next(edge(), blocked, body, "Other", false, 4100);
+    expect(wait?.operation).toBeUndefined();
+    expect(wait?.wait).toBeGreaterThan(0);
+    expect(
+      d.next(edge(), cover, body, "Other", false, 9100)?.operation?.kind,
+    ).toBe("move_to");
+  });
+  it("keeps waiting when a sidestep leaves the same stationary shooter in view", () => {
+    const exposed: Worksite = {
+      ...floor,
+      cell: (p) => (p.z === -8 ? null : floor.cell(p)),
+    };
+    const d = first();
+    for (const t of [4100, 6000, 20000]) {
+      const step = d.next(edge(), exposed, body, "Other", false, t);
+      expect(step?.operation).toBeUndefined();
+      expect(step?.wait).toBeGreaterThan(0);
+    }
+  });
+  it("does not accept cover from just one shooter", () => {
+    const v = edge();
+    const mob = v.perception.nearbyHostiles?.entities[0];
+    if (!mob) throw Error();
+    const other = enemy("skeleton", 15, {
+      id: 3,
+      position: { x: 0.5, y: 70, z: -21.5, dimension: "overworld" },
+    });
+    const corridor: Worksite = {
+      ...cover,
+      cell: (p) => (p.x < 0 || p.x > 5 ? null : cover.cell(p)),
+    };
+    expect(retreat(v, corridor, [mob, other], mob, true)).toBeUndefined();
+  });
+});
