@@ -7,7 +7,7 @@ import type {
 import type { Work } from "../../src/player/fieldwork.js";
 import { isJourney, Journey, type journeys } from "../e2e/journey.js";
 import { timberVerified } from "../e2e/route-trial.js";
-import type { LocalRcon } from "../e2e/local-rcon.js";
+import { LocalRcon } from "../e2e/local-rcon.js";
 
 const hit = {
   type: "bot_damaged",
@@ -249,7 +249,7 @@ describe("continuous gameplay acceptance", () => {
 it("keeps the same timber request through a return, rejects another identical one", async () => {
   const journey = new Journey(
     "route-wood",
-    {} as LocalRcon,
+    new LocalRcon(0, ""),
     "Test",
     {} as PlayerBody,
   );
