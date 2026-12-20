@@ -1861,6 +1861,9 @@ it("budgets daylight for a round trip, returns to shelter before dusk and sleeps
   expect(next()?.op).toBeUndefined();
   tick = 10800;
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
+  position = chest;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
+  position = origin;
   safe = false;
   expect(next()?.op).toBeUndefined();
   safe = true;

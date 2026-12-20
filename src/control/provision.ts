@@ -235,7 +235,9 @@ export class Provisioner {
         .sort((a, b) => range(a.head, c.position) - range(b.head, c.position));
       for (const { head } of beds) {
         const d = range(head, c.position);
-        if (d <= 4 || d > 64) break;
+        // Use the same observed beds as sleepPlan. Consecutive supply
+        // trips can end beyond the 64 block storage search radius.
+        if (d <= 4) break;
         if (
           (this.beds.get(key(head)) ?? 0) > now ||
           !w.safeApproach(head, "rest")
