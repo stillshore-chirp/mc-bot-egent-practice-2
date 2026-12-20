@@ -904,10 +904,10 @@
       "evidence": "docs/observation-examples/route-live.gif"
     },
     "docs/observation-examples/route-desk.png": {
-      "sha256": "da5c1d336fd2bad49aced70ff79508dbab0c3092d17c13d6e60356ca36624426",
+      "sha256": "9508620ab61151d77bfc668001789ece1d217016d53d4430be14b73499c2603e",
       "source": "src/dashboard/page.ts",
       "kind": "test-capture",
-      "method": "合成の地形、周辺の動物と作業記録で制御室を表示。ヘッドレスChrome、1616×1120",
+      "method": "隔離Paperのシラカバ伐採試験を制御室で再生。回収直前のフレームをヘッドレスChromeで撮影、1616×1120",
       "license": "LicenseRef-Project",
       "scope": "documentation",
       "review": "docs/assets/review.md",
@@ -934,10 +934,10 @@
       "evidence": "docs/observation-examples/route-layers.png"
     },
     "docs/observation-examples/route-desk.gif": {
-      "sha256": "062c6c284e5c25f8e5e99763996725d06afa70116959618159e0784e12a5faed",
+      "sha256": "8d9e3ccffa78a746259e2a320dfef69871bd926129e01f1ee8f3d6a9e0bf25c8",
       "source": "src/dashboard/page.ts",
       "kind": "test-capture",
-      "method": "架空の位置・向き・動物の観測を変化させて制御室をChromeで撮影。FFmpegで5秒、毎秒10枚に変換",
+      "method": "隔離Paperで採取した位置・姿勢・所持品・地形と試験工程を制御室で再生。ヘッドレスChromeで撮影しFFmpegで910×630、毎秒10枚、4.9秒に変換",
       "license": "LicenseRef-Project",
       "scope": "documentation",
       "review": "docs/assets/review.md",
