@@ -1,3 +1,4 @@
+import { quarryStands } from "../../src/control/quarry.js";
 import pathfinder from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
 import { expect, it, vi } from "vitest";
@@ -131,4 +132,32 @@ it("rejects unsafe and denied logs before scoring the route", () => {
   const plan = timberStep(w, w.context(), "test", (p) => p.x !== 4);
   expect(score.mock.calls[0]?.[0]).toEqual([points[2]]);
   expect(plan?.timber).toEqual(points[2]);
+});
+
+it("rechecks a capped stone face from a dry stand instead of hugging the overhang", () => {
+  const bot = loadedWorld();
+  const set = (x: number, y: number, z: number, name: string) => {
+    const id = bot.registry.blocksByName[name]?.defaultState;
+    if (id === undefined) throw Error();
+    bot.world.setBlockStateId(new Vec3(x, y, z), id);
+  };
+  const p = new Vec3(8, 64, 8);
+  set(8, 63, 8, "stone");
+  set(8, 64, 8, "stone");
+  set(8, 65, 8, "grass_block");
+  set(6, 63, 8, "water");
+  const survey = new Survey(() => bot, "test");
+  bot.entity.position = new Vec3(9.5, 64, 8.5);
+  expect(survey.exposedStone()).not.toContainEqual({ x: 8, y: 64, z: 8 });
+  const stands = quarryStands(
+    survey,
+    bot.entity.position,
+    p,
+    (q) => q.z === 10,
+  );
+  expect(stands).not.toContainEqual({ x: 6, y: 64, z: 8 });
+  expect(stands).not.toContainEqual({ x: 8, y: 64, z: 10 });
+  expect(stands[0]).toEqual({ x: 10, y: 64, z: 8 });
+  bot.entity.position = new Vec3(10.5, 64, 8.5);
+  expect(survey.exposedStone()).toContainEqual({ x: 8, y: 64, z: 8 });
 });

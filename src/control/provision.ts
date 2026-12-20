@@ -1,3 +1,4 @@
+import { quarryStands } from "./quarry.js";
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
 import { soilBanks } from "./yard.js";
 import { canStore, storageSite } from "./storehouse.js";
@@ -967,6 +968,18 @@ export class Provisioner {
     const dig = (p: Point, name: string, phase: string): Step | undefined => {
       const op = { kind: "dig", position: p } as const;
       if (!eligible({ phase, op })) return;
+      if (name === "stone" && range(c.position, p) > 4) {
+        for (const stand of quarryStands(
+          w,
+          c.position,
+          p,
+          (q) => offLimits(q, zones) || unsafe(q),
+        )) {
+          const leg = move(stand, "移動・" + phase, 0.65);
+          if (eligible(leg)) return { ...leg, expectedBlock: name };
+        }
+        if (w.block(offset(p)) !== "air") return;
+      }
       return { ...approach(c, p, op, phase), expectedBlock: name };
     };
     let timber: Action | undefined;
