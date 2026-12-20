@@ -1288,11 +1288,20 @@ export class ControlRoom {
   get active() {
     return this.running !== undefined || !!this.supplying;
   }
+  private lastLivingStock?: { at: number; dimension: string; names: string[] };
   sample() {
     if (Date.now() - this.lastSample < 1000) return;
     this.lastSample = Date.now();
     const c = this.world.context(),
       s = this.data;
+    if (c.health > 0)
+      this.lastLivingStock = {
+        at: this.lastSample,
+        dimension: c.dimension,
+        names: Object.keys(c.stock)
+          .filter((name) => c.stock[name])
+          .slice(0, 48),
+      };
     const tile =
       c.dimension +
       " " +
@@ -1339,7 +1348,12 @@ export class ControlRoom {
       this.data.losses = this.data.losses
         .filter((x) => at - x.at < 300000)
         .slice(0, 7);
+      const last = this.lastLivingStock;
+      delete this.lastLivingStock;
       this.data.losses.unshift({
+        ...(last?.dimension === dimension && at - last.at <= 5000
+          ? { carried: last.names }
+          : {}),
         at,
         dimension,
         site: { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },

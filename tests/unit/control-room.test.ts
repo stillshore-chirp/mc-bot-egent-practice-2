@@ -1778,3 +1778,61 @@ it("uses a completed wheat plot as a destination only, with an observation and a
   store.writeRoom(s);
   expect(next()?.op).toBeUndefined();
 });
+
+it("targets an observed missing diamond tool beyond 48 blocks only after a safe recent loss", () => {
+  const { world, store, agent } = setup();
+  const prior = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock: { diamond_pickaxe: 1 } }),
+    },
+    { ...agent, status: () => ({ requests: 0 }) } as unknown as typeof agent,
+  );
+  prior.sample();
+  prior.life("死亡", true);
+  const s = roomSchema.parse(store.readRoom()),
+    loss = s.losses[0];
+  if (!loss) throw Error();
+  loss.at -= 12000;
+  store.writeRoom(s);
+  let safe = true,
+    tick = 500;
+  const drops = [
+    {
+      id: 71,
+      distance: 57,
+      position: { ...origin, dimension: "overworld" },
+      droppedItem: { name: "diamond_pickaxe", count: 1 },
+    },
+  ];
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      tick,
+      position: { ...origin, x: 57 },
+    }),
+    safeApproach: () => safe,
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(
+      {
+        ...view,
+        perception: { nearbyDroppedItems: { entities: drops } },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    )?.op;
+  expect(next()).toEqual({ kind: "collect_item", entityId: 71 });
+  safe = false;
+  expect(next()).toBeUndefined();
+  safe = true;
+  tick = 14000;
+  expect(next()).toBeUndefined();
+  tick = 300;
+  delete loss.carried;
+  store.writeRoom(s);
+  expect(next()).toBeUndefined();
+  drops.pop();
+  expect(next()).toBeUndefined();
+});

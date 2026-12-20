@@ -235,6 +235,7 @@ export const roomSchema = z.strictObject({
         dimension: z.string(),
         at: z.number(),
         site: position,
+        carried: z.array(itemName).max(48).optional(),
         failed: z.boolean(),
       }),
     )
