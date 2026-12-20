@@ -4097,7 +4097,14 @@ export class CompanionRuntime {
     // One retry covers a rejected close. The first request may have
     // succeeded without confirmation, so re-observe before each dispatch.
     for (let attempt = 0; attempt < 2; attempt++) {
-      const fresh = await this.#body.observe({ ownerPositionException: true });
+      let fresh: PlayerBodyObservation;
+      try {
+        fresh = await this.#body.observe({ ownerPositionException: true });
+      } catch (error) {
+        this.#logError(error, "Inspection window state could not be observed");
+        if (!this.#isBodyDispatchAllowed(generation)) return;
+        continue;
+      }
       if (!this.#isBodyDispatchAllowed(generation)) return;
       const state = this.#store.snapshot();
       const window = fresh.window;
@@ -4325,6 +4332,11 @@ export class CompanionRuntime {
     inspection?: { opened?: PlayerBodyObservation },
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
+    // Inspection cleanup owns its bounded retry. Do not replace the agent's
+    // scheduled wake or change its backoff when a close goes unconfirmed.
+    const scheduleRetry = (wake: PendingWake) => {
+      if (!checks?.closeInspection) this.#scheduleRetry(wake);
+    };
     const plannedSteps = decision.plan?.steps ?? [];
     let trace = this.#recorder?.id(decision);
     const reportPlanNotConfirmed = async (): Promise<void> => {
@@ -4349,19 +4361,21 @@ export class CompanionRuntime {
         step.expectedOutcome !== plannedStep.expectedOutcome
       ) {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "persisted plan no longer matches next action",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "persisted plan no longer matches next action",
+            generation,
+          );
         return;
       }
       const operation = playerOperationSchema.parse(step.operation);
       if (operation.kind === "follow_owner") {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "Agent cannot issue the internal owner-follow operation",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "Agent cannot issue the internal owner-follow operation",
+            generation,
+          );
         return;
       }
       if (beforeObservation === undefined) {
@@ -4372,7 +4386,7 @@ export class CompanionRuntime {
         } catch (error) {
           this.#logError(error, "Pre-action Body observation failed");
           await reportPlanNotConfirmed();
-          this.#scheduleRetry({ reason: "pre-action observation failed" });
+          scheduleRetry({ reason: "pre-action observation failed" });
           return;
         }
       }
@@ -4386,10 +4400,11 @@ export class CompanionRuntime {
         latestStep.expectedOutcome !== step.expectedOutcome
       ) {
         await reportPlanNotConfirmed();
-        this.#requestReplan(
-          "persisted plan changed before operation dispatch",
-          generation,
-        );
+        if (!checks?.closeInspection)
+          this.#requestReplan(
+            "persisted plan changed before operation dispatch",
+            generation,
+          );
         return;
       }
       if (
@@ -4571,14 +4586,14 @@ export class CompanionRuntime {
       this.#rememberHomePoiScan(operation, result, generation);
       if (updated.activeOperation !== null) {
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "Body outcome did not match the persisted active operation",
         });
         return;
       }
       if (outcome.status !== "successful") {
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({ reason: "Body outcome was not confirmed" });
+        scheduleRetry({ reason: "Body outcome was not confirmed" });
         return;
       }
 
@@ -4593,7 +4608,7 @@ export class CompanionRuntime {
       } catch (error) {
         this.#logError(error, "Fresh Body observation failed");
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "fresh observation after Body action failed",
         });
         return;
@@ -4642,7 +4657,7 @@ export class CompanionRuntime {
       if (result.after === null || result.sameLife !== true || !canContinue) {
         this.#store.save({ plan: null });
         await reportPlanNotConfirmed();
-        this.#scheduleRetry({
+        scheduleRetry({
           reason: "Body result or next-step prerequisites changed",
         });
         return;

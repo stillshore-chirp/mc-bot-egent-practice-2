@@ -1326,7 +1326,7 @@ describe("CompanionRuntime", () => {
         mode.startsWith("transfer") ? [open, transfer] : [open],
       );
       const agent = new FakeAgent([
-        decision,
+        mode === "retry" ? { ...decision, waitMs: 30000 } : decision,
         async () => {
           throw new InferenceBlocked("day");
         },
@@ -1390,7 +1390,8 @@ describe("CompanionRuntime", () => {
       },
     );
     it("rechecks the window before retrying a rejected close", async () => {
-      const { body, runtime } = inspection("retry");
+      const { body, runtime, agent } = inspection("retry");
+      const start = Date.now();
       await runtime.start();
       await vi.advanceTimersByTimeAsync(500);
       expect(body.executed.map((op) => op.kind)).toEqual([
@@ -1399,6 +1400,13 @@ describe("CompanionRuntime", () => {
         "window_close",
       ]);
       expect(body.observation.window).toBeNull();
+      expect(runtime.status().nextWakeAt).toBe(
+        new Date(start + 30000).toISOString(),
+      );
+      await vi.advanceTimersByTimeAsync(29000);
+      expect(agent.inputs).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(agent.inputs).toHaveLength(2);
     });
     it.each(["existing", "changed", "cursor", "respawn", "owner", "stop"])(
       "does not release after %s",
