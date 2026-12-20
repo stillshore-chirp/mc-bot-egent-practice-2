@@ -1,6 +1,6 @@
 {
-  "inputs": "e5b3339e29d2c5e54a12c5a27262f6d005784088997a9273e1f92aa6708a4c1d",
-  "completed": "2026-12-20T14:39:33.579Z",
+  "inputs": "7ad83fea8d7286888439936dca5ba14027fd79c6fffde8546603694a069af591",
+  "completed": "2026-12-20T15:08:16.067Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",
@@ -32,7 +32,7 @@
         "acquired": 8,
         "crafted": true,
         "worn": 1,
-        "steps": 179
+        "steps": 171
       }
     },
     "cleanup": {
