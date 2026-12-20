@@ -467,3 +467,36 @@ it("retains wet contact and attack counts separately from dry survival", () => {
     }
   }
 });
+
+it("preserves a distant initial bed target even when the overnight trial fails", () => {
+  const [row] = trialRows(
+    "night-rest",
+    {
+      botConnected: true,
+      nightRest: {
+        firstBedDistance: 47,
+        localSleep: false,
+        occupiedReadback: false,
+        beforeClearDistance: 25,
+        sleepDelayMs: null,
+        safeBedChoices: 2,
+        location: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(row)).toMatchObject({
+    subject: "night-rest",
+    status: "unmet",
+    values: {
+      firstBedDistance: 47,
+      localSleep: 0,
+      occupiedReadback: 0,
+      beforeClearDistance: 25,
+      sleepDelayMs: null,
+      safeBedChoices: 2,
+    },
+  });
+  expect(row?.values).not.toHaveProperty("location");
+});

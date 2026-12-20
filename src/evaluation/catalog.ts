@@ -118,6 +118,7 @@ export const scenarios = [
   "room",
   "bank",
   "bank-air",
+  "night-rest",
   "patrol",
   "doors",
   "daily",
