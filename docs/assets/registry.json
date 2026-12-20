@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "4348f5b34d21d2f69ca2b7cfb9120f9cd85d4bed84bc10a413c3c7f01e5a59c0",
-  "reviewedSet": "024a046de15f49118f4a56e877950b6c05496d134a88b8623b48ca7341974c99",
+  "reviewSha256": "9215fc845dc043b7b2173ebb292d4a6030f42f0a0731c130b00247d274a687b2",
+  "reviewedSet": "28a217494745a5e60633aff19d19ffe8455ee5fcabb8db554bef15c3e4a597aa",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1012,6 +1012,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/timber-check.jpg"
+    },
+    "docs/observation-examples/patrol-check.jpg": {
+      "sha256": "e4ed90424ddaa2626cc2ecab782ecc8c65de421b8472d435ff66c66170606922",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの巡回試験を独自観測描画で記録し、4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/patrol-check.jpg"
     },
     "docs/observation-examples/respawn-check.jpg": {
       "sha256": "ecfc402e086653048f396a73a263dee30d9a15b9c524317380cede2c7d26ce25",

@@ -329,6 +329,14 @@ bash scripts/render-observation.sh --follow test-results/observation-XXXXXX/sess
 
 `COMPANION_SMOKE_FARM_IMAGE` に拡張子を含まない試験用パスを指定すると、成長待ちと再植付け後のミッションをそれぞれ `-growing.png`、`-replanted.png` として保存できる。就寝予約と入眠確認は同じ接頭辞で `-sleep-wait.png`、`-slept.png` に出力する。本文や画像には通常のワールドの記録を使用しない。
 
+### 巡回の到達と保留
+
+`COMPANION_SMOKE_SCENARIO=patrol npm run test:e2e` は隔離環境の夕刻に扉、柵、段差を組み合わせる。最初の2地点はサーバー上で順に到達し、1周完了したことを確認する。次の巡回では高台に囲いがあり、2地点目への移動は1回、35秒未満で地点を明示して保留、完了数は0が合格条件。移動開始を観測できなければ保留までの時間は欠測とする。
+
+![扉の通過、柵の迂回、高台手前の停止](observation-examples/patrol-check.jpg)
+
+左上から右下へ開始後約1.3、1.8、4.2、6.8秒。映像は経路の参考で、到着や保留はサーバーの位置と巡回記録で判定する。
+
 ### 生活物資と復活時の判断
 
 制御室と同じ隔離サーバー・ヘッドレスブラウザの設定で実行します。
