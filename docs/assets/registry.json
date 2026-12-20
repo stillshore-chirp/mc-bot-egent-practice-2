@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "c6516899c3f1235501f763f9069a465f4f02d12cf6568a954f6e09399e50d2a8",
-  "reviewedSet": "ec14c6971140cfab1b2640338454f995b0f6b0a7dd4fbc078a820490d193fa15",
+  "reviewSha256": "ffc3aa22ce0c148eba07330da2efff44f78aea5abba97fdadbb112169e924904",
+  "reviewedSet": "3bf228f79c07b771480d706859ffb4c369d20df6bfaca13469b27a932f89f63b",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1032,6 +1032,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/night-rest-check.jpg"
+    },
+    "docs/observation-examples/bank-shots-check.jpg": {
+      "sha256": "2c7f4d4d27293d05c7ec8f54b814523004ec3120210e71e1426120c4d5abddc0",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの射撃時の横移動を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/bank-shots-check.jpg"
     }
   },
   "excludedDependencyAssets": {
