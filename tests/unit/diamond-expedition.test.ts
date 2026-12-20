@@ -447,3 +447,182 @@ it("makes 36 torches and leaves enough sticks and planks for the two picks and s
   expect(stock.birch_planks).toBeGreaterThanOrEqual(2);
   expect(stock.birch_log).toBe(0);
 });
+
+import { kit, type Slot } from "../../src/minecraft/expedition-kit.js";
+
+it("budgets fresh iron for missing equipment and counts only worn protection when departing", () => {
+  const stock: Record<string, number> = {
+    bread: 2,
+    torch: 12,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+  };
+  const worn: Partial<Record<Slot, string>> = {};
+  const check = () =>
+    kit(
+      (n) => stock[n] ?? 0,
+      (slot) => worn[slot],
+    );
+  expect(check().iron).toBe(14);
+  expect(check().craft).toEqual(["shield", "iron_chestplate", "iron_sword"]);
+  expect(check().ready("raw_iron", true)).toBe(true);
+  expect(check().ready("diamond", true)).toBe(false);
+  Object.assign(stock, {
+    diamond_chestplate: 1,
+    netherite_sword: 1,
+    shield: 1,
+    iron_pickaxe: 1,
+    bread: 4,
+  });
+  expect(check().iron).toBe(3);
+  expect(check().ready("diamond", true)).toBe(false);
+  worn["off-hand"] = "shield";
+  worn.torso = "diamond_chestplate";
+  expect(check().ready("diamond", true)).toBe(true);
+  stock.torch = 11;
+  expect(check().ready("diamond", true)).toBe(false);
+  expect(check().ready("diamond", false)).toBe(true);
+  stock.bread = 0;
+  stock.cod_bucket = 4;
+  expect(check().ready("diamond", false)).toBe(false);
+});
+
+it("does not start digging with a full hunger bar but no packed meals", async () => {
+  const { plan, bot } = scenario();
+  bot.food = 20;
+  bot.inventory.items = () =>
+    ["stone_sword", "stone_pickaxe", "torch"].map((name) => ({
+      name,
+      count: 12,
+    }));
+  Object.assign(plan, {
+    worn: () => undefined,
+    report: () => undefined,
+    restock: async () => undefined,
+    danger: () => false,
+    search: async () => {
+      throw Error("started");
+    },
+  });
+  await expect(plan.acquire("raw_iron")).rejects.toThrow("restock_food");
+});
+
+it.each([
+  "torch",
+  "bread",
+  "iron_pickaxe",
+  "iron_sword",
+  "shield",
+  "iron_chestplate",
+])(
+  "returns on a known route before another dig when the miner loses %s",
+  async (missing) => {
+    const { plan, bot, pos } = scenario();
+    const stock: Record<string, number> = {
+      bread: 2,
+      torch: 12,
+      iron_pickaxe: 1,
+      iron_sword: 1,
+    };
+    stock[missing] = missing === "torch" ? 3 : 0;
+    bot.inventory.items = () =>
+      Object.entries(stock).map(([name, count]) => ({ name, count }));
+    const gear: Partial<Record<Slot, string>> = {
+      torso: "iron_chestplate",
+      "off-hand": "shield",
+    };
+    plan.worn = (slot) => (gear[slot] === missing ? undefined : gear[slot]);
+    plan.trail = [pos];
+    let returned = false;
+    Object.assign(plan, {
+      danger: () => false,
+      wait: async () => undefined,
+      back: async () => {
+        returned = true;
+      },
+      survey: async () => {
+        throw Error("dug despite loss");
+      },
+    });
+    await plan.search("diamond");
+    expect(returned).toBe(true);
+    expect(plan.knownSteps).toEqual([pos]);
+  },
+);
+
+it("uses verified iron for the new pick, shield, armor and sword and verifies equipped items", async () => {
+  const { plan, bot, pos } = scenario();
+  const stock: Record<string, number> & {
+    raw_iron: number;
+    birch_planks: number;
+    iron_ingot: number;
+  } = {
+    raw_iron: 14,
+    stick: 6,
+    birch_planks: 20,
+    iron_ingot: 0,
+  };
+  const gear: Partial<Record<Slot, string>> = {};
+  let output = 0;
+  bot.inventory.items = () =>
+    Object.entries(stock)
+      .filter(([, n]) => n > 0)
+      .map(([name, count]) => ({ name, count }));
+  plan.worn = (slot) => gear[slot];
+  Object.assign(bot, {
+    registry: { itemsByName: { raw_iron: { id: 1 } } },
+    equip: async (item: { name: string }, slot: Slot) => {
+      gear[slot] = item.name;
+      stock[item.name] = 0;
+    },
+    openFurnace: async () => ({
+      inputItem: () => null,
+      fuelItem: () => null,
+      outputItem: () => (output ? { name: "iron_ingot", count: output } : null),
+      putInput: async (_: number, m: unknown, n: number) => {
+        stock.raw_iron -= n;
+        output = n;
+      },
+      putFuel: async (_: number, m: unknown, n: number) => {
+        expect(n).toBe(10);
+        stock.birch_planks -= n;
+      },
+      takeOutput: async () => {
+        stock.iron_ingot = output;
+      },
+      close: async () => undefined,
+    }),
+  });
+  const cost: Record<string, number> = {
+    iron_pickaxe: 3,
+    shield: 1,
+    iron_chestplate: 8,
+    iron_sword: 2,
+  };
+  Object.assign(plan, {
+    report: () => undefined,
+    walk: async () => undefined,
+    block: () => ({ position: pos }),
+    wait: async () => undefined,
+    furnaceSite: async () => pos,
+  });
+  plan.craft = async (n) => {
+    stock.iron_ingot -= cost[n] ?? 99;
+    stock[n] = 1;
+  };
+  plan.mined.raw_iron = 14;
+  plan.gains.raw_iron = 13;
+  await expect(plan.smelt()).rejects.toThrow("iron_origin");
+  plan.gains.raw_iron = 14;
+  await plan.smelt();
+  expect(stock).toMatchObject({
+    raw_iron: 0,
+    iron_ingot: 0,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+  });
+  expect(gear).toMatchObject({
+    torso: "iron_chestplate",
+    "off-hand": "shield",
+  });
+});

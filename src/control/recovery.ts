@@ -78,7 +78,7 @@ export function recovery(
       !item ||
       p.dimension !== c.dimension ||
       !Number.isFinite(e.distance) ||
-      e.distance > 48 ||
+      e.distance > 64 ||
       unsafe(p)
     )
       continue;
@@ -93,10 +93,17 @@ export function recovery(
       continue;
     const age = now - loss.at;
     if (age < 8000 || age > 270000 || age + e.distance * 550 > 280000) continue;
+    const worth = value(item.name, item.count, owned, food, c.stock);
+    // Do not walk to a blind coordinate. Only extend the pickup radius
+    // for a valuable missing item observed alive AND after respawn.
+    const personal =
+      worth >= 52 &&
+      loss.carried?.includes(item.name) &&
+      !owned.includes(item.name);
+    if (e.distance > 48 && (!personal || c.tick >= 11000 || age > 225000))
+      continue;
     const score =
-      value(item.name, item.count, owned, food, c.stock) -
-      e.distance -
-      (20 - c.health) * 2;
+      worth + (personal ? 28 : 0) - e.distance - (20 - c.health) * 2;
     if (
       score <= high ||
       offLimits(

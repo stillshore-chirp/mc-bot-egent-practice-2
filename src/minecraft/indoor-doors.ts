@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { isHostileEntity } from "../decision/hostile-classification.js";
 import type { Bot } from "mineflayer";
 import type { Block } from "prismarine-block";
 import type { Vec3 } from "vec3";
@@ -217,6 +219,7 @@ function indoorApproach(
 export class IndoorDoors {
   private nextScan = 0;
   private nextWalk = 0;
+  private waypoint: { dimension: string; position: Vec3 } | undefined;
   private readonly cooldown = new Map<string, number>();
 
   next(
@@ -226,27 +229,41 @@ export class IndoorDoors {
     walk = false,
     skipped?: (reason: DoorSkip) => void,
   ): DoorClosure | undefined {
-    if (now < this.nextScan) return;
-    this.nextScan = now + 1000;
-    if (!available(bot) || !indoors(bot)) return;
+    return this.select(bot, permit, now, walk, skipped);
+  }
+  private select(
+    bot: Bot,
+    permit: Permit,
+    now: number,
+    walk: boolean,
+    skipped?: (reason: DoorSkip) => void,
+    passed?: Block,
+  ): DoorClosure | undefined {
+    if (!passed) {
+      if (now < this.nextScan) return;
+      this.nextScan = now + 1000;
+    }
+    if (!available(bot) || (!passed && !indoors(bot))) return;
     for (const [key, until] of this.cooldown)
       if (now >= until) this.cooldown.delete(key);
     const dimension = bot.game.dimension;
     const p = bot.entity.position.floored();
     const nearby: Block[] = [];
-    for (let x = -4; x <= 4; x++)
-      for (let z = -4; z <= 4; z++)
-        for (let y = -1; y <= 1; y++) {
-          const b = bot.blockAt(p.offset(x, y, z), false);
-          if (b && /_(?:door|fence_gate|trapdoor)$/u.test(b.name))
-            nearby.push(b);
-        }
+    if (passed) nearby.push(passed);
+    else
+      for (let x = -4; x <= 4; x++)
+        for (let z = -4; z <= 4; z++)
+          for (let y = -1; y <= 1; y++) {
+            const b = bot.blockAt(p.offset(x, y, z), false);
+            if (b && /_(?:door|fence_gate|trapdoor)$/u.test(b.name))
+              nearby.push(b);
+          }
     const distance = (b: Block) =>
       b.position.offset(0.5, 0, 0.5).distanceTo(bot.entity.position);
     let reason: DoorSkip | undefined;
     for (const b of nearby.sort((a, b) => distance(a) - distance(b))) {
       const key = dimension + "/" + b.position.toString();
-      if (this.cooldown.has(key)) continue;
+      if (!passed && this.cooldown.has(key)) continue;
       const cells = parts(bot, b);
       if (!cells) continue;
       if (!cells.every((c) => permit(c.position))) {
@@ -274,7 +291,7 @@ export class IndoorDoors {
           return (
             current(other) &&
             available(bot) &&
-            indoors(bot) &&
+            (passed !== undefined || indoors(bot)) &&
             parts(bot, b) !== undefined &&
             cells.every(
               (c) =>
@@ -305,11 +322,17 @@ export class IndoorDoors {
         },
       };
     }
-    if (!walk || now < this.nextWalk) {
+    // An indoor route may take several straight legs (e.g. stepping off
+    // beds). A confirmed arrival should not yield to a new supply trip.
+    const arrived =
+      this.waypoint?.dimension === dimension &&
+      bot.entity.position.distanceTo(this.waypoint.position) <= 0.65;
+    if (!walk || (now < this.nextWalk && !arrived)) {
       if (reason) skipped?.(reason);
       return;
     }
     this.nextWalk = now + 4000;
+    this.waypoint = undefined;
     const target = indoorApproach(bot, permit, (q) =>
       this.cooldown.has(dimension + "/" + q.toString()),
     );
@@ -317,6 +340,119 @@ export class IndoorDoors {
       if (reason) skipped?.(reason);
       return;
     }
+    this.waypoint = { dimension, position: target.approach };
     return { ...target, canClose: () => false, closed: () => false };
+  }
+
+  // Suspend only our own route, once clear of a threshold actually traversed.
+  // Never turn around during escape, or click a door alongside the pathfinder.
+  async travel(
+    bot: Bot,
+    goal: Parameters<Bot["pathfinder"]["goto"]>[0],
+    signal: AbortSignal,
+    permit: Permit | undefined,
+    activate: (block: Block, valid: () => boolean) => Promise<void>,
+    current: () => boolean = () => true,
+  ) {
+    if (!permit) return bot.pathfinder.goto(goal);
+    const dimension = bot.game.dimension;
+    const safe = () =>
+      !signal.aborted &&
+      current() &&
+      bot.game.dimension === dimension &&
+      bot.health >= 12 &&
+      !Object.values(bot.entities).some(
+        (e) =>
+          e !== bot.entity &&
+          e.health !== 0 &&
+          e.position.distanceTo(bot.entity.position) < 10 &&
+          isHostileEntity(e.name ?? "", e.type, bot.registry),
+      );
+    const seen = new Set<string>();
+    for (;;) {
+      signal.throwIfAborted();
+      if (!current()) throw Error("route superseded");
+      let crossed: Block | undefined;
+      let leftRoom = false;
+      const transit = { pause: false };
+      let previous = bot.entity.position.floored();
+      const track = () => {
+        if (transit.pause || signal.aborted || !current() || seen.size >= 4)
+          return;
+        const here = bot.entity.position.floored();
+        const changed = !here.equals(previous);
+        // We can land or clear the jamb while still in the same block.
+        if (!changed && !crossed) return;
+        const from = previous;
+        previous = here;
+        if (from.distanceTo(here) > 2) {
+          crossed = undefined;
+          return;
+        }
+        const block = changed ? bot.blockAt(here, false) : null;
+        if (
+          block &&
+          isHandOperableDoor(block.name) &&
+          !seen.has(here.toString()) &&
+          parts(bot, block) &&
+          permit(here)
+        ) {
+          crossed = block;
+          leftRoom = indoors(bot, from);
+          return;
+        }
+        if (!crossed) return;
+        const range = bot.entity.position.distanceTo(
+          crossed.position.offset(0.5, 0, 0.5),
+        );
+        if (range < 1.45) return;
+        if (range > 3.6) {
+          crossed = undefined;
+          return;
+        }
+        if (
+          !bot.entity.onGround ||
+          (!leftRoom && !indoors(bot, here)) ||
+          !safe() ||
+          occupied(bot, crossed.position, 2)
+        )
+          return;
+        seen.add(crossed.position.toString());
+        transit.pause = true;
+        bot.pathfinder.setGoal(null);
+      };
+      bot.on("move", track);
+      try {
+        await bot.pathfinder.goto(goal);
+      } catch (error) {
+        if (
+          !transit.pause ||
+          !(error instanceof Error) ||
+          error.name !== "GoalChanged"
+        )
+          throw error;
+      } finally {
+        bot.removeListener("move", track);
+      }
+      if (!transit.pause || !crossed) return;
+      const door = this.select(
+        bot,
+        permit,
+        Date.now(),
+        false,
+        undefined,
+        crossed,
+      );
+      if (!door) continue;
+      const valid = () => safe() && door.canClose(bot);
+      if (!valid()) continue;
+      const target = bot.blockAt(
+        crossed.position.offset(0, door.position.y - crossed.position.y, 0),
+      );
+      if (!target) continue;
+      await activate(target, valid);
+      for (let i = 0; i < 6 && !door.closed(bot); i++)
+        await delay(50, undefined, { signal });
+    }
   }
 }

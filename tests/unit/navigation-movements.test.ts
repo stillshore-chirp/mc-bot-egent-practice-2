@@ -1,3 +1,5 @@
+import pathfinder from "mineflayer-pathfinder";
+import { EventEmitter } from "node:events";
 import { IndoorDoors } from "../../src/minecraft/indoor-doors.js";
 import { passage, openPassage } from "../../src/minecraft/door-passage.js";
 import { createRequire } from "node:module";
@@ -589,6 +591,87 @@ describe("indoor door upkeep", () => {
     const next = () => new IndoorDoors().next(bot, allow);
     return { bot, raw, entities, pair, put, roof, next };
   }
+  it.each([
+    "clear",
+    "occupied",
+    "protected",
+    "powered",
+    "interrupted",
+    "arrival",
+    "landing",
+    "outside",
+  ])(
+    "secures the actual crossed threshold before resuming the trip: %s",
+    async (scenario) => {
+      const { bot, raw, entities, pair, put } = room();
+      const events = new EventEmitter();
+      Object.assign(bot, {
+        on: events.on.bind(events),
+        removeListener: events.removeListener.bind(events),
+        registry: { entitiesByName: {} },
+      });
+      for (const q of [
+        new Vec3(0, 67, -1),
+        new Vec3(-3, 65, -1),
+        new Vec3(3, 65, -1),
+      ])
+        put(q, "stone");
+      const stop = new AbortController();
+      const returning = scenario === "arrival" || scenario === "outside";
+      if (returning) raw.entity.position = new Vec3(0.5, 64, -3.5);
+      if (scenario === "outside") {
+        put(new Vec3(0, 67, -1), "air");
+        put(new Vec3(0, 67, 0), "air");
+      }
+      const close = ["clear", "arrival", "landing"].includes(scenario);
+      let runs = 0,
+        clicks = 0;
+      Object.assign(raw.pathfinder, {
+        setGoal: () => {
+          if (scenario === "interrupted") stop.abort();
+        },
+        goto: async () => {
+          runs++;
+          if (runs > 1) return;
+          if (scenario === "powered") pair("oak_door", true, true);
+          const path = returning
+            ? [-2.5, -1.5, -0.5, 0.5]
+            : scenario === "landing"
+              ? [-0.5, -1.5, -2.5, -3.1, -3.4]
+              : [-0.5, -1.5, -2.5, -3.5];
+          for (const z of path) {
+            raw.entity.position = new Vec3(0.5, 64, z);
+            raw.entity.onGround = scenario !== "landing" || z !== -3.1;
+            if (scenario === "occupied" && z < -2)
+              entities[4] = {
+                ...raw.entity,
+                position: new Vec3(0.5, 64, -1.5),
+              };
+            events.emit("move");
+          }
+          if (close || scenario === "interrupted")
+            throw Object.assign(Error(), { name: "GoalChanged" });
+        },
+      });
+      const route = new IndoorDoors().travel(
+        bot,
+        new pathfinder.goals.GoalNear(0, 64, returning ? 2 : -6, 1),
+        stop.signal,
+        () => scenario !== "protected",
+        async (_, valid) => {
+          expect(valid()).toBe(true);
+          clicks++;
+          pair("oak_door", false);
+        },
+      );
+      if (scenario === "interrupted") await expect(route).rejects.toThrow();
+      else await route;
+      expect(clicks).toBe(close ? 1 : 0);
+      expect(runs).toBe(close ? 2 : 1);
+      expect(events.listenerCount("move")).toBe(0);
+    },
+  );
+
   it("requires both halves closed and consistent, throttles a reopening and permits another door", () => {
     const { bot, pair, put, raw, next } = room();
     const doors = new IndoorDoors();
@@ -672,6 +755,18 @@ describe("indoor door upkeep", () => {
       in_wall: false,
     });
     expect(attempt()?.approach?.z).toBe(10.5);
+    const route = new IndoorDoors();
+    expect(route.next(bot, allow, 1000, true)?.approach?.z).toBe(10.5);
+    expect(route.next(bot, allow, 2100, true)).toBeUndefined();
+    for (const wall of [
+      new Vec3(3, 65, 10),
+      new Vec3(-3, 65, 10),
+      new Vec3(0, 65, -1),
+    ])
+      put(wall, "stone");
+    bot.entity.position = new Vec3(0.5, 64, 10.5);
+    expect(route.next(bot, allow, 3300, true)?.approach?.z).toBe(19.5);
+    bot.entity.position = new Vec3(0.5, 64, 0.5);
     const bed = (z: number, occupied = false) =>
       put(new Vec3(0, 64, z), "white_bed", {
         part: z === 0 ? "head" : "foot",

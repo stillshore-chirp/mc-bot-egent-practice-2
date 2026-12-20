@@ -215,3 +215,17 @@ describe("player body knowledge craftability", () => {
     );
   });
 });
+
+it("excludes live fish buckets from food facts even when the game registry lists nutrition", () => {
+  const bot = createRegistryBot();
+  for (const fish of ["cod", "salmon", "pufferfish", "tropical_fish"]) {
+    const bucket = fish + "_bucket";
+    expect(queryPlayerKnowledge(bot, bucket).facts).toContainEqual(
+      expect.objectContaining({ kind: "item", name: bucket, food: null }),
+    );
+    const found = queryPlayerKnowledge(bot, fish).facts.find(
+      (f) => f.kind === "item" && f.name === fish,
+    );
+    expect(found?.kind === "item" && found.food?.foodPoints).toBeGreaterThan(0);
+  }
+});

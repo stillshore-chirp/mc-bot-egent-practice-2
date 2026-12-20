@@ -1,3 +1,4 @@
+import { consumeHeld, edible, routineFood } from "./food.js";
 import { placedName, isSeed } from "./planting.js";
 import { WaterRecovery } from "./water-recovery.js";
 import { observeWorksite, type Worksite } from "./worksite.js";
@@ -481,6 +482,7 @@ export interface FieldActionChecks {
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly closeDoor?: DoorClosure;
+  readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
 }
 
@@ -3318,7 +3320,21 @@ export class MineflayerPlayerBody implements PlayerBody {
         try {
           if (signal.aborted) return;
           try {
-            await bot.pathfinder.goto(goal);
+            await this.doors.travel(
+              bot,
+              goal,
+              signal,
+              active.checks?.securePassage,
+              (block, valid) =>
+                activateBlockCancellable(
+                  bot,
+                  block,
+                  signal,
+                  undefined,
+                  1,
+                  valid,
+                ),
+            );
           } catch (error) {
             if (
               !isAbortSignalAborted(signal) &&
@@ -3340,7 +3356,21 @@ export class MineflayerPlayerBody implements PlayerBody {
               ) {
                 throwIfAborted(signal);
                 latestPathUpdateStatus = undefined;
-                await bot.pathfinder.goto(goal);
+                await this.doors.travel(
+                  bot,
+                  goal,
+                  signal,
+                  active.checks.securePassage,
+                  (block, valid) =>
+                    activateBlockCancellable(
+                      bot,
+                      block,
+                      signal,
+                      undefined,
+                      1,
+                      valid,
+                    ),
+                );
                 return;
               }
               const noPath = new Error("No path to the goal!");
@@ -3800,7 +3830,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         await bot.equip(food, "hand");
         if (signal.aborted) throw abortError(signal);
         active.consumeStatusCleanup = this.captureConsumeStatus(bot, active);
-        await bot.consume();
+        await consumeHeld(bot, food.name);
         return;
       }
       case "toss": {
@@ -4252,13 +4282,20 @@ export class MineflayerPlayerBody implements PlayerBody {
             rejectPathFailure = reject;
           });
           void pathFailurePromise.catch(() => undefined);
-          pathPromise = bot.pathfinder.goto(
+          const routeKey = targetKey;
+          pathPromise = this.doors.travel(
+            bot,
             new goals.GoalNear(
               targetPosition.x,
               targetPosition.y,
               targetPosition.z,
               exactPickup ? 0 : itemCollectionGoalRange,
             ),
+            signal,
+            active.checks?.securePassage,
+            (block, valid) =>
+              activateBlockCancellable(bot, block, signal, undefined, 1, valid),
+            () => pathTargetKey === routeKey && !pickupObserved(),
           );
         }
 
@@ -4713,9 +4750,10 @@ function chooseFood(bot: Bot, requested?: string): Item {
     .items()
     .filter(
       (item) =>
+        edible(item.name) &&
         bot.registry.foodsByName[item.name] !== undefined &&
         (requested === undefined
-          ? item.name !== "rotten_flesh"
+          ? routineFood(item.name)
           : item.name === requested),
     );
   const food = candidates.sort(
@@ -4945,7 +4983,7 @@ function fishWithCancellation(
   });
 }
 
-async function activateBlockCancellable(
+export async function activateBlockCancellable(
   bot: Bot,
   block: Block,
   signal: AbortSignal,

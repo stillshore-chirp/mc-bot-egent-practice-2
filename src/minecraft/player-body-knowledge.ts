@@ -1,3 +1,4 @@
+import { edible } from "./food.js";
 import type { Bot } from "mineflayer";
 import type { Recipe } from "prismarine-recipe";
 
@@ -280,7 +281,9 @@ export function queryPlayerKnowledge(bot: Bot, query: string): PlayerKnowledge {
   for (const item of bot.registry.itemsArray) {
     if (!matches(query, terms, [item.name, item.displayName])) continue;
     const recipes = registryRecipes(bot, item.id);
-    const food = bot.registry.foodsByName[item.name];
+    const food = edible(item.name)
+      ? bot.registry.foodsByName[item.name]
+      : undefined;
     facts.push({
       kind: "item",
       id: item.id,

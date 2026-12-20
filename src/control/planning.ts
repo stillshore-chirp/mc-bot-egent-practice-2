@@ -17,6 +17,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "beds"
       | "thunderstorm"
       | "baseChests"
+      | "foodCrops"
       | "ripeBerries"
       | "safeApproach"
       | "ironSites"

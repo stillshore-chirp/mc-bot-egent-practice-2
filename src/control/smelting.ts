@@ -14,7 +14,15 @@ export interface Heat extends Step {
   furnace: Point;
   input?: { ore: string; count: number; fuel: string; units: number };
 }
-export function heat(c: Context, p: Point, input?: Heat["input"]): Heat {
+function product(ore: string) {
+  return ore.endsWith("_log") ? "charcoal" : "iron_ingot";
+}
+export function heat(
+  c: Context,
+  p: Point,
+  input?: Heat["input"],
+  ore = input?.ore ?? "raw_iron",
+): Heat {
   if (
     Math.hypot(
       p.x + 0.5 - c.position.x,
@@ -28,7 +36,13 @@ export function heat(c: Context, p: Point, input?: Heat["input"]): Heat {
       c,
       p,
       { kind: "open_window", target: { kind: "block", position: p } },
-      input ? "鉄を精錬" : "精錬した鉄を回収",
+      product(ore) === "charcoal"
+        ? input
+          ? "松明用の木炭を焼く"
+          : "木炭を回収"
+        : input
+          ? "鉄を精錬"
+          : "精錬した鉄を回収",
     ),
     furnace: p,
     ...(input ? { input } : {}),
@@ -61,7 +75,12 @@ export async function smelt(
     )
       return false;
     if (input) {
-      if (win.slots.slice(0, 3).some(Boolean) || s.smelting) return false;
+      if (
+        win.slots.slice(0, 3).some(Boolean) ||
+        s.smelting ||
+        (product(input.ore) === "charcoal" && w.block(p) !== "furnace")
+      )
+        return false;
       const fuel = await execute(
         {
           kind: "window_transfer",
@@ -88,7 +107,7 @@ export async function smelt(
           item: input.ore,
           count: input.count,
         },
-        "鉄の原料を投入",
+        product(input.ore) === "charcoal" ? "原木を投入" : "鉄の原料を投入",
       );
       if (
         ore?.window?.id !== win.id ||
@@ -109,10 +128,11 @@ export async function smelt(
     }
     const batch = s.smelting;
     if (batch?.dimension !== c.dimension) return false;
+    const item = product(batch.ore);
     const [remaining, , output] = win.slots;
     if (
       (remaining && remaining.name !== batch.ore) ||
-      (output && output.name !== "iron_ingot") ||
+      (output && output.name !== item) ||
       (remaining?.count ?? 0) + (output?.count ?? 0) !== batch.count
     ) {
       delete s.smelting;
@@ -122,20 +142,26 @@ export async function smelt(
       batch.check = Date.now() + 8000;
       return true;
     }
+    // Mineflayer updates the open window before synchronising bot.inventory
+    // on close. Compare both sides of the same confirmed transfer.
+    const inventory = (slots: typeof win.slots) =>
+      slots
+        .slice(win.inventoryStart)
+        .reduce((sum, slot) => sum + (slot?.name === item ? slot.count : 0), 0);
+    const before = inventory(win.slots);
     const taken = await execute(
       {
         kind: "window_transfer",
         direction: "window_to_inventory",
-        item: "iron_ingot",
+        item,
         count: batch.count,
       },
-      "精錬したインゴットを回収",
+      item === "charcoal" ? "木炭を回収" : "精錬したインゴットを回収",
     );
     if (
       taken?.window?.id !== win.id ||
       taken.window.slots[2] ||
-      (w.context().stock.iron_ingot ?? 0) - (c.stock.iron_ingot ?? 0) !==
-        batch.count
+      inventory(taken.window.slots) - before !== batch.count
     )
       return false;
     delete s.smelting;

@@ -235,12 +235,14 @@ export const roomSchema = z.strictObject({
         dimension: z.string(),
         at: z.number(),
         site: position,
+        carried: z.array(itemName).max(48).optional(),
         failed: z.boolean(),
       }),
     )
     .max(8)
     .default([]),
   rested: z.int().optional(),
+  replant: z.strictObject({ position, dimension: z.string() }).optional(),
   smelting: z
     .strictObject({
       position,
