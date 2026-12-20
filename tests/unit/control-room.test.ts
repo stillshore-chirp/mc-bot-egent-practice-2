@@ -1836,3 +1836,36 @@ it("targets an observed missing diamond tool beyond 48 blocks only after a safe 
   drops.pop();
   expect(next()).toBeUndefined();
 });
+
+it("budgets daylight for a round trip, returns to shelter before dusk and sleeps only at night", () => {
+  const { store, world, agent } = setup();
+  let tick = 4000,
+    position = origin,
+    safe = true;
+  const head = { ...origin, x: -17 };
+  const chest = { ...origin, x: 54 };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), tick, position }),
+    block: (p: Point) => (key(p) === key(chest) ? "chest" : "air"),
+    baseChests: () => [chest],
+    safeApproach: () => safe,
+    beds: () => [
+      { head, foot: head, indoor: true, occupied: false, unsafe: false },
+    ],
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false);
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 54.5 } });
+  tick = 10000;
+  expect(next()?.op).toBeUndefined();
+  tick = 10800;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
+  safe = false;
+  expect(next()?.op).toBeUndefined();
+  safe = true;
+  position = head;
+  expect(next()?.op).toBeUndefined();
+  tick = 14000;
+  expect(next()?.op).toEqual({ kind: "sleep", position: head });
+});

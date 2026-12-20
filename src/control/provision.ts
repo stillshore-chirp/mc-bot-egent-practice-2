@@ -136,11 +136,25 @@ export class Provisioner {
     }
     for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
+    const overworld = ["overworld", "minecraft:overworld"].includes(
+      c.dimension,
+    );
+    const evening = overworld && c.tick >= 10500 && c.tick <= 23458;
+    // Budget both legs, not just the outbound leg. At 20 ticks/sec allow
+    // 1.6 blocks/sec on uneven ground, plus 30 seconds at the destination.
+    const daylight = (distance: number) =>
+      !overworld ||
+      distance <= 4 ||
+      (!evening && c.tick + 25 * distance + 600 < 11500);
     const eligible = (a: Action | undefined): a is Action =>
       !!a?.op &&
       !this.failures.has(JSON.stringify(a.op)) &&
       allowed(a.op, s, c.dimension) &&
-      !(a.op.kind === "move_to" && unsafe(a.op.position));
+      !(
+        a.op.kind === "move_to" &&
+        (unsafe(a.op.position) ||
+          (!("bed" in a) && !daylight(range(c.position, a.op.position))))
+      );
     const choose = (a: Action, ...route: string[]): Action => {
       this.after = 0;
       return route.length
@@ -172,16 +186,13 @@ export class Provisioner {
           !unsafe(p) &&
           w.safeApproach?.(p, "rest") !== false,
       );
-      if (
-        eligible(plan) &&
-        plan.op &&
-        (plan.op.kind === "sleep" || plan.op.kind === "move_to")
-      ) {
+      if (plan.op && (plan.op.kind === "sleep" || plan.op.kind === "move_to")) {
         const p = plan.op.position;
-        return choose({
+        const rest = {
           ...plan,
           bed: { x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) },
-        });
+        };
+        if (eligible(rest)) return choose(rest);
       }
     }
     const rescue = recovery(s, w, c, v, food, risk);
@@ -204,6 +215,38 @@ export class Provisioner {
         op: { kind: "equip", item: "shield", destination: "off-hand" },
       };
       if (eligible(equip)) return choose(equip);
+    }
+    if (
+      evening &&
+      c.tick < 12541 &&
+      !s.locks.includes("move_to") &&
+      w.safeApproach
+    ) {
+      const beds = (w.beds?.() ?? [])
+        .filter(
+          (b) =>
+            b.indoor &&
+            !b.unsafe &&
+            !b.occupied &&
+            !offLimits(b.head, zones) &&
+            !offLimits(b.foot, zones) &&
+            !unsafe(b.head),
+        )
+        .sort((a, b) => range(a.head, c.position) - range(b.head, c.position));
+      for (const { head } of beds) {
+        const d = range(head, c.position);
+        if (d <= 4 || d > 64) break;
+        if (
+          (this.beds.get(key(head)) ?? 0) > now ||
+          !w.safeApproach(head, "rest")
+        )
+          continue;
+        const home = {
+          ...move(head, "日暮れ前に屋内の寝床へ戻る", 2),
+          bed: head,
+        };
+        if (eligible(home)) return choose(home, "夜に備えて帰宅");
+      }
     }
     const batch = s.smelting;
     if (
@@ -299,6 +342,7 @@ export class Provisioner {
           d.droppedItem &&
           items.includes(d.droppedItem.name) &&
           d.distance <= 24 &&
+          daylight(d.distance) &&
           d.position.dimension === c.dimension &&
           !unsafe(d.position) &&
           !offLimits(
