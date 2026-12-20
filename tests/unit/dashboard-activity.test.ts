@@ -419,3 +419,141 @@ it("connects composting and recovery to the pending diamond trip after smelting"
   expect(g.nodes.find((n) => n.label === "骨粉 1 個")?.state).toBe("path");
   expect(g.nodes.find((n) => n.label === "草と葉 21 個")?.state).toBe("path");
 });
+
+const idleFrame = {
+  running: true,
+  mode: "auto",
+  mission: { title: "過去の予約", phase: "古い完了", status: "done" },
+  workGoal: { title: "過去の探索" },
+  work: { phase: "探索終了", status: "complete" },
+  nextWakeAt: new Date(at + 164000).toISOString(),
+  wakeReason: "autonomous budget check",
+};
+const frameScript = new Script(
+  activityModel +
+    "\nconst a=activityAt(s,at,0,results);({a,g:goalDiagram(s,a,replay)})",
+);
+function frame(s: object, results: object[], replay = false) {
+  return frameScript.runInNewContext({
+    s,
+    at,
+    results,
+    replay,
+    operationLabels: {
+      place: "設置",
+      dig: "採掘",
+      look: "注視",
+      look_sweep: "周囲を見回す",
+      craft: "製作",
+      equip: "装備",
+    },
+    outcomeLabels: {
+      successful: "確認済み",
+      failed: "失敗",
+      unverified: "未確認",
+      interrupted: "中断",
+    },
+  }) as { a: ReturnType<typeof read>; g: Network };
+}
+const repairResults = Array.from({ length: 4 }, (_, i) => ({
+  kind: "place",
+  at: at - 23000 + i * 500,
+  status: "successful",
+  task: { title: "拠点の修繕", phase: "地面の補修・残り" + String(10 - i) },
+}));
+it("keeps finished reservations and completed fieldwork out of repeated idle frames", () => {
+  const results = [
+    ...repairResults.flatMap((r) => [
+      { kind: "look", status: "successful", at: r.at - 1 },
+      r,
+    ]),
+    { kind: "equip", status: "successful", at: at - 21000 },
+    {
+      kind: "craft",
+      status: "successful",
+      at: at - 20500,
+      task: { title: "資材調達", phase: "松明を作る" },
+    },
+    { kind: "look_sweep", status: "successful", at: at - 20000 },
+  ];
+  const { a, g } = frame(idleFrame, results);
+  expect(a).toMatchObject({
+    verb: "待機中",
+    goal: "資材調達",
+    phase: "松明を作る",
+    target: "2分44秒後に自律判断の利用枠を再確認",
+    intention: "再確認後に判断",
+  });
+  expect(g.live).toBe(false);
+  expect(g.nodes).toHaveLength(3);
+  expect(g.nodes[0]?.label).toContain("拠点の修繕 ・ 設置 ×4");
+  expect(g.nodes.every((n) => n.state === "recorded")).toBe(true);
+  expect(JSON.stringify({ a, g })).not.toMatch(/過去の|古い完了|探索終了/);
+  const active = frame(
+    {
+      ...idleFrame,
+      dailyTask: { title: "農地の拡張", phase: "耕す" },
+      currentOperation,
+    },
+    results,
+  );
+  expect(active.g.live).toBe(true);
+  expect(active.a.goal).toBe("農地の拡張");
+  expect(frame(idleFrame, results, true).g.nodes).toEqual(g.nodes);
+  expect(frame(idleFrame, results).g.nodes).toEqual(g.nodes);
+});
+it("shows no invented context on expiry, first sample, future results or other timers", () => {
+  const unused = { ...repairResults[0], at: at - 60001 };
+  const { a, g } = frame({ ...idleFrame, wakeReason: "other" }, [
+    unused,
+    { ...unused, at: at + 1 },
+  ]);
+  expect(g.nodes.map((n) => n.label)).toEqual(["待機中"]);
+  expect(a.goal).toBe("未設定");
+  expect(a.target).toBe("次の確認まで 2分44秒");
+  expect(a.intention).toBe("未決定");
+  expect(frame({ ...idleFrame, wakeReason: "other" }, []).g.nodes).toEqual(
+    g.nodes,
+  );
+  expect(frame({ ...idleFrame, nextWakeAt: null }, []).a.target).toBe(
+    "実行中の操作なし",
+  );
+});
+it.each(["failed", "interrupted", "unverified"])(
+  "shows a %s result independently from the task and its earlier successes",
+  (status) => {
+    const { a, g } = frame(idleFrame, [
+      ...repairResults,
+      { ...repairResults[3], at: at - 20000, status },
+    ]);
+    expect(g.nodes).toHaveLength(2);
+    expect(g.nodes[1]?.label).not.toContain("確認済み");
+    expect(a.judgment[0]).not.toMatch(/完了|確認済み/);
+    expect(g.live).toBe(false);
+  },
+);
+it.each(["waiting", "queued", "paused", "working"])(
+  "honors a %s mission over recorded idle history",
+  (status) => {
+    const { a, g } = frame(
+      {
+        ...idleFrame,
+        mission: { status, title: "新しい依頼", phase: "作業の範囲" },
+      },
+      repairResults,
+    );
+    expect(a.goal).toBe("新しい依頼");
+    expect(g.nodes.some((n) => n.state === "recorded")).toBe(false);
+  },
+);
+it.each([
+  { mode: "manual" },
+  { mode: "pause" },
+  { stopped: true },
+  { thinking: true },
+  { work: { status: "blocked", phase: "保留" } },
+  { plan, goal },
+])("never replaces a non-idle state with recorded tasks (%j)", (state) => {
+  const { g } = frame({ ...idleFrame, ...state }, repairResults);
+  expect(g.nodes.some((n) => n.state === "recorded")).toBe(false);
+});

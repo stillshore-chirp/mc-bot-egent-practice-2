@@ -186,8 +186,36 @@ function actTarget(op) {
 function actDescription(op) {
   return [actName(op), actTarget(op)].filter(Boolean).join(" ・ ");
 }
+// Read the frame's own bounded result window. Do not remember UI state:
+// scrubbing backwards, changing dimensions and opening a second tab must agree.
+function recentActivity(results) {
+  const rows = [];
+  for (const r of results) {
+    if (!Number.isFinite(r.at) || (r.status === "successful" && (r.kind === "look" || r.kind === "look_sweep")))
+      continue;
+    const last = rows.at(-1);
+    if (last && last.kind === r.kind && last.task?.title === r.task?.title && last.status === r.status) {
+      last.count++;
+      last.at = r.at;
+      last.task = r.task;
+    } else rows.push({ ...r, count: 1 });
+  }
+  return rows.slice(-3);
+}
+function nextCheck(reason) {
+  switch (reason) {
+    case "autonomous budget check": return "自律判断の利用枠を再確認";
+    case "verify mission against fresh world": return "作業後の状況を再確認";
+    case "Recheck furnace after processing": return "かまどの状態を再確認";
+    case "recheck worksite safety": return "作業場所の安全を再確認";
+    case "await scheduled work": return "予約の開始条件を確認";
+    case "continue fieldwork": return "作業の続きを判断";
+    default: return "";
+  }
+}
 // The operation that is running is still the first saved step until recordOutcome.
 function activityAt(s, at, speed, results, position) {
+  results = results.filter((r) => r.at == null || (r.at <= at && r.at >= at - 60000));
   const paused = s.stopped || !s.running || s.mode === "pause";
   const op = !paused && s.currentOperation;
   const steps = s.plan?.steps || [];
@@ -206,13 +234,18 @@ function activityAt(s, at, speed, results, position) {
   // An old completed job must not take over a new, unrelated goal.
   const daily = !job && !work && s.dailyTask;
   const idle = !daily && !job && !work && !op && !s.thinking && !steps.length;
-  const awaiting = idle && s.goal?.source === "self" &&
-    ["waiting", "queued", "paused"].includes(s.mission?.status);
+  // ControlRoom.progress() may return the newest archived reservation.
+  // Neither its position in the list nor a completed work record dates it.
+  const pending = ["waiting", "queued", "paused"].includes(s.mission?.status);
   const prior =
-    idle && (!s.goal || awaiting) && ["waiting", "queued", "paused", "done"].includes(s.mission?.status)
+    idle && pending && (!s.goal || s.goal.source === "self")
       ? s.mission
       : null;
-  const previousWork = idle && !s.goal && !prior && s.work;
+  const previousWork = idle && !s.goal && !prior && s.work?.status === "blocked" ? s.work : null;
+  const resting = idle && !paused && !s.goal && !prior && !previousWork && !s.expedition &&
+    (!s.mode || s.mode === "auto");
+  const history = resting ? recentActivity(results) : [];
+  const latest = history.at(-1);
   const activeGoal = prior || daily ? null : s.goal;
   const goal =
     job?.goal ||
@@ -223,6 +256,7 @@ function activityAt(s, at, speed, results, position) {
     prior?.goal ||
     prior?.title ||
     (previousWork && s.workGoal?.title) ||
+    latest?.task?.title ||
     "未設定";
   const phase =
     job?.phase ||
@@ -232,6 +266,8 @@ function activityAt(s, at, speed, results, position) {
     (op && actName(op)) ||
     prior?.phase ||
     previousWork?.phase ||
+    latest?.task?.phase ||
+    (latest && actName(latest)) ||
     (paused ? "停止中" : s.thinking ? "次の行動を判断中" : "次の行動は未決定");
   const blocked = previousWork?.status === "blocked";
   const reason = {
@@ -269,6 +305,7 @@ function activityAt(s, at, speed, results, position) {
   const since = Date.parse(op?.startedAt);
   const elapsed = Number.isFinite(since) ? actDuration(at - since) + " 経過" : "";
   const wake = Date.parse(s.nextWakeAt);
+  const check = resting && wake > at ? nextCheck(s.wakeReason) : "";
   const dest = running?.kind === "move_to" && running.position;
   const target =
     [
@@ -294,7 +331,7 @@ function activityAt(s, at, speed, results, position) {
             : prior?.status === "waiting"
               ? prior.phase
               : wake > at
-                ? "次の確認まで " + actDuration(wake - at)
+                ? check ? actDuration(wake - at) + "後に" + check : "次の確認まで " + actDuration(wake - at)
                 : "実行中の操作なし");
   const last = s.lastOutcome;
   const ago = Date.parse(last?.observedAt);
@@ -325,7 +362,7 @@ function activityAt(s, at, speed, results, position) {
               ? "回答待ち"
               : prior?.status === "queued"
                 ? "開始条件待ち"
-                : "未決定";
+                : check ? "再確認後に判断" : "未決定";
   const route = [];
   const pastResults = !op && !next.length && results.length > 0;
   if (op && results.length) {
@@ -354,8 +391,14 @@ function activityAt(s, at, speed, results, position) {
     if (prior?.status === "waiting" || prior?.status === "paused")
       return ["要確認", prior.phase, "warn"];
     if (blocked) return ["作業を保留", previousWork.phase, "warn"];
-    if (prior?.status === "done" || previousWork?.status === "complete")
-      return ["前の作業は完了", phase, "good"];
+    if (latest) {
+      const result = outcomeLabels[latest.status] || "未確認";
+      const title = [latest.task?.title, latest.task?.phase || actName(latest)].filter(Boolean);
+      return ["直近の操作 ・ " + result, title.join(" ・ "),
+        latest.status === "successful" ? "" : latest.status === "failed" ? "bad" : "warn"];
+    }
+    if (resting && !results.length)
+      return ["判定保留", "直近60秒の観測範囲に操作の記録なし", ""];
     if (job?.tries >= 2) return ["苦戦中", job.tries + " 回連続で再試行", "bad"];
     if (work?.idle >= 4) return ["進展が停滞", work.idle + " 操作連続で進展なし", "warn"];
     if (job?.tries) return ["再試行中", job.phase, "warn"];
@@ -375,7 +418,7 @@ function activityAt(s, at, speed, results, position) {
     ];
   };
   return {
-    context: {field, mission, daily, previous: !!(prior || previousWork), nextStep: next[0], timberOp},
+    context: {field, mission, daily, history, resting, previous: !!(prior || previousWork), nextStep: next[0], timberOp},
     verb,
     elapsed,
     target,
@@ -393,14 +436,14 @@ function activityAt(s, at, speed, results, position) {
     progress,
     judgment: judge(),
     goalLabel:
-      field?.objective && !previousWork ? "取り組み中の目標" : prior?.status === "queued"
+      latest ? "直近の作業" : field?.objective && !previousWork ? "取り組み中の目標" : prior?.status === "queued"
         ? "予約の目標"
         : prior?.status === "waiting" ? "回答待ちの目標"
         : prior || previousWork
           ? "前の作業"
           : "最終目標",
     phaseLabel:
-      blocked && s.workGoal?.successCondition
+      latest ? "直近の手順" : blocked && s.workGoal?.successCondition
         ? "達成条件"
         : prior || previousWork
           ? "作業の状態"

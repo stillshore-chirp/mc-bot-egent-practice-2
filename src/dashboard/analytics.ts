@@ -199,8 +199,9 @@ function diagnostics(record) {
   }
   const list = document.createDocumentFragment(),
     pre = record.previousStock || {},
-    mission =
-      s.work?.status === "active" && s.mission?.status !== "working" ? null : s.mission;
+    activity = activityAt(s, record.at, speed, record.results || [], v.position),
+    mission = activity.context.mission,
+    field = activity.context.field;
   const count = (names) => names.filter(Boolean).join(" · ") || "なし";
 
   const changes = Object.keys({ ...pre, ...v.stock })
@@ -267,7 +268,6 @@ function diagnostics(record) {
     "周囲（敵対 " + v.entities.filter((e) => e.hostile).length + "）",
     count(v.entities.filter((e) => e.name !== "item").map(npcLabel)),
   );
-  const activity = activityAt(s, record.at, speed, record.results || [], v.position);
   pair(list, activity.goalLabel, activity.goal);
   pair(list, "現在の操作", record.gap ? "観測の空白" : activity.verb);
   pair(list, "計画", s.plan?.purpose || s.wakeReason || "—");
@@ -284,13 +284,13 @@ function diagnostics(record) {
     "作業",
     mission
       ? [mission.title, mission.status, mission.phase].join(" · ")
-      : s.work?.status || "—",
+      : activity.context.daily?.title || field?.status || "—",
   );
   pair(
     list,
     "試行 / 失敗",
-    s.work && !mission
-      ? [s.work.attempts, s.work.failedAttempts].join(" / ")
+    field && !mission
+      ? [field.attempts, field.failedAttempts].join(" / ")
       : mission
         ? "再試行 " + mission.tries
         : "—",
