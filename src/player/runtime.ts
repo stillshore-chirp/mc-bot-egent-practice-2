@@ -1743,6 +1743,10 @@ export class CompanionRuntime {
       retry();
       return true;
     }
+    const chase = now < this.#escapeUntil && !!near && near.distance < 15;
+    // Loss of contact ends the spawn-specific tactics even when this
+    // observation needs no action. Keep the ordinary escape timer intact.
+    if (!chase) this.#spawnPursuit = false;
     if (
       s.inLava !== false ||
       (s.inWater !== false &&
@@ -1782,7 +1786,6 @@ export class CompanionRuntime {
     } else if (now >= this.#potionRetreatUntil && !this.#potionContact?.()) {
       this.#potionContact = undefined;
     }
-    const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
       ((s.food ?? 20) < 20 &&
         !!this.#room &&
@@ -1811,7 +1814,7 @@ export class CompanionRuntime {
     // If no source can be seen, leave the location of the repeated hit.
     // This never supplies a target for an attack.
     if (!hazards.length) hazards.push(s.position);
-    this.#spawnPursuit = freshLife || (chase && this.#spawnPursuit);
+    if (freshLife) this.#spawnPursuit = true;
     this.#escapeUntil = now + 6500;
     const fatal = this.#fatalExit;
     const sameSpawn =
