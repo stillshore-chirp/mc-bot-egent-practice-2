@@ -52,6 +52,35 @@ const record = z.strictObject({
   status: states,
   sources: z.array(z.union([prUrl, doc])).min(1),
   values: z.record(metric, cell),
+  conditions: z
+    .strictObject({
+      game: z
+        .string()
+        .regex(/^\d+\.\d+(?:\.\d+)?$/u)
+        .optional(),
+      node: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+$/u)
+        .optional(),
+      baseline: z
+        .string()
+        .regex(/^[a-f0-9]{7,40}$/u)
+        .optional(),
+      client: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+$/u)
+        .optional(),
+      procedure: z
+        .enum([
+          "median-of-three",
+          "trial-summary",
+          "server-readback",
+          "mock-api",
+        ])
+        .optional(),
+      samples: z.int().positive().optional(),
+    })
+    .optional(),
   derived: z.array(metric).optional(),
   protocol: z
     .enum([

@@ -1925,7 +1925,10 @@
             "after_chars": [88994],
             "final_state_flag": [1]
           },
-          "protocol": "stub-sequence"
+          "protocol": "stub-sequence",
+          "conditions": {
+            "procedure": "mock-api"
+          }
         },
         {
           "key": "148.state",
@@ -2672,7 +2675,14 @@
             "before_p95_ms": [8.853],
             "after_p95_ms": [2.929]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.close",
@@ -2689,7 +2699,14 @@
             "before_p95_ms": [0.56],
             "after_p95_ms": [0.584]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.common",
@@ -2706,7 +2723,14 @@
             "before_p95_ms": [17.375],
             "after_p95_ms": [9.323]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.empty",
@@ -2723,7 +2747,14 @@
             "before_p95_ms": [4.983],
             "after_p95_ms": [0.165]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.file",
@@ -2746,7 +2777,12 @@
             "after_open_ms": [20.85],
             "added_kib": [124]
           },
-          "protocol": "file-db"
+          "protocol": "file-db",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "procedure": "trial-summary"
+          }
         },
         {
           "key": "211.insert",
@@ -2763,7 +2799,14 @@
             "before_p95_ms": [6.18],
             "after_p95_ms": [0.655]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.journal",
@@ -2780,7 +2823,14 @@
             "before_p95_ms": [0.084],
             "after_p95_ms": [0.079]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 100
+          }
         },
         {
           "key": "211.latest",
@@ -2797,7 +2847,14 @@
             "before_p95_ms": [0.72],
             "after_p95_ms": [0.051]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.logs",
@@ -2814,7 +2871,14 @@
             "before_p95_ms": [14.054],
             "after_p95_ms": [0.403]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.memory",
@@ -2836,7 +2900,13 @@
             "blocks_count": [10],
             "candidates_count": [9]
           },
-          "protocol": "equivalence"
+          "protocol": "equivalence",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "trial-summary"
+          }
         },
         {
           "key": "211.observation",
@@ -2853,7 +2923,14 @@
             "before_p95_ms": [87.721],
             "after_p95_ms": [1.074]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 25
+          }
         },
         {
           "key": "211.parity",
@@ -2869,7 +2946,12 @@
             "recall_count": [114],
             "file_count": [140]
           },
-          "protocol": "equivalence"
+          "protocol": "equivalence",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "procedure": "trial-summary"
+          }
         },
         {
           "key": "211.snapshot",
@@ -2886,7 +2968,14 @@
             "before_p95_ms": [0.009],
             "after_p95_ms": [0.009]
           },
-          "protocol": "paired-memory"
+          "protocol": "paired-memory",
+          "conditions": {
+            "baseline": "7f5d3a3",
+            "node": "24.24.0",
+            "game": "1.21.11",
+            "procedure": "median-of-three",
+            "samples": 100
+          }
         }
       ]
     },
@@ -3246,7 +3335,12 @@
             "deaths_count": [0],
             "cleanup_count": [9]
           },
-          "protocol": "amp-final"
+          "protocol": "amp-final",
+          "conditions": {
+            "game": "26.3",
+            "client": "1.21.11",
+            "procedure": "server-readback"
+          }
         },
         {
           "key": "229.magma",
