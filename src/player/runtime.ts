@@ -2045,7 +2045,9 @@ export class CompanionRuntime {
               generation,
               purpose,
               latest,
-              !job && op.kind === "move_to" ? { stopOnStall: true } : checks,
+              (!job || job.intent.kind === "patrol") && op.kind === "move_to"
+                ? { ...checks, stopOnStall: true }
+                : checks,
               origin,
             );
             if (!result.confirmed || !result.observation) {

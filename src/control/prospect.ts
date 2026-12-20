@@ -212,6 +212,7 @@ export function surfaceRoutes(
   from: Point,
   reject: (p: Point) => boolean,
   limit = 54,
+  discovered?: (p: Point, from: Point) => void,
 ) {
   const start = {
     x: Math.floor(from.x),
@@ -267,6 +268,7 @@ export function surfaceRoutes(
           )
             break;
           seen.add(id(p));
+          discovered?.(p, cur.p);
           queue.push({ p, n: cur.n + 1 });
           break;
         }
@@ -274,4 +276,39 @@ export function surfaceRoutes(
     }
     return seen.has(key);
   };
+}
+
+// Only after a failed patrol leg. Require a connected, loaded walking surface
+// all the way to the requested point. A waypoint is never a patrol visit.
+export function patrolWaypoint(
+  w: World,
+  from: Point,
+  target: Point,
+  reject: (p: Point) => boolean,
+) {
+  const prev = new Map<string, Point>();
+  const id = (p: Point) => [p.x, p.y, p.z].join(",");
+  if (distance(from, target) > 55 || reject(target)) return;
+  const reachable = surfaceRoutes(w, from, reject, 54, (p, parent) =>
+    prev.set(id(p), parent),
+  );
+  if (!reachable(target)) return;
+  const path: Point[] = [];
+  let p = prev.get(id(target));
+  while (p) {
+    path.push(p);
+    p = prev.get(id(p));
+  }
+  // Aim beyond a corner, never at a door leaf. Exclude the goal radius and
+  // points already within reach, even on a winding path.
+  for (const q of path.slice(-9)) {
+    if (
+      distance(q, from) < 3 ||
+      distance(q, target) < 2 ||
+      w.block(q)?.endsWith("_door") ||
+      w.safeApproach?.(q, "supply") === false
+    )
+      continue;
+    return q;
+  }
 }

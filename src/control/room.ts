@@ -3,6 +3,7 @@ import {
   hasMeal,
   type AnimalContext,
 } from "../decision/animal-conservation.js";
+import { patrolWaypoint } from "./prospect.js";
 import { nearLoss } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
 import { recordBlast } from "./repair.js";
@@ -51,6 +52,7 @@ import {
 } from "./model.js";
 import {
   estimate,
+  move,
   allowed,
   due,
   order,
@@ -1608,7 +1610,32 @@ export class ControlRoom {
         rememberPlan(s, j, "作業を再開 ・ 進捗と現地を照合");
       j.status = "working";
       j.triggered = true;
-      const action = step(s, j, view, this.world, c);
+      let action = step(s, j, view, this.world, c);
+      const patrol =
+        j.intent.kind === "patrol" && action.op?.kind === "move_to";
+      const rerouting = patrol && j.tries === 1;
+      if (rerouting && j.intent.kind === "patrol") {
+        const target = j.intent.route[j.cursor];
+        const via =
+          target &&
+          patrolWaypoint(this.world, c.position, target, (p) =>
+            s.zones.some(
+              (z) =>
+                z.kind === "deny" &&
+                z.dimension === j.dimension &&
+                inside(p, z),
+            ),
+          );
+        if (!via) {
+          this.ask(
+            j,
+            String(j.cursor + 1) +
+              "地点目に到着できず、安全な迂回路を確認できません。通路を確認して再試行してください",
+          );
+          return;
+        }
+        action = move(via, String(j.cursor + 1) + "地点目への迂回", 0.5);
+      }
       const last = j.phase;
       j.phase = action.phase;
       if (
@@ -1695,6 +1722,8 @@ export class ControlRoom {
         return;
       }
       if (action.advance) {
+        j.tries = 0;
+        delete j.stall;
         j.cursor++;
         return;
       }
@@ -1791,6 +1820,22 @@ export class ControlRoom {
         }
         ok = false;
       }
+      // Direct attempt, one observed intermediate leg, then the original
+      // destination once. Persist the phase through scheduler interruptions.
+      if (patrol && !ok) {
+        if (j.tries > 0) {
+          this.ask(
+            j,
+            String(j.cursor + 1) +
+              "地点目への迂回で到着を確認できません。足場や出入口を確認して再試行してください",
+          );
+        } else {
+          j.tries = 1;
+          j.next = Date.now() + 500;
+          rememberPlan(s, j, "巡回地点に未到達。別の足場から経路を再確認");
+        }
+        return;
+      }
       if (!ok) {
         j.tries++;
         if (
@@ -1846,7 +1891,7 @@ export class ControlRoom {
         else j.next = Date.now() + 500 * j.tries;
         return;
       }
-      j.tries = 0;
+      j.tries = rerouting ? 2 : 0;
       if (
         ["look", "look_sweep", "equip", "control"].includes(op.kind) &&
         ["look", "explore", "equip", "control"].includes(j.intent.kind)

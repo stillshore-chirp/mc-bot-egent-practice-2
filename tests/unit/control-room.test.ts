@@ -2683,3 +2683,77 @@ it.each([11100, 14000])(
     }
   },
 );
+
+it("pauses at the exact unvisited patrol point when a fence cuts off the route", async () => {
+  const { room, add, state, blocks } = setup();
+  for (let x = 0; x <= 46; x++)
+    blocks.set(key({ x, y: 69, z: 0 }), "grass_block");
+  blocks.set(key({ ...origin, x: 1 }), "oak_fence");
+  await add({ kind: "patrol", route: [origin, { ...origin, x: 45 }] });
+  const job = room.ready();
+  if (!job) throw Error();
+  const execute = vi.fn(async () => null);
+  for (let i = 0; i < 3; i++) await room.run(job, view, execute, () => true);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(state().jobs[0]).toMatchObject({ cursor: 1, status: "waiting" });
+  expect(state().jobs[0]?.phase).toContain("2地点目");
+  expect(room.ready()).toBeUndefined();
+});
+
+it.each(["clear", "blocked", "denied", "hazard"] as const)(
+  "checks a bounded patrol detour and preserves the route order (%s)",
+  async (condition) => {
+    const { room, add, state, blocks, world, send } = setup();
+    const end = { ...origin, x: 12 };
+    for (let x = 0; x <= 12; x++)
+      for (let z = 0; z <= 2; z++)
+        blocks.set(key({ x, y: 69, z }), "grass_block");
+    for (let z = 0; z <= 1; z++)
+      blocks.set(key({ x: 1, y: 70, z }), "cobblestone_wall");
+    if (condition === "denied")
+      await send({
+        op: "zone",
+        zone: {
+          kind: "deny",
+          a: { ...origin, x: 1, z: 2 },
+          b: { ...origin, x: 1, z: 2 },
+        },
+      });
+    Object.assign(world, { safeApproach: () => condition !== "hazard" });
+    await add({ kind: "patrol", route: [end, target] });
+    const j = room.ready();
+    if (!j) throw Error();
+    const calls: Point[] = [];
+    const execute = async (op: PlayerOperation) => {
+      if (op.kind !== "move_to") throw Error();
+      calls.push(op.position);
+      if (calls.length === 1 || condition === "blocked") return null;
+      const ctx = world.context();
+      world.context = () => ({ ...ctx, position: op.position });
+      return view;
+    };
+    const run = () => room.run(j, view, execute, () => true);
+    await run();
+    await run();
+    expect(state().jobs[0]?.cursor).toBe(0);
+    if (condition === "denied" || condition === "hazard") {
+      expect(calls).toHaveLength(1);
+      expect(state().jobs[0]?.status).toBe("waiting");
+      return;
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).not.toEqual(calls[0]);
+    if (condition === "blocked") {
+      expect(state().jobs[0]?.status).toBe("waiting");
+      return;
+    }
+    await run();
+    expect(calls[2]).toEqual(calls[0]);
+    await run();
+    expect(state().jobs[0]).toMatchObject({ cursor: 1, tries: 0 });
+    await run();
+    await run();
+    await run();
+    expect(state().jobs[0]?.status).toBe("done");
+  },
+);

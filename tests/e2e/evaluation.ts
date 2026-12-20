@@ -53,6 +53,7 @@ export function trialRows(
     "ordeal",
     "transfer",
     "room",
+    "patrol",
     "doors",
   ])
     Object.assign(values, metrics(e[key]));
