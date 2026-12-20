@@ -76,6 +76,28 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it("retains a single usable corridor after dying on the same bearing", () => {
+    const passage = (p: { x: number; z: number }) => p.z === 0 && p.x >= 0;
+    const move = escapeRoute(
+      view([], 20),
+      floor,
+      hazards,
+      passage,
+      [],
+      undefined,
+      { x: 6.5, z: 0.5 },
+    );
+    expect(move).toMatchObject({
+      kind: "move_to",
+      position: { x: 7.5, z: 0.5 },
+    });
+    expect(
+      escapeRoute(view([], 20), floor, hazards, () => false, [], undefined, {
+        x: 6.5,
+        z: 0.5,
+      }),
+    ).toBeUndefined();
+  });
   it("turns across the chase once a safe lateral exit is available", () => {
     const v = view([], 8);
     const first = escapeRoute(v, floor, hazards, allowed);

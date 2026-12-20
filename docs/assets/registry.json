@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "21beaf8343a5ab372b7eb68e03a5152e653e3f48026e11f7acc9595eb6ef44d1",
-  "reviewedSet": "f04fc971264ecb2e9bf813579be4b4987bc0395fad53707f6a4abdbd51ecbd10",
+  "reviewSha256": "4348f5b34d21d2f69ca2b7cfb9120f9cd85d4bed84bc10a413c3c7f01e5a59c0",
+  "reviewedSet": "024a046de15f49118f4a56e877950b6c05496d134a88b8623b48ca7341974c99",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -713,14 +713,14 @@
       "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "tests/e2e/recording.ts": {
-      "sha256": "c49e180d56798cfb38a07265623f462bd408bd07b228816ac49153d7fbc79e86",
+      "sha256": "cecc4b521cfb698912ce69a1cda5ea1136b3962efb86d7daf2f8d419c7524c59",
       "source": "tests/e2e/recording.ts",
       "kind": "procedural",
       "method": "隔離観測・記録とSceneKit描画",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/ascent.webp"
+      "evidence": "docs/observation-examples/respawn-check.jpg"
     },
     "docs/observation-examples/sleep-wait.png": {
       "sha256": "54734c5fe4ec98c24eb3d57b46745a08052be7b3e920f7791278848d12f74075",
@@ -1012,6 +1012,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/timber-check.jpg"
+    },
+    "docs/observation-examples/respawn-check.jpg": {
+      "sha256": "ecfc402e086653048f396a73a263dee30d9a15b9c524317380cede2c7d26ce25",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの観戦記録から復活直後の出口、通過後、退避中の3場面をSceneKitで描画しJPEGに抜粋",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/respawn-check.jpg"
     }
   },
   "excludedDependencyAssets": {

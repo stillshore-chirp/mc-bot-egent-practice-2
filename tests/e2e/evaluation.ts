@@ -51,6 +51,7 @@ export function trialRows(
     "work",
     "homestead",
     "ordeal",
+    "respawn",
     "transfer",
     "room",
     "doors",
