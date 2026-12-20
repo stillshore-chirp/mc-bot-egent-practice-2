@@ -335,6 +335,7 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   #respawnAt = 0;
   #escapeUntil = 0;
+  #spawnPursuit = false;
   // Keep only the first escape interrupted by a death, never a destination
   // from a different world or a general blacklist of reachable ground.
   #spawnMove:
@@ -1742,6 +1743,10 @@ export class CompanionRuntime {
       retry();
       return true;
     }
+    const chase = now < this.#escapeUntil && !!near && near.distance < 15;
+    // Loss of contact ends the spawn-specific tactics even when this
+    // observation needs no action. Keep the ordinary escape timer intact.
+    if (!chase) this.#spawnPursuit = false;
     if (
       s.inLava !== false ||
       (s.inWater !== false &&
@@ -1781,7 +1786,6 @@ export class CompanionRuntime {
     } else if (now >= this.#potionRetreatUntil && !this.#potionContact?.()) {
       this.#potionContact = undefined;
     }
-    const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
       ((s.food ?? 20) < 20 &&
         !!this.#room &&
@@ -1810,6 +1814,7 @@ export class CompanionRuntime {
     // If no source can be seen, leave the location of the repeated hit.
     // This never supplies a target for an attack.
     if (!hazards.length) hazards.push(s.position);
+    if (freshLife) this.#spawnPursuit = true;
     this.#escapeUntil = now + 6500;
     const fatal = this.#fatalExit;
     const sameSpawn =
@@ -1822,6 +1827,16 @@ export class CompanionRuntime {
         fatal.from.y - s.position.y,
         fatal.from.z - s.position.z,
       ) < 1.5;
+    // The first turn must clear the spawn enclosure. Once outside, do
+    // not spend the entire spawn grace period running away from home.
+    const home =
+      chase && ["overworld", "minecraft:overworld"].includes(v.dimension)
+        ? this.#room?.landmarks?.home
+        : undefined;
+    const clearOfSpawn =
+      home &&
+      now - this.#respawnAt >= 4000 &&
+      Math.hypot(s.position.x - home.x, s.position.z - home.z) >= 14;
     let clearance: number | undefined;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
@@ -1839,15 +1854,12 @@ export class CompanionRuntime {
             hazards,
             (p) => !this.#room?.excludes(p, v.dimension),
             this.#failedExits,
-            chase &&
-              !freshLife &&
-              ["overworld", "minecraft:overworld"].includes(v.dimension)
-              ? this.#room?.landmarks?.home
-              : undefined,
+            !freshLife || clearOfSpawn ? home : undefined,
             sameSpawn ? fatal.to : undefined,
             (gap) => {
               clearance = gap;
             },
+            this.#spawnPursuit,
           );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -1866,7 +1878,16 @@ export class CompanionRuntime {
     const sprint =
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
-      !!(throwing ?? (freshLife && near && near.distance <= 8));
+      !!(
+        throwing ??
+        (near &&
+          ((freshLife && near.distance <= 8) ||
+            (this.#spawnPursuit &&
+              chase &&
+              near.distance <= 6 &&
+              (s.health ?? 20) < 16 &&
+              (s.food ?? 0) >= 12)))
+      );
     this.#escapingSince = now;
     if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
       this.#spawnMove = { from: { ...s.position }, to: op.position };
@@ -4913,6 +4934,7 @@ export class CompanionRuntime {
     ) {
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
+      this.#spawnPursuit = false;
       this.#potionRetreatUntil = 0;
       this.#failedExits = [];
       if (!this.#pendingWake?.ownerMessage)

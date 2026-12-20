@@ -7609,6 +7609,56 @@ describe("CompanionRuntime", () => {
     await runtime.shutdown();
   });
 
+  it.each([false, true])(
+    "keeps the spawn sprint only during continuous pursuit (lost contact: %s)",
+    async (lost) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({
+          cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+          targets: () => [],
+        }),
+      });
+      const execute = vi.spyOn(body as PlayerBody, "execute");
+      const runtime = createRuntime(
+        store,
+        body,
+        new FakeAgent([emptyDecision(), emptyDecision()]),
+      );
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(10);
+      const contact = (id: number) =>
+        makeObservation({
+          health: 14,
+          nearbyHostiles: makeNearbyHostiles([hostileEntity(id, 5)]),
+        });
+      body.observation = contact(15);
+      const at = new Date().toISOString();
+      body.emit({ type: "bot_respawn", at, deathAt: at });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(execute.mock.calls.at(-1)?.[3]?.escapeSprint).toBe(true);
+      // Keep the last escape inside the 6.5 s chase window as spawn grace ends.
+      vi.setSystemTime(Date.now() + 13500);
+      await vi.advanceTimersByTimeAsync(200);
+      vi.setSystemTime(Date.now() + 1500);
+      if (lost) body.observation = makeObservation({ health: 14 });
+      await vi.advanceTimersByTimeAsync(200);
+      execute.mockClear();
+      body.observation = contact(lost ? 16 : 15);
+      body.emit({
+        type: "bot_damaged",
+        at: new Date().toISOString(),
+        source: null,
+        confidence: "unknown",
+      });
+      await vi.advanceTimersByTimeAsync(350);
+      expect(execute.mock.calls[0]?.[0].kind).toBe("move_to");
+      expect(!!execute.mock.calls[0]?.[3]?.escapeSprint).toBe(!lost);
+      await runtime.shutdown();
+    },
+  );
+
   it("leaves a respawn site at full health before damage, turning around a wall and climbing a step", async () => {
     const { store } = freshStore();
     const body = Object.assign(new FakeBody(store), {
