@@ -19,7 +19,7 @@ export async function withFixedGround<T>(
     return actual;
   };
   const set = async (n: number) => {
-    await r.command("gamerule " + ticks + " " + n);
+    await r.command("gamerule " + ticks + " " + String(n));
     if ((await value()) !== n) throw new SmokeError("WORLD_FIXTURE_FAILED");
   };
   const before = await value();
@@ -49,6 +49,8 @@ export async function verifyExit(
   const missing: string[] = [];
   for (const [key, test] of Object.entries(checks)) {
     await r.command("scoreboard players set #exit fixture 0");
+    if ((await readScore(r, "#exit", "fixture")) !== 0)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     await r.command(
       "execute " + test + " run scoreboard players set #exit fixture 1",
     );
@@ -56,7 +58,7 @@ export async function verifyExit(
   }
   if (!remembered) missing.push("memory");
   if (missing.length) {
-    console.error("exit mismatch", missing.join(","));
+    console.log("exit mismatch", missing.join(","));
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   }
 }
