@@ -12,6 +12,8 @@ import {
   outmatched,
   damageExit,
   escapeRoute,
+  bankExit,
+  unarmed,
   visibleThreats,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -1722,7 +1724,13 @@ export class CompanionRuntime {
     }
     if (
       s.inLava !== false ||
-      s.inWater !== false ||
+      (s.inWater !== false &&
+        !(
+          s.inWater === true &&
+          (s.oxygen ?? 0) > 5 &&
+          near &&
+          near.distance <= damageReflexAttackRange
+        )) ||
       s.sleeping ||
       s.mountedEntityId !== null ||
       (s.health ?? 0) <= 0
@@ -1737,11 +1745,21 @@ export class CompanionRuntime {
       now < this.#projectileUntil || hurt || freshLife
         ? (map.rangedHazards?.() ?? [])
         : [];
+    // A nearby drowned also appears in rangedHazards without a trident.
+    // In water use the contact assessment to decide, and the full set of
+    // hazards for the direction of the swim.
     const rangedDanger =
-      missiles.length > 0 && (hurt || now < this.#projectileUntil);
+      !s.inWater &&
+      missiles.length > 0 &&
+      (hurt || now < this.#projectileUntil);
     const chase = now < this.#escapeUntil && !!near && near.distance < 15;
     const crisis =
-      outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1);
+      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1)) ||
+      (hurt &&
+        near &&
+        near.distance <= damageReflexAttackRange &&
+        ((s.health ?? 20) <= 17 || repeated) &&
+        unarmed(v));
     if (
       !chase &&
       !crisis &&
@@ -1761,18 +1779,26 @@ export class CompanionRuntime {
     this.#escapeUntil = now + 6500;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
-      : escapeRoute(
-          v,
-          map,
-          hazards,
-          (p) => !this.#room?.excludes(p, v.dimension),
-          this.#failedExits,
-          chase &&
-            !freshLife &&
-            ["overworld", "minecraft:overworld"].includes(v.dimension)
-            ? this.#room?.landmarks?.home
-            : undefined,
-        );
+      : s.inWater
+        ? bankExit(
+            v,
+            map,
+            hazards,
+            (p) => !this.#room?.excludes(p, v.dimension),
+            this.#failedExits,
+          )
+        : escapeRoute(
+            v,
+            map,
+            hazards,
+            (p) => !this.#room?.excludes(p, v.dimension),
+            this.#failedExits,
+            chase &&
+              !freshLife &&
+              ["overworld", "minecraft:overworld"].includes(v.dimension)
+              ? this.#room?.landmarks?.home
+              : undefined,
+          );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
       // With no walkable exit, allow the normal contact / damage defence.

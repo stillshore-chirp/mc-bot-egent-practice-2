@@ -238,6 +238,83 @@ export function escapeRoute(
   return returnExit ?? result;
 }
 
+// Near the surface the player can breathe while still losing a melee.
+// Keep low-air recovery in control below the surface. Only swim to a
+// confirmed landing across a short, clear stretch of received water cells.
+export function bankExit(
+  view: View,
+  map: Worksite,
+  hazards: readonly { x: number; z: number }[],
+  allowed: (p: { x: number; y: number; z: number }) => boolean,
+  avoid: readonly { x: number; z: number }[],
+): PlayerOperation | undefined {
+  const s = view.self;
+  if (!hazards.length || s.inWater !== true || (s.oxygen ?? 0) <= 5) return;
+  const p = s.position;
+  const ox = Math.floor(p.x),
+    oz = Math.floor(p.z);
+  const y = Math.floor(p.y);
+  if (
+    map.cell({ x: ox, y, z: oz }) !== "water" ||
+    !clear(map.cell({ x: ox, y: y + 1, z: oz }))
+  )
+    return;
+  const gap = (x: number, z: number) =>
+    Math.min(...hazards.map((h) => Math.hypot(x - h.x, z - h.z)));
+  const start = gap(p.x, p.z);
+  let best = -Infinity;
+  let choice: PlayerOperation | undefined;
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    for (let i = 1; i <= 7; i++) {
+      const x = ox + i * dx,
+        z = oz + i * dz;
+      const distance = gap(x + 0.5, z + 0.5);
+      if (
+        distance < start - 0.25 ||
+        !clear(map.cell({ x, y: y + 1, z })) ||
+        !clear(map.cell({ x, y: y + 2, z })) ||
+        !allowed({ x, y, z })
+      )
+        break;
+      const cell = map.cell({ x, y, z });
+      if (cell === "water") continue;
+      const landing =
+        usableFloor.test(cell ?? "") || cell === "clay"
+          ? y + 1
+          : clear(cell) && usableFloor.test(map.cell({ x, y: y - 1, z }) ?? "")
+            ? y
+            : undefined;
+      if (
+        landing === undefined ||
+        !allowed({ x, y: landing, z }) ||
+        distance <= start + 0.4 ||
+        avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
+      )
+        break;
+      const score = Math.min(5, distance) - i * 0.55;
+      if (score > best) {
+        best = score;
+        choice = {
+          kind: "move_to",
+          position: { x: x + 0.5, y: landing, z: z + 0.5 },
+          range: 0.5,
+        };
+      }
+      break;
+    }
+  }
+  return choice;
+}
+
+export function unarmed(v: View) {
+  return !armedHand(v) && findRetaliationWeaponUpgrade(v) === null;
+}
+
 // A queued job (e.g. waiting for wheat) has no active fieldwork guard.
 // On damage, use one checked exit without assuming who fired the projectile.
 export function damageExit(
