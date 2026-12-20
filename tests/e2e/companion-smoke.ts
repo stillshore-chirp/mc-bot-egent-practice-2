@@ -1,5 +1,6 @@
 import "../../src/runtime/node-version.js";
 
+import { sentryTrial, type SentryEvidence } from "./sentry-trial.js";
 import { patrolTrial, type PatrolEvidence } from "./patrol-trial.js";
 import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
@@ -89,6 +90,7 @@ interface SmokeEvidence {
   fixtureStage?: string;
   ordeal?: OrdealResult;
   patrol?: PatrolEvidence;
+  sentry?: SentryEvidence;
   homestead?: {
     losses: number;
     materials: string[];
@@ -282,6 +284,7 @@ async function runScenario(
         scenario === "daily" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
+        scenario === "sentry" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -335,6 +338,7 @@ async function executeSmoke(
         "route-fixtures",
         "room",
         "daily",
+        "sentry",
         "patrol",
         "doors",
         "homestead",
@@ -610,7 +614,11 @@ async function executeSmoke(
     );
     return;
   }
-  if (scenario === "homestead" || scenario === "patrol") {
+  if (
+    scenario === "homestead" ||
+    scenario === "patrol" ||
+    scenario === "sentry"
+  ) {
     const store = CompanionStore.open(":memory:", { ownerUsername });
     const room = new ControlRoom(store, client.survey, {
       consult: () => {
@@ -630,6 +638,39 @@ async function executeSmoke(
     room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
     const runtime = offlineRuntime(body, ownerUsername, store, room);
     try {
+      const beginRecording = async () => {
+        if (process.env.COMPANION_SMOKE_RECORD === "1")
+          state.finishRecording = await startRecording(
+            minecraftPort,
+            rcon,
+            botName,
+            body,
+            scenario,
+            bridge,
+            () => false,
+            () => undefined,
+            () => undefined,
+          );
+      };
+      if (scenario === "sentry") {
+        state.evidence.sentry = {
+          atEdge: false,
+          coverMs: null,
+          patrolVisits: 0,
+          patrolFinished: false,
+        };
+        await sentryTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          body,
+          runtime,
+          state.evidence.sentry,
+          beginRecording,
+        );
+        return;
+      }
       if (scenario === "patrol") {
         state.evidence.patrol = {
           patrolVisits: 0,
@@ -646,20 +687,7 @@ async function executeSmoke(
           body,
           runtime,
           state.evidence.patrol,
-          async () => {
-            if (process.env.COMPANION_SMOKE_RECORD === "1")
-              state.finishRecording = await startRecording(
-                minecraftPort,
-                rcon,
-                botName,
-                body,
-                scenario,
-                bridge,
-                () => false,
-                () => undefined,
-                () => undefined,
-              );
-          },
+          beginRecording,
         );
         return;
       }
