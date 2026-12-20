@@ -2198,3 +2198,51 @@ it("backs off across the whole village after failed sleep and retries on recover
     clock.mockRestore();
   }
 });
+
+it("does not interrupt work for unchanged storage every two minutes and refreshes after restocking", async () => {
+  const { store, world, agent, blocks } = setup();
+  blocks.set(key(target), "chest");
+  const clock = vi.spyOn(Date, "now");
+  const start = Date.now();
+  try {
+    const room = new ControlRoom(
+      store,
+      { ...world, baseChests: () => [target] },
+      agent,
+    );
+    const check = async (minute: number, stock = false) => {
+      clock.mockReturnValue(start + minute * 60000);
+      const trip = room.provision(view, () => false);
+      if (trip?.op?.kind !== "open_window") return false;
+      await room.supply(
+        trip,
+        async () =>
+          ({
+            ...view,
+            window: {
+              id: 1,
+              type: "minecraft:generic_9x3",
+              selectedItem: null,
+              inventoryStart: 27,
+              inventoryEnd: 63,
+              slots: Array.from({ length: 63 }, (_, i) =>
+                stock && i === 0 ? { name: "iron_helmet", count: 1 } : null,
+              ),
+            },
+          }) as unknown as PlayerBodyObservation,
+        () => true,
+      );
+      return true;
+    };
+    expect(await check(0)).toBe(true);
+    expect(await check(2)).toBe(true);
+    for (const minute of [4, 6, 8]) expect(await check(minute)).toBe(false);
+    expect(await check(10, true)).toBe(true);
+    expect(room.provision(view, () => false)).toMatchObject({
+      take: { item: "iron_helmet" },
+    });
+    expect(await check(12)).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+});

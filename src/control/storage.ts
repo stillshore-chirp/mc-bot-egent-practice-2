@@ -67,6 +67,7 @@ export class Stores {
     string,
     { stock: Stock; space: Stock; expires: number }
   >();
+  private visits = new Map<string, { signature: string; delay: number }>();
   private blocked = new Map<string, number>();
   private accessible: Stockroom[] = [];
   private setup = "";
@@ -84,6 +85,7 @@ export class Stores {
       this.setup = setup;
       this.searchAfter = 0;
       this.known.clear();
+      this.visits.clear();
       this.blocked.clear();
     }
     if (now >= this.searchAfter) {
@@ -94,6 +96,14 @@ export class Stores {
       this.locations = configured.length
         ? configured
         : (w.baseChests?.() ?? []).map((position) => ({ position }));
+      const present = new Set(
+        this.locations.map((store) => key(store.position)),
+      );
+      for (const k of this.visits.keys())
+        if (!present.has(k)) {
+          this.visits.delete(k);
+          this.known.delete(k);
+        }
       for (const [k, v] of this.known)
         if (v.expires <= now) this.known.delete(k);
       for (const [k, v] of this.blocked) if (v <= now) this.blocked.delete(k);
@@ -217,7 +227,18 @@ export class Stores {
         const space = Object.fromEntries(
           Object.keys(stoneReserve).map((name) => [name, capacity(win, name)]),
         );
-        this.known.set(k, { stock, space, expires: Date.now() + 120000 });
+        // Only repeated passive reads of the same inventory back off.
+        // A transfer or changed contents restores the short refresh window.
+        const signature = JSON.stringify(
+          Object.entries(stock).sort(([a], [b]) => a.localeCompare(b)),
+        );
+        const last = this.visits.get(k);
+        const delay =
+          !take && !deposit && last?.signature === signature
+            ? Math.min(1800000, last.delay * 4)
+            : 120000;
+        this.visits.set(k, { signature, delay });
+        this.known.set(k, { stock, space, expires: Date.now() + delay });
         if (zone !== undefined)
           s.chests = [
             { zone, at: Date.now(), stock },
