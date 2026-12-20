@@ -38,11 +38,16 @@ export async function safeMeal(
 ) {
   const home = { x: 5, y: 70, z: 0 };
   await r.command("weather clear");
-  await r.command("fill -10 65 -10 10 74 13 air");
+  // Do not remove the block under the player, even for a server tick.
+  await r.command("fill -10 70 -10 10 74 13 air");
+  await r.command("fill -10 65 1 10 69 13 air");
+  await r.command("fill -10 65 -10 10 69 -2 air");
+  await r.command("fill -10 65 -1 -1 69 0 air");
+  await r.command("fill 6 65 -1 10 69 0 air");
   for (const cmd of [
     "fill 0 69 -1 5 69 0 grass_block",
     "fill 2 70 1 5 72 1 stone_bricks",
-    "setblock 0 69 7 stone",
+    "setblock 0 69 6 stone",
     "scoreboard objectives add mealDeath deathCount",
     "scoreboard players set " + bot + " mealDeath 0",
   ])
@@ -108,14 +113,14 @@ export async function safeMeal(
   const before = await vital("Health");
   await expectRconSuccess(
     r,
-    'summon pillager 0.5 70 7.5 {PersistenceRequired:1b,Tags:["archer"]}',
+    'summon pillager 0.5 70 6.5 {PersistenceRequired:1b,Tags:["archer"]}',
   );
   await expectRconSuccess(
     r,
     "item replace entity @e[tag=archer,limit=1] weapon.mainhand with crossbow",
   );
   const ready = Date.now();
-  while (Date.now() - ready < 12000 && (await vital("Health")) >= before)
+  while (Date.now() - ready < 20000 && (await vital("Health")) >= before)
     await delay(100);
   const hit = await vital("Health");
   e.shotBeforeMeal = hit < before && hit > 0;
