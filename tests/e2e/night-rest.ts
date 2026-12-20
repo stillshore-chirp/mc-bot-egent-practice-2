@@ -213,40 +213,63 @@ export async function shelteredRestTrial(
     if (e.beforeClearDistance > 0 || attempts().length)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
   }
-  await r.command("kill @e[tag=sentry335]");
-  for (let i = 0; i < 40; i++) {
-    await delay(150);
-    e.safeBedChoices = s
-      .beds()
-      .filter(
-        (b) =>
-          !b.unsafe &&
-          !b.occupied &&
-          b.indoor &&
-          s.safeApproach(b.head, "rest"),
-      ).length;
-    if (e.safeBedChoices === 2) break;
-  }
-  if (e.safeBedChoices !== 2) throw new SmokeError("WORLD_FIXTURE_FAILED");
-  const clearAt = Date.now();
   await r.command("scoreboard players set #sleep fixture 0");
-  while (Date.now() - clearAt < 22000) {
+  await r.command("kill @e[tag=sentry335]");
+  const released = Date.now();
+  let clearAt: number | undefined;
+  while (
+    Date.now() - (clearAt ?? released) <
+    (clearAt === undefined ? 6000 : 22000)
+  ) {
     for (const x of [-2, 2])
       await r.command(
-        `execute if block ${x} 70 0 red_bed[occupied=true] run scoreboard players set #sleep fixture 1`,
+        `execute if block ${x} 70 0 red_bed[occupied=true] run scoreboard players set #sleep fixture ${x}`,
       );
-    e.occupiedReadback = (await readScore(r, "#sleep", "fixture")) === 1;
-    e.localSleep = attempts().some(
+    const occupiedX = await readScore(r, "#sleep", "fixture");
+    const slept = attempts().find(
       (o) =>
         o.status === "successful" && o.bodyEvidence.after.sleeping === true,
     );
+    e.localSleep ||= !!slept;
+    if (slept?.operation.kind === "sleep") {
+      const target = slept.operation.position;
+      e.occupiedReadback ||=
+        Math.abs(occupiedX) === 2 &&
+        target.x === occupiedX &&
+        target.y === 70 &&
+        target.z === 0;
+    }
     if (store.readRecentOutcomes().some((o) => o.operation.kind === "move_to"))
-      break;
-    if (e.localSleep && e.occupiedReadback) {
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if (clearAt === undefined) {
+      // The runtime may have occupied one of the two initially empty beds
+      // before the first poll. Only count that exact bed on dual confirmation.
+      const used =
+        slept?.operation.kind === "sleep" && e.occupiedReadback
+          ? slept.operation.position
+          : undefined;
+      e.safeBedChoices = s
+        .beds()
+        .filter(
+          (b) =>
+            !b.unsafe &&
+            b.indoor &&
+            s.safeApproach(b.head, "rest") &&
+            (!b.occupied ||
+              (used &&
+                b.head.x === used.x &&
+                b.head.y === used.y &&
+                b.head.z === used.z)),
+        ).length;
+      if (e.safeBedChoices === 2) clearAt = Date.now();
+    }
+    if (clearAt !== undefined && e.localSleep && e.occupiedReadback) {
       e.sleepDelayMs = Date.now() - clearAt;
       return;
     }
     await delay(100);
   }
-  throw new SmokeError("SERVER_READBACK_MISMATCH");
+  throw new SmokeError(
+    clearAt === undefined ? "WORLD_FIXTURE_FAILED" : "SERVER_READBACK_MISMATCH",
+  );
 }
