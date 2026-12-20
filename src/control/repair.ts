@@ -175,6 +175,34 @@ export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
   );
 }
 
+const sides = (p: Point) => [
+  offset(p, 1, 0),
+  offset(p, -1, 0),
+  offset(p, 0, 0, 1),
+  offset(p, 0, 0, -1),
+];
+const cell = (p: Point) => ({
+  x: Math.floor(p.x),
+  y: Math.floor(p.y),
+  z: Math.floor(p.z),
+});
+
+// Simulate the solid cell before placement. With only two blocks of
+// headroom even a one-block jump out of a depression is impossible.
+export function keepsExit(w: World, position: Point, fill: Point) {
+  const here = cell(position);
+  const dy = fill.y - here.y;
+  const horizontal = Math.abs(fill.x - here.x) + Math.abs(fill.z - here.z);
+  if (horizontal > 1 || dy < 0 || dy > 2) return true;
+  if (horizontal === 0 && dy < 2) return false;
+  const open = (p: Point) => key(p) !== key(fill) && clear(w, p);
+  if (open(offset(here, 0, 2))) return true;
+  return sides(here).some(
+    (q) =>
+      open(q) && open(offset(q)) && ordinary(w.block(offset(q, 0, -1)) ?? ""),
+  );
+}
+
 // Reach a void from solid ground beside it. A path to its centre can
 // end inside the hole or under a wall and cannot establish placement.
 function nearSite(feet: Point, p: Point) {
@@ -203,6 +231,8 @@ function stance(
           !ordinary(w.block(support) ?? "") ||
           !clear(w, feet) ||
           !clear(w, offset(feet)) ||
+          !clear(w, offset(feet, 0, 2)) ||
+          !keepsExit(w, feet, p) ||
           [feet, support, offset(feet)].some((q) =>
             reservedSite(s, c.dimension, q),
           ) ||
@@ -319,7 +349,12 @@ export function repairStep(
       repair: r,
     };
     if (!eligible(action)) continue;
-    if (!occupies(c.position) && nearSite(c.position, p)) return action;
+    if (
+      !occupies(c.position) &&
+      nearSite(c.position, p) &&
+      keepsExit(w, c.position, p)
+    )
+      return action;
     if (!walk && !local && !s.locks.includes("move_to")) {
       const step = stance(s, w, c, p, unsafe, eligible);
       if (step) walk = { ...step, repair: r };

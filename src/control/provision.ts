@@ -12,6 +12,7 @@ import {
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
 import {
   canPatch,
+  keepsExit,
   findBreach,
   surveyYard,
   repairStep,
@@ -1840,7 +1841,8 @@ export class Provisioner {
     }
     if (
       "repair" in a &&
-      (!canPatch(s, w, before, a.repair) ||
+      ((op.kind === "place" && !keepsExit(w, before.position, op.position)) ||
+        !canPatch(s, w, before, a.repair) ||
         w.safeApproach?.(a.repair.position, "supply") !== true)
     )
       return;

@@ -925,3 +925,50 @@ it("returns via safe land beyond the bed search after a restart at dusk", () => 
   w.safeApproach = () => false;
   expect(next()).toBeUndefined();
 });
+
+it("leaves the last horizontal exit below a wall and finishes from outside, including a late obstruction", async () => {
+  const { open, c, state, put, store } = fixture();
+  const hole = offset(origin, 1, 0);
+  state.repairs = [
+    {
+      position: hole,
+      dimension: c.dimension,
+      item: "dirt",
+      evidence: "yard",
+      at: Date.now(),
+    },
+  ];
+  store.writeRoom(state);
+  c.position = offset(origin, 0.5, 0, 0.5);
+  for (let i = -1; i <= 2; i++) put(offset(origin, i, -1), "grass_block");
+  for (const p of [
+    offset(origin, -1, 0),
+    offset(origin, 0, 0, 1),
+    offset(origin, 0, 0, -1),
+  ])
+    put(p, "dirt");
+  const room = open();
+  const place = room.provision(view, () => false);
+  expect(place?.op?.kind).toBe("place");
+  if (!place) throw Error();
+  put(offset(origin, 0, 2), "cobblestone_wall");
+  const execute = vi.fn(async () => view);
+  await room.supply(place, execute, () => true);
+  expect(execute).not.toHaveBeenCalled();
+  const step = room.provision(view, () => false);
+  expect(step?.op).toMatchObject({ kind: "move_to", position: { x: 2.5 } });
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
+  c.position = offset(origin, 2.5, 0, 0.5);
+  const patch = room.provision(view, () => false);
+  expect(patch?.op).toMatchObject({ kind: "place", position: hole });
+  if (!patch) throw Error();
+  await room.supply(
+    patch,
+    async () => {
+      put(hole, "dirt");
+      return view;
+    },
+    () => true,
+  );
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(0);
+});
