@@ -4,6 +4,7 @@ import type { PlayerBodyObservation as View } from "../minecraft/player-body.js"
 import type { RoomState, Stock } from "./model.js";
 import { move, type World, type Context, type Step } from "./planning.js";
 import { distance, offset, overworld, reservedSite } from "./homestead.js";
+import { boundary, span, yardDamage } from "./yard.js";
 import type { Stores, Trip } from "./storage.js";
 
 type Repair = RoomState["repairs"][number];
@@ -47,7 +48,7 @@ function remember(
   for (const { position, item } of blocks) {
     if (s.repairs.length >= 128) break;
     if (
-      !ordinary(item) ||
+      (!ordinary(item) && !boundary(item)) ||
       !inBase(s, position) ||
       seen.has(key(position)) ||
       !clear(w, position) ||
@@ -126,12 +127,28 @@ export function findBreach(s: RoomState, w: World, c: Context, v: View) {
   return 0;
 }
 
+export function surveyYard(s: RoomState, w: World, c: Context) {
+  const home = s.landmarks?.home ?? s.landmarks?.bed;
+  if (
+    !home ||
+    !overworld(c.dimension) ||
+    distance(home, c.position) > 42 ||
+    s.repairs.length >= 128
+  )
+    return 0;
+  const cells = yardDamage(w, home, (p) => reservedSite(s, c.dimension, p));
+  return remember(s, w, c.dimension, Date.now(), cells, "yard");
+}
+
 export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
   const p = r.position;
   if (
     !overworld(c.dimension) ||
     r.dimension !== c.dimension ||
-    !ordinary(r.item) ||
+    (!ordinary(r.item) && !boundary(r.item)) ||
+    (boundary(r.item) &&
+      (!ordinary(w.block(offset(p, 0, -1)) ?? "") ||
+        (r.evidence === "yard" && !span(w, p, r.item)))) ||
     !inBase(s, p) ||
     reservedSite(s, c.dimension, p) ||
     !clear(w, p)
@@ -290,7 +307,9 @@ export function repairStep(
       expectedBlock: "air",
       op: { kind: "place", item: r.item, position: p },
       phase:
-        (wall.test(r.item) ? "拠点の壁と床を修繕" : "拠点の地面を修復") +
+        (wall.test(r.item) || boundary(r.item)
+          ? "拠点の壁と床を修繕"
+          : "拠点の地面を修復") +
         "・残り" +
         String(candidates.length),
       repair: r,

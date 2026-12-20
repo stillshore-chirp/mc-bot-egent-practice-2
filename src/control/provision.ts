@@ -1,7 +1,13 @@
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
 import { reservedSite } from "./homestead.js";
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
-import { canPatch, findBreach, repairStep, type RepairWork } from "./repair.js";
+import {
+  canPatch,
+  findBreach,
+  surveyYard,
+  repairStep,
+  type RepairWork,
+} from "./repair.js";
 import { heat, smelt, type Heat } from "./smelting.js";
 import { nearLoss, recovery, type Recovery } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -356,6 +362,7 @@ export class Provisioner {
     if (upkeep && now >= this.breachCheck) {
       this.breachCheck = now + 30000;
       findBreach(s, w, c, v);
+      surveyYard(s, w, c);
     }
     const local = Number.isFinite(wait);
     if (upkeep && s.repairs.length) {

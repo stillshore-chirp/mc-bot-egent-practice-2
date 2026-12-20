@@ -1,0 +1,179 @@
+import { key, type Point } from "../minecraft/survey.js";
+import type { LostBlock } from "../minecraft/blast-observer.js";
+import type { World } from "./planning.js";
+import { offset, distance } from "./homestead.js";
+
+export const boundary = (name: string) =>
+  /^(?:[a-z_]+_fence|[a-z_]+_wall)$/u.test(name);
+const soil = (n: string) => n === "dirt" || n === "grass_block";
+const axes = [
+  [1, 0],
+  [0, 1],
+] as const;
+const sides = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+
+// Only interpolate between two matching, continuous runs. Recheck both
+// ends on dispatch: the player may have installed a gate in the meantime.
+export function span(w: World, p: Point, name: string) {
+  for (const [dx, dz] of axes) {
+    let a = 0,
+      b = 0;
+    const at = (i: number) => w.block(offset(p, i * dx, 0, i * dz));
+    while (a < 7 && at(-a - 1) === "air") a++;
+    while (b < 7 && at(b + 1) === "air") b++;
+    if (
+      a + b > 5 ||
+      at(-a - 1) !== name ||
+      at(-a - 2) !== name ||
+      at(b + 1) !== name ||
+      at(b + 2) !== name
+    )
+      continue;
+    return Array.from({ length: a + b + 1 }, (_, i) =>
+      offset(p, (i - a) * dx, 0, (i - a) * dz),
+    );
+  }
+}
+
+export function yardDamage(
+  w: World,
+  home: Point,
+  blocked: (p: Point) => boolean,
+) {
+  const cache = new Map<string, string>();
+  const read = (q: Point) => {
+    const k = key(q);
+    let n = cache.get(k);
+    if (n === undefined) {
+      n = w.block(q) ?? "unknown";
+      cache.set(k, n);
+    }
+    return n;
+  };
+  const repairs = new Map<string, LostBlock>();
+  const allow = (p: Point) => !blocked(p) && distance(home, p) <= 40;
+  const pillar = (top: Point) => {
+    const cells: LostBlock[] = [];
+    for (let d = 0; d <= 4; d++) {
+      const position = offset(top, 0, -d);
+      const block = read(position);
+      if (block !== "air")
+        return /^(?:dirt|grass_block|stone|andesite|granite|diorite)$/u.test(
+          block,
+        )
+          ? cells
+          : undefined;
+      if (
+        !allow(position) ||
+        sides.some(([x, z]) =>
+          /^(?:water|lava|farmland|dirt_path|unknown|.*_door|.*_gate|.*_stairs|ladder)$/u.test(
+            read(offset(position, x, 0, z)),
+          ),
+        )
+      )
+        return;
+      cells.push({ position, item: "dirt" });
+    }
+  };
+  const add = (cells: LostBlock[]) => {
+    for (const cell of cells) repairs.set(key(cell.position), cell);
+  };
+  // Start at the base's walking surface. Never flood-fill from an
+  // unbounded hillside, a covered tunnel, or an unloaded edge.
+  for (const level of [0, -1, 1, -2, 2]) {
+    const seen = new Set<string>();
+    const scan = (seed: Point) => {
+      if (seen.has(key(seed))) return;
+      const queue = [seed];
+      const cells: LostBlock[] = [];
+      let valid = true,
+        deep = false,
+        nearWall = false;
+      seen.add(key(seed));
+      for (let i = 0; i < queue.length; i++) {
+        const p = queue[i]!;
+        const above = read(offset(p));
+        const col = pillar(p);
+        if (
+          !col ||
+          (above !== "air" && !boundary(above)) ||
+          read(offset(p, 0, 2)) !== "air"
+        )
+          valid = false;
+        if (col) {
+          cells.push(...col);
+          deep ||= col.length >= 2;
+        }
+        for (const [x, z] of sides) {
+          const q = offset(p, x, 0, z);
+          if (soil(read(q))) {
+            const n = read(offset(q));
+            nearWall ||= boundary(n);
+            if (/(_gate|_door|_stairs|_trapdoor|ladder)$/u.test(n))
+              valid = false;
+          } else if (
+            read(q) !== "air" ||
+            distance(q, seed) > 10 ||
+            queue.length > 56
+          )
+            valid = false;
+          else if (!seen.has(key(q))) {
+            seen.add(key(q));
+            queue.push(q);
+          }
+        }
+      }
+      if (valid && deep && queue.length >= 3 && (nearWall || queue.length >= 5))
+        add(cells);
+    };
+    for (let x = -28; x <= 28; x++)
+      for (let z = -28; z <= 28; z++) {
+        const p = offset(home, x, level, z);
+        const base = offset(p, 0, -1);
+        const name = read(p);
+        if (boundary(name)) {
+          for (const [dx, dz] of axes) {
+            const q = offset(p, dx, 0, dz);
+            if (read(q) !== "air") continue;
+            const line = span(w, q, name);
+            if (
+              !line ||
+              line.some((r) => !allow(r) || read(offset(r)) !== "air")
+            )
+              continue;
+            const foundations = line.map((r) => pillar(offset(r, 0, -1)));
+            if (foundations.some((c) => !c)) continue;
+            // A level opening is normally an entrance. Require direct damage
+            // below it, or a crater that runs into the centre of a short gap.
+            if (
+              !foundations.some((c) => c?.length) &&
+              !(
+                line.length === 1 &&
+                sides.some(([i, k]) => {
+                  const edge = offset(q, i, -1, k);
+                  return (
+                    read(edge) === "air" &&
+                    (pillar(offset(edge, i, 0, k))?.length ?? 0) >= 2
+                  );
+                })
+              )
+            )
+              continue;
+            for (const col of foundations) if (col) add(col);
+            add(line.map((position) => ({ position, item: name })));
+          }
+        }
+        if (name !== "air" || !soil(read(base))) continue;
+        for (const [dx, dz] of sides) {
+          const q = offset(base, dx, 0, dz);
+          if (read(q) === "air" && read(offset(q)) === "air") scan(q);
+        }
+      }
+  }
+  return [...repairs.values()];
+}

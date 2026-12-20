@@ -228,7 +228,7 @@ export const roomSchema = z.strictObject({
         item: itemName,
         at: z.number(),
         dimension: z.string(),
-        evidence: z.enum(["blast", "breach"]),
+        evidence: z.enum(["blast", "breach", "yard"]),
       }),
     )
     .max(128)

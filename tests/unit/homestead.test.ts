@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ControlRoom } from "../../src/control/room.js";
 import { position, roomSchema, type Stock } from "../../src/control/model.js";
 import { designGarden } from "../../src/control/garden.js";
-import { findBreach } from "../../src/control/repair.js";
+import { canPatch, findBreach, surveyYard } from "../../src/control/repair.js";
 import { offset } from "../../src/control/homestead.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { CompanionAgent } from "../../src/player/agent.js";
@@ -489,4 +489,47 @@ it("moves onto a solid edge to mend a distant pit and never aims a walk at the v
     position: floor,
     item: "dirt",
   });
+});
+it("recognises old craters and missing boundary spans without a blast, ignoring flat gates, cliffs and crops", () => {
+  const { state, w, c, put } = fixture();
+  for (let x = -13; x <= 13; x++)
+    for (let z = -8; z <= 8; z++) {
+      for (let y = -5; y < 0; y++)
+        put(offset(origin, x, y, z), y === -1 ? "grass_block" : "dirt");
+    }
+  for (const x of [-10, -9, -8, -6, -5, 0, 1, 2, 8, 9, 10])
+    put(offset(origin, x, 0, 5), "cobblestone_wall");
+  for (let x = 3; x <= 7; x++)
+    for (let z = 4; z <= 6; z++)
+      for (let d = 1; d <= (x === 5 ? 4 : 2); d++)
+        put(offset(origin, x, -d, z), "air");
+  for (const x of [-11, -7, -3, 1]) {
+    for (let z = -5; z <= -2; z++)
+      for (let d = 1; d <= 3; d++) put(offset(origin, x, -d, z), "air");
+  }
+  put(offset(origin, -11, -2, -4), "water");
+  put(offset(origin, -7, -1, -6), "farmland");
+  state.zones.push({
+    id: 1,
+    dimension: c.dimension,
+    kind: "protect",
+    a: offset(origin, -3, -3, -3),
+    b: offset(origin, -3, 1, -3),
+  });
+  for (let x = 11; x <= 13; x++)
+    for (let z = -3; z <= 3; z++) put(offset(origin, x, -1, z), "air");
+  expect(surveyYard(state, w, c)).toBeGreaterThanOrEqual(41);
+  expect(
+    state.repairs.filter((r) => r.item === "cobblestone_wall"),
+  ).toHaveLength(5);
+  expect(state.repairs.some((r) => r.position.x < 0 || r.position.x > 10)).toBe(
+    false,
+  );
+  expect(surveyYard(state, w, c)).toBe(0);
+  const post = state.repairs.find((r) => r.item === "cobblestone_wall")!;
+  expect(canPatch(state, w, c, post)).toBe(false);
+  for (const r of state.repairs) if (r.item === "dirt") put(r.position, "dirt");
+  expect(canPatch(state, w, c, post)).toBe(true);
+  put(offset(origin, 6, 0, 5), "oak_fence_gate");
+  expect(canPatch(state, w, c, post)).toBe(false);
 });
