@@ -76,6 +76,78 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it.each([1, -1])(
+    "turns back toward the house under a moving pursuit (side %i)",
+    (side) => {
+      const v = view([], 13);
+      const goal = { x: -35.5, z: 0.5 };
+      const pursuer = { x: -5.5, z: 0.5 };
+      const houseDistance = () =>
+        Math.hypot(v.self.position.x - goal.x, v.self.position.z - goal.z);
+      let peak = houseDistance();
+      for (let leg = 0; leg < 14 && houseDistance() > 8; leg++) {
+        const op = escapeRoute(
+          v,
+          floor,
+          [pursuer],
+          (p) => side * p.z >= 0,
+          [],
+          goal,
+        );
+        if (op?.kind !== "move_to") throw Error("Stopped under pursuit");
+        const x = op.position.x - pursuer.x,
+          z = op.position.z - pursuer.z;
+        const gap = Math.hypot(x, z);
+        expect(gap).toBeGreaterThanOrEqual(9);
+        const advance =
+          0.45 *
+          (Math.abs(op.position.x - v.self.position.x) +
+            Math.abs(op.position.z - v.self.position.z));
+        pursuer.x += (x * advance) / gap;
+        pursuer.z += (z * advance) / gap;
+        Object.assign(v.self.position, op.position);
+        peak = Math.max(peak, houseDistance());
+      }
+      expect(peak).toBeLessThan(39);
+      expect(houseDistance()).toBeLessThanOrEqual(8);
+    },
+  );
+
+  it("uses a screened landing near home during a pursuit rather than restarting a flight", () => {
+    const v = view([enemy("skeleton", 11)], 12);
+    const house = { x: 10.5, z: 0.5 };
+    const wall: Worksite = {
+      ...floor,
+      cell: (p) =>
+        p.z === 2 && p.x >= 2 && p.x <= 7 && p.y <= 71
+          ? "stone"
+          : floor.cell(p),
+    };
+    const op = escapeRoute(v, wall, [{ x: 0.5, z: 11.5 }], allowed, [], house);
+    expect(op).toMatchObject({ kind: "move_to", position: { x: 7.5, z: 0.5 } });
+  });
+
+  it("accepts a shorter advance to break a visible archer's line of fire", () => {
+    const v = view([enemy("skeleton", 11)], 12);
+    const house = { x: 20.5, z: 0.5 };
+    const opening: Worksite = {
+      ...floor,
+      cell: (p) =>
+        p.z === 2 && p.x >= 2 && p.x <= 4 && p.y <= 71
+          ? "stone"
+          : floor.cell(p),
+    };
+    const mob = { x: 0.5, z: 11.5 };
+    const op = escapeRoute(v, opening, [mob], allowed, [], house);
+    if (op?.kind !== "move_to") throw Error("missing exit");
+    // The ray through the opening from x=7.5 passes to the right of the screen.
+    expect(op.position.x).toBeGreaterThan(3);
+    expect(op.position.x).toBeLessThan(7);
+    expect(escapeRoute(v, floor, [mob], allowed, [], house)).toMatchObject({
+      position: { x: 7.5 },
+    });
+  });
+
   it("turns across the chase once a safe lateral exit is available", () => {
     const v = view([], 8);
     const first = escapeRoute(v, floor, hazards, allowed);
