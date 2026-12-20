@@ -221,6 +221,7 @@ export const roomSchema = z.strictObject({
       plots: z.array(position).min(4).max(24),
     })
     .optional(),
+  prospect: z.array(position).max(18).default([]),
   repairs: z
     .array(
       z.strictObject({

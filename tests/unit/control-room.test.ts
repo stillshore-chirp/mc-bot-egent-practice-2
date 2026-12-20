@@ -2246,3 +2246,32 @@ it("does not interrupt work for unchanged storage every two minutes and refreshe
     clock.mockRestore();
   }
 });
+
+it("retains explored ground across restarts and widens a dry search without using a buried ore map", () => {
+  const { world } = setup();
+  const map = {
+    ...world,
+    safeApproach: () => true,
+    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+  };
+  const c = world.context();
+  const recent = [20, 22, 24].map((x) => ({ ...origin, x }));
+  const trip = new Prospect();
+  const first = trip.plan(map, c, origin, () => false, recent);
+  if (!first) throw Error("Expected a new bearing");
+  expect(first.survey.z).not.toBe(0);
+  trip.dispatched(first, recent);
+  c.position = first.survey;
+  const outer = trip.plan(map, c, origin, () => false, recent);
+  if (!outer) throw Error("Expected a longer second leg");
+  expect(Math.hypot(outer.survey.x, outer.survey.z)).toBeGreaterThan(40);
+  const saved = roomSchema.parse({ prospect: recent });
+  const other = new Prospect().plan(
+    map,
+    world.context(),
+    origin,
+    () => false,
+    saved.prospect,
+  );
+  expect(other?.survey).not.toEqual(first.survey);
+});

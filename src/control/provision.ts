@@ -260,7 +260,7 @@ export class Provisioner {
         if (!forWorkshop && !evening && c.tick + 12.5 * d + 600 < 11500) return;
         if (
           (this.beds.get(key(head)) ?? 0) > now ||
-          !w.safeApproach(head, "rest")
+          !w.safeApproach(head, forWorkshop ? "supply" : "rest")
         )
           continue;
         const home = {
@@ -936,6 +936,17 @@ export class Provisioner {
         ...via,
       );
     const pickFirst = upgrades.find((x) => x.item === "iron_pickaxe");
+    const wearable =
+      !pickFirst &&
+      upgrades.find(
+        (u) =>
+          /_(chestplate|leggings|helmet|boots)$/u.test(u.item) &&
+          total("iron_ingot") >= u.n,
+      );
+    if (wearable && !upgrades.some((u) => u.item === "iron_sword")) {
+      const ready = materials(wearable.item, 1);
+      if (eligible(ready)) return iron(ready, "防具を製作");
+    }
     for (const { item, n } of upgrades) {
       if (n > total("iron_ingot")) continue;
       if (
@@ -972,7 +983,8 @@ export class Provisioner {
           /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
           eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
       );
-      const enough = raw && total(raw) >= Math.min(wantIron, 3);
+      // A short batch strands a player with a pickaxe and no armour.
+      const enough = raw && total(raw) >= Math.min(wantIron, pickFirst ? 3 : 8);
       if (ore && (!raw || !enough)) {
         const picks = [
           "netherite_pickaxe",
@@ -1003,6 +1015,14 @@ export class Provisioner {
         const a = take([raw], count - (free[raw] ?? 0));
         if ((free[raw] ?? 0) < count && eligible(a))
           return iron(a, "製錬の原料");
+        if (
+          !nearby.some((p) =>
+            ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),
+          )
+        ) {
+          const home = returnIndoors(true);
+          if (home) return iron(home, "製錬のため帰宅");
+        }
         const fuel = [
           "coal",
           "charcoal",
@@ -1187,8 +1207,9 @@ export class Provisioner {
       const walk = this.prospect.plan(
         w,
         c,
-        stores.base(),
+        stores.base() ?? s.landmarks?.home,
         (p) => unsafe(p) || offLimits(p, zones),
+        s.prospect,
       );
       if (eligible(walk))
         return wantIron > 0
@@ -1219,7 +1240,7 @@ export class Provisioner {
       return;
     this.steps++;
     if (a.visitField) this.fieldCheck = Date.now() + 180000;
-    if ("survey" in a) this.prospect.dispatched(a);
+    if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
     const before = w.context();
     if (
