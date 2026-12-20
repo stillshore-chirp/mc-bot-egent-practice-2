@@ -1727,7 +1727,7 @@ export class CompanionRuntime {
       (s.inWater !== false &&
         !(
           s.inWater === true &&
-          (s.oxygen ?? 0) > 5 &&
+          (s.oxygen === null || s.oxygen > 5) &&
           near &&
           near.distance <= damageReflexAttackRange
         )) ||
@@ -1758,7 +1758,7 @@ export class CompanionRuntime {
       (hurt &&
         near &&
         near.distance <= damageReflexAttackRange &&
-        ((s.health ?? 20) <= 17 || repeated) &&
+        (s.inWater || (s.health ?? 20) <= 17 || repeated) &&
         unarmed(v));
     if (
       !chase &&

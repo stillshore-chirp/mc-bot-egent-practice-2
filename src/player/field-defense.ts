@@ -249,12 +249,21 @@ export function bankExit(
   avoid: readonly { x: number; z: number }[],
 ): PlayerOperation | undefined {
   const s = view.self;
-  if (!hazards.length || s.inWater !== true || (s.oxygen ?? 0) <= 5) return;
+  if (
+    !hazards.length ||
+    s.inWater !== true ||
+    (s.oxygen !== null && !(s.oxygen > 5))
+  )
+    return;
   const p = s.position;
   const ox = Math.floor(p.x),
     oz = Math.floor(p.z);
   const y = Math.floor(p.y);
   if (
+    // A new session may not have received its first oxygen update yet.
+    // In that case require direct evidence that the eyes are above water.
+    (s.oxygen === null &&
+      !(p.y + s.eyeHeight >= y + 1 && p.y + s.eyeHeight < y + 2)) ||
     map.cell({ x: ox, y, z: oz }) !== "water" ||
     !clear(map.cell({ x: ox, y: y + 1, z: oz }))
   )

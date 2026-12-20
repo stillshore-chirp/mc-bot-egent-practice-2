@@ -466,6 +466,14 @@ describe("shoreline during combat", () => {
       });
   });
   it("leaves low oxygen recovery in charge and rejects blind or blocked crossings", () => {
+    const eyes = (eyeHeight: number) => ({
+      ...wet,
+      self: { ...wet.self, eyeHeight, oxygen: null },
+    });
+    expect(bankExit(eyes(1.62), pond, hazards, open, [])).toMatchObject({
+      kind: "move_to",
+    });
+    expect(bankExit(eyes(0.4), pond, hazards, open, [])).toBeUndefined();
     for (const oxygen of [null, 0, 5])
       expect(
         bankExit(

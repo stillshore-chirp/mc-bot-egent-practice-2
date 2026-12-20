@@ -7166,6 +7166,7 @@ describe("CompanionRuntime", () => {
   );
 
   it.each([
+    [20, false, "sand", "move_to"],
     [17, false, "sand", "move_to"],
     [14, false, "grass_block", "move_to"],
     [6, true, "stone", "move_to"],
