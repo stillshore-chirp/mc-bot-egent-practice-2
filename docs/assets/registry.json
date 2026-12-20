@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "c6516899c3f1235501f763f9069a465f4f02d12cf6568a954f6e09399e50d2a8",
-  "reviewedSet": "ec14c6971140cfab1b2640338454f995b0f6b0a7dd4fbc078a820490d193fa15",
+  "reviewSha256": "06bc12c85debb52c2625317f9dca4611bf3cf77fa7a73a2c971b7ab35a79aeec",
+  "reviewedSet": "81f7b35ccd8886a39d3ab490148c6458f3da8fd93c730bd64e9312940a3a8c97",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -713,14 +713,14 @@
       "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "tests/e2e/recording.ts": {
-      "sha256": "c49e180d56798cfb38a07265623f462bd408bd07b228816ac49153d7fbc79e86",
+      "sha256": "5f2dc284cb38eb56f8f81c7a7d77ac58c2f69a59a07620315b442e984e0b3856",
       "source": "tests/e2e/recording.ts",
       "kind": "procedural",
-      "method": "隔離観測・記録とSceneKit描画",
+      "method": "隔離観測・記録とSceneKit描画。帰路と追跡者2体の観測範囲を追加。",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/ascent.webp"
+      "evidence": "docs/observation-examples/pursuit-check.jpg"
     },
     "docs/observation-examples/sleep-wait.png": {
       "sha256": "54734c5fe4ec98c24eb3d57b46745a08052be7b3e920f7791278848d12f74075",
@@ -1032,6 +1032,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/night-rest-check.jpg"
+    },
+    "docs/observation-examples/pursuit-check.jpg": {
+      "sha256": "3b80f118d1bc3879c170efea05a722175613547d79100a7c26b2a4ba28adcb19",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの追跡下の帰宅を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/pursuit-check.jpg"
     }
   },
   "excludedDependencyAssets": {
