@@ -216,17 +216,29 @@ export class Provisioner {
         now >= batch.check &&
         furnace &&
         range(c.position, batch.position) < 48 &&
-        w.safeApproach?.(batch.position) !== false
+        w.safeApproach?.(batch.position, "supply") !== false
       ) {
-        const a = heat(c, batch.position);
+        const a = heat(c, batch.position, undefined, batch.ore);
         if (eligible(a)) return choose(a);
       }
+    }
+    // Do not let a general pickup or resource search carry the bot away
+    // from a working furnace. Check often enough to collect our own batch.
+    if (
+      batch &&
+      s.smelting &&
+      batch.dimension === c.dimension &&
+      batch.check > now &&
+      c.food >= 12
+    ) {
+      this.after = Math.min(batch.check, now + 3000);
+      return;
     }
     const needs = shortages(c, v);
     const surplus = Object.entries(stoneReserve).some(
       ([name, n]) => (c.stock[name] ?? 0) > n,
     );
-    if (!needs.length && !surplus) {
+    if (!needs.length && !surplus && !s.replant) {
       this.steps = 0;
       return;
     }
@@ -245,11 +257,35 @@ export class Provisioner {
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
     if (eligible(scan)) return choose(scan, "不足品の在庫確認");
-    if (!needs.length) return;
     const available = stores.stock();
     const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
     const take = (items: string[], n: number) =>
       n > 0 ? stores.fetch(c, items, n) : undefined;
+    const replant = s.replant;
+    if (replant?.dimension === c.dimension) {
+      const p = replant.position;
+      const cell = w.block(p),
+        soil = w.block({ ...p, y: p.y - 1 });
+      if ((cell && cell !== "air") || (soil && soil !== "farmland"))
+        delete s.replant;
+      else if (
+        cell === "air" &&
+        soil === "farmland" &&
+        free.wheat_seeds &&
+        !offLimits(p, zones) &&
+        !unsafe(p) &&
+        w.safeApproach?.(p, "supply") !== false
+      ) {
+        const plant = approach(
+          c,
+          p,
+          { kind: "place", position: p, item: "wheat_seeds", face: "up" },
+          "収穫した小麦を植え直す",
+        );
+        if (eligible(plant)) return choose(plant, "畑を維持");
+      }
+    }
+    if (!needs.length) return;
     for (const { items, count } of needs) {
       const ready = take(items, count);
       if (eligible(ready)) return choose(ready, category(items));
@@ -277,6 +313,10 @@ export class Provisioner {
           op: { kind: "collect_item", entityId: e.id },
         };
     };
+    if (s.replant?.dimension === c.dimension && !free.wheat_seeds) {
+      const seed = drop(["wheat_seeds"]) ?? take(["wheat_seeds"], 1);
+      if (eligible(seed)) return choose(seed, "植え直す種を回収");
+    }
     for (const { items } of needs) {
       const found = drop(items);
       if (eligible(found)) return choose(found, category(items));
@@ -297,7 +337,7 @@ export class Provisioner {
           range(c.position, p) > 56 ||
           offLimits(p, zones) ||
           unsafe(p) ||
-          w.safeApproach?.(p) === false
+          w.safeApproach?.(p, "supply") === false
         )
           continue;
         const name = w.block(p);
@@ -331,7 +371,7 @@ export class Provisioner {
         (p) =>
           !offLimits(p, zones) &&
           !unsafe(p) &&
-          w.safeApproach?.(p) !== false &&
+          w.safeApproach?.(p, "supply") !== false &&
           eligible(dig(p, "stone", "露出した自然石を採取")),
       );
     // Attach only the successful recursion branch to the chosen action.
@@ -439,6 +479,67 @@ export class Provisioner {
       "cobblestone",
     ]);
     if (eligible(useful)) return choose(useful);
+    // Stock emergency food before investing in another tool.
+    const hungry = needs.some((n) => n.items === food);
+    if (hungry && (total("wheat") >= 3 || total("hay_block"))) {
+      const bread = materials("bread", 1);
+      if (eligible(bread)) return choose(bread, "食料の補充", "パンの材料");
+    }
+    if (
+      hungry &&
+      !s.replant &&
+      !s.jobs.some(
+        (j) =>
+          j.dimension === c.dimension &&
+          j.intent.kind === "farm" &&
+          !["done", "cancelled"].includes(j.status),
+      )
+    ) {
+      const pickup = drop(["wheat", "hay_block"]);
+      if (eligible(pickup)) return choose(pickup, "食料の補充", "収穫物の回収");
+      const plots = (w.foodCrops?.() ?? []).filter(
+        (p) =>
+          !unsafe(p) &&
+          !offLimits(p, zones) &&
+          w.block(p) === "wheat" &&
+          w.block({ ...p, y: p.y - 1 }) === "farmland" &&
+          w.safeApproach?.(p, "supply") !== false,
+      );
+      for (const p of plots) {
+        if (w.cropAge?.(p) !== 7) continue;
+        const harvest = dig(p, "wheat", "食料用に成熟した小麦を収穫");
+        if (eligible(harvest))
+          return choose(harvest, "食料の補充", "パンの材料");
+      }
+      const plot = plots.find((p) => (w.cropAge?.(p) ?? 7) < 7);
+      if (plot) {
+        const boost = free.bone_meal
+          ? v.self.equipment.hand?.name === "bone_meal"
+            ? {
+                ...approach(
+                  c,
+                  plot,
+                  { kind: "use", target: { kind: "block", position: plot } },
+                  "小麦に骨粉を使う",
+                ),
+                expectedBlock: "wheat",
+              }
+            : ({
+                phase: "骨粉を準備",
+                op: { kind: "equip", item: "bone_meal", destination: "hand" },
+              } as Step)
+          : (take(["bone_meal"], 3) ??
+            (total("bone") ? materials("bone_meal", 1) : undefined));
+        if (eligible(boost)) return choose(boost, "食料の補充", "小麦を育てる");
+      }
+    }
+    if (
+      needs.some((n) => n.items[0] === "torch") &&
+      (total("charcoal") || total("coal"))
+    ) {
+      const a = materials("torch", 1);
+      if (eligible(a)) return choose(a, "照明を補充");
+    }
     // Finished kit and recipe inputs come before any new mining. Count only
     // durable tiers towards the goal, even if a starter tool is already held.
     const ironCosts: Record<string, number> = {
@@ -499,9 +600,9 @@ export class Provisioner {
             (p) =>
               !unsafe(p) &&
               !offLimits(p, zones) &&
-              w.safeApproach?.(p) !== false,
+              w.safeApproach?.(p, "supply") !== false,
           ) ?? [];
-      const ore = [...sources, ...nearby].find(
+      const ore = nearby.find(
         (p) =>
           /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
           eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
@@ -613,7 +714,52 @@ export class Provisioner {
       } else if (s.smelting) {
         continue;
       } else if (items[0] === "torch") {
-        if (total("charcoal") || total("coal")) craft = ["torch"];
+        if (!total("charcoal") && !total("coal")) {
+          const log = wood[0];
+          const planks = Object.keys(choices).find(
+            (k) => k.endsWith("_planks") && total(k) > 0,
+          );
+          const units = Math.min(2, log ? total(log) : 0);
+          const a =
+            log && !free[log]
+              ? take([log], units)
+              : planks && !free[planks]
+                ? take([planks], 2)
+                : !planks && log
+                  ? materials(log.replace(/_log$/u, "_planks"), 1)
+                  : !log
+                    ? tree()
+                    : undefined;
+          if (eligible(a)) return choose(a, "照明を補充", "木炭の材料");
+          if (log && planks && free[log] && free[planks]) {
+            const count = Math.min(
+              2,
+              free[log],
+              Math.floor(free[planks] * 1.5),
+            );
+            const site = w
+              .ironSites?.()
+              .find(
+                (p) =>
+                  w.block(p) === "furnace" &&
+                  !unsafe(p) &&
+                  !offLimits(p, zones) &&
+                  w.safeApproach?.(p, "supply") !== false &&
+                  eligible(heat(c, p)),
+              );
+            const fire = site
+              ? heat(c, site, {
+                  ore: log,
+                  count,
+                  fuel: planks,
+                  units: Math.ceil(count / 1.5),
+                })
+              : free.furnace
+                ? placeStation(c, w, zones, "furnace")
+                : materials("furnace", 1);
+            if (eligible(fire)) return choose(fire, "照明を補充", "木炭の準備");
+          }
+        }
       } else {
         const tier = items.find((i) => i.startsWith("iron_"));
         if (!tier) continue;
@@ -710,6 +856,15 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if (ok && op.kind === "dig" && a.expectedBlock === "wheat")
+      s.replant = { position: op.position, dimension: before.dimension };
+    if (
+      ok &&
+      op.kind === "place" &&
+      op.item === "wheat_seeds" &&
+      w.block(op.position) === "wheat"
+    )
+      delete s.replant;
     if ("loss" in a && !ok) a.loss.failed = true;
     if ("bed" in a) {
       if (!ok) this.beds.set(key(a.bed), Date.now() + 60000);

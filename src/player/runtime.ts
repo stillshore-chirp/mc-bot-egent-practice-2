@@ -2005,7 +2005,8 @@ export class CompanionRuntime {
                         op.position,
                         expected,
                         observation.dimension,
-                      ),
+                      ) &&
+                      (expected !== "wheat" || room.matureWheat(op.position)),
                   }
                 : undefined;
             const result = await this.#executeLocalAction(
@@ -2029,6 +2030,21 @@ export class CompanionRuntime {
               { reason: "verify mission against fresh world" },
               true,
             );
+          return;
+        }
+        if (
+          room.awaitingSmelt &&
+          !snapshot.plan &&
+          !snapshot.activeOperation &&
+          this.#store.work()?.status !== "active" &&
+          !observation.self.inWater &&
+          (observation.self.food ?? 0) >= 12
+        ) {
+          this.#setWakeTimer(
+            3000,
+            { reason: "Recheck furnace after processing" },
+            true,
+          );
           return;
         }
         if (room.idle) {
@@ -2166,7 +2182,10 @@ export class CompanionRuntime {
               entity.droppedItem.name !== "rotten_flesh" &&
               !this.#avoidPickup(entity, observation.dimension) &&
               Number.isFinite(entity.distance) &&
-              entity.distance <= automaticPickupRange,
+              entity.distance <=
+                (this.#room
+                  ? Math.min(8, automaticPickupRange)
+                  : automaticPickupRange),
           )
           .sort((left, right) => left.distance - right.distance)
           .find((entity) => {
@@ -4268,8 +4287,7 @@ export class CompanionRuntime {
       const room = this.#room;
       const dimension = beforeObservation.dimension;
       const travel =
-        room &&
-        room.mode === "auto" &&
+        room?.mode === "auto" &&
         !damageReflex &&
         (operation.kind === "move_to" || operation.kind === "collect_item")
           ? {

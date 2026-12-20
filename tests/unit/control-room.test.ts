@@ -1,3 +1,4 @@
+import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
 import { Survey } from "../../src/minecraft/survey.js";
@@ -7,7 +8,10 @@ import { CompanionStore } from "../../src/player/store.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
-import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
+import type {
+  PlayerBodyObservation,
+  PlayerOperation,
+} from "../../src/minecraft/player-body.js";
 import type { CompanionAgent } from "../../src/player/agent.js";
 import { DashboardHttpServer } from "../../src/dashboard/http-server.js";
 import { loadConfig } from "../../src/config/load-config.js";
@@ -1588,4 +1592,146 @@ it("leaves the safety reserve and job materials in place even without any other 
     expect.objectContaining({ kind: "window_transfer" }),
   );
   expect(next()?.deposit).toBeUndefined();
+});
+
+it("prefers mature wheat, replants after harvest across restarts and skips protected crops", async () => {
+  const { blocks, store, world, agent, send } = setup();
+  blocks.set(key(target), "wheat");
+  blocks.set(key({ ...target, y: 69 }), "farmland");
+  const stock: Record<string, number> = {};
+  let age = 6;
+  const w = {
+    ...world,
+    foodCrops: () => [target],
+    cropAge: () => age,
+    context: () => ({ ...world.context(), stock }),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false);
+  expect(next()?.op?.kind).not.toBe("dig");
+  age = 7;
+  const room = new ControlRoom(store, w, agent),
+    harvest = room.provision(view, () => false);
+  expect(harvest?.op).toEqual({ kind: "dig", position: target });
+  if (!harvest) throw Error();
+  await room.supply(
+    harvest,
+    async () => {
+      blocks.set(key(target), "air");
+      stock.wheat_seeds = 1;
+      stock.wheat = 1;
+      return view;
+    },
+    () => true,
+  );
+  expect(next()?.op).toMatchObject({
+    kind: "place",
+    position: target,
+    item: "wheat_seeds",
+  });
+  blocks.set(key(target), "wheat");
+  await send({ op: "zone", zone: { kind: "protect", a: target, b: target } });
+  expect(next()?.op?.kind).not.toBe("dig");
+});
+
+it("reserves the furnace while charcoal cooks and uses only the verified output for torches", async () => {
+  const { world, store, agent, blocks } = setup();
+  blocks.set(key(target), "furnace");
+  const stock: Record<string, number> = {
+    stick: 4,
+    birch_log: 2,
+    birch_planks: 2,
+    stone_axe: 1,
+    stone_sword: 1,
+    stone_pickaxe: 1,
+  };
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    ironSites: () => [target],
+    recipe: survey.recipe.bind(survey),
+  };
+  const room = new ControlRoom(store, w, agent);
+  const fire = room.provision(view, () => false);
+  expect(fire).toMatchObject({
+    input: { ore: "birch_log", fuel: "birch_planks", count: 2, units: 2 },
+  });
+  if (!fire) throw Error();
+  const slots: ({ name: string; count: number } | null)[] = [null, null, null];
+  const execute = async (op: PlayerOperation) => {
+    if (op.kind === "window_transfer") {
+      if (op.direction === "inventory_to_window") {
+        slots[op.item === "birch_log" ? 0 : 1] = {
+          name: op.item,
+          count: op.count,
+        };
+        stock[op.item] = 0;
+      } else {
+        stock[op.item] = op.count;
+        slots[3] = slots[2] ?? null;
+        slots[2] = null;
+      }
+    }
+    return {
+      ...view,
+      window: {
+        type: "minecraft:furnace",
+        id: 3,
+        inventoryStart: 3,
+        selectedItem: null,
+        slots: [...slots],
+      },
+    } as unknown as PlayerBodyObservation;
+  };
+  await room.supply(fire, execute, () => true);
+  expect(room.awaitingSmelt).toBe(true);
+  expect(room.provision(view, () => false)).toBeUndefined();
+  const saved = roomSchema.parse(store.readRoom());
+  if (!saved.smelting) throw Error();
+  saved.smelting.check = 0;
+  store.writeRoom(saved);
+  slots.splice(0, 3, null, null, { name: "charcoal", count: 2 });
+  const resumed = new ControlRoom(store, w, agent),
+    take = resumed.provision(view, () => false);
+  if (!take) throw Error();
+  await resumed.supply(take, execute, () => true);
+  expect(stock.charcoal).toBe(2);
+  expect(resumed.provision(view, () => false)?.op).toMatchObject({
+    kind: "craft",
+    item: "torch",
+  });
+});
+
+it("requires solid cover along the whole resupply corridor before discounting a buried skeleton", () => {
+  const start = new Vec3(0, 70, 0);
+  let gaps = false;
+  const map = new Survey(
+    () =>
+      ({
+        entity: { position: start },
+        registry: minecraftData("1.21.11"),
+        entities: {
+          1: {
+            name: "skeleton",
+            type: "hostile",
+            health: 20,
+            height: 2,
+            position: new Vec3(3, 62, 0),
+          },
+        },
+        world: {
+          raycast: (_: Vec3, d: Vec3, range: number) =>
+            range > 6 && !(gaps && d.x > 0) ? {} : null,
+        },
+      }) as unknown as Bot,
+    "test",
+  );
+  const end = { ...origin, x: 15 };
+  expect(map.safeApproach(end)).toBe(false);
+  expect(map.safeApproach(end, "supply")).toBe(true);
+  expect(map.safeApproach({ ...end, y: 65 }, "supply")).toBe(false);
+  gaps = true;
+  expect(map.safeApproach(end, "supply")).toBe(false);
 });

@@ -105,6 +105,13 @@ export class ControlRoom {
   get dailyTask() {
     return this.supplying;
   }
+  get awaitingSmelt() {
+    return (
+      this.mode === "auto" &&
+      !!this.data.smelting &&
+      this.data.smelting.check > Date.now()
+    );
+  }
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
   }
@@ -1196,6 +1203,9 @@ export class ControlRoom {
           }
         : {}),
     };
+  }
+  matureWheat(p: Point) {
+    return this.world.cropAge?.(p) === 7;
   }
   matches(p: Point, expected: string, dimension: string) {
     return (
