@@ -301,6 +301,10 @@ export class Survey {
       // Permit travel only out of its range, without moving closer. For
       // local work the same solid cover must extend to the destination.
       const below = e.position.y <= Math.min(a.y, p.y) - 2;
+      // A repair target may be the bottom of a crater. It isn't the
+      // player's standing elevation. Keep both ray checks down to its floor.
+      const lowerWork =
+        purpose === "supply" && e.position.y <= a.y - 2 && p.y > e.position.y;
       const leaving =
         reach === 16 &&
         below &&
@@ -309,7 +313,7 @@ export class Survey {
       if (
         (purpose === "travel" && !leaving) ||
         length > (purpose === "rest" ? 8 ** 2 : 56 ** 2) ||
-        (!below && e.position.y <= Math.max(a.y, p.y) + 6)
+        (!below && !lowerWork && e.position.y <= Math.max(a.y, p.y) + 6)
       )
         return true;
       const steps = Math.max(1, Math.ceil(Math.sqrt(length)));
@@ -416,11 +420,11 @@ export class Survey {
     // surface or the ceiling, or a wall next to finished materials.
     return findBlocksByName(b, {
       matchesName: (n) => n === "stone",
-      maxDistance: 16,
-      count: 256,
-    })
-      .filter((p) => {
-        if (p.y < Math.floor(origin.y) || p.y > origin.y + 2) return false;
+      maxDistance: 30,
+      elevation: { min: Math.floor(origin.y), max: Math.floor(origin.y) + 2 },
+      count: 8,
+      matchesBlock: (block) => {
+        const p = block.position;
         const sides = [
           p.offset(0, 1, 0),
           p.offset(0, -1, 0),
@@ -429,7 +433,6 @@ export class Survey {
           p.offset(0, 0, 1),
           p.offset(0, 0, -1),
         ].map((q) => b.blockAt(q)?.name ?? "");
-        const block = b.blockAt(p);
         return (
           sides[1] === "stone" &&
           sides.slice(2).some(isAir) &&
@@ -446,12 +449,10 @@ export class Survey {
               name,
             ),
           ) &&
-          !!block &&
           b.canSeeBlock(block)
         );
-      })
-      .slice(0, 8)
-      .map(point);
+      },
+    }).map(point);
   }
   ironSites() {
     const b = this.current();
