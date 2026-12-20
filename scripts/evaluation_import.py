@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import subprocess
 import os
 from evaluation_fetch import ROOT, REPO, persist
 
@@ -40,9 +41,33 @@ def reconcile(folder, ledger):
     return changes
 
 
+def apply_review(folder, ledger, changes, reviews):
+    """Append approved facts only. Retain older rows so a correction is reversible."""
+    by_pr = {row["pr"]: row for row in ledger["pulls"]}
+    if len(reviews) != len(changes):
+        raise ValueError("incomplete review")
+    for reviewed, change in zip(reviews, changes):
+        if any(reviewed.get(k) != change[k] for k in
+               ("pr", "url", "references", "documents", "sourceHash", "previousHash")):
+            raise ValueError("stale review")
+        if reviewed["decision"] not in ("included", "excluded"):
+            raise ValueError("missing decision")
+        previous = by_pr.get(change["pr"], {})
+        merged = {k: v for k, v in reviewed.items() if k != "previousHash"}
+        merged["records"] = previous.get("records", []) + merged["records"]
+        if previous:
+            merged["priorSources"] = previous.get("priorSources", []) + [previous["sourceHash"]]
+        by_pr[merged["pr"]] = merged
+    cutoff = max(by_pr)
+    return {**ledger, "total": len(by_pr), "cutoff": cutoff,
+            "end": json.loads((folder / f"{cutoff}.json").read_text())["createdAt"],
+            "pulls": [by_pr[n] for n in sorted(by_pr)]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument("--reviewed", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     if (ROOT / "pending").exists() and args.snapshot is None:
@@ -50,6 +75,24 @@ def main():
     folder = args.snapshot or ROOT / json.loads((ROOT / "latest.json").read_text())
     ledger = json.loads(Path("evaluation/history/ledger.json").read_text())
     changes = reconcile(folder, ledger)
+    if args.reviewed and changes:
+        candidate = apply_review(folder, ledger, changes, json.loads(args.reviewed.read_text()))
+        if reconcile(folder, candidate):
+            raise ValueError("partial update")
+        # Validate before replacing. No raw GitHub output is copied to the tree.
+        checked = subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e",
+            "import {currentRecords} from './scripts/evaluation-history.ts';"
+            "import {format} from 'prettier';import {readFileSync} from 'node:fs';"
+            "const {book}=currentRecords(JSON.parse(readFileSync(0,'utf8')));"
+            "process.stdout.write(await format(JSON.stringify(book),{parser:'json'}))"],
+            input=json.dumps(candidate).encode(), capture_output=True, check=True)
+        dest = Path("evaluation/history/ledger.json")
+        tmp = dest.with_suffix(".tmp")
+        with tmp.open("xb") as f:
+            f.write(checked.stdout)
+        tmp.replace(dest)
+        print("updated", len(changes))
+        return
     persist(ROOT / "changes.json", changes)
     print(f"verified {ledger['total']} baseline PRs; review required: {len(changes)}")
     if changes:

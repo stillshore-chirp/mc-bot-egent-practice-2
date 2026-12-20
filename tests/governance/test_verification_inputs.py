@@ -257,3 +257,11 @@ def test_shared_minecraft_fixture_selects_product_gate() -> None:
 def test_acceptance_script_selects_governance() -> None:
     result = MODULE.classify_paths(["scripts/issue_acceptance.py"])
     assert result["classification_ok"] and result["governance"]
+
+@pytest.mark.parametrize("path", [
+    "evaluation/history/ledger.json", "evaluation/results/result-1.json",
+    "docs/evaluation/terrain-navigation.md", "scripts/evaluation-report.ts",
+    "scripts/evaluation_import.py", "scripts/evaluation_fetch.py",
+])
+def test_research_publication_selects_offline_verification(path):
+    assert MODULE.classify_paths([path])["product"] is True

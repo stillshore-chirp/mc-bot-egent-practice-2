@@ -1,0 +1,258 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import {
+  mkdtempSync,
+  rmSync,
+  appendFileSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { CompanionStore } from "../../src/player/store.js";
+import { playerOperationSchema } from "../../src/minecraft/player-body-schema.js";
+import { Run, runRoot } from "../../src/evaluation/run.js";
+import { playRecording } from "../../src/evaluation/play.js";
+import {
+  line,
+  observation,
+  percentile,
+  type Observation,
+} from "../../src/evaluation/schema.js";
+import { history, currentRecords } from "../../scripts/evaluation-history.js";
+import {
+  aggregate,
+  publicResults,
+  published,
+  publish,
+  readRun,
+} from "../../scripts/evaluation-data.js";
+import { trialRows } from "../e2e/evaluation.js";
+import { coverage } from "../e2e/route-coverage.js";
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "observation-tests-"));
+  vi.stubEnv("COMPANION_EVAL_DIR", root);
+  vi.stubEnv("COMPANION_EVAL_PLAY", undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(root, { recursive: true, force: true });
+});
+function folders() {
+  return readdirSync(runRoot()).map((k) => join(runRoot(), k));
+}
+function only() {
+  const list = folders();
+  expect(list).toHaveLength(1);
+  return list[0] ?? "";
+}
+const row: Observation = {
+  phase: "operation",
+  subject: "dig",
+  stage: "body_result",
+  trial: 1,
+  status: "unmet",
+  reason: "no_path",
+  values: { durationMs: 21 },
+};
+it("validates every published result and the reviewed cutoff, without local records", () => {
+  const { book, get, active } = history();
+  expect(book.pulls.filter((r) => r.pr <= 351)).toHaveLength(154);
+  expect(book.pulls[0]?.pr).toBe(2);
+  expect(get("148.provider").values.after_chars).toEqual([88994]);
+  expect(get("211.observation").values.before_p95_ms).toEqual([87.721]);
+  expect(get("211.file").values.records_count).toEqual([50000]);
+  expect(get("217.routes").values.unmet_count).toEqual([8, 14]);
+  expect(get("219.terrain").values.returned_count).toEqual([8, 9]);
+  expect(get("221.suite").values.passed_count).toEqual([27, 27]);
+  expect(get("229.final")).toMatchObject({
+    revision: "166b8cc7",
+    values: { legs_count: [116, 116], median_seconds: [8.7] },
+  });
+  expect(active.filter((r) => r.key.startsWith("229."))).toHaveLength(4);
+  expect(get("264.respawn").values.death_displays_count).toEqual([9]);
+  expect(get("272.expedition").values.pick_after_items).toEqual([1]);
+  expect(get("277.wheat").environment).toBe("normal");
+  expect(get("277.repair-b").values.repaired_count).toEqual([17, 17]);
+  expect(get("93.no-food").sources).toHaveLength(2);
+  expect(active.some((r) => r.key.startsWith("97."))).toBe(false);
+  expect(get("219.night").retestOf).toBe("217.night");
+  expect(() => publicResults()).not.toThrow();
+});
+it("replaces corrected aggregates exactly once and leaves separate tests intact", () => {
+  const { book, get } = history();
+  const item = book.pulls.find((p) => p.pr === 229);
+  if (!item) throw Error();
+  const revised = {
+    ...get("229.final"),
+    key: "229.corrected",
+    supersedes: "229.final",
+    values: { median_seconds: [9] as [number] },
+  };
+  item.records.push(revised);
+  const next = currentRecords(book);
+  expect(next.get("229.final").key).toBe("229.corrected");
+  expect(next.active.some((r) => r.key === "229.final")).toBe(false);
+  item.records.push(revised);
+  expect(() => currentRecords(book)).toThrow();
+});
+it("preserves ordinal data, detects incomplete, corrupt and duplicate events and never overwrites concurrent runs", async () => {
+  const a = Run.open("normal"),
+    b = Run.open("normal");
+  if (!a || !b) throw Error();
+  a.record(row);
+  b.record(row);
+  b.record(row);
+  expect(folders()).toHaveLength(2);
+  expect(readRun(folders()[0] ?? "").problems).toContain("incomplete");
+  await Promise.all([a.finish(true), b.finish(true)]);
+  const list = folders()
+    .map((folder) => ({ folder, s: readRun(folder) }))
+    .sort((x, y) => x.s.rows.length - y.s.rows.length);
+  expect(list[1]?.s.problems.join()).toContain("sequence");
+  const file = list[0]?.folder ?? "";
+  const original = readRun(file);
+  expect(original.problems).toEqual([]);
+  const doc = publish(original, 1);
+  expect(JSON.stringify(doc)).not.toContain(original.info.id);
+  expect(() => published.parse({ ...doc, credential: "test" })).toThrow();
+  expect(() =>
+    published.parse({
+      ...doc,
+      groups: [{ ...doc.groups[0], subject: "private" }],
+    }),
+  ).toThrow();
+  expect(() =>
+    published.parse({
+      ...doc,
+      groups: [{ ...doc.groups[0], denominator: 12 }],
+    }),
+  ).toThrow();
+  appendFileSync(join(file, "observations.jsonl"), '{"broken":');
+  const damaged = readRun(file);
+  expect(damaged.problems).toContain("truncated");
+  expect(damaged.rows).toHaveLength(1);
+  expect(() => publish(damaged, 2)).toThrow();
+});
+it("collects committed rows only with no dashboard, past eviction and reopening, and keeps absent usage distinct from no calls", async () => {
+  expect(playRecording({})).toBeUndefined();
+  vi.stubEnv("COMPANION_EVAL_PLAY", "1");
+  const play = playRecording({ model: "gpt-6-luna", effort: "medium" });
+  if (!play) throw Error();
+  const db = join(root, "state.sqlite");
+  const store = CompanionStore.open(db, {
+    maxJournalEntries: 2,
+    evaluation: play.outcome,
+  });
+  const op = {
+    operation: playerOperationSchema.parse({ kind: "look_sweep" }),
+    status: "successful" as const,
+    summary: "must never leak",
+    operationId: "fixture-one",
+  };
+  expect(() => store.recordOutcome({ ...op, summary: "" })).toThrow();
+  store.recordOutcome(op);
+  store.recordOutcome(op);
+  for (let i = 2; i <= 260; i++)
+    store.recordOutcome({ ...op, operationId: "fixture-" + String(i) });
+  store.close();
+  play.inference("自律", "送信失敗", Date.now(), null, 1200);
+  play.inference("応答", "判断", Date.now(), { input: 20, output: 0 }, 2048);
+  await play.finish(true);
+  const dir = only(),
+    data = readRun(dir);
+  expect(data.problems).toEqual([]);
+  expect(data.rows.filter((r) => r.phase === "operation")).toHaveLength(260);
+  expect(data.rows.at(-3)?.values.inputTokens).toBeNull();
+  expect(data.rows.at(-2)?.values.outputTokens).toBe(0);
+  expect(data.rows.at(-1)?.values.calls).toBe(2);
+  expect(readFileSync(join(dir, "observations.jsonl"), "utf8")).not.toMatch(
+    /must never leak|fixture-one/,
+  );
+  const next = playRecording({});
+  if (!next) throw Error();
+  const reopened = CompanionStore.open(db, { evaluation: next.outcome });
+  reopened.close();
+  await next.finish(true);
+  const second = readRun(folders().find((f) => f !== dir) ?? "");
+  expect(second.rows).toHaveLength(1);
+  expect(second.rows[0]?.values.calls).toBe(0);
+});
+it("counts overflow, warns on failed writes and never faults the caller", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const r = Run.open("normal", {}, 1);
+  if (!r) throw Error();
+  const f = only();
+  rmSync(f, { recursive: true });
+  r.record(row);
+  r.record(row);
+  await r.finish(true);
+  expect(warn).toHaveBeenCalled();
+  writeFileSync(join(root, "not-a-dir"), "blocked");
+  vi.stubEnv("COMPANION_EVAL_DIR", join(root, "not-a-dir"));
+  expect(Run.open("normal")).toBeUndefined();
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(root);
+});
+it("separates stage failures, skipped routes, cleanup and each direction", () => {
+  const routes = coverage(
+    ["route-wood", "route-open"],
+    new Map([["route-wood", { prepared: false, passed: false }]]),
+  );
+  expect(routes.map((x) => x.outcome)).toEqual(["fixture", "not-run"]);
+  const cases = trialRows(
+    "route-wood",
+    { botConnected: false },
+    { serverProcessExited: false },
+    "CLEANUP_FAILED",
+    routes[0],
+  );
+  expect(cases[0]).toMatchObject({
+    stage: "fixture",
+    reason: "CLEANUP_FAILED",
+    values: { serverProcessExited: 0 },
+  });
+  const legs = trialRows(
+    "amp-all",
+    {
+      botConnected: true,
+      traversals: [{ name: "foothill", legs: [{ ms: 900, success: true }] }],
+    },
+    { bodyStopped: true },
+    "JOURNEY_INCOMPLETE",
+  );
+  expect(legs.filter((r) => r.phase === "leg")).toHaveLength(116);
+  expect(legs[1]).toMatchObject({
+    stage: "out",
+    status: "complete",
+    values: { durationMs: 900 },
+  });
+  expect(legs[2]).toMatchObject({
+    stage: "back",
+    status: "not-run",
+    values: { durationMs: null },
+  });
+  for (const l of legs) observation.parse(l);
+  expect(() => line.parse({ ...row, position: [1, 2, 3] })).toThrow();
+  expect(() => observation.parse({ ...row, values: { secret: 3 } })).toThrow();
+});
+it("does not pool legs with scenarios or impute missing samples", () => {
+  const data = [8, 1, 3, 2];
+  expect(percentile(data, 0.5)).toBe(2);
+  expect(percentile(data, 0.95)).toBe(8);
+  expect(data).toEqual([8, 1, 3, 2]);
+  const groups = aggregate([
+    row,
+    { ...row, trial: 2, values: { durationMs: null } },
+    { ...row, stage: "unknown" },
+  ]);
+  expect(groups).toHaveLength(2);
+  expect(groups[0]?.metrics.durationMs).toMatchObject({
+    n: 1,
+    missing: 1,
+    median: 21,
+  });
+  expect(groups[0]?.reasons.no_path).toBe(2);
+});

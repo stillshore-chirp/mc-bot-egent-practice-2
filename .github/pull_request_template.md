@@ -18,6 +18,10 @@
 - Minecraft実環境の観測（実施時のみ。公開可能な要約）:
 - 未確認の製品結果:
 
+## 検証記録
+
+[保存と公開](../evaluation/README.md)に沿い、該当時は実測版、比較条件、分母、未達・欠測、公開記録と再集計例を記す。非公開の原本や実行IDは載せない。
+
 ## 公開安全性
 
 Minecraft username、UUID、server情報、world seed、会話やmemoryの実内容、log原文、追跡IDを含めず、公開可能な要約にします。

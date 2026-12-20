@@ -107,6 +107,12 @@ jobs:
         if: matrix.node-version == '24.x'
         run: npm run typecheck
 
+      - name: Verify research records offline
+        if: matrix.node-version == '24.x'
+        run: |
+          npm run eval:validate
+          python3 -m unittest discover -s tests/governance -p test_evaluation_import.py
+
       - name: Test
         run: npm test
 
