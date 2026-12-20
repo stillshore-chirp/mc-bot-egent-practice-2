@@ -1,3 +1,4 @@
+import { timberTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
+  dryTimber: boolean;
   escapeTurn: boolean;
   stored: number;
   fixed: number;
@@ -384,6 +386,7 @@ export async function verifyOrdeal(
   create: Create,
   publish: (s: OrdealResult) => void,
 ) {
+  const dryTimber = await timberTrial(client.survey, body, r, bot);
   const stored = await storageTrial(client, body, r, bot, owner, create);
   const escapeTurn = await chaseTrial(client, body, r, bot, owner, create);
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -403,6 +406,7 @@ export async function verifyOrdeal(
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   const stats: OrdealResult = {
+    dryTimber,
     escapeTurn,
     stored,
     fixed: 0,
@@ -644,6 +648,14 @@ export async function verifyOrdeal(
                 loc: c.position,
                 stock: c.stock,
                 sites: s.exposedStone().length,
+                destination: history
+                  .filter((h) => h.operation.kind === "move_to")
+                  .map((h) =>
+                    h.operation.kind === "move_to"
+                      ? h.operation.position
+                      : null,
+                  )
+                  .at(-1),
                 work: roomSchema
                   .parse(store.readRoom())
                   .repairs.slice(0, 4)
