@@ -685,6 +685,26 @@ describe("eating while exposed", () => {
       ).toMatchObject({ kind: "consume", item: "bread" });
     },
   );
+  it.each([
+    ["skeleton", null],
+    ["pillager", "iron_axe"],
+  ] as const)(
+    "can eat outside melee range of an unarmed %s",
+    (name, mainHand) => {
+      const v = view([enemy(name, 10, { equipment: { mainHand } })], 7, null, [
+        "bread",
+      ]);
+      expect(
+        new FieldDefense().next(
+          v,
+          { ...floor, cell: () => null },
+          body,
+          "Other",
+          false,
+        )?.operation,
+      ).toMatchObject({ kind: "consume" });
+    },
+  );
   it("does not eat in front of a shooter even if the ground beyond the ledge is unknown", () => {
     const v = view([enemy("skeleton", 10)], 7, null, ["bread"]);
     const response = new FieldDefense().next(
