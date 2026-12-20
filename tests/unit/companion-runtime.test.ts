@@ -7508,6 +7508,52 @@ describe("CompanionRuntime", () => {
     });
     await runtime.shutdown();
   });
+  it("changes direction after a lethal first move on the same respawn tile", async () => {
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({
+        cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+        targets: () => [],
+      }),
+    });
+    const runtime = createRuntime(
+      store,
+      body,
+      new FakeAgent([emptyDecision()]),
+    );
+    await runtime.start();
+    await eventually(() => runtime.status().nextWakeAt !== null);
+    body.observation = makeObservation({
+      health: 20,
+      nearbyHostiles: makeNearbyHostiles([hostileEntity(15, 2)]),
+    });
+    body.executeHandler = async (op) => {
+      if (body.executed.length === 1) {
+        const at = new Date().toISOString();
+        body.emit({ type: "bot_death", at });
+        body.emit({ type: "bot_respawn", at, deathAt: at });
+        return body.result(
+          op,
+          "lost",
+          "interrupted",
+          null,
+          body.observation,
+          false,
+        );
+      }
+      return body.result(op, "escaped", "successful", body.observation);
+    };
+    const at = new Date().toISOString();
+    body.emit({ type: "bot_respawn", at, deathAt: at });
+    await eventually(() => body.executed.length >= 2);
+    const [first, second] = body.executed;
+    if (first?.kind !== "move_to" || second?.kind !== "move_to")
+      throw Error("missing escape");
+    expect(Math.abs(first.position.z)).toBeLessThan(1);
+    expect(Math.abs(second.position.z)).toBeGreaterThan(3);
+    await runtime.shutdown();
+  });
+
   it("leaves a respawn site at full health before damage, turning around a wall and climbing a step", async () => {
     const { store } = freshStore();
     const body = Object.assign(new FakeBody(store), {

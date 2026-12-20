@@ -127,6 +127,8 @@ export const scenarios = [
   "doors",
   "daily",
   "ordeal",
+  "respawn",
+  "respawn-mirror",
   "homestead",
   "tank",
   "shore",

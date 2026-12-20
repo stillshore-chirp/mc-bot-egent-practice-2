@@ -6,6 +6,7 @@ import { potionTrial, type PotionEvidence } from "./potion-trial.js";
 import { bankShots, type BankShotsEvidence } from "./bank-shots.js";
 import "../../src/runtime/node-version.js";
 
+import { respawnTrial, type RespawnEvidence } from "./respawn-trial.js";
 import {
   nightRestTrial,
   setupNightRest,
@@ -99,6 +100,7 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  respawn?: RespawnEvidence;
   pursuit?: PursuitEvidence;
   potion?: PotionEvidence;
   bankShots?: BankShotsEvidence;
@@ -298,6 +300,8 @@ async function runScenario(
       actions:
         scenario === "room" ||
         scenario === "daily" ||
+        scenario === "respawn" ||
+        scenario === "respawn-mirror" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "chest-release" ||
@@ -360,6 +364,8 @@ async function executeSmoke(
         "route-fixtures",
         "room",
         "daily",
+        "respawn",
+        "respawn-mirror",
         "chest-release",
         "dawn-rest",
         "safe-meal",
@@ -668,6 +674,38 @@ async function executeSmoke(
       offlineRuntime,
       (stats) => {
         state.evidence.ordeal = stats;
+      },
+    );
+    return;
+  }
+  if (scenario === "respawn" || scenario === "respawn-mirror") {
+    await respawnTrial(
+      client,
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      offlineRuntime,
+      scenario === "respawn-mirror",
+      (e) => {
+        state.evidence.respawn = e;
+      },
+      async (life) => {
+        if (process.env.COMPANION_SMOKE_RECORD === "1")
+          state.finishRecording = await startRecording(
+            minecraftPort,
+            rcon,
+            botName,
+            body,
+            scenario,
+            bridge,
+            () => false,
+            () => undefined,
+            () => undefined,
+            undefined,
+            undefined,
+            life,
+          );
       },
     );
     return;

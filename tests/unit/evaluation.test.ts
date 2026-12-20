@@ -28,6 +28,7 @@ import {
   publish,
   readRun,
 } from "../../scripts/evaluation-data.js";
+import { confirmFirstLife } from "../e2e/respawn-trial.js";
 import { chestCheck, trialRows } from "../e2e/evaluation.js";
 import { coverage } from "../e2e/route-coverage.js";
 
@@ -394,6 +395,62 @@ it("keeps unmeasured timber distinct from zero mined and does not expose work id
       carriedLogs: logs,
     });
     expect(JSON.stringify(rows)).not.toContain("private");
+  }
+});
+
+it("keeps interrupted respawn measurements separate from zero and a later life", () => {
+  const rows = trialRows(
+    "respawn-mirror",
+    {
+      botConnected: true,
+      respawn: {
+        firstMoveMs: 0,
+        safeGapMs: null,
+        firstGap: 1.25,
+        minHealth: 3.16,
+        serverDeaths: 3,
+        deaths: 3,
+        respawns: 2,
+        recoveredLogs: null,
+        resumedLife: false,
+        position: "private",
+      },
+    },
+    {},
+    "SERVER_READBACK_MISMATCH",
+  );
+  expect(observation.parse(rows[0])).toMatchObject({
+    subject: "respawn-mirror",
+    status: "unmet",
+    values: {
+      firstMoveMs: 0,
+      safeGapMs: null,
+      firstGap: 1.25,
+      minHealth: 3.16,
+      serverDeaths: 3,
+      deaths: 3,
+      respawns: 2,
+      recoveredLogs: null,
+      resumedLife: 0,
+    },
+  });
+  expect(JSON.stringify(rows)).not.toContain("private");
+});
+
+it("discards an in-flight server read if the first life ends before the reply", async () => {
+  for (const interrupted of [false, true]) {
+    let deaths = 1;
+    const observed: number[] = [];
+    const active = () => deaths === 1;
+    const update = confirmFirstLife(
+      active,
+      () => Promise.resolve(7),
+      (n) => observed.push(n),
+    );
+    if (interrupted) deaths++;
+    // The reply resumes in the next microtask.
+    await update;
+    expect(observed).toEqual(interrupted ? [] : [7]);
   }
 });
 

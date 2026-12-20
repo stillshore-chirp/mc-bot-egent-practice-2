@@ -52,6 +52,7 @@ export async function startRecording(
   journey: () => JourneyEvidence | undefined,
   encounter: () => MobEvidence | undefined = () => undefined,
   hike?: { course: Crossing; stage: "out" | "back" | "done" },
+  newLife?: () => "waiting" | "active" | "ended",
 ) {
   const route = hike?.course;
   const base = route ? route.start.y - 70 : 0;
@@ -286,7 +287,7 @@ export async function startRecording(
       if (entity === viewer.players[target]?.entity) swing = true;
     });
     let state = await body.observe({ closeRange: true });
-    const start = performance.now();
+    let start = performance.now();
     let count = 0;
     let last = 0;
     let busy = false;
@@ -298,7 +299,10 @@ export async function startRecording(
     // interpolation or copy a previous health reading into a new sample.
     detach = body.onEvent((event) => {
       if (pursuit && event.type === "bot_damaged") pursuitDamage++;
-      if (event.type === "bot_death" && (journey() || encounter() || pursuit)) {
+      if (
+        event.type === "bot_death" &&
+        (journey() || encounter() || pursuit || (newLife && count > 0))
+      ) {
         if (performance.now() - start - last > 1000) failed = true;
         death = true;
         clearInterval(timer);
@@ -306,10 +310,20 @@ export async function startRecording(
     });
     async function sample() {
       if (busy || failed || death) return;
+      // Respawn trials intentionally end the setup life. The new stream
+      // starts only once the new actor and terrain are observable together.
+      if (newLife) {
+        if (newLife() !== "active") return;
+        if (count === 0) {
+          if (!viewer.players[target]?.entity) return;
+          start = performance.now();
+          swing = false;
+        }
+      }
       busy = true;
       try {
         if (count % 5 === 0) state = await body.observe({ closeRange: true });
-        if (endedOnDeath()) return;
+        if (endedOnDeath() || (newLife && newLife() !== "active")) return;
         const actor = viewer.players[target]?.entity;
         if (
           ended ||
@@ -355,6 +369,15 @@ export async function startRecording(
           );
         const status =
           flags !== undefined && flags >= 0 ? actor.metadata[flags] : undefined;
+        const pursuer = newLife
+          ? Object.values(viewer.entities)
+              .filter((e) => e.name === "zombie" && inFixture(e.position))
+              .sort(
+                (a, b) =>
+                  a.position.distanceTo(actor.position) -
+                  b.position.distanceTo(actor.position),
+              )[0]?.position
+          : undefined;
         const mob =
           (trial ?? danger ?? scenario === "potion-exit") &&
           Object.values(viewer.entities).find(
@@ -371,58 +394,69 @@ export async function startRecording(
             bridge,
             stopped: stopped(),
             chest: chest(),
-            journey: pursuers
+            journey: newLife
               ? {
-                  stage: "pursuit",
-                  damaged: pursuitDamage,
+                  stage: inventory.some((item) => item.name === "birch_log")
+                    ? "harvest"
+                    : pursuer && pursuer.distanceTo(actor.position) < 8
+                      ? "nearby"
+                      : "contact",
+                  damaged: 0,
                   placements: 0,
-                  mob: pursuers[0],
-                  secondMob: pursuers[1],
+                  mob: pursuer && { x: pursuer.x, y: pursuer.y, z: pursuer.z },
                 }
-              : scenario === "potion-exit"
+              : pursuers
                 ? {
-                    stage: "nearby",
-                    damaged: (health ?? 20) < 20 ? 1 : 0,
+                    stage: "pursuit",
+                    damaged: pursuitDamage,
                     placements: 0,
-                    mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+                    mob: pursuers[0],
+                    secondMob: pursuers[1],
                   }
-                : danger
+                : scenario === "potion-exit"
                   ? {
-                      stage: danger.stage,
-                      damaged: danger.damaged,
+                      stage: "nearby",
+                      damaged: (health ?? 20) < 20 ? 1 : 0,
                       placements: 0,
-                      blocked: danger.blocked,
-                      meals: danger.meals,
-                      ...(danger.encounterStarted
-                        ? {
-                            kills: danger.kills + danger.secondKills,
-                            logs: danger.logs,
-                          }
-                        : {}),
-                      ...(danger.stableMs
-                        ? { safeSeconds: Math.floor(danger.stableMs / 1000) }
-                        : {}),
-                      shield: equipment["off-hand"]?.name === "shield",
-                      guarding:
-                        typeof status === "number" && (status & 3) === 3,
-                      secondMob: second && {
-                        x: second.x,
-                        y: second.y,
-                        z: second.z,
-                      },
                       mob: mob && { x: mob.x, y: mob.y, z: mob.z },
                     }
-                  : trial && {
-                      stage: trial.milestones.at(-1)?.stage ?? "preparing",
-                      task: trial.route?.config.task,
-                      terrain: trial.route?.terrain,
-                      crossed: trial.route?.passages.filter((p) => p.crossed)
-                        .length,
-                      failure: trial.failure,
-                      damaged: trial.damaged,
-                      placements: trial.placesAfterResponse,
-                      mob: mob && { x: mob.x, y: mob.y, z: mob.z },
-                    },
+                  : danger
+                    ? {
+                        stage: danger.stage,
+                        damaged: danger.damaged,
+                        placements: 0,
+                        blocked: danger.blocked,
+                        meals: danger.meals,
+                        ...(danger.encounterStarted
+                          ? {
+                              kills: danger.kills + danger.secondKills,
+                              logs: danger.logs,
+                            }
+                          : {}),
+                        ...(danger.stableMs
+                          ? { safeSeconds: Math.floor(danger.stableMs / 1000) }
+                          : {}),
+                        shield: equipment["off-hand"]?.name === "shield",
+                        guarding:
+                          typeof status === "number" && (status & 3) === 3,
+                        secondMob: second && {
+                          x: second.x,
+                          y: second.y,
+                          z: second.z,
+                        },
+                        mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+                      }
+                    : trial && {
+                        stage: trial.milestones.at(-1)?.stage ?? "preparing",
+                        task: trial.route?.config.task,
+                        terrain: trial.route?.terrain,
+                        crossed: trial.route?.passages.filter((p) => p.crossed)
+                          .length,
+                        failure: trial.failure,
+                        damaged: trial.damaged,
+                        placements: trial.placesAfterResponse,
+                        mob: mob && { x: mob.x, y: mob.y, z: mob.z },
+                      },
             hike:
               hike && route
                 ? {
@@ -452,7 +486,7 @@ export async function startRecording(
         changes.length = 0;
         count++;
       } catch {
-        if (endedOnDeath()) return;
+        if (endedOnDeath() || (newLife && newLife() !== "active")) return;
         const reason = ended
           ? "end"
           : viewer.game.gameMode !== "spectator"
