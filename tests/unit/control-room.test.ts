@@ -2612,3 +2612,74 @@ it.each([
     );
   },
 );
+
+it.each([11100, 14000])(
+  "stops rotating distant beds after two failed routes from a repaired hollow at tick %i",
+  async (tick) => {
+    const { store, world, agent, blocks } = setup();
+    const clock = vi.spyOn(Date, "now");
+    const start = Date.now();
+    let position = { ...origin, x: 0.5, z: 0.5 };
+    const beds = Array.from({ length: 18 }, (_, i) => {
+      const head = { x: -8, y: origin.y + 2, z: -14 - i };
+      return { head, foot: head, indoor: true, occupied: false, unsafe: false };
+    });
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, tick }),
+        beds: () => beds,
+        safeApproach: (p) => p.x !== -1,
+      },
+      agent,
+    );
+    const set = (x: number, y: number, z: number, b: string) =>
+      blocks.set(key({ x, y: origin.y + y, z }), b);
+    set(1, 0, 0, "dirt");
+    set(1, 0, 1, "dirt");
+    set(0, 0, -1, "grass_block");
+    set(-1, 0, 0, "dirt");
+    set(0, 0, 1, "water");
+    set(0, 2, -1, "oak_fence");
+    try {
+      for (let k = 0; k < 2; k++) {
+        clock.mockReturnValue(start + 1000 * k);
+        const a = room.provision(view, () => false);
+        expect(a?.op).toMatchObject({ kind: "move_to", position: { x: -7.5 } });
+        if (!a) throw Error();
+        await room.supply(
+          a,
+          async () => null,
+          () => true,
+        );
+      }
+      clock.mockReturnValue(start + 3000);
+      const step = room.provision(view, () => false);
+      expect(step?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: 1.5, y: origin.y + 1, z: 0.5 },
+        range: 0.65,
+      });
+      if (!step) throw Error();
+      await room.supply(
+        step,
+        async () => null,
+        () => true,
+      );
+      clock.mockReturnValue(start + 5000);
+      expect(room.provision(view, () => false)?.op?.kind).not.toBe("move_to");
+      clock.mockReturnValue(start + 27000);
+      const nearby = beds[3];
+      if (!nearby) throw Error();
+      position = { ...nearby.head, x: -7.5 };
+      tick = 14000;
+      expect(room.provision(view, () => false)?.op).toMatchObject({
+        kind: "sleep",
+        position: nearby.head,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);

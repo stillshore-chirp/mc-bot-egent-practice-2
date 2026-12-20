@@ -82,6 +82,7 @@ const categories = [
 
 interface Rest extends Step {
   bed: Point;
+  exitStep?: boolean;
 }
 export interface SupplyTrace {
   route: string[];
@@ -148,6 +149,14 @@ export class Provisioner {
   private garden = new Garden();
   private prospect = new Prospect();
   private restDay = -1;
+  // A blocked exit affects every bed, even before the first sleep attempt.
+  private blockedExit?: {
+    from: Point;
+    toward: Point;
+    dimension: string;
+    until: number;
+    failures: number;
+  };
   private refusals = 0;
   private retryRest = 0;
   private beds = new Map<string, number>();
@@ -293,6 +302,15 @@ export class Provisioner {
       this.beds.clear();
     }
     if (
+      this.blockedExit &&
+      (this.blockedExit.dimension !== c.dimension ||
+        this.blockedExit.until <= now ||
+        range(c.position, this.blockedExit.from) >= 0.9)
+    )
+      delete this.blockedExit;
+    const exit = this.blockedExit;
+    const reroute = exit && exit.failures >= 2;
+    if (
       now >= this.retryRest &&
       s.rested !== c.day &&
       !s.locks.includes("use") &&
@@ -309,6 +327,7 @@ export class Provisioner {
         c,
         undefined,
         (p) =>
+          (!reroute || range(c.position, offset(p, 0.5, 0, 0.5)) <= 2.4) &&
           !this.beds.has(key(p)) &&
           !unsafe(p) &&
           w.safeApproach?.(p, "rest") !== false,
@@ -343,9 +362,62 @@ export class Provisioner {
       };
       if (eligible(equip)) return choose(equip);
     }
+    if (reroute && overworld && !s.locks.includes("move_to")) {
+      // Get off the floor of the hollow first. A range below one forces
+      // an actual step, and failed landings remain excluded by eligible().
+      const here = {
+        x: Math.floor(c.position.x),
+        y: Math.floor(c.position.y),
+        z: Math.floor(c.position.z),
+      };
+      const options: Point[] = [];
+      const free = (p: Point) =>
+        ["air", "short_grass"].includes(w.block(p) ?? "");
+      for (const [x, z] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const q = offset(here, x, 0, z);
+        const up = !free(q);
+        const p = up ? offset(q) : q;
+        if (
+          !free(p) ||
+          !free(offset(p)) ||
+          (up && !free(offset(here, 0, 2))) ||
+          !/^(?:grass_block|dirt|stone|cobblestone|andesite|granite|diorite|gravel|[a-z_]+_planks)$/u.test(
+            w.block(offset(p, 0, -1)) ?? "",
+          ) ||
+          offLimits(p, zones) ||
+          unsafe(p) ||
+          !w.safeApproach?.(p, "rest")
+        )
+          continue;
+        if (up || range(p, exit.toward) < range(here, exit.toward))
+          options.push(p);
+      }
+      options.sort(
+        (a, b) => b.y - a.y || range(a, exit.toward) - range(b, exit.toward),
+      );
+      for (const p of options) {
+        const step = {
+          ...move(p, "帰路の段差から離脱", 0.65),
+          bed: exit.toward,
+          exitStep: true,
+        };
+        if (eligible(step)) return choose(step, "安全な足場に移る");
+      }
+    }
     const weakened = c.health < 12;
     const returnIndoors = (forWorkshop: boolean) => {
-      if (!overworld || s.locks.includes("move_to") || !w.safeApproach) return;
+      if (
+        reroute ||
+        !overworld ||
+        s.locks.includes("move_to") ||
+        !w.safeApproach
+      )
+        return;
       const beds = (w.beds?.() ?? [])
         .filter(
           (b) =>
@@ -1870,7 +1942,16 @@ export class Provisioner {
       delete s.replant;
     if ("loss" in a && !ok) a.loss.failed = true;
     if ("bed" in a) {
-      if (!ok) this.beds.set(key(a.bed), Date.now() + 60000);
+      if (op.kind === "move_to" && !a.exitStep && !ok) {
+        this.blockedExit = {
+          from: { ...before.position },
+          toward: a.bed,
+          dimension: before.dimension,
+          failures: (this.blockedExit?.failures ?? 0) + 1,
+          until: Date.now() + 60000,
+        };
+      }
+      if (!ok && !a.exitStep) this.beds.set(key(a.bed), Date.now() + 60000);
       if (op.kind === "sleep") {
         if (ok) {
           s.rested = before.day;
