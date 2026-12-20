@@ -733,3 +733,91 @@ it("can regain higher ground without walking straight to a rejected repair site"
   store.writeRoom(state);
   expect(observe()?.op?.kind).not.toBe("move_to");
 });
+
+it.each(["torch", "iron_boots", "none", "ongoing", "blast"])(
+  "continues supplying %s while a large yard still needs repair, and resumes work",
+  async (supply) => {
+    const { state, put, store, stock, c, w } = fixture();
+    Object.assign(stock, {
+      dirt: 64,
+      wooden_axe: 1,
+      wooden_hoe: 1,
+      wooden_shovel: 1,
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      bread: 4,
+      torch: 4,
+      stick: 1,
+      ...(["torch", "blast"].includes(supply) ? { charcoal: 1 } : {}),
+      ...(supply === "ongoing" ? { charcoal: 20, stick: 20 } : {}),
+      ...(supply === "iron_boots" ? { iron_ingot: 4 } : {}),
+    });
+    c.rain = true;
+    put(offset(origin, 0, 0, 2), "crafting_table");
+    for (let x = -8; x < 8; x++)
+      for (let z = -4; z < 4; z++) {
+        const p = offset(origin, x, -1, z);
+        state.repairs.push({
+          evidence: "yard",
+          item: "dirt",
+          dimension: c.dimension,
+          position: p,
+          at: Date.now(),
+        });
+        put(offset(p, 0, -1), "dirt");
+      }
+    if (supply === "blast") {
+      const fresh = state.repairs[0];
+      if (!fresh) throw Error();
+      fresh.evidence = "blast";
+    }
+    store.writeRoom(state);
+    const registry = minecraftData("1.21.11");
+    const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+    const room = new ControlRoom(
+      store,
+      { ...w, recipe: survey.recipe.bind(survey) },
+      { consult: vi.fn(), status: vi.fn() },
+    );
+    const performed: string[] = [];
+    for (let i = 0; i < (supply === "ongoing" ? 33 : 16); i++) {
+      const action = room.provision(view, () => false);
+      if (!action) throw Error("unexpected wait");
+      await room.supply(
+        action,
+        async (op) => {
+          if (op.kind === "place") {
+            put(op.position, op.item);
+            stock.dirt = (stock.dirt ?? 0) - 1;
+            performed.push(op.item);
+          } else if (op.kind === "craft") {
+            stock[op.item] = (stock[op.item] ?? 0) + op.count;
+            if (op.item === "torch") {
+              stock.charcoal = (stock.charcoal ?? 0) - 1;
+              stock.stick = (stock.stick ?? 0) - 1;
+              // Continuous demand, e.g. another player taking each batch.
+              if (supply === "ongoing") stock.torch = 4;
+            }
+            if (op.item === "iron_boots") delete stock.iron_ingot;
+            performed.push(op.item);
+          } else performed.push(op.kind);
+          return view;
+        },
+        () => true,
+      );
+    }
+    expect(performed[0]).toBe("dirt");
+    if (supply === "ongoing") {
+      expect(performed.slice(12, 32)).toEqual(
+        Array.from({ length: 20 }, () => "torch"),
+      );
+      expect(performed[32]).toBe("dirt");
+    } else if (supply === "torch" || supply === "iron_boots") {
+      expect(performed).toContain(supply);
+      expect(performed.slice(performed.indexOf(supply) + 1)).toContain("dirt");
+    } else expect(performed.every((n) => n === "dirt")).toBe(true);
+    expect(roomSchema.parse(store.readRoom()).repairs.length).toBeGreaterThan(
+      100,
+    );
+  },
+);

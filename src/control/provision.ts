@@ -558,80 +558,112 @@ export class Provisioner {
         if (eligible({ op, phase }) && eligible(step)) return step;
       }
     };
-    if (upkeep && s.repairs.length) {
-      if (!local) stores.refresh(s, w, c, unsafe);
-      const repair = repairStep(
-        s,
-        w,
-        c,
-        v,
-        stores,
-        free,
-        (p) =>
-          unsafe(p) ||
-          (this.blockedRepair?.dimension === c.dimension &&
-            this.blockedRepair.until > now &&
-            range(this.blockedRepair.p, p) < 4),
-        eligible,
-        local,
-      );
-      if (eligible(repair)) {
-        if (
-          !local &&
-          !s.smelting &&
-          "repair" in repair &&
-          repair.repair.item === "dirt" &&
-          repair.op?.kind === "move_to" &&
-          range(c.position, repair.repair.position) > 5 &&
-          (free.dirt ?? 0) <
-            Math.min(
-              12,
-              s.repairs.filter(
-                (r) => r.dimension === c.dimension && r.item === "dirt",
-              ).length,
-            )
-        ) {
-          const more = bank(3.6);
-          if (more) return choose(more, "拠点の修繕", "近くの土をまとめて確保");
-        }
-        return choose(repair, "拠点の修繕", "欠損と足場を照合");
-      }
-    }
-    // After a detour through lower ground a direct route can fail
-    // the safety check. Approach an independent, dry waypoint only.
-    if (
+    // A full yard may be replenished faster than we can clear it. In each
+    // existing 40-action work cycle reserve the middle 20 decisions for
+    // supplies when there is a large backlog of inferred ground damage.
+    // Never wait for an unavailable supply task or delay recent blast work.
+    const supplyTurn =
       upkeep &&
       !local &&
       !s.smelting &&
-      w.safeApproach &&
-      !s.locks.includes("place") &&
-      !s.locks.includes("move_to")
-    ) {
-      const target = s.repairs.find(
+      needs.length > 0 &&
+      this.steps >= 12 &&
+      this.steps < 32 &&
+      s.repairs.filter(
         (r) =>
           r.dimension === c.dimension &&
-          r.position.y >= c.position.y + 3 &&
-          (r.evidence !== "blast" || now - r.at >= 10000) &&
-          range(c.position, r.position) >= 18 &&
-          range(c.position, r.position) <= 48 &&
-          !unsafe(r.position) &&
-          canPatch(s, w, c, r) &&
-          !w.safeApproach?.(r.position, "supply"),
+          r.evidence === "yard" &&
+          r.item === "dirt",
+      ).length >= 16 &&
+      !s.repairs.some(
+        (r) =>
+          r.dimension === c.dimension &&
+          r.evidence === "blast" &&
+          now - r.at < 60000,
       );
-      if (target) {
-        const via = shelterLeg(
+    const patch = () => {
+      if (upkeep && s.repairs.length) {
+        if (!local) stores.refresh(s, w, c, unsafe);
+        const repair = repairStep(
+          s,
           w,
-          c.position,
-          target.position,
-          (q) =>
-            unsafe(q) || offLimits(q, zones) || reservedSite(s, c.dimension, q),
+          c,
+          v,
+          stores,
+          free,
+          (p) =>
+            unsafe(p) ||
+            (this.blockedRepair?.dimension === c.dimension &&
+              this.blockedRepair.until > now &&
+              range(this.blockedRepair.p, p) < 4),
+          eligible,
+          local,
         );
-        if (via && via.y >= c.position.y && w.safeApproach(via, "supply")) {
-          const step = move(via, "修繕箇所の手前で安全を再確認", 1.5);
-          if (eligible(step))
-            return choose(step, "拠点の修繕", "安全な足場へ移動");
+        if (eligible(repair)) {
+          if (
+            !local &&
+            !s.smelting &&
+            "repair" in repair &&
+            repair.repair.item === "dirt" &&
+            repair.op?.kind === "move_to" &&
+            range(c.position, repair.repair.position) > 5 &&
+            (free.dirt ?? 0) <
+              Math.min(
+                12,
+                s.repairs.filter(
+                  (r) => r.dimension === c.dimension && r.item === "dirt",
+                ).length,
+              )
+          ) {
+            const more = bank(3.6);
+            if (more)
+              return choose(more, "拠点の修繕", "近くの土をまとめて確保");
+          }
+          return choose(repair, "拠点の修繕", "欠損と足場を照合");
         }
       }
+      // After a detour through lower ground a direct route can fail
+      // the safety check. Approach an independent, dry waypoint only.
+      if (
+        upkeep &&
+        !local &&
+        !s.smelting &&
+        w.safeApproach &&
+        !s.locks.includes("place") &&
+        !s.locks.includes("move_to")
+      ) {
+        const target = s.repairs.find(
+          (r) =>
+            r.dimension === c.dimension &&
+            r.position.y >= c.position.y + 3 &&
+            (r.evidence !== "blast" || now - r.at >= 10000) &&
+            range(c.position, r.position) >= 18 &&
+            range(c.position, r.position) <= 48 &&
+            !unsafe(r.position) &&
+            canPatch(s, w, c, r) &&
+            !w.safeApproach?.(r.position, "supply"),
+        );
+        if (target) {
+          const via = shelterLeg(
+            w,
+            c.position,
+            target.position,
+            (q) =>
+              unsafe(q) ||
+              offLimits(q, zones) ||
+              reservedSite(s, c.dimension, q),
+          );
+          if (via && via.y >= c.position.y && w.safeApproach(via, "supply")) {
+            const step = move(via, "修繕箇所の手前で安全を再確認", 1.5);
+            if (eligible(step))
+              return choose(step, "拠点の修繕", "安全な足場へ移動");
+          }
+        }
+      }
+    };
+    if (!supplyTurn) {
+      const ready = patch();
+      if (ready) return ready;
     }
     const grow = () =>
       upkeep && !growing.length && !s.replant
@@ -1013,33 +1045,39 @@ export class Provisioner {
       ? undefined
       : drop(["iron_ingot", "coal", "charcoal", "stick", "cobblestone"]);
     if (eligible(useful)) return choose(useful);
-    if (
-      upkeep &&
-      !local &&
-      !s.smelting &&
-      s.repairs.length &&
-      !s.locks.includes("place")
-    ) {
-      const planned = new Set<string>();
-      const base = s.landmarks?.home ?? s.landmarks?.bed;
-      for (const r of s.repairs) {
-        if (
-          planned.has(r.item) ||
-          free[r.item] ||
-          range(c.position, r.position) > 48 ||
-          (r.evidence === "blast" && now - r.at < 10000) ||
-          unsafe(r.position) ||
-          !canPatch(s, w, c, r) ||
-          !w.safeApproach?.(r.position, "supply")
-        )
-          continue;
-        planned.add(r.item);
-        const found = materials(r.item, 1);
-        if (eligible(found)) return choose(found, "拠点の修繕", "資材を用意");
-        if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
-        const step = bank(40);
-        if (step) return choose(step, "拠点の修繕", "土を用意");
+    const prepareRepair = () => {
+      if (
+        upkeep &&
+        !local &&
+        !s.smelting &&
+        s.repairs.length &&
+        !s.locks.includes("place")
+      ) {
+        const planned = new Set<string>();
+        const base = s.landmarks?.home ?? s.landmarks?.bed;
+        for (const r of s.repairs) {
+          if (
+            planned.has(r.item) ||
+            free[r.item] ||
+            range(c.position, r.position) > 48 ||
+            (r.evidence === "blast" && now - r.at < 10000) ||
+            unsafe(r.position) ||
+            !canPatch(s, w, c, r) ||
+            !w.safeApproach?.(r.position, "supply")
+          )
+            continue;
+          planned.add(r.item);
+          const found = materials(r.item, 1);
+          if (eligible(found)) return choose(found, "拠点の修繕", "資材を用意");
+          if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
+          const step = bank(40);
+          if (step) return choose(step, "拠点の修繕", "土を用意");
+        }
       }
+    };
+    if (!supplyTurn) {
+      const ready = prepareRepair();
+      if (ready) return ready;
     }
     // Stock emergency food before investing in another tool.
     const hungry = needs.some((n) => n.items === food);
@@ -1541,6 +1579,10 @@ export class Provisioner {
                 : "資源の探索",
             )
           : choose(walk, "食料の探索");
+    }
+    if (supplyTurn) {
+      const ready = patch() ?? prepareRepair();
+      if (ready) return ready;
     }
     this.steps = 0;
   }
