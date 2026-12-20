@@ -3330,6 +3330,7 @@ export class CompanionRuntime {
   }> {
     let observation = initialObservation;
     const withdrawn: T[] = [];
+    let inspection: PlayerBodyObservation | undefined;
     let confirmed = true;
     let cleanupConfirmed = true;
     const targetBlock = block;
@@ -3416,6 +3417,7 @@ export class CompanionRuntime {
         confirmed = false;
       } else {
         observation = opened.observation;
+        inspection = observation;
         while (
           withdrawn.length < limit &&
           this.#isCurrent(generation) &&
@@ -3464,6 +3466,15 @@ export class CompanionRuntime {
       } else {
         observation = closed.observation;
       }
+    }
+    if (
+      confirmed &&
+      cleanupConfirmed &&
+      inspection &&
+      this.#isCurrent(generation) &&
+      observation.dimension === inspection.dimension
+    ) {
+      this.#room?.noteInspection(block.position, inspection);
     }
     return { observation, withdrawn, confirmed, cleanupConfirmed };
   }

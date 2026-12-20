@@ -120,6 +120,9 @@ export class ControlRoom {
   observedEmpty(p: Point, dimension: string) {
     return this.stores.observedEmpty(p, dimension);
   }
+  noteInspection(p: Point, view: PlayerBodyObservation) {
+    if (view.window) this.stores.noteInspection(p, view.dimension, view.window);
+  }
   provision(view: PlayerBodyObservation, unsafe: (p: Point) => boolean) {
     if (
       !this.provisionDue ||

@@ -148,6 +148,41 @@ export class Stores {
     const stock = this.dimension === dimension ? this.read(p) : undefined;
     return stock !== undefined && Object.keys(stock).length === 0;
   }
+  private remember(k: string, win: BodyWindowSnapshot, passive: boolean) {
+    const stock = contents(win);
+    const space = Object.fromEntries(
+      Object.keys(stoneReserve).map((name) => [name, capacity(win, name)]),
+    );
+    // Only repeated passive reads of the same inventory back off.
+    // A transfer or changed contents restores the short refresh window.
+    const signature = JSON.stringify(
+      Object.entries(stock).sort(([a], [b]) => a.localeCompare(b)),
+    );
+    const last = this.visits.get(k);
+    const delay =
+      passive && last?.signature === signature
+        ? Math.min(1800000, last.delay * 4)
+        : 120000;
+    this.visits.set(k, { signature, delay });
+    this.known.set(k, { stock, space, expires: Date.now() + delay });
+    return stock;
+  }
+  noteInspection(p: Point, dimension: string, win: BodyWindowSnapshot) {
+    if (
+      dimension !== this.dimension ||
+      !isChestEquipmentWindow(win) ||
+      !this.locations.some((l) => key(l.position) === key(p))
+    )
+      return;
+    const k = key(p);
+    if (win.slots.slice(0, win.inventoryStart).some(Boolean)) {
+      // An equipment transfer may have changed this window. Let the
+      // stock planner count it afresh, especially if it used to be empty.
+      if (this.observedEmpty(p, dimension)) this.known.delete(k);
+      return;
+    }
+    this.remember(k, win, true);
+  }
   base() {
     return this.accessible.find((x) => this.read(x.position))?.position;
   }
@@ -227,22 +262,7 @@ export class Stores {
         return false;
       }
       const update = (win: BodyWindowSnapshot) => {
-        const stock = contents(win);
-        const space = Object.fromEntries(
-          Object.keys(stoneReserve).map((name) => [name, capacity(win, name)]),
-        );
-        // Only repeated passive reads of the same inventory back off.
-        // A transfer or changed contents restores the short refresh window.
-        const signature = JSON.stringify(
-          Object.entries(stock).sort(([a], [b]) => a.localeCompare(b)),
-        );
-        const last = this.visits.get(k);
-        const delay =
-          !take && !deposit && last?.signature === signature
-            ? Math.min(1800000, last.delay * 4)
-            : 120000;
-        this.visits.set(k, { signature, delay });
-        this.known.set(k, { stock, space, expires: Date.now() + delay });
+        const stock = this.remember(k, win, !take && !deposit);
         if (zone !== undefined)
           s.chests = [
             { zone, at: Date.now(), stock },

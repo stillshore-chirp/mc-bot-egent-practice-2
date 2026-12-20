@@ -2249,6 +2249,29 @@ it("does not interrupt work for unchanged storage every two minutes and refreshe
       take: { item: "iron_helmet" },
     });
     expect(await check(12)).toBe(true);
+    clock.mockReturnValue(start + 21 * 60000);
+    const window = {
+      id: 1,
+      type: "minecraft:generic_9x3",
+      selectedItem: null,
+      inventoryStart: 27,
+      inventoryEnd: 63,
+      slots: Array.from({ length: 63 }, () => null),
+    };
+    const inspect = (dimension: string, p: Point) =>
+      room.noteInspection(p, {
+        ...view,
+        dimension,
+        window,
+      } as unknown as PlayerBodyObservation);
+    inspect("the_nether", target);
+    inspect("overworld", origin);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
+    inspect("overworld", target);
+    expect(room.observedEmpty(target, "overworld")).toBe(true);
+    expect(await check(21.1)).toBe(false);
+    expect(await check(30, true)).toBe(true);
+    expect(room.observedEmpty(target, "overworld")).toBe(false);
   } finally {
     clock.mockRestore();
   }
