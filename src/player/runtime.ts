@@ -2579,6 +2579,17 @@ export class CompanionRuntime {
         });
         return;
       }
+      // Only this autonomous plan may release a chest it opened. Local
+      // equipment and storage routines have their own multi-step lifetimes.
+      const inspection: { opened?: PlayerBodyObservation } | undefined =
+        wake.mode === undefined &&
+        wake.ownerMessage === undefined &&
+        observation.window === null &&
+        snapshot.goal?.source !== "owner" &&
+        decision.goal?.source !== "owner" &&
+        !this.#runnablePendingOwnerRequest()
+          ? {}
+          : undefined;
       await this.#executePlan(
         decision,
         generation,
@@ -2624,7 +2635,11 @@ export class CompanionRuntime {
               );
             },
         observation,
+        undefined,
+        inspection,
       );
+      if (inspection?.opened)
+        await this.#releaseInspection(inspection.opened, generation);
     } catch (error) {
       if (!controller.signal.aborted && this.#isCurrent(generation)) {
         if (
@@ -4036,7 +4051,8 @@ export class CompanionRuntime {
       origin,
     );
     if (local) this.#recorder?.link(decision, local);
-    const preserveWakeTimer = this.#maintenanceActionInFlight;
+    const preserveWakeTimer =
+      this.#maintenanceActionInFlight || !!checks?.closeInspection;
     this.#clearTimers(preserveWakeTimer);
     const result: {
       observation: PlayerBodyObservation | null;
@@ -4074,6 +4090,41 @@ export class CompanionRuntime {
         ? {}
         : { lookSweep: result.bodyResult.lookSweep }),
     };
+  }
+
+  async #releaseInspection(opened: PlayerBodyObservation, generation: number) {
+    if (!this.#isBodyDispatchAllowed(generation)) return;
+    // One retry covers a rejected close. The first request may have
+    // succeeded without confirmation, so re-observe before each dispatch.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const fresh = await this.#body.observe({ ownerPositionException: true });
+      if (!this.#isBodyDispatchAllowed(generation)) return;
+      const state = this.#store.snapshot();
+      const window = fresh.window;
+      if (
+        state.plan ||
+        state.activeOperation ||
+        state.goal?.source === "owner" ||
+        this.#pendingWake?.ownerMessage !== undefined ||
+        this.#runnablePendingOwnerRequest() ||
+        (this.#room && this.#room.mode !== "auto") ||
+        fresh.dimension !== opened.dimension ||
+        !isSafeForEquipmentUpkeep(fresh) ||
+        !isChestEquipmentWindow(window) ||
+        window.selectedItem !== null ||
+        !sameEquipmentChestWindow(opened.window, window)
+      )
+        return;
+      const closed = await this.#executeLocalAction(
+        { kind: "window_close" },
+        "Verify the autonomous inspection window has closed.",
+        generation,
+        "Release the inspected chest before resuming daily tasks.",
+        fresh,
+        { closeInspection: { id: window.id, type: window.type } },
+      );
+      if (closed.confirmed || !this.#isBodyDispatchAllowed(generation)) return;
+    }
   }
 
   async #closeEquipmentWindow(
@@ -4271,6 +4322,7 @@ export class CompanionRuntime {
     onPlanNotConfirmed?: () => void | Promise<void>,
     initialObservation?: PlayerBodyObservation,
     checks?: FieldActionChecks,
+    inspection?: { opened?: PlayerBodyObservation },
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
     const plannedSteps = decision.plan?.steps ?? [];
@@ -4407,6 +4459,7 @@ export class CompanionRuntime {
               travel,
             )
           : (checks?.closeDoor ||
+                checks?.closeInspection ||
                 this.#room?.active ||
                 this.#store.work()?.status === "active") &&
               !damageReflex
@@ -4499,7 +4552,21 @@ export class CompanionRuntime {
       )
         return;
       this.#rememberChestObservations(result);
-      this.#rememberChestContents(operation, result);
+      const opened = this.#rememberChestContents(operation, result);
+      if (inspection) {
+        if (
+          opened &&
+          result.before?.window === null &&
+          outcome.status === "successful"
+        )
+          inspection.opened = opened;
+        else if (
+          result.sameLife !== true ||
+          operation.kind === "window_close" ||
+          operation.kind === "open_window"
+        )
+          delete inspection.opened;
+      }
       this.#rememberBedObservations(result);
       this.#rememberHomePoiScan(operation, result, generation);
       if (updated.activeOperation !== null) {
@@ -4594,7 +4661,7 @@ export class CompanionRuntime {
           await onPlanConfirmed(freshObservation, result);
           return;
         }
-        if (!this.#maintenanceActionInFlight)
+        if (!this.#maintenanceActionInFlight && !checks?.closeInspection)
           this.#setWakeTimer(this.#waitFromSnapshot(updated), {
             reason: "current companion plan completed with observed outcomes",
           });
@@ -5427,7 +5494,7 @@ export class CompanionRuntime {
   #rememberChestContents(
     operation: PlayerOperation,
     result: PlayerOperationResult,
-  ): void {
+  ): PlayerBodyObservation | undefined {
     const before = result.before;
     const after = result.after;
     if (
@@ -5471,6 +5538,7 @@ export class CompanionRuntime {
       observedAt: after.observedAt,
       contents,
     });
+    return after;
   }
 
   #rememberChest(input: {
