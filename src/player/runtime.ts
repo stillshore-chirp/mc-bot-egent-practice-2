@@ -467,6 +467,7 @@ export class CompanionRuntime {
       lastReason: lastOutcome?.bodyEvidence?.reasonCode,
       mode: this.#room?.mode,
       mission: this.#task ? null : this.#room?.progress(),
+      upkeep: this.#task ? undefined : this.#room?.upkeep,
       dailyTask: this.#expedition
         ? { title: "ダイヤ採掘と帰宅", phase: this.#stage }
         : this.#room?.dailyTask,
@@ -2044,10 +2045,34 @@ export class CompanionRuntime {
               generation,
               purpose,
               latest,
-              checks,
+              !job && op.kind === "move_to" ? { stopOnStall: true } : checks,
               origin,
             );
-            if (!result.confirmed || !result.observation) return null;
+            if (!result.confirmed || !result.observation) {
+              // The general idle pickup pass runs after provisioning. Share the
+              // rejection for this exact drop, never for other nearby items.
+              if (
+                !job &&
+                op.kind === "collect_item" &&
+                this.#automaticPickupSuppressed.size <
+                  automaticPickupSuppressionLimit
+              ) {
+                const item = visibleDroppedItems(latest).find(
+                  (e) => e.id === op.entityId,
+                )?.droppedItem;
+                if (item)
+                  this.#automaticPickupSuppressed.set(
+                    automaticPickupFingerprint(
+                      latest.dimension,
+                      op.entityId,
+                      item.name,
+                      item.count,
+                    ),
+                    true,
+                  );
+              }
+              return null;
+            }
             latest = result.observation;
             return latest;
           };

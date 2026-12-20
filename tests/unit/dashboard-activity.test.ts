@@ -557,3 +557,22 @@ it.each([
   const { g } = frame({ ...idleFrame, ...state }, repairResults);
   expect(g.nodes.some((n) => n.state === "recorded")).toBe(false);
 });
+
+it("distinguishes current local blockers from the inference timer, even in replay", () => {
+  const upkeep = {
+    at: at - 500,
+    reason: "補修用の土の採取先なし",
+    needs: ["修繕候補 105", "防具"],
+    dimension: "overworld",
+  };
+  const state = { ...idleFrame, upkeep };
+  expect(frame(state, [], true).a.target).toContain(upkeep.reason);
+  expect(frame(state, []).a.intention).toContain("自律判断");
+  for (const t of [at - 31000, at + 1])
+    expect(
+      frame({ ...state, upkeep: { ...upkeep, at: t } }, []).a.target,
+    ).not.toContain(upkeep.reason);
+  expect(frame({ ...state, currentOperation }, []).a.target).not.toContain(
+    upkeep.reason,
+  );
+});

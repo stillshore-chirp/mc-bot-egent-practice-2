@@ -116,6 +116,7 @@ def test_behavior_memory_e2e_guide_selects_product_gate() -> None:
         "docs/observation-examples/goal-before.png",
         "docs/observation-examples/goal-after.png",
         "docs/observation-examples/idle-activity.png",
+        "docs/observation-examples/idle-upkeep.png",
         "docs/observation-examples/herd-before.png",
         "docs/observation-examples/herd-after.png",
         "docs/observation-examples/daily-empty.png",

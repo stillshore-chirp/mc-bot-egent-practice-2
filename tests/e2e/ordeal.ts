@@ -9,12 +9,14 @@ import { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
 import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
-import type { CompanionRuntime } from "../../src/player/runtime.js";
+import { InferenceBlocked } from "../../src/player/inference-budget.js";
+import { CompanionRuntime } from "../../src/player/runtime.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
+  rainyRepair: boolean;
   repairEscape: boolean;
   stumpPickup: boolean;
   dryTimber: boolean;
@@ -160,6 +162,207 @@ function makeRoom(client: MineflayerClient, store: CompanionStore) {
       lastErrorCode: null,
     }),
   });
+}
+
+// Separate ordinary-rain trial. An indoor start, offset exit, a protected
+// inner bank, an empty kit and no inference. The only earth supply in the
+// working strip is beyond the old search ring. Read back the repair in Paper.
+async function rainyTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 18, y: 70, z: -18 },
+    hole = { x: 25, y: 69, z: -18 };
+  const protect = (
+    id: number,
+    x: number,
+    z: number,
+    x2: number,
+    z2: number,
+  ) => ({
+    id,
+    dimension: "overworld",
+    kind: "protect",
+    a: { x, y: 60, z },
+    b: { x: x2, y: 82, z: z2 },
+  });
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      locks: ["open_window"],
+      zones: [
+        protect(1, -25, -40, 14, 30),
+        protect(2, 15, -13, 58, 30),
+        protect(3, 15, -48, 58, -23),
+        protect(4, 31, -21, 35, -15),
+      ],
+      repairs: [
+        {
+          position: hole,
+          item: "dirt",
+          evidence: "yard",
+          dimension: "overworld",
+          at: Date.now(),
+        },
+      ],
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = new CompanionRuntime({
+    body,
+    ownerUsername: owner,
+    store,
+    room,
+    agent: {
+      async decide() {
+        throw new InferenceBlocked("hour");
+      },
+    },
+    say: async () => undefined,
+  });
+  try {
+    for (const command of [
+      "time set 2500",
+      "minecraft:weather rain 12000",
+      "fill 16 69 -20 20 69 -16 stone_bricks",
+      "fill 16 70 -20 20 72 -16 birch_planks hollow",
+      "fill 17 70 -19 19 71 -17 air",
+      "setblock 20 69 -17 iron_block",
+      "setblock 20 70 -17 air",
+      "setblock 20 71 -17 air",
+      "setblock 25 69 -18 air",
+      "fill 32 70 -19 34 70 -17 grass_block",
+      "fill 48 70 -20 51 70 -16 dirt",
+      "tp " + bot + " 18.5 70 -18.5",
+    ])
+      await r.command(command);
+    const w = client.survey;
+    const rainLevel = () =>
+      Number(Reflect.get(client.requireBot(), "rainState"));
+    // Paper ramps weather and sends chunk and inventory updates separately.
+    // Do not start the clock until the complete fixture is visible.
+    const ready = () => {
+      const c = w.context();
+      return {
+        rain: c.rain && rainLevel() >= 0.9,
+        calm: !w.thunderstorm(),
+        empty: !c.stock.dirt,
+        arrived:
+          Math.hypot(
+            c.position.x - 18.5,
+            c.position.y - 70,
+            c.position.z + 18.5,
+          ) < 0.7,
+        protectedBank: w.block({ x: 32, y: 70, z: -18 }) === "grass_block",
+        interior: [70, 71].every(
+          (y) => w.block({ x: 18, y, z: -19 }) === "air",
+        ),
+        hole: w.block(hole) === "air",
+        bank: w.block({ x: 48, y: 70, z: -18 }) === "dirt",
+      };
+    };
+    let last = "";
+    for (let t = 0; t < 80; t++) {
+      await delay(200);
+      const missing = Object.entries(ready())
+        .filter(([, ok]) => !ok)
+        .map(([k]) => k)
+        .join(",");
+      if (missing !== last && process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log("rainy prerequisites", t, missing || "ready");
+      if (!missing) break;
+      last = missing;
+    }
+    if (!Object.values(ready()).every(Boolean))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const start = new Date().toISOString();
+    await runtime.start();
+    for (let i = 0; i < 85; i++) {
+      await delay(1000);
+      const steps = store.readOutcomeHistory({
+        from: start,
+        to: new Date().toISOString(),
+        limit: 120,
+      }).records;
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1" && i % 5 === 0)
+        console.log(
+          "rainy",
+          i,
+          w.context().rain,
+          rainLevel(),
+          w.context().stock.dirt ?? 0,
+          Math.floor(w.context().position.x),
+          Math.floor(w.context().position.z),
+          steps
+            .slice(-3)
+            .map((x) => x.operation.kind + "/" + x.status)
+            .join(","),
+        );
+      if (w.block(hole) !== "dirt") continue;
+      const dug = steps.some(
+        (e) =>
+          e.operation.kind === "dig" &&
+          e.operation.position.x >= 48 &&
+          e.status === "successful",
+      );
+      const placed = steps.some(
+        (e) =>
+          e.operation.kind === "place" &&
+          e.operation.item === "dirt" &&
+          e.status === "successful",
+      );
+      if (!placed) continue;
+      await r.command("scoreboard players set #rain fixture 0");
+      await r.command(
+        "execute if block 25 69 -18 dirt if block 32 70 -18 grass_block if block 20 69 -17 iron_block run scoreboard players set #rain fixture 1",
+      );
+      const score = await readScore(r, "#rain", "fixture");
+      await r.command("scoreboard players set #weather fixture 0");
+      await r.command(
+        'execute if predicate {condition:"minecraft:weather_check",raining:true,thundering:false} run scoreboard players set #weather fixture 1',
+      );
+      const wet = await readScore(r, "#weather", "fixture");
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log(
+          "rainy result",
+          dug,
+          w.context().rain,
+          score,
+          wet,
+          rainLevel(),
+        );
+      if (
+        !dug ||
+        !w.context().rain ||
+        !(await body.observe()).time.raining ||
+        score !== 1 ||
+        wet !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      return true;
+    }
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    for (const command of [
+      "weather clear",
+      "clear " + bot,
+      "tp " + bot + " 0.5 70 0.5",
+      "fill 16 70 -20 20 72 -16 air",
+      "fill 16 69 -20 20 69 -16 grass_block",
+      "setblock 25 69 -18 grass_block",
+      "fill 32 70 -19 34 70 -17 air",
+      "fill 48 70 -20 51 70 -16 air",
+      "kill @e[type=item,x=15,y=68,z=-22,dx=38,dy=6,dz=10]",
+    ])
+      await r.command(command);
+    await delay(900);
+  }
 }
 
 type Create = (
@@ -503,6 +706,12 @@ export async function verifyOrdeal(
   const dryTimber = await timberTrial(client.survey, body, r, bot);
   const stumpPickup = await edgeTrial(client.survey, body, r, bot);
   const repairEscape = await hollowTrial(client, body, r, bot, owner);
+  const rainyRepair = await rainyTrial(client, body, r, bot, owner);
+  // Validate the next trial's weather only after a successful rain trial.
+  // A failed rain assertion must retain its original diagnostic.
+  for (let i = 0; i < 60 && client.survey.context().rain; i++) await delay(200);
+  if (client.survey.context().rain)
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
   const stored = await storageTrial(client, body, r, bot, owner, create);
   const escapeTurn = await chaseTrial(client, body, r, bot, owner, create);
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -522,6 +731,7 @@ export async function verifyOrdeal(
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   const stats: OrdealResult = {
+    rainyRepair,
     stumpPickup,
     repairEscape,
     dryTimber,

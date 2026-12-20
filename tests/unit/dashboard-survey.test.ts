@@ -211,3 +211,28 @@ it("filters the rock mass before truncating visible natural stone candidates", (
   top = "birch_planks";
   expect(s.exposedStone()).toEqual([]);
 });
+
+it.each([
+  [1, false, 0, true, false],
+  [0, true, 0, false, false],
+  [0.3, false, 1, true, true],
+  [undefined, true, 1, true, true],
+  [NaN, false, 0, false, false],
+] as const)(
+  "reads weather intensity %s despite a stale transition flag %s",
+  (rainState, isRaining, thunderState, rain, thunder) => {
+    const bot = {
+      rainState,
+      isRaining,
+      thunderState,
+      inventory: { items: () => [] },
+      game: { dimension: "overworld" },
+      time: { day: 5, timeOfDay: 300 },
+      entity: { position: new Vec3(0, 64, 0) },
+      players: {},
+    };
+    const survey = new Survey(() => bot as unknown as Bot, "test");
+    expect(survey.context().rain).toBe(rain);
+    expect(survey.thunderstorm()).toBe(thunder);
+  },
+);

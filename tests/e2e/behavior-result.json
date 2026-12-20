@@ -1,6 +1,6 @@
 {
-  "inputs": "8a99776a35169ea7f3bf96ab61b08e281f18fd0ea841731c49b61777061a59da",
-  "completed": "2026-12-20T12:47:48.346Z",
+  "inputs": "62158f2b72ac211f573247b8c90a04756d3449ac8a4a5c37780fb8e821506319",
+  "completed": "2026-12-20T13:57:28.230Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",
@@ -10,6 +10,7 @@
       "botConnected": true,
       "providerCalls": 0,
       "ordeal": {
+        "rainyRepair": true,
         "repairEscape": true,
         "stumpPickup": true,
         "dryTimber": true,
@@ -27,11 +28,11 @@
         "beforeRestVisits": 1,
         "torchLight": 14,
         "peakDistance": 40,
-        "found": 8,
-        "acquired": 8,
+        "found": 11,
+        "acquired": 9,
         "crafted": true,
         "worn": 1,
-        "steps": 178
+        "steps": 184
       }
     },
     "cleanup": {

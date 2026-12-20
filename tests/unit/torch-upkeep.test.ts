@@ -138,3 +138,13 @@ it("does not duplicate a torch on stale light and rechecks walls and removal", a
   map.delete(key(p));
   expect(torchReaches(w, p, q)).toBe(false);
 });
+
+it("does not consume a light placement during the maintenance preview", () => {
+  const { next } = fixture();
+  for (let pass = 0; pass < 2; pass++)
+    expect(next()?.op).toMatchObject({
+      kind: "place",
+      item: "torch",
+      position: p,
+    });
+});

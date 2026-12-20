@@ -116,6 +116,7 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/goal-before.png",
     "docs/observation-examples/goal-after.png",
     "docs/observation-examples/idle-activity.png",
+    "docs/observation-examples/idle-upkeep.png",
     "docs/observation-examples/route-before.png",
     "docs/observation-examples/route-after.png",
     "docs/observation-examples/route-live.gif",

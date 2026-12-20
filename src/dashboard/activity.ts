@@ -244,6 +244,8 @@ function activityAt(s, at, speed, results, position) {
   const previousWork = idle && !s.goal && !prior && s.work?.status === "blocked" ? s.work : null;
   const resting = idle && !paused && !s.goal && !prior && !previousWork && !s.expedition &&
     (!s.mode || s.mode === "auto");
+  const upkeep = resting && s.upkeep && s.upkeep.at <= at && at - s.upkeep.at < 15000 &&
+    (!s.lastOutcome || !(Date.parse(s.lastOutcome.observedAt) > s.upkeep.at)) ? s.upkeep : null;
   const history = resting ? recentActivity(results) : [];
   const latest = history.at(-1);
   const activeGoal = prior || daily ? null : s.goal;
@@ -330,6 +332,7 @@ function activityAt(s, at, speed, results, position) {
             ? "前の作業を保留中"
             : prior?.status === "waiting"
               ? prior.phase
+              : upkeep ? upkeep.reason
               : wake > at
                 ? check ? actDuration(wake - at) + "後に" + check : "次の確認まで " + actDuration(wake - at)
                 : "実行中の操作なし");
@@ -362,6 +365,7 @@ function activityAt(s, at, speed, results, position) {
               ? "回答待ち"
               : prior?.status === "queued"
                 ? "開始条件待ち"
+                : upkeep ? "生活作業を再判定" + (check ? " ・ " + actDuration(wake-at) + "後に" + (s.wakeReason === "autonomous budget check" ? "自律判断枠を確認" : check) : "")
                 : check ? "再確認後に判断" : "未決定";
   const route = [];
   const pastResults = !op && !next.length && results.length > 0;
@@ -397,6 +401,7 @@ function activityAt(s, at, speed, results, position) {
       return ["直近の操作 ・ " + result, title.join(" ・ "),
         latest.status === "successful" ? "" : latest.status === "failed" ? "bad" : "warn"];
     }
+    if (upkeep?.needs?.length) return ["残っている作業",upkeep.needs.join(" ・ "),""];
     if (resting && !results.length)
       return ["判定保留", "直近60秒の観測範囲に操作の記録なし", ""];
     if (job?.tries >= 2) return ["苦戦中", job.tries + " 回連続で再試行", "bad"];

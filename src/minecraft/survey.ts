@@ -1,3 +1,4 @@
+import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import { timberRadius, timberRoute, treeSoil } from "./timber.js";
 import { indoors } from "./indoor-doors.js";
@@ -273,7 +274,7 @@ export class Survey {
   }
   thunderstorm() {
     const b = this.current();
-    return b.isRaining && b.thunderState > 0;
+    return observedRain(b) !== false && b.thunderState > 0;
   }
   // Daylight is temporary. Only the light emitted by blocks remains at night.
   blockLight(p: Point) {
@@ -573,7 +574,7 @@ export class Survey {
       ),
       health: b.health,
       food: b.food,
-      rain: b.isRaining,
+      rain: observedRain(b) ?? false,
     };
   }
   live() {

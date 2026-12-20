@@ -42,8 +42,9 @@ export class Prospect {
       c.health < 14 ||
       c.food < 10 ||
       Date.now() < this.next ||
-      c.tick >= 12541 ||
-      c.rain
+      c.tick >= 10500 ||
+      w.thunderstorm?.() ||
+      (c.rain && (c.tick >= 9500 || c.food < 16 || c.health < 18))
     )
       return;
     this.home = home;
@@ -58,7 +59,7 @@ export class Prospect {
       survey: p,
       returning,
     });
-    if (this.visits.length < 3 && c.tick < 11000 && c.food >= 14) {
+    if (this.visits.length < (c.rain ? 1 : 3) && c.food >= 14) {
       // Sample the outer ring after a dry trip. Remember dispatched
       // ground positions across restarts, never the location of unseen ore.
       // Finishing a repair can already put us on the first ring.
@@ -70,13 +71,16 @@ export class Prospect {
               Math.PI,
           )
         : this.turn;
-      for (const radius of outward
-        ? [32, 44, 20]
-        : this.visits.length === 1
-          ? recent.length > 3
-            ? [48, 32]
-            : [32, 44]
-          : [20, 30]) {
+      const reachable = surfaceRoutes(w, c.position, reject, 28);
+      for (const radius of c.rain
+        ? [14, 18]
+        : outward
+          ? [32, 44, 20]
+          : this.visits.length === 1
+            ? recent.length > 3
+              ? [48, 32]
+              : [32, 44]
+            : [20, 30]) {
         for (let i = 0; i < 12; i++) {
           const angle = ((bearing + i) * Math.PI) / 6;
 
@@ -94,7 +98,8 @@ export class Prospect {
               recent.slice(-9).some((v) => distance(q, v) < 11),
             reject,
           );
-          if (p) return plan(p, false);
+          if (p && (!c.rain || (distance(p, c.position) <= 21 && reachable(p))))
+            return plan(p, false);
         }
       }
     }
@@ -197,4 +202,76 @@ export function shelterLeg(
       if (p) return p;
     }
   }
+}
+
+// Lazily flood the observed walking surface once per decision. Several banks
+// may share the same doorway. Never excavate a shortcut or cross open water.
+// The body still validates actual movement, including door interactions.
+export function surfaceRoutes(
+  w: World,
+  from: Point,
+  reject: (p: Point) => boolean,
+  limit = 54,
+) {
+  const start = {
+    x: Math.floor(from.x),
+    y: Math.floor(from.y),
+    z: Math.floor(from.z),
+  };
+  const id = (q: Point) => [q.x, q.y, q.z].join(",");
+  const floor =
+    /^(?:grass_block|dirt|dirt_path|stone|smooth_stone|iron_block|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
+  const open = (p: Point) => {
+    const b = w.block(p);
+    return (
+      !!b &&
+      (/^(?:air|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
+        b,
+      ) ||
+        (b.endsWith("_door") && b !== "iron_door"))
+    );
+  };
+  const queue = [{ p: start, n: 0 }];
+  const seen = new Set([id(start)]);
+  let head = 0;
+  return (target: Point) => {
+    const key = id(target);
+    while (!seen.has(key) && head < queue.length && head < 4800) {
+      const cur = queue[head++];
+      if (!cur || cur.n >= limit) break;
+      for (const [dx, dz] of [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1],
+      ] as const) {
+        const x = cur.p.x + dx,
+          z = cur.p.z + dz;
+        for (const dy of [0, 1, -1]) {
+          const y = cur.p.y + dy,
+            p = { x, y, z },
+            ground = { x, y: y - 1, z };
+          if (seen.has(id(p))) break;
+          if (
+            !floor.test(w.block(ground) ?? "") ||
+            !open(p) ||
+            !open({ x, y: y + 1, z })
+          )
+            continue;
+          if (
+            (dy > 0 && !open({ ...cur.p, y: y + 1 })) ||
+            (dy < 0 && !open({ x, y: y + 2, z })) ||
+            reject(ground) ||
+            reject(p) ||
+            reject({ x, y: y + 1, z })
+          )
+            break;
+          seen.add(id(p));
+          queue.push({ p, n: cur.n + 1 });
+          break;
+        }
+      }
+    }
+    return seen.has(key);
+  };
 }

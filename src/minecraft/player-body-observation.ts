@@ -1,3 +1,4 @@
+import { observedRain } from "./weather.js";
 import type { Bot } from "mineflayer";
 import type { Entity } from "prismarine-entity";
 import type { Item } from "prismarine-item";
@@ -1638,7 +1639,7 @@ export function observePlayerBody(
         ? bot.time.timeOfDay
         : null,
       isDay: typeof bot.time.isDay === "boolean" ? bot.time.isDay : null,
-      raining: typeof bot.isRaining === "boolean" ? bot.isRaining : null,
+      raining: observedRain(bot),
     },
     self: {
       username: bot.username,
@@ -1669,7 +1670,11 @@ export function observePlayerBody(
           ? null
           : !["air", "cave_air", "void_air", "water", "lava"].includes(
               head.name,
-            ) && head.boundingBox === "block",
+            ) &&
+            // Both halves of a door have a block bounding box even when
+            // the player stands in the clear part of an open doorway.
+            !head.name.endsWith("_door") &&
+            head.boundingBox === "block",
       sleeping: bot.isSleeping,
       mountedEntityId:
         (bot.entity as EntityWithOptionalVehicle).vehicle?.id ?? null,
