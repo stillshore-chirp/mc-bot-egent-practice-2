@@ -31,6 +31,18 @@ function goalDiagram(s, a, replay) {
     nodes.push({ label, parents, state, detail });
     return id;
   }
+  if (a.context.resting) {
+    // Chronological results, not a dependency graph or proof of goal completion.
+    for (const row of a.context.history) {
+      const result = outcomeLabels[row.status] || "未確認";
+      const time = new Date(row.at).toTimeString().slice(0, 8);
+      const label = [time, row.task?.title, actName(row) + (row.count > 1 ? " ×" + row.count : ""), result]
+        .filter(Boolean).join(" ・ ");
+      add(label, nodes.length ? [nodes.length - 1] : [], "recorded", row.task?.phase || "");
+    }
+    if (!nodes.length) add(a.verb, [], "waiting", a.intention);
+    return { nodes, current: nodes.length - 1, replay, live: false };
+  }
   if(s.expedition){
     const e=s.expedition, stage=e.phase;
     const root=add("ダイヤのツルハシを作り帰宅");
@@ -351,6 +363,7 @@ const routeDisplay = (() => {
     path: "実行経路",
     current: "実行中",
     pending: "関連項目",
+    recorded: "待機 ・ 直近の操作",
     alternative: "候補",
     done: "完了",
     paused: "中断",
@@ -503,9 +516,9 @@ const routeDisplay = (() => {
     nodes.forEach(({ label, state, parents, detail }, i) => {
       const b = button("", () => inspect(i === selected ? -1 : i));
       const lines = [states[state] + " ・ " + label, detail];
-      if (parents.length) lines.push("目的 ・ " + parents.map((p) => nodes[p].label).join("、"));
+      if (parents.length) lines.push((state === "recorded" ? "前の操作 ・ " : "目的 ・ ") + parents.map((p) => nodes[p].label).join("、"));
       const children = nodes.filter((n) => n.parents.includes(i));
-      if (children.length) lines.push("手段・条件 ・ " + children.map((n) => n.label).join("、"));
+      if (children.length) lines.push((state === "recorded" ? "後の操作 ・ " : "手段・条件 ・ ") + children.map((n) => n.label).join("、"));
       b.title = lines.filter(Boolean).join("\n");
       b.setAttribute("aria-label", b.title);
       b.dataset.kind = state;

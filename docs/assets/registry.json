@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "00abca4301a84210a5b2c4dd2587d146ff74c764ceafb76c1a998933394df864",
-  "reviewedSet": "94014d7189b91ab2cb56cc97fc123b1211992ab220fde1a77519177c7ae6ce8a",
+  "reviewSha256": "37c97f0f1e6da375713fa7c4ebdeebb8547a52d7e7967fdb8d788975d9864b13",
+  "reviewedSet": "075eb11a1c7c34915b7a7fb2abfb9c992d2c6beeaefa9e9d123c453577ac5424",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -488,25 +488,25 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "5bcf8fa2ae208e12489bb295a8a4056d51c7ab99464a2b1d26da663a5b5f139a",
+      "sha256": "cccfbfb8860ca9c31fd5ab02dbd19a28ec469c2555e3f41bbaf5469293909036",
       "source": "src/dashboard/activity.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/route-after.png",
+      "evidence": "docs/observation-examples/idle-activity.png",
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/analytics.ts": {
-      "sha256": "6f57e69eb3d4047ca3b2a5b9e58ca6ab4c84e716f18379bcd730acceb833a240",
+      "sha256": "36d449b9b89a5fdcf09261689e43c7dc2ff51d25f299439faa201ae07ea34140",
       "source": "src/dashboard/analytics.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png"
+      "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/console.ts": {
       "sha256": "476a48b1f9e90d2c2c52c53c742df2e779b246583dc36a1ba18a01e994148d63",
@@ -663,14 +663,14 @@
       "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "src/dashboard/recorder.ts": {
-      "sha256": "9e73c9b045bc3b5774f8fb7d2caff19f571bb23dc8e0d8d065f890eb4d56b9d2",
+      "sha256": "bfd16e0276c3a2c90412ab4c06047c0df97d642ee4f0d44e61ee0bd9afd38c34",
       "source": "src/dashboard/recorder.ts",
       "kind": "original",
       "method": "画面へのローカル配信・記録",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png"
+      "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/scene.ts": {
       "sha256": "4d2c910497ca03aa8690add0708b881bd0e508535bdbfaf6befa3c959aff4a54",
@@ -863,14 +863,14 @@
       "evidence": "docs/observation-examples/herd-after.png"
     },
     "src/dashboard/goal-graph.ts": {
-      "sha256": "2b446320f9a8818e4287c79d0ca690d65468cda4d6b2d0eb2d55d46a0b75207c",
+      "sha256": "01e6c6243ef8d26c17afa1df137392d6abbcf76c7c7293768074b8b98d1cc14e",
       "source": "src/dashboard/goal-graph.ts",
       "kind": "ai-assisted",
       "method": "観測値から独自の関係図を構築。曲線と光点の移動、操作記号をSVGとCSSで描画",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/expedition-route.png",
+      "evidence": "docs/observation-examples/idle-activity.png",
       "inputsReviewed": "実装内の判断記録を使う独自の図。既存のゲーム素材、ロゴ、外部フォントや外部図版の取り込みなし。"
     },
     "docs/observation-examples/route-before.png": {
@@ -982,6 +982,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/expedition-route.png"
+    },
+    "docs/observation-examples/idle-activity.png": {
+      "sha256": "344a09733e66627e830fc43b24f65b12744653f24095e3820fa7d2aba9ff2949",
+      "source": "src/dashboard/activity.ts",
+      "kind": "test-capture",
+      "method": "合成データをヘッドレス Chrome で描画。自律待機時の直近の操作と再確認予定（#341）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/idle-activity.png"
     }
   },
   "excludedDependencyAssets": {

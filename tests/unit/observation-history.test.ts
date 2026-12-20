@@ -334,3 +334,59 @@ it("locates the adjacent events of the selected type without replaying future la
     r.close();
   }
 });
+
+it("retains the labels of fast operations in their own replay window without exposing private fields", () => {
+  const now = vi.spyOn(Date, "now");
+  try {
+    const r = new Recorder(["synthetic-private"]),
+      s = fixture();
+    const status = () => ({ running: true, mission: { status: "done" } });
+    now.mockReturnValue(1000);
+    r.capture(s, status);
+    now.mockReturnValue(1150);
+    const task = {
+      title: "拠点の修繕",
+      phase: "地面の補修",
+      trace: { other: "private trace" },
+    };
+    r.result(
+      "place",
+      "successful",
+      { description: "private outcome" },
+      undefined,
+      task,
+    );
+    task.phase = "次の操作";
+    now.mockReturnValue(1200);
+    r.result("craft", "failed", {}, undefined, {
+      title: "補給",
+      phase: "synthetic-private",
+    });
+    s.tick(1500);
+    now.mockReturnValue(1500);
+    r.capture(s, status);
+    expect(r.read("?at=1000")).toMatchObject({ results: [] });
+    const lite = r.read("?at=0&lite=1");
+    expect(lite && "results" in lite && lite.results).toEqual([
+      {
+        kind: "place",
+        status: "successful",
+        at: 1150,
+        task: { title: "拠点の修繕", phase: "地面の補修" },
+      },
+      {
+        kind: "craft",
+        status: "failed",
+        at: 1200,
+        task: { title: "補給", phase: "[非表示]" },
+      },
+    ]);
+    expect(JSON.stringify(lite)).not.toContain("private");
+    s.tick(4000);
+    now.mockReturnValue(4000);
+    r.capture(s, status);
+    expect(r.read("?at=0")).toMatchObject({ results: [] });
+  } finally {
+    now.mockRestore();
+  }
+});

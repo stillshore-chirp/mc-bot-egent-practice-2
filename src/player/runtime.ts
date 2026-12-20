@@ -4452,6 +4452,7 @@ export class CompanionRuntime {
             ]),
           },
           trace,
+          this.#room?.dailyTask,
         );
       } catch (error) {
         // recordOutcome may report failure after its transaction committed.

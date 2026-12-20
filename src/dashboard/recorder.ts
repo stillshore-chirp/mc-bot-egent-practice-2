@@ -13,6 +13,7 @@ type Slabs = ReturnType<Survey["volume"]>;
 interface Result {
   kind: PlayerOperation["kind"];
   status: CompanionOutcomeStatus;
+  task?: { title: string; phase: string };
 }
 interface Event {
   result?: Result;
@@ -128,11 +129,30 @@ export class Recorder {
     status: Result["status"],
     detail: unknown,
     parent?: number,
+    task?: Result["task"],
   ) {
     const label = kind === "follow_owner" ? "追従終了" : kind + " · " + status;
     const id = this.event("結果", label, detail, parent);
     const event = this.events.get(id);
-    if (event) event.result = { kind, status };
+    if (event) {
+      event.result = { kind, status };
+      // A supply operation can begin and end between two frames. Only
+      // retain its display labels, never the plan, trace or raw outcome.
+      if (task) {
+        try {
+          const labels = this.safe({ title: task.title, phase: task.phase });
+          const { title, phase } = JSON.parse(labels) as NonNullable<
+            Result["task"]
+          >;
+          event.result.task = {
+            title: clampText(title),
+            phase: clampText(phase),
+          };
+        } catch {
+          // Missing labels must not interfere with outcome persistence.
+        }
+      }
+    }
     return id;
   }
   memories(saved: readonly CompanionMemory[], parent?: number) {
