@@ -1,0 +1,498 @@
+{
+  "version": 1,
+  "series": 4,
+  "context": {
+    "environment": "isolated",
+    "protocol": 1,
+    "revision": "99cab1ddb56cf04f7e7b79b53b6344083d742b5b",
+    "dirty": false,
+    "node": "24.24.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "entry": "source",
+    "game": "1.21.11",
+    "flags": {
+      "via": false,
+      "record": false,
+      "birch": false,
+      "restart": false,
+      "fieldwork": false
+    }
+  },
+  "status": "failed",
+  "groups": [
+    {
+      "phase": "scenario",
+      "subject": "route-wood",
+      "stage": "after-exit",
+      "denominator": 1,
+      "status": {
+        "complete": 0,
+        "unmet": 1,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": { "JOURNEY_INCOMPLETE": 1 },
+      "details": { "project-changed": 1 },
+      "metrics": {
+        "ownerMissing": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "activityMismatch": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "attemptsRegressed": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "changesRegressed": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "siteChanged": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "calls": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "serverStarted": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "serverReady": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "botConnected": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "moveBodyObserved": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "moveServerObserved": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "moveBodyServerMatch": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "droppedItemVisibleToBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "itemCollectionObservedByBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "droppedItemRemovedByServer": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "craftObservedByBody": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "inventoryMatchesServerReadback": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "recordingClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "bodyStopped": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "clientDisconnected": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "serverProcessExited": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "ownedProcessGroupGone": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "minecraftListenerClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "rconListenerClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "temporaryWorldRemoved": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "privateLogClosed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "damaged": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "damageScore": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "deaths": {
+          "n": 0,
+          "missing": 1,
+          "median": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "kills": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "transfers": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "responses": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "stalls": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "longestProgressGapMs": {
+          "n": 1,
+          "missing": 0,
+          "median": 5097,
+          "p95": 5097,
+          "min": 5097,
+          "max": 5097
+        },
+        "barrierChecks": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "placesAfterResponse": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "taskReached": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        },
+        "attempts": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "changes": {
+          "n": 1,
+          "missing": 0,
+          "median": 0,
+          "p95": 0,
+          "min": 0,
+          "max": 0
+        }
+      }
+    },
+    {
+      "phase": "barrier",
+      "subject": "route-wood",
+      "stage": "barrier",
+      "denominator": 1,
+      "status": {
+        "complete": 1,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "crossed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "approached": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "openSeen": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        }
+      }
+    },
+    {
+      "phase": "milestone",
+      "subject": "route-wood",
+      "stage": "inside",
+      "denominator": 1,
+      "status": {
+        "complete": 1,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 1,
+          "missing": 0,
+          "median": 918,
+          "p95": 918,
+          "min": 918,
+          "max": 918
+        }
+      }
+    },
+    {
+      "phase": "milestone",
+      "subject": "route-wood",
+      "stage": "equipped",
+      "denominator": 1,
+      "status": {
+        "complete": 1,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 1,
+          "missing": 0,
+          "median": 2631,
+          "p95": 2631,
+          "min": 2631,
+          "max": 2631
+        }
+      }
+    },
+    {
+      "phase": "milestone",
+      "subject": "route-wood",
+      "stage": "outside",
+      "denominator": 1,
+      "status": {
+        "complete": 1,
+        "unmet": 0,
+        "aborted": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": {},
+      "metrics": {
+        "durationMs": {
+          "n": 1,
+          "missing": 0,
+          "median": 3997,
+          "p95": 3997,
+          "min": 3997,
+          "max": 3997
+        }
+      }
+    },
+    {
+      "phase": "coverage",
+      "subject": "route-wood",
+      "stage": "coverage",
+      "denominator": 1,
+      "status": {
+        "complete": 0,
+        "unmet": 0,
+        "aborted": 1,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "reasons": { "prior-failure": 1 },
+      "metrics": {
+        "planned": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        },
+        "executed": {
+          "n": 1,
+          "missing": 0,
+          "median": 1,
+          "p95": 1,
+          "min": 1,
+          "max": 1
+        }
+      }
+    }
+  ]
+}

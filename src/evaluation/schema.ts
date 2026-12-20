@@ -41,7 +41,7 @@ const version = z.string().regex(/^\d{1,3}\.\d{1,3}(?:\.\d{1,4})?$/u);
 const environment = z.enum(["synthetic", "isolated", "normal"]);
 export const context = z.strictObject({
   environment,
-  protocol: z.literal(1),
+  protocol: z.literal([1, 2]),
   revision: sha.nullable(),
   dirty: z.boolean().nullable(),
   implementation: digest.nullable(),
@@ -102,6 +102,11 @@ export const keys = [
   "attemptsRegressed",
   "changesRegressed",
   "siteChanged",
+  "identityChanged",
+  "logsBefore",
+  "logsAfter",
+  "minedLogs",
+  "carriedLogs",
   "durationMs",
   "helmet",
   "head",

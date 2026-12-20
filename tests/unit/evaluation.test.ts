@@ -174,6 +174,10 @@ it("collects committed rows only with no dashboard, past eviction and reopening,
     data = readRun(dir);
   expect(data.problems).toEqual([]);
   expect(data.rows.filter((r) => r.phase === "operation")).toHaveLength(260);
+  expect(data.rows[0]?.values).toMatchObject({
+    logsBefore: null,
+    logsAfter: null,
+  });
   expect(data.rows.at(-3)?.values.inputTokens).toBeNull();
   expect(data.rows.at(-2)?.values.outputTokens).toBe(0);
   expect(data.rows.at(-1)?.values.calls).toBe(2);
@@ -365,4 +369,29 @@ it("keeps a journey failure separate from its outer exit code and drops free tex
   );
   expect(unknown[0]?.detail).toBe("other");
   expect(JSON.stringify(unknown)).not.toContain("private");
+});
+
+it("keeps unmeasured timber distinct from zero mined and does not expose work identity", () => {
+  for (const [minedLogs, logs] of [
+    [null, null],
+    [null, 0],
+    [null, 4],
+    [0, 4],
+    [4, null],
+    [4, 0],
+    [4, 4],
+  ] as const) {
+    const route = { config: { task: "timber" }, logs, minedLogs };
+    const rows = trialRows(
+      "route-wood",
+      { journey: { route, workId: "private" } },
+      {},
+      minedLogs === 4 && logs === 4 ? undefined : "JOURNEY_INCOMPLETE",
+    );
+    expect(rows[0]?.values).toMatchObject({
+      minedLogs,
+      carriedLogs: logs,
+    });
+    expect(JSON.stringify(rows)).not.toContain("private");
+  }
 });

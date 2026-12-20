@@ -9,7 +9,11 @@ import {
   type Gate,
   type Route,
 } from "./routes.js";
-import { readInventoryCount, readServerPosition } from "./server-checks.js";
+import {
+  readInventoryCount,
+  readServerPosition,
+  readScore,
+} from "./server-checks.js";
 
 interface Position {
   x: number;
@@ -102,6 +106,14 @@ export function returnTiming(
   return { returnMs, returnTravelMs: Math.max(0, returnMs - allowance) };
 }
 
+export function timberVerified(
+  mined: number,
+  carried: number,
+  observed: number,
+) {
+  return mined === 4 && carried === 4 && observed === carried;
+}
+
 export class RouteTrial {
   readonly terrain?: TerrainTrial;
   private readonly passages: Passage[];
@@ -133,7 +145,8 @@ export class RouteTrial {
       farthest: 0,
       returnMs: 0,
       returnTravelMs: 0,
-      logs: 0,
+      logs: null as number | null,
+      minedLogs: null as number | null,
     };
   }
 
@@ -252,7 +265,14 @@ export class RouteTrial {
       const total = items
         .filter((item) => item.name === name)
         .reduce((n, item) => n + item.count, 0);
-      if (this.evidence.logs < 4 || this.evidence.logs !== total)
+      // The fixture has exactly four trunk blocks. A pickup alone cannot
+      // establish that this player harvested them.
+      this.evidence.minedLogs = await readScore(
+        this.server,
+        this.player,
+        "felled",
+      );
+      if (!timberVerified(this.evidence.minedLogs, this.evidence.logs, total))
         this.fail("timber-count");
     }
     if (this.config.task === "explore") {

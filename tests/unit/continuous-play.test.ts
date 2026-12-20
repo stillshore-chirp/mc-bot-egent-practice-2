@@ -6,7 +6,8 @@ import type {
 } from "../../src/minecraft/player-body.js";
 import type { Work } from "../../src/player/fieldwork.js";
 import { isJourney, Journey, type journeys } from "../e2e/journey.js";
-import type { LocalRcon } from "../e2e/local-rcon.js";
+import { timberVerified } from "../e2e/route-trial.js";
+import { LocalRcon } from "../e2e/local-rcon.js";
 
 const hit = {
   type: "bot_damaged",
@@ -30,6 +31,10 @@ const placed = {
 const transfer = { ...placed, operation: "window_transfer" } as const;
 const work = {
   owner: true,
+  workId: crypto.randomUUID(),
+  dimension: "overworld",
+  origin: { x: 0, y: 70, z: 0 },
+  targetLogs: 4,
   activity: "camp",
   attempts: 2,
   changes: 1,
@@ -173,6 +178,28 @@ describe("continuous gameplay acceptance", () => {
     expect(journey.evidence.failure).toBe("project-changed");
   });
 
+  it.each([
+    { workId: crypto.randomUUID() },
+    { workId: undefined },
+    { owner: false },
+    { activity: "timber" as const },
+    { origin: { x: 4, y: 70, z: 0 } },
+    { targetLogs: 3 },
+    { dimension: "nether" },
+    { objective: "別の作業" },
+    { attempts: 1 },
+    { changes: 0 },
+  ])(
+    "rejects replacement even at the same site on final readback %j",
+    async (change) => {
+      const { journey } = await setup("indoor");
+      await expect(
+        journey.finish({ ...work, ...change, status: "complete" }),
+      ).rejects.toThrow("JOURNEY_INCOMPLETE");
+      expect(journey.evidence.failure).toBe("project-changed");
+    },
+  );
+
   it("keeps a recovered delay and bounded error categories in the result", async () => {
     const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
     try {
@@ -217,4 +244,36 @@ describe("continuous gameplay acceptance", () => {
       clock.mockRestore();
     }
   });
+});
+
+it("keeps the same timber request through a return, rejects another identical one", async () => {
+  const journey = new Journey(
+    "route-wood",
+    new LocalRcon(0, ""),
+    "Test",
+    {} as PlayerBody,
+  );
+  if (!journey.route) throw Error();
+  vi.spyOn(journey.route, "observe").mockResolvedValue(undefined);
+  const timber = { ...work, activity: "timber" as const, site: null };
+  await journey.observe({ ...timber, timberReturn: { x: 4, y: 70, z: 0 } });
+  await journey.observe({ ...timber, attempts: 3 });
+  await journey.observe({
+    ...timber,
+    attempts: 4,
+    timberReturn: { x: 8, y: 70, z: 0 },
+  });
+  await expect(
+    journey.observe({ ...timber, attempts: 5, workId: crypto.randomUUID() }),
+  ).rejects.toThrow("JOURNEY_INCOMPLETE");
+  expect(journey.evidence.failure).toBe("project-changed");
+});
+
+it("requires harvesting and independent matching counts, even after a verified exit", () => {
+  expect(timberVerified(4, 4, 4)).toBe(true);
+  for (const n of [0, 3, 5]) {
+    expect(timberVerified(n, 4, 4)).toBe(false);
+    expect(timberVerified(4, n, n)).toBe(false);
+    expect(timberVerified(4, 4, n)).toBe(false);
+  }
 });

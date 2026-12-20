@@ -36,7 +36,11 @@ export const workSchema = z
       .optional(),
     dimension: z.string().max(128),
     origin: point,
+    // A project can survive retries and a store round trip. Older saves
+    // have no identity and used site for a one-shot timber return.
+    workId: z.uuid().optional(),
     site: point.nullable(),
+    timberReturn: point.optional(),
     status: z.enum(["active", "complete", "blocked"]),
     phase: z.string().max(80),
     attempts: counter,
@@ -196,6 +200,7 @@ export function startWork(
       activity === "explore"
         ? offset(v.self.position, 0, 0, 0)
         : floor(v.self.position),
+    workId: crypto.randomUUID(),
     site: null,
     status: "active",
     phase: "周辺を確認",
@@ -377,7 +382,7 @@ function harvest(
     return go({ ...p, y: Math.floor(self.y) }, 2);
   // If danger interrupts a dig, the tree can be out of observation range
   // after the encounter. Remember our footing, not permission to dig.
-  if (w.activity === "timber") w.site = floor(self);
+  if (w.activity === "timber") w.timberReturn = floor(self);
   return { kind: "dig", position: p };
 }
 
@@ -431,7 +436,8 @@ export function nextWork(
   }
   if (w.activity === "timber") {
     w.phase = "原木を回収";
-    const interruptedAt = w.site;
+    const interruptedAt = w.timberReturn ?? w.site;
+    delete w.timberReturn;
     w.site = null;
     if (logs(v) >= w.targetLogs) return finish(w);
     if (interruptedAt) {
@@ -593,7 +599,10 @@ export function recordWork(
   w.attempts++;
   w.lastLogs = logs(after);
   w.lastStone = count(after, "cobblestone");
-  if (confirmed && w.activity === "timber" && op.kind === "dig") w.site = null;
+  if (confirmed && w.activity === "timber" && op.kind === "dig") {
+    delete w.timberReturn;
+    w.site = null;
+  }
   if (confirmed) w.failedAttempts = 0;
   w.looks = op.kind === "look" ? w.looks + 1 : 0;
   const material =

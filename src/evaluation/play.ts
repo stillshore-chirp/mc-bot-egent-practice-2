@@ -46,6 +46,11 @@ export function playRecording(options: Parameters<typeof Run.open>[1]) {
         ended = body?.completedAt ?? o.observedAt;
       const items = (x: PlayerOperationResult["before"] | undefined) =>
         x?.self.inventory.reduce((sum, i) => sum + i.count, 0) ?? null;
+      const logs = (x: PlayerOperationResult["before"] | undefined) =>
+        x?.self.inventory.reduce(
+          (sum, i) => (i.name.endsWith("_log") ? sum + i.count : sum),
+          0,
+        ) ?? null;
       const status = {
         successful: "complete",
         failed: "unmet",
@@ -81,6 +86,8 @@ export function playRecording(options: Parameters<typeof Run.open>[1]) {
           hpAfter: b?.health ?? null,
           foodBefore: a?.food ?? null,
           foodAfter: b?.food ?? null,
+          logsBefore: logs(result?.before),
+          logsAfter: logs(result?.after),
           itemsBefore: items(result?.before),
           itemsAfter: items(result?.after),
           sameLife: body?.sameLife == null ? null : Number(body.sameLife),

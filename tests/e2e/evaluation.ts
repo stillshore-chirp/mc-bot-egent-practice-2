@@ -59,6 +59,14 @@ export function trialRows(
   Object.assign(values, metrics(cleanup));
   const journey = fields(e.journey);
   Object.assign(values, metrics(projectInterruptions.get(journey)));
+  const path = fields(journey.route);
+  if (fields(path.config).task === "timber") {
+    values.minedLogs =
+      typeof path.minedLogs === "number" ? path.minedLogs : null;
+    // Inventory is read before the body and the mined statistic. A later
+    // read failure must not erase this independent observation.
+    values.carriedLogs = typeof path.logs === "number" ? path.logs : null;
+  }
   const rows: Observation[] = [
     {
       phase: "scenario",
