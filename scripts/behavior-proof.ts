@@ -32,6 +32,7 @@ export function fingerprint() {
 
 const yes = z.literal(true);
 const measurements = z.object({
+  rainyRepair: yes,
   repairEscape: yes,
   stumpPickup:yes,
   dryTimber: yes,

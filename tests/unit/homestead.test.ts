@@ -1136,13 +1136,14 @@ it("can fetch soil beyond an exhausted inner ring and switch to another bank aft
   );
   vi.advanceTimersByTime(5000);
   const next = room.provision(view, () => false);
-  if (next?.op?.kind === "move_to")
-    expect(
-      Math.hypot(
-        next.op.position.x - first.op.position.x,
-        next.op.position.z - first.op.position.z,
-      ),
-    ).toBeGreaterThan(3);
+  expect(next?.op?.kind).toBe("move_to");
+  if (next?.op?.kind !== "move_to") throw Error();
+  expect(
+    Math.hypot(
+      next.op.position.x - first.op.position.x,
+      next.op.position.z - first.op.position.z,
+    ),
+  ).toBeGreaterThan(3);
   const rejected = open().provision(view, (p) => p.x > 15);
   expect(rejected?.expectedBlock).not.toBe("grass_block");
 });
@@ -1250,3 +1251,50 @@ it.each([
     else expect(plan).toBeUndefined();
   },
 );
+
+it("keeps the 41st local action available, still checking danger before dispatch", async () => {
+  const { open, stock } = fixture(),
+    room = open();
+  const current = () => true;
+  for (let id = 1; id <= 41; id++) {
+    const v = {
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id,
+              distance: 1,
+              position: { ...origin, x: 1, dimension: "overworld" },
+              droppedItem: { name: "coal", count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const plan = room.provision(v, () => false);
+    expect(plan?.op).toMatchObject({ kind: "collect_item", entityId: id });
+    if (!plan) throw Error();
+    await room.supply(
+      plan,
+      async () => {
+        stock.coal = id;
+        return view;
+      },
+      current,
+    );
+  }
+  expect(stock.coal).toBe(41);
+  stock.shield = 1;
+  const danger = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: { entities: [{ distance: 3, health: 10 }] },
+    },
+  } as unknown as PlayerBodyObservation;
+  expect(room.provision(danger, () => false)).toBeUndefined();
+  expect(room.upkeep?.reason).toContain("敵");
+  expect(room.provision(view, () => false)?.op?.kind).toBe("equip");
+});
