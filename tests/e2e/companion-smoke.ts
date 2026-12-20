@@ -1,4 +1,5 @@
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
+import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import "../../src/runtime/node-version.js";
 
 import {
@@ -94,6 +95,7 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  pursuit?: PursuitEvidence;
   patrol?: PatrolEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
@@ -292,6 +294,7 @@ async function runScenario(
         scenario === "homestead" ||
         scenario === "chest-release" ||
         scenario === "night-rest" ||
+        scenario === "pursuit-home" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -347,6 +350,7 @@ async function executeSmoke(
         "daily",
         "chest-release",
         "night-rest",
+        "pursuit-home",
         "patrol",
         "doors",
         "homestead",
@@ -654,6 +658,7 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "pursuit-home" ||
     scenario === "patrol" ||
     scenario === "night-rest"
   ) {
@@ -718,6 +723,29 @@ async function executeSmoke(
           runtime,
           clearAt,
           state.evidence.nightRest,
+        );
+        return;
+      }
+      if (scenario === "pursuit-home") {
+        state.evidence.pursuit = {
+          enemyAdvanced: false,
+          escapeMoves: 0,
+          escapeHomeDistance: null,
+          peakDistance: 0,
+          atHome: false,
+          returnedMs: null,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await pursuitHome(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.pursuit,
+          beginRecording,
         );
         return;
       }
