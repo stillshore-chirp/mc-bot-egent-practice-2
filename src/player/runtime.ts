@@ -4238,6 +4238,7 @@ export class CompanionRuntime {
           evidenceSource,
           activeOperation.preActionObservation,
         ),
+        result,
       );
       if (operation.kind === "collect_item")
         this.#notePickupRisk(updated.lastOutcome);
@@ -4458,7 +4459,7 @@ export class CompanionRuntime {
       }
       let updated: CompanionSnapshot;
       try {
-        updated = this.#store.recordOutcome(outcome);
+        updated = this.#store.recordOutcome(outcome, result);
         this.#notePickupRisk(outcome);
         trace = this.#recorder?.result(
           operation.kind,

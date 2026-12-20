@@ -1,3 +1,5 @@
+import type { inferenceResults } from "../evaluation/schema.js";
+import type { InferenceSink } from "../evaluation/play.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import { activitySchema, type Work } from "./fieldwork.js";
 import type { BudgetStatus, InferenceBudget } from "./inference-budget.js";
@@ -147,6 +149,7 @@ export interface CompanionDecisionInput {
 }
 
 export interface CompanionAgentOptions {
+  readonly evaluation?: InferenceSink | undefined;
   readonly recorder?: Recorder | undefined;
   readonly budget?: InferenceBudget;
   readonly client: CompanionResponsesClient;
@@ -284,7 +287,17 @@ export class CompanionAgent {
       },
       signal ? recorder.id(signal) : undefined,
     );
-    const finish = (label: string, data: unknown) => {
+    const finish = (
+      label: (typeof inferenceResults)[number],
+      data: unknown,
+    ) => {
+      this.options.evaluation?.(
+        mode,
+        label,
+        started,
+        usage,
+        consult ? 4096 : chat ? 2048 : 1200,
+      );
       const id = recorder?.event(
         "LLM",
         mode + " " + label,

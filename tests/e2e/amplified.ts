@@ -104,6 +104,12 @@ const natural: Crossing[] = [
     end: { x: 30.5, y: 114, z: -131.5 },
   },
 ];
+export function courseNames(s: string) {
+  return [
+    ...(s === "amp-all" || s === "amp-natural" ? natural : []),
+    ...select(s),
+  ].map((c) => c.name);
+}
 export async function runAmplified(
   s: string,
   r: LocalRcon,
@@ -112,6 +118,7 @@ export async function runAmplified(
   port: number,
   rows: Traversal[],
   bridge: boolean,
+  onLeg?: (trip: Traversal) => void,
 ) {
   for (const key of ["loss", "damage"])
     await r.command(`scoreboard players set ${player} ${key} 0`);
@@ -180,6 +187,7 @@ export async function runAmplified(
         if ((await body.observe()).self.inventory.length !== 0)
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         row.legs.push(leg);
+        onLeg?.(row);
         progress(JSON.stringify(row));
         if (leg.failure === "harm") throw new SmokeError("JOURNEY_INCOMPLETE");
         if (!leg.success) break;

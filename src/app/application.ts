@@ -5,6 +5,7 @@ export type ExpeditionFactory = (
   bot: Bot,
   allowed: (p: Point) => boolean,
 ) => Expedition;
+import { playRecording } from "../evaluation/play.js";
 import { Recorder } from "../dashboard/recorder.js";
 import { ControlRoom } from "../control/room.js";
 import { mkdirSync } from "node:fs";
@@ -75,6 +76,7 @@ class PlayerCompanionApplication implements CompanionApplication {
     private readonly store: CompanionStore,
     private readonly dashboard: DashboardHttpServer | undefined,
     private readonly logger: Logger,
+    private readonly recording: ReturnType<typeof playRecording>,
     private readonly expedition?: () => Expedition,
   ) {}
 
@@ -132,6 +134,9 @@ class PlayerCompanionApplication implements CompanionApplication {
       await capture(() => this.connection.shutdown(reason));
       await capture(() => this.dashboard?.close());
       await capture(() => this.store.close());
+      await capture(() =>
+        this.recording?.finish(!errors.length && reason !== "startup_failed"),
+      );
 
       const firstError = errors[0];
       if (firstError !== undefined) throw firstError;
@@ -150,7 +155,19 @@ export function createApplication(
     mkdirSync(dirname(config.databasePath), { recursive: true });
   }
 
+  const recording = playRecording({
+    game: config.minecraft.version,
+    model: config.openai.model,
+    effort: config.openai.reasoningEffort,
+    settings: {
+      limits: config.openai.limits,
+      memoryLimit: config.memoryContextLimit,
+      control: config.dashboard.controlEnabled,
+    },
+    promptVersion: "companion-v1",
+  });
   const store = CompanionStore.open(config.databasePath, {
+    evaluation: recording?.outcome,
     ownerUsername: config.ownerUsername,
   });
   const minecraft = new MineflayerClient(
@@ -189,6 +206,7 @@ export function createApplication(
       ])
     : undefined;
   const agent = new CompanionAgent({
+    evaluation: recording?.inference,
     recorder,
     budget: store.inferenceBudget(config.openai.limits),
     client: new OpenAI({ apiKey: config.openai.apiKey }),
@@ -258,6 +276,7 @@ export function createApplication(
     store,
     dashboard,
     logger,
+    recording,
     expedition
       ? () => {
           if (!room) throw Error("Expedition requires control room policy");

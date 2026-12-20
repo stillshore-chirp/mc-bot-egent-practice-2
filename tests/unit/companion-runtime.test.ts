@@ -7707,7 +7707,14 @@ describe("CompanionRuntime", () => {
   });
 
   it("lets owner stop and ordinary authenticated owner input supersede a damage reflex", async () => {
-    const stopped = freshStore();
+    const evaluation = vi.fn();
+    const stopped = {
+      store: CompanionStore.open(":memory:", {
+        evaluation,
+        ownerUsername: "Builder",
+      }),
+    };
+    stores.push(stopped.store);
     const stoppedBody = new FakeBody(stopped.store);
     const stoppedAgent = new FakeAgent([emptyDecision()]);
     const stoppedRuntime = createRuntime(
@@ -7725,6 +7732,7 @@ describe("CompanionRuntime", () => {
       confidence: "unknown",
     });
     expect(stoppedBody.executed).toHaveLength(0);
+    expect(evaluation).not.toHaveBeenCalled();
     expect(stoppedAgent.inputs).toHaveLength(1);
 
     const { store } = freshStore();
