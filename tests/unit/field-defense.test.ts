@@ -77,6 +77,36 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it.each([-1, 1])(
+    "keeps a wounded runner out of the spawn enclosure during pursuit (%i)",
+    (side) => {
+      const v = view([], 7);
+      const goal = { x: 0.5, z: 0.5 };
+      const threat = { x: 0.5 + side * 23, z: 0.5 };
+      Object.assign(v.self.position, { x: 0.5 + side * 16, z: 0.5 });
+      const choice = (spawn: boolean) => {
+        const op = escapeRoute(
+          v,
+          floor,
+          [threat],
+          allowed,
+          [],
+          goal,
+          undefined,
+          undefined,
+          spawn,
+        );
+        if (op?.kind !== "move_to") throw Error("Missing retreat");
+        expect(
+          Math.hypot(op.position.x - threat.x, op.position.z - threat.z),
+        ).toBeGreaterThanOrEqual(9);
+        return Math.hypot(op.position.x - goal.x, op.position.z - goal.z);
+      };
+      expect(choice(true)).toBeGreaterThan(14);
+      expect(choice(false)).toBeLessThan(12);
+    },
+  );
+
   it("retains a single usable corridor after dying on the same bearing", () => {
     const passage = (p: { x: number; z: number }) => p.z === 0 && p.x >= 0;
     const move = escapeRoute(

@@ -179,6 +179,7 @@ export function escapeRoute(
   home?: { x: number; z: number },
   fatal?: { x: number; z: number },
   preserveClearance?: (gap: number) => void,
+  spawnPursuit = false,
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -221,6 +222,10 @@ export function escapeRoute(
   // Only an observed shooter already present in the caller's threat set
   // can favour cover. Unknown cells do not prove a wall.
   const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
+  // A wounded runner must not lead a melee pursuit through the shelter.
+  // Keep room to turn until contact breaks, then ordinary work takes over.
+  const buffer =
+    spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16 ? 16 : 0;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
   const exit = (x: number, y: number, z: number): PlayerOperation => ({
@@ -313,13 +318,14 @@ export function escapeRoute(
           home &&
           // An arc around a pursuer can briefly increase the distance
           // home. A retreat that always widens both gaps cannot turn back.
-          distance > 6 &&
+          distance > Math.max(6, buffer - 3) &&
           gap >= Math.max(9, start - 1) &&
           closest >= minimumGap &&
           risk <= 0.6
         ) {
           const gain =
-            distance - Math.hypot(home.x - x - 0.5, home.z - z - 0.5);
+            Math.abs(distance - buffer) -
+            Math.abs(Math.hypot(home.x - x - 0.5, home.z - z - 0.5) - buffer);
           const screened =
             shooters.length > 0 &&
             shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
