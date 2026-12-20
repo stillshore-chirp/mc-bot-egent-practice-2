@@ -104,6 +104,15 @@ export class ControlRoom {
   private provisioner = new Provisioner();
   private supplying?:
     { title: string; phase: string; trace?: SupplyTrace } | undefined;
+  get upkeep() {
+    const a = this.provisioner.assessment;
+    return a &&
+      !this.supplying &&
+      !this.idle &&
+      a.dimension === this.world.context().dimension
+      ? a
+      : undefined;
+  }
   get dailyTask() {
     return this.supplying;
   }

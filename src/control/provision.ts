@@ -9,7 +9,7 @@ import {
   torchReaches,
   type LightWork,
 } from "./lighting.js";
-import { Prospect, shelterLeg, type Walk } from "./prospect.js";
+import { Prospect, surfaceRoutes, shelterLeg, type Walk } from "./prospect.js";
 import {
   canPatch,
   keepsExit,
@@ -107,6 +107,7 @@ type Action = (
   visitField?: boolean;
   timber?: Point;
   reopen?: boolean;
+  bank?: Point;
 };
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
@@ -139,6 +140,14 @@ function shortages(c: Context, v: View) {
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
   private after = 0;
+  private blockedBanks: { p: Point; dimension: string; until: number }[] = [];
+  assessment?: {
+    at: number;
+    dimension: string;
+    needs: string[];
+    reason: string;
+  };
+
   private timberTrip:
     | { home: Point; dimension: string; returning: boolean; limit: number }
     | undefined;
@@ -179,9 +188,35 @@ export class Provisioner {
     stores: Stores,
     unsafe: Unsafe,
   ): Action | undefined {
+    if (!this.due) return;
+    delete this.assessment;
     const now = Date.now();
+    const pause = (reason: string, delay = 5000) => {
+      const needs: string[] = [];
+      const repairs = s.repairs.filter(
+        (r) => r.dimension === c.dimension,
+      ).length;
+      if (repairs) needs.push("修繕候補 " + String(repairs));
+      const missing = shortages(c, v);
+      if (missing.some((n) => n.items === food)) needs.push("食料");
+      if (
+        missing.some((n) =>
+          /_(helmet|leggings|boots|chestplate)$/u.test(n.items[0] ?? ""),
+        )
+      )
+        needs.push("防具");
+      if (missing.some((n) => n.items[0] === "torch")) needs.push("松明");
+      if (
+        missing.some((n) =>
+          /_(pickaxe|sword|shovel|axe|hoe)$/u.test(n.items[0] ?? ""),
+        )
+      )
+        needs.push("道具・武器");
+      this.assessment = { at: now, dimension: c.dimension, needs, reason };
+      this.after = now + delay;
+      return undefined;
+    };
     if (
-      !this.due ||
       s.mode !== "auto" ||
       v.window ||
       v.dimension !== c.dimension ||
@@ -190,12 +225,15 @@ export class Provisioner {
       v.self.inLava ||
       v.self.onFire ||
       v.self.suffocating ||
-      v.self.mountedEntityId != null ||
+      v.self.mountedEntityId != null
+    )
+      return;
+    if (
       v.perception.nearbyHostiles?.entities.some(
         (e) => e.distance < 12 && e.health !== 0,
       )
     )
-      return;
+      return pause("敵が近くにいるため安全を再確認", 0);
     for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
     if (v.self.inWater) {
       // Shallow water does not trigger emergency surfacing. Move to the
@@ -264,11 +302,9 @@ export class Provisioner {
       }
       return;
     }
-    this.after = now + 20000;
-    if (this.steps >= 40) {
-      this.steps = 0;
-      return;
-    }
+    // Rotate work priorities without suspending every other job at the boundary.
+    if (this.steps >= 40) this.steps = 0;
+    this.blockedBanks = this.blockedBanks.filter((b) => b.until > now);
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
     const overworld = ["overworld", "minecraft:overworld"].includes(
       c.dimension,
@@ -469,8 +505,7 @@ export class Provisioner {
         if (eligible(home)) return home;
       }
       const head = beds[0]?.head;
-      // Rain rules out a new prospecting trip, but we are already
-      // exposed. Keep checking short routes to cover in ordinary rain.
+      // Prefer short routes to cover when already exposed in ordinary rain.
       if (
         !head ||
         (this.beds.get(key(head)) ?? 0) > now ||
@@ -699,7 +734,6 @@ export class Provisioner {
       now >= this.lightCheck &&
       (free.torch ?? 0) > 4
     ) {
-      this.lightCheck = now + 4000;
       const step = lightStep(
         s,
         w,
@@ -710,6 +744,7 @@ export class Provisioner {
         local || !!s.repairs.length || !!s.smelting,
       );
       if (step) return choose(step, "拠点の安全確保", "湧き潰し");
+      this.lightCheck = now + 4000;
     }
     const surplus = Object.entries(stoneReserve).some(
       ([name, n]) => (free[name] ?? 0) > n,
@@ -749,28 +784,48 @@ export class Provisioner {
         } else if (p && !s.locks.includes("craft")) extend = p;
       }
     }
+    const unavailable: string[] = [];
     const bank = (distance: number) => {
       const base = s.landmarks?.home ?? s.landmarks?.bed;
       if (!base || s.locks.includes("dig")) return;
-      const banks = soilBanks(
-        w,
-        base,
-        c.position,
-        (p) =>
-          reservedSite(s, c.dimension, p) ||
-          s.repairs.some((other) => range(p, other.position) < 4),
-      );
-      for (const p of banks) {
-        if (range(c.position, p) > distance) break;
-        if (unsafe(p) || !w.safeApproach?.(p, "supply")) continue;
-        const op = { kind: "dig", position: p } as const;
-        const phase = "段丘の縁で補修用の土を採取";
-        const step = {
-          ...approach(c, p, op, phase),
-          expectedBlock: w.block(p) ?? "",
-        };
-        if (eligible({ op, phase }) && eligible(step)) return step;
+      const restricted = (p: Point) =>
+        reservedSite(s, c.dimension, p) || unsafe(p);
+      const blocked = (p: Point) =>
+        restricted(p) ||
+        s.repairs.some(
+          (other) =>
+            other.dimension === c.dimension && range(p, other.position) < 4,
+        ) ||
+        this.blockedBanks.some(
+          (b) => b.dimension === c.dimension && range(p, b.p) < 4,
+        );
+      const reachable = surfaceRoutes(w, c.position, restricted);
+      for (const outer of distance > 26 ? [false, true] : [false]) {
+        const banks = soilBanks(w, base, c.position, blocked, outer);
+        for (const p of banks) {
+          if (range(c.position, p) > distance) break;
+          if (unsafe(p) || !w.safeApproach?.(p, "supply")) continue;
+          const op = { kind: "dig", position: p } as const;
+          const phase = "段丘の縁で補修用の土を採取";
+          const eye = offset(c.position, 0, v.self.eyeHeight, 0);
+          const inReach = range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5;
+          const nearby = range(c.position, p) <= 4;
+          const sight =
+            !nearby || (inReach && w.visibleFloor?.(offset(p)) !== false);
+          if (!sight) continue;
+          const step = {
+            ...approach(c, p, op, phase),
+            expectedBlock: w.block(p) ?? "",
+          };
+          if (
+            eligible({ op, phase }) &&
+            eligible(step) &&
+            (!outer || reachable(offset(p)))
+          )
+            return { ...step, bank: p };
+        }
       }
+      if (distance > 26) unavailable.push("補修用の土の採取先なし");
     };
     // A full yard may be replenished faster than we can clear it. In each
     // existing 40-action work cycle reserve the middle 20 decisions for
@@ -920,8 +975,21 @@ export class Provisioner {
             pending ? "松明の材料" : "必需品の準備",
           );
       }
-      this.after = Math.min(wait, now + 3000);
-      return;
+      // Use the remaining interval only for nearby, visible supplies.
+      // A 45-second pickup must not delay the next furnace or crop check.
+      if (upkeep && wait - now > 50000) {
+        for (const { items } of needs) {
+          const pickup = drop(items, true);
+          if (eligible(pickup))
+            return choose(pickup, "待ち時間を活用", "近くの不足品を回収");
+        }
+      }
+      return pause(
+        s.smelting?.check === wait
+          ? "製錬中 ・ 近くでできる作業なし"
+          : "生育中 ・ 近くでできる作業なし",
+        Math.min(wait - now, 3000),
+      );
     }
     const ample = food.some((item) => free[item]) || c.food >= 17;
     if (!local && ample) {
@@ -951,7 +1019,7 @@ export class Provisioner {
       !(expanding && !hoes.some((h) => free[h]))
     ) {
       this.steps = 0;
-      return;
+      return pause("手持ちの補充は不要 ・ 周囲を再確認");
     }
     stores.refresh(s, w, c, unsafe);
     if (surplus && !s.locks.includes("open_window")) {
@@ -1283,6 +1351,8 @@ export class Provisioner {
           const step = bank(40);
           if (step) return choose(step, "拠点の修繕", "土を用意");
         }
+        if (!planned.size)
+          unavailable.push("補修箇所の足場・経路・手持ちを再確認");
       }
     };
     // A quarry visible from the iron face can disappear behind the lip
@@ -1419,7 +1489,8 @@ export class Provisioner {
       const back = retreat();
       if (back) return back;
     }
-    if (!needs.length) return;
+    if (!needs.length)
+      return pause(unavailable[0] ?? "現地で着手できる作業なし");
     if (
       needs.some((n) => n.items[0] === "torch") &&
       (total("charcoal") || total("coal"))
@@ -1803,6 +1874,18 @@ export class Provisioner {
       if (ready) return ready;
     }
     this.steps = 0;
+    return pause(
+      w.thunderstorm?.()
+        ? "雷雨のため屋外作業を保留"
+        : evening
+          ? "夜間のため外出を保留"
+          : weakened
+            ? "体力の回復を優先"
+            : (unavailable[0] ??
+              (this.failures.size
+                ? "失敗した操作を除いて再探索"
+                : "安全に着手できる作業が見つからず再探索")),
+    );
   }
   async run(
     a: Action,
@@ -1820,6 +1903,7 @@ export class Provisioner {
     )
       return;
     this.steps++;
+    if ("lighting" in a) this.lightCheck = Date.now() + 4000;
     if (a.visitField) this.fieldCheck = Date.now() + 180000;
     if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
@@ -2024,6 +2108,12 @@ export class Provisioner {
       }
     }
     if (!ok) {
+      if (a.bank)
+        this.blockedBanks.push({
+          p: a.bank,
+          dimension: before.dimension,
+          until: Date.now() + 60000,
+        });
       this.failures.set(JSON.stringify(op), Date.now() + 60000);
       this.after = Date.now() + 500;
     }

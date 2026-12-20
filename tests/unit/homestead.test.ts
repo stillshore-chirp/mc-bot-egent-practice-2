@@ -1,3 +1,4 @@
+import { surfaceRoutes } from "../../src/control/prospect.js";
 import { EventEmitter } from "node:events";
 import minecraftData from "minecraft-data";
 import type { Bot } from "mineflayer";
@@ -22,7 +23,7 @@ const floor = offset(origin, 2, -1);
 const wall = offset(floor);
 const view = {
   dimension: "overworld",
-  self: { equipment: {}, inventory: [] },
+  self: { equipment: {}, inventory: [], eyeHeight: 1.62 },
   perception: { entities: [], blocks: [], placementCandidates: [] },
 } as unknown as PlayerBodyObservation;
 const visible = (p: Point) =>
@@ -780,7 +781,7 @@ it.each(["torch", "iron_boots", "none", "ongoing", "blast"])(
       { consult: vi.fn(), status: vi.fn() },
     );
     const performed: string[] = [];
-    for (let i = 0; i < (supply === "ongoing" ? 33 : 16); i++) {
+    for (let i = 0; i < (supply === "ongoing" ? 43 : 16); i++) {
       const action = room.provision(view, () => false);
       if (!action) throw Error("unexpected wait");
       await room.supply(
@@ -812,6 +813,7 @@ it.each(["torch", "iron_boots", "none", "ongoing", "blast"])(
         Array.from({ length: 20 }, () => "torch"),
       );
       expect(performed[32]).toBe("dirt");
+      expect(performed[40]).toBe("dirt");
     } else if (supply === "torch" || supply === "iron_boots") {
       expect(performed).toContain(supply);
       expect(performed.slice(performed.indexOf(supply) + 1)).toContain("dirt");
@@ -1086,5 +1088,165 @@ it.each([
       kind: "place",
       position: bottom,
     });
+  },
+);
+
+it("rechecks shortage work without waiting for inference after a fruitless pass", () => {
+  vi.useFakeTimers();
+  const { open, stock, c } = fixture();
+  c.rain = true;
+  const room = open();
+  expect(room.provision(view, () => false)).toBeUndefined();
+  stock.shield = 1;
+  vi.advanceTimersByTime(5000);
+  expect(room.provision(view, () => false)?.op).toMatchObject({
+    kind: "equip",
+    item: "shield",
+  });
+});
+
+it("can fetch soil beyond an exhausted inner ring and switch to another bank after failure", async () => {
+  const { state, store, put, stock, open, c } = fixture();
+  c.rain = true;
+  delete stock.dirt;
+  state.repairs.push({
+    evidence: "yard",
+    item: "dirt",
+    dimension: c.dimension,
+    position: floor,
+    at: Date.now(),
+  });
+  for (let x = -3; x <= 36; x++)
+    for (let z = -4; z <= 4; z++) {
+      if (x !== floor.x || z !== 0)
+        put(offset(origin, x, -1, z), "grass_block");
+      if (x >= 30) put(offset(origin, x, 0, z), "grass_block");
+    }
+  store.writeRoom(state);
+  const room = open();
+  const first = room.provision(view, () => false);
+  expect(first?.op?.kind).toBe("move_to");
+  if (!first || first.op?.kind !== "move_to") throw Error();
+  expect(first.op.position.x).toBeGreaterThan(28);
+  vi.useFakeTimers();
+  await room.supply(
+    first,
+    async () => null,
+    () => true,
+  );
+  vi.advanceTimersByTime(5000);
+  const next = room.provision(view, () => false);
+  if (next?.op?.kind === "move_to")
+    expect(
+      Math.hypot(
+        next.op.position.x - first.op.position.x,
+        next.op.position.z - first.op.position.z,
+      ),
+    ).toBeGreaterThan(3);
+  const rejected = open().provision(view, (p) => p.x > 15);
+  expect(rejected?.expectedBlock).not.toBe("grass_block");
+});
+
+it("uses only short, dry survey legs in ordinary rain and stays put in thunder", () => {
+  const { w, c, open, put, stock } = fixture();
+  c.rain = true;
+  Object.assign(stock, {
+    bread: 4,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+    torch: 10,
+  });
+  for (let x = -24; x <= 24; x++)
+    for (let z = -24; z <= 24; z++)
+      put(offset(origin, x, -1, z), "grass_block");
+  const step = open().provision(view, () => false);
+  expect(step).toHaveProperty("survey");
+  if (step?.op?.kind !== "move_to") throw Error();
+  expect(Math.hypot(step.op.position.x, step.op.position.z)).toBeLessThan(21);
+  Object.assign(w, { thunderstorm: () => true });
+  expect(open().provision(view, () => false)).toBeUndefined();
+});
+
+it("routes from a brick floor through an offset wooden door but never through a closed barrier", () => {
+  const { w, put } = fixture();
+  for (let x = 0; x <= 7; x++)
+    for (let z = 0; z < 3; z++) {
+      put(offset(origin, x, -1, z), x === 3 ? "iron_block" : "stone_bricks");
+      if (x === 3)
+        for (const y of [0, 1])
+          put(offset(origin, x, y, z), z === 2 ? "oak_door" : "glass");
+    }
+  const end = offset(origin, 7, 0);
+  const route = (reject = (p: Point) => p.x < 0) =>
+    surfaceRoutes(w, origin, reject)(end);
+  expect(route()).toBe(true);
+  expect(route((p) => p.x === 3 && p.z === 2)).toBe(false);
+  for (const obstacle of ["iron_door", "water", "lava", "unknown"]) {
+    put(offset(origin, 3, 0, 2), obstacle);
+    expect(route()).toBe(false);
+  }
+});
+
+it("avoids a nearby blind dig and rechecks visibility when the soil can be reached", () => {
+  const { w, stock, c, store, state, put, open } = fixture();
+  delete stock.dirt;
+  state.repairs.push({
+    evidence: "yard",
+    item: "dirt",
+    dimension: c.dimension,
+    position: floor,
+    at: Date.now(),
+  });
+  for (let x = 11; x <= 13; x++)
+    for (let z = -1; z <= 1; z++) {
+      put(offset(origin, x, -1, z), "dirt");
+      if (x >= 12) put(offset(origin, x, 0, z), "grass_block");
+    }
+  c.position = offset(origin, 10, 0);
+  store.writeRoom(state);
+  let visible = false;
+  Object.assign(w, { visibleFloor: () => visible });
+  expect(open().provision(view, () => false)?.op?.kind).not.toBe("dig");
+  visible = true;
+  expect(open().provision(view, () => false)?.op?.kind).toBe("dig");
+});
+
+it.each([
+  [60000, false, true],
+  [8000, false, false],
+  [60000, true, false],
+] as const)(
+  "fits safe local pickup before smelting (%i, danger %s)",
+  (remaining, danger, expected) => {
+    const { open, state, store, put, c } = fixture();
+    put(origin, "furnace");
+    state.smelting = {
+      dimension: c.dimension,
+      ore: "raw_iron",
+      count: 3,
+      check: Date.now() + remaining,
+      position: origin,
+    };
+    store.writeRoom(state);
+    const visibleDrop = {
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 91,
+              distance: 2,
+              position: { ...origin, x: 2, dimension: c.dimension },
+              droppedItem: { name: "iron_pickaxe", count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const plan = open().provision(visibleDrop, () => danger);
+    if (expected)
+      expect(plan?.op).toMatchObject({ kind: "collect_item", entityId: 91 });
+    else expect(plan).toBeUndefined();
   },
 );

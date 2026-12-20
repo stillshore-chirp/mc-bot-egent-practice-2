@@ -184,12 +184,16 @@ export function soilBanks(
   home: Point,
   from: Point,
   blocked: (p: Point) => boolean,
+  outer = false,
 ) {
   const choices: Point[] = [];
-  for (let x = -24; x <= 24; x++)
-    for (let z = -24; z <= 24; z++) {
+  const radius = outer ? 38 : 24;
+  for (let x = -radius; x <= radius; x++)
+    for (let z = -radius; z <= radius; z++) {
       const d = Math.hypot(x, z);
-      if (d < 10 || d > 26) continue;
+      if (outer ? d <= 26 || d > radius : d < 10 || d > 26) continue;
+      if (outer && Math.hypot(home.x + x - from.x, home.z + z - from.z) > 40)
+        continue;
       for (let y = -6; y <= 3; y++) {
         const p = offset(home, x, y, z);
         const b = w.block(p);
