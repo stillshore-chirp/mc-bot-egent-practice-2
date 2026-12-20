@@ -1571,6 +1571,50 @@ describe("player body", () => {
       vi.useRealTimers();
     }
   });
+  it.each(["dirt", "water", "air"])(
+    "only nudges toward the gap below a trunk with dry support (%s)",
+    async (floor) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        const { bot } = fake;
+        bot.entity.position = new Vec3(0.52, 64, -4.33);
+        bot.entity.onGround = true;
+        addHomeBlock(fake, "grass_block", new Vec3(0, 63, -5));
+        addHomeBlock(fake, floor, new Vec3(0, 63, -6));
+        addHomeBlock(fake, "birch_log", new Vec3(0, 65, -6));
+        const item = addItemEntity(bot, 2, new Vec3(0.19, 64, -5.88), {
+          name: "birch_log",
+          count: 1,
+        });
+        await bot.lookAt(item.position);
+        vi.spyOn(bot.pathfinder, "goto").mockResolvedValue(undefined);
+        const control = vi
+          .spyOn(bot, "setControlState")
+          .mockImplementation((key, down) => {
+            if (down && key === "forward") {
+              emitItemPickup(fake, item);
+              removeItemEntity(bot, item.id);
+            }
+          });
+        const body = new MineflayerPlayerBody(() => bot);
+        const pending = body.execute({ kind: "collect_item", entityId: 2 });
+        await vi.advanceTimersByTimeAsync(6000);
+        const result = await pending;
+        if (floor === "dirt") {
+          expect(result.itemCollectionOutcome).toBe("collected");
+          expect(control).toHaveBeenCalledWith("forward", true);
+          expect(control).toHaveBeenCalledWith("forward", false);
+        } else {
+          expect(control).not.toHaveBeenCalledWith(expect.anything(), true);
+          expect(result.itemCollectionOutcome).toBe("pickup_out_of_range");
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("returns a bounded out-of-range result when a nearby goal is reached without pickup", async () => {
     vi.useFakeTimers();
     try {

@@ -124,3 +124,48 @@ export async function timberTrial(
     await delay(600);
   }
 }
+
+// Reproduce the fractional positions of an item resting against the far
+// edge of the stump. Ordinary pickup must work without breaking the trunk.
+export async function edgeTrial(
+  s: Survey,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  try {
+    await r.command("setblock -18 71 -19 birch_log");
+    await r.command("tp " + bot + " -17.48 70 -17.33 180 35");
+    await r.command(
+      'summon item -17.81 70 -18.88 {Item:{id:"minecraft:birch_log",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    );
+    await delay(750);
+    const target = (
+      await body.observe()
+    ).perception.nearbyDroppedItems?.entities.find(
+      (d) => d.droppedItem?.name === "birch_log",
+    );
+    if (!target || target.distance < 1.4 || s.context().stock.birch_log)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const result = await body.execute({
+      kind: "collect_item",
+      entityId: target.id,
+    });
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      process.stdout.write("stump " + result.status + "\n");
+    if (
+      result.status !== "successful" ||
+      (await readInventoryCount(r, bot, "birch_log", "#edge", "fixture")) !==
+        1 ||
+      s.block({ x: -18, y: 71, z: -19 }) !== "birch_log"
+    )
+      throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+    return true;
+  } finally {
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("setblock -18 71 -19 air");
+    await r.command("kill @e[type=item,x=-20,y=69,z=-21,dx=5,dy=4,dz=5]");
+    await delay(500);
+  }
+}

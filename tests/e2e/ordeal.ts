@@ -1,4 +1,4 @@
-import { timberTrial } from "./timber-trial.js";
+import { timberTrial, edgeTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
   repairEscape: boolean;
+  stumpPickup: boolean;
   dryTimber: boolean;
   escapeTurn: boolean;
   stored: number;
@@ -500,6 +501,7 @@ export async function verifyOrdeal(
   publish: (s: OrdealResult) => void,
 ) {
   const dryTimber = await timberTrial(client.survey, body, r, bot);
+  const stumpPickup = await edgeTrial(client.survey, body, r, bot);
   const repairEscape = await hollowTrial(client, body, r, bot, owner);
   const stored = await storageTrial(client, body, r, bot, owner, create);
   const escapeTurn = await chaseTrial(client, body, r, bot, owner, create);
@@ -520,6 +522,7 @@ export async function verifyOrdeal(
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   const stats: OrdealResult = {
+    stumpPickup,
     repairEscape,
     dryTimber,
     escapeTurn,

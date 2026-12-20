@@ -14,6 +14,7 @@ it("requires actual server readback for this behavior implementation", () => {
   expect(() => verifyProof(data, "other")).toThrow();
   for (const edit of [
     { repairEscape: false },
+    { stumpPickup: false },
     { dryTimber: false },
     { escapeTurn: false },
     { stored: 0 },

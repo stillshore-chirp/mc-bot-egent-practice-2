@@ -1147,6 +1147,35 @@ function waitTicks(ticks: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// A log can drop under the next segment of the trunk. A path into that
+// one-block-high gap cannot finish. Approach the edge of the current
+// supported cell once, with the trunk itself acting as the stop.
+function trunkEdge(bot: Bot, target: BodyBlockCoordinates) {
+  const feet = bot.entity.position;
+  const here = feet.floored();
+  const next = new Vec3(target.x, target.y, target.z).floored();
+  const dx = next.x - here.x,
+    dz = next.z - here.z;
+  if (
+    !bot.entity.onGround ||
+    Math.abs(feet.y - target.y) > 0.1 ||
+    next.y !== here.y ||
+    Math.abs(dx) + Math.abs(dz) !== 1 ||
+    !bot.blockAt(next.offset(0, 1, 0))?.name.endsWith("_log") ||
+    ![here, next].every(
+      (q) =>
+        bot.blockAt(q)?.name === "air" &&
+        /^(?:grass_block|dirt|podzol|coarse_dirt|rooted_dirt|stone)$/u.test(
+          bot.blockAt(q.offset(0, -1, 0))?.name ?? "",
+        ),
+    )
+  )
+    return;
+  const side = dx ? feet.z - here.z : feet.x - here.x;
+  if (side < 0.3 || side > 0.7) return;
+  return feet.offset(dx, 0, dz);
+}
+
 function controlsTowardHorizontalTarget(
   bot: Bot,
   target: { readonly x: number; readonly y: number; readonly z: number },
@@ -3218,7 +3247,8 @@ export class MineflayerPlayerBody implements PlayerBody {
           return;
         bot.setControlState(control, true);
         attempted = true;
-        active.moveRelativeLeadInputAttempted = true;
+        if (active.operation.kind === "move_relative")
+          active.moveRelativeLeadInputAttempted = true;
       }
       if (!attempted) return;
 
@@ -4069,6 +4099,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     let pathTargetKey: string | undefined;
     let settledTargetKey: string | undefined;
     let exactPickup = false;
+    let triedEdge = false;
     let settledTargetSince: number | undefined;
     let pathFailurePromise: Promise<never> | undefined;
     let rejectPathFailure: ((error: ItemCollectionError) => void) | undefined;
@@ -4282,6 +4313,26 @@ export class MineflayerPlayerBody implements PlayerBody {
           ) {
             await waitForItemCollectionPoll(signal);
             continue;
+          }
+          const edge =
+            !triedEdge &&
+            !active.checks?.securePassage &&
+            trunkEdge(bot, targetPosition);
+          if (edge) {
+            triedEdge = true;
+            await bot.lookAt(edge.offset(0, 0.35, 0), true);
+            throwIfAborted(signal);
+            if (pickupObserved()) break;
+            const current = bot.entities[entityId];
+            if (
+              current &&
+              blockKey(current.position) === targetKey &&
+              trunkEdge(bot, current.position)
+            ) {
+              await this.tryMoveRelativeLeadInput(bot, edge, signal, active);
+              settledTargetSince = Date.now();
+              continue;
+            }
           }
           // A neighbouring block can still leave a resting drop outside the
           // pickup box. Tighten the goal once, without assuming arrival is pickup.
