@@ -57,11 +57,29 @@ def apply_review(folder, ledger, changes, reviews):
         merged["records"] = previous.get("records", []) + merged["records"]
         if previous:
             merged["priorSources"] = previous.get("priorSources", []) + [previous["sourceHash"]]
+            prior_docs = previous.get("priorDocuments", []) + previous["documents"]
+            archived = sorted(set(prior_docs) - set(change["documents"]))
+            if archived:
+                merged["priorDocuments"] = archived
         by_pr[merged["pr"]] = merged
     cutoff = max(by_pr)
     return {**ledger, "total": len(by_pr), "cutoff": cutoff,
             "end": json.loads((folder / f"{cutoff}.json").read_text())["createdAt"],
             "pulls": [by_pr[n] for n in sorted(by_pr)]}
+
+
+def reviewed_bytes(candidate):
+    # Large stdin pipes can return EAGAIN to synchronous reads on macOS.
+    checked = subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e",
+        "import {currentRecords} from './scripts/evaluation-history.ts';"
+        "import {format} from 'prettier';"
+        "import {text} from 'node:stream/consumers';"
+        "const {book}=currentRecords(JSON.parse(await text(process.stdin)));"
+        "process.stdout.write(await format(JSON.stringify(book),{parser:'json'}))"],
+        input=json.dumps(candidate).encode(), capture_output=True, check=True)
+    if json.loads(checked.stdout) != candidate:
+        raise ValueError("incomplete output")
+    return checked.stdout
 
 
 def main():
@@ -80,16 +98,11 @@ def main():
         if reconcile(folder, candidate):
             raise ValueError("partial update")
         # Validate before replacing. No raw GitHub output is copied to the tree.
-        checked = subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e",
-            "import {currentRecords} from './scripts/evaluation-history.ts';"
-            "import {format} from 'prettier';import {readFileSync} from 'node:fs';"
-            "const {book}=currentRecords(JSON.parse(readFileSync(0,'utf8')));"
-            "process.stdout.write(await format(JSON.stringify(book),{parser:'json'}))"],
-            input=json.dumps(candidate).encode(), capture_output=True, check=True)
+        content = reviewed_bytes(candidate)
         dest = Path("evaluation/history/ledger.json")
         tmp = dest.with_suffix(".tmp")
         with tmp.open("xb") as f:
-            f.write(checked.stdout)
+            f.write(content)
         tmp.replace(dest)
         print("updated", len(changes))
         return

@@ -8,8 +8,11 @@
     {
       "pr": 2,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/2",
-      "sourceHash": "feb59ff7c80afc5d950523fe03ffeb0526d403396526a94a71a78120092ad6a9",
-      "references": 28,
+      "sourceHash": "9f492ff3c789a75491ba880cbe307312d535fd5584ecd70629542548b8475bec",
+      "priorSources": [
+        "feb59ff7c80afc5d950523fe03ffeb0526d403396526a94a71a78120092ad6a9"
+      ],
+      "references": 65,
       "documents": [],
       "decision": "excluded",
       "reason": "開発運用または文書の変更・製品測定なし",
@@ -33,10 +36,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/5"
           ],
-          "values": {
-            "gained_items": [1],
-            "held_items": [1]
-          }
+          "values": { "gained_items": [1], "held_items": [1] }
         }
       ]
     },
@@ -88,17 +88,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/15"
           ],
-          "values": {
-            "seconds": [0.25]
-          }
+          "values": { "seconds": [0.25] }
         }
       ]
     },
     {
       "pr": 17,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17",
-      "sourceHash": "7d25e6351ed3a327517eac0c2c69da0a6638a280f5a37e0cd7d39687f5fe8a75",
-      "references": 23,
+      "sourceHash": "f27aee22a2e1dd253dd0cfe924346140f899a3d84b158ff0dd452d776b36db15",
+      "priorSources": [
+        "7d25e6351ed3a327517eac0c2c69da0a6638a280f5a37e0cd7d39687f5fe8a75"
+      ],
+      "references": 47,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -112,17 +113,54 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
+        },
+        {
+          "key": "17.denied",
+          "environment": "isolated",
+          "section": "拒否対象より先の採取可能な木を発見",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17#discussion_r4064381070"
+          ],
+          "values": { "denied_count": [70] }
+        },
+        {
+          "key": "17.protection",
+          "environment": "isolated",
+          "section": "保護された原木と他材が残存・別接続で確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17#discussion_r4064381635"
+          ],
+          "values": { "verified": [1] }
+        },
+        {
+          "key": "17.roots",
+          "environment": "isolated",
+          "section": "マングローブの根の接触条件別に許可と拒否を確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/17#discussion_r4064577381"
+          ],
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 18,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/18",
-      "sourceHash": "ab6d66999bb3222300d6ab3c4577356929518ee291c64b6d26ddcdf921fb835a",
-      "references": 10,
+      "sourceHash": "fa9c2f638448f14e82d22b0af65db957d62ef1301ccf12977baae9cc97e35aa6",
+      "priorSources": [
+        "ab6d66999bb3222300d6ab3c4577356929518ee291c64b6d26ddcdf921fb835a"
+      ],
+      "references": 18,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -163,17 +201,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/28"
           ],
-          "values": {
-            "healthy_count": [4, 4]
-          }
+          "values": { "healthy_count": [4, 4] }
         }
       ]
     },
     {
       "pr": 31,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31",
-      "sourceHash": "4486ec7c5c351d56f098f8a28cae64ca196c172957698d2839e461b3730c496b",
-      "references": 54,
+      "sourceHash": "5eb3d3da074aced6bb3877eb1ef665b9712b1a4fd8be9610c3d6f1b49a9dacb6",
+      "priorSources": [
+        "4486ec7c5c351d56f098f8a28cae64ca196c172957698d2839e461b3730c496b"
+      ],
+      "references": 185,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -187,18 +226,84 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31"
           ],
-          "values": {
-            "stopped_count": [2],
-            "seconds": [0.02]
-          }
+          "values": { "stopped_count": [2], "seconds": [0.02] }
+        },
+        {
+          "key": "31.following",
+          "environment": "isolated",
+          "section": "追従中の停止応答・概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4069546328"
+          ],
+          "values": { "reply_ms": [93] }
+        },
+        {
+          "key": "31.combined",
+          "environment": "isolated",
+          "section": "停止と後続依頼・帰還先未登録・停止応答の概数",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4069713881"
+          ],
+          "values": { "reply_ms": [30] }
+        },
+        {
+          "key": "31.base",
+          "environment": "isolated",
+          "section": "拠点登録・サーバー側の照合不足",
+          "revision": null,
+          "status": "unmet",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4070866942"
+          ],
+          "values": { "registered_flag": [0] }
+        },
+        {
+          "key": "31.ordering",
+          "environment": "isolated",
+          "section": "停止の後に観測と説明・割り込み取消の確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4069443923",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4069852810",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4070287582",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4070664757",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4070665136"
+          ],
+          "values": { "verified": [1] }
+        },
+        {
+          "key": "31.explanation",
+          "environment": "isolated",
+          "section": "説明要求による新規作業は発生せず",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4069546032",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4069714128",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/31#discussion_r4069852184"
+          ],
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 32,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/32",
-      "sourceHash": "6ded3087c269fac1c02153bd69513f112f4ad566c7c6c8e37d722453a60ed33d",
-      "references": 12,
+      "sourceHash": "8c4ae2781dfcc7f91f5b52239bd62c6990ff6f6b3d2c0b75e41ee14a344ae128",
+      "priorSources": [
+        "6ded3087c269fac1c02153bd69513f112f4ad566c7c6c8e37d722453a60ed33d"
+      ],
+      "references": 20,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -207,8 +312,11 @@
     {
       "pr": 34,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/34",
-      "sourceHash": "341518f04a9e863f72fb88906d1f510902350d6ae2259cf5e3495eca34f0783d",
-      "references": 23,
+      "sourceHash": "dd2748e756f1b81e7b7c4c47cc97b479a8522b343236ca361540a04e65ce2f8a",
+      "priorSources": [
+        "341518f04a9e863f72fb88906d1f510902350d6ae2259cf5e3495eca34f0783d"
+      ],
+      "references": 49,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -217,8 +325,11 @@
     {
       "pr": 36,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/36",
-      "sourceHash": "a50ae70c371715ada14c26172fc59255afa27d1e8c7d99457073fc75bcf8a748",
-      "references": 6,
+      "sourceHash": "473483657f3a6c4bd508ed25fbba1bd6cb4fe503389e77ebb0c008afffe22e8c",
+      "priorSources": [
+        "a50ae70c371715ada14c26172fc59255afa27d1e8c7d99457073fc75bcf8a748"
+      ],
+      "references": 9,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -227,8 +338,11 @@
     {
       "pr": 37,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/37",
-      "sourceHash": "0b712389374279d035aa81cd0645ff58ad959e6ffcf7715ce00682fc26238e0f",
-      "references": 8,
+      "sourceHash": "929965c20eac784ef40ac35355b4d9ca6d1c47fa3b1be5d8c1fd3f81ff79e8f6",
+      "priorSources": [
+        "0b712389374279d035aa81cd0645ff58ad959e6ffcf7715ce00682fc26238e0f"
+      ],
+      "references": 25,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -237,8 +351,11 @@
     {
       "pr": 38,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/38",
-      "sourceHash": "02ce3579dab846b65d3b5806d4803e013be37d4870d2c7cb5f1bf061ccc73593",
-      "references": 21,
+      "sourceHash": "dbe7dbc3bd2bec2b5aba0b0247578a0852d94b9031f45adb99c7f6768515a0c1",
+      "priorSources": [
+        "02ce3579dab846b65d3b5806d4803e013be37d4870d2c7cb5f1bf061ccc73593"
+      ],
+      "references": 53,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -252,17 +369,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/38"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 39,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39",
-      "sourceHash": "4442d71e6f215dffc500c750b449114a358fa097dd7381e7c354a8ef6d703e5e",
-      "references": 9,
+      "sourceHash": "191a57cb11a4f766c7a2b25838600f5638a649728d3c63f086d9e29e29ea9489",
+      "priorSources": [
+        "4442d71e6f215dffc500c750b449114a358fa097dd7381e7c354a8ef6d703e5e"
+      ],
+      "references": 23,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -276,8 +394,46 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39"
           ],
+          "values": { "verified": [1] }
+        },
+        {
+          "key": "39.restart",
+          "environment": "isolated",
+          "section": "再起動後も旧状態への復帰なし",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39#discussion_r4068442911"
+          ],
+          "values": { "verified": [1] }
+        },
+        {
+          "key": "39.smelt",
+          "environment": "isolated",
+          "section": "精錬後の所持差分",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39#discussion_r4068619887"
+          ],
+          "values": { "gain_items": [1] }
+        },
+        {
+          "key": "39.sticks",
+          "environment": "isolated",
+          "section": "棒の要求と製作単位・実出力を確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/39#discussion_r4068621164"
+          ],
           "values": {
-            "verified": [1]
+            "request_items": [2],
+            "craft_count": [1],
+            "output_items": [4]
           }
         }
       ]
@@ -300,17 +456,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/40"
           ],
-          "values": {
-            "replies_count": [4, 4]
-          }
+          "values": { "replies_count": [4, 4] }
         }
       ]
     },
     {
       "pr": 42,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/42",
-      "sourceHash": "b13a9a98c254b305e2380fe02bd7759768186d72dae6bea99f0969416f1e005c",
-      "references": 8,
+      "sourceHash": "831cc0b08707f49c1a6cd460e2c5e6367e3f162c6662d4aec6b9fa0842fbead6",
+      "priorSources": [
+        "b13a9a98c254b305e2380fe02bd7759768186d72dae6bea99f0969416f1e005c"
+      ],
+      "references": 24,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -324,17 +481,31 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/42"
           ],
-          "values": {
-            "equipped_count": [2]
-          }
+          "values": { "equipped_count": [2] }
+        },
+        {
+          "key": "42.retreat",
+          "environment": "isolated",
+          "section": "退避の指示から退避を確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/42",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/42#discussion_r4072568947",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/42#discussion_r4072569329"
+          ],
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 44,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/44",
-      "sourceHash": "1e73b96fe2dec5e99e8c228a3ebcbf41f6298f3858a6dc51725cc4e9ea496389",
-      "references": 10,
+      "sourceHash": "59585995be872a854371e4f87643983d59fdf5c46609e9c34bdf7821e1eb2066",
+      "priorSources": [
+        "1e73b96fe2dec5e99e8c228a3ebcbf41f6298f3858a6dc51725cc4e9ea496389"
+      ],
+      "references": 20,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -350,18 +521,18 @@
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/44#issuecomment-5780085559",
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/44#issuecomment-5780274547"
           ],
-          "values": {
-            "turns_count": [3],
-            "verified": [1]
-          }
+          "values": { "turns_count": [3], "verified": [1] }
         }
       ]
     },
     {
       "pr": 45,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45",
-      "sourceHash": "61ce0ad5a76f41c44ddbb4c20118dcb32315c00a903172243c9417d8474db1da",
-      "references": 8,
+      "sourceHash": "573cbdef5932ed1af32188d0ac76046f81252e9f282c0d810ecdbc8703e4df4c",
+      "priorSources": [
+        "61ce0ad5a76f41c44ddbb4c20118dcb32315c00a903172243c9417d8474db1da"
+      ],
+      "references": 20,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -381,6 +552,31 @@
             "copper_items": [1],
             "coal_items": [2]
           }
+        },
+        {
+          "key": "45.batch",
+          "environment": "isolated",
+          "section": "鉄の一括精錬で所持数の増加を確認",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45#discussion_r4078305717"
+          ],
+          "values": { "requested_items": [6] }
+        },
+        {
+          "key": "45.interrupt",
+          "environment": "isolated",
+          "section": "精錬停止・残材回収・炉が空のまま別依頼を完了",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45#discussion_r4078428233",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/45#discussion_r4078505441"
+          ],
+          "values": { "requested_items": [6] }
         }
       ]
     },
@@ -397,8 +593,11 @@
     {
       "pr": 47,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/47",
-      "sourceHash": "0228e5f4357cfe59789b5184632b43ca7c002e5802ccf4af035a1afa3bb9e3f5",
-      "references": 4,
+      "sourceHash": "3e1f0042247b37ddfce519bedcca588c3083937c96d1c91b302e01ae9415a49e",
+      "priorSources": [
+        "0228e5f4357cfe59789b5184632b43ca7c002e5802ccf4af035a1afa3bb9e3f5"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -455,18 +654,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/48"
           ],
-          "values": {
-            "turns_count": [4],
-            "new_tasks_count": [0]
-          }
+          "values": { "turns_count": [4], "new_tasks_count": [0] }
         }
       ]
     },
     {
       "pr": 49,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/49",
-      "sourceHash": "ad85494d883c11874ecec18449838602804fff6b3691792eaeb6e31f7e2ab45c",
-      "references": 4,
+      "sourceHash": "7555f20ab14a12ec0110ac76210a76de16d07dba7b5475859c335a7a027d0223",
+      "priorSources": [
+        "ad85494d883c11874ecec18449838602804fff6b3691792eaeb6e31f7e2ab45c"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -480,18 +679,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/49"
           ],
-          "values": {
-            "surfaced_flag": [1],
-            "escaped_flag": [0]
-          }
+          "values": { "surfaced_flag": [1], "escaped_flag": [0] }
         }
       ]
     },
     {
       "pr": 51,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/51",
-      "sourceHash": "14ba238f275bf9480ec54a1f15fb80928211be4902a9a53759ce7d83cb0fcadc",
-      "references": 4,
+      "sourceHash": "0f92f009ba593973313eb068a47890286d934faedb3070e546e3a37ed97de1e6",
+      "priorSources": [
+        "14ba238f275bf9480ec54a1f15fb80928211be4902a9a53759ce7d83cb0fcadc"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -505,18 +704,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/51"
           ],
-          "values": {
-            "logs_items": [1],
-            "planks_items": [4]
-          }
+          "values": { "logs_items": [1], "planks_items": [4] }
         }
       ]
     },
     {
       "pr": 52,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/52",
-      "sourceHash": "84aff2b2417d9e8f101bb72e8d0e5d39565ca64b1b0d1e01cdeac8a76ee1ab35",
-      "references": 4,
+      "sourceHash": "d008894d0f3ffdee16a7c22993597fe20b0919114081fa09298525f91d02397b",
+      "priorSources": [
+        "84aff2b2417d9e8f101bb72e8d0e5d39565ca64b1b0d1e01cdeac8a76ee1ab35"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -530,9 +729,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/52"
           ],
-          "values": {
-            "notifications_count": [1]
-          }
+          "values": { "notifications_count": [1] }
         }
       ]
     },
@@ -549,8 +746,11 @@
     {
       "pr": 55,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/55",
-      "sourceHash": "7a2cb74713921c9cec84c6a24190155deab46555d7b442ba19ed65fefa5e7d01",
-      "references": 4,
+      "sourceHash": "bffcf8a4e90323d8fbe88d1408db60382e2905c9670266fec4b6d892d9042c99",
+      "priorSources": [
+        "7a2cb74713921c9cec84c6a24190155deab46555d7b442ba19ed65fefa5e7d01"
+      ],
+      "references": 12,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -564,17 +764,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/55"
           ],
-          "values": {
-            "repeated_requests_count": [0]
-          }
+          "values": { "repeated_requests_count": [0] }
         }
       ]
     },
     {
       "pr": 56,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/56",
-      "sourceHash": "e57239ee0c6ec1b7042fded611cb3c247b1ffb0d64fa3dd14d493cd379456c4f",
-      "references": 4,
+      "sourceHash": "fd135b3c564702b924101f9fc1c65edf2caf350e06c4716af3abc2c6f72e3f80",
+      "priorSources": [
+        "e57239ee0c6ec1b7042fded611cb3c247b1ffb0d64fa3dd14d493cd379456c4f"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -588,10 +789,20 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/56"
           ],
-          "values": {
-            "air_points": [20],
-            "health_hp": [20]
-          }
+          "values": { "air_points": [20], "health_hp": [20] }
+        },
+        {
+          "key": "56.recheck",
+          "environment": "isolated",
+          "section": "到達と到達不能の再試験・反復数不明",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/56",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/56#discussion_r4080691190",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/56#discussion_r4080691494"
+          ],
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -613,17 +824,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/57"
           ],
-          "values": {
-            "replies_count": [1]
-          }
+          "values": { "replies_count": [1] }
         }
       ]
     },
     {
       "pr": 58,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/58",
-      "sourceHash": "288fba86aaca7ee1e4aa68b8f2a0712a4e7b946cc08f6a062eeec66c71c1c0e2",
-      "references": 4,
+      "sourceHash": "82680c65f535e2706e571dfd1cd3848dc75b871495bb9e0378537ccb5bcd08ad",
+      "priorSources": [
+        "288fba86aaca7ee1e4aa68b8f2a0712a4e7b946cc08f6a062eeec66c71c1c0e2"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -637,18 +849,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/58"
           ],
-          "values": {
-            "cases_count": [3, 3],
-            "replies_per_case_count": [1]
-          }
+          "values": { "cases_count": [3, 3], "replies_per_case_count": [1] }
         }
       ]
     },
     {
       "pr": 59,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/59",
-      "sourceHash": "7617521a1a97eef663d73ee9ce30acbdc8489eb01b6ef00e7e1ef6402821fdfa",
-      "references": 4,
+      "sourceHash": "5ac3883cf123e221e80f50fabf1f3a2ccd2fe5333ffd15cb48459ab76d26afed",
+      "priorSources": [
+        "7617521a1a97eef663d73ee9ce30acbdc8489eb01b6ef00e7e1ef6402821fdfa"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "excluded",
       "reason": "開発運用または文書の変更・製品測定なし",
@@ -657,8 +869,11 @@
     {
       "pr": 60,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/60",
-      "sourceHash": "40afa98a08ade2d525ad47dca02ef353a5ba5d48176afb3d5fb4b55a68e73800",
-      "references": 4,
+      "sourceHash": "b96bf1c97aabe3c317cba017e53b4fd533404208a5003b95c804bbdee6998c53",
+      "priorSources": [
+        "40afa98a08ade2d525ad47dca02ef353a5ba5d48176afb3d5fb4b55a68e73800"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -672,17 +887,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/60"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 61,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/61",
-      "sourceHash": "cbd76b45b31b17bbd15f991911fe5a108354dceaf71f92a6d9c738d21d3185ad",
-      "references": 4,
+      "sourceHash": "e32ed7eeedef701725e01cbf19c4c63653a1f3bca9c441a154fd99f6ae2c36ac",
+      "priorSources": [
+        "cbd76b45b31b17bbd15f991911fe5a108354dceaf71f92a6d9c738d21d3185ad"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -696,18 +912,30 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/61"
           ],
-          "values": {
-            "paused_count": [5],
-            "placed_count": [23, 23]
-          }
+          "values": { "paused_count": [5], "placed_count": [23, 23] }
+        },
+        {
+          "key": "61.noarea",
+          "environment": "isolated",
+          "section": "設置領域の未設定時に停止",
+          "revision": null,
+          "status": "complete",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/61",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/61#discussion_r4082619171"
+          ],
+          "values": { "placed_count": [0] }
         }
       ]
     },
     {
       "pr": 62,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/62",
-      "sourceHash": "7e7f1dc85e26190baa91a2e1cbbb6cef972ca54fbd09978c85ff7075d6b213c8",
-      "references": 4,
+      "sourceHash": "7701ab963509486e7bc8f0c7941c53ac4395190abdb3183d0857e8cab7b9ec69",
+      "priorSources": [
+        "7e7f1dc85e26190baa91a2e1cbbb6cef972ca54fbd09978c85ff7075d6b213c8"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -721,17 +949,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/62"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 64,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/64",
-      "sourceHash": "b857b1cd63465e8aaf10ff44a0c265af45a60b8e0e9bf0fdb76252a189485eef",
-      "references": 6,
+      "sourceHash": "f2fa6395c3cdc2c335da5b107dc2995a81511a3c54479ab21060d73cbbab41c6",
+      "priorSources": [
+        "b857b1cd63465e8aaf10ff44a0c265af45a60b8e0e9bf0fdb76252a189485eef"
+      ],
+      "references": 14,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -745,17 +974,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/64"
           ],
-          "values": {
-            "died_flag": [1]
-          }
+          "values": { "died_flag": [1] }
         }
       ]
     },
     {
       "pr": 68,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/68",
-      "sourceHash": "e5ff752c97f7c770ed4d442ff6436cdd2c82863a3d0e07d31b4031edaa48fe24",
-      "references": 4,
+      "sourceHash": "d051d17d1c6ab2a5c323e560ceaa3438b8d4f7308f471bb8723f913820ea679c",
+      "priorSources": [
+        "e5ff752c97f7c770ed4d442ff6436cdd2c82863a3d0e07d31b4031edaa48fe24"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -769,17 +999,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/68"
           ],
-          "values": {
-            "equipped_items": [2]
-          }
+          "values": { "equipped_items": [2] }
         }
       ]
     },
     {
       "pr": 70,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/70",
-      "sourceHash": "21e780e592cf8c596e5c070fa75c3a799ad2ec48b9f6d2f50fe31026a417688e",
-      "references": 4,
+      "sourceHash": "cb8c4f55fd8a32d772ee3cf680ca51ecf74d96d2ca50eeb3eb5e28cc85cdb44b",
+      "priorSources": [
+        "21e780e592cf8c596e5c070fa75c3a799ad2ec48b9f6d2f50fe31026a417688e"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -793,17 +1024,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/70"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 73,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/73",
-      "sourceHash": "62f1a6ce0b33f51655e122c4231d59aadcb5cda016509e13c1afb65eb271455e",
-      "references": 4,
+      "sourceHash": "76d86825e8913951a47c09a4adfd64f77ee12190aec452c14e0c8cc44a2310d7",
+      "priorSources": [
+        "62f1a6ce0b33f51655e122c4231d59aadcb5cda016509e13c1afb65eb271455e"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -828,8 +1060,11 @@
     {
       "pr": 81,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/81",
-      "sourceHash": "410a263e9fe6c3c73e4b4235cf76b65db4bf95ed2b5cea95dbb5b4ac427d0359",
-      "references": 4,
+      "sourceHash": "454aa08733085ee56ecf40308900b31b50849eaf6d71a7b87d1dca5f8caa51e4",
+      "priorSources": [
+        "410a263e9fe6c3c73e4b4235cf76b65db4bf95ed2b5cea95dbb5b4ac427d0359"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -843,9 +1078,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/81"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -867,17 +1100,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/82"
           ],
-          "values": {
-            "stalled_minutes": [13]
-          }
+          "values": { "stalled_minutes": [13] }
         }
       ]
     },
     {
       "pr": 84,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/84",
-      "sourceHash": "1c604d3253a0496df809e6807b5d9238fb1cfb3ecb66d5aec5c24e6b5eb19480",
-      "references": 4,
+      "sourceHash": "ff5b5ec1e1e3069d7713aa689afb08416b7eb4a1082febf02e94bfd4edeb8bb0",
+      "priorSources": [
+        "1c604d3253a0496df809e6807b5d9238fb1cfb3ecb66d5aec5c24e6b5eb19480"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -886,8 +1120,11 @@
     {
       "pr": 86,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/86",
-      "sourceHash": "bcf686757e77f21639aaa9d219b4493f265bd3df3b4da788245398c1f6371b4c",
-      "references": 4,
+      "sourceHash": "cdf5ebecc98be47e6530b133d1ad40354b07956545e661312f266f5ce875d3f9",
+      "priorSources": [
+        "bcf686757e77f21639aaa9d219b4493f265bd3df3b4da788245398c1f6371b4c"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -901,18 +1138,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/86"
           ],
-          "values": {
-            "reported_calls_count": [0],
-            "pending_count": [1]
-          }
+          "values": { "reported_calls_count": [0], "pending_count": [1] }
         }
       ]
     },
     {
       "pr": 88,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/88",
-      "sourceHash": "e8d3d7f6d47df84b8da233146cb0eba585e78c1edb2e2e08a8619d0f8c47e7e0",
-      "references": 4,
+      "sourceHash": "8581a0d8904f10b1e66ba87fc5140b28207dfee065635ec465f0784ac8850bd1",
+      "priorSources": [
+        "e8d3d7f6d47df84b8da233146cb0eba585e78c1edb2e2e08a8619d0f8c47e7e0"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -926,17 +1163,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/88"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
     {
       "pr": 89,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/89",
-      "sourceHash": "e1fb320f80aa94ab48f551c06244502842e339a59e7b50715acae2d8ec405eda",
-      "references": 4,
+      "sourceHash": "741893db5b03bcdb09c78a73a1147f1c805ec51c3a7c2b3fbb6dad2912c753af",
+      "priorSources": [
+        "e1fb320f80aa94ab48f551c06244502842e339a59e7b50715acae2d8ec405eda"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -980,9 +1218,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/89"
           ],
-          "values": {
-            "reported_calls_count": [0]
-          }
+          "values": { "reported_calls_count": [0] }
         }
       ]
     },
@@ -1027,8 +1263,11 @@
     {
       "pr": 95,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/95",
-      "sourceHash": "7c5288b4fd3164771e49fc7741f9bdd656b76e25ba368b6db4db304f694036d0",
-      "references": 4,
+      "sourceHash": "aefb8ec516b45c1fa02ebfa73c032c73d50d652368f660050968a04bb28f03b2",
+      "priorSources": [
+        "7c5288b4fd3164771e49fc7741f9bdd656b76e25ba368b6db4db304f694036d0"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -1037,8 +1276,11 @@
     {
       "pr": 97,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/97",
-      "sourceHash": "09cb27cee3726626d5bd018eed64fb4a4bc985be792f1dd4a06a9ec8aa8f8e2a",
-      "references": 4,
+      "sourceHash": "7383e84dc92d1597992fbe38d0dccbea5499266b9e437643874bc147bbdbb2a9",
+      "priorSources": [
+        "09cb27cee3726626d5bd018eed64fb4a4bc985be792f1dd4a06a9ec8aa8f8e2a"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "excluded",
       "reason": "既存測定の再掲または観戦例・独立試行として算入しない",
@@ -1062,18 +1304,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/98"
           ],
-          "values": {
-            "runs_count": [2],
-            "calls_count": [0]
-          }
+          "values": { "runs_count": [2], "calls_count": [0] }
         }
       ]
     },
     {
       "pr": 99,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/99",
-      "sourceHash": "67066e37bb86a1b28347b1f0f1a85b8f6e7b5ee4cb7e83896ceecb8a76edc8e3",
-      "references": 4,
+      "sourceHash": "29fd71ad9add15ed4518b3b8579affb26b2ac3f3c2545e905a882218ac8aff9b",
+      "priorSources": [
+        "67066e37bb86a1b28347b1f0f1a85b8f6e7b5ee4cb7e83896ceecb8a76edc8e3"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "excluded",
       "reason": "開発運用または文書の変更・製品測定なし",
@@ -1092,8 +1334,11 @@
     {
       "pr": 101,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/101",
-      "sourceHash": "a3cadf0c5db1be0da318f09c1d2c423d40a9173aff178f2b349f1623d0bccaa0",
-      "references": 4,
+      "sourceHash": "13e23fbbb78e0e66d1962598228f35133c10e3a752d6c753a94af7dc230a7132",
+      "priorSources": [
+        "a3cadf0c5db1be0da318f09c1d2c423d40a9173aff178f2b349f1623d0bccaa0"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1107,17 +1352,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/101"
           ],
-          "values": {
-            "reported_calls_count": [0]
-          }
+          "values": { "reported_calls_count": [0] }
         }
       ]
     },
     {
       "pr": 102,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/102",
-      "sourceHash": "53bcd34c6cda01fcff07edaa678ab9ce5e3fd188f83e0f1f6186feaea02df372",
-      "references": 4,
+      "sourceHash": "d194919ebcb5110e858f4fbc3ad39f33c1b127d080fdcfc6318308bb3a9401a2",
+      "priorSources": [
+        "53bcd34c6cda01fcff07edaa678ab9ce5e3fd188f83e0f1f6186feaea02df372"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -1126,9 +1372,14 @@
     {
       "pr": 103,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/103",
-      "sourceHash": "8d76d7bb13d89dbd1db36dffe983916343829a65c9b1ac21584b2e0e27070ad0",
-      "references": 4,
-      "documents": [],
+      "sourceHash": "c738566f6557fd4da103850d3924185f5043e578228e74dac383c08c23cf7cff",
+      "priorSources": [
+        "8d76d7bb13d89dbd1db36dffe983916343829a65c9b1ac21584b2e0e27070ad0"
+      ],
+      "references": 7,
+      "documents": [
+        "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/blob/b2d6d4b39af9f8e79ed46b70f2ffcf31cf4f86b2/docs/ai-player-e2e.md"
+      ],
       "decision": "excluded",
       "reason": "既存測定の再掲または観戦例・独立試行として算入しない",
       "records": []
@@ -1136,8 +1387,11 @@
     {
       "pr": 104,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/104",
-      "sourceHash": "897d18250accd015873645da7549dc5675bce9701d38d96cd36e738491f01183",
-      "references": 4,
+      "sourceHash": "ef1fdc45cef28c573a5a220706591fb594f180698ba450b4da6a8a67f4cfbf64",
+      "priorSources": [
+        "897d18250accd015873645da7549dc5675bce9701d38d96cd36e738491f01183"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1151,17 +1405,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/104"
           ],
-          "values": {
-            "verified": [0]
-          }
+          "values": { "verified": [0] }
         }
       ]
     },
     {
       "pr": 105,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/105",
-      "sourceHash": "1cbdc250e0f14232f16fbe9afe1dd4100c708a8dff643befd0daa6139d8ac8f5",
-      "references": 4,
+      "sourceHash": "15fef18706724a417a9311c08378b73289b3ef18f33e66f724fe5e975904d503",
+      "priorSources": [
+        "1cbdc250e0f14232f16fbe9afe1dd4100c708a8dff643befd0daa6139d8ac8f5"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "excluded",
       "reason": "仕様・回帰検査のみで独立した測定結果を特定できず",
@@ -1170,8 +1425,11 @@
     {
       "pr": 106,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/106",
-      "sourceHash": "e27cc9679becb337708ccdf9fa5242c5546c225c9674189648598a255dcfaeb5",
-      "references": 4,
+      "sourceHash": "839a662e9a6426f7a50a88a9a2c3f4114afa908a3d6749e658cea371eec2ea9c",
+      "priorSources": [
+        "e27cc9679becb337708ccdf9fa5242c5546c225c9674189648598a255dcfaeb5"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1185,9 +1443,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/106"
           ],
-          "values": {
-            "reported_calls_count": [0]
-          }
+          "values": { "reported_calls_count": [0] }
         },
         {
           "key": "106.reuse",
@@ -1198,10 +1454,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/106"
           ],
-          "values": {
-            "reported_calls_count": [14],
-            "known_tokens": [137640]
-          }
+          "values": { "reported_calls_count": [14], "known_tokens": [137640] }
         },
         {
           "key": "106.suite",
@@ -1263,8 +1516,11 @@
     {
       "pr": 109,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/109",
-      "sourceHash": "907397838c77fe27a355a5a948aa2459ddc743fd3ccc18a6e838e3b78e554ab6",
-      "references": 4,
+      "sourceHash": "850031f235d9886b6848b0059c6768a771179bce9906cc2f81a3f1ac60e41794",
+      "priorSources": [
+        "907397838c77fe27a355a5a948aa2459ddc743fd3ccc18a6e838e3b78e554ab6"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1278,17 +1534,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/109"
           ],
-          "values": {
-            "verified": [0]
-          }
+          "values": { "verified": [0] }
         }
       ]
     },
     {
       "pr": 110,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/110",
-      "sourceHash": "a04e2c0f436552effc477cf233bca42675740093aa67eab77de41db3b4d4c7be",
-      "references": 4,
+      "sourceHash": "6db3dbeffdde1555562338d4e66f5919415fd1bbb823059bd471fafde64bf3ba",
+      "priorSources": [
+        "a04e2c0f436552effc477cf233bca42675740093aa67eab77de41db3b4d4c7be"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1302,10 +1559,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/110"
           ],
-          "values": {
-            "incomplete_count": [2, 2],
-            "reported_calls_count": [0]
-          }
+          "values": { "incomplete_count": [2, 2], "reported_calls_count": [0] }
         }
       ]
     },
@@ -1341,8 +1595,11 @@
     {
       "pr": 112,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/112",
-      "sourceHash": "f2d7c2f5a5693b1a7591ca7219c534219e034ba77abe0ac1e50d70d74a1a4e73",
-      "references": 4,
+      "sourceHash": "92f57085962783bb6aec2d2dd2e5f567d0d11c946c08f1378c64dbed569c5f9a",
+      "priorSources": [
+        "f2d7c2f5a5693b1a7591ca7219c534219e034ba77abe0ac1e50d70d74a1a4e73"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1356,10 +1613,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/112"
           ],
-          "values": {
-            "incomplete_count": [2, 2],
-            "reported_calls_count": [0]
-          }
+          "values": { "incomplete_count": [2, 2], "reported_calls_count": [0] }
         }
       ]
     },
@@ -1381,18 +1635,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/113"
           ],
-          "values": {
-            "duration_ms": [8890],
-            "quiet_seconds": [8]
-          }
+          "values": { "duration_ms": [8890], "quiet_seconds": [8] }
         }
       ]
     },
     {
       "pr": 114,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/114",
-      "sourceHash": "3e69d7b8c9bb63e8e86c2574bf82bbbe96c54a5526913c85cfa737c540207a51",
-      "references": 4,
+      "sourceHash": "add553f06302b4f35e9e6a1a3f19bbc3fadf888ac8ff9791ed3bebac2d4047c5",
+      "priorSources": [
+        "3e69d7b8c9bb63e8e86c2574bf82bbbe96c54a5526913c85cfa737c540207a51"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1418,8 +1672,11 @@
     {
       "pr": 115,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/115",
-      "sourceHash": "18e2947a92786907c71772ddba5f13e3824a1e5496746b3b1c79fae7931f1b9c",
-      "references": 4,
+      "sourceHash": "cbcb985a791f71915e01f7b3d0ea626de2164406f9575e329b62b75e54601cfc",
+      "priorSources": [
+        "18e2947a92786907c71772ddba5f13e3824a1e5496746b3b1c79fae7931f1b9c"
+      ],
+      "references": 8,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1433,18 +1690,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/115"
           ],
-          "values": {
-            "reported_calls_count": [29],
-            "known_tokens": [304770]
-          }
+          "values": { "reported_calls_count": [29], "known_tokens": [304770] }
         }
       ]
     },
     {
       "pr": 116,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/116",
-      "sourceHash": "323fc4609881155d6eebb841203227df30e967c6ee359a86123d9ad0e34eda55",
-      "references": 4,
+      "sourceHash": "0ea0599f0bfdc277257658c7adf1bedbd45e711cbc814e1712126847a86152b3",
+      "priorSources": [
+        "323fc4609881155d6eebb841203227df30e967c6ee359a86123d9ad0e34eda55"
+      ],
+      "references": 10,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1458,18 +1715,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/116"
           ],
-          "values": {
-            "before_items": [1],
-            "after_items": [0]
-          }
+          "values": { "before_items": [1], "after_items": [0] }
         }
       ]
     },
     {
       "pr": 117,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/117",
-      "sourceHash": "ebb864169b46fa2d4d3c9d36861fbd019f5151e876b3122e529afd37e3e1de2d",
-      "references": 4,
+      "sourceHash": "97b44b3eb00149a9caa0471f230cd8f51218dc479ce0fdf5d2f3fbacef177d94",
+      "priorSources": [
+        "ebb864169b46fa2d4d3c9d36861fbd019f5151e876b3122e529afd37e3e1de2d"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1483,18 +1740,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/117"
           ],
-          "values": {
-            "calls_count": [11],
-            "known_tokens": [108148]
-          }
+          "values": { "calls_count": [11], "known_tokens": [108148] }
         }
       ]
     },
     {
       "pr": 118,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/118",
-      "sourceHash": "47b1ad87e647c3ae0511b27e10fe4a87d1a3816ae2373b45a3b513d5fcdc7a9a",
-      "references": 4,
+      "sourceHash": "0761eb882d926d424c6406998349ab5e9a3de3f6c149d768bf6a561dc8b6e7ae",
+      "priorSources": [
+        "47b1ad87e647c3ae0511b27e10fe4a87d1a3816ae2373b45a3b513d5fcdc7a9a"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1520,8 +1777,11 @@
     {
       "pr": 119,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/119",
-      "sourceHash": "0d6602c1ee039cbeca45d728117cbb44b1550681a999531dcf6e996388803920",
-      "references": 4,
+      "sourceHash": "0eeecb9ce84aeccf98edb474a99cf8b585b0ac44cefe3b4e00795093643482d9",
+      "priorSources": [
+        "0d6602c1ee039cbeca45d728117cbb44b1550681a999531dcf6e996388803920"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1535,18 +1795,18 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/119"
           ],
-          "values": {
-            "gain_items": [1],
-            "drops_items": [0]
-          }
+          "values": { "gain_items": [1], "drops_items": [0] }
         }
       ]
     },
     {
       "pr": 120,
       "url": "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/120",
-      "sourceHash": "658f46202fb0792f0d080a91afefff74076e69357ba2e5c381bee9f8ffb08f08",
-      "references": 4,
+      "sourceHash": "b220132471f2f0e4940f0087be0460d169cb8eaf5170ebae74d5cd93f52eb5c3",
+      "priorSources": [
+        "658f46202fb0792f0d080a91afefff74076e69357ba2e5c381bee9f8ffb08f08"
+      ],
+      "references": 6,
       "documents": [],
       "decision": "included",
       "reason": "条件と結果を照合・未記載の試行と測定版は補完しない",
@@ -1582,6 +1842,18 @@
             "calls_count": [42],
             "known_tokens": [436953]
           }
+        },
+        {
+          "key": "120.baseline",
+          "environment": "isolated",
+          "section": "修正前・開始時点を再構成できず旧判定を撤回",
+          "revision": null,
+          "status": "unknown",
+          "sources": [
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/120",
+            "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/120#discussion_r4133802682"
+          ],
+          "values": { "baseline_flag": [0] }
         }
       ]
     },
@@ -1623,9 +1895,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/127"
           ],
-          "values": {
-            "files_count": [238]
-          }
+          "values": { "files_count": [238] }
         }
       ]
     },
@@ -1657,10 +1927,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/131"
           ],
-          "values": {
-            "duration_seconds": [294],
-            "hits_count": [21]
-          }
+          "values": { "duration_seconds": [294], "hits_count": [21] }
         }
       ]
     },
@@ -1682,9 +1949,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/132"
           ],
-          "values": {
-            "checks_count": [1]
-          }
+          "values": { "checks_count": [1] }
         }
       ]
     },
@@ -1706,9 +1971,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/133"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -1925,10 +2188,8 @@
             "after_chars": [88994],
             "final_state_flag": [1]
           },
-          "protocol": "stub-sequence",
-          "conditions": {
-            "procedure": "mock-api"
-          }
+          "conditions": { "procedure": "mock-api" },
+          "protocol": "stub-sequence"
         },
         {
           "key": "148.state",
@@ -1965,9 +2226,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/150"
           ],
-          "values": {
-            "calls_count": [2]
-          }
+          "values": { "calls_count": [2] }
         },
         {
           "key": "150.look",
@@ -1978,9 +2237,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/150"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -2042,9 +2299,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/166"
           ],
-          "values": {
-            "additional_calls_count": [0]
-          }
+          "values": { "additional_calls_count": [0] }
         }
       ]
     },
@@ -2066,9 +2321,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/168"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -2171,10 +2424,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/177"
           ],
-          "values": {
-            "calls_count": [0],
-            "cleanup_count": [14, 14]
-          }
+          "values": { "calls_count": [0], "cleanup_count": [14, 14] }
         }
       ]
     },
@@ -2206,10 +2456,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/179"
           ],
-          "values": {
-            "schema_count": [3, 3],
-            "consistency_count": [9, 9]
-          }
+          "values": { "schema_count": [3, 3], "consistency_count": [9, 9] }
         }
       ]
     },
@@ -2231,9 +2478,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/180"
           ],
-          "values": {
-            "moved_count": [1]
-          }
+          "values": { "moved_count": [1] }
         }
       ]
     },
@@ -2255,10 +2500,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/181"
           ],
-          "values": {
-            "before_food": [14],
-            "after_food": [20]
-          }
+          "values": { "before_food": [14], "after_food": [20] }
         }
       ]
     },
@@ -2306,9 +2548,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/183"
           ],
-          "values": {
-            "cleanup_count": [13, 13]
-          }
+          "values": { "cleanup_count": [13, 13] }
         }
       ]
     },
@@ -2383,9 +2623,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/196"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -2407,9 +2645,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/197"
           ],
-          "values": {
-            "quiet_seconds": [10]
-          }
+          "values": { "quiet_seconds": [10] }
         }
       ]
     },
@@ -2431,10 +2667,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/198"
           ],
-          "values": {
-            "quiet_seconds": [10],
-            "cleanup_count": [13, 13]
-          }
+          "values": { "quiet_seconds": [10], "cleanup_count": [13, 13] }
         }
       ]
     },
@@ -2456,10 +2689,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/199"
           ],
-          "values": {
-            "first_actions_count": [2],
-            "calls_count": [0]
-          }
+          "values": { "first_actions_count": [2], "calls_count": [0] }
         }
       ]
     },
@@ -2534,10 +2764,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/202"
           ],
-          "values": {
-            "quiet_seconds": [10],
-            "cleanup_count": [13, 13]
-          }
+          "values": { "quiet_seconds": [10], "cleanup_count": [13, 13] }
         }
       ]
     },
@@ -2559,9 +2786,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/203"
           ],
-          "values": {
-            "passed_count": [15, 15]
-          }
+          "values": { "passed_count": [15, 15] }
         }
       ]
     },
@@ -2629,10 +2854,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/207"
           ],
-          "values": {
-            "operations_count": [3],
-            "calls_count": [0]
-          }
+          "values": { "operations_count": [3], "calls_count": [0] }
         }
       ]
     },
@@ -2675,14 +2897,14 @@
             "before_p95_ms": [8.853],
             "after_p95_ms": [2.929]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.close",
@@ -2699,14 +2921,14 @@
             "before_p95_ms": [0.56],
             "after_p95_ms": [0.584]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.common",
@@ -2723,14 +2945,14 @@
             "before_p95_ms": [17.375],
             "after_p95_ms": [9.323]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.empty",
@@ -2747,14 +2969,14 @@
             "before_p95_ms": [4.983],
             "after_p95_ms": [0.165]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.file",
@@ -2777,12 +2999,12 @@
             "after_open_ms": [20.85],
             "added_kib": [124]
           },
-          "protocol": "file-db",
           "conditions": {
-            "baseline": "7f5d3a3",
             "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "trial-summary"
-          }
+          },
+          "protocol": "file-db"
         },
         {
           "key": "211.insert",
@@ -2799,14 +3021,14 @@
             "before_p95_ms": [6.18],
             "after_p95_ms": [0.655]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.journal",
@@ -2823,14 +3045,14 @@
             "before_p95_ms": [0.084],
             "after_p95_ms": [0.079]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 100
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.latest",
@@ -2847,14 +3069,14 @@
             "before_p95_ms": [0.72],
             "after_p95_ms": [0.051]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.logs",
@@ -2871,14 +3093,14 @@
             "before_p95_ms": [14.054],
             "after_p95_ms": [0.403]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.memory",
@@ -2900,13 +3122,13 @@
             "blocks_count": [10],
             "candidates_count": [9]
           },
-          "protocol": "equivalence",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "trial-summary"
-          }
+          },
+          "protocol": "equivalence"
         },
         {
           "key": "211.observation",
@@ -2923,14 +3145,14 @@
             "before_p95_ms": [87.721],
             "after_p95_ms": [1.074]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 25
-          }
+          },
+          "protocol": "paired-memory"
         },
         {
           "key": "211.parity",
@@ -2946,12 +3168,12 @@
             "recall_count": [114],
             "file_count": [140]
           },
-          "protocol": "equivalence",
           "conditions": {
-            "baseline": "7f5d3a3",
             "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "trial-summary"
-          }
+          },
+          "protocol": "equivalence"
         },
         {
           "key": "211.snapshot",
@@ -2968,14 +3190,14 @@
             "before_p95_ms": [0.009],
             "after_p95_ms": [0.009]
           },
-          "protocol": "paired-memory",
           "conditions": {
-            "baseline": "7f5d3a3",
-            "node": "24.24.0",
             "game": "1.21.11",
+            "node": "24.24.0",
+            "baseline": "7f5d3a3",
             "procedure": "median-of-three",
             "samples": 100
-          }
+          },
+          "protocol": "paired-memory"
         }
       ]
     },
@@ -3041,10 +3263,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/215"
           ],
-          "values": {
-            "max_seconds": [51.7],
-            "unverified_count": [1]
-          }
+          "values": { "max_seconds": [51.7], "unverified_count": [1] }
         },
         {
           "key": "215.contact",
@@ -3071,9 +3290,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/215"
           ],
-          "values": {
-            "cleanup_count": [8, 8]
-          }
+          "values": { "cleanup_count": [8, 8] }
         }
       ]
     },
@@ -3098,9 +3315,7 @@
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/217",
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
           ],
-          "values": {
-            "max_blocks": [23.83]
-          }
+          "values": { "max_blocks": [23.83] }
         },
         {
           "key": "217.routes",
@@ -3156,9 +3371,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
           ],
-          "values": {
-            "max_blocks": [29.83]
-          },
+          "values": { "max_blocks": [29.83] },
           "retestOf": "217.night"
         },
         {
@@ -3170,9 +3383,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
           ],
-          "values": {
-            "returned_count": [8, 9]
-          }
+          "values": { "returned_count": [8, 9] }
         },
         {
           "key": "219.water",
@@ -3183,10 +3394,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/219"
           ],
-          "values": {
-            "min_air_points": [295],
-            "final_air_points": [300]
-          }
+          "values": { "min_air_points": [295], "final_air_points": [300] }
         }
       ]
     },
@@ -3291,10 +3499,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/227"
           ],
-          "values": {
-            "skeleton_count": [1],
-            "stray_count": [1]
-          }
+          "values": { "skeleton_count": [1], "stray_count": [1] }
         }
       ]
     },
@@ -3335,12 +3540,12 @@
             "deaths_count": [0],
             "cleanup_count": [9]
           },
-          "protocol": "amp-final",
           "conditions": {
             "game": "26.3",
             "client": "1.21.11",
             "procedure": "server-readback"
-          }
+          },
+          "protocol": "amp-final"
         },
         {
           "key": "229.magma",
@@ -3382,10 +3587,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/229"
           ],
-          "values": {
-            "out_seconds": [8.63],
-            "back_seconds": [8.88]
-          }
+          "values": { "out_seconds": [8.63], "back_seconds": [8.88] }
         }
       ]
     },
@@ -3494,10 +3696,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/238"
           ],
-          "values": {
-            "openings_count": [2],
-            "resumed_count": [3]
-          }
+          "values": { "openings_count": [2], "resumed_count": [3] }
         }
       ]
     },
@@ -3545,9 +3744,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/242"
           ],
-          "values": {
-            "resumed_count": [3]
-          }
+          "values": { "resumed_count": [3] }
         }
       ]
     },
@@ -3596,9 +3793,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/246"
           ],
-          "values": {
-            "passed_count": [2, 2]
-          }
+          "values": { "passed_count": [2, 2] }
         }
       ]
     },
@@ -3623,7 +3818,7 @@
           "values": {
             "actors_count": [160],
             "before_median_ms": [1.1],
-            "after_median_ms": [1.0],
+            "after_median_ms": [1],
             "samples_count": [9]
           }
         },
@@ -3655,7 +3850,7 @@
           "values": {
             "actors_count": [160],
             "before_median_ms": [1.3],
-            "after_median_ms": [1.0],
+            "after_median_ms": [1],
             "samples_count": [9]
           }
         },
@@ -3759,9 +3954,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/252"
           ],
-          "values": {
-            "doors_count": [2]
-          }
+          "values": { "doors_count": [2] }
         }
       ]
     },
@@ -3785,9 +3978,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/255"
           ],
-          "values": {
-            "rectangles_count": [2319]
-          }
+          "values": { "rectangles_count": [2319] }
         }
       ]
     },
@@ -3813,9 +4004,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/257"
           ],
-          "values": {
-            "actors_count": [5]
-          }
+          "values": { "actors_count": [5] }
         }
       ]
     },
@@ -3837,9 +4026,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/261"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         },
         {
           "key": "261.rest",
@@ -3850,9 +4037,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/261"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -3910,10 +4095,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264"
           ],
-          "values": {
-            "window_seconds": [75],
-            "death_displays_count": [9]
-          }
+          "values": { "window_seconds": [75], "death_displays_count": [9] }
         },
         {
           "key": "264.room",
@@ -3924,9 +4106,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/264"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         },
         {
           "key": "264.supply",
@@ -3966,9 +4146,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/267"
           ],
-          "values": {
-            "verified": [1]
-          }
+          "values": { "verified": [1] }
         }
       ]
     },
@@ -4061,9 +4239,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/275"
           ],
-          "values": {
-            "added_items": [4]
-          }
+          "values": { "added_items": [4] }
         }
       ]
     },
@@ -4088,9 +4264,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/277"
           ],
-          "values": {
-            "repaired_count": [16, 16]
-          }
+          "values": { "repaired_count": [16, 16] }
         },
         {
           "key": "277.repair-b",
@@ -4150,9 +4324,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/286"
           ],
-          "values": {
-            "opened_count": [2]
-          }
+          "values": { "opened_count": [2] }
         },
         {
           "key": "286.ordeal",
@@ -4269,9 +4441,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/332"
           ],
-          "values": {
-            "adjacent_count": [2]
-          }
+          "values": { "adjacent_count": [2] }
         },
         {
           "key": "332.ordeal",
@@ -4344,10 +4514,7 @@
           "sources": [
             "https://github.com/stillshore-chirp/mc-bot-egent-practice-2/pull/342"
           ],
-          "values": {
-            "action_groups_count": [3],
-            "browser_errors_count": [0]
-          }
+          "values": { "action_groups_count": [3], "browser_errors_count": [0] }
         }
       ]
     },

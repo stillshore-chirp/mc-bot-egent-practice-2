@@ -9,7 +9,7 @@ const prUrl = z
   .refine(
     (s) =>
       s.startsWith(repository) &&
-      /^\/pull\/[1-9]\d*(?:#(?:issuecomment-|pullrequestreview-)\d+)?$/u.test(
+      /^\/pull\/[1-9]\d*(?:#(?:issuecomment-|pullrequestreview-|discussion_r)\d+)?$/u.test(
         s.slice(repository.length),
       ),
   );
@@ -102,6 +102,7 @@ const entry = z.strictObject({
   priorSources: z.array(z.string().regex(/^[a-f0-9]{64}$/u)).optional(),
   references: z.int().positive(),
   documents: z.array(doc),
+  priorDocuments: z.array(doc).optional(),
   decision: z.enum(["included", "excluded", "review", "unavailable"]),
   reason: note,
   records: z.array(record),
@@ -141,7 +142,10 @@ export function currentRecords(data: unknown) {
         !row.sources.includes(p.url) ||
         !Object.keys(row.values).length ||
         row.sources.some(
-          (u) => !known.has(u.split("#")[0] ?? "") && !p.documents.includes(u),
+          (u) =>
+            !known.has(u.split("#")[0] ?? "") &&
+            !p.documents.includes(u) &&
+            !p.priorDocuments?.includes(u),
         )
       )
         throw Error("source");

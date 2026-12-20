@@ -75,11 +75,35 @@ def collect(folder, request=fetch):
     return s
 
 
-def sources(folder, pr):
+def inline_comments(folder, numbers):
+    """Review bodies do not include line comments. Cache only in-scope text and permalinks."""
+    dest = folder / "inline.json"
+    if not dest.exists():
+        pages = json.loads(cmd("gh", "api", "--paginate", "--slurp",
+                               f"repos/{REPO}/pulls/comments?per_page=100"))
+        grouped = {str(n): [] for n in numbers}
+        seen = set()
+        for page in pages:
+            for comment in page:
+                n = comment["pull_request_url"].rsplit("/", 1)[1]
+                if n not in grouped:
+                    continue
+                url = comment["html_url"]
+                if url in seen or not re.fullmatch(
+                        rf"https://github\.com/{REPO}/pull/{n}#discussion_r[0-9]+", url):
+                    raise ValueError("duplicate or unexpected line comment")
+                seen.add(url)
+                grouped[n].append((url, comment["body"] or ""))
+        persist(dest, grouped)
+    return json.loads(dest.read_text())
+
+
+def sources(folder, pr, inline=()):
     """Only Markdown verification material in the same repository, never execute it."""
     docs = [(pr["url"], pr["body"] or "")]
     for k in ("comments", "reviews"):
         docs += [(x["url"], x["body"] or "") for x in pr[k]["nodes"] if x["body"]]
+    docs.extend(sorted(inline))
     oid = (pr["mergeCommit"] or {}).get("oid") or pr["headRefOid"]
     paths = set()
     for _, body in docs:
@@ -109,8 +133,9 @@ def main():
     if args.refresh and folder.exists():
         raise ValueError()
     s = collect(folder)
+    inline = inline_comments(folder, s["numbers"])
     for n in s["numbers"]:
-        docs = sources(folder, json.loads((folder / f"{n}.json").read_text()))
+        docs = sources(folder, json.loads((folder / f"{n}.json").read_text()), inline[str(n)])
         persist(folder / f"refs-{n}.json", docs)
     name = s["started"].replace(":", "-")
     folder.rename(ROOT / name)

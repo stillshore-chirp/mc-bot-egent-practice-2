@@ -64,11 +64,13 @@ function evidence(
         `[${s.includes("#") ? "補足" : "PR #" + s.slice(s.lastIndexOf("/") + 1)}](${s})`,
     );
   if (path) {
-    const doc = archive.book.pulls
-      .find((p) => String(p.pr) === pr)
-      ?.documents.find((s) => s.endsWith("/" + path));
-    if (!doc) throw Error("missing protocol source");
-    links.push(`[当時の手順](${doc}#${anchor})`);
+    const doc = archive.book.pulls.find((p) => String(p.pr) === pr);
+    const source = [
+      ...(doc?.documents ?? []),
+      ...(doc?.priorDocuments ?? []),
+    ].find((s) => s.endsWith("/" + path));
+    if (!source) throw Error("missing protocol source");
+    links.push(`[当時の手順](${source}#${anchor})`);
   }
   const keys = rows.map((r) => r.key);
   return `### 公開記録と出典
