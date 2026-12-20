@@ -63,6 +63,7 @@ export class Stores {
   private dimension = "";
   private locations: Stockroom[] = [];
   private searchAfter = 0;
+  private expandAfter = 0;
   private known = new Map<
     string,
     { stock: Stock; space: Stock; expires: number }
@@ -96,6 +97,17 @@ export class Stores {
       this.locations = configured.length
         ? configured
         : (w.baseChests?.() ?? []).map((position) => ({ position }));
+      for (const box of s.extraChests ?? []) {
+        if (
+          box.dimension !== c.dimension ||
+          (configured.length &&
+            !configured.some((q) => key(q.position) === key(box.anchor))) ||
+          this.locations.some((q) => key(q.position) === key(box.position)) ||
+          w.block(box.position) !== "chest"
+        )
+          continue;
+        this.locations.push({ position: box.position });
+      }
       const present = new Set(
         this.locations.map((store) => key(store.position)),
       );
@@ -189,6 +201,66 @@ export class Stores {
   inspect(c: Context) {
     const next = this.accessible.find((x) => !this.read(x.position));
     if (next) return this.trip(c, next);
+  }
+  // An inaccessible, unchecked or stale chest is not a full chest.
+  // Include a partially filled stack in the available space before building.
+  shortage(s: RoomState, w: World, c: Context, free: Stock) {
+    const home = s.landmarks?.home ?? s.landmarks?.bed;
+    if (
+      !home ||
+      this.dimension !== c.dimension ||
+      Date.now() < this.expandAfter ||
+      distance(home, c.position) > 16 ||
+      s.locks.some((k) => k === "place" || k === "open_window") ||
+      (s.extraChests?.length ?? 0) >= 12 ||
+      !Object.entries(stoneReserve).some(([id, n]) => (free[id] ?? 0) > n) ||
+      this.unload(c, free)
+    )
+      return;
+    const nearby = this.locations.filter(
+      (q) => distance(q.position, home) <= 16,
+    );
+    if (
+      nearby.some(
+        (q) =>
+          !this.accessible.includes(q) ||
+          !this.read(q.position) ||
+          distance(c.position, q.position) > 16 ||
+          !["chest", "barrel"].includes(w.block(q.position) ?? ""),
+      )
+    )
+      return;
+    if (
+      !nearby.length &&
+      (!w.baseChests ||
+        this.locations.length ||
+        s.zones.some((z) => z.kind === "supply" && z.dimension === c.dimension))
+    )
+      return;
+    return (
+      nearby.find((q) => q.zone !== undefined)?.position ??
+      nearby[0]?.position ??
+      home
+    );
+  }
+  placed(
+    s: RoomState,
+    c: Context,
+    anchor: Point,
+    p: Point,
+    confirmed: boolean,
+  ) {
+    this.searchAfter = 0;
+    this.expandAfter = Date.now() + 120000;
+    if (!confirmed) return;
+    this.known.delete(key(p));
+    this.blocked.delete(key(p));
+    s.extraChests = [
+      { position: p, anchor, dimension: c.dimension },
+      ...(s.extraChests ?? []).filter(
+        (q) => q.dimension !== c.dimension || key(q.position) !== key(p),
+      ),
+    ].slice(0, 12);
   }
   unload(c: Context, surplus: Stock) {
     for (const storage of this.accessible) {

@@ -214,6 +214,16 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  extraChests: z
+    .array(
+      z.strictObject({
+        dimension: z.string(),
+        anchor: position,
+        position,
+      }),
+    )
+    .max(12)
+    .optional(),
   garden: z
     .strictObject({
       dimension: z.string(),
