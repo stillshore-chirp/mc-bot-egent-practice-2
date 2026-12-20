@@ -2,7 +2,7 @@ import type { Blast, LostBlock } from "../minecraft/blast-observer.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
-import { approach, type World, type Context, type Step } from "./planning.js";
+import { move, type World, type Context, type Step } from "./planning.js";
 import { distance, offset, overworld, reservedSite } from "./homestead.js";
 import type { Stores, Trip } from "./storage.js";
 
@@ -158,6 +158,52 @@ export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
   );
 }
 
+// Reach a void from solid ground beside it. A path to its centre can
+// end inside the hole or under a wall and cannot establish placement.
+function nearSite(feet: Point, p: Point) {
+  const center = offset(p, 0.5, 0.5, 0.5);
+  return (
+    distance(offset(feet, 0, 1.62), center) <= 4 &&
+    (p.y >= Math.floor(feet.y) || distance(feet, center) <= 2.9)
+  );
+}
+function stance(
+  s: RoomState,
+  w: World,
+  c: Context,
+  p: Point,
+  unsafe: (q: Point) => boolean,
+  eligible: (a: Step) => boolean,
+) {
+  const options: Point[] = [];
+  for (let x = -2; x <= 2; x++)
+    for (let z = -2; z <= 2; z++) {
+      if (!x && !z) continue;
+      for (let y = -2; y <= 2; y++) {
+        const feet = offset(p, x, y, z);
+        const support = offset(feet, 0, -1);
+        if (
+          !ordinary(w.block(support) ?? "") ||
+          !clear(w, feet) ||
+          !clear(w, offset(feet)) ||
+          [feet, support, offset(feet)].some((q) =>
+            reservedSite(s, c.dimension, q),
+          ) ||
+          !nearSite(offset(feet, 0.5, 0, 0.5), p) ||
+          distance(offset(feet, 0.5, 0, 0.5), c.position) <= 0.9 ||
+          unsafe(feet) ||
+          !w.safeApproach?.(feet, "supply")
+        )
+          continue;
+        options.push(feet);
+      }
+    }
+  const cost = (q: Point) => distance(q, c.position) + 1.5 * distance(q, p);
+  for (const q of options.sort((a, b) => cost(a) - cost(b))) {
+    const step = move(q, "修繕箇所の脇に足場を確保", 0.65);
+    if (eligible(step)) return step;
+  }
+}
 export function repairStep(
   s: RoomState,
   w: World,
@@ -189,6 +235,7 @@ export function repairStep(
         distance(a.position, c.position) - distance(b.position, c.position),
     );
   let material: Step | Trip | undefined;
+  let walk: RepairWork | undefined;
   for (const r of candidates) {
     const p = r.position;
     if (
@@ -224,29 +271,36 @@ export function repairStep(
       continue;
     }
     const center = offset(p, 0.5, 0.5, 0.5);
+    const occupies = (q: Point) =>
+      Math.abs(center.x - q.x) < 0.95 &&
+      Math.abs(center.z - q.z) < 0.95 &&
+      q.y < p.y + 1 &&
+      q.y + 2 > p.y;
     if (
-      [c.position, ...v.perception.entities.map((e) => e.position)].some(
-        (q) =>
-          Math.abs(center.x - q.x) < 0.95 &&
-          Math.abs(center.z - q.z) < 0.95 &&
-          q.y < p.y + 1 &&
-          q.y + 2 > p.y,
+      v.perception.entities.some(
+        (e) =>
+          !e.droppedItem &&
+          e.name !== "item" &&
+          e.name !== "experience_orb" &&
+          occupies(e.position),
       )
     )
       continue;
     const action: RepairWork = {
       expectedBlock: "air",
-      ...approach(
-        c,
-        p,
-        { kind: "place", item: r.item, position: p },
+      op: { kind: "place", item: r.item, position: p },
+      phase:
         (wall.test(r.item) ? "拠点の壁と床を修繕" : "拠点の地面を修復") +
-          "・残り" +
-          String(candidates.length),
-      ),
+        "・残り" +
+        String(candidates.length),
       repair: r,
     };
-    if (eligible(action)) return action;
+    if (!eligible(action)) continue;
+    if (!occupies(c.position) && nearSite(c.position, p)) return action;
+    if (!walk && !local && !s.locks.includes("move_to")) {
+      const step = stance(s, w, c, p, unsafe, eligible);
+      if (step) walk = { ...step, repair: r };
+    }
   }
-  return material;
+  return walk ?? material;
 }

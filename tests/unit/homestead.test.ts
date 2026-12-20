@@ -470,3 +470,23 @@ it("collects seed from a mature row even when fed, replants first and continues 
   expect(next()?.op?.kind).toBe("use");
   expect(roomSchema.parse(store.readRoom()).garden).toEqual(plan);
 });
+
+it("moves onto a solid edge to mend a distant pit and never aims a walk at the void itself", () => {
+  const { open, c, put, event } = fixture();
+  c.position = offset(origin, -6, 0);
+  const rim = offset(floor, -1, 0);
+  put(rim, "stone");
+  const room = open();
+  room.noteBlast(event);
+  const next = () => room.provision(view, () => false)?.op;
+  expect(next()).toMatchObject({
+    kind: "move_to",
+    position: offset(rim, 0.5, 1, 0.5),
+  });
+  c.position = offset(rim, 0.5, 1, 0.5);
+  expect(next()).toMatchObject({
+    kind: "place",
+    position: floor,
+    item: "dirt",
+  });
+});
