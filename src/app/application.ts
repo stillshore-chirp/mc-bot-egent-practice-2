@@ -207,6 +207,7 @@ export function createApplication(
       room.rememberLandmarks(value),
     );
   if (room) minecraft.excluded = (p, dimension) => room.excludes(p, dimension);
+  if (room) minecraft.onBlast = (event) => room.noteBlast(event);
   const runtime = new CompanionRuntime({
     recorder,
     room,

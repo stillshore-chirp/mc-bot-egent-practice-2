@@ -4,6 +4,8 @@ import {
   type AnimalContext,
 } from "../decision/animal-conservation.js";
 import { nearLoss } from "./recovery.js";
+import type { Blast } from "../minecraft/blast-observer.js";
+import { recordBlast } from "./repair.js";
 import { Provisioner, type SupplyTrace } from "./provision.js";
 import { Stores } from "./storage.js";
 import { fertilizer } from "./farm.js";
@@ -124,7 +126,9 @@ export class ControlRoom {
       this.store.snapshot().stopped
     )
       return;
-    return this.provisioner.next(
+    const garden = this.data.garden;
+    const count = this.data.repairs.length;
+    const action = this.provisioner.next(
       this.data,
       this.world,
       this.world.context(),
@@ -132,6 +136,41 @@ export class ControlRoom {
       this.stores,
       unsafe,
     );
+    if (count !== this.data.repairs.length) {
+      this.log(
+        "拠点修繕・現地照合後の候補 " + String(this.data.repairs.length),
+      );
+      this.save();
+    }
+    if (!garden && this.data.garden) {
+      this.log(
+        "既存の畑と水源を確認・小麦の計画区画 " +
+          String(this.data.garden.plots.length) +
+          " 株",
+      );
+      this.save();
+    }
+    return action;
+  }
+  noteBlast(event: Blast) {
+    if (
+      this.store.snapshot().stopped ||
+      this.world.context().dimension !== event.dimension
+    )
+      return;
+    if (
+      !this.data.landmarks?.home &&
+      !this.data.landmarks?.bed &&
+      ["overworld", "minecraft:overworld"].includes(event.dimension)
+    ) {
+      const home = this.world.baseChests?.()[0];
+      if (home) this.rememberLandmarks({ ...this.data.landmarks, home });
+    }
+    const count = recordBlast(this.data, this.world, event);
+    if (count) {
+      this.log("拠点付近で爆発とクリーパーを観測・修繕候補 " + String(count));
+      this.save();
+    }
   }
   async supply(
     action: Parameters<Provisioner["run"]>[0],
@@ -148,11 +187,15 @@ export class ControlRoom {
     try {
       this.supplying = {
         title:
-          "bed" in action
-            ? "安全な場所で休む"
-            : "loss" in action
-              ? "落とした所持品の回収"
-              : "生活物資の調達",
+          "garden" in action
+            ? "農地の拡張"
+            : "repair" in action
+              ? "拠点の修繕"
+              : "bed" in action
+                ? "安全な場所で休む"
+                : "loss" in action
+                  ? "落とした所持品の回収"
+                  : "生活物資の調達",
         phase: action.phase,
         ...(action.trace ? { trace: action.trace } : {}),
       };

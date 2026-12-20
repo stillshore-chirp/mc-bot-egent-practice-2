@@ -25,6 +25,9 @@ import type {
 } from "../../src/minecraft/player-body.js";
 import { CompanionStore } from "../../src/player/store.js";
 import { verifyIndoorDoors, type DoorEvidence } from "./indoor-doors.js";
+import type { Blast } from "../../src/minecraft/blast-observer.js";
+import { ControlRoom } from "../../src/control/room.js";
+import { roomSchema } from "../../src/control/model.js";
 import { verifyRoom, type RoomEvidence } from "./room-trial.js";
 import { CompanionRuntime } from "../../src/player/runtime.js";
 
@@ -81,6 +84,13 @@ interface SmokeEvidence {
   mob?: MobEvidence;
   journey?: JourneyEvidence;
   fixtureStage?: string;
+  homestead?: {
+    losses: number;
+    materials: string[];
+    verified: number;
+    remaining: number;
+    placements: number;
+  };
   bridge?: {
     version: boolean;
     via: boolean;
@@ -247,7 +257,10 @@ async function runScenario(
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
       actions:
-        scenario === "room" || scenario === "daily" || scenario === "doors"
+        scenario === "room" ||
+        scenario === "daily" ||
+        scenario === "homestead" ||
+        scenario === "doors"
           ? [scenario]
           : isMob(scenario) || isAmplified(scenario)
             ? [scenario]
@@ -299,6 +312,7 @@ async function executeSmoke(
         "room",
         "daily",
         "doors",
+        "homestead",
       ].includes(scenario)) ||
       ((isJourney(scenario) || isMob(scenario) || isAmplified(scenario)) &&
         (process.env.COMPANION_SMOKE_RESTART === "1" ||
@@ -515,6 +529,8 @@ async function executeSmoke(
     },
     ownerUsername,
   });
+  const blasts: Blast[] = [];
+  if (scenario === "homestead") client.onBlast = (event) => blasts.push(event);
   state.client = client;
   const body = client.createPlayerBody();
   state.body = body;
@@ -546,6 +562,126 @@ async function executeSmoke(
   }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (scenario === "homestead") {
+    const store = CompanionStore.open(":memory:", { ownerUsername });
+    const room = new ControlRoom(store, client.survey, {
+      consult: () => {
+        throw Error("Unexpected consultation");
+      },
+      status: () => ({
+        requests: 0,
+        usageResponses: 0,
+        missingUsageRequests: 0,
+        errors: 0,
+        inputTokens: null,
+        outputTokens: null,
+        cachedInputTokens: null,
+        lastErrorCode: null,
+      }),
+    });
+    room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
+    const runtime = offlineRuntime(body, ownerUsername, store, room);
+    try {
+      // Isolated disposable fixture only. Once the explosion occurs, the
+      // server commands below only measure blocks. The bot does all repairs.
+      state.evidence.fixtureStage = "setup";
+      await rcon.command("weather clear");
+      await rcon.command("fill -3 70 -3 9 74 3 air");
+      await rcon.command("fill 1 68 -3 8 69 3 stone");
+      await expectRconSuccess(rcon, "setblock 4 69 0 dirt");
+      await expectRconSuccess(rcon, "setblock 5 70 0 birch_planks");
+      await rcon.command("fill 5 70 -1 5 72 -1 stone_bricks");
+      await rcon.command("fill 5 70 1 5 72 1 stone_bricks");
+      await rcon.command("fill 5 71 0 5 72 0 stone_bricks");
+      await rcon.command("effect give " + botName + " resistance 90 4 true");
+      await rcon.command("give " + botName + " dirt 4");
+      await rcon.command("give " + botName + " birch_planks 4");
+      await rcon.command("give " + botName + " stone 32");
+      await rcon.command("give " + botName + " stone_bricks 8");
+      const pair = async (floor: string, wall: string) => {
+        await rcon.command("scoreboard players set #pair fixture 0");
+        await rcon.command(
+          "execute if block 4 69 0 " +
+            floor +
+            " if block 5 70 0 " +
+            wall +
+            " run scoreboard players set #pair fixture 1",
+        );
+        return (await readScore(rcon, "#pair", "fixture")) === 1;
+      };
+      if (!(await pair("dirt", "birch_planks")))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      state.evidence.fixtureStage = "intact";
+      await expectRconSuccess(
+        rcon,
+        "summon creeper 4.75 70 0.5 {NoAI:1b,ignited:1b,Fuse:25s}",
+      );
+      await delay(3400);
+      if (!(await pair("air", "air")))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      state.evidence.fixtureStage = "two-voids";
+      for (const e of blasts) room.noteBlast(e);
+      const pending = () => roomSchema.parse(store.readRoom()).repairs;
+      if (
+        !["dirt", "birch_planks"].every((item) =>
+          pending().some((b) => b.item === item && b.evidence === "blast"),
+        )
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      state.evidence.fixtureStage = "damage-recorded";
+      await delay(8500);
+      const lost = pending();
+      const start = Date.now();
+      const stats = {
+        losses: lost.length,
+        verified: 0,
+        materials: [...new Set(lost.map((r) => r.item))],
+        remaining: lost.length,
+        placements: 0,
+      };
+      state.evidence.homestead = stats;
+      await runtime.start();
+      for (let i = 0; i < 90; i++) {
+        await delay(500);
+        const left = pending();
+        stats.remaining = left.length;
+        if (left.length === 0 && (await pair("dirt", "birch_planks"))) {
+          await rcon.command("scoreboard players set #fixed fixture 0");
+          for (const { item, position: p } of lost) {
+            await rcon.command(
+              [
+                "execute if block",
+                p.x,
+                p.y,
+                p.z,
+                item,
+                "run scoreboard players add #fixed fixture 1",
+              ].join(" "),
+            );
+          }
+          stats.placements = store
+            .readOutcomeHistory({
+              from: new Date(start).toISOString(),
+              to: new Date(Date.now() + 1).toISOString(),
+              limit: 128,
+            })
+            .records.filter(
+              (o) => o.operation.kind === "place" && o.status === "successful",
+            ).length;
+          stats.verified = await readScore(rcon, "#fixed", "fixture");
+          if (stats.verified !== lost.length || stats.placements === 0)
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          state.evidence.fixtureStage = "ground-and-wall-restored";
+          return;
+        }
+        if (left.length === 1) state.evidence.fixtureStage = "one-repair-left";
+      }
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    } finally {
+      await runtime.shutdown();
+      store.close();
+    }
+  }
   if (scenario === "doors") {
     const store = CompanionStore.open(":memory:", { ownerUsername });
     const runtime = offlineRuntime(body, ownerUsername, store);
@@ -771,8 +907,10 @@ function offlineRuntime(
   body: PlayerBody,
   ownerUsername: string,
   store: CompanionStore,
+  room?: ControlRoom,
 ) {
   return new CompanionRuntime({
+    ...(room ? { room } : {}),
     ownerUsername,
     body,
     store,

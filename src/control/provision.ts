@@ -1,4 +1,7 @@
+import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
+import { reservedSite } from "./homestead.js";
 import { Prospect, shelterLeg, type Walk } from "./prospect.js";
+import { canPatch, findBreach, repairStep, type RepairWork } from "./repair.js";
 import { heat, smelt, type Heat } from "./smelting.js";
 import { nearLoss, recovery, type Recovery } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -68,7 +71,9 @@ export interface SupplyTrace {
   route: string[];
   iron?: { item: string; n: number }[];
 }
-type Action = (Step | Trip | Recovery | Rest | Heat | Walk) & {
+type Action = (
+  Step | Trip | Recovery | Rest | Heat | Walk | RepairWork | GardenWork
+) & {
   trace?: SupplyTrace;
   visitField?: boolean;
 };
@@ -94,6 +99,8 @@ function shortages(c: Context, v: View) {
 export class Provisioner {
   private after = 0;
   private fieldCheck = 0;
+  private breachCheck = 0;
+  private garden = new Garden();
   private prospect = new Prospect();
   private beds = new Map<string, number>();
   private failures = new Map<string, number>();
@@ -301,73 +308,114 @@ export class Provisioner {
         if (eligible(a)) return choose(a);
       }
     }
-    // Do not let a general pickup or resource search carry the bot away
-    // from a working furnace. Check often enough to collect our own batch.
-    if (
-      batch &&
-      s.smelting &&
-      batch.dimension === c.dimension &&
-      batch.check > now &&
-      c.food >= 12
-    ) {
-      this.after = Math.min(batch.check, now + 3000);
-      return;
-    }
     const needs = shortages(c, v);
-    const surplus = Object.entries(stoneReserve).some(
-      ([name, n]) => (c.stock[name] ?? 0) > n,
-    );
-    if (!needs.length && !surplus && !s.replant) {
-      this.steps = 0;
-      return;
-    }
-    stores.refresh(s, w, c, unsafe);
     const free = { ...c.stock };
     for (const job of allocate(s, c, w))
       for (const [item, n] of Object.entries(job.reserved))
         free[item] = Math.max(0, (free[item] ?? 0) - n);
-    if (surplus && !s.locks.includes("open_window")) {
-      const unload = stores.unload(c, free);
-      if (eligible(unload)) return choose(unload, "帰宅後の整理");
-    }
-    const scan = stores.inspect(c);
-    const category = (items: string[]) =>
-      items === food
-        ? "食料の補充"
-        : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
-    if (eligible(scan)) return choose(scan, "不足品の在庫確認");
-    const available = stores.stock();
-    const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
-    const take = (items: string[], n: number) =>
-      n > 0 ? stores.fetch(c, items, n) : undefined;
-    const replant = s.replant;
-    if (replant?.dimension === c.dimension) {
-      const p = replant.position;
-      const cell = w.block(p),
-        soil = w.block({ ...p, y: p.y - 1 });
-      if ((cell && cell !== "air") || (soil && soil !== "farmland"))
-        delete s.replant;
-      else if (
-        cell === "air" &&
-        soil === "farmland" &&
-        free.wheat_seeds &&
-        !offLimits(p, zones) &&
-        !unsafe(p) &&
-        w.safeApproach?.(p, "supply") !== false
-      ) {
-        const plant = approach(
-          c,
-          p,
-          { kind: "place", position: p, item: "wheat_seeds", face: "up" },
-          "収穫した小麦を植え直す",
-        );
-        if (eligible(plant)) return choose(plant, "畑を維持");
+    const growing = s.jobs.filter(
+      (j) =>
+        j.dimension === c.dimension &&
+        j.intent.kind === "farm" &&
+        !["done", "cancelled"].includes(j.status),
+    );
+    for (const job of growing) {
+      // A partially harvested crop belongs to its mission until its yield
+      // has been verified and, if requested, delivered.
+      if (job.intent.kind === "farm" && job.intent.crop === "wheat") {
+        free.wheat_seeds = 0;
+        if (job.field?.harvested.length) free.wheat = 0;
       }
     }
-    if (!needs.length) return;
-    for (const { items, count } of needs) {
-      const ready = take(items, count);
-      if (eligible(ready)) return choose(ready, category(items));
+    const wait = Math.min(
+      s.smelting?.dimension === c.dimension && s.smelting.check > now
+        ? s.smelting.check
+        : Infinity,
+      ...growing
+        .filter(
+          (j) =>
+            j.status === "queued" && j.field?.stage === "grow" && j.next > now,
+        )
+        .map((j) => j.next),
+    );
+    const upkeep =
+      overworld &&
+      !evening &&
+      c.health >= 14 &&
+      c.food >= 12 &&
+      !w.thunderstorm?.();
+    if (upkeep && now >= this.breachCheck) {
+      this.breachCheck = now + 30000;
+      findBreach(s, w, c, v);
+    }
+    const local = Number.isFinite(wait);
+    if (upkeep && s.repairs.length) {
+      if (!local) stores.refresh(s, w, c, unsafe);
+      const repair = repairStep(
+        s,
+        w,
+        c,
+        v,
+        stores,
+        free,
+        unsafe,
+        eligible,
+        local,
+      );
+      if (eligible(repair))
+        return choose(repair, "拠点の修繕", "欠損と足場を照合");
+    }
+    const grow = () =>
+      upkeep && !growing.length && !s.replant
+        ? this.garden.next(s, w, c, v, free, unsafe, eligible, local)
+        : undefined;
+    if (local && c.food >= 12) {
+      const plot = grow();
+      if (plot) return choose(plot, "待ち時間を活用", "農地の拡張");
+      // One inventory-only operation per decision. The queue and safety
+      // checks run again before the next operation, including furnace pickup.
+      const lighting = needs.some((n) => n.items[0] === "torch");
+      const pending = batch?.ore.endsWith("_log") && lighting && !free.stick;
+      const items = [
+        ...(pending ? ["stick"] : []),
+        ...(lighting && free.stick && (free.coal || free.charcoal)
+          ? ["torch"]
+          : []),
+        ...(!free.stick && (free.iron_ingot || batch?.ore.includes("iron"))
+          ? ["stick"]
+          : []),
+      ];
+      for (const item of items) {
+        const r = w.recipe(item, free);
+        if (
+          !r ||
+          r.table ||
+          r.missing ||
+          !Object.keys(r.input).length ||
+          !Object.entries(r.input).every(([k, n]) => (free[k] ?? 0) >= n)
+        )
+          continue;
+        const a: Step = {
+          phase: "待ち時間に加工・" + item,
+          op: { kind: "craft", item, count: r.count },
+        };
+        if (eligible(a))
+          return choose(
+            a,
+            "待ち時間を活用",
+            pending ? "松明の材料" : "必需品の準備",
+          );
+      }
+      this.after = Math.min(wait, now + 3000);
+      return;
+    }
+    const surplus = Object.entries(stoneReserve).some(
+      ([name, n]) => (c.stock[name] ?? 0) > n,
+    );
+    const ample = food.some((item) => free[item]) || c.food >= 17;
+    if (!local && ample) {
+      const plot = grow();
+      if (plot) return choose(plot, "食料の備蓄", "農地の拡張");
     }
     const drop = (items: string[]): Step | undefined => {
       const e = v.perception.nearbyDroppedItems?.entities.find(
@@ -393,8 +441,113 @@ export class Provisioner {
           op: { kind: "collect_item", entityId: e.id },
         };
     };
+    const expanding =
+      upkeep &&
+      !local &&
+      !growing.length &&
+      !s.replant &&
+      !s.locks.includes("place") &&
+      s.garden &&
+      w.block(s.garden.anchor) === "farmland" &&
+      s.garden.plots.some((p) => !unsafe(p) && canCultivate(s, w, c, p));
+    const seedDemand = expanding && (free.wheat_seeds ?? 0) < 2;
+    if (seedDemand || (s.replant && !free.wheat_seeds)) {
+      const seed = drop(["wheat_seeds"]);
+      if (eligible(seed)) return choose(seed, "農地の維持", "種を回収");
+    }
+    if (
+      !needs.length &&
+      !surplus &&
+      !s.replant &&
+      !seedDemand &&
+      !(expanding && !hoes.some((h) => free[h]))
+    ) {
+      this.steps = 0;
+      return;
+    }
+    stores.refresh(s, w, c, unsafe);
+    if (surplus && !s.locks.includes("open_window")) {
+      const unload = stores.unload(c, free);
+      if (eligible(unload)) return choose(unload, "帰宅後の整理");
+    }
+    const available = stores.stock();
+    const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
+    const take = (items: string[], n: number) =>
+      n > 0 ? stores.fetch(c, items, n) : undefined;
+    const replant = s.replant;
+    if (replant?.dimension === c.dimension) {
+      const p = replant.position;
+      const cell = w.block(p),
+        soil = w.block({ ...p, y: p.y - 1 });
+      if ((cell && cell !== "air") || (soil && soil !== "farmland"))
+        delete s.replant;
+      else if (
+        cell === "air" &&
+        soil === "farmland" &&
+        free.wheat_seeds &&
+        !offLimits(p, zones) &&
+        !unsafe(p) &&
+        w.safeApproach?.(p, "supply") !== false
+      ) {
+        const plant = approach(
+          c,
+          p,
+          { kind: "place", position: p, item: "wheat_seeds", face: "up" },
+          "収穫した小麦を植え直す",
+        );
+        if (eligible(plant))
+          return choose({ ...plant, expectedBlock: "air" }, "畑を維持");
+      }
+    }
+    // Finish local seed work before a stale chest index sends us back
+    // across the base. Only select visible, mature plants in this patch.
+    if (seedDemand && free.wheat_seeds && s.garden) {
+      const patch = new Set(s.garden.plots.map(key));
+      for (const p of w.foodCrops?.() ?? []) {
+        const soil = { ...p, y: p.y - 1 };
+        const op = { kind: "dig", position: p } as const;
+        const phase = "区画内の成熟した小麦から種を採る";
+        if (
+          !patch.has(key(soil)) ||
+          range(c.position, p) > 8 ||
+          w.block(soil) !== "farmland" ||
+          w.block(p) !== "wheat" ||
+          w.cropAge?.(p) !== 7 ||
+          !w.safeApproach?.(p, "supply") ||
+          unsafe(p) ||
+          reservedSite(s, c.dimension, p) ||
+          reservedSite(s, c.dimension, soil) ||
+          !eligible({ op, phase })
+        )
+          continue;
+        const collect = {
+          ...approach(c, p, op, phase),
+          expectedBlock: "wheat",
+        };
+        if (eligible(collect))
+          return choose(collect, "農地の拡張", "植え直しと採種");
+      }
+    }
+    const scan = stores.inspect(c);
+    const category = (items: string[]) =>
+      items === food
+        ? "食料の補充"
+        : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
+    if (eligible(scan)) return choose(scan, "不足品の在庫確認");
+    if (expanding) {
+      const fetch = seedDemand
+        ? take(["wheat_seeds"], 8)
+        : !hoes.some((h) => free[h])
+          ? take(hoes, 1)
+          : undefined;
+      if (eligible(fetch)) return choose(fetch, "農地の拡張", "種と農具の準備");
+    }
+    for (const { items, count } of needs) {
+      const ready = take(items, count);
+      if (eligible(ready)) return choose(ready, category(items));
+    }
     if (s.replant?.dimension === c.dimension && !free.wheat_seeds) {
-      const seed = drop(["wheat_seeds"]) ?? take(["wheat_seeds"], 1);
+      const seed = take(["wheat_seeds"], 1);
       if (eligible(seed)) return choose(seed, "植え直す種を回収");
     }
     for (const { items } of needs) {
@@ -564,16 +717,7 @@ export class Provisioner {
       const bread = materials("bread", 1);
       if (eligible(bread)) return choose(bread, "食料の補充", "パンの材料");
     }
-    if (
-      hungry &&
-      !s.replant &&
-      !s.jobs.some(
-        (j) =>
-          j.dimension === c.dimension &&
-          j.intent.kind === "farm" &&
-          !["done", "cancelled"].includes(j.status),
-      )
-    ) {
+    if ((hungry || seedDemand) && !s.replant && !growing.length) {
       const pickup = drop(["wheat", "hay_block"]);
       if (eligible(pickup)) return choose(pickup, "食料の補充", "収穫物の回収");
       const plots = (w.foodCrops?.() ?? []).filter(
@@ -586,9 +730,17 @@ export class Provisioner {
       );
       for (const p of plots) {
         if (w.cropAge?.(p) !== 7) continue;
-        const harvest = dig(p, "wheat", "食料用に成熟した小麦を収穫");
+        const harvest = dig(
+          p,
+          "wheat",
+          seedDemand
+            ? "種を増やすため成熟した小麦を収穫"
+            : "食料用に成熟した小麦を収穫",
+        );
         if (eligible(harvest))
-          return choose(harvest, "食料の補充", "パンの材料");
+          return seedDemand
+            ? choose(harvest, "農地の拡張", "植え直しと採種")
+            : choose(harvest, "食料の補充", "パンの材料");
       }
       const plot = plots.find((p) => (w.cropAge?.(p) ?? 7) < 7);
       if (plot) {
@@ -632,6 +784,7 @@ export class Provisioner {
             ? (j.field?.plots ?? [])
             : [],
         );
+        if (s.garden?.dimension === c.dimension) known.push(s.garden.anchor);
         for (const soil of known.sort(
           (a, b) => range(c.position, a) - range(c.position, b),
         )) {
@@ -656,6 +809,7 @@ export class Provisioner {
         }
       }
     }
+    if (!needs.length) return;
     if (
       needs.some((n) => n.items[0] === "torch") &&
       (total("charcoal") || total("coal"))
@@ -980,10 +1134,23 @@ export class Provisioner {
     if ("survey" in a) this.prospect.dispatched(a);
     const op = a.op;
     const before = w.context();
+    if (
+      "repair" in a &&
+      (!canPatch(s, w, before, a.repair) ||
+        w.safeApproach?.(a.repair.position, "supply") !== true)
+    )
+      return;
+    if (
+      "garden" in a &&
+      (!canCultivate(s, w, before, a.garden) ||
+        (before.stock.wheat_seeds ?? 0) < 2 ||
+        (op.kind === "use" && w.block(a.garden) !== a.expectedBlock))
+    )
+      return;
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
     this.repeats = this.previous === stamp ? this.repeats + 1 : 0;
     this.previous = stamp;
-    const ok =
+    let ok =
       this.repeats < 3 &&
       ("furnace" in a
         ? await smelt(s, w, a, execute, current)
@@ -993,6 +1160,14 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if ("repair" in a && op.kind === "place") {
+      ok = ok && w.block(op.position) === a.repair.item;
+      if (ok) s.repairs = s.repairs.filter((cell) => cell !== a.repair);
+    }
+    if ("garden" in a) {
+      if (op.kind === "use") ok = ok && w.block(a.garden) === "farmland";
+      if (op.kind === "place") ok = ok && w.block(op.position) === "wheat";
+    }
     if (ok && op.kind === "dig" && a.expectedBlock === "wheat")
       s.replant = { position: op.position, dimension: before.dimension };
     if (

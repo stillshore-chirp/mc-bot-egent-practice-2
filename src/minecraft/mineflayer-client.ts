@@ -1,4 +1,5 @@
 import { Survey } from "./survey.js";
+import { watchBlasts, type Blast } from "./blast-observer.js";
 import mineflayer, { type Bot, type BotOptions } from "mineflayer";
 import { states } from "minecraft-protocol";
 import { pathfinder, type PartiallyComputedPath } from "mineflayer-pathfinder";
@@ -218,6 +219,7 @@ export class MineflayerClient {
   private readonly disconnectListeners = new Set<(reason: string) => void>();
 
   public animalCheck?: AnimalCheck;
+  public onBlast?: (event: Blast) => void;
   public excluded?: (
     p: { x: number; y: number; z: number },
     dimension: string,
@@ -291,6 +293,15 @@ export class MineflayerClient {
     const bot = mineflayer.createBot({ ...botOptions, viewDistance: 18 });
     this.survey.watch(bot);
     this.botInstance = bot;
+    if (this.onBlast)
+      watchBlasts(bot, (event) => {
+        if (this.botInstance !== bot || !this.spawned) return;
+        try {
+          this.onBlast?.(event);
+        } catch {
+          this.logger?.warn({}, "Could not record observed blast damage");
+        }
+      });
     this.survey.route([]);
     this.spawned = false;
     this.authoritativeOxygen = undefined;
