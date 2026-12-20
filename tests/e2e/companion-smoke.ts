@@ -1,5 +1,6 @@
 import "../../src/runtime/node-version.js";
 
+import { patrolTrial, type PatrolEvidence } from "./patrol-trial.js";
 import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
@@ -87,6 +88,7 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  patrol?: PatrolEvidence;
   homestead?: {
     losses: number;
     materials: string[];
@@ -280,6 +282,7 @@ async function runScenario(
         scenario === "daily" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
+        scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
           : isMob(scenario) || isAmplified(scenario)
@@ -332,6 +335,7 @@ async function executeSmoke(
         "route-fixtures",
         "room",
         "daily",
+        "patrol",
         "doors",
         "homestead",
         "ordeal",
@@ -606,7 +610,7 @@ async function executeSmoke(
     );
     return;
   }
-  if (scenario === "homestead") {
+  if (scenario === "homestead" || scenario === "patrol") {
     const store = CompanionStore.open(":memory:", { ownerUsername });
     const room = new ControlRoom(store, client.survey, {
       consult: () => {
@@ -626,6 +630,39 @@ async function executeSmoke(
     room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
     const runtime = offlineRuntime(body, ownerUsername, store, room);
     try {
+      if (scenario === "patrol") {
+        state.evidence.patrol = {
+          patrolVisits: 0,
+          patrolFinished: false,
+          blockedAttempts: 0,
+          patrolHeld: false,
+          holdMs: null,
+        };
+        await patrolTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          body,
+          runtime,
+          state.evidence.patrol,
+          async () => {
+            if (process.env.COMPANION_SMOKE_RECORD === "1")
+              state.finishRecording = await startRecording(
+                minecraftPort,
+                rcon,
+                botName,
+                body,
+                scenario,
+                bridge,
+                () => false,
+                () => undefined,
+                () => undefined,
+              );
+          },
+        );
+        return;
+      }
       // Isolated disposable fixture only. Once the explosion occurs, the
       // server commands below only measure blocks. The bot does all repairs.
       state.evidence.fixtureStage = "setup";

@@ -395,3 +395,39 @@ it("keeps unmeasured timber distinct from zero mined and does not expose work id
     expect(JSON.stringify(rows)).not.toContain("private");
   }
 });
+
+it("keeps missed patrol stops and unmeasured durations separate without exporting routes", () => {
+  for (const holdMs of [null, 0, 2148]) {
+    const complete = holdMs === 2148;
+    const [row] = trialRows(
+      "patrol",
+      {
+        botConnected: true,
+        patrol: {
+          patrolVisits: complete ? 2 : 0,
+          patrolFinished: complete,
+          blockedAttempts: Number(complete),
+          patrolHeld: complete,
+          holdMs,
+          route: [1, 2],
+          title: "private",
+        },
+      },
+      {},
+      complete ? undefined : "SERVER_READBACK_MISMATCH",
+    );
+    expect(observation.parse(row)).toMatchObject({
+      subject: "patrol",
+      status: complete ? "complete" : "unmet",
+      values: {
+        patrolVisits: complete ? 2 : 0,
+        patrolFinished: Number(complete),
+        blockedAttempts: Number(complete),
+        patrolHeld: Number(complete),
+        holdMs,
+      },
+    });
+    expect(row?.values).not.toHaveProperty("route");
+    expect(row?.values).not.toHaveProperty("title");
+  }
+});
