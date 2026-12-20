@@ -21,7 +21,9 @@ interface Request {
 // equipment, crafted blocks, or material reserved by a scheduled job.
 export const stoneReserve: Readonly<Record<string, number>> = {
   cobblestone: 32,
-  cobbled_deepslate: 0,
+  // An alternative input for tools and furnaces. Keep a full recipe in
+  // hand even across restarts; otherwise unloading cancels every withdrawal.
+  cobbled_deepslate: 8,
   andesite: 0,
   granite: 0,
   diorite: 0,

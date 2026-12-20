@@ -1869,3 +1869,64 @@ it("budgets daylight for a round trip, returns to shelter before dusk and sleeps
   tick = 14000;
   expect(next()?.op).toEqual({ kind: "sleep", position: head });
 });
+
+it("turns withdrawn deepslate into a missing axe rather than returning it as surplus", async () => {
+  const { world, store, agent, blocks } = setup();
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const stock: Record<string, number> = {
+    bread: 1,
+    iron_sword: 1,
+    iron_pickaxe: 1,
+    stick: 2,
+  };
+  blocks.set(key(target), "chest");
+  blocks.set(key({ ...origin, z: 2 }), "crafting_table");
+  const w = {
+    ...world,
+    baseChests: () => [target],
+    context: () => ({ ...world.context(), stock }),
+    recipe: survey.recipe.bind(survey),
+  };
+  const room = new ControlRoom(store, w, agent);
+  const next = () => room.provision(view, () => false);
+  let stored = 60;
+  const step = async () => {
+    const a = next();
+    if (!a) throw Error();
+    await room.supply(
+      a,
+      async (op) => {
+        if (op.kind === "window_transfer") {
+          expect(op).toMatchObject({
+            direction: "window_to_inventory",
+            item: "cobbled_deepslate",
+            count: 3,
+          });
+          stored -= op.count;
+          stock.cobbled_deepslate = op.count;
+        }
+        return {
+          ...view,
+          window: {
+            id: 1,
+            type: "minecraft:generic_9x3",
+            slots: Array.from({ length: 63 }, (_, i) =>
+              i === 0 ? { name: "cobbled_deepslate", count: stored } : null,
+            ),
+            selectedItem: null,
+            inventoryStart: 27,
+            inventoryEnd: 63,
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+  };
+  await step();
+  await step();
+  expect(stock.cobbled_deepslate).toBe(3);
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "stone_axe" });
+  stock.cobbled_deepslate = 12;
+  expect(next()?.deposit).toEqual({ item: "cobbled_deepslate", count: 4 });
+});
