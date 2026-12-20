@@ -196,6 +196,40 @@ describe("companion pathfinder movements", () => {
     );
   });
 
+  it("excludes a shorter approach on every replan until the protected move ends", () => {
+    const bot = {
+      registry,
+      game: { minY: -64 },
+      blockAt: (p: Vec3) => {
+        const b = blockFactory.fromProperties(
+          p.y === 63 ? "stone" : "air",
+          {},
+          0,
+        );
+        b.position = p;
+        return b;
+      },
+    } as unknown as Bot;
+    const moves = new NavigationMovements(bot);
+    const step = (x: number, z: number) => {
+      const v = new Vec3(x, 64, z);
+      return moves.getNeighbors(Object.assign(v, makePathNode(v)));
+    };
+    const direct = () => step(0, 0).some((m) => m.x === 1 && m.z === 0);
+    expect(direct()).toBe(true);
+    const release = moves.maintainGap({
+      hazards: [{ x: 6.5, z: 0.5 }],
+      minimum: 5.75,
+    });
+    expect(direct()).toBe(false);
+    expect(step(0, 0).some((m) => m.x === 0 && m.z === 1)).toBe(true);
+    expect(step(0, 1).some((m) => m.x === 1)).toBe(false);
+    expect(step(0, 4).some((m) => m.x === 1 && m.z === 4)).toBe(true);
+    release();
+    expect(direct()).toBe(true);
+    expect(moves.exclusionAreasStep).toHaveLength(0);
+  });
+
   it.each([
     "magma_block",
     "cactus",

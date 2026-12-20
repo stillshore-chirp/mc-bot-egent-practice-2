@@ -521,3 +521,123 @@ describe("defense decisions during ordinary fieldwork", () => {
     ).toBeUndefined();
   });
 });
+
+describe("witch potion range", () => {
+  it.each([20, 9, 5])(
+    "leaves before another potion at health %s with food and a shield",
+    (health) => {
+      const v = view([enemy("witch", 9.5)], health, "shield", ["bread"]);
+      expect(shouldInterruptWork(v, "Other")).toBe(true);
+      const exit = new FieldDefense().next(
+        v,
+        floor,
+        body,
+        "Other",
+        false,
+      )?.operation;
+      expect(exit?.kind).toBe("move_to");
+      if (exit?.kind === "move_to") expect(exit.position.z).toBeLessThan(0);
+    },
+  );
+  it("does not walk over an unknown edge to leave a witch", () => {
+    const v = view([enemy("witch", 9.5)], 8, null, ["bread"]);
+    expect(
+      new FieldDefense().next(
+        v,
+        { ...floor, cell: () => null },
+        body,
+        "Other",
+        false,
+      ),
+    ).toEqual({ wait: 800 });
+  });
+  it("does not interrupt work for hidden or distant witches or player names", () => {
+    for (const mobs of [
+      [],
+      [enemy("witch", 15)],
+      [enemy("witch", 4, { isPlayer: true })],
+    ]) {
+      const v = view(mobs);
+      expect(shouldInterruptWork(v, "Other")).toBe(false);
+    }
+  });
+});
+
+describe("incoming shots on a broken bank", () => {
+  const shooter = enemy("pillager", 8.1, {
+    position: { x: 1.5, y: 70, z: 8.5, dimension: "overworld" },
+  });
+  // A short crossing around a fence and turn behind the bank. The near
+  // edges are a drop of at least two blocks, never a usable lower floor.
+  function bank(flower: string, wall: boolean): Worksite {
+    return {
+      targets: () => [],
+      cell({ x, y, z }) {
+        if (y === 69)
+          return z === 0 && x >= 0 && x <= 3 ? "grass_block" : "air";
+        if (y === 67) return "grass_block";
+        if (y === 70 && x === 1 && z === 0) return flower;
+        if (y === 70 && x === 1 && z === -1) return "oak_fence";
+        if (wall && x === 3 && z === 2 && y >= 70 && y <= 71) return "stone";
+        return "air";
+      },
+    };
+  }
+  function escape(
+    flower: string,
+    covered = true,
+    allowed = (_: { x: number }) => true,
+  ) {
+    return escapeRoute(
+      view([shooter], 7),
+      bank(flower, covered),
+      [shooter.position],
+      allowed,
+    );
+  }
+  it.each(["wildflowers", "leaf_litter", "pink_petals", "air"])(
+    "uses a protected lateral exit across %s even at comparable distance",
+    (flower) => {
+      expect(escape(flower)).toMatchObject({
+        kind: "move_to",
+        position: { x: 3.5, y: 70, z: 0.5 },
+      });
+    },
+  );
+  it("propagates the route safety margin to execution only for a checked exit", () => {
+    const gaps: number[] = [];
+    for (const wall of [false, true])
+      escapeRoute(
+        view([shooter], 7),
+        bank("air", wall),
+        [shooter.position],
+        () => true,
+        [],
+        undefined,
+        (gap) => gaps.push(gap),
+      );
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toBeCloseTo(Math.hypot(1, 8) - 0.25);
+  });
+  it("rejects an exposed move without a distance gain", () =>
+    expect(escape("wildflowers", false)).toBeUndefined());
+  it("respects exclusions on the way to cover", () =>
+    expect(escape("air", true, (p) => p.x !== 2)).toBeUndefined());
+  it.each(["sweet_berry_bush", "fire", "cactus", "oak_fence", "powder_snow"])(
+    "does not walk through %s",
+    (block) => expect(escape(block)).toBeUndefined(),
+  );
+  it("can cross ground cover on a direct retreat", () => {
+    const archer = enemy("pillager", 8, {
+      position: { x: -7.5, y: 70, z: 0.5, dimension: "overworld" },
+    });
+    expect(
+      escapeRoute(
+        view([archer], 7),
+        bank("wildflowers", false),
+        [archer.position],
+        () => true,
+      ),
+    ).toMatchObject({ position: { x: 3.5, y: 70, z: 0.5 } });
+  });
+});
