@@ -1,3 +1,4 @@
+import { safeMeal, type MealEvidence } from "./meal-trial.js";
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
 import "../../src/runtime/node-version.js";
 
@@ -95,6 +96,7 @@ interface SmokeEvidence {
   fixtureStage?: string;
   ordeal?: OrdealResult;
   patrol?: PatrolEvidence;
+  safeMeal?: MealEvidence;
   release?: ReleaseEvidence;
   nightRest?: RestEvidence;
   homestead?: {
@@ -291,6 +293,7 @@ async function runScenario(
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "chest-release" ||
+        scenario === "safe-meal" ||
         scenario === "night-rest" ||
         scenario === "patrol" ||
         scenario === "doors"
@@ -346,6 +349,7 @@ async function executeSmoke(
         "room",
         "daily",
         "chest-release",
+        "safe-meal",
         "night-rest",
         "patrol",
         "doors",
@@ -654,6 +658,7 @@ async function executeSmoke(
   }
   if (
     scenario === "homestead" ||
+    scenario === "safe-meal" ||
     scenario === "patrol" ||
     scenario === "night-rest"
   ) {
@@ -718,6 +723,30 @@ async function executeSmoke(
           runtime,
           clearAt,
           state.evidence.nightRest,
+        );
+        return;
+      }
+      if (scenario === "safe-meal") {
+        state.evidence.safeMeal = {
+          shotBeforeMeal: false,
+          exposedMeal: false,
+          coveredMeal: false,
+          mealMs: null,
+          foodBefore: null,
+          foodAfter: null,
+          minHealth: null,
+          health: null,
+          deaths: 0,
+          patrolFinished: false,
+        };
+        await safeMeal(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.safeMeal,
+          beginRecording,
         );
         return;
       }

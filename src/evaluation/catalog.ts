@@ -117,6 +117,7 @@ export const scenarios = [
   "fieldwork",
   "room",
   "chest-release",
+  "safe-meal",
   "night-rest",
   "patrol",
   "doors",
