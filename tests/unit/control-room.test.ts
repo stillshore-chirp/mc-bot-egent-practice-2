@@ -1930,3 +1930,62 @@ it("turns withdrawn deepslate into a missing axe rather than returning it as sur
   stock.cobbled_deepslate = 12;
   expect(next()?.deposit).toEqual({ item: "cobbled_deepslate", count: 4 });
 });
+
+it("does not shuttle between a failed recipe and a failed tree while both cool down", async () => {
+  const { world, store, agent, blocks } = setup();
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const tree = { ...origin, x: 8 };
+  blocks.set(key(target), "crafting_table");
+  blocks.set(key(tree), "birch_log");
+  blocks.set(key({ ...tree, y: 69 }), "dirt");
+  blocks.set(key({ ...tree, y: 71 }), "birch_leaves");
+  const stock = {
+    bread: 4,
+    iron_sword: 1,
+    iron_pickaxe: 1,
+    stick: 4,
+    cobbled_deepslate: 3,
+    stone_hoe: 1,
+    stone_shovel: 1,
+  };
+  let position = origin;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock, position }),
+      recipe: survey.recipe.bind(survey),
+      trees: () => [tree],
+    },
+    agent,
+  );
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const next = () => room.provision(view, () => false);
+  const fail = async (op: Partial<PlayerOperation>) => {
+    const a = next();
+    expect(a?.op).toMatchObject(op);
+    if (!a) throw Error();
+    await room.supply(
+      a,
+      async () => null,
+      () => true,
+    );
+    now += 1000;
+  };
+  try {
+    await fail({ kind: "craft", item: "stone_axe" });
+    expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 8.5 } });
+    position = { ...origin, x: 7 };
+    await fail({ kind: "dig", position: tree });
+    expect(next()?.op).toBeUndefined();
+    position = origin;
+    now += 21000;
+    expect(next()?.op).toBeUndefined();
+    now += 61000;
+    expect(next()?.op).toMatchObject({ kind: "craft", item: "stone_axe" });
+  } finally {
+    clock.mockRestore();
+  }
+});

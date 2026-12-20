@@ -373,10 +373,13 @@ export class Provisioner {
     const wood = Object.keys(choices).filter(
       (k) => k.endsWith("_log") && total(k) > 0,
     );
-    const dig = (p: Point, name: string, phase: string): Step => ({
-      ...approach(c, p, { kind: "dig", position: p }, phase),
-      expectedBlock: name,
-    });
+    // A successful walk is not progress if the interaction at its end
+    // cannot be retried yet. Check it before approach replaces it with a move.
+    const dig = (p: Point, name: string, phase: string): Step | undefined => {
+      const op = { kind: "dig", position: p } as const;
+      if (!eligible({ phase, op })) return;
+      return { ...approach(c, p, op, phase), expectedBlock: name };
+    };
     let localTrees: Point[] | undefined;
     const tree = () => {
       for (const p of (localTrees ??= w.trees?.() ?? [])) {
@@ -489,6 +492,11 @@ export class Provisioner {
       }
       const recipe = w.recipe(name, choices);
       if (!recipe) return;
+      const craft: Step = {
+        phase: "必需品を加工・" + name,
+        op: { kind: "craft", item: name, count: recipe.count },
+      };
+      if (!eligible(craft)) return;
       const branch = [...path, name];
       const batches = Math.ceil(n / recipe.count);
       for (const [ingredient, qty] of Object.entries(recipe.input)) {
@@ -501,11 +509,7 @@ export class Provisioner {
           return materials("crafting_table", 1, branch);
         if (table) return table;
       }
-      if (w.recipe(name, free)?.missing === 0)
-        return {
-          phase: "必需品を加工・" + name,
-          op: { kind: "craft", item: name, count: recipe.count },
-        };
+      if (w.recipe(name, free)?.missing === 0) return craft;
     };
     // Prefer already available ingredients. Never spend diamonds, gold or
     // netherite to make basic equipment, even when the registry allows it.
@@ -709,7 +713,7 @@ export class Provisioner {
             materials("stone_pickaxe", 1);
           if (eligible(prep)) return iron(prep, "採掘の準備");
         } else {
-          const mine: Step =
+          const mine: Step | undefined =
             v.self.equipment.hand?.name === pick
               ? dig(ore, w.block(ore) ?? "", "鉄鉱石を採掘")
               : {
