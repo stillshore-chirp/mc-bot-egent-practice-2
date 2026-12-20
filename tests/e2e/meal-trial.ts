@@ -65,30 +65,31 @@ export async function safeMeal(
     return n / 10;
   };
   room.rememberLandmarks({ home });
-  await room.command(
-    {
-      request: randomUUID(),
-      dimension: "overworld",
-      command: {
-        op: "add",
-        urgent: false,
-        plan: {
-          title: "遮蔽内の巡回",
-          priority: 45,
-          goal: "",
-          schedule: { when: "now" },
-          deadline: null,
-          intent: { kind: "patrol", route: [home, { ...home, z: -1 }] },
+  const patrol = () =>
+    room.command(
+      {
+        request: randomUUID(),
+        dimension: "overworld",
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "遮蔽内の巡回",
+            priority: 45,
+            goal: "",
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "patrol", route: [home, { ...home, z: -1 }] },
+          },
         },
       },
-    },
-    {
-      interrupted: () => undefined,
-      stopped: () => store.snapshot().stopped,
-      stop: async () => store.stop().stopped,
-      resume: async () => false,
-    },
-  );
+      {
+        interrupted: () => undefined,
+        stopped: () => store.snapshot().stopped,
+        stop: async () => store.stop().stopped,
+        resume: async () => false,
+      },
+    );
 
   await record();
   // Keep first-login immunity outside the damage and shooting window,
@@ -141,7 +142,12 @@ export async function safeMeal(
     e.health = await vital("Health");
     e.minHealth = Math.min(e.minHealth, e.health);
     e.foodAfter = await vital("foodLevel");
-    if (e.foodAfter > e.foodBefore) e.mealMs ??= Date.now() - start;
+    // Leave the choice of shelter entirely to the bot. The job must
+    // not point the way to cover before a verified meal.
+    if (e.foodAfter > e.foodBefore && e.mealMs === null) {
+      e.mealMs = Date.now() - start;
+      if (hidden && e.coveredMeal && !e.exposedMeal) await patrol();
+    }
     const job = roomSchema.parse(store.readRoom()).jobs[0];
     e.patrolFinished = job?.status === "done" && job.cycles === 1;
     if (e.exposedMeal && e.mealMs !== null) break;
