@@ -1766,6 +1766,11 @@ export class CompanionRuntime {
           hazards,
           (p) => !this.#room?.excludes(p, v.dimension),
           this.#failedExits,
+          chase &&
+            !freshLife &&
+            ["overworld", "minecraft:overworld"].includes(v.dimension)
+            ? this.#room?.landmarks?.home
+            : undefined,
         );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];

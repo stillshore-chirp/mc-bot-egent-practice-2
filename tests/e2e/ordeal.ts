@@ -14,6 +14,7 @@ import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
+  escapeTurn: boolean;
   stored: number;
   fixed: number;
   structure: boolean;
@@ -296,6 +297,83 @@ async function storageTrial(
   }
 }
 
+// Reproduce the competing directions of travel. The two stationary threats
+// are visible throughout the first move. They must not drag the second move
+// east as well when a safe southern exit gets closer to home.
+async function chaseTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: -2, y: 70, z: 3 };
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    await r.command("time set 12700");
+    await r.command("tp " + bot + " 15.5 70 -15.5");
+    for (const z of [-16.5, -14.5])
+      await expectRconSuccess(
+        r,
+        `summon husk 10.5 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
+      );
+    await delay(800);
+    if (
+      client.survey.live().entities.filter((e) => e.name === "husk").length < 2
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await runtime.start();
+    for (let i = 0; i < 80; i++) {
+      await delay(250);
+      const moves = store
+        .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+        .records.filter(
+          (a) => a.operation.kind === "move_to" && a.status === "successful",
+        )
+        .map((a) => a.bodyEvidence.after.position);
+      if (
+        process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+        (i % 8 === 0 || moves.length >= 2)
+      )
+        process.stdout.write("chase " + JSON.stringify(moves) + "\n");
+      const [a, b] = moves;
+      if (!a || !b) continue;
+      const distance = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
+      const gap = (p: Point) =>
+        Math.min(...[-14.5, -16.5].map((z) => Math.hypot(p.x - 10.5, p.z - z)));
+      if (
+        a.x < 21 ||
+        gap(a) < 10 ||
+        distance(b) >= distance(a) - 1 ||
+        gap(b) <= gap(a)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await r.command("scoreboard players set #turn fixture 0");
+      await r.command(
+        "execute positioned 22.5 70 -8.5 if entity @a[name=" +
+          bot +
+          ",distance=..3] run scoreboard players set #turn fixture 1",
+      );
+      if ((await readScore(r, "#turn", "fixture")) !== 1)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=chase_fixture]");
+    await r.command("kill @e[type=item,x=8,y=68,z=-20,dx=6,dy=5,dz=9]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await delay(800);
+  }
+}
+
 export async function verifyOrdeal(
   client: MineflayerClient,
   body: PlayerBody,
@@ -307,6 +385,7 @@ export async function verifyOrdeal(
   publish: (s: OrdealResult) => void,
 ) {
   const stored = await storageTrial(client, body, r, bot, owner, create);
+  const escapeTurn = await chaseTrial(client, body, r, bot, owner, create);
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const state = roomSchema.parse({
     landmarks: { home: { x: -2, y: 70, z: 3 } },
@@ -324,6 +403,7 @@ export async function verifyOrdeal(
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   const stats: OrdealResult = {
+    escapeTurn,
     stored,
     fixed: 0,
     structure: false,

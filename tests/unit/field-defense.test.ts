@@ -6,6 +6,7 @@ import type {
 import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-observation.js";
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
+  escapeRoute,
   FieldDefense,
   retreat,
   shouldInterruptWork,
@@ -68,6 +69,85 @@ function view(
     },
   } as unknown as View;
 }
+describe("escape direction under sustained pursuit", () => {
+  const home = { x: -107, z: 85 };
+  const hazards = [
+    { x: -11.5, z: 1.5 },
+    { x: -11.5, z: -0.5 },
+  ];
+  const allowed = () => true;
+  it("turns across the chase once a safe lateral exit is available", () => {
+    const v = view([], 8);
+    const first = escapeRoute(v, floor, hazards, allowed);
+    expect(first).toMatchObject({
+      kind: "move_to",
+      position: { x: 7.5, z: 0.5 },
+    });
+    const second = escapeRoute(v, floor, hazards, allowed, [], home);
+    expect(second).toMatchObject({
+      kind: "move_to",
+      position: { x: 0.5, z: 7.5 },
+    });
+    // Repeatedly replace contacts while the player moves. A straight
+    // retreat would gain about 90 blocks of distance from the base.
+    for (let i = 0; i < 16; i++) {
+      const { x, z } = v.self.position;
+      const op = escapeRoute(
+        v,
+        floor,
+        hazards.map((h) => ({ x: h.x + x - 0.5, z: h.z + z - 0.5 })),
+        allowed,
+        [],
+        home,
+      );
+      if (op?.kind !== "move_to") throw Error("No escape");
+      expect(
+        Math.hypot(op.position.x - home.x, op.position.z - home.z),
+      ).toBeLessThanOrEqual(Math.hypot(x - home.x, z - home.z) + 0.5);
+      Object.assign(v.self.position, op.position);
+    }
+    expect(
+      Math.hypot(v.self.position.x - home.x, v.self.position.z - home.z),
+    ).toBeLessThan(115);
+  });
+  it("does not turn toward danger, an unobserved floor, a failed exit or a forbidden zone", () => {
+    const v = view([], 4);
+    const close = [{ x: -1.5, z: 0.5 }];
+    expect(escapeRoute(v, floor, close, allowed, [], home)).toEqual(
+      escapeRoute(v, floor, close, allowed),
+    );
+    const straight = escapeRoute(v, floor, hazards, allowed);
+    expect(escapeRoute(v, floor, hazards, (p) => p.z <= 0, [], home)).toEqual(
+      straight,
+    );
+    const edge: Worksite = {
+      ...floor,
+      cell: (p) => (p.z > 0 ? null : floor.cell(p)),
+    };
+    expect(escapeRoute(v, edge, hazards, allowed, [], home)).toEqual(straight);
+    const alternate = escapeRoute(
+      v,
+      floor,
+      hazards,
+      allowed,
+      [{ x: 0.5, z: 7.5 }],
+      home,
+    );
+    expect(alternate).not.toMatchObject({ position: { x: 0.5, z: 7.5 } });
+    expect(
+      escapeRoute(v, floor, hazards, () => false, [], home),
+    ).toBeUndefined();
+    const surround = [...hazards, { x: 0.5, z: 7.5 }];
+    const choice = escapeRoute(v, floor, surround, allowed, [], home);
+    if (choice?.kind !== "move_to") throw Error("No escape");
+    expect(choice.position.z).toBeLessThanOrEqual(0.5);
+    for (const h of surround)
+      expect(
+        Math.hypot(h.x - choice.position.x, h.z - choice.position.z),
+      ).toBeGreaterThanOrEqual(9);
+  });
+});
+
 describe("defense decisions during ordinary fieldwork", () => {
   function arm(v: View) {
     const sample = view([], 20, null, [
