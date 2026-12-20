@@ -162,6 +162,7 @@ export class Provisioner {
   private garden = new Garden();
   private prospect = new Prospect();
   private restDay = -1;
+  private dawnUntil = 0;
   // A blocked exit affects every bed, even before the first sleep attempt.
   private blockedExit?: {
     from: Point;
@@ -348,8 +349,27 @@ export class Provisioner {
         if (eligible(action)) return choose(action, "修繕箇所から退避");
       }
     }
+    // A free bed can be visible 96 blocks away. During sleeping hours
+    // or a thunderstorm keep voluntary trips within one return leg.
+    // Do not chain short hops out of the home area to reach other beds.
+    const distantBase = s.landmarks?.home ?? s.landmarks?.bed;
+    const night =
+      overworld &&
+      ((c.tick >= 12541 && c.tick <= 23458) || w.thunderstorm?.() === true);
+    const localBed = (p: Point) => {
+      if (!night) return true;
+      const leg = range(c.position, p);
+      if (leg > 24) return false;
+      if (!distantBase || leg <= 4) return true;
+      const fromHome = range(p, distantBase);
+      return fromHome <= 24 || fromHome < range(c.position, distantBase);
+    };
     if (this.restDay !== c.day) {
       this.restDay = c.day;
+      // Paper can advance to morning before the client finishes fading
+      // the previous storm. Debounce only a voluntary second sleep after
+      // a confirmed rest. A frozen daylight clock must not block real storms.
+      this.dawnUntil = s.rested === c.day - 1 && c.tick < 120 ? now + 6000 : 0;
       this.refusals = this.retryRest = 0;
       this.beds.clear();
     }
@@ -364,6 +384,7 @@ export class Provisioner {
     const reroute = exit && exit.failures >= 2;
     if (
       now >= this.retryRest &&
+      (c.tick >= 120 || now >= this.dawnUntil) &&
       s.rested !== c.day &&
       !s.locks.includes("use") &&
       !s.jobs.some(
@@ -380,6 +401,7 @@ export class Provisioner {
         undefined,
         (p) =>
           (!reroute || range(c.position, offset(p, 0.5, 0, 0.5)) <= 2.4) &&
+          localBed(p) &&
           !this.beds.has(key(p)) &&
           !unsafe(p) &&
           w.safeApproach?.(p, "rest") !== false,
@@ -473,6 +495,7 @@ export class Provisioner {
       const beds = (w.beds?.() ?? [])
         .filter(
           (b) =>
+            localBed(b.head) &&
             b.indoor &&
             !b.unsafe &&
             !b.occupied &&
@@ -563,12 +586,12 @@ export class Provisioner {
         ));
     // A restart or emergency can end an outbound trip beyond the bed
     // survey. A remembered base is a direction, not proof of a safe bed.
-    const distantBase = s.landmarks?.home ?? s.landmarks?.bed;
     const stranded =
       overworld &&
       distantBase &&
-      range(c.position, distantBase) > 56 &&
-      (evening ||
+      range(c.position, distantBase) > (night ? 24 : 56) &&
+      (night ||
+        evening ||
         !daylight(range(c.position, distantBase)) ||
         (c.health < 14 && c.food < 18));
     const retreat = () => {

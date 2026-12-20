@@ -54,7 +54,11 @@ import {
   type DoorSkip,
 } from "./indoor-doors.js";
 import { openPassage } from "./door-passage.js";
-import { isHandOperableDoor } from "./navigation-movements.js";
+import {
+  isHandOperableDoor,
+  NavigationMovements,
+  type EscapeGap,
+} from "./navigation-movements.js";
 
 export {
   isPlayerOperationName,
@@ -477,12 +481,15 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly escapeGap?: EscapeGap;
   readonly guardAgainst?: number;
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly stopOnStall?: boolean;
+  readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
+  readonly closeInspection?: { readonly id: number; readonly type: string };
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
   readonly confirmPlacement?: () => boolean;
@@ -491,7 +498,7 @@ export interface FieldActionChecks {
 
 export interface PlayerBody {
   isUsingItem?(): boolean;
-  trackContact?(entityId: number): () => boolean;
+  trackContact?(entityId: number, within?: number): () => boolean;
   recentDamageFrom?(entityId: number): boolean;
   worksite?(): Worksite;
   indoorDoor?(
@@ -2385,7 +2392,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     return this.boundBot?.usingHeldItem === true;
   }
 
-  public trackContact(entityId: number): () => boolean {
+  public trackContact(entityId: number, within?: number): () => boolean {
     const bot = this.boundBot,
       life = this.lifeGeneration;
     const entity = bot?.entities[entityId];
@@ -2396,7 +2403,10 @@ export class MineflayerPlayerBody implements PlayerBody {
       !this.boundBotEnded &&
       !this.botLifeDead &&
       life === this.lifeGeneration &&
-      bot.entities[entityId] === entity;
+      bot.entities[entityId] === entity &&
+      (within === undefined ||
+        (entity.health !== 0 &&
+          entity.position.distanceTo(bot.entity.position) <= within));
   }
 
   // Keep attribution local to this connection. A reused entity number, a
@@ -3354,14 +3364,30 @@ export class MineflayerPlayerBody implements PlayerBody {
           bot.removeListener("path_update", capturePathUpdate);
           signal.removeEventListener("abort", stopObservingPathUpdates);
         };
+        const gap = active.checks?.escapeGap;
+        const moves = bot.pathfinder.movements;
+        if (gap && !(moves instanceof NavigationMovements))
+          throw new Error("Missing protected escape navigation");
+        const release =
+          gap && moves instanceof NavigationMovements
+            ? moves.maintainGap(gap)
+            : undefined;
         bot.on("path_update", capturePathUpdate);
         if (signal.aborted) stopObservingPathUpdates();
         else
           signal.addEventListener("abort", stopObservingPathUpdates, {
             once: true,
           });
+        // Only this short local escape can sprint. Keep the navigation
+        // exclusions and restore the same movement policy on every exit.
+        const policy =
+          active.checks?.escapeSprint && operation.kind === "move_to"
+            ? bot.pathfinder.movements
+            : undefined;
+        const sprint = policy?.allowSprinting;
         try {
           if (signal.aborted) return;
+          if (policy) policy.allowSprinting = true;
           try {
             await this.doors.travel(
               bot,
@@ -3445,6 +3471,8 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw error;
           }
         } finally {
+          if (policy && sprint !== undefined) policy.allowSprinting = sprint;
+          release?.();
           stopObservingPathUpdates();
         }
         return;
@@ -3888,6 +3916,14 @@ export class MineflayerPlayerBody implements PlayerBody {
       }
       case "window_close": {
         const window = requireOpenWindow(bot);
+        const expected = active.checks?.closeInspection;
+        if (
+          expected &&
+          (window.id !== expected.id ||
+            window.type !== expected.type ||
+            window.selectedItem != null)
+        )
+          throw new Error("Inspected window changed before close");
         await bot.closeWindow(window);
         await waitTicks(2, signal);
         return;

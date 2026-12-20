@@ -635,26 +635,29 @@ describe("Minecraft companion connection", () => {
     }
   });
 
-  it("sets immediate post-respawn correction only for the 26.1 bridge", async () => {
-    const { bot } = createFakeBot({ version: "26.1" });
-    const createBot = mockCreateBots(bot);
-    const minecraft = new MineflayerClient({
-      bot: { username: "Companion", version: "26.1" },
-      ownerUsername: "Owner",
-    });
-
-    try {
-      const connecting = minecraft.connect();
-      await vi.waitFor(() => expect(createBot).toHaveBeenCalledOnce());
-      expect(createBot.mock.calls[0]?.[0]).toMatchObject({
-        respawnPositionDelayMs: 0,
+  it.each(["26.1", "1.21.11"])(
+    "sets immediate post-respawn correction for %s",
+    async (version) => {
+      const { bot } = createFakeBot({ version });
+      const createBot = mockCreateBots(bot);
+      const minecraft = new MineflayerClient({
+        bot: { username: "Companion", version },
+        ownerUsername: "Owner",
       });
-      bot.emit("spawn");
-      await connecting;
-    } finally {
-      createBot.mockRestore();
-    }
-  });
+
+      try {
+        const connecting = minecraft.connect();
+        await vi.waitFor(() => expect(createBot).toHaveBeenCalledOnce());
+        expect(createBot.mock.calls[0]?.[0]).toMatchObject({
+          respawnPositionDelayMs: 0,
+        });
+        bot.emit("spawn");
+        await connecting;
+      } finally {
+        createBot.mockRestore();
+      }
+    },
+  );
 
   it("accepts oxygen metadata only from the bot's own entity", () => {
     const packet = {
