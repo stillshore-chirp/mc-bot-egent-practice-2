@@ -2321,6 +2321,8 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
     tick = 400,
     food = 17,
     health = 7,
+    rain = false,
+    thunder = false,
     safe = true,
     seen = false;
   const w = {
@@ -2329,6 +2331,7 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
       ...world.context(),
       position: { ...origin, x },
       stock: {},
+      rain,
       tick,
       food,
       health,
@@ -2344,10 +2347,43 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
     foodCrops: () => (seen ? [{ ...anchor, y: 70 }] : []),
     cropAge: () => 7,
     safeApproach: () => safe,
+    thunderstorm: () => thunder,
   };
+  const observed = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: {
+        entities: [],
+        candidateSearchMayBeTruncated: false,
+        omittedEntityCandidates: 0,
+      },
+    },
+  } as unknown as PlayerBodyObservation;
   const next = () =>
-    new ControlRoom(store, w, agent).provision(view, () => false);
+    new ControlRoom(store, w, agent).provision(observed, () => false);
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
+  rain = true;
+  expect(
+    new ControlRoom(store, w, agent).provision(view, () => false),
+  ).toBeUndefined();
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
+  thunder = true;
+  expect(next()).toBeUndefined();
+  thunder = false;
+  const danger = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: {
+        ...observed.perception.nearbyHostiles,
+        entities: [{ health: 20, distance: 14 }],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  expect(
+    new ControlRoom(store, w, agent).provision(danger, () => false),
+  ).toBeUndefined();
   safe = false;
   expect(next()).toBeUndefined();
   safe = true;

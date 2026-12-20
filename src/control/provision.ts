@@ -377,7 +377,16 @@ export class Provisioner {
       c.health < 14 &&
       c.food >= 10 &&
       c.food < 18 &&
-      !c.rain &&
+      // Ordinary rain can persist through multiple nights. In daylight,
+      // limit this exception to known fields and require fresh threat data.
+      (!c.rain ||
+        (w.thunderstorm?.() === false &&
+          v.perception.nearbyHostiles?.candidateSearchMayBeTruncated ===
+            false &&
+          !v.perception.nearbyHostiles.omittedEntityCandidates &&
+          !v.perception.nearbyHostiles.entities.some(
+            (e) => e.health !== 0 && e.distance < 18,
+          ))) &&
       !w.thunderstorm?.() &&
       c.tick < 9500 &&
       !food.some((i) => c.stock[i]) &&
