@@ -77,6 +77,108 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it("retains a single usable corridor after dying on the same bearing", () => {
+    const passage = (p: { x: number; z: number }) => p.z === 0 && p.x >= 0;
+    const move = escapeRoute(
+      view([], 20),
+      floor,
+      hazards,
+      passage,
+      [],
+      undefined,
+      { x: 6.5, z: 0.5 },
+    );
+    expect(move).toMatchObject({
+      kind: "move_to",
+      position: { x: 7.5, z: 0.5 },
+    });
+    expect(
+      escapeRoute(view([], 20), floor, hazards, () => false, [], undefined, {
+        x: 6.5,
+        z: 0.5,
+      }),
+    ).toBeUndefined();
+  });
+  it("keeps a safe approach to the same cell when another approach passes too close", () => {
+    expect(
+      escapeRoute(view([]), floor, [{ x: 3, z: -7 }], allowed, [], {
+        x: 25.5,
+        z: -24.5,
+      }),
+    ).toMatchObject({ kind: "move_to", position: { x: 6.5, z: 1.5 } });
+  });
+  it.each([1, -1])(
+    "turns back toward the house under a moving pursuit (side %i)",
+    (side) => {
+      const v = view([], 13);
+      const goal = { x: -35.5, z: 0.5 };
+      const pursuer = { x: -5.5, z: 0.5 };
+      const houseDistance = () =>
+        Math.hypot(v.self.position.x - goal.x, v.self.position.z - goal.z);
+      let peak = houseDistance();
+      for (let leg = 0; leg < 14 && houseDistance() > 8; leg++) {
+        const op = escapeRoute(
+          v,
+          floor,
+          [pursuer],
+          (p) => side * p.z >= 0,
+          [],
+          goal,
+        );
+        if (op?.kind !== "move_to") throw Error("Stopped under pursuit");
+        const x = op.position.x - pursuer.x,
+          z = op.position.z - pursuer.z;
+        const gap = Math.hypot(x, z);
+        expect(gap).toBeGreaterThanOrEqual(9);
+        const advance =
+          0.45 *
+          (Math.abs(op.position.x - v.self.position.x) +
+            Math.abs(op.position.z - v.self.position.z));
+        pursuer.x += (x * advance) / gap;
+        pursuer.z += (z * advance) / gap;
+        Object.assign(v.self.position, op.position);
+        peak = Math.max(peak, houseDistance());
+      }
+      expect(peak).toBeLessThan(39);
+      expect(houseDistance()).toBeLessThanOrEqual(8);
+    },
+  );
+
+  it("uses a screened landing near home during a pursuit rather than restarting a flight", () => {
+    const v = view([enemy("skeleton", 11)], 12);
+    const house = { x: 10.5, z: 0.5 };
+    const wall: Worksite = {
+      ...floor,
+      cell: (p) =>
+        p.z === 2 && p.x >= 2 && p.x <= 7 && p.y <= 71
+          ? "stone"
+          : floor.cell(p),
+    };
+    const op = escapeRoute(v, wall, [{ x: 0.5, z: 11.5 }], allowed, [], house);
+    expect(op).toMatchObject({ kind: "move_to", position: { x: 7.5, z: 0.5 } });
+  });
+
+  it("accepts a shorter advance to break a visible archer's line of fire", () => {
+    const v = view([enemy("skeleton", 11)], 12);
+    const house = { x: 20.5, z: 0.5 };
+    const opening: Worksite = {
+      ...floor,
+      cell: (p) =>
+        p.z === 2 && p.x >= 2 && p.x <= 4 && p.y <= 71
+          ? "stone"
+          : floor.cell(p),
+    };
+    const mob = { x: 0.5, z: 11.5 };
+    const op = escapeRoute(v, opening, [mob], allowed, [], house);
+    if (op?.kind !== "move_to") throw Error("missing exit");
+    // The ray through the opening from x=7.5 passes to the right of the screen.
+    expect(op.position.x).toBeGreaterThan(3);
+    expect(op.position.x).toBeLessThan(7);
+    expect(escapeRoute(v, floor, [mob], allowed, [], house)).toMatchObject({
+      position: { x: 7.5 },
+    });
+  });
+
   it("turns across the chase once a safe lateral exit is available", () => {
     const v = view([], 8);
     const first = escapeRoute(v, floor, hazards, allowed);
@@ -492,5 +594,256 @@ describe("shoreline during combat", () => {
       };
       expect(bankExit(wet, blocked, hazards, open, [])).toBeUndefined();
     }
+  });
+});
+describe("witch potion range", () => {
+  it.each([20, 9, 5])(
+    "leaves before another potion at health %s with food and a shield",
+    (health) => {
+      const v = view([enemy("witch", 9.5)], health, "shield", ["bread"]);
+      expect(shouldInterruptWork(v, "Other")).toBe(true);
+      const exit = new FieldDefense().next(
+        v,
+        floor,
+        body,
+        "Other",
+        false,
+      )?.operation;
+      expect(exit?.kind).toBe("move_to");
+      if (exit?.kind === "move_to") expect(exit.position.z).toBeLessThan(0);
+    },
+  );
+  it("does not walk over an unknown edge to leave a witch", () => {
+    const v = view([enemy("witch", 9.5)], 8, null, ["bread"]);
+    expect(
+      new FieldDefense().next(
+        v,
+        { ...floor, cell: () => null },
+        body,
+        "Other",
+        false,
+      ),
+    ).toEqual({ wait: 800 });
+  });
+  it("does not interrupt work for hidden or distant witches or player names", () => {
+    for (const mobs of [
+      [],
+      [enemy("witch", 15)],
+      [enemy("witch", 4, { isPlayer: true })],
+    ]) {
+      const v = view(mobs);
+      expect(shouldInterruptWork(v, "Other")).toBe(false);
+    }
+  });
+});
+
+describe("incoming shots on a broken bank", () => {
+  const shooter = enemy("pillager", 8.1, {
+    position: { x: 1.5, y: 70, z: 8.5, dimension: "overworld" },
+  });
+  // A short crossing around a fence and turn behind the bank. The near
+  // edges are a drop of at least two blocks, never a usable lower floor.
+  function bank(flower: string, wall: boolean): Worksite {
+    return {
+      targets: () => [],
+      cell({ x, y, z }) {
+        if (y === 69)
+          return z === 0 && x >= 0 && x <= 3 ? "grass_block" : "air";
+        if (y === 67) return "grass_block";
+        if (y === 70 && x === 1 && z === 0) return flower;
+        if (y === 70 && x === 1 && z === -1) return "oak_fence";
+        if (wall && x === 3 && z === 2 && y >= 70 && y <= 71) return "stone";
+        return "air";
+      },
+    };
+  }
+  function escape(
+    flower: string,
+    covered = true,
+    allowed = (_: { x: number }) => true,
+  ) {
+    return escapeRoute(
+      view([shooter], 7),
+      bank(flower, covered),
+      [shooter.position],
+      allowed,
+    );
+  }
+  it.each(["wildflowers", "leaf_litter", "pink_petals", "air"])(
+    "uses a protected lateral exit across %s even at comparable distance",
+    (flower) => {
+      expect(escape(flower)).toMatchObject({
+        kind: "move_to",
+        position: { x: 3.5, y: 70, z: 0.5 },
+      });
+    },
+  );
+  it("propagates the route safety margin to execution only for a checked exit", () => {
+    const gaps: number[] = [];
+    for (const wall of [false, true])
+      escapeRoute(
+        view([shooter], 7),
+        bank("air", wall),
+        [shooter.position],
+        () => true,
+        [],
+        undefined,
+        undefined,
+        (gap) => gaps.push(gap),
+      );
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toBeCloseTo(Math.hypot(1, 8) - 0.25);
+  });
+  it("rejects an exposed move without a distance gain", () =>
+    expect(escape("wildflowers", false)).toBeUndefined());
+  it("respects exclusions on the way to cover", () =>
+    expect(escape("air", true, (p) => p.x !== 2)).toBeUndefined());
+  it.each(["sweet_berry_bush", "fire", "cactus", "oak_fence", "powder_snow"])(
+    "does not walk through %s",
+    (block) => expect(escape(block)).toBeUndefined(),
+  );
+  it("can cross ground cover on a direct retreat", () => {
+    const archer = enemy("pillager", 8, {
+      position: { x: -7.5, y: 70, z: 0.5, dimension: "overworld" },
+    });
+    expect(
+      escapeRoute(
+        view([archer], 7),
+        bank("wildflowers", false),
+        [archer.position],
+        () => true,
+      ),
+    ).toMatchObject({ position: { x: 3.5, y: 70, z: 0.5 } });
+  });
+});
+
+describe("eating while exposed", () => {
+  it.each(["skeleton", "pillager", "bogged", "stray", "witch", "drowned"])(
+    "keeps away from a %s even when a closer melee contact seems far enough",
+    (name) => {
+      const d = new FieldDefense();
+      const exposed = view(
+        [enemy("zombie", 9), enemy(name, 13, { id: 3 })],
+        7.3,
+        null,
+        ["bread"],
+      );
+      expect(
+        d.next(exposed, floor, body, "Other", false)?.operation?.kind,
+      ).toBe("move_to");
+      const hidden = view([], 7.3, null, ["bread"]);
+      expect(
+        d.next(hidden, floor, body, "Other", false)?.operation,
+      ).toMatchObject({ kind: "consume", item: "bread" });
+    },
+  );
+  it("does not eat in front of a shooter even if the ground beyond the ledge is unknown", () => {
+    const v = view([enemy("skeleton", 10)], 7, null, ["bread"]);
+    const response = new FieldDefense().next(
+      v,
+      { ...floor, cell: () => null },
+      body,
+      "Other",
+      false,
+    );
+    expect(response?.operation).toBeUndefined();
+    expect(response?.wait).toBeGreaterThan(0);
+  });
+});
+
+describe("ranged contact at the edge of perception", () => {
+  const cover: Worksite = {
+    ...floor,
+    cell: (p) =>
+      p.z === -8
+        ? null
+        : p.x >= 2 && p.z === -5 && p.y >= 70
+          ? "stone"
+          : floor.cell(p),
+  };
+  const edge = () => {
+    const v = view([
+      enemy("pillager", 14, {
+        position: { x: 0.5, y: 70, z: 7.5, dimension: "overworld" },
+      }),
+    ]);
+    Object.assign(v.self.position, { z: -6.5 });
+    return v;
+  };
+  const first = () => {
+    const d = new FieldDefense();
+    const step = d.next(
+      view([enemy("pillager", 7)]),
+      floor,
+      body,
+      "Other",
+      false,
+      100,
+    );
+    expect(step?.operation).toMatchObject({
+      kind: "move_to",
+      position: { z: -6.5 },
+    });
+    return d;
+  };
+  it("steps behind a wall even when a stationary shooter is now over 13 blocks away", () => {
+    const d = first();
+    expect(
+      d.next(edge(), cover, body, "Other", false, 4100)?.operation,
+    ).toMatchObject({
+      kind: "move_to",
+      position: { x: 7.5, z: -6.5 },
+    });
+    expect(d.next(view([]), floor, body, "Other", false, 8000)).toEqual({
+      wait: 750,
+    });
+    expect(
+      d.next(view([]), floor, body, "Other", false, 17000),
+    ).toBeUndefined();
+  });
+  it("uses a clear exit beyond all contacts when no cover exists", () => {
+    const d = first();
+    expect(
+      d.next(edge(), floor, body, "Other", false, 4100)?.operation,
+    ).toMatchObject({
+      kind: "move_to",
+      position: { z: -13.5 },
+    });
+  });
+  it("does not cross an unknown floor, then rechecks after the path opens", () => {
+    const d = first();
+    const blocked = { ...floor, cell: () => null };
+    const wait = d.next(edge(), blocked, body, "Other", false, 4100);
+    expect(wait?.operation).toBeUndefined();
+    expect(wait?.wait).toBeGreaterThan(0);
+    expect(
+      d.next(edge(), cover, body, "Other", false, 9100)?.operation?.kind,
+    ).toBe("move_to");
+  });
+  it("keeps waiting when a sidestep leaves the same stationary shooter in view", () => {
+    const exposed: Worksite = {
+      ...floor,
+      cell: (p) => (p.z === -8 ? null : floor.cell(p)),
+    };
+    const d = first();
+    for (const t of [4100, 6000, 20000]) {
+      const step = d.next(edge(), exposed, body, "Other", false, t);
+      expect(step?.operation).toBeUndefined();
+      expect(step?.wait).toBeGreaterThan(0);
+    }
+  });
+  it("does not accept cover from just one shooter", () => {
+    const v = edge();
+    const mob = v.perception.nearbyHostiles?.entities[0];
+    if (!mob) throw Error();
+    const other = enemy("skeleton", 15, {
+      id: 3,
+      position: { x: 0.5, y: 70, z: -21.5, dimension: "overworld" },
+    });
+    const corridor: Worksite = {
+      ...cover,
+      cell: (p) => (p.x < 0 || p.x > 5 ? null : cover.cell(p)),
+    };
+    expect(retreat(v, corridor, [mob, other], mob, true)).toBeUndefined();
   });
 });

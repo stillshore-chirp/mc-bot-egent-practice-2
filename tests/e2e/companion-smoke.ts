@@ -1,11 +1,19 @@
 import { bankTrial, type BankEvidence } from "./bank-trial.js";
+import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
+import { safeMeal, type MealEvidence } from "./meal-trial.js";
+import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
+import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
+import { potionTrial, type PotionEvidence } from "./potion-trial.js";
+import { bankShots, type BankShotsEvidence } from "./bank-shots.js";
 import "../../src/runtime/node-version.js";
 
+import { respawnTrial, type RespawnEvidence } from "./respawn-trial.js";
 import {
   nightRestTrial,
   setupNightRest,
   type RestEvidence,
 } from "./night-rest.js";
+import { sentryTrial, type SentryEvidence } from "./sentry-trial.js";
 import { patrolTrial, type PatrolEvidence } from "./patrol-trial.js";
 import { chestCheck, SmokeEvaluation } from "./evaluation.js";
 import { randomBytes } from "node:crypto";
@@ -95,8 +103,16 @@ interface SmokeEvidence {
   fixtureStage?: string;
   ordeal?: OrdealResult;
   bank?: BankEvidence;
+  respawn?: RespawnEvidence;
+  pursuit?: PursuitEvidence;
+  potion?: PotionEvidence;
+  bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
+  dawn?: DawnEvidence;
+  safeMeal?: MealEvidence;
+  release?: ReleaseEvidence;
   nightRest?: RestEvidence;
+  sentry?: SentryEvidence;
   homestead?: {
     losses: number;
     materials: string[];
@@ -288,11 +304,20 @@ async function runScenario(
       actions:
         scenario === "room" ||
         scenario === "daily" ||
+        scenario === "respawn" ||
+        scenario === "respawn-mirror" ||
         scenario === "ordeal" ||
         scenario === "homestead" ||
         scenario === "bank-air" ||
         scenario === "bank" ||
+        scenario === "chest-release" ||
+        scenario === "dawn-rest" ||
+        scenario === "safe-meal" ||
         scenario === "night-rest" ||
+        scenario === "pursuit-home" ||
+        scenario === "potion-exit" ||
+        scenario === "bank-shots" ||
+        scenario === "sentry" ||
         scenario === "patrol" ||
         scenario === "doors"
           ? [scenario]
@@ -348,7 +373,16 @@ async function executeSmoke(
         "daily",
         "bank",
         "bank-air",
+        "respawn",
+        "respawn-mirror",
+        "chest-release",
+        "dawn-rest",
+        "safe-meal",
         "night-rest",
+        "pursuit-home",
+        "potion-exit",
+        "bank-shots",
+        "sentry",
         "patrol",
         "doors",
         "homestead",
@@ -609,6 +643,36 @@ async function executeSmoke(
   }
   await rcon.command(`tp ${botName} 0.5 70 0.5`);
   await waitForBodyPosition(body, 0.5, 70, 0.5);
+  if (scenario === "chest-release") {
+    if (process.env.COMPANION_SMOKE_RECORD === "1")
+      state.finishRecording = await startRecording(
+        minecraftPort,
+        rcon,
+        botName,
+        body,
+        scenario,
+        bridge,
+        () => false,
+        () => undefined,
+        () => undefined,
+      );
+    state.evidence.release = {
+      openedChest: false,
+      helmetTransferred: false,
+      inspectionClosed: false,
+      helmetWorn: false,
+      releaseMs: null,
+      blockedDecisions: 0,
+    };
+    await chestReleaseTrial(
+      rcon,
+      botName,
+      ownerUsername,
+      body,
+      state.evidence.release,
+    );
+    return;
+  }
   if (scenario === "ordeal") {
     await verifyOrdeal(
       client,
@@ -665,10 +729,48 @@ async function executeSmoke(
     }
     return;
   }
+  if (scenario === "respawn" || scenario === "respawn-mirror") {
+    await respawnTrial(
+      client,
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      offlineRuntime,
+      scenario === "respawn-mirror",
+      (e) => {
+        state.evidence.respawn = e;
+      },
+      async (life) => {
+        if (process.env.COMPANION_SMOKE_RECORD === "1")
+          state.finishRecording = await startRecording(
+            minecraftPort,
+            rcon,
+            botName,
+            body,
+            scenario,
+            bridge,
+            () => false,
+            () => undefined,
+            () => undefined,
+            undefined,
+            undefined,
+            life,
+          );
+      },
+    );
+    return;
+  }
   if (
     scenario === "homestead" ||
+    scenario === "dawn-rest" ||
+    scenario === "pursuit-home" ||
+    scenario === "potion-exit" ||
+    scenario === "bank-shots" ||
+    scenario === "safe-meal" ||
     scenario === "patrol" ||
-    scenario === "night-rest"
+    scenario === "night-rest" ||
+    scenario === "sentry"
   ) {
     const store = CompanionStore.open(":memory:", { ownerUsername });
     const clearAt =
@@ -731,6 +833,135 @@ async function executeSmoke(
           runtime,
           clearAt,
           state.evidence.nightRest,
+        );
+        return;
+      }
+      if (scenario === "pursuit-home") {
+        state.evidence.pursuit = {
+          enemyAdvanced: false,
+          escapeMoves: 0,
+          escapeHomeDistance: null,
+          peakDistance: 0,
+          atHome: false,
+          returnedMs: null,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await pursuitHome(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.pursuit,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "potion-exit") {
+        state.evidence.potion = {
+          exitThreat: false,
+          earlyExit: false,
+          guardMs: 0,
+          potionEffect: false,
+          withdrewMs: null,
+          clearOfWitch: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await potionTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.potion,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "bank-shots") {
+        state.evidence.bankShots = {
+          actualHit: false,
+          shelterMs: null,
+          protectedAfter: false,
+          patrolFinished: false,
+          deaths: 0,
+          minHealth: null,
+        };
+        await bankShots(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.bankShots,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "dawn-rest") {
+        state.evidence.dawn = {
+          localSleep: false,
+          occupiedReadback: false,
+          woke: false,
+          fadingStorm: false,
+          dawnAttempts: null,
+          dawnReady: false,
+        };
+        await dawnTrial(
+          rcon,
+          botName,
+          client.survey,
+          store,
+          runtime,
+          state.evidence.dawn,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "safe-meal") {
+        state.evidence.safeMeal = {
+          shotBeforeMeal: false,
+          exposedMeal: false,
+          coveredMeal: false,
+          mealMs: null,
+          foodBefore: null,
+          foodAfter: null,
+          minHealth: null,
+          health: null,
+          deaths: 0,
+          patrolFinished: false,
+        };
+        await safeMeal(
+          rcon,
+          botName,
+          room,
+          store,
+          runtime,
+          state.evidence.safeMeal,
+          beginRecording,
+        );
+        return;
+      }
+      if (scenario === "sentry") {
+        state.evidence.sentry = {
+          atEdge: false,
+          coverMs: null,
+          patrolVisits: 0,
+          patrolFinished: false,
+        };
+        await sentryTrial(
+          rcon,
+          botName,
+          room,
+          store,
+          body,
+          runtime,
+          state.evidence.sentry,
+          beginRecording,
         );
         return;
       }

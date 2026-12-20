@@ -162,6 +162,7 @@ export class Provisioner {
   private garden = new Garden();
   private prospect = new Prospect();
   private restDay = -1;
+  private dawnUntil = 0;
   // A blocked exit affects every bed, even before the first sleep attempt.
   private blockedExit?: {
     from: Point;
@@ -365,6 +366,10 @@ export class Provisioner {
     };
     if (this.restDay !== c.day) {
       this.restDay = c.day;
+      // Paper can advance to morning before the client finishes fading
+      // the previous storm. Debounce only a voluntary second sleep after
+      // a confirmed rest. A frozen daylight clock must not block real storms.
+      this.dawnUntil = s.rested === c.day - 1 && c.tick < 120 ? now + 6000 : 0;
       this.refusals = this.retryRest = 0;
       this.beds.clear();
     }
@@ -379,6 +384,7 @@ export class Provisioner {
     const reroute = exit && exit.failures >= 2;
     if (
       now >= this.retryRest &&
+      (c.tick >= 120 || now >= this.dawnUntil) &&
       s.rested !== c.day &&
       !s.locks.includes("use") &&
       !s.jobs.some(

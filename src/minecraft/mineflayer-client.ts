@@ -286,8 +286,10 @@ export class MineflayerClient {
     const botOptions: BotOptions & {
       readonly respawnPositionDelayMs?: number;
     } =
-      this.options.bot.version === "26.1"
-        ? // The 26.1 bridge needs immediate position correction after respawn.
+      this.options.bot.version === "26.1" ||
+      this.options.bot.version === "1.21.11"
+        ? // The upstream 1.5s delay freezes physics while the server can
+          // already deal damage. Still wait for chunks before admitting actions.
           { ...this.options.bot, respawnPositionDelayMs: 0 }
         : this.options.bot;
     const bot = mineflayer.createBot({ ...botOptions, viewDistance: 18 });

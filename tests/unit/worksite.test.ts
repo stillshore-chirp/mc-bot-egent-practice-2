@@ -28,3 +28,24 @@ describe("local resource observation", () => {
     expect(worksite.targets("log").map((t) => t.position.x)).toEqual([3, 4]);
   });
 });
+
+it("includes a nearby live witch only as a direction for evasion after damage", () => {
+  const witch = {
+    name: "witch",
+    position: new Vec3(9, 64, 0),
+    health: 12,
+    type: "mob",
+  };
+  const site = observeWorksite({
+    entity: { position: new Vec3(0, 64, 0) },
+    entities: [
+      witch,
+      { ...witch, health: 0 },
+      { ...witch, type: "player" },
+      { ...witch, username: "witch" },
+      { ...witch, position: new Vec3(25, 64, 0) },
+      { ...witch, position: new Vec3(1, 80, 0) },
+    ],
+  } as unknown as Bot);
+  expect(site.rangedHazards?.()).toEqual([{ x: 9, y: 64, z: 0 }]);
+});
