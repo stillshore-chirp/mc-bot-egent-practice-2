@@ -1,5 +1,6 @@
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
 import { soilBanks } from "./yard.js";
+import { canStore, storageSite } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
   canLight,
@@ -96,6 +97,7 @@ type Action = (
   | LightWork
 ) & {
   trace?: SupplyTrace;
+  extension?: Point;
   visitField?: boolean;
 };
 type Unsafe = (p: Point) => boolean;
@@ -545,6 +547,44 @@ export class Provisioner {
       );
       if (step) return choose(step, "拠点の安全確保", "湧き潰し");
     }
+    const surplus = Object.entries(stoneReserve).some(
+      ([name, n]) => (free[name] ?? 0) > n,
+    );
+    let extend: Point | undefined;
+    if (
+      surplus &&
+      upkeep &&
+      !local &&
+      !s.replant &&
+      !s.smelting &&
+      !s.locks.includes("open_window")
+    ) {
+      stores.refresh(s, w, c, unsafe);
+      const deposit = stores.unload(c, free);
+      if (eligible(deposit)) return choose(deposit, "帰宅後の整理");
+      const inspect = stores.inspect(c);
+      if (
+        eligible(inspect) &&
+        range(c.position, inspect.storage.position) <= 16
+      )
+        return choose(inspect, "収納の空きを確認");
+      const anchor = stores.shortage(s, w, c, free);
+      if (anchor) {
+        const p = storageSite(s, w, c, anchor, unsafe);
+        if (p && free.chest) {
+          const place: Action = {
+            phase: "拠点の収納を増設",
+            op: { kind: "place", item: "chest", position: p, face: "up" },
+            expectedBlock: "air",
+            extension: anchor,
+          };
+          const d = range(c.position, offset(p, 0.5, 0, 0.5));
+          const step = d > 3.4 ? move(p, "収納の増設先へ移動", 2.3) : place;
+          if (d >= 1 && eligible(place) && eligible(step))
+            return choose(step, "拠点の収納を増設");
+        } else if (p && !s.locks.includes("craft")) extend = p;
+      }
+    }
     const bank = (distance: number) => {
       const base = s.landmarks?.home ?? s.landmarks?.bed;
       if (!base || s.locks.includes("dig")) return;
@@ -671,7 +711,7 @@ export class Provisioner {
         }
       }
     };
-    if (!supplyTurn) {
+    if (!supplyTurn && !extend) {
       const ready = patch();
       if (ready) return ready;
     }
@@ -719,9 +759,6 @@ export class Provisioner {
       this.after = Math.min(wait, now + 3000);
       return;
     }
-    const surplus = Object.entries(stoneReserve).some(
-      ([name, n]) => (c.stock[name] ?? 0) > n,
-    );
     const ample = food.some((item) => free[item]) || c.food >= 17;
     if (!local && ample) {
       const plot = grow();
@@ -1046,6 +1083,15 @@ export class Provisioner {
       }
       if (w.recipe(name, free)?.missing === 0) return craft;
     };
+    if (extend) {
+      const box = materials("chest", 1);
+      if (eligible(box))
+        return choose(box, "拠点の収納を増設", "チェストを用意");
+      if (!supplyTurn) {
+        const repair = patch();
+        if (repair) return repair;
+      }
+    }
     // Prefer already available ingredients. Never spend diamonds, gold or
     // netherite to make basic equipment, even when the registry allows it.
     const cobble = total("cobblestone") + total("cobbled_deepslate");
@@ -1617,6 +1663,22 @@ export class Provisioner {
     if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
     const before = w.context();
+    if (a.extension && op.kind === "place") {
+      const free = { ...before.stock };
+      for (const j of allocate(s, before, w))
+        for (const [id, n] of Object.entries(j.reserved))
+          free[id] = Math.max(0, (free[id] ?? 0) - n);
+      const anchor = stores.shortage(s, w, before, free);
+      if (
+        !free.chest ||
+        !anchor ||
+        key(anchor) !== key(a.extension) ||
+        !canStore(s, w, before, op.position) ||
+        nearLoss(s, op.position, before.dimension) ||
+        range(before.position, offset(op.position, 0.5, 0, 0.5)) < 1
+      )
+        return;
+    }
     if ("lighting" in a) {
       const reserved = allocate(s, before, w).reduce(
         (n, j) => n + (j.reserved.torch ?? 0),
@@ -1657,6 +1719,11 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if (a.extension && op.kind === "place") {
+      const present = w.block(op.position) === "chest";
+      stores.placed(s, before, a.extension, op.position, ok && present);
+      ok = ok && present;
+    }
     if (!ok && "repair" in a && op.kind === "move_to") {
       this.blockedRepair = {
         p: a.repair.position,
