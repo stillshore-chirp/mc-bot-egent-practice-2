@@ -331,6 +331,21 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   #respawnAt = 0;
   #escapeUntil = 0;
+  // Keep only the first escape interrupted by a death, never a destination
+  // from a different world or a general blacklist of reachable ground.
+  #spawnMove:
+    | undefined
+    | {
+        from: PlayerBodyObservation["self"]["position"];
+        to: BodyBlockCoordinates;
+      };
+  #fatalExit:
+    | undefined
+    | {
+        from: PlayerBodyObservation["self"]["position"];
+        to: BodyBlockCoordinates;
+        until: number;
+      };
   #escapingSince = 0;
   #projectileUntil = 0;
   #lastWound = 0;
@@ -1759,6 +1774,17 @@ export class CompanionRuntime {
     // This never supplies a target for an attack.
     if (!hazards.length) hazards.push(s.position);
     this.#escapeUntil = now + 6500;
+    const fatal = this.#fatalExit;
+    const sameSpawn =
+      freshLife &&
+      fatal &&
+      now < fatal.until &&
+      fatal.from.dimension === v.dimension &&
+      Math.hypot(
+        fatal.from.x - s.position.x,
+        fatal.from.y - s.position.y,
+        fatal.from.z - s.position.z,
+      ) < 1.5;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : escapeRoute(
@@ -1767,11 +1793,10 @@ export class CompanionRuntime {
           hazards,
           (p) => !this.#room?.excludes(p, v.dimension),
           this.#failedExits,
-          chase &&
-            !freshLife &&
-            ["overworld", "minecraft:overworld"].includes(v.dimension)
+          chase && ["overworld", "minecraft:overworld"].includes(v.dimension)
             ? this.#room?.landmarks?.home
             : undefined,
+          sameSpawn ? fatal.to : undefined,
         );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -1788,6 +1813,9 @@ export class CompanionRuntime {
       return false;
     }
     this.#escapingSince = now;
+    if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
+      this.#spawnMove = { from: { ...s.position }, to: op.position };
+    }
     try {
       const result = await this.#executeLocalAction(
         op,
@@ -1795,6 +1823,13 @@ export class CompanionRuntime {
         generation,
         "包囲・復活地点の危険から離脱",
         v,
+        freshLife &&
+          op.kind === "move_to" &&
+          (s.food ?? 0) > 6 &&
+          near &&
+          near.distance <= 8
+          ? { spawnEscape: true }
+          : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (op.kind === "move_to" && !result.confirmed)
@@ -1803,6 +1838,7 @@ export class CompanionRuntime {
         retry();
       }
     } finally {
+      this.#spawnMove = undefined;
       this.#escapingSince = 0;
     }
     return true;
@@ -1857,7 +1893,11 @@ export class CompanionRuntime {
             !this.#isBodyDispatchAllowed(generation)
           )
             throw error;
-          await delay(150, undefined, { signal: controller.signal });
+          await delay(
+            Date.now() - this.#respawnAt < 1500 ? 35 : 150,
+            undefined,
+            { signal: controller.signal },
+          );
         }
       }
       if (!this.#isCurrent(generation)) return;
@@ -4404,7 +4444,8 @@ export class CompanionRuntime {
               !!room?.active || this.#store.work()?.status === "active",
               travel,
             )
-          : (checks?.closeDoor ||
+          : (checks?.spawnEscape ||
+                checks?.closeDoor ||
                 this.#room?.active ||
                 this.#store.work()?.status === "active") &&
               !damageReflex
@@ -4605,6 +4646,14 @@ export class CompanionRuntime {
 
   #onBodyEvent(event: PlayerBodyEvent): void {
     if (this.#disposed) return;
+    if (
+      event.type === "bot_death" &&
+      this.#spawnMove &&
+      Date.now() - this.#escapingSince < 4000
+    ) {
+      this.#fatalExit = { ...this.#spawnMove, until: Date.now() + 30000 };
+    }
+    if (event.type === "disconnected") this.#fatalExit = undefined;
     if (
       event.type === "bot_death" ||
       event.type === "bot_respawn" ||

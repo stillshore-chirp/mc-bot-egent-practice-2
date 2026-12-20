@@ -482,6 +482,7 @@ export interface FieldActionChecks {
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly stopOnStall?: boolean;
+  readonly spawnEscape?: boolean;
   readonly closeDoor?: DoorClosure;
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
@@ -3360,8 +3361,16 @@ export class MineflayerPlayerBody implements PlayerBody {
           signal.addEventListener("abort", stopObservingPathUpdates, {
             once: true,
           });
+        // Only this short local escape can sprint. Keep the navigation
+        // exclusions and restore the same movement policy on every exit.
+        const policy =
+          active.checks?.spawnEscape && operation.kind === "move_to"
+            ? bot.pathfinder.movements
+            : undefined;
+        const sprint = policy?.allowSprinting;
         try {
           if (signal.aborted) return;
+          if (policy) policy.allowSprinting = true;
           try {
             await this.doors.travel(
               bot,
@@ -3445,6 +3454,7 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw error;
           }
         } finally {
+          if (policy && sprint !== undefined) policy.allowSprinting = sprint;
           stopObservingPathUpdates();
         }
         return;

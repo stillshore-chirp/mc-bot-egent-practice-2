@@ -4147,6 +4147,27 @@ describe("player body", () => {
     expect(pathUpdateListenerCount(fake.bot)).toBe(0);
   });
 
+  it("limits sprint to the checked respawn escape even when travel rejects", async () => {
+    const fake = makeFakeBot();
+    const movements = { allowSprinting: false };
+    Object.assign(fake.bot.pathfinder, { movements });
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    const flags: boolean[] = [];
+    vi.spyOn(fake.bot.pathfinder, "goto").mockImplementation(async () => {
+      flags.push(movements.allowSprinting);
+      throw new Error("NoPath: No path to the goal!");
+    });
+    const op = {
+      kind: "move_to",
+      position: { x: 5, y: 64, z: 0 },
+      range: 1,
+    } as const;
+    await body.execute(op, undefined, false, { spawnEscape: true });
+    expect(movements.allowSprinting).toBe(false);
+    await body.execute(op);
+    expect(flags).toEqual([true, false]);
+  });
+
   it("removes the move_to path listener when goto rejects", async () => {
     const fake = makeFakeBot();
     const setControlState = vi.fn();

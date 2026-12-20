@@ -135,6 +135,7 @@ export function escapeRoute(
   allowed: (p: { x: number; y: number; z: number }) => boolean,
   avoid: readonly { x: number; z: number }[] = [],
   home?: { x: number; z: number },
+  fatal?: { x: number; z: number },
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -212,7 +213,17 @@ export function escapeRoute(
           avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
         )
           break;
-        const score = gap - risk - 0.08 * n.steps;
+        // A small difference in endpoint still leads down the same corridor.
+        // Discount that bearing on a rapid respawn; keep it as a last exit.
+        const ux = x + 0.5 - p.x,
+          uz = z + 0.5 - p.z;
+        const repeats =
+          fatal &&
+          ux * (fatal.x - p.x) + uz * (fatal.z - p.z) >
+            0.75 *
+              Math.hypot(ux, uz) *
+              Math.hypot(fatal.x - p.x, fatal.z - p.z);
+        const score = gap - risk - 0.08 * n.steps - (repeats ? 4 : 0);
         if (score > best) {
           best = score;
           result = exit(x, y, z);
