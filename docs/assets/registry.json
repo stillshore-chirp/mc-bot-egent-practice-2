@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "ffc3aa22ce0c148eba07330da2efff44f78aea5abba97fdadbb112169e924904",
-  "reviewedSet": "3bf228f79c07b771480d706859ffb4c369d20df6bfaca13469b27a932f89f63b",
+  "reviewSha256": "8fc5684728ea7e45b1af7d0044d265a3d4b16a23f2e04fb0dc3c2dd03686a9d0",
+  "reviewedSet": "93b588d77966dd6aeb1cf4c70c141f9000e7a87a05ab06d8c2eb025b19fbf973",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1032,6 +1032,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/night-rest-check.jpg"
+    },
+    "docs/observation-examples/release-check.jpg": {
+      "sha256": "0d60df5b669b1fba75c2f4f434cb865dd1772aefb43e713c6dd130c66e168835",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperの自律的な装備確認を独自観測描画で記録。4時点を縮小して合成。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/release-check.jpg"
     },
     "docs/observation-examples/bank-shots-check.jpg": {
       "sha256": "2c7f4d4d27293d05c7ec8f54b814523004ec3120210e71e1426120c4d5abddc0",
