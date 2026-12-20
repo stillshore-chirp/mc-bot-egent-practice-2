@@ -230,6 +230,17 @@ export class Run {
   }
   drop() {
     this.lost++;
+    // Aborted reply producers can deliver their last notification after shutdown.
+    // Keep the finalized rows intact, but withdraw the completion claim.
+    if (this.info.end !== null) {
+      this.info.status = "incomplete";
+      this.info.dropped = this.lost;
+      try {
+        this.save();
+      } catch {
+        warn(this.lost);
+      }
+    }
     if (this.lost === 1 || this.lost % 100 === 0) warn(this.lost);
   }
   record(row: Observation) {

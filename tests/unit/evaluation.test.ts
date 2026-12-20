@@ -264,3 +264,24 @@ it("does not pool legs with scenarios or impute missing samples", () => {
   });
   expect(groups[0]?.reasons.no_path).toBe(2);
 });
+
+it("withdraws completion if a cancelled provider replies after the recording drained", async () => {
+  vi.stubEnv("COMPANION_EVAL_PLAY", "1");
+  const warning = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => undefined);
+  const recorder = playRecording({});
+  if (!recorder) throw Error();
+  const finish = recorder.finish(true);
+  await finish;
+  const original = readRun(only());
+  expect(original.problems).toEqual([]);
+  recorder.inference("応答", "中断", Date.now(), null, 100);
+  recorder.inference("応答", "中断", Date.now(), null, 100);
+  const late = readRun(only());
+  expect(late.info).toMatchObject({ status: "incomplete", dropped: 2 });
+  expect(late.rows).toEqual(original.rows);
+  expect(late.problems).toContain("incomplete");
+  expect(() => publish(late, 1)).toThrow();
+  expect(warning).toHaveBeenCalled();
+});
