@@ -1011,7 +1011,8 @@ async function kilnTrial(
   store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
   let room = makeRoom(client, store);
   const state = () => roomSchema.parse(store.readRoom());
-  let fetched = false;
+  let fetched = false,
+    shore = false;
   const fired: string[] = [];
   try {
     for (const cmd of [
@@ -1041,9 +1042,9 @@ async function kilnTrial(
       "tp " + bot + " -65.5 70 -17.5",
       "setblock -66 70 -20 furnace",
       "setblock -65 70 -20 blast_furnace",
-      "setblock -54 70 -18 sand",
-      "setblock -52 70 -19 dirt",
-      "setblock -52 71 -19 grass_block",
+      "setblock -100 70 -13 sand",
+      "setblock -102 70 -14 dirt",
+      "setblock -102 71 -14 grass_block",
       "setblock -58 70 -11 sand",
       "setblock -58 69 -12 water",
       "give " + bot + " cobblestone 5",
@@ -1062,6 +1063,7 @@ async function kilnTrial(
           p.z < -39 ||
           p.z > 1,
       );
+      if (step?.shore) shore = true;
       checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));
       if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
         const obs = room.decisions[0];
@@ -1163,12 +1165,13 @@ async function kilnTrial(
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
     await r.command(
-      "execute if block -54 70 -18 air if block -54 69 -18 grass_block if block -52 71 -19 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     if (
       (await readScore(r, "#kiln", "fixture")) !== 1 ||
       !fetched ||
+      !shore ||
       saved.smelting ||
       saved.repairs.some((q) =>
         sites.some(
@@ -1189,7 +1192,7 @@ async function kilnTrial(
     await r.command("clear " + bot);
     await r.command("fill -67 70 -20 -64 70 -16 air");
     await r.command("kill @e[type=item,x=-68,y=68,z=-21,dx=6,dy=5,dz=6]");
-    await r.command("fill -52 70 -19 -52 71 -19 air");
+    await r.command("fill -102 70 -14 -102 71 -14 air");
     await r.command("setblock -58 70 -11 air");
     await r.command("setblock -58 69 -12 grass_block");
     await r.command("forceload remove -125 -45 -33 10");

@@ -247,6 +247,16 @@ export function drySandEdge(
     return false;
   onVisible?.();
   if (!w.safeApproach?.(p, "supply")) return false;
+  return supportedLip(w, p, blocked);
+}
+
+// Geometry for ranking walking positions. This cannot authorize a dig:
+// drySandEdge also requires a fresh unobstructed view and safe approach.
+export function supportedLip(
+  w: World,
+  p: Point,
+  blocked: (q: Point) => boolean,
+) {
   const ground = /^(sand|sandstone|dirt|grass_block|stone|gravel)$/u;
   const clear = /^(air|short_grass)$/u;
   let step = false;

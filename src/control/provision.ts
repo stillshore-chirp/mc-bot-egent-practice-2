@@ -1,7 +1,7 @@
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
-import { drySandEdge, sandEdges, soilBanks } from "./yard.js";
+import { drySandEdge, sandEdges, soilBanks, supportedLip } from "./yard.js";
 import { canStore, storageSite } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
@@ -112,6 +112,7 @@ type Action = (
   kilnFuel?: number;
   reopen?: boolean;
   bank?: Point;
+  shore?: Point;
 };
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
@@ -188,6 +189,9 @@ export class Provisioner {
     };
   }
   private after = 0;
+  private kilnSeen?: { position: Point; dimension: string; until: number };
+  private shores: { p: Point; dimension: string; until: number }[] = [];
+  private nextShore = 0;
   private blockedBanks: { p: Point; dimension: string; until: number }[] = [];
   assessment?: {
     at: number;
@@ -1487,6 +1491,81 @@ export class Provisioner {
         }
         checks.reject("修繕", "採砂地点への陸路なし");
       }
+      // Survey a walkable beach, never issue a dig from terrain alone.
+      // Even a failed survey consumes its budget. Keep ordinary provisioning
+      // available between visits and while waiting for daylight.
+      if (
+        now < this.nextShore ||
+        c.rain ||
+        c.tick >= 9000 ||
+        c.food < 16 ||
+        c.health < 18 ||
+        !w.visibleFloor ||
+        s.locks.includes("move_to")
+      )
+        return;
+      this.nextShore = now + 15000;
+      this.shores = this.shores.filter(
+        (b) => b.until > now && b.dimension === c.dimension,
+      );
+      let scout: Action | undefined;
+      const candidates: Point[] = [];
+      let walked = 0,
+        beach = 0,
+        lips = 0;
+      surfaceRoutes(
+        w,
+        c.position,
+        (p) => range(p, base) > 46 || avoid(p),
+        72,
+        (q, stand) => {
+          walked++;
+          const ground = offset(q, 0, -1);
+          if (
+            w.block(ground) !== "sand" ||
+            range(ground, base) > 40 ||
+            range(ground, base) < 10 ||
+            w.block(q) !== "air" ||
+            w.block(offset(q, 0, 2)) !== "air" ||
+            w.block(offset(q, 0, 3)) !== "air"
+          )
+            return;
+          beach++;
+          // A dry, supported step can be much farther on foot than in a
+          // straight line. Approach from the connected side of the bank.
+          if (!supportedLip(w, ground, blocked)) return;
+          lips++;
+          if (
+            blocked(stand) ||
+            w.block(stand) !== "air" ||
+            range(stand, c.position) < 2 ||
+            range(stand, c.position) > 40 ||
+            this.shores.some((b) => range(b.p, stand) < 4)
+          )
+            return;
+          candidates.push(stand);
+        },
+        (n) => n === "sand" || n === "sandstone" || n.endsWith("_stairs"),
+      )();
+      for (const q of candidates) {
+        const step = move(q, "ガラス用の砂浜を歩いて確認", 0.8);
+        if (!w.safeApproach?.(q, "supply") || !eligible(step)) continue;
+        scout = { ...step, shore: q };
+        break;
+      }
+      checks.add(
+        "修繕",
+        "採砂・陸路 " +
+          String(walked) +
+          " / 砂地 " +
+          String(beach) +
+          " / 乾いた段差 " +
+          String(lips) +
+          " / 接近候補 " +
+          String(candidates.length),
+        !scout,
+      );
+      return scout;
     };
     // Attach only the successful recursion branch to the chosen action.
     // Failed recipe searches cannot leave dependencies on the next candidate.
@@ -1525,7 +1604,40 @@ export class Provisioner {
               w.safeApproach?.(p, "supply") === true &&
               eligible(heat(c, p)),
           );
+        const base = s.landmarks?.home ?? s.landmarks?.bed;
+        if (furnace && base && range(base, furnace) <= 16 && ore === "sand")
+          this.kilnSeen = {
+            position: furnace,
+            dimension: c.dimension,
+            until: now + 180000,
+          };
         if (!furnace) {
+          const seen = this.kilnSeen;
+          if (
+            ore === "sand" &&
+            base &&
+            seen?.dimension === c.dimension &&
+            seen.until > now &&
+            range(base, seen.position) <= 16 &&
+            range(c.position, seen.position) > 32 &&
+            w.block(seen.position) === "furnace" &&
+            !unsafe(seen.position) &&
+            !offLimits(seen.position, zones)
+          ) {
+            checks.add(
+              "修繕",
+              "拠点の通常炉は観測圏外・帰着して再確認",
+              false,
+              seen.until,
+            );
+            if (!free.sand) return drop(["sand"], true) ?? gatherSand();
+            if (
+              w.safeApproach?.(base, "supply") &&
+              !unsafe(base) &&
+              !offLimits(base, zones)
+            )
+              return move(base, "採砂を終えて拠点のかまどに戻る", 2.5);
+          }
           checks.reject("修繕", "利用できる通常のかまどなし");
           return;
         }
@@ -2454,6 +2566,14 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if (a.shore && op.kind === "move_to") {
+      this.shores.push({
+        p: a.shore,
+        dimension: before.dimension,
+        until: Date.now() + 240000,
+      });
+      this.nextShore = Date.now() + 60000;
+    }
     if ("survey" in a && op.kind === "move_to") {
       const after = w.context();
       ok =

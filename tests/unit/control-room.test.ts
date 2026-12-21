@@ -3293,3 +3293,129 @@ it("keeps scheduled sand and fuel out of masonry repairs, and leaves a busy kiln
   expect(ops).toEqual(["open_window", "window_close"]);
   expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
 });
+
+it("scouts a connected beach, rechecks the exposed edge beyond kiln range and carries sand back", async () => {
+  const { world, store, agent } = setup();
+  const stock: Record<string, number> = {
+    torch: 8,
+    bread: 4,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+    birch_planks: 2,
+  };
+  let position = origin,
+    visible = false,
+    river = true,
+    intact = true;
+  const site = { ...origin, x: -1 },
+    sand = { ...origin, x: 34, y: 69 };
+  const s = roomSchema.parse({});
+  s.landmarks = { home: origin };
+  s.repairs = [
+    {
+      position: site,
+      item: "glass",
+      dimension: "overworld",
+      evidence: "blast",
+      at: Date.now() - 25000,
+    },
+  ];
+  store.writeRoom(s);
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), position, stock }),
+    safeApproach: () => true,
+    visibleFloor: () => visible,
+    ironSites: () => (position.x < 30 ? [target] : []),
+    block: (p: Point) => {
+      if (key(p) === key(target)) return intact ? "furnace" : "air";
+      if (p.y < 69) return "stone";
+      if (p.y > 69) return "air";
+      if (p.x === 15 && river) return "water";
+      if (p.x === 35) return "air";
+      return p.x === 34 && p.z === 0 ? "sand" : "grass_block";
+    },
+  };
+  const next = (r: ControlRoom) =>
+    r.provision(
+      {
+        ...view,
+        self: { ...view.self, eyeHeight: 1.62 },
+        perception: { ...view.perception, entities: [], blocks: [] },
+      },
+      () => false,
+    );
+  expect(next(new ControlRoom(store, w, agent))?.phase).not.toContain("砂浜");
+  river = false;
+  const room = new ControlRoom(store, w, agent);
+  const walk = next(room);
+  if (!walk?.shore || walk.op?.kind !== "move_to") throw Error();
+  const stand = walk.shore;
+  expect(Math.hypot(stand.x - sand.x, stand.z - sand.z)).toBe(1);
+  expect(walk.op.position).toEqual({
+    ...stand,
+    x: stand.x + 0.5,
+    z: stand.z + 0.5,
+  });
+  await room.supply(
+    walk,
+    async () => {
+      position = stand;
+      return view;
+    },
+    () => true,
+  );
+  expect(next(room)?.op?.kind).not.toBe("dig");
+  visible = true;
+  expect(next(room)).toMatchObject({ op: { kind: "dig", position: sand } });
+  stock.sand = 1;
+  expect(next(room)).toMatchObject({
+    op: { kind: "move_to", position: { ...origin, x: 0.5, z: 0.5 } },
+  });
+  intact = false;
+  expect(next(room)?.phase).not.toContain("かまどに戻る");
+});
+
+it("reaches a dry step by walking around a pond and ignores a nearer flat beach", () => {
+  const { world, store, agent } = setup();
+  const s = roomSchema.parse({
+    landmarks: { home: origin },
+    repairs: [
+      {
+        position: { ...origin, x: -1 },
+        item: "glass",
+        dimension: "overworld",
+        evidence: "blast",
+        at: Date.now() - 20000,
+      },
+    ],
+  });
+  store.writeRoom(s);
+  const stock = { torch: 8, bread: 4, stone_pickaxe: 1, stone_sword: 1 };
+  let bridge = true;
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    safeApproach: () => true,
+    visibleFloor: () => false,
+    ironSites: () => [target],
+    block: (p: Point) => {
+      if (key(p) === key(target)) return "furnace";
+      if (p.y < 69) return "stone";
+      if (p.y > 69) return "air";
+      if (p.x === 14) return bridge && p.z === 16 ? "birch_stairs" : "water";
+      if (p.x === 35) return "air";
+      return (p.x === 10 || p.x === 34) && p.z === 0 ? "sand" : "grass_block";
+    },
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(
+      { ...view, perception: { ...view.perception, entities: [], blocks: [] } },
+      () => false,
+    );
+  const approach = next();
+  expect(approach?.shore?.x).toBeGreaterThan(30);
+  expect(approach?.op?.kind).toBe("move_to");
+  bridge = false;
+  expect(next()?.shore).toBeUndefined();
+});

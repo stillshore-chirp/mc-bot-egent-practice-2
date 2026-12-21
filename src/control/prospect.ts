@@ -335,9 +335,13 @@ export function surfaceRoutes(
   const queue = [{ p: start, n: 0 }];
   const seen = new Set([id(start)]);
   let head = 0;
-  return (target: Point) => {
-    const key = id(target);
-    while (!seen.has(key) && head < queue.length && head < 4800) {
+  // With no destination, enumerate the bounded, connected surface for
+  // the discovery callback. A scan never certifies arrival.
+  return (target?: Point) => {
+    const key = target ? id(target) : "";
+    // A full shore survey is additionally bounded to a 46-block disk.
+    const budget = target ? 4800 : 6800;
+    while (!seen.has(key) && head < queue.length && head < budget) {
       const cur = queue[head++];
       if (!cur || cur.n >= limit) break;
       for (const [dx, dz] of [
