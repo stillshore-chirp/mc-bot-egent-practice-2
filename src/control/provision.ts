@@ -109,6 +109,7 @@ type Action = (
   extension?: Point;
   visitField?: boolean;
   timber?: Point;
+  kilnFuel?: number;
   reopen?: boolean;
   bank?: Point;
 };
@@ -196,7 +197,13 @@ export class Provisioner {
   };
 
   private timberTrip:
-    | { home: Point; dimension: string; returning: boolean; limit: number }
+    | {
+        home: Point;
+        dimension: string;
+        returning: boolean;
+        limit: number;
+        fuel?: { until: number; units: number };
+      }
     | undefined;
   private oreArrival:
     { target: Point; until: number; dimension: string } | undefined;
@@ -1347,6 +1354,54 @@ export class Provisioner {
       }
       return timber;
     };
+    // A furnace can fall outside the 32-block observation radius en route.
+    // Retain the purpose, never a permission to fell a particular tree.
+    const tripFuel = this.timberTrip;
+    if (tripFuel?.fuel && !tripFuel.returning && !local) {
+      const { units } = tripFuel.fuel;
+      const needed = s.repairs.some(
+        (r) =>
+          r.dimension === c.dimension &&
+          ["glass", "stone", "smooth_stone", "stone_bricks"].includes(r.item) &&
+          !free[r.item],
+      );
+      if (
+        !upkeep ||
+        !needed ||
+        now >= tripFuel.fuel.until ||
+        s.smelting ||
+        s.locks.some((lock) =>
+          ["dig", "place", "open_window", "move_to"].includes(lock),
+        ) ||
+        Object.keys(free).some(
+          (k) =>
+            free[k] &&
+            (k.endsWith("_log") ||
+              (k.endsWith("_planks") && (free[k] ?? 0) >= units) ||
+              k === "charcoal" ||
+              k === "coal"),
+        )
+      ) {
+        tripFuel.returning = true;
+      } else {
+        const pick = drop(fallenLogs, true);
+        if (eligible(pick)) return choose(pick, "拠点の修繕", "焼成燃料の回収");
+        const leg = tree();
+        if (leg) {
+          checks.add(
+            "修繕",
+            "焼成燃料の調達を継続",
+            false,
+            tripFuel.fuel.until,
+          );
+          return choose(
+            { ...leg, kilnFuel: tripFuel.fuel.units },
+            "拠点の修繕",
+            "焼成燃料の調達",
+          );
+        }
+      }
+    }
     const sources = zones
       .filter((z) => z.kind === "source")
       .flatMap((z) => Array.from(box(z)))
@@ -1425,10 +1480,13 @@ export class Provisioner {
           fuels.find((k) => total(k) >= units(k));
         if (!fuel) {
           checks.reject("修繕", "焼成用の燃料が不足");
-          return materials("oak_planks", Math.ceil(count / 1.5), [
+          const wood = materials("oak_planks", Math.ceil(count / 1.5), [
             ...path,
             name,
           ]);
+          return wood?.timber
+            ? { ...wood, kilnFuel: Math.ceil(count / 1.5) }
+            : wood;
         }
         const need = units(fuel) - (free[fuel] ?? 0);
         if (need > 0) return take([fuel], need);
@@ -2323,13 +2381,18 @@ export class Provisioner {
     ) {
       // Do not reset the outward budget at each waypoint or failed dig.
       const distance = range(a.timber, base);
-      if (distance > 24 || this.timberTrip) {
+      if (distance > 24 || this.timberTrip || a.kilnFuel) {
         this.timberTrip ??= {
           home: base,
           dimension: before.dimension,
           limit: distance + 4,
           returning: false,
         };
+        if (a.kilnFuel)
+          this.timberTrip.fuel ??= {
+            until: Date.now() + 120000,
+            units: a.kilnFuel,
+          };
         if (!ok || op.kind === "dig") this.timberTrip.returning = true;
       }
     }
