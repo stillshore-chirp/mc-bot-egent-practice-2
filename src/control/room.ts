@@ -80,6 +80,7 @@ export type Execute = (
   phase: string,
   expected?: string,
   confirmDig?: () => boolean,
+  timberWater?: Point[],
 ) => Promise<PlayerBodyObservation | null>;
 
 function expand(d: NonNullable<Suggestion["design"]>): Design {
@@ -1780,7 +1781,15 @@ export class ControlRoom {
       this.save();
       // The runtime may first look at the site before attempting this interaction.
       this.selected = op;
-      const after = await execute(op, action.phase, action.expectedBlock);
+      const after = action.timberWater
+        ? await execute(
+            op,
+            action.phase,
+            action.expectedBlock,
+            undefined,
+            action.timberWater,
+          )
+        : await execute(op, action.phase, action.expectedBlock);
       this.selected = undefined;
       if (!current()) return;
       let ok = !!after;

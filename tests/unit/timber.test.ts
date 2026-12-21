@@ -229,3 +229,94 @@ it("compares dry approaches when a truncated search points into water", () => {
     interrupted.mockRestore();
   }
 });
+
+it.each(["partial", "success", "timeout"] as const)(
+  "does not use the middle of a lake as a timber leg (%s)",
+  (status) => {
+    const { bot, near, dry, path } = banks();
+    const first = path(),
+      planner = bot.pathfinder;
+    const wet = first.path.filter((p) => p.y === 63);
+    expect(wet.length).toBeGreaterThan(0);
+    const water = bot.registry.blocksByName.water?.defaultState;
+    if (water === undefined) throw Error();
+    for (let x = 11; x < 25; x++)
+      for (let z = -10; z < 24; z++)
+        bot.world.setBlockStateId(new Vec3(x, 63, z), water);
+    const original = planner
+      .getPathFromTo(
+        planner.movements,
+        bot.entity.position,
+        new pathfinder.goals.GoalNear(near.x, near.y, near.z, 2),
+        { timeout: 400, tickTimeout: 400, optimizePath: false },
+      )
+      .next();
+    if (original.done) throw Error();
+    const partial = first.path.slice(0, 5);
+    const mock = vi
+      .spyOn(planner, "getPathFromTo")
+      .mockImplementation(function* () {
+        yield {
+          ...original.value,
+          // The generator also yields partial paths before the typed final result.
+          result: {
+            ...first,
+            status: status as typeof first.status,
+            path: partial,
+          },
+        };
+      });
+    try {
+      expect(timberRoute(bot, [near])).toBeUndefined();
+      expect(timberRoute(bot, [near, dry])?.target).toEqual(dry);
+    } finally {
+      mock.mockRestore();
+    }
+  },
+);
+
+it("interrupts on the near bank or targets the far bank, never water", () => {
+  const { bot, near, path } = banks();
+  const wet = path().path.filter((q) => q.y < 64);
+  expect(wet.length).toBeGreaterThan(0);
+  const route = timberRoute(bot, [near]);
+  expect(route?.target).toEqual(near);
+  expect(route?.via?.y).toBe(64);
+  expect(route?.via?.x).toBeGreaterThanOrEqual(14);
+});
+
+it("keeps a new search on the selected bank and releases it after the operation", () => {
+  const { bot, path, near } = banks();
+  const moves = bot.pathfinder.movements;
+  if (!(moves instanceof NavigationMovements)) throw Error();
+  const route = timberRoute(bot, [near]);
+  const observation = () =>
+    path()
+      .path.filter((p) => p.y < 64)
+      .map((p) => ({ x: p.x, y: p.y, z: p.z }));
+  const original = observation();
+  expect(original).toHaveLength(3);
+  const dry = moves.limitWater([]);
+  try {
+    expect(observation()).toEqual([]);
+  } finally {
+    dry();
+  }
+  const permitted = moves.limitWater(route?.crossing ?? []);
+  try {
+    expect(observation()).toEqual(original);
+  } finally {
+    permitted();
+  }
+  expect(observation()).toEqual(original);
+});
+it("reports the checked bank instead of an assumed full route", () => {
+  const { bot, near, dry } = banks();
+  const report = vi.fn();
+  const plan = timberRoute(bot, [near, dry], undefined, report);
+  expect(plan?.target).toEqual(dry);
+  expect(report).toHaveBeenCalledWith(
+    expect.stringMatching(/^候補2 .*費用[\d.]+ .*水中\d+ .*陸路/u),
+    false,
+  );
+});

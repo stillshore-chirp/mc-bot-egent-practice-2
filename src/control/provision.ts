@@ -1768,6 +1768,8 @@ export class Provisioner {
           );
         },
         home,
+        [],
+        (detail, blocked) => checks.add("原木", detail, blocked),
       );
       if (eligible(step)) timber = step;
       else {
@@ -3068,9 +3070,13 @@ export class Provisioner {
         ? await smelt(s, w, a, execute, current)
         : "storage" in a
           ? await stores.run(s, w, a, execute, current)
-          : await execute(op, a.phase, a.expectedBlock, confirmDig).then(
-              (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
-            ));
+          : await execute(
+              op,
+              a.phase,
+              a.expectedBlock,
+              confirmDig,
+              a.timberWater,
+            ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
     if (a.probe && op.kind === "dig") {
       ok = ok && ["air", "cave_air"].includes(w.block(op.position) ?? "");

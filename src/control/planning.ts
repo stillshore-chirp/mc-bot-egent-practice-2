@@ -1,4 +1,8 @@
-import { naturalTrunk, timberRadius } from "../minecraft/timber.js";
+import {
+  naturalTrunk,
+  timberRadius,
+  type TimberReport,
+} from "../minecraft/timber.js";
 import { farmStep } from "./farm.js";
 import type { Survey, Point } from "../minecraft/survey.js";
 import { key, isAir } from "../minecraft/survey.js";
@@ -301,6 +305,7 @@ export function allowed(
   );
 }
 export interface Step {
+  timberWater?: Point[];
   delay?: number;
   growing?: { plant: Point; age: number };
   deposit?: { item: string; count: number };
@@ -339,6 +344,7 @@ export function timberStep(
   accept: (p: Point, log: string) => boolean,
   home?: Point,
   fallback: Iterable<Point> = [],
+  report?: TimberReport,
 ) {
   const logs = new Map<string, string>();
   const include = (p: Point) => {
@@ -355,7 +361,7 @@ export function timberStep(
   const first = trees[0];
   if (!first) return;
   const route = w.timberRoute
-    ? w.timberRoute(trees, home)
+    ? w.timberRoute(trees, home, report)
     : { target: first, via: undefined };
   if (!route) return;
   const { target, via } = route;
@@ -368,8 +374,19 @@ export function timberStep(
         "移動・" + phase,
         "precise" in route && route.precise ? 0.65 : 1,
       )
-    : approach(c, target, { kind: "dig", position: target }, phase);
-  return { ...step, expectedBlock: log, timber: target };
+    : distance(c.position, target) > 4
+      ? move(target, "移動・" + phase, 2)
+      : approach(c, target, { kind: "dig", position: target }, phase);
+  return {
+    ...step,
+    expectedBlock: log,
+    timber: target,
+    ...(step.op?.kind === "move_to"
+      ? {
+          timberWater: ("crossing" in route ? route.crossing : undefined) ?? [],
+        }
+      : {}),
+  };
 }
 function* nearby(c: Context, range: number) {
   const base = {

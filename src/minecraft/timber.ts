@@ -75,7 +75,20 @@ class TrunkGoal extends pathfinder.goals.GoalNear {
   }
 }
 
-export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
+export type TimberReport = (detail: string, blocked: boolean) => void;
+export interface TimberRoute {
+  target: Point;
+  via?: Point;
+  precise?: boolean;
+  crossing?: Point[];
+}
+
+export function timberRoute(
+  bot: Bot,
+  trees: Point[],
+  home?: Point,
+  report?: TimberReport,
+): TimberRoute | undefined {
   if (!trees.length) return;
   const from = bot.entity.position;
   const distance = (a: Point, b: Point) =>
@@ -116,28 +129,119 @@ export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
       searchRadius: 240,
     })
     .next();
-  if (step.done || step.value.result.status === "noPath") return;
-  const { path, status } = step.value.result;
-  if (status !== "success" && distant.length > 1) {
+  if (step.done) return;
+  const { path, status, cost } = step.value.result;
+  const wet = (p: Point) =>
+    planner.movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid;
+  const leg = path.slice(0, 14);
+  const first = leg.findIndex(wet);
+  const note = (reason: string, blocked = false, alt?: number) =>
+    report?.(
+      "候補" +
+        String(options.length) +
+        " ・ " +
+        (status === "success"
+          ? "探索完了"
+          : status === "noPath"
+            ? "経路なし"
+            : "途中結果") +
+        " ・ 費用" +
+        String(Math.round(cost * 10) / 10) +
+        " ・ 水中" +
+        String(leg.filter(wet).length) +
+        (alt === undefined
+          ? ""
+          : " ・ 陸路費用" + String(Math.round(alt * 10) / 10)) +
+        " ・ " +
+        reason,
+      blocked,
+    );
+  const crossing = first >= 0 ? shortCrossing(bot, path, first) : undefined;
+  if (status !== "success" || first >= 0) {
     const dry = directDryGoal(bot, distant);
-    if (dry) return { target: dry.trunk };
+    if (dry && (status !== "success" || !crossing || dry.cost <= cost + 5)) {
+      note("陸路確認", false, dry.cost);
+      return { target: dry.goal.trunk };
+    }
   }
   const end = path.at(-1);
-  if (!end) return;
+  if (!end || status === "noPath") {
+    note("到達先なし", true);
+    return;
+  }
   const hit = distant.find((g) => g.isEnd(end));
-  if (status === "success" && hit && path.length <= 16)
-    return { target: hit.trunk };
-  // A partial search may authorize a short observed leg, never a guess
-  // that the whole trip is walkable. Replan after reaching that leg.
-  const next = path[Math.min(13, path.length - 1)];
-  if (!next || distance(next, from) < 2) return;
   const candidate =
-    hit ?? distant.sort((a, b) => a.heuristic(end) - b.heuristic(end))[0];
-  if (candidate)
-    return {
-      target: candidate.trunk,
-      via: { x: next.x, y: next.y, z: next.z },
-    };
+    hit ??
+    distant.slice().sort((a, b) => a.heuristic(end) - b.heuristic(end))[0];
+  if (!candidate) return;
+  const target = candidate.trunk;
+  if (first >= 0) {
+    // A route may be interrupted midstream. Authorize only the first
+    // short crossing with a known standing cell on the far bank.
+
+    if (crossing) {
+      note("対岸確認");
+      return { target, ...crossing, precise: true };
+    }
+    note("渡水先未確認", true);
+    return;
+  }
+  if (status === "success" && hit && path.length <= 14) {
+    note("陸路到達圏");
+    return { target };
+  }
+  const next = leg.at(-1);
+  if (!next || distance(next, from) < 2) {
+    note("移動余地なし", true);
+    return;
+  }
+  note("陸路中継");
+  return { target, via: { x: next.x, y: next.y, z: next.z } };
+}
+
+function shortCrossing(bot: Bot, path: Move[], first: number) {
+  const moves = bot.pathfinder.movements;
+  const crossing: Point[] = [];
+  const entry = path[first],
+    from = path[first - 1] ?? bot.entity.position.floored();
+  if (!entry) return;
+  const dx = entry.x - from.x,
+    dz = entry.z - from.z;
+  if (Math.abs(dx) + Math.abs(dz) !== 1) return;
+  let current = entry;
+  for (let i = 0; i <= 3; i++) {
+    const p = new Vec3(current.x, current.y, current.z);
+    const feet = moves.getBlock(p, 0, 0, 0),
+      head = moves.getBlock(p, 0, 1, 0);
+    if (
+      !feet.safe ||
+      !head.safe ||
+      head.liquid ||
+      current.toBreak.length ||
+      current.toPlace.length ||
+      current.parkour
+    )
+      return;
+    if (!feet.liquid) {
+      if (!moves.getBlock(p, 0, -1, 0).physical) return;
+      return { via: { x: p.x, y: p.y, z: p.z }, crossing };
+    }
+    if (feet.name !== "water" || i === 3) return;
+    crossing.push({ x: p.x, y: p.y, z: p.z });
+    const next: Move | undefined =
+      path[first + i + 1] ??
+      moves
+        .getNeighbors(current)
+        .find(
+          (q) =>
+            q.x === p.x + dx &&
+            q.z === p.z + dz &&
+            q.y >= p.y &&
+            q.y <= p.y + 1,
+        );
+    if (next?.x !== p.x + dx || next.z !== p.z + dz) return;
+    current = next;
+  }
 }
 
 // The frontier of an interrupted A* is chosen by remaining distance,
@@ -147,7 +251,9 @@ export function timberRoute(bot: Bot, trees: Point[], home?: Point) {
 function directDryGoal(bot: Bot, options: TrunkGoal[]) {
   const start = bot.entity.position.floored();
   const movements = bot.pathfinder.movements;
+  let best: { goal: TrunkGoal; cost: number } | undefined;
   for (const goal of options.slice(0, 4)) {
+    let cost = 0;
     if (
       goal.trunk.y !== start.y ||
       start.distanceTo(new Vec3(goal.trunk.x, goal.trunk.y, goal.trunk.z)) > 16
@@ -182,10 +288,16 @@ function directDryGoal(bot: Bot, options: TrunkGoal[]) {
             movements.getBlock(new Vec3(p.x, p.y, p.z), 0, -1, 0).physical,
         );
       if (!next) break;
-      if (goal.isEnd(next)) return goal;
+      cost += next.cost;
+      if (goal.isEnd(next)) {
+        if (!best || cost + goal.homeCost < best.cost + best.goal.homeCost)
+          best = { goal, cost };
+        break;
+      }
       at = next;
     }
   }
+  return best;
 }
 
 function sightline(bot: Bot, close: TrunkGoal[]) {

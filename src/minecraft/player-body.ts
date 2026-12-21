@@ -483,6 +483,7 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly timberWater?: readonly { x: number; y: number; z: number }[];
   readonly escapeGap?: EscapeGap;
   readonly wading?: boolean;
   readonly evasiveSwim?: boolean;
@@ -3379,8 +3380,13 @@ export class MineflayerPlayerBody implements PlayerBody {
         };
         const gap = active.checks?.escapeGap;
         const moves = bot.pathfinder.movements;
-        if (gap && !(moves instanceof NavigationMovements))
+        const crossing = active.checks?.timberWater;
+        if ((gap || crossing) && !(moves instanceof NavigationMovements))
           throw new Error("Missing protected escape navigation");
+        const releaseWater =
+          crossing && moves instanceof NavigationMovements
+            ? moves.limitWater(crossing)
+            : undefined;
         const release =
           gap && moves instanceof NavigationMovements
             ? moves.maintainGap(gap)
@@ -3568,6 +3574,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         } finally {
           clearInterval(monitor);
           if (policy && sprint !== undefined) policy.allowSprinting = sprint;
+          releaseWater?.();
           release?.();
           stopObservingPathUpdates();
         }

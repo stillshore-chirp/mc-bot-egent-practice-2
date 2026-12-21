@@ -222,6 +222,19 @@ export interface EscapeGap {
 
 export class NavigationMovements extends Movements {
   private gap: EscapeGap | undefined;
+  // The executor runs its own search. Restrict water to the observed
+  // crossing for this leg. An empty array requires a dry approach.
+  private crossing?: readonly { x: number; y: number; z: number }[];
+  public limitWater(cells: readonly { x: number; y: number; z: number }[]) {
+    this.crossing = cells;
+    const marker = () => 0;
+    this.exclusionAreasStep.push(marker);
+    return () => {
+      if (this.crossing === cells) delete this.crossing;
+      const i = this.exclusionAreasStep.indexOf(marker);
+      if (i >= 0) this.exclusionAreasStep.splice(i, 1);
+    };
+  }
 
   public maintainGap(gap: EscapeGap) {
     this.gap = gap;
@@ -236,7 +249,19 @@ export class NavigationMovements extends Movements {
   }
 
   public override getNeighbors(node: Move): Move[] {
-    const choices = super.getNeighbors(node);
+    let choices = super.getNeighbors(node);
+    const crossing = this.crossing;
+    if (crossing)
+      choices = choices.filter((p) => {
+        const at = new Vec3(p.x, p.y, p.z);
+        const feet = this.getBlock(at, 0, 0, 0);
+        if (!feet.liquid) return !this.getBlock(at, 0, -1, 0).liquid;
+        return (
+          feet.name === "water" &&
+          !this.getBlock(at, 0, 1, 0).liquid &&
+          crossing.some((q) => q.x === p.x && q.y === p.y && q.z === p.z)
+        );
+      });
     const guard = this.gap;
     if (!guard) return choices;
     // Check the closest point on each edge between block centres. A
