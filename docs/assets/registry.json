@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "42ba303338165ee6b47bc57b8188ab2e1db911f50023b0610c0f35c74c4f85fd",
-  "reviewedSet": "5142a7f4fa9df3b188daecd787255f1d2c20e78fe8dd87a25493f3766eb64e75",
+  "reviewSha256": "b4cf930f258f53ef0aaa7247e51dbf3b3cc14650dadee0f83ec05a08f180d3d3",
+  "reviewedSet": "d1fcd0476d15db56245b5c63ee7c222499a3da79f038c56bfd5f437b0bf1165f",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -488,7 +488,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "553e529735c213aa85648232a523cf6c58daeb34ff2a748cb461e1825f1b108c",
+      "sha256": "d4220357053f6ead489c6dca558db57dfb65299023fb73453e99546df75d572d",
       "source": "src/dashboard/activity.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",

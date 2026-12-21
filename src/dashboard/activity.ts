@@ -242,14 +242,18 @@ function activityAt(s, at, speed, results, position) {
       ? s.mission
       : null;
   const previousWork = idle && !s.goal && !prior && s.work?.status === "blocked" ? s.work : null;
-  const resting = idle && !paused && !s.goal && !prior && !previousWork && !s.expedition &&
+  const waiting = idle && !paused && !prior && !previousWork && !s.expedition &&
+    (!s.goal || s.goal.source === "self") &&
     (!s.mode || s.mode === "auto");
+  // A saved goal can coexist with a local check, but unrelated history
+  // must never be attributed to that goal.
+  const resting = waiting && !s.goal;
   const wake = Date.parse(s.nextWakeAt);
-  const check = resting && wake > at ? nextCheck(s.wakeReason) : "";
+  const check = waiting && wake > at ? nextCheck(s.wakeReason) : "";
   // A budget timer and the local world checks are independent. Only
   // retain a prior assessment from this wait, using the sample's clock.
   const budgetWait = !!check && s.wakeReason === "autonomous budget check";
-  const upkeep = resting && !s.interrupting && s.upkeep && s.upkeep.at <= at &&
+  const upkeep = waiting && !s.interrupting && s.upkeep && s.upkeep.at <= at &&
     (at - s.upkeep.at < 15000 || (budgetWait && wake - s.upkeep.at <= 181000)) &&
     (!s.lastOutcome || !(Date.parse(s.lastOutcome.observedAt) > s.upkeep.at)) ? s.upkeep : null;
   const history = resting ? recentActivity(results) : [];
@@ -453,7 +457,7 @@ function activityAt(s, at, speed, results, position) {
         : prior?.status === "waiting" ? "回答待ちの目標"
         : prior || previousWork
           ? "前の作業"
-          : upkeep ? "確認対象" : "最終目標",
+          : upkeep && !activeGoal ? "確認対象" : "最終目標",
     phaseLabel:
       latest ? "直近の手順" : blocked && s.workGoal?.successCondition
         ? "達成条件"

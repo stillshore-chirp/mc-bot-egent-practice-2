@@ -295,4 +295,4 @@
 
 [#389 の変更前](../observation-examples/upkeep-wait-old.png)と[変更後](../observation-examples/upkeep-wait-new.png)は同一の合成観測を使用。判断から91秒、予約まで89秒の行動パネルを独立のヘッドレスブラウザで展開し、直前の判断、残件と予約が同時に読めることを確認した。数値と日本語の説明のみで、実際の会話や個人のデータは含まない。既存の図形・配色を使用し、新規画像素材や描画ループは追加していない。#391 は経路上の遮蔽検査だけを変更し、描画表現には変更がない。
 
-審査した台帳の reviewedSet は `5142a7f4fa9df3b188daecd787255f1d2c20e78fe8dd87a25493f3766eb64e75`。
+審査した台帳の reviewedSet は `d1fcd0476d15db56245b5c63ee7c222499a3da79f038c56bfd5f437b0bf1165f`。

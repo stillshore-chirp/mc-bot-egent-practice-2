@@ -607,3 +607,28 @@ it("shows the last local decision through its own budget wait and expires it on 
     expect(frame({ ...state, ...change }, []).a.phase).not.toBe(upkeep.reason);
   expect(frame(idleFrame, []).a.phase).toBe("自律判断の利用枠を再確認");
 });
+
+it("keeps a saved self goal during the budget wait without hiding the local decision", () => {
+  const state = {
+    ...idleFrame,
+    mission: { status: "cancelled" },
+    goal: { title: "自給の準備", source: "self" },
+    upkeep: { at: at - 16000, reason: "失敗した操作を除いて再探索" },
+  };
+  for (const replay of [false, true]) {
+    const { a, g } = frame(state, [], replay);
+    expect(a.goal).toBe(state.goal.title);
+    expect(a.phase).toBe(state.upkeep.reason);
+    expect(a.intention).toContain("2分44秒");
+    expect(g.live).toBe(false);
+  }
+  for (const change of [
+    { goal: { ...state.goal, source: "owner" } },
+    { mission: { status: "waiting", phase: "回答待ち" } },
+    { currentOperation },
+    { stopped: true },
+  ])
+    expect(frame({ ...state, ...change }, []).a.phase).not.toBe(
+      state.upkeep.reason,
+    );
+});
