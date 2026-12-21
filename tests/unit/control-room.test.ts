@@ -4028,3 +4028,81 @@ it("counts actual reissues separately from stale, missing and orphan questions e
   m.resolved = false;
   expect(read()).toMatchObject({ waiting: 0, broken: 1 });
 });
+
+it("checks the return stair before leaving a descent for a lit gallery and turns back after one stop", () => {
+  const { world } = setup();
+  for (const mode of [
+    "open",
+    "screened",
+    "dark",
+    "protected",
+    "unsafe",
+    "cut",
+    "visited",
+    "noClimb",
+    "expired",
+    "failed",
+  ]) {
+    const w = {
+      ...world,
+      blockLight: (p: Point) =>
+        Number.isInteger(p.x) &&
+        Number.isInteger(p.z) &&
+        !(mode === "dark" && p.x === 30)
+          ? 7
+          : 0,
+      safeApproach: (p: Point) => !(mode === "unsafe" && p.x === 29),
+      block: (p: Point) => {
+        if (p.z !== 0) return "air";
+        const floor = 69 - Math.min(16, Math.max(0, p.x - 1));
+        if (p.y < floor) return mode === "screened" ? "iron_ore" : "stone";
+        if (p.y === floor)
+          return mode === "cut" && p.x === 27 ? "lava" : "stone";
+        return p.y === floor + 1 && [17, 26, 36].includes(p.x)
+          ? "torch"
+          : "air";
+      },
+    };
+    const history = Array.from({ length: 12 }, (_, i) => ({
+      x: -10 - i,
+      y: 70,
+      z: 0,
+    }));
+    const trip = new Prospect();
+    const next = (position: Point, back = false) =>
+      trip.plan(
+        w,
+        {
+          ...world.context(),
+          position,
+          tick: mode === "expired" && position !== origin ? 7000 : 100,
+        },
+        origin,
+        (p) =>
+          position !== origin &&
+          !back &&
+          ((mode === "noClimb" && p.x === 15) ||
+            (mode === "protected" && p.x === 31)),
+        history,
+        undefined,
+        true,
+      );
+    const slope = next(origin);
+    if (slope?.survey.x !== 17) throw Error(mode);
+    trip.recordResult(slope, true, history);
+    if (mode === "visited") history.unshift({ x: 36, y: 54, z: 0 });
+    const stop = next({ x: 17.4, y: 54, z: 0.45 });
+    if (!["open", "screened", "failed"].includes(mode)) {
+      expect(stop?.gallery, mode).toBeUndefined();
+      continue;
+    }
+    expect(stop?.gallery, mode).toBe(true);
+    if (!stop) throw Error();
+    expect(stop.survey).toEqual({ x: 36, y: 54, z: 0 });
+    trip.recordResult(stop, mode !== "failed", history);
+    expect(history.includes(stop.survey)).toBe(mode !== "failed");
+    const back = next(mode === "failed" ? slope.survey : stop.survey, true);
+    expect(back?.returning).toBe(true);
+    if (mode !== "failed") expect(back?.via).toBe(true);
+  }
+});
