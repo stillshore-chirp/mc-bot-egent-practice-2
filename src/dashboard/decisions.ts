@@ -63,6 +63,9 @@ export const decisionStyle = `
 `;
 
 export const decisionModel = String.raw`
+function decisionTime(at){
+  return clockLabel(at)+"."+String(at%1000).padStart(3,"0");
+}
 function decisionFrame(r, pin) {
   const s=r?.sample?.status;
   if (!s || r.gap) return null;
@@ -94,7 +97,7 @@ function dcDetail(d){
   const body=clear("dcBody");
   const head=elt("div",undefined,"dcHeadline"+(d.op?" picked":""));
   const meta=elt("div",undefined,"dcMeta");
-  meta.append(elt("span",d.op?"● 選択 ・ "+(operationLabels[d.op]||d.op):"◇ 見送り"),elt("span",clockLabel(d.at)+" 時点"));
+  meta.append(elt("span",d.op?"● 選択 ・ "+(operationLabels[d.op]||d.op):"◇ 見送り"),elt("span",decisionTime(d.at)+" 時点"));
   head.append(meta,elt("strong",d.reason));
   const blocked=d.checks.filter(c=>c.blocked);
   const areas=[...new Set(blocked.map(c=>c.area))];
@@ -166,7 +169,8 @@ function showDecisions(r){
       b.type="button";
       b.className=v.op?"picked":"";
       b.replaceChildren(elt("b",v.op?"● 選択":"◇ 保留"),elt("span",clockLabel(v.at)));
-      b.title=v.reason;
+      b.title=decisionTime(v.at)+" ・ "+v.reason;
+      b.setAttribute("aria-label",b.title);
       b.onclick=()=>{dcPin=v;showDecisions(dcLast)};
       if(!b.parentNode)strip.append(b);
     });
