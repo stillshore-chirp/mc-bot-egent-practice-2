@@ -777,6 +777,7 @@ async function rockTrial(
     for (const cmd of [
       "time set 3000",
       "fill 24 69 -20 28 69 -16 andesite",
+      "setblock 18 69 -18 andesite",
       "setblock 26 68 -18 iron_ore",
       "setblock 36 69 -18 iron_ore",
       "tp " + bot + " 8.5 70 -17.5 -90 0",
@@ -869,10 +870,67 @@ async function rockTrial(
     );
     if ((await readScore(r, "#face", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // The other long-range approaches are blocked. Return on foot,
+    // then inspect a different, connected outcrop during the pause.
+    checkpoint("local-inspection");
+    const home = { x: 8, y: 70, z: -18 };
+    const back = trip.plan(
+      w,
+      w.context(),
+      home,
+      (p) => Math.floor(p.x) !== 8 || Math.floor(p.z) !== -18,
+      recent,
+    );
+    if (
+      !back?.returning ||
+      back.op?.kind !== "move_to" ||
+      (await body.execute(back.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordResult(back, true, recent);
+    await r.command("fill 13 69 -21 13 69 -15 birch_stairs[facing=east]");
+    await delay(400);
+    if (w.block({ x: 13, y: 69, z: -18 }) !== "birch_stairs")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const nearby = () =>
+      trip.inspect(
+        w,
+        w.context(),
+        home,
+        (p) => Math.abs(p.z + 18) > 3 || p.x < 4 || p.x > 22,
+        recent,
+        true,
+        false,
+        () => true,
+      );
+    const step = nearby();
+    if (
+      step?.inspection.x !== 18 ||
+      step.op?.kind !== "move_to" ||
+      (await body.execute(step.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("scoreboard players set #face fixture 0");
+    await r.command(
+      "execute positioned 18.5 70 -17.5 if entity @a[name=" +
+        bot +
+        ",distance=..2] if block 26 68 -18 iron_ore if block 18 69 -18 andesite run scoreboard players set #face fixture 1",
+    );
+    if ((await readScore(r, "#face", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    trip.recordInspection(step.inspection, true);
+    if (
+      nearby() ||
+      recent.includes(step.inspection) ||
+      !trip.localWork(Date.now(), c.dimension)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     return true;
   } finally {
     await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
     await r.command("clear " + bot);
+    await r.command("fill 13 69 -21 13 69 -15 grass_block");
+    await r.command("setblock 18 69 -18 grass_block");
     await r.command("fill 24 69 -20 28 69 -16 grass_block");
     await r.command("setblock 26 68 -18 dirt");
     await r.command("setblock 36 69 -18 grass_block");
@@ -1214,8 +1272,29 @@ async function kilnTrial(
       "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
+    // Block updates and the final slot update arrive independently.
+    const confirmed = await readScore(r, "#kiln", "fixture");
+    const initialCount = client.survey.context().stock.stone_bricks;
+    for (
+      let attempt = 0;
+      attempt < 20 && client.survey.context().stock.stone_bricks !== 3;
+      attempt++
+    )
+      await delay(50);
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log(
+        "kiln checks",
+        confirmed,
+        fetched,
+        shore,
+        !!saved.smelting,
+        saved.repairs.length,
+        fired.join(","),
+        initialCount,
+        client.survey.context().stock.stone_bricks,
+      );
     if (
-      (await readScore(r, "#kiln", "fixture")) !== 1 ||
+      confirmed !== 1 ||
       !fetched ||
       !shore ||
       saved.smelting ||

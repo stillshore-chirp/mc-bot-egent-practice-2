@@ -10,6 +10,7 @@ export interface Walk extends Step {
   survey: Point;
   returning: boolean;
   via?: true;
+  restartFrom?: Point;
 }
 export class Prospect {
   private home: Point | undefined;
@@ -20,6 +21,148 @@ export class Prospect {
   private turn = 0;
   private nextDescent = 0;
   private homebound = false;
+  // Local inspections have their own evidence and never count as a leg
+  // of a long trip. A preview must not consume a site or the return budget.
+  private inspected: Point[] = [];
+  private excluded: Point[] = [];
+  private inspections = 0;
+  private reconsiderAt = Infinity;
+
+  // A full pause still applies to the spent route. Only commit a new
+  // trip after the body actually reaches a distinct, dry approach.
+  reconsider(
+    w: World,
+    c: Context,
+    home: Point,
+    avoid: (p: Point) => boolean,
+    recent: Point[],
+    eligible: (step: Step) => boolean,
+  ): Walk | undefined {
+    if (
+      !this.localWork(Date.now(), c.dimension) ||
+      Date.now() < this.reconsiderAt ||
+      !w.safeApproach ||
+      c.tick >= 8500 ||
+      c.rain ||
+      c.health < 18 ||
+      c.food < 16 ||
+      w.thunderstorm?.() ||
+      distance(home, c.position) > 40 ||
+      Math.abs(c.position.y - home.y) > 6
+    )
+      return;
+    const known = [...recent, ...this.inspected, ...this.excluded];
+    const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
+      n.endsWith("_stairs"),
+    );
+    const skip = (p: Point) =>
+      avoid(p) || known.some((q) => distance(p, q) < 10);
+    // Fill gaps between the normal spokes. Don't relax the exclusion
+    // radius when no alternative exists.
+    for (const radius of [26, 38, 18]) {
+      for (let i = 0; i < 24; i++) {
+        const angle = ((this.turn * 2 + i + 0.5) * Math.PI) / 12;
+        const p = landing(
+          w,
+          c.position,
+          Math.floor(home.x + radius * Math.cos(angle)),
+          Math.floor(home.z + radius * Math.sin(angle)),
+          home.y,
+          skip,
+          avoid,
+        );
+        if (!p || !connected(p)) continue;
+        const step = {
+          ...move(p, "鉄と食料の探索を別の方面から再開", 1.5),
+          returning: false,
+          survey: p,
+          restartFrom: home,
+        };
+        if (eligible(step)) return step;
+      }
+    }
+  }
+
+  localWork(now: number, dimension: string) {
+    return this.dimension === dimension && !this.homebound && this.next > now;
+  }
+
+  inspect(
+    w: World,
+    c: Context,
+    home: Point,
+    avoid: (p: Point) => boolean,
+    recent: Point[],
+    iron: boolean,
+    light: boolean,
+    eligible: (step: Step) => boolean,
+  ) {
+    if (
+      !this.localWork(Date.now(), c.dimension) ||
+      this.inspections >= 5 ||
+      !w.safeApproach ||
+      (!iron && !light) ||
+      distance(c.position, home) > 40 ||
+      c.tick >= 9500 ||
+      c.rain ||
+      c.food < 16 ||
+      c.health < 18 ||
+      w.thunderstorm?.()
+    )
+      return;
+    const options: { p: Point; score: number; phase: string }[] = [];
+
+    const known = [...this.inspected, ...this.excluded, ...recent];
+    // Look at the walking surface only. Ore must still be identified
+    // by the ordinary line-of-sight check after a physical arrival.
+    surfaceRoutes(
+      w,
+      c.position,
+      avoid,
+      40,
+      (p) => {
+        const d = distance(c.position, p);
+        if (
+          d < 6 ||
+          distance(home, p) > 32 ||
+          Math.abs(p.y - home.y) > 4 ||
+          known.some((q) => distance(q, p) < 8)
+        )
+          return;
+        const ground = w.block({ ...p, y: p.y - 1 }) ?? "";
+        const rock =
+          iron && /^(?:stone|andesite|diorite|granite)$/u.test(ground);
+        const dark =
+          light &&
+          distance(home, p) <= 28 &&
+          w.blockLight?.(p) === 0 &&
+          w.block(p) === "air";
+        if (!rock && !dark) return;
+        options.push({
+          p,
+          score: d - (dark ? 5 : 0) - (rock ? 2 : 0),
+          phase: dark
+            ? "拠点の暗い足場で照明の要否を確認"
+            : "未確認の露頭で鉄の露出面を調査",
+        });
+      },
+      (n) => n.endsWith("_stairs"),
+    )();
+    for (const { p, phase } of options.sort((a, b) => a.score - b.score)) {
+      if (!w.safeApproach(p, "supply")) continue;
+      const step = { ...move(p, phase, 1.5), inspection: p };
+      if (eligible(step)) return step;
+    }
+  }
+
+  recordInspection(p: Point, arrived: boolean) {
+    this.inspections++;
+    if (arrived) this.inspected = [...this.inspected.slice(-31), p];
+    else {
+      this.excluded.push(p);
+      this.reconsiderAt = Infinity;
+    }
+  }
   plan(
     w: World,
     c: Context,
@@ -48,6 +191,9 @@ export class Prospect {
       this.misses = 0;
       this.next = 0;
       this.nextDescent = 0;
+      this.inspected = [];
+      this.excluded = [];
+      this.inspections = 0;
       this.homebound = false;
     }
     const home = this.home ?? store;
@@ -328,7 +474,10 @@ export class Prospect {
     const empty = this.misses > 0 && this.misses === this.attempts.length;
     this.attempts = [];
     this.misses = 0;
+    this.inspections = 0;
+    this.excluded = [];
     this.next = Date.now() + (empty ? 60000 : 180000);
+    this.reconsiderAt = empty ? Infinity : Date.now() + 20000;
     this.home = undefined;
   }
   recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
@@ -340,6 +489,15 @@ export class Prospect {
       }
       this.pause();
       return;
+    }
+    if (a.restartFrom) {
+      this.reconsiderAt = Infinity;
+      if (!arrived) {
+        this.excluded.push(a.survey);
+        return;
+      }
+      this.home = a.restartFrom;
+      this.next = 0;
     }
     this.attempts.push(a.survey);
     this.turn = (this.turn + (this.attempts.length === 1 ? 1 : 2)) % 12;
