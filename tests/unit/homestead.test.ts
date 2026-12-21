@@ -1776,3 +1776,50 @@ it("keeps a distant solid slope beside a dry lip but vetoes an unstable or prote
   rows.set(key(offset(near, 0, 2)), "grass_block");
   expect(check()).toBe(false);
 });
+
+it.each([
+  [-1, 0, "west"],
+  [1, 0, "east"],
+  [0, -1, "north"],
+  [0, 1, "south"],
+] as const)(
+  "repairs three layers from a visible %s,%s lip only",
+  (x, z, face) => {
+    const { open, c, state, put, store, stock } = fixture();
+    const bottom = offset(origin, 5, -3, 2);
+    stock.dirt = 3;
+    for (let i = -3; i <= 3; i++)
+      for (let j = -3; j <= 3; j++) {
+        put(offset(bottom, i, -1, j), "stone");
+        if (i || j)
+          for (let y = 0; y <= 2; y++) put(offset(bottom, i, y, j), "dirt");
+      }
+    for (let y = 2; y >= 0; y--)
+      state.repairs.push({
+        position: offset(bottom, 0, y),
+        dimension: c.dimension,
+        item: "dirt",
+        evidence: "yard",
+        at: Date.now(),
+      });
+    store.writeRoom(state);
+    const lip = offset(bottom, x + 0.5, 3, z + 0.5);
+    c.position = offset(lip, x, 0, z);
+    const plan = () => open().provision(view, () => false)?.op;
+    expect(plan()).toMatchObject({ kind: "move_to", position: lip });
+    c.position = lip;
+    expect(plan()).toMatchObject({ kind: "place", position: bottom, face });
+    c.position = offset(lip, x * 0.35, 0, z * 0.35);
+    expect(plan()?.kind).not.toBe("place");
+    c.position = lip;
+    const support = offset(bottom, -x, 0, -z);
+    put(support, "air");
+    expect(plan()?.kind).not.toBe("place");
+    put(support, "stone");
+    put(offset(bottom, 0, 2), "stone");
+    expect(plan()?.kind).not.toBe("place");
+    put(offset(bottom, 0, 2), "air");
+    put(bottom, "dirt");
+    expect(plan()).toMatchObject({ kind: "place", position: offset(bottom) });
+  },
+);

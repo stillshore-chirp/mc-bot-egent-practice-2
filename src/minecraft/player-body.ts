@@ -3758,6 +3758,13 @@ export class MineflayerPlayerBody implements PlayerBody {
                 faceVector("down"),
               ]
             : [faceNormal];
+        // The centre of the opposite wall of a shaft can be outside reach
+        // while its exposed face is inside it. Require a direct ray to that
+        // specific face both now and after looking, even if the block is listed.
+        const shaft =
+          faceNormal?.y === 0 &&
+          active.checks?.confirmPlacement !== undefined &&
+          [2, 3].includes(Math.floor(bot.entity.position.y) - destination.y);
         let reference: Block | null = null;
         let selectedFace: Vec3 | undefined;
         for (const face of choices) {
@@ -3765,12 +3772,14 @@ export class MineflayerPlayerBody implements PlayerBody {
           if (
             candidate !== null &&
             candidate.boundingBox === "block" &&
-            (visibleBlockKeys.has(blockKey(candidate.position)) ||
-              (isSeed(operation.item) &&
-                candidate.name === "farmland" &&
-                face.y === 1)) &&
-            (bot.canSeeBlock(candidate) ||
-              visibleSupportFace(bot, candidate, face))
+            (shaft
+              ? visibleShaftFace(bot, candidate, face)
+              : (visibleBlockKeys.has(blockKey(candidate.position)) ||
+                  (isSeed(operation.item) &&
+                    candidate.name === "farmland" &&
+                    face.y === 1)) &&
+                (bot.canSeeBlock(candidate) ||
+                  visibleSupportFace(bot, candidate, face)))
           ) {
             reference = candidate;
             selectedFace = face;
@@ -3791,7 +3800,9 @@ export class MineflayerPlayerBody implements PlayerBody {
                 active.checks?.confirmPlacement?.() === true &&
                 bot.heldItem?.name === operation.item &&
                 bot.blockAt(destination)?.name === "air" &&
-                bot.blockAt(reference.position)?.stateId === reference.stateId
+                bot.blockAt(reference.position)?.stateId ===
+                  reference.stateId &&
+                (!shaft || visibleShaftFace(bot, reference, selectedFace))
             : undefined,
         );
         return;
@@ -5254,6 +5265,15 @@ async function activateEntityCancellable(
     hand: 0,
   });
   markPacketSent?.();
+}
+
+function visibleShaftFace(bot: Bot, block: Block, face: Vec3) {
+  // Require the eye to be in front of the chosen side, not above the
+  // support or behind it. The first ray hit must still be the support.
+  const fromCenter = bot.entity.position.minus(
+    block.position.offset(0.5, 0.5, 0.5),
+  );
+  return fromCenter.dot(face) > 0.5 && visibleSupportFace(bot, block, face);
 }
 
 function visibleSupportFace(bot: Bot, block: Block, face: Vec3): boolean {
