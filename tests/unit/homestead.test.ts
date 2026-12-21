@@ -1823,3 +1823,74 @@ it.each([
     expect(plan()).toMatchObject({ kind: "place", position: offset(bottom) });
   },
 );
+
+it.each([false, true])(
+  "filters a repair approach by the failed face until expiry (alternative %s)",
+  async (alternative) => {
+    vi.useFakeTimers();
+    const { open, c, state, put, store, stock } = fixture();
+    const bottom = offset(origin, 5, -3, 2);
+    stock.dirt = 3;
+    for (let i = -2; i <= 17; i++)
+      for (let j = -3; j <= 3; j++) {
+        put(offset(bottom, i, -1, j), "stone");
+        if (i || j)
+          for (let y = 0; y <= 2; y++) put(offset(bottom, i, y, j), "dirt");
+      }
+    for (const [dx, dz] of [
+      [-1, 0],
+      [0, -1],
+      [0, 1],
+    ] as const) {
+      if (alternative && dz === 1) continue;
+      put(offset(bottom, dx, 3, dz), "cobblestone_wall");
+    }
+    for (let y = 2; y >= 0; y--)
+      state.repairs.push({
+        position: offset(bottom, 0, y),
+        dimension: c.dimension,
+        item: "dirt",
+        evidence: "yard",
+        at: Date.now(),
+      });
+    store.writeRoom(state);
+    const lip = offset(bottom, 1.5, 3, 0.5);
+    c.position = lip;
+    const room = open();
+    const plan = () => room.provision(view, () => false);
+    const first = plan();
+    expect(first?.op).toMatchObject({
+      kind: "place",
+      face: "east",
+      position: bottom,
+    });
+    if (!first) throw Error();
+    await room.supply(
+      first,
+      async () => view,
+      () => true,
+    );
+    vi.advanceTimersByTime(800);
+    c.position = offset(lip, 15, 0);
+    const retry = plan();
+    expect(retry?.op).not.toMatchObject({ kind: "move_to", position: lip });
+    if (alternative)
+      expect(retry?.op).toMatchObject({
+        kind: "move_to",
+        position: offset(bottom, 0.5, 3, 1.5),
+      });
+    expect(
+      roomSchema
+        .parse(store.readRoom())
+        .repairs.some((q) => key(q.position) === key(bottom)),
+    ).toBe(true);
+    vi.advanceTimersByTime(61500);
+    expect(plan()?.op).toMatchObject({ kind: "move_to", position: lip });
+    c.position = lip;
+    expect(plan()?.op).toMatchObject({
+      kind: "place",
+      position: bottom,
+      face: "east",
+    });
+  },
+);

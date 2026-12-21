@@ -322,15 +322,33 @@ function nearSite(w: World, feet: Point, p: Point) {
     (p.y >= Math.floor(feet.y) || distance(feet, center) <= 2.9)
   );
 }
+// Construct exactly the same operation at planning and dispatch time.
+// Retry suppression includes the face. A remote, faceless placement must
+// never send us back to a lip where we already know we cannot work.
+function placement(
+  w: World,
+  feet: Point,
+  repair: Repair,
+): Extract<Step["op"], { kind: "place" }> {
+  const face = shaftFace(w, feet, repair.position);
+  return {
+    kind: "place" as const,
+    item: repair.item,
+    position: repair.position,
+    ...(face ? { face } : {}),
+  };
+}
+
 function stance(
   s: RoomState,
   w: World,
   c: Context,
-  p: Point,
+  repair: Repair,
   unsafe: (q: Point) => boolean,
   eligible: (a: Step) => boolean,
   connected: (q: Point) => boolean,
 ) {
+  const p = repair.position;
   const options: Point[] = [];
   for (let x = -2; x <= 2; x++)
     for (let z = -2; z <= 2; z++) {
@@ -360,7 +378,14 @@ function stance(
   const cost = (q: Point) => distance(q, c.position) + 1.5 * distance(q, p);
   for (const q of options.sort((a, b) => cost(a) - cost(b))) {
     const step = move(q, "修繕箇所の脇に足場を確保", 0.65);
-    if (!eligible(step)) continue;
+    if (
+      !eligible(step) ||
+      !eligible({
+        phase: step.phase,
+        op: placement(w, offset(q, 0.5, 0, 0.5), repair),
+      })
+    )
+      continue;
     // Equal endpoint heights do not rule out a sealed chamber under a hill.
     if (connected(q)) return { step, disconnected };
     disconnected = true;
@@ -480,15 +505,9 @@ export function repairStep(
       checks?.reject("修繕", "設置位置に他の個体");
       continue;
     }
-    const face = shaftFace(w, c.position, p);
     const action: RepairWork = {
       expectedBlock: "air",
-      op: {
-        kind: "place",
-        item: r.item,
-        position: p,
-        ...(face ? { face } : {}),
-      },
+      op: placement(w, c.position, r),
       phase:
         (wall.test(r.item) || boundary(r.item)
           ? "拠点の壁と床を修繕"
@@ -497,11 +516,11 @@ export function repairStep(
         String(candidates.length),
       repair: r,
     };
-    if (!eligible(action)) continue;
     if (
       !occupies(c.position) &&
       nearSite(w, c.position, p) &&
-      keepsExit(w, c.position, p)
+      keepsExit(w, c.position, p) &&
+      eligible(action)
     )
       return action;
     if (!walk && !local && !s.locks.includes("move_to")) {
@@ -509,7 +528,7 @@ export function repairStep(
         s,
         w,
         c,
-        p,
+        r,
         unsafe,
         eligible,
         reachable,

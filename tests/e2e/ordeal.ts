@@ -1080,6 +1080,9 @@ async function lowerTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const resumed = makeRoom(client, store);
     let placed = 0;
+    let rejectedAt = 0;
+    let failedFace: string | undefined;
+    let lip: { x: number; z: number } | undefined;
     for (let i = 0; i < 7 && placed < 3; i++) {
       checkpoint("shaft-plan");
       const task = resumed.provision(await body.observe(), () => false);
@@ -1090,6 +1093,59 @@ async function lowerTrial(
         !["move_to", "place"].includes(task.op.kind)
       )
         throw new SmokeError("MOVE_NOT_CONFIRMED");
+      // Change the final permission check once. The server must see no
+      // placement. Walk a second task on the same surface by ordinary Body
+      // movement; the next repair approach must use another side.
+      if (!rejectedAt && task.op.kind === "place") {
+        checkpoint("shaft-declined");
+        const before = w.context();
+        lip = before.position;
+        failedFace = task.op.face;
+        await resumed.supply(
+          task,
+          async (op) => {
+            const result = await body.execute(op, undefined, false, {
+              confirmPlacement: () => false,
+            });
+            if (
+              result.status !== "failed" ||
+              !result.detail?.includes("Placement site changed")
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            rejectedAt = Date.now();
+            return null;
+          },
+          () => true,
+        );
+        if (
+          !rejectedAt ||
+          !failedFace ||
+          shaft.some((q) => w.block(q) !== "air") ||
+          w.context().stock.dirt !== before.stock.dirt
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("shaft-other-task");
+        const walk = await body.execute({
+          kind: "move_to",
+          position: { x: 9.5, y: 70, z: -18.5 },
+          range: 0.65,
+        });
+        if (walk.status !== "successful" || w.context().position.x < 8)
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        continue;
+      }
+      if (rejectedAt && placed === 0) {
+        if (
+          !lip ||
+          Date.now() - rejectedAt >= 60_000 ||
+          (task.op.kind === "move_to" &&
+            Math.hypot(task.op.position.x - lip.x, task.op.position.z - lip.z) <
+              0.9) ||
+          (task.op.kind === "place" &&
+            (!task.op.face || task.op.face === failedFace))
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+      }
       const target = shaft[placed];
       if (
         !target ||
@@ -1151,6 +1207,7 @@ async function lowerTrial(
     );
     if (
       (await readScore(r, "#shaft", "fixture")) !== 1 ||
+      !rejectedAt ||
       placed !== 3 ||
       JSON.stringify(pending().map(id).sort()) !== JSON.stringify(expected)
     )
