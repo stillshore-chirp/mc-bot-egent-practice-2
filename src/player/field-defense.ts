@@ -180,6 +180,7 @@ export function escapeRoute(
   fatal?: { x: number; z: number },
   preserveClearance?: (gap: number) => void,
   spawnPursuit = false,
+  underFire = false,
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -207,6 +208,23 @@ export function escapeRoute(
       hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
   );
   const minimumGap = Math.min(8, start - 0.25);
+  // In a concave bank even the first sideways step can cost one block.
+  // Only consider that trade after a hit with a visible ranged threat.
+  const archer =
+    underFire &&
+    view.perception.nearbyHostiles?.source ===
+      "client_received_unoccluded_nearby_hostiles" &&
+    start >= 6 &&
+    start <= 12 &&
+    shooters.find(
+      (m) =>
+        canShoot(m) &&
+        Math.abs(m.position.y - p.y) <= 1 &&
+        Math.hypot(m.position.x - p.x, m.position.z - p.z) <= start + 0.5,
+    );
+  const cornerGap = Math.max(5, start - 1.35);
+  let turn: PlayerOperation | undefined;
+  let turnScore = -Infinity;
   let shelter: PlayerOperation | undefined;
   let shelterScore = -Infinity;
   const seen = new Map<string, number>();
@@ -268,6 +286,7 @@ export function escapeRoute(
           y,
           z,
           (!!home || shooters.length > 0) && closest >= minimumGap,
+          !!archer && closest >= cornerGap,
         ].join(",");
         const risk =
           n.risk +
@@ -293,6 +312,31 @@ export function escapeRoute(
               Math.hypot(ux, uz) *
               Math.hypot(fatal.x - p.x, fatal.z - p.z);
         const score = gap - risk - 0.08 * n.steps - (repeats ? 4 : 0);
+        if (
+          archer &&
+          n.steps < 6 &&
+          risk <= 0.45 &&
+          closest >= cornerGap &&
+          Math.hypot(ux, uz) >= 2 &&
+          Math.abs(
+            ux * (archer.position.z - p.z) - uz * (archer.position.x - p.x),
+          ) >=
+            1.8 * Math.hypot(archer.position.x - p.x, archer.position.z - p.z)
+        ) {
+          const screened = shooters.every((m) =>
+            behindCover(map, m, x + 0.5, y, z + 0.5),
+          );
+          // No prolonged exchange in the open. A single evasive crossing
+          // is only an option during incoming fire, never for patrol.
+          const value = score + (screened ? 8 : 0);
+          if (
+            (screened || (shooters.length === 1 && gap >= start - 1)) &&
+            value > turnScore
+          ) {
+            turn = exit(x, y, z);
+            turnScore = value;
+          }
+        }
         if (gap <= start + 0.4) {
           // A bank can block every retreat that strictly increases distance.
           // Accept a lateral move only if the entire route preserves the
@@ -346,7 +390,9 @@ export function escapeRoute(
   // The body replans with its own movement costs, including diagonal
   // moves. Carry the same constraint to every replan of the chosen exit.
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
-  return returnExit ?? result ?? shelter;
+  if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
+  if (turn) preserveClearance?.(cornerGap);
+  return turn;
 }
 
 // Near the surface the player can breathe while still losing a melee.

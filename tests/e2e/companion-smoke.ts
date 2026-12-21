@@ -1,4 +1,4 @@
-import { bankTrial, type BankEvidence } from "./bank-trial.js";
+import { bankTrial, openWaterTrial, type BankEvidence } from "./bank-trial.js";
 import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
 import { safeMeal, type MealEvidence } from "./meal-trial.js";
 import { chestReleaseTrial, type ReleaseEvidence } from "./chest-release.js";
@@ -331,8 +331,10 @@ async function runScenario(
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
         scenario === "supply-contact" ||
+        scenario === "bank-open" ||
         scenario === "potion-exit" ||
         scenario === "bank-shots" ||
+        scenario === "bank-corner" ||
         scenario === "sentry" ||
         scenario === "patrol" ||
         scenario === "doors"
@@ -389,6 +391,7 @@ async function executeSmoke(
         "daily",
         "bank",
         "bank-air",
+        "bank-open",
         "respawn",
         "respawn-mirror",
         "chest-release",
@@ -400,6 +403,7 @@ async function executeSmoke(
         "supply-contact",
         "potion-exit",
         "bank-shots",
+        "bank-corner",
         "sentry",
         "patrol",
         "doors",
@@ -785,8 +789,10 @@ async function executeSmoke(
     scenario === "dawn-rest" ||
     scenario === "pursuit-home" ||
     scenario === "supply-contact" ||
+    scenario === "bank-open" ||
     scenario === "potion-exit" ||
     scenario === "bank-shots" ||
+    scenario === "bank-corner" ||
     scenario === "safe-meal" ||
     scenario === "patrol" ||
     scenario === "sheltered-rest" ||
@@ -930,7 +936,26 @@ async function executeSmoke(
         );
         return;
       }
-      if (scenario === "bank-shots") {
+      if (scenario === "bank-open") {
+        state.evidence.bank = {
+          wetContact: false,
+          attacks: 0,
+          hits: 0,
+          minHealth: null,
+          landedMs: null,
+          dryAfter: false,
+        };
+        await openWaterTrial(
+          rcon,
+          botName,
+          store,
+          body,
+          runtime,
+          state.evidence.bank,
+        );
+        return;
+      }
+      if (scenario === "bank-shots" || scenario === "bank-corner") {
         state.evidence.bankShots = {
           actualHit: false,
           shelterMs: null,
@@ -947,6 +972,7 @@ async function executeSmoke(
           runtime,
           state.evidence.bankShots,
           beginRecording,
+          scenario === "bank-corner",
         );
         return;
       }

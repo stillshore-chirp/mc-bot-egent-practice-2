@@ -484,6 +484,7 @@ export type PlayerBodyEvent =
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
   readonly escapeGap?: EscapeGap;
+  readonly surfaceSwim?: () => boolean;
   readonly guardAgainst?: number;
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
@@ -2377,6 +2378,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       this.boundBot,
       this.getAuthoritativeOxygen?.() ?? null,
       this.interruptTravelForWater,
+      !this.active,
     );
   };
   private detachWater(bot: Bot): void {
@@ -3413,6 +3415,47 @@ export class MineflayerPlayerBody implements PlayerBody {
         try {
           if (signal.aborted) return;
           if (policy) policy.allowSprinting = true;
+          if (active.checks?.surfaceSwim && operation.kind === "move_to") {
+            const valid = active.checks.surfaceSwim;
+            const start = bot.entity.position.clone();
+            if (
+              Math.hypot(target.x - start.x, target.z - start.z) > 7 ||
+              !valid()
+            )
+              throw new Error("Unsafe surface leg");
+            try {
+              for (let tick = 0; tick < 110; tick++) {
+                if (!this.isCurrentTravel(bot, signal, active))
+                  throw abortError(signal);
+                const pos = bot.entity.position;
+                const dx = target.x - pos.x,
+                  dz = target.z - pos.z;
+                const distance = Math.hypot(dx, dz);
+                if (distance < 0.38 && Math.abs(target.y - pos.y) < 0.45)
+                  return;
+                if (
+                  (this.getAuthoritativeOxygen?.() ?? 0) < 10 ||
+                  !valid() ||
+                  bot.health < 12 ||
+                  pos.y < start.y - 1.25
+                )
+                  throw new Error("Surface leg interrupted");
+                if (distance > 0.25)
+                  await bot.look(Math.atan2(-dx, -dz), 0, true);
+                if (!this.isCurrentTravel(bot, signal, active))
+                  throw abortError(signal);
+                bot.setControlState("jump", true);
+                bot.setControlState("forward", distance > 0.25);
+                await waitForPhysicsTick(bot, signal);
+              }
+              throw new Error("Surface leg stalled");
+            } finally {
+              if (this.isCurrentTravel(bot, signal, active)) {
+                bot.setControlState("forward", false);
+                bot.setControlState("jump", false);
+              }
+            }
+          }
           try {
             await this.doors.travel(
               bot,

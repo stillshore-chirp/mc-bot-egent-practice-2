@@ -1881,6 +1881,7 @@ export class CompanionRuntime {
               clearance = gap;
             },
             this.#spawnPursuit,
+            hurt,
           );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -2214,6 +2215,15 @@ export class CompanionRuntime {
                 ? {
                     ...checks,
                     stopOnStall: true,
+                    ...(stock?.swim && stock.op === op
+                      ? {
+                          surfaceSwim: () =>
+                            current() &&
+                            room.mode === "auto" &&
+                            room.permits(op, observation.dimension) &&
+                            !!stock.guardSwim?.(),
+                        }
+                      : {}),
                     ...(!job?.urgent && this.#body.worksite && unarmed(latest)
                       ? {
                           onTravelThreat: (entityId: number) => {

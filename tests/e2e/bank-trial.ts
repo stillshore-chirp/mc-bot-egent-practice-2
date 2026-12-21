@@ -121,3 +121,59 @@ export async function bankTrial(
   }
   throw new SmokeError("SERVER_READBACK_MISMATCH");
 }
+// A fresh runtime has no trail across this flooded basin. The shortest
+// geometric exit is a high wall, and the remaining banks are > 10 away.
+export async function openWaterTrial(
+  r: LocalRcon,
+  bot: string,
+  store: CompanionStore,
+  body: PlayerBody,
+  runtime: CompanionRuntime,
+  e: BankEvidence,
+) {
+  for (const cmd of [
+    "time set 1000",
+    "fill -24 71 -24 24 75 24 air",
+    "fill -24 66 -24 24 70 24 stone",
+    "fill -18 67 -16 16 70 17 water",
+    "fill 17 71 -3 17 73 3 stone",
+    "setblock -19 71 0 oak_fence",
+    "scoreboard objectives add lives deathCount",
+    "scoreboard players set " + bot + " lives 0",
+    "tp " + bot + " 0.5 70 0.5",
+  ])
+    await expectRconSuccess(r, cmd);
+  await delay(350);
+  if (!(await body.observe()).self.inWater)
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  e.wetContact = true;
+  const start = Date.now();
+  await runtime.start();
+  while (Date.now() - start < 55000) {
+    await delay(250);
+    const v = await body.observe();
+    const p = await readServerPosition(r, bot);
+    const hp = v.self.health;
+    if (hp === null || hp <= 0 || (await readScore(r, bot, "lives")) !== 0)
+      break;
+    e.minHealth = Math.min(e.minHealth ?? 20, hp);
+    if (p.y >= 71 && (p.z < -16 || p.z >= 18) && v.self.inWater === false)
+      e.landedMs ??= Date.now() - start;
+    if (e.landedMs !== null && Date.now() - start - e.landedMs >= 3000) {
+      const log = store.readOutcomeHistory({
+        from: new Date(start).toISOString(),
+        to: new Date().toISOString(),
+        limit: 100,
+      }).records;
+      const swims = log.filter(
+        (a) =>
+          a.operation.kind === "move_to" &&
+          a.status === "successful" &&
+          a.purpose?.includes("水面"),
+      );
+      e.dryAfter = v.self.inWater === false && p.y >= 70;
+      if (e.dryAfter && swims.length >= 3 && hp >= 18) return;
+    }
+  }
+  throw new SmokeError("SERVER_READBACK_MISMATCH");
+}

@@ -5689,6 +5689,20 @@ describe("water recovery inputs", () => {
     expect(bot.listenerCount("physicsTick")).toBe(0);
   });
 
+  it("floats on deep open water between legs without steering toward an unchecked bank", async () => {
+    const { body, tick, controls, cell } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    cell(0, 65, "air");
+    cell(0, 63, "water");
+    tick(20);
+    expect(controls.get("jump")).toBe(true);
+    for (const key of ["forward", "back", "left", "right"])
+      expect(controls.get(key)).toBe(false);
+    body.setWaterRecoveryEnabled(false);
+    expect(controls.get("jump")).toBe(false);
+    await body.stop();
+  });
+
   it("arms only with known low air and keeps floating after breathing returns", async () => {
     const { body, tick, controls, bot } = swimming();
     tick(3);
