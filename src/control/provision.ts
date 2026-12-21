@@ -31,6 +31,7 @@ import {
   move,
   timberStep,
   allocate,
+  furnaceInputs,
   allowed,
   approach,
   offLimits,
@@ -1381,6 +1382,58 @@ export class Provisioner {
       if (path.length >= 6 || path.includes(name)) return;
       const found = take([name], n) ?? drop([name]);
       if (found) return found;
+      // Use the same input chain as the construction estimate, including
+      // cobblestone -> stone -> smooth stone. Replan after each withdrawal.
+      if (["glass", "smooth_stone", "stone"].includes(name)) {
+        const ore = furnaceInputs[name];
+        if (!ore || s.smelting || s.locks.includes("open_window")) return;
+        const furnace = w
+          .ironSites?.()
+          .find(
+            (p) =>
+              w.block(p) === "furnace" &&
+              !unsafe(p) &&
+              !offLimits(p, zones) &&
+              w.safeApproach?.(p, "supply") === true &&
+              eligible(heat(c, p)),
+          );
+        if (!furnace) {
+          checks.reject("修繕", "利用できる通常のかまどなし");
+          return;
+        }
+        const count = Math.min(8, n);
+        const missing = count - (free[ore] ?? 0);
+        if (missing > 0) {
+          // Only draw sand from known supplies and loose items. Do not
+          // destabilize a bank or flood an excavation for a window.
+          if (ore === "sand") {
+            const sand = take([ore], missing) ?? drop([ore]);
+            if (!sand) checks.reject("修繕", "ガラス用の砂を確保できない");
+            return sand;
+          }
+          return materials(ore, missing, [...path, name]);
+        }
+        const fuels = [
+          ...Object.keys(choices).filter((k) => k.endsWith("_planks")),
+          "charcoal",
+          "coal",
+        ];
+        const units = (item: string) =>
+          item.endsWith("_planks") ? Math.ceil(count / 1.5) : 1;
+        const fuel =
+          fuels.find((k) => (free[k] ?? 0) >= units(k)) ??
+          fuels.find((k) => total(k) >= units(k));
+        if (!fuel) {
+          checks.reject("修繕", "焼成用の燃料が不足");
+          return materials("oak_planks", Math.ceil(count / 1.5), [
+            ...path,
+            name,
+          ]);
+        }
+        const need = units(fuel) - (free[fuel] ?? 0);
+        if (need > 0) return take([fuel], need);
+        return heat(c, furnace, { ore, count, fuel, units: units(fuel) });
+      }
       const designated = sources.find(
         (p) =>
           w.block(p) === name ||

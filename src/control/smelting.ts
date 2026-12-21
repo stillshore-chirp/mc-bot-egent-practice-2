@@ -14,7 +14,14 @@ export interface Heat extends Step {
   furnace: Point;
   input?: { ore: string; count: number; fuel: string; units: number };
 }
+const building = new Map([
+  ["sand", "glass"],
+  ["cobblestone", "stone"],
+  ["stone", "smooth_stone"],
+]);
 function product(ore: string) {
+  const material = building.get(ore);
+  if (material) return material;
   return ore.endsWith("_log") ? "charcoal" : "iron_ingot";
 }
 export function heat(
@@ -36,13 +43,17 @@ export function heat(
       c,
       p,
       { kind: "open_window", target: { kind: "block", position: p } },
-      product(ore) === "charcoal"
+      building.has(ore)
         ? input
-          ? "松明用の木炭を焼く"
-          : "木炭を回収"
-        : input
-          ? "鉄を精錬"
-          : "精錬した鉄を回収",
+          ? "補修用の建材を焼く"
+          : "焼成した建材を回収"
+        : product(ore) === "charcoal"
+          ? input
+            ? "松明用の木炭を焼く"
+            : "木炭を回収"
+          : input
+            ? "鉄を精錬"
+            : "精錬した鉄を回収",
     ),
     furnace: p,
     ...(input ? { input } : {}),
@@ -78,7 +89,7 @@ export async function smelt(
       if (
         win.slots.slice(0, 3).some(Boolean) ||
         s.smelting ||
-        (product(input.ore) === "charcoal" && w.block(p) !== "furnace")
+        (product(input.ore) !== "iron_ingot" && w.block(p) !== "furnace")
       )
         return false;
       const fuel = await execute(
@@ -107,7 +118,11 @@ export async function smelt(
           item: input.ore,
           count: input.count,
         },
-        product(input.ore) === "charcoal" ? "原木を投入" : "鉄の原料を投入",
+        building.has(input.ore)
+          ? "補修用の原料を投入"
+          : product(input.ore) === "charcoal"
+            ? "原木を投入"
+            : "鉄の原料を投入",
       );
       if (
         ore?.window?.id !== win.id ||
@@ -156,7 +171,11 @@ export async function smelt(
         item,
         count: batch.count,
       },
-      item === "charcoal" ? "木炭を回収" : "精錬したインゴットを回収",
+      building.has(batch.ore)
+        ? "焼成した建材を回収"
+        : item === "charcoal"
+          ? "木炭を回収"
+          : "精錬したインゴットを回収",
     );
     if (
       taken?.window?.id !== win.id ||

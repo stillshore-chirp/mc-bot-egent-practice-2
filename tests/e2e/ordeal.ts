@@ -19,6 +19,7 @@ import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
+  kilnRepair: boolean;
   lowerRepair: boolean;
   rockSurvey: boolean;
   rainyRepair: boolean;
@@ -958,6 +959,140 @@ async function lowerTrial(
   }
 }
 
+// Only the controller chooses the next operation. Reload it from the
+// recorded batch on each firing, without advancing the server clock.
+async function kilnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: -66, y: 70, z: -18 };
+  const sites = [
+    { item: "glass", position: { ...home, x: -67 } },
+    { item: "smooth_stone", position: { ...home, z: -16 } },
+    { item: "stone_bricks", position: { ...home, x: -64 } },
+  ];
+  const repairs = sites.map((q) => ({
+    ...q,
+    dimension: "overworld",
+    at: Date.now() - 15000,
+    evidence: "blast",
+  }));
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
+  let room = makeRoom(client, store);
+  const state = () => roomSchema.parse(store.readRoom());
+  const fired: string[] = [];
+  try {
+    for (const cmd of [
+      "time set 2500",
+      "forceload add -76 -28 -56 -8",
+      "fill -76 70 -28 -56 99 -8 air",
+      "fill -76 69 -28 -56 69 -8 grass_block",
+      "tp " + bot + " -65.5 70 -17.5",
+      "setblock -66 70 -20 furnace",
+      "setblock -65 70 -20 blast_furnace",
+      "give " + bot + " sand 1",
+      "give " + bot + " cobblestone 5",
+      "give " + bot + " birch_planks 6",
+    ])
+      await r.command(cmd);
+    await delay(1500);
+    for (let i = 0; i < 18; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+        const obs = room.decisions[0];
+        console.log(
+          "kiln status",
+          i,
+          obs?.checks
+            .filter((c) => c.blocked)
+            .map((c) => c.area)
+            .join(","),
+          client.survey.context().stock.sand ?? 0,
+          state().repairs.length,
+          step?.phase,
+        );
+      }
+      if (
+        !step?.op ||
+        !["place", "craft", "open_window"].includes(step.op.kind)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+
+      await room.supply(
+        step,
+        async (op) => {
+          const q =
+            op.kind === "place"
+              ? op.position
+              : op.kind === "open_window" && op.target.kind === "block"
+                ? op.target.position
+                : undefined;
+          if (q) {
+            await body.execute({
+              kind: "look",
+              target: {
+                x: q.x + 0.5,
+                y: q.y + (op.kind === "place" ? 0 : 0.5),
+                z: q.z + 0.5,
+              },
+            });
+          }
+          if ((await body.execute(op)).status !== "successful")
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          return body.observe();
+        },
+        () => true,
+      );
+      const batch = state().smelting;
+      if (batch) {
+        if (batch.position.x !== -66 || batch.position.z !== -20)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if ("input" in step && step.input)
+          fired.push(batch.ore + "-" + String(batch.count));
+        checkpoint("kiln-wait");
+        room = makeRoom(client, store);
+        await delay(Math.max(0, batch.check - Date.now()) + 600);
+      }
+      if (sites.every((q) => client.survey.block(q.position) === q.item)) break;
+    }
+    checkpoint("kiln-readback");
+    await r.command("scoreboard players set #kiln fixture 0");
+    await r.command(
+      "execute if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+    );
+    const saved = state();
+    if (
+      (await readScore(r, "#kiln", "fixture")) !== 1 ||
+      saved.smelting ||
+      saved.repairs.some((q) =>
+        sites.some(
+          (site) =>
+            site.position.x === q.position.x &&
+            site.position.y === q.position.y &&
+            site.position.z === q.position.z,
+        ),
+      ) ||
+      fired.sort().join(",") !== "cobblestone-1,cobblestone-4,sand-1,stone-1" ||
+      client.survey.context().stock.stone_bricks !== 3
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return true;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -67 70 -20 -64 70 -16 air");
+    await r.command("kill @e[type=item,x=-68,y=68,z=-21,dx=6,dy=5,dz=6]");
+    await r.command("forceload remove -76 -28 -56 -8");
+    await delay(500);
+  }
+}
+
 export async function verifyOrdeal(
   client: MineflayerClient,
   body: PlayerBody,
@@ -968,6 +1103,8 @@ export async function verifyOrdeal(
   create: Create,
   publish: (s: OrdealResult) => void,
 ) {
+  checkpoint("kilnRepair");
+  const kilnRepair = await kilnTrial(client, body, r, bot, owner);
   checkpoint("lowerRepair");
   const lowerRepair = await withFixedGround(r, () =>
     lowerTrial(client, body, r, bot, owner),
@@ -1013,6 +1150,7 @@ export async function verifyOrdeal(
   const runtime = create(body, owner, store, room);
   checkpoint("homestead");
   const stats: OrdealResult = {
+    kilnRepair,
     lowerRepair,
     rockSurvey,
     rainyRepair,

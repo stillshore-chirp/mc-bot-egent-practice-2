@@ -132,7 +132,7 @@ export function version(state: RoomState, job: Job) {
       )?.design
     : undefined;
 }
-const furnaceInputs: Readonly<Record<string, string>> = {
+export const furnaceInputs: Readonly<Record<string, string>> = {
   glass: "sand",
   stone: "cobblestone",
   smooth_stone: "stone",
