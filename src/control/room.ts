@@ -3,6 +3,7 @@ import {
   hasMeal,
   type AnimalContext,
 } from "../decision/animal-conservation.js";
+import { questionHealth } from "./question-health.js";
 import { patrolWaypoint } from "./prospect.js";
 import { nearLoss } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
@@ -112,6 +113,9 @@ export class ControlRoom {
   private provisioner = new Provisioner();
   private supplying?:
     { title: string; phase: string; trace?: SupplyTrace } | undefined;
+  get questionHealth() {
+    return questionHealth(this.data, Date.now());
+  }
   get decisions() {
     return this.provisioner.decisions;
   }

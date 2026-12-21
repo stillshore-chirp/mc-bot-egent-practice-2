@@ -1401,7 +1401,53 @@ export async function verifyOrdeal(
   checkpoint("escapeTurn");
   const { escapeTurn } = await scenes.escape();
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  // Restore an old parent and a later material subtask while survival,
+  // storage, iron and deadline-sensitive sleep compete. Use copper here:
+  // reserving the iron needed by the armour test would change its contract.
+  const waiting = (id: number, item: string) => ({
+    id,
+    title: item,
+    dimension: "overworld",
+    goal: "",
+    priority: 50,
+    intent: { kind: "supply", item, count: 12 },
+    schedule: { when: "now" },
+    deadline: null,
+    status: "waiting",
+    next: 0,
+    cursor: 0,
+    tries: 0,
+    approved: [],
+    cycles: 0,
+    matched: 0,
+    start: 0,
+    urgent: false,
+    triggered: true,
+    skipped: [],
+    phase:
+      item +
+      " が不足。保管庫・採取範囲を指定するか、代替材を使った版を保存してください",
+  });
+  const parent = waiting(2, "copper_ingot"),
+    child = waiting(4, "raw_copper");
   const state = roomSchema.parse({
+    seq: 5,
+    jobs: [{ ...child, parent: parent.id }, parent],
+    messages: [child, parent].map((j) => ({
+      id: j.id + 1,
+      job: j.id,
+      at: Date.now() - 1200000,
+      from: "system",
+      thread: null,
+      topic: "question",
+      text: j.title + " ・ " + j.phase,
+      important: true,
+      read: false,
+      resolved: false,
+      approval: null,
+      proposal: null,
+      version: null,
+    })),
     landmarks: { home: { x: -2, y: 70, z: 3 } },
     zones: [
       {
@@ -1509,6 +1555,16 @@ export async function verifyOrdeal(
     for (let k = 0; k < 720; k++) {
       await delay(1000);
       const c = s.context();
+      const health = room.questionHealth;
+      if (
+        room.ready() ||
+        room.progress()?.id !== child.id ||
+        health.waiting !== 1 ||
+        health.broken ||
+        health.repeated ||
+        health.stale !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
       stats.dusk ||= c.tick >= 12541;
       stats.peakDistance = Math.max(
         stats.peakDistance,
