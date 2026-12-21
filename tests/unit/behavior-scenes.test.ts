@@ -17,11 +17,15 @@ it("isolates the sand body and invalidates an unclassified site, rename or share
   const code = readFileSync("src/control/yard.ts", "utf8");
   const core = sandBoundary(code);
   expect(core).not.toEqual(code);
-  expect(
-    sandBoundary(
-      code.replace('w.block(p) !== "sand"', 'w.block(p) !== "sandstone"'),
-    ),
-  ).toEqual(core);
+  const local = code.replace(
+    'w.block(p) !== "sand"',
+    'w.block(p) !== "sandstone"',
+  );
+  const safety = code.replace("lateral <= 2", "lateral <= 3");
+  expect(local).not.toEqual(code);
+  expect(safety).not.toEqual(code);
+  expect(sandBoundary(local)).toEqual(core);
+  expect(sandBoundary(safety)).not.toEqual(core);
   expect(sandBoundary(code + "\nexport const other = 1;")).not.toEqual(core);
   expect(sandBoundary('import "unexpected";\n' + code)).not.toEqual(core);
   expect(

@@ -229,6 +229,57 @@ export function soilBanks(
   return choices.sort((a, b) => distance(a, from) - distance(b, from));
 }
 
+// Geometry for ranking walking positions. This cannot authorize a dig:
+// drySandEdge also requires a fresh unobstructed view and safe approach.
+export function supportedLip(
+  w: World,
+  p: Point,
+  blocked: (q: Point) => boolean,
+) {
+  const ground = /^(sand|sandstone|dirt|grass_block|stone|gravel)$/u;
+  const clear = /^(air|short_grass)$/u;
+  // A two-block solid hillside outside the working area is not an
+  // overhang. Keep the headroom test at the lip and all approach cells.
+  const stable = /^(stone|dirt|grass_block|sandstone)$/u;
+  const headroom = (q: Point, lateral: number) => {
+    const cap = offset(q, 0, 2);
+    if (blocked(cap)) return false;
+    const name = w.block(cap) ?? "";
+    if (clear.test(name)) return true;
+    if (
+      lateral <= 2 ||
+      !stable.test(name) ||
+      !stable.test(w.block(q) ?? "") ||
+      !stable.test(w.block(offset(q)) ?? "")
+    )
+      return false;
+    const sky = offset(cap);
+    return !blocked(sky) && clear.test(w.block(sky) ?? "");
+  };
+  let step = false;
+  for (let i = -2; i <= 2; i++)
+    for (let j = -2; j <= 2; j++) {
+      const q = offset(p, i, 0, j),
+        below = offset(q, 0, -1),
+        above = offset(q);
+      const n = w.block(q),
+        top = w.block(above) ?? "";
+      if (
+        !ground.test(w.block(below) ?? "") ||
+        !n ||
+        (n !== "air" && n !== "short_grass" && !ground.test(n)) ||
+        (!clear.test(top) &&
+          (!ground.test(n) ||
+            !ground.test(top) ||
+            !headroom(q, Math.abs(i) + Math.abs(j)))) ||
+        [q, above, below].some(blocked)
+      )
+        return false;
+      if (Math.abs(i) + Math.abs(j) === 1 && n === "air") step = true;
+    }
+  return step;
+}
+
 // Skim a single exposed edge. Reject even diagonal gaps below it, nearby
 // water, unknown terrain, stacked sand and structures. Reuse on dispatch.
 export function drySandEdge(
@@ -247,31 +298,7 @@ export function drySandEdge(
     return false;
   onVisible?.();
   if (!w.safeApproach?.(p, "supply")) return false;
-  const ground = /^(sand|sandstone|dirt|grass_block|stone|gravel)$/u;
-  const clear = /^(air|short_grass)$/u;
-  let step = false;
-  for (let i = -2; i <= 2; i++)
-    for (let j = -2; j <= 2; j++) {
-      const q = offset(p, i, 0, j),
-        below = offset(q, 0, -1),
-        above = offset(q);
-      const n = w.block(q),
-        top = w.block(above) ?? "";
-      if (
-        !ground.test(w.block(below) ?? "") ||
-        !n ||
-        (n !== "air" && n !== "short_grass" && !ground.test(n)) ||
-        (!clear.test(top) &&
-          (!ground.test(n) ||
-            !ground.test(top) ||
-            !clear.test(w.block(offset(above)) ?? "") ||
-            blocked(offset(above)))) ||
-        [q, above, below].some(blocked)
-      )
-        return false;
-      if (Math.abs(i) + Math.abs(j) === 1 && n === "air") step = true;
-    }
-  return step;
+  return supportedLip(w, p, blocked);
 }
 
 export function sandEdges(

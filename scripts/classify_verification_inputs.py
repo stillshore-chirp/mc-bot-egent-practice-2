@@ -50,6 +50,7 @@ GOVERNANCE_PATTERNS = (
     "scripts/behavior_workflow.py",
     "scripts/movement_monitor.py",
     "scripts/repair_monitor.py",
+    "scripts/prospect_monitor.py",
     "scripts/evaluation_*.py",
     "scripts/verify_task_skills.py",
     "scripts/validate_agent_frontmatter.py",

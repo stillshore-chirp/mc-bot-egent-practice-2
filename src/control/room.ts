@@ -141,7 +141,11 @@ export class ControlRoom {
   noteInspection(p: Point, view: PlayerBodyObservation) {
     if (view.window) this.stores.noteInspection(p, view.dimension, view.window);
   }
-  provision(view: PlayerBodyObservation, unsafe: (p: Point) => boolean) {
+  provision(
+    view: PlayerBodyObservation,
+    unsafe: (p: Point) => boolean,
+    stage: "preview" | "selection" = "selection",
+  ) {
     if (
       !this.provisionDue ||
       this.running ||
@@ -159,6 +163,7 @@ export class ControlRoom {
       view,
       this.stores,
       unsafe,
+      stage,
     );
     if (count !== this.data.repairs.length) {
       this.log(

@@ -1,3 +1,4 @@
+import { supportedLip } from "../../src/control/yard.js";
 import { surfaceRoutes } from "../../src/control/prospect.js";
 import { EventEmitter } from "node:events";
 import minecraftData from "minecraft-data";
@@ -1712,4 +1713,66 @@ it("harvests only a visible dry sand lip for outstanding glass, and rechecks bef
     () => true,
   );
   expect(guard.mock.calls.flat()).toEqual([true, false, false, false, true]);
+});
+it("retains a preview and a rejected selection in the same millisecond without claiming execution", () => {
+  vi.useFakeTimers();
+  const { open, w, event } = fixture();
+  let safe = true;
+  w.safeApproach = () => safe;
+  const room = open();
+  room.noteBlast(event);
+  expect(room.provision(view, () => false, "preview")?.op?.kind).toBe("place");
+  safe = false;
+  room.provision(view, () => false, "selection");
+  const [selection, preview] = room.decisions;
+  expect(selection?.at).toBe(preview?.at);
+  expect(selection?.stage).toBe("selection");
+  expect(selection?.op).not.toBe("place");
+  expect(preview).toMatchObject({
+    stage: "preview",
+    op: "place",
+    shore: false,
+  });
+  expect(preview).not.toHaveProperty("position");
+  expect(selection).not.toHaveProperty("result");
+});
+it("keeps a distant solid slope beside a dry lip but vetoes an unstable or protected rise", () => {
+  const { w } = fixture();
+  const slope = offset(origin, 2, 0, 2);
+  const rows = new Map<string, string>();
+  for (let x = -2; x <= 2; x++)
+    for (let z = -2; z <= 2; z++) {
+      const p = offset(origin, x, 0, z);
+      rows.set(key(offset(p, 0, -1)), "stone");
+      if (x !== -1) rows.set(key(p), "dirt");
+    }
+  rows.set(key(origin), "sand");
+  rows.set(key(offset(slope)), "dirt");
+  rows.set(key(offset(slope, 0, 2)), "grass_block");
+  const check = (protectedCell?: Point) =>
+    supportedLip(
+      { ...w, block: (p) => rows.get(key(p)) ?? "air" },
+      origin,
+      (p) => !!protectedCell && key(p) === key(protectedCell),
+    );
+  expect(check()).toBe(true);
+  expect(check(offset(slope, 0, 3))).toBe(false);
+  for (const [p, name] of [
+    [offset(slope, 0, 2), "water"],
+    [offset(slope, 0, 2), "sand"],
+    [offset(slope, 0, 2), "oak_planks"],
+    [offset(slope, 0, 3), "lava"],
+    [offset(slope, 0, -1), "air"],
+    [offset(slope), "gravel"],
+  ] as const) {
+    const old = rows.get(key(p));
+    rows.set(key(p), name);
+    expect(check()).toBe(false);
+    if (old) rows.set(key(p), old);
+    else rows.delete(key(p));
+  }
+  const near = offset(origin, 1, 0, 1);
+  rows.set(key(offset(near)), "dirt");
+  rows.set(key(offset(near, 0, 2)), "grass_block");
+  expect(check()).toBe(false);
 });

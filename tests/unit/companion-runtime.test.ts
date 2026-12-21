@@ -827,6 +827,42 @@ describe("persistent fieldwork", () => {
     expect(body.executed.length).toBeGreaterThan(1);
   });
 
+  it("holds autonomous dusk trips but honors an explicit round trip without inference", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    const start = makeObservation({ inventory: [foodItem("apple", 9)] });
+    const dusk = { ...start, time: { ...start.time, timeOfDay: 11800 } };
+    body.observation = dusk;
+    const agent = new FakeAgent([
+      async () => {
+        throw new InferenceBlocked("day");
+      },
+    ]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(store.work()).toBeNull();
+    expect(body.executed.some((op) => op.kind === "move_to")).toBe(false);
+    const prior = agent.inputs.length;
+    await runtime.receiveChat("Builder", "探索して");
+    expect(store.work()).toMatchObject({
+      activity: "explore",
+      owner: true,
+      status: "active",
+    });
+    expect(body.executed.at(-1)?.kind).toBe("move_to");
+    body.observation = {
+      ...dusk,
+      self: { ...dusk.self, position: { ...dusk.self.position, x: 26 } },
+    };
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.work()?.returning).toBe(true);
+    body.observation = dusk;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.work()?.status).toBe("complete");
+    expect(agent.inputs.length).toBe(prior);
+  });
   it("requires both an outward trip and a return to finish exploration", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();

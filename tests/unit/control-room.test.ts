@@ -3293,3 +3293,341 @@ it("keeps scheduled sand and fuel out of masonry repairs, and leaves a busy kiln
   expect(ops).toEqual(["open_window", "window_close"]);
   expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
 });
+
+it("scouts a connected beach, rechecks the exposed edge beyond kiln range and carries sand back", async () => {
+  const { world, store, agent } = setup();
+  const stock: Record<string, number> = {
+    torch: 8,
+    bread: 4,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+    birch_planks: 2,
+  };
+  let position = origin,
+    visible = false,
+    river = true,
+    retreat = true,
+    intact = true,
+    unsafe = false,
+    filled = false;
+  const site = { ...origin, x: -1 },
+    sand = { ...origin, x: 34, y: 69 };
+  const s = roomSchema.parse({});
+  s.landmarks = { home: origin };
+  s.repairs = [
+    {
+      position: site,
+      item: "glass",
+      dimension: "overworld",
+      evidence: "blast",
+      at: Date.now() - 25000,
+    },
+  ];
+  store.writeRoom(s);
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), position, stock }),
+    safeApproach: (p: Point) =>
+      position.x < 30 ||
+      !retreat ||
+      (key(p) !== key(site) && !(unsafe && key(p) === key(sand))),
+    visibleFloor: () => visible,
+    ironSites: () => (position.x < 30 ? [target] : []),
+    block: (p: Point) => {
+      if (filled && key(p) === key(site)) return "glass";
+      if (key(p) === key(target)) return intact ? "furnace" : "air";
+      if (p.y < 69) return "stone";
+      if (p.y > 69) return "air";
+      if (p.x === 15 && river) return "water";
+      if (p.x === 35) return "air";
+      return p.x === 34 && p.z === 0 ? "sand" : "grass_block";
+    },
+  };
+  const next = (r: ControlRoom) =>
+    r.provision(
+      {
+        ...view,
+        self: { ...view.self, eyeHeight: 1.62 },
+        perception: { ...view.perception, entities: [], blocks: [] },
+      },
+      () => false,
+    );
+  expect(next(new ControlRoom(store, w, agent))?.phase).not.toContain("砂浜");
+  river = false;
+  const room = new ControlRoom(store, w, agent);
+  const walk = next(room);
+  if (!walk?.shore || walk.op?.kind !== "move_to") throw Error();
+  expect(next(room)?.op).toEqual(walk.op);
+  river = true;
+  expect(next(room)?.shore).toBeUndefined();
+  river = false;
+  const stand = walk.shore;
+  expect(Math.hypot(stand.x - sand.x, stand.z - sand.z)).toBe(1);
+  expect(walk.op.position).toEqual({
+    ...stand,
+    x: stand.x + 0.5,
+    z: stand.z + 0.5,
+  });
+  await room.supply(
+    walk,
+    async () => {
+      position = stand;
+      return view;
+    },
+    () => true,
+  );
+  expect(next(room)?.op?.kind).not.toBe("dig");
+  visible = true;
+  unsafe = true;
+  expect(next(room)?.op?.kind).not.toBe("dig");
+  unsafe = false;
+  expect(next(room)).toMatchObject({ op: { kind: "dig", position: sand } });
+
+  stock.sand = 1;
+  retreat = false;
+  expect(next(room)).toMatchObject({
+    op: { kind: "move_to", position: { ...origin, x: 0.5, z: 0.5 } },
+  });
+  intact = false;
+  expect(next(room)?.phase).not.toContain("かまどに戻る");
+  intact = true;
+  stock.sand = 0;
+  filled = true;
+  expect(next(room)?.op?.kind).not.toBe("dig");
+});
+
+it("reaches a dry step by walking around a pond and ignores a nearer flat beach", () => {
+  const { world, store, agent } = setup();
+  const s = roomSchema.parse({
+    landmarks: { home: origin },
+    repairs: [
+      {
+        position: { ...origin, x: -1 },
+        item: "glass",
+        dimension: "overworld",
+        evidence: "blast",
+        at: Date.now() - 20000,
+      },
+    ],
+  });
+  store.writeRoom(s);
+  const stock = { torch: 8, bread: 4, stone_pickaxe: 1, stone_sword: 1 };
+  let bridge = true;
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    safeApproach: () => true,
+    visibleFloor: () => false,
+    ironSites: () => [target],
+    block: (p: Point) => {
+      if (key(p) === key(target)) return "furnace";
+      if (p.y < 69) return "stone";
+      if (p.y > 69) return "air";
+      if (p.x === 14) return bridge && p.z === 16 ? "birch_stairs" : "water";
+      if (p.x === 35) return "air";
+      return (p.x === 10 || p.x === 34) && p.z === 0 ? "sand" : "grass_block";
+    },
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(
+      { ...view, perception: { ...view.perception, entities: [], blocks: [] } },
+      () => false,
+    );
+  const approach = next();
+  expect(approach?.shore?.x).toBeGreaterThan(30);
+  expect(approach?.op?.kind).toBe("move_to");
+  bridge = false;
+  expect(next()?.shore).toBeUndefined();
+});
+it("keeps travel safety when only an older bearing leads away from a covered archer", () => {
+  const { world } = setup();
+  const recent = [
+    { ...origin, x: 18 },
+    ...Array.from({ length: 8 }, (_, i) => ({ ...origin, x: -35, z: i })),
+  ];
+  let cover = true,
+    water = false;
+  const w = {
+    ...world,
+    block: (p: Point) =>
+      p.y === 69 ? (water && p.x === 8 ? "water" : "grass_block") : "air",
+    safeApproach: (p: Point, purpose?: string) =>
+      purpose !== "travel" ||
+      (cover && p.x > 14 && p.x <= 21 && Math.abs(p.z) < 2),
+  };
+  const next = (trip = new Prospect(), blocked = false) =>
+    trip.plan(w, world.context(), origin, (p) => blocked && p.x > 10, recent);
+  expect(next()?.survey).toEqual({ x: 18, y: 70, z: 0 });
+  expect(next(new Prospect(), true)).toBeUndefined();
+  cover = false;
+  expect(next()).toBeUndefined();
+  cover = true;
+  water = true;
+  expect(next()).toBeUndefined();
+  water = false;
+  const trip = new Prospect();
+  const first = next(trip);
+  if (!first) throw Error();
+  trip.recordResult(first, false, recent);
+  expect(next(trip)?.survey).not.toEqual(first.survey);
+  expect(recent).toHaveLength(9);
+});
+it("follows only connected, illuminated stone descents without using a hidden resource as a beacon", () => {
+  const { world } = setup();
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -18 - i,
+    y: 70,
+    z: 0,
+  }));
+  let torches = true,
+    broken = false,
+    buried = "iron_ore",
+    exposed = false,
+    covered = true,
+    lit = true;
+  const w = {
+    ...world,
+    blockLight: () => (lit ? 8 : 0),
+    safeApproach: (p: Point, purpose?: string) =>
+      covered && (purpose === "travel" ? p.x > 16 : !(exposed && p.x === 10)),
+    visibleFloor: () => false,
+    block: (p: Point) => {
+      const floor = 69 - Math.min(12, Math.max(0, p.x - 10));
+      if (p.z !== 0) return p.y === 69 ? "water" : "air";
+      if (p.y < floor) return buried;
+      if (p.y === floor) return broken && p.x === 13 ? "lava" : "stone";
+      if (p.y === floor + 1 && p.x === 22 && torches) return "torch";
+      return "air";
+    },
+  };
+  const next = (rain = false, blocked = false) =>
+    new Prospect().plan(
+      w,
+      { ...world.context(), rain },
+      origin,
+      (p) => blocked && p.x === 14,
+      recent,
+      undefined,
+      true,
+    );
+  expect(next()?.survey).toEqual({ x: 22, y: 58, z: 0 });
+  exposed = true;
+  expect(next()?.survey.y).not.toBe(58);
+  exposed = false;
+  buried = "stone";
+  expect(next()?.survey.y).toBe(58);
+  expect(next(true)?.survey.y).not.toBe(58);
+  expect(next(false, true)?.survey.y).not.toBe(58);
+  covered = false;
+  expect(next()?.survey.y).not.toBe(58);
+  covered = true;
+  lit = false;
+  expect(next()?.survey.y).not.toBe(58);
+  lit = true;
+  broken = true;
+  expect(next()?.survey.y).not.toBe(58);
+  broken = false;
+  torches = false;
+  expect(next()?.survey.y).not.toBe(58);
+});
+it("climbs a lit return leg after restart and never records it as a survey or a completed return", () => {
+  const { world } = setup();
+  const low = { x: 58, y: 54, z: 0 };
+  const history = [low];
+  let gap = false,
+    exposed = false,
+    dark = false;
+  const w = {
+    ...world,
+    blockLight: () => (dark ? 0 : 6),
+    block: (p: Point) =>
+      p.z !== 0 || (gap && p.x === 55)
+        ? "air"
+        : p.y === 69 - Math.min(16, Math.max(0, p.x - 42))
+          ? "stone"
+          : "air",
+    safeApproach: (p: Point) => !(exposed && p.x === 54),
+  };
+  const trip = new Prospect();
+  const next = () =>
+    trip.plan(
+      w,
+      { ...world.context(), position: low },
+      origin,
+      () => false,
+      history,
+    );
+  gap = true;
+  expect(next()).toBeUndefined();
+  gap = false;
+  dark = true;
+  expect(next()).toBeUndefined();
+  dark = false;
+  exposed = true;
+  expect(next()).toBeUndefined();
+  exposed = false;
+  const leg = next();
+  if (!leg?.via) throw Error();
+  expect(leg.returning).toBe(true);
+  expect(leg.survey.y).toBeGreaterThan(60);
+  expect(leg.phase).not.toContain("拠点に戻る");
+  trip.recordResult(leg, true, history);
+  expect(history).toEqual([low]);
+  const home = trip.plan(
+    { ...w, safeApproach: () => true },
+    { ...world.context(), position: leg.survey },
+    origin,
+    () => false,
+    history,
+  );
+  expect(home).toMatchObject({ returning: true, survey: origin });
+  if (!home) throw Error();
+  trip.recordResult(home, true, history);
+  expect(history).toEqual([low]);
+});
+it("continues along lit steps from the third waypoint only while there is enough daylight to come home", () => {
+  const { world } = setup();
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -18 - i,
+    y: 70,
+    z: 0,
+  }));
+
+  const w = {
+    ...world,
+    blockLight: () => 8,
+    safeApproach: () => true,
+    block: (p: Point) => {
+      const floor = 69 - Math.max(0, p.x - 38);
+      if (p.z !== 0) return "air";
+      if (p.y === floor) return "stone";
+      if (p.y === floor + 1 && [55, 90].includes(p.x)) return "torch";
+      return "air";
+    },
+  };
+  const trip = new Prospect();
+  const next = (position: Point, tick = 200) =>
+    trip.plan(
+      w,
+      { ...world.context(), position, tick },
+      origin,
+      () => false,
+      recent,
+      undefined,
+      true,
+    );
+  let deep: Point = origin;
+  for (const x of [30, 55, 85]) {
+    const leg = next(deep);
+    expect(leg?.survey.x).toBe(x);
+    if (!leg) throw Error();
+    trip.recordResult(leg, true, recent);
+    deep = leg.survey;
+  }
+  expect(next(deep, 6400)?.returning).toBe(true);
+  const last = next(deep);
+  expect(last?.survey).toEqual({ x: 90, y: 18, z: 0 });
+  if (!last) throw Error();
+  trip.recordResult(last, true, recent);
+  expect(next(last.survey)?.via).toBe(true);
+});

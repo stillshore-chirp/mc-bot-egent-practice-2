@@ -1556,7 +1556,11 @@ export class CompanionRuntime {
     return true;
   }
 
-  #dailySupplies(room: ControlRoom, observation: PlayerBodyObservation) {
+  #dailySupplies(
+    room: ControlRoom,
+    observation: PlayerBodyObservation,
+    stage: "preview" | "selection",
+  ) {
     if (
       !room.provisionDue ||
       this.#runnablePendingOwnerRequest() ||
@@ -1567,13 +1571,16 @@ export class CompanionRuntime {
         observation.self.inventory.some((i) => this.#isRoutineFood(i.name)))
     )
       return;
-    return room.provision(observation, (p) =>
-      this.#unsafePickups.some(
-        (a) =>
-          a.dimension === observation.dimension &&
-          a.until > Date.now() &&
-          Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z) < 16,
-      ),
+    return room.provision(
+      observation,
+      (p) =>
+        this.#unsafePickups.some(
+          (a) =>
+            a.dimension === observation.dimension &&
+            a.until > Date.now() &&
+            Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z) < 16,
+        ),
+      stage,
     );
   }
 
@@ -1643,7 +1650,10 @@ export class CompanionRuntime {
         return;
 
       // A failed inventory search must not wake the model or reset its budget timer.
-      if (this.#room && this.#dailySupplies(this.#room, observation)) {
+      if (
+        this.#room &&
+        this.#dailySupplies(this.#room, observation, "preview")
+      ) {
         this.#fireWake({ reason: "Check daily supplies from fresh inventory" });
         return;
       }
@@ -2074,7 +2084,7 @@ export class CompanionRuntime {
           !snapshot.activeOperation &&
           !this.#maintenanceActionInFlight &&
           this.#store.work()?.status !== "active"
-            ? this.#dailySupplies(room, observation)
+            ? this.#dailySupplies(room, observation, "selection")
             : undefined;
         if (job || stock) {
           const origin = job ? this.#recorder?.id(job) : undefined;
