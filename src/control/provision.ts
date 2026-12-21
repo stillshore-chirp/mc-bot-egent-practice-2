@@ -143,9 +143,18 @@ function shortages(c: Context, v: View) {
   });
 }
 
+export interface ApproachCounts {
+  covered: number;
+  unshielded: number;
+  otherRisk: number;
+  selectedCovered: boolean;
+  arrival: "pending" | "confirmed" | "missed" | null;
+}
+
 // Rebuild the next prerequisite from fresh inventory on every wake. Nothing
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
+  private readonly observed = new WeakMap<Action, ApproachCounts>();
   private history: ReturnType<Provisioner["record"]>[] = [];
   get decisions() {
     return this.history;
@@ -158,6 +167,7 @@ export class Provisioner {
     checks: DecisionChecks,
     a: Action | undefined,
     stage: "preview" | "selection",
+    approach: ApproachCounts | undefined,
   ) {
     const threats = v.perception.nearbyHostiles;
     const missing = shortages(c, v);
@@ -166,6 +176,7 @@ export class Provisioner {
       stage,
       // Stable tag for the local replay. No target or operation arguments.
       shore: !!a?.shore,
+      approach,
       dimension: c.dimension,
       health: c.health,
       food: c.food,
@@ -259,9 +270,44 @@ export class Provisioner {
     delete this.assessment;
     const now = Date.now();
     const checks = new DecisionChecks();
-    const result = this.evaluate(s, w, c, v, stores, unsafe, checks, now);
-    // A maintenance preview is a proposal, never an execution result.
-    const row = this.record(c, v, s, now, checks, result, stage);
+    const evaluate = (): Action | undefined =>
+      this.evaluate(s, w, c, v, stores, unsafe, checks, now);
+    // Count checks, not enemies. A different candidate may be rejected
+    // after a covered approach was accepted. Match the exact survey point.
+    const accepted = new WeakSet<Point>();
+    const counts: ApproachCounts = {
+      covered: 0,
+      unshielded: 0,
+      otherRisk: 0,
+      selectedCovered: false,
+      arrival: null,
+    };
+    const confirmedCover = (a: Action) =>
+      "survey" in a && accepted.has(a.survey);
+    const result = w.observeApproaches
+      ? w.observeApproaches((target, reason) => {
+          if (reason !== "clear") counts[reason]++;
+          if (reason === "covered") accepted.add(target);
+          else accepted.delete(target);
+        }, evaluate)
+      : evaluate();
+    if (result && result.op?.kind === "move_to" && confirmedCover(result)) {
+      counts.selectedCovered = true;
+      if (stage === "selection") {
+        counts.arrival = "pending";
+        this.observed.set(result, counts);
+      }
+    }
+    const row = this.record(
+      c,
+      v,
+      s,
+      now,
+      checks,
+      result,
+      stage,
+      w.observeApproaches ? counts : undefined,
+    );
     this.history = [
       row,
       ...this.history
@@ -1486,7 +1532,36 @@ export class Provisioner {
     }
     for (const { items } of needs) {
       const found = drop(items);
-      if (eligible(found)) return choose(found, category(items));
+      if (!eligible(found)) continue;
+      // Preserve pickup priority over fuel trips. Only the final, local
+      // step of a ready expansion may preempt a detour for supplies.
+      if (extend && !total("chest") && !drop(["chest"])) {
+        const recipe = w.recipe("chest", free);
+        if (recipe?.missing === 0) {
+          const craft: Step = {
+            phase: "必需品を加工・chest",
+            op: { kind: "craft", item: "chest", count: recipe.count },
+          };
+          const table = recipe.table
+            ? supportTable({ ...c, stock: free }, w, zones)
+            : undefined;
+          const ready = table ?? craft;
+          if (
+            eligible(craft) &&
+            eligible(ready) &&
+            (!table ||
+              (table.op?.kind === "move_to" &&
+                range(c.position, table.op.position) <= 4 &&
+                w.safeApproach?.(table.op.position, "supply") === true))
+          )
+            return choose(
+              { ...ready, trace: { route: ["chest"] } },
+              "拠点の収納を増設",
+              "チェストを用意",
+            );
+        }
+      }
+      return choose(found, category(items));
     }
     const choices = { ...free };
     for (const name of Object.keys(available)) choices[name] = total(name);
@@ -2796,6 +2871,19 @@ export class Provisioner {
           Math.floor(after.position.y) - Math.floor(op.position.y),
           Math.floor(after.position.z) - Math.floor(op.position.z),
         ) <= op.range;
+      const selected = this.observed.get(a);
+      if (selected) {
+        this.observed.delete(a);
+        // Do not mutate earlier snapshots held by the recorder.
+        this.history = this.history.map((row) =>
+          row.approach === selected
+            ? {
+                ...row,
+                approach: { ...selected, arrival: ok ? "confirmed" : "missed" },
+              }
+            : row,
+        );
+      }
       if ("survey" in a) this.prospect.recordResult(a, ok, s.prospect);
       else if (a.inspection) this.prospect.recordInspection(a.inspection, ok);
     }

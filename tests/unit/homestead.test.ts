@@ -1505,7 +1505,7 @@ it.each([
   },
 );
 
-it.each(["collect", "danger", "weak", "timeout"])(
+it.each(["collect", "danger", "weak", "timeout", "bread"])(
   "keeps a kiln fuel trip beyond the furnace scan and rechecks %s",
   async (mode) => {
     vi.useFakeTimers();
@@ -1562,6 +1562,33 @@ it.each(["collect", "danger", "weak", "timeout"])(
       );
       c.position = offset(origin, x, 0);
       vi.advanceTimersByTime(3000);
+    }
+    if (mode === "bread") {
+      delete stock.bread;
+      const seen = {
+        ...view,
+        perception: {
+          ...view.perception,
+          nearbyDroppedItems: {
+            entities: [
+              {
+                id: 31,
+                distance: 2,
+                position: {
+                  ...offset(c.position, 2, 0),
+                  dimension: c.dimension,
+                },
+                droppedItem: { name: "bread", count: 1 },
+              },
+            ],
+          },
+        },
+      } as unknown as PlayerBodyObservation;
+      expect(room.provision(seen, () => false)?.op).toMatchObject({
+        kind: "collect_item",
+        entityId: 31,
+      });
+      return;
     }
     if (mode === "weak") c.health = 8;
     if (mode === "timeout") vi.advanceTimersByTime(180000);

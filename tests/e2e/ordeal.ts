@@ -486,7 +486,21 @@ async function storageTrial(
     await r.command("tp " + bot + " 23.5 70 -15.5");
     await r.command("give " + bot + " oak_planks 8");
     await r.command("give " + bot + " cobblestone 48");
+    await r.command(
+      'summon item 35.5 70 -15.5 {Tags:["storage_pickup"],Item:{id:"minecraft:torch",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    );
     await delay(700);
+    const distraction = (
+      await body.observe()
+    ).perception.nearbyDroppedItems?.entities.find(
+      (e) =>
+        e.droppedItem?.name === "torch" &&
+        e.distance > 10 &&
+        e.distance < 14 &&
+        Math.abs(e.position.x - 35.5) < 1,
+    );
+    if (!distraction) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("stored-distant-torch");
     const c = client.survey.context();
     if (
       c.stock.chest ||
@@ -543,7 +557,21 @@ async function storageTrial(
               stock.cobblestone,
               stock.chest,
               stock.oak_planks,
-              history.slice(-4).map((a) => [a.operation.kind, a.status]),
+              history
+                .slice(-4)
+                .map(({ operation: op, status }) => [
+                  op.kind,
+                  status,
+                  op.kind === "craft"
+                    ? op.item === "chest"
+                      ? "chest"
+                      : "other-craft"
+                    : op.kind === "collect_item"
+                      ? op.entityId === distraction.id
+                        ? "distant-torch"
+                        : "other-drop"
+                      : null,
+                ]),
             ]) +
             "\n",
         );
@@ -565,6 +593,10 @@ async function storageTrial(
       );
       const amount = await readScore(r, "#stored", "fixture");
       if (
+        history.some(
+          ({ operation: op }) =>
+            op.kind === "collect_item" && op.entityId === distraction.id,
+        ) ||
         boxes.length !== 1 ||
         amount !== 16 ||
         (await stacks()) !== 27 ||
@@ -595,6 +627,7 @@ async function storageTrial(
   } finally {
     await runtime.shutdown();
     store.close();
+    await r.command("kill @e[type=item,tag=storage_pickup]");
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 20 70 -21 26 72 -11 air");
@@ -986,6 +1019,73 @@ async function restedDescent(
   }
 }
 
+// Keep the same shooters and exit. Opening the roof exposes only the
+// start of the route. Observe both verdicts without moving into the gap.
+async function coverTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const target = { x: 20, y: 111, z: 0 };
+  const check = () => {
+    const reasons: string[] = [];
+    const safe = w.observeApproaches(
+      (_, why) => reasons.push(why),
+      () => w.safeApproach(target, "travel"),
+    );
+    return { safe, reasons };
+  };
+  try {
+    checkpoint("cover-pair");
+    for (const cmd of [
+      "fill -10 107 -2 -6 107 2 stone",
+      "fill -10 110 -2 22 110 2 stone",
+      'summon pillager -8.5 108 -0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["cover_probe"]}',
+      'summon pillager -8.5 108 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["cover_probe"]}',
+      "tp " + bot + " 0.5 111 0.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const before = check();
+    if (!before.safe || before.reasons[0] !== "covered")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("fill -10 110 -2 -1 110 2 air");
+    await delay(500);
+    const gap = check();
+    if (gap.safe || gap.reasons[0] !== "unshielded")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("fill -10 110 -2 -1 110 2 stone");
+    await delay(500);
+    const after = check();
+    if (!after.safe || after.reasons[0] !== "covered")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const walk = await body.execute({
+      kind: "move_to",
+      position: { x: 20.5, y: 111, z: 0.5 },
+      range: 1.5,
+    });
+    await r.command("scoreboard players set #cover fixture 0");
+    await r.command(
+      "execute positioned 20.5 111 0.5 if entity @a[name=" +
+        bot +
+        ",distance=..2] if block -8 110 0 stone run scoreboard players set #cover fixture 1",
+    );
+    if (
+      walk.status !== "successful" ||
+      (await readScore(r, "#cover", "fixture")) !== 1
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("covered-arrival");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("kill @e[tag=cover_probe]");
+    await r.command("fill -10 107 -2 22 110 2 air");
+    await delay(500);
+  }
+}
+
 // A gallery with a covered deposit and fixed lights. Route choices must
 // depend on the staircase and the measured light, never on the deposit.
 async function galleryTrial(
@@ -1086,6 +1186,7 @@ async function rockTrial(
 ) {
   await galleryTrial(client, body, r, bot);
   await longStairTrial(client, body, r, bot);
+  await coverTrial(client, body, r, bot);
   const w = client.survey;
   try {
     for (const cmd of [

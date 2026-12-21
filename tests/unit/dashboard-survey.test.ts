@@ -161,16 +161,43 @@ it("leaves a covered cellar without ignoring an exposed section or another shoot
     "test",
   );
   const safe = new Vec3(24, 65, 0);
-  expect(s.safeApproach(safe)).toBe(true);
-  expect(s.safeApproach(new Vec3(5, 63, 0), "supply")).toBe(true);
-  expect(s.safeApproach(new Vec3(4, 65, 0), "supply")).toBe(true);
-  expect(s.safeApproach(new Vec3(-24, 65, 0))).toBe(false);
-  expect(s.safeApproach(new Vec3(24, 62, 0))).toBe(false);
-  gap = true;
-  expect(s.safeApproach(safe)).toBe(false);
-  gap = false;
-  entities.push(shooter(16, 0));
-  expect(s.safeApproach(safe)).toBe(false);
+  const decisions: string[] = [];
+  const observe = () =>
+    s.observeApproaches(
+      (_, kind) => decisions.push(kind),
+      () => {
+        expect(s.safeApproach(safe)).toBe(true);
+        expect(s.safeApproach(new Vec3(5, 63, 0), "supply")).toBe(true);
+        expect(s.safeApproach(new Vec3(4, 65, 0), "supply")).toBe(true);
+        expect(s.safeApproach(new Vec3(-24, 65, 0))).toBe(false);
+        expect(s.safeApproach(new Vec3(24, 62, 0))).toBe(false);
+        gap = true;
+        expect(s.safeApproach(safe)).toBe(false);
+        gap = false;
+        entities.push(shooter(16, 0));
+        expect(s.safeApproach(safe)).toBe(false);
+      },
+    );
+  observe();
+  expect(decisions).toEqual([
+    "covered",
+    "covered",
+    "covered",
+    "otherRisk",
+    "otherRisk",
+    "unshielded",
+    "otherRisk",
+  ]);
+  expect(() =>
+    s.observeApproaches(
+      (_, kind) => decisions.push(kind),
+      () => {
+        throw Error("stop");
+      },
+    ),
+  ).toThrow("stop");
+  s.safeApproach(safe);
+  expect(decisions).toHaveLength(7);
 });
 
 it("filters the rock mass before truncating visible natural stone candidates", () => {

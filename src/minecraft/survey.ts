@@ -111,7 +111,23 @@ interface Landmarks {
   bed?: Point | undefined;
   respawn?: Point | undefined;
 }
+export type ApproachResult = "covered" | "unshielded" | "otherRisk" | "clear";
+type ApproachObserver = (target: Point, result: ApproachResult) => void;
 export class Survey {
+  private approachObserver: ApproachObserver | undefined;
+
+  // Observe only the decision currently being evaluated. Never retain
+  // a destination, entity or callback between decision cycles.
+  observeApproaches<T>(observe: ApproachObserver, decide: () => T): T {
+    const previous = this.approachObserver;
+    this.approachObserver = observe;
+    try {
+      return decide();
+    } finally {
+      this.approachObserver = previous;
+    }
+  }
+
   private landmarks: Landmarks = {};
   private persist: ((value: Landmarks) => void) | undefined;
   private spawnPoint: Point | undefined;
@@ -299,7 +315,8 @@ export class Survey {
       dy = p.y - a.y,
       dz = p.z - a.z;
     const length = dx * dx + dy * dy + dz * dz;
-    return !Object.values(b.entities).some((e) => {
+    const sight = { covered: false, unshielded: false };
+    const allowed = !Object.values(b.entities).some((e) => {
       if (e.health === 0 || !isHostileEntity(e.name ?? "", e.type, b.registry))
         return false;
       const x = e.position.x - a.x,
@@ -368,12 +385,26 @@ export class Survey {
                   z1 === 1,
               ),
             )
-          )
+          ) {
+            if (reach === 16) sight.unshielded = true;
             return true;
+          }
+          if (reach === 16) sight.covered = true;
         }
       }
       return false;
     });
+    this.approachObserver?.(
+      p,
+      allowed
+        ? sight.covered
+          ? "covered"
+          : "clear"
+        : sight.unshielded
+          ? "unshielded"
+          : "otherRisk",
+    );
+    return allowed;
   }
   beds() {
     const b = this.current();
