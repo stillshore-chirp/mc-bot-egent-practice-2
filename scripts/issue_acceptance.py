@@ -1,5 +1,7 @@
 """Read-only checks. Never infer completion from a PR, a test run or a checklist."""
 import argparse
+import base64
+import hashlib
 import json
 import os
 import re
@@ -82,39 +84,209 @@ def api(path):
     return json.loads(result.stdout)
 
 
-def verify_remote(repo, number, complete):
-    path = f"repos/{repo}/issues/{number}"
-    issue = api(path)
-    require(issue["number"] == number and "pull_request" not in issue, "Issue番号不一致")
+def relation(body, required):
+    text = re.sub(r"<!--.*?-->", "", body.replace("\r", ""), flags=re.S)
+    if not required and not re.search(r"^## 行動関係 *$", text, re.M):
+        return None
+    fields = section(text, "行動関係")
+    scope = field(fields, "責務")
+    require(scope in ("目標", "派生", "計測"), "責務が不正")
+
+    def refs(name):
+        value = field(fields, name)
+        if value == "該当なし":
+            return []
+        require(re.fullmatch(r"#[1-9]\d*(?: +#[1-9]\d*)*", value), "番号形式が不正")
+        numbers = [int(x[1:]) for x in value.split()]
+        require(len(set(numbers)) == len(numbers), "同一課題の重複")
+        return numbers
+
+    parent = refs("主親")
+    require(len(parent) == int(scope != "目標"), "主親を一つ指定してください")
+    source = refs("発見元")
+    require(scope == "目標" or source, "発見元なし")
+    field(fields, "判定根拠")
+    return dict(parent=parent[0] if parent else None, source=source,
+                blocks=refs("直接阻害"), related=refs("関連"), scope=scope)
+
+
+def child_list(path, issue):
     children = []
-    # Retrieve all pages. Never assume an absent summary means zero children.
-    if complete or issue["state"] == "closed" or "## 受入照合" in (issue["body"] or ""):
-        complete = True
-        for page in range(1, 12):
-            batch = api(path + f"/sub_issues?per_page=100&page={page}")
-            children.extend(batch)
-            if len(batch) < 100:
-                break
-        else:
-            raise ValueError("子課題の取得未完了")
-        require(len(children) == issue.get("sub_issues_summary", {}).get("total", len(children)),
-                "子課題の件数不一致")
-    check_issue(number, issue["body"] or "", complete, children)
+    for page in range(1, 12):
+        batch = api(path + f"/sub_issues?per_page=100&page={page}")
+        require(isinstance(batch, list) and len(batch) <= 100, "子課題の取得未完了")
+        children.extend(batch)
+        if len(batch) < 100:
+            break
+    else:
+        raise ValueError("子課題の取得未完了")
+    require(len(children) == issue["sub_issues_summary"]["total"] ==
+            len({child["number"] for child in children}), "子課題の件数不一致")
+    return children
+
+
+def ancestry(repo, number, board=False):
+    owner, name = repo.split("/")
+    projects = """projectItems(first:100){pageInfo{hasNextPage} nodes{
+        project{number} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}
+    }}""" if board else ""
+    query = """query($owner:String!, $name:String!, $n:Int!){
+      repository(owner:$owner,name:$name){issue(number:$n){
+        number parent{number repository{nameWithOwner}} """ + projects + "}}}"
+    result = subprocess.run(["gh", "api", "graphql", "-f", "query="+query, "-f", "owner="+owner,
+                             "-f", "name="+name, "-F", "n="+str(number)], capture_output=True, timeout=30)
+    require(result.returncode == 0, "所属の取得失敗")
+    data = json.loads(result.stdout)
+    require(not data.get("errors"), "所属の一部未取得")
+    issue = data["data"]["repository"]["issue"]
+    require(issue["number"] == number and "parent" in issue, "所属の照合失敗")
+    if board:
+        items = issue["projectItems"]
+        require(not items["pageInfo"]["hasNextPage"], "Project取得未完了")
+        values = [v["fieldValueByName"]["name"] for v in items["nodes"] if v["project"]["number"] == 9]
+        require(len(values) == 1 and values[0] in ("In Progress", "In Review"), "着手状態と不一致")
+    parent = issue["parent"]
+    if parent is not None:
+        require(parent["repository"]["nameWithOwner"] == repo, "別リポジトリの親")
+        return parent["number"]
+
+
+def full_input(revision):
+    """Reproduce behavior-proof.ts on committed bytes. Never execute the referenced tree."""
+    require(re.fullmatch("[0-9a-f]{40}", revision), "版の形式が不正")
+    fixed = {"package-lock.json", "package.json", "tsconfig.json",
+             "scripts/behavior-proof.ts", "scripts/behavior-inputs.ts", "scripts/behavior-scenes.ts",
+             "scripts/behavior-gate.ts", "scripts/run-behavior.ts",
+             "scripts/patch-mineflayer-respawn-position-delay.ts"}
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", revision], stderr=subprocess.PIPE)
+    files = {}
+    for row in tree.split(b"\0"):
+        if not row:
+            continue
+        meta, path = row.decode().split("\t", 1)
+        mode, kind, oid = meta.split()
+        if path in fixed or (re.fullmatch(r"(src|tests/e2e)/.*\.[cm]?[jt]s", path)
+                             and not path.startswith("src/dashboard/")):
+            require(mode in ("100644", "100755") and kind == "blob", "試験入力が通常ファイルではありません")
+            files[path] = oid
+    require(fixed <= files.keys(), "試験入力に不足")
+    names = sorted(files, key=lambda name: name.encode("utf-16-be"))
+    packed = subprocess.run(["git", "cat-file", "--batch"],
+                            input="".join(files[name]+"\n" for name in names).encode(),
+                            check=True, capture_output=True).stdout
+    h = hashlib.sha256()
+    offset = 0
+    for name in names:
+        start = packed.index(b"\n", offset)+1
+        oid, kind, size = packed[offset:start].decode().split()
+        end = start + int(size)
+        require(oid == files[name] and kind == "blob" and packed[end:end+1] == b"\n", "入力の読取失敗")
+        h.update(json.dumps([name, int(size)], separators=(",", ":"), ensure_ascii=False).encode())
+        h.update(packed[start:end])
+        offset = end + 1
+    return h.hexdigest()
+
+
+def check_integration(repo, evidence):
+    digest = field(evidence, "総合試験入力")
+    require(re.fullmatch(r"[0-9a-f]{64}", digest), "総合試験未照合")
+    revision = field(evidence, "版")
+    require(full_input(revision) == digest, "検証版の全体入力が不一致")
+    obj = api(f"repos/{repo}/contents/tests/e2e/behavior-result.json?ref={revision}")
+    result = json.loads(base64.b64decode(obj["content"]))
+    run = result["result"]
+    # Paper evidence contains integer measurements and ASCII fields. Match
+    # the sorted JSON representation used by the runner before reading them.
+    expected = result.pop("checksum", None)
+    packed = json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    require(hashlib.sha256(packed.encode()).hexdigest() == expected, "総合試験記録の改変")
+    require(result["inputs"] == digest and
+            run["status"] == "pass" and run["actions"] == ["ordeal"] and
+            run["evidence"]["ordeal"]["worn"] > 0 and run["evidence"]["ordeal"]["rested"] and
+            len(run["cleanup"]) == 9 and all(v is True for v in run["cleanup"].values()),
+            "連続試験の版と結果が不一致")
+
+
+def verify_remote(repo, number, complete, start=False):
+    root = f"repos/{repo}/issues/"
+    cache = {}
+    parents = {}
+
+    def read(n):
+        if n not in cache:
+            obj = api(root + str(n))
+            require(obj["number"] == n and "pull_request" not in obj, "Issue番号不一致")
+            cache[n] = obj
+        return cache[n]
+
+    def parent(n):
+        if n not in parents:
+            parents[n] = ancestry(repo, n, start and n == number)
+        return parents[n]
+
+    def visit(n, done, chain, expected=None):
+        require(n not in chain, "依存関係の循環")
+        issue = read(n)
+        text = issue["body"] or ""
+        done = done or issue["state"] == "closed" or "## 受入照合" in text
+        if not done:
+            checks = re.findall(r"^- \[([ xX])\] +", section(text, "受入条件"), re.M)
+            done = bool(checks) and all(v.lower() == "x" for v in checks)
+        kind = field(section(text, "受入契約"), "区分")
+        # Existing open issues can still be edited during migration. Starting
+        # or completing work always requires the new contract.
+        active = kind in ("親", "行動") and (n > 429 or start or done)
+        rel = relation(text, active)
+        if rel:
+            require(parent(n) == rel["parent"], "主親とGitHubの所属が不一致")
+            require(rel["scope"] != "計測" or kind == "運用", "行動を計測扱いにできません")
+            for linked in set(rel["source"] + rel["related"] + rel["blocks"]):
+                require(linked != n, "自己参照")
+                read(linked)
+            if rel["parent"]:
+                require(any(c["number"] == n for c in child_list(
+                    root + str(rel["parent"]), read(rel["parent"]))), "親から辿れません")
+        if expected is not None:
+            require(parent(n) == expected, "子からの所属が不一致")
+        children = child_list(root + str(n), issue) if done else []
+        check_issue(n, text, done, children)
+        if done:
+            if children and kind != "運用":
+                evidence = section(text, "受入照合")
+                for label in ("連続試行", "中断後の再開"):
+                    require(not BLOCKED.search(field(evidence, label)), "連続運転の証拠不足")
+                check_integration(repo, evidence)
+            for child in children:
+                require(child["url"] == "https://api.github.com/" + root + str(child["number"]),
+                        "別リポジトリの子")
+                visit(child["number"], True, chain | {n}, n)
+
+    visit(number, complete, set())
+    # On reopen re-evaluate closed ancestors, even through open intermediates.
+    seen = {number}
+    p = parent(number)
+    while p is not None:
+        require(p not in seen, "親子関係の循環")
+        seen.add(p)
+        if read(p)["state"] == "closed":
+            visit(p, True, set())
+        p = parent(p)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--issue", type=int)
     parser.add_argument("--complete", action="store_true")
+    parser.add_argument("--start", action="store_true")
     args = parser.parse_args()
     repo = os.environ.get("GITHUB_REPOSITORY", "stillshore-chirp/mc-bot-egent-practice-2")
     if args.issue:
-        verify_remote(repo, args.issue, args.complete)
+        verify_remote(repo, args.issue, args.complete, args.start)
         return
     data = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     if "issue" in data:
         issue = data["issue"]
-        if issue.get("state_reason") != "not_planned":
+        if issue.get("state_reason") != "not_planned" or issue.get("parent_issue_url"):
             verify_remote(repo, issue["number"], issue["state"] == "closed")
     else:
         pr = data["pull_request"]
