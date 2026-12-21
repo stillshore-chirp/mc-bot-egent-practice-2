@@ -297,6 +297,7 @@ export const keys = [
   "blockedAttempts",
   "patrolHeld",
   "holdMs",
+  "rockSurvey",
   "stumpPickup",
   "dryTimber",
   "escapeTurn",

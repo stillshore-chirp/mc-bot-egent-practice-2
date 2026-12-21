@@ -47,6 +47,11 @@ try {
         console.error(line);
     }
   }
+  const last = output
+    .split("\n")
+    .filter((line) => /^ordeal-stage [a-zA-Z-]{1,24}$/u.test(line))
+    .at(-1);
+  if (last) console.error(last);
   const code = /"code":"([A-Z_]+)"/u.exec(output)?.[1];
   console.error("Paper acceptance failed", code ?? "CHECK_INPUTS_AND_RESULT");
   process.exitCode = 1;
