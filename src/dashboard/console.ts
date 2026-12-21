@@ -4,6 +4,7 @@ import {
   cameraSettings,
   layerButton,
 } from "./observatory.js";
+import { decisionMarkup } from "./decisions.js";
 import { activityMarkup } from "./activity.js";
 import { widthTracks } from "./panel-width.js";
 export const consoleStyle = `
@@ -244,6 +245,7 @@ export const consoleMarkup = `
    <div class="content"><div class="line"><button id="seen" data-control>ここまで確認</button><label><input type="checkbox" id="recap">未確認のみ</label><span id="summary" class="muted"></span></div><div id="events"></div></div>
   </section>
   <section id="resources" class="widget wide" data-label="資材と引当"><div class="content" id="ledger"></div></section>
+  ${decisionMarkup}
  </div>
  <div id="dock"><button id="bagToggle" aria-haspopup="dialog">バッグ</button><button id="chatToggle" aria-controls="composer" aria-expanded="false">チャット ▴</button></div>
  <section id="composer" aria-label="チャット送信" hidden>

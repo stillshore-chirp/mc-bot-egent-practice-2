@@ -489,6 +489,7 @@ export class CompanionRuntime {
       lastReason: lastOutcome?.bodyEvidence?.reasonCode,
       mode: this.#room?.mode,
       mission: this.#task ? null : this.#room?.progress(),
+      decisions: this.#task ? undefined : this.#room?.decisions,
       upkeep: this.#task ? undefined : this.#room?.upkeep,
       dailyTask: this.#expedition
         ? { title: "ダイヤ採掘と帰宅", phase: this.#stage }

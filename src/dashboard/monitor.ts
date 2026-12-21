@@ -70,7 +70,7 @@ function restoreLayout(name, layout) {
       ? item.size
       : (name === "分析" && id === "watchStats") ||
           (name === "建築" && id === "design") ||
-          ["journal", "scene", "resources", "mainCam", "inspectPanel"].includes(id)
+          ["journal", "scene", "resources", "mainCam", "inspectPanel", "decisions"].includes(id)
         ? "wide"
         : "";
     w.classList.toggle("wide", size === "wide");

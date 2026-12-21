@@ -1,4 +1,5 @@
 import { deckStyle } from "./deck.js";
+import { decisionStyle, decisionScript } from "./decisions.js";
 import { activity, activityStyle } from "./activity.js";
 import { npcLabels } from "./npc.js";
 import { watchStyle } from "./observatory.js";
@@ -154,6 +155,7 @@ export function renderDashboardPage(
       ${consoleStyle}
       ${watchStyle}
       ${activityStyle}
+      ${decisionStyle}
       .independent { color: #c8c4de; font-size: 12px; line-height: 1.5; margin-top: 3px; }
       .independent span { display: inline-block; color: #aba5ca; margin-inline-start: 6px; }
       @media(max-width:760px) {
@@ -345,6 +347,7 @@ export function renderDashboardPage(
         ${perspective}
         ${analytics}
         ${activity}
+        ${decisionScript}
         ${inventory}
         ${station}
         function showLogin(message) {

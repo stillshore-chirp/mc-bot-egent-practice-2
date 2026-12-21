@@ -1,3 +1,4 @@
+import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
 import { move, type Context, type Step, type World } from "./planning.js";
 const distance = (a: Point, b: Point) =>
@@ -21,12 +22,15 @@ export class Prospect {
     store: Point | undefined,
     reject: (p: Point) => boolean,
     recent: Point[] = [],
+    checks?: DecisionChecks,
   ): Walk | undefined {
     if (
       !w.safeApproach ||
       !["overworld", "minecraft:overworld"].includes(c.dimension)
-    )
+    ) {
+      checks?.reject("探索", "地上の経路確認が利用不可");
       return;
+    }
     if (
       c.dimension !== this.dimension ||
       (this.home && distance(c.position, this.home) > 68)
@@ -37,16 +41,33 @@ export class Prospect {
       this.next = 0;
     }
     const home = this.home ?? store;
-    if (
-      !home ||
-      c.health < 14 ||
-      c.food < 10 ||
-      Date.now() < this.next ||
-      c.tick >= 10500 ||
-      w.thunderstorm?.() ||
-      (c.rain && (c.tick >= 9500 || c.food < 16 || c.health < 18))
-    )
+    if (!home) {
+      checks?.reject("探索", "拠点が未確定");
       return;
+    }
+    const hold =
+      c.health < 14
+        ? "体力14未満"
+        : c.food < 10
+          ? "満腹度10未満"
+          : Date.now() < this.next
+            ? "探索の再開待ち"
+            : c.tick >= 10500
+              ? "日没が近いか夜間"
+              : w.thunderstorm?.()
+                ? "雷雨"
+                : c.rain && (c.tick >= 9500 || c.food < 16 || c.health < 18)
+                  ? "雨天の時間・体力・満腹度の条件外"
+                  : null;
+    if (hold) {
+      checks?.reject(
+        "探索",
+        hold,
+        hold === "探索の再開待ち" ? this.next : undefined,
+      );
+      return;
+    }
+    let attempts = 0;
     this.home = home;
     const plan = (p: Point, returning: boolean): Walk => ({
       ...move(
@@ -86,6 +107,7 @@ export class Prospect {
 
           const x = Math.floor(home.x + Math.cos(angle) * radius),
             z = Math.floor(home.z + Math.sin(angle) * radius);
+          attempts++;
           const p = landing(
             w,
             c.position,
@@ -103,6 +125,14 @@ export class Prospect {
         }
       }
     }
+    checks?.reject(
+      "探索",
+      attempts
+        ? String(attempts) + " 方向候補で着地点なし"
+        : c.food < 14
+          ? "満腹度14未満で遠征保留"
+          : "今回の訪問上限",
+    );
     if (
       this.visits.length &&
       distance(c.position, home) > 5 &&

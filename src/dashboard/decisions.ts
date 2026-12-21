@@ -1,0 +1,183 @@
+// The owner recording carries the evaluator's decisions, not a second planner.
+export const decisionMarkup = `
+<section id="decisions" class="widget wide historic tall" data-label="判断モニター" aria-label="生活作業の判断モニター" tabindex="-1">
+  <div class="content">
+    <div class="dcToolbar"><strong id="dcMode">生活判断の観測待ち</strong><button id="dcFollow" aria-pressed="true">最新を追う</button></div>
+    <div id="dcStrip" role="group" aria-label="直近の生活判断。時刻を選ぶとその判断を固定"></div>
+    <div class="dcTools"><label><input type="checkbox" id="dcOnly"> 制約のみ</label><span id="dcTotal"></span></div>
+    <div id="dcBody"></div>
+  </div>
+</section>`;
+
+export const decisionStyle = `
+#decisions .content{padding:0 16px 16px;line-height:1.55;font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;scrollbar-gutter:stable}
+.dcToolbar,.dcMeta,.dcRow,.dcNeed{display:flex;align-items:center;gap:8px}
+.dcToolbar{justify-content:space-between;padding-block:10px;color:#ddd2ff;flex-wrap:wrap;position:sticky;top:0;background:#252040;z-index:1}
+#decisions button{font-size:12px;min-height:32px}
+#dcFollow[aria-pressed=true]{background:#2e2451;color:#d9c3ff;border-color:#9273cc}
+#dcStrip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+#dcStrip button{padding:5px 1px;background:#18152c;border:1px solid #433868;box-shadow:none;display:grid;gap:3px;justify-items:center;position:relative;color:#d6cfea}
+#dcStrip button:before{content:"";height:1px;background:#54496e;position:absolute;top:14px;left:0;right:0}
+#dcStrip button:hover,#dcStrip button[aria-pressed=true]{background:#413364;color:white;border-color:#bf9dff}
+#dcStrip button[aria-pressed=true]{box-shadow:inset 0 -2px #cbaaff}
+#dcStrip b{position:relative;background:inherit;padding-inline:4px;color:#ffcb87}
+#dcStrip .picked b{color:#67f6cd}
+#decisions :focus-visible,#decisions:focus-visible{outline:2px solid #ffda9c;outline-offset:-2px}
+.dcTools{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin:8px 0;color:#d1c8ee}
+.dcTools label{min-height:30px;display:flex;align-items:center;cursor:pointer;gap:6px}
+.dcTools input{width:16px;height:16px;accent-color:#be9dff}
+#dcTotal{font-size:12px}
+#decisions .dcHeadline strong{color:#fbf9ff}
+#decisionLink{order:2;text-align:left;flex:none;padding:9px 12px}
+#decisions .dcHeadline .dcSummary{color:#ffe2b4;margin-block:4px}
+#decisions .content{scroll-padding:60px 8px 10px}
+#dcBody{margin-top:4px}
+#decisions{scroll-margin-bottom:75px}
+@media(max-height:420px){.dcToolbar{position:static}}
+.dcHeadline{background:linear-gradient(102deg,#382b58,#282046);border-inline-start:3px solid #ffc574;padding:10px 13px}
+.dcHeadline.picked{border-color:#68f6ce}
+.dcHeadline strong{display:block;font-size:clamp(15px,3.5cqw,20px);margin:4px 0;letter-spacing:.015em}
+.dcHeadline small,.dcNote,#decisions .dcNote{color:#c3badf;font-size:12px}
+.dcMeta{flex-wrap:wrap;justify-content:space-between;color:#ffcd89;font-weight:650}
+.dcHeadline.picked .dcMeta{color:#67f6cd}
+.dcMetrics{display:grid;grid-template-columns:repeat(4,1fr);padding:12px 0;gap:12px}
+.dcMetrics b{display:block;color:#f8f5ff;font-size:15px}
+.dcMetrics span{color:#c3b9e2;font-size:12px}
+.dcMetrics i{display:block;height:4px;border-radius:2px;background:#51466f;overflow:hidden;margin-top:4px}
+.dcMetrics i:after{content:"";display:block;width:var(--fraction);height:100%;background:var(--tint)}
+.dcColumns{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(152px,1fr);gap:20px;border-top:1px solid #51456e;padding-top:12px}
+.dcColumns h3{font-size:14px;color:#eee7ff;margin:0 0 8px}
+.dcRow{position:relative;align-items:start;border-left:1px solid #655784;padding:0 0 11px 13px;margin-left:5px}
+.dcRow:before{content:"";position:absolute;width:7px;height:7px;top:6px;left:-5px;border-radius:50%;background:#201c37;border:1px solid #b39bdc}
+.dcRow.denied:before{border-color:#ffc574;background:#ffc574;transform:rotate(45deg);border-radius:1px}
+.dcRow:last-child{border-color:transparent}
+.dcRow b{font-size:12px;color:#cbb7ff}
+.dcRow.denied b{color:#ffd295}
+.dcRow small{display:block;font-size:12px;color:#d4c6f5}
+.dcRow em{font-style:normal;color:#dac5ff;margin-left:auto;white-space:nowrap}
+.dcNeed{justify-content:space-between;padding:5px 0;border-bottom:1px solid #41375a}
+.dcNeed b{color:#ffce92;font-size:12px}
+#decisions .dcNote{margin:8px 0 0}
+@container(max-width:540px){.dcColumns{grid-template-columns:1fr;gap:8px}#dcStrip{grid-template-columns:repeat(3,1fr)}.dcMetrics{grid-template-columns:repeat(2,1fr)}}
+@container(max-width:265px){#dcStrip{grid-template-columns:repeat(2,1fr)}}
+`;
+
+export const decisionModel = String.raw`
+function decisionTime(at){
+  return clockLabel(at)+"."+String(at%1000).padStart(3,"0");
+}
+function decisionFrame(r, pin) {
+  const s=r?.sample?.status;
+  if (!s || r.gap) return null;
+  const dim=r.sample.view?.dimension;
+  const rows=(s.decisions||[]).filter(d=>d.at<=r.at && (!dim || dim===d.dimension)).slice(0,6);
+  const fixed=pin && rows.length && pin.at<=r.at && pin.dimension===rows[0].dimension ? pin : null;
+  const row=fixed||rows[0];
+  if(!row)return null;
+  const mode=s.stopped||!s.running||s.mode==="pause"?"停止中":
+    s.mode && s.mode!=="auto"?"手動運転":
+    s.interrupting?"中断処理中":
+    s.currentOperation?"操作中":
+    s.thinking?"判断中":"自動運転";
+  return {rows,row,mode,fixed};
+}
+`;
+
+export const decisionScript = String.raw`
+${decisionModel}
+const dcNames={food:"食料",iron_sword:"鉄の剣",iron_pickaxe:"鉄のツルハシ",shield:"盾",iron_chestplate:"鉄の胸当て",iron_leggings:"鉄の脚甲",iron_helmet:"鉄のヘルメット",iron_boots:"鉄のブーツ",iron_axe:"鉄の斧",iron_hoe:"鉄のクワ",iron_shovel:"鉄のシャベル",torch:"松明"};
+let dcPin=null,dcLast=null,dcKey="",dcTimes="";
+function resetDecisions(reason){
+  dcPin=dcLast=null;dcKey=dcTimes="";
+  setText("dcMode",reason);
+  clear("dcStrip");clear("dcBody");setText("dcTotal","");
+  byId("dcFollow").setAttribute("aria-pressed","true");
+}
+function dcDetail(d){
+  const body=clear("dcBody");
+  const head=elt("div",undefined,"dcHeadline"+(d.op?" picked":""));
+  const meta=elt("div",undefined,"dcMeta");
+  meta.append(elt("span",d.op?"● 選択 ・ "+(operationLabels[d.op]||d.op):"◇ 見送り"),elt("span",decisionTime(d.at)+" 時点"));
+  head.append(meta,elt("strong",d.reason));
+  const blocked=d.checks.filter(c=>c.blocked);
+  const areas=[...new Set(blocked.map(c=>c.area))];
+  setText("dcTotal","判定 "+d.checks.length+" 項目 ・ 制約 "+blocked.length+" 項目");
+  if(!d.op&&areas.length)head.append(elt("div","制約のある項目 ・ "+areas.join(" / "),"dcSummary"));
+  if(d.route?.length)head.append(elt("div",d.route.join(" → ")));
+  head.append(elt("small",d.op?"候補を選んだ時点の記録です。実行結果は「判断と実行の照合」で確認できます。":
+    d.retry?"生活判断の再開条件 ・ "+clockLabel(d.retry)+" 以降":"次の観測で条件を再評価"));
+  const metrics=elt("div",undefined,"dcMetrics");
+  function metric(label,value,n,color){
+    const box=elt("div");
+    box.append(elt("span",label),elt("b",value));
+    if(n!=null){
+      const bar=elt("i");
+      bar.style.setProperty("--fraction",Math.min(100,Math.max(0,n*5))+"%");
+      bar.style.setProperty("--tint",color);
+      box.append(bar);
+    }
+    metrics.append(box);
+  }
+  metric("体力",Math.round(d.health*10)/10+" / 20",d.health,"#69edcb");
+  metric("満腹度",d.food+" / 20",d.food,"#ffc476");
+  metric("最寄りの敵"+(d.partial?"（一部）":""),d.nearest===undefined?"観測なし":d.nearest===null?"検出なし":d.nearest.toFixed(1)+" m");
+  metric("修繕候補",d.repairs+" 地点");
+  const grid=elt("div",undefined,"dcColumns"),path=elt("div"),needs=elt("div");
+  grid.append(path,needs);
+  path.append(elt("h3","判定の内訳"));
+  const shown=byId("dcOnly").checked?blocked:d.checks;
+  if(!shown.length)path.append(elt("div","該当する判定記録なし"));
+  for(const c of shown){
+    const item=elt("div",undefined,"dcRow"+(c.blocked?" denied":"")),label=elt("div");
+    label.append(elt("b",c.area+(c.blocked?" ・ 制約":" ・ 確認")),elt("div",c.detail.replace(/^[a-z_]+(?= ・ )/,k=>operationLabels[k]||k)));
+    if(c.until)label.append(elt("small",clockLabel(c.until)+" 以降"));
+    item.append(label);
+    if(c.count>1)item.append(elt("em","×"+c.count));
+    path.append(item);
+  }
+  if(d.omitted)path.append(elt("div","ほか "+d.omitted+" 件を省略","dcNote"));
+  path.append(elt("p","同じ判定は回数で集計。記載がない条件の可否は不明です。","dcNote"));
+  needs.append(elt("h3","不足品 ・ "+d.needs.length+" 種"));
+  for(const n of d.needs){
+    const item=elt("div",undefined,"dcNeed");
+    item.append(elt("span",dcNames[n.name]||n.name),elt("b","不足 "+n.count));
+    needs.append(item);
+  }
+  if(!d.needs.length)needs.append(elt("div","必需品の不足なし"));
+  const minutes=Math.floor(((d.tick+6000)%24000)*0.06);
+  const time=String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
+  needs.append(elt("p","所持品・装備から算出。道具と防具は鉄以上が対象です。","dcNote"),
+    elt("p","ゲーム内 "+time+"（"+d.tick+" tick） ・ "+(d.rain?"降水あり":"降水なし"),"dcNote"));
+  body.append(head,metrics,grid);
+}
+function showDecisions(r){
+  if(popup)return;
+  const f=decisionFrame(r,dcPin);
+  if(!f)return resetDecisions(r?.gap?"観測の空白":"生活判断の記録なし");
+  dcLast={at:r.at,sample:{status:r.sample.status,view:{dimension:r.sample.view?.dimension}}};dcPin=f.fixed;
+  const d=f.row;
+  setText("dcMode",(historyAt?"再現 ・ ":"")+f.mode+" ／ "+(dcPin?"固定中":"直近の生活判断")+" ・ "+actDuration(r.at-d.at)+"前");
+  byId("dcFollow").setAttribute("aria-pressed",String(!dcPin));
+  const rows=f.rows.slice().reverse();
+  const times=rows.map(v=>v.at).join(",");
+  if(dcTimes!==times){
+    dcTimes=times;
+    const strip=byId("dcStrip");
+    while(strip.children.length>rows.length)strip.lastChild.remove();
+    rows.forEach((v,i)=>{
+      const b=strip.children[i]||elt("button");
+      b.type="button";
+      b.className=v.op?"picked":"";
+      b.replaceChildren(elt("b",v.op?"● 選択":"◇ 保留"),elt("span",clockLabel(v.at)));
+      b.title=decisionTime(v.at)+" ・ "+v.reason;
+      b.setAttribute("aria-label",b.title);
+      b.onclick=()=>{dcPin=v;showDecisions(dcLast)};
+      if(!b.parentNode)strip.append(b);
+    });
+  }
+  rows.forEach((v,i)=>byId("dcStrip").children[i].setAttribute("aria-pressed",String(d.at===v.at)));
+  if(dcKey!==d.at){dcKey=d.at;dcDetail(d);}
+}
+byId("dcOnly").onchange=()=>{dcKey="";if(dcLast)showDecisions(dcLast)};
+byId("dcFollow").onclick=()=>{dcPin=null;if(dcLast)showDecisions(dcLast)};
+`;

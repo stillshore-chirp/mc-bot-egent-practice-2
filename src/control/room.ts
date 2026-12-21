@@ -106,6 +106,9 @@ export class ControlRoom {
   private provisioner = new Provisioner();
   private supplying?:
     { title: string; phase: string; trace?: SupplyTrace } | undefined;
+  get decisions() {
+    return this.provisioner.decisions;
+  }
   get upkeep() {
     const a = this.provisioner.assessment;
     return a &&
