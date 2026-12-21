@@ -1078,9 +1078,11 @@ async function kilnTrial(
 
       await room.supply(
         step,
-        async (op) => {
+        async (op, _phase, expected, confirmDig) => {
+          if (op.kind === "dig" && expected === "sand" && !confirmDig)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
           const q =
-            op.kind === "place"
+            op.kind === "place" || (op.kind === "dig" && !!confirmDig)
               ? op.position
               : op.kind === "open_window" && op.target.kind === "block"
                 ? op.target.position
@@ -1095,7 +1097,16 @@ async function kilnTrial(
               },
             });
           }
-          if ((await body.execute(op)).status !== "successful")
+          if (
+            (
+              await body.execute(
+                op,
+                undefined,
+                false,
+                confirmDig ? { confirmDig } : undefined,
+              )
+            ).status !== "successful"
+          )
             throw new SmokeError("SERVER_READBACK_MISMATCH");
           return body.observe();
         },

@@ -1450,14 +1450,42 @@ export class Provisioner {
         const phase = "窓の補修用に乾いた段差の砂を採取";
         const op = { kind: "dig", position: p } as const;
         if (!eligible({ phase, op })) continue;
-        const step = approach(c, p, op, phase);
-        if (!eligible(step)) continue;
-        if (step.op?.kind === "move_to" && !reachable(offset(p))) {
-          checks.reject("修繕", "採砂地点への陸路なし");
-          continue;
+        const eye = offset(c.position, 0, v.self.eyeHeight);
+        if (
+          range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5 &&
+          w.visibleFloor?.(offset(p))
+        )
+          return { phase, op, bank: p, expectedBlock: "sand" };
+        // Don't aim at the block we're about to remove. Walk to the
+        // closest dry neighbour with headroom, even on a short descent.
+        const sides = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const;
+        const options = sides
+          .map(([x, z]) => {
+            const q = offset(p, x, 0, z);
+            return ["air", "short_grass"].includes(w.block(q) ?? "")
+              ? q
+              : offset(q);
+          })
+          .sort((a, b) => range(c.position, a) - range(c.position, b));
+        for (const q of options) {
+          const step = move(q, "移動・" + phase, 0.65);
+          if (
+            w.block(q) !== "air" ||
+            w.block(offset(q)) !== "air" ||
+            range(c.position, offset(q, 0.5, 0, 0.5)) <= 0.65 ||
+            !w.safeApproach?.(q, "supply") ||
+            !eligible(step) ||
+            !reachable(q)
+          )
+            continue;
+          return { ...step, bank: p, expectedBlock: "sand" };
         }
-        if (step.op?.kind === "dig" && !w.visibleFloor?.(offset(p))) continue;
-        return { ...step, bank: p, expectedBlock: "sand" };
+        checks.reject("修繕", "採砂地点への陸路なし");
       }
     };
     // Attach only the successful recursion branch to the chosen action.
@@ -2386,23 +2414,33 @@ export class Provisioner {
         (op.kind === "use" && w.block(a.garden) !== a.expectedBlock))
     )
       return;
+    let confirmDig: (() => boolean) | undefined;
     if (a.bank && a.expectedBlock === "sand" && op.kind === "dig") {
-      if (
-        !drySandEdge(
-          w,
-          before.position,
-          op.position,
-          (q) =>
-            reservedSite(s, before.dimension, q) ||
-            nearLoss(s, q, before.dimension) ||
-            s.repairs.some(
-              (r) =>
-                r.dimension === before.dimension && range(r.position, q) < 4,
-            ),
-        ) ||
-        !w.visibleFloor?.(offset(op.position))
-      )
-        return;
+      // The runtime awaits a look before digging. Check current terrain
+      // again at the final Body callback, not just at dispatch.
+      confirmDig = () => {
+        const fresh = w.context();
+        return (
+          current() &&
+          s.mode === "auto" &&
+          fresh.dimension === before.dimension &&
+          allowed(op, s, fresh.dimension) &&
+          drySandEdge(
+            w,
+            fresh.position,
+            op.position,
+            (q) =>
+              reservedSite(s, fresh.dimension, q) ||
+              nearLoss(s, q, fresh.dimension) ||
+              s.repairs.some(
+                (r) =>
+                  r.dimension === fresh.dimension && range(r.position, q) < 4,
+              ),
+          ) &&
+          w.visibleFloor?.(offset(op.position)) === true
+        );
+      };
+      if (!confirmDig()) return;
     }
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
     this.repeats = this.previous === stamp ? this.repeats + 1 : 0;
@@ -2413,7 +2451,7 @@ export class Provisioner {
         ? await smelt(s, w, a, execute, current)
         : "storage" in a
           ? await stores.run(s, w, a, execute, current)
-          : await execute(op, a.phase, a.expectedBlock).then(
+          : await execute(op, a.phase, a.expectedBlock, confirmDig).then(
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;

@@ -2110,7 +2110,7 @@ export class CompanionRuntime {
               return;
             }
           }
-          const execute: Execute = async (op, phase, expected) => {
+          const execute: Execute = async (op, phase, expected, confirmDig) => {
             if (!current()) return null;
             const till =
               op.kind === "use" &&
@@ -2179,6 +2179,11 @@ export class CompanionRuntime {
                   : op.kind === "dig" && expected
                     ? {
                         confirmDig: () =>
+                          (!confirmDig ||
+                            (current() &&
+                              room.mode === "auto" &&
+                              room.permits(op, observation.dimension) &&
+                              confirmDig())) &&
                           room.matches(
                             op.position,
                             expected,

@@ -1595,6 +1595,20 @@ it("harvests only a visible dry sand lip for outstanding glass, and rechecks bef
     expectedBlock: "sand",
     op: { kind: "move_to" },
   });
+  // Near the lip by foot distance, outside the interaction radius by eye.
+  const slope = [
+    [-3, 2],
+    [-2, 1],
+    [-2, 0],
+    [-1, 0],
+  ] as const;
+  for (const [x, y] of slope) put(offset(source, x, y), "dirt");
+  c.position = offset(source, -2.5, 3, 0.5);
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: offset(source, -0.5, 1, 0.5),
+  });
+  for (const [x, y] of slope) put(offset(source, x, y), "air");
   c.position = offset(source, -2, 0);
   const dig = next();
   expect(dig?.op).toMatchObject({ kind: "dig", position: source });
@@ -1629,12 +1643,35 @@ it("harvests only a visible dry sand lip for outstanding glass, and rechecks bef
   c.position = offset(source);
   expect(next()?.expectedBlock).not.toBe("sand");
   c.position = offset(source, -2, 0);
-  for (const [x, z] of [
+  const neighbors = [
     [0, 1],
     [1, 0],
     [-1, 0],
     [0, -1],
-  ] as const)
-    put(offset(source, x, 0, z), "stone");
+  ] as const;
+  for (const [x, z] of neighbors) put(offset(source, x, 0, z), "stone");
   expect(next()?.expectedBlock).not.toBe("sand");
+  for (const [x, z] of neighbors) put(offset(source, x, 0, z), "air");
+  const guard = vi.fn();
+  await room.supply(
+    dig,
+    async (_op, _phase, _expected, confirmDig) => {
+      if (!confirmDig) throw Error("missing final check");
+      guard(confirmDig());
+      const side = offset(source, 1, 0);
+      put(side, "water");
+      guard(confirmDig());
+      put(side, "air");
+      put(offset(source, 0, -1), "air");
+      guard(confirmDig());
+      put(offset(source, 0, -1), "grass_block");
+      visible = false;
+      guard(confirmDig());
+      visible = true;
+      guard(confirmDig());
+      return null;
+    },
+    () => true,
+  );
+  expect(guard.mock.calls.flat()).toEqual([true, false, false, false, true]);
 });

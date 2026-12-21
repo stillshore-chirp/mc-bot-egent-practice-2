@@ -73,6 +73,7 @@ export type Execute = (
   op: PlayerOperation,
   phase: string,
   expected?: string,
+  confirmDig?: () => boolean,
 ) => Promise<PlayerBodyObservation | null>;
 
 function expand(d: NonNullable<Suggestion["design"]>): Design {
