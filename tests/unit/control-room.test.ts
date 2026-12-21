@@ -3146,3 +3146,78 @@ it("keeps the actual range of a ray across level ground and checks the first hit
   first = new Vec3(9, 70, 0);
   expect(w.visibleFloor(feet, true)).toBe(false);
 });
+
+it("keeps scheduled sand and fuel out of masonry repairs, and leaves a busy kiln alone", async () => {
+  const { world, store, blocks, agent, add } = setup();
+  const stock: Record<string, number> = {
+    sand: 1,
+    birch_planks: 1,
+    torch: 8,
+    stone_pickaxe: 1,
+    bread: 4,
+    stone_sword: 1,
+  };
+  const site = { ...origin, x: -1 };
+  blocks.set(key(target), "furnace");
+  blocks.set(key({ ...site, y: site.y - 1 }), "stone");
+  await add(
+    { kind: "supply", item: "sand", count: 1 },
+    { when: "at", time: Date.now() + 300000 },
+  );
+  await add(
+    { kind: "supply", item: "birch_planks", count: 1 },
+    { when: "at", time: Date.now() + 300000 },
+  );
+  const s = roomSchema.parse(store.readRoom());
+  s.landmarks = { ...s.landmarks, home: origin };
+  s.repairs = [
+    {
+      position: site,
+      item: "glass",
+      dimension: "overworld",
+      evidence: "blast",
+      at: Date.now() - 25000,
+    },
+  ];
+  store.writeRoom(s);
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    safeApproach: () => true,
+    ironSites: () => [target],
+  };
+  const room = () => new ControlRoom(store, w, agent);
+  const next = (r: ControlRoom) =>
+    r.provision(
+      { ...view, perception: { ...view.perception, entities: [], blocks: [] } },
+      () => false,
+    );
+  const kiln = { input: { ore: "sand" } };
+  expect(next(room())).not.toMatchObject(kiln);
+  stock.sand = 2;
+  expect(next(room())).not.toMatchObject(kiln);
+  stock.birch_planks = 2;
+  const active = room();
+  const a = next(active);
+  expect(a).toMatchObject(kiln);
+  if (!a) throw Error();
+  const ops: string[] = [];
+  await active.supply(
+    a,
+    async (op) => {
+      ops.push(op.kind);
+      return {
+        ...view,
+        window: {
+          type: "minecraft:furnace",
+          inventoryStart: 3,
+          selectedItem: null,
+          slots: [null, null, { name: "glass", count: 1 }],
+        },
+      } as unknown as PlayerBodyObservation;
+    },
+    () => true,
+  );
+  expect(ops).toEqual(["open_window", "window_close"]);
+  expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
+});

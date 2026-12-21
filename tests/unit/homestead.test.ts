@@ -1407,3 +1407,61 @@ it("records the actual repair rejection and a later proposal without rerunning s
   c.food = 1;
   expect(room.decisions[0]?.food).toBe(20);
 });
+
+it.each([
+  ["glass", "sand", 1],
+  ["smooth_stone", "cobblestone", 1],
+  ["smooth_stone", "stone", 1],
+  ["stone_bricks", "cobblestone", 4],
+] as const)(
+  "plans %s repairs from %s in an ordinary kiln",
+  (item, ore, count) => {
+    const { c, stock, state, store, put, w } = fixture();
+    const furnace = offset(origin, 2, 0);
+    const p = offset(origin, 4, 0);
+    put(offset(p, 0, -1), "stone");
+    state.repairs.push({
+      position: p,
+      item,
+      evidence: "blast",
+      at: Date.now() - 20000,
+      dimension: c.dimension,
+    });
+    store.writeRoom(state);
+    Object.assign(stock, {
+      [ore]: count,
+      stone_sword: 1,
+      stone_pickaxe: 1,
+      bread: 4,
+      torch: 8,
+    });
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const next = () =>
+      new ControlRoom(
+        store,
+        {
+          ...w,
+          ironSites: () => [furnace],
+          recipe: survey.recipe.bind(survey),
+        },
+        { consult: vi.fn(), status: vi.fn() },
+      ).provision(view, () => false);
+    put(furnace, "blast_furnace");
+    expect(next()).not.toMatchObject({ input: { ore } });
+    put(furnace, "furnace");
+    expect(next()).toMatchObject({
+      input: {
+        ore,
+        count,
+        fuel: "birch_planks",
+        units: Math.ceil(count / 1.5),
+      },
+    });
+    state.locks.push("open_window");
+    store.writeRoom(state);
+    expect(next()).not.toMatchObject({ input: { ore } });
+  },
+);
