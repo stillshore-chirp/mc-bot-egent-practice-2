@@ -127,6 +127,7 @@ export const scenarios = [
   "supply-contact",
   "potion-exit",
   "bank-shots",
+  "bank-corner",
   "sentry",
   "patrol",
   "doors",

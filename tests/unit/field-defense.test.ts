@@ -897,3 +897,80 @@ describe("ranged contact at the edge of perception", () => {
     expect(retreat(v, corridor, [mob, other], mob, true)).toBeUndefined();
   });
 });
+describe("blocked retreat under crossbow fire", () => {
+  it.each([
+    "turn",
+    "open",
+    "fence",
+    "protected",
+    "no hit",
+    "unseen",
+    "close",
+    "player",
+    "hazard",
+    "no floor",
+    "other shooter",
+  ])("enforces a short guarded crossing (%s)", (mode) => {
+    const shooter = enemy("pillager", 7.1, {
+      position: {
+        x: 1.5,
+        y: 70,
+        z: mode === "close" ? 5 : 7.5,
+        dimension: "overworld",
+      },
+      isPlayer: mode === "player",
+    });
+    const seen = mode === "unseen" ? [] : [shooter];
+    if (mode === "other shooter")
+      seen.push(
+        enemy("skeleton", 7, {
+          position: { x: -6.5, y: 70, z: 1.5, dimension: "overworld" },
+        }),
+      );
+    const bank: Worksite = {
+      targets: () => [],
+      cell({ x, y, z }) {
+        if (z === 1 && x >= 0 && x <= 3) {
+          if (y === 69) return mode === "no floor" && x === 1 ? "air" : "stone";
+          if (y === 70 && x === 1)
+            return mode === "fence"
+              ? "oak_fence"
+              : mode === "hazard"
+                ? "fire"
+                : "wildflowers";
+        }
+        if (x === 0 && z === 0 && y === 69) return "grass_block";
+        if (
+          y >= 70 &&
+          y <= 71 &&
+          x >= 2 &&
+          x <= 3 &&
+          z === 3 &&
+          mode !== "open"
+        )
+          return "stone";
+        return "air";
+      },
+    };
+    let min = 0;
+    const exit = escapeRoute(
+      view(seen, 11),
+      bank,
+      [shooter.position, ...seen.map((m) => m.position)],
+      (q) => !(q.x === 1 && mode === "protected"),
+      [],
+      undefined,
+      undefined,
+      (g) => (min = g),
+      false,
+      mode !== "no hit",
+    );
+    if (mode === "turn" || mode === "open") {
+      expect(exit).toMatchObject({
+        kind: "move_to",
+        position: { x: 3.5, z: 1.5 },
+      });
+      expect(min).toBeCloseTo(Math.sqrt(50) - 1.35);
+    } else expect(exit).toBeUndefined();
+  });
+});

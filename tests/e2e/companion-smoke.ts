@@ -333,6 +333,7 @@ async function runScenario(
         scenario === "supply-contact" ||
         scenario === "potion-exit" ||
         scenario === "bank-shots" ||
+        scenario === "bank-corner" ||
         scenario === "sentry" ||
         scenario === "patrol" ||
         scenario === "doors"
@@ -400,6 +401,7 @@ async function executeSmoke(
         "supply-contact",
         "potion-exit",
         "bank-shots",
+        "bank-corner",
         "sentry",
         "patrol",
         "doors",
@@ -787,6 +789,7 @@ async function executeSmoke(
     scenario === "supply-contact" ||
     scenario === "potion-exit" ||
     scenario === "bank-shots" ||
+    scenario === "bank-corner" ||
     scenario === "safe-meal" ||
     scenario === "patrol" ||
     scenario === "sheltered-rest" ||
@@ -930,7 +933,7 @@ async function executeSmoke(
         );
         return;
       }
-      if (scenario === "bank-shots") {
+      if (scenario === "bank-shots" || scenario === "bank-corner") {
         state.evidence.bankShots = {
           actualHit: false,
           shelterMs: null,
@@ -947,6 +950,7 @@ async function executeSmoke(
           runtime,
           state.evidence.bankShots,
           beginRecording,
+          scenario === "bank-corner",
         );
         return;
       }

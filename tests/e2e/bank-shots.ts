@@ -31,8 +31,9 @@ export async function bankShots(
   runtime: CompanionRuntime,
   e: BankShotsEvidence,
   record: () => Promise<void>,
+  corner = false,
 ) {
-  const home = { x: 3, y: 70, z: 0 };
+  const home = { x: 3, y: 70, z: corner ? 1 : 0 };
   await r.command("fill -10 70 -10 10 74 13 air");
   await r.command("fill -10 65 -10 10 68 13 air");
   await r.command("fill -10 69 -10 -1 69 13 air");
@@ -50,6 +51,22 @@ export async function bankShots(
     "scoreboard players set " + bot + " bankDeath 0",
   ])
     await expectRconSuccess(r, cmd);
+  if (corner) {
+    // Reverse the last approach into a two-high corner. Getting behind
+    // the screen first costs a block of separation from the crossbow.
+    for (const cmd of [
+      "fill -1 69 -1 0 71 -1 stone",
+      "fill -1 69 0 -1 71 1 stone",
+      "fill 1 70 0 3 71 0 dirt",
+      "fill 0 69 1 3 69 1 grass_block",
+      "fill 2 70 2 3 72 2 air",
+      "setblock 1 70 1 wildflowers",
+      "setblock 1 70 2 oak_fence",
+      "fill 2 70 3 3 72 3 stone_bricks",
+      "setblock 3 69 2 grass_block",
+    ])
+      await expectRconSuccess(r, cmd);
+  }
   await r.command("clear " + bot);
   room.rememberLandmarks({ home });
   await room.command(
@@ -65,7 +82,7 @@ export async function bankShots(
           goal: "",
           schedule: { when: "now" },
           deadline: null,
-          intent: { kind: "patrol", route: [home, { ...home, z: 1 }] },
+          intent: { kind: "patrol", route: [home, { ...home, z: home.z + 1 }] },
         },
       },
     },
@@ -113,8 +130,8 @@ export async function bankShots(
     const hidden =
       p.x >= 3 &&
       p.x < 4 &&
-      p.z >= 0 &&
-      p.z < 2 &&
+      p.z >= home.z &&
+      p.z < home.z + 2 &&
       Math.abs(w.y - 70) < 0.2 &&
       Math.hypot(w.x - 1.5, w.z - 7.5) < 0.7;
     const history = store.readOutcomeHistory({

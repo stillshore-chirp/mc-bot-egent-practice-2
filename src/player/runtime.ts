@@ -1881,6 +1881,7 @@ export class CompanionRuntime {
               clearance = gap;
             },
             this.#spawnPursuit,
+            hurt,
           );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
