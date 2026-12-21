@@ -3735,6 +3735,9 @@ it("uses a blocked repair's outstanding material count during a real prospect pa
     c.health = 13;
     await room.supply(newTrip, never, () => true);
     c.health = 20;
+    c.tick = 6000;
+    if (!("restartFrom" in newTrip)) throw Error();
+    await room.supply({ ...newTrip, stairStart: true }, never, () => true);
     c.tick = 9600;
     await room.supply(newTrip, never, () => true);
     expect(never).not.toHaveBeenCalled();
@@ -4216,3 +4219,107 @@ it("filters by requested material, source and protection before limiting visible
     position: { x: 1.5, y: 70, z: 8.5 },
   });
 });
+
+it.each(["arrived", "failed"])(
+  "starts a rested iron trip along the lit stair with the original leg budget (%s)",
+  (outcome) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { world } = setup();
+      const c = {
+        ...world.context(),
+        position: origin,
+        tick: 100,
+        health: 20,
+        food: 20,
+        rain: false,
+      };
+      const w = {
+        ...world,
+        safeApproach: () => true,
+        blockLight: () => 9,
+        block: (p: Point) => {
+          if (p.z !== 0 && p.x > 45) return "air";
+          const floor = 69 - Math.min(15, Math.max(0, p.x - 45));
+          if (p.y <= floor) return "stone";
+          return p.x === 60 && p.y === floor + 1 ? "torch" : "air";
+        },
+      };
+      const trip = new Prospect();
+      const history = Array.from({ length: 12 }, (_, i) => ({
+        x: -25 - i,
+        y: 70,
+        z: 0,
+      }));
+      history[0] = { x: 55, y: 60, z: 0 };
+      const start = trip.plan(w, c, origin, () => false, history);
+      if (!start) throw Error();
+      trip.recordResult(start, true, history);
+      const back = trip.plan(
+        w,
+        { ...c, position: start.survey, food: 13 },
+        origin,
+        () => false,
+        history,
+      );
+      if (!back?.returning) throw Error();
+      trip.recordResult(back, true, history);
+      const fresh = (
+        changes: Partial<typeof c> = {},
+        worldChanges: Partial<typeof w> = {},
+        iron = true,
+        avoid = (p: Point) => p.x > 70,
+        allowed = true,
+      ) =>
+        trip.reconsider(
+          { ...w, ...worldChanges },
+          { ...c, ...changes },
+          origin,
+          avoid,
+          history,
+          () => allowed,
+          iron,
+        );
+      expect(fresh()).toBeUndefined();
+      vi.advanceTimersByTime(20000);
+      const step = fresh();
+      expect(step?.phase).toContain("照明をたどる");
+      if (!step) throw Error();
+      expect(step.survey).toEqual({ x: 30, y: 70, z: 0 });
+      expect(fresh()).toEqual(step);
+      expect(history).toHaveLength(13);
+      for (const cond of [{ rain: true }, { food: 15 }, { health: 17 }])
+        expect(fresh(cond)).toBeUndefined();
+      expect(fresh({ tick: 6000 })?.phase).not.toContain("照明");
+      expect(fresh({}, {}, false)?.phase).not.toContain("照明");
+      expect(fresh({}, { blockLight: () => 0 })?.phase).not.toContain("照明");
+      expect(fresh({}, { safeApproach: () => false })).toBeUndefined();
+      expect(fresh({}, {}, true, (p) => p.x === 46)?.phase).not.toContain(
+        "照明",
+      );
+      expect(fresh({}, {}, true, undefined, false)).toBeUndefined();
+      history.push(step.survey);
+      expect(fresh()?.phase).not.toContain("照明");
+      history.pop();
+      trip.recordResult(step, outcome === "arrived", history);
+      expect(fresh()).toBeUndefined();
+      if (outcome === "failed") {
+        expect(history).toHaveLength(13);
+        expect(trip.localWork(Date.now(), c.dimension)).toBe(true);
+        return;
+      }
+      const lower = trip.plan(
+        w,
+        { ...c, position: step.survey },
+        origin,
+        () => false,
+        history,
+        undefined,
+        true,
+      );
+      expect(lower?.survey).toEqual({ x: 60, y: 55, z: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

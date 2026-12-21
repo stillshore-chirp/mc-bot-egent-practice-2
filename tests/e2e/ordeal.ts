@@ -780,6 +780,102 @@ function checkpoint(stage: string) {
   process.stdout.write("ordeal-stage " + stage + "\n");
 }
 
+// A second circuit starts over forty blocks from the same staircase.
+// Walk the outgoing and return legs before timing the real rest interval.
+async function restedDescent(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const home = { x: -42, y: 99, z: -18 };
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -42,
+    y: 99,
+    z: 12 + i,
+  }));
+  const trip = new Prospect();
+  const walk = async (step: ReturnType<Prospect["plan"]>) => {
+    if (!step || step.op?.kind !== "move_to")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const result = await body.execute(step.op);
+    const p = w.context().position;
+    if (
+      result.status !== "successful" ||
+      Math.hypot(
+        Math.floor(p.x) - step.survey.x,
+        Math.floor(p.y) - step.survey.y,
+        Math.floor(p.z) - step.survey.z,
+      ) > step.op.range
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordResult(step, true, recent);
+  };
+  try {
+    checkpoint("rested-out");
+    for (const cmd of [
+      "fill -44 98 -19 -1 98 -17 stone",
+      "fill -1 99 -18 -1 101 -18 air",
+      "time set 1500",
+      "tp " + bot + " -41.5 99 -17.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(800);
+    await walk(trip.plan(w, w.context(), home, () => false, recent));
+    checkpoint("rested-back");
+    // No second sector available. Only the return to base remains open.
+    const back = trip.plan(
+      w,
+      w.context(),
+      home,
+      (p) => p.x !== home.x || p.z !== home.z,
+      recent,
+    );
+    if (!back?.returning) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await walk(back);
+    const fresh = () =>
+      trip.reconsider(
+        w,
+        w.context(),
+        home,
+        () => false,
+        recent,
+        () => true,
+        true,
+      );
+    if (fresh()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("rested-wait");
+    await delay(20100);
+    const first = fresh();
+    if (!first?.restartFrom || first.survey.x <= -20 || first.survey.x >= 0)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("rested-approach");
+    await walk(first);
+    const next = () =>
+      trip.plan(w, w.context(), home, () => false, recent, undefined, true);
+    for (let i = 1; i < 3 && w.context().position.y > 91; i++) {
+      const down = next();
+      if (!down || down.returning) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await walk(down);
+    }
+    checkpoint("rested-arrival");
+    if (w.context().position.y > 91 || recent.length > 16)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("scoreboard players set #rested fixture 0");
+    await r.command(
+      "execute if entity @a[name=" +
+        bot +
+        ",x=9,y=82,z=-19,dx=10,dy=8,dz=2] if block 34 81 -18 iron_ore if block 34 82 -18 stone run scoreboard players set #rested fixture 1",
+    );
+    if ((await readScore(r, "#rested", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -44 98 -19 -1 98 -17 air");
+  }
+}
+
 // A gallery with a covered deposit and fixed lights. Route choices must
 // depend on the staircase and the measured light, never on the deposit.
 async function galleryTrial(
@@ -862,6 +958,7 @@ async function galleryTrial(
     }
     if (recent.length !== 14 || recent.at(-1)?.x !== 36)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await restedDescent(client, body, r, bot);
   } finally {
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill -1 81 -19 38 101 -17 air");
