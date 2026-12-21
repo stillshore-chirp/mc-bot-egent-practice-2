@@ -494,8 +494,23 @@ function gather(
     };
   }
 
-  for (const area of zones.filter((z) => z.kind === "source")) {
-    for (const p of box(area)) {
+  const sources = zones.filter((z) => z.kind === "source");
+  // A source is permission to gather, not evidence of an ore location.
+  // Refresh the visible set on every decision (including after movement).
+  const visible =
+    sources.length && /^(?:deepslate_)?iron_ore$/u.test(item)
+      ? (world.ironSites?.(
+          (p, name) =>
+            name === item &&
+            sources.some((area) => inside(p, area)) &&
+            !offLimits(p, zones),
+        ) ?? [])
+      : undefined;
+  for (const area of sources) {
+    const candidates = visible
+      ? visible.filter((p) => inside(p, area) && !offLimits(p, zones))
+      : box(area);
+    for (const p of candidates) {
       const actual = world.block(p);
       if (actual !== item && !(actual === "stone" && item === "cobblestone"))
         continue;

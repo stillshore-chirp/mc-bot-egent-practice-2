@@ -17,7 +17,11 @@ import type { CompanionAgent } from "../../src/player/agent.js";
 import { DashboardHttpServer } from "../../src/dashboard/http-server.js";
 import { loadConfig } from "../../src/config/load-config.js";
 import { roomSchema } from "../../src/control/model.js";
-import { estimate, order } from "../../src/control/planning.js";
+import {
+  estimate,
+  order,
+  step as missionStep,
+} from "../../src/control/planning.js";
 
 const origin = { x: 0, y: 70, z: 0 },
   target = { ...origin, x: 2 };
@@ -4105,4 +4109,110 @@ it("checks the return stair before leaving a descent for a lit gallery and turns
     expect(back?.returning).toBe(true);
     if (mode !== "failed") expect(back?.via).toBe(true);
   }
+});
+
+it.each(["iron_ore", "deepslate_iron_ore"])(
+  "requires visible %s within a supply mission's source on every observation",
+  async (item) => {
+    const { world, send, blocks, add, state } = setup();
+    const hidden = { ...origin, x: 4 },
+      visible = { ...origin, x: 7 },
+      outside = { ...origin, x: 9 };
+    for (const p of [hidden, visible, outside]) blocks.set(key(p), item);
+    await send({ op: "zone", zone: { kind: "source", a: hidden, b: visible } });
+    await add({ kind: "supply", item, count: 1 });
+    const s = state(),
+      job = s.jobs[0];
+    if (!job) throw Error();
+    const context = world.context();
+    const read = vi.fn(world.block);
+    const check = (sites: Point[]) =>
+      missionStep(
+        s,
+        job,
+        view,
+        { ...world, block: read, ironSites: () => sites },
+        context,
+      );
+    expect(missionStep(s, job, view, world, context).op).toBeUndefined();
+    expect(check([outside]).op).toBeUndefined();
+    expect(check([outside, visible]).op).toMatchObject({
+      kind: "move_to",
+      position: { ...visible, x: 7.5, z: 0.5 },
+    });
+    context.position = { ...visible, x: 6 };
+    expect(check([]).op).toBeUndefined();
+    expect(check([visible]).op).toEqual({ kind: "dig", position: visible });
+    s.zones.push({
+      kind: "protect",
+      dimension: context.dimension,
+      id: 101,
+      a: visible,
+      b: visible,
+    });
+    expect(check([visible]).op).toBeUndefined();
+    expect(read).not.toHaveBeenCalledWith(hidden);
+    s.zones.push({
+      kind: "supply",
+      dimension: context.dimension,
+      id: 102,
+      a: origin,
+      b: origin,
+    });
+    blocks.set(key(origin), "chest");
+    context.position = origin;
+    expect(check([visible]).op?.kind).toBe("open_window");
+    Object.assign(context.stock, { [item]: 1 });
+    expect(check([visible]).done).toBe(true);
+  },
+);
+
+it("filters by requested material, source and protection before limiting visible ore", async () => {
+  const { world, send, add, state, blocks } = setup();
+  const ores = Array.from({ length: 73 }, (_, i) => ({
+    position: new Vec3(1 + (i % 9), 70, Math.floor(i / 9)),
+    name: i >= 48 && i < 72 ? "deepslate_iron_ore" : "iron_ore",
+  }));
+  const bot = {
+    canSeeBlock: () => true,
+    findBlocks: ({
+      matching,
+      count,
+    }: {
+      matching: (block: (typeof ores)[number]) => boolean;
+      count: number;
+    }) =>
+      ores
+        .filter(matching)
+        .slice(0, count)
+        .map((b) => b.position),
+  } as unknown as Bot;
+  for (const b of ores) blocks.set(key(b.position), b.name);
+  const survey = new Survey(() => bot, "test");
+  expect(survey.ironSites()).toHaveLength(12);
+  const a = { x: 1, y: 70, z: 2 },
+    b = { x: 9, y: 70, z: 8 };
+  await send({ op: "zone", zone: { kind: "source", a, b } });
+  await add({ kind: "supply", item: "iron_ore", count: 1 });
+  const s = state(),
+    job = s.jobs[0];
+  if (!job) throw Error();
+  s.zones.push({
+    kind: "protect",
+    dimension: "overworld",
+    id: 103,
+    a,
+    b: { ...b, z: 5 },
+  });
+  const result = missionStep(
+    s,
+    job,
+    view,
+    { ...world, ironSites: survey.ironSites.bind(survey) },
+    world.context(),
+  );
+  expect(result.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 1.5, y: 70, z: 8.5 },
+  });
 });
