@@ -1,6 +1,7 @@
 """Plan from git and GitHub, never accept a manually supplied set of scenarios."""
 import argparse
 import datetime
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -42,6 +43,10 @@ def log(row):
 
 def run(issue, base, integration=False, weekly=False, dry=False):
     start = time.monotonic()
+    revision = subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip()
+    env = dict(os.environ,COMPANION_EVAL_BASE=base)
+    if issue:
+        env["COMPANION_EVAL_ISSUE"] = str(issue)
     owner = None
     if not weekly:
         verify_remote(REPO, issue, False, True)
@@ -55,22 +60,28 @@ def run(issue, base, integration=False, weekly=False, dry=False):
     plan = json.loads(result.stdout)
     scenes = select(issue, owner, plan, integration or weekly)
     row = dict(schema=1, at=datetime.datetime.now(datetime.timezone.utc).isoformat(), issue=issue,
-               owner=owner, base=base, periodic=weekly, integration=integration, required=scenes,
+               owner=owner, base=base, revision=revision, periodic=weekly, integration=integration, required=scenes,
                excluded=[] if scenes == ["full"] else sorted(set(GROUPS)-set(scenes)),
-               reason=plan["reason"], executed=[], reused=[], passed=False)
+               reason=plan["reason"], executed=[], reused=[], passed=False, evidence={})
     if dry:
         print(json.dumps(row, sort_keys=True))
         return
     try:
         for scene in scenes:
+            row["stage"] = scene
             if scene != "full" and subprocess.run(
                     ["node", "--import", "tsx", "scripts/behavior-reuse.ts", scene]).returncode == 0:
                 row["reused"].append(scene)
-                continue
-            row["executed"].append(scene)
-            subprocess.run(["node", "--import", "tsx", "scripts/run-behavior.ts", scene], check=True)
+            else:
+                row["executed"].append(scene)
+                subprocess.run(["node", "--import", "tsx", "scripts/run-behavior.ts", scene], check=True, env=env)
+            path = "result" if scene == "full" else scene
+            doc = json.loads(Path(f"tests/e2e/behavior-{path}.json").read_text())
+            row["evidence"][scene] = {k:doc[k] for k in ("inputs","completed","checksum")}
+        row["stage"] = "verification"
         subprocess.run(["node", "--import", "tsx", "scripts/behavior-gate.ts",
                         "integration" if integration or weekly else "verify", base], check=True)
+        row["stage"] = "complete"
         row["passed"] = True
     finally:
         row["elapsed_ms"] = round((time.monotonic()-start)*1000)

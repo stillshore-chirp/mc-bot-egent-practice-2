@@ -13,6 +13,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: read
 
 jobs:
   verification_scope:
@@ -71,6 +72,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node.js
@@ -114,7 +116,14 @@ jobs:
           npm run eval:reports:check
           python3 -m unittest discover -s tests/governance -p test_evaluation_import.py
 
+      - name: Verify Paper scope and evidence
+        env:
+          BEHAVIOR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/behavior_ci.py
       - name: Test
+        env:
+          BEHAVIOR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm test
 
       - name: Build
@@ -159,6 +168,7 @@ jobs:
           python scripts/validate_governance.py
           python scripts/verify_task_skills.py
           python -m pytest -q \
+            tests/governance/test_behavior_history.py \
             tests/governance/test_task_state.py \
             tests/governance/test_movement_monitor.py \
             tests/governance/test_repair_monitor.py \
