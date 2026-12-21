@@ -1530,10 +1530,6 @@ export class Provisioner {
       const seed = take(["wheat_seeds"], 1);
       if (eligible(seed)) return choose(seed, "植え直す種を回収");
     }
-    for (const { items } of needs) {
-      const found = drop(items);
-      if (eligible(found)) return choose(found, category(items));
-    }
     const choices = { ...free };
     for (const name of Object.keys(available)) choices[name] = total(name);
     const wood = Object.keys(choices).filter(
@@ -1861,10 +1857,34 @@ export class Provisioner {
       }
       if (w.recipe(name, free)?.missing === 0) return craft;
     };
+    // Finish a ready, local craft before a supply pickup can carry us
+    // outside the inspected area. Permit the short final approach to
+    // a nearby table, but not gathering or a trip to a distant workshop.
+    const extensionStep = extend ? materials("chest", 1) : undefined;
+    const localTable =
+      extensionStep?.op?.kind === "move_to" &&
+      range(c.position, extensionStep.op.position) <= 4 &&
+      w.block({
+        x: Math.floor(extensionStep.op.position.x),
+        y: Math.floor(extensionStep.op.position.y),
+        z: Math.floor(extensionStep.op.position.z),
+      }) === "crafting_table" &&
+      w.recipe("chest", free)?.missing === 0 &&
+      w.safeApproach?.(extensionStep.op.position, "supply") === true;
+    if (
+      (localTable ||
+        (extensionStep?.op?.kind === "craft" &&
+          extensionStep.op.item === "chest")) &&
+      eligible(extensionStep)
+    )
+      return choose(extensionStep, "拠点の収納を増設", "チェストを用意");
+    for (const { items } of needs) {
+      const found = drop(items);
+      if (eligible(found)) return choose(found, category(items));
+    }
     if (extend) {
-      const box = materials("chest", 1);
-      if (eligible(box))
-        return choose(box, "拠点の収納を増設", "チェストを用意");
+      if (eligible(extensionStep))
+        return choose(extensionStep, "拠点の収納を増設", "チェストを用意");
       if (!supplyTurn) {
         const repair = patch();
         if (repair) return repair;

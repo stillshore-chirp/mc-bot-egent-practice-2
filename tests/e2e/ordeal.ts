@@ -486,7 +486,21 @@ async function storageTrial(
     await r.command("tp " + bot + " 23.5 70 -15.5");
     await r.command("give " + bot + " oak_planks 8");
     await r.command("give " + bot + " cobblestone 48");
+    await r.command(
+      'summon item 35.5 70 -15.5 {Tags:["storage_pickup"],Item:{id:"minecraft:torch",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    );
     await delay(700);
+    const distraction = (
+      await body.observe()
+    ).perception.nearbyDroppedItems?.entities.find(
+      (e) =>
+        e.droppedItem?.name === "torch" &&
+        e.distance > 10 &&
+        e.distance < 14 &&
+        Math.abs(e.position.x - 35.5) < 1,
+    );
+    if (!distraction) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("stored-distant-torch");
     const c = client.survey.context();
     if (
       c.stock.chest ||
@@ -543,7 +557,21 @@ async function storageTrial(
               stock.cobblestone,
               stock.chest,
               stock.oak_planks,
-              history.slice(-4).map((a) => [a.operation.kind, a.status]),
+              history
+                .slice(-4)
+                .map(({ operation: op, status }) => [
+                  op.kind,
+                  status,
+                  op.kind === "craft"
+                    ? op.item === "chest"
+                      ? "chest"
+                      : "other-craft"
+                    : op.kind === "collect_item"
+                      ? op.entityId === distraction.id
+                        ? "distant-torch"
+                        : "other-drop"
+                      : null,
+                ]),
             ]) +
             "\n",
         );
@@ -565,6 +593,10 @@ async function storageTrial(
       );
       const amount = await readScore(r, "#stored", "fixture");
       if (
+        history.some(
+          ({ operation: op }) =>
+            op.kind === "collect_item" && op.entityId === distraction.id,
+        ) ||
         boxes.length !== 1 ||
         amount !== 16 ||
         (await stacks()) !== 27 ||
@@ -595,6 +627,7 @@ async function storageTrial(
   } finally {
     await runtime.shutdown();
     store.close();
+    await r.command("kill @e[type=item,tag=storage_pickup]");
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 20 70 -21 26 72 -11 air");

@@ -132,3 +132,113 @@ it("does not record a phantom chest and backs off when the target is still air",
   expect(s.extraChests).toBeUndefined();
   expect(next()?.op).not.toMatchObject({ kind: "place", item: "chest" });
 });
+it.each([
+  ["ready", "craft"],
+  ["near table", "move_to"],
+  ["unsafe table", "collect_item"],
+  ["far table", "collect_item"],
+  ["move disabled", "blocked"],
+  ["missing plank", "collect_item"],
+  ["full stock reserved", "collect_item"],
+  ["craft disabled", "collect_item"],
+  ["unsafe site", "collect_item"],
+  ["low health", "collect_item"],
+  ["no table", "collect_item"],
+])(
+  "orders storage and a distant torch after a full inspection (%s)",
+  async (change, expected) => {
+    const { c, s, w, map, stores, planner } = fixture();
+    const old = offset(home, -2, 0, 0);
+    map.set(key(old), "chest");
+    const table = offset(
+      home,
+      0,
+      0,
+      change === "far table"
+        ? 8
+        : ["near table", "unsafe table", "move disabled"].includes(change)
+          ? 3
+          : 2,
+    );
+    if (change !== "no table") map.set(key(table), "crafting_table");
+    if (change === "move disabled") s.locks = ["move_to"];
+    const planks = change === "missing plank" ? 7 : 8;
+    const ctx = {
+      ...c,
+      stock: {
+        cobblestone: change === "full stock reserved" ? 32 : 48,
+        oak_planks: planks,
+      },
+    };
+    if (change === "craft disabled") s.locks = ["craft"];
+    if (change === "low health") ctx.health = 13;
+    const world = {
+      ...w,
+      context: () => ctx,
+      baseChests: () => [old],
+      safeApproach: (q: Point) =>
+        (change !== "unsafe site" || key(q) === key(old)) &&
+        (change !== "unsafe table" || q.z < 3),
+      recipe: (name: string) =>
+        name === "chest"
+          ? {
+              input: { oak_planks: 8 },
+              count: 1,
+              missing: 8 - planks,
+              table: true,
+            }
+          : undefined,
+    };
+    const seen = {
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 33,
+              position: { ...home, x: 12, dimension: c.dimension },
+              distance: 12,
+              droppedItem: { name: "torch", count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    stores.refresh(s, world, ctx);
+    const visit = stores.inspect(ctx);
+    if (!visit) throw Error("no inspection");
+    await stores.run(
+      s,
+      world,
+      visit,
+      async () =>
+        ({
+          ...view,
+          window: {
+            id: 1,
+            type: "minecraft:generic_9x3",
+            inventoryStart: 27,
+            inventoryEnd: 63,
+            selectedItem: null,
+            slots: Array.from({ length: 63 }, (_, i) =>
+              i < 27 ? { name: "stone", count: 64 } : null,
+            ),
+          },
+        }) as unknown as PlayerBodyObservation,
+      () => true,
+    );
+    const choice = planner.next(s, world, ctx, seen, stores, () => false);
+    if (expected === "blocked") {
+      expect(choice?.op).toBeUndefined();
+      return;
+    }
+    expect(choice?.op).toMatchObject(
+      expected === "craft"
+        ? { kind: "craft", item: "chest" }
+        : expected === "move_to"
+          ? { kind: "move_to", position: { x: 0.5, y: 70, z: 3.5 } }
+          : { kind: "collect_item", entityId: 33 },
+    );
+  },
+);
