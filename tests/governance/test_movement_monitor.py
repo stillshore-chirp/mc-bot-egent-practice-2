@@ -103,3 +103,32 @@ class MovementMonitorTest(unittest.TestCase):
         ]), patch.object(m.time, "sleep"), self.assertRaises(KeyboardInterrupt):
             m.monitor(self.path, 60, None, 2, 15)
         self.assertEqual(len(output.getvalue().splitlines()), 2)
+
+    def test_lip_revisits_only_before_expiry_or_a_success_on_another_face(self):
+        lip = dict(x=12345.5, y=64, z=-1.5)
+        target = dict(x=12344, y=61, z=-2)
+        def record(t, kind, status, pos, face=None, same=True, purpose="修繕箇所の脇に足場を確保"):
+            b = {"position": lip, "dimension": "test-only-private"}
+            result = {"operation": dict(kind=kind, position=pos, face=face), "status": status,
+                      "purpose": purpose, "bodyEvidence": {"sameLife": same, "before": b, "after": b}}
+            self.db.execute("INSERT INTO companion_journal(kind,recorded_at,payload_json) VALUES('outcome',?,?)",
+                            (m.iso(self.start+dt.timedelta(seconds=t)), json.dumps(result)))
+        record(0, "place", "unverified", target, "east")
+        record(1, "move_to", "successful", lip)
+        record(2, "move_to", "successful", lip, purpose="other")
+        record(3, "move_to", "successful", dict(lip, y=63))
+        record(60, "move_to", "successful", lip)
+        record(61, "place", "failed", target, "east")
+        record(62, "place", "successful", target, "west")
+        record(63, "move_to", "successful", lip)
+        record(64, "place", "failed", target, "north")
+        record(65, "place", "failed", target, "east")
+        record(66, "move_to", "successful", lip, same=False)
+        record(67, "move_to", "successful", lip)
+        record(68, "place", "failed", target, "east")
+        record(69, "look", "successful", lip, same=False)
+        record(70, "move_to", "successful", lip)
+        self.db.commit()
+        r = m.sample(self.path, self.start, self.end+dt.timedelta(seconds=20))
+        self.assertEqual((r["failedFaces"], r["earlyLipArrivals"]), (4, 1))
+        self.assertNotRegex(json.dumps(r), "private|12345")

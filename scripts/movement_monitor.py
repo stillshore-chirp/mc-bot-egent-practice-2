@@ -36,6 +36,40 @@ def xyz(p):
         return values
 
 
+SIDES = {"east": (1, 0), "west": (-1, 0), "north": (0, -1), "south": (0, 1)}
+
+
+def placement_window(windows, at, result):
+    # Match only the lip actually occupied. A successful placement on any
+    # side ends this opportunity. Do not infer the cause of a later visit.
+    op = result["operation"]
+    body = result.get("bodyEvidence") or {}
+    before = body.get("before") or {}
+    dim = before.get("dimension")
+    if (not isinstance(dim, str) or not dim or body.get("sameLife") is not True or
+            dim != (body.get("after") or {}).get("dimension")):
+        windows.clear()
+        return False
+    cell = xyz(op.get("position"))
+    if not cell:
+        return False
+    if result["status"] == "successful":
+        for key, (target, _) in list(windows.items()):
+            if key[0] == dim and target == cell:
+                del windows[key]
+        return False
+    side = SIDES.get(op.get("face"))
+    feet = xyz(before.get("position"))
+    if not side or not feet or result["status"] not in MISSES:
+        return False
+    x, y, z = cell
+    lip = (x + side[0], math.floor(feet[1]), z + side[1])
+    if lip[1] - y not in (2, 3) or tuple(map(math.floor, feet)) != lip:
+        return False
+    windows[(dim, lip)] = (cell, instant(at) + dt.timedelta(seconds=60))
+    return True
+
+
 def sample(path, start, end, threshold=2):
     # One consistent WAL snapshot. Release the read transaction before sleeping.
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
@@ -57,11 +91,18 @@ def sample(path, start, end, threshold=2):
         coverage = "partial" if gap else "retained"
     groups = {}
     total = Counter()
+    windows = {}
+    failures = returns = 0
     invalid = missing = 0
     for at, payload in rows:
         try:
             o = json.loads(payload)
             op = o["operation"]
+            if windows and (o.get("bodyEvidence") or {}).get("sameLife") is not True:
+                windows.clear()
+            if op["kind"] == "place":
+                failures += placement_window(windows, at, o)
+                continue
             if op["kind"] != "move_to":
                 continue
             status = o["status"]
@@ -85,8 +126,16 @@ def sample(path, start, end, threshold=2):
                 raise ValueError()
             comparable = actual and after.get("dimension") == dim and b.get("sameLife") is True
         except (KeyError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+            windows.clear()
             invalid += 1
             continue
+        if not comparable:
+            windows.clear()
+        elif status == "successful" and category == "repair_stance":
+            lip = tuple(map(math.floor, target))
+            window = windows.get((dim, lip))
+            if window and t < window[1] and tuple(map(math.floor, actual)) == lip:
+                returns += 1
         total[status] += 1
         g = groups.setdefault((dim, target, category), {
             "first": iso(t), "counts": Counter(), "vertical": [], "horizontal": [],
@@ -140,6 +189,7 @@ def sample(path, start, end, threshold=2):
     repeated.sort(key=lambda g: (-g["misses"], g["first"]))
     return {"coverage": coverage, "byCategory": by_category, "invalid": invalid, "unmeasuredMisses": missing,
             "outcomes": len(rows), "moves": dict(total), "targets": len(groups),
+            "failedFaces": failures, "earlyLipArrivals": returns,
             "repeatCount": len(repeated), "repeated": repeated}
 
 
