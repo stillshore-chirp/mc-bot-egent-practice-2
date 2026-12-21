@@ -12,6 +12,7 @@ export interface Walk extends Step {
   via?: true;
   gallery?: true;
   restartFrom?: Point;
+  stairStart?: true;
 }
 export class Prospect {
   private home: Point | undefined;
@@ -38,6 +39,8 @@ export class Prospect {
     avoid: (p: Point) => boolean,
     recent: Point[],
     eligible: (step: Step) => boolean,
+    seekIron = false,
+    checks?: DecisionChecks,
   ): Walk | undefined {
     if (
       !this.localWork(Date.now(), c.dimension) ||
@@ -52,6 +55,56 @@ export class Prospect {
       Math.abs(c.position.y - home.y) > 6
     )
       return;
+    // Start on the actual approach. A detour here used to exhaust one
+    // of the three surface visits before we even headed for the stairs.
+    if (
+      seekIron &&
+      recent.length >= 12 &&
+      c.tick < 6000 &&
+      Date.now() >= this.nextDescent &&
+      w.blockLight
+    ) {
+      // On open terrain the bounded flood can run out of cells before
+      // reaching the stair. Use a confirmed deep visit to focus the scan,
+      // never as a destination or as proof that the route is still open.
+      const hint = recent.findLast(
+        (p) => home.y - p.y >= 8 && distance(home, p) <= 110,
+      );
+      const within = hint ? distance(c.position, hint) + 16 : Infinity;
+      const waypoint = markedDescent(
+        w,
+        c.position,
+        home,
+        (p) =>
+          (hint !== undefined &&
+            distance(p, c.position) + distance(p, hint) > within) ||
+          avoid(p),
+        recent,
+        checks,
+      );
+      if (
+        waypoint &&
+        ![...this.excluded, ...this.inspected].some(
+          (p) => distance(p, waypoint) < 10,
+        )
+      ) {
+        const step = {
+          ...move(
+            waypoint,
+            "鉄の探索・露出した岩場を調査・再開時から既設の照明をたどる",
+            1.5,
+          ),
+          survey: waypoint,
+          stairStart: true as const,
+          returning: false,
+          restartFrom: home,
+        };
+        if (eligible(step)) {
+          checks?.add("再計画", "既設の照明へ直接出発・到着確認後に探索を再開");
+          return step;
+        }
+      }
+    }
     const known = [...recent, ...this.inspected, ...this.excluded];
     const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
       n.endsWith("_stairs"),

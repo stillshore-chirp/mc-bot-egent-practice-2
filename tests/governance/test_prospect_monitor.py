@@ -95,3 +95,33 @@ class ProspectMonitorTest(unittest.TestCase):
             self.assertEqual(report.get("galleryAscents", 0), int(not interruption))
             self.assertEqual(report.get("galleryReturns", 0), int(not interruption))
             self.assertNotRegex(json.dumps(report), "12345|private|hidden")
+
+    def test_stair_restarts_require_actual_moves_and_return_in_one_life(self):
+        def leg(n, start, end, label):
+            row = walk(n, label=label)
+            row["operation"]["position"]["y"] = end
+            row["bodyEvidence"]["before"]["position"] = dict(dest(n-1), y=start)
+            row["bodyEvidence"]["after"]["position"]["y"] = end
+            return row
+
+        for direct in (False, True):
+            first = leg(1, 67, 66, m.DIRECT if direct else m.SURVEYS[2])
+            second = leg(2, 66, 64, m.STAIR)
+            y = 59 if direct else 62
+            third = leg(3, 64, y, m.STAIR)
+            back = leg(4, y, 67, m.HOME)
+
+            def counts(*rows):
+                return m.approach_counts([(json.dumps(r),) for r in rows])
+
+            result = counts(first, second, third, back)
+            self.assertEqual(result, dict(directReturns=1, directDeepReturns=1)
+                             if direct else dict(shallowDetours=1))
+            self.assertFalse(counts(first, second, third))
+            self.assertFalse(counts(first, second, dict(third, status="failed"), back))
+            self.assertFalse(counts(first, second, {}, third, back))
+            third["bodyEvidence"]["after"]["position"]["x"] += 5
+            self.assertFalse(counts(first, second, third, back))
+            third["bodyEvidence"]["after"]["position"]["x"] -= 5
+            third["bodyEvidence"]["sameLife"] = False
+            self.assertFalse(counts(first, second, third, back))

@@ -2153,8 +2153,10 @@ export class Provisioner {
           blocked,
           s.prospect,
           eligible,
+          iron && !hungry,
+          checks,
         );
-        if (fresh) return substitute(fresh, "直近の遠征と異なる方面へ");
+        if (fresh) return substitute(fresh, "経路を再確認して探索再開");
       }
       if (
         range(c.position, home) > 16 &&
@@ -2628,6 +2630,7 @@ export class Provisioner {
         live.food < 16 ||
         live.rain ||
         w.thunderstorm?.() ||
+        ("stairStart" in a && (live.tick >= 6000 || s.locks.includes("dig"))) ||
         live.tick >= ("restartFrom" in a ? 8500 : 9500) ||
         (a.op.kind === "move_to" &&
           (!w.safeApproach?.(
