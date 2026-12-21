@@ -1298,3 +1298,54 @@ it("keeps the 41st local action available, still checking danger before dispatch
   expect(room.upkeep?.reason).toContain("敵");
   expect(room.provision(view, () => false)?.op?.kind).toBe("equip");
 });
+
+it("records the actual repair rejection and a later proposal without rerunning safety checks", () => {
+  vi.useFakeTimers();
+  const { open, w, event, c } = fixture();
+  let safe = false;
+  const route = vi.fn(() => safe);
+  w.safeApproach = route;
+  const room = open();
+  room.noteBlast(event);
+  room.provision(view, () => false);
+  const calls = route.mock.calls.length;
+  const first = room.decisions[0];
+  expect(first?.checks).toContainEqual(
+    expect.objectContaining({
+      area: "修繕",
+      detail: "接近経路の安全条件外",
+      blocked: true,
+    }),
+  );
+  expect(first?.repairs).toBe(2);
+  expect(first?.op).not.toBe("place");
+  expect(route).toHaveBeenCalledTimes(calls);
+  safe = true;
+  vi.advanceTimersByTime(6000);
+  expect(room.provision(view, () => false)?.op?.kind).toBe("place");
+  expect(room.decisions[0]?.op).toBe("place");
+  expect(room.decisions[1]).toEqual(first);
+  const danger = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: {
+        entities: [{ distance: 7, health: 10 }],
+        candidateSearchMayBeTruncated: true,
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  for (let i = 0; i < 8; i++) {
+    vi.advanceTimersByTime(6000);
+    expect(room.provision(danger, () => false)).toBeUndefined();
+  }
+  expect(room.decisions).toHaveLength(6);
+  expect(room.decisions[0]).toMatchObject({
+    nearest: 7,
+    partial: true,
+    checks: [{ area: "安全", blocked: true }],
+  });
+  expect(room.decisions[0]?.needs).toContainEqual({ name: "food", count: 4 });
+  c.food = 1;
+  expect(room.decisions[0]?.food).toBe(20);
+});

@@ -1,3 +1,4 @@
+import type { DecisionChecks } from "./decision.js";
 import type { Blast, LostBlock } from "../minecraft/blast-observer.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
@@ -333,8 +334,15 @@ export function repairStep(
   unsafe: (p: Point) => boolean,
   eligible: (a: Step) => boolean,
   local: boolean,
+  checks?: DecisionChecks,
 ): RepairWork | Trip | Step | undefined {
-  if (s.locks.includes("place") || !w.safeApproach) return;
+  if (s.locks.includes("place") || !w.safeApproach) {
+    checks?.reject(
+      "修繕",
+      s.locks.includes("place") ? "設置の禁止設定" : "経路を判定できない",
+    );
+    return;
+  }
   const now = Date.now();
   s.repairs = s.repairs.filter((r) => {
     if (now - r.at > 7 * 86400000) return false;
@@ -357,18 +365,29 @@ export function repairStep(
         a.position.y - b.position.y ||
         distance(a.position, c.position) - distance(b.position, c.position),
     );
+  checks?.add("修繕", "照合対象 " + String(candidates.length) + " 地点");
   let material: Step | Trip | undefined;
   let walk: RepairWork | undefined;
   for (const r of candidates) {
     const p = r.position;
-    if (
-      distance(c.position, p) > (local ? 3.3 : 48) ||
-      unsafe(p) ||
-      !canPatch(s, w, c, r) ||
-      !w.safeApproach(p, "supply")
-    )
+    const excluded =
+      distance(c.position, p) > (local ? 3.3 : 48)
+        ? local
+          ? "近場の範囲外（3.3超）"
+          : "48ブロック超"
+        : unsafe(p)
+          ? "危険または再試行の制限範囲"
+          : !canPatch(s, w, c, r)
+            ? "設置条件外（支持・保護・周囲）"
+            : !w.safeApproach(p, "supply")
+              ? "接近経路の安全条件外"
+              : null;
+    if (excluded) {
+      checks?.reject("修繕", excluded);
       continue;
+    }
     if (!free[r.item]) {
+      checks?.reject("修繕", "使用可能な補修材なし");
       if (local || material) continue;
       const drop = v.perception.nearbyDroppedItems?.entities.find(
         (e) =>
@@ -407,8 +426,10 @@ export function repairStep(
           e.name !== "experience_orb" &&
           occupies(e.position),
       )
-    )
+    ) {
+      checks?.reject("修繕", "設置位置に他の個体");
       continue;
+    }
     const action: RepairWork = {
       expectedBlock: "air",
       op: { kind: "place", item: r.item, position: p },
@@ -430,6 +451,7 @@ export function repairStep(
     if (!walk && !local && !s.locks.includes("move_to")) {
       const step = stance(s, w, c, p, unsafe, eligible);
       if (step) walk = { ...step, repair: r };
+      else checks?.reject("修繕", "使える足場を選べない");
     }
   }
   return walk ?? material;

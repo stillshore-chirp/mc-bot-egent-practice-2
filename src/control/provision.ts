@@ -1,3 +1,4 @@
+import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
 import { soilBanks } from "./yard.js";
@@ -140,6 +141,50 @@ function shortages(c: Context, v: View) {
 // Rebuild the next prerequisite from fresh inventory on every wake. Nothing
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
+  private history: ReturnType<Provisioner["record"]>[] = [];
+  get decisions() {
+    return this.history;
+  }
+  private record(
+    c: Context,
+    v: View,
+    s: RoomState,
+    at: number,
+    checks: DecisionChecks,
+    a: Action | undefined,
+  ) {
+    const threats = v.perception.nearbyHostiles;
+    const missing = shortages(c, v);
+    return {
+      at,
+      dimension: c.dimension,
+      health: c.health,
+      food: c.food,
+      tick: c.tick,
+      rain: c.rain,
+      nearest: threats?.entities.reduce<number | null>(
+        (d, e) => (e.health === 0 ? d : Math.min(d ?? Infinity, e.distance)),
+        null,
+      ),
+      partial:
+        threats?.candidateSearchMayBeTruncated === true ||
+        !!threats?.omittedEntityCandidates,
+      repairs: s.repairs.filter((r) => r.dimension === c.dimension).length,
+      needs: missing.map((n) => ({
+        name:
+          n.items === food
+            ? "food"
+            : (n.items.find((i) => i.startsWith("iron_")) ?? n.items[0]),
+        count: n.count,
+      })),
+      checks: checks.rows,
+      omitted: checks.omitted,
+      route: a?.trace?.route.slice(0, 5),
+      op: a?.op?.kind,
+      reason: a?.phase ?? this.assessment?.reason ?? "操作の選択なし",
+      retry: this.assessment && this.after > at ? this.after : undefined,
+    };
+  }
   private after = 0;
   private blockedBanks: { p: Point; dimension: string; until: number }[] = [];
   assessment?: {
@@ -193,6 +238,28 @@ export class Provisioner {
     if (!this.due) return;
     delete this.assessment;
     const now = Date.now();
+    const checks = new DecisionChecks();
+    const result = this.evaluate(s, w, c, v, stores, unsafe, checks, now);
+    // A maintenance preview is a proposal, never an execution result.
+    const row = this.record(c, v, s, now, checks, result);
+    this.history = [
+      row,
+      ...this.history
+        .filter((old) => old.dimension === row.dimension && old.at < now)
+        .slice(0, 5),
+    ];
+    return result;
+  }
+  private evaluate(
+    s: RoomState,
+    w: World,
+    c: Context,
+    v: View,
+    stores: Stores,
+    unsafe: Unsafe,
+    checks: DecisionChecks,
+    now: number,
+  ): Action | undefined {
     const pause = (reason: string, delay = 5000) => {
       const needs: string[] = [];
       const repairs = s.repairs.filter(
@@ -228,16 +295,47 @@ export class Provisioner {
       v.self.onFire ||
       v.self.suffocating ||
       v.self.mountedEntityId != null
-    )
+    ) {
+      checks.reject(
+        "前提",
+        s.mode !== "auto"
+          ? "自動運転外"
+          : v.window
+            ? "コンテナ操作中"
+            : v.dimension !== c.dimension
+              ? "観測した次元が不一致"
+              : c.health <= 0
+                ? "死亡"
+                : v.self.sleeping
+                  ? "就寝中"
+                  : v.self.inLava
+                    ? "溶岩内"
+                    : v.self.onFire
+                      ? "炎上中"
+                      : v.self.suffocating
+                        ? "窒息中"
+                        : "騎乗中",
+      );
       return;
+    }
     if (
       v.perception.nearbyHostiles?.entities.some(
         (e) => e.distance < 12 && e.health !== 0,
       )
-    )
+    ) {
+      checks.reject("安全", "敵が12ブロック未満");
       return pause("敵が近くにいるため安全を再確認", 0);
+    }
     for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
+    if (this.failures.size)
+      checks.add(
+        "再試行",
+        String(this.failures.size) + " 操作を一時除外 ・ 最初の解除",
+        true,
+        Math.min(...this.failures.values()),
+      );
     if (v.self.inWater) {
+      checks.add("安全", "水中では岸への退避のみ");
       // Shallow water does not trigger emergency surfacing. Move to the
       // nearest dry bank without authorising any work from the water.
       if (
@@ -318,15 +416,24 @@ export class Provisioner {
       !overworld ||
       distance <= 4 ||
       (!evening && c.tick + 25 * distance + 600 < 11500);
-    const eligible = (a: Action | undefined): a is Action =>
-      !!a?.op &&
-      !this.failures.has(JSON.stringify(a.op)) &&
-      allowed(a.op, s, c.dimension) &&
-      !(
-        a.op.kind === "move_to" &&
-        (unsafe(a.op.position) ||
-          (!("bed" in a) && !daylight(range(c.position, a.op.position))))
-      );
+    const eligible = (a: Action | undefined): a is Action => {
+      if (!a?.op) return false;
+      const until = this.failures.get(JSON.stringify(a.op));
+      if (until !== undefined)
+        return checks.reject("再試行", a.op.kind + " ・ 直近の失敗", until);
+      if (!allowed(a.op, s, c.dimension))
+        return checks.reject(
+          "操作制限",
+          a.op.kind + " ・ 禁止操作または保護範囲",
+        );
+      if (a.op.kind === "move_to") {
+        if (unsafe(a.op.position))
+          return checks.reject("移動", "危険地点または直近の死亡地点付近");
+        if (!("bed" in a) && !daylight(range(c.position, a.op.position)))
+          return checks.reject("移動", "帰路を含めると日照時間が不足");
+      }
+      return true;
+    };
     const choose = (a: Action, ...route: string[]): Action => {
       this.after = 0;
       return route.length
@@ -748,6 +855,22 @@ export class Provisioner {
       c.health >= 14 &&
       c.food >= 12 &&
       !w.thunderstorm?.();
+    if (!upkeep)
+      checks.reject(
+        "拠点作業",
+        !overworld
+          ? "地上世界の外"
+          : evening
+            ? "日没前から夜間は保留"
+            : c.health < 14
+              ? "体力14未満"
+              : c.food < 12
+                ? "満腹度12未満"
+                : "雷雨",
+      );
+    else checks.add("拠点作業", "日中 ・ 体力14以上 ・ 満腹度12以上");
+    if (Number.isFinite(wait))
+      checks.add("時間制限", "製錬・生育の待ち時間は近場を優先", false, wait);
     if (upkeep && now >= this.breachCheck) {
       this.breachCheck = now + 30000;
       findBreach(s, w, c, v);
@@ -880,6 +1003,17 @@ export class Provisioner {
       );
     const patch = () => {
       if (upkeep && s.repairs.length) {
+        checks.add("修繕", "自由に使える土 " + String(free.dirt ?? 0) + " 個");
+        if (
+          this.blockedRepair?.dimension === c.dimension &&
+          this.blockedRepair.until > now
+        )
+          checks.add(
+            "修繕",
+            "失敗地点の周囲4ブロックを除外",
+            true,
+            this.blockedRepair.until,
+          );
         if (!local) stores.refresh(s, w, c, unsafe);
         const repair = repairStep(
           s,
@@ -895,6 +1029,7 @@ export class Provisioner {
               range(this.blockedRepair.p, p) < 4),
           eligible,
           local,
+          checks,
         );
         if (eligible(repair)) {
           if (
@@ -1114,6 +1249,13 @@ export class Provisioner {
       }
     }
     const scan = stores.inspect(c);
+    checks.add(
+      "収納",
+      "参照できる在庫 " +
+        String(Object.values(available).filter((n) => n > 0).length) +
+        " 種類",
+    );
+    checks.add("収納", scan ? "再確認する収納あり" : "今回の点検先なし");
     const category = (items: string[]) =>
       items === food
         ? "食料の補充"
@@ -1133,6 +1275,7 @@ export class Provisioner {
     }
     for (const { items, count } of needs) {
       const ready = take(items, count);
+      if (!ready) checks.reject("収納", "不足品の取り出し候補なし");
       if (eligible(ready)) return choose(ready, category(items));
     }
     if (s.replant?.dimension === c.dimension && !free.wheat_seeds) {
@@ -1197,7 +1340,10 @@ export class Provisioner {
         home,
       );
       if (eligible(step)) timber = step;
-      else if (this.timberTrip) this.timberTrip.returning = true;
+      else {
+        checks.reject("原木", "採取条件を通る木なし");
+        if (this.timberTrip) this.timberTrip.returning = true;
+      }
       return timber;
     };
     const sources = zones
@@ -1399,6 +1545,22 @@ export class Provisioner {
     // Stock emergency food before investing in another tool.
     let fieldWait: string | undefined;
     const hungry = needs.some((n) => n.items === food);
+    if (hungry) {
+      checks.add(
+        "食料",
+        "パン用の小麦 " +
+          String(total("wheat")) +
+          " / 3 ・ 干草 " +
+          String(total("hay_block")),
+        total("wheat") < 3 && !total("hay_block"),
+      );
+      if (s.replant)
+        checks.add(
+          "食料",
+          "植え直し待ち ・ 使用可能な種 " + String(free.wheat_seeds ?? 0),
+        );
+      if (growing.length) checks.reject("食料", "栽培依頼を優先");
+    }
     if (hungry && (total("wheat") >= 3 || total("hay_block"))) {
       const bread = materials("bread", 1);
       if (eligible(bread)) return choose(bread, "食料の補充", "パンの材料");
@@ -1429,8 +1591,18 @@ export class Provisioner {
           w.block({ ...p, y: p.y - 1 }) === "farmland" &&
           w.safeApproach?.(p, "supply") !== false,
       );
+      checks.add(
+        "食料",
+        "接近条件を通過した小麦 " + String(plots.length) + " 株",
+        !plots.length,
+      );
+      if (!plots.length && this.fieldCheck > now)
+        checks.reject("食料", "畑の再訪間隔", this.fieldCheck);
       for (const p of plots) {
-        if (w.cropAge?.(p) !== 7) continue;
+        if (w.cropAge?.(p) !== 7) {
+          checks.reject("食料", "成熟を確認できない小麦");
+          continue;
+        }
         const harvest = dig(
           p,
           "wheat",
@@ -1571,6 +1743,16 @@ export class Provisioner {
     );
     const wantIron =
       upgrades.reduce((sum, x) => sum + x.n, 0) - total("iron_ingot");
+    if (upgrades.length)
+      checks.add(
+        "鉄装備",
+        "使用可能な鉄 " +
+          String(total("iron_ingot")) +
+          " / " +
+          String(wantIron + total("iron_ingot")) +
+          " 個",
+        wantIron > 0,
+      );
     const iron = (a: Action, ...via: string[]) =>
       choose(
         { ...a, trace: { iron: upgrades, route: a.trace?.route ?? [] } },
@@ -1651,12 +1833,14 @@ export class Provisioner {
               !offLimits(p, zones) &&
               w.safeApproach?.(p, "supply") !== false,
           ) ?? [];
+      checks.add("鉄装備", "精錬原料 " + String(smeltable) + " 個", !smeltable);
       const ore = nearby.find(
         (p) =>
           /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
           eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
       );
       // A short batch strands a player with a pickaxe and no armour.
+      if (!ore) checks.reject("鉄装備", "採掘可能な露出鉱石なし");
       const enough =
         raw &&
         total(raw) >=
@@ -1753,6 +1937,7 @@ export class Provisioner {
         stores.base() ?? s.landmarks?.home,
         (p) => unsafe(p) || offLimits(p, zones),
         s.prospect,
+        checks,
       );
     if (
       geared &&
@@ -1922,6 +2107,10 @@ export class Provisioner {
       const ready = patch() ?? prepareRepair();
       if (ready) return ready;
     }
+    if (fieldWait) checks.reject("食料", fieldWait);
+    if (s.smelting) checks.reject("探索", "製錬を優先");
+    else if (s.locks.includes("move_to"))
+      checks.reject("探索", "移動の禁止設定");
     this.steps = 0;
     return pause(
       w.thunderstorm?.()
