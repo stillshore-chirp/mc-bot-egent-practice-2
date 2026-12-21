@@ -131,12 +131,22 @@ export async function openWaterTrial(
   runtime: CompanionRuntime,
   e: BankEvidence,
   pressure = false,
+  shallow = false,
 ) {
   for (const cmd of [
     "time set 1000",
     "fill -24 71 -24 24 75 24 air",
     "fill -24 66 -24 24 70 24 stone",
     "fill -18 67 -16 16 70 17 water",
+    // Sand shelf, then dirt. Other directions lose the floor within
+    // eight cells. Only the north shore has continuous footing.
+    ...(shallow
+      ? [
+          "fill -1 68 -3 7 68 1 stone",
+          "fill 0 69 -16 0 69 -4 dirt",
+          "fill -1 69 -3 7 69 1 sand",
+        ]
+      : []),
     "fill 17 71 -3 17 73 3 stone",
     "setblock -19 71 0 oak_fence",
     "scoreboard objectives add lives deathCount",
@@ -181,7 +191,11 @@ export async function openWaterTrial(
     if (hp === null || hp <= 0 || (await readScore(r, bot, "lives")) !== 0)
       break;
     e.minHealth = Math.min(e.minHealth ?? 20, hp);
-    if (p.y >= 71 && (p.z < -16 || p.z >= 18) && v.self.inWater === false)
+    if (
+      p.y >= 71 &&
+      (p.z < -16 || (!shallow && p.z >= 18)) &&
+      v.self.inWater === false
+    )
       e.landedMs ??= Date.now() - start;
     if (e.landedMs !== null && Date.now() - start - e.landedMs >= 3000) {
       const log = store.readOutcomeHistory({

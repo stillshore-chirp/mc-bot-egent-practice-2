@@ -1990,3 +1990,58 @@ it.each([
     }
   } else expect(first).toBeUndefined();
 });
+
+it.each([
+  "land",
+  "gap",
+  "zone",
+  "unsafe",
+  "change",
+  "initial",
+  "oxygen",
+  "ceiling",
+  "danger",
+])("rechecks the full shallow shelf before leaving a sand bar (%s)", (mode) => {
+  const { put, open, state, store, c, w } = fixture();
+  for (let x = 0; x < 10; x++) {
+    put(offset(origin, x, 0), "water");
+    put(offset(origin, x, -1), x < 4 ? "sand" : "dirt");
+  }
+  put(offset(origin, 10, 0), "grass_block");
+  if (mode === "gap") put(offset(origin, 7, -1), "water");
+  if (mode === "ceiling") put(offset(origin, 8, 2), "stone");
+  if (mode === "danger") w.safeApproach = () => false;
+  if (mode === "zone") {
+    const a = offset(origin, 8, 1);
+    state.zones.push({
+      kind: "protect",
+      dimension: c.dimension,
+      id: 1,
+      a,
+      b: a,
+    });
+  }
+  store.writeRoom(state);
+  const plan = open().provision(
+    {
+      ...view,
+      self: {
+        ...view.self,
+        inWater: true,
+        oxygen: mode === "initial" ? null : mode === "oxygen" ? 4 : 20,
+      },
+    },
+    (q) => mode === "unsafe" && q.x === 5,
+  );
+  if (mode === "land" || mode === "change" || mode === "initial") {
+    expect(plan?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 6.5, y: 64 },
+    });
+    expect(plan?.guardSwim?.()).toBe(true);
+    if (mode === "change") {
+      put(offset(origin, 3, -1), "water");
+      expect(plan?.guardSwim?.()).toBe(false);
+    }
+  } else expect(plan).toBeUndefined();
+});

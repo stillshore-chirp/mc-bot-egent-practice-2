@@ -2275,6 +2275,7 @@ export class CompanionRuntime {
                     stopOnStall: true,
                     ...(stock?.swim && stock.op === op
                       ? {
+                          wading: stock.wading === true,
                           surfaceSwim: () =>
                             current() &&
                             room.mode === "auto" &&

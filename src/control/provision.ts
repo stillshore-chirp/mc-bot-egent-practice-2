@@ -117,6 +117,7 @@ type Action = (
   probe?: { pick: string; dimension: string };
   shore?: Point;
   swim?: Point;
+  wading?: boolean;
   guardSwim?: () => boolean;
 };
 type Unsafe = (p: Point) => boolean;
@@ -444,18 +445,76 @@ export class Provisioner {
           w.block(q) ?? "",
         );
       const below = { ...p, y: p.y - 1 };
-      const continuation = this.swimming;
+      const continuation =
+        this.swimming?.dimension === c.dimension &&
+        this.swimming.until > now &&
+        range(this.swimming.p, c.position) < 1.6;
+      // A shelf can be wider than the local five-cell wading search.
+      // Continue along it only with uninterrupted, verified footing.
+      const shelf = solid(below);
+      if (
+        shelf &&
+        !continuation &&
+        w.block(p) === "water" &&
+        dry(offset(p, 0, 1))
+      ) {
+        const exits: Point[] = [];
+        for (const [x, z] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          for (let d = 1; d <= 5; d++) {
+            const q = { x: p.x + x * d, y: p.y, z: p.z + z * d };
+            if (
+              reservedSite(s, c.dimension, q) ||
+              unsafe(q) ||
+              reservedSite(s, c.dimension, offset(q, 0, 1)) ||
+              nearLoss(s, q, c.dimension) ||
+              !dry({ ...q, y: q.y + 1 })
+            )
+              break;
+            if (w.block(q) === "water" && solid({ ...q, y: q.y - 1 })) continue;
+            const land = solid(q) ? { ...q, y: q.y + 1 } : q;
+            if (
+              dry(land) &&
+              dry({ ...land, y: land.y + 1 }) &&
+              solid({ ...land, y: land.y - 1 }) &&
+              !reservedSite(s, c.dimension, land) &&
+              w.safeApproach(land, "supply") &&
+              !nearLoss(s, land, c.dimension)
+            )
+              exits.push(land);
+            break;
+          }
+        }
+        for (const p of exits.sort(
+          (a, b) => range(a, c.position) - range(b, c.position),
+        )) {
+          const exit = move(p, "浅瀬から岸へ戻る", 0.65);
+          if (
+            !this.failures.has(JSON.stringify(exit.op)) &&
+            exit.op &&
+            allowed(exit.op, s, c.dimension)
+          )
+            return exit;
+        }
+      }
       if (
         w.block(p) === "water" &&
-        (w.block(below) === "water" ||
-          (continuation?.dimension === c.dimension &&
-            continuation.until > now &&
-            range(continuation.p, c.position) < 1.6))
+        (shelf || w.block(below) === "water" || continuation)
       ) {
         // At the surface, a long swim is only a series of short hops.
         // Find a real, loaded landing first. Never walk on an assumed floor.
         if (
-          (v.self.oxygen ?? 0) < 16 ||
+          (v.self.oxygen === null
+            ? !shelf ||
+              !(
+                c.position.y + v.self.eyeHeight >= p.y + 1 &&
+                c.position.y + v.self.eyeHeight < p.y + 2
+              )
+            : v.self.oxygen < 16) ||
           !dry({ ...p, y: p.y + 1 }) ||
           !dry({ ...p, y: p.y + 2 }) ||
           c.health < 12
@@ -480,7 +539,10 @@ export class Provisioner {
             if (blocked(q) || blocked(up) || !dry(up) || !dry(offset(up, 0, 1)))
               break;
             const cell = w.block(q);
-            if (cell === "water") continue;
+            if (cell === "water") {
+              if (shelf && !solid(offset(q, 0, -1))) break;
+              continue;
+            }
             if (
               solid(q) ||
               cell === "gravel" ||
@@ -517,6 +579,7 @@ export class Provisioner {
             return {
               ...step,
               swim: target,
+              wading: shelf,
               guardSwim: () => {
                 if (!w.safeApproach?.(target, "supply")) return false;
                 const n = Math.min(distance, 6);
@@ -542,7 +605,11 @@ export class Provisioner {
                       )
                     )
                       return false;
-                  } else if (w.block(q) !== "water") return false;
+                  } else if (
+                    w.block(q) !== "water" ||
+                    (shelf && !solid(offset(q, 0, -1)))
+                  )
+                    return false;
                 }
                 return true;
               },
@@ -550,55 +617,8 @@ export class Provisioner {
           }
         }
         checks.reject("安全", "広い水面に安全な上陸経路なし");
-        return;
       }
 
-      if (
-        w.block(p) !== "water" ||
-        !dry({ ...p, y: p.y + 1 }) ||
-        !solid({ ...p, y: p.y - 1 })
-      )
-        return;
-      const exits: Point[] = [];
-      for (const [x, z] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        for (let d = 1; d <= 5; d++) {
-          const q = { x: p.x + x * d, y: p.y, z: p.z + z * d };
-          if (
-            reservedSite(s, c.dimension, q) ||
-            unsafe(q) ||
-            !dry({ ...q, y: q.y + 1 })
-          )
-            break;
-          if (w.block(q) === "water" && solid({ ...q, y: q.y - 1 })) continue;
-          const land = solid(q) ? { ...q, y: q.y + 1 } : q;
-          if (
-            dry(land) &&
-            dry({ ...land, y: land.y + 1 }) &&
-            solid({ ...land, y: land.y - 1 }) &&
-            !reservedSite(s, c.dimension, land) &&
-            w.safeApproach(land, "supply") &&
-            !nearLoss(s, land, c.dimension)
-          )
-            exits.push(land);
-          break;
-        }
-      }
-      for (const p of exits.sort(
-        (a, b) => range(a, c.position) - range(b, c.position),
-      )) {
-        const exit = move(p, "浅瀬から岸へ戻る", 0.65);
-        if (
-          !this.failures.has(JSON.stringify(exit.op)) &&
-          exit.op &&
-          allowed(exit.op, s, c.dimension)
-        )
-          return exit;
-      }
       return;
     }
     // Rotate work priorities without suspending every other job at the boundary.
