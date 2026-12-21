@@ -758,7 +758,21 @@ async function rockTrial(
     const ores = () => w.ironSites().filter((p) => w.block(p) === "iron_ore");
     if (ores().length) throw new SmokeError("WORLD_FIXTURE_FAILED");
     const recent = Array.from({ length: 9 }, (_, i) => ({ x: i, y: 70, z: 1 }));
-    const leg = new Prospect().plan(
+    const trip = new Prospect();
+    // Simulate a missed earlier leg on another bearing. A real walk
+    // must still reach the visible outcrop before recording it.
+    const missed = trip.plan(
+      w,
+      c,
+      c.position,
+      (p) => p.x > c.position.x + 1,
+      recent,
+    );
+    if (!missed || missed.returning)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    trip.recordResult(missed, false, recent);
+    if (recent.length !== 9) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const leg = trip.plan(
       w,
       c,
       c.position,
@@ -778,6 +792,9 @@ async function rockTrial(
       (await body.execute(leg.op)).status !== "successful"
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordResult(leg, true, recent);
+    if (recent.at(-1) !== leg.survey || recent.includes(missed.survey))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("screened");
     const visible = ores();
     if (visible.some((p) => p.x === 26 && p.y === 68 && p.z === -18))

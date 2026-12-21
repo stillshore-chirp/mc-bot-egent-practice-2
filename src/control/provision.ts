@@ -2335,7 +2335,6 @@ export class Provisioner {
     this.steps++;
     if ("lighting" in a) this.lightCheck = Date.now() + 4000;
     if (a.visitField) this.fieldCheck = Date.now() + 180000;
-    if ("survey" in a) this.prospect.dispatched(a, s.prospect);
     const op = a.op;
     const before = w.context();
     if (op.kind === "sleep") {
@@ -2455,6 +2454,19 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if ("survey" in a && op.kind === "move_to") {
+      const after = w.context();
+      ok =
+        ok &&
+        before.dimension === after.dimension &&
+        // Match the cell-based arrival tolerance used by PlayerBody.
+        Math.hypot(
+          Math.floor(after.position.x) - Math.floor(op.position.x),
+          Math.floor(after.position.y) - Math.floor(op.position.y),
+          Math.floor(after.position.z) - Math.floor(op.position.z),
+        ) <= op.range;
+      this.prospect.recordResult(a, ok, s.prospect);
+    }
     if (
       ok &&
       op.kind === "move_to" &&
