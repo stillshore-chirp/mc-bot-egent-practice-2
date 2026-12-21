@@ -388,6 +388,9 @@ export function repairStep(
     w,
     c.position,
     (q) => unsafe(q) || reservedSite(s, c.dimension, q),
+    undefined,
+    undefined,
+    ordinary,
   );
   let walk: RepairWork | undefined;
   for (const r of candidates) {
