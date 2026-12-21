@@ -1,7 +1,4 @@
-import {
-  entityEyeHeight,
-  raycastHitPosition,
-} from "./player-body-observation.js";
+import { visibleTop } from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import { timberRadius, timberRoute, treeSoil } from "./timber.js";
@@ -292,14 +289,7 @@ export class Survey {
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
     if (floor?.boundingBox !== "block") return false;
     if (!surface) return bot.canSeeBlock(floor);
-    // A ray to the centre of a distant flush block enters the neighbouring
-    // floor first. Aim at the top, and require this exact block as first hit.
-    const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
-    if (eye.y <= p.y) return false;
-    const ray = floor.position.offset(0.5, 0.999, 0.5).minus(eye);
-    const length = ray.norm();
-    const hit = bot.world.raycast(eye, ray.scaled(1 / length), length + 0.01);
-    return raycastHitPosition(hit)?.equals(floor.position) === true;
+    return visibleTop(bot, floor.position);
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
   safeApproach(p: Point, purpose: "travel" | "rest" | "supply" = "travel") {

@@ -791,8 +791,39 @@ async function rockTrial(
     );
     if ((await readScore(r, "#face", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("exposed-dig");
+    await r.command(
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+    );
+    await delay(400);
+    const walk = await body.execute({
+      kind: "move_to",
+      position: { x: 33.5, y: 70, z: -17.5 },
+      range: 0.65,
+    });
+    const ore = { x: 36, y: 69, z: -18 };
+    if (
+      walk.status !== "successful" ||
+      !w
+        .ironSites()
+        .some((p) => p.x === ore.x && p.y === ore.y && p.z === ore.z)
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    if (
+      (await body.execute({ kind: "dig", position: ore })).status !==
+      "successful"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("scoreboard players set #face fixture 0");
+    await r.command(
+      "execute if block 26 68 -18 iron_ore if block 26 69 -18 andesite if block 36 69 -18 air run scoreboard players set #face fixture 1",
+    );
+    if ((await readScore(r, "#face", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     return true;
   } finally {
+    await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
+    await r.command("clear " + bot);
     await r.command("fill 24 69 -20 28 69 -16 grass_block");
     await r.command("setblock 26 68 -18 dirt");
     await r.command("setblock 36 69 -18 grass_block");

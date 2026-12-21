@@ -3351,6 +3351,39 @@ describe("player body", () => {
     expect(result.status).toBe("successful");
   });
 
+  it("aims at a visible ore top and refuses cover or a nearer ray hit", async () => {
+    const fake = makeFakeBot();
+    const target = new Vec3(0, 63, -3);
+    const ore = makeBlock("iron_ore", 15, target);
+    fake.blocks.set("0,63,-3", ore);
+    fake.candidates.push(target);
+    fake.hiddenBlockKeys.add("0,63,-3");
+    Object.assign(fake.bot, { digTime: vi.fn(() => 1_000) });
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    const dig = () =>
+      body.execute({
+        kind: "dig",
+        position: { x: 0, y: 63, z: -3 },
+      });
+    const cover = makeBlock("stone", 1, target.offset(0, 1, 0));
+    fake.setCrosshairRaycastResult(cover);
+    expect((await dig()).status).toBe("failed");
+    fake.setCrosshairRaycastResult(ore);
+    fake.blocks.set("0,64,-3", cover);
+    expect((await dig()).status).toBe("failed");
+    expect(fake.bot.dig).not.toHaveBeenCalled();
+    fake.blocks.delete("0,64,-3");
+    vi.mocked(fake.bot.dig).mockImplementationOnce(async () => {
+      fake.blocks.set("0,63,-3", makeBlock("air", 0, target));
+      (fake.bot._client as unknown as EventEmitter).emit("block_change", {
+        location: target,
+        type: 0,
+      });
+    });
+    expect((await dig()).status).toBe("successful");
+    expect(fake.bot.dig).toHaveBeenCalledWith(ore, true, new Vec3(0, 1, 0));
+  });
+
   it("does not dig after aiming if the block stays occluded or the Bot changes", async () => {
     const fake = makeFakeBot();
     const target = new Vec3(0, 64, 2);
