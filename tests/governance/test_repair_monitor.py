@@ -83,3 +83,12 @@ class ReconcileTest(unittest.TestCase):
         with self.assertRaises(sqlite3.Error):
             m.report(self.a, self.b)
         self.assertFalse(self.b.exists())
+
+    def test_body_floors_fractional_placements_even_at_negative_coordinates(self):
+        fixture(self.a, [repair(-2)], [{}])
+        fixture(self.b, [], [{}, placement(repair(1.5)), placement(repair(-1.5))])
+        result = m.report(self.a, self.b, lambda x, z, _: {
+            "top": 60, "columns": [[x, 60, z, "smooth_stone"]]})
+        self.assertEqual(result["removedResults"], {"matched": 1})
+        with self.assertRaises(ValueError):
+            m.cell(repair(1.5))

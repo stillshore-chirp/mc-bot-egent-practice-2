@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import contextmanager
 import http.client
 import json
+import math
 from pathlib import Path
 import sqlite3
 import sys
@@ -24,9 +25,13 @@ def snapshot(path):
         db.close()
 
 
-def cell(row):
+def cell(row, *, operation=False):
     pos = row["position"]
     point = tuple(pos[k] for k in "xyz")
+    # Body accepts fractional placement targets, then floors each axis.
+    # Saved repair cells themselves must already be integral.
+    if operation and all(type(n) in (int, float) and abs(n) <= 30000001 for n in point):
+        point = tuple(math.floor(n) for n in point)
     if not all(type(n) is int and abs(n) <= 30000000 for n in point):
         raise ValueError()
     if not isinstance(row["item"], str) or not row["item"]:
@@ -63,7 +68,7 @@ def evidence(before, current):
             body = record.get("bodyEvidence") or {}
             if (body.get("sameLife") is True and
                     all((body.get(k) or {}).get("dimension") in DIMENSIONS for k in ("before", "after"))):
-                placed.add(cell(op))
+                placed.add(cell(op, operation=True))
     return old, new, placed
 
 
