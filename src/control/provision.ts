@@ -1504,7 +1504,7 @@ export class Provisioner {
         s.locks.includes("move_to")
       )
         return;
-      this.nextShore = now + 15000;
+
       this.shores = this.shores.filter(
         (b) => b.until > now && b.dimension === c.dimension,
       );
@@ -1565,6 +1565,9 @@ export class Provisioner {
           String(candidates.length),
         !scout,
       );
+      // Periodic upkeep first previews a decision and then wakes the
+      // executor, which must re-evaluate the same site against fresh data.
+      if (!scout) this.nextShore = now + 15000;
       return scout;
     };
     // Attach only the successful recursion branch to the chosen action.

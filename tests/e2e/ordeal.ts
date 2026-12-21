@@ -1053,16 +1053,24 @@ async function kilnTrial(
       await r.command(cmd);
     await delay(1500);
     for (let i = 0; i < 36; i++) {
-      const step = room.provision(
-        await body.observe(),
-        (p) =>
-          p.y < 69 ||
-          p.y > 73 ||
-          p.x < -119 ||
-          p.x > -51 ||
-          p.z < -39 ||
-          p.z > 1,
-      );
+      const evaluate = async () =>
+        room.provision(
+          await body.observe(),
+          (p) =>
+            p.y < 69 ||
+            p.y > 73 ||
+            p.x < -119 ||
+            p.x > -51 ||
+            p.z < -39 ||
+            p.z > 1,
+        );
+      const preview = await evaluate();
+      const step = preview?.shore ? await evaluate() : preview;
+      if (
+        preview?.shore &&
+        (!step?.shore || JSON.stringify(step.op) !== JSON.stringify(preview.op))
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
       if (step?.shore) shore = true;
       checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));
       if (process.env.COMPANION_SMOKE_PROGRESS === "1") {

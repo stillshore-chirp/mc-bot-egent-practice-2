@@ -3350,6 +3350,10 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
   const room = new ControlRoom(store, w, agent);
   const walk = next(room);
   if (!walk?.shore || walk.op?.kind !== "move_to") throw Error();
+  expect(next(room)?.op).toEqual(walk.op);
+  river = true;
+  expect(next(room)?.shore).toBeUndefined();
+  river = false;
   const stand = walk.shore;
   expect(Math.hypot(stand.x - sand.x, stand.z - sand.z)).toBe(1);
   expect(walk.op.position).toEqual({
