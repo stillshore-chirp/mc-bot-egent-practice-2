@@ -4768,6 +4768,8 @@ export class CompanionRuntime {
               securePassage: (position: BodyBlockCoordinates) =>
                 this.#isBodyDispatchAllowed(generation) &&
                 room.mode === "auto" &&
+                (operation.kind !== "collect_item" ||
+                  room.permits(operation, dimension)) &&
                 room.permits(
                   { kind: "use", target: { kind: "block", position } },
                   dimension,

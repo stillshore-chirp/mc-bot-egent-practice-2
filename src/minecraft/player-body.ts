@@ -1166,7 +1166,11 @@ function waitTicks(ticks: number, signal: AbortSignal): Promise<void> {
 // A log can drop under the next segment of the trunk. A path into that
 // one-block-high gap cannot finish. Approach the edge of the current
 // supported cell once, with the trunk itself acting as the stop.
-function trunkEdge(bot: Bot, target: BodyBlockCoordinates) {
+export function trunkEdge(
+  bot: Bot,
+  target: BodyBlockCoordinates,
+  permits?: FieldActionChecks["securePassage"],
+) {
   const feet = bot.entity.position;
   const here = feet.floored();
   const next = new Vec3(target.x, target.y, target.z).floored();
@@ -1180,6 +1184,7 @@ function trunkEdge(bot: Bot, target: BodyBlockCoordinates) {
     !bot.blockAt(next.offset(0, 1, 0))?.name.endsWith("_log") ||
     ![here, next].every(
       (q) =>
+        (!permits || [-1, 0, 1].every((dy) => permits(q.offset(0, dy, 0)))) &&
         bot.blockAt(q)?.name === "air" &&
         /^(?:grass_block|dirt|podzol|coarse_dirt|rooted_dirt|stone)$/u.test(
           bot.blockAt(q.offset(0, -1, 0))?.name ?? "",
@@ -1188,7 +1193,8 @@ function trunkEdge(bot: Bot, target: BodyBlockCoordinates) {
   )
     return;
   const side = dx ? feet.z - here.z : feet.x - here.x;
-  if (side < 0.3 || side > 0.7) return;
+  // Integral world offsets introduce roundoff at the 0.3 collision edge.
+  if (side < 0.3 - 1e-9 || side > 0.7 + 1e-9) return;
   return feet.offset(dx, 0, dz);
 }
 
@@ -4507,20 +4513,21 @@ export class MineflayerPlayerBody implements PlayerBody {
           }
           const edge =
             !triedEdge &&
-            !active.checks?.securePassage &&
-            trunkEdge(bot, targetPosition);
+            trunkEdge(bot, targetPosition, active.checks?.securePassage);
           if (edge) {
             triedEdge = true;
             await bot.lookAt(edge.offset(0, 0.35, 0), true);
             throwIfAborted(signal);
             if (pickupObserved()) break;
             const current = bot.entities[entityId];
-            if (
-              current &&
-              blockKey(current.position) === targetKey &&
-              trunkEdge(bot, current.position)
-            ) {
-              await this.tryMoveRelativeLeadInput(bot, edge, signal, active);
+            if (current && blockKey(current.position) === targetKey) {
+              const fresh = trunkEdge(
+                bot,
+                current.position,
+                active.checks?.securePassage,
+              );
+              if (!fresh?.floored().equals(edge.floored())) continue;
+              await this.tryMoveRelativeLeadInput(bot, fresh, signal, active);
               settledTargetSince = Date.now();
               continue;
             }
