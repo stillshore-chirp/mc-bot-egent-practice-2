@@ -120,6 +120,34 @@ LLMへ渡すのは型付きの状態と必要な会話・記憶だけです。cr
 
 `npm run format:check`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`、`npm run audit:moderate` を使います。ローカルtest、fake provider、isolated acceptance、実Minecraft / OpenAI評価は別の証拠です。実環境での達成は、PlayerBodyの結果とMinecraft側の観測で確認します。
 
+## 開発者向け
+
+### 行動課題の開発フロー
+
+影響が局所的な変更は、問題が起きた場面と、それに似た厳しい条件で検証します。共通処理や安全性に関わる場合、影響範囲が不明な場合は、一連の生活を通して試験します。どちらの場合も、通常ワールドでBotの行動が改善したかを確かめます。
+
+```mermaid
+flowchart TD
+    A[行動上の問題を発見] --> B[独立したIssueを作成]
+    B --> C[親・発見元・直接阻害を登録]
+    C --> D{変更影響を判定}
+    D -->|局所| E[該当シーンと類似悪条件]
+    D -->|共有・不明・安全性| F[全体複合試験]
+    E --> G{有効な証拠があるか}
+    G -->|あり| H[証拠を再利用]
+    G -->|なし| I[対象試験を実行]
+    H --> J[通常ワールドで実証]
+    I --> J
+    F --> J
+    J --> K[個別の受入確認]
+    K --> L[親Issueで連続生活を統合検証]
+    L --> M[定期回帰と長期計測]
+```
+
+試験の選び方、証拠を再利用できる条件、実行コマンドは[行動課題の所属と検証範囲](docs/ai-governance/15-behavior-evidence.md)にまとめています。
+
+### 技術資料
+
 - [アーキテクチャ](docs/architecture.md)
 - [自律判断と停止](docs/autonomous-player.md)
 - [人格・記憶・再起動](docs/memory.md)
