@@ -2296,6 +2296,9 @@ export class CompanionRuntime {
                     ...(stock?.swim && stock.op === op
                       ? {
                           wading: stock.wading === true,
+                          ...(stock.passage
+                            ? { homeSurface: stock.passage.start.y }
+                            : {}),
                           surfaceSwim: () =>
                             current() &&
                             room.mode === "auto" &&

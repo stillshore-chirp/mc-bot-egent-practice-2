@@ -483,6 +483,7 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly homeSurface?: number;
   readonly timberWater?: readonly { x: number; y: number; z: number }[];
   readonly escapeGap?: EscapeGap;
   readonly wading?: boolean;
@@ -3452,19 +3453,21 @@ export class MineflayerPlayerBody implements PlayerBody {
                 const oxygen = this.getAuthoritativeOxygen?.();
                 const breathing =
                   oxygen == null
-                    ? active.checks.wading === true &&
-                      bot.blockAt(
+                    ? bot.blockAt(
                         pos.offset(0, entityEyeHeight(bot.entity), 0).floored(),
                         false,
                       )?.name === "air" &&
-                      bot.blockAt(
-                        new Vec3(
-                          Math.floor(pos.x),
-                          Math.floor(start.y) - 1,
-                          Math.floor(pos.z),
-                        ),
-                        false,
-                      )?.boundingBox === "block"
+                      ((active.checks.homeSurface !== undefined &&
+                        pos.y >= active.checks.homeSurface - 1.1) ||
+                        (active.checks.wading === true &&
+                          bot.blockAt(
+                            new Vec3(
+                              Math.floor(pos.x),
+                              Math.floor(start.y) - 1,
+                              Math.floor(pos.z),
+                            ),
+                            false,
+                          )?.boundingBox === "block"))
                     : oxygen >= 10;
                 if (
                   !breathing ||
@@ -3477,7 +3480,15 @@ export class MineflayerPlayerBody implements PlayerBody {
                   await bot.look(Math.atan2(-dx, -dz), 0, true);
                 if (!this.isCurrentTravel(bot, signal, active))
                   throw abortError(signal);
-                bot.setControlState("jump", true);
+                // Walk off the lip. Jumping from a dry shoreline makes the
+                // initial plunge too deep to keep surface control.
+                bot.setControlState(
+                  "jump",
+                  active.checks.homeSurface === undefined ||
+                    (bot.entity as { isInWater?: boolean }).isInWater ===
+                      true ||
+                    pos.y < active.checks.homeSurface - 0.1,
+                );
                 bot.setControlState("forward", distance > 0.25);
                 await waitForPhysicsTick(bot, signal);
               }

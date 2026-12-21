@@ -852,7 +852,7 @@ export function shelterLeg(
 // may share the same doorway. Never excavate a shortcut or cross open water.
 // The body still validates actual movement, including door interactions.
 export function surfaceRoutes(
-  w: World,
+  w: Pick<World, "block">,
   from: Point,
   reject: (p: Point) => boolean,
   limit = 54,

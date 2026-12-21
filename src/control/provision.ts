@@ -1,3 +1,4 @@
+import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
@@ -116,6 +117,7 @@ type Action = (
   bank?: Point;
   probe?: { pick: string; dimension: string };
   shore?: Point;
+  passage?: Passage;
   swim?: Point;
   wading?: boolean;
   guardSwim?: () => boolean;
@@ -218,6 +220,15 @@ export class Provisioner {
   }
   private after = 0;
   private kilnSeen?: { position: Point; dimension: string; until: number };
+  private passage:
+    | undefined
+    | {
+        line: Passage;
+        until: number;
+        dimension: string;
+        last: Point;
+      };
+  private checkCoast = 0;
   private swimming?: { p: Point; dimension: string; until: number };
   private shores: { p: Point; dimension: string; until: number }[] = [];
   private nextShore = 0;
@@ -417,6 +428,45 @@ export class Provisioner {
       y: Math.floor(c.position.y),
       z: Math.floor(c.position.z),
     };
+    const closed = (q: Point) =>
+      reservedSite(s, c.dimension, q) ||
+      unsafe(q) ||
+      nearLoss(s, q, c.dimension);
+    const passage = this.passage;
+    if (passage) {
+      if (
+        passage.dimension === c.dimension &&
+        passage.until > now &&
+        Math.hypot(
+          passage.last.x - c.position.x,
+          passage.last.z - c.position.z,
+        ) < 1.6 &&
+        !s.locks.includes("move_to") &&
+        c.health >= 12 &&
+        (v.self.oxygen == null || v.self.oxygen >= 10) &&
+        (v.self.inWater ||
+          (c.health >= 18 &&
+            c.food >= 16 &&
+            !c.rain &&
+            !w.thunderstorm?.() &&
+            c.tick < 9500))
+      ) {
+        // Between two surface hops the physics tick may briefly pull
+        // the feet below the top liquid cell. Let surfacing take priority.
+        if (v.self.inWater && c.position.y < passage.line.start.y - 1.05)
+          return pause("渡水中に浮上を確認", 200);
+        const step = passageLeg(w, c.position, passage.line, closed);
+        if (
+          step?.op &&
+          allowed(step.op, s, c.dimension) &&
+          !this.failures.has(JSON.stringify(step.op))
+        ) {
+          checks.add("帰路", "対岸と水面を再確認");
+          return step;
+        }
+      }
+      this.passage = undefined;
+    }
     if (
       !v.self.inWater &&
       w.block(feet) === "air" &&
@@ -614,6 +664,17 @@ export class Provisioner {
                 return true;
               },
             };
+          }
+        }
+        if (!shelf) {
+          const diagonal = diagonalExit(w, c.position, blocked);
+          if (
+            diagonal?.op &&
+            allowed(diagonal.op, s, c.dimension) &&
+            !this.failures.has(JSON.stringify(diagonal.op))
+          ) {
+            checks.add("安全", "斜めの岸まで水面と両脇を確認");
+            return diagonal;
           }
         }
         checks.reject("安全", "広い水面に安全な上陸経路なし");
@@ -995,6 +1056,31 @@ export class Provisioner {
       v.perception.nearbyDroppedItems?.entities.flatMap((e) =>
         e.droppedItem?.name.endsWith("_log") ? [e.droppedItem.name] : [],
       ) ?? [];
+    const returnFromCoast = (home: Point) => {
+      if (
+        !overworld ||
+        now < this.checkCoast ||
+        c.rain ||
+        w.thunderstorm?.() ||
+        c.health < 18 ||
+        c.food < 16 ||
+        (v.self.oxygen != null && v.self.oxygen < 10) ||
+        s.locks.includes("move_to") ||
+        !daylight(56) ||
+        range(c.position, home) < 35
+      )
+        return;
+      const step = coastLeg(w, c.position, home, closed);
+      if (eligible(step)) {
+        checks.add(
+          "帰路",
+          step.passage ? "拠点側の上陸地点を確認" : "連続した陸路を確認",
+        );
+        return choose(step, "帰宅");
+      }
+      this.checkCoast = now + 15000;
+      checks.reject("帰路", "安全な迂回路・渡水先なし", this.checkCoast);
+    };
     const trip = this.timberTrip;
     if (
       trip &&
@@ -1017,6 +1103,8 @@ export class Provisioner {
         const back = move(leg, "原木の調達から拠点へ戻る", 2);
         if (eligible(back)) return choose(back, "資材の調達");
       }
+      const coast = returnFromCoast(home);
+      if (coast) return coast;
     }
     const batch = s.smelting;
     if (
@@ -2864,6 +2952,11 @@ export class Provisioner {
         [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
     );
     if (alternative) return alternative;
+    // A restart or interrupted operation may leave no remembered timber trip.
+    if (distantBase && range(c.position, distantBase) > 80) {
+      const coast = returnFromCoast(distantBase);
+      if (coast) return coast;
+    }
     if (fieldWait) checks.reject("食料", fieldWait);
     if (s.smelting) checks.reject("探索", "製錬を優先");
     else if (s.locks.includes("move_to"))
@@ -3097,6 +3190,20 @@ export class Provisioner {
           dimension: fresh.dimension,
           until: Date.now() + 30000,
         };
+    }
+    if (a.passage && op.kind === "move_to") {
+      const fresh = w.context();
+      this.passage =
+        ok &&
+        fresh.dimension === before.dimension &&
+        range(fresh.position, op.position) < 1.6
+          ? {
+              line: a.passage,
+              last: fresh.position,
+              until: Date.now() + 20000,
+              dimension: fresh.dimension,
+            }
+          : undefined;
     }
     if (a.shore && op.kind === "move_to") {
       const after = w.context();

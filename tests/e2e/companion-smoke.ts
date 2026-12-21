@@ -334,6 +334,8 @@ async function runScenario(
         scenario === "bank-open" ||
         scenario === "bank-press" ||
         scenario === "bank-shallow" ||
+        scenario === "bank-diagonal" ||
+        scenario === "bank-home" ||
         scenario === "bank-shelf" ||
         scenario === "potion-exit" ||
         scenario === "bank-shots" ||
@@ -397,6 +399,8 @@ async function executeSmoke(
         "bank-open",
         "bank-press",
         "bank-shallow",
+        "bank-diagonal",
+        "bank-home",
         "bank-shelf",
         "respawn",
         "respawn-mirror",
@@ -798,6 +802,8 @@ async function executeSmoke(
     scenario === "bank-open" ||
     scenario === "bank-press" ||
     scenario === "bank-shallow" ||
+    scenario === "bank-diagonal" ||
+    scenario === "bank-home" ||
     scenario === "bank-shelf" ||
     scenario === "potion-exit" ||
     scenario === "bank-shots" ||
@@ -850,7 +856,12 @@ async function executeSmoke(
         lastErrorCode: null,
       }),
     });
-    room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
+    room.rememberLandmarks({
+      home:
+        scenario === "bank-home"
+          ? { x: 49, y: 71, z: 94 }
+          : { x: 0, y: 70, z: 0 },
+    });
     const runtime = offlineRuntime(body, ownerUsername, store, room);
     try {
       const beginRecording = async () => {
@@ -949,7 +960,9 @@ async function executeSmoke(
         scenario === "bank-open" ||
         scenario === "bank-press" ||
         scenario === "bank-shallow" ||
-        scenario === "bank-shelf"
+        scenario === "bank-shelf" ||
+        scenario === "bank-diagonal" ||
+        scenario === "bank-home"
       ) {
         state.evidence.bank = {
           wetContact: false,
@@ -968,6 +981,8 @@ async function executeSmoke(
           state.evidence.bank,
           scenario === "bank-press" || scenario === "bank-shelf",
           scenario === "bank-shallow" || scenario === "bank-shelf",
+          scenario === "bank-home",
+          scenario === "bank-diagonal",
         );
         return;
       }

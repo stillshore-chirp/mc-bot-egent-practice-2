@@ -132,6 +132,8 @@ export async function openWaterTrial(
   e: BankEvidence,
   pressure = false,
   shallow = false,
+  home = false,
+  diagonal = false,
 ) {
   for (const cmd of [
     "time set 1000",
@@ -151,13 +153,28 @@ export async function openWaterTrial(
     "setblock -19 71 0 oak_fence",
     "scoreboard objectives add lives deathCount",
     "scoreboard players set " + bot + " lives 0",
-    "tp " + bot + " 0.5 70 0.5",
+    ...(diagonal
+      ? [
+          "fill -24 67 -24 24 70 24 water",
+          "fill 7 67 7 24 70 24 stone",
+          "setblock 0 70 21 grass_block",
+          "setblock 0 71 21 torch",
+          "tp " + bot + " 0.5 70 0.5",
+        ]
+      : home
+        ? [
+            "fill -24 67 -24 24 70 24 water",
+            "fill -8 67 -8 1 70 1 stone",
+            "fill 18 67 18 24 70 24 sand",
+            "tp " + bot + " 0.5 71 0.5",
+          ]
+        : ["tp " + bot + " 0.5 70 0.5"]),
   ])
     await expectRconSuccess(r, cmd);
   await delay(350);
-  if (!(await body.observe()).self.inWater)
+  if ((await body.observe()).self.inWater !== !home)
     throw new SmokeError("WORLD_FIXTURE_FAILED");
-  e.wetContact = true;
+  e.wetContact = !home;
   if (pressure) {
     if (shallow) {
       await r.command(
@@ -182,6 +199,7 @@ export async function openWaterTrial(
     await delay(250);
     const v = await body.observe();
     const p = await readServerPosition(r, bot);
+    if (v.self.inWater) e.wetContact = true;
     if (
       pressure &&
       v.self.inWater &&
@@ -202,7 +220,11 @@ export async function openWaterTrial(
     e.minHealth = Math.min(e.minHealth ?? 20, hp);
     if (
       p.y >= 71 &&
-      (p.z < -16 || (!shallow && p.z >= 18)) &&
+      (diagonal
+        ? p.x >= 7 && p.z >= 7
+        : home
+          ? p.x >= 18 && p.z >= 18
+          : p.z < -16 || (!shallow && p.z >= 18)) &&
       v.self.inWater === false
     )
       e.landedMs ??= Date.now() - start;
@@ -223,7 +245,10 @@ export async function openWaterTrial(
       e.attacks = log.filter((h) => h.operation.kind === "attack").length;
       if (
         e.dryAfter &&
-        swims.length >= 3 &&
+        e.wetContact &&
+        swims.length >= (diagonal ? 2 : home ? 4 : 3) &&
+        (!diagonal || swims.some((a) => a.purpose?.includes("斜め"))) &&
+        (!home || swims.every((a) => a.purpose?.includes("拠点側"))) &&
         (pressure
           ? e.hits > 0 &&
             e.minHealth < 20 &&
