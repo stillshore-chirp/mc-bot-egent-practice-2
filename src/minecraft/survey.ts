@@ -1,7 +1,12 @@
 import { visibleTop } from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
-import { timberRadius, timberRoute, treeSoil } from "./timber.js";
+import {
+  timberRadius,
+  timberRoute,
+  treeSoil,
+  type TimberReport,
+} from "./timber.js";
 import { indoors } from "./indoor-doors.js";
 import { findBlocksByName } from "./block-search.js";
 import { networkBlockLight } from "./block-light.js";
@@ -556,8 +561,8 @@ export class Survey {
       count: 12,
     }).map(point);
   }
-  timberRoute(trees: Point[], home?: Point) {
-    return timberRoute(this.current(), trees, home);
+  timberRoute(trees: Point[], home?: Point, report?: TimberReport) {
+    return timberRoute(this.current(), trees, home, report);
   }
   trees(accept?: (p: Point) => boolean) {
     const b = this.current();

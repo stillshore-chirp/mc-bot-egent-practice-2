@@ -15,13 +15,28 @@ export async function timberTrial(
   r: LocalRcon,
   bot: string,
 ) {
-  const filming = process.env.COMPANION_SMOKE_TIMBER_CAPTURE === "1";
+  for (const scene of ["same", "bridge", "detour", "river"] as const)
+    await harvest(s, body, r, bot, scene);
+  return true;
+}
+
+async function harvest(
+  s: Survey,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  scene: "same" | "bridge" | "detour" | "river",
+) {
+  const log = scene === "same" ? "birch_log" : "oak_log";
+  const filming =
+    scene === "same" && process.env.COMPANION_SMOKE_TIMBER_CAPTURE === "1";
   const frames: unknown[] = [];
   const crossing = { wet: false };
   let phase = "approach";
   const sample = () => {
     const { position } = s.context();
-    if (position.z >= -15 || position.y < 69.95) crossing.wet = true;
+    if ((scene === "same" && position.z >= -15) || position.y < 69.95)
+      crossing.wet = true;
     if (filming) frames.push({ phase, view: s.live() });
   };
   const volume = () =>
@@ -35,11 +50,17 @@ export async function timberTrial(
     for (const command of [
       "time set 3000",
       "fill -25 69 -15 -3 69 -13 water",
+      ...(scene === "river" ? ["fill -36 69 -15 0 69 -13 water"] : []),
+      ...(scene === "bridge" ? ["fill -18 69 -15 -18 69 -13 oak_planks"] : []),
+      ...(scene === "detour" ? ["fill -21 69 -15 -21 69 -13 grass_block"] : []),
       "fill -20 74 -12 -16 75 -8 oak_leaves[persistent=true]",
       "fill -18 70 -10 -18 74 -10 oak_log",
       "fill -8 73 -21 -4 75 -17 birch_leaves[persistent=true]",
       "fill -6 70 -19 -6 74 -19 birch_log",
       "setblock -6 75 -19 air",
+      ...(scene === "detour" || scene === "river"
+        ? ["fill -6 70 -19 -6 74 -19 air"]
+        : []),
       "setblock -13 70 -16 poppy",
       "setblock -10 70 -21 dandelion",
       "setblock -8 70 -16 azure_bluet",
@@ -50,7 +71,7 @@ export async function timberTrial(
     await delay(600);
     const before = volume();
     if (
-      s.context().stock.birch_log ||
+      s.context().stock[log] ||
       s.block({ x: -18, y: 70, z: -10 }) !== "oak_log"
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -64,28 +85,66 @@ export async function timberTrial(
         (p) => p.x >= -24 && p.x <= -4 && p.z <= -8 && p.z >= -23,
       );
     const walk = plan();
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log(
+        "timber-case",
+        scene,
+        walk?.op?.kind,
+        walk?.timberWater?.length,
+        walk?.expectedBlock,
+      );
     if (
       walk?.op?.kind !== "move_to" ||
-      walk.expectedBlock !== "birch_log" ||
-      (await body.execute(walk.op)).status !== "successful"
+      walk.expectedBlock !== log ||
+      walk.timberWater === undefined ||
+      (
+        await body.execute(walk.op, undefined, false, {
+          timberWater: walk.timberWater,
+        })
+      ).status !== "successful"
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
-    const cut = plan();
+    let cut = plan();
+    // Adjacent to a trunk the upper log can hide the stump centre.
+    // Only permit one verified, dry repositioning on new approaches.
+    if (
+      scene !== "same" &&
+      cut?.op?.kind === "move_to" &&
+      cut.expectedBlock === log &&
+      cut.op.range < 1 &&
+      cut.timberWater?.length === 0
+    ) {
+      const start = s.context().position;
+      const result = await body.execute(cut.op, undefined, false, {
+        timberWater: [],
+      });
+      const end = s.context().position;
+      if (
+        result.status !== "successful" ||
+        Math.hypot(start.x - end.x, start.z - end.z) < 0.5
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      cut = plan();
+    }
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log("timber-arrival", scene, cut?.op?.kind, crossing.wet);
+    if ((await body.observe()).self.inWater !== false)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
     phase = "dig";
     if (
       cut?.op?.kind !== "dig" ||
-      cut.expectedBlock !== "birch_log" ||
+      cut.expectedBlock !== log ||
       (await body.execute(cut.op)).status !== "successful"
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     phase = "collect";
     await delay(350);
     const after = volume();
-    for (let i = 0; i < 15 && !s.context().stock.birch_log; i++) {
+    for (let i = 0; i < 15 && !s.context().stock[log]; i++) {
       const drop = (
         await body.observe()
       ).perception.nearbyDroppedItems?.entities.find(
-        (d) => d.droppedItem?.name === "birch_log",
+        (d) => d.droppedItem?.name === log,
       );
       if (drop) {
         await body.execute({ kind: "collect_item", entityId: drop.id });
@@ -98,13 +157,17 @@ export async function timberTrial(
     clearInterval(timer);
     await r.command("scoreboard players set #trunks fixture 0");
     await r.command(
-      "execute if block -18 70 -10 oak_log if block -6 70 -19 air run scoreboard players set #trunks fixture 1",
+      scene === "same"
+        ? "execute if block -18 70 -10 oak_log if block -6 70 -19 air run scoreboard players set #trunks fixture 1"
+        : "execute if block -18 70 -10 air if block -6 70 -19 " +
+            (scene === "bridge" ? "birch_log" : "air") +
+            " run scoreboard players set #trunks fixture 1",
     );
     if (
-      crossing.wet ||
-      s.context().stock.birch_log !== 1 ||
+      crossing.wet !== (scene === "river") ||
+      s.context().stock[log] !== 1 ||
       (await readScore(r, "#trunks", "fixture")) !== 1 ||
-      (await readInventoryCount(r, bot, "birch_log", "#logs", "fixture")) !== 1
+      (await readInventoryCount(r, bot, log, "#logs", "fixture")) !== 1
     )
       throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
     if (filming)
@@ -118,7 +181,11 @@ export async function timberTrial(
     clearInterval(timer);
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
-    await r.command("fill -25 69 -15 -3 69 -13 grass_block");
+    await r.command(
+      scene === "river"
+        ? "fill -36 69 -15 0 69 -13 grass_block"
+        : "fill -25 69 -15 -3 69 -13 grass_block",
+    );
     await r.command("fill -20 70 -21 -4 76 -8 air");
     await r.command("kill @e[type=item,x=-24,y=68,z=-22,dx=22,dy=10,dz=15]");
     await delay(600);

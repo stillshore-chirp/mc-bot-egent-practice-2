@@ -93,6 +93,7 @@ def sample(path, start, end, threshold=2):
     total = Counter()
     windows = {}
     failures = returns = 0
+    timber = Counter(dict.fromkeys(("legs", "observed", "wetEnd", "wetSuccess", "missing"), 0))
     invalid = missing = 0
     for at, payload in rows:
         try:
@@ -129,6 +130,18 @@ def sample(path, start, end, threshold=2):
             windows.clear()
             invalid += 1
             continue
+        # Endpoints do not establish whether a route was dry throughout.
+        # Keep missing and cross-life observations out of the denominator.
+        if "原木" in purpose:
+            timber["legs"] += 1
+            if comparable and type(after.get("inWater")) is bool:
+                timber["observed"] += 1
+                if after["inWater"]:
+                    timber["wetEnd"] += 1
+                    if status == "successful":
+                        timber["wetSuccess"] += 1
+            else:
+                timber["missing"] += 1
         if not comparable:
             windows.clear()
         elif status == "successful" and category == "repair_stance":
@@ -187,7 +200,7 @@ def sample(path, start, end, threshold=2):
             g[k + "Median"] = round(statistics.median(values), 2) if values else None
         repeated.append(g)
     repeated.sort(key=lambda g: (-g["misses"], g["first"]))
-    return {"coverage": coverage, "byCategory": by_category, "invalid": invalid, "unmeasuredMisses": missing,
+    return {"timber": dict(timber), "coverage": coverage, "byCategory": by_category, "invalid": invalid, "unmeasuredMisses": missing,
             "outcomes": len(rows), "moves": dict(total), "targets": len(groups),
             "failedFaces": failures, "earlyLipArrivals": returns,
             "repeatCount": len(repeated), "repeated": repeated}
