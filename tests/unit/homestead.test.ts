@@ -1318,6 +1318,13 @@ it("records the actual repair rejection and a later proposal without rerunning s
     }),
   );
   expect(first?.repairs).toBe(2);
+  expect(first?.checks).toContainEqual(
+    expect.objectContaining({
+      area: "修繕",
+      detail: "隣接する支持ブロックなし",
+      blocked: true,
+    }),
+  );
   expect(first?.op).not.toBe("place");
   expect(route).toHaveBeenCalledTimes(calls);
   safe = true;

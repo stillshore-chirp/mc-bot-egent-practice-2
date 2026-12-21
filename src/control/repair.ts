@@ -142,30 +142,36 @@ export function surveyYard(s: RoomState, w: World, c: Context) {
 }
 
 export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
+  return patchBlocker(s, w, c, r) === null;
+}
+
+// Report only the first failed prerequisite, in the same order as placement.
+// A second pass over the world could return a different observation.
+function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
   const p = r.position;
-  if (
-    !overworld(c.dimension) ||
-    r.dimension !== c.dimension ||
-    (!ordinary(r.item) && !boundary(r.item)) ||
-    (boundary(r.item) &&
-      (!ordinary(w.block(offset(p, 0, -1)) ?? "") ||
-        (r.evidence === "yard" && !span(w, p, r.item)))) ||
-    !inBase(s, p) ||
-    reservedSite(s, c.dimension, p) ||
-    !clear(w, p)
-  )
-    return false;
+  if (!overworld(c.dimension) || r.dimension !== c.dimension)
+    return "修繕対象の次元外";
+  if (!ordinary(r.item) && !boundary(r.item)) return "対象外の建材";
+  if (boundary(r.item)) {
+    if (!ordinary(w.block(offset(p, 0, -1)) ?? ""))
+      return "柵・壁の直下に支持ブロックなし";
+    if (r.evidence === "yard" && !span(w, p, r.item))
+      return "柵・壁のつながりを確認できない";
+  }
+  if (!inBase(s, p)) return "拠点から40ブロック・高低差10の範囲外";
+  if (reservedSite(s, c.dimension, p)) return "指定区域または他の作業と重複";
+  if (!clear(w, p)) return "空き区画を確認できない";
   const around = adjacent(p).map((q) => w.block(q));
-  return (
-    !around.some(
-      (n) =>
-        !n ||
-        /^(?:water|lava|fire|soul_fire|powder_snow|cactus|sand|gravel)$/u.test(
-          n,
-        ),
-    ) &&
-    around.some((n) => ordinary(n ?? "")) &&
-    !s.repairs.some(
+  for (const n of around) {
+    if (!n) return "隣接ブロックが未観測";
+    if (
+      /^(?:water|lava|fire|soul_fire|powder_snow|cactus|sand|gravel)$/u.test(n)
+    )
+      return "隣接する危険・落下ブロック ・ " + n;
+  }
+  if (!around.some((n) => ordinary(n ?? ""))) return "隣接する支持ブロックなし";
+  if (
+    s.repairs.some(
       (q) =>
         q.dimension === r.dimension &&
         q.position.x === p.x &&
@@ -173,7 +179,9 @@ export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
         q.position.y < p.y &&
         clear(w, q.position),
     )
-  );
+  )
+    return "同じ列の下段を先に修繕";
+  return null;
 }
 
 const sides = (p: Point) => [
@@ -377,17 +385,14 @@ export function repairStep(
           : "48ブロック超"
         : unsafe(p)
           ? "危険または再試行の制限範囲"
-          : !canPatch(s, w, c, r)
-            ? "設置条件外（支持・保護・周囲）"
-            : !w.safeApproach(p, "supply")
-              ? "接近経路の安全条件外"
-              : null;
+          : (patchBlocker(s, w, c, r) ??
+            (!w.safeApproach(p, "supply") ? "接近経路の安全条件外" : null));
     if (excluded) {
       checks?.reject("修繕", excluded);
       continue;
     }
     if (!free[r.item]) {
-      checks?.reject("修繕", "使用可能な補修材なし");
+      checks?.reject("修繕", "使用可能な補修材なし ・ " + r.item);
       if (local || material) continue;
       const drop = v.perception.nearbyDroppedItems?.entities.find(
         (e) =>
