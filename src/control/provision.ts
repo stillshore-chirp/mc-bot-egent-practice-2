@@ -155,11 +155,15 @@ export class Provisioner {
     at: number,
     checks: DecisionChecks,
     a: Action | undefined,
+    stage: "preview" | "selection",
   ) {
     const threats = v.perception.nearbyHostiles;
     const missing = shortages(c, v);
     return {
       at,
+      stage,
+      // Stable tag for the local replay. No target or operation arguments.
+      shore: !!a?.shore,
       dimension: c.dimension,
       health: c.health,
       food: c.food,
@@ -246,6 +250,7 @@ export class Provisioner {
     v: View,
     stores: Stores,
     unsafe: Unsafe,
+    stage: "preview" | "selection" = "selection",
   ): Action | undefined {
     if (!this.due) return;
     delete this.assessment;
@@ -253,11 +258,11 @@ export class Provisioner {
     const checks = new DecisionChecks();
     const result = this.evaluate(s, w, c, v, stores, unsafe, checks, now);
     // A maintenance preview is a proposal, never an execution result.
-    const row = this.record(c, v, s, now, checks, result);
+    const row = this.record(c, v, s, now, checks, result, stage);
     this.history = [
       row,
       ...this.history
-        .filter((old) => old.dimension === row.dimension && old.at < now)
+        .filter((old) => old.dimension === row.dimension && old.at <= now)
         .slice(0, 5),
     ];
     return result;

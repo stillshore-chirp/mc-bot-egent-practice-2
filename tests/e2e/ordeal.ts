@@ -1053,7 +1053,7 @@ async function kilnTrial(
       await r.command(cmd);
     await delay(1500);
     for (let i = 0; i < 36; i++) {
-      const evaluate = async () =>
+      const evaluate = async (stage: "preview" | "selection") =>
         room.provision(
           await body.observe(),
           (p) =>
@@ -1063,9 +1063,18 @@ async function kilnTrial(
             p.x > -51 ||
             p.z < -39 ||
             p.z > 1,
+          stage,
         );
-      const preview = await evaluate();
-      const step = preview?.shore ? await evaluate() : preview;
+      const preview = await evaluate("preview");
+      const step = preview?.shore ? await evaluate("selection") : preview;
+      if (
+        preview?.shore &&
+        (room.decisions[0]?.stage !== "selection" ||
+          !room.decisions[0]?.shore ||
+          room.decisions[1]?.stage !== "preview" ||
+          !room.decisions[1]?.shore)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
       if (
         preview?.shore &&
         (!step?.shore || JSON.stringify(step.op) !== JSON.stringify(preview.op))

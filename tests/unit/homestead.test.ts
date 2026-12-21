@@ -1713,3 +1713,25 @@ it("harvests only a visible dry sand lip for outstanding glass, and rechecks bef
   );
   expect(guard.mock.calls.flat()).toEqual([true, false, false, false, true]);
 });
+it("retains a preview and a rejected selection in the same millisecond without claiming execution", () => {
+  vi.useFakeTimers();
+  const { open, w, event } = fixture();
+  let safe = true;
+  w.safeApproach = () => safe;
+  const room = open();
+  room.noteBlast(event);
+  expect(room.provision(view, () => false, "preview")?.op?.kind).toBe("place");
+  safe = false;
+  room.provision(view, () => false, "selection");
+  const [selection, preview] = room.decisions;
+  expect(selection?.at).toBe(preview?.at);
+  expect(selection?.stage).toBe("selection");
+  expect(selection?.op).not.toBe("place");
+  expect(preview).toMatchObject({
+    stage: "preview",
+    op: "place",
+    shore: false,
+  });
+  expect(preview).not.toHaveProperty("position");
+  expect(selection).not.toHaveProperty("result");
+});
