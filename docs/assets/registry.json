@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "e8a72ea372172dc768b843971a6769e6fe01620b07da3dee11ef1353cbd12b3e",
-  "reviewedSet": "82d4c7bd8b9e30cf328d2d950f17595a133020239dac5cac928e26244b0fa593",
+  "reviewSha256": "083e9c94cff67af3cd4ce18897b587550bb493a490a02f003a3f160bed75e180",
+  "reviewedSet": "d72408146322d460a2c1eb28f43bec4dabf88ecd9eede3fce3eb7dfd6e5d0063",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -713,7 +713,7 @@
       "evidence": "docs/observation-examples/expedition-sleep.png"
     },
     "tests/e2e/recording.ts": {
-      "sha256": "8a80f22c8c883a59e925246cebc999fee64fdcbf1e9c30e479763344d1dd0b5c",
+      "sha256": "c47496c7968b0b86986f443b4c5f6c27151d59681712b2b10f6d16c0e1048a24",
       "source": "tests/e2e/recording.ts",
       "kind": "procedural",
       "method": "隔離観測・記録とSceneKit描画",
@@ -1173,6 +1173,16 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/decision-monitor.png"
+    },
+    "docs/observation-examples/supply-contact.jpg": {
+      "sha256": "9869f42f9ebb731c2ccf04c9c2f5ea348a484e9e79aa8f97a0a171e24db6b21f",
+      "source": "scripts/render-observation.swift",
+      "kind": "test-capture",
+      "method": "隔離Paperで同じ帰路を撮影。独自の観戦表示から変更前1枚と変更後3枚を縮小して配置。",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/supply-contact.jpg"
     }
   },
   "excludedDependencyAssets": {

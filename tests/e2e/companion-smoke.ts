@@ -318,6 +318,7 @@ async function runScenario(
         scenario === "sheltered-rest" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
+        scenario === "supply-contact" ||
         scenario === "potion-exit" ||
         scenario === "bank-shots" ||
         scenario === "sentry" ||
@@ -384,6 +385,7 @@ async function executeSmoke(
         "sheltered-rest",
         "night-rest",
         "pursuit-home",
+        "supply-contact",
         "potion-exit",
         "bank-shots",
         "sentry",
@@ -769,6 +771,7 @@ async function executeSmoke(
     scenario === "homestead" ||
     scenario === "dawn-rest" ||
     scenario === "pursuit-home" ||
+    scenario === "supply-contact" ||
     scenario === "potion-exit" ||
     scenario === "bank-shots" ||
     scenario === "safe-meal" ||
@@ -867,7 +870,7 @@ async function executeSmoke(
         );
         return;
       }
-      if (scenario === "pursuit-home") {
+      if (scenario === "pursuit-home" || scenario === "supply-contact") {
         state.evidence.pursuit = {
           enemyAdvanced: false,
           escapeMoves: 0,
@@ -887,6 +890,7 @@ async function executeSmoke(
           runtime,
           state.evidence.pursuit,
           beginRecording,
+          scenario === "supply-contact",
         );
         return;
       }

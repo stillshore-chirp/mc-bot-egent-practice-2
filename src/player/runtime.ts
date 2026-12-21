@@ -119,6 +119,7 @@ const waterRecoveryPlanPurpose =
   "Rise toward the surface after damage with low oxygen.";
 
 interface PendingWake {
+  readonly travelThreat?: number;
   readonly reason: string;
   readonly mode?:
     "follow_owner" | "damage_reflex" | "equipment_upkeep" | undefined;
@@ -1717,6 +1718,7 @@ export class CompanionRuntime {
     v: PlayerBodyObservation,
     generation: number,
     hurt: boolean,
+    travelThreat?: number,
   ) {
     if (
       !this.#body.worksite ||
@@ -1787,7 +1789,13 @@ export class CompanionRuntime {
     } else if (now >= this.#potionRetreatUntil && !this.#potionContact?.()) {
       this.#potionContact = undefined;
     }
+    // A navigation interrupt is not damage. Reacquire the same visible
+    // contact before committing to an escape, even when still at full health.
+    const intercepted =
+      travelThreat !== undefined &&
+      mobs.some((m) => m.id === travelThreat && m.distance <= 10);
     const crisis =
+      intercepted ||
       ((s.food ?? 20) < 20 &&
         !!this.#room &&
         !!mealThreat(mobs) &&
@@ -1831,7 +1839,8 @@ export class CompanionRuntime {
     // The first turn must clear the spawn enclosure. Once outside, do
     // not spend the entire spawn grace period running away from home.
     const home =
-      chase && ["overworld", "minecraft:overworld"].includes(v.dimension)
+      (intercepted || chase) &&
+      ["overworld", "minecraft:overworld"].includes(v.dimension)
         ? this.#room?.landmarks?.home
         : undefined;
     const clearOfSpawn =
@@ -1994,6 +2003,7 @@ export class CompanionRuntime {
           observation,
           generation,
           wake.mode === "damage_reflex",
+          wake.travelThreat,
         ))
       )
         return;
@@ -2185,7 +2195,28 @@ export class CompanionRuntime {
               purpose,
               latest,
               (!job || job.intent.kind === "patrol") && op.kind === "move_to"
-                ? { ...checks, stopOnStall: true }
+                ? {
+                    ...checks,
+                    stopOnStall: true,
+                    ...(!job?.urgent && this.#body.worksite && unarmed(latest)
+                      ? {
+                          onTravelThreat: (entityId: number) => {
+                            if (
+                              current() &&
+                              room.mode === "auto" &&
+                              !this.#pendingWake &&
+                              !this.#damageReflexPending &&
+                              this.#activeBody &&
+                              sameOperation(this.#activeBody.operation, op)
+                            )
+                              this.#fireWake({
+                                reason: "Reassess contact on supply route",
+                                travelThreat: entityId,
+                              });
+                          },
+                        }
+                      : {}),
+                  }
                 : checks,
               origin,
             );
