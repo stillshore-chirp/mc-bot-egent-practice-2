@@ -3514,3 +3514,58 @@ it("follows only connected, illuminated stone descents without using a hidden re
   torches = false;
   expect(next()?.survey.y).not.toBe(58);
 });
+it("climbs a lit return leg after restart and never records it as a survey or a completed return", () => {
+  const { world } = setup();
+  const low = { x: 58, y: 54, z: 0 };
+  const history = [low];
+  let gap = false,
+    exposed = false,
+    dark = false;
+  const w = {
+    ...world,
+    blockLight: () => (dark ? 0 : 6),
+    block: (p: Point) =>
+      p.z !== 0 || (gap && p.x === 55)
+        ? "air"
+        : p.y === 69 - Math.min(16, Math.max(0, p.x - 42))
+          ? "stone"
+          : "air",
+    safeApproach: (p: Point) => p.x !== 0 && !(exposed && p.x === 54),
+  };
+  const trip = new Prospect();
+  const next = () =>
+    trip.plan(
+      w,
+      { ...world.context(), position: low },
+      origin,
+      () => false,
+      history,
+    );
+  gap = true;
+  expect(next()).toBeUndefined();
+  gap = false;
+  dark = true;
+  expect(next()).toBeUndefined();
+  dark = false;
+  exposed = true;
+  expect(next()).toBeUndefined();
+  exposed = false;
+  const leg = next();
+  if (!leg?.via) throw Error();
+  expect(leg.returning).toBe(true);
+  expect(leg.survey.y).toBeGreaterThan(60);
+  expect(leg.phase).not.toContain("拠点に戻る");
+  trip.recordResult(leg, true, history);
+  expect(history).toEqual([low]);
+  const home = trip.plan(
+    { ...w, safeApproach: () => true },
+    { ...world.context(), position: leg.survey },
+    origin,
+    () => false,
+    history,
+  );
+  expect(home).toMatchObject({ returning: true, survey: origin });
+  if (!home) throw Error();
+  trip.recordResult(home, true, history);
+  expect(history).toEqual([low]);
+});

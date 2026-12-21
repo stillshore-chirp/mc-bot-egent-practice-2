@@ -9,6 +9,7 @@ const distance = (a: Point, b: Point) =>
 export interface Walk extends Step {
   survey: Point;
   returning: boolean;
+  via?: true;
 }
 export class Prospect {
   private home: Point | undefined;
@@ -18,6 +19,7 @@ export class Prospect {
   private next = 0;
   private turn = 0;
   private nextDescent = 0;
+  private homebound = false;
   plan(
     w: World,
     c: Context,
@@ -44,6 +46,7 @@ export class Prospect {
       this.misses = 0;
       this.next = 0;
       this.nextDescent = 0;
+      this.homebound = false;
     }
     const home = this.home ?? store;
     if (!home) {
@@ -90,6 +93,36 @@ export class Prospect {
       survey: p,
       returning,
     });
+    const deep = home.y - c.position.y >= 8;
+    const back = () => {
+      const remaining = distance(c.position, home);
+      if (remaining <= 5 || reject(home)) return;
+      if (deep && remaining > 32) {
+        const via = climbBack(w, c.position, home, reject);
+        if (via) {
+          checks?.add("探索", "照明と上りの足場を確認・地上へ戻る");
+          return {
+            ...plan(via, true),
+            ...move(via, "資材探索の帰路・階段を上る", 1.5),
+            via: true as const,
+          };
+        }
+        checks?.reject("探索", "帰路の中継地点なし");
+      }
+      if (w.safeApproach?.(home, "supply")) return plan(home, true);
+      checks?.reject("探索", "拠点までの直接移動は危険");
+    };
+    // A restart drops the in-memory leg count. Recover a confirmed
+    // underground stop only in the immediate vicinity of the last arrival.
+    const last = recent.at(-1);
+    if (
+      this.homebound ||
+      (deep && !this.attempts.length && last && distance(c.position, last) < 3)
+    ) {
+      if (distance(c.position, home) > 5) return back();
+      this.pause();
+      return;
+    }
     if (this.attempts.length < (c.rain ? 1 : 3) && c.food >= 14) {
       // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
@@ -148,14 +181,7 @@ export class Prospect {
           this.nextDescent,
         );
       }
-      // From below the surface another radial probe can aim through a
-      // ceiling. Leave via the known approach before resuming surface work.
-      if (
-        home.y - c.position.y >= 8 &&
-        !reject(home) &&
-        w.safeApproach(home, "supply")
-      )
-        return plan(home, true);
+      if (deep) return back();
       if (depleted && w.visibleFloor) {
         const bench = rockBench(w, c.position, home, avoided, reachable);
         if (bench) {
@@ -278,16 +304,12 @@ export class Prospect {
           ? "満腹度14未満で遠征保留"
           : "今回の訪問上限",
     );
-    if (
-      this.attempts.length &&
-      distance(c.position, home) > 5 &&
-      !reject(home) &&
-      w.safeApproach(home, "supply")
-    )
-      return plan(home, true);
-    if (distance(c.position, home) <= 5 && this.attempts.length) this.pause();
+    if (!this.attempts.length) return;
+    if (distance(c.position, home) > 5) return back();
+    this.pause();
   }
   private pause() {
+    this.homebound = false;
     const empty = this.misses > 0 && this.misses === this.attempts.length;
     this.attempts = [];
     this.misses = 0;
@@ -296,6 +318,11 @@ export class Prospect {
   }
   recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
     if (a.returning) {
+      if (a.via || !arrived) {
+        this.homebound = true;
+        if (!arrived) this.next = Date.now() + 15000;
+        return;
+      }
       this.pause();
       return;
     }
@@ -643,4 +670,48 @@ function markedDescent(
       String(visited),
     true,
   );
+}
+
+// Retrace connected walkable ground out of a deep survey. The home
+// landmark can be a chest, so require progress toward it, not a stand on it.
+function climbBack(
+  w: World,
+  from: Point,
+  home: Point,
+  reject: (p: Point) => boolean,
+) {
+  if (!w.blockLight || !w.safeApproach) return;
+  const prev = new Map<Point, Point>(),
+    candidates: Point[] = [];
+  const left = distance(from, home);
+  surfaceRoutes(
+    w,
+    from,
+    (p) => reject(p) || distance(p, home) > left + 4,
+    28,
+    (p, parent) => {
+      prev.set(p, parent);
+      if (
+        p.y >= from.y + 3 &&
+        distance(p, home) < left - 8 &&
+        !w.block(p)?.endsWith("_door")
+      )
+        candidates.push(p);
+    },
+    (n) => n.endsWith("_stairs") || n === "tuff",
+  )();
+  candidates.sort((a, b) => distance(a, home) - distance(b, home));
+  for (const target of candidates.slice(0, 16)) {
+    if (!w.safeApproach(target, "supply")) continue;
+    let p: Point | undefined = target;
+    while (p && prev.has(p)) {
+      if (
+        (p.y < home.y - 8 && (w.blockLight(p) ?? 0) < 2) ||
+        !w.safeApproach(p, "supply")
+      )
+        break;
+      p = prev.get(p);
+    }
+    if (p && !prev.has(p)) return target;
+  }
 }
