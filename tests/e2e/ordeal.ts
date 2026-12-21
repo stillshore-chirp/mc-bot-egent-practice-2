@@ -1,3 +1,4 @@
+import type { RepairWork } from "../../src/control/repair.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial } from "./timber-trial.js";
@@ -18,6 +19,7 @@ import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
+  lowerRepair: boolean;
   rockSurvey: boolean;
   rainyRepair: boolean;
   repairEscape: boolean;
@@ -832,6 +834,130 @@ async function rockTrial(
   }
 }
 
+// Two remembered repairs, one directly under an intact walking surface.
+// Movement to its X/Z is possible but there is no way down. The controller
+// must leave that entry pending and actually fill the other opening.
+async function lowerTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: -18, y: 70, z: -19 };
+  const pit = { x: -10, y: 65, z: -19 };
+  const open = { x: -3, y: 69, z: -19 };
+  const repairs = [pit, open].map((position) => ({
+    position,
+    item: "dirt",
+    dimension: "overworld",
+    at: Date.now(),
+    evidence: "yard",
+  }));
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
+  const room = makeRoom(client, store);
+  try {
+    for (const command of [
+      "time set 3000",
+      "fill -11 66 -19 -11 68 -19 air",
+      "setblock -10 65 -19 air",
+      "setblock -3 69 -19 air",
+      "give " + bot + " dirt 2",
+      "tp " + bot + " -17.5 70 -18.5",
+    ])
+      await r.command(command);
+    await delay(700);
+    const w = client.survey;
+    if (
+      w.block(pit) !== "air" ||
+      w.block(open) !== "air" ||
+      w.block({ x: -11, y: 69, z: -19 }) !== "grass_block" ||
+      !w.safeApproach(pit, "supply")
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const pending = () => roomSchema.parse(store.readRoom()).repairs;
+    const id = (
+      row: Pick<RepairWork["repair"], "dimension" | "item" | "position">,
+    ) =>
+      JSON.stringify([
+        row.dimension,
+        row.item,
+        row.position.x,
+        row.position.y,
+        row.position.z,
+      ]);
+    const initial = repairs.map(id);
+    let before: string[] = [];
+    for (const kind of ["move_to", "place"]) {
+      const step = room.provision(await body.observe(), () => false);
+      if (
+        !step ||
+        !("repair" in step) ||
+        id((step as RepairWork).repair) !== initial[1] ||
+        step.op?.kind !== kind
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      if (kind === "move_to") {
+        before = pending().map(id);
+        if (
+          !initial.every(
+            (site) => before.filter((q) => q === site).length === 1,
+          )
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+      }
+      checkpoint(kind === "move_to" ? "lower-walk" : "lower-place");
+      await room.supply(
+        step,
+        async (op) => {
+          if (op.kind === "place") {
+            await body.execute({
+              kind: "look",
+              target: { x: open.x + 0.5, y: open.y, z: open.z + 0.5 },
+            });
+          }
+          if ((await body.execute(op)).status !== "successful")
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(350);
+    }
+    checkpoint("lower-readback");
+    const left = pending().map(id).sort();
+    await r.command("scoreboard players set #lower fixture 0");
+    await r.command(
+      "execute if block -10 65 -19 air if block -11 69 -19 grass_block if block -3 69 -19 dirt run scoreboard players set #lower fixture 1",
+    );
+    if ((await readScore(r, "#lower", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("lower-memory");
+    const expected = before.filter((site) => site !== initial[1]).sort();
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log(
+        "lower repairs",
+        before.length,
+        left.length,
+        expected.filter((q) => !left.includes(q)).length,
+        left.filter((q) => !expected.includes(q)).length,
+      );
+    if (JSON.stringify(left) !== JSON.stringify(expected))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return true;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -11 66 -19 -11 67 -19 stone");
+    await r.command("setblock -11 68 -19 dirt");
+    await r.command("setblock -10 65 -19 stone");
+    await r.command("setblock -3 69 -19 grass_block");
+    await delay(500);
+  }
+}
+
 export async function verifyOrdeal(
   client: MineflayerClient,
   body: PlayerBody,
@@ -842,6 +968,10 @@ export async function verifyOrdeal(
   create: Create,
   publish: (s: OrdealResult) => void,
 ) {
+  checkpoint("lowerRepair");
+  const lowerRepair = await withFixedGround(r, () =>
+    lowerTrial(client, body, r, bot, owner),
+  );
   checkpoint("rockSurvey");
   const rockSurvey = await rockTrial(client, body, r, bot);
   checkpoint("dryTimber");
@@ -883,6 +1013,7 @@ export async function verifyOrdeal(
   const runtime = create(body, owner, store, room);
   checkpoint("homestead");
   const stats: OrdealResult = {
+    lowerRepair,
     rockSurvey,
     rainyRepair,
     stumpPickup,

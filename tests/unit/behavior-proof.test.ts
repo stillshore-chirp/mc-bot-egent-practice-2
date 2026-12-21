@@ -13,6 +13,7 @@ it("requires actual server readback for this behavior implementation", () => {
   verifyProof(data, current);
   expect(() => verifyProof(data, "other")).toThrow();
   for (const edit of [
+    { lowerRepair: false },
     { rockSurvey: false },
     { rainyRepair: false },
     { repairEscape: false },
