@@ -440,6 +440,14 @@ export const reason = z.enum([
 ]);
 export const subject = z.enum([
   ...benchmarks,
+  "ordeal-kiln",
+  "ordeal-lower",
+  "ordeal-rock",
+  "ordeal-timber",
+  "ordeal-repairs",
+  "ordeal-storage",
+  "ordeal-escape",
+
   ...scenarios,
   ...modes,
   ...playerOperationNames,
