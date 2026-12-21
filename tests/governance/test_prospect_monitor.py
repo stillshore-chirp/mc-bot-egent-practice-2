@@ -77,3 +77,21 @@ class ProspectMonitorTest(unittest.TestCase):
             fixture(path, range(18), [self.anchor, row])
             with self.assertRaises(ValueError):
                 m.compare(self.a, path)
+
+    def test_gallery_round_trip_needs_a_climb_and_continuous_evidence(self):
+        for i, interruption in enumerate(([], [dict(operation=dict(kind="look"), bodyEvidence=dict(sameLife=False))],
+                                         [walk(5, label=m.HOME)])):
+            stop = walk(24, label=m.SURVEYS[1] + "・" + m.GALLERY)
+            up = walk(15, label=m.CLIMB)
+            home = walk(0, label=m.HOME)
+            for row, height in ((up, 73), (home, 84)):
+                row["operation"]["position"]["y"] = height
+                row["bodyEvidence"]["after"]["position"]["y"] = height
+            path = self.b.with_suffix(f".trip{i}")
+            fixture(path, [*range(1, 18), 24], [self.anchor, stop, *interruption, up, home])
+            report = m.compare(self.a, path)
+            self.assertTrue(report["matched"])
+            self.assertEqual(report["galleryArrivals"], 1)
+            self.assertEqual(report.get("galleryAscents", 0), int(not interruption))
+            self.assertEqual(report.get("galleryReturns", 0), int(not interruption))
+            self.assertNotRegex(json.dumps(report), "12345|private|hidden")
