@@ -268,3 +268,9 @@ def test_acceptance_script_selects_governance() -> None:
 ])
 def test_research_publication_selects_offline_verification(path):
     assert MODULE.classify_paths([path])["product"] is True
+
+
+def test_monitor_selects_its_python_checks() -> None:
+    result = MODULE.classify_paths(["scripts/movement_monitor.py"])
+    assert result["classification_ok"] and result["governance"]
+    assert not result["product"]
