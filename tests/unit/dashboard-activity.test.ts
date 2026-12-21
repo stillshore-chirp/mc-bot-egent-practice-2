@@ -576,3 +576,34 @@ it("distinguishes current local blockers from the inference timer, even in repla
     upkeep.reason,
   );
 });
+
+it("shows the last local decision through its own budget wait and expires it on replay boundaries", () => {
+  const upkeep = {
+    at: at - 91000,
+    reason: "畑までの安全な経路を再確認",
+    needs: ["食料"],
+  };
+  const state = {
+    ...idleFrame,
+    upkeep,
+    nextWakeAt: new Date(at + 89000).toISOString(),
+  };
+  for (const replay of [true, false]) {
+    const { a, g } = frame(state, [], replay);
+    expect(a.phase).toBe(upkeep.reason);
+    expect(a.target).toContain("前回の判断");
+    expect(a.intention).toContain("1分29秒");
+    expect(g.live).toBe(false);
+  }
+  for (const change of [
+    { stopped: true },
+    { mode: "manual" },
+    { currentOperation },
+    { interrupting: true },
+    { wakeReason: "other" },
+    { nextWakeAt: new Date(at).toISOString() },
+    { lastOutcome: { observedAt: new Date(at - 1000).toISOString() } },
+  ])
+    expect(frame({ ...state, ...change }, []).a.phase).not.toBe(upkeep.reason);
+  expect(frame(idleFrame, []).a.phase).toBe("自律判断の利用枠を再確認");
+});

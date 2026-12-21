@@ -244,7 +244,13 @@ function activityAt(s, at, speed, results, position) {
   const previousWork = idle && !s.goal && !prior && s.work?.status === "blocked" ? s.work : null;
   const resting = idle && !paused && !s.goal && !prior && !previousWork && !s.expedition &&
     (!s.mode || s.mode === "auto");
-  const upkeep = resting && s.upkeep && s.upkeep.at <= at && at - s.upkeep.at < 15000 &&
+  const wake = Date.parse(s.nextWakeAt);
+  const check = resting && wake > at ? nextCheck(s.wakeReason) : "";
+  // A budget timer and the local world checks are independent. Only
+  // retain a prior assessment from this wait, using the sample's clock.
+  const budgetWait = !!check && s.wakeReason === "autonomous budget check";
+  const upkeep = resting && !s.interrupting && s.upkeep && s.upkeep.at <= at &&
+    (at - s.upkeep.at < 15000 || (budgetWait && wake - s.upkeep.at <= 181000)) &&
     (!s.lastOutcome || !(Date.parse(s.lastOutcome.observedAt) > s.upkeep.at)) ? s.upkeep : null;
   const history = resting ? recentActivity(results) : [];
   const latest = history.at(-1);
@@ -259,6 +265,7 @@ function activityAt(s, at, speed, results, position) {
     prior?.title ||
     (previousWork && s.workGoal?.title) ||
     latest?.task?.title ||
+    (upkeep && "生活物資と拠点の管理") ||
     "未設定";
   const phase =
     job?.phase ||
@@ -270,6 +277,8 @@ function activityAt(s, at, speed, results, position) {
     previousWork?.phase ||
     latest?.task?.phase ||
     (latest && actName(latest)) ||
+    upkeep?.reason ||
+    check ||
     (paused ? "停止中" : s.thinking ? "次の行動を判断中" : "次の行動は未決定");
   const blocked = previousWork?.status === "blocked";
   const reason = {
@@ -306,8 +315,6 @@ function activityAt(s, at, speed, results, position) {
                   : "待機中";
   const since = Date.parse(op?.startedAt);
   const elapsed = Number.isFinite(since) ? actDuration(at - since) + " 経過" : "";
-  const wake = Date.parse(s.nextWakeAt);
-  const check = resting && wake > at ? nextCheck(s.wakeReason) : "";
   const dest = running?.kind === "move_to" && running.position;
   const target =
     [
@@ -332,7 +339,7 @@ function activityAt(s, at, speed, results, position) {
             ? "前の作業を保留中"
             : prior?.status === "waiting"
               ? prior.phase
-              : upkeep ? upkeep.reason
+              : upkeep ? (at - upkeep.at < 15000 ? "" : "前回の判断 ・ ") + upkeep.reason
               : wake > at
                 ? check ? actDuration(wake - at) + "後に" + check : "次の確認まで " + actDuration(wake - at)
                 : "実行中の操作なし");
@@ -365,7 +372,7 @@ function activityAt(s, at, speed, results, position) {
               ? "回答待ち"
               : prior?.status === "queued"
                 ? "開始条件待ち"
-                : upkeep ? "生活作業を再判定" + (check ? " ・ " + actDuration(wake-at) + "後に" + (s.wakeReason === "autonomous budget check" ? "自律判断枠を確認" : check) : "")
+                : upkeep ? (check ? actDuration(wake-at) + "後に" + check : "周囲と持ち物を再確認")
                 : check ? "再確認後に判断" : "未決定";
   const route = [];
   const pastResults = !op && !next.length && results.length > 0;
@@ -379,7 +386,7 @@ function activityAt(s, at, speed, results, position) {
   if (!route.length) {
     for (const r of results.slice(-3))
       route.push([actName(r) + "・" + outcomeLabels[r.status], ""]);
-    if (!route.length) route.push([paused ? "停止中" : "操作計画なし", ""]);
+    if (!route.length) route.push([paused ? "停止中" : upkeep ? "状況を再確認" : "操作計画なし", ""]);
   }
   const mission = job || prior;
   const field = work || previousWork;
@@ -446,13 +453,13 @@ function activityAt(s, at, speed, results, position) {
         : prior?.status === "waiting" ? "回答待ちの目標"
         : prior || previousWork
           ? "前の作業"
-          : "最終目標",
+          : upkeep ? "確認対象" : "最終目標",
     phaseLabel:
       latest ? "直近の手順" : blocked && s.workGoal?.successCondition
         ? "達成条件"
         : prior || previousWork
           ? "作業の状態"
-          : "目先の目標",
+          : upkeep ? "直近の判断" : check ? "次の確認" : "目先の目標",
   };
 }
 `;
