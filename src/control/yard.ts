@@ -229,27 +229,6 @@ export function soilBanks(
   return choices.sort((a, b) => distance(a, from) - distance(b, from));
 }
 
-// Skim a single exposed edge. Reject even diagonal gaps below it, nearby
-// water, unknown terrain, stacked sand and structures. Reuse on dispatch.
-export function drySandEdge(
-  w: World,
-  from: Point,
-  p: Point,
-  blocked: (q: Point) => boolean,
-  onVisible?: () => void,
-) {
-  if (
-    w.block(p) !== "sand" ||
-    w.block(offset(p)) !== "air" ||
-    (Math.floor(from.x) === p.x && Math.floor(from.z) === p.z) ||
-    !w.visibleFloor?.(offset(p), true)
-  )
-    return false;
-  onVisible?.();
-  if (!w.safeApproach?.(p, "supply")) return false;
-  return supportedLip(w, p, blocked);
-}
-
 // Geometry for ranking walking positions. This cannot authorize a dig:
 // drySandEdge also requires a fresh unobstructed view and safe approach.
 export function supportedLip(
@@ -299,6 +278,27 @@ export function supportedLip(
       if (Math.abs(i) + Math.abs(j) === 1 && n === "air") step = true;
     }
   return step;
+}
+
+// Skim a single exposed edge. Reject even diagonal gaps below it, nearby
+// water, unknown terrain, stacked sand and structures. Reuse on dispatch.
+export function drySandEdge(
+  w: World,
+  from: Point,
+  p: Point,
+  blocked: (q: Point) => boolean,
+  onVisible?: () => void,
+) {
+  if (
+    w.block(p) !== "sand" ||
+    w.block(offset(p)) !== "air" ||
+    (Math.floor(from.x) === p.x && Math.floor(from.z) === p.z) ||
+    !w.visibleFloor?.(offset(p), true)
+  )
+    return false;
+  onVisible?.();
+  if (!w.safeApproach?.(p, "supply")) return false;
+  return supportedLip(w, p, blocked);
 }
 
 export function sandEdges(
