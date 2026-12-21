@@ -40,6 +40,24 @@ class MovementMonitorTest(unittest.TestCase):
                         (kind, m.iso(self.start+dt.timedelta(seconds=t)), json.dumps(body)))
         self.db.commit()
 
+    def test_timber_observations_do_not_infer_a_dry_route_from_success(self):
+        for status, wet, life in [("successful", True, True), ("failed", True, True),
+                                  ("successful", False, True), ("successful", None, True),
+                                  ("successful", True, False)]:
+            self.add(status, life=life)
+            row = self.db.execute("SELECT max(journal_id) FROM companion_journal").fetchone()[0]
+            raw = self.db.execute("SELECT payload_json FROM companion_journal WHERE journal_id=?", (row,)).fetchone()
+            event = json.loads(raw[0])
+            event["purpose"] = "原木の調達・test-only-private"
+            event["bodyEvidence"]["after"]["inWater"] = wet
+            self.db.execute("UPDATE companion_journal SET payload_json=? WHERE journal_id=?", (json.dumps(event), row))
+            self.db.commit()
+        self.add("successful")
+        report = m.sample(self.path, self.start, self.end)
+        self.assertEqual(report["timber"], {"legs": 5, "observed": 3, "wetEnd": 2,
+                                            "wetSuccess": 1, "missing": 2})
+        self.assertNotIn("test-only-private", json.dumps(report))
+
     def test_mixed_runs(self):
         self.add("failed", t=0)
         self.add("successful")
