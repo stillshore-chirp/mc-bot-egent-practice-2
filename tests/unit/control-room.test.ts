@@ -3074,3 +3074,24 @@ it.each([
     expect(agent.consult).not.toHaveBeenCalled();
   },
 );
+
+it("keeps the actual range of a ray across level ground and checks the first hit", () => {
+  const p = new Vec3(18, 69, 0);
+  let first = p;
+  const ray = vi.fn((_origin: Vec3, _direction: Vec3, distance: number) =>
+    distance >= 18 ? { position: first } : null,
+  );
+  const bot = {
+    entity: { position: new Vec3(0.5, 70, 0.5), eyeHeight: 1.62 },
+    blockAt: () => ({ position: p, boundingBox: "block" }),
+    canSeeBlock: () => false,
+    world: { raycast: ray },
+  } as unknown as Bot;
+  const w = new Survey(() => bot, "test");
+  const feet = p.offset(0, 1, 0);
+  expect(w.visibleFloor(feet)).toBe(false);
+  expect(w.visibleFloor(feet, true)).toBe(true);
+  expect(ray.mock.calls[0]?.[1].norm()).toBeCloseTo(1);
+  first = new Vec3(9, 70, 0);
+  expect(w.visibleFloor(feet, true)).toBe(false);
+});

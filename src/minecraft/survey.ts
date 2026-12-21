@@ -1,3 +1,7 @@
+import {
+  entityEyeHeight,
+  raycastHitPosition,
+} from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import { timberRadius, timberRoute, treeSoil } from "./timber.js";
@@ -283,10 +287,19 @@ export class Survey {
       p,
     );
   }
-  visibleFloor(p: Point) {
+  visibleFloor(p: Point, surface = false) {
     const bot = this.current();
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
-    return !!floor && floor.boundingBox === "block" && bot.canSeeBlock(floor);
+    if (floor?.boundingBox !== "block") return false;
+    if (!surface) return bot.canSeeBlock(floor);
+    // A ray to the centre of a distant flush block enters the neighbouring
+    // floor first. Aim at the top, and require this exact block as first hit.
+    const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
+    if (eye.y <= p.y) return false;
+    const ray = floor.position.offset(0.5, 0.999, 0.5).minus(eye);
+    const length = ray.norm();
+    const hit = bot.world.raycast(eye, ray.scaled(1 / length), length + 0.01);
+    return raycastHitPosition(hit)?.equals(floor.position) === true;
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
   safeApproach(p: Point, purpose: "travel" | "rest" | "supply" = "travel") {
@@ -493,7 +506,10 @@ export class Survey {
       matchesName: (n) => n === "iron_ore" || n === "deepslate_iron_ore",
       maxDistance: 24,
       count: 64,
-      matchesBlock: (block) => b.canSeeBlock(block),
+      matchesBlock: (block) =>
+        b.canSeeBlock(block) ||
+        (isAir(b.blockAt(block.position.offset(0, 1, 0), false)?.name ?? "") &&
+          this.visibleFloor(block.position.offset(0, 1, 0), true)),
     }).slice(0, 12);
     return [...furnaces, ...ores].map(point);
   }
