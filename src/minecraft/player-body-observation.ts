@@ -700,6 +700,46 @@ function unoccludedToEntity(bot: Bot, entity: Entity): boolean {
   return blocker === null;
 }
 
+// Travel needs a much shorter sampling interval than a general observation.
+// Use the actual direction through bends. Exclude contacts behind solid cover
+// with the same line-of-sight check as nearbyHostiles.
+export function travelThreat(
+  bot: Bot,
+  goal: { x: number; z: number },
+): number | undefined {
+  const { position: p, velocity: v } = bot.entity;
+  const moving = Math.hypot(v.x, v.z) > 0.03;
+  const dx = moving ? v.x : goal.x - p.x,
+    dz = moving ? v.z : goal.z - p.z;
+  const length = Math.hypot(dx, dz);
+  if (!length) return;
+  for (const entity of Object.values(bot.entities)) {
+    const x = entity.position.x - p.x,
+      z = entity.position.z - p.z;
+    const squared = x * x + z * z;
+    if (
+      squared > 81 ||
+      Math.abs(entity.position.y - p.y) > 2 ||
+      entity.id === bot.entity.id ||
+      entity.username !== undefined ||
+      entity.type === "player" ||
+      entity.health === 0
+    )
+      continue;
+    const along = (x * dx + z * dz) / length;
+    if (
+      squared > 12.25 &&
+      (along <= 0 || Math.abs(x * dz - z * dx) > 3.5 * length)
+    )
+      continue;
+    if (
+      isHostileEntity(entityName(entity), entity.type, bot.registry) &&
+      unoccludedToEntity(bot, entity)
+    )
+      return entity.id;
+  }
+}
+
 function itemStack(
   item: Item | null | undefined,
   slot: number,

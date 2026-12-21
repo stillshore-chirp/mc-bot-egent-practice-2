@@ -28,6 +28,7 @@ import {
   entityEyeHeight,
   raycastHitPosition,
   observePlayerBody,
+  travelThreat,
   playerBodyLookSweepDirectionCount,
   playerBodyLookSweepSchema,
   summarizeLookSweepView,
@@ -487,6 +488,7 @@ export interface FieldActionChecks {
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly stopOnStall?: boolean;
+  readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
   readonly closeInspection?: { readonly id: number; readonly type: string };
@@ -3195,7 +3197,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     active.controller.abort(new Error(message));
   }
 
-  private isCurrentMoveRelativeInputCurrent(
+  private isCurrentTravel(
     bot: Bot,
     signal: AbortSignal,
     active: ActiveOperation,
@@ -3231,7 +3233,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     signal: AbortSignal,
     active: ActiveOperation,
   ): Promise<void> {
-    if (!this.isCurrentMoveRelativeInputCurrent(bot, signal, active)) return;
+    if (!this.isCurrentTravel(bot, signal, active)) return;
     const controls = controlsTowardHorizontalTarget(bot, target);
     if (controls.length === 0) return;
     try {
@@ -3239,7 +3241,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     } catch {
       return;
     }
-    if (!this.isCurrentMoveRelativeInputCurrent(bot, signal, active)) return;
+    if (!this.isCurrentTravel(bot, signal, active)) return;
 
     const waitController = new AbortController();
     const abortWait = (): void => waitController.abort(signal.reason);
@@ -3264,8 +3266,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       for (const control of horizontalMovementControls)
         bot.setControlState(control, false);
       for (const control of controls) {
-        if (!this.isCurrentMoveRelativeInputCurrent(bot, signal, active))
-          return;
+        if (!this.isCurrentTravel(bot, signal, active)) return;
         bot.setControlState(control, true);
         attempted = true;
         if (active.operation.kind === "move_relative")
@@ -3328,7 +3329,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         );
         if (operation.kind === "move_relative") {
           await this.tryMoveRelativeLeadInput(bot, target, signal, active);
-          if (!this.isCurrentMoveRelativeInputCurrent(bot, signal, active)) {
+          if (!this.isCurrentTravel(bot, signal, active)) {
             if (signal.aborted) throw abortError(signal);
             throw new Error(
               "The Minecraft life or connection changed before relative pathfinding started.",
@@ -3385,6 +3386,22 @@ export class MineflayerPlayerBody implements PlayerBody {
             ? bot.pathfinder.movements
             : undefined;
         const sprint = policy?.allowSprinting;
+        const interrupt = active.checks?.onTravelThreat;
+        const monitor =
+          interrupt && operation.kind === "move_to"
+            ? setInterval(() => {
+                if (!this.isCurrentTravel(bot, signal, active)) return;
+                let id;
+                try {
+                  id = travelThreat(bot, operation.position);
+                } catch {
+                  return;
+                } // The chunk or entity may have unloaded mid-step.
+                if (id === undefined) return;
+                clearInterval(monitor);
+                interrupt(id);
+              }, 100)
+            : undefined;
         try {
           if (signal.aborted) return;
           if (policy) policy.allowSprinting = true;
@@ -3471,6 +3488,7 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw error;
           }
         } finally {
+          clearInterval(monitor);
           if (policy && sprint !== undefined) policy.allowSprinting = sprint;
           release?.();
           stopObservingPathUpdates();
