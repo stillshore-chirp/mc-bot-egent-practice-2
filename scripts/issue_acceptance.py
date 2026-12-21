@@ -1,6 +1,7 @@
 """Read-only checks. Never infer completion from a PR, a test run or a checklist."""
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -157,7 +158,12 @@ def check_integration(repo, evidence):
     obj = api(f"repos/{repo}/contents/tests/e2e/behavior-result.json?ref={revision}")
     result = json.loads(base64.b64decode(obj["content"]))
     run = result["result"]
-    require(result["inputs"] == digest and "checksum" in result and
+    # Paper evidence contains integer measurements and ASCII fields. Match
+    # the sorted JSON representation used by the runner before reading them.
+    expected = result.pop("checksum", None)
+    packed = json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    require(hashlib.sha256(packed.encode()).hexdigest() == expected, "総合試験記録の改変")
+    require(result["inputs"] == digest and
             run["status"] == "pass" and run["actions"] == ["ordeal"] and
             run["evidence"]["ordeal"]["worn"] > 0 and run["evidence"]["ordeal"]["rested"] and
             len(run["cleanup"]) == 9 and all(v is True for v in run["cleanup"].values()),

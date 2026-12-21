@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 
 from scripts.issue_acceptance import check_issue, check_pr
@@ -80,8 +81,12 @@ class Graph(unittest.TestCase):
                 sub_issues_summary={"total": children})
         def request(path):
             if "/contents/" in path:
-                result = dict(inputs="b"*64, checksum="c"*64, result=dict(status="pass", actions=["ordeal"],
+                result = dict(inputs="b"*64, result=dict(status="pass", actions=["ordeal"],
                     cleanup={str(i): True for i in range(9)}, evidence={"ordeal": {"worn": 1, "rested": True}}))
+                packed = json.dumps(result, sort_keys=True, separators=(",", ":"))
+                result["checksum"] = hashlib.sha256(packed.encode()).hexdigest()
+                if getattr(self, "tamper", False):
+                    result["result"]["evidence"]["ordeal"]["worn"] = 2
                 return {"content": base64.b64encode(json.dumps(result).encode())}
             if "/sub_issues?" in path:
                 return [self.items[int(path.split("/")[4])+1]] if int(path.split("/")[4]) < 3 else []
@@ -90,6 +95,11 @@ class Graph(unittest.TestCase):
             obj = patch("scripts.issue_acceptance."+name, side_effect=fn)
             obj.start()
             self.addCleanup(obj.stop)
+
+    def test_altered_positive_observation_cannot_pass(self):
+        self.tamper = True
+        with self.assertRaisesRegex(ValueError, "総合試験記録の改変"):
+            self.check(1)
 
     def test_multi_level_shared_discovery_and_reopen(self):
         self.check(1)
