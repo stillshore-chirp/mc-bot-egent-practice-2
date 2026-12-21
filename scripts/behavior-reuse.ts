@@ -8,11 +8,21 @@ import {
   verifyLocal,
   type Scene,
 } from "./behavior-scenes.js";
-import { fingerprint } from "./behavior-proof.js";
+import { fingerprint, proof, reportPath } from "./behavior-proof.js";
 import { z } from "zod";
-const scene = process.argv[2] as Scene;
+const scene = process.argv[2] as Scene | "full";
 try {
-  if (!sceneNames.includes(scene)) throw Error();
+  if (scene !== "full" && !sceneNames.includes(scene)) throw Error();
+  if (process.argv[3] === "ci") {
+    if (scene === "full") throw Error();
+    const anchor = proof.parse(JSON.parse(readFileSync(reportPath, "utf8")));
+    verifyLocal(
+      JSON.parse(readFileSync(localPath(scene), "utf8")),
+      scene,
+      anchor.meta.environment,
+    );
+    process.exit(0);
+  }
   const env = digest(
     JSON.stringify([
       "paper-v1",
@@ -27,13 +37,22 @@ try {
       ),
     ]),
   );
-  const doc = verifyLocal(
-    JSON.parse(readFileSync(localPath(scene), "utf8")),
-    scene,
-    env,
-  );
+  const doc =
+    scene === "full"
+      ? proof.parse(JSON.parse(readFileSync(reportPath, "utf8")))
+      : verifyLocal(
+          JSON.parse(readFileSync(localPath(scene), "utf8")),
+          scene,
+          env,
+        );
   if (Date.now() - Date.parse(doc.completed) > 7 * 86400000) throw Error();
   const inputs = fingerprint(scene);
+  if (
+    doc.inputs !== inputs ||
+    doc.meta.environment !== env ||
+    Date.parse(doc.completed) > Date.now()
+  )
+    throw Error();
   const attempts = readFileSync(
     "data/evaluation/behavior-attempts.jsonl",
     "utf8",

@@ -48,11 +48,16 @@ it("isolates the sand body and invalidates an unclassified site, rename or share
 it("rejects insufficient predecessor evidence, failure, teardown, stale conditions, and a local union", () => {
   const base = JSON.parse(readFileSync(reportPath, "utf8")) as {
     inputs: string;
-    meta: { environment: string };
+    meta: { environment: string; elapsedMs: number };
     completed: string;
     result: { cleanup: Record<string, boolean> };
   };
-  const { inputs, meta, completed } = base;
+  // This synthetic local case must not age with the checked-in full report.
+  const { inputs, meta } = base;
+  const completed = new Date().toISOString();
+  Object.assign(meta, {
+    started: new Date(Date.parse(completed) - meta.elapsedMs).toISOString(),
+  });
   const result = {
     status: "pass",
     scope: "isolated-local-minecraft-no-provider",

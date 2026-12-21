@@ -45,8 +45,10 @@ class History(unittest.TestCase):
 
     def test_required_owners_cannot_be_removed_or_substituted(self):
         from scripts.behavior_ci import check_owners
-        check_owners(["kiln"],[421],lambda n:401)
-        for refs, parent in (([],401),([421],292),([336],292),([421,336],401),([421,420],401)):
+        self.assertEqual(check_owners(["kiln"],[421],lambda n:401),["kiln"])
+        self.assertEqual(check_owners(["timber"],[421],lambda n:401),["kiln","timber"])
+        self.assertEqual(check_owners(["kiln"],[421,336],lambda n:{421:401,336:292}[n]),["kiln","timber"])
+        for refs, parent in (([],401),([421],292),([336],401),([421,336],401),([421,420],401)):
             with self.assertRaises(ValueError):
                 check_owners(["kiln"],refs,lambda n:parent)
 

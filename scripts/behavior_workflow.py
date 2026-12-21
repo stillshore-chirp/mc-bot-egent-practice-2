@@ -69,7 +69,7 @@ def run(issue, base, integration=False, weekly=False, dry=False):
     try:
         for scene in scenes:
             row["stage"] = scene
-            if scene != "full" and subprocess.run(
+            if (scene != "full" or weekly) and subprocess.run(
                     ["node", "--import", "tsx", "scripts/behavior-reuse.ts", scene]).returncode == 0:
                 row["reused"].append(scene)
             else:
@@ -80,7 +80,7 @@ def run(issue, base, integration=False, weekly=False, dry=False):
             row["evidence"][scene] = {k:doc[k] for k in ("inputs","completed","checksum")}
         row["stage"] = "verification"
         subprocess.run(["node", "--import", "tsx", "scripts/behavior-gate.ts",
-                        "integration" if integration or weekly else "verify", base], check=True)
+                        "weekly" if weekly else "integration" if integration else "verify", base], check=True)
         row["stage"] = "complete"
         row["passed"] = True
     finally:

@@ -21,8 +21,9 @@ def check_owners(required, refs, read):
         if read(n) != parent:
             raise ValueError("owner changed")
         active.add(scene)
-    if set(required) != active:
+    if not active:
         raise ValueError("mismatched scope")
+    return sorted(set(required) | active)
 
 
 def owner(number):
@@ -59,7 +60,12 @@ def run(base):
     messages = [pr["title"], pr["body"] or ""] if pr else [
         c["message"] for c in data.get("commits", [])]
     refs = [int(n) for n in re.findall(r"\bRefs\s+#([0-9]+)", "\n".join(messages), re.I)]
-    check_owners(plan["required"], refs, owner)
+    required = check_owners(plan["required"], refs, owner)
+    for scene in required:
+        subprocess.run(["node", "--import", "tsx", "scripts/behavior-reuse.ts", scene, "ci"],
+                       check=True, capture_output=True)
+    print(json.dumps({"required":required, "excluded":sorted(set(plan["excluded"])-set(required)),
+                      "reason":"issue obligations and changed inputs"}))
 
 
 if __name__ == "__main__":
