@@ -1,3 +1,4 @@
+import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
@@ -463,6 +464,7 @@ async function storageTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const start = new Date().toISOString();
     await runtime.start();
+    let previousStage = "";
     for (let i = 0; i < 75; i++) {
       await delay(1000);
       const stock = client.survey.context().stock;
@@ -472,6 +474,33 @@ async function storageTrial(
         to: new Date().toISOString(),
         limit: 200,
       }).records;
+      const stage = storageStage(
+        boxes.length,
+        stock.chest ?? 0,
+        history.some(
+          (h) =>
+            h.status === "successful" &&
+            h.operation.kind === "craft" &&
+            h.operation.item === "chest",
+        ),
+        history.some(
+          (h) =>
+            h.status === "successful" &&
+            h.operation.kind === "place" &&
+            h.operation.item === "chest",
+        ),
+        history.some(
+          (h) =>
+            h.status === "successful" &&
+            h.operation.kind === "window_transfer" &&
+            h.operation.item === "cobblestone",
+        ),
+        room.decisions[0],
+      );
+      if (stage !== previousStage) {
+        checkpoint("stored-" + stage);
+        previousStage = stage;
+      }
       if (process.env.COMPANION_SMOKE_PROGRESS === "1" && i % 5 === 0)
         process.stdout.write(
           "storage " +
@@ -1070,9 +1099,9 @@ async function kilnTrial(
       if (
         preview?.shore &&
         (room.decisions[0]?.stage !== "selection" ||
-          !room.decisions[0]?.shore ||
+          !room.decisions[0].shore ||
           room.decisions[1]?.stage !== "preview" ||
-          !room.decisions[1]?.shore)
+          !room.decisions[1].shore)
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       if (
