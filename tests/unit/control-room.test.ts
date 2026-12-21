@@ -3569,3 +3569,49 @@ it("climbs a lit return leg after restart and never records it as a survey or a 
   trip.recordResult(home, true, history);
   expect(history).toEqual([low]);
 });
+it("continues along lit steps from the third waypoint only while there is enough daylight to come home", () => {
+  const { world } = setup();
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -18 - i,
+    y: 70,
+    z: 0,
+  }));
+
+  const w = {
+    ...world,
+    blockLight: () => 8,
+    safeApproach: () => true,
+    block: (p: Point) => {
+      const floor = 69 - Math.max(0, p.x - 38);
+      if (p.z !== 0) return "air";
+      if (p.y === floor) return "stone";
+      if (p.y === floor + 1 && [55, 90].includes(p.x)) return "torch";
+      return "air";
+    },
+  };
+  const trip = new Prospect();
+  const next = (position: Point, tick = 200) =>
+    trip.plan(
+      w,
+      { ...world.context(), position, tick },
+      origin,
+      () => false,
+      recent,
+      undefined,
+      true,
+    );
+  let deep: Point = origin;
+  for (const x of [30, 55, 85]) {
+    const leg = next(deep);
+    expect(leg?.survey.x).toBe(x);
+    if (!leg) throw Error();
+    trip.recordResult(leg, true, recent);
+    deep = leg.survey;
+  }
+  expect(next(deep, 6400)?.returning).toBe(true);
+  const last = next(deep);
+  expect(last?.survey).toEqual({ x: 90, y: 18, z: 0 });
+  if (!last) throw Error();
+  trip.recordResult(last, true, recent);
+  expect(next(last.survey)?.via).toBe(true);
+});

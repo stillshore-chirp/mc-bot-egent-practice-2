@@ -38,7 +38,9 @@ export class Prospect {
     }
     if (
       c.dimension !== this.dimension ||
-      (this.home && distance(c.position, this.home) > 68)
+      (this.home &&
+        distance(c.position, this.home) >
+          (this.home.y - c.position.y >= 8 ? 114 : 68))
     ) {
       this.dimension = c.dimension;
       this.home = undefined;
@@ -123,7 +125,17 @@ export class Prospect {
       this.pause();
       return;
     }
-    if (this.attempts.length < (c.rain ? 1 : 3) && c.food >= 14) {
+    // Do not turn a longer descent into extra surface excursions. Only
+    // follow the connected stair while there is daylight for the return.
+    const follow =
+      deep &&
+      seekIron &&
+      !c.rain &&
+      c.tick < 6000 &&
+      c.food >= 16 &&
+      c.health >= 18 &&
+      !this.misses;
+    if (this.attempts.length < (c.rain ? 1 : follow ? 5 : 3) && c.food >= 14) {
       // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
       // Finishing a repair can already put us on the first ring.
@@ -586,13 +598,13 @@ function markedDescent(
   surfaceRoutes(
     w,
     from,
-    (p) => distance(p, home) > 65 || reject(p),
+    (p) => distance(p, home) > (home.y - from.y >= 8 ? 110 : 65) || reject(p),
     84,
     (p, parent) => {
       prev.set(p, parent);
       if (
         home.y - p.y < 8 ||
-        home.y - p.y > 28 ||
+        home.y - p.y > 54 ||
         p.y > from.y - 3 ||
         w.block(p) !== "torch" ||
         !/^(stone|andesite|granite|diorite|tuff)$/u.test(
@@ -604,7 +616,7 @@ function markedDescent(
       let cursor: Point | undefined = p;
       for (let i = 0; i < 3; i++) {
         const up: Point | undefined = prev.get(cursor);
-        if (!up || up.y !== cursor.y + 1) return;
+        if (up?.y !== cursor.y + 1) return;
         if ((w.blockLight?.(cursor) ?? 0) < 2) {
           dim++;
           return;
