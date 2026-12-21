@@ -3306,7 +3306,10 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
   let position = origin,
     visible = false,
     river = true,
-    intact = true;
+    retreat = true,
+    intact = true,
+    unsafe = false,
+    filled = false;
   const site = { ...origin, x: -1 },
     sand = { ...origin, x: 34, y: 69 };
   const s = roomSchema.parse({});
@@ -3324,10 +3327,14 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
   const w = {
     ...world,
     context: () => ({ ...world.context(), position, stock }),
-    safeApproach: () => true,
+    safeApproach: (p: Point) =>
+      position.x < 30 ||
+      !retreat ||
+      (key(p) !== key(site) && !(unsafe && key(p) === key(sand))),
     visibleFloor: () => visible,
     ironSites: () => (position.x < 30 ? [target] : []),
     block: (p: Point) => {
+      if (filled && key(p) === key(site)) return "glass";
       if (key(p) === key(target)) return intact ? "furnace" : "air";
       if (p.y < 69) return "stone";
       if (p.y > 69) return "air";
@@ -3371,13 +3378,22 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
   );
   expect(next(room)?.op?.kind).not.toBe("dig");
   visible = true;
+  unsafe = true;
+  expect(next(room)?.op?.kind).not.toBe("dig");
+  unsafe = false;
   expect(next(room)).toMatchObject({ op: { kind: "dig", position: sand } });
+
   stock.sand = 1;
+  retreat = false;
   expect(next(room)).toMatchObject({
     op: { kind: "move_to", position: { ...origin, x: 0.5, z: 0.5 } },
   });
   intact = false;
   expect(next(room)?.phase).not.toContain("かまどに戻る");
+  intact = true;
+  stock.sand = 0;
+  filled = true;
+  expect(next(room)?.op?.kind).not.toBe("dig");
 });
 
 it("reaches a dry step by walking around a pond and ignores a nearer flat beach", () => {
