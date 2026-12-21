@@ -1556,3 +1556,73 @@ it.each(["collect", "danger", "weak", "timeout"])(
     expect(next()?.phase).toContain("拠点");
   },
 );
+
+it("harvests only a visible dry sand lip for outstanding glass, and rechecks before digging", async () => {
+  const { c, stock, state, store, w, put } = fixture();
+  const kiln = offset(origin, -2, 0),
+    source = offset(origin, 12, 0);
+  Object.assign(stock, {
+    bread: 4,
+    torch: 8,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+  });
+  put(kiln, "furnace");
+  put(floor, "stone");
+  state.repairs.push({
+    dimension: c.dimension,
+    at: Date.now() - 30000,
+    position: wall,
+    item: "glass",
+    evidence: "blast",
+  });
+  store.writeRoom(state);
+  for (let x = -2; x <= 15; x++)
+    for (let z = -3; z <= 3; z++) put(offset(origin, x, -1, z), "grass_block");
+  put(floor, "stone");
+  put(source, "sand");
+  let visible = true;
+  const room = new ControlRoom(
+    store,
+    { ...w, ironSites: () => [kiln], visibleFloor: () => visible },
+    { consult: vi.fn(), status: vi.fn() },
+  );
+  const next = () => room.provision(view, () => false);
+  expect(next()).toMatchObject({
+    expectedBlock: "sand",
+    op: { kind: "move_to" },
+  });
+  c.position = offset(source, -2, 0);
+  const dig = next();
+  expect(dig?.op).toMatchObject({ kind: "dig", position: source });
+  if (!dig) throw Error();
+  visible = false;
+  expect(next()?.expectedBlock).not.toBe("sand");
+  visible = true;
+  const run = vi.fn(async () => view);
+  for (const [q, name] of [
+    [offset(source), "sand"],
+    [offset(source, 0, -1), "air"],
+    [offset(source, 1, 0), "furnace"],
+    [offset(source, 2, 0), "water"],
+    [offset(source, 1, 0), "lava"],
+  ] as const) {
+    const old = w.block(q);
+    put(q, name);
+    expect(next()?.expectedBlock).not.toBe("sand");
+    await room.supply(dig, run, () => true);
+    put(q, old);
+  }
+  expect(run).not.toHaveBeenCalled();
+  c.position = offset(source);
+  expect(next()?.expectedBlock).not.toBe("sand");
+  c.position = offset(source, -2, 0);
+  for (const [x, z] of [
+    [0, 1],
+    [1, 0],
+    [-1, 0],
+    [0, -1],
+  ] as const)
+    put(offset(source, x, 0, z), "stone");
+  expect(next()?.expectedBlock).not.toBe("sand");
+});

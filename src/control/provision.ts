@@ -1,7 +1,7 @@
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
-import { soilBanks } from "./yard.js";
+import { drySandEdge, sandEdges, soilBanks } from "./yard.js";
 import { canStore, storageSite } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
@@ -1415,6 +1415,37 @@ export class Provisioner {
           w.safeApproach?.(p, "supply") !== false &&
           eligible(dig(p, "stone", "露出した自然石を採取")),
       );
+    const gatherSand = (): Action | undefined => {
+      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      if (!base || !upkeep || local || s.locks.includes("dig")) return;
+      const avoid = (p: Point) => unsafe(p) || reservedSite(s, c.dimension, p);
+      const blocked = (p: Point) =>
+        avoid(p) ||
+        s.repairs.some(
+          (r) => r.dimension === c.dimension && range(r.position, p) < 4,
+        ) ||
+        this.blockedBanks.some(
+          (b) => b.dimension === c.dimension && range(b.p, p) < 4,
+        );
+      const reachable = surfaceRoutes(
+        w,
+        c.position,
+        avoid,
+        36,
+        undefined,
+        (n) => n === "sand" || n === "sandstone",
+      );
+      for (const p of sandEdges(w, c.position, base, blocked)) {
+        const phase = "窓の補修用に乾いた段差の砂を採取";
+        const op = { kind: "dig", position: p } as const;
+        if (!eligible({ phase, op })) continue;
+        const step = approach(c, p, op, phase);
+        if (!eligible(step)) continue;
+        if (step.op?.kind === "move_to" && !reachable(offset(p))) continue;
+        if (step.op?.kind === "dig" && !w.visibleFloor?.(offset(p))) continue;
+        return { ...step, bank: p, expectedBlock: "sand" };
+      }
+    };
     // Attach only the successful recursion branch to the chosen action.
     // Failed recipe searches cannot leave dependencies on the next candidate.
     const materials = (
@@ -1459,10 +1490,8 @@ export class Provisioner {
         const count = Math.min(8, n);
         const missing = count - (free[ore] ?? 0);
         if (missing > 0) {
-          // Only draw sand from known supplies and loose items. Do not
-          // destabilize a bank or flood an excavation for a window.
           if (ore === "sand") {
-            const sand = take([ore], missing) ?? drop([ore]);
+            const sand = take([ore], missing) ?? drop([ore]) ?? gatherSand();
             if (!sand) checks.reject("修繕", "ガラス用の砂を確保できない");
             return sand;
           }
@@ -2343,6 +2372,24 @@ export class Provisioner {
         (op.kind === "use" && w.block(a.garden) !== a.expectedBlock))
     )
       return;
+    if (a.bank && a.expectedBlock === "sand" && op.kind === "dig") {
+      if (
+        !drySandEdge(
+          w,
+          before.position,
+          op.position,
+          (q) =>
+            reservedSite(s, before.dimension, q) ||
+            nearLoss(s, q, before.dimension) ||
+            s.repairs.some(
+              (r) =>
+                r.dimension === before.dimension && range(r.position, q) < 4,
+            ),
+        ) ||
+        !w.visibleFloor?.(offset(op.position))
+      )
+        return;
+    }
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
     this.repeats = this.previous === stamp ? this.repeats + 1 : 0;
     this.previous = stamp;

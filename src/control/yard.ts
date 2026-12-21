@@ -228,3 +228,66 @@ export function soilBanks(
     }
   return choices.sort((a, b) => distance(a, from) - distance(b, from));
 }
+
+// Skim a single exposed edge. Reject even diagonal gaps below it, nearby
+// water, unknown terrain, stacked sand and structures. Reuse on dispatch.
+export function drySandEdge(
+  w: World,
+  from: Point,
+  p: Point,
+  blocked: (q: Point) => boolean,
+) {
+  if (
+    w.block(p) !== "sand" ||
+    w.block(offset(p)) !== "air" ||
+    (Math.floor(from.x) === p.x && Math.floor(from.z) === p.z) ||
+    !w.visibleFloor?.(offset(p), true) ||
+    !w.safeApproach?.(p, "supply")
+  )
+    return false;
+  const ground = /^(sand|sandstone|dirt|grass_block|stone|gravel)$/u;
+  let step = false;
+  for (let i = -2; i <= 2; i++)
+    for (let j = -2; j <= 2; j++) {
+      const q = offset(p, i, 0, j),
+        below = offset(q, 0, -1),
+        above = offset(q);
+      const n = w.block(q);
+      if (
+        !ground.test(w.block(below) ?? "") ||
+        !n ||
+        (n !== "air" && n !== "short_grass" && !ground.test(n)) ||
+        !/^(air|short_grass)$/u.test(w.block(above) ?? "") ||
+        [q, above, below].some(blocked)
+      )
+        return false;
+      if (Math.abs(i) + Math.abs(j) === 1 && n === "air") step = true;
+    }
+  return step;
+}
+
+export function sandEdges(
+  w: World,
+  from: Point,
+  home: Point,
+  blocked: (q: Point) => boolean,
+) {
+  const options: Point[] = [];
+  const start = {
+    x: Math.floor(from.x),
+    y: Math.floor(from.y),
+    z: Math.floor(from.z),
+  };
+  for (let x = -24; x <= 24; x++)
+    for (let z = -24; z <= 24; z++) {
+      if (x * x + z * z > 24 * 24) continue;
+      for (let y = -4; y <= 1; y++) {
+        const p = offset(start, x, y, z);
+        if (w.block(p) !== "sand") continue;
+        const d = distance(home, p);
+        if (d >= 10 && d <= 40 && drySandEdge(w, from, p, blocked))
+          options.push(p);
+      }
+    }
+  return options.sort((a, b) => distance(a, from) - distance(b, from));
+}
