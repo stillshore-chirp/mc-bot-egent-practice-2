@@ -67,3 +67,15 @@ it("keeps evaluations within the same second individually inspectable", () => {
     format.runInNewContext({ a: a.at, b: b.at, clockLabel: () => "00:01:29" }),
   ).toEqual(["00:01:29.809", "00:01:29.820"]);
 });
+
+it("shows the recorded question counts without requiring a provision decision or leaking across gaps", () => {
+  const display = new Script(decisionModel + "\nquestionSummary(r)");
+  const sample = {
+    status: { questionHealth: { stale: 2, repeated: 1, broken: 0 } },
+  };
+  expect(display.runInNewContext({ r: { sample } })).toBe(
+    "15分以上の回答待ち 2件 ・ 直近1時間の再質問 1件",
+  );
+  expect(display.runInNewContext({ r: { sample, gap: true } })).toBe("");
+  expect(display.runInNewContext({ r: {} })).toBe("");
+});

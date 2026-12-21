@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "3eb4116d9ac5268a777c71edb8e630f6c28c6a7fff7cc7ce0647ecb0178c84e9",
-  "reviewedSet": "5bef7c623191f8cd1b0d809a30983bc1b80971ebb777f84486e57fcecf57f37f",
+  "reviewSha256": "1c7d74a3b3d2844976981bfa1a393ad316829dfaa34ca481433133158560a3ba",
+  "reviewedSet": "c00493453bb24f31a7f43420b38be7ae303926db715b109a0c77cdd657583b17",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -488,14 +488,14 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "b614e3be57fb67e5c3607c1bf4a68a07a52d696d6b84d6c906bf6ca56bbd7703",
+      "sha256": "c9020f7720bbfff584d1031ab348091ef916a62cb0614af9d49784f624f66f3f",
       "source": "src/dashboard/activity.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/upkeep-wait-new.png",
+      "evidence": "docs/observation-examples/material-question-after.png",
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/analytics.ts": {
@@ -1154,14 +1154,14 @@
       "evidence": "docs/observation-examples/upkeep-wait-new.png"
     },
     "src/dashboard/decisions.ts": {
-      "sha256": "c691bbfe0757c6a6233f72b17bb8a75b6e994340e8b8c1db8f1a57f2992b248d",
+      "sha256": "e1fb32c78a8eceb041a70095e20bcf7d6cb339c4e2bd4cae145b49bd131d4dcf",
       "source": "src/dashboard/decisions.ts",
       "kind": "ai-assisted",
       "method": "生活作業の条件と履歴をHTMLとCSSで表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/decision-monitor.png",
+      "evidence": "docs/observation-examples/material-question-after.png",
       "inputsReviewed": "自作の時系列と数値表示。ゲームの画像、フォントや外部素材を使用しない。"
     },
     "docs/observation-examples/decision-monitor.png": {
@@ -1183,6 +1183,26 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/supply-contact.jpg"
+    },
+    "docs/observation-examples/material-question-before.png": {
+      "sha256": "480530189a398fb0ede4f24634fd51b75c7f9318c5bf4539ca37070978445324",
+      "source": "src/dashboard/decisions.ts",
+      "kind": "test-capture",
+      "method": "合成した資材確認と自律判断をヘッドレスChromeで表示（変更前 eed4570）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/material-question-before.png"
+    },
+    "docs/observation-examples/material-question-after.png": {
+      "sha256": "390dba17a924096190da1d1174d38e5a455a6b0a0f763f203f7ee028014b5cdf",
+      "source": "src/dashboard/decisions.ts",
+      "kind": "test-capture",
+      "method": "合成した資材確認と自律判断をヘッドレスChromeで表示（変更後）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/material-question-after.png"
     }
   },
   "excludedDependencyAssets": {
