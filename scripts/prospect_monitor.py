@@ -13,6 +13,8 @@ from scripts.repair_monitor import snapshot
 HOME = "資材の探索を終え拠点に戻る"
 GALLERY = "水平な坑道を確認"
 CLIMB = "資材探索の帰路・階段を上る"
+STAIR = "照明をたどる"
+DIRECT = "再開時から既設の照明をたどる"
 LIMIT = 18
 ANCHOR = ("SELECT journal_id,recorded_at,payload_json FROM companion_journal "
           "WHERE kind='outcome' ")
@@ -38,6 +40,62 @@ def history(db):
     return result
 
 
+def approach_counts(rows):
+    """Only adjacent, observed moves can support an approach comparison."""
+    counts = Counter()
+    active = None
+    for payload, in rows:
+        row = json.loads(payload)
+        op = row.get("operation") or {}
+        evidence = row.get("bodyEvidence") or {}
+        before = evidence.get("before") or {}
+        after = evidence.get("after") or {}
+        here = xyz(before.get("position"))
+        there = xyz(after.get("position"))
+        dim = before.get("dimension")
+        if (not dim or dim != after.get("dimension") or not here or not there
+                or evidence.get("sameLife") is not True):
+            active = None
+            continue
+        if active and (active["dimension"] != dim or math.dist(here, active["last"]) > 3):
+            active = None
+        if op.get("kind") != "move_to":
+            if active and math.dist(here, there) > 3:
+                active = None
+            continue
+        purpose = row.get("purpose") or ""
+        radius = op.get("range")
+        if (row.get("status") != "successful" or type(radius) not in (float, int)
+                or not 0 <= radius <= 3 or not xyz(op.get("position"))
+                or math.dist(point(op["position"]), point(after["position"])) > radius):
+            active = None
+            continue
+        if DIRECT in purpose or SURVEYS[2] in purpose:
+            active = dict(dimension=dim, last=there, legs=1, low=there[1],
+                          direct=DIRECT in purpose, climbing=False)
+        elif active and STAIR in purpose and not active["climbing"]:
+            active["legs"] += 1
+            if active["legs"] <= 3:
+                active["low"] = min(active["low"], there[1])
+            active["last"] = there
+        elif active and (CLIMB in purpose or GALLERY in purpose):
+            active["climbing"] = True
+            active["last"] = there
+        elif active and HOME in purpose:
+            # Compare to the return target, not a possibly lower restart point.
+            depth = point(op["position"])[1] - math.floor(active["low"])
+            if active["direct"]:
+                counts["directReturns"] += 1
+                if depth >= 8:
+                    counts["directDeepReturns"] += 1
+            elif active["legs"] == 3 and depth < 8 and not active["climbing"]:
+                counts["shallowDetours"] += 1
+            active = None
+        else:
+            active = None
+    return counts
+
+
 def compare(before, current):
     with snapshot(before) as db:
         expected = history(db)
@@ -49,6 +107,7 @@ def compare(before, current):
         rows = db.execute("SELECT payload_json FROM companion_journal WHERE kind='outcome' "
                           "AND journal_id>? ORDER BY journal_id", (anchor[0],)).fetchall()
     counts = Counter()
+    counts.update(approach_counts(rows))
     visits = []
     gallery = None
     for payload, in rows:
