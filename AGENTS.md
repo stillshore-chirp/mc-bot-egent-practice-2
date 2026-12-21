@@ -15,6 +15,7 @@
 
 | 作業対象 | 正本 |
 |---|---|
+| 技術文書の新設・更新時は、手順の分岐や仕組みの理解に役立つ図をMermaidで残す | [図解の残し方](docs/documentation-structure.md#図解の残し方) |
 | 描画・素材・依存・公開画像・配布の変更時は制作基準、台帳、実画像レビュー、権利ゲートを必ず適用 | [docs/assets/rights.md](docs/assets/rights.md) |
 | 起票と完了判定では実利用の結果を個別に照合し、PRには Refs を使用 | [受入契約と検査](docs/ai-governance/14-issue-quality-gate.md) |
 | 自律行動の変更時は単体試験・複合再現・通常運転確認を必須とし、試験中の独立した不具合は発見時に各1件の新規Issueへ分割 | [実Minecraftでの確認](docs/ai-player-e2e.md#自律行動の複合再現試験) |
