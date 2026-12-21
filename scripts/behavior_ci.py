@@ -16,7 +16,7 @@ def check_owners(required, refs, read):
     active = set()
     for n in set(refs):
         if n not in TARGETS:
-            continue
+            raise ValueError("unmapped issue")
         parent, scene = TARGETS[n]
         if read(n) != parent:
             raise ValueError("owner changed")
