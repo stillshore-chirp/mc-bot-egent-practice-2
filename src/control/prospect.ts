@@ -109,7 +109,10 @@ export class Prospect {
             via: true as const,
           };
         }
+        // A clear destination says nothing about the staircase leading
+        // to it. Recheck the blocked ascent on the next observation.
         checks?.reject("探索", "帰路の中継地点なし");
+        return;
       }
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.reject("探索", "拠点までの直接移動は危険");

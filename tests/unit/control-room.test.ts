@@ -3546,7 +3546,7 @@ it("climbs a lit return leg after restart and never records it as a survey or a 
         : p.y === 69 - Math.min(16, Math.max(0, p.x - 42))
           ? "stone"
           : "air",
-    safeApproach: (p: Point) => p.x !== 0 && !(exposed && p.x === 54),
+    safeApproach: (p: Point) => !(exposed && p.x === 54),
   };
   const trip = new Prospect();
   const next = () =>
