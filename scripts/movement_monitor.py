@@ -12,6 +12,7 @@ from collections import Counter
 
 UTC = dt.timezone.utc
 STATUSES = ("successful", "failed", "unverified", "cancelled", "interrupted")
+SURVEYS = ("食料と鉄を探す", "露出した岩場を調査", "鉄と食料の探索を別の方面から再開")
 MISSES = ("failed", "unverified")
 DEPARTURE = ("aboveFromLevel", "aboveFromSlope", "aboveFromUnknown")
 
@@ -78,7 +79,7 @@ def sample(path, start, end, threshold=2):
             category = "other_move"
             if "修繕箇所の脇に足場を確保" in purpose:
                 category = "repair_stance"
-            elif "食料と鉄を探す" in purpose or "露出した岩場を調査" in purpose:
+            elif any(label in purpose for label in SURVEYS):
                 category = "prospecting"
             if not isinstance(dim, str) or not dim or not target:
                 raise ValueError()

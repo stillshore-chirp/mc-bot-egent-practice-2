@@ -7,10 +7,9 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from scripts.movement_monitor import STATUSES, xyz
+from scripts.movement_monitor import STATUSES, SURVEYS, xyz
 from scripts.repair_monitor import snapshot
 
-SURVEYS = ("食料と鉄を探す", "露出した岩場を調査")
 HOME = "資材の探索を終え拠点に戻る"
 LIMIT = 18
 ANCHOR = ("SELECT journal_id,recorded_at,payload_json FROM companion_journal "

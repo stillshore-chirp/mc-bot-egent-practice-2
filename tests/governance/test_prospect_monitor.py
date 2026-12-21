@@ -48,6 +48,14 @@ class ProspectMonitorTest(unittest.TestCase):
         self.assertEqual(report, dict(matched=True, arrivals=3, compared=3, distinct=2, saved=18,
                                       failed=1, interrupted=1, outsideRange=1, returns=1))
 
+    def test_new_sector_counts_but_local_inspection_does_not(self):
+        fixture(self.b, [*range(1, 18), 24],
+                [self.anchor, walk(21, label="未確認の露頭で鉄の露出面を調査"),
+                 walk(23, "failed", label=m.SURVEYS[2]),
+                 walk(24, label="鉄と食料の探索を別の方面から再開")])
+        self.assertEqual(m.compare(self.a, self.b), dict(matched=True, arrivals=1, compared=1,
+                                                       distinct=1, saved=18, failed=1))
+
     def test_reordered(self):
         fixture(self.b, [*range(2, 18), 23, 22], [self.anchor, walk(22), walk(23)])
         self.assertFalse(m.compare(self.a, self.b)["matched"])
