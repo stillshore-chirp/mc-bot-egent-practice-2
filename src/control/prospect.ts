@@ -289,6 +289,7 @@ export function surfaceRoutes(
   reject: (p: Point) => boolean,
   limit = 54,
   discovered?: (p: Point, from: Point) => void,
+  additionalFloor?: (name: string) => boolean,
 ) {
   const start = {
     x: Math.floor(from.x),
@@ -329,8 +330,9 @@ export function surfaceRoutes(
             p = { x, y, z },
             ground = { x, y: y - 1, z };
           if (seen.has(id(p))) break;
+          const support = w.block(ground) ?? "";
           if (
-            !floor.test(w.block(ground) ?? "") ||
+            (!floor.test(support) && !additionalFloor?.(support)) ||
             !open(p) ||
             !open({ x, y: y + 1, z })
           )

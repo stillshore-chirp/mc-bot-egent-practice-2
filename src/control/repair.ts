@@ -6,6 +6,7 @@ import type { RoomState, Stock } from "./model.js";
 import { move, type World, type Context, type Step } from "./planning.js";
 import { distance, offset, overworld, reservedSite } from "./homestead.js";
 import { boundary, span, yardDamage } from "./yard.js";
+import { surfaceRoutes } from "./prospect.js";
 import type { Stores, Trip } from "./storage.js";
 
 type Repair = RoomState["repairs"][number];
@@ -300,6 +301,7 @@ function stance(
   p: Point,
   unsafe: (q: Point) => boolean,
   eligible: (a: Step) => boolean,
+  connected: (q: Point) => boolean,
 ) {
   const options: Point[] = [];
   for (let x = -2; x <= 2; x++)
@@ -326,11 +328,16 @@ function stance(
         options.push(feet);
       }
     }
+  let disconnected = false;
   const cost = (q: Point) => distance(q, c.position) + 1.5 * distance(q, p);
   for (const q of options.sort((a, b) => cost(a) - cost(b))) {
     const step = move(q, "修繕箇所の脇に足場を確保", 0.65);
-    if (eligible(step)) return step;
+    if (!eligible(step)) continue;
+    if (Math.abs(q.y - Math.floor(c.position.y)) <= 1 || connected(q))
+      return { step, disconnected };
+    disconnected = true;
   }
+  return { step: undefined, disconnected };
 }
 export function repairStep(
   s: RoomState,
@@ -375,6 +382,16 @@ export function repairStep(
     );
   checks?.add("修繕", "照合対象 " + String(candidates.length) + " 地点");
   let material: Step | Trip | undefined;
+  // A clear cell may be inside a cavity below the pathfinder's stopping
+  // point. Share one lazy surface search across sites, never across ticks.
+  const reachable = surfaceRoutes(
+    w,
+    c.position,
+    (q) => unsafe(q) || reservedSite(s, c.dimension, q),
+    undefined,
+    undefined,
+    ordinary,
+  );
   let walk: RepairWork | undefined;
   for (const r of candidates) {
     const p = r.position;
@@ -454,9 +471,23 @@ export function repairStep(
     )
       return action;
     if (!walk && !local && !s.locks.includes("move_to")) {
-      const step = stance(s, w, c, p, unsafe, eligible);
+      const { step, disconnected } = stance(
+        s,
+        w,
+        c,
+        p,
+        unsafe,
+        eligible,
+        reachable,
+      );
       if (step) walk = { ...step, repair: r };
-      else checks?.reject("修繕", "使える足場を選べない");
+      else
+        checks?.reject(
+          "修繕",
+          disconnected
+            ? "高低差のある足場まで歩ける経路を確認できない"
+            : "使える足場を選べない",
+        );
     }
   }
   return walk ?? material;

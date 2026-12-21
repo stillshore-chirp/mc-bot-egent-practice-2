@@ -608,6 +608,11 @@ it("resumes from shallow water only via safe dry land with headroom", () => {
 it("works on the nearest crater first and changes site after a failed approach", async () => {
   vi.useFakeTimers();
   const { put, open, store, state, c } = fixture();
+  // Both sites have a continuous route away from the failed stance.
+  for (let z = 0; z <= 6; z++) put(offset(origin, 0, -1, z), "dirt");
+  for (let x = 1; x <= 17; x++)
+    put(offset(origin, x, -1 - Math.max(0, x - 14), 6), "dirt");
+  for (let z = 0; z <= 5; z++) put(offset(origin, 17, -4, z), "dirt");
   const close = offset(origin, 6, -1),
     far = offset(origin, 18, -4);
   for (const p of [close, far]) {
@@ -640,6 +645,52 @@ it("works on the nearest crater first and changes site after a failed approach",
   vi.advanceTimersByTime(91000);
   expect(next()).toMatchObject({ repair: { position: close } });
 });
+
+it.each([
+  "stone",
+  "cobbled_deepslate",
+  "polished_andesite",
+  "mossy_cobblestone",
+  "birch_planks",
+  "blue_concrete",
+])(
+  "passes over an isolated lower stance, then rechecks it after %s stairs open",
+  (support) => {
+    const { put, open, store, state, c } = fixture();
+    const pit = offset(origin, 8, -5);
+    const other = offset(origin, 0, -1, 15);
+    for (const p of [pit, other]) {
+      put(offset(p, 0, -1), "stone");
+      state.repairs.push({
+        evidence: "yard",
+        dimension: c.dimension,
+        position: p,
+        item: "dirt",
+        at: Date.now(),
+      });
+    }
+    for (let z = 0; z < 15; z++) put(offset(origin, 0, -1, z), "dirt");
+    for (let x = 1; x <= 7; x++) put(offset(origin, x, -1), "dirt");
+    // Same horizontal position as the surface, four blocks below it.
+    put(offset(pit, -1, 0), "stone");
+    store.writeRoom(state);
+    const room = open();
+    const next = () => room.provision(view, () => false);
+    expect(next()).toMatchObject({ repair: { position: other } });
+    expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(2);
+    for (let x = 4; x <= 7; x++) {
+      put(offset(origin, x, -1), "air");
+      put(offset(origin, x, 2 - x), support);
+    }
+    put(offset(origin, 5, -3), "water");
+    expect(next()).toMatchObject({ repair: { position: other } });
+    put(offset(origin, 5, -3), support);
+    expect(next()).toMatchObject({
+      repair: { position: pit },
+      op: { kind: "move_to", position: { y: origin.y - 4 } },
+    });
+  },
+);
 
 it("returns to a base workbench after quarrying instead of leaving for another tree", () => {
   const { state, stock, c, put, store, w } = fixture();

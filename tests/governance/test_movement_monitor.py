@@ -1,0 +1,86 @@
+import contextlib
+import datetime as dt
+import io
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts import movement_monitor as m
+
+
+class MovementMonitorTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "fixture #1.sqlite"
+        self.db = sqlite3.connect(self.path)
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+        CREATE TABLE companion_journal(journal_id INTEGER PRIMARY KEY, kind, recorded_at, payload_json);
+        CREATE TABLE companion_runtime_state(singleton_id, payload_json);
+        """)
+        self.start = m.instant("2026-01-01T00:00:00Z")
+        self.end = self.start + dt.timedelta(minutes=1)
+        self.state = {"coverageFrom": m.iso(self.start), "evictedThrough": None}
+        self.db.execute("INSERT INTO companion_runtime_state VALUES(1,?)",
+                        (json.dumps({"outcomeRetention": self.state}),))
+        self.db.commit()
+
+    def add(self, status, dim="fixture-private", life=True, t=2, delta=4, kind="outcome"):
+        dest = dict(x=12345, y=38, z=42)
+        body = {"operation": {"kind": "move_to", "position": dest}, "status": status,
+                "purpose": "test-only-private",
+                "bodyEvidence": {"sameLife": life, "before": {"dimension": dim},
+                                 "after": {"dimension": dim, "position": dict(dest, y=38+delta)}}}
+        self.db.execute("INSERT INTO companion_journal(kind,recorded_at,payload_json) VALUES(?,?,?)",
+                        (kind, m.iso(self.start+dt.timedelta(seconds=t)), json.dumps(body)))
+        self.db.commit()
+
+    def test_mixed_runs(self):
+        self.add("failed", t=0)
+        self.add("successful")
+        self.add("interrupted")
+        self.add("failed", life=False)
+        self.add("unverified")
+        self.add("failed", "different")
+        self.add("failed", kind="message")
+        self.add("failed", t=60)
+        original = self.path.read_bytes()
+        r = m.sample(self.path, self.start, self.end)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual((r["coverage"], r["targets"], r["outcomes"]), ("retained", 2, 6))
+        self.assertEqual(r["unmeasuredMisses"], 1)
+        g, = r["repeated"]
+        self.assertEqual((g["misses"], g["relapses"], g["missesSinceSuccess"]), (3, 1, 2))
+        self.assertEqual((g["above"], g["measured"], g["verticalMedian"]), (2, 2, 4))
+        self.assertNotRegex(json.dumps(r), "private|12345")
+
+    def test_repeat_arrivals_are_not_misses(self):
+        self.add("successful")
+        self.add("successful")
+        self.add("successful", "another")
+        r = m.sample(self.path, self.start, self.end)
+        self.assertEqual(r["byCategory"]["other_move"]["repeatArrivals"], 1)
+        self.assertEqual(r["repeatCount"], 0)
+
+    def test_coverage_and_bad_rows(self):
+        self.add("unverified", life=None)
+        self.db.execute("INSERT INTO companion_journal VALUES(2,'outcome',?,'{')", (m.iso(self.start),))
+        self.db.commit()
+        r = m.sample(self.path, self.start-dt.timedelta(seconds=1), self.end, 1)
+        self.assertEqual((r["coverage"], r["invalid"]), ("partial", 1))
+        self.assertIsNone(r["repeated"][0]["verticalMedian"])
+        with self.assertRaises(sqlite3.Error):
+            m.sample(self.path.parent / "missing", self.start, self.end)
+        self.assertFalse((self.path.parent / "missing").exists())
+
+    def test_only_changes_are_emitted(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.object(m, "sample", side_effect=[
+            {"moves": {}}, {"moves": {}}, {"moves": {"failed": 1}}, KeyboardInterrupt,
+        ]), patch.object(m.time, "sleep"), self.assertRaises(KeyboardInterrupt):
+            m.monitor(self.path, 60, None, 2, 15)
+        self.assertEqual(len(output.getvalue().splitlines()), 2)
