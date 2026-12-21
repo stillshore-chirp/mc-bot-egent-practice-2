@@ -1,7 +1,7 @@
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
 import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
-import { soilBanks } from "./yard.js";
+import { drySandEdge, sandEdges, soilBanks } from "./yard.js";
 import { canStore, storageSite } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
@@ -1415,6 +1415,79 @@ export class Provisioner {
           w.safeApproach?.(p, "supply") !== false &&
           eligible(dig(p, "stone", "露出した自然石を採取")),
       );
+    const gatherSand = (): Action | undefined => {
+      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      if (!base || !upkeep || local || s.locks.includes("dig")) return;
+      const avoid = (p: Point) => unsafe(p) || reservedSite(s, c.dimension, p);
+      const blocked = (p: Point) =>
+        avoid(p) ||
+        s.repairs.some(
+          (r) => r.dimension === c.dimension && range(r.position, p) < 4,
+        ) ||
+        this.blockedBanks.some(
+          (b) => b.dimension === c.dimension && range(b.p, p) < 4,
+        );
+      const reachable = surfaceRoutes(
+        w,
+        c.position,
+        avoid,
+        36,
+        undefined,
+        (n) => n === "sand" || n === "sandstone",
+      );
+      let visible = 0;
+      const edges = sandEdges(w, c.position, base, blocked, () => visible++);
+      checks.add(
+        "修繕",
+        "採砂・見通せる砂 " +
+          String(visible) +
+          " 件のうち安全な段差 " +
+          String(edges.length) +
+          " 件",
+        !edges.length,
+      );
+      for (const p of edges) {
+        const phase = "窓の補修用に乾いた段差の砂を採取";
+        const op = { kind: "dig", position: p } as const;
+        if (!eligible({ phase, op })) continue;
+        const eye = offset(c.position, 0, v.self.eyeHeight);
+        if (
+          range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5 &&
+          w.visibleFloor?.(offset(p))
+        )
+          return { phase, op, bank: p, expectedBlock: "sand" };
+        // Don't aim at the block we're about to remove. Walk to the
+        // closest dry neighbour with headroom, even on a short descent.
+        const sides = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const;
+        const options = sides
+          .map(([x, z]) => {
+            const q = offset(p, x, 0, z);
+            return ["air", "short_grass"].includes(w.block(q) ?? "")
+              ? q
+              : offset(q);
+          })
+          .sort((a, b) => range(c.position, a) - range(c.position, b));
+        for (const q of options) {
+          const step = move(q, "移動・" + phase, 0.65);
+          if (
+            w.block(q) !== "air" ||
+            w.block(offset(q)) !== "air" ||
+            range(c.position, offset(q, 0.5, 0, 0.5)) <= 0.65 ||
+            !w.safeApproach?.(q, "supply") ||
+            !eligible(step) ||
+            !reachable(q)
+          )
+            continue;
+          return { ...step, bank: p, expectedBlock: "sand" };
+        }
+        checks.reject("修繕", "採砂地点への陸路なし");
+      }
+    };
     // Attach only the successful recursion branch to the chosen action.
     // Failed recipe searches cannot leave dependencies on the next candidate.
     const materials = (
@@ -1459,10 +1532,8 @@ export class Provisioner {
         const count = Math.min(8, n);
         const missing = count - (free[ore] ?? 0);
         if (missing > 0) {
-          // Only draw sand from known supplies and loose items. Do not
-          // destabilize a bank or flood an excavation for a window.
           if (ore === "sand") {
-            const sand = take([ore], missing) ?? drop([ore]);
+            const sand = take([ore], missing) ?? drop([ore]) ?? gatherSand();
             if (!sand) checks.reject("修繕", "ガラス用の砂を確保できない");
             return sand;
           }
@@ -2343,6 +2414,34 @@ export class Provisioner {
         (op.kind === "use" && w.block(a.garden) !== a.expectedBlock))
     )
       return;
+    let confirmDig: (() => boolean) | undefined;
+    if (a.bank && a.expectedBlock === "sand" && op.kind === "dig") {
+      // The runtime awaits a look before digging. Check current terrain
+      // again at the final Body callback, not just at dispatch.
+      confirmDig = () => {
+        const fresh = w.context();
+        return (
+          current() &&
+          s.mode === "auto" &&
+          fresh.dimension === before.dimension &&
+          allowed(op, s, fresh.dimension) &&
+          drySandEdge(
+            w,
+            fresh.position,
+            op.position,
+            (q) =>
+              reservedSite(s, fresh.dimension, q) ||
+              nearLoss(s, q, fresh.dimension) ||
+              s.repairs.some(
+                (r) =>
+                  r.dimension === fresh.dimension && range(r.position, q) < 4,
+              ),
+          ) &&
+          w.visibleFloor?.(offset(op.position)) === true
+        );
+      };
+      if (!confirmDig()) return;
+    }
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
     this.repeats = this.previous === stamp ? this.repeats + 1 : 0;
     this.previous = stamp;
@@ -2352,7 +2451,7 @@ export class Provisioner {
         ? await smelt(s, w, a, execute, current)
         : "storage" in a
           ? await stores.run(s, w, a, execute, current)
-          : await execute(op, a.phase, a.expectedBlock).then(
+          : await execute(op, a.phase, a.expectedBlock, confirmDig).then(
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;

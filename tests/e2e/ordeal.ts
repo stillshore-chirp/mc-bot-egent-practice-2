@@ -1014,7 +1014,11 @@ async function kilnTrial(
       "tp " + bot + " -65.5 70 -17.5",
       "setblock -66 70 -20 furnace",
       "setblock -65 70 -20 blast_furnace",
-      "give " + bot + " sand 1",
+      "setblock -54 70 -18 sand",
+      "setblock -52 70 -19 dirt",
+      "setblock -52 71 -19 grass_block",
+      "setblock -58 70 -11 sand",
+      "setblock -58 69 -12 water",
       "give " + bot + " cobblestone 5",
       "give " + bot + " birch_planks 2",
     ])
@@ -1074,9 +1078,11 @@ async function kilnTrial(
 
       await room.supply(
         step,
-        async (op) => {
+        async (op, _phase, expected, confirmDig) => {
+          if (op.kind === "dig" && expected === "sand" && !confirmDig)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
           const q =
-            op.kind === "place"
+            op.kind === "place" || (op.kind === "dig" && !!confirmDig)
               ? op.position
               : op.kind === "open_window" && op.target.kind === "block"
                 ? op.target.position
@@ -1091,7 +1097,16 @@ async function kilnTrial(
               },
             });
           }
-          if ((await body.execute(op)).status !== "successful")
+          if (
+            (
+              await body.execute(
+                op,
+                undefined,
+                false,
+                confirmDig ? { confirmDig } : undefined,
+              )
+            ).status !== "successful"
+          )
             throw new SmokeError("SERVER_READBACK_MISMATCH");
           return body.observe();
         },
@@ -1121,7 +1136,7 @@ async function kilnTrial(
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
     await r.command(
-      "execute if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block -54 70 -18 air if block -54 69 -18 grass_block if block -52 71 -19 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     if (
@@ -1147,6 +1162,9 @@ async function kilnTrial(
     await r.command("clear " + bot);
     await r.command("fill -67 70 -20 -64 70 -16 air");
     await r.command("kill @e[type=item,x=-68,y=68,z=-21,dx=6,dy=5,dz=6]");
+    await r.command("fill -52 70 -19 -52 71 -19 air");
+    await r.command("setblock -58 70 -11 air");
+    await r.command("setblock -58 69 -12 grass_block");
     await r.command("forceload remove -125 -45 -33 10");
     await delay(500);
   }

@@ -1556,3 +1556,122 @@ it.each(["collect", "danger", "weak", "timeout"])(
     expect(next()?.phase).toContain("拠点");
   },
 );
+
+it("harvests only a visible dry sand lip for outstanding glass, and rechecks before digging", async () => {
+  const { c, stock, state, store, w, put } = fixture();
+  const kiln = offset(origin, -2, 0),
+    source = offset(origin, 12, 0);
+  Object.assign(stock, {
+    bread: 4,
+    torch: 8,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+  });
+  put(kiln, "furnace");
+  put(floor, "stone");
+  state.repairs.push({
+    dimension: c.dimension,
+    at: Date.now() - 30000,
+    position: wall,
+    item: "glass",
+    evidence: "blast",
+  });
+  store.writeRoom(state);
+  for (let x = -2; x <= 15; x++)
+    for (let z = -3; z <= 3; z++) put(offset(origin, x, -1, z), "grass_block");
+  put(floor, "stone");
+  put(source, "sand");
+  const rise = offset(source, 2, 0, -1);
+  put(rise, "dirt");
+  put(offset(rise), "grass_block");
+  let visible = true;
+  const room = new ControlRoom(
+    store,
+    { ...w, ironSites: () => [kiln], visibleFloor: () => visible },
+    { consult: vi.fn(), status: vi.fn() },
+  );
+  const next = () => room.provision(view, () => false);
+  expect(next()).toMatchObject({
+    expectedBlock: "sand",
+    op: { kind: "move_to" },
+  });
+  // Near the lip by foot distance, outside the interaction radius by eye.
+  const slope = [
+    [-3, 2],
+    [-2, 1],
+    [-2, 0],
+    [-1, 0],
+  ] as const;
+  for (const [x, y] of slope) put(offset(source, x, y), "dirt");
+  c.position = offset(source, -2.5, 3, 0.5);
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: offset(source, -0.5, 1, 0.5),
+  });
+  for (const [x, y] of slope) put(offset(source, x, y), "air");
+  c.position = offset(source, -2, 0);
+  const dig = next();
+  expect(dig?.op).toMatchObject({ kind: "dig", position: source });
+  if (!dig) throw Error();
+  visible = false;
+  expect(next()?.expectedBlock).not.toBe("sand");
+  expect(room.decisions[0]?.checks).toContainEqual(
+    expect.objectContaining({
+      detail: "採砂・見通せる砂 0 件のうち安全な段差 0 件",
+      blocked: true,
+    }),
+  );
+  visible = true;
+  const run = vi.fn(async () => view);
+  for (const [q, name] of [
+    [offset(rise, 0, 2), "water"],
+    [offset(rise), "oak_planks"],
+    [rise, "air"],
+    [offset(source), "sand"],
+    [offset(source, 0, -1), "air"],
+    [offset(source, 1, 0), "furnace"],
+    [offset(source, 2, 0), "water"],
+    [offset(source, 1, 0), "lava"],
+  ] as const) {
+    const old = w.block(q);
+    put(q, name);
+    expect(next()?.expectedBlock).not.toBe("sand");
+    await room.supply(dig, run, () => true);
+    put(q, old);
+  }
+  expect(run).not.toHaveBeenCalled();
+  c.position = offset(source);
+  expect(next()?.expectedBlock).not.toBe("sand");
+  c.position = offset(source, -2, 0);
+  const neighbors = [
+    [0, 1],
+    [1, 0],
+    [-1, 0],
+    [0, -1],
+  ] as const;
+  for (const [x, z] of neighbors) put(offset(source, x, 0, z), "stone");
+  expect(next()?.expectedBlock).not.toBe("sand");
+  for (const [x, z] of neighbors) put(offset(source, x, 0, z), "air");
+  const guard = vi.fn();
+  await room.supply(
+    dig,
+    async (_op, _phase, _expected, confirmDig) => {
+      if (!confirmDig) throw Error("missing final check");
+      guard(confirmDig());
+      const side = offset(source, 1, 0);
+      put(side, "water");
+      guard(confirmDig());
+      put(side, "air");
+      put(offset(source, 0, -1), "air");
+      guard(confirmDig());
+      put(offset(source, 0, -1), "grass_block");
+      visible = false;
+      guard(confirmDig());
+      visible = true;
+      guard(confirmDig());
+      return null;
+    },
+    () => true,
+  );
+  expect(guard.mock.calls.flat()).toEqual([true, false, false, false, true]);
+});
