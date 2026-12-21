@@ -7,6 +7,7 @@ import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-o
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   bankExit,
+  swimClear,
   escapeRoute,
   FieldDefense,
   retreat,
@@ -972,5 +973,59 @@ describe("blocked retreat under crossbow fire", () => {
       });
       expect(min).toBeCloseTo(Math.sqrt(50) - 1.35);
     } else expect(exit).toBeUndefined();
+  });
+});
+describe("melee far from a bank", () => {
+  it.each([
+    "swim",
+    "oxygen",
+    "head",
+    "ground",
+    "no room",
+    "denied",
+    "turned",
+    "air pocket",
+    "void",
+    "flanked",
+  ])("only uses an observed gap on open water (%s)", (mode) => {
+    const v = view([enemy("drowned", 1)], 7);
+    const wet = {
+      ...v,
+      self: { ...v.self, inWater: true, oxygen: mode === "oxygen" ? 5 : 20 },
+    };
+    let changed = false;
+    const water: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (y === 69 && mode === "ground") return "sand";
+        if (y >= 71)
+          return (changed || mode === "head") && z === -2 ? "stone" : "air";
+        if (x !== 0 || z > 0) return "stone";
+        if (z === -3 && mode === "no room") return "lava";
+        if (z === -2 && mode === "air pocket") return "air";
+        if (z === -1 && mode === "void") return null;
+        return "water";
+      },
+    };
+    const exit = swimClear(
+      wet,
+      water,
+      mode === "flanked"
+        ? [
+            { x: 0.5, z: 1.5 },
+            { x: 0.5, z: -2.5 },
+          ]
+        : [{ x: 0.5, z: 1.5 }],
+      (p) => mode !== "denied" || p.z !== -2,
+      mode === "turned" ? [{ x: 0.5, z: -4.5 }] : [],
+    );
+    if (mode !== "swim") {
+      expect(exit).toBeUndefined();
+      return;
+    }
+    expect(exit?.op.position).toEqual({ x: 0.5, y: 70, z: -5.5 });
+    expect(exit?.guard()).toBe(true);
+    changed = true;
+    expect(exit?.guard()).toBe(false);
   });
 });

@@ -395,6 +395,89 @@ export function escapeRoute(
   return turn;
 }
 
+// When a dry bank is beyond local reach, break melee contact at the
+// surface and observe again. A gap is not a landing.
+export function swimClear(
+  view: View,
+  map: Worksite,
+  hazards: readonly { x: number; z: number }[],
+  allowed: (p: { x: number; y: number; z: number }) => boolean,
+  avoid: readonly { x: number; z: number }[],
+) {
+  const s = view.self;
+  if (
+    !hazards.length ||
+    !s.inWater ||
+    (s.oxygen ?? 0) < 16 ||
+    s.inLava ||
+    (s.health ?? 0) <= 0
+  )
+    return;
+  const { x, y, z } = s.position;
+  const from = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) };
+  if (
+    map.cell({ ...from, y: from.y - 1 }) !== "water" ||
+    map.cell(from) !== "water" ||
+    !clear(map.cell({ ...from, y: from.y + 1 }))
+  )
+    return;
+  const gap = (a: number, b: number) =>
+    Math.min(...hazards.map((h) => Math.hypot(a - h.x, b - h.z)));
+  const initial = gap(x, z);
+  let best = initial + 2.5;
+  let choice:
+    | {
+        op: Extract<PlayerOperation, { kind: "move_to" }>;
+        guard: () => boolean;
+      }
+    | undefined;
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const cells: { x: number; y: number; z: number }[] = [];
+    for (let i = 1; i <= 6; i++) {
+      const q = { x: from.x + i * dx, y: from.y, z: from.z + i * dz };
+      const a = q.x + 0.5,
+        b = q.z + 0.5;
+      const distance = gap(a, b);
+      if (
+        distance < initial - 0.1 ||
+        map.cell(q) !== "water" ||
+        !allowed(q) ||
+        !allowed({ ...q, y: q.y + 1 }) ||
+        !clear(map.cell({ ...q, y: q.y + 1 })) ||
+        !clear(map.cell({ ...q, y: q.y + 2 }))
+      )
+        break;
+      cells.push(q);
+      if (
+        i < 4 ||
+        distance <= best ||
+        avoid.some((t) => Math.hypot(t.x - a, t.z - b) < 1.8)
+      )
+        continue;
+      const route = cells.slice();
+      best = distance;
+      choice = {
+        op: { kind: "move_to", position: { x: a, y: q.y, z: b }, range: 0.65 },
+        guard: () =>
+          route.every(
+            (c) =>
+              allowed(c) &&
+              allowed({ ...c, y: c.y + 1 }) &&
+              map.cell(c) === "water" &&
+              clear(map.cell({ ...c, y: c.y + 1 })) &&
+              clear(map.cell({ ...c, y: c.y + 2 })),
+          ),
+      };
+    }
+  }
+  return choice;
+}
+
 // Near the surface the player can breathe while still losing a melee.
 // Keep low-air recovery in control below the surface. Only swim to a
 // confirmed landing across a short, clear stretch of received water cells.
@@ -444,7 +527,8 @@ export function bankExit(
         distance < start - 0.25 ||
         !clear(map.cell({ x, y: y + 1, z })) ||
         !clear(map.cell({ x, y: y + 2, z })) ||
-        !allowed({ x, y, z })
+        !allowed({ x, y, z }) ||
+        !allowed({ x, y: y + 1, z })
       )
         break;
       const cell = map.cell({ x, y, z });

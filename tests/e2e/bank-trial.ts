@@ -130,6 +130,7 @@ export async function openWaterTrial(
   body: PlayerBody,
   runtime: CompanionRuntime,
   e: BankEvidence,
+  pressure = false,
 ) {
   for (const cmd of [
     "time set 1000",
@@ -147,12 +148,35 @@ export async function openWaterTrial(
   if (!(await body.observe()).self.inWater)
     throw new SmokeError("WORLD_FIXTURE_FAILED");
   e.wetContact = true;
+  if (pressure) {
+    await expectRconSuccess(r, "time set 14000");
+    await expectRconSuccess(r, "setblock 0 69 2 stone");
+    await expectRconSuccess(
+      r,
+      'summon drowned 0.5 70 2.5 {NoAI:1b,PersistenceRequired:1b,Tags:["trial"],attributes:[{id:"minecraft:knockback_resistance",base:1.0}]}',
+    );
+  }
+  let lastHit = 0;
   const start = Date.now();
   await runtime.start();
   while (Date.now() - start < 55000) {
     await delay(250);
     const v = await body.observe();
     const p = await readServerPosition(r, bot);
+    if (
+      pressure &&
+      v.self.inWater &&
+      (v.self.oxygen ?? 0) >= 16 &&
+      v.perception.nearbyHostiles?.entities.some(
+        (m) => m.name === "drowned" && m.distance < 3.2,
+      ) &&
+      e.hits < 5 &&
+      Date.now() - lastHit > 2400
+    ) {
+      await expectRconSuccess(r, "damage " + bot + " 3 minecraft:generic");
+      lastHit = Date.now();
+      e.hits++;
+    }
     const hp = v.self.health;
     if (hp === null || hp <= 0 || (await readScore(r, bot, "lives")) !== 0)
       break;
@@ -169,11 +193,31 @@ export async function openWaterTrial(
         (a) =>
           a.operation.kind === "move_to" &&
           a.status === "successful" &&
-          a.purpose?.includes("水面"),
+          (a.purpose?.includes("水面") === true ||
+            (pressure && a.purpose?.includes("離脱"))),
       );
       e.dryAfter = v.self.inWater === false && p.y >= 70;
-      if (e.dryAfter && swims.length >= 3 && hp >= 18) return;
+      e.attacks = log.filter((h) => h.operation.kind === "attack").length;
+      if (
+        e.dryAfter &&
+        swims.length >= 3 &&
+        (pressure
+          ? e.hits > 0 &&
+            e.minHealth < 20 &&
+            e.minHealth >= 14 &&
+            e.attacks <= 1 &&
+            swims.some((a) => a.purpose?.includes("離脱"))
+          : hp >= 18)
+      )
+        return;
     }
   }
+  e.attacks = store
+    .readOutcomeHistory({
+      from: new Date(start).toISOString(),
+      to: new Date().toISOString(),
+      limit: 100,
+    })
+    .records.filter((h) => h.operation.kind === "attack").length;
   throw new SmokeError("SERVER_READBACK_MISMATCH");
 }

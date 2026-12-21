@@ -484,6 +484,7 @@ export type PlayerBodyEvent =
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
   readonly escapeGap?: EscapeGap;
+  readonly evasiveSwim?: boolean;
   readonly surfaceSwim?: () => boolean;
   readonly guardAgainst?: number;
   readonly rangedContact?: number;
@@ -3431,12 +3432,18 @@ export class MineflayerPlayerBody implements PlayerBody {
                 const dx = target.x - pos.x,
                   dz = target.z - pos.z;
                 const distance = Math.hypot(dx, dz);
-                if (distance < 0.38 && Math.abs(target.y - pos.y) < 0.45)
+                // Match the block used by post-action verification. A bob
+                // just below the surface still occupies the lower cell.
+                if (
+                  distance < 0.38 &&
+                  Math.abs(target.y - pos.y) < 0.45 &&
+                  Math.floor(pos.y) === Math.floor(target.y)
+                )
                   return;
                 if (
                   (this.getAuthoritativeOxygen?.() ?? 0) < 10 ||
                   !valid() ||
-                  bot.health < 12 ||
+                  (!active.checks.evasiveSwim && bot.health < 12) ||
                   pos.y < start.y - 1.25
                 )
                   throw new Error("Surface leg interrupted");
