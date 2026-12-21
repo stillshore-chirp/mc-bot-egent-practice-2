@@ -4461,3 +4461,218 @@ it.each(["arrival", "short", "different"])(
     expect(room.decisions[1]?.approach?.arrival).toBeNull();
   },
 );
+it.each([
+  "air",
+  "lava",
+  "dark",
+  "protected",
+  "exposed",
+  "enemy",
+  "no exit",
+  "weather",
+  "hunger",
+  "injury",
+  "late",
+  "foreign",
+  "short",
+  "unseen",
+  "chest",
+  "failure",
+  "limit",
+  "restart",
+])("samples only visible rock from a safe reached stair (%s)", (mode) => {
+  const { world } = setup();
+  const trip = new Prospect();
+  const h = { x: 0, y: 70, z: 0 },
+    p = { x: 41, y: 30, z: 0 };
+  const history = Array.from({ length: 12 }, (_, i) => ({
+    x: -10 - i,
+    y: 70,
+    z: 0,
+  }));
+  let hidden = "stone",
+    opened = false,
+    arrived = false;
+  const w = {
+    ...world,
+    blockLight: () => (arrived && mode === "dark" ? 1 : 12),
+    safeApproach: (q: Point) => !(mode === "enemy" && q.z !== 0),
+    visibleFloor: () => mode !== "unseen",
+    block: (q: Point) => {
+      if (q.z === 0) {
+        if (arrived && mode === "no exit" && q.x === 37) return "lava";
+        const floor = 69 - Math.min(40, Math.max(0, q.x - 1));
+        return q.y < floor
+          ? "stone"
+          : q.y === floor
+            ? "andesite"
+            : q.y === floor + 1 && q.x === 41
+              ? "torch"
+              : "air";
+      }
+      if (q.z < 0) return "air";
+      if (q.x === 41 && q.y === 31 && q.z === 1)
+        return opened ? "air" : mode === "exposed" ? "iron_ore" : "stone";
+      if (q.x === 41 && q.y === 31 && q.z === 2)
+        return ["air", "lava", "chest"].includes(mode) ? mode : hidden;
+      return "stone";
+    },
+  };
+  const c = { ...world.context(), position: h, tick: 500 };
+  const first = trip.plan(w, c, h, () => false, history, undefined, true);
+  if (!first) throw Error("expected first approach");
+  trip.recordResult(first, true, history);
+  const last = trip.plan(
+    w,
+    { ...c, position: first.survey },
+    h,
+    () => false,
+    history,
+    undefined,
+    true,
+  );
+  if (last?.survey.x !== 41) throw Error("expected wall approach");
+  trip.recordResult(last, mode !== "short", history);
+  arrived = true;
+  const check = () =>
+    (mode === "restart" ? new Prospect() : trip).sampleWall(
+      w,
+      {
+        ...c,
+        position: p,
+        health: mode === "injury" ? 15 : 20,
+        food: mode === "hunger" ? 12 : 20,
+        tick: mode === "late" ? 7000 : 100,
+        rain: mode === "weather",
+        dimension: mode === "foreign" ? "the_end" : c.dimension,
+      },
+      (q) => mode === "protected" && q.z !== 0,
+    );
+  if (!["limit", "failure"].includes(mode)) {
+    expect(check()).toBeUndefined();
+    return;
+  }
+  const before = check();
+  expect(before).toEqual({ position: { x: 41, y: 31, z: 1 }, rock: "stone" });
+  hidden = "iron_ore";
+  expect(check()).toEqual(before);
+  if (mode === "failure") {
+    trip.recordSample(false);
+    expect(check()).toBeUndefined();
+    return;
+  }
+  opened = true;
+  trip.recordSample(true);
+  expect(check()).toBeUndefined();
+  hidden = "stone";
+  expect(check()?.position.z).toBe(2);
+  for (let i = 1; i < 6; i++) trip.recordSample(true);
+  expect(check()).toBeUndefined();
+});
+it.each(["arrive", "veto", "reserve", "exposure"])(
+  "rechecks a small sample before digging in the live supply path (%s)",
+  async (mode) => {
+    const { world, store, agent } = setup();
+    let blocked = false,
+      opened = false;
+    const c = {
+      ...world.context(),
+      stock: { stone_pickaxe: 1, bread: 5, stone_sword: 1, torch: 8 },
+    };
+    const w = {
+      ...world,
+      context: () => c,
+      blockLight: () => 12,
+      safeApproach: (q: Point) => !(blocked && q.z !== 0),
+      visibleFloor: () => true,
+      ironSites: () => (opened ? [{ x: 41, y: 31, z: 2 }] : []),
+      block: (q: Point) => {
+        if (q.z === 0) {
+          const floor = 69 - Math.min(40, Math.max(0, q.x - 1));
+          return q.y < floor
+            ? "stone"
+            : q.y === floor
+              ? "andesite"
+              : q.y === floor + 1 && q.x === 41
+                ? "torch"
+                : "air";
+        }
+        if (q.z < 0) return "air";
+        if (q.x === 41 && q.y === 31 && q.z === 1)
+          return opened ? "air" : "stone";
+        if (q.x === 41 && q.y === 31 && q.z === 2) return "iron_ore";
+        return "stone";
+      },
+    };
+    const v = {
+      ...view,
+      perception: { ...view.perception, blocks: [], entities: [] },
+      self: {
+        ...view.self,
+        inventory: [],
+        equipment: {
+          hand: {
+            name: "stone_pickaxe",
+            durability: mode === "reserve" ? 12 : 120,
+          },
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: origin },
+        prospect: Array.from({ length: 12 }, (_, i) => ({
+          x: -10 - i,
+          y: 70,
+          z: 0,
+        })),
+      }),
+    );
+    const room = new ControlRoom(store, w, agent);
+    const next = () => room.provision(v, () => false);
+    for (let i = 0; i < 2; i++) {
+      const step = next();
+      if (!step || step.op?.kind !== "move_to") throw Error("approach");
+      await room.supply(
+        step,
+        async (op) => {
+          if (op.kind === "move_to") c.position = op.position;
+          return v;
+        },
+        () => true,
+      );
+    }
+    expect(c.position.y).toBe(30);
+    const cut = next();
+    if (mode === "reserve") {
+      expect(cut?.op?.kind).not.toBe("dig");
+      return;
+    }
+    if (!cut?.probe) throw Error("missing sample");
+    expect(cut.op).toMatchObject({
+      kind: "dig",
+      position: { x: 41, y: 31, z: 1 },
+    });
+    let invoked = false;
+    await room.supply(
+      cut,
+      async (_op, _phase, _expected, confirm) => {
+        invoked = true;
+        expect(confirm?.()).toBe(true);
+        if (mode === "veto") blocked = true;
+        if (mode === "exposure") opened = true;
+        expect(confirm?.()).toBe(mode === "arrive");
+        if (mode !== "arrive") return null;
+        opened = true;
+        return v;
+      },
+      () => true,
+    );
+    expect(invoked).toBe(true);
+    if (mode === "arrive")
+      expect(next()?.op).toMatchObject({
+        kind: "dig",
+        position: { x: 41, y: 31, z: 2 },
+      });
+  },
+);

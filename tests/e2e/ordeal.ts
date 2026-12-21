@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import nbt from "prismarine-nbt";
-import type { Point } from "../../src/minecraft/survey.js";
+import { key, type Point } from "../../src/minecraft/survey.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
 import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
@@ -912,6 +912,61 @@ async function longStairTrial(
         );
         if ((await readScore(r, "#long", "fixture")) !== 1)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("wall-visible");
+        const x = Math.floor(p.x);
+        await r.command("fill 54 118 -3 61 120 0 stone");
+        await r.command(
+          "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+        );
+        await delay(550);
+        const face = () => trip.sampleWall(w, w.context(), () => false);
+        const first = face();
+        if (
+          first?.position.x !== x ||
+          first.position.y !== 119 ||
+          first.position.z !== -3
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const ore = { x, y: 119, z: -2 };
+        const sees = () => w.ironSites().some((q) => key(q) === key(ore));
+        await r.command("setblock " + String(x) + " 119 -2 iron_ore");
+        await delay(400);
+        checkpoint("wall-hidden");
+        const next = face();
+        if (
+          !next ||
+          key(next.position) !== key(first.position) ||
+          sees() ||
+          trip.sampleWall(w, w.context(), (q) => q.z === -3)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await body.execute({
+          kind: "look",
+          target: { x: x + 0.5, y: 119.5, z: -2.5 },
+        });
+        const result = await body.execute({
+          kind: "dig",
+          position: first.position,
+        });
+        trip.recordSample(result.status === "successful");
+        await delay(500);
+        await r.command("scoreboard players set #wall fixture 0");
+        await r.command(
+          "execute if block " +
+            String(x) +
+            " 119 -3 air if block " +
+            String(x) +
+            " 118 -3 stone if block " +
+            String(x) +
+            " 119 -2 iron_ore run scoreboard players set #wall fixture 1",
+        );
+        if (
+          result.status !== "successful" ||
+          !sees() ||
+          (await readScore(r, "#wall", "fixture")) !== 1
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("wall-exposed");
       }
     }
     if (w.context().position.y < 121)
@@ -921,6 +976,9 @@ async function longStairTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill -34 168 -20 1 174 -2 air");
     await r.command("fill -7 116 -5 60 174 -3 air");
+    await r.command("fill 54 118 -3 61 120 0 air");
+    await r.command("kill @e[type=item,x=53,y=116,z=-6,dx=10,dy=6,dz=7]");
+    await r.command("clear " + bot);
   }
 }
 // A second circuit starts over forty blocks from the same staircase.
