@@ -14,14 +14,34 @@ function inspect(path: string) {
     const state = roomSchema.parse(JSON.parse(row.payload));
     const now = Date.now();
     const { oldestAt, ...counts } = questionHealth(state, now);
+    // The notifications tab also counts conversations with no mission.
+    // Never attribute a pending proposal to a job by comparing its wording.
+    const consultations = state.messages.filter(
+      (m) =>
+        m.job === null &&
+        m.from !== "owner" &&
+        !m.resolved &&
+        (m.topic === "question" || m.proposal !== null || !!m.approval),
+    );
+    const overdueConsultations = consultations.filter(
+      (m) => now - m.at >= 15 * 60_000,
+    ).length;
     console.log(
       JSON.stringify({
         ...counts,
+        consultations: consultations.length,
+        overdueConsultations,
         oldestMinutes:
           oldestAt === null ? null : Math.floor((now - oldestAt) / 60000),
       }),
     );
-    if (counts.broken || counts.repeated || counts.stale) process.exitCode = 1;
+    if (
+      counts.broken ||
+      counts.repeated ||
+      counts.stale ||
+      overdueConsultations
+    )
+      process.exitCode = 1;
   } finally {
     db.close();
   }

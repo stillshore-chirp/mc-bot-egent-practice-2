@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "1c7d74a3b3d2844976981bfa1a393ad316829dfaa34ca481433133158560a3ba",
-  "reviewedSet": "c00493453bb24f31a7f43420b38be7ae303926db715b109a0c77cdd657583b17",
+  "reviewSha256": "83beabf079c7b3f6cfebda8449bf3747e7debaaf6492841a5fc61dfc200a00e0",
+  "reviewedSet": "7d1a2c1a84334b71becc3f3f9051fa55bdf56a48f41a3c3602450de5822a5827",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -1154,7 +1154,7 @@
       "evidence": "docs/observation-examples/upkeep-wait-new.png"
     },
     "src/dashboard/decisions.ts": {
-      "sha256": "e1fb32c78a8eceb041a70095e20bcf7d6cb339c4e2bd4cae145b49bd131d4dcf",
+      "sha256": "4b21ba0155e487f778ef7747a554e2615e22d9c7a8d3cd544923f574ad164744",
       "source": "src/dashboard/decisions.ts",
       "kind": "ai-assisted",
       "method": "生活作業の条件と履歴をHTMLとCSSで表示",
@@ -1195,7 +1195,7 @@
       "evidence": "docs/observation-examples/material-question-before.png"
     },
     "docs/observation-examples/material-question-after.png": {
-      "sha256": "390dba17a924096190da1d1174d38e5a455a6b0a0f763f203f7ee028014b5cdf",
+      "sha256": "e26921d85e02199eef8fdeacb3c3c50e5f26e037aa5b1020a35085150b88b043",
       "source": "src/dashboard/decisions.ts",
       "kind": "test-capture",
       "method": "合成した資材確認と自律判断をヘッドレスChromeで表示（変更後）",

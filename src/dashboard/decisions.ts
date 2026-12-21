@@ -72,7 +72,7 @@ function questionSummary(r){
   if(q.stale) notes.push("15分以上の回答待ち "+q.stale+"件");
   if(q.repeated) notes.push("直近1時間の再質問 "+q.repeated+"件");
   if(q.broken) notes.push("作業と質問の不一致 "+q.broken+"件");
-  return notes.join(" ・ ");
+  return "ミッション\u3000"+notes.join(" ・ ");
 }
 function decisionTime(at){
   return clockLabel(at)+"."+String(at%1000).padStart(3,"0");
