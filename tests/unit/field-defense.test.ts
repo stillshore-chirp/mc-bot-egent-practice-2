@@ -1029,3 +1029,41 @@ describe("melee far from a bank", () => {
     expect(exit?.guard()).toBe(false);
   });
 });
+
+it.each(["shelf", "gap", "head", "no bank", "unsafe", "avoid", "air"])(
+  "uses distant exits in melee only along a verified shelf (%s)",
+  (mode) => {
+    const state = view([enemy("drowned", 2)], 7);
+    const wet = {
+      ...state,
+      self: {
+        ...state.self,
+        inWater: true,
+        eyeHeight: 1.62,
+        oxygen: mode === "air" ? 4 : null,
+      },
+    };
+    const pond: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (x !== 0 || z > 0) return "stone";
+        if (y > 70) return mode === "head" && z === -9 ? "stone" : "air";
+        if (y < 70) return mode === "gap" && z === -8 ? "water" : "sand";
+        return z === -10 && mode !== "no bank" ? "grass_block" : "water";
+      },
+    };
+    const step = bankExit(
+      wet,
+      pond,
+      [{ x: 0.5, z: 2.5 }],
+      (p) => mode !== "unsafe" || p.z !== -9,
+      mode === "avoid" ? [{ x: 0.5, z: -5.5 }] : [],
+    );
+    if (mode === "shelf")
+      expect(step).toMatchObject({
+        kind: "move_to",
+        position: { x: 0.5, y: 70, z: -5.5 },
+      });
+    else expect(step).toBeUndefined();
+  },
+);

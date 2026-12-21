@@ -519,7 +519,12 @@ export function bankExit(
     [0, 1],
     [0, -1],
   ] as const) {
-    for (let i = 1; i <= 7; i++) {
+    // Look beyond the immediate bank only along an intact shelf.
+    // Never use that extension to wade into an unobserved drop.
+    let shelf =
+      usableFloor.test(map.cell({ x: ox, y: y - 1, z: oz }) ?? "") &&
+      (s.oxygen === null || s.oxygen >= 16);
+    for (let i = 1; i <= (shelf ? 48 : 7); i++) {
       const x = ox + i * dx,
         z = oz + i * dz;
       const distance = gap(x + 0.5, z + 0.5);
@@ -532,7 +537,11 @@ export function bankExit(
       )
         break;
       const cell = map.cell({ x, y, z });
-      if (cell === "water") continue;
+      if (cell === "water") {
+        if (!usableFloor.test(map.cell({ x, y: y - 1, z }) ?? ""))
+          shelf = false;
+        continue;
+      }
       const landing =
         usableFloor.test(cell ?? "") || cell === "clay"
           ? y + 1
@@ -546,12 +555,22 @@ export function bankExit(
         avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
       )
         break;
+      const next =
+        i > 7
+          ? { x: ox + dx * 6 + 0.5, y, z: oz + dz * 6 + 0.5 }
+          : { x: x + 0.5, y: landing, z: z + 0.5 };
+      if (
+        i > 7 &&
+        (gap(next.x, next.z) <= start + 0.4 ||
+          avoid.some((t) => Math.hypot(t.x - next.x, t.z - next.z) < 1.8))
+      )
+        break;
       const score = Math.min(5, distance) - i * 0.55;
       if (score > best) {
         best = score;
         choice = {
           kind: "move_to",
-          position: { x: x + 0.5, y: landing, z: z + 0.5 },
+          position: next,
           range: 0.5,
         };
       }

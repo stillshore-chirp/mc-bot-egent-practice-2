@@ -1889,12 +1889,19 @@ export class CompanionRuntime {
       );
     const safeBank = () =>
       bankExit(v, map, hazards, permitted, this.#failedExits);
+    const wading =
+      bank?.kind === "move_to" &&
+      bank.position.y === Math.floor(s.position.y) &&
+      map.cell({
+        x: Math.floor(bank.position.x),
+        y: bank.position.y,
+        z: Math.floor(bank.position.z),
+      }) === "water";
     const swim =
       !v.window &&
-      deep &&
       this.#room &&
       bank?.kind === "move_to" &&
-      bank.position.y === Math.floor(s.position.y) + 1
+      (wading || (deep && bank.position.y === Math.floor(s.position.y) + 1))
         ? {
             op: bank,
             guard: () => {
@@ -1974,6 +1981,7 @@ export class CompanionRuntime {
         swim
           ? {
               evasiveSwim: true,
+              wading,
               surfaceSwim: () =>
                 this.#isBodyDispatchAllowed(generation) &&
                 !!this.#room?.permits(op, v.dimension) &&
