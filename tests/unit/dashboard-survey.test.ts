@@ -236,3 +236,37 @@ it.each([
     expect(survey.thunderstorm()).toBe(thunder);
   },
 );
+
+it("checks a downhill field trip against the shooter's covered section, not the distant elevation", () => {
+  const position = new Vec3(0.5, 70, 0.5);
+  const shooter = (x: number, y: number) => ({
+    name: "skeleton",
+    type: "hostile",
+    height: 1.95,
+    position: new Vec3(x, y, 0.5),
+  });
+  const entities = [shooter(-11, 65), shooter(-9, 63)];
+  let gap = false;
+  const survey = new Survey(
+    () =>
+      ({
+        registry: { entitiesByName: {} },
+        entity: { position },
+        entities,
+        world: {
+          raycast: (src: Vec3, dir: Vec3, len: number) =>
+            gap && Math.abs(src.x + dir.x * len - 4.5) < 0.5 ? null : {},
+        },
+      }) as unknown as Bot,
+    "test",
+  );
+  const field = new Vec3(47, 64, 0);
+  expect(survey.safeApproach(field, "supply")).toBe(true);
+  expect(survey.safeApproach(field)).toBe(false);
+  expect(survey.safeApproach(new Vec3(14, 60, 0), "supply")).toBe(false);
+  gap = true;
+  expect(survey.safeApproach(field, "supply")).toBe(false);
+  gap = false;
+  entities.push(shooter(22, 67));
+  expect(survey.safeApproach(field, "supply")).toBe(false);
+});

@@ -282,6 +282,8 @@ export const roomSchema = z.strictObject({
     .default([]),
   rested: z.int().optional(),
   replant: z.strictObject({ position, dimension: z.string() }).optional(),
+  // Harvesting seed for an interrupted sowing can leave a second hole.
+  seedPlot: z.strictObject({ position, dimension: z.string() }).optional(),
   smelting: z
     .strictObject({
       position,

@@ -320,6 +320,15 @@ export class Survey {
       // player's standing elevation. Keep both ray checks down to its floor.
       const lowerWork =
         purpose === "supply" && e.position.y <= a.y - 2 && p.y > e.position.y;
+      // A distant field can be below the cellar. Only a receding shooter
+      // can use this exception, and only after checking the covered descent.
+      const descending =
+        purpose === "supply" &&
+        reach === 16 &&
+        e.position.y <= a.y - 2 &&
+        p.y <= e.position.y &&
+        x * dx + y * dy + z * dz <= 0 &&
+        Math.hypot(x - dx, y - dy, z - dz) > reach + 2;
       const leaving =
         reach === 16 &&
         below &&
@@ -328,7 +337,10 @@ export class Survey {
       if (
         (purpose === "travel" && !leaving) ||
         length > (purpose === "rest" ? 8 ** 2 : 56 ** 2) ||
-        (!below && !lowerWork && e.position.y <= Math.max(a.y, p.y) + 6)
+        (!below &&
+          !lowerWork &&
+          !descending &&
+          e.position.y <= Math.max(a.y, p.y) + 6)
       )
         return true;
       const steps = Math.max(1, Math.ceil(Math.sqrt(length)));
@@ -338,7 +350,8 @@ export class Survey {
         for (const h of [0.35, 1.62]) {
           const point = a.offset((dx + 0.5) * f, dy * f + h, (dz + 0.5) * f);
           const ray = point.minus(source);
-          if (leaving && ray.norm() > reach + 2) continue;
+          if ((leaving || descending) && ray.norm() > reach + 2) continue;
+          if (descending && a.y + dy * f < e.position.y + 2) return true;
           const reachToPoint = ray.norm() - 0.1;
           if (
             !b.world.raycast(source, ray.normalize(), reachToPoint, (block) =>

@@ -1063,9 +1063,10 @@ export class Provisioner {
       const p = replant.position;
       const cell = w.block(p),
         soil = w.block({ ...p, y: p.y - 1 });
-      if ((cell && cell !== "air") || (soil && soil !== "farmland"))
-        delete s.replant;
-      else if (
+      if ((cell && cell !== "air") || (soil && soil !== "farmland")) {
+        s.replant = s.seedPlot;
+        delete s.seedPlot;
+      } else if (
         cell === "air" &&
         soil === "farmland" &&
         free.wheat_seeds &&
@@ -1396,18 +1397,34 @@ export class Provisioner {
       if (ready) return ready;
     }
     // Stock emergency food before investing in another tool.
+    let fieldWait: string | undefined;
     const hungry = needs.some((n) => n.items === food);
     if (hungry && (total("wheat") >= 3 || total("hay_block"))) {
       const bread = materials("bread", 1);
       if (eligible(bread)) return choose(bread, "食料の補充", "パンの材料");
     }
-    if ((hungry || seedDemand) && !s.replant && !growing.length) {
+    // Losing the last seeds must not disable the very trip that can
+    // replace them. Only one additional crop may be borrowed for seed.
+    const recoverSeed =
+      s.replant?.dimension === c.dimension &&
+      !free.wheat_seeds &&
+      !s.seedPlot &&
+      (forage || upkeep) &&
+      !s.locks.includes("dig") &&
+      !s.locks.includes("place");
+    if (
+      (hungry || seedDemand || recoverSeed) &&
+      (!s.replant || recoverSeed) &&
+      !growing.length
+    ) {
       const pickup = drop(["wheat", "hay_block"]);
       if (eligible(pickup)) return choose(pickup, "食料の補充", "収穫物の回収");
       const plots = (w.foodCrops?.() ?? []).filter(
         (p) =>
           !unsafe(p) &&
           !offLimits(p, zones) &&
+          !offLimits(offset(p, 0, -1), zones) &&
+          (!recoverSeed || w.safeApproach?.(p, "supply") === true) &&
           w.block(p) === "wheat" &&
           w.block({ ...p, y: p.y - 1 }) === "farmland" &&
           w.safeApproach?.(p, "supply") !== false,
@@ -1472,6 +1489,7 @@ export class Provisioner {
             : [],
         );
         if (s.garden?.dimension === c.dimension) known.push(s.garden.anchor);
+        if (known.length) fieldWait = "畑までの安全な経路を再確認";
         for (const soil of known.sort(
           (a, b) => range(c.position, a) - range(c.position, b),
         )) {
@@ -1487,6 +1505,7 @@ export class Provisioner {
           )
             continue;
           const leg = forage && d > 24;
+          if (leg) fieldWait = "畑までの安全な中継地点を再確認";
           const dest = leg
             ? shelterLeg(
                 w,
@@ -1496,6 +1515,7 @@ export class Provisioner {
                   unsafe(q) ||
                   offLimits(q, zones) ||
                   nearLoss(s, q, c.dimension),
+                "supply",
               )
             : plant;
           if (
@@ -1503,6 +1523,7 @@ export class Provisioner {
             (forage && (!daylight(d) || nearLoss(s, plant, c.dimension)))
           )
             continue;
+          fieldWait = "畑への移動を再試行するまで待機";
           const visit = move(dest, "栽培した畑へ戻って生育を確認", 2);
           if (eligible(visit))
             return choose(
@@ -1908,7 +1929,14 @@ export class Provisioner {
         : evening
           ? "夜間のため外出を保留"
           : weakened
-            ? "体力の回復を優先"
+            ? (fieldWait ??
+              (c.food >= 18
+                ? "体力の回復を優先"
+                : c.tick >= 9500
+                  ? "朝になったら食料源を再確認"
+                  : c.rain
+                    ? "天候と畑までの安全を再確認"
+                    : "体力回復に必要な食料を再確認"))
             : (unavailable[0] ??
               (this.failures.size
                 ? "失敗した操作を除いて再探索"
@@ -2124,15 +2152,22 @@ export class Provisioner {
       if (op.kind === "use") ok = ok && w.block(a.garden) === "farmland";
       if (op.kind === "place") ok = ok && w.block(op.position) === "wheat";
     }
-    if (ok && op.kind === "dig" && a.expectedBlock === "wheat")
-      s.replant = { position: op.position, dimension: before.dimension };
+    if (ok && op.kind === "dig" && a.expectedBlock === "wheat") {
+      const plot = { position: op.position, dimension: before.dimension };
+      if (s.replant) s.seedPlot = plot;
+      else s.replant = plot;
+    }
     if (
       ok &&
       op.kind === "place" &&
       op.item === "wheat_seeds" &&
-      w.block(op.position) === "wheat"
-    )
-      delete s.replant;
+      w.block(op.position) === "wheat" &&
+      s.replant?.dimension === before.dimension &&
+      key(s.replant.position) === key(op.position)
+    ) {
+      s.replant = s.seedPlot;
+      delete s.seedPlot;
+    }
     if ("loss" in a && !ok) a.loss.failed = true;
     if ("bed" in a) {
       if (op.kind === "move_to" && !a.exitStep && !ok) {
