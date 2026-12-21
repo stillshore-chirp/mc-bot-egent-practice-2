@@ -1,3 +1,4 @@
+import { questionHealth } from "../../src/control/question-health.js";
 import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
@@ -3873,3 +3874,157 @@ it.each([true, false])(
     }
   },
 );
+
+async function ironQueue() {
+  const env = setup();
+  await env.add({ kind: "supply", item: "iron_ingot", count: 3 });
+  await env.run();
+  const parent = env.state().jobs[0];
+  if (!parent) throw Error();
+  expect(parent.status).toBe("waiting");
+  await env.add({ kind: "supply", item: "iron_ore", count: 3 });
+  const child = env.state().jobs[0];
+  if (!child) throw Error();
+  return { ...env, parent, child };
+}
+
+it("retains the material goal but retires its source question when a matching child is inserted", async () => {
+  const { send, child, parent, state, run, room, store, agent, world } =
+    await ironQueue();
+  await send({
+    op: "arrange",
+    action: "insert",
+    id: child.id,
+    other: parent.id,
+  });
+  expect(state().messages.find((m) => m.job === parent.id)?.resolved).toBe(
+    true,
+  );
+  expect(room.ready()?.id).toBe(child.id);
+  await run();
+  expect(room.ready()).toBeUndefined();
+  expect(room.progress()).toMatchObject({ id: child.id, status: "waiting" });
+  const snapshot = state();
+  expect(snapshot.jobs.find((j) => j.id === parent.id)).toMatchObject({
+    status: "queued",
+    cycles: 0,
+    approved: [],
+  });
+  expect(
+    snapshot.messages
+      .filter((m) => !m.resolved && m.topic === "question")
+      .map((m) => m.job),
+  ).toEqual([child.id]);
+  const reload = new ControlRoom(store, world, agent);
+  expect(reload.ready()).toBeUndefined();
+  await reload.command(
+    {
+      command: {
+        op: "message",
+        id: snapshot.messages.find((m) => m.job === child.id)?.id,
+        action: "retry",
+      },
+      request: randomUUID(),
+      dimension: "overworld",
+    },
+    {
+      interrupted: vi.fn(),
+      stop: async () => false,
+      resume: async () => false,
+      stopped: () => false,
+    },
+  );
+  const context = world.context();
+  Object.assign(context.stock, { iron_ore: 3 });
+  vi.spyOn(world, "context").mockReturnValue(context);
+  const ready = reload.ready();
+  if (!ready) throw Error();
+  await reload.run(ready, view, vi.fn(), () => true);
+  expect(reload.ready()?.id).toBe(parent.id);
+  expect(state().jobs.find((j) => j.id === parent.id)?.cycles).toBe(0);
+});
+
+it("reconciles legacy questions once on restart, without approving unrelated or ambiguous requests", async () => {
+  const { child, parent, state, store, agent, world } = await ironQueue();
+  const saved = state();
+  const input = saved.jobs.find((j) => j.id === child.id);
+  const job = saved.jobs.find((j) => j.id === parent.id);
+  const question = saved.messages.find((x) => x.job === parent.id);
+  if (!input || !job || !question) throw Error();
+  input.parent = job.id;
+  for (const change of [
+    { ...input, dimension: "the_nether" },
+    {
+      ...input,
+      intent: { kind: "supply" as const, item: "gold_ore", count: 3 },
+    },
+    {
+      ...input,
+      intent: { kind: "supply" as const, item: "iron_ore", count: 1 },
+    },
+    { ...input, status: "cancelled" as const },
+    { ...input, parent: undefined },
+  ]) {
+    store.writeRoom({ ...saved, jobs: [job, change] });
+    expect(new ControlRoom(store, world, agent).questionHealth.waiting).toBe(1);
+    expect(state().messages.find((m) => m.job === parent.id)?.resolved).toBe(
+      false,
+    );
+  }
+  for (const messages of [
+    [{ ...question, approval: "block" }],
+    [{ ...question, id: child.id + 1 }],
+    [question, { ...question, id: child.id + 2 }],
+  ]) {
+    store.writeRoom({ ...saved, messages });
+    const reload = new ControlRoom(store, world, agent);
+    expect(reload.questionHealth.waiting).toBe(1);
+    expect(reload.questionHealth.broken).toBe(messages.length - 1);
+    expect(state().messages[0]?.resolved).toBe(false);
+  }
+  store.writeRoom(saved);
+  expect(new ControlRoom(store, world, agent).ready()?.id).toBe(child.id);
+  const recovered = state();
+  expect(recovered.messages.find((m) => m.job === parent.id)?.resolved).toBe(
+    true,
+  );
+  expect(new ControlRoom(store, world, agent).ready()?.id).toBe(child.id);
+  expect(state()).toEqual(recovered);
+});
+
+it("counts actual reissues separately from stale, missing and orphan questions even without a browser", async () => {
+  const { state, parent } = await ironQueue();
+  const saved = state(),
+    m = saved.messages.find((q) => q.job === parent.id);
+  if (!m) throw Error();
+  const now = m.at + 900_000;
+  const read = () => questionHealth(saved, now);
+  expect(questionHealth(saved, now - 1).stale).toBe(0);
+  expect(read()).toMatchObject({
+    waiting: 1,
+    stale: 1,
+    repeated: 0,
+    broken: 0,
+  });
+  expect(read()).toEqual(read());
+  saved.messages.push({
+    ...m,
+    id: m.id + 10,
+    resolved: true,
+    at: now - 3600001,
+  });
+  expect(read().repeated).toBe(0);
+  saved.messages.push({
+    ...m,
+    id: m.id + 11,
+    resolved: true,
+    at: now - 3600000,
+  });
+  expect(read().repeated).toBe(1);
+  expect(JSON.stringify(read())).not.toContain(m.text);
+  m.resolved = true;
+  expect(read()).toMatchObject({ waiting: 1, stale: 0, broken: 1 });
+  saved.jobs = [];
+  m.resolved = false;
+  expect(read()).toMatchObject({ waiting: 0, broken: 1 });
+});

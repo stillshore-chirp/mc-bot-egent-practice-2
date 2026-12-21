@@ -489,6 +489,7 @@ export class CompanionRuntime {
       interrupting: run?.controller.signal.aborted ?? false,
       lastReason: lastOutcome?.bodyEvidence?.reasonCode,
       mode: this.#room?.mode,
+      questionHealth: this.#room?.questionHealth,
       mission: this.#task ? null : this.#room?.progress(),
       decisions: this.#task ? undefined : this.#room?.decisions,
       upkeep: this.#task ? undefined : this.#room?.upkeep,

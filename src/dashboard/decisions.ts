@@ -3,6 +3,7 @@ export const decisionMarkup = `
 <section id="decisions" class="widget wide historic tall" data-label="判断モニター" aria-label="生活作業の判断モニター" tabindex="-1">
   <div class="content">
     <div class="dcToolbar"><strong id="dcMode">生活判断の観測待ち</strong><button id="dcFollow" aria-pressed="true">最新を追う</button></div>
+    <div id="dcQuestions" hidden></div>
     <div id="dcStrip" role="group" aria-label="直近の生活判断。時刻を選ぶとその判断を固定"></div>
     <div class="dcTools"><label><input type="checkbox" id="dcOnly"> 制約のみ</label><span id="dcTotal"></span></div>
     <div id="dcBody"></div>
@@ -15,6 +16,7 @@ export const decisionStyle = `
 .dcToolbar{justify-content:space-between;padding-block:10px;color:#ddd2ff;flex-wrap:wrap;position:sticky;top:0;background:#252040;z-index:1}
 #decisions button{font-size:12px;min-height:32px}
 #dcFollow[aria-pressed=true]{background:#2e2451;color:#d9c3ff;border-color:#9273cc}
+#dcQuestions{margin:8px 0 12px;border-left:3px solid #ffc573;padding:6px 10px;background:#342944;color:#ffdfac}
 #dcStrip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 #dcStrip button{padding:5px 1px;background:#18152c;border:1px solid #433868;box-shadow:none;display:grid;gap:3px;justify-items:center;position:relative;color:#d6cfea}
 #dcStrip button:before{content:"";height:1px;background:#54496e;position:absolute;top:14px;left:0;right:0}
@@ -63,6 +65,15 @@ export const decisionStyle = `
 `;
 
 export const decisionModel = String.raw`
+function questionSummary(r){
+  const q=r?.sample?.status?.questionHealth;
+  if(!q || r.gap || !(q.stale || q.repeated || q.broken))return "";
+  const notes=[];
+  if(q.stale) notes.push("15分以上の回答待ち "+q.stale+"件");
+  if(q.repeated) notes.push("直近1時間の再質問 "+q.repeated+"件");
+  if(q.broken) notes.push("作業と質問の不一致 "+q.broken+"件");
+  return "ミッション\u3000"+notes.join(" ・ ");
+}
 function decisionTime(at){
   return clockLabel(at)+"."+String(at%1000).padStart(3,"0");
 }
@@ -87,7 +98,13 @@ export const decisionScript = String.raw`
 ${decisionModel}
 const dcNames={food:"食料",iron_sword:"鉄の剣",iron_pickaxe:"鉄のツルハシ",shield:"盾",iron_chestplate:"鉄の胸当て",iron_leggings:"鉄の脚甲",iron_helmet:"鉄のヘルメット",iron_boots:"鉄のブーツ",iron_axe:"鉄の斧",iron_hoe:"鉄のクワ",iron_shovel:"鉄のシャベル",torch:"松明"};
 let dcPin=null,dcLast=null,dcKey="",dcTimes="";
+function showQuestions(r){
+  const line=byId("dcQuestions"),text=questionSummary(r);
+  if(line.textContent!==text)line.textContent=text;
+  line.hidden=!text;
+}
 function resetDecisions(reason){
+  showQuestions(null);
   dcPin=dcLast=null;dcKey=dcTimes="";
   setText("dcMode",reason);
   clear("dcStrip");clear("dcBody");setText("dcTotal","");
@@ -153,7 +170,9 @@ function dcDetail(d){
 function showDecisions(r){
   if(popup)return;
   const f=decisionFrame(r,dcPin);
-  if(!f)return resetDecisions(r?.gap?"観測の空白":"生活判断の記録なし");
+  if(!f)resetDecisions(r?.gap?"観測の空白":"生活判断の記録なし");
+  showQuestions(r);
+  if(!f)return;
   dcLast={at:r.at,sample:{status:r.sample.status,view:{dimension:r.sample.view?.dimension}}};dcPin=f.fixed;
   const d=f.row;
   setText("dcMode",(historyAt?"再現 ・ ":"")+f.mode+" ／ "+(dcPin?"固定中":"直近の生活判断")+" ・ "+actDuration(r.at-d.at)+"前");

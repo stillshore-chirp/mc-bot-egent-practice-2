@@ -237,7 +237,10 @@ function activityAt(s, at, speed, results, position) {
   const idle = !daily && !job && !work && !op && !s.thinking && !steps.length;
   // ControlRoom.progress() may return the newest archived reservation.
   // Neither its position in the list nor a completed work record dates it.
-  const pending = ["waiting", "queued", "paused"].includes(s.mission?.status);
+  // In auto mode the queue can wait for a reply while daily work continues.
+  // Keep the question in notifications, never splice it between operations.
+  const pending = ["waiting", "queued", "paused"].includes(s.mission?.status) &&
+    !(s.mode === "auto" && s.mission.status === "waiting");
   const prior =
     idle && pending && (!s.goal || s.goal.source === "self")
       ? s.mission

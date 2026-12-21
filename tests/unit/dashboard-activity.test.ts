@@ -538,6 +538,7 @@ it.each(["waiting", "queued", "paused", "working"])(
     const { a, g } = frame(
       {
         ...idleFrame,
+        mode: status === "waiting" ? "queue" : "auto",
         mission: { status, title: "新しい依頼", phase: "作業の範囲" },
       },
       repairResults,
@@ -624,11 +625,28 @@ it("keeps a saved self goal during the budget wait without hiding the local deci
   }
   for (const change of [
     { goal: { ...state.goal, source: "owner" } },
-    { mission: { status: "waiting", phase: "回答待ち" } },
+    { mode: "queue", mission: { status: "waiting", phase: "回答待ち" } },
     { currentOperation },
     { stopped: true },
   ])
     expect(frame({ ...state, ...change }, []).a.phase).not.toBe(
       state.upkeep.reason,
     );
+});
+
+it("does not present background supply questions as the current action during autonomous work", () => {
+  const mission = {
+    status: "waiting",
+    supply: { item: "iron_ingot", count: 3 },
+    title: "製錬",
+    phase: "材料の確認",
+  };
+  for (const replay of [true, false]) {
+    const { a, g } = frame({ ...idleFrame, mission }, repairResults, replay);
+    expect(a.verb).not.toBe("確認待ち");
+    expect(JSON.stringify(g)).not.toContain(mission.title);
+    expect(
+      frame({ ...idleFrame, mission, mode: "queue" }, [], replay).a.verb,
+    ).toBe("確認待ち");
+  }
 });

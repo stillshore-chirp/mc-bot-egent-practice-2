@@ -571,12 +571,14 @@ function gather(
         depth + 1,
       );
   }
-  return {
-    phase,
-    ask:
-      item +
-      " が不足。保管庫・採取範囲を指定するか、代替材を使った版を保存してください",
-  };
+  return { phase, ask: materialQuestion(item) };
+}
+
+export function materialQuestion(item: string) {
+  return (
+    item +
+    " が不足。保管庫・採取範囲を指定するか、代替材を使った版を保存してください"
+  );
 }
 export function inBedRange(position: Point, head: Point) {
   return (
