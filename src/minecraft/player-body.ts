@@ -26,6 +26,7 @@ import {
 } from "./player-body-schema.js";
 import {
   entityEyeHeight,
+  visibleTop,
   raycastHitPosition,
   observePlayerBody,
   travelThreat,
@@ -2536,7 +2537,14 @@ export class MineflayerPlayerBody implements PlayerBody {
       if (operation.kind === "dig" && blockTarget !== undefined) {
         const target = requireReachableBlock(bot, operation.position, false);
         await waitForAction(
-          bot.lookAt(target.position.offset(0.5, 0.5, 0.5), true),
+          bot.lookAt(
+            target.position.offset(
+              0.5,
+              exposedIronTop(bot, target) ? 0.999 : 0.5,
+              0.5,
+            ),
+            true,
+          ),
           controller.signal,
         );
         throwIfAborted(controller.signal);
@@ -3705,7 +3713,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         return;
       }
       case "dig": {
-        const block = requireReachableBlock(bot, operation.position);
+        const block = requireReachableBlock(bot, operation.position, "dig");
         if (this.getBot() !== bot)
           throw new Error("Minecraft bot changed before digging");
         if (active.checks?.confirmDig) {
@@ -3714,7 +3722,9 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw new Error("Return passage changed before digging");
         }
         throwIfAborted(signal);
-        await bot.dig(block);
+        if (exposedIronTop(bot, block))
+          await bot.dig(block, true, new Vec3(0, 1, 0));
+        else await bot.dig(block);
         return;
       }
       case "place": {
@@ -4930,10 +4940,17 @@ function chooseFood(bot: Bot, requested?: string): Item {
   return food;
 }
 
+function exposedIronTop(bot: Bot, block: Block) {
+  if (block.name !== "iron_ore" && block.name !== "deepslate_iron_ore")
+    return false;
+  const above = bot.blockAt(block.position.offset(0, 1, 0), false);
+  return !!above && isAirBlock(above.name) && visibleTop(bot, block.position);
+}
+
 function requireReachableBlock(
   bot: Bot,
   rawPosition: { readonly x: number; readonly y: number; readonly z: number },
-  checkVisibility = true,
+  checkVisibility: boolean | "dig" = true,
 ): Block {
   const position = blockPosition(rawPosition);
   const block = bot.blockAt(position);
@@ -4944,7 +4961,11 @@ function requireReachableBlock(
   if (eye.distanceTo(target) > interactRange + 0.15)
     throw new Error("Target block is outside normal player reach");
   if (!checkVisibility) return block;
-  if (!bot.canSeeBlock(block)) throw new Error("Target block is occluded");
+  if (
+    !bot.canSeeBlock(block) &&
+    !(checkVisibility === "dig" && exposedIronTop(bot, block))
+  )
+    throw new Error("Target block is occluded");
   const visible = observePlayerBody(bot, undefined).perception.blocks.some(
     (candidate) => blockKey(candidate.position) === blockKey(position),
   );

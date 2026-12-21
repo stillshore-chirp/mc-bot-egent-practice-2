@@ -1,3 +1,4 @@
+import { visibleTop } from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import { timberRadius, timberRoute, treeSoil } from "./timber.js";
@@ -283,10 +284,12 @@ export class Survey {
       p,
     );
   }
-  visibleFloor(p: Point) {
+  visibleFloor(p: Point, surface = false) {
     const bot = this.current();
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
-    return !!floor && floor.boundingBox === "block" && bot.canSeeBlock(floor);
+    if (floor?.boundingBox !== "block") return false;
+    if (!surface) return bot.canSeeBlock(floor);
+    return visibleTop(bot, floor.position);
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
   safeApproach(p: Point, purpose: "travel" | "rest" | "supply" = "travel") {
@@ -493,7 +496,10 @@ export class Survey {
       matchesName: (n) => n === "iron_ore" || n === "deepslate_iron_ore",
       maxDistance: 24,
       count: 64,
-      matchesBlock: (block) => b.canSeeBlock(block),
+      matchesBlock: (block) =>
+        b.canSeeBlock(block) ||
+        (isAir(b.blockAt(block.position.offset(0, 1, 0), false)?.name ?? "") &&
+          this.visibleFloor(block.position.offset(0, 1, 0), true)),
     }).slice(0, 12);
     return [...furnaces, ...ores].map(point);
   }

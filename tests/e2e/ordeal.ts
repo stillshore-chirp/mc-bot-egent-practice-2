@@ -1,3 +1,4 @@
+import { Prospect } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,6 +18,7 @@ import type { LocalRcon } from "./local-rcon.js";
 import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
 
 export interface OrdealResult {
+  rockSurvey: boolean;
   rainyRepair: boolean;
   repairEscape: boolean;
   stumpPickup: boolean;
@@ -724,6 +726,112 @@ async function hollowTrial(
   }
 }
 
+// Only fixed checkpoint names reach the verification output, never RCON
+// replies. Keep the last one even if the aggregate has not been created.
+function checkpoint(stage: string) {
+  process.stdout.write("ordeal-stage " + stage + "\n");
+}
+
+// A level flush rock floor, an ore hidden below it and exposed ore beyond
+// the initial sight range. Only the walking surface may direct the first leg.
+async function rockTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill 24 69 -20 28 69 -16 andesite",
+      "setblock 26 68 -18 iron_ore",
+      "setblock 36 69 -18 iron_ore",
+      "tp " + bot + " 8.5 70 -17.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const c = w.context();
+    const ores = () => w.ironSites().filter((p) => w.block(p) === "iron_ore");
+    if (ores().length) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const recent = Array.from({ length: 9 }, (_, i) => ({ x: i, y: 70, z: 1 }));
+    const leg = new Prospect().plan(
+      w,
+      c,
+      c.position,
+      () => false,
+      recent,
+      undefined,
+      true,
+    );
+    if (
+      !leg ||
+      leg.op?.kind !== "move_to" ||
+      leg.survey.x < 24 ||
+      leg.survey.x > 28 ||
+      leg.survey.z < -20 ||
+      leg.survey.z > -16 ||
+      leg.survey.y !== 70 ||
+      (await body.execute(leg.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("screened");
+    const visible = ores();
+    if (visible.some((p) => p.x === 26 && p.y === 68 && p.z === -18))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("exposed");
+    if (!visible.some((p) => p.x === 36 && p.y === 69 && p.z === -18))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("rock-readback");
+    await r.command("scoreboard players set #face fixture 0");
+    await r.command(
+      "execute positioned 26.5 70 -17.5 if entity @a[name=" +
+        bot +
+        ",distance=..2] if block 26 68 -18 iron_ore if block 26 69 -18 andesite if block 36 69 -18 iron_ore run scoreboard players set #face fixture 1",
+    );
+    if ((await readScore(r, "#face", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("exposed-dig");
+    await r.command(
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+    );
+    await delay(400);
+    const walk = await body.execute({
+      kind: "move_to",
+      position: { x: 33.5, y: 70, z: -17.5 },
+      range: 0.65,
+    });
+    const ore = { x: 36, y: 69, z: -18 };
+    if (
+      walk.status !== "successful" ||
+      !w
+        .ironSites()
+        .some((p) => p.x === ore.x && p.y === ore.y && p.z === ore.z)
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    if (
+      (await body.execute({ kind: "dig", position: ore })).status !==
+      "successful"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("scoreboard players set #face fixture 0");
+    await r.command(
+      "execute if block 26 68 -18 iron_ore if block 26 69 -18 andesite if block 36 69 -18 air run scoreboard players set #face fixture 1",
+    );
+    if ((await readScore(r, "#face", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return true;
+  } finally {
+    await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
+    await r.command("clear " + bot);
+    await r.command("fill 24 69 -20 28 69 -16 grass_block");
+    await r.command("setblock 26 68 -18 dirt");
+    await r.command("setblock 36 69 -18 grass_block");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await delay(500);
+  }
+}
+
 export async function verifyOrdeal(
   client: MineflayerClient,
   body: PlayerBody,
@@ -734,11 +842,17 @@ export async function verifyOrdeal(
   create: Create,
   publish: (s: OrdealResult) => void,
 ) {
+  checkpoint("rockSurvey");
+  const rockSurvey = await rockTrial(client, body, r, bot);
+  checkpoint("dryTimber");
   const dryTimber = await timberTrial(client.survey, body, r, bot);
+  checkpoint("stumpPickup");
   const stumpPickup = await edgeTrial(client.survey, body, r, bot);
+  checkpoint("repairEscape");
   const repairEscape = await withFixedGround(r, () =>
     hollowTrial(client, body, r, bot, owner),
   );
+  checkpoint("rainyRepair");
   const rainyRepair = await withFixedGround(r, () =>
     rainyTrial(client, body, r, bot, owner),
   );
@@ -747,7 +861,9 @@ export async function verifyOrdeal(
   for (let i = 0; i < 60 && client.survey.context().rain; i++) await delay(200);
   if (client.survey.context().rain)
     throw new SmokeError("WORLD_FIXTURE_FAILED");
+  checkpoint("stored");
   const stored = await storageTrial(client, body, r, bot, owner, create);
+  checkpoint("escapeTurn");
   const escapeTurn = await chaseTrial(client, body, r, bot, owner, create);
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const state = roomSchema.parse({
@@ -765,7 +881,9 @@ export async function verifyOrdeal(
   store.writeRoom(state);
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
+  checkpoint("homestead");
   const stats: OrdealResult = {
+    rockSurvey,
     rainyRepair,
     stumpPickup,
     repairEscape,

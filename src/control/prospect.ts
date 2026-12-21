@@ -23,6 +23,7 @@ export class Prospect {
     reject: (p: Point) => boolean,
     recent: Point[] = [],
     checks?: DecisionChecks,
+    seekIron = false,
   ): Walk | undefined {
     if (
       !w.safeApproach ||
@@ -93,6 +94,23 @@ export class Prospect {
           )
         : this.turn;
       const reachable = surfaceRoutes(w, c.position, reject, 28);
+      const avoided = (q: Point) =>
+        reject(q) ||
+        this.visits.some((v) => distance(q, v) < 15) ||
+        recent.slice(-9).some((v) => distance(q, v) < 11);
+      // On depleted circuits survey a new face of the terrain. The old
+      // landing rings are still useful when the house hides the ground.
+      const depleted = seekIron && !c.rain && recent.length >= 6;
+      if (depleted && w.visibleFloor) {
+        const bench = rockBench(w, c.position, home, avoided, reachable);
+        if (bench) {
+          checks?.add("探索", "視認した岩場まで陸路を確認", false);
+          return {
+            ...plan(bench, false),
+            phase: "鉄の探索・露出した岩場を調査",
+          };
+        }
+      }
       for (const radius of c.rain
         ? [14, 18]
         : outward
@@ -103,23 +121,13 @@ export class Prospect {
               : [32, 44]
             : [20, 30]) {
         for (let i = 0; i < 12; i++) {
-          const angle = ((bearing + i) * Math.PI) / 6;
+          // Shift the bearing between the old spokes on a dry circuit.
+          const angle = ((bearing + i + (depleted ? 0.5 : 0)) * Math.PI) / 6;
 
           const x = Math.floor(home.x + Math.cos(angle) * radius),
             z = Math.floor(home.z + Math.sin(angle) * radius);
           attempts++;
-          const p = landing(
-            w,
-            c.position,
-            x,
-            z,
-            home.y,
-            (q) =>
-              reject(q) ||
-              this.visits.some((v) => distance(q, v) < 15) ||
-              recent.slice(-9).some((v) => distance(q, v) < 11),
-            reject,
-          );
+          const p = landing(w, c.position, x, z, home.y, avoided, reject);
           if (p && (!c.rain || (distance(p, c.position) <= 21 && reachable(p))))
             return plan(p, false);
         }
@@ -154,6 +162,41 @@ export class Prospect {
       recent.push(a.survey);
       if (recent.length > 18) recent.shift();
       this.turn = (this.turn + (this.visits.length === 1 ? 1 : 2)) % 12;
+    }
+  }
+}
+
+// Probe sparse columns near the current elevation. Only visible natural
+// walking surfaces count. Do not use ore names or tunnel through a bank.
+// Check a continuous route in both directions (surfaceRoutes steps +/-1).
+function rockBench(
+  w: World,
+  from: Point,
+  home: Point,
+  avoid: (p: Point) => boolean,
+  reachable: (p: Point) => boolean,
+) {
+  const rock = /^(?:stone|andesite|diorite|granite)$/u;
+  for (const radius of [18, 13, 9, 22]) {
+    for (let i = 0; i < 24; i++) {
+      const angle = (i * Math.PI) / 12;
+      const x = Math.floor(from.x + radius * Math.cos(angle)),
+        z = Math.floor(from.z + radius * Math.sin(angle));
+      for (let y = Math.floor(from.y) + 4; y >= Math.floor(from.y) - 6; y--) {
+        const p = { x, y, z };
+        if (
+          !rock.test(w.block({ x, y: y - 1, z }) ?? "") ||
+          w.block(p) !== "air" ||
+          w.block({ x, y: y + 1, z }) !== "air" ||
+          distance(p, home) > 48 ||
+          distance(p, home) < 12 ||
+          avoid(p) ||
+          !w.visibleFloor?.(p, true) ||
+          !w.safeApproach?.(p, "supply")
+        )
+          continue;
+        if (reachable(p)) return p;
+      }
     }
   }
 }
