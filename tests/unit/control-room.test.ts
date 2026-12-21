@@ -3631,3 +3631,225 @@ it("continues along lit steps from the third waypoint only while there is enough
   trip.recordResult(last, true, recent);
   expect(next(last.survey)?.via).toBe(true);
 });
+
+it("uses a blocked repair's outstanding material count during a real prospect pause", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const { world, store, agent } = setup();
+    const c = world.context();
+    Object.assign(c.stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      bread: 6,
+      torch: 4,
+    });
+    const w = {
+      ...world,
+      context: () => c,
+      safeApproach: () => true,
+      visibleFloor: () => true,
+      block: (p: Point) => {
+        if (p.x === 8 && (p.z === 5 || p.z === 6) && p.y >= 65 && p.y <= 67)
+          return "air";
+        if (p.y === 70 && p.x >= 28 && p.x <= 31 && Math.abs(p.z) <= 2)
+          return "dirt";
+        return p.y < 70 ? "dirt" : "air";
+      },
+    };
+    const repairs = [5, 6].flatMap((z) =>
+      [65, 66, 67].map((y) => ({
+        position: { x: 8, y, z },
+        item: "dirt",
+        dimension: c.dimension,
+        at: Date.now(),
+        evidence: "yard",
+      })),
+    );
+    store.writeRoom(roomSchema.parse({ landmarks: { home: origin }, repairs }));
+    const room = new ControlRoom(store, w, agent);
+    const observation = {
+      ...view,
+      perception: { ...view.perception, blocks: [], entities: [] },
+      self: { ...view.self, eyeHeight: 1.62 },
+    };
+    const next = () => room.provision(observation, () => false);
+    for (let n = 0; n < 4; n++) {
+      const a = next();
+      if (a?.op?.kind !== "move_to" || !("survey" in a))
+        throw Error("missing survey leg");
+      await room.supply(
+        a,
+        async (op) => {
+          if (op.kind === "move_to") c.position = op.position;
+          return view;
+        },
+        () => true,
+      );
+    }
+    const preview = room.provision(observation, () => false, "preview");
+    const alt = next();
+    expect(preview?.op).toEqual(alt?.op);
+    expect(alt?.phase).toContain("補修用の土");
+    if (!alt) throw Error();
+    await room.supply(
+      alt,
+      async (op) => {
+        if (op.kind === "move_to") c.position = { x: 26, y: 70, z: 0 };
+        return view;
+      },
+      () => true,
+    );
+    const dig = next();
+    expect(dig?.op?.kind).toBe("dig");
+    if (!dig) throw Error();
+    await room.supply(
+      dig,
+      async () => {
+        c.stock.dirt = 6;
+        return view;
+      },
+      () => true,
+    );
+    const back = next();
+    expect(back?.phase).toContain("拠点に戻り");
+    if (!back) throw Error();
+    await room.supply(
+      back,
+      async (op) => {
+        if (op.kind === "move_to") c.position = op.position;
+        return view;
+      },
+      () => true,
+    );
+    expect(next()).toBeUndefined();
+    vi.advanceTimersByTime(21000);
+    const newTrip = next();
+    expect(newTrip).toHaveProperty("restartFrom");
+    if (!newTrip) throw Error();
+    const never = vi.fn(async () => view);
+    c.health = 13;
+    await room.supply(newTrip, never, () => true);
+    c.health = 20;
+    c.tick = 9600;
+    await room.supply(newTrip, never, () => true);
+    expect(never).not.toHaveBeenCalled();
+    expect(next() ?? {}).not.toHaveProperty("restartFrom");
+    c.tick = 200;
+
+    vi.advanceTimersByTime(181000);
+    expect(next()).toHaveProperty("survey");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps an interrupted return, failed inspection and real survey arrival distinct", () => {
+  const { world } = setup();
+  const w = {
+    ...world,
+    safeApproach: () => true,
+    block: (p: Point) =>
+      p.y !== 69 ? "air" : p.x === 10 && p.z === 0 ? "andesite" : "grass_block",
+  };
+  const c = w.context();
+  const trip = new Prospect();
+  const recent: Point[] = [];
+  const outbound = trip.plan(w, c, origin, () => false, recent);
+  if (!outbound) throw Error();
+  trip.recordResult(outbound, true, recent);
+  const back = trip.plan(
+    w,
+    { ...c, position: outbound.survey, food: 13 },
+    origin,
+    () => false,
+    recent,
+  );
+  if (!back?.returning) throw Error();
+  const inspect = (avoid = (p: Point) => p.x > 15) =>
+    trip.inspect(w, c, origin, avoid, recent, true, false, () => true);
+  trip.recordResult(back, false, recent);
+  expect(inspect()).toBeUndefined();
+  trip.recordResult(back, true, recent);
+  expect(inspect((p) => p.x === 4)).toBeUndefined();
+  expect(inspect((p) => p.x === 10)).toBeUndefined();
+  const site = inspect();
+  expect(site?.inspection).toEqual({ ...origin, x: 10 });
+  if (!site) throw Error();
+  expect(inspect()).toEqual(site);
+  trip.recordInspection(site.inspection, false);
+  expect(inspect()).toBeUndefined();
+  expect(recent).toEqual([outbound.survey]);
+});
+
+it("uses only fresh connected sectors, keeps the pause on failure and commits after arrival", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const { world } = setup();
+    const c = world.context();
+    const w = {
+      ...world,
+      block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+      safeApproach: () => true,
+    };
+    const recent: Point[] = [];
+    const trip = new Prospect();
+    const start = trip.plan(w, c, origin, () => false, recent);
+    if (!start) throw Error();
+    trip.recordResult(start, true, recent);
+    const back = trip.plan(
+      w,
+      { ...c, position: start.survey, food: 13 },
+      origin,
+      () => false,
+      recent,
+    );
+    if (!back?.returning) throw Error();
+    trip.recordResult(back, true, recent);
+    const fresh = () =>
+      trip.reconsider(
+        w,
+        c,
+        origin,
+        () => false,
+        recent,
+        () => true,
+      );
+    expect(fresh()).toBeUndefined();
+    vi.advanceTimersByTime(22000);
+    expect(
+      trip.reconsider(
+        w,
+        c,
+        origin,
+        () => true,
+        recent,
+        () => true,
+      ),
+    ).toBeUndefined();
+    expect(
+      trip.reconsider(
+        w,
+        c,
+        origin,
+        () => false,
+        recent,
+        () => false,
+      ),
+    ).toBeUndefined();
+    c.rain = true;
+    expect(fresh()).toBeUndefined();
+    c.rain = false;
+    const step = fresh();
+    if (!step) throw Error();
+    expect(step.survey).not.toEqual(start.survey);
+    expect(fresh()).toEqual(step);
+    trip.recordResult(step, false, recent);
+    expect(recent).toEqual([start.survey]);
+    expect(fresh()).toBeUndefined();
+    expect(trip.localWork(Date.now(), c.dimension)).toBe(true);
+    vi.advanceTimersByTime(160000);
+    expect(trip.localWork(Date.now(), c.dimension)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

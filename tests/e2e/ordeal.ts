@@ -777,6 +777,7 @@ async function rockTrial(
     for (const cmd of [
       "time set 3000",
       "fill 24 69 -20 28 69 -16 andesite",
+      "setblock 18 69 -18 andesite",
       "setblock 26 68 -18 iron_ore",
       "setblock 36 69 -18 iron_ore",
       "tp " + bot + " 8.5 70 -17.5 -90 0",
@@ -869,10 +870,62 @@ async function rockTrial(
     );
     if ((await readScore(r, "#face", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // The other long-range approaches are blocked. Return on foot,
+    // then inspect a different, connected outcrop during the pause.
+    checkpoint("local-inspection");
+    const home = { x: 8, y: 70, z: -18 };
+    const back = trip.plan(
+      w,
+      w.context(),
+      home,
+      (p) => Math.floor(p.x) !== 8 || Math.floor(p.z) !== -18,
+      recent,
+    );
+    if (
+      !back?.returning ||
+      back.op?.kind !== "move_to" ||
+      (await body.execute(back.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordResult(back, true, recent);
+    const nearby = () =>
+      trip.inspect(
+        w,
+        w.context(),
+        home,
+        (p) => Math.abs(p.z + 18) > 3 || p.x < 4 || p.x > 22,
+        recent,
+        true,
+        false,
+        () => true,
+      );
+    const step = nearby();
+    if (
+      step?.inspection.x !== 18 ||
+      step.op?.kind !== "move_to" ||
+      (await body.execute(step.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("scoreboard players set #face fixture 0");
+    await r.command(
+      "execute positioned 18.5 70 -17.5 if entity @a[name=" +
+        bot +
+        ",distance=..2] if block 26 68 -18 iron_ore if block 18 69 -18 andesite run scoreboard players set #face fixture 1",
+    );
+    if ((await readScore(r, "#face", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    trip.recordInspection(step.inspection, true);
+    if (
+      nearby() ||
+      recent.includes(step.inspection) ||
+      !trip.localWork(Date.now(), c.dimension)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     return true;
   } finally {
     await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
     await r.command("clear " + bot);
+    await r.command("setblock 18 69 -18 grass_block");
     await r.command("fill 24 69 -20 28 69 -16 grass_block");
     await r.command("setblock 26 68 -18 dirt");
     await r.command("setblock 36 69 -18 grass_block");
