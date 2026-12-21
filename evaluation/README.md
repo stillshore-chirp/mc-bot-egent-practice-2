@@ -262,7 +262,7 @@ for n in 7 8 9 10; do npm run eval:summary -- --series "$n" --stage scenario; do
 
 ## 行動目標ごとの所要時間と受入
 
-[適用例と実測比較](behavior-scope.md)
+[適用例と実測比較](../docs/ai-governance/behavior-scope.md)
 
 実行時に使う[所属・試験範囲・連続運転の手順](../docs/ai-governance/15-behavior-evidence.md)と同じ記録を使う。通常の実装では Issue の「発見区分」に由来を記す。通常ワールドの観測は、同じ運転の直前と結果、再開後を Issue 本文で照合する。隔離試験は既存の runs の subject が `ordeal` または `ordeal-kiln` などとなる。
 
