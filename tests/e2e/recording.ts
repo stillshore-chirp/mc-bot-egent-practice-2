@@ -56,7 +56,7 @@ export async function startRecording(
 ) {
   const route = hike?.course;
   const base = route ? route.start.y - 70 : 0;
-  const pursuit = scenario === "pursuit-home";
+  const pursuit = scenario === "pursuit-home" || scenario === "supply-contact";
   const extent = pursuit
     ? 48
     : scenario === "mob-skeleton" || scenario === "mob-stray"

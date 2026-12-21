@@ -184,6 +184,7 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/meal-check.jpg",
     "docs/observation-examples/release-check.jpg",
     "docs/observation-examples/pursuit-check.jpg",
+    "docs/observation-examples/supply-contact.jpg",
     "docs/observation-examples/potion-check.jpg",
     "docs/observation-examples/bank-shots-check.jpg",
     "docs/observation-examples/respawn-check.jpg",
