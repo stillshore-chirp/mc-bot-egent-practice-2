@@ -4397,3 +4397,67 @@ it.each([
     expect(plan(next.survey)?.returning).toBe(true);
   },
 );
+
+it.each(["arrival", "short", "different"])(
+  "matches covered approaches to the selected survey only (%s)",
+  async (mode) => {
+    const { world, store, agent } = setup();
+    const c = world.context();
+    Object.assign(c.stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      bread: 6,
+      torch: 4,
+    });
+    const shooter = {
+      name: "pillager",
+      type: "hostile",
+      height: 1.95,
+      position: new Vec3(-8, 67, 0),
+    };
+    const survey = new Survey(
+      () =>
+        ({
+          registry: { entitiesByName: {} },
+          entity: { position: new Vec3(0.5, 70, 0.5) },
+          entities: [shooter],
+          world: { raycast: () => ({}) },
+        }) as unknown as Bot,
+      "test",
+    );
+    const w = {
+      ...world,
+      context: () => c,
+      block: (p: Point) => (p.y < 70 ? "dirt" : "air"),
+      safeApproach: (p: Point) =>
+        survey.safeApproach(mode === "different" ? { ...p } : p),
+      observeApproaches: survey.observeApproaches.bind(survey),
+    };
+    store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));
+    const room = new ControlRoom(store, w, agent);
+    const viewNow = {
+      ...view,
+      perception: { ...view.perception, blocks: [], entities: [] },
+      self: { ...view.self, eyeHeight: 1.62 },
+    };
+    room.provision(viewNow, () => false, "preview");
+    const action = room.provision(viewNow, () => false);
+    if (!action || !("survey" in action)) throw Error("expected a prospect");
+    const old = room.decisions[0]?.approach;
+    expect(old?.covered).toBeGreaterThan(0);
+    expect(old?.arrival).toBe(mode === "different" ? null : "pending");
+    await room.supply(
+      action,
+      async (op) => {
+        if (op.kind === "move_to" && mode !== "short") c.position = op.position;
+        return view;
+      },
+      () => true,
+    );
+    expect(room.decisions[0]?.approach?.arrival).toBe(
+      mode === "different" ? null : mode === "short" ? "missed" : "confirmed",
+    );
+    expect(old?.arrival).toBe(mode === "different" ? null : "pending");
+    expect(room.decisions[1]?.approach?.arrival).toBeNull();
+  },
+);

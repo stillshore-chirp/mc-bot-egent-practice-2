@@ -986,6 +986,73 @@ async function restedDescent(
   }
 }
 
+// Keep the same shooters and exit. Opening the roof exposes only the
+// start of the route. Observe both verdicts without moving into the gap.
+async function coverTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const target = { x: 20, y: 111, z: 0 };
+  const check = () => {
+    const reasons: string[] = [];
+    const safe = w.observeApproaches(
+      (_, why) => reasons.push(why),
+      () => w.safeApproach(target, "travel"),
+    );
+    return { safe, reasons };
+  };
+  try {
+    checkpoint("cover-pair");
+    for (const cmd of [
+      "fill -10 107 -2 -6 107 2 stone",
+      "fill -10 110 -2 22 110 2 stone",
+      'summon pillager -8.5 108 -0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["cover_probe"]}',
+      'summon pillager -8.5 108 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["cover_probe"]}',
+      "tp " + bot + " 0.5 111 0.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const before = check();
+    if (!before.safe || before.reasons[0] !== "covered")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("fill -10 110 -2 -1 110 2 air");
+    await delay(500);
+    const gap = check();
+    if (gap.safe || gap.reasons[0] !== "unshielded")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("fill -10 110 -2 -1 110 2 stone");
+    await delay(500);
+    const after = check();
+    if (!after.safe || after.reasons[0] !== "covered")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const walk = await body.execute({
+      kind: "move_to",
+      position: { x: 20.5, y: 111, z: 0.5 },
+      range: 1.5,
+    });
+    await r.command("scoreboard players set #cover fixture 0");
+    await r.command(
+      "execute positioned 20.5 111 0.5 if entity @a[name=" +
+        bot +
+        ",distance=..2] if block -8 110 0 stone run scoreboard players set #cover fixture 1",
+    );
+    if (
+      walk.status !== "successful" ||
+      (await readScore(r, "#cover", "fixture")) !== 1
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("covered-arrival");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("kill @e[tag=cover_probe]");
+    await r.command("fill -10 107 -2 22 110 2 air");
+    await delay(500);
+  }
+}
+
 // A gallery with a covered deposit and fixed lights. Route choices must
 // depend on the staircase and the measured light, never on the deposit.
 async function galleryTrial(
@@ -1086,6 +1153,7 @@ async function rockTrial(
 ) {
   await galleryTrial(client, body, r, bot);
   await longStairTrial(client, body, r, bot);
+  await coverTrial(client, body, r, bot);
   const w = client.survey;
   try {
     for (const cmd of [
