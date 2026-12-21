@@ -1,6 +1,7 @@
 import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
+import { step as missionStep } from "../../src/control/planning.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial } from "./timber-trial.js";
@@ -947,15 +948,53 @@ async function rockTrial(
     if ((await readScore(r, "#face", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("exposed-dig");
+    const area = {
+      kind: "source" as const,
+      dimension: c.dimension,
+      id: 2,
+      a: { x: 26, y: 68, z: -18 },
+      b: { x: 36, y: 69, z: -18 },
+    };
+    const supply = roomSchema.parse({
+      seq: 3,
+      zones: [area],
+      jobs: [
+        {
+          id: 1,
+          title: "ore",
+          goal: "",
+          priority: 50,
+          dimension: c.dimension,
+          intent: { kind: "supply", item: "iron_ore", count: 1 },
+          schedule: { when: "now" },
+          deadline: null,
+          status: "working",
+          next: 0,
+          cursor: 0,
+          tries: 0,
+          approved: [],
+          cycles: 0,
+          matched: 0,
+          start: 0,
+          urgent: false,
+          triggered: true,
+          skipped: [],
+          phase: "",
+        },
+      ],
+    });
+    const job = supply.jobs[0];
+    if (!job) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const nextOre = async () =>
+      missionStep(supply, job, await body.observe(), w, w.context()).op;
+    const approach = await nextOre();
+    if (approach?.kind !== "move_to" || approach.position.x !== 36.5)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     await r.command(
       "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
     );
     await delay(400);
-    const walk = await body.execute({
-      kind: "move_to",
-      position: { x: 33.5, y: 70, z: -17.5 },
-      range: 0.65,
-    });
+    const walk = await body.execute(approach);
     const ore = { x: 36, y: 69, z: -18 };
     if (
       walk.status !== "successful" ||
@@ -964,10 +1003,15 @@ async function rockTrial(
         .some((p) => p.x === ore.x && p.y === ore.y && p.z === ore.z)
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const dig = await nextOre();
     if (
-      (await body.execute({ kind: "dig", position: ore })).status !==
-      "successful"
+      dig?.kind !== "dig" ||
+      dig.position.x !== ore.x ||
+      dig.position.y !== ore.y ||
+      dig.position.z !== ore.z
     )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if ((await body.execute(dig)).status !== "successful")
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     await r.command("scoreboard players set #face fixture 0");
     await r.command(

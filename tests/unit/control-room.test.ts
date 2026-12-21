@@ -17,7 +17,11 @@ import type { CompanionAgent } from "../../src/player/agent.js";
 import { DashboardHttpServer } from "../../src/dashboard/http-server.js";
 import { loadConfig } from "../../src/config/load-config.js";
 import { roomSchema } from "../../src/control/model.js";
-import { estimate, order } from "../../src/control/planning.js";
+import {
+  estimate,
+  order,
+  step as missionStep,
+} from "../../src/control/planning.js";
 
 const origin = { x: 0, y: 70, z: 0 },
   target = { ...origin, x: 2 };
@@ -4106,3 +4110,59 @@ it("checks the return stair before leaving a descent for a lit gallery and turns
     if (mode !== "failed") expect(back?.via).toBe(true);
   }
 });
+
+it.each(["iron_ore", "deepslate_iron_ore"])(
+  "requires visible %s within a supply mission's source on every observation",
+  async (item) => {
+    const { world, send, blocks, add, state } = setup();
+    const hidden = { ...origin, x: 4 },
+      visible = { ...origin, x: 7 },
+      outside = { ...origin, x: 9 };
+    for (const p of [hidden, visible, outside]) blocks.set(key(p), item);
+    await send({ op: "zone", zone: { kind: "source", a: hidden, b: visible } });
+    await add({ kind: "supply", item, count: 1 });
+    const s = state(),
+      job = s.jobs[0];
+    if (!job) throw Error();
+    const context = world.context();
+    const read = vi.fn(world.block);
+    const check = (sites: Point[]) =>
+      missionStep(
+        s,
+        job,
+        view,
+        { ...world, block: read, ironSites: () => sites },
+        context,
+      );
+    expect(missionStep(s, job, view, world, context).op).toBeUndefined();
+    expect(check([outside]).op).toBeUndefined();
+    expect(check([outside, visible]).op).toMatchObject({
+      kind: "move_to",
+      position: { ...visible, x: 7.5, z: 0.5 },
+    });
+    context.position = { ...visible, x: 6 };
+    expect(check([]).op).toBeUndefined();
+    expect(check([visible]).op).toEqual({ kind: "dig", position: visible });
+    s.zones.push({
+      kind: "protect",
+      dimension: context.dimension,
+      id: 101,
+      a: visible,
+      b: visible,
+    });
+    expect(check([visible]).op).toBeUndefined();
+    expect(read).not.toHaveBeenCalledWith(hidden);
+    s.zones.push({
+      kind: "supply",
+      dimension: context.dimension,
+      id: 102,
+      a: origin,
+      b: origin,
+    });
+    blocks.set(key(origin), "chest");
+    context.position = origin;
+    expect(check([visible]).op?.kind).toBe("open_window");
+    Object.assign(context.stock, { [item]: 1 });
+    expect(check([visible]).done).toBe(true);
+  },
+);
