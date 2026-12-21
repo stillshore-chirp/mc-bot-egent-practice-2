@@ -888,6 +888,10 @@ async function rockTrial(
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
     trip.recordResult(back, true, recent);
+    await r.command("fill 13 69 -21 13 69 -15 birch_stairs[facing=east]");
+    await delay(400);
+    if (w.block({ x: 13, y: 69, z: -18 }) !== "birch_stairs")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     const nearby = () =>
       trip.inspect(
         w,
@@ -925,6 +929,7 @@ async function rockTrial(
   } finally {
     await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
     await r.command("clear " + bot);
+    await r.command("fill 13 69 -21 13 69 -15 grass_block");
     await r.command("setblock 18 69 -18 grass_block");
     await r.command("fill 24 69 -20 28 69 -16 grass_block");
     await r.command("setblock 26 68 -18 dirt");

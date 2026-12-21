@@ -52,7 +52,9 @@ export class Prospect {
     )
       return;
     const known = [...recent, ...this.inspected, ...this.excluded];
-    const connected = surfaceRoutes(w, c.position, avoid, 52);
+    const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
+      n.endsWith("_stairs"),
+    );
     const skip = (p: Point) =>
       avoid(p) || known.some((q) => distance(p, q) < 10);
     // Fill gaps between the normal spokes. Don't relax the exclusion
@@ -113,31 +115,39 @@ export class Prospect {
     const known = [...this.inspected, ...this.excluded, ...recent];
     // Look at the walking surface only. Ore must still be identified
     // by the ordinary line-of-sight check after a physical arrival.
-    surfaceRoutes(w, c.position, avoid, 40, (p) => {
-      const d = distance(c.position, p);
-      if (
-        d < 6 ||
-        distance(home, p) > 32 ||
-        Math.abs(p.y - home.y) > 4 ||
-        known.some((q) => distance(q, p) < 8)
-      )
-        return;
-      const ground = w.block({ ...p, y: p.y - 1 }) ?? "";
-      const rock = iron && /^(?:stone|andesite|diorite|granite)$/u.test(ground);
-      const dark =
-        light &&
-        distance(home, p) <= 28 &&
-        w.blockLight?.(p) === 0 &&
-        w.block(p) === "air";
-      if (!rock && !dark) return;
-      options.push({
-        p,
-        score: d - (dark ? 5 : 0) - (rock ? 2 : 0),
-        phase: dark
-          ? "拠点の暗い足場で照明の要否を確認"
-          : "未確認の露頭で鉄の露出面を調査",
-      });
-    })();
+    surfaceRoutes(
+      w,
+      c.position,
+      avoid,
+      40,
+      (p) => {
+        const d = distance(c.position, p);
+        if (
+          d < 6 ||
+          distance(home, p) > 32 ||
+          Math.abs(p.y - home.y) > 4 ||
+          known.some((q) => distance(q, p) < 8)
+        )
+          return;
+        const ground = w.block({ ...p, y: p.y - 1 }) ?? "";
+        const rock =
+          iron && /^(?:stone|andesite|diorite|granite)$/u.test(ground);
+        const dark =
+          light &&
+          distance(home, p) <= 28 &&
+          w.blockLight?.(p) === 0 &&
+          w.block(p) === "air";
+        if (!rock && !dark) return;
+        options.push({
+          p,
+          score: d - (dark ? 5 : 0) - (rock ? 2 : 0),
+          phase: dark
+            ? "拠点の暗い足場で照明の要否を確認"
+            : "未確認の露頭で鉄の露出面を調査",
+        });
+      },
+      (n) => n.endsWith("_stairs"),
+    )();
     for (const { p, phase } of options.sort((a, b) => a.score - b.score)) {
       if (!w.safeApproach(p, "supply")) continue;
       const step = { ...move(p, phase, 1.5), inspection: p };
