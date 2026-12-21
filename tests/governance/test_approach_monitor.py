@@ -1,8 +1,9 @@
 from collections import Counter
 import json
 import unittest
+from unittest.mock import patch
 
-from scripts.approach_monitor import tally
+from scripts.approach_monitor import tally, main
 
 
 def decision(at, state, stage="selection"):
@@ -32,3 +33,17 @@ class ApproachTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tally([row], {}, counts)
             self.assertFalse(counts)
+
+    @patch("sys.argv", ["monitor"])
+    @patch("builtins.print")
+    @patch("http.client.HTTPConnection")
+    def test_stale_recorder_does_not_confirm_old_arrivals(self, http, output):
+        response = http.return_value.getresponse.return_value
+        response.status = 200
+        for gap in (True, None, False):
+            response.read.return_value = json.dumps(dict(
+                gap=gap, sample=dict(status=dict(decisions=[decision(1, "confirmed")]))))
+            self.assertEqual(main(), 0 if gap is False else 2)
+            report = json.loads(output.call_args.args[0])
+            self.assertEqual(report.get("gaps", 0), int(gap is not False))
+            self.assertEqual(report.get("confirmed", 0), int(gap is False))

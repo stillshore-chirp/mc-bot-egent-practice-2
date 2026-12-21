@@ -14,7 +14,10 @@ def current():
         resp = conn.getresponse()
         if resp.status != 200:
             raise ValueError()
-        return json.loads(resp.read(4 * 1024 * 1024))["sample"]["status"].get("decisions") or []
+        frame = json.loads(resp.read(4 * 1024 * 1024))
+        if frame.get("gap") is not False:
+            raise ValueError()
+        return frame["sample"]["status"].get("decisions") or []
     finally:
         conn.close()
 
