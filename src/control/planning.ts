@@ -499,7 +499,12 @@ function gather(
   // Refresh the visible set on every decision (including after movement).
   const visible =
     sources.length && /^(?:deepslate_)?iron_ore$/u.test(item)
-      ? (world.ironSites?.() ?? [])
+      ? (world.ironSites?.(
+          (p, name) =>
+            name === item &&
+            sources.some((area) => inside(p, area)) &&
+            !offLimits(p, zones),
+        ) ?? [])
       : undefined;
   for (const area of sources) {
     const candidates = visible

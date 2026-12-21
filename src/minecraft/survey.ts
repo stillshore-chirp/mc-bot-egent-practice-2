@@ -485,21 +485,26 @@ export class Survey {
       },
     }).map(point);
   }
-  ironSites() {
+  ironSites(acceptOre?: (p: Point, name: string) => boolean) {
     const b = this.current();
-    const furnaces = findBlocksByName(b, {
-      matchesName: (n) => n === "furnace" || n === "blast_furnace",
-      maxDistance: 32,
-      count: 8,
-    });
+    const furnaces = acceptOre
+      ? []
+      : findBlocksByName(b, {
+          matchesName: (n) => n === "furnace" || n === "blast_furnace",
+          maxDistance: 32,
+          count: 8,
+        });
     const ores = findBlocksByName(b, {
       matchesName: (n) => n === "iron_ore" || n === "deepslate_iron_ore",
       maxDistance: 24,
       count: 64,
       matchesBlock: (block) =>
-        b.canSeeBlock(block) ||
-        (isAir(b.blockAt(block.position.offset(0, 1, 0), false)?.name ?? "") &&
-          this.visibleFloor(block.position.offset(0, 1, 0), true)),
+        (b.canSeeBlock(block) ||
+          (isAir(
+            b.blockAt(block.position.offset(0, 1, 0), false)?.name ?? "",
+          ) &&
+            this.visibleFloor(block.position.offset(0, 1, 0), true))) &&
+        (!acceptOre || acceptOre(point(block.position), block.name)),
     }).slice(0, 12);
     return [...furnaces, ...ores].map(point);
   }

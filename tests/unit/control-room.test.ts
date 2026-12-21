@@ -4166,3 +4166,53 @@ it.each(["iron_ore", "deepslate_iron_ore"])(
     expect(check([visible]).done).toBe(true);
   },
 );
+
+it("filters by requested material, source and protection before limiting visible ore", async () => {
+  const { world, send, add, state, blocks } = setup();
+  const ores = Array.from({ length: 73 }, (_, i) => ({
+    position: new Vec3(1 + (i % 9), 70, Math.floor(i / 9)),
+    name: i >= 48 && i < 72 ? "deepslate_iron_ore" : "iron_ore",
+  }));
+  const bot = {
+    canSeeBlock: () => true,
+    findBlocks: ({
+      matching,
+      count,
+    }: {
+      matching: (block: (typeof ores)[number]) => boolean;
+      count: number;
+    }) =>
+      ores
+        .filter(matching)
+        .slice(0, count)
+        .map((b) => b.position),
+  } as unknown as Bot;
+  for (const b of ores) blocks.set(key(b.position), b.name);
+  const survey = new Survey(() => bot, "test");
+  expect(survey.ironSites()).toHaveLength(12);
+  const a = { x: 1, y: 70, z: 2 },
+    b = { x: 9, y: 70, z: 8 };
+  await send({ op: "zone", zone: { kind: "source", a, b } });
+  await add({ kind: "supply", item: "iron_ore", count: 1 });
+  const s = state(),
+    job = s.jobs[0];
+  if (!job) throw Error();
+  s.zones.push({
+    kind: "protect",
+    dimension: "overworld",
+    id: 103,
+    a,
+    b: { ...b, z: 5 },
+  });
+  const result = missionStep(
+    s,
+    job,
+    view,
+    { ...world, ironSites: survey.ironSites.bind(survey) },
+    world.context(),
+  );
+  expect(result.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 1.5, y: 70, z: 8.5 },
+  });
+});
