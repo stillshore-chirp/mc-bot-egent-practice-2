@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 
 from scripts.issue_acceptance import check_issue, check_pr
@@ -50,3 +51,90 @@ class Gate(unittest.TestCase):
                     "RESOLVES https://github.com/example/test/issues/8"]:
             with self.assertRaises(ValueError):
                 check_pr(["Refs #2", bad])
+
+
+class Graph(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        import base64
+        import json
+        from scripts.issue_acceptance import verify_remote
+        self.parent = {1: None, 2: 1, 3: 2, 4: None}
+        self.items = {}
+        self.check = lambda n: verify_remote("owner/repo", n, True)
+        for n, p in self.parent.items():
+            children = int(n in (1, 2))
+            text = DONE.replace("#2", f"#{n}") + """
+連続試行　同一日の運転で帰宅後に装着
+中断後の再開　就寝後に収納確認を再開
+総合試験入力　""" + "b"*64 + f"""
+## 行動関係
+責務　{'派生' if p else '目標'}
+主親　{'#'+str(p) if p else '該当なし'}
+発見元　{'#4' if p else '該当なし'}
+直接阻害　{'#1 #2' if n == 3 else '該当なし'}
+関連　該当なし
+判定根拠　別の観測から発見
+"""
+            self.items[n] = dict(number=n, state="closed", state_reason="completed", body=text,
+                url=f"https://api.github.com/repos/owner/repo/issues/{n}",
+                sub_issues_summary={"total": children})
+        def request(path):
+            if "/contents/" in path:
+                result = dict(inputs="b"*64, result=dict(status="pass", actions=["ordeal"],
+                    cleanup={str(i): True for i in range(9)}, evidence={"ordeal": {"worn": 1, "rested": True}}))
+                packed = json.dumps(result, sort_keys=True, separators=(",", ":"))
+                result["checksum"] = hashlib.sha256(packed.encode()).hexdigest()
+                if getattr(self, "tamper", False):
+                    result["result"]["evidence"]["ordeal"]["worn"] = 2
+                return {"content": base64.b64encode(json.dumps(result).encode())}
+            if "/sub_issues?" in path:
+                return [self.items[int(path.split("/")[4])+1]] if int(path.split("/")[4]) < 3 else []
+            return self.items[int(path.split("/")[-1])]
+        for name, fn in [("full_input", lambda rev: getattr(self, "inputs", "b"*64)), ("api", request), ("ancestry", lambda repo, n, board: self.parent[n])]:
+            obj = patch("scripts.issue_acceptance."+name, side_effect=fn)
+            obj.start()
+            self.addCleanup(obj.stop)
+
+    def test_parent_rejects_stale_proof_even_if_issue_matches_report(self):
+        self.inputs = "d"*64
+        with self.assertRaisesRegex(ValueError, "検証版の全体入力が不一致"):
+            self.check(1)
+
+    def test_altered_positive_observation_cannot_pass(self):
+        self.tamper = True
+        with self.assertRaisesRegex(ValueError, "総合試験記録の改変"):
+            self.check(1)
+
+    def test_multi_level_shared_discovery_and_reopen(self):
+        self.check(1)
+        self.items[3].update(state="open", state_reason=None)
+        with self.assertRaises(ValueError):
+            self.check(3)
+
+    def test_missing_parent_or_wrong_goal(self):
+        for parent in (None, 4, 3):
+            self.parent[3] = parent
+            with self.assertRaises(ValueError):
+                self.check(1)
+
+    def test_integrated_proof_and_individual_readback(self):
+        before = self.items[2]["body"]
+        for bad in [before.replace("総合試験入力", "局所"), before.replace("通常ワールド", "隔離"),
+                    before.replace("中断後の再開", "対象外"), before.replace("発見元　#4","発見元　#4 #4"),
+                    before.replace("b"*64, "f"*64)]:
+            self.items[2]["body"] = bad
+            with self.assertRaises(ValueError):
+                self.check(1)
+
+    def test_missing_page_and_api_error(self):
+        from unittest.mock import patch
+        from scripts.issue_acceptance import child_list
+        self.items[2]["sub_issues_summary"]["total"] = 2
+        with self.assertRaises(ValueError):
+            self.check(1)
+        with patch("scripts.issue_acceptance.api", side_effect=[
+                [{"number": i} for i in range(100)], [{"number": 100}]]):
+            self.assertEqual(len(child_list("path", {"sub_issues_summary": {"total": 101}})),101)
+        with patch("scripts.issue_acceptance.api", side_effect=OSError), self.assertRaises(OSError):
+            self.check(2)

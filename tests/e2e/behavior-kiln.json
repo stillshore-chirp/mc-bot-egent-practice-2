@@ -1,0 +1,36 @@
+{
+  "checksum": "a0ad099b70f5ccea3bf9cb5584da51bb4548f82d2cb430698e10617517e7712a",
+  "inputs": "f8e62af6883e900a158c886caa0431665ed30933893793cb8cfc3ad30b27c15a",
+  "meta": {
+    "started": "2026-12-21T13:53:54.368Z",
+    "elapsedMs": 170646,
+    "revision": "460b391fb6c70e96d5a97f9e097b5f0942830ecf",
+    "environment": "ad7ece2ae91844038e6c5f6f580c8dc8b2c43d7efe7ebe49fe40330f14f12f07",
+    "core": "2a8d82f45f84ff763c36567d39f2493cff1363efe3a660f4fde9b4849ac0fe36",
+    "sand": "31fd9a09bce15ee8594edb6777ff91daeb0aed0b548422dba31dedf96d301912",
+    "timber": "c7c5233e978a1c420693cef33ab67699655ff67bb0cdc80f5baf7dc8712d2655"
+  },
+  "completed": "2026-12-21T13:56:45.015Z",
+  "result": {
+    "status": "pass",
+    "scope": "isolated-local-minecraft-no-provider",
+    "actions": ["ordeal"],
+    "evidence": {
+      "serverReady": true,
+      "botConnected": true,
+      "providerCalls": 0,
+      "localOrdeal": { "selected": "kiln", "observed": { "kilnRepair": true } }
+    },
+    "cleanup": {
+      "recordingClosed": true,
+      "bodyStopped": true,
+      "clientDisconnected": true,
+      "serverProcessExited": true,
+      "ownedProcessGroupGone": true,
+      "minecraftListenerClosed": true,
+      "rconListenerClosed": true,
+      "temporaryWorldRemoved": true,
+      "privateLogClosed": true
+    }
+  }
+}

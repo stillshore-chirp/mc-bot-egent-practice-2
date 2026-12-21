@@ -3,13 +3,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import { z } from "zod";
 
 export const reportPath = "tests/e2e/behavior-result.json";
-export function fingerprint() {
+import { intact, metadata, sandBoundary } from "./behavior-inputs.js";
+export function fingerprint(scope = "full") {
   const hash = createHash("sha256");
   const files = [
     "package-lock.json",
     "package.json",
     "tsconfig.json",
     "scripts/behavior-proof.ts",
+    "scripts/behavior-inputs.ts",
+    "scripts/behavior-scenes.ts",
+    "scripts/behavior-gate.ts",
     "scripts/run-behavior.ts",
     "scripts/patch-mineflayer-respawn-position-delay.ts",
   ];
@@ -24,7 +28,16 @@ export function fingerprint() {
     }
   }
   for (const file of files.sort()) {
-    const data = readFileSync(file);
+    if (
+      scope !== "full" &&
+      scope !== "timber" &&
+      file === "tests/e2e/timber-trial.ts"
+    )
+      continue;
+    const data =
+      scope !== "full" && scope !== "kiln" && file === "src/control/yard.ts"
+        ? Buffer.from(sandBoundary(readFileSync(file, "utf8")))
+        : readFileSync(file);
     hash.update(JSON.stringify([file, data.length])).update(data);
   }
   return hash.digest("hex");
@@ -37,7 +50,7 @@ const measurements = z.object({
   rockSurvey: yes,
   rainyRepair: yes,
   repairEscape: yes,
-  stumpPickup:yes,
+  stumpPickup: yes,
   dryTimber: yes,
   escapeTurn: yes,
   stored: z.literal(16),
@@ -81,16 +94,20 @@ export const runResult = z.object({
     privateLogClosed: yes,
   }),
 });
-export const proof = z.strictObject({
-  inputs: z.string().regex(/^[0-9a-f]{64}$/u),
-  completed: z.iso.datetime(),
-  result: runResult.strict().extend({
-    evidence: runResult.shape.evidence
-      .strict()
-      .extend({ ordeal: measurements.strict() }),
-    cleanup: runResult.shape.cleanup.strict(),
-  }),
-});
+export const proof = z
+  .strictObject({
+    checksum: z.string(),
+    inputs: z.string().regex(/^[0-9a-f]{64}$/u),
+    meta: metadata,
+    completed: z.iso.datetime(),
+    result: runResult.strict().extend({
+      evidence: runResult.shape.evidence
+        .strict()
+        .extend({ ordeal: measurements.strict() }),
+      cleanup: runResult.shape.cleanup.strict(),
+    }),
+  })
+  .refine(intact);
 export function verifyProof(data: unknown, inputs: string) {
   const checked = proof.safeParse(data);
   if (!checked.success || checked.data.inputs !== inputs)

@@ -1256,35 +1256,71 @@ export async function verifyOrdeal(
   create: Create,
   publish: (s: OrdealResult) => void,
 ) {
+  const scenes = {
+    kiln: async () => ({
+      kilnRepair: await kilnTrial(client, body, r, bot, owner),
+    }),
+    lower: async () => ({
+      lowerRepair: await withFixedGround(r, () =>
+        lowerTrial(client, body, r, bot, owner),
+      ),
+    }),
+    rock: async () => ({ rockSurvey: await rockTrial(client, body, r, bot) }),
+    timber: async () => {
+      const dryTimber = await timberTrial(client.survey, body, r, bot);
+      checkpoint("stumpPickup");
+      const stumpPickup = await edgeTrial(client.survey, body, r, bot);
+      return { dryTimber, stumpPickup };
+    },
+    repairs: async () => {
+      const repairEscape = await withFixedGround(r, () =>
+        hollowTrial(client, body, r, bot, owner),
+      );
+      checkpoint("rainyRepair");
+      const rainyRepair = await withFixedGround(r, () =>
+        rainyTrial(client, body, r, bot, owner),
+      );
+      for (let i = 0; i < 60 && client.survey.context().rain; i++)
+        await delay(200);
+      if (client.survey.context().rain)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      return { repairEscape, rainyRepair };
+    },
+    storage: async () => ({
+      stored: await storageTrial(client, body, r, bot, owner, create),
+    }),
+    escape: async () => ({
+      escapeTurn: await chaseTrial(client, body, r, bot, owner, create),
+    }),
+  };
+  const selected = process.env.COMPANION_ORDEAL_SCENE;
+  if (selected !== undefined) {
+    if (!Object.hasOwn(scenes, selected))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint(selected);
+    const observed = await scenes[selected as keyof typeof scenes]();
+    if (
+      !Object.entries(observed).every(([k, v]) =>
+        k === "stored" ? v === 16 : v === true,
+      )
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return { selected, observed };
+  }
   checkpoint("kilnRepair");
-  const kilnRepair = await kilnTrial(client, body, r, bot, owner);
+  const { kilnRepair } = await scenes.kiln();
   checkpoint("lowerRepair");
-  const lowerRepair = await withFixedGround(r, () =>
-    lowerTrial(client, body, r, bot, owner),
-  );
+  const { lowerRepair } = await scenes.lower();
   checkpoint("rockSurvey");
-  const rockSurvey = await rockTrial(client, body, r, bot);
+  const { rockSurvey } = await scenes.rock();
   checkpoint("dryTimber");
-  const dryTimber = await timberTrial(client.survey, body, r, bot);
-  checkpoint("stumpPickup");
-  const stumpPickup = await edgeTrial(client.survey, body, r, bot);
+  const { dryTimber, stumpPickup } = await scenes.timber();
   checkpoint("repairEscape");
-  const repairEscape = await withFixedGround(r, () =>
-    hollowTrial(client, body, r, bot, owner),
-  );
-  checkpoint("rainyRepair");
-  const rainyRepair = await withFixedGround(r, () =>
-    rainyTrial(client, body, r, bot, owner),
-  );
-  // Validate the next trial's weather only after a successful rain trial.
-  // A failed rain assertion must retain its original diagnostic.
-  for (let i = 0; i < 60 && client.survey.context().rain; i++) await delay(200);
-  if (client.survey.context().rain)
-    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const { repairEscape, rainyRepair } = await scenes.repairs();
   checkpoint("stored");
-  const stored = await storageTrial(client, body, r, bot, owner, create);
+  const { stored } = await scenes.storage();
   checkpoint("escapeTurn");
-  const escapeTurn = await chaseTrial(client, body, r, bot, owner, create);
+  const { escapeTurn } = await scenes.escape();
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const state = roomSchema.parse({
     landmarks: { home: { x: -2, y: 70, z: 3 } },

@@ -9,6 +9,8 @@
 - credential、shell、任意コード、server admin accessをLLMへ公開しません。Minecraft世界の文章、chat、記憶内容はデータとして扱い、運用指示へ昇格させません。
 - ゲーム内actionの成功は、command受付やLLM応答だけでなく、位置、状態、inventory、危険、作業結果など実際の世界の観測で判断します。
 
+行動課題の発見・着手・試験・完了時は [親子関係・検証範囲と実地受入](docs/ai-governance/15-behavior-evidence.md) を適用する。派生の所属を登録し、変更影響を判定してから実行する。
+
 ## 正本への入口
 
 | 作業対象 | 正本 |

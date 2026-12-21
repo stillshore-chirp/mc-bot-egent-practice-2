@@ -104,6 +104,10 @@ interface SmokeEvidence {
   journey?: JourneyEvidence;
   fixtureStage?: string;
   ordeal?: OrdealResult;
+  localOrdeal?: {
+    selected: string;
+    observed: Record<string, boolean | number>;
+  };
   bank?: BankEvidence;
   respawn?: RespawnEvidence;
   pursuit?: PursuitEvidence;
@@ -294,7 +298,15 @@ async function runScenario(
       ...(state.evidence.journey ? { journey: state.evidence.journey } : {}),
       passed: status === "pass",
     });
-  evaluation.record(scenario, state.evidence, cleanup, failure, results);
+  evaluation.record(
+    scenario === "ordeal" && process.env.COMPANION_ORDEAL_SCENE
+      ? "ordeal-" + process.env.COMPANION_ORDEAL_SCENE
+      : scenario,
+    state.evidence,
+    cleanup,
+    failure,
+    results,
+  );
   process.stdout.write(
     `${JSON.stringify({
       status,
@@ -680,7 +692,7 @@ async function executeSmoke(
     return;
   }
   if (scenario === "ordeal") {
-    await verifyOrdeal(
+    const local = await verifyOrdeal(
       client,
       body,
       rcon,
@@ -692,6 +704,7 @@ async function executeSmoke(
         state.evidence.ordeal = stats;
       },
     );
+    if (local) state.evidence.localOrdeal = local;
     return;
   }
   if (scenario === "bank" || scenario === "bank-air") {

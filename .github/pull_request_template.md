@@ -39,3 +39,9 @@ Minecraft username、UUID、server情報、world seed、会話やmemoryの実内
 ## 残るrisk
 
 -
+
+## 行動の検証範囲
+
+- 主親、発見元、直接の阻害と各 Issue の Refs
+- 比較の基点、実行・再利用・除外、前段を保持した理由と反例
+- 親の連続試行、通常ワールドでの直後と再開後の観測、確認待ち
