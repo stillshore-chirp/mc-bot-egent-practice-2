@@ -118,6 +118,23 @@ export async function prepareOrdeal(r: LocalRcon) {
     );
     await r.command(`fill ${x} 70 ${z} ${x} 74 ${z} oak_log`);
   }
+  for (const cmd of [
+    "fill -32 169 -18 0 169 -18 stone",
+    "fill -32 169 -18 -32 169 -4 stone",
+    "fill -32 169 -4 -6 169 -4 stone",
+    "fill -6 117 -5 60 172 -3 stone",
+    "fill 47 118 -4 59 120 -4 air",
+    "setblock 54 116 -4 iron_ore",
+  ])
+    await r.command(cmd);
+  for (let d = 0; d <= 52; d++) {
+    const x = d - 6,
+      y = 170 - d;
+    await r.command(`fill ${x} ${y} -4 ${x} ${y + 2} -4 air`);
+    if ([4, 10, 20, 30, 40, 46, 52].includes(d))
+      await r.command(`setblock ${x} ${y} -4 torch`);
+  }
+  await r.command("setblock 58 118 -4 torch");
   // Existing lighting must be present in the initial chunk transfer.
   await r.command("fill -1 82 -19 38 101 -17 stone");
   for (let x = 0; x <= 17; x++) {
@@ -780,6 +797,99 @@ function checkpoint(stage: string) {
   process.stdout.write("ordeal-stage " + stage + "\n");
 }
 
+// Long U-shaped walk to a 52-step descent. The fifth approach ends on
+// the lowest marker. The next light is down a level corridor, not a slope.
+async function longStairTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const home = { x: 0, y: 170, z: -18 };
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -15 - i,
+    y: 170,
+    z: 4,
+  }));
+  const trip = new Prospect(),
+    w = client.survey;
+  try {
+    checkpoint("long-approach");
+    await r.command("time set 1400");
+    await r.command("tp " + bot + " 0.5 170 -17.5 90 0");
+    await delay(800);
+    let used = 0;
+    for (let leg = 1; leg <= 7; leg++) {
+      const step = trip.plan(
+        w,
+        w.context(),
+        home,
+        () => false,
+        recent,
+        undefined,
+        true,
+      );
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        process.stdout.write(
+          "long-step " +
+            JSON.stringify([
+              leg,
+              step?.survey.x,
+              step?.survey.y,
+              step?.stairSteps,
+              step?.gallery,
+              step?.returning,
+              w.context().food,
+            ]) +
+            "\n",
+        );
+      if (!step || step.op?.kind !== "move_to")
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (leg <= 5) {
+        if (!step.stairSteps || step.returning || step.gallery)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        used += step.stairSteps;
+      } else if (leg === 6) {
+        if (
+          !step.gallery ||
+          step.survey.x !== 58 ||
+          used + Math.ceil(58 - w.context().position.x) > 150
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+      } else if (!step.returning || !step.via)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const result = await body.execute(step.op);
+      const p = w.context().position;
+      if (
+        result.status !== "successful" ||
+        Math.hypot(
+          Math.floor(p.x) - step.survey.x,
+          Math.floor(p.y) - step.survey.y,
+          Math.floor(p.z) - step.survey.z,
+        ) > step.op.range
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      trip.recordResult(step, true, recent);
+      if (leg === 6) {
+        await r.command("scoreboard players set #long fixture 0");
+        await r.command(
+          "execute positioned 58.5 118 -3.5 if entity @a[name=" +
+            bot +
+            ",distance=..2] if block 54 116 -4 iron_ore if block 54 117 -4 stone run scoreboard players set #long fixture 1",
+        );
+        if ((await readScore(r, "#long", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+    }
+    if (w.context().position.y < 121)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("long-ascent");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -34 168 -20 1 174 -2 air");
+    await r.command("fill -7 116 -5 60 174 -3 air");
+  }
+}
 // A second circuit starts over forty blocks from the same staircase.
 // Walk the outgoing and return legs before timing the real rest interval.
 async function restedDescent(
@@ -975,6 +1085,7 @@ async function rockTrial(
   bot: string,
 ) {
   await galleryTrial(client, body, r, bot);
+  await longStairTrial(client, body, r, bot);
   const w = client.survey;
   try {
     for (const cmd of [

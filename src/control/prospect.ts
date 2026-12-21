@@ -13,11 +13,12 @@ export interface Walk extends Step {
   gallery?: true;
   restartFrom?: Point;
   stairStart?: true;
+  stairSteps?: number;
 }
 export class Prospect {
   private home: Point | undefined;
   private dimension = "";
-  private attempts: Point[] = [];
+  private attempts: (Point & { stairSteps?: number })[] = [];
   private misses = 0;
   private next = 0;
   private turn = 0;
@@ -71,7 +72,7 @@ export class Prospect {
         (p) => home.y - p.y >= 8 && distance(home, p) <= 110,
       );
       const within = hint ? distance(c.position, hint) + 16 : Infinity;
-      const waypoint = markedDescent(
+      const descent = markedDescent(
         w,
         c.position,
         home,
@@ -82,7 +83,9 @@ export class Prospect {
         recent,
         checks,
       );
+      const waypoint = descent?.end;
       if (
+        descent &&
         waypoint &&
         ![...this.excluded, ...this.inspected].some(
           (p) => distance(p, waypoint) < 10,
@@ -96,6 +99,7 @@ export class Prospect {
           ),
           survey: waypoint,
           stairStart: true as const,
+          stairSteps: descent.steps,
           returning: false,
           restartFrom: home,
         };
@@ -338,18 +342,43 @@ export class Prospect {
       c.food >= 16 &&
       c.health >= 18 &&
       !this.misses;
-    // A lit gallery may start at the last descending marker. Keep one
-    // observation stop within the existing budget, then retrace the slope.
+    // Five short marked approaches may still fit a single horizontal
+    // stop inside the original 5 x 30 planned edges. Never grant credit
+    // for an unknown route, a failed walk or an unrelated surface trip.
+    const extra = this.attempts.length === 5;
+    const remaining = extra
+      ? this.attempts.reduce((left, leg) => {
+          const n = leg.stairSteps;
+          return n !== undefined && Number.isInteger(n) && n > 0 && n <= 30
+            ? left - n
+            : -Infinity;
+        }, 150)
+      : 20;
     if (
       follow &&
       this.attempts.length > 0 &&
-      this.attempts.length < 5 &&
+      this.attempts.length <= 5 &&
+      remaining > 0 &&
       last &&
       distance(c.position, last) < 3 &&
       home.y - last.y >= 8
     ) {
-      const gallery = litGallery(w, c.position, home, reject, recent);
+      const gallery = litGallery(
+        w,
+        c.position,
+        home,
+        reject,
+        recent,
+        Math.min(20, remaining),
+      );
       if (gallery) {
+        if (extra)
+          checks?.add(
+            "探索",
+            "階段の計画歩数の残り " +
+              String(remaining) +
+              " 歩以内で水平区間を調査",
+          );
         checks?.add("探索", "水平な既設照明と階段への復路を確認");
         return {
           ...plan(gallery, false),
@@ -404,7 +433,8 @@ export class Prospect {
         if (landing) {
           checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
           return {
-            ...plan(landing, false),
+            ...plan(landing.end, false),
+            stairSteps: landing.steps,
             phase: "鉄の探索・露出した岩場を調査・既設の照明をたどる",
           };
         }
@@ -574,7 +604,11 @@ export class Prospect {
       this.next = 0;
     }
     if (a.gallery) this.homebound = true;
-    this.attempts.push(a.survey);
+    this.attempts.push(
+      arrived && a.stairSteps !== undefined
+        ? { ...a.survey, stairSteps: a.stairSteps }
+        : a.survey,
+    );
     this.turn = (this.turn + (this.attempts.length === 1 ? 1 : 2)) % 12;
     if (!arrived) {
       this.misses++;
@@ -902,7 +936,7 @@ function markedDescent(
       threats++;
       continue;
     }
-    return end;
+    return { end, steps: leg.length };
   }
   checks?.add(
     "探索",
@@ -973,6 +1007,7 @@ function litGallery(
   home: Point,
   reject: (p: Point) => boolean,
   recent: Point[],
+  limit: number,
 ) {
   if (
     !w.safeApproach ||
@@ -991,7 +1026,7 @@ function litGallery(
     w,
     from,
     (p) => Math.abs(p.y - y) > 3 || distance(p, home) > 109 || reject(p),
-    20,
+    limit,
     (p, parent) => {
       prev.set(p, parent);
       if (
