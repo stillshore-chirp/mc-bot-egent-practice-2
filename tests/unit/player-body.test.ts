@@ -3504,6 +3504,52 @@ describe("player body", () => {
     }
   });
 
+  it.each(["blocked", "changed", "too far"] as const)(
+    "does not dispatch an unsafe shaft placement (%s)",
+    async (reason) => {
+      const fake = makeFakeBot();
+      preparePlaceFixture(fake);
+      fake.bot.entity.position = new Vec3(
+        0.5,
+        67,
+        reason === "too far" ? 1.5 : -0.5,
+      );
+      const place = vi.fn();
+      const hide = () =>
+        fake.setCrosshairRaycastResult(
+          makeBlock("stone", 1, new Vec3(0, 66, -1)),
+        );
+      if (reason === "blocked") hide();
+      Object.assign(fake.bot, {
+        equip: vi.fn(async (item: unknown) => {
+          Object.assign(fake.bot, { heldItem: item });
+        }),
+        lookAt: vi.fn(async () => {
+          if (reason === "changed") hide();
+        }),
+        _genericPlace: place,
+      });
+      const result = await new MineflayerPlayerBody(() => fake.bot).execute(
+        {
+          kind: "place",
+          position: { x: 0, y: 64, z: -2 },
+          item: "oak_planks",
+          face: "south",
+        },
+        undefined,
+        false,
+        { confirmPlacement: () => true },
+      );
+      expect(result.status).not.toBe("successful");
+      expect(result.detail).toContain(
+        reason === "changed"
+          ? "Placement site changed"
+          : "No visible supporting",
+      );
+      expect(place).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps a locally changed placement unverified without a server block update", async () => {
     vi.useFakeTimers();
     try {

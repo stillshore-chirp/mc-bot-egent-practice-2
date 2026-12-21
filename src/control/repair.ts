@@ -276,9 +276,37 @@ export function repairExit(s: RoomState, w: World, c: Context) {
   };
 }
 
+// At depth three the floor is beyond reach. Aim at the opposite wall,
+// and check where the eye-to-face segment crosses the near edge.
+function shaftFace(w: World, feet: Point, p: Point) {
+  const depth = feet.y - p.y;
+  const lip = cell(feet);
+  const dx = lip.x - p.x,
+    dz = lip.z - p.z;
+  if (
+    (depth !== 3 && depth !== 2) ||
+    Math.abs(dx) + Math.abs(dz) !== 1 ||
+    !ordinary(w.block(offset(lip, 0, -1)) ?? "") ||
+    !ordinary(w.block(offset(p, -dx, 0, -dz)) ?? "") ||
+    ![1, 2, 3].every((y) => y > depth || clear(w, offset(p, 0, y)))
+  )
+    return;
+  const eye = offset(feet, 0, 1.62);
+  const face = offset(p, 0.5 - dx * 0.5, 0.5, 0.5 - dz * 0.5);
+  const run = (eye.x - face.x) * dx + (eye.z - face.z) * dz;
+  if (
+    distance(eye, face) > 4.5 ||
+    face.y + (eye.y - face.y) / run <= lip.y + 0.01
+  )
+    return;
+  if (dx) return dx > 0 ? "east" : "west";
+  return dz > 0 ? "south" : "north";
+}
+
 // Reach a void from solid ground beside it. A path to its centre can
 // end inside the hole or under a wall and cannot establish placement.
 function nearSite(w: World, feet: Point, p: Point) {
+  if (Math.floor(feet.y) - p.y >= 3) return !!shaftFace(w, feet, p);
   // Reach alone is insufficient for the bottom of a narrow hole.
   // Stand on a cardinal lip so the opposite support face is exposed.
   if (
@@ -307,7 +335,7 @@ function stance(
   for (let x = -2; x <= 2; x++)
     for (let z = -2; z <= 2; z++) {
       if (!x && !z) continue;
-      for (let y = -2; y <= 2; y++) {
+      for (let y = -2; y <= 3; y++) {
         const feet = offset(p, x, y, z);
         const support = offset(feet, 0, -1);
         if (
@@ -452,9 +480,15 @@ export function repairStep(
       checks?.reject("修繕", "設置位置に他の個体");
       continue;
     }
+    const face = shaftFace(w, c.position, p);
     const action: RepairWork = {
       expectedBlock: "air",
-      op: { kind: "place", item: r.item, position: p },
+      op: {
+        kind: "place",
+        item: r.item,
+        position: p,
+        ...(face ? { face } : {}),
+      },
       phase:
         (wall.test(r.item) || boundary(r.item)
           ? "拠点の壁と床を修繕"

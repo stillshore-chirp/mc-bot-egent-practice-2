@@ -1058,6 +1058,103 @@ async function lowerTrial(
       );
     if (JSON.stringify(left) !== JSON.stringify(expected))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+
+    // Retain both inaccessible sites. A walkable rim exposes the opposite
+    // wall of this three-deep shaft, but its floor is outside reach.
+    const shaft = [67, 68, 69].map((y) => ({ x: -7, y, z: -19 }));
+    await r.command("fill -7 67 -19 -7 69 -19 air");
+    await r.command("give " + bot + " dirt 3");
+    await delay(600);
+    const next = roomSchema.parse(store.readRoom());
+    next.repairs.push(
+      ...shaft.map((position) => ({
+        position,
+        item: "dirt",
+        dimension: "overworld",
+        at: Date.now(),
+        evidence: "yard" as const,
+      })),
+    );
+    store.writeRoom(next);
+    if (shaft.some((q) => w.block(q) !== "air"))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const resumed = makeRoom(client, store);
+    let placed = 0;
+    for (let i = 0; i < 7 && placed < 3; i++) {
+      checkpoint("shaft-plan");
+      const task = resumed.provision(await body.observe(), () => false);
+      if (
+        !task ||
+        !("repair" in task) ||
+        !task.op ||
+        !["move_to", "place"].includes(task.op.kind)
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      const target = shaft[placed];
+      if (
+        !target ||
+        id((task as RepairWork).repair) !==
+          id({ dimension: "overworld", item: "dirt", position: target })
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint(
+        task.op.kind === "place"
+          ? placed === 0
+            ? "shaft-bottom"
+            : placed === 1
+              ? "shaft-middle"
+              : "shaft-surface"
+          : "shaft-walk",
+      );
+      await resumed.supply(
+        task,
+        async (op) => {
+          if (op.kind === "place") {
+            await body.execute({
+              kind: "look",
+              target: { x: target.x + 0.5, y: target.y, z: target.z + 0.5 },
+            });
+          }
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            op.kind === "place"
+              ? { confirmPlacement: () => w.block(target) === "air" }
+              : undefined,
+          );
+          if (result.status !== "successful") {
+            checkpoint(
+              result.detail?.includes("No visible supporting")
+                ? "shaft-hidden"
+                : "shaft-operation",
+            );
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          }
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(350);
+      checkpoint("shaft-layer");
+      if (task.op.kind === "place") placed++;
+      if (
+        w.context().position.y < 69.99 ||
+        shaft.some((q, k) => w.block(q) !== (k < placed ? "dirt" : "air"))
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    checkpoint("shaft-readback");
+    await r.command("scoreboard players set #shaft fixture 0");
+    await r.command(
+      "execute if block -7 67 -19 dirt if block -7 68 -19 dirt if block -7 69 -19 dirt if block -13 69 -13 air if block -10 65 -19 air run scoreboard players set #shaft fixture 1",
+    );
+    if (
+      (await readScore(r, "#shaft", "fixture")) !== 1 ||
+      placed !== 3 ||
+      JSON.stringify(pending().map(id).sort()) !== JSON.stringify(expected)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     return true;
   } finally {
     store.close();
@@ -1069,6 +1166,9 @@ async function lowerTrial(
     await r.command("fill -15 70 -15 -11 73 -11 air");
     await r.command("setblock -13 69 -13 grass_block");
     await r.command("setblock -3 69 -19 grass_block");
+    await r.command("setblock -7 67 -19 stone");
+    await r.command("setblock -7 68 -19 dirt");
+    await r.command("setblock -7 69 -19 grass_block");
     await delay(500);
   }
 }
