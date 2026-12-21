@@ -5,7 +5,7 @@ const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 // Probe a different part of the surface only when local supplies and recipes
-// have run out. Mark a stop on dispatch, not on a maintenance preview.
+// have run out. Cap attempts within a trip. Persist only confirmed arrivals.
 export interface Walk extends Step {
   survey: Point;
   returning: boolean;
@@ -13,7 +13,8 @@ export interface Walk extends Step {
 export class Prospect {
   private home: Point | undefined;
   private dimension = "";
-  private visits: Point[] = [];
+  private attempts: Point[] = [];
+  private misses = 0;
   private next = 0;
   private turn = 0;
   plan(
@@ -38,7 +39,8 @@ export class Prospect {
     ) {
       this.dimension = c.dimension;
       this.home = undefined;
-      this.visits = [];
+      this.attempts = [];
+      this.misses = 0;
       this.next = 0;
     }
     const home = this.home ?? store;
@@ -68,6 +70,11 @@ export class Prospect {
       );
       return;
     }
+    if (this.misses)
+      checks?.add(
+        "探索",
+        "今回の未到達 " + String(this.misses) + " 件 ・ 陸路のある候補に限定",
+      );
     let attempts = 0;
     this.home = home;
     const plan = (p: Point, returning: boolean): Walk => ({
@@ -81,22 +88,27 @@ export class Prospect {
       survey: p,
       returning,
     });
-    if (this.visits.length < (c.rain ? 1 : 3) && c.food >= 14) {
-      // Sample the outer ring after a dry trip. Remember dispatched
+    if (this.attempts.length < (c.rain ? 1 : 3) && c.food >= 14) {
+      // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
       // Finishing a repair can already put us on the first ring.
       // Continue out from that side rather than crossing the base again.
-      const outward = !this.visits.length && distance(c.position, home) >= 14;
+      const outward = !this.attempts.length && distance(c.position, home) >= 14;
       const bearing = outward
         ? Math.round(
             (Math.atan2(c.position.z - home.z, c.position.x - home.x) * 6) /
               Math.PI,
           )
         : this.turn;
-      const reachable = surfaceRoutes(w, c.position, reject, 28);
+      const reachable = surfaceRoutes(
+        w,
+        c.position,
+        reject,
+        this.misses ? 37 : 28,
+      );
       const avoided = (q: Point) =>
         reject(q) ||
-        this.visits.some((v) => distance(q, v) < 15) ||
+        this.attempts.some((v) => distance(q, v) < 15) ||
         recent.slice(-9).some((v) => distance(q, v) < 11);
       // On depleted circuits survey a new face of the terrain. The old
       // landing rings are still useful when the house hides the ground.
@@ -115,7 +127,7 @@ export class Prospect {
         ? [14, 18]
         : outward
           ? [32, 44, 20]
-          : this.visits.length === 1
+          : this.attempts.length === 1
             ? recent.length > 3
               ? [48, 32]
               : [32, 44]
@@ -128,7 +140,11 @@ export class Prospect {
             z = Math.floor(home.z + Math.sin(angle) * radius);
           attempts++;
           const p = landing(w, c.position, x, z, home.y, avoided, reject);
-          if (p && (!c.rain || (distance(p, c.position) <= 21 && reachable(p))))
+          if (
+            p &&
+            (!c.rain || distance(p, c.position) <= 21) &&
+            ((!c.rain && !this.misses) || reachable(p))
+          )
             return plan(p, false);
         }
       }
@@ -142,27 +158,34 @@ export class Prospect {
           : "今回の訪問上限",
     );
     if (
-      this.visits.length &&
+      this.attempts.length &&
       distance(c.position, home) > 5 &&
       !reject(home) &&
       w.safeApproach(home, "supply")
     )
       return plan(home, true);
-    if (distance(c.position, home) <= 5 && this.visits.length) this.pause();
+    if (distance(c.position, home) <= 5 && this.attempts.length) this.pause();
   }
   private pause() {
-    this.visits = [];
-    this.next = Date.now() + 180000;
+    const empty = this.misses > 0 && this.misses === this.attempts.length;
+    this.attempts = [];
+    this.misses = 0;
+    this.next = Date.now() + (empty ? 60000 : 180000);
     this.home = undefined;
   }
-  dispatched(a: Walk, recent: Point[] = []) {
-    if (a.returning) this.pause();
-    else {
-      this.visits.push(a.survey);
-      recent.push(a.survey);
-      if (recent.length > 18) recent.shift();
-      this.turn = (this.turn + (this.visits.length === 1 ? 1 : 2)) % 12;
+  recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
+    if (a.returning) {
+      this.pause();
+      return;
     }
+    this.attempts.push(a.survey);
+    this.turn = (this.turn + (this.attempts.length === 1 ? 1 : 2)) % 12;
+    if (!arrived) {
+      this.misses++;
+      return;
+    }
+    recent.push(a.survey);
+    if (recent.length > 18) recent.shift();
   }
 }
 

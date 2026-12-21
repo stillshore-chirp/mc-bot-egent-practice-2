@@ -960,16 +960,88 @@ it("bounds a daylight resource search, evaluates each approach and returns to kn
     expect(a.returning).toBe(false);
     expect(a.survey.x).toBeLessThanOrEqual(0);
     expect(next()?.survey).toEqual(a.survey);
-    trip.dispatched(a);
+    trip.recordResult(a, true);
     c.position = a.survey;
   }
   const home = next();
   if (!home) throw Error();
   expect(home.survey).toEqual(origin);
   expect(home.returning).toBe(true);
-  trip.dispatched(home);
+  trip.recordResult(home, true);
   expect(next()).toBeUndefined();
 });
+it("separates failed survey attempts from retained arrivals, even when a stale result is returned", async () => {
+  const { world, store, agent } = setup();
+  const c = world.context();
+  const w = {
+    ...world,
+    context: () => c,
+    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+    safeApproach: () => true,
+  };
+  const trip = new Prospect();
+  const first = trip.plan(w, c, origin, () => false);
+  if (!first) throw Error();
+  const room = new ControlRoom(store, w, agent);
+  await room.supply(
+    first,
+    async () => null,
+    () => true,
+  );
+  expect(roomSchema.parse(store.readRoom()).prospect).toEqual([]);
+  await room.supply(
+    first,
+    async () => view,
+    () => true,
+  );
+  expect(roomSchema.parse(store.readRoom()).prospect).toEqual([]);
+  c.position = {
+    ...first.survey,
+    x: first.survey.x - 1,
+    z: first.survey.z - 1,
+  };
+  await room.supply(
+    first,
+    async () => view,
+    () => true,
+  );
+  expect(roomSchema.parse(store.readRoom()).prospect).toEqual([first.survey]);
+});
+
+it("requires a connected alternative after a miss and caps even an empty trip", () => {
+  const { world } = setup();
+  const c = world.context();
+  const w = {
+    ...world,
+    block: (p: Point) =>
+      p.y === 69 ? (p.x === -3 ? "water" : "grass_block") : "air",
+    safeApproach: () => true,
+  };
+  const recent: Point[] = [];
+  const trip = new Prospect();
+  const next = () => trip.plan(w, c, origin, () => false, recent);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(10000);
+  try {
+    for (let i = 0; i < 3; i++) {
+      const leg = next();
+      if (!leg || leg.returning) throw Error();
+      expect(leg.survey.x).toBeGreaterThan(-3);
+      trip.recordResult(leg, false, recent);
+    }
+    expect(next()).toBeUndefined();
+    expect(recent).toEqual([]);
+    clock.mockReturnValue(69000);
+    expect(next()).toBeUndefined();
+    clock.mockReturnValue(70001);
+    c.tick = 13000;
+    expect(next()).toBeUndefined();
+    c.tick = 3000;
+    expect(next()).toBeDefined();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("uses ripe food without destroying its source and avoids recent danger", () => {
   const { world, store, agent } = setup();
   const w = { ...world, ripeBerries: () => [target] };
@@ -2290,7 +2362,7 @@ it("retains explored ground across restarts and widens a dry search without usin
   const first = trip.plan(map, c, origin, () => false, recent);
   if (!first) throw Error("Expected a new bearing");
   expect(first.survey.z).not.toBe(0);
-  trip.dispatched(first, recent);
+  trip.recordResult(first, true, recent);
   c.position = first.survey;
   const outer = trip.plan(map, c, origin, () => false, recent);
   if (!outer) throw Error("Expected a longer second leg");
@@ -3122,7 +3194,7 @@ it("leaves repeated survey rings for a visible connected rock bench without foll
   visible = true;
   expect(onRock(next(false, true))).not.toBe(true);
   expect(onRock(next(true))).not.toBe(true);
-  if (first) trip.dispatched(first, recent);
+  if (first) trip.recordResult(first, true, recent);
   expect(onRock(next())).not.toBe(true);
 });
 

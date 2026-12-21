@@ -13,6 +13,7 @@ from collections import Counter
 UTC = dt.timezone.utc
 STATUSES = ("successful", "failed", "unverified", "cancelled", "interrupted")
 MISSES = ("failed", "unverified")
+DEPARTURE = ("aboveFromLevel", "aboveFromSlope", "aboveFromUnknown")
 
 
 def iso(t):
@@ -88,7 +89,7 @@ def sample(path, start, end, threshold=2):
         total[status] += 1
         g = groups.setdefault((dim, target, category), {
             "first": iso(t), "counts": Counter(), "vertical": [], "horizontal": [],
-            "above": 0, "missesSinceSuccess": 0, "relapses": 0,
+            "above": 0, **dict.fromkeys(DEPARTURE, 0), "missesSinceSuccess": 0, "relapses": 0,
             "category": category})
         g["last"] = iso(t)
         g["counts"][status] += 1
@@ -108,6 +109,15 @@ def sample(path, start, end, threshold=2):
         g["horizontal"].append(h)
         if h <= 1 and dy >= 2:
             g["above"] += 1
+            # Compare the departure and target cells in the same outcome.
+            # A missing start still contributes to the observed end count.
+            origin = xyz(b["before"].get("position"))
+            if not origin:
+                g["aboveFromUnknown"] += 1
+            elif abs(math.floor(origin[1]) - math.floor(target[1])) <= 1:
+                g["aboveFromLevel"] += 1
+            else:
+                g["aboveFromSlope"] += 1
     by_category = {}
     repeated = []
     for g in groups.values():
@@ -117,7 +127,8 @@ def sample(path, start, end, threshold=2):
         c["misses"] += g["misses"]
         c["successful"] += g["counts"]["successful"]
         c["repeatArrivals"] += max(0, g["counts"]["successful"] - 1)
-        c["above"] += g["above"]
+        for k in ("above", *DEPARTURE):
+            c[k] += g[k]
         if g["misses"] < threshold:
             continue
         g["measured"] = len(g["vertical"])

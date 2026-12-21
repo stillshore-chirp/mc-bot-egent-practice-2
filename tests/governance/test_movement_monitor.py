@@ -29,12 +29,13 @@ class MovementMonitorTest(unittest.TestCase):
                         (json.dumps({"outcomeRetention": self.state}),))
         self.db.commit()
 
-    def add(self, status, dim="fixture-private", life=True, t=2, delta=4, kind="outcome"):
-        dest = dict(x=12345, y=38, z=42)
+    def add(self, status, dim="fixture-private", life=True, t=2, delta=4, kind="outcome",
+            height=38, departure=None):
+        dest = dict(x=12345, y=height, z=42)
         body = {"operation": {"kind": "move_to", "position": dest}, "status": status,
                 "purpose": "test-only-private",
-                "bodyEvidence": {"sameLife": life, "before": {"dimension": dim},
-                                 "after": {"dimension": dim, "position": dict(dest, y=38+delta)}}}
+                "bodyEvidence": {"sameLife": life, "before": {"dimension": dim, "position": dict(dest, y=departure)},
+                                 "after": {"dimension": dim, "position": dict(dest, y=height+delta)}}}
         self.db.execute("INSERT INTO companion_journal(kind,recorded_at,payload_json) VALUES(?,?,?)",
                         (kind, m.iso(self.start+dt.timedelta(seconds=t)), json.dumps(body)))
         self.db.commit()
@@ -56,6 +57,24 @@ class MovementMonitorTest(unittest.TestCase):
         g, = r["repeated"]
         self.assertEqual((g["misses"], g["relapses"], g["missesSinceSuccess"]), (3, 1, 2))
         self.assertEqual((g["above"], g["measured"], g["verticalMedian"]), (2, 2, 4))
+        self.assertNotRegex(json.dumps(r), "private|12345")
+
+    def test_departure_height_bins_only_for_measured_overheads(self):
+        for height in (-3.01, -3, -2, -0.1, 0, None):
+            self.add("failed", height=-2, departure=height)
+        self.add("unverified", height=-2, departure=-2.2)
+        self.add("successful", height=-2, departure=-2)
+        self.add("cancelled", height=-2, departure=-2)
+        self.add("failed", height=-2, departure=-2, life=False)
+        self.add("failed", height=-2, departure=-2, delta=1)
+        self.add("failed", "other", height=-2, departure=-2)
+        r = m.sample(self.path, self.start, self.end)
+        g, = r["repeated"]
+        c = r["byCategory"]["other_move"]
+        self.assertEqual([g[k] for k in m.DEPARTURE], [4, 2, 1])
+        self.assertEqual([c[k] for k in m.DEPARTURE], [5, 2, 1])
+        for row in (c, g):
+            self.assertEqual(sum(row[k] for k in m.DEPARTURE), row["above"])
         self.assertNotRegex(json.dumps(r), "private|12345")
 
     def test_repeat_arrivals_are_not_misses(self):

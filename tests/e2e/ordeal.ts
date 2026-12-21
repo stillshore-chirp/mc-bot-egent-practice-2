@@ -758,7 +758,21 @@ async function rockTrial(
     const ores = () => w.ironSites().filter((p) => w.block(p) === "iron_ore");
     if (ores().length) throw new SmokeError("WORLD_FIXTURE_FAILED");
     const recent = Array.from({ length: 9 }, (_, i) => ({ x: i, y: 70, z: 1 }));
-    const leg = new Prospect().plan(
+    const trip = new Prospect();
+    // Simulate a missed earlier leg on another bearing. A real walk
+    // must still reach the visible outcrop before recording it.
+    const missed = trip.plan(
+      w,
+      c,
+      c.position,
+      (p) => p.x > c.position.x + 1,
+      recent,
+    );
+    if (!missed || missed.returning)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    trip.recordResult(missed, false, recent);
+    if (recent.length !== 9) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const leg = trip.plan(
       w,
       c,
       c.position,
@@ -778,6 +792,9 @@ async function rockTrial(
       (await body.execute(leg.op)).status !== "successful"
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordResult(leg, true, recent);
+    if (recent.at(-1) !== leg.survey || recent.includes(missed.survey))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("screened");
     const visible = ores();
     if (visible.some((p) => p.x === 26 && p.y === 68 && p.z === -18))
@@ -849,7 +866,8 @@ async function lowerTrial(
   const home = { x: -18, y: 70, z: -19 };
   const pit = { x: -10, y: 65, z: -19 };
   const open = { x: -3, y: 69, z: -19 };
-  const repairs = [pit, open].map((position) => ({
+  const sealed = { x: -13, y: 69, z: -13 };
+  const repairs = [pit, open, sealed].map((position) => ({
     position,
     item: "dirt",
     dimension: "overworld",
@@ -863,6 +881,10 @@ async function lowerTrial(
       "time set 3000",
       "fill -11 66 -19 -11 68 -19 air",
       "setblock -10 65 -19 air",
+      // Same departure height, but the walkable roof is four blocks higher.
+      "fill -15 70 -15 -11 73 -11 stone",
+      "fill -14 70 -14 -12 72 -12 air",
+      "setblock -13 69 -13 air",
       "setblock -3 69 -19 air",
       "give " + bot + " dirt 2",
       "tp " + bot + " -17.5 70 -18.5",
@@ -872,6 +894,9 @@ async function lowerTrial(
     const w = client.survey;
     if (
       w.block(pit) !== "air" ||
+      w.block(sealed) !== "air" ||
+      w.block({ x: -14, y: 70, z: -13 }) !== "air" ||
+      w.block({ x: -14, y: 73, z: -13 }) !== "stone" ||
       w.block(open) !== "air" ||
       w.block({ x: -11, y: 69, z: -19 }) !== "grass_block" ||
       !w.safeApproach(pit, "supply")
@@ -930,7 +955,7 @@ async function lowerTrial(
     const left = pending().map(id).sort();
     await r.command("scoreboard players set #lower fixture 0");
     await r.command(
-      "execute if block -10 65 -19 air if block -11 69 -19 grass_block if block -3 69 -19 dirt run scoreboard players set #lower fixture 1",
+      "execute if block -10 65 -19 air if block -11 69 -19 grass_block if block -3 69 -19 dirt if block -13 69 -13 air if block -14 73 -13 stone run scoreboard players set #lower fixture 1",
     );
     if ((await readScore(r, "#lower", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -954,6 +979,8 @@ async function lowerTrial(
     await r.command("fill -11 66 -19 -11 67 -19 stone");
     await r.command("setblock -11 68 -19 dirt");
     await r.command("setblock -10 65 -19 stone");
+    await r.command("fill -15 70 -15 -11 73 -11 air");
+    await r.command("setblock -13 69 -13 grass_block");
     await r.command("setblock -3 69 -19 grass_block");
     await delay(500);
   }

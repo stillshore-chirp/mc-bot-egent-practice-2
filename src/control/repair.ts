@@ -333,8 +333,8 @@ function stance(
   for (const q of options.sort((a, b) => cost(a) - cost(b))) {
     const step = move(q, "修繕箇所の脇に足場を確保", 0.65);
     if (!eligible(step)) continue;
-    if (Math.abs(q.y - Math.floor(c.position.y)) <= 1 || connected(q))
-      return { step, disconnected };
+    // Equal endpoint heights do not rule out a sealed chamber under a hill.
+    if (connected(q)) return { step, disconnected };
     disconnected = true;
   }
   return { step: undefined, disconnected };
@@ -485,7 +485,7 @@ export function repairStep(
         checks?.reject(
           "修繕",
           disconnected
-            ? "高低差のある足場まで歩ける経路を確認できない"
+            ? "足場まで歩ける経路を確認できない"
             : "使える足場を選べない",
         );
     }
