@@ -8,6 +8,8 @@ export interface Worksite {
   // Short range readback of cells in the received chunk, for footing and
   // construction only. Never included in the model's observation.
   cell(point: Point): string | null;
+  // Escape only, along a cardinal line at the water surface.
+  bankCell?(point: Point): string | null;
   // For defensive movement only. A received mob behind terrain is neither
   // a confirmed shooter nor a target for an attack.
   sheltered?(): boolean;
@@ -67,6 +69,20 @@ export function observeWorksite(bot: Bot): Worksite {
     cell({ x, y, z }) {
       const p = new Vec3(x, y, z);
       return p.distanceTo(origin) <= 8 ? (bot.blockAt(p)?.name ?? null) : null;
+    },
+    bankCell({ x, y, z }) {
+      const dx = x - Math.floor(origin.x),
+        dz = z - Math.floor(origin.z),
+        dy = y - Math.floor(origin.y);
+      if (
+        ![dx, dy, dz].every(Number.isInteger) ||
+        (dx !== 0 && dz !== 0) ||
+        Math.abs(dx) + Math.abs(dz) > 48 ||
+        dy < -1 ||
+        dy > 2
+      )
+        return null;
+      return bot.blockAt(new Vec3(x, y, z), false)?.name ?? null;
     },
     targets(kind) {
       const found = findBlocksByName(bot, {

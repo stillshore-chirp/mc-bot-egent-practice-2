@@ -334,6 +334,7 @@ async function runScenario(
         scenario === "bank-open" ||
         scenario === "bank-press" ||
         scenario === "bank-shallow" ||
+        scenario === "bank-shelf" ||
         scenario === "potion-exit" ||
         scenario === "bank-shots" ||
         scenario === "bank-corner" ||
@@ -396,6 +397,7 @@ async function executeSmoke(
         "bank-open",
         "bank-press",
         "bank-shallow",
+        "bank-shelf",
         "respawn",
         "respawn-mirror",
         "chest-release",
@@ -796,6 +798,7 @@ async function executeSmoke(
     scenario === "bank-open" ||
     scenario === "bank-press" ||
     scenario === "bank-shallow" ||
+    scenario === "bank-shelf" ||
     scenario === "potion-exit" ||
     scenario === "bank-shots" ||
     scenario === "bank-corner" ||
@@ -945,7 +948,8 @@ async function executeSmoke(
       if (
         scenario === "bank-open" ||
         scenario === "bank-press" ||
-        scenario === "bank-shallow"
+        scenario === "bank-shallow" ||
+        scenario === "bank-shelf"
       ) {
         state.evidence.bank = {
           wetContact: false,
@@ -962,8 +966,8 @@ async function executeSmoke(
           body,
           runtime,
           state.evidence.bank,
-          scenario === "bank-press",
-          scenario === "bank-shallow",
+          scenario === "bank-press" || scenario === "bank-shelf",
+          scenario === "bank-shallow" || scenario === "bank-shelf",
         );
         return;
       }

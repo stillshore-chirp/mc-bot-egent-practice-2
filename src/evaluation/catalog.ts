@@ -124,6 +124,7 @@ export const scenarios = [
   "bank-open",
   "bank-press",
   "bank-shallow",
+  "bank-shelf",
   "night-rest",
   "sheltered-rest",
   "pursuit-home",

@@ -495,6 +495,8 @@ export function bankExit(
     (s.oxygen !== null && !(s.oxygen > 5))
   )
     return;
+  const read = (q: { x: number; y: number; z: number }) =>
+    map.bankCell ? map.bankCell(q) : map.cell(q);
   const p = s.position;
   const ox = Math.floor(p.x),
     oz = Math.floor(p.z);
@@ -504,8 +506,8 @@ export function bankExit(
     // In that case require direct evidence that the eyes are above water.
     (s.oxygen === null &&
       !(p.y + s.eyeHeight >= y + 1 && p.y + s.eyeHeight < y + 2)) ||
-    map.cell({ x: ox, y, z: oz }) !== "water" ||
-    !clear(map.cell({ x: ox, y: y + 1, z: oz }))
+    read({ x: ox, y, z: oz }) !== "water" ||
+    !clear(read({ x: ox, y: y + 1, z: oz }))
   )
     return;
   const gap = (x: number, z: number) =>
@@ -522,7 +524,7 @@ export function bankExit(
     // Look beyond the immediate bank only along an intact shelf.
     // Never use that extension to wade into an unobserved drop.
     let shelf =
-      usableFloor.test(map.cell({ x: ox, y: y - 1, z: oz }) ?? "") &&
+      usableFloor.test(read({ x: ox, y: y - 1, z: oz }) ?? "") &&
       (s.oxygen === null || s.oxygen >= 16);
     for (let i = 1; i <= (shelf ? 48 : 7); i++) {
       const x = ox + i * dx,
@@ -530,22 +532,21 @@ export function bankExit(
       const distance = gap(x + 0.5, z + 0.5);
       if (
         distance < start - 0.25 ||
-        !clear(map.cell({ x, y: y + 1, z })) ||
-        !clear(map.cell({ x, y: y + 2, z })) ||
+        !clear(read({ x, y: y + 1, z })) ||
+        !clear(read({ x, y: y + 2, z })) ||
         !allowed({ x, y, z }) ||
         !allowed({ x, y: y + 1, z })
       )
         break;
-      const cell = map.cell({ x, y, z });
+      const cell = read({ x, y, z });
       if (cell === "water") {
-        if (!usableFloor.test(map.cell({ x, y: y - 1, z }) ?? ""))
-          shelf = false;
+        if (!usableFloor.test(read({ x, y: y - 1, z }) ?? "")) shelf = false;
         continue;
       }
       const landing =
         usableFloor.test(cell ?? "") || cell === "clay"
           ? y + 1
-          : clear(cell) && usableFloor.test(map.cell({ x, y: y - 1, z }) ?? "")
+          : clear(cell) && usableFloor.test(read({ x, y: y - 1, z }) ?? "")
             ? y
             : undefined;
       if (

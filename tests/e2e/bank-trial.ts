@@ -159,6 +159,15 @@ export async function openWaterTrial(
     throw new SmokeError("WORLD_FIXTURE_FAILED");
   e.wetContact = true;
   if (pressure) {
+    if (shallow) {
+      await r.command(
+        "execute store result score #air fixture run data get entity " +
+          bot +
+          " Air",
+      );
+      if ((await readScore(r, "#air", "fixture")) !== 300)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     await expectRconSuccess(r, "time set 14000");
     await expectRconSuccess(r, "setblock 0 69 2 stone");
     await expectRconSuccess(
@@ -176,7 +185,7 @@ export async function openWaterTrial(
     if (
       pressure &&
       v.self.inWater &&
-      (v.self.oxygen ?? 0) >= 16 &&
+      ((v.self.oxygen ?? 0) >= 16 || (shallow && v.self.oxygen === null)) &&
       v.perception.nearbyHostiles?.entities.some(
         (m) => m.name === "drowned" && m.distance < 3.2,
       ) &&

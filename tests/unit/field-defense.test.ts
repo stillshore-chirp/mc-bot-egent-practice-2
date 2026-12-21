@@ -1,3 +1,6 @@
+import type { Bot } from "mineflayer";
+import { Vec3 } from "vec3";
+import { observeWorksite } from "../../src/minecraft/worksite.js";
 import { describe, expect, it } from "vitest";
 import type {
   PlayerBody,
@@ -1067,3 +1070,38 @@ it.each(["shelf", "gap", "head", "no bank", "unsafe", "avoid", "air"])(
     else expect(step).toBeUndefined();
   },
 );
+
+it("reaches a ten block bank through the real worksite without widening general access", () => {
+  const v = view([enemy("drowned", 2)], 7);
+  const wet = {
+    ...v,
+    self: { ...v.self, inWater: true, eyeHeight: 1.62, oxygen: null },
+  };
+  let loaded = true;
+  const site = observeWorksite({
+    entity: { position: new Vec3(0.5, 70, 0.5) },
+    blockAt: ({ x, y, z }: Vec3) => {
+      if (!loaded && z === -9) return null;
+      return {
+        name:
+          x !== 0 || z > 0
+            ? "stone"
+            : y > 70
+              ? "air"
+              : y < 70
+                ? "sand"
+                : z === -10
+                  ? "grass_block"
+                  : "water",
+      };
+    },
+  } as unknown as Bot);
+  const exit = () => bankExit(wet, site, [{ x: 0.5, z: 2.5 }], () => true, []);
+  expect(site.cell({ x: 0, y: 70, z: -10 })).toBeNull();
+  expect(exit()).toMatchObject({
+    kind: "move_to",
+    position: { x: 0.5, y: 70, z: -5.5 },
+  });
+  loaded = false;
+  expect(exit()).toBeUndefined();
+});
