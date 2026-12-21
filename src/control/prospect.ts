@@ -243,6 +243,8 @@ export class Prospect {
         distance(c.position, this.home) >
           (this.home.y - c.position.y >= 8 ? 114 : 68))
     ) {
+      this.wallStop = undefined;
+      this.samples = 0;
       this.dimension = c.dimension;
       this.home = undefined;
       this.attempts = [];
@@ -573,7 +575,117 @@ export class Prospect {
     if (distance(c.position, home) > 5) return back();
     this.pause();
   }
+  // A small horizontal sample from an actual stop on the lit descent.
+  // The anchor is not restored on login. No standing surface is excavated.
+  private wallStop: Point | undefined;
+  private samples = 0;
+
+  sampleWall(
+    w: World,
+    c: Context,
+    reject: (p: Point) => boolean,
+    checks?: DecisionChecks,
+  ) {
+    const at = this.wallStop,
+      home = this.home;
+    const here = {
+      x: Math.floor(c.position.x),
+      y: Math.floor(c.position.y),
+      z: Math.floor(c.position.z),
+    };
+    if (
+      !home ||
+      !at ||
+      this.dimension !== c.dimension ||
+      this.misses ||
+      distance(here, at) > 2 ||
+      home.y - here.y < 34 ||
+      home.y - here.y > 54
+    )
+      return;
+    if (this.samples >= 6) {
+      checks?.reject("探索", "試掘はこの往復で6回まで");
+      return;
+    }
+    if (
+      c.tick >= 6000 ||
+      c.health < 18 ||
+      c.food < 16 ||
+      c.rain ||
+      w.thunderstorm?.() ||
+      reject(here) ||
+      (w.blockLight?.(here) ?? 0) < 4 ||
+      !w.safeApproach?.(here, "supply") ||
+      !w.visibleFloor
+    ) {
+      checks?.reject("探索", "試掘の時間・体調・照明・安全条件外");
+      return;
+    }
+    if (!climbBack(w, here, home, reject)) {
+      checks?.reject("探索", "試掘前の上り経路を確認できない");
+      return;
+    }
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      // Only the first visible face along a straight, eye-level line.
+      // A newly opened hole can reveal the next face on a later observation.
+      for (let step = 1; step <= 3; step++) {
+        const p = {
+          x: here.x + dx * step,
+          y: here.y + 1,
+          z: here.z + dz * step,
+        };
+        if (reject(p)) break;
+        const rock = w.block(p);
+        if (rock === "air" || rock === "cave_air") continue;
+        const above = { ...p, y: p.y + 1 };
+        if (
+          !rock ||
+          !/^(stone|granite|diorite|andesite|tuff)$/u.test(rock) ||
+          !w.visibleFloor(above) ||
+          !w.safeApproach(p, "supply")
+        )
+          break;
+        // Veto a potential breach, falling ceiling, unsupported floor,
+        // or adjacent fixture. Never use neighbouring resources as a score.
+        const sound = (q: Point) => {
+          const n = w.block(q);
+          return (
+            !!n &&
+            /^(stone|granite|diorite|andesite|tuff|deepslate|[a-z_]+_ore)$/u.test(
+              n,
+            )
+          );
+        };
+        if (
+          !sound(above) ||
+          !sound({ ...p, y: p.y - 1 }) ||
+          !sound({ ...p, x: p.x + dx, z: p.z + dz }) ||
+          !sound({ ...p, x: p.x + dz, z: p.z - dx }) ||
+          !sound({ ...p, x: p.x - dz, z: p.z + dx })
+        )
+          break;
+        checks?.add(
+          "探索",
+          "試掘候補を視認 ・ この往復で実施 " + String(this.samples) + " / 6",
+        );
+        return { position: p, rock };
+      }
+    }
+    checks?.reject("探索", "試掘できる岩壁なし");
+  }
+  recordSample(ok: boolean) {
+    this.samples++;
+    if (!ok) this.wallStop = undefined;
+  }
+
   private pause() {
+    this.samples = 0;
+    this.wallStop = undefined;
     this.homebound = false;
     const empty = this.misses > 0 && this.misses === this.attempts.length;
     this.attempts = [];
@@ -585,6 +697,10 @@ export class Prospect {
     this.home = undefined;
   }
   recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
+    this.wallStop =
+      arrived && !a.returning && (a.stairSteps !== undefined || a.gallery)
+        ? a.survey
+        : undefined;
     if (a.returning) {
       if (a.via || !arrived) {
         this.homebound = true;

@@ -114,6 +114,7 @@ type Action = (
   inspection?: Point;
   alternativeDimension?: string;
   bank?: Point;
+  probe?: { pick: string; dimension: string };
   shore?: Point;
 };
 type Unsafe = (p: Point) => boolean;
@@ -127,6 +128,13 @@ export function quickPickup(w: World, from: Point, p: Point) {
     range(from, p) <= 6 &&
     Math.abs(from.y - p.y) <= 1.5 &&
     w.safeApproach?.(p, "supply") === true
+  );
+}
+
+function protectedWall(s: RoomState, dimension: string, p: Point) {
+  return (
+    reservedSite(s, dimension, p) ||
+    s.repairs.some((r) => r.dimension === dimension && range(r.position, p) < 4)
   );
 }
 
@@ -2413,6 +2421,58 @@ export class Provisioner {
           if (eligible(mine)) return iron(mine, "鉱石の採掘");
         }
       }
+      // A visible ore or an available batch always wins. Sample only at
+      // an actual marked stop, without spending the reserve of a worn tool.
+      if (
+        !ore &&
+        !raw &&
+        !smeltable &&
+        !hungry &&
+        !local &&
+        !s.replant &&
+        !s.locks.includes("dig") &&
+        !s.locks.includes("move_to") &&
+        !s.locks.includes("open_window") &&
+        v.self.inventory.length < 33
+      ) {
+        const hand = v.self.equipment.hand;
+        const pick = ["stone_pickaxe", ...tool("pickaxe")].find(
+          (n) =>
+            free[n] &&
+            [hand, ...v.self.inventory].some(
+              (i) => i?.name === n && (i.durability ?? 0) > 12,
+            ),
+        );
+        const sample =
+          pick &&
+          this.prospect.sampleWall(
+            w,
+            c,
+            (p) => unsafe(p) || protectedWall(s, c.dimension, p),
+            checks,
+          );
+        if (sample && pick) {
+          const ready: Action = {
+            phase: "鉄の探索・見えている岩壁を試掘",
+            probe: { pick, dimension: c.dimension },
+            expectedBlock: sample.rock,
+            op: { kind: "dig", position: sample.position },
+          };
+          const step: Action =
+            hand?.name === pick
+              ? ready
+              : {
+                  phase: "試掘の準備",
+                  op: { kind: "equip", item: pick, destination: "hand" },
+                };
+          if (
+            eligible(ready) &&
+            eligible(step) &&
+            (hand?.name !== pick || (hand.durability ?? 0) > 12)
+          )
+            return iron(step, "新しい岩肌を観測");
+        }
+      }
       if (raw && !s.locks.includes("open_window")) {
         const count = Math.min(wantIron, total(raw), 8);
         const a = take([raw], count - (free[raw] ?? 0));
@@ -2800,6 +2860,33 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    if (a.probe && op.kind === "dig") {
+      const { pick, dimension } = a.probe;
+      confirmDig = () => {
+        const fresh = w.context();
+        if (
+          !current() ||
+          fresh.dimension !== dimension ||
+          s.mode !== "auto" ||
+          s.locks.includes("move_to") ||
+          s.locks.includes("open_window") ||
+          !allowed(op, s, dimension) ||
+          !fresh.stock[pick]
+        )
+          return false;
+        const sample = this.prospect.sampleWall(
+          w,
+          fresh,
+          (p) => nearLoss(s, p, dimension) || protectedWall(s, dimension, p),
+        );
+        return (
+          !!sample &&
+          key(sample.position) === key(op.position) &&
+          sample.rock === a.expectedBlock
+        );
+      };
+      if (!confirmDig()) return;
+    }
     if (a.bank && a.expectedBlock === "sand" && op.kind === "dig") {
       // The runtime awaits a look before digging. Check current terrain
       // again at the final Body callback, not just at dispatch.
@@ -2840,6 +2927,10 @@ export class Provisioner {
               (v) => !!v && (op.kind !== "sleep" || v.self.sleeping),
             ));
     if (!current()) return;
+    if (a.probe && op.kind === "dig") {
+      ok = ok && ["air", "cave_air"].includes(w.block(op.position) ?? "");
+      this.prospect.recordSample(ok);
+    }
     if (a.shore && op.kind === "move_to") {
       const after = w.context();
       if (
