@@ -2336,6 +2336,92 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
 
+it("resumes food work after losing seeds without losing either unplanted cell on restart", async () => {
+  const { store, world, agent, state } = setup();
+  const empty = { ...origin, x: 48 };
+  const ripe = { ...empty, z: 1 };
+  const anchor = { ...empty, y: 69 };
+  const s = state();
+  s.landmarks = { home: origin };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  s.replant = { dimension: "overworld", position: empty };
+  store.writeRoom(s);
+  const planted = new Set([key(ripe)]);
+  let x = 0,
+    seeds = 0,
+    safe = true,
+    tick = 400;
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { ...origin, x },
+      tick,
+      health: 9.5,
+      food: 17,
+      stock: { wheat_seeds: seeds, stone_hoe: 1, rotten_flesh: 1 },
+    }),
+    block: (p: Point) =>
+      p.y === 69
+        ? p.x === 48
+          ? "farmland"
+          : "grass_block"
+        : planted.has(key(p))
+          ? "wheat"
+          : "air",
+    foodCrops: () => (x > 40 && planted.has(key(ripe)) ? [ripe] : []),
+    safeApproach: (_p: Point, purpose?: string) => safe && purpose === "supply",
+    cropAge: () => 7,
+  };
+  const room = () => new ControlRoom(store, w, agent);
+  const next = (r = room()) => r.provision(view, () => false);
+  safe = false;
+  expect(next()).toBeUndefined();
+  safe = true;
+  tick = 15000;
+  expect(next()).toBeUndefined();
+  tick = 400;
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
+  x = 46;
+  const r = room(),
+    harvest = next(r);
+  expect(harvest?.op).toEqual({ kind: "dig", position: ripe });
+  if (!harvest) throw Error();
+  await r.supply(
+    harvest,
+    async () => {
+      planted.clear();
+      seeds = 2;
+      return view;
+    },
+    () => true,
+  );
+  for (const position of [empty, ripe]) {
+    const after = room(),
+      sow = next(after);
+    expect(sow?.op).toMatchObject({
+      kind: "place",
+      position,
+      item: "wheat_seeds",
+    });
+    if (!sow) throw Error();
+    await after.supply(
+      sow,
+      async () => {
+        planted.add(key(position));
+        seeds--;
+        return view;
+      },
+      () => true,
+    );
+  }
+  expect(state().replant).toBeUndefined();
+});
+
 it("uses short safe legs to return to known crops when rest cannot restore health", () => {
   const { store, world, agent, state } = setup();
   const anchor = { x: 44, y: 69, z: 0 };

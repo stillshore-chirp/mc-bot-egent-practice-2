@@ -138,6 +138,7 @@ function landing(
   elevation: number,
   reject: (p: Point) => boolean,
   blocked: (p: Point) => boolean,
+  purpose: "travel" | "supply" = "travel",
 ) {
   for (let dy = 6; dy >= -8; dy--) {
     const y = Math.floor(elevation) + dy;
@@ -154,7 +155,7 @@ function landing(
       distance(p, from) < 9 ||
       distance(p, from) > 37 ||
       reject(p) ||
-      !w.safeApproach?.(p)
+      !w.safeApproach?.(p, purpose)
     )
       return;
     const steps = Math.ceil(distance(p, from));
@@ -183,6 +184,7 @@ export function shelterLeg(
   from: Point,
   home: Point,
   blocked: (p: Point) => boolean,
+  purpose: "travel" | "supply" = "travel",
 ) {
   const remaining = distance(from, home);
   if (remaining < 18) return;
@@ -198,6 +200,7 @@ export function shelterLeg(
         from.y,
         (q) => distance(q, home) > remaining - 5 || blocked(q),
         blocked,
+        purpose,
       );
       if (p) return p;
     }
