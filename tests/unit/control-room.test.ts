@@ -3466,12 +3466,14 @@ it("follows only connected, illuminated stone descents without using a hidden re
   let torches = true,
     broken = false,
     buried = "iron_ore",
+    exposed = false,
     covered = true,
     lit = true;
   const w = {
     ...world,
     blockLight: () => (lit ? 8 : 0),
-    safeApproach: () => covered,
+    safeApproach: (p: Point, purpose?: string) =>
+      covered && (purpose === "travel" ? p.x > 16 : !(exposed && p.x === 10)),
     visibleFloor: () => false,
     block: (p: Point) => {
       const floor = 69 - Math.min(12, Math.max(0, p.x - 10));
@@ -3493,6 +3495,9 @@ it("follows only connected, illuminated stone descents without using a hidden re
       true,
     );
   expect(next()?.survey).toEqual({ x: 22, y: 58, z: 0 });
+  exposed = true;
+  expect(next()?.survey.y).not.toBe(58);
+  exposed = false;
   buried = "stone";
   expect(next()?.survey.y).toBe(58);
   expect(next(true)?.survey.y).not.toBe(58);

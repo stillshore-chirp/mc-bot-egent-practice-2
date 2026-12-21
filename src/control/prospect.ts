@@ -125,7 +125,14 @@ export class Prospect {
         Date.now() >= this.nextDescent &&
         w.blockLight
       ) {
-        const landing = markedDescent(w, c.position, home, reject, recent);
+        const landing = markedDescent(
+          w,
+          c.position,
+          home,
+          reject,
+          recent,
+          checks,
+        );
         if (landing) {
           checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
           return {
@@ -540,10 +547,15 @@ function markedDescent(
   home: Point,
   reject: (p: Point) => boolean,
   recent: Point[],
+  checks?: DecisionChecks,
 ) {
   if (!w.blockLight || !w.safeApproach) return;
   const prev = new Map<Point, Point>();
   const landings: Point[] = [];
+  let markers = 0,
+    dim = 0,
+    threats = 0,
+    visited = 0;
   surfaceRoutes(
     w,
     from,
@@ -561,11 +573,15 @@ function markedDescent(
         )
       )
         return;
+      markers++;
       let cursor: Point | undefined = p;
       for (let i = 0; i < 3; i++) {
         const up: Point | undefined = prev.get(cursor);
-        if (!up || up.y !== cursor.y + 1 || (w.blockLight?.(cursor) ?? 0) < 2)
+        if (!up || up.y !== cursor.y + 1) return;
+        if ((w.blockLight?.(cursor) ?? 0) < 2) {
+          dim++;
           return;
+        }
         cursor = up;
       }
       landings.push(p);
@@ -573,7 +589,10 @@ function markedDescent(
     (n) => n.endsWith("_stairs") || n === "tuff",
   )();
   for (const target of landings.sort((a, b) => a.y - b.y)) {
-    if (recent.slice(-9).some((q) => distance(q, target) < 5)) continue;
+    if (recent.slice(-9).some((q) => distance(q, target) < 5)) {
+      visited++;
+      continue;
+    }
     const path: Point[] = [];
     let p: Point | undefined = target;
     while (p && prev.has(p)) {
@@ -581,24 +600,47 @@ function markedDescent(
       p = prev.get(p);
     }
     path.reverse();
-    // A new survey is required at each waypoint. Verify the previous
-    // section still offers room to climb back out.
+    // Re-evaluate the next leg at each waypoint. Every intermediate
+    // sample needs cover, but only the actual destination has to leave
+    // a buried archer's range. An exposed section still vetoes the leg.
     const leg = path.slice(0, 30);
+    const end = leg.at(-1);
+    if (
+      !end ||
+      distance(from, end) <= 4 ||
+      recent.slice(-3).some((q) => distance(q, end) < 4)
+    ) {
+      visited++;
+      continue;
+    }
+    if (leg.some((q) => q.y < home.y - 8 && (w.blockLight?.(q) ?? 0) < 2)) {
+      dim++;
+      continue;
+    }
     if (
       leg.some(
         (q, i) =>
-          (q.y < home.y - 8 && (w.blockLight?.(q) ?? 0) < 2) ||
-          (i % 5 === 4 && !w.safeApproach?.(q, "travel")),
+          (i % 5 === 4 || q === end) &&
+          !w.safeApproach?.(q, q === end ? "travel" : "supply"),
       )
-    )
+    ) {
+      threats++;
       continue;
-    const end = leg.at(-1);
-    if (
-      end &&
-      distance(from, end) > 4 &&
-      !recent.slice(-3).some((q) => distance(q, end) < 4) &&
-      w.safeApproach(end, "travel")
-    )
-      return end;
+    }
+    return end;
   }
+  checks?.add(
+    "探索",
+    "下り道の照明 " +
+      String(markers) +
+      " / 階段候補 " +
+      String(landings.length) +
+      " / 明るさ不足 " +
+      String(dim) +
+      " / 接近不可 " +
+      String(threats) +
+      " / 再訪など " +
+      String(visited),
+    true,
+  );
 }
