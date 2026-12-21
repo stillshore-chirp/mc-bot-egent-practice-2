@@ -3075,6 +3075,57 @@ it.each([
   },
 );
 
+it("leaves repeated survey rings for a visible connected rock bench without following buried ore", () => {
+  const { world } = setup(),
+    c = world.context();
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -16 - i,
+    y: 70,
+    z: -14,
+  }));
+  let visible = true,
+    cut = false;
+  const map = {
+    ...world,
+    safeApproach: () => true,
+    visibleFloor: () => visible,
+    block: (p: Point) => {
+      const rocky = p.x >= 10 && p.x <= 15 && p.z >= 4 && p.z <= 8;
+      if (p.y === 69)
+        return cut && p.x === 8 ? "water" : rocky ? "andesite" : "grass_block";
+      return p.y < 69 ? "iron_ore" : "air";
+    },
+  };
+  const trip = new Prospect();
+  const next = (rain = false, blocked = false) =>
+    trip.plan(
+      map,
+      { ...c, rain },
+      origin,
+      (p) => blocked && p.x >= 9,
+      recent,
+      undefined,
+      true,
+    );
+  const first = next();
+  expect(first?.survey.y).toBe(70);
+  const onRock = (w: ReturnType<typeof next>) =>
+    w && map.block({ ...w.survey, y: w.survey.y - 1 }) === "andesite";
+  expect(onRock(first)).toBe(true);
+  expect(recent).toHaveLength(12);
+  expect(next()).toEqual(first);
+  cut = true;
+  expect(onRock(next())).not.toBe(true);
+  cut = false;
+  visible = false;
+  expect(onRock(next())).not.toBe(true);
+  visible = true;
+  expect(onRock(next(false, true))).not.toBe(true);
+  expect(onRock(next(true))).not.toBe(true);
+  if (first) trip.dispatched(first, recent);
+  expect(onRock(next())).not.toBe(true);
+});
+
 it("keeps the actual range of a ray across level ground and checks the first hit", () => {
   const p = new Vec3(18, 69, 0);
   let first = p;

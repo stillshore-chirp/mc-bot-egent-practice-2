@@ -1938,6 +1938,9 @@ export class Provisioner {
         (p) => unsafe(p) || offLimits(p, zones),
         s.prospect,
         checks,
+        wantIron > 0 &&
+          !smeltable &&
+          [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
       );
     if (
       geared &&
