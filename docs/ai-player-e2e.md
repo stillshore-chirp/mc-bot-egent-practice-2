@@ -544,3 +544,5 @@ COMPANION_SMOKE_SCENARIO=journeys COMPANION_SMOKE_RECORD=1 npm run test:e2e
 ![寝床の間で待機し、その場から右の寝床を使用する様子](observation-examples/sheltered-rest-check.jpg)
 
 画像は別の録画試行の位置変化。簡易観戦モデルの姿勢だけでは眠ったか判定できないため、[比較記録](../evaluation/README.md#死亡地点の近くでの就寝335)には本人の睡眠とベッド占有の観測を使う。
+
+局所再現の選定、同じ試行に残す前段、入力照合と定期回帰の手順は[行動課題の所属と検証範囲](ai-governance/15-behavior-evidence.md)を参照してください。
