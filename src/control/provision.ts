@@ -143,7 +143,7 @@ function shortages(c: Context, v: View) {
   });
 }
 
-interface ApproachCounts {
+export interface ApproachCounts {
   covered: number;
   unshielded: number;
   otherRisk: number;
