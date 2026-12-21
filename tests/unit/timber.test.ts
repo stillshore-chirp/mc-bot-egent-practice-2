@@ -1,3 +1,4 @@
+import { trunkEdge } from "../../src/minecraft/player-body.js";
 import { quarryStands } from "../../src/control/quarry.js";
 import pathfinder from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
@@ -319,4 +320,29 @@ it("reports the checked bank instead of an assumed full route", () => {
     expect.stringMatching(/^候補2 .*費用[\d.]+ .*水中\d+ .*陸路/u),
     false,
   );
+});
+
+it("permits one supported step towards an inaccessible trunk only inside an allowed corridor", () => {
+  const bot = loadedWorld(0);
+  const log = bot.registry.blocksByName.oak_log,
+    water = bot.registry.blocksByName.water;
+  if (!log || !water) throw Error();
+  const p = new Vec3(8, 64, 7);
+  bot.entity.onGround = true;
+  bot.entity.position = new Vec3(7.33, 64, 7.7);
+  bot.world.setBlockStateId(p.offset(0, 1, 0), log.defaultState);
+  const target = p.offset(0.84, 0, 0.56);
+  expect(trunkEdge(bot, target, () => true)).toBeDefined();
+  for (const x of [7, 8])
+    for (const y of [63, 64, 65])
+      expect(
+        trunkEdge(bot, target, (q) => q.x !== x || q.y !== y),
+      ).toBeUndefined();
+  bot.entity.position = new Vec3(7.33, 64, 7.71);
+  expect(trunkEdge(bot, target)).toBeUndefined();
+  bot.entity.position = new Vec3(7.33, 64, 7.5);
+  bot.world.setBlockStateId(p.offset(0, -1, 0), water.defaultState);
+  expect(trunkEdge(bot, target)).toBeUndefined();
+  bot.world.setBlockStateId(p.offset(0, -1, 0), 0);
+  expect(trunkEdge(bot, target)).toBeUndefined();
 });

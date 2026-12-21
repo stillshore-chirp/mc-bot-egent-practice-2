@@ -200,6 +200,16 @@ export async function edgeTrial(
   r: LocalRcon,
   bot: string,
 ) {
+  await pickupAtEdge(s, body, r, bot, false);
+  return pickupAtEdge(s, body, r, bot, true);
+}
+async function pickupAtEdge(
+  s: Survey,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  secured: boolean,
+) {
   try {
     await r.command("setblock -18 71 -19 birch_log");
     await r.command("tp " + bot + " -17.48 70 -17.33 180 35");
@@ -214,10 +224,27 @@ export async function edgeTrial(
     );
     if (!target || target.distance < 1.4 || s.context().stock.birch_log)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const result = await body.execute({
-      kind: "collect_item",
-      entityId: target.id,
-    });
+    // Ordinary automatic collection carries a live passage check even
+    // when no door exists. Verify that both the old and guarded path work.
+    let checked = 0;
+    const result = await body.execute(
+      {
+        kind: "collect_item",
+        entityId: target.id,
+      },
+      undefined,
+      false,
+      secured
+        ? {
+            securePassage: () => {
+              checked++;
+              return true;
+            },
+          }
+        : undefined,
+    );
+    if (secured && checked < 12)
+      throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
     if (process.env.COMPANION_SMOKE_PROGRESS === "1")
       process.stdout.write("stump " + result.status + "\n");
     if (
