@@ -1272,8 +1272,29 @@ async function kilnTrial(
       "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
+    // Block updates and the final slot update arrive independently.
+    const confirmed = await readScore(r, "#kiln", "fixture");
+    const initialCount = client.survey.context().stock.stone_bricks;
+    for (
+      let attempt = 0;
+      attempt < 20 && client.survey.context().stock.stone_bricks !== 3;
+      attempt++
+    )
+      await delay(50);
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log(
+        "kiln checks",
+        confirmed,
+        fetched,
+        shore,
+        !!saved.smelting,
+        saved.repairs.length,
+        fired.join(","),
+        initialCount,
+        client.survey.context().stock.stone_bricks,
+      );
     if (
-      (await readScore(r, "#kiln", "fixture")) !== 1 ||
+      confirmed !== 1 ||
       !fetched ||
       !shore ||
       saved.smelting ||
