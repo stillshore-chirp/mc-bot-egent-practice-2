@@ -477,6 +477,7 @@ it("moves onto a solid edge to mend a distant pit and never aims a walk at the v
   const { open, c, put, event } = fixture();
   c.position = offset(origin, -6, 0);
   const rim = offset(floor, -1, 0);
+  for (let x = -6; x < 1; x++) put(offset(origin, x, -1), "dirt_path");
   put(rim, "stone");
   const room = open();
   room.noteBlast(event);
@@ -609,6 +610,7 @@ it("works on the nearest crater first and changes site after a failed approach",
   vi.useFakeTimers();
   const { put, open, store, state, c } = fixture();
   // Both sites have a continuous route away from the failed stance.
+  for (let x = 1; x < 5; x++) put(offset(origin, x, -1), "dirt");
   for (let z = 0; z <= 6; z++) put(offset(origin, 0, -1, z), "dirt");
   for (let x = 1; x <= 17; x++)
     put(offset(origin, x, -1 - Math.max(0, x - 14), 6), "dirt");
@@ -645,6 +647,42 @@ it("works on the nearest crater first and changes site after a failed approach",
   vi.advanceTimersByTime(91000);
   expect(next()).toMatchObject({ repair: { position: close } });
 });
+
+it.each([-1, 0, 1])(
+  "avoids a roofed stance despite a %i block difference at departure",
+  (dy) => {
+    const { put, open, store, state, c } = fixture();
+    const buried = offset(origin, 16, -1);
+    const other = offset(origin, 0, dy - 1, 20);
+    c.position = offset(origin, 0, dy);
+    for (const position of [buried, other]) {
+      put(offset(position, 0, -1), "stone");
+      state.repairs.push({
+        evidence: "yard",
+        dimension: c.dimension,
+        position,
+        item: "dirt",
+        at: Date.now(),
+      });
+    }
+    for (let z = 0; z < 20; z++) put(offset(origin, 0, dy - 1, z), "dirt");
+    for (let x = 1; x <= 15; x++) put(offset(origin, x, -1), "stone");
+    put(offset(origin, 10, -1), "water");
+    put(offset(origin, 15, 3), "grass_block");
+    store.writeRoom(state);
+    const room = open();
+    const next = () => room.provision(view, () => false);
+    expect(next()).toMatchObject({ repair: { position: other } });
+    expect(room.decisions[0]?.checks).toContainEqual(
+      expect.objectContaining({
+        blocked: true,
+        detail: "足場まで歩ける経路を確認できない",
+      }),
+    );
+    put(offset(origin, 10, -1), "stone");
+    expect(next()).toMatchObject({ repair: { position: buried } });
+  },
+);
 
 it.each([
   "stone",
