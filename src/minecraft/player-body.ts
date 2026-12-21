@@ -484,6 +484,8 @@ export type PlayerBodyEvent =
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
   readonly escapeGap?: EscapeGap;
+  readonly wading?: boolean;
+  readonly evasiveSwim?: boolean;
   readonly surfaceSwim?: () => boolean;
   readonly guardAgainst?: number;
   readonly rangedContact?: number;
@@ -3431,12 +3433,37 @@ export class MineflayerPlayerBody implements PlayerBody {
                 const dx = target.x - pos.x,
                   dz = target.z - pos.z;
                 const distance = Math.hypot(dx, dz);
-                if (distance < 0.38 && Math.abs(target.y - pos.y) < 0.45)
-                  return;
+                // Match the block used by post-action verification. A bob
+                // just below the surface still occupies the lower cell.
                 if (
-                  (this.getAuthoritativeOxygen?.() ?? 0) < 10 ||
+                  distance < 0.38 &&
+                  Math.abs(target.y - pos.y) < 0.45 &&
+                  Math.floor(pos.y) === Math.floor(target.y)
+                )
+                  return;
+                // A fresh client may have no air packet while wading.
+                // Require direct evidence on every tick, never assume full air.
+                const oxygen = this.getAuthoritativeOxygen?.();
+                const breathing =
+                  oxygen == null
+                    ? active.checks.wading === true &&
+                      bot.blockAt(
+                        pos.offset(0, entityEyeHeight(bot.entity), 0).floored(),
+                        false,
+                      )?.name === "air" &&
+                      bot.blockAt(
+                        new Vec3(
+                          Math.floor(pos.x),
+                          Math.floor(start.y) - 1,
+                          Math.floor(pos.z),
+                        ),
+                        false,
+                      )?.boundingBox === "block"
+                    : oxygen >= 10;
+                if (
+                  !breathing ||
                   !valid() ||
-                  bot.health < 12 ||
+                  (!active.checks.evasiveSwim && bot.health < 12) ||
                   pos.y < start.y - 1.25
                 )
                   throw new Error("Surface leg interrupted");

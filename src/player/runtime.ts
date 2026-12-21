@@ -13,6 +13,7 @@ import {
   damageExit,
   escapeRoute,
   bankExit,
+  swimClear,
   unarmed,
   visibleThreats,
   mealThreat,
@@ -1757,7 +1758,10 @@ export class CompanionRuntime {
       retry();
       return true;
     }
-    const chase = now < this.#escapeUntil && !!near && near.distance < 15;
+    const chase =
+      now < this.#escapeUntil &&
+      !!near &&
+      near.distance < (s.inWater ? 16 : 15);
     // Loss of contact ends the spawn-specific tactics even when this
     // observation needs no action. Keep the ordinary escape timer intact.
     if (!chase) this.#spawnPursuit = false;
@@ -1768,7 +1772,7 @@ export class CompanionRuntime {
           s.inWater === true &&
           (s.oxygen === null || s.oxygen > 5) &&
           near &&
-          near.distance <= damageReflexAttackRange
+          (near.distance <= damageReflexAttackRange || chase)
         )) ||
       s.sleeping ||
       s.mountedEntityId !== null ||
@@ -1859,16 +1863,69 @@ export class CompanionRuntime {
       now - this.#respawnAt >= 4000 &&
       Math.hypot(s.position.x - home.x, s.position.z - home.z) >= 14;
     let clearance: number | undefined;
+    const bank = s.inWater
+      ? bankExit(
+          v,
+          map,
+          hazards,
+          (p) => !this.#room?.excludes(p, v.dimension),
+          this.#failedExits,
+        )
+      : undefined;
+    const deep =
+      s.inWater &&
+      (s.oxygen ?? 0) >= 16 &&
+      map.cell({
+        x: Math.floor(s.position.x),
+        y: Math.floor(s.position.y) - 1,
+        z: Math.floor(s.position.z),
+      }) === "water";
+    // Escape is a move, not an expedition. Unrelated inventory locks
+    // do not veto it. Check the destination and each intermediate cell.
+    const permitted = (position: { x: number; y: number; z: number }) =>
+      !!this.#room?.permits(
+        { kind: "move_to", position, range: 0.5 },
+        v.dimension,
+      );
+    const safeBank = () =>
+      bankExit(v, map, hazards, permitted, this.#failedExits);
+    const wading =
+      bank?.kind === "move_to" &&
+      bank.position.y === Math.floor(s.position.y) &&
+      map.cell({
+        x: Math.floor(bank.position.x),
+        y: bank.position.y,
+        z: Math.floor(bank.position.z),
+      }) === "water";
+    const swim =
+      !v.window &&
+      this.#room &&
+      bank?.kind === "move_to" &&
+      (wading || (deep && bank.position.y === Math.floor(s.position.y) + 1))
+        ? {
+            op: bank,
+            guard: () => {
+              const fresh = safeBank();
+              return (
+                fresh?.kind === "move_to" &&
+                fresh.position.x === bank.position.x &&
+                fresh.position.z === bank.position.z &&
+                fresh.position.y === bank.position.y
+              );
+            },
+          }
+        : s.inWater &&
+            !bank &&
+            !v.window &&
+            (hurt || chase) &&
+            near &&
+            this.#room
+          ? swimClear(v, map, hazards, permitted, this.#failedExits)
+          : undefined;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : s.inWater
-        ? bankExit(
-            v,
-            map,
-            hazards,
-            (p) => !this.#room?.excludes(p, v.dimension),
-            this.#failedExits,
-          )
+        ? (bank ?? swim?.op)
         : escapeRoute(
             v,
             map,
@@ -1921,14 +1978,23 @@ export class CompanionRuntime {
         generation,
         "包囲・復活地点の危険から離脱",
         v,
-        clearance !== undefined || sprint
+        swim
           ? {
-              ...(clearance === undefined
-                ? {}
-                : { escapeGap: { hazards, minimum: clearance } }),
-              ...(sprint ? { escapeSprint: true } : {}),
+              evasiveSwim: true,
+              wading,
+              surfaceSwim: () =>
+                this.#isBodyDispatchAllowed(generation) &&
+                !!this.#room?.permits(op, v.dimension) &&
+                swim.guard(),
             }
-          : undefined,
+          : clearance !== undefined || sprint
+            ? {
+                ...(clearance === undefined
+                  ? {}
+                  : { escapeGap: { hazards, minimum: clearance } }),
+                ...(sprint ? { escapeSprint: true } : {}),
+              }
+            : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (op.kind === "move_to" && !result.confirmed)
@@ -2217,6 +2283,7 @@ export class CompanionRuntime {
                     stopOnStall: true,
                     ...(stock?.swim && stock.op === op
                       ? {
+                          wading: stock.wading === true,
                           surfaceSwim: () =>
                             current() &&
                             room.mode === "auto" &&

@@ -1,3 +1,6 @@
+import type { Bot } from "mineflayer";
+import { Vec3 } from "vec3";
+import { observeWorksite } from "../../src/minecraft/worksite.js";
 import { describe, expect, it } from "vitest";
 import type {
   PlayerBody,
@@ -7,6 +10,7 @@ import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-o
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   bankExit,
+  swimClear,
   escapeRoute,
   FieldDefense,
   retreat,
@@ -973,4 +977,131 @@ describe("blocked retreat under crossbow fire", () => {
       expect(min).toBeCloseTo(Math.sqrt(50) - 1.35);
     } else expect(exit).toBeUndefined();
   });
+});
+describe("melee far from a bank", () => {
+  it.each([
+    "swim",
+    "oxygen",
+    "head",
+    "ground",
+    "no room",
+    "denied",
+    "turned",
+    "air pocket",
+    "void",
+    "flanked",
+  ])("only uses an observed gap on open water (%s)", (mode) => {
+    const v = view([enemy("drowned", 1)], 7);
+    const wet = {
+      ...v,
+      self: { ...v.self, inWater: true, oxygen: mode === "oxygen" ? 5 : 20 },
+    };
+    let changed = false;
+    const water: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (y === 69 && mode === "ground") return "sand";
+        if (y >= 71)
+          return (changed || mode === "head") && z === -2 ? "stone" : "air";
+        if (x !== 0 || z > 0) return "stone";
+        if (z === -3 && mode === "no room") return "lava";
+        if (z === -2 && mode === "air pocket") return "air";
+        if (z === -1 && mode === "void") return null;
+        return "water";
+      },
+    };
+    const exit = swimClear(
+      wet,
+      water,
+      mode === "flanked"
+        ? [
+            { x: 0.5, z: 1.5 },
+            { x: 0.5, z: -2.5 },
+          ]
+        : [{ x: 0.5, z: 1.5 }],
+      (p) => mode !== "denied" || p.z !== -2,
+      mode === "turned" ? [{ x: 0.5, z: -4.5 }] : [],
+    );
+    if (mode !== "swim") {
+      expect(exit).toBeUndefined();
+      return;
+    }
+    expect(exit?.op.position).toEqual({ x: 0.5, y: 70, z: -5.5 });
+    expect(exit?.guard()).toBe(true);
+    changed = true;
+    expect(exit?.guard()).toBe(false);
+  });
+});
+
+it.each(["shelf", "gap", "head", "no bank", "unsafe", "avoid", "air"])(
+  "uses distant exits in melee only along a verified shelf (%s)",
+  (mode) => {
+    const state = view([enemy("drowned", 2)], 7);
+    const wet = {
+      ...state,
+      self: {
+        ...state.self,
+        inWater: true,
+        eyeHeight: 1.62,
+        oxygen: mode === "air" ? 4 : null,
+      },
+    };
+    const pond: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (x !== 0 || z > 0) return "stone";
+        if (y > 70) return mode === "head" && z === -9 ? "stone" : "air";
+        if (y < 70) return mode === "gap" && z === -8 ? "water" : "sand";
+        return z === -10 && mode !== "no bank" ? "grass_block" : "water";
+      },
+    };
+    const step = bankExit(
+      wet,
+      pond,
+      [{ x: 0.5, z: 2.5 }],
+      (p) => mode !== "unsafe" || p.z !== -9,
+      mode === "avoid" ? [{ x: 0.5, z: -5.5 }] : [],
+    );
+    if (mode === "shelf")
+      expect(step).toMatchObject({
+        kind: "move_to",
+        position: { x: 0.5, y: 70, z: -5.5 },
+      });
+    else expect(step).toBeUndefined();
+  },
+);
+
+it("reaches a ten block bank through the real worksite without widening general access", () => {
+  const v = view([enemy("drowned", 2)], 7);
+  const wet = {
+    ...v,
+    self: { ...v.self, inWater: true, eyeHeight: 1.62, oxygen: null },
+  };
+  let loaded = true;
+  const site = observeWorksite({
+    entity: { position: new Vec3(0.5, 70, 0.5) },
+    blockAt: ({ x, y, z }: Vec3) => {
+      if (!loaded && z === -9) return null;
+      return {
+        name:
+          x !== 0 || z > 0
+            ? "stone"
+            : y > 70
+              ? "air"
+              : y < 70
+                ? "sand"
+                : z === -10
+                  ? "grass_block"
+                  : "water",
+      };
+    },
+  } as unknown as Bot);
+  const exit = () => bankExit(wet, site, [{ x: 0.5, z: 2.5 }], () => true, []);
+  expect(site.cell({ x: 0, y: 70, z: -10 })).toBeNull();
+  expect(exit()).toMatchObject({
+    kind: "move_to",
+    position: { x: 0.5, y: 70, z: -5.5 },
+  });
+  loaded = false;
+  expect(exit()).toBeUndefined();
 });
