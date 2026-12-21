@@ -151,10 +151,47 @@ def ancestry(repo, number, board=False):
         return parent["number"]
 
 
+def full_input(revision):
+    """Reproduce behavior-proof.ts on committed bytes. Never execute the referenced tree."""
+    require(re.fullmatch("[0-9a-f]{40}", revision), "版の形式が不正")
+    fixed = {"package-lock.json", "package.json", "tsconfig.json",
+             "scripts/behavior-proof.ts", "scripts/behavior-inputs.ts", "scripts/behavior-scenes.ts",
+             "scripts/behavior-gate.ts", "scripts/run-behavior.ts",
+             "scripts/patch-mineflayer-respawn-position-delay.ts"}
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", revision], stderr=subprocess.PIPE)
+    files = {}
+    for row in tree.split(b"\0"):
+        if not row:
+            continue
+        meta, path = row.decode().split("\t", 1)
+        mode, kind, oid = meta.split()
+        if path in fixed or (re.fullmatch(r"(src|tests/e2e)/.*\.[cm]?[jt]s", path)
+                             and not path.startswith("src/dashboard/")):
+            require(mode in ("100644", "100755") and kind == "blob", "試験入力が通常ファイルではありません")
+            files[path] = oid
+    require(fixed <= files.keys(), "試験入力に不足")
+    names = sorted(files, key=lambda name: name.encode("utf-16-be"))
+    packed = subprocess.run(["git", "cat-file", "--batch"],
+                            input="".join(files[name]+"\n" for name in names).encode(),
+                            check=True, capture_output=True).stdout
+    h = hashlib.sha256()
+    offset = 0
+    for name in names:
+        start = packed.index(b"\n", offset)+1
+        oid, kind, size = packed[offset:start].decode().split()
+        end = start + int(size)
+        require(oid == files[name] and kind == "blob" and packed[end:end+1] == b"\n", "入力の読取失敗")
+        h.update(json.dumps([name, int(size)], separators=(",", ":"), ensure_ascii=False).encode())
+        h.update(packed[start:end])
+        offset = end + 1
+    return h.hexdigest()
+
+
 def check_integration(repo, evidence):
     digest = field(evidence, "総合試験入力")
     require(re.fullmatch(r"[0-9a-f]{64}", digest), "総合試験未照合")
     revision = field(evidence, "版")
+    require(full_input(revision) == digest, "検証版の全体入力が不一致")
     obj = api(f"repos/{repo}/contents/tests/e2e/behavior-result.json?ref={revision}")
     result = json.loads(base64.b64decode(obj["content"]))
     run = result["result"]

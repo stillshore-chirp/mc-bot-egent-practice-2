@@ -91,10 +91,15 @@ class Graph(unittest.TestCase):
             if "/sub_issues?" in path:
                 return [self.items[int(path.split("/")[4])+1]] if int(path.split("/")[4]) < 3 else []
             return self.items[int(path.split("/")[-1])]
-        for name, fn in [("api", request), ("ancestry", lambda repo, n, board: self.parent[n])]:
+        for name, fn in [("full_input", lambda rev: getattr(self, "inputs", "b"*64)), ("api", request), ("ancestry", lambda repo, n, board: self.parent[n])]:
             obj = patch("scripts.issue_acceptance."+name, side_effect=fn)
             obj.start()
             self.addCleanup(obj.stop)
+
+    def test_parent_rejects_stale_proof_even_if_issue_matches_report(self):
+        self.inputs = "d"*64
+        with self.assertRaisesRegex(ValueError, "検証版の全体入力が不一致"):
+            self.check(1)
 
     def test_altered_positive_observation_cannot_pass(self):
         self.tamper = True
