@@ -270,7 +270,8 @@ def test_research_publication_selects_offline_verification(path):
     assert MODULE.classify_paths([path])["product"] is True
 
 
-def test_monitor_selects_its_python_checks() -> None:
-    result = MODULE.classify_paths(["scripts/movement_monitor.py"])
+@pytest.mark.parametrize("monitor", ["movement", "repair"])
+def test_monitor_selects_its_python_checks(monitor) -> None:
+    result = MODULE.classify_paths([f"scripts/{monitor}_monitor.py"])
     assert result["classification_ok"] and result["governance"]
     assert not result["product"]

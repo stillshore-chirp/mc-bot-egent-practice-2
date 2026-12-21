@@ -1465,3 +1465,94 @@ it.each([
     expect(next()).not.toMatchObject({ input: { ore } });
   },
 );
+
+it.each(["collect", "danger", "weak", "timeout"])(
+  "keeps a kiln fuel trip beyond the furnace scan and rechecks %s",
+  async (mode) => {
+    vi.useFakeTimers();
+    const { c, stock, state, store, w, put } = fixture();
+    delete stock.birch_planks;
+    Object.assign(stock, {
+      stone: 1,
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      torch: 8,
+      bread: 4,
+    });
+    const tree = offset(origin, 54, 0),
+      kiln = offset(origin, 1, 0);
+    for (let x = 0; x <= 56; x++) put(offset(origin, x, -1), "grass_block");
+    put(tree, "oak_log");
+    put(offset(tree), "oak_leaves");
+    put(kiln, "furnace");
+    state.repairs.push({
+      item: "smooth_stone",
+      position: wall,
+      at: Date.now() - 25000,
+      dimension: c.dimension,
+      evidence: "blast",
+    });
+    put(floor, "stone");
+    store.writeRoom(state);
+    const room = new ControlRoom(
+      store,
+      {
+        ...w,
+        ironSites: () => (c.position.x < 32 ? [kiln] : []),
+        trees: () => [tree],
+        timberRoute: () =>
+          c.position.x < 45
+            ? { target: tree, via: offset(c.position, 13, 0) }
+            : { target: tree },
+      },
+      { consult: vi.fn(), status: vi.fn() },
+    );
+    const next = () =>
+      room.provision(
+        view,
+        (p) => mode === "danger" && c.position.x >= 39 && p.x >= 50,
+      );
+    for (const x of [13, 26, 39]) {
+      const leg = next();
+      expect(leg).toMatchObject({ timber: tree, op: { kind: "move_to" } });
+      if (!leg) throw Error();
+      await room.supply(
+        leg,
+        async () => view,
+        () => true,
+      );
+      c.position = offset(origin, x, 0);
+      vi.advanceTimersByTime(3000);
+    }
+    if (mode === "weak") c.health = 8;
+    if (mode === "timeout") vi.advanceTimersByTime(180000);
+    const onward = next();
+    if (mode !== "collect") {
+      expect(onward?.timber).toBeUndefined();
+      return;
+    }
+    expect(onward).toMatchObject({
+      timber: tree,
+      op: { kind: "move_to", position: offset(tree, -1.5, 0, 0.5) },
+    });
+    if (!onward) throw Error();
+    await room.supply(
+      onward,
+      async () => view,
+      () => true,
+    );
+    c.position = offset(tree, -2, 0);
+    vi.advanceTimersByTime(3000);
+    const dig = next();
+    expect(dig?.op).toMatchObject({ kind: "dig", position: tree });
+    if (!dig) throw Error();
+    await room.supply(
+      dig,
+      async () => view,
+      () => true,
+    );
+    stock.oak_log = 1;
+    vi.advanceTimersByTime(1000);
+    expect(next()?.phase).toContain("拠点");
+  },
+);

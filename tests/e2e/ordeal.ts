@@ -984,24 +984,53 @@ async function kilnTrial(
   store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
   let room = makeRoom(client, store);
   const state = () => roomSchema.parse(store.readRoom());
+  let fetched = false;
   const fired: string[] = [];
   try {
     for (const cmd of [
       "time set 2500",
-      "forceload add -76 -28 -56 -8",
-      "fill -76 70 -28 -56 99 -8 air",
-      "fill -76 69 -28 -56 69 -8 grass_block",
+      "forceload add -125 -45 -33 10",
+      ...Array.from(
+        { length: 10 },
+        (_, i) =>
+          "fill " +
+          String(-125 + i * 9) +
+          " 48 -45 " +
+          String(-117 + i * 9) +
+          " 68 10 stone",
+      ),
+      ...Array.from(
+        { length: 10 },
+        (_, i) =>
+          "fill " +
+          String(-125 + i * 9) +
+          " 70 -45 " +
+          String(-117 + i * 9) +
+          " 103 10 air",
+      ),
+      "fill -125 69 -45 -36 69 10 grass_block",
+      "fill -109 73 -20 -105 75 -16 birch_leaves[persistent=true]",
+      "fill -107 70 -18 -107 74 -18 birch_log",
       "tp " + bot + " -65.5 70 -17.5",
       "setblock -66 70 -20 furnace",
       "setblock -65 70 -20 blast_furnace",
       "give " + bot + " sand 1",
       "give " + bot + " cobblestone 5",
-      "give " + bot + " birch_planks 6",
+      "give " + bot + " birch_planks 2",
     ])
       await r.command(cmd);
     await delay(1500);
-    for (let i = 0; i < 18; i++) {
-      const step = room.provision(await body.observe(), () => false);
+    for (let i = 0; i < 36; i++) {
+      const step = room.provision(
+        await body.observe(),
+        (p) =>
+          p.y < 69 ||
+          p.y > 73 ||
+          p.x < -119 ||
+          p.x > -51 ||
+          p.z < -39 ||
+          p.z > 1,
+      );
       checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));
       if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
         const obs = room.decisions[0];
@@ -1015,11 +1044,31 @@ async function kilnTrial(
           client.survey.context().stock.sand ?? 0,
           state().repairs.length,
           step?.phase,
+          Math.round(Math.abs(client.survey.context().position.x - home.x)),
+          client.survey.context().tick,
+          step?.timber
+            ? Math.round(
+                Math.hypot(step.timber.x - home.x, step.timber.z - home.z),
+              )
+            : -1,
+          !!step?.kilnFuel,
+          step?.timber ? step.timber.y - home.y : null,
+          client.survey.block({ x: -107, y: 70, z: -18 }) === "birch_log",
+          client.survey.safeApproach({ x: -107, y: 70, z: -18 }, "supply"),
+          client.survey.trees((p) => p.x === -107 && p.z === -18).length,
+          !!client.survey.timberRoute([{ x: -107, y: 70, z: -18 }], home),
         );
       }
       if (
         !step?.op ||
-        !["place", "craft", "open_window"].includes(step.op.kind)
+        ![
+          "place",
+          "craft",
+          "open_window",
+          "dig",
+          "move_to",
+          "collect_item",
+        ].includes(step.op.kind)
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
 
@@ -1048,6 +1097,15 @@ async function kilnTrial(
         },
         () => true,
       );
+      if (step.op.kind === "dig" || step.op.kind === "collect_item") {
+        await delay(400);
+        const live = client.survey.context();
+        if (
+          (live.stock.birch_log ?? 0) > 0 &&
+          Math.abs(live.position.x - home.x) > 32
+        )
+          fetched = true;
+      }
       const batch = state().smelting;
       if (batch) {
         if (batch.position.x !== -66 || batch.position.z !== -20)
@@ -1063,11 +1121,12 @@ async function kilnTrial(
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
     await r.command(
-      "execute if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     if (
       (await readScore(r, "#kiln", "fixture")) !== 1 ||
+      !fetched ||
       saved.smelting ||
       saved.repairs.some((q) =>
         sites.some(
@@ -1088,7 +1147,7 @@ async function kilnTrial(
     await r.command("clear " + bot);
     await r.command("fill -67 70 -20 -64 70 -16 air");
     await r.command("kill @e[type=item,x=-68,y=68,z=-21,dx=6,dy=5,dz=6]");
-    await r.command("forceload remove -76 -28 -56 -8");
+    await r.command("forceload remove -125 -45 -33 10");
     await delay(500);
   }
 }
