@@ -52,6 +52,7 @@ function nearestBank(bot: Bot, feet: Vec3): Vec3 | undefined {
 // does not mean the player can safely release jump.
 export class WaterRecovery {
   private ticks = 0;
+  private passive = false;
   private target: Vec3 | undefined;
   private dryTicks = 0;
 
@@ -62,6 +63,7 @@ export class WaterRecovery {
   public release(bot: Bot): void {
     if (!this.active) return;
     this.ticks = 0;
+    this.passive = false;
     this.target = undefined;
     this.dryTicks = 0;
     for (const key of ["jump", "forward", "back", "left", "right"] as const)
@@ -72,17 +74,39 @@ export class WaterRecovery {
     bot: Bot,
     oxygen: number | null,
     interruptTravel: () => void,
+    idle = false,
   ): void {
     const entity = bot.entity as Bot["entity"] & {
       isInWater?: boolean;
       isInLava?: boolean;
     };
     const wet = entity.isInWater === true;
-    if (
-      !this.active &&
-      (!wet || oxygen === null || !Number.isFinite(oxygen) || oxygen > 5)
-    )
-      return;
+    const emergency = oxygen !== null && Number.isFinite(oxygen) && oxygen <= 5;
+    if (!this.active && (!wet || !emergency)) {
+      // Hold buoyancy between surface hops. Do not take over a path or
+      // steer toward a bank without the provisioner's route checks.
+      if (
+        !wet ||
+        !idle ||
+        oxygen === null ||
+        !Number.isFinite(oxygen) ||
+        oxygen < 16
+      )
+        return;
+      const foot = entity.position.floored();
+      if (
+        bot.blockAt(foot, false)?.name !== "water" ||
+        bot.blockAt(foot.offset(0, -1, 0), false)?.name !== "water" ||
+        !(
+          clear.has(bot.blockAt(foot.offset(0, 1, 0), false)?.name ?? "") ||
+          (bot.blockAt(foot.offset(0, 1, 0), false)?.name === "water" &&
+            clear.has(bot.blockAt(foot.offset(0, 2, 0), false)?.name ?? ""))
+        )
+      )
+        return;
+      this.passive = true;
+    }
+    if (emergency) this.passive = false;
     if (
       !(bot.health > 0) ||
       bot.game.gameMode !== "survival" ||
@@ -93,7 +117,7 @@ export class WaterRecovery {
       this.release(bot);
       return;
     }
-    if (!this.active) interruptTravel();
+    if (!this.active && !this.passive) interruptTravel();
     this.ticks++;
     this.dryTicks = wet ? 0 : this.dryTicks + 1;
     if (!wet && (entity.onGround || this.dryTicks >= 12)) {
@@ -103,7 +127,7 @@ export class WaterRecovery {
     const p = entity.position;
     // Limit steering, even if flow or collisions prevent progress. When
     // stranded, just float. Recheck the route as the terrain changes.
-    if (this.ticks > 160) this.target = undefined;
+    if (this.passive || this.ticks > 160) this.target = undefined;
     else if (wet && this.ticks % 5 === 1) this.target = nearestBank(bot, p);
     const dx = (this.target?.x ?? p.x) - p.x;
     const dz = (this.target?.z ?? p.z) - p.z;

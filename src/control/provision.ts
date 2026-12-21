@@ -116,6 +116,8 @@ type Action = (
   bank?: Point;
   probe?: { pick: string; dimension: string };
   shore?: Point;
+  swim?: Point;
+  guardSwim?: () => boolean;
 };
 type Unsafe = (p: Point) => boolean;
 const range = (p: Point, q: Point) =>
@@ -215,6 +217,7 @@ export class Provisioner {
   }
   private after = 0;
   private kilnSeen?: { position: Point; dimension: string; until: number };
+  private swimming?: { p: Point; dimension: string; until: number };
   private shores: { p: Point; dimension: string; until: number }[] = [];
   private nextShore = 0;
   private shoreArrival?: { p: Point; dimension: string; until: number };
@@ -408,6 +411,18 @@ export class Provisioner {
         true,
         Math.min(...this.failures.values()),
       );
+    const feet = {
+      x: Math.floor(c.position.x),
+      y: Math.floor(c.position.y),
+      z: Math.floor(c.position.z),
+    };
+    if (
+      !v.self.inWater &&
+      w.block(feet) === "air" &&
+      w.block(offset(feet, 0, -1)) === "water" &&
+      w.block(offset(feet, 0, -2)) === "water"
+    )
+      return pause("水面で着水を確認", 250);
     if (v.self.inWater) {
       checks.add("安全", "水中では岸への退避のみ");
       // Shallow water does not trigger emergency surfacing. Move to the
@@ -428,6 +443,116 @@ export class Provisioner {
         /^(grass_block|dirt|stone|cobblestone|sand|[a-z_]+_planks)$/u.test(
           w.block(q) ?? "",
         );
+      const below = { ...p, y: p.y - 1 };
+      const continuation = this.swimming;
+      if (
+        w.block(p) === "water" &&
+        (w.block(below) === "water" ||
+          (continuation?.dimension === c.dimension &&
+            continuation.until > now &&
+            range(continuation.p, c.position) < 1.6))
+      ) {
+        // At the surface, a long swim is only a series of short hops.
+        // Find a real, loaded landing first. Never walk on an assumed floor.
+        if (
+          (v.self.oxygen ?? 0) < 16 ||
+          !dry({ ...p, y: p.y + 1 }) ||
+          !dry({ ...p, y: p.y + 2 }) ||
+          c.health < 12
+        ) {
+          checks.reject("安全", "水面で呼吸と体調の回復を待つ");
+          return;
+        }
+        const blocked = (q: Point) =>
+          reservedSite(s, c.dimension, q) ||
+          unsafe(q) ||
+          nearLoss(s, q, c.dimension);
+        const options: { land: Point; target: Point; distance: number }[] = [];
+        for (const [dx, dz] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          for (let d = 1; d <= 48; d++) {
+            const q = offset(p, dx * d, 0, dz * d);
+            const up = offset(q, 0, 1);
+            if (blocked(q) || blocked(up) || !dry(up) || !dry(offset(up, 0, 1)))
+              break;
+            const cell = w.block(q);
+            if (cell === "water") continue;
+            if (
+              solid(q) ||
+              cell === "gravel" ||
+              cell === "clay" ||
+              cell === "sandstone"
+            ) {
+              const target = d <= 6 ? up : offset(p, dx * 6, 0, dz * 6);
+              if (
+                w.safeApproach(target, "supply") &&
+                w.safeApproach(up, "supply")
+              )
+                options.push({ land: up, target, distance: d });
+            }
+            break;
+          }
+        }
+        for (const { land, target, distance } of options.sort(
+          (a, b) => a.distance - b.distance,
+        )) {
+          const step = move(
+            target,
+            land === target ? "水面から岸へ上がる" : "水面を岸に向かって泳ぐ",
+            0.65,
+          );
+          if (
+            step.op &&
+            allowed(step.op, s, c.dimension) &&
+            !this.failures.has(JSON.stringify(step.op))
+          ) {
+            checks.add(
+              "安全",
+              "上陸できる岸まで " + String(distance) + " ブロック",
+            );
+            return {
+              ...step,
+              swim: target,
+              guardSwim: () => {
+                if (!w.safeApproach?.(target, "supply")) return false;
+                const n = Math.min(distance, 6);
+                for (let k = 1; k <= n; k++) {
+                  const q = offset(
+                    p,
+                    Math.sign(target.x - p.x) * k,
+                    0,
+                    Math.sign(target.z - p.z) * k,
+                  );
+                  if (
+                    blocked(q) ||
+                    blocked(offset(q, 0, 1)) ||
+                    !dry(offset(q, 0, 1)) ||
+                    !dry(offset(q, 0, 2))
+                  )
+                    return false;
+                  if (k === distance) {
+                    if (
+                      !solid(q) &&
+                      !["clay", "sandstone", "gravel"].includes(
+                        w.block(q) ?? "",
+                      )
+                    )
+                      return false;
+                  } else if (w.block(q) !== "water") return false;
+                }
+                return true;
+              },
+            };
+          }
+        }
+        checks.reject("安全", "広い水面に安全な上陸経路なし");
+        return;
+      }
+
       if (
         w.block(p) !== "water" ||
         !dry({ ...p, y: p.y + 1 }) ||
@@ -2930,6 +3055,22 @@ export class Provisioner {
     if (a.probe && op.kind === "dig") {
       ok = ok && ["air", "cave_air"].includes(w.block(op.position) ?? "");
       this.prospect.recordSample(ok);
+    }
+    if (a.swim && op.kind === "move_to") {
+      const fresh = w.context();
+      if (
+        !ok ||
+        fresh.dimension !== before.dimension ||
+        range(fresh.position, a.swim) > 1.6 ||
+        range(fresh.position, before.position) < 0.45
+      )
+        ok = false;
+      else
+        this.swimming = {
+          p: a.swim,
+          dimension: fresh.dimension,
+          until: Date.now() + 30000,
+        };
     }
     if (a.shore && op.kind === "move_to") {
       const after = w.context();

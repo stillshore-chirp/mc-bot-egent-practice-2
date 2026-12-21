@@ -1921,3 +1921,72 @@ it.each([false, true])(
     });
   },
 );
+it.each([
+  "open",
+  "locked",
+  "spent",
+  "unknown",
+  "zone",
+  "unsafe",
+  "hazard",
+  "injury",
+  "ceiling",
+  "no bank",
+  "lost air",
+])("checks a real landing before crossing deep water (%s)", (mode) => {
+  const { put, open, c, state, store, w } = fixture();
+  for (let x = 0; x < 19; x++) {
+    put(offset(origin, x, 0), "water");
+    put(offset(origin, x, -1), "water");
+  }
+  const bank = offset(origin, 19, 0);
+  if (mode !== "no bank") put(bank, "sand");
+  if (mode === "locked") state.locks.push("move_to");
+  if (mode === "injury") c.health = 10;
+  if (mode === "ceiling") put(offset(origin, 14, 2), "stone");
+  if (mode === "hazard") w.safeApproach = () => false;
+  if (mode === "zone") {
+    const a = offset(origin, 11, 0);
+    state.zones.push({
+      kind: "protect",
+      dimension: c.dimension,
+      id: 1,
+      a,
+      b: a,
+    });
+  }
+  store.writeRoom(state);
+  const room = open();
+  const plan = () =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inWater: true,
+          oxygen: mode === "unknown" ? null : mode === "spent" ? 5 : 20,
+        },
+      },
+      (q) => mode === "unsafe" && q.x === 3,
+    );
+  const first = plan();
+  if (mode === "open" || mode === "lost air") {
+    expect(first?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 6.5, y: 64 },
+    });
+    c.position = offset(origin, 6, 0);
+    if (mode === "lost air")
+      expect(
+        room.provision(
+          { ...view, self: { ...view.self, inWater: true, oxygen: 3 } },
+          () => false,
+        ),
+      ).toBeUndefined();
+    else {
+      expect(plan()?.op).toMatchObject({ position: { x: 12.5 } });
+      c.position = offset(origin, 15, 0);
+      expect(plan()?.op).toMatchObject({ position: { x: 19.5, y: 65 } });
+    }
+  } else expect(first).toBeUndefined();
+});
