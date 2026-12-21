@@ -1,5 +1,6 @@
 import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
+import { DecisionChecks } from "../../src/control/decision.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial } from "./timber-trial.js";
@@ -116,6 +117,20 @@ export async function prepareOrdeal(r: LocalRcon) {
     );
     await r.command(`fill ${x} 70 ${z} ${x} 74 ${z} oak_log`);
   }
+  // Existing lighting must be present in the initial chunk transfer.
+  await r.command("fill -1 82 -19 38 101 -17 stone");
+  for (let x = 0; x <= 17; x++) {
+    const y = 99 - Math.max(0, x - 1);
+    await r.command(`fill ${x} ${y} -18 ${x} ${y + 2} -18 air`);
+  }
+  for (const cmd of [
+    "fill 18 83 -18 37 85 -18 air",
+    "setblock 34 81 -18 iron_ore",
+    ...[5, 11, 17, 26, 36].map(
+      (x) => `setblock ${x} ${x <= 17 ? 100 - x : 83} -18 torch`,
+    ),
+  ])
+    await r.command(cmd);
   for (const z of [-0.5, 0.5])
     await expectRconSuccess(
       r,
@@ -764,6 +779,95 @@ function checkpoint(stage: string) {
   process.stdout.write("ordeal-stage " + stage + "\n");
 }
 
+// A gallery with a covered deposit and fixed lights. Route choices must
+// depend on the staircase and the measured light, never on the deposit.
+async function galleryTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const home = { x: 0, y: 99, z: -18 };
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -16 - i,
+    y: 99,
+    z: -18,
+  }));
+  const trip = new Prospect();
+  const checks = new DecisionChecks();
+  const plan = () =>
+    trip.plan(w, w.context(), home, () => false, recent, checks, true);
+  try {
+    checkpoint("gallery-build");
+    await r.command("time set 2200");
+    await r.command("tp " + bot + " 0.5 99 -17.5 -90 0");
+    await delay(900);
+    for (const stage of ["stairs", "gallery", "climb", "home"]) {
+      checkpoint("gallery-" + stage);
+      const step = plan();
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+        const c = w.context();
+        process.stdout.write(
+          "gallery-check " +
+            JSON.stringify([
+              stage,
+              c.health,
+              c.food,
+              c.tick,
+              c.rain,
+              step?.survey.x,
+              checks.rows.map((a) => a.detail),
+              [5, 11, 17, 26, 36].map((x) =>
+                w.blockLight({ x, y: x <= 17 ? 100 - x : 83, z: -18 }),
+              ),
+            ]) +
+            "\n",
+        );
+      }
+      if (
+        !step ||
+        step.op?.kind !== "move_to" ||
+        (stage === "stairs" && step.survey.x !== 17) ||
+        (stage === "gallery" && (!step.gallery || step.survey.x !== 36)) ||
+        (stage === "climb" && (!step.via || !step.returning)) ||
+        (stage === "home" && (!step.returning || step.via))
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const result = await body.execute(step.op);
+      const p = w.context().position;
+      if (
+        result.status !== "successful" ||
+        Math.hypot(
+          Math.floor(p.x) - step.survey.x,
+          Math.floor(p.y) - step.survey.y,
+          Math.floor(p.z) - step.survey.z,
+        ) > step.op.range
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      trip.recordResult(step, true, recent);
+      if (stage === "gallery") {
+        if (w.ironSites().some((q) => q.x === 34 && q.y === 81 && q.z === -18))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await r.command("scoreboard players set #gallery fixture 0");
+        await r.command(
+          "execute positioned 36.5 83 -17.5 if entity @a[name=" +
+            bot +
+            ",distance=..2] if block 34 81 -18 iron_ore if block 34 82 -18 stone run scoreboard players set #gallery fixture 1",
+        );
+        if ((await readScore(r, "#gallery", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+    }
+    if (recent.length !== 14 || recent.at(-1)?.x !== 36)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -1 81 -19 38 101 -17 air");
+    await delay(450);
+  }
+}
+
 // A level flush rock floor, an ore hidden below it and exposed ore beyond
 // the initial sight range. Only the walking surface may direct the first leg.
 async function rockTrial(
@@ -772,6 +876,7 @@ async function rockTrial(
   r: LocalRcon,
   bot: string,
 ) {
+  await galleryTrial(client, body, r, bot);
   const w = client.survey;
   try {
     for (const cmd of [

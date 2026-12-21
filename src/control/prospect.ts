@@ -10,6 +10,7 @@ export interface Walk extends Step {
   survey: Point;
   returning: boolean;
   via?: true;
+  gallery?: true;
   restartFrom?: Point;
 }
 export class Prospect {
@@ -284,6 +285,26 @@ export class Prospect {
       c.food >= 16 &&
       c.health >= 18 &&
       !this.misses;
+    // A lit gallery may start at the last descending marker. Keep one
+    // observation stop within the existing budget, then retrace the slope.
+    if (
+      follow &&
+      this.attempts.length > 0 &&
+      this.attempts.length < 5 &&
+      last &&
+      distance(c.position, last) < 3 &&
+      home.y - last.y >= 8
+    ) {
+      const gallery = litGallery(w, c.position, home, reject, recent);
+      if (gallery) {
+        checks?.add("探索", "水平な既設照明と階段への復路を確認");
+        return {
+          ...plan(gallery, false),
+          gallery: true,
+          phase: "鉄の探索・露出した岩場を調査・水平な坑道を確認",
+        };
+      }
+    }
     if (this.attempts.length < (c.rain ? 1 : follow ? 5 : 3) && c.food >= 14) {
       // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
@@ -499,6 +520,7 @@ export class Prospect {
       this.home = a.restartFrom;
       this.next = 0;
     }
+    if (a.gallery) this.homebound = true;
     this.attempts.push(a.survey);
     this.turn = (this.turn + (this.attempts.length === 1 ? 1 : 2)) % 12;
     if (!arrived) {
@@ -886,5 +908,71 @@ function climbBack(
       p = prev.get(p);
     }
     if (p && !prev.has(p)) return target;
+  }
+}
+
+// Only use passage geometry and light. Test a real climb from the
+// destination before going there, with the same budget as on return.
+// No ore lookup, excavation or extra day/night allowance.
+function litGallery(
+  w: World,
+  from: Point,
+  home: Point,
+  reject: (p: Point) => boolean,
+  recent: Point[],
+) {
+  if (
+    !w.safeApproach ||
+    !w.blockLight ||
+    (w.blockLight({
+      x: Math.floor(from.x),
+      y: Math.floor(from.y),
+      z: Math.floor(from.z),
+    }) ?? 0) < 2
+  )
+    return;
+  const prev = new Map<Point, Point>();
+  const options: Point[] = [];
+  const y = Math.floor(from.y);
+  surfaceRoutes(
+    w,
+    from,
+    (p) => Math.abs(p.y - y) > 3 || distance(p, home) > 109 || reject(p),
+    20,
+    (p, parent) => {
+      prev.set(p, parent);
+      if (
+        Math.abs(p.y - y) > 1 ||
+        distance(from, p) < 7 ||
+        distance(home, p) <= 32 ||
+        distance(home, p) > 105 ||
+        !/^(?:torch|wall_torch)$/u.test(w.block(p) ?? "") ||
+        recent.some((q) => distance(q, p) < 5)
+      )
+        return;
+      options.push(p);
+    },
+    (n) => n.endsWith("_stairs") || n === "tuff",
+  )();
+  for (const target of options
+    .sort((a, b) => distance(from, b) - distance(from, a))
+    .slice(0, 6)) {
+    let p: Point | undefined = target;
+    while (p && prev.has(p)) {
+      if (
+        Math.abs(p.y - y) > 1 ||
+        (w.blockLight(p) ?? 0) < 2 ||
+        !w.safeApproach(p, "supply")
+      )
+        break;
+      p = prev.get(p);
+    }
+    if (
+      p &&
+      !prev.has(p) &&
+      w.safeApproach(target, "travel") &&
+      climbBack(w, target, home, reject)
+    )
+      return target;
   }
 }
