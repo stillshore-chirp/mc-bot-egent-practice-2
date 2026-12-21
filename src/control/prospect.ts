@@ -17,6 +17,7 @@ export class Prospect {
   private misses = 0;
   private next = 0;
   private turn = 0;
+  private nextDescent = 0;
   plan(
     w: World,
     c: Context,
@@ -42,6 +43,7 @@ export class Prospect {
       this.attempts = [];
       this.misses = 0;
       this.next = 0;
+      this.nextDescent = 0;
     }
     const home = this.home ?? store;
     if (!home) {
@@ -113,6 +115,40 @@ export class Prospect {
       // On depleted circuits survey a new face of the terrain. The old
       // landing rings are still useful when the house hides the ground.
       const depleted = seekIron && !c.rain && recent.length >= 6;
+      if (
+        depleted &&
+        recent.length >= 12 &&
+        c.tick < 8000 &&
+        c.food >= 16 &&
+        c.health >= 18 &&
+        !this.misses &&
+        Date.now() >= this.nextDescent &&
+        w.blockLight
+      ) {
+        const landing = markedDescent(w, c.position, home, reject, recent);
+        if (landing) {
+          checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
+          return {
+            ...plan(landing, false),
+            phase: "鉄の探索・露出した岩場を調査・既設の照明をたどる",
+          };
+        }
+        // Don't re-flood the same area on every idle observation.
+        this.nextDescent = Date.now() + 20000;
+        checks?.reject(
+          "探索",
+          "未訪問かつ照明のある安全な下り道なし",
+          this.nextDescent,
+        );
+      }
+      // From below the surface another radial probe can aim through a
+      // ceiling. Leave via the known approach before resuming surface work.
+      if (
+        home.y - c.position.y >= 8 &&
+        !reject(home) &&
+        w.safeApproach(home, "supply")
+      )
+        return plan(home, true);
       if (depleted && w.visibleFloor) {
         const bench = rockBench(w, c.position, home, avoided, reachable);
         if (bench) {
@@ -416,7 +452,7 @@ export function surfaceRoutes(
   // the discovery callback. A scan never certifies arrival.
   return (target?: Point) => {
     const key = target ? id(target) : "";
-    // A full shore survey is additionally bounded to a 46-block disk.
+    // Full surveys have their own horizontal and step budgets.
     const budget = target ? 4800 : 6800;
     while (!seen.has(key) && head < queue.length && head < budget) {
       const cur = queue[head++];
@@ -492,5 +528,77 @@ export function patrolWaypoint(
     )
       continue;
     return q;
+  }
+}
+
+// Follow an existing marked descent, never the location of underground
+// resources. Only the walking surface and placed lighting inform this route.
+// The separate ore survey has to see a face on arrival before it can mine.
+function markedDescent(
+  w: World,
+  from: Point,
+  home: Point,
+  reject: (p: Point) => boolean,
+  recent: Point[],
+) {
+  if (!w.blockLight || !w.safeApproach) return;
+  const prev = new Map<Point, Point>();
+  const landings: Point[] = [];
+  surfaceRoutes(
+    w,
+    from,
+    (p) => distance(p, home) > 65 || reject(p),
+    84,
+    (p, parent) => {
+      prev.set(p, parent);
+      if (
+        home.y - p.y < 8 ||
+        home.y - p.y > 28 ||
+        p.y > from.y - 3 ||
+        w.block(p) !== "torch" ||
+        !/^(stone|andesite|granite|diorite|tuff)$/u.test(
+          w.block({ ...p, y: p.y - 1 }) ?? "",
+        )
+      )
+        return;
+      let cursor: Point | undefined = p;
+      for (let i = 0; i < 3; i++) {
+        const up: Point | undefined = prev.get(cursor);
+        if (!up || up.y !== cursor.y + 1 || (w.blockLight?.(cursor) ?? 0) < 2)
+          return;
+        cursor = up;
+      }
+      landings.push(p);
+    },
+    (n) => n.endsWith("_stairs") || n === "tuff",
+  )();
+  for (const target of landings.sort((a, b) => a.y - b.y)) {
+    if (recent.slice(-9).some((q) => distance(q, target) < 5)) continue;
+    const path: Point[] = [];
+    let p: Point | undefined = target;
+    while (p && prev.has(p)) {
+      path.push(p);
+      p = prev.get(p);
+    }
+    path.reverse();
+    // A new survey is required at each waypoint. Verify the previous
+    // section still offers room to climb back out.
+    const leg = path.slice(0, 30);
+    if (
+      leg.some(
+        (q, i) =>
+          (q.y < home.y - 8 && (w.blockLight?.(q) ?? 0) < 2) ||
+          (i % 5 === 4 && !w.safeApproach?.(q, "travel")),
+      )
+    )
+      continue;
+    const end = leg.at(-1);
+    if (
+      end &&
+      distance(from, end) > 4 &&
+      !recent.slice(-3).some((q) => distance(q, end) < 4) &&
+      w.safeApproach(end, "travel")
+    )
+      return end;
   }
 }

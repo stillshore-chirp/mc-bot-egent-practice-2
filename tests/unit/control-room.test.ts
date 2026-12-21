@@ -3456,3 +3456,56 @@ it("keeps travel safety when only an older bearing leads away from a covered arc
   expect(next(trip)?.survey).not.toEqual(first.survey);
   expect(recent).toHaveLength(9);
 });
+it("follows only connected, illuminated stone descents without using a hidden resource as a beacon", () => {
+  const { world } = setup();
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    x: -18 - i,
+    y: 70,
+    z: 0,
+  }));
+  let torches = true,
+    broken = false,
+    buried = "iron_ore",
+    covered = true,
+    lit = true;
+  const w = {
+    ...world,
+    blockLight: () => (lit ? 8 : 0),
+    safeApproach: () => covered,
+    visibleFloor: () => false,
+    block: (p: Point) => {
+      const floor = 69 - Math.min(12, Math.max(0, p.x - 10));
+      if (p.z !== 0) return p.y === 69 ? "water" : "air";
+      if (p.y < floor) return buried;
+      if (p.y === floor) return broken && p.x === 13 ? "lava" : "stone";
+      if (p.y === floor + 1 && p.x === 22 && torches) return "torch";
+      return "air";
+    },
+  };
+  const next = (rain = false, blocked = false) =>
+    new Prospect().plan(
+      w,
+      { ...world.context(), rain },
+      origin,
+      (p) => blocked && p.x === 14,
+      recent,
+      undefined,
+      true,
+    );
+  expect(next()?.survey).toEqual({ x: 22, y: 58, z: 0 });
+  buried = "stone";
+  expect(next()?.survey.y).toBe(58);
+  expect(next(true)?.survey.y).not.toBe(58);
+  expect(next(false, true)?.survey.y).not.toBe(58);
+  covered = false;
+  expect(next()?.survey.y).not.toBe(58);
+  covered = true;
+  lit = false;
+  expect(next()?.survey.y).not.toBe(58);
+  lit = true;
+  broken = true;
+  expect(next()?.survey.y).not.toBe(58);
+  broken = false;
+  torches = false;
+  expect(next()?.survey.y).not.toBe(58);
+});
