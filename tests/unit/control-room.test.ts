@@ -3873,3 +3873,72 @@ it.each([true, false])(
     }
   },
 );
+
+async function ironQueue() {
+  const env = setup();
+  await env.add({ kind: "supply", item: "iron_ingot", count: 3 });
+  await env.run();
+  const parent = env.state().jobs[0];
+  if (!parent) throw Error();
+  expect(parent.status).toBe("waiting");
+  await env.add({ kind: "supply", item: "iron_ore", count: 3 });
+  const child = env.state().jobs[0];
+  if (!child) throw Error();
+  return { ...env, parent, child };
+}
+
+it("retains the material goal but retires its source question when a matching child is inserted", async () => {
+  const { send, child, parent, state, run, room, store, agent, world } =
+    await ironQueue();
+  await send({
+    op: "arrange",
+    action: "insert",
+    id: child.id,
+    other: parent.id,
+  });
+  expect(state().messages.find((m) => m.job === parent.id)?.resolved).toBe(
+    true,
+  );
+  expect(room.ready()?.id).toBe(child.id);
+  await run();
+  expect(room.ready()).toBeUndefined();
+  expect(room.progress()).toMatchObject({ id: child.id, status: "waiting" });
+  const snapshot = state();
+  expect(snapshot.jobs.find((j) => j.id === parent.id)).toMatchObject({
+    status: "queued",
+    cycles: 0,
+    approved: [],
+  });
+  expect(
+    snapshot.messages
+      .filter((m) => !m.resolved && m.topic === "question")
+      .map((m) => m.job),
+  ).toEqual([child.id]);
+  const reload = new ControlRoom(store, world, agent);
+  expect(reload.ready()).toBeUndefined();
+  await reload.command(
+    {
+      command: {
+        op: "message",
+        id: snapshot.messages.find((m) => m.job === child.id)?.id,
+        action: "retry",
+      },
+      request: randomUUID(),
+      dimension: "overworld",
+    },
+    {
+      interrupted: vi.fn(),
+      stop: async () => false,
+      resume: async () => false,
+      stopped: () => false,
+    },
+  );
+  const context = world.context();
+  Object.assign(context.stock, { iron_ore: 3 });
+  vi.spyOn(world, "context").mockReturnValue(context);
+  const ready = reload.ready();
+  if (!ready) throw Error();
+  await reload.run(ready, view, vi.fn(), () => true);
+  expect(reload.ready()?.id).toBe(parent.id);
+  expect(state().jobs.find((j) => j.id === parent.id)?.cycles).toBe(0);
+});

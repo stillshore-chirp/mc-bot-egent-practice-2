@@ -24,7 +24,12 @@ import {
   type Direction,
 } from "./dialogue.js";
 
-import { revise, rememberPlan, unfinished } from "./queue.js";
+import {
+  reconcileMaterialQuestion,
+  revise,
+  rememberPlan,
+  unfinished,
+} from "./queue.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { CompanionAgent, Suggestion } from "../player/agent.js";
 import {
@@ -255,6 +260,10 @@ export class ControlRoom {
           this.ask(j, "手動操作の結果が不明です。再試行しますか");
         else j.status = "queued";
       }
+    let repaired = false;
+    for (const child of this.data.jobs)
+      if (reconcileMaterialQuestion(this.data, child)) repaired = true;
+    if (repaired) this.save();
   }
   get landmarks() {
     return this.data.landmarks;
@@ -268,14 +277,17 @@ export class ControlRoom {
     return this.data.mode;
   }
   private currentJob() {
-    const active = this.data.jobs.filter(unfinished).sort(order);
+    const live = this.data.jobs.filter(unfinished).sort(order);
+    const parents = new Set(live.filter((j) => !j.cycles).map((j) => j.parent));
+    const active = live.filter((j) => !parents.has(j.id));
     return (
-      active.find((j) => j.id === this.running) ??
+      live.find((j) => j.id === this.running) ??
       active.find((j) => j.status === "working") ??
       active.find((j) => j.status === "queued" && j.triggered) ??
       active.find((j) => j.status === "queued") ??
       active.find((j) => j.intent.kind !== "control") ??
-      active[0]
+      active[0] ??
+      live[0]
     );
   }
   progress() {

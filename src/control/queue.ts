@@ -1,6 +1,6 @@
 import type { RoomState, Job, Plan } from "./model.js";
 import { volume } from "./model.js";
-import { order } from "./planning.js";
+import { furnaceInputs, materialQuestion, order } from "./planning.js";
 import type { command } from "./model.js";
 import type { z } from "zod";
 export type Change = Extract<
@@ -16,6 +16,66 @@ export function rememberPlan(s: RoomState, j: Job, reason: string) {
   j.reason = reason;
   recordChange(s, "#" + String(j.id) + " " + reason);
 }
+// IDs of jobs and questions share one monotonic sequence. A child already
+// present when a question was asked is not a response to that question.
+export function reconcileMaterialQuestion(s: RoomState, child: Job) {
+  const input = child.intent;
+  if (
+    !child.parent ||
+    input.kind !== "supply" ||
+    !unfinished(child) ||
+    child.cycles
+  )
+    return false;
+  const parent = s.jobs.find((j) => j.id === child.parent);
+  if (
+    parent?.status !== "waiting" ||
+    parent.dimension !== child.dimension ||
+    parent.intent.kind !== "supply" ||
+    parent.intent.count !== input.count
+  )
+    return false;
+  const product = parent.intent.item;
+  if (
+    parent.phase !== materialQuestion(product) ||
+    !(
+      input.item === product ||
+      furnaceInputs[product] === input.item ||
+      (product === "iron_ingot" &&
+        ["iron_ore", "deepslate_iron_ore"].includes(input.item))
+    )
+  )
+    return false;
+  const open = s.messages.filter(
+    (m) => m.job === parent.id && m.topic === "question" && !m.resolved,
+  );
+  const [q] = open;
+  if (
+    open.length !== 1 ||
+    q?.from !== "system" ||
+    q.approval !== null ||
+    q.proposal ||
+    q.id >= child.id ||
+    q.text !== parent.title + " ・ " + parent.phase
+  )
+    return false;
+  // This only answers the sourcing question. due() still requires the child
+  // to finish, then the parent has to check the physical inventory again.
+  q.resolved = q.read = true;
+  parent.status = "queued";
+  parent.phase = "挿入した工程の完了待ち";
+  parent.next = 0;
+  parent.tries = 0;
+  parent.skipped = [];
+  delete parent.stall;
+  rememberPlan(
+    s,
+    parent,
+    "調達方法の確認を終了 ・ 工程 #" + String(child.id) + " を先に実行",
+  );
+  return true;
+}
+
 function validateGraph(jobs: Job[]) {
   const edges = new Map(jobs.map((j) => [j.id, new Set<number>()]));
   for (const j of jobs) {
@@ -223,5 +283,7 @@ export function revise(
     edited,
     by + "・" + reason + " " + before + " → " + describe(j),
   );
+  if (cmd.op === "arrange" && cmd.action === "insert")
+    reconcileMaterialQuestion(s, edited);
   return reason;
 }
