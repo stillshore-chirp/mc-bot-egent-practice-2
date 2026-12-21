@@ -4323,3 +4323,77 @@ it.each(["arrived", "failed"])(
     }
   },
 );
+
+it.each([
+  "fit",
+  "short",
+  "failed",
+  "unknown",
+  "over",
+  "dark",
+  "late",
+  "diverted",
+])(
+  "only spends verified spare stair steps once on a short gallery (%s)",
+  (mode) => {
+    const { world } = setup();
+    const w = {
+      ...world,
+      blockLight: (p: Point) => (mode === "dark" && p.x === 23 ? 0 : 10),
+      safeApproach: () => true,
+      block: (p: Point) => {
+        if (p.z !== 0) return "air";
+        const floor = 69 - Math.min(16, Math.max(0, p.x - 1));
+        if (p.y <= floor) return "stone";
+        return p.y === floor + 1 && [17, 29, 38].includes(p.x)
+          ? "torch"
+          : "air";
+      },
+    };
+    const trip = new Prospect();
+    const history = Array.from({ length: 12 }, (_, i) => ({
+      x: -10 - i,
+      y: 70,
+      z: 0,
+    }));
+    const plan = (position: Point) =>
+      trip.plan(
+        w,
+        {
+          ...world.context(),
+          position,
+          tick: mode === "late" && position !== origin ? 6000 : 100,
+        },
+        origin,
+        () => false,
+        history,
+        undefined,
+        true,
+      );
+    const descent = plan(origin);
+    if (!descent) throw Error();
+    for (let i = 0; i < 5; i++) {
+      const leg = {
+        ...descent,
+        survey: i === 4 ? descent.survey : { x: -1 - i, y: 70, z: 0 },
+        stairSteps:
+          i < 4 ? 30 : mode === "short" ? 19 : mode === "over" ? 0 : 18,
+      };
+      if (mode === "unknown" && i === 3)
+        Reflect.deleteProperty(leg, "stairSteps");
+      trip.recordResult(leg, !(i === 3 && mode === "failed"), history);
+    }
+    const here =
+      mode === "diverted" ? { ...descent.survey, x: 21 } : descent.survey;
+    const next = plan(here);
+    if (mode !== "fit") {
+      expect(next?.gallery).toBeUndefined();
+      return;
+    }
+    expect(next?.gallery).toBe(true);
+    if (!next) throw Error();
+    expect(next.survey.x).toBe(29);
+    trip.recordResult(next, true, history);
+    expect(plan(next.survey)?.returning).toBe(true);
+  },
+);
