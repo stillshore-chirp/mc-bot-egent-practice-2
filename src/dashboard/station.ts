@@ -17,7 +17,7 @@ let currentRecord = null,
   waitingForFrame = false,
   restoredPanels = null;
 const presets = {
-  観戦: ["mainCam", "activity", "overviewCam", "eyeCam", "watchStats"],
+  観戦: ["mainCam", "activity", "overviewCam", "eyeCam", "watchStats", "decisions"],
   指令: [
     "scene",
     "orders",
@@ -52,6 +52,7 @@ const presets = {
   ],
   分析: [
     "activity",
+    "decisions",
     "watchStats",
     "chronicle",
     "inspectPanel",
@@ -68,6 +69,7 @@ const presets = {
     "watchStats",
     "chronicle",
     "inspectPanel",
+    "decisions",
   ],
   一覧: initial.map((w) => w.id),
 };
@@ -129,6 +131,10 @@ byId("statusLink").onclick = byId("runtimeLink").onclick = () => {
   byId("runtimeDetail").open = true;
   byId("runtimeDetail").querySelector("summary").focus();
   byId("runtimeDetail").scrollIntoView({ block: "start" });
+};
+byId("decisionLink").onclick = () => {
+  reveal("decisions");
+  byId("decisions").focus({preventScroll:true});
 };
 byId("recordsLink").onclick = () => {
   if (!historyAt) chooseMode("分析");
@@ -753,6 +759,7 @@ function seek(at) {
   }
   waitingForFrame = past;
   historyAt = at;
+  resetDecisions("観測待ち");
   resetActivity("観測待ち");
   clearTrace();
   dashboard.classList.toggle("past", past);
@@ -767,6 +774,7 @@ function seek(at) {
       "watchStats",
       "chronicle",
       "inspectPanel",
+      "decisions",
     ])
       byId(id).hidden = false;
   }
@@ -799,6 +807,7 @@ function applyRecord(r) {
   recordAt = r.at;
   currentRecord = r;
   showActivity(r);
+  showDecisions(r);
   if (r.parts) {
     const next = new Map();
     for (const key of r.keys) next.set(key, terrainParts.get(key));
@@ -852,6 +861,7 @@ async function refreshClock() {
   let wait = 1000 * Number(val("worldRate"));
   try {
     if (!localAccess && !bearerToken) {
+      resetDecisions("所有者の観測記録が必要です");
       setText("filmMessage", "履歴と判断詳細は所有者認証後に利用できます");
       for (const el of document.querySelectorAll(
         "#film button,#film input,#film select:not(#npcLanguage),#watchStats select,#chronicle button,#chronicle select,#inspectPanel button",
@@ -905,7 +915,11 @@ async function refreshClock() {
             recordAt = sample.at;
             currentRecord = sample;
             showActivity(sample);
-          } else resetActivity("最初の観測待ち");
+            showDecisions(sample);
+          } else {
+            resetActivity("最初の観測待ち");
+            resetDecisions("最初の観測待ち");
+          }
         }
       }
       return;
@@ -930,6 +944,7 @@ async function refreshClock() {
     if (epoch !== clockEpoch) return;
     if (r.empty) {
       historyFailed = true;
+      resetDecisions("最初の観測待ち");
       resetActivity("最初の観測待ち");
       setText("filmMessage", "最初の観測待ち");
       return;
@@ -940,6 +955,7 @@ async function refreshClock() {
   } catch {
     if (epoch !== clockEpoch) return;
     historyFailed = true;
+    resetDecisions("観測中断");
     resetActivity("観測中断");
     setText("filmMessage", "記録の取得中断 ・ 前回値");
     wait = 2500;

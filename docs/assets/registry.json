@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "b4cf930f258f53ef0aaa7247e51dbf3b3cc14650dadee0f83ec05a08f180d3d3",
-  "reviewedSet": "d1fcd0476d15db56245b5c63ee7c222499a3da79f038c56bfd5f437b0bf1165f",
+  "reviewSha256": "9d0033e4a71638aa799200c04afe06bead9d24963793850a3e113977aaa72be2",
+  "reviewedSet": "cb8aa19addaba7059dc8dc2f11e266d6de41b78d697d1aa3d7ac34fb8b2f4d42",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -488,7 +488,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "d4220357053f6ead489c6dca558db57dfb65299023fb73453e99546df75d572d",
+      "sha256": "b614e3be57fb67e5c3607c1bf4a68a07a52d696d6b84d6c906bf6ca56bbd7703",
       "source": "src/dashboard/activity.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
@@ -509,7 +509,7 @@
       "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "476a48b1f9e90d2c2c52c53c742df2e779b246583dc36a1ba18a01e994148d63",
+      "sha256": "2a268c24a4cbdc7e461014ad85d4322a9ee17041d08c9cfc4b76d74b51cd9a8b",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -592,7 +592,7 @@
       "evidence": "docs/observation-examples/view-materials.png"
     },
     "src/dashboard/monitor.ts": {
-      "sha256": "beab59466fc0b1d042d99b944075150d5d8583ff7a92f430afb53327833f8079",
+      "sha256": "7a77958458e808d4711dcad84299feb5d5b0bb9fbf7c37bf8dfdc891a6472b31",
       "source": "src/dashboard/monitor.ts",
       "kind": "original",
       "method": "パネルの配置・復元と観測状態をHTMLで表示",
@@ -632,7 +632,7 @@
       "evidence": "docs/observation-examples/mission-after.png"
     },
     "src/dashboard/page.ts": {
-      "sha256": "9e81424067100cab49f1400b3769248e9ef9a6e8f110579ac38baf9d75e68dcc",
+      "sha256": "b17bdbb60d5d9c57703f6211231835a9ed4f1db956466f0711e98ae353180fcf",
       "source": "src/dashboard/page.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
@@ -683,7 +683,7 @@
       "evidence": "docs/observation-examples/expedition-mine.png"
     },
     "src/dashboard/station.ts": {
-      "sha256": "f137e7e4b741a5c4aa91c91ced6e1c2a639bd5a3c0f1c26a36ffbd4bc158bf44",
+      "sha256": "b3cbcd6014f97cc7ae223f1cd63a3f82734ea055d339dfd1e45327635160876e",
       "source": "src/dashboard/station.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -1152,6 +1152,27 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/upkeep-wait-new.png"
+    },
+    "src/dashboard/decisions.ts": {
+      "sha256": "9ff2aca7ef788e7ff95250b557d2fe44dec16841feee1362556f168d3da9e5a1",
+      "source": "src/dashboard/decisions.ts",
+      "kind": "ai-assisted",
+      "method": "生活作業の条件と履歴をHTMLとCSSで表示",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/decision-monitor.png",
+      "inputsReviewed": "自作の時系列と数値表示。ゲームの画像、フォントや外部素材を使用しない。"
+    },
+    "docs/observation-examples/decision-monitor.png": {
+      "sha256": "ac42ce61e3c6ccffe73bd5baa3ad7bbf7b5427d15a34b85b2cce8ea3512cd28c",
+      "source": "src/dashboard/decisions.ts",
+      "kind": "test-capture",
+      "method": "合成データで判断モニターを開いた隔離Chromeの画面",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/decision-monitor.png"
     }
   },
   "excludedDependencyAssets": {
