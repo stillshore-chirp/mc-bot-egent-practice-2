@@ -123,6 +123,19 @@ export class Prospect {
           };
         }
       }
+      let recentSkipped = 0,
+        unsafeLegs = 0,
+        blockedGround = 0;
+      const visited = (q: Point) => {
+        if (reject(q) || this.attempts.some((v) => distance(q, v) < 15))
+          return true;
+        if (!recent.slice(-9).some((v) => distance(q, v) < 11)) return false;
+        recentSkipped++;
+        return true;
+      };
+      const onRisk = () => {
+        unsafeLegs++;
+      };
       for (const radius of c.rain
         ? [14, 18]
         : outward
@@ -139,14 +152,79 @@ export class Prospect {
           const x = Math.floor(home.x + Math.cos(angle) * radius),
             z = Math.floor(home.z + Math.sin(angle) * radius);
           attempts++;
-          const p = landing(w, c.position, x, z, home.y, avoided, reject);
-          if (
-            p &&
-            (!c.rain || distance(p, c.position) <= 21) &&
-            ((!c.rain && !this.misses) || reachable(p))
-          )
-            return plan(p, false);
+          const p = landing(
+            w,
+            c.position,
+            x,
+            z,
+            home.y,
+            visited,
+            reject,
+            "travel",
+            onRisk,
+          );
+          if (!p || (c.rain && distance(p, c.position) > 21)) continue;
+          if ((c.rain || this.misses) && !reachable(p)) {
+            blockedGround++;
+            continue;
+          }
+          return plan(p, false);
         }
+      }
+      checks?.add(
+        "探索",
+        "候補 " +
+          String(attempts) +
+          " / 再訪 " +
+          String(recentSkipped) +
+          " / 接近不可 " +
+          String(unsafeLegs) +
+          " / 陸路なし " +
+          String(blockedGround),
+        true,
+      );
+      // Revisit an approach only if every new sector was eliminated,
+      // including at least one for travel safety. Keep the current trip's
+      // exclusion radius and the travel (not work-site) line-of-fire test.
+      if (
+        unsafeLegs &&
+        recentSkipped &&
+        !c.rain &&
+        !this.attempts.length &&
+        distance(c.position, home) < 12 &&
+        c.food >= 16 &&
+        c.health >= 18
+      ) {
+        const connected = surfaceRoutes(
+          w,
+          c.position,
+          reject,
+          36,
+          undefined,
+          (n) => n.endsWith("_stairs"),
+        );
+        const avoidRepeat = (q: Point) =>
+          reject(q) || recent.slice(-3).some((v) => distance(q, v) < 8);
+        for (let i = 0; i < 24; i++) {
+          const a = ((bearing * 2 + i) * Math.PI) / 12;
+          const q = landing(
+            w,
+            c.position,
+            Math.floor(c.position.x + 18 * Math.cos(a)),
+            Math.floor(c.position.z + 18 * Math.sin(a)),
+            home.y,
+            avoidRepeat,
+            reject,
+          );
+          if (q && connected(q)) {
+            checks?.add(
+              "探索",
+              "進路の安全と陸路を確認・以前通った方面も再検討",
+            );
+            return plan(q, false);
+          }
+        }
+        checks?.reject("探索", "再訪範囲を広げても安全な陸路なし");
       }
     }
     checks?.reject(
@@ -235,6 +313,7 @@ function landing(
   reject: (p: Point) => boolean,
   blocked: (p: Point) => boolean,
   purpose: "travel" | "supply" = "travel",
+  onRisk?: () => void,
 ) {
   for (let dy = 6; dy >= -8; dy--) {
     const y = Math.floor(elevation) + dy;
@@ -247,13 +326,11 @@ function landing(
       w.block({ ...p, y: y + 1 }) !== "air"
     )
       continue;
-    if (
-      distance(p, from) < 9 ||
-      distance(p, from) > 37 ||
-      reject(p) ||
-      !w.safeApproach?.(p, purpose)
-    )
+    if (distance(p, from) < 9 || distance(p, from) > 37 || reject(p)) return;
+    if (!w.safeApproach?.(p, purpose)) {
+      onRisk?.();
       return;
+    }
     const steps = Math.ceil(distance(p, from));
     for (let k = 1; k < steps; k++) {
       const q = {

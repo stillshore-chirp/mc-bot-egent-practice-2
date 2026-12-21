@@ -3423,3 +3423,36 @@ it("reaches a dry step by walking around a pond and ignores a nearer flat beach"
   bridge = false;
   expect(next()?.shore).toBeUndefined();
 });
+it("keeps travel safety when only an older bearing leads away from a covered archer", () => {
+  const { world } = setup();
+  const recent = [
+    { ...origin, x: 18 },
+    ...Array.from({ length: 8 }, (_, i) => ({ ...origin, x: -35, z: i })),
+  ];
+  let cover = true,
+    water = false;
+  const w = {
+    ...world,
+    block: (p: Point) =>
+      p.y === 69 ? (water && p.x === 8 ? "water" : "grass_block") : "air",
+    safeApproach: (p: Point, purpose?: string) =>
+      purpose !== "travel" ||
+      (cover && p.x > 14 && p.x <= 21 && Math.abs(p.z) < 2),
+  };
+  const next = (trip = new Prospect(), blocked = false) =>
+    trip.plan(w, world.context(), origin, (p) => blocked && p.x > 10, recent);
+  expect(next()?.survey).toEqual({ x: 18, y: 70, z: 0 });
+  expect(next(new Prospect(), true)).toBeUndefined();
+  cover = false;
+  expect(next()).toBeUndefined();
+  cover = true;
+  water = true;
+  expect(next()).toBeUndefined();
+  water = false;
+  const trip = new Prospect();
+  const first = next(trip);
+  if (!first) throw Error();
+  trip.recordResult(first, false, recent);
+  expect(next(trip)?.survey).not.toEqual(first.survey);
+  expect(recent).toHaveLength(9);
+});
