@@ -161,6 +161,7 @@ jobs:
           python -m pytest -q \
             tests/governance/test_task_state.py \
             tests/governance/test_movement_monitor.py \
+            tests/governance/test_repair_monitor.py \
             tests/governance/test_validate_governance.py
 
   workflow_contract:
