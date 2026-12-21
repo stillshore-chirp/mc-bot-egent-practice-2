@@ -236,28 +236,36 @@ export function drySandEdge(
   from: Point,
   p: Point,
   blocked: (q: Point) => boolean,
+  onVisible?: () => void,
 ) {
   if (
     w.block(p) !== "sand" ||
     w.block(offset(p)) !== "air" ||
     (Math.floor(from.x) === p.x && Math.floor(from.z) === p.z) ||
-    !w.visibleFloor?.(offset(p), true) ||
-    !w.safeApproach?.(p, "supply")
+    !w.visibleFloor?.(offset(p), true)
   )
     return false;
+  onVisible?.();
+  if (!w.safeApproach?.(p, "supply")) return false;
   const ground = /^(sand|sandstone|dirt|grass_block|stone|gravel)$/u;
+  const clear = /^(air|short_grass)$/u;
   let step = false;
   for (let i = -2; i <= 2; i++)
     for (let j = -2; j <= 2; j++) {
       const q = offset(p, i, 0, j),
         below = offset(q, 0, -1),
         above = offset(q);
-      const n = w.block(q);
+      const n = w.block(q),
+        top = w.block(above) ?? "";
       if (
         !ground.test(w.block(below) ?? "") ||
         !n ||
         (n !== "air" && n !== "short_grass" && !ground.test(n)) ||
-        !/^(air|short_grass)$/u.test(w.block(above) ?? "") ||
+        (!clear.test(top) &&
+          (!ground.test(n) ||
+            !ground.test(top) ||
+            !clear.test(w.block(offset(above)) ?? "") ||
+            blocked(offset(above)))) ||
         [q, above, below].some(blocked)
       )
         return false;
@@ -271,6 +279,7 @@ export function sandEdges(
   from: Point,
   home: Point,
   blocked: (q: Point) => boolean,
+  onVisible?: () => void,
 ) {
   const options: Point[] = [];
   const start = {
@@ -281,11 +290,11 @@ export function sandEdges(
   for (let x = -24; x <= 24; x++)
     for (let z = -24; z <= 24; z++) {
       if (x * x + z * z > 24 * 24) continue;
-      for (let y = -4; y <= 1; y++) {
+      for (let y = -6; y <= 1; y++) {
         const p = offset(start, x, y, z);
         if (w.block(p) !== "sand") continue;
         const d = distance(home, p);
-        if (d >= 10 && d <= 40 && drySandEdge(w, from, p, blocked))
+        if (d >= 10 && d <= 40 && drySandEdge(w, from, p, blocked, onVisible))
           options.push(p);
       }
     }

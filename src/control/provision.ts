@@ -1435,13 +1435,27 @@ export class Provisioner {
         undefined,
         (n) => n === "sand" || n === "sandstone",
       );
-      for (const p of sandEdges(w, c.position, base, blocked)) {
+      let visible = 0;
+      const edges = sandEdges(w, c.position, base, blocked, () => visible++);
+      checks.add(
+        "修繕",
+        "採砂・見通せる砂 " +
+          String(visible) +
+          " 件のうち安全な段差 " +
+          String(edges.length) +
+          " 件",
+        !edges.length,
+      );
+      for (const p of edges) {
         const phase = "窓の補修用に乾いた段差の砂を採取";
         const op = { kind: "dig", position: p } as const;
         if (!eligible({ phase, op })) continue;
         const step = approach(c, p, op, phase);
         if (!eligible(step)) continue;
-        if (step.op?.kind === "move_to" && !reachable(offset(p))) continue;
+        if (step.op?.kind === "move_to" && !reachable(offset(p))) {
+          checks.reject("修繕", "採砂地点への陸路なし");
+          continue;
+        }
         if (step.op?.kind === "dig" && !w.visibleFloor?.(offset(p))) continue;
         return { ...step, bank: p, expectedBlock: "sand" };
       }

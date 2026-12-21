@@ -1581,6 +1581,9 @@ it("harvests only a visible dry sand lip for outstanding glass, and rechecks bef
     for (let z = -3; z <= 3; z++) put(offset(origin, x, -1, z), "grass_block");
   put(floor, "stone");
   put(source, "sand");
+  const rise = offset(source, 2, 0, -1);
+  put(rise, "dirt");
+  put(offset(rise), "grass_block");
   let visible = true;
   const room = new ControlRoom(
     store,
@@ -1598,9 +1601,18 @@ it("harvests only a visible dry sand lip for outstanding glass, and rechecks bef
   if (!dig) throw Error();
   visible = false;
   expect(next()?.expectedBlock).not.toBe("sand");
+  expect(room.decisions[0]?.checks).toContainEqual(
+    expect.objectContaining({
+      detail: "採砂・見通せる砂 0 件のうち安全な段差 0 件",
+      blocked: true,
+    }),
+  );
   visible = true;
   const run = vi.fn(async () => view);
   for (const [q, name] of [
+    [offset(rise, 0, 2), "water"],
+    [offset(rise), "oak_planks"],
+    [rise, "air"],
     [offset(source), "sand"],
     [offset(source, 0, -1), "air"],
     [offset(source, 1, 0), "furnace"],
