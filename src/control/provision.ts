@@ -1530,6 +1530,39 @@ export class Provisioner {
       const seed = take(["wheat_seeds"], 1);
       if (eligible(seed)) return choose(seed, "植え直す種を回収");
     }
+    for (const { items } of needs) {
+      const found = drop(items);
+      if (!eligible(found)) continue;
+      // Preserve pickup priority over fuel trips. Only the final, local
+      // step of a ready expansion may preempt a detour for supplies.
+      if (extend && !total("chest") && !drop(["chest"])) {
+        const recipe = w.recipe("chest", free);
+        if (recipe?.missing === 0) {
+          const craft: Step = {
+            phase: "必需品を加工・chest",
+            op: { kind: "craft", item: "chest", count: recipe.count },
+          };
+          const table = recipe.table
+            ? supportTable({ ...c, stock: free }, w, zones)
+            : undefined;
+          const ready = table ?? craft;
+          if (
+            eligible(craft) &&
+            eligible(ready) &&
+            (!table ||
+              (table.op?.kind === "move_to" &&
+                range(c.position, table.op.position) <= 4 &&
+                w.safeApproach?.(table.op.position, "supply") === true))
+          )
+            return choose(
+              { ...ready, trace: { route: ["chest"] } },
+              "拠点の収納を増設",
+              "チェストを用意",
+            );
+        }
+      }
+      return choose(found, category(items));
+    }
     const choices = { ...free };
     for (const name of Object.keys(available)) choices[name] = total(name);
     const wood = Object.keys(choices).filter(
@@ -1857,34 +1890,10 @@ export class Provisioner {
       }
       if (w.recipe(name, free)?.missing === 0) return craft;
     };
-    // Finish a ready, local craft before a supply pickup can carry us
-    // outside the inspected area. Permit the short final approach to
-    // a nearby table, but not gathering or a trip to a distant workshop.
-    const extensionStep = extend ? materials("chest", 1) : undefined;
-    const localTable =
-      extensionStep?.op?.kind === "move_to" &&
-      range(c.position, extensionStep.op.position) <= 4 &&
-      w.block({
-        x: Math.floor(extensionStep.op.position.x),
-        y: Math.floor(extensionStep.op.position.y),
-        z: Math.floor(extensionStep.op.position.z),
-      }) === "crafting_table" &&
-      w.recipe("chest", free)?.missing === 0 &&
-      w.safeApproach?.(extensionStep.op.position, "supply") === true;
-    if (
-      (localTable ||
-        (extensionStep?.op?.kind === "craft" &&
-          extensionStep.op.item === "chest")) &&
-      eligible(extensionStep)
-    )
-      return choose(extensionStep, "拠点の収納を増設", "チェストを用意");
-    for (const { items } of needs) {
-      const found = drop(items);
-      if (eligible(found)) return choose(found, category(items));
-    }
     if (extend) {
-      if (eligible(extensionStep))
-        return choose(extensionStep, "拠点の収納を増設", "チェストを用意");
+      const box = materials("chest", 1);
+      if (eligible(box))
+        return choose(box, "拠点の収納を増設", "チェストを用意");
       if (!supplyTurn) {
         const repair = patch();
         if (repair) return repair;
