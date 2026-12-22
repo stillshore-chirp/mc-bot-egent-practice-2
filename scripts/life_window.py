@@ -2,7 +2,7 @@
 import argparse
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from collections import Counter
 from pathlib import Path
 
@@ -88,14 +88,16 @@ def measure(rows, start, hours=4):
                 timing_and_pickup_only=goals, requires_world_review=True)
 
 
-def episodes(db, begin, finish):
-    # Include operations crossing the end. Do not count their completion.
+def episodes(db, begin, finish, *, include_crossing=True):
+    # Time accounting includes operations crossing the end, not their completion.
+    if include_crossing:
+        finish += 3600000
     def iso(ms):
         return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     for (data,) in db.execute(
         "SELECT metadata_json FROM companion_memories WHERE kind='episode' "
         "AND created_at>=? AND created_at<? ORDER BY created_at",
-        (iso(begin), iso(finish + timedelta(hours=1).total_seconds()*1000)),
+        (iso(begin), iso(finish)),
     ):
         try:
             yield json.loads(data)["outcome"]
