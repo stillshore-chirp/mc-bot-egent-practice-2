@@ -1517,6 +1517,17 @@ export class ControlRoom {
   }
   life(type: string, death = false) {
     if (death) {
+      // End only the failed trip. Keep the observations, job queue and
+      // reservations, but never attribute its probes to a future return.
+      this.provisioner = new Provisioner();
+      const e = this.data.experience;
+      if (e) {
+        delete e.depart;
+        delete e.checked;
+        delete e.descended;
+        delete e.side;
+        e.result = "死亡・再照合";
+      }
       const { position: p, dimension } = this.world.context();
       const at = Date.now();
       this.data.losses = this.data.losses
