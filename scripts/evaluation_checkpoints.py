@@ -240,7 +240,7 @@ def monitored(operation, action, issue=None, *, metrics=None):
                 print("Resume state incomplete.", file=sys.stderr)
 
 
-def summary(retention=None):
+def summary(retention=None, *, assignments=False):
     folder = directory()
     with closing(connect(folder)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -251,6 +251,7 @@ def summary(retention=None):
         periods = db.execute("SELECT pos,issue FROM periods ORDER BY id").fetchall()
         groups = [[] for _ in periods]
         receipts = [[] for _ in periods]
+        indexed = [[] for _ in periods]
         group = 0
         samples, counters = [], {}
         characters = 0
@@ -263,6 +264,8 @@ def summary(retention=None):
                 groups[group].append(samples[-1])
             elif kind == "usage":
                 receipts[group].append(json.loads(value))
+                if assignments:
+                    indexed[group].append((pos, receipts[group][-1]))
             elif kind == "response":
                 characters += int(value)
         invalid = "missing" in counters or any(
@@ -288,10 +291,18 @@ def summary(retention=None):
             # Do not assign a gap or replay to either side of an issue switch.
             for part in parts:
                 part["api"]["equivalent_usd"] = None
-        return dict(version=1, events=counters, response_chars=characters, checkpoints=checkpoints,
+        result = dict(version=1, events=counters, response_chars=characters, checkpoints=checkpoints,
                     periods=parts, api=pricing, pauses=pauses,
                     first=samples[0][0] if samples else None, last=samples[-1][0] if samples else None,
                     tokens=usage_delta(samples) if not (invalid or pauses) else None)
+        if assignments:
+            if __package__:
+                from .evaluation_assignments import report
+            else:
+                from evaluation_assignments import report
+            with source().open("rb") as stream:
+                result["assignments"] = report(stream, periods, indexed, checkpoints, pricing, retention)
+        return result
 
 
 def main():
@@ -299,6 +310,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--enable", type=int, metavar="ISSUE")
     mode.add_argument("--switch", type=int, metavar="ISSUE")
+    mode.add_argument("--compare", action="store_true")
+    mode.add_argument("--assignments", action="store_true")
     mode.add_argument("--disable", action="store_true")
     parser.add_argument("--retention", choices=["30m", "12h"])
     args = parser.parse_args()
@@ -314,8 +327,15 @@ def main():
             switch(args.switch)
         elif args.enable is not None:
             enable(args.enable)
+        elif args.compare:
+            if __package__:
+                from .evaluation_assignments import review
+            else:
+                from evaluation_assignments import review
+            data = summary(args.retention, assignments=True)
+            print(json.dumps(review(data["assignments"], json.load(sys.stdin)), sort_keys=True))
         else:
-            print(json.dumps(summary(args.retention), sort_keys=True))
+            print(json.dumps(summary(args.retention, assignments=args.assignments), sort_keys=True))
     except Exception:
         sys.exit("Development measurement unavailable. Check enrollment and source continuity.")
 
