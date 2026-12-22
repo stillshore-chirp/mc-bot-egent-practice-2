@@ -153,3 +153,18 @@ def test_disabled_gap_is_not_backfilled(history):
     assert [part["samples"] for part in result["periods"]] == [1, 1]
     assert result["events"]["token_count"] == 2
     assert result["pauses"] == 1 and result["tokens"] is None
+
+
+def test_monitoring_retains_only_run_counts(history):
+    counts = {}
+
+    def monitor():
+        counts.update(reads=4, quiet=2, notices=1, events={"arrival": 3})
+        return 0
+
+    assert meter.monitored("observation", monitor, metrics=counts) == 0
+    assert meter.monitored("tests", lambda: 1) == 1
+    before = meter.summary()
+    assert before["checkpoints"][0]["metrics"] == counts
+    assert "metrics" not in before["checkpoints"][1]
+    assert meter.summary() == before
