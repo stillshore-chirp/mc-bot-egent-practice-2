@@ -25,7 +25,13 @@ import {
 import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
-import { Garden, canCultivate, hoes, type GardenWork } from "./garden.js";
+import {
+  fieldExit,
+  Garden,
+  canCultivate,
+  hoes,
+  type GardenWork,
+} from "./garden.js";
 import { drySandEdge, sandEdges, soilBanks, supportedLip } from "./yard.js";
 import { canStore, storageSite } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
@@ -3034,11 +3040,30 @@ export class Provisioner {
         c.rain ||
         c.health < 18 ||
         c.food < 16 ||
-        range(c.position, home) > 40 ||
         this.timberTrip ||
         !w.safeApproach
       )
         return;
+      if (range(c.position, home) > 40) {
+        const leg = fieldExit(
+          s,
+          w,
+          c,
+          home,
+          (p) =>
+            unsafe(p) || offLimits(p, zones) || reservedSite(s, c.dimension, p),
+        );
+        if (leg) {
+          const back = move(leg, "畑の副作業を終えて陸路で拠点へ戻る", 1);
+          if (eligible(back))
+            return choose(
+              { ...back, alternativeDimension: c.dimension },
+              "探索の再開準備",
+              "畑から帰宅",
+            );
+        }
+        return;
+      }
       const held = free.dirt ?? 0;
       const target = Math.min(
         12,

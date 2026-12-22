@@ -1,3 +1,5 @@
+import { fieldExit } from "../../src/control/garden.js";
+import { roomSchema as fieldRoom } from "../../src/control/model.js";
 import {
   Prospect,
   closerLeg,
@@ -493,4 +495,41 @@ it("temporarily avoids alternate trunks beyond failed banks without rejecting ne
   expect(blocked(70, 31)).toBe(false);
   expect(blocked(70, 5, "oak_planks")).toBe(false);
   expect(blocked(70, 5, "water", 300002)).toBe(false);
+});
+
+it("returns from a distant field during an exploration pause, respecting unfinished work and disconnected ground", () => {
+  const home = { x: 0, y: 65, z: 0 },
+    position = { x: 44, y: 65, z: 0 },
+    dimension = "overworld";
+  const s = fieldRoom.parse({
+    garden: {
+      anchor: position,
+      plots: [0, 1, 2, 3].map((z) => ({ ...position, z })),
+      dimension,
+    },
+  });
+  const c = {
+    position,
+    dimension,
+    health: 20,
+    food: 18,
+    tick: 4550,
+  } as Context;
+  const w = {
+    block: (p: typeof position) => (p.y < 65 ? "stone" : "air"),
+    safeApproach: () => true,
+  } as unknown as World;
+  const next = () => fieldExit(s, w, c, home, () => false);
+  expect(next()).toBeUndefined();
+  s.experience = initial(dimension, 1);
+  s.experience.side = { since: 1, until: 180001, steps: 9, reason: "探索休止" };
+  expect(next()?.x).toBeLessThanOrEqual(40);
+  s.replant = { dimension, position };
+  expect(next()).toBeUndefined();
+  delete s.replant;
+  w.safeApproach = () => false;
+  expect(next()).toBeUndefined();
+  w.safeApproach = () => true;
+  w.block = (p) => (p.x === 43 ? "water" : p.y < 65 ? "stone" : "air");
+  expect(next()).toBeUndefined();
 });

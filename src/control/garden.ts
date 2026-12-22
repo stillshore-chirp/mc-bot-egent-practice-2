@@ -1,3 +1,4 @@
+import { closerLeg } from "./prospect.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
@@ -258,4 +259,34 @@ export class Garden {
     if (!local) this.check = Date.now() + 60000;
     return;
   }
+}
+
+// A field may be just outside the local survey radius. Return on connected
+// ground without enlarging the search area or counting a survey visit.
+export function fieldExit(
+  s: RoomState,
+  w: World,
+  c: Context,
+  home: Point,
+  reject: (p: Point) => boolean,
+) {
+  const farm = s.garden;
+  if (
+    farm?.dimension !== c.dimension ||
+    s.experience?.side?.reason !== "探索休止" ||
+    distance(farm.anchor, c.position) > 12 ||
+    distance(home, c.position) <= 40 ||
+    home.y - c.position.y >= 8 ||
+    s.replant ||
+    s.seedPlot ||
+    s.smelting ||
+    s.locks.includes("move_to") ||
+    c.rain ||
+    c.health < 18 ||
+    c.food < 16 ||
+    c.tick >= 9500 ||
+    w.thunderstorm?.()
+  )
+    return;
+  return closerLeg(w, c.position, home, reject);
 }
