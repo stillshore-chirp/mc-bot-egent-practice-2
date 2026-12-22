@@ -1,3 +1,4 @@
+import { candidate, inspectRelay, relayStep } from "./relay.js";
 import { account, prepare, remaining, supplies } from "./expedition.js";
 import { cell, type Branch } from "./gallery.js";
 import { address, initial, detect } from "./outcomes.js";
@@ -15,6 +16,7 @@ import {
   type LightWork,
 } from "./lighting.js";
 import {
+  climbBack,
   closerLeg,
   Prospect,
   surfaceRoutes,
@@ -115,6 +117,8 @@ type Action = (
   | GardenWork
   | LightWork
 ) & {
+  relay?: NonNullable<RoomState["relay"]>;
+  relayGuard?: () => boolean;
   trace?: SupplyTrace;
   extension?: Point;
   visitField?: boolean;
@@ -1395,13 +1399,17 @@ export class Provisioner {
           " 本",
       );
     }
-    const provisionMeals = large && planning && kit.meals < 12 && !local;
-    const hold =
+    const field =
+      !!s.garden &&
+      s.garden.dimension === c.dimension &&
+      range(c.position, s.garden.anchor) < 12;
+    const provisionMeals =
       large &&
-      atBase &&
-      !kit.ready &&
-      !this.prospect.returningToBase &&
-      (!exp?.depart || range(c.position, distantBase) < 8);
+      (planning || (field && upkeep && !underground && !this.timberTrip)) &&
+      kit.meals < 12 &&
+      !local;
+    const hold =
+      large && !underground && !kit.ready && !this.prospect.returningToBase;
     if (hold)
       checks.reject(
         "探索",
@@ -1411,6 +1419,49 @@ export class Provisioner {
           String(kit.light) +
           "/24",
       );
+    if (
+      underground &&
+      !this.prospect.returningToBase &&
+      !s.smelting &&
+      !s.replant &&
+      v.self.inventory.length < 34
+    ) {
+      const site = candidate(s, c);
+      if (site) {
+        const reject = (q: Point) =>
+          unsafe(q) || protectedWall(s, c.dimension, q);
+        const safe = () =>
+          inspectRelay(
+            s,
+            w,
+            w.context(),
+            site,
+            (p) => !!climbBack(w, p, distantBase, reject),
+            reject,
+          );
+        if (safe()) {
+          stores.refresh(s, w, c, unsafe);
+          const task = relayStep(
+            w,
+            c,
+            site,
+            free,
+            v.self.equipment.hand?.name,
+            stores.cacheAt(site.chest, c.dimension),
+          );
+          if (eligible(task))
+            return choose(
+              { ...task, relayGuard: safe },
+              "地下中継拠点",
+              "掘進前の設備・備蓄確認",
+            );
+        } else
+          checks.reject(
+            "探索",
+            "地下作業場の退路・照明・設備を確認できず利用を保留",
+          );
+      }
+    }
     const restock =
       exp?.alarm &&
       this.prospect.localWork(now, c.dimension) &&
@@ -2564,6 +2615,30 @@ export class Provisioner {
       const ready = take(food, Math.ceil(12 - kit.meals));
       if (eligible(ready)) return choose(ready, "遠征用の食料を確保");
     }
+    // Prepare one kit on land. Never source a second kit while a valid
+    // placement has already been confirmed at the working site.
+    if (
+      large &&
+      planning &&
+      kit.ready &&
+      !local &&
+      !s.smelting &&
+      !s.replant &&
+      !free.raw_iron &&
+      v.self.inventory.length < 31
+    ) {
+      for (const item of ["crafting_table", "chest"] as const) {
+        if (free[item] || s.relay?.placed.includes(item)) continue;
+        const make = materials(item, 1);
+        if (eligible(make))
+          return choose(make, "地下中継拠点", "持ち込む設備の準備");
+      }
+      if ((free.stick ?? 0) < 8 && !s.relay?.visits) {
+        const sticks = materials("stick", 4);
+        if (eligible(sticks))
+          return choose(sticks, "地下中継拠点", "採掘具用の棒を準備");
+      }
+    }
     const hungry = needs.some((n) => n.items === food);
     if (hungry) {
       checks.add(
@@ -2582,7 +2657,9 @@ export class Provisioner {
       if (growing.length) checks.reject("食料", "栽培依頼を優先");
     }
     if (
-      (hungry || provisionMeals) &&
+      (hungry ||
+        (provisionMeals &&
+          (!field || (free.wheat ?? 0) >= Math.ceil(12 - kit.meals) * 3))) &&
       (total("wheat") >= 3 || total("hay_block"))
     ) {
       const bread = materials("bread", 1);
@@ -2735,6 +2812,19 @@ export class Provisioner {
     }
     // Only after the ordinary tasks have yielded. A stock of one can
     // unblock placement without covering the other layers of a column.
+    if (
+      hold &&
+      upkeep &&
+      !atBase &&
+      distantBase &&
+      !this.timberTrip &&
+      !s.replant &&
+      !unsafe(distantBase) &&
+      w.safeApproach?.(distantBase, "supply")
+    ) {
+      const back = move(distantBase, "遠征前に作業場へ戻り食料・照明を補充", 2);
+      if (eligible(back)) return choose(back, "遠征準備");
+    }
     const replan = (iron: boolean) => {
       const home = s.landmarks?.home ?? s.landmarks?.bed;
       if (
@@ -3691,6 +3781,32 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    if (a.relay) {
+      if (!a.relayGuard?.() || (s.relay && s.relay !== a.relay)) return;
+      const free = { ...before.stock };
+      for (const j of allocate(s, before, w))
+        for (const [k, n] of Object.entries(j.reserved))
+          free[k] = Math.max(0, (free[k] ?? 0) - n);
+      if (op.kind === "place" && !free[op.item]) return;
+      if (op.kind === "craft") {
+        const recipe = w.recipe(op.item, free);
+        if (
+          !recipe ||
+          recipe.missing ||
+          Object.entries(recipe.input).some(([k, n]) => (free[k] ?? 0) < n)
+        )
+          return;
+      }
+      if (op.kind === "dig")
+        confirmDig = () =>
+          !!(
+            current() &&
+            s.mode === "auto" &&
+            a.relayGuard?.() &&
+            w.block(op.position) === a.expectedBlock &&
+            w.visibleFloor?.(offset(op.position))
+          );
+    }
     const verifyBranch = () => {
       const live = w.context(),
         exp = s.experience;
@@ -3818,6 +3934,26 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (a.relay && ok) {
+      const r = a.relay;
+      if (
+        op.kind === "place" &&
+        (op.item === "chest" || op.item === "crafting_table")
+      ) {
+        ok = w.block(r[op.item]) === op.item;
+        if (ok && !r.placed.includes(op.item)) r.placed.push(op.item);
+      } else if (op.kind === "dig")
+        ok = ["air", "cave_air"].includes(w.block(op.position) ?? "");
+      else if (op.kind === "craft")
+        ok = (w.context().stock[op.item] ?? 0) > (before.stock[op.item] ?? 0);
+      if (ok && r.placed.length) {
+        if (r.placed.length === 2 && r.lastVisit !== s.experience?.depart) {
+          r.visits++;
+          r.lastVisit = s.experience?.depart ?? Date.now();
+        }
+        s.relay = r;
+      }
+    }
     if (ok && stem && op.kind === "dig" && w.block(op.position) === "air")
       this.trunk = stem;
     if (ok && w.context().dimension === before.dimension) {
@@ -3831,8 +3967,24 @@ export class Provisioner {
         "storage" in a &&
         a.take?.item === "torch"
       )
-        account(s, "withdrawn", before.stock, after, a.take.count, Date.now());
+        account(
+          s,
+          a.relay ? "returned" : "withdrawn",
+          before.stock,
+          after,
+          a.take.count,
+          Date.now(),
+        );
     }
+    if (ok && a.relay && a.deposit?.item === "torch")
+      account(
+        s,
+        "deposited",
+        before.stock,
+        w.context().stock,
+        a.deposit.count,
+        Date.now(),
+      );
     this.arrival =
       ok && op.kind === "move_to" && "storage" in a && a.take
         ? {

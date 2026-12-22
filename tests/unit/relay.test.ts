@@ -1,0 +1,123 @@
+import { expect, it } from "vitest";
+import { candidate, inspectRelay, relayStep } from "../../src/control/relay.js";
+import { prepare } from "../../src/control/expedition.js";
+import { initial } from "../../src/control/outcomes.js";
+import { roomSchema } from "../../src/control/model.js";
+import { key, type Point } from "../../src/minecraft/survey.js";
+import type { World, Context } from "../../src/control/planning.js";
+function tunnel() {
+  const dimension = "overworld",
+    work = { x: 1, y: 32, z: 0 },
+    origin = { ...work, x: 0 };
+  const c = {
+    dimension,
+    health: 20,
+    food: 20,
+    tick: 1400,
+    position: work,
+    stock: { torch: 26 },
+  } as unknown as Context;
+  const s = roomSchema.parse({ landmarks: { home: { ...work, y: 64 } } });
+  s.experience = initial(dimension, 1);
+  s.experience.depart = 1;
+  s.experience.passage = { origin, dx: 1, dz: 0, at: Date.now() };
+  prepare(s, c, 1);
+  if (!s.expedition) throw Error("missing order");
+  s.expedition.frequent = true;
+  const site = candidate(s, c);
+  if (!site) throw Error("missing relay");
+  const blocks = new Map<string, string>();
+  const w = {
+    context: () => c,
+    visibleFloor: () => true,
+    block: (p: Point) =>
+      blocks.get(key(p)) ??
+      (p.z === 0 && [32, 33].includes(p.y) ? "air" : "stone"),
+    blockLight: () => 10,
+    safeApproach: () => true,
+    recipe: () => ({
+      input: { stick: 2, cobblestone: 3 },
+      count: 1,
+      table: true,
+      missing: 0,
+    }),
+  } as unknown as World;
+  const inspect = (exit = true, unsafe = false) =>
+    inspectRelay(
+      s,
+      w,
+      c,
+      site,
+      () => exit,
+      () => unsafe,
+    );
+  return { s, c, w, site, blocks, inspect };
+}
+it("rejects broken exit, new danger, blocked corridor, liquid, low light and occupied work site", () => {
+  const { site, w, blocks, inspect } = tunnel();
+  expect(inspect()).toBe(true);
+  expect(inspect(false)).toBe(false);
+  expect(inspect(true, true)).toBe(false);
+  for (const [p, name] of [
+    [site.work, "stone"],
+    [site.chest, "chest"],
+    [site.crafting_table, "lava"],
+    [site.entry, "water"],
+  ] as const) {
+    blocks.set(key(p), name);
+    expect(inspect()).toBe(false);
+    blocks.clear();
+  }
+  w.blockLight = () => 1;
+  expect(inspect()).toBe(false);
+  w.blockLight = () => 10;
+  w.safeApproach = () => false;
+  expect(inspect()).toBe(false);
+});
+it("excavates visible side niches, retains path, checks equipment and replenishes from a fresh inventory", () => {
+  const { site, w, s, c, blocks, inspect } = tunnel();
+  const free = {
+    chest: 1,
+    crafting_table: 1,
+    stone_pickaxe: 2,
+    bread: 10,
+    torch: 28,
+    stick: 4,
+    cobblestone: 6,
+  };
+  const next = () => relayStep(w, c, site, free, "stone_pickaxe", undefined);
+  for (const name of ["crafting_table", "chest"] as const) {
+    for (const dy of [1, 0]) {
+      const p = { ...site[name], y: site.work.y + dy };
+      expect(inspect()).toBe(true);
+      expect(next()?.op).toMatchObject({ kind: "dig", position: p });
+      blocks.set(key(p), "air");
+    }
+    expect(next()?.op).toMatchObject({
+      kind: "place",
+      position: site[name],
+      item: name,
+    });
+    blocks.set(key(site[name]), name);
+    site.placed.push(name);
+  }
+  s.relay = site;
+  expect(inspect()).toBe(true);
+  expect(next()?.op?.kind).toBe("open_window");
+  expect(relayStep(w, c, site, free, undefined, {})?.deposit).toEqual({
+    item: "bread",
+    count: 2,
+  });
+  expect(
+    relayStep(w, c, site, { ...free, bread: 6 }, undefined, { bread: 3 }),
+  ).toMatchObject({ take: { item: "bread", count: 2 } });
+  expect(
+    relayStep(w, c, site, { ...free, stone_pickaxe: 1 }, undefined, {})?.op,
+  ).toMatchObject({ kind: "craft", item: "stone_pickaxe" });
+  expect(roomSchema.parse(s).relay?.placed).toEqual([
+    "crafting_table",
+    "chest",
+  ]);
+  blocks.set(key(site.chest), "air");
+  expect(inspect()).toBe(false);
+});

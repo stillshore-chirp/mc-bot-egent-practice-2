@@ -216,6 +216,18 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  relay: z
+    .strictObject({
+      dimension: z.string(),
+      work: position,
+      entry: position,
+      chest: position,
+      crafting_table: position,
+      placed: z.array(z.enum(["chest", "crafting_table"])).max(2),
+      visits: z.int().nonnegative(),
+      lastVisit: z.number().optional(),
+    })
+    .optional(),
   expedition: expedition.optional(),
   experience: experience.optional(),
   extraChests: z

@@ -1379,7 +1379,7 @@ function markedDescent(
 
 // Retrace connected walkable ground out of a deep survey. The home
 // landmark can be a chest, so require progress toward it, not a stand on it.
-function climbBack(
+export function climbBack(
   w: World,
   from: Point,
   home: Point,

@@ -1,3 +1,4 @@
+import { reserve } from "./relay.js";
 import type { Point } from "../minecraft/survey.js";
 import { key } from "../minecraft/survey.js";
 import type { RoomState, Stock } from "./model.js";
@@ -126,6 +127,10 @@ export class Stores {
       : this.locations
           .filter(
             ({ position: p }) =>
+              !(
+                s.relay?.dimension === c.dimension &&
+                key(s.relay.chest) === key(p)
+              ) &&
               (this.blocked.get(key(p)) ?? 0) <= now &&
               !unsafe(p) &&
               !offLimits(p, zones) &&
@@ -156,6 +161,9 @@ export class Stores {
   private read(p: Point) {
     const entry = this.known.get(key(p));
     return entry && entry.expires > Date.now() ? entry.stock : undefined;
+  }
+  cacheAt(p: Point, dimension: string) {
+    return dimension === this.dimension ? this.read(p) : undefined;
   }
   observedEmpty(p: Point, dimension: string) {
     const stock = this.dimension === dimension ? this.read(p) : undefined;
@@ -356,15 +364,21 @@ export class Stores {
         deposit ? capacity(window, item) : (before[item] ?? 0),
       );
       if (deposit) {
+        const relay =
+          "relay" in t &&
+          t.relay === s.relay &&
+          s.relay?.dimension === after.dimension &&
+          key(p) === key(s.relay.chest);
         const ctx = w.context();
         const reserved = allocate(s, ctx, w).reduce(
           (sum, a) => sum + (a.reserved[item] ?? 0),
           0,
         );
         if (
-          !Object.hasOwn(stoneReserve, item) ||
+          (!relay && !Object.hasOwn(stoneReserve, item)) ||
           ctx.dimension !== this.dimension ||
-          (ctx.stock[item] ?? 0) - reserved - count < (stoneReserve[item] ?? 0)
+          (ctx.stock[item] ?? 0) - reserved - count <
+            (relay ? reserve(item, ctx.stock) : (stoneReserve[item] ?? 0))
         )
           return false;
       }
