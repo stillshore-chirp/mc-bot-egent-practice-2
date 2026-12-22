@@ -40,3 +40,19 @@ def test_cache_identity_age_failure_and_gate(tmp_path, monkeypatch):
         with pytest.raises(SystemExit):
             verification.run([])
         assert not record.exists()
+
+
+def test_configured_runtime_must_match_even_with_valid_committed_proof(monkeypatch):
+    from subprocess import CompletedProcess
+    monkeypatch.setenv("COMPANION_SMOKE_SERVER_JAR", "synthetic.jar")
+    monkeypatch.delenv("BEHAVIOR_BASE", raising=False)
+    valid = CompletedProcess([], 0, b'{"required":["full"]}')
+    with patch.object(verification.subprocess, "run", side_effect=[valid, CompletedProcess([], 1)]), \
+            patch.object(verification.subprocess, "call", return_value=0) as call:
+        assert verification.prepare_evidence() == 0
+        assert call.call_args.args[0][-1] == "--integration"
+    monkeypatch.delenv("COMPANION_SMOKE_SERVER_JAR")
+    with patch.object(verification.subprocess, "run", return_value=CompletedProcess([], 1)), \
+            patch.object(verification.subprocess, "call") as call:
+        assert verification.prepare_evidence() == 1
+        call.assert_not_called()

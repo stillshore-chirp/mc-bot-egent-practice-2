@@ -49,13 +49,25 @@ def prepare_evidence():
     """Do not start evidence-dependent tests while a Paper proof is missing."""
     base = os.environ.get("BEHAVIOR_BASE")
     verify = ["node", "--import", "tsx", "scripts/behavior-gate.ts", "verify"]
-    if subprocess.run(verify + ([base] if base else []), capture_output=True).returncode == 0:
-        return 0
+    status = subprocess.run(verify + ([base] if base else []), capture_output=True)
     if not os.environ.get("COMPANION_SMOKE_SERVER_JAR"):
+        if not status.returncode:
+            return 0
         print("Paper evidence pending. Configure the isolated server and run npm run behavior.")
         return 1
-    return subprocess.call([sys.executable, "scripts/behavior_workflow.py"] +
-                           (["--base", base] if base else []))
+    command = [sys.executable, "scripts/behavior_workflow.py"]
+    if base:
+        command += ["--base", base]
+    # A structural match alone cannot attest to the configured Java and JARs
+    # or a later failure. Recheck through the same locked workflow on a miss.
+    if not status.returncode:
+        required = json.loads(status.stdout)["required"]
+        if all(subprocess.run(["node", "--import", "tsx", "scripts/behavior-reuse.ts", scene],
+                              capture_output=True).returncode == 0 for scene in required):
+            return 0
+        if required == ["full"]:
+            command.append("--integration")
+    return subprocess.call(command)
 
 
 def run(args):
