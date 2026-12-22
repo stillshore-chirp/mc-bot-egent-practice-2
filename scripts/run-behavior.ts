@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { readFileSync, appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { z } from "zod";
-import { checksum } from "./behavior-inputs.js";
+import { checksum, environmentKey } from "./behavior-inputs.js";
 import {
   componentHashes,
-  digest,
   git,
   localPath,
   sceneNames,
@@ -12,7 +11,7 @@ import {
   type Scene,
 } from "./behavior-scenes.js";
 import { format } from "prettier";
-import { writeFileSync, renameSync } from "node:fs";
+import { writeFileSync, renameSync, unlinkSync } from "node:fs";
 import {
   fingerprint,
   runResult,
@@ -35,20 +34,7 @@ const meta = {
   started: new Date().toISOString(),
   elapsedMs: 0,
   revision: git("rev-parse", "HEAD"),
-  environment: digest(
-    JSON.stringify([
-      "paper-v1",
-      process.versions.node,
-      ...[
-        "COMPANION_SMOKE_SERVER_JAR",
-        "COMPANION_SMOKE_MOJANG_JAR",
-        "COMPANION_SMOKE_VIAVERSION_JAR",
-        "COMPANION_SMOKE_VIABACKWARDS_JAR",
-      ].map((k) =>
-        process.env[k] ? digest(readFileSync(process.env[k])) : null,
-      ),
-    ]),
-  ),
+  environment: environmentKey(),
   ...componentHashes(),
 };
 const environment = {
@@ -59,6 +45,11 @@ const environment = {
 meta.started = new Date().toISOString();
 const started = performance.now();
 
+// A terminated process must invalidate an earlier success even if its
+// finalizer never runs. A single pending file avoids doubling attempt counts.
+mkdirSync("data/evaluation", { recursive: true });
+const pending = "data/evaluation/paper-" + name + "-" + inputs + ".pending";
+writeFileSync(pending, meta.started);
 const run = spawn(
   process.execPath,
   ["--import", "tsx", "tests/e2e/companion-smoke.ts"],
@@ -126,6 +117,8 @@ try {
   phase = "proof";
   if (scene) verifyLocal(JSON.parse(json), scene, meta.environment);
   else verifyProof(JSON.parse(json), fingerprint());
+  if (meta.environment !== environmentKey() || fingerprint(name) !== inputs)
+    throw Error("Inputs changed");
   phase = "write";
   writeFileSync(destination + ".tmp", json);
   renameSync(destination + ".tmp", destination);
@@ -171,4 +164,5 @@ try {
     }) + "\n",
     { mode: 0o600 },
   );
+  unlinkSync(pending);
 }

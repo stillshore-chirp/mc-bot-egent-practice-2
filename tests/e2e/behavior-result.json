@@ -1,16 +1,23 @@
 {
-  "checksum": "dd5cefa83fe0f36f497d50f085ea9307fbf8ba07a901fa73ec8633dd9187f179",
-  "inputs": "bd0a637ebe8387757a06643e7d00f9d081fa19c0f18aeb36c88454da8ec88c82",
+  "checksum": "e71172b52db6c864c4c80bb6af765d186c6551e0e74f7a9a05702b4e7b33ed14",
+  "inputs": "7019bc2e839a9c39fb4f246cd119fd371f3744bfb66e3bb336ab9da11bf188e9",
   "meta": {
-    "started": "2026-12-22T14:13:49.200Z",
-    "elapsedMs": 881242,
-    "revision": "8250a7af7a5a7f8263b08d34c6618c50c11b724e",
-    "environment": "4ac528729e2d3e2a2d49fc9ed4bd8a3e825bd6b83334904290abdf6f9535e94f",
-    "core": "bb398680d4e76b3d58006971db98815283ffb9e8853b4bfc337f5a39e8c9f165",
-    "sand": "2e4106989560330f65ee8c3fd35688846f74d3bfb60c8d8d977d73c452a59bef",
-    "timber": "a530f1902f56add03f38475a927d1e9476f53e5236db71de4dd40d8c90950060"
+    "started": "2026-12-22T14:33:14.837Z",
+    "elapsedMs": 753885,
+    "revision": "cd163082562d3bf24bb2bc58a95304b6cd8de2b0",
+    "environment": "af1ef126d894e554c9a4ce83dbecd89c3514bfb1361d58591e56971e17b2cea2",
+    "core": "83173e1a4bef43a38a7ef997078db3c1b3a30d94036b3eb19c930c1f15865559",
+    "byScene": {
+      "kiln": "cb6f1ba391ec038c4cd7b64fdf6688925c5debbf85cc82374c0112f8590fc478",
+      "lower": "f64df115fcc4eddd2f30b52b3c2152be1c1b98865c04e12f4d57fd3f273502ed",
+      "rock": "f53f55960ee7df82f28a040b2e40833a36144c2db16731995a01885535a176e8",
+      "timber": "fd97e865c60af428454215cf16ffcd87ee40dfa15dfe8d64b8626361101e786d",
+      "repairs": "a9e320e5c344b7984074aa4ea8a5d0b83ce9899087929e5c73465819470d64fa",
+      "storage": "0019861814633f728519677922d1bcccc053a33bd3aec23e2994d537b8850f99",
+      "escape": "c209455aa3885cd12a2131dc2c387cba411ac3f450ce3e21ccb933b9eb7f21df"
+    }
   },
-  "completed": "2026-12-22T14:28:30.443Z",
+  "completed": "2026-12-22T14:45:48.725Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",
@@ -40,12 +47,12 @@
         "emptyVisits": 2,
         "beforeRestVisits": 1,
         "torchLight": 14,
-        "peakDistance": 48,
+        "peakDistance": 41,
         "found": 8,
         "acquired": 8,
         "crafted": true,
         "worn": 1,
-        "steps": 213
+        "steps": 170
       }
     },
     "cleanup": {

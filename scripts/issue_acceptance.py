@@ -154,7 +154,8 @@ def ancestry(repo, number, board=False):
 def full_input(revision):
     """Reproduce behavior-proof.ts on committed bytes. Never execute the referenced tree."""
     require(re.fullmatch("[0-9a-f]{40}", revision), "版の形式が不正")
-    fixed = {"package-lock.json", "package.json", "tsconfig.json",
+    fixed = {".npmrc", ".nvmrc", "scripts/behavior-reuse.ts", "scripts/behavior_workflow.py",
+             "scripts/behavior_ci.py", "package-lock.json", "package.json", "tsconfig.json",
              "scripts/behavior-proof.ts", "scripts/behavior-inputs.ts", "scripts/behavior-scenes.ts",
              "scripts/behavior-gate.ts", "scripts/run-behavior.ts",
              "scripts/patch-mineflayer-respawn-position-delay.ts"}
@@ -165,7 +166,8 @@ def full_input(revision):
             continue
         meta, path = row.decode().split("\t", 1)
         mode, kind, oid = meta.split()
-        if path in fixed or (re.fullmatch(r"(src|tests/e2e)/.*\.[cm]?[jt]s", path)
+        if path in fixed or (re.fullmatch(r"(src|tests/e2e|config)/.*\.(?:[cm]?[jt]s|json|yaml|yml|toml)", path)
+                             and not re.fullmatch(r"tests/e2e/behavior-[a-z]+\.json", path)
                              and not path.startswith("src/dashboard/")):
             require(mode in ("100644", "100755") and kind == "blob", "試験入力が通常ファイルではありません")
             files[path] = oid
@@ -294,6 +296,16 @@ def main():
         log = subprocess.run(["git", "log", "--format=%B", revs], capture_output=True)
         require(log.returncode == 0, "コミット取得失敗")
         check_pr([pr["title"], pr["body"] or "", log.stdout.decode(errors="replace")])
+        # An edit cannot remove the issue obligations of a scoped Paper run.
+        # Compare committed bytes without installing or executing Node code.
+        if data.get("action") == "edited" and "base" not in data.get("changes", {}):
+            revision = subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+            anchor = json.loads(Path("tests/e2e/behavior-result.json").read_text())
+            if anchor["inputs"] != full_input(revision):
+                refs = re.findall(r"\bRefs\s+#([0-9]+)", pr["title"]+"\n"+(pr["body"] or ""), re.I)
+                require(refs, "局所試験には課題の参照が必要です")
+                for number in set(refs):
+                    verify_remote(repo, int(number), False)
 
 
 if __name__ == "__main__":

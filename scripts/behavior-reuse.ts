@@ -1,8 +1,8 @@
+import { environmentKey } from "./behavior-inputs.js";
 // Reuse only a verified local result from the same Paper configuration.
 // The CI gate independently verifies its inputs against the full baseline.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
-  digest,
   localPath,
   sceneNames,
   verifyLocal,
@@ -13,30 +13,7 @@ import { z } from "zod";
 const scene = process.argv[2] as Scene | "full";
 try {
   if (scene !== "full" && !sceneNames.includes(scene)) throw Error();
-  if (process.argv[3] === "ci") {
-    if (scene === "full") throw Error();
-    const anchor = proof.parse(JSON.parse(readFileSync(reportPath, "utf8")));
-    verifyLocal(
-      JSON.parse(readFileSync(localPath(scene), "utf8")),
-      scene,
-      anchor.meta.environment,
-    );
-    process.exit(0);
-  }
-  const env = digest(
-    JSON.stringify([
-      "paper-v1",
-      process.versions.node,
-      ...[
-        "COMPANION_SMOKE_SERVER_JAR",
-        "COMPANION_SMOKE_MOJANG_JAR",
-        "COMPANION_SMOKE_VIAVERSION_JAR",
-        "COMPANION_SMOKE_VIABACKWARDS_JAR",
-      ].map((k) =>
-        process.env[k] ? digest(readFileSync(process.env[k])) : null,
-      ),
-    ]),
-  );
+  const env = environmentKey();
   const doc =
     scene === "full"
       ? proof.parse(JSON.parse(readFileSync(reportPath, "utf8")))
@@ -48,6 +25,7 @@ try {
   if (Date.now() - Date.parse(doc.completed) > 7 * 86400000) throw Error();
   const inputs = fingerprint(scene);
   if (
+    existsSync("data/evaluation/paper-" + scene + "-" + inputs + ".pending") ||
     doc.inputs !== inputs ||
     doc.meta.environment !== env ||
     Date.parse(doc.completed) > Date.now()

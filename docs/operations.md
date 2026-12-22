@@ -2,8 +2,7 @@
 
 ## 設定と起動
 
-Node.jsは安定版の22.24.0以上（22.x）、24.24.0以上（24.x）、26.15.0以上
-（26.x）を使います。既定の選択は `.nvmrc` の24.24.0です。nvmを使う場合は
+Node.js は安定版の24系（24.24.0以上）を使います。既定の選択は `.nvmrc` の24.24.0です。nvmを使う場合は
 `nvm install && nvm use` を実行し、`node --version` で対応versionを確認してから
 `npm ci` を行います。`.npmrc` のengine-strictがinstall時に非対応versionを拒否し、
 起動時guardがBot起動時にも非対応versionを拒否します。
@@ -29,8 +28,6 @@ npm start
 許可・拒否の指定がない依存先のインストールスクリプトを検出すると停止します。
 更新時は対象の版とスクリプトを確認し、必要なものだけを版指定で許可してください。
 
-Node.js 22付属のnpm 10ではこの制約が効きません。上記の `npm ci` の代わりに
-`npm ci --ignore-scripts && npm run postinstall` を実行します。最後のコマンドは
 プロジェクト側でMineflayerの版とソースを照合し、リスポーン時の補正処理を適用します。
 
 ### 認証ライブラリの更新時

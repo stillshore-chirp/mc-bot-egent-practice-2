@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import ts from "typescript";
 import { z } from "zod";
-const yard = "src/control/yard.ts";
+
 export const hash = z.string().regex(/^[0-9a-f]{64}$/u);
 export const metadata = z.strictObject({
   started: z.iso.datetime(),
@@ -9,29 +12,69 @@ export const metadata = z.strictObject({
   environment: hash,
   revision: z.string().regex(/^[0-9a-f]{40}$/u),
   core: hash,
-  sand: hash,
-  timber: hash,
+  byScene: z.record(z.string(), hash),
 });
-export function sandBoundary(source: string) {
-  const tree = ts.createSourceFile(yard, source, ts.ScriptTarget.Latest, true);
-  const names = ["drySandEdge", "sandEdges"];
-  const pair = tree.statements.slice(-2);
-  const valid = pair.every(
-    (n, i) =>
-      ts.isFunctionDeclaration(n) && n.name?.text === names[i] && n.body,
-  );
-  if (!valid || /\b(import|require|eval)\s*\(/u.test(source)) return source;
-  let out = source;
-  for (const n of pair.reverse())
-    if (ts.isFunctionDeclaration(n) && n.body)
-      out = out.slice(0, n.body.pos) + "{}" + out.slice(n.body.end);
-  const cut = pair[1]?.pos ?? 0;
-  return (
-    out.slice(0, cut) +
-    out.slice(cut).replaceAll("  onVisible?: () => void,\n", "")
-  );
-}
+// Only the bodies of independently replayable operations may be projected
+// out. Signatures, imports, callers, shared setup and the continuous tail
+// stay in every fingerprint. List all consumers, including competing scenes.
+export const boundaries: Record<string, Record<string, string[]>> = {
+  "src/control/yard.ts": {
+    drySandEdge: ["kiln"],
+    sandEdges: ["kiln"],
+    soilBanks: ["lower", "repairs", "kiln"],
+    yardDamage: ["lower", "repairs", "kiln"],
+  },
+  "src/control/storehouse.ts": { storageSite: ["storage"] },
+  "src/control/prospect.ts": {
+    rockBench: ["rock"],
+    markedDescent: ["rock"],
+    litGallery: ["rock"],
+  },
+  "src/minecraft/timber.ts": {
+    naturalTrunk: ["timber", "kiln"],
+    directDryGoal: ["timber", "kiln"],
+    sightline: ["timber", "kiln"],
+  },
+  "tests/e2e/storage-diagnostic.ts": { storageStage: ["storage"] },
+  "tests/e2e/timber-trial.ts": {
+    timberTrial: ["timber"],
+    harvest: ["timber"],
+    edgeTrial: ["timber"],
+    pickupAtEdge: ["timber"],
+  },
+  "tests/e2e/ordeal.ts": {
+    kilnTrial: ["kiln"],
+    lowerTrial: ["lower"],
+    rockTrial: ["rock"],
+    galleryTrial: ["rock"],
+    longStairTrial: ["rock"],
+    restedDescent: ["rock"],
+    coverTrial: ["rock"],
+    rainyTrial: ["repairs"],
+    hollowTrial: ["repairs"],
+    storageTrial: ["storage"],
+    chaseTrial: ["escape"],
+  },
+};
 
+export function project(file: string, source: string, scope: string) {
+  const rules = boundaries[file];
+  if (
+    !rules ||
+    scope === "full" ||
+    /\b(import|require|eval)\s*\(/u.test(source)
+  )
+    return source;
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  let out = source;
+  for (const node of [...tree.statements].reverse()) {
+    if (!ts.isFunctionDeclaration(node) || !node.name || !node.body) continue;
+    const consumers = rules[node.name.text];
+    if (Array.isArray(consumers) && !consumers.includes(scope))
+      out = out.slice(0, node.body.pos) + "{}" + out.slice(node.body.end);
+  }
+  return out;
+}
 export function checksum(value: unknown) {
   // JSON objects are unordered. Retain array order and every scalar.
   const canonical = JSON.stringify(value, (_key, v: unknown): unknown =>
@@ -55,4 +98,39 @@ export function intact(doc: {
     time <= Date.now() + 60000 &&
     Math.abs(time - Date.parse(doc.meta.started) - doc.meta.elapsedMs) < 2000
   );
+}
+
+// Bind local reuse to the actual runtime and artifacts, not their paths.
+export function environmentKey() {
+  const java = process.env.JAVA_HOME
+    ? join(process.env.JAVA_HOME, "bin", "java")
+    : "java";
+  const runtime = execFileSync(
+    java,
+    ["-Djava.awt.headless=true", "--version"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  );
+  if (
+    !/^eula=true\s*$/mu.test(
+      readFileSync(process.env.COMPANION_SMOKE_EULA_FILE ?? "", "utf8"),
+    ) ||
+    !process.env.COMPANION_SMOKE_SERVER_JAR
+  )
+    throw Error("Missing setup");
+  return checksum([
+    "paper-v2",
+    process.versions.node,
+    process.platform,
+    process.arch,
+    runtime,
+    ...["FIELDWORK", "BIRCH", "RESTART", "RECORD", "TIMBER_CAPTURE"].map(
+      (k) => process.env["COMPANION_SMOKE_" + k] ?? null,
+    ),
+    ...["SERVER", "MOJANG", "VIAVERSION", "VIABACKWARDS"].map((k) => {
+      const path = process.env["COMPANION_SMOKE_" + k + "_JAR"];
+      return path
+        ? createHash("sha256").update(readFileSync(path)).digest("hex")
+        : null;
+    }),
+  ]);
 }

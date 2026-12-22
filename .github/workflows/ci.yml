@@ -1,14 +1,15 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened]
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-product-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -23,6 +24,8 @@ jobs:
     outputs:
       classification_ok: ${{ steps.classify.outputs.classification_ok }}
       product: ${{ steps.classify.outputs.product }}
+      code: ${{ steps.classify.outputs.code }}
+      distribution: ${{ steps.classify.outputs.distribution }}
       governance: ${{ steps.classify.outputs.governance }}
       workflow_contract: ${{ steps.classify.outputs.workflow_contract }}
     steps:
@@ -49,11 +52,10 @@ jobs:
       - name: Classify verification inputs
         id: classify
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
             python3 scripts/classify_verification_inputs.py \
               --base "$BASE_SHA" --head "$HEAD_SHA" --github-output
           else
@@ -61,15 +63,11 @@ jobs:
           fi
 
   product:
-    name: Product quality (Node ${{ matrix.node-version }})
+    name: Product quality (Node 24)
     needs: verification_scope
     if: needs.verification_scope.outputs.product == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [22.x, 24.x, 26.x]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,39 +78,28 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24.x
           check-latest: true
           cache: npm
 
       - name: Audit moderate and higher vulnerabilities
-        if: matrix.node-version == '24.x'
         run: npm run audit:moderate
 
       - name: Install dependencies
-        if: matrix.node-version != '22.x'
         run: npm ci
 
-      # npm 10 bundled with Node 22 does not enforce allowScripts.
-      - name: Install without dependency scripts on Node 22
-        if: matrix.node-version == '22.x'
-        run: |
-          npm ci --ignore-scripts
-          npm run postinstall
-
       - name: Check formatting
-        if: matrix.node-version == '24.x'
         run: npm run format:check
 
       - name: Lint
-        if: matrix.node-version == '24.x'
+        if: needs.verification_scope.outputs.code == 'true'
         run: npm run lint
 
       - name: Type-check
-        if: matrix.node-version == '24.x'
+        if: needs.verification_scope.outputs.code == 'true'
         run: npm run typecheck
 
       - name: Verify research records offline
-        if: matrix.node-version == '24.x'
         run: |
           npm run eval:validate
           npm run eval:reports:check
@@ -124,15 +111,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/behavior_ci.py
       - name: Test
+        if: needs.verification_scope.outputs.code == 'true'
         env:
           BEHAVIOR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: npm test
+        run: npm test -- --acceptance
 
       - name: Build
+        if: needs.verification_scope.outputs.distribution == 'true'
         run: npm run build
 
       - name: Compare distribution with compiler output and inspect package
-        if: matrix.node-version == '24.x'
+        if: needs.verification_scope.outputs.distribution == 'true'
         run: npm run check:assets:dist
 
   governance:
@@ -169,14 +158,12 @@ jobs:
         run: |
           python scripts/validate_governance.py
           python scripts/verify_task_skills.py
-          python -m pytest -q \
-            tests/governance/test_behavior_history.py \
-            tests/governance/test_task_state.py \
-            tests/governance/test_movement_monitor.py \
-            tests/governance/test_repair_monitor.py \
-            tests/governance/test_approach_monitor.py \
-            tests/governance/test_prospect_monitor.py \
-            tests/governance/test_validate_governance.py
+          python -m pytest -q tests/governance \
+            --ignore=tests/governance/test_assets.py \
+            --ignore=tests/governance/test_issue_acceptance.py \
+            --ignore=tests/governance/test_evaluation_import.py \
+            --ignore=tests/governance/test_verification_inputs.py \
+            --ignore=tests/governance/test_workflow_contract.py
 
   workflow_contract:
     name: Workflow contract
