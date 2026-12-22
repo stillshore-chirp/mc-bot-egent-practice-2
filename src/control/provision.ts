@@ -309,6 +309,9 @@ export class Provisioner {
   private retryRest = 0;
   private beds = new Map<string, number>();
   private failures = new Map<string, number>();
+  // Evidence only. Keep a miss past the retry deadline while the drop
+  // remains in view, without persisting an entity ID or extending the ban.
+  private missedPickups = new Set<number>();
   private previous = "";
   private repeats = 0;
   private steps = 0;
@@ -330,7 +333,17 @@ export class Provisioner {
     const checks = new DecisionChecks();
     const e = (s.experience ??= initial(c.dimension, now));
     if (c.dimension !== e.dimension) s.experience = initial(c.dimension, now);
-    if (stage === "selection") prepare(s, c, now);
+    if (stage === "selection") {
+      prepare(s, c, now);
+      for (const id of this.missedPickups) {
+        if (
+          !v.perception.nearbyDroppedItems?.entities.some(
+            (d) => d.id === id && d.position.dimension === c.dimension,
+          )
+        )
+          this.missedPickups.delete(id);
+      }
+    }
     const evaluate = (): Action | undefined =>
       this.evaluate(
         s,
@@ -3306,7 +3319,29 @@ export class Provisioner {
       }
       const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
       const raw = rawTypes.find((n) => total(n) > 0);
-      const rawDrop = drop(rawTypes);
+      // A failed pickup can become eligible again several landings later.
+      // Only ore in hand (not stock at home) makes this a delivery trip.
+      const delivering =
+        this.prospect.returningToBase &&
+        rawTypes.some((n) => (free[n] ?? 0) > 0);
+      if (delivering) {
+        for (const d of v.perception.nearbyDroppedItems?.entities ?? []) {
+          if (
+            d.droppedItem &&
+            rawTypes.includes(d.droppedItem.name) &&
+            d.distance <= 24 &&
+            d.position.dimension === c.dimension &&
+            d.position.y < c.position.y - 1.5
+          )
+            checks.reject(
+              "製錬の帰路",
+              this.missedPickups.has(d.id)
+                ? "階下の原料・拾得失敗後の逆行を回避"
+                : "階下の原料・携行分の持ち帰りを優先",
+            );
+        }
+      }
+      const rawDrop = drop(rawTypes, delivering);
       if (eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       if (exp?.alarm && exp.result === "新しい岩面" && !local) {
         const pickUp = drop(Object.keys(stoneReserve), true);
@@ -4536,6 +4571,7 @@ export class Provisioner {
           dimension: before.dimension,
           until: Date.now() + 60000,
         });
+      if (op.kind === "collect_item") this.missedPickups.add(op.entityId);
       this.failures.set(JSON.stringify(op), Date.now() + 60000);
       this.after = Date.now() + 500;
     }

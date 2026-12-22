@@ -2776,6 +2776,133 @@ it.each([
   },
 );
 
+it("keeps carried ore on the way to the furnace after a failed pickup expires", async () => {
+  const { store, world, agent } = setup();
+  const clock = vi.spyOn(Date, "now");
+  const start = Date.now();
+  const stock = {
+    bread: 4,
+    torch: 8,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    stone_axe: 1,
+    stick: 6,
+    oak_planks: 4,
+    raw_iron: 2,
+    shield: 1,
+  };
+  let position = { ...origin, x: 12, y: origin.y - 10 };
+  let safe = true;
+  let health = 20;
+  const protectedDrop = { ...origin, x: 4 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { ...origin, x: 16 } },
+      zones: [
+        {
+          id: 1,
+          dimension: "overworld",
+          kind: "protect",
+          a: protectedDrop,
+          b: protectedDrop,
+        },
+      ],
+    }),
+  );
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock, position, health }),
+      ironSites: () => [target],
+      block: (p) => (key(p) === key(target) ? "furnace" : "air"),
+      safeApproach: (p) => key(p) === key(target) || safe,
+    },
+    agent,
+  );
+  const below = { ...position, x: 13 };
+  const next = (...points: Point[]) =>
+    room.provision(
+      {
+        ...view,
+        self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+        perception: {
+          ...view.perception,
+          entities: [],
+          blocks: [],
+          nearbyDroppedItems: {
+            entities: points.map((p) => ({
+              id: p === below ? 17 : 18,
+              position: { ...p, dimension: "overworld" },
+              distance: Math.hypot(p.x - position.x, p.y - position.y),
+              droppedItem: { name: "raw_iron", count: 1 },
+            })),
+          },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  try {
+    const missed = next(below);
+    expect(missed?.op).toEqual({ kind: "collect_item", entityId: 17 });
+    if (!missed) throw Error();
+    await room.supply(
+      missed,
+      async () => null,
+      () => true,
+    );
+    clock.mockReturnValue(start + 10000);
+    expect(next(below)?.op?.kind).not.toBe("collect_item");
+    await room.supply(
+      {
+        survey: origin,
+        via: true,
+        returning: true,
+        phase: "製錬の帰路",
+        op: { kind: "move_to", position: origin, range: 1.5 },
+      },
+      async () => {
+        position = origin;
+        return view;
+      },
+      () => true,
+    );
+    clock.mockReturnValue(start + 73000);
+    expect(next(below)?.op?.kind).toBe("open_window");
+    expect(room.decisions[0]?.checks).toContainEqual(
+      expect.objectContaining({
+        detail: "階下の原料・拾得失敗後の逆行を回避",
+        blocked: true,
+      }),
+    );
+    const near = { ...origin, x: 3 };
+    expect(next(below, near)?.op).toEqual({
+      kind: "collect_item",
+      entityId: 18,
+    });
+    safe = false;
+    expect(next(near)?.op?.kind).not.toBe("collect_item");
+    safe = true;
+    expect(next(protectedDrop)?.op?.kind).toBe("open_window");
+    health = 9;
+    expect(next(near)?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 16.5 },
+    });
+    health = 20;
+    // Once out of sight the old miss is no longer evidence. The return
+    // itself still rules out descending to a newly observed item.
+    expect(next(below)?.op?.kind).toBe("open_window");
+    expect(room.decisions[0]?.checks).toContainEqual(
+      expect.objectContaining({ detail: "階下の原料・携行分の持ち帰りを優先" }),
+    );
+    stock.raw_iron = 0;
+    expect(next(below)?.op).toEqual({ kind: "collect_item", entityId: 17 });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it.each([11100, 14000])(
   "stops rotating distant beds after two failed routes from a repaired hollow at tick %i",
   async (tick) => {
