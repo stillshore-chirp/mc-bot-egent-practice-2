@@ -1290,6 +1290,20 @@ export class Provisioner {
     }
     const local = Number.isFinite(wait);
     const exp = s.experience;
+    const underground =
+      !!distantBase &&
+      distantBase.y - c.position.y >= 8 &&
+      (this.prospect.undergroundWork ||
+        (!!exp?.depart && exp.dimension === c.dimension));
+    if (underground) {
+      // Do not abandon a lit corridor for surface fuel. The branch itself
+      // enforces the four-torch reserve and a confirmed escape route.
+      const i = needs.findIndex((n) => n.items[0] === "torch");
+      if (i >= 0) {
+        needs.splice(i, 1);
+        checks.add("照明", "地下では退路の予備を維持し、木炭の補充は帰宅後");
+      }
+    }
     const restock =
       exp?.alarm &&
       this.prospect.localWork(now, c.dimension) &&
@@ -1961,7 +1975,7 @@ export class Provisioner {
     let timber: Action | undefined;
     let searched = false;
     const tree = (spare = false) => {
-      if (weakened || this.timberTrip?.returning) return;
+      if (weakened || underground || this.timberTrip?.returning) return;
       if (searched) return timber;
       searched = true;
       const home = overworld
@@ -2951,6 +2965,7 @@ export class Provisioner {
         const branch =
           pick &&
           exp &&
+          (free.torch ?? 0) > 4 &&
           this.prospect.branchStep(
             w,
             c,

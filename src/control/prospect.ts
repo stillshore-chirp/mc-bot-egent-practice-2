@@ -629,6 +629,9 @@ export class Prospect {
   private wallStop: Point | undefined;
   private branch: Branch | undefined;
   private cuts = 0;
+  get undergroundWork() {
+    return !!this.wallStop || !!this.branch;
+  }
   branchStep(
     w: World,
     c: Context,
