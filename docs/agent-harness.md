@@ -33,3 +33,19 @@ Minecraft runtimeを使う検証では、owner、PID、process group、port、re
 root AGENTS.mdは180行・16KiB、nested AGENTS.mdは100行・8KiB、adapterは30行・4KiB、canonical Skillは180行・16KiB、rootと有効なnested ruleの合計は24KiBを上限とします。source-sizeはestimateで、実際のtoken telemetryではありません。
 
 形式、参照、frontmatter、Skill identity、task-state、budgetは[validate_governance.py](../scripts/validate_governance.py)で検査します。static検査は製品runtimeや外部サービスの状態を判定しません。
+
+## 差分から正本を確認する
+
+環境と作業ツリーの指示を先に読み、作業の種類に応じて必要な正本に進みます。開発計測中の `npm run dev:resume` は、基点からの差分と未追跡ファイルを調べ、リポジトリの入口から直接参照する文書の候補を `rules` に示します。変更なし、未分類のファイル、入口の変更では範囲を広げます。案内できない場合は `mandatory-instructions` を再確認対象とします。
+
+```mermaid
+flowchart TD
+  A[環境と作業ツリーの指示] --> B[入口の条件・正本・参照先を照合]
+  B -->|欠落・重複・競合| C[原文と適用条件を確認]
+  B -->|一致| D[変更と作業内容から候補を追加]
+  D --> E[下位の指示と作業固有の手順も確認]
+```
+
+`python3 scripts/evaluation_rules.py --base "$(git rev-parse origin/main)"` は既存の静的検査も実行します。過去の差分は40桁のコミットを `--base` と `--head` で指定します。正本と分類器には現在の作業ツリーを使用します。実環境の調査は `--activity live`、発言内容の確認は `--activity conversation` など、差分に表れない作業も指定します。複数の指定が可能です。
+
+`changed` は変更に含まれる正本です。`bytes` と `all_bytes` は候補と入口の直接参照先全体のUTF-8バイト数で、入口自身を含みます。実際に確認した量、環境指示の量、トークン数は別に扱います。候補の表示は規則の適用や承認を意味しません。指示の意味の競合、下位の指示、参照先からさらに必要となる手順は個別に確認します。

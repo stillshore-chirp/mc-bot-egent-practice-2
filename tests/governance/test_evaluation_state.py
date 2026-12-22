@@ -82,7 +82,9 @@ def test_expiry_closure_and_runtime(repo, monkeypatch, tmp_path):
     state.RUNTIME.write_text(json.dumps(dict(revision="a"*40, observed=now-1, verified=True)))
     result = state.update(full=True)
     assert result["runtime"]["revision"] != result["document"]["snapshot"]["head"]
-    assert result["recheck"] == []
+    # This isolated repository lacks the required project instructions.
+    assert result["recheck"] == ["mandatory-instructions"]
+    assert "rules" not in result
     file = tmp_path/"state.json"
     file.write_text(json.dumps(result["document"]))
     validator.validate_task_state(file, tmp_path)

@@ -253,6 +253,14 @@ def update(*, automatic=False, offline=False, note=None, full=False):
                   dirty=len(state["git"]["dirty"]), remaining=len(info["remaining"]),
                   tests=state["tests"], runtime=state["runtime"], compactions=compactions,
                   failures=len(records["failures"]), notes=sorted(notes))
+    try:
+        if __package__:
+            from .evaluation_rules import changes as rule_inputs, guide
+        else:
+            from evaluation_rules import changes as rule_inputs, guide
+        result["rules"] = guide(Path.cwd(), rule_inputs(state["git"]["base"]))
+    except Exception:
+        check.append("mandatory-instructions")
     if changed:
         result.update(tracked=paths[:20], otherChanges=len(changed)-len(paths[:20]))
     if full:
