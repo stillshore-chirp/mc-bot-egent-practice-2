@@ -178,7 +178,7 @@ def switch(issue):
             db.execute("UPDATE cursor SET issue=?", (issue,))
 
 
-def checkpoint(operation, issue=None, finish=None):
+def checkpoint(operation, issue=None, finish=None, metrics=None):
     folder = directory()
     with closing(connect(folder)) as db, db, source().open("rb") as stream:
         db.execute("BEGIN IMMEDIATE")
@@ -196,9 +196,12 @@ def checkpoint(operation, issue=None, finish=None):
                                 WHERE id=? AND finished IS NULL""", (clock(), outcome, pos, key))
         if changed.rowcount != 1:
             raise ValueError
+        if metrics is not None:
+            db.execute("CREATE TABLE IF NOT EXISTS measurements(id INTEGER PRIMARY KEY, counts TEXT)")
+            db.execute("INSERT INTO measurements VALUES (?,?)", (key, json.dumps(metrics)))
 
 
-def monitored(operation, action, issue=None):
+def monitored(operation, action, issue=None, *, metrics=None):
     """A failed measurement cannot change a gate result or replay an action."""
     try:
         active = (not os.getenv("CI") and os.getenv("CODEX_THREAD_ID")
@@ -223,7 +226,7 @@ def monitored(operation, action, issue=None):
         raise
     finally:
         try:
-            checkpoint(operation, finish=(key, outcome))
+            checkpoint(operation, finish=(key, outcome), metrics=metrics)
         except Exception:
             print("Development measurement incomplete.", file=sys.stderr)
 
@@ -256,10 +259,14 @@ def summary(retention=None):
         invalid = "missing" in counters or any(
             a[0] > b[0] or any(a[1][k] > b[1][k] for k in TOKENS)
             for a, b in zip(samples, samples[1:]))
+        measured = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='measurements'").fetchone():
+            measured = {i: json.loads(v) for i, v in db.execute("SELECT id,counts FROM measurements")}
         checkpoints = [dict(issue=issue, operation=op, revision=rev, started=start,
-                            finished=end, outcome=result or "incomplete")
-                       for issue, op, rev, start, end, result in db.execute(
-                           "SELECT issue,operation,revision,started,finished,outcome FROM checkpoints ORDER BY id")]
+                            finished=end, outcome=result or "incomplete",
+                            **({"metrics": measured[key]} if key in measured else {}))
+                       for key, issue, op, rev, start, end, result in db.execute(
+                           "SELECT id,issue,operation,revision,started,finished,outcome FROM checkpoints ORDER BY id")]
         parts = [dict(issue=issue, samples=len(batch), cumulative_delta=None if invalid else usage_delta(batch),
                       api=price(records, retention))
                  for (_, issue), batch, records in zip(periods, groups, receipts)]

@@ -228,7 +228,25 @@ def main():
     parser.add_argument("--min-misses", type=int, default=2)
     parser.add_argument("--watch", type=int, default=0, help="seconds between reads (>=10)")
     parser.add_argument("--until", help="exclusive end time, ISO 8601 with timezone")
+    parser.add_argument("--events", action="store_true", help="watch decision outcomes and signal gaps")
+    parser.add_argument("--target", help="operation to count in event mode")
+    parser.add_argument("--duration", type=int, help="end event watch after this many seconds")
     args = parser.parse_args()
+    if args.events:
+        if (not 10 <= args.watch <= 60 or args.until or
+                (args.duration is not None and args.duration < 1)):
+            parser.error("event watch requires --watch 10..60 and a positive optional duration")
+        if __package__:
+            from .evaluation_observer import watch
+        else:
+            from evaluation_observer import watch
+        try:
+            return watch(args.db, args.target, args.watch, args.duration)
+        except KeyboardInterrupt:
+            pass
+        return 0
+    if args.duration is not None or args.target:
+        parser.error("target and duration require event mode")
     if (not 1 <= args.minutes <= 10080 or args.min_misses < 1 or
             (args.watch and (args.watch < 10 or args.until))):
         parser.error("invalid window, threshold or watch options")
