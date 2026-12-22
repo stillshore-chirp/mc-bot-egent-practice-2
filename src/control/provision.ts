@@ -14,7 +14,7 @@ import {
   remaining,
   supplies,
 } from "./expedition.js";
-import { cell, retrace, type Branch } from "./gallery.js";
+import { cell, recordPassageWalk, retrace, type Branch } from "./gallery.js";
 import {
   address,
   initial,
@@ -4594,6 +4594,15 @@ export class Provisioner {
     }
     if (a.branch && s.experience && ok && op.kind === "dig") {
       s.experience.passage = { ...a.branch, at: Date.now() };
+    }
+    if (a.branch && s.experience && ok && op.kind === "move_to") {
+      ok = recordPassageWalk(
+        s.experience,
+        a.branch,
+        before,
+        w.context(),
+        op.position,
+      );
     }
     if (a.branch) this.prospect.rememberBranch(a.branch, ok, op.kind === "dig");
     if (!ok) {

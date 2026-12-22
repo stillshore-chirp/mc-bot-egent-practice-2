@@ -15,7 +15,11 @@ import {
   rememberBank,
   beyondBank,
 } from "../../src/control/outcomes.js";
-import { retrace, segment } from "../../src/control/gallery.js";
+import {
+  recordPassageWalk,
+  retrace,
+  segment,
+} from "../../src/control/gallery.js";
 import type { Context, World } from "../../src/control/planning.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { Provisioner } from "../../src/control/provision.js";
@@ -479,6 +483,50 @@ it("rechecks the entire mined corridor after reconnect and separates the landing
   w.safeApproach = () => true;
   saved.depart = 30;
   expect(check()).toBeUndefined();
+});
+
+it("returns through a revisited passage after five walks and no dig, even after reconnect", () => {
+  const e = initial("overworld", 1);
+  e.depart = 100;
+  const old = { origin: { x: 19, y: 22, z: 6 }, dx: 0, dz: -1, at: 55 };
+  e.passage = old;
+  const context = (z: number) =>
+    ({
+      dimension: e.dimension,
+      position: { x: 0, y: 42, z },
+      tick: 5964,
+    }) as Context;
+  const route = { origin: context(0).position, dx: 0, dz: -1 };
+  const w = {
+    block: (p: typeof route.origin) => (p.y === 41 ? "stone" : "air"),
+    safeApproach: () => true,
+    blockLight: () => 8,
+  } as unknown as World;
+  expect(retrace(w, context(-5), e, () => false)).toBeUndefined();
+  for (const after of [
+    context(0),
+    context(-2),
+    { ...context(-1), dimension: "the_nether" as const },
+  ]) {
+    expect(
+      recordPassageWalk(e, route, context(0), after, context(-1).position),
+    ).toBe(false);
+    expect(e.passage).toEqual(old);
+  }
+  for (let z = 0; z > -5; z--)
+    expect(
+      recordPassageWalk(
+        e,
+        route,
+        context(z),
+        context(z - 1),
+        context(z - 1).position,
+      ),
+    ).toBe(true);
+  const saved = experience.parse(e);
+  expect(retrace(w, context(-5), saved, () => false)).toEqual(route.origin);
+  expect(retrace(w, context(-5), saved, (p) => p.z === -3)).toBeUndefined();
+  expect(saved.probes).toBe(0);
 });
 
 it("temporarily avoids alternate trunks beyond failed banks without rejecting near-side logs or bridges", () => {

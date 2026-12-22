@@ -123,6 +123,39 @@ export function segment(
   return { kind: "dig" as const, p, rock: block(p), branch };
 }
 
+// Re-entering a dug passage can involve no digging at all. Replace the
+// old return anchor only on a confirmed one-cell advance on this axis.
+export function recordPassageWalk(
+  e: Experience,
+  branch: Branch,
+  before: Context,
+  after: Context,
+  target: Point,
+) {
+  const { origin, dx, dz } = branch;
+  const from = cell(before.position);
+  const to = cell(after.position);
+  const n = (to.x - origin.x) * dx + (to.z - origin.z) * dz;
+  if (
+    !e.depart ||
+    e.dimension !== before.dimension ||
+    e.dimension !== after.dimension ||
+    Math.abs(dx) + Math.abs(dz) !== 1 ||
+    n < 1 ||
+    n > 9 ||
+    to.y !== origin.y ||
+    from.y !== origin.y ||
+    to.x !== origin.x + n * dx ||
+    to.z !== origin.z + n * dz ||
+    to.x !== from.x + dx ||
+    to.z !== from.z + dz ||
+    address("walk", to) !== address("walk", target)
+  )
+    return false;
+  e.passage = { ...branch, at: Date.now() };
+  return true;
+}
+
 // Ascending is a second leg. A horizontal tunnel may use up the entire
 // stair search budget even if the same stairs are reachable from its mouth.
 export function retrace(

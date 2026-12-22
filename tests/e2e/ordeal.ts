@@ -1,5 +1,10 @@
 import { initial, detect } from "../../src/control/outcomes.js";
-import { cell, segment } from "../../src/control/gallery.js";
+import {
+  cell,
+  recordPassageWalk,
+  retrace,
+  segment,
+} from "../../src/control/gallery.js";
 import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
@@ -1267,6 +1272,60 @@ async function galleryTrial(
           "execute positioned 36.5 83 -17.5 if entity @a[name=" +
             bot +
             ",distance=..2] if block 34 81 -18 iron_ore if block 34 82 -18 stone run scoreboard players set #gallery fixture 1",
+        );
+        if ((await readScore(r, "#gallery", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        // Re-enter an already open section with a stale return anchor.
+        // Neither collecting nor digging may be required to find the exit.
+        const anchor = cell(p);
+        const route = { origin: anchor, dx: -1, dz: 0 };
+        const exp = initial(w.context().dimension, 1);
+        exp.depart = Date.now();
+        exp.passage = { origin: home, dx: 0, dz: -1, at: exp.depart - 1000 };
+        for (let i = 1; i <= 5; i++) {
+          const before = w.context();
+          const part = segment(w, before, route, () => false, exp);
+          if (part?.kind !== "walk" || part.p.x !== anchor.x - i)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const target = { x: part.p.x + 0.5, y: part.p.y, z: part.p.z + 0.5 };
+          if (
+            (
+              await body.execute({
+                kind: "move_to",
+                position: target,
+                range: 0.6,
+              })
+            ).status !== "successful" ||
+            !recordPassageWalk(exp, route, before, w.context(), target)
+          )
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+        }
+        checkpoint("gallery-revisit");
+        const mouth = retrace(w, w.context(), exp, () => false);
+        if (
+          !mouth ||
+          key(mouth) !== key(anchor) ||
+          retrace(w, w.context(), exp, (q) => q.x === anchor.x - 2)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (
+          (
+            await body.execute({
+              kind: "move_to",
+              position: { x: mouth.x + 0.5, y: mouth.y, z: mouth.z + 0.5 },
+              range: 0.55,
+            })
+          ).status !== "successful" ||
+          key(cell(w.context().position)) !== key(anchor)
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        await r.command("scoreboard players set #gallery fixture 0");
+        await r.command(
+          "execute positioned " +
+            String(anchor.x + 0.5) +
+            " 83 -17.5 if entity @a[name=" +
+            bot +
+            ",distance=..1] if block 34 82 -18 stone run scoreboard players set #gallery fixture 1",
         );
         if ((await readScore(r, "#gallery", "fixture")) !== 1)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
