@@ -206,6 +206,115 @@ def sample(path, start, end, threshold=2):
             "repeatCount": len(repeated), "repeated": repeated}
 
 
+def ore_returns(path, start, end):
+    """Find candidate reversals in retained decisions, never infer a delivery."""
+    if __package__:
+        from .life_window import episodes, stamp
+        from .evaluation_observer import arrived
+    else:
+        from life_window import episodes, stamp
+        from evaluation_observer import arrived
+
+    begin, finish = stamp(iso(start)), stamp(iso(end))
+    counts = Counter(selections=0, carrying=0, climbs=0, lowerVisible=0,
+                     priorMissVisible=0, climbedWithPriorMiss=0, pickupDescents=0,
+                     failedDescents=0, afterClimb=0, maxPickupDescent=0,
+                     unknownStockAfter=0, gaps=0)
+    # The short operation journal can roll over before an investigation.
+    # Resolve only unique IDs from the longer-lived episodes in one snapshot.
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+    outcomes = {}
+    last_descent = None
+    try:
+        db.execute("BEGIN")
+        rows = db.execute(
+            "SELECT seq,boot,at,missed,payload,report FROM life_decisions "
+            "WHERE at>=? AND at<? ORDER BY seq", (begin, finish)).fetchall()
+        for actual in episodes(db, begin, finish, include_crossing=False):
+            key = actual.get("operationId") if isinstance(actual, dict) else None
+            if isinstance(key, str) and key:
+                outcomes[key] = actual if key not in outcomes else None
+    finally:
+        db.close()
+
+    last_seq = boot = climb = None
+    for seq, run, at, missed, payload, report in rows:
+        if type(missed) is not int or missed or (last_seq is not None and seq != last_seq + 1):
+            counts["gaps"] += 1
+            climb = None
+        if run != boot:
+            climb = None
+        last_seq, boot = seq, run
+        try:
+            d = json.loads(payload)
+            if (d["version"] != 1 or d["at"] != at or type(run) is not int
+                    or type(at) is not int or type(seq) is not int):
+                raise ValueError()
+            if d["stage"] == "preview":
+                continue
+            if d["stage"] != "selection":
+                raise ValueError()
+            prior, climb = climb, None
+            counts["selections"] += 1
+            raw = d["before"]["raw"]
+            if type(raw) is not int or raw < 0:
+                raise ValueError()
+            if not raw:
+                continue
+            counts["carrying"] += 1
+            reasons = {c["detail"] for c in d["checks"]
+                       if c["area"] == "製錬の帰路" and c["blocked"] is True}
+            prior_miss = "階下の原料・拾得失敗後の逆行を回避" in reasons
+            if prior_miss or "階下の原料・携行分の持ち帰りを優先" in reasons:
+                counts["lowerVisible"] += 1
+                counts["priorMissVisible"] += int(prior_miss)
+            kind = d.get("op")
+            if kind not in ("move_to", "collect_item"):
+                continue
+            result = json.loads(report)
+            sub, = result["operations"]
+            actual = outcomes.pop(sub["id"], None)
+            if (not actual or type(result["ended"]) is not int or
+                    sub["kind"] != kind or actual["operation"]["kind"] != kind or
+                    actual["status"] != sub["status"] or sub["status"] not in STATUSES):
+                raise ValueError()
+            body = actual["bodyEvidence"]
+            a, b = body["before"], body["after"]
+            start_pos, end_pos = xyz(a["position"]), xyz(b["position"])
+            if (body["sameLife"] is not True or not start_pos or not end_pos or
+                    not a["dimension"] or a["dimension"] != b["dimension"] or
+                    a["dimension"] != d["dimension"] or
+                    not at <= stamp(body["startedAt"]) <= stamp(body["completedAt"])
+                    <= result["ended"] < finish):
+                raise ValueError()
+            left = (result.get("after") or {}).get("raw")
+            if type(left) is not int or left < 0:
+                counts["unknownStockAfter"] += 1
+                left = None
+            dy = end_pos[1] - start_pos[1]
+            if (kind == "move_to" and dy > 0 and actual["status"] == "successful"
+                    and left and arrived(actual)):
+                counts["climbs"] += 1
+                counts["climbedWithPriorMiss"] += int(prior_miss)
+                climb = (result["ended"], b["dimension"], end_pos, left)
+            if kind == "collect_item" and dy < -1.5:
+                counts["pickupDescents"] += 1
+                last_descent = iso(instant(body["completedAt"]))
+                counts["failedDescents"] += int(actual["status"] == "failed")
+                counts["maxPickupDescent"] = max(counts["maxPickupDescent"], round(-dy, 2))
+                if (prior and prior[0] <= at and prior[1] == a["dimension"]
+                        and math.dist(prior[2], start_pos) <= 1.5 and prior[3] == raw):
+                    counts["afterClimb"] += 1
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+            counts["gaps"] += 1
+            climb = None
+    # Zero matches in an empty or rolled-over history do not prove absence.
+    summary = dict(counts, lastPickupDescent=last_descent, requiresWorldReview=True)
+    if not counts["pickupDescents"]:
+        summary["maxPickupDescent"] = None
+    return summary
+
+
 def monitor(path, minutes, end, threshold, interval):
     previous = None
     while True:
@@ -231,7 +340,11 @@ def main():
     parser.add_argument("--events", action="store_true", help="watch decision outcomes and signal gaps")
     parser.add_argument("--target", help="operation to count in event mode")
     parser.add_argument("--duration", type=int, help="end event watch after this many seconds")
+    parser.add_argument("--ore-returns", action="store_true",
+                        help="check recorded climbs and pickup descents once")
     args = parser.parse_args()
+    if args.ore_returns and (args.watch or args.events):
+        parser.error("ore returns only support a single historical query")
     if args.events:
         if (not 10 <= args.watch <= 60 or args.until or
                 (args.duration is not None and args.duration < 1)):
@@ -251,6 +364,11 @@ def main():
             (args.watch and (args.watch < 10 or args.until))):
         parser.error("invalid window, threshold or watch options")
     try:
+        if args.ore_returns:
+            end = instant(args.until) if args.until else dt.datetime.now(UTC)
+            start = end - dt.timedelta(minutes=args.minutes)
+            print(json.dumps(ore_returns(args.db, start, end)))
+            return 0
         monitor(args.db, args.minutes, instant(args.until) if args.until else None,
                 args.min_misses, args.watch)
     except KeyboardInterrupt:
