@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "d31ffe3f48c11eee0ac4dd166844da6ff74b46f938e4a84742cb10604a9630e4",
-  "reviewSha256": "d40eb3a449102cd73c763cd97b71dac7a7bc41404c6556167c6eb8f278b4173f",
-  "reviewedSet": "5f918dea34b43c5deb336f68f922a524e60b8191f3349887df7fcc439f69c29c",
+  "reviewSha256": "72906d5031131c9b5e73629c8d0b59f70d3f15908a381fc4e52f819e2bf39f08",
+  "reviewedSet": "f9c830b36f3980bda866bb62b3e82a6a0301d788770d3c5e6678193d164b9cde",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -550,7 +550,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/http-server.ts": {
-      "sha256": "5ad80ddcd3bb6f93af0698024fc90244766cd1ebf6bb63258d4156b971b3cb30",
+      "sha256": "6832d78f349390cdd304da3340f10045a3cc12c556f2c8a319cc6004c5461fad",
       "source": "src/dashboard/http-server.ts",
       "kind": "original",
       "method": "画面へのローカル配信・記録",
@@ -1154,10 +1154,10 @@
       "evidence": "docs/observation-examples/upkeep-wait-new.png"
     },
     "src/dashboard/decisions.ts": {
-      "sha256": "4b21ba0155e487f778ef7747a554e2615e22d9c7a8d3cd544923f574ad164744",
+      "sha256": "5dc46c5d0b21662798336c88e4f74c9b9573256bca762d1b4d20a894ad61c00c",
       "source": "src/dashboard/decisions.ts",
       "kind": "ai-assisted",
-      "method": "生活作業の条件と履歴をHTMLとCSSで表示",
+      "method": "生活作業の条件・5分間の過去の判断と実行結果をローカルHTMLとCSSで表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
