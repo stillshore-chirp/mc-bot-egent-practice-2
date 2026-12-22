@@ -3637,8 +3637,23 @@ export class Provisioner {
               [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
             exp,
           );
+    // Reserve the short descent window for mining when the expedition is
+    // packed. A 128-torch production order can continue when we return.
+    const packed =
+      large &&
+      kit.ready &&
+      !!exp?.alarm &&
+      !local &&
+      !this.timberTrip &&
+      c.tick < 6000 &&
+      !!free.stone_pickaxe &&
+      !!free.stone_sword &&
+      !s.locks.includes("dig") &&
+      !c.rain &&
+      c.health >= 18 &&
+      c.food >= 16;
     if (
-      geared &&
+      (geared || packed) &&
       armourMissing &&
       wantIron > 0 &&
       !smeltable &&
@@ -3649,7 +3664,15 @@ export class Provisioner {
       !expanding
     ) {
       const step = prospect();
-      if (eligible(step)) return iron(step, "防具の材料を探索");
+      if (eligible(step)) {
+        if (packed && needsBatch)
+          checks.add("照明", "携行分を確保済み ・ 備蓄の増産は帰宅後に継続");
+        return iron(step, "防具の材料を探索");
+      }
+      if (packed && this.prospect.localWork(now, c.dimension)) {
+        const retry = replan(true);
+        if (retry) return retry;
+      }
     }
     let missingFurnace = false;
     for (const { items } of needs) {
