@@ -3067,6 +3067,7 @@ export class Provisioner {
             c,
             (p) => unsafe(p) || protectedWall(s, c.dimension, p),
             exp,
+            checks,
           );
         if (
           branch &&

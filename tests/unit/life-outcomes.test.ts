@@ -200,6 +200,33 @@ it("uses a lit intermediate face only if deeper work is unsafe and return remain
   expect(attempt()?.kind).toBe("dig");
   deeper = true;
   expect(attempt()).toBeUndefined();
+  // Two arrivals without a yield: stop on the same verified route
+  // before the depleted marker, and inspect a new visible face.
+  for (const id of ["first", "second"])
+    record(e, id, "stairs/30/40/0", "move_to", b, b, true, 1, 100);
+  const alternate = new Prospect();
+  const next = alternate.plan(
+    world,
+    c,
+    home,
+    () => false,
+    [],
+    undefined,
+    true,
+    e,
+  );
+  if (!next) throw Error("missing alternative");
+  expect(next.alternativeLanding).toBe(true);
+  expect(next.survey.x).toBeLessThan(30);
+  alternate.recordResult(next, true);
+  const other = { ...c, position: next.survey };
+  expect(alternate.branchStep(world, other, () => false, e)?.kind).toBe("dig");
+  expect(
+    alternate.branchStep(world, other, (p) => p.x === next.survey.x, e),
+  ).toBeUndefined();
+  expect(
+    alternate.branchStep(world, { ...other, tick: 7600 }, () => false, e),
+  ).toBeUndefined();
   deeper = false;
   exit = false;
   expect(attempt()).toBeUndefined();
