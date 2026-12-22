@@ -154,7 +154,8 @@ def ancestry(repo, number, board=False):
 def full_input(revision):
     """Reproduce behavior-proof.ts on committed bytes. Never execute the referenced tree."""
     require(re.fullmatch("[0-9a-f]{40}", revision), "版の形式が不正")
-    fixed = {"package-lock.json", "package.json", "tsconfig.json",
+    fixed = {".npmrc", ".nvmrc", "scripts/behavior-reuse.ts", "scripts/behavior_workflow.py",
+             "scripts/behavior_ci.py", "package-lock.json", "package.json", "tsconfig.json",
              "scripts/behavior-proof.ts", "scripts/behavior-inputs.ts", "scripts/behavior-scenes.ts",
              "scripts/behavior-gate.ts", "scripts/run-behavior.ts",
              "scripts/patch-mineflayer-respawn-position-delay.ts"}
@@ -165,7 +166,8 @@ def full_input(revision):
             continue
         meta, path = row.decode().split("\t", 1)
         mode, kind, oid = meta.split()
-        if path in fixed or (re.fullmatch(r"(src|tests/e2e)/.*\.[cm]?[jt]s", path)
+        if path in fixed or (re.fullmatch(r"(src|tests/e2e|config)/.*\.(?:[cm]?[jt]s|json|yaml|yml|toml)", path)
+                             and not re.fullmatch(r"tests/e2e/behavior-[a-z]+\.json", path)
                              and not path.startswith("src/dashboard/")):
             require(mode in ("100644", "100755") and kind == "blob", "試験入力が通常ファイルではありません")
             files[path] = oid

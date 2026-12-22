@@ -1,10 +1,15 @@
 import { expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { checksum, sandBoundary } from "../../scripts/behavior-inputs.js";
+import { checksum, project } from "../../scripts/behavior-inputs.js";
 import { choose, scenes, verifyLocal } from "../../scripts/behavior-scenes.js";
 import { verifyProof, reportPath } from "../../scripts/behavior-proof.js";
 
-const keys = { core: "shared", sand: "s", timber: "t" };
+const keys = {
+  core: "shared",
+  byScene: Object.fromEntries(Object.keys(scenes).map((name) => [name, "old"])),
+};
+const sandBoundary = (text: string) =>
+  project("src/control/yard.ts", text, "core");
 it("normalizes object order while detecting changed measurements", () => {
   expect(checksum({ revision: "a", environment: "b" })).toBe(
     checksum({ environment: "b", revision: "a" }),
@@ -29,7 +34,10 @@ it("isolates the sand body and invalidates an unclassified site, rename or share
   expect(sandBoundary(code + "\nexport const other = 1;")).not.toEqual(core);
   expect(sandBoundary('import "unexpected";\n' + code)).not.toEqual(core);
   expect(
-    choose(["src/control/yard.ts"], keys, { ...keys, sand: "new" }).required,
+    choose(["src/control/yard.ts"], keys, {
+      ...keys,
+      byScene: { ...keys.byScene, kiln: "new" },
+    }).required,
   ).toEqual(["kiln"]);
   expect(choose([], keys, keys).required).toEqual([]);
   for (const path of [
@@ -58,6 +66,10 @@ it("rejects insufficient predecessor evidence, failure, teardown, stale conditio
   };
   // This synthetic local case must not age with the checked-in full report.
   const { inputs, meta } = base;
+  // The synthetic record should not depend on a previous schema on disk.
+  Object.assign(meta, { byScene: { timber: inputs } });
+  Reflect.deleteProperty(meta, "sand");
+  Reflect.deleteProperty(meta, "timber");
   const completed = new Date().toISOString();
   Object.assign(meta, {
     started: new Date(Date.parse(completed) - meta.elapsedMs).toISOString(),
@@ -120,4 +132,37 @@ it("rejects insufficient predecessor evidence, failure, teardown, stale conditio
     ),
   );
   expect(() => verifyProof(local(), inputs)).toThrow();
+});
+
+it("keeps the real competing scenes and escalates shared setup", () => {
+  for (const [file, fn, expected] of [
+    ["src/control/storehouse.ts", "storageSite", ["storage"]],
+    ["src/control/prospect.ts", "rockBench", ["rock"]],
+    ["src/minecraft/timber.ts", "naturalTrunk", ["kiln", "timber"]],
+    ["src/control/yard.ts", "soilBanks", ["kiln", "lower", "repairs"]],
+    ["tests/e2e/ordeal.ts", "chaseTrial", ["escape"]],
+    ["tests/e2e/ordeal.ts", "prepareOrdeal", ["full"]],
+  ] as const) {
+    const source = readFileSync(file, "utf8");
+    const start = source.indexOf("function " + fn + "(");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const brace = source.indexOf("{", source.indexOf(")", start));
+    const broken =
+      source.slice(0, brace + 1) +
+      ' throw Error("regression");' +
+      source.slice(brace + 1);
+    const hashes = (code: string) => ({
+      core: checksum(project(file, code, "core")),
+      byScene: Object.fromEntries(
+        Object.keys(scenes).map((name) => [
+          name,
+          checksum(project(file, code, name)),
+        ]),
+      ),
+    });
+    const before = hashes(source),
+      after = hashes(broken);
+    expect(choose([file], before, after).required, fn).toEqual(expected);
+    expect(choose([], before, after, true).required).toEqual(["full"]);
+  }
 });

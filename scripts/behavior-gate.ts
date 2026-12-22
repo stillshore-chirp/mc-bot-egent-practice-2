@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
-import { plan, verifyRequired } from "./behavior-scenes.js";
+import { git, plan, verifyRequired } from "./behavior-scenes.js";
 import { proof, reportPath } from "./behavior-proof.js";
 
 const [mode, base = ""] = process.argv.slice(2);
 try {
   if (mode === "plan") {
-    const { required, excluded, reason } = plan(base);
+    const { required, excluded, reason } = plan(
+      base || git("merge-base", "origin/main", "HEAD"),
+    );
     console.log(JSON.stringify({ required, excluded, reason }));
   } else if (mode === "verify" || mode === "integration" || mode === "weekly") {
     const status = verifyRequired(base, mode !== "verify");

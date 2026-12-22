@@ -18,8 +18,7 @@ export const scenes = {
 } as const;
 export type Scene = keyof typeof scenes;
 export const sceneNames = Object.keys(scenes) as Scene[];
-const yard = "src/control/yard.ts";
-const timber = "tests/e2e/timber-trial.ts";
+import { boundaries, checksum } from "./behavior-inputs.js";
 export const digest = (data: string | Buffer) =>
   createHash("sha256").update(data).digest("hex");
 import { metadata, intact, hash } from "./behavior-inputs.js";
@@ -64,7 +63,7 @@ export function verifyLocal(
     !expected.every(
       (k) => result.observed[k] === (k === "stored" ? 16 : true),
     ) ||
-    Date.parse(doc.completed) > Date.now() + 60000 ||
+    Date.parse(doc.completed) > Date.now() ||
     Math.abs(
       Date.parse(doc.completed) -
         Date.parse(doc.meta.started) -
@@ -75,14 +74,12 @@ export function verifyLocal(
   return doc;
 }
 
-// Keep the shared prefix of yard.ts in every key. Only two function
-// bodies are local. A new dependency, initializer, changed signature or
-// additional caller invalidates the narrow boundary.
 export function componentHashes() {
   return {
     core: fingerprint("core"),
-    sand: digest(readFileSync(yard)),
-    timber: digest(readFileSync(timber)),
+    byScene: Object.fromEntries(
+      sceneNames.map((name) => [name, fingerprint(name)]),
+    ),
   };
 }
 export function choose(
@@ -102,22 +99,25 @@ export function choose(
   if (
     files.some(
       (f) =>
-        f !== yard &&
-        f !== timber &&
-        !/^tests\/e2e\/behavior-[a-z]+\.json$/u.test(f) &&
-        !/^(?:docs\/.*\.md|tests\/unit\/.*\.test\.ts|README\.md)$/u.test(f),
+        !Object.hasOwn(boundaries, f) &&
+        !/^(?:tests\/e2e\/behavior-[a-z]+\.json|docs\/.*|tests\/.*\.test\.ts|src\/dashboard\/.*|README\.md|AGENTS\.md)$/u.test(
+          f,
+        ),
     )
   )
     return full("unknown, shared or deleted input");
-  const required: Scene[] = [];
-  if (before.sand !== now.sand) required.push("kiln");
-  if (before.timber !== now.timber) required.push("timber");
+  const required = sceneNames.filter(
+    (name) => before.byScene[name] !== now.byScene[name],
+  );
+  if (!required.length && files.some((f) => Object.hasOwn(boundaries, f)))
+    return full("unexplained difference");
+  if (required.length === sceneNames.length) return full("all scenes changed");
   return {
     required,
     reason: required.length
-      ? "reviewed scene boundary; other inputs unchanged"
+      ? "scene inputs changed since continuous run"
       : "unchanged inputs",
-    excluded: sceneNames.filter((s) => !required.includes(s)),
+    excluded: sceneNames.filter((n) => !required.includes(n)),
   };
 }
 
@@ -130,7 +130,9 @@ export function git(...args: string[]) {
 export function plan(base: string, force = false) {
   if (!/^[0-9a-f]{40}$/u.test(base) || /^0+$/u.test(base))
     throw Error("Missing base");
+  if (git("merge-base", base, "HEAD") !== base) throw Error("Invalid base");
   const prev = proof.parse(JSON.parse(git("show", base + ":" + reportPath)));
+  const expired = Date.now() - Date.parse(prev.completed) > 7 * 86400000;
   const files = git("diff", "--name-only", "--no-renames", "-z", base, "--")
     .split("\0")
     .filter(Boolean);
@@ -138,19 +140,25 @@ export function plan(base: string, force = false) {
     .split("\0")
     .filter(Boolean);
   return {
-    ...choose([...files, ...changed], prev.meta, componentHashes(), force),
+    ...choose(
+      [...files, ...changed],
+      prev.meta,
+      componentHashes(),
+      force || expired,
+    ),
     prev,
   };
 }
 
 export function verifyRequired(base: string, force = false) {
   const report = proof.parse(JSON.parse(readFileSync(reportPath, "utf8")));
+  const age = Date.now() - Date.parse(report.completed);
+  if (age < 0 || age > 7 * 86400000) throw Error("Stale continuous evidence");
   if (report.inputs === fingerprint()) {
     const keys = componentHashes();
     if (
-      Object.entries(keys).some(
-        ([k, v]) => report.meta[k as keyof typeof keys] !== v,
-      )
+      report.meta.core !== keys.core ||
+      checksum(report.meta.byScene) !== checksum(keys.byScene)
     )
       throw Error("Invalid component keys");
     return {
@@ -159,7 +167,10 @@ export function verifyRequired(base: string, force = false) {
       excluded: [],
     };
   }
-  const { prev, required, reason, excluded } = plan(base, force);
+  const { prev, required, reason, excluded } = plan(
+    base || git("merge-base", "origin/main", "HEAD"),
+    force,
+  );
   if (
     required.includes("full") ||
     JSON.stringify(prev) !== JSON.stringify(report)
