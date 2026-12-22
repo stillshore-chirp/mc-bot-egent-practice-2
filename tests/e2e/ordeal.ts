@@ -167,6 +167,9 @@ async function savedLight(serverDirectory: string, p: Point) {
     join(
       serverDirectory,
       "companion-fixture",
+      "dimensions",
+      "minecraft",
+      "overworld",
       "region",
       `r.${x >> 5}.${z >> 5}.mca`,
     ),

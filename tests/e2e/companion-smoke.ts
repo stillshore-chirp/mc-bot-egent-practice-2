@@ -293,13 +293,15 @@ async function runScenario(
       !(error instanceof SmokeError)
     ) {
       const kind =
-        error instanceof TypeError
-          ? "type"
-          : error instanceof RangeError
-            ? "range"
-            : error.name === "ZodError"
-              ? "schema"
-              : "other";
+        "code" in error && error.code === "ENOENT"
+          ? "missing-file"
+          : error instanceof TypeError
+            ? "type"
+            : error instanceof RangeError
+              ? "range"
+              : error.name === "ZodError"
+                ? "schema"
+                : "other";
       // No error text or full stack: server and database values are private.
       const sites = [
         ...(error.stack ?? "").matchAll(
