@@ -1,4 +1,4 @@
-import { cell, segment, type Branch } from "./gallery.js";
+import { cell, retrace, segment, type Branch } from "./gallery.js";
 import { address, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
@@ -12,6 +12,7 @@ export interface Walk extends Step {
   survey: Point;
   returning: boolean;
   via?: true;
+  retrace?: true;
   gallery?: true;
   restartFrom?: Point;
   stairStart?: true;
@@ -333,6 +334,19 @@ export class Prospect {
       const remaining = distance(c.position, home);
       if (remaining <= 5 || reject(home)) return;
       if (deep && remaining > 32) {
+        const mouth = retrace(w, c, experience, reject);
+        if (mouth) {
+          checks?.add(
+            "帰路",
+            "開通済みの明るい通路を坑口まで戻り上り階段を再確認",
+          );
+          return {
+            ...plan(mouth, true),
+            ...move(mouth, "水平坑道から階段の踊り場へ戻る", 0.55),
+            via: true as const,
+            retrace: true as const,
+          };
+        }
         const via = climbBack(w, c.position, home, reject);
         if (via) {
           checks?.add("探索", "照明と上りの足場を確認・地上へ戻る");
@@ -364,7 +378,10 @@ export class Prospect {
     const last = recent.at(-1);
     if (
       this.homebound ||
-      (deep && !this.attempts.length && last && distance(c.position, last) < 3)
+      (deep &&
+        !this.attempts.length &&
+        ((last && distance(c.position, last) < 3) ||
+          retrace(w, c, experience, reject)))
     ) {
       if (distance(c.position, home) > 5) return back();
       this.pause();

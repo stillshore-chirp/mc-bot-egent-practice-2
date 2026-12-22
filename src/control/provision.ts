@@ -1,6 +1,6 @@
 import { candidate, inspectRelay, relayStep } from "./relay.js";
 import { account, prepare, remaining, supplies } from "./expedition.js";
-import { cell, type Branch } from "./gallery.js";
+import { cell, retrace, type Branch } from "./gallery.js";
 import { address, initial, detect } from "./outcomes.js";
 import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
 import { DecisionChecks } from "./decision.js";
@@ -3704,6 +3704,18 @@ export class Provisioner {
     if (a.visitField) this.fieldCheck = Date.now() + 180000;
     const op = a.op;
     const before = w.context();
+    if ("retrace" in a) {
+      const end = retrace(
+        w,
+        before,
+        s.experience,
+        (p) =>
+          nearLoss(s, p, before.dimension) ||
+          protectedWall(s, before.dimension, p),
+      );
+      if (!end || op.kind !== "move_to" || key(end) !== key(op.position))
+        return;
+    }
     if (op.kind === "sleep") {
       const bed = w.beds?.().find((b) => key(b.head) === key(op.position));
       if (

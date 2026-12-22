@@ -117,3 +117,53 @@ export function segment(
   }
   return { kind: "dig" as const, p, rock: block(p), branch };
 }
+
+// Ascending is a second leg. A horizontal tunnel may use up the entire
+// stair search budget even if the same stairs are reachable from its mouth.
+export function retrace(
+  w: World,
+  c: Context,
+  e: Experience | undefined,
+  reject: (p: Point) => boolean,
+) {
+  const branch = e?.passage;
+  if (
+    !branch ||
+    e.dimension !== c.dimension ||
+    !e.depart ||
+    branch.at < e.depart ||
+    branch.at > Date.now()
+  )
+    return;
+  const q = cell(c.position),
+    { origin, dx, dz } = branch;
+  const n = (q.x - origin.x) * dx + (q.z - origin.z) * dz;
+  if (
+    Math.abs(dx) + Math.abs(dz) !== 1 ||
+    n < 1 ||
+    n > 9 ||
+    origin.y !== q.y ||
+    origin.x + n * dx !== q.x ||
+    origin.z + n * dz !== q.z
+  )
+    return;
+  const block = (p: Point) => w.block(p) ?? "";
+  const floor = (p: Point) => shift(p, 0, -1, 0);
+  let direct = 0;
+  for (let i = 0; i <= n; i++) {
+    const p = shift(origin, i * dx, 0, i * dz),
+      head = shift(p, 0, 1, 0);
+    direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
+    if (
+      [p, head, floor(p)].some(reject) ||
+      !w.safeApproach?.(p, "supply") ||
+      (!air.test(block(p)) && block(p) !== "torch") ||
+      !air.test(block(head)) ||
+      (!sound.test(block(floor(p))) &&
+        !(i === 0 && block(floor(p)).endsWith("_stairs"))) ||
+      Math.max(w.blockLight?.(p) ?? 0, direct) < 3
+    )
+      return;
+  }
+  return origin;
+}

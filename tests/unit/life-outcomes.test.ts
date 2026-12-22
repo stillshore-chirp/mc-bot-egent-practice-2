@@ -11,7 +11,7 @@ import {
   record,
   detect,
 } from "../../src/control/outcomes.js";
-import { segment } from "../../src/control/gallery.js";
+import { retrace, segment } from "../../src/control/gallery.js";
 import type { Context, World } from "../../src/control/planning.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { Provisioner } from "../../src/control/provision.js";
@@ -420,4 +420,59 @@ it("requires unbroken light from the current torch through a supported corridor"
   expect(next()?.kind).toBe("walk");
   for (obstruction of ["stone", "water", "gravel", "chest", ""])
     expect(next()).toBeUndefined();
+});
+
+it("rechecks the entire mined corridor after reconnect and separates the landing from home", () => {
+  const dimension = "overworld",
+    origin = { x: 0, y: 31, z: 0 };
+  const e = initial(dimension, 1);
+  e.depart = 10;
+  e.passage = { origin, dx: 1, dz: 0, at: 15 };
+  const c = {
+    position: { ...origin, x: 9 },
+    dimension,
+    tick: 7000,
+    health: 20,
+    food: 20,
+  } as unknown as Context;
+  let middle = "air";
+  const w = {
+    block: (p: typeof origin) =>
+      p.y === 30 ? "stone" : p.x === 4 && p.y === 31 ? middle : "air",
+    safeApproach: () => true,
+    blockLight: () => 6,
+  } as unknown as World;
+  const saved = experience.parse(e);
+  const check = () => retrace(w, c, saved, () => false);
+  expect(check()).toEqual(origin);
+  const trip = new Prospect();
+  const step = trip.plan(
+    w,
+    c,
+    { x: -32, y: 70, z: 0 },
+    () => false,
+    [c.position],
+    undefined,
+    true,
+    saved,
+  );
+  expect(step).toMatchObject({
+    survey: origin,
+    returning: true,
+    via: true,
+    retrace: true,
+  });
+  if (step) trip.recordResult(step, true);
+  expect(trip.returningToBase).toBe(true);
+  for (middle of ["water", "stone", "lava"]) expect(check()).toBeUndefined();
+  middle = "air";
+  expect(retrace(w, c, saved, (p) => p.x === 4)).toBeUndefined();
+  w.blockLight = () => 1;
+  expect(check()).toBeUndefined();
+  w.blockLight = () => 8;
+  w.safeApproach = (p) => p.x !== 5;
+  expect(check()).toBeUndefined();
+  w.safeApproach = () => true;
+  saved.depart = 30;
+  expect(check()).toBeUndefined();
 });
