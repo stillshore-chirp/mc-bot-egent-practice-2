@@ -107,11 +107,20 @@ if __name__ == "__main__":
         parser.error("base must be a full commit id")
     if args.scene and (args.weekly or args.integration or args.plan or args.issue):
         parser.error("diagnostic only")
-    try:
+    if __package__:
+        from .evaluation_checkpoints import monitored
+    else:
+        from evaluation_checkpoints import monitored
+
+
+    def execute():
         with exclusive("paper"):
             if args.scene:
                 ensure(args.scene, os.environ, {"executed":[], "reused":[]})
             else:
                 run(args.issue, args.base, args.integration, args.weekly, args.plan)
+
+    try:
+        monitored("plan" if args.plan else "paper", execute, args.issue)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         raise SystemExit("Behavior evidence incomplete. Check issue, base, environment and scene.")
