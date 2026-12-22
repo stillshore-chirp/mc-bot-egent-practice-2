@@ -24,15 +24,22 @@ def exclusive(name):
 def key(args):
     # Hash file contents, never HEAD. Untracked tests and configuration count.
     plan = subprocess.check_output([*NODE, "--plan", *args])
+    selected = json.loads(plan)
+    inputs = set(selected.get("inputs", []))
     h = hashlib.sha256(plan)
     h.update(subprocess.check_output(["node", "-p", "JSON.stringify([process.versions,process.platform,process.arch])"]))
     h.update(json.dumps(sorted((k,v) for k,v in os.environ.items()
         if k.startswith(("NODE_", "VITE", "COMPANION_", "LC_")) or k in ("TZ","LANG","PATH","CI"))).encode())
     lock = Path("node_modules/.package-lock.json")
     h.update(str(lock.stat().st_mtime_ns).encode())
+    h.update(hashlib.sha256(lock.read_bytes()).digest())
     paths = subprocess.check_output(["git","ls-files","-co","--exclude-standard","-z"]).split(b"\0")
     for raw in sorted(filter(None,paths)):
         path = Path(os.fsdecode(raw))
+        # Non-module fixtures, configuration and the runner are always
+        # relevant. For a proven graph, omit only unrelated source modules.
+        if inputs and path.suffix == ".ts" and path.parts[0] in ("src", "tests") and str(path) not in inputs:
+            continue
         if path.is_file():
             h.update(raw+b"\0"+hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()
@@ -40,9 +47,12 @@ def key(args):
 
 def run(args):
     with exclusive("tests"):
-        if os.environ.get("CI") or args:
-            return subprocess.call([*NODE,*args])
         path = CACHE / "tests.json"
+        if os.environ.get("CI") or args:
+            result = subprocess.call([*NODE,*args])
+            if result:
+                path.unlink(missing_ok=True)
+            return result
         before = key(args)
         try:
             record = json.loads(path.read_text())

@@ -28,3 +28,25 @@ it("widens even mixed changes on unknown, shared, deleted or security inputs", (
     expect(result.tests).toContain("tests/unit/companion-runtime.test.ts");
   }
 });
+
+it("tracks helpers, including all runtime suites using one fixture", () => {
+  const result = selectTests(["tests/unit/runtime-fixture.ts"]);
+  expect(result.full).toBe(false);
+  expect(result.tests).toEqual(
+    expect.arrayContaining(
+      [
+        "companion-runtime",
+        "runtime-recovery",
+        "runtime-fieldwork",
+        "runtime-upkeep",
+      ].map((name) => "tests/unit/" + name + ".test.ts"),
+    ),
+  );
+  expect(result).toHaveProperty(
+    "inputs",
+    expect.arrayContaining([
+      "src/player/runtime.ts",
+      "tests/unit/runtime-fixture.ts",
+    ]),
+  );
+});

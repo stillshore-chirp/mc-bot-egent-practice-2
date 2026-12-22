@@ -89,7 +89,7 @@ export function selectTests(paths: string[], all = false) {
         )),
   );
   // Every input must have a route to a test; a covered sibling is insufficient.
-  const covered = new Set(tests);
+  const covered = new Set(selected);
   const deps = new Map<string, string[]>();
   for (const [dep, users] of consumers)
     for (const user of users) {
@@ -101,7 +101,12 @@ export function selectTests(paths: string[], all = false) {
     for (const dep of deps.get(path) ?? []) covered.add(dep);
   if (!selected.length || sources.some((f) => !covered.has(f)))
     return full("no proven test coverage");
-  return { tests: selected, reason: "dependency and regression", full: false };
+  return {
+    tests: selected,
+    inputs: [...covered].sort(),
+    reason: "dependency and regression",
+    full: false,
+  };
 }
 
 if (
