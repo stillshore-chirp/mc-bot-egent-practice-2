@@ -367,6 +367,58 @@ it("does not reuse a marked descent during a dry-trip hold despite extensive his
   e.until = Date.now() - 1;
   expect(plan()?.stairSteps).toBe(30);
 });
+it("passes over a repeatedly dry alternative for an unvisited safe landing on the same stair", () => {
+  const home = { x: 0, y: 46, z: 0 };
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 400,
+    food: 20,
+    health: 20,
+  } as Context;
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  const now = Date.now();
+  let id = 0;
+  for (const [x, visits] of [
+    [30, 6],
+    [28, 5],
+    [27, 1],
+  ] as const) {
+    for (let i = 0; i < visits; i++) {
+      record(
+        e,
+        String(++id),
+        "stairs/" + String(x) + "/" + String(home.y - x) + "/0",
+        "move_to",
+        b,
+        b,
+        true,
+        now - 500,
+        now - 400,
+      );
+    }
+  }
+  let safe = true;
+  const world = {
+    block: (p: typeof home) => {
+      const y = home.y - p.x;
+      if (p.z !== 0 || p.y < y) return "stone";
+      return p.x === 30 && p.y === y ? "torch" : "air";
+    },
+    blockLight: (p: typeof home) => (p.x === 26 ? 3 : 10),
+    safeApproach: (p: typeof home, kind: string) =>
+      kind !== "travel" || (safe && p.x !== 25),
+  } as unknown as World;
+  const plan = () =>
+    new Prospect().plan(world, c, home, () => false, [], undefined, true, e);
+  const next = plan();
+  expect(next?.alternativeLanding).toBe(true);
+  expect(next?.survey.x).toBe(24);
+  expect(next?.stairSteps).toBe(24);
+  safe = false;
+  expect(plan()?.stairSteps).toBeUndefined();
+});
 it("cannot renew a dry descent's timeout by revisiting a surface site", () => {
   const e = initial("overworld", 1);
   e.alarm = "停滞";

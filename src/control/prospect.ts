@@ -1466,29 +1466,43 @@ function markedDescent(
     if (via) leg = leg.slice(0, stop + 1);
     const tip = leg.at(-1);
     if (!via && memory?.alarm && tip && home.y - tip.y >= 14) {
-      const dry = (p: Point) =>
-        memory.sites.find((s) => s.key === address("stairs", p))?.dry ?? 0;
-      const count = dry(tip);
+      const visit = (p: Point) =>
+        memory.sites.find((s) => s.key === address("stairs", p));
+      const count = visit(tip)?.dry ?? 0;
       if (count >= 2) {
         // Vary the stop along the same connected, lit stairs. Only use
         // visited waypoints, visible walking space and observed lighting;
         // never choose a location by sampling what lies inside the wall.
+        // A less-used stop can itself be exhausted. Rank all candidates
+        // before testing travel safety. Break ties toward the deeper stop.
+        const now = Date.now();
         const alt = leg
           .slice(-13, -2)
           .reverse()
+          .map((p) => ({ p, site: visit(p) }))
+          .filter(
+            ({ site }) => (site?.retry ?? 0) <= now && (site?.dry ?? 0) < count,
+          )
+          .sort((a, b) => (a.site?.dry ?? 0) - (b.site?.dry ?? 0))
           .find(
-            (p) =>
+            ({ p }) =>
               home.y - p.y >= 14 &&
               distance(from, p) > 5 &&
-              dry(p) < count &&
               !recent.slice(-3).some((q) => distance(q, p) < 4) &&
               (w.blockLight?.(p) ?? 0) >= 4 &&
               w.safeApproach?.(p, "travel"),
           );
         if (alt) {
-          checks?.add("探索候補", "繰り返し到着した地点の手前で別の足場を調査");
+          checks?.add(
+            "探索候補",
+            "同じ階段で成果のない到着が少ない足場を選択（" +
+              String(count) +
+              "回から" +
+              String(alt.site?.dry ?? 0) +
+              "回）",
+          );
           alternative = true;
-          leg = leg.slice(0, leg.indexOf(alt) + 1);
+          leg = leg.slice(0, leg.indexOf(alt.p) + 1);
         }
       }
     }
