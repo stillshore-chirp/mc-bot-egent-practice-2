@@ -45,6 +45,7 @@ export class Prospect {
     seekIron = false,
     checks?: DecisionChecks,
     renew = false,
+    memory?: Experience,
   ): Walk | undefined {
     if (
       !this.localWork(Date.now(), c.dimension) ||
@@ -86,9 +87,13 @@ export class Prospect {
         renew ? [] : recent,
         checks,
       );
-      const waypoint = descent?.end;
+      const entry =
+        descent ??
+        (renew && memory
+          ? rememberedEntry(w, c.position, home, avoid, memory)
+          : undefined);
+      const waypoint = entry?.end;
       if (
-        descent &&
         waypoint &&
         ![...this.excluded, ...this.inspected].some(
           (p) => distance(p, waypoint) < 10,
@@ -102,7 +107,7 @@ export class Prospect {
           ),
           survey: waypoint,
           stairStart: true as const,
-          stairSteps: descent.steps,
+          stairSteps: entry.steps,
           returning: false,
           restartFrom: home,
         };
@@ -341,6 +346,15 @@ export class Prospect {
       }
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.reject("探索", "拠点までの直接移動は危険");
+      if (!deep && experience?.alarm) {
+        const leg = closerLeg(w, c.position, home, reject);
+        if (leg)
+          return {
+            ...plan(leg, true),
+            ...move(leg, "安全な陸路から拠点に接近", 1),
+            via: true as const,
+          };
+      }
     };
     // A restart drops the in-memory leg count. Recover a confirmed
     // underground stop only in the immediate vicinity of the last arrival.
@@ -355,8 +369,11 @@ export class Prospect {
     }
     // Do not turn a longer descent into extra surface excursions. Only
     // follow the connected stair while there is daylight for the return.
+    // A surface detour plus two confirmed approaches can spend the three
+    // ordinary legs before arrival. The remaining legs are for descent only.
+    const onApproach = switchRoute && !!this.attempts.at(-1)?.stairSteps;
     const follow =
-      deep &&
+      (deep || onApproach) &&
       seekIron &&
       !c.rain &&
       c.tick < 6000 &&
@@ -476,7 +493,7 @@ export class Prospect {
           this.nextDescent,
         );
       }
-      if (deep) return back();
+      if (deep || (onApproach && this.attempts.length >= 3)) return back();
       if (depleted && w.visibleFloor) {
         const bench = rockBench(w, c.position, home, avoided, reachable);
         if (bench) {
@@ -1104,6 +1121,63 @@ export function patrolWaypoint(
 // Follow an existing marked descent, never the location of underground
 // resources. Only the walking surface and placed lighting inform this route.
 // The separate ore survey has to see a face on arrival before it can mine.
+// A broad flood around the house can exhaust its budget before reaching
+// the marker. Re-check a short, previously travelled approach on foot.
+// No digging or discovery is authorized by this entry waypoint.
+export function rememberedEntry(
+  w: World,
+  from: Point,
+  home: Point,
+  reject: (p: Point) => boolean,
+  e: Experience,
+) {
+  const now = Date.now();
+  if (distance(from, home) > 13 || !w.safeApproach || !w.blockLight) return;
+  const entries = e.sites.flatMap((site) => {
+    if (
+      !site.key.startsWith("stairs/") ||
+      site.result === "未到達" ||
+      site.at > now ||
+      now - site.at > 3600000
+    )
+      return [];
+    const [, x = NaN, y = NaN, z = NaN] = site.key.split("/").map(Number);
+    const p = { x, y, z };
+    return Number.isInteger(x) &&
+      Number.isInteger(y) &&
+      Number.isInteger(z) &&
+      distance(p, home) >= 14 &&
+      distance(p, home) <= 30 &&
+      home.y - y >= 2 &&
+      home.y - y < 8 &&
+      distance(from, p) > 6
+      ? [p]
+      : [];
+  });
+  if (!entries.length) return;
+  const previous = new Map<string, Point>();
+  const key = (q: Point) => [q.x, q.y, q.z].join(",");
+  const connected = surfaceRoutes(
+    w,
+    from,
+    reject,
+    30,
+    (q, parent) => previous.set(key(q), parent),
+    (n) => n.endsWith("_stairs"),
+  );
+  for (const end of entries) {
+    if (!connected(end) || !w.safeApproach(end, "travel")) continue;
+    let steps = 0;
+    let q: Point | undefined = end;
+    while (q && previous.has(key(q)) && w.safeApproach(q, "supply")) {
+      steps++;
+      q = previous.get(key(q));
+    }
+    if (q && !previous.has(key(q)) && steps > 0 && steps <= 30)
+      return { end, steps };
+  }
+}
+
 function markedDescent(
   w: World,
   from: Point,

@@ -1,4 +1,8 @@
-import { Prospect, closerLeg } from "../../src/control/prospect.js";
+import {
+  Prospect,
+  closerLeg,
+  rememberedEntry,
+} from "../../src/control/prospect.js";
 import { it, expect } from "vitest";
 import {
   experience,
@@ -257,4 +261,28 @@ it("requires a connected, safe and materially closer return after the timber tri
   } as unknown as World;
   expect(closerLeg(w, from, home, () => false)?.x).toBe(16);
   expect(closerLeg(w, from, home, (p) => p.x === 26)).toBeUndefined();
+});
+it("rechecks the last approach after reconnect and refuses a newly flooded crossing", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  const now = Date.now();
+  record(e, "route", "stairs/17/67/0", "move_to", b, b, true, now - 5000, now);
+  let flooded = false;
+  const w = {
+    block: (p: typeof home) =>
+      p.z !== 0 || (flooded && p.x === 9)
+        ? "water"
+        : p.y === 69 - Math.min(3, Math.max(0, p.x - 4))
+          ? "stone"
+          : "air",
+    blockLight: () => 10,
+    safeApproach: () => true,
+  } as unknown as World;
+  const saved = experience.parse(JSON.parse(JSON.stringify(e)));
+  expect(rememberedEntry(w, home, home, () => false, saved)?.steps).toBe(17);
+  expect(
+    rememberedEntry(w, home, home, (p) => p.x === 9, saved),
+  ).toBeUndefined();
+  flooded = true;
+  expect(rememberedEntry(w, home, home, () => false, saved)).toBeUndefined();
 });

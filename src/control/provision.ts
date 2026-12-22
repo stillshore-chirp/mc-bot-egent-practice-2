@@ -2664,6 +2664,7 @@ export class Provisioner {
           true,
           checks,
           true,
+          exp,
         );
         if (retry && "stairStart" in retry)
           return substitute(retry, "空振り後に別の岩面へ");
@@ -3297,6 +3298,28 @@ export class Provisioner {
       (wantIron > 0 || needs.some((n) => n.items === food))
     ) {
       const walk = prospect();
+      if (
+        walk?.returning &&
+        !walk.via &&
+        !eligible(walk) &&
+        c.position.y > walk.survey.y - 8
+      ) {
+        const via = closerLeg(
+          w,
+          c.position,
+          walk.survey,
+          (q) => unsafe(q) || offLimits(q, zones),
+        );
+        if (via) {
+          const retry = {
+            ...walk,
+            ...move(via, "帰宅に失敗したため近い中継点から再接近", 1),
+            survey: via,
+            via: true as const,
+          };
+          if (eligible(retry)) return choose(retry, "帰路を再選択");
+        }
+      }
       if (eligible(walk))
         return wantIron > 0
           ? iron(
