@@ -95,7 +95,9 @@ it.each([false, true])(
       },
       () => true,
     );
-    await vi.advanceTimersByTimeAsync(1000);
+    // Inventory reconciliation (1 s) and the block recheck (0.8 s)
+    // both run on this fake clock when no inventory packet arrives.
+    await vi.advanceTimersByTimeAsync(1900);
     await task;
     // Simulate a new hole in coverage. A failed attempt has a longer delay.
     map.delete(key(p));
@@ -110,7 +112,7 @@ it("does not duplicate a torch on stale light and rechecks walls and removal", a
   const { s, w, next, planner, stores, map, c } = fixture();
   const plan = next();
   if (!plan) throw Error("expected light plan");
-  await planner.run(
+  const placing = planner.run(
     plan,
     s,
     w,
@@ -121,6 +123,9 @@ it("does not duplicate a torch on stale light and rechecks walls and removal", a
     },
     () => true,
   );
+  await vi.advanceTimersByTimeAsync(1000);
+  await placing;
+  expect(s.expedition?.uncertain).toBe(1);
   const q = offset(p, 7, 0);
   map.set(key(offset(q, 0, -1)), "grass_block");
   c.position = offset(q, -2, 0);
