@@ -108,4 +108,11 @@ def run(args):
 
 
 if __name__ == "__main__":
-    sys.exit(run(sys.argv[1:]))
+    if __package__:
+        from .evaluation_checkpoints import monitored
+    else:
+        from evaluation_checkpoints import monitored
+
+    arguments = sys.argv[1:]
+    operation = "submission" if "--submission" in arguments else "tests"
+    sys.exit(monitored(operation, lambda: run(arguments)))
