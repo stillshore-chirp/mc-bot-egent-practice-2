@@ -14,20 +14,58 @@ NODE = ["node", "--import", "tsx", "scripts/selected-tests.ts"]
 
 
 @contextlib.contextmanager
-def exclusive(name):
+def exclusive(name, metrics=None):
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE / (name + ".lock")).open("a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        started = time.monotonic()
+        waited = False
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            waited = True
+            fcntl.flock(stream, fcntl.LOCK_EX)
+        if metrics is not None:
+            metrics.update(waited=int(waited), wait_ms=int(1000*(time.monotonic()-started)))
         yield
 
 
-def key(args):
+REASONS = {
+    "shared, deleted or unknown input": "shared",
+    "full or missing diff": "full",
+    "no proven test coverage": "coverage",
+    "dependency and regression": "dependencies",
+    "dynamic dependency": "dynamic",
+    "unresolved import": "unresolved",
+}
+
+
+def selection(args, metrics=None):
+    plan = json.loads(subprocess.check_output([*NODE, "--plan", *args]))
+    if metrics is not None:
+        metrics.update(full=int(plan["full"]), files=len(plan["tests"]),
+                       inputs=len(plan.get("inputs", [])),
+                       reason=REASONS.get(plan.get("reason"), "other"))
+    return plan
+
+
+def plan_bytes(plan):
+    # The explanation is not an input to Vitest. Preserve list order, scope,
+    # dependency closure and any new (unknown) fields.
+    return json.dumps({k: v for k, v in plan.items() if k != "reason"},
+                      sort_keys=True, separators=(",", ":")).encode()
+
+
+def key(args, metrics=None):
     # Hash file contents, never HEAD. Untracked tests and configuration count.
-    plan = subprocess.check_output([*NODE, "--plan", *args])
-    selected = json.loads(plan)
+    selected = selection(args, metrics)
     inputs = set(selected.get("inputs", []))
-    h = hashlib.sha256(plan)
-    h.update(subprocess.check_output(["node", "-p", "JSON.stringify([process.versions,process.platform,process.arch])"]))
+    h = hashlib.sha256(plan_bytes(selected))
+    runtime = subprocess.check_output(
+        ["node", "-p", "JSON.stringify([process.versions,process.platform,process.arch])"])
+    h.update(runtime)
+    if metrics is not None:
+        versions, platform, arch = json.loads(runtime)
+        metrics.update(node=versions["node"], platform=platform, arch=arch)
     h.update(json.dumps(sorted((k,v) for k,v in os.environ.items()
         if k.startswith(("NODE_", "VITE", "COMPANION_", "LC_")) or k in ("TZ","LANG","PATH","CI"))).encode())
     lock = Path("node_modules/.package-lock.json")
@@ -70,7 +108,21 @@ def prepare_evidence():
     return subprocess.call(command)
 
 
-def run(args):
+def cache_state(path, before):
+    try:
+        record = json.loads(path.read_text())
+        if record["key"] != before:
+            return "changed"
+        if type(record["at"]) not in (float, int):
+            return "invalid"
+        return "matching" if 0 <= time.time()-record["at"] < 86400 else "expired"
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return "invalid"
+
+
+def run(args, metrics=None):
     submission = "--submission" in args
     if submission:
         base = os.environ.get("BEHAVIOR_BASE")
@@ -82,29 +134,49 @@ def run(args):
     if "--acceptance" in args and not os.environ.get("CI"):
         if prepare_evidence():
             return 1
-    with exclusive("tests"):
+    collect = metrics is not None
+    if metrics is None:
+        metrics = {}
+    with exclusive("tests", metrics):
         path = CACHE / "tests.json"
-        if submission or os.environ.get("CI") or args:
-            result = subprocess.call([*NODE,*args])
+        pending = CACHE / "tests.pending"
+        forced = submission or bool(os.environ.get("CI")) or bool(args)
+        if forced:
+            if collect and (not args or args == ["--acceptance"]):
+                # Diagnostics must never be a prerequisite for a forced run.
+                try:
+                    selection(args, metrics)
+                except Exception:
+                    metrics["plan_missing"] = 1
+            state = "forced"
+        else:
+            before = key(args, metrics)
+            state = "retry" if pending.exists() else cache_state(path, before)
+        metrics.update(cache=state, reused=int(state == "matching"), executed=0)
+        if state == "matching":
+            print("Reused matching local tests. Paper evidence pending acceptance.")
+            return 0
+
+        # An interrupted or failed run cannot leave a stale pass eligible.
+        if not forced or pending.exists():
+            path.unlink(missing_ok=True)
+        pending.touch()
+        started = time.monotonic()
+        metrics["executed"] = 1
+        try:
+            result = subprocess.call([*NODE, *args])
             if result:
                 path.unlink(missing_ok=True)
+                return result
+            if not forced:
+                if key(args) != before:
+                    metrics["changed_during_run"] = 1
+                    raise SystemExit("Verification inputs changed during execution")
+                path.write_text(json.dumps(dict(key=before, at=time.time())))
+            pending.unlink()
             return result
-        before = key(args)
-        try:
-            record = json.loads(path.read_text())
-            if (record["key"] == before and isinstance(record["at"], (int,float))
-                    and 0 <= time.time()-record["at"] < 86400):
-                print("Reused matching local tests. Paper evidence pending acceptance.")
-                return 0
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-        path.unlink(missing_ok=True)
-        result = subprocess.call(NODE)
-        if not result:
-            if key(args) != before:
-                raise SystemExit("Verification inputs changed during execution")
-            path.write_text(json.dumps(dict(key=before, at=time.time())))
-        return result
+        finally:
+            metrics["execution_ms"] = int(1000*(time.monotonic()-started))
 
 
 if __name__ == "__main__":
@@ -115,4 +187,5 @@ if __name__ == "__main__":
 
     arguments = sys.argv[1:]
     operation = "submission" if "--submission" in arguments else "tests"
-    sys.exit(monitored(operation, lambda: run(arguments)))
+    counts = {}
+    sys.exit(monitored(operation, lambda: run(arguments, counts), metrics=counts))

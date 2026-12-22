@@ -87,6 +87,8 @@ def current_key():
 def test_status(now, verify):
     # The development cache owns its TTL and closure; a submission never uses it.
     try:
+        if CACHE.with_name("tests.pending").exists():
+            return {"state": "incomplete"}
         if CACHE.resolve() != Path.cwd().resolve() / CACHE or not CACHE.is_file():
             return {"state": "absent"}
         row = json.loads(CACHE.read_bytes())
@@ -99,7 +101,7 @@ def test_status(now, verify):
             state = "unchecked"
         else:
             state = "matching" if current_key() == row["key"] else "inputsChanged"
-            if json.loads(CACHE.read_bytes()) != row:
+            if CACHE.with_name("tests.pending").exists() or json.loads(CACHE.read_bytes()) != row:
                 raise ValueError
         return dict(state=state, expires=at+86400)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
