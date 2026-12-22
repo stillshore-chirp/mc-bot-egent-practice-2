@@ -200,3 +200,30 @@ it("uses a lit intermediate face only if deeper work is unsafe and return remain
   exit = false;
   expect(attempt()).toBeUndefined();
 });
+
+it("keeps access distinct from yield across delayed duplicate delivery and discharge", () => {
+  const e = initial("overworld", 1);
+  const land = (id: string, ok: boolean) =>
+    record(e, id, "surface/site", "move_to", b, b, ok, 100, 200);
+  land("a", false);
+  land("b", true);
+  expect(e.result).toBe("初回到達");
+  land("c", true);
+  land("a", false);
+  expect(e.sites[0]).toMatchObject({
+    visits: 3,
+    dry: 2,
+    result: "再訪・目標差分なし",
+  });
+  expect(e.progress).toBe(1);
+  expect(
+    assess(b, { ...b, health: 0, raw: 2 }, "collect_item", true, false),
+  ).toBe("死亡・再照合");
+  expect(assess(b, { ...b, ingots: 4 }, "craft", true, false)).toBe(
+    "目標差分なし",
+  );
+  e.misses = 4;
+  expect(detect(e, 300, "", "", true)).toBeTruthy();
+  detect(e, 400, "", "", false);
+  expect(detect(e, 500, "", "", true)).toBe("");
+});

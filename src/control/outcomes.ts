@@ -43,6 +43,7 @@ export const experience = z.object({
   result: z.string(),
   method: z.string(),
   lastId: z.string().optional(),
+  recentIds: z.array(z.string()).max(128).optional(),
 });
 export type Experience = z.infer<typeof experience>;
 export const initial = (dimension: string, now: number): Experience => ({
@@ -161,10 +162,30 @@ export function record(
   start: number,
   now: number,
 ) {
-  if (e.lastId === id) return;
+  if (e.lastId === id || e.recentIds?.includes(id)) return;
+  e.recentIds = [id, ...(e.recentIds ?? (e.lastId ? [e.lastId] : []))].slice(
+    0,
+    128,
+  );
   e.lastId = id;
   const previous = e.sites.find((x) => x.key === k);
-  const result = assess(b, a, op, ok, k.startsWith("probe/") && !previous);
+  const first =
+    !previous || (previous.result === "未到達" && previous.dry === 0);
+  const assessed = assess(
+    b,
+    a,
+    op,
+    ok,
+    k.startsWith("probe/") && (!previous || previous.result === "採掘失敗"),
+  );
+  const result =
+    assessed === "目標差分なし" &&
+    op === "move_to" &&
+    /^(surface|stairs|gallery)\//u.test(k)
+      ? first
+        ? "初回到達"
+        : "再訪・目標差分なし"
+      : assessed;
   const productive = result.startsWith("鉄");
   const moved = op === "move_to";
   if (productive) {
@@ -174,10 +195,18 @@ export function record(
     e.loop = [];
     e.probes = 0;
     e.until = 0;
+    e.method =
+      result === "鉄を取得"
+        ? "製錬準備"
+        : result === "鉄を製錬"
+          ? "装備の製作"
+          : result === "鉄防具を製作"
+            ? "着用確認"
+            : "残りの装備を再確認";
   } else if (result === "新しい岩面") e.probes++;
   if (moved && ok && /^(surface|gallery)\//u.test(k)) {
     e.loop = [...e.loop, k].slice(-6);
-    if (k.startsWith("surface/") || previous) e.misses++;
+    if (k.startsWith("surface/") || !first) e.misses++;
   }
   if (moved && ok && /^(surface|stairs|gallery)\//u.test(k) && !e.depart) {
     e.depart = start;
@@ -197,7 +226,13 @@ export function record(
   }
   e.result = result;
   if (!k) return;
-  const missed = ["未到達", "回収失敗", "採掘失敗", "未確認"].includes(result);
+  const missed = [
+    "未到達",
+    "回収失敗",
+    "採掘失敗",
+    "未確認",
+    "死亡・再照合",
+  ].includes(result);
   const dry =
     productive || result === "新しい岩面"
       ? 0
@@ -237,7 +272,16 @@ export function detect(
     e.idle = 0;
     e.repeats = 0;
     e.reason = "";
-    if (!needsIron) e.alarm = "";
+    if (!needsIron) {
+      e.alarm = "";
+      e.progress = now;
+      e.loop = [];
+      e.misses = 0;
+      e.until = 0;
+      delete e.depart;
+      delete e.checked;
+      delete e.side;
+    }
     return guard || (gap ? "観測間隔超過" : "");
   }
   if (wait) {

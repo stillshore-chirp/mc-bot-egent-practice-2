@@ -152,7 +152,7 @@ def crosscheck(db, start, operations):
                     linked.add(k)
             kind = actual["result"]
             if kind in {"鉄を取得", "鉄を製錬", "鉄防具を製作", "鉄防具を装着", "新しい岩面", "生活維持",
-                        "目標差分なし", "未到達", "回収失敗", "採掘失敗", "消費・再照合"}:
+                        "初回到達", "再訪・目標差分なし", "死亡・再照合", "目標差分なし", "未到達", "回収失敗", "採掘失敗", "消費・再照合"}:
                 results[kind] += 1
             else:
                 results["other"] += 1
