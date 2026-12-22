@@ -423,3 +423,33 @@ python3 scripts/evaluation_checkpoints.py --disable
 - 会話・コマンド・結果の原文は保存しない。計測に必要な数値、時刻、版、試験の結果、重複検出用の内部値は Git 対象外の `data/evaluation/development/` に保管する。データベースと詳細出力は非公開。対応する未圧縮の JSONL が必要。取得不能時は固定の警告を出し、検査自体の合否を保つ。
 - 集計の `api` は応答単位、`tokens` は旧定義の累積差。対象を切り替える直前に `--switch` で区切り、`periods` ごとに比較する。試験に付く番号はその検査の対象。スレッドの作業区間を自動で切り替えない。途中で止めた検査は未完了。再試行は別の実行として残す。検査通過はゲーム内の受入を意味しない。
 - 再度の集計で同じ記録は追加しない。途中の行は改行まで待つ。直前の最大 512 バイトとの不一致や切り詰めを検出した場合は記録を中止する。それ以前の改変検出や明細の完全性の保証はできない。無効化後に同じ番号で再開すると空白を補完せず、全体の費用判定を保留する。
+
+## ソースの重複取得を抑える
+
+同じ作業ツリーと Codex スレッドでコードを調べるときは、次の入口から関数や範囲を選べる。必読文書やテストの代替には使わない。読み取り対象は信頼するローカルの `src`、`scripts`、`tests` にある Python または TypeScript ファイル。原文を表示するので秘密や実データを含むファイルを渡さない。
+
+```bash
+python3 scripts/evaluation_source.py scripts/selected-tests.ts --index
+python3 scripts/evaluation_source.py scripts/selected-tests.ts --calls changes
+python3 scripts/evaluation_source.py scripts/selected-tests.ts --symbol selectTests --limit 1200
+python3 scripts/evaluation_source.py scripts/selected-tests.ts --next
+python3 scripts/evaluation_source.py scripts/selected-tests.ts --lines 11 30 --full
+python3 scripts/evaluation_source.py --stats
+```
+
+```mermaid
+flowchart TD
+  A[ファイルと対象範囲] --> B{取得済みの行があるか}
+  B -->|初回| C[原文を表示]
+  B -->|再読| D[行ごとの指紋を順序付きで照合]
+  D --> E{全文を要求したか}
+  E -->|はい| C
+  E -->|いいえ| F[変更と未取得の行を表示]
+  C --> G[表示した範囲と続きの位置を保存]
+  F --> G
+```
+
+- 関数索引と呼出関係は単一ファイルの構文上の名前を扱う。別名、動的呼出、同名の別メソッドを解決しない。同名定義は行範囲で指定する。TypeScript の解析には導入済みの Node と TypeScript が必要。
+- 行番号は 1 始まり。指定範囲は両端を含み、編集の表示だけは末尾を含まない。`@@` は表示ブロックの先頭行。初回以降、同じ順序で一致した取得済みの行を省く。編集表示は前回読取りからの変化の要約であり、正確な変更差分は Git で照合する。削除や行移動の確認、表示先での切り詰め、根拠の再確認には `--full` を指定する。
+- 本文は既定 4,000 文字を目安に行単位で区切る。最初の 1 行は分割しない。続きは同じファイルの最新の未完了範囲。途中で編集した場合は範囲を再指定する。表示済みは標準出力への書込みを基準とする。読み手が見たかどうかは検出できない。
+- Git 対象外の `data/evaluation/source-reads/` に行の指紋と件数だけを保存し、公開しない。CI では無効。`baseline` は要求範囲を毎回全文表示した場合の文字数、`content` は表示した原文、`rendered` は案内込みの本文出力、`lookup_chars` は別に取得した索引と呼出関係の出力量。続きは元の要求に含めるので、途中の範囲は最後まで取得してから比較する。強制再読は `full`、続きは `resume` で追跡する。
