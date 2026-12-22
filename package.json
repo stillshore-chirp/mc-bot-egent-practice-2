@@ -21,6 +21,7 @@
     "format:check": "prettier --check . --cache --cache-strategy content",
     "bench:companion": "node --import tsx scripts/benchmark-companion.ts",
     "test": "python3 scripts/verification.py",
+    "dev:resume": "python3 scripts/evaluation_state.py",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "behavior": "python3 scripts/behavior_workflow.py",

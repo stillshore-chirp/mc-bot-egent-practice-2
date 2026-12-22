@@ -229,6 +229,15 @@ def monitored(operation, action, issue=None, *, metrics=None):
             checkpoint(operation, finish=(key, outcome), metrics=metrics)
         except Exception:
             print("Development measurement incomplete.", file=sys.stderr)
+        else:
+            try:
+                if __package__:
+                    from .evaluation_state import update
+                else:
+                    from evaluation_state import update
+                update(automatic=True)
+            except Exception:
+                print("Resume state incomplete.", file=sys.stderr)
 
 
 def summary(retention=None):
