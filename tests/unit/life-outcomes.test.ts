@@ -227,3 +227,23 @@ it("keeps access distinct from yield across delayed duplicate delivery and disch
   detect(e, 400, "", "", false);
   expect(detect(e, 500, "", "", true)).toBe("");
 });
+it("cannot renew a dry descent's timeout by revisiting a surface site", () => {
+  const e = initial("overworld", 1);
+  e.alarm = "停滞";
+  let t = 10;
+  const visit = (site: string) => {
+    const n = t++;
+    record(e, String(n), site, "move_to", b, b, true, n, n + 1);
+  };
+  for (let i = 0; i < 2; i++) {
+    visit("stairs/a");
+    visit("home/return");
+  }
+  const deadline = e.until;
+  expect(deadline).toBeGreaterThan(t);
+  for (let i = 0; i < 4; i++) {
+    visit("surface/a");
+    visit("home/return");
+  }
+  expect(e.until).toBe(deadline);
+});

@@ -39,6 +39,8 @@ export const experience = z.object({
     })
     .optional(),
   depart: z.number().optional(),
+  descended: z.boolean().optional(),
+  emptyTrips: z.int().optional(),
   checked: z.int().optional(),
   result: z.string(),
   method: z.string(),
@@ -192,6 +194,7 @@ export function record(
     e.progress = now;
     e.alarm = "";
     e.misses = 0;
+    e.emptyTrips = 0;
     e.loop = [];
     e.probes = 0;
     e.until = 0;
@@ -212,15 +215,24 @@ export function record(
     e.depart = start;
     e.checked = e.probes;
   }
+  if (moved && ok && /^(stairs|gallery)\//u.test(k)) e.descended = true;
   if (k === "home/return" && ok && e.depart) {
     if (e.progress < e.depart && e.probes === e.checked) {
       e.misses++;
       // Give an unsuccessful expedition a different destination on the next pass.
-      if (e.alarm && e.misses % 3 === 0) {
+      // Count failed descents, not interleaved surface legs. A surface
+      // visit must not renew the exclusion of an unrelated approach.
+      if (e.descended) e.emptyTrips = (e.emptyTrips ?? 0) + 1;
+      if (e.alarm && e.descended && (e.emptyTrips ?? 0) >= 2) {
+        e.emptyTrips = 0;
         e.until = now + 180000;
         e.method = "別の地表を調査";
       }
-    } else if (e.probes !== e.checked) e.method = "水平坑道の新しい面を確認";
+    } else if (e.probes !== e.checked) {
+      e.method = "水平坑道の新しい面を確認";
+      e.emptyTrips = 0;
+    }
+    delete e.descended;
     delete e.depart;
     delete e.checked;
   }
@@ -280,6 +292,8 @@ export function detect(
       e.until = 0;
       delete e.depart;
       delete e.checked;
+      delete e.descended;
+      delete e.emptyTrips;
       delete e.side;
     }
     return guard || (gap ? "観測間隔超過" : "");
