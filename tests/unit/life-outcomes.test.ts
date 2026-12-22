@@ -5,9 +5,10 @@ import {
   closerLeg,
   rememberedEntry,
 } from "../../src/control/prospect.js";
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import {
   experience,
+  address,
   initial,
   assess,
   record,
@@ -416,6 +417,24 @@ it("passes over a repeatedly dry alternative for an unvisited safe landing on th
   expect(next?.alternativeLanding).toBe(true);
   expect(next?.survey.x).toBe(24);
   expect(next?.stairSteps).toBe(24);
+  // The last stop is still safe to reach, but all substitute work sites
+  // are unsafe. Do not fall through to a temporarily retired work site.
+  const onlyTip = () =>
+    new Prospect().plan(
+      { ...world, safeApproach: (p, kind) => kind !== "travel" || p.x === 30 },
+      c,
+      home,
+      () => false,
+      [],
+      undefined,
+      true,
+      e,
+    );
+  expect(onlyTip()?.stairSteps).toBeUndefined();
+  const tip = e.sites.find((s) => s.key === "stairs/30/16/0");
+  if (!tip) throw Error("absent visit");
+  tip.retry = now - 1;
+  expect(onlyTip()?.stairSteps).toBe(30);
   safe = false;
   expect(plan()?.stairSteps).toBeUndefined();
 });
@@ -876,4 +895,72 @@ it("prefers a workable visible wall over nearer unsupported faces, then checks i
   behind = "lava";
   expect(arrive()?.kind).not.toBe("dig");
   expect(e.probes).toBe(0);
+});
+
+it("respects a failed surface approach during early replanning until its retry time", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const home = { x: 0, y: 70, z: 0 };
+    const e = initial("overworld", Date.now());
+    const w = {
+      block: (p: typeof home) => (p.y === 69 ? "grass_block" : "air"),
+      safeApproach: () => true,
+    } as unknown as World;
+    const c = {
+      position: home,
+      dimension: "overworld",
+      tick: 500,
+      food: 20,
+      health: 20,
+    } as Context;
+    const trip = new Prospect();
+    const recent: (typeof home)[] = [];
+    const out = trip.plan(w, c, home, () => false, recent);
+    if (!out) throw Error("missing outbound leg");
+    trip.recordResult(out, true, recent);
+    const back = trip.plan(
+      w,
+      { ...c, position: out.survey, food: 13 },
+      home,
+      () => false,
+      recent,
+    );
+    if (!back?.returning) throw Error("missing return");
+    trip.recordResult(back, true, recent);
+    vi.advanceTimersByTime(22000);
+    const resume = () =>
+      trip.reconsider(
+        w,
+        c,
+        home,
+        () => false,
+        recent,
+        () => true,
+        true,
+        undefined,
+        false,
+        e,
+      );
+    const original = resume();
+    if (!original) throw Error("no safe sector");
+    record(
+      e,
+      "failed",
+      address("surface", original.survey),
+      "move_to",
+      b,
+      b,
+      false,
+      Date.now() - 500,
+      Date.now(),
+    );
+    const next = resume();
+    expect(next).toBeDefined();
+    expect(next?.survey).not.toEqual(original.survey);
+    vi.advanceTimersByTime(60000);
+    expect(resume()?.survey).toEqual(original.survey);
+    expect(recent).toEqual([out.survey]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

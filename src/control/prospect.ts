@@ -3,6 +3,16 @@ import { address, passageKey, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
 import { move, type Context, type Step, type World } from "./planning.js";
+// Only exclude an outbound target. Passing a resting site on the way
+// to another target, restocking and returning must remain possible.
+function deferred(
+  e: Experience | undefined,
+  kind: "surface" | "stairs",
+  p: Point,
+) {
+  const key = address(kind, p);
+  return (e?.sites.find((s) => s.key === key)?.retry ?? 0) > Date.now();
+}
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
@@ -91,7 +101,7 @@ export class Prospect {
           avoid(p),
         renew ? [] : recent,
         checks,
-        renew ? memory : undefined,
+        memory,
         service,
       );
       const entry =
@@ -135,7 +145,9 @@ export class Prospect {
       n.endsWith("_stairs"),
     );
     const skip = (p: Point) =>
-      avoid(p) || known.some((q) => distance(p, q) < 10);
+      avoid(p) ||
+      deferred(memory, "surface", p) ||
+      known.some((q) => distance(p, q) < 10);
     // Fill gaps between the normal spokes. Don't relax the exclusion
     // radius when no alternative exists.
     for (const radius of [26, 38, 18]) {
@@ -295,10 +307,7 @@ export class Prospect {
       c.tick < 6000;
     // Reuse the lit approach only to reach a different working face.
     const approachHistory = switchRoute ? this.attempts : recent;
-    const spent = (q: Point) =>
-      !!experience &&
-      (experience.sites.find((s) => s.key === address("surface", q))?.retry ??
-        0) > Date.now();
+    const spent = (q: Point) => deferred(experience, "surface", q);
     const hold =
       c.health < 14
         ? "体力14未満"
@@ -481,8 +490,7 @@ export class Prospect {
       );
       const avoided = (q: Point) =>
         reject(q) ||
-        (experience?.sites.find((s) => s.key === address("surface", q))
-          ?.retry ?? 0) > Date.now() ||
+        spent(q) ||
         this.attempts.some((v) => distance(q, v) < 15) ||
         recent.slice(-9).some((v) => distance(q, v) < 11);
       // On depleted circuits survey a new face of the terrain. The old
@@ -507,7 +515,7 @@ export class Prospect {
           reject,
           approachHistory,
           checks,
-          switchRoute ? experience : undefined,
+          experience,
           service,
         );
         if (landing) {
@@ -1528,6 +1536,7 @@ function markedDescent(
     const end = leg.at(-1);
     if (
       !end ||
+      (!via && end === target && deferred(memory, "stairs", end)) ||
       distance(from, end) <= 4 ||
       recent.slice(-3).some((q) => distance(q, end) < 4)
     ) {
