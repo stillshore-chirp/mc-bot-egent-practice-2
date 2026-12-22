@@ -68,13 +68,10 @@ flowchart LR
 
 ## 起動
 
-Node.jsは安定版の22.24.0以上（22.x）、24.24.0以上（24.x）、26.15.0以上
-（26.x）に対応します。既定の選択は `.nvmrc` の24.24.0です。nvmを使う場合は
+Node.js は安定版の24系（24.24.0以上）を使います。既定の選択は `.nvmrc` の24.24.0です。nvmを使う場合は
 `nvm install && nvm use` を実行し、`node --version` で対応versionを確認してから
 `npm ci` を行ってください。通常起動ではMinecraft server、別々のBot/owner
 identity、OpenAI Responses APIの利用資格、書込み可能なSQLite保存先を使います。
-Node.js 22付属のnpm 10を使う場合は、以下の `npm ci` を
-`npm ci --ignore-scripts && npm run postinstall` に置き換えてください。
 詳しくは[依存関係の導入](docs/operations.md#依存関係の導入)を参照してください。
 
 ```bash

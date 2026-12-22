@@ -59,15 +59,11 @@ jobs:
           fi
 
   product:
-    name: Product quality (Node ${{ matrix.node-version }})
+    name: Product quality (Node 24)
     needs: verification_scope
     if: needs.verification_scope.outputs.product == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [22.x, 24.x, 26.x]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,39 +74,26 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24.x
           check-latest: true
           cache: npm
 
       - name: Audit moderate and higher vulnerabilities
-        if: matrix.node-version == '24.x'
         run: npm run audit:moderate
 
       - name: Install dependencies
-        if: matrix.node-version != '22.x'
         run: npm ci
 
-      # npm 10 bundled with Node 22 does not enforce allowScripts.
-      - name: Install without dependency scripts on Node 22
-        if: matrix.node-version == '22.x'
-        run: |
-          npm ci --ignore-scripts
-          npm run postinstall
-
       - name: Check formatting
-        if: matrix.node-version == '24.x'
         run: npm run format:check
 
       - name: Lint
-        if: matrix.node-version == '24.x'
         run: npm run lint
 
       - name: Type-check
-        if: matrix.node-version == '24.x'
         run: npm run typecheck
 
       - name: Verify research records offline
-        if: matrix.node-version == '24.x'
         run: |
           npm run eval:validate
           npm run eval:reports:check
@@ -130,7 +113,6 @@ jobs:
         run: npm run build
 
       - name: Compare distribution with compiler output and inspect package
-        if: matrix.node-version == '24.x'
         run: npm run check:assets:dist
 
   governance:

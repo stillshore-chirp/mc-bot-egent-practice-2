@@ -88,7 +88,7 @@ def test_workflow_preserves_product_and_governance_commands() -> None:
     assert "classification_ok" in source
 
 
-def test_node_22_compatibility_lane_avoids_duplicate_static_checks() -> None:
+def test_single_node_lane_runs_static_checks_once() -> None:
     document = load_workflow()
     product_steps = document["jobs"]["product"]["steps"]
     guarded = {
@@ -102,11 +102,12 @@ def test_node_22_compatibility_lane_avoids_duplicate_static_checks() -> None:
         }
     }
 
-    assert guarded
-    assert set(guarded.values()) == {"matrix.node-version == '24.x'"}
+    assert len(guarded) == 4
+    assert set(guarded.values()) == {None}
+    assert "strategy" not in document["jobs"]["product"]
 
 
-def test_product_audits_before_install_and_limits_node_22_scripts() -> None:
+def test_product_audits_before_install_and_enforces_script_policy() -> None:
     steps = load_workflow()["jobs"]["product"]["steps"]
     setup = next(
         step for step in steps if step.get("uses", "").startswith("actions/setup-node@")
@@ -115,11 +116,12 @@ def test_product_audits_before_install_and_limits_node_22_scripts() -> None:
     commands = [step.get("run", "").strip() for step in steps]
     audit = commands.index("npm run audit:moderate")
     install = commands.index("npm ci")
-    legacy = commands.index("npm ci --ignore-scripts\nnpm run postinstall")
-    assert audit < min(install, legacy)
-    assert steps[audit]["if"] == "matrix.node-version == '24.x'"
-    assert steps[install]["if"] == "matrix.node-version != '22.x'"
-    assert steps[legacy]["if"] == "matrix.node-version == '22.x'"
+    assert setup["with"]["node-version"] == "24.x"
+    assert audit < install
+    assert "if" not in steps[audit] and "if" not in steps[install]
+    assert commands.count("npm ci") == 1
+    assert "strict-allow-scripts=true" in (ROOT / ".npmrc").read_text()
+    assert "engine-strict=true" in (ROOT / ".npmrc").read_text()
 
 
 def test_asset_checks_run_before_classification_and_after_build() -> None:
