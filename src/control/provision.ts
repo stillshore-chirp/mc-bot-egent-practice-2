@@ -13,7 +13,13 @@ import {
   torchReaches,
   type LightWork,
 } from "./lighting.js";
-import { Prospect, surfaceRoutes, shelterLeg, type Walk } from "./prospect.js";
+import {
+  closerLeg,
+  Prospect,
+  surfaceRoutes,
+  shelterLeg,
+  type Walk,
+} from "./prospect.js";
 import {
   canPatch,
   keepsExit,
@@ -1190,6 +1196,20 @@ export class Provisioner {
       }
       const coast = returnFromCoast(home);
       if (coast) return coast;
+      const shorter = closerLeg(w, c.position, home, reject);
+      if (shorter) {
+        const approach = move(
+          shorter,
+          "原木の調達後に通行可能な足場から帰宅",
+          1,
+        );
+        if (eligible(approach))
+          return choose(approach, "資材の調達", "帰路の再選択");
+      }
+      // Avoid restarting the outward leg to a furnace whenever the next
+      // homeward hop is obstructed. Rest and survival retain precedence.
+      checks.reject("帰路", "伐採後の安全な帰路を再確認・炉への移動を保留");
+      return pause("資材を持ち帰れる経路を再確認");
     }
     const batch = s.smelting;
     if (

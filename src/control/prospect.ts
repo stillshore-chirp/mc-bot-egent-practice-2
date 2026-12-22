@@ -949,6 +949,30 @@ export function shelterLeg(
   }
 }
 
+export function closerLeg(
+  w: World,
+  from: Point,
+  home: Point,
+  reject: (p: Point) => boolean,
+) {
+  const initial = distance(from, home);
+  const options: Point[] = [];
+  surfaceRoutes(
+    w,
+    from,
+    reject,
+    18,
+    (q) => {
+      if (distance(q, home) <= initial - 4 && !w.block(q)?.endsWith("_door"))
+        options.push(q);
+    },
+    (n) => n.endsWith("_stairs"),
+  )();
+  return options
+    .sort((a, b) => distance(a, home) - distance(b, home))
+    .find((q) => w.safeApproach?.(q, "travel"));
+}
+
 // Lazily flood the observed walking surface once per decision. Several banks
 // may share the same doorway. Never excavate a shortcut or cross open water.
 // The body still validates actual movement, including door interactions.

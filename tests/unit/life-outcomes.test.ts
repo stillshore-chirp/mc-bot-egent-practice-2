@@ -1,4 +1,4 @@
-import { Prospect } from "../../src/control/prospect.js";
+import { Prospect, closerLeg } from "../../src/control/prospect.js";
 import { it, expect } from "vitest";
 import {
   experience,
@@ -246,4 +246,15 @@ it("cannot renew a dry descent's timeout by revisiting a surface site", () => {
     visit("home/return");
   }
   expect(e.until).toBe(deadline);
+});
+it("requires a connected, safe and materially closer return after the timber trip", () => {
+  const from = { x: 29, y: 70, z: 0 };
+  const home = { ...from, x: 0 };
+  const w = {
+    block: (p: typeof home) =>
+      p.z !== 0 ? "water" : p.y === 69 ? "stone" : "air",
+    safeApproach: (p: typeof home) => p.x >= 16,
+  } as unknown as World;
+  expect(closerLeg(w, from, home, () => false)?.x).toBe(16);
+  expect(closerLeg(w, from, home, (p) => p.x === 26)).toBeUndefined();
 });
