@@ -54,6 +54,7 @@ export const experience = z.object({
       dx: z.int(),
       dz: z.int(),
       at: z.number(),
+      walked: z.literal(true).optional(),
     })
     .optional(),
   loop: z.array(z.string()).max(6),
@@ -306,19 +307,25 @@ export function record(
       // underground trips only, even if a surface visit intervened.
       if (e.descended) {
         e.emptyTrips = (e.emptyTrips ?? 0) + 1;
-        if (e.probes > (e.checked ?? e.probes)) {
-          e.method = "試掘したが鉄の取得なし";
-          // Keep the return anchor. Only suppress starting the same
-          // direction from this landing, never retracing it to safety.
-          if (e.passage && e.passage.at >= e.depart && e.passage.at <= now) {
-            const key = passageKey(e.passage);
-            e.dryPassages = [
-              { key, retry: now + 900000 },
-              ...(e.dryPassages ?? []).filter(
-                (d) => d.key !== key && d.retry > now,
-              ),
-            ].slice(0, 8);
-          }
+        const dug = e.probes > (e.checked ?? e.probes);
+        if (dug) e.method = "試掘したが鉄の取得なし";
+        // Re-entering an old corridor may yield no new cuts. A relay
+        // detour can also set a return anchor, but does not confirm a
+        // prospecting walk. Keep the anchor for safe retracing either way.
+        if (
+          e.passage &&
+          (dug || e.passage.walked) &&
+          e.passage.at >= e.depart &&
+          e.passage.at <= now
+        ) {
+          if (!dug) e.method = "既設坑道を再訪したが鉄の取得なし";
+          const key = passageKey(e.passage);
+          e.dryPassages = [
+            { key, retry: now + 900000 },
+            ...(e.dryPassages ?? []).filter(
+              (d) => d.key !== key && d.retry > now,
+            ),
+          ].slice(0, 8);
         }
         if (e.alarm && e.emptyTrips >= 2) {
           e.emptyTrips = 0;

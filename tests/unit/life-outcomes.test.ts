@@ -659,7 +659,7 @@ it("rechecks the entire mined corridor after reconnect and separates the landing
 
 it("returns through a revisited passage after five walks and no dig, even after reconnect", () => {
   const e = initial("overworld", 1);
-  e.depart = 100;
+  record(e, "landing", "stairs/0/42/0", "move_to", b, b, true, 100, 110);
   const old = { origin: { x: 19, y: 22, z: 6 }, dx: 0, dz: -1, at: 55 };
   e.passage = old;
   const context = (z: number) =>
@@ -699,6 +699,53 @@ it("returns through a revisited passage after five walks and no dig, even after 
   expect(retrace(w, context(-5), saved, () => false)).toEqual(route.origin);
   expect(retrace(w, context(-5), saved, (p) => p.z === -3)).toBeUndefined();
   expect(saved.probes).toBe(0);
+  expect(saved.descended).toBe(true);
+  const now = Date.now();
+  const home = (state: typeof e, ok: boolean) =>
+    record(
+      state,
+      ok ? "arrived" : "blocked",
+      "home/return",
+      "move_to",
+      b,
+      b,
+      ok,
+      now,
+      now + 1,
+    );
+  home(saved, false);
+  expect(saved.dryPassages).toBeUndefined();
+  expect(retrace(w, context(-5), saved, () => false)).toEqual(route.origin);
+  // A relay's return anchor is not evidence of prospecting. Nor should
+  // a passage from an earlier trip or a successful pickup cause a veto.
+  const relay = experience.parse({ ...saved, passage: { ...route, at: now } });
+  const stale = experience.parse({
+    ...saved,
+    passage: { ...saved.passage, at: 55 },
+  });
+  const found = experience.parse(saved);
+  record(
+    found,
+    "iron",
+    "pickup/1",
+    "collect_item",
+    b,
+    { ...b, raw: 1 },
+    true,
+    now,
+    now,
+  );
+  for (const state of [relay, stale, found]) {
+    home(state, true);
+    expect(state.dryPassages).toBeUndefined();
+  }
+  home(saved, true);
+  expect(saved.probes).toBe(0);
+  expect(saved.dryPassages).toEqual([
+    { key: "branch/0/42/0/0/-1", retry: now + 1 + 900000 },
+  ]);
+  expect(saved.method).toBe("既設坑道を再訪したが鉄の取得なし");
+  expect(saved.passage).toEqual(e.passage);
 });
 
 it("temporarily avoids alternate trunks beyond failed banks without rejecting near-side logs or bridges", () => {

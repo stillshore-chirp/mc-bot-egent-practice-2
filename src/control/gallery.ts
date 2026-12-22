@@ -152,7 +152,7 @@ export function recordPassageWalk(
     address("walk", to) !== address("walk", target)
   )
     return false;
-  e.passage = { ...branch, at: Date.now() };
+  e.passage = { ...branch, at: Date.now(), walked: true };
   return true;
 }
 
