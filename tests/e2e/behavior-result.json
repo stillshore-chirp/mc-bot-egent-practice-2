@@ -1,16 +1,16 @@
 {
-  "checksum": "58a6cee00277aed71c384e8f5be3f04ed64804bd075776de18ec34d62aea19c6",
-  "inputs": "a025d406434b566dd5037dafa81cc1303febd9d6abe4223498d0e200f187091d",
+  "checksum": "cc8d778c461d2121199d619c0cd2a003b8cbcded51f0bb242cad565eb35ae257",
+  "inputs": "663f877999fe3cdd54d41469ebd1350695ed1bcc54ca9c15b2154721fbea2e81",
   "meta": {
-    "started": "2026-12-22T12:11:52.529Z",
-    "elapsedMs": 830158,
-    "revision": "85386dc643e06cf777bf937bdc6a0bcf95028fb0",
+    "started": "2026-12-22T12:27:22.710Z",
+    "elapsedMs": 738626,
+    "revision": "f2631806821eb6b53bd78295d3841555c16989ad",
     "environment": "4ac528729e2d3e2a2d49fc9ed4bd8a3e825bd6b83334904290abdf6f9535e94f",
-    "core": "f602c602eee6fcf34745a1e4bb8bed4fcf7a343bf9b49aaa326f73ffe33aabea",
+    "core": "4f6ae9a5d17acab3c362cc14f90fd37a8d3c1d0e61d409bf5b2ff7fa9e0ae69a",
     "sand": "2e4106989560330f65ee8c3fd35688846f74d3bfb60c8d8d977d73c452a59bef",
     "timber": "a530f1902f56add03f38475a927d1e9476f53e5236db71de4dd40d8c90950060"
   },
-  "completed": "2026-12-22T12:25:42.691Z",
+  "completed": "2026-12-22T12:39:41.340Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",
@@ -35,17 +35,17 @@
         "coveredThreats": 2,
         "dusk": true,
         "rested": true,
-        "departureBeforeRest": 5,
+        "departureBeforeRest": 4,
         "failures": 0,
         "emptyVisits": 2,
         "beforeRestVisits": 1,
         "torchLight": 14,
-        "peakDistance": 48,
-        "found": 8,
+        "peakDistance": 40,
+        "found": 9,
         "acquired": 8,
         "crafted": true,
         "worn": 1,
-        "steps": 215
+        "steps": 182
       }
     },
     "cleanup": {
