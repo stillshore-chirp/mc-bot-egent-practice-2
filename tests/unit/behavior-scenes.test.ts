@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { checksum, project } from "../../scripts/behavior-inputs.js";
 import { choose, scenes, verifyLocal } from "../../scripts/behavior-scenes.js";
-import { verifyProof, reportPath } from "../../scripts/behavior-proof.js";
+import { verifyProof, runResult } from "../../scripts/behavior-proof.js";
 
 const keys = {
   core: "shared",
@@ -58,22 +58,17 @@ it("isolates the sand body and invalidates an unclassified site, rename or share
 });
 
 it("rejects insufficient predecessor evidence, failure, teardown, stale conditions, and a local union", () => {
-  const base = JSON.parse(readFileSync(reportPath, "utf8")) as {
-    inputs: string;
-    meta: { environment: string; elapsedMs: number };
-    completed: string;
-    result: { cleanup: Record<string, boolean> };
-  };
-  // This synthetic local case must not age with the checked-in full report.
-  const { inputs, meta } = base;
-  // The synthetic record should not depend on a previous schema on disk.
-  Object.assign(meta, { byScene: { timber: inputs } });
-  Reflect.deleteProperty(meta, "sand");
-  Reflect.deleteProperty(meta, "timber");
+  // No on-disk evidence is required at the development stage.
+  const inputs = "1".repeat(64);
   const completed = new Date().toISOString();
-  Object.assign(meta, {
-    started: new Date(Date.parse(completed) - meta.elapsedMs).toISOString(),
-  });
+  const meta = {
+    environment: "2".repeat(64),
+    core: inputs,
+    byScene: { timber: inputs },
+    revision: "a".repeat(40),
+    elapsedMs: 100,
+    started: new Date(Date.parse(completed) - 100).toISOString(),
+  };
   const result = {
     status: "pass",
     scope: "isolated-local-minecraft-no-provider",
@@ -87,7 +82,9 @@ it("rejects insufficient predecessor evidence, failure, teardown, stale conditio
         observed: { dryTimber: true, stumpPickup: true },
       },
     },
-    cleanup: base.result.cleanup,
+    cleanup: Object.fromEntries(
+      Object.keys(runResult.shape.cleanup.shape).map((k) => [k, true]),
+    ),
   };
   const record = { inputs, meta, completed, result };
   const local = () => ({ ...record, checksum: checksum(record) });
@@ -104,6 +101,22 @@ it("rejects insufficient predecessor evidence, failure, teardown, stale conditio
   expect(() =>
     verifyLocal(
       { ...local(), checksum: "0".repeat(64) },
+      "timber",
+      meta.environment,
+      inputs,
+    ),
+  ).toThrow();
+  const stale = {
+    ...record,
+    completed: new Date(Date.now() - 8 * 86400000).toISOString(),
+    meta: {
+      ...meta,
+      started: new Date(Date.now() - 8 * 86400000 - 100).toISOString(),
+    },
+  };
+  expect(() =>
+    verifyLocal(
+      { ...stale, checksum: checksum(stale) },
       "timber",
       meta.environment,
       inputs,
