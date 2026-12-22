@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { expedition } from "./expedition.js";
 import { experience } from "./outcomes.js";
 import { key, type Point } from "../minecraft/survey.js";
 
@@ -215,6 +216,7 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  expedition: expedition.optional(),
   experience: experience.optional(),
   extraChests: z
     .array(

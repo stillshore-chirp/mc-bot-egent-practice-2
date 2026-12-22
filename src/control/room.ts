@@ -171,6 +171,7 @@ export class ControlRoom {
     )
       return;
     const garden = this.data.garden;
+    const priorOrder = this.data.expedition;
     const count = this.data.repairs.length;
     const action = this.provisioner.next(
       this.data,
@@ -194,7 +195,8 @@ export class ControlRoom {
       );
       this.save();
     }
-    if (!garden && this.data.garden) {
+    if (priorOrder !== this.data.expedition) this.save();
+    if (garden !== this.data.garden && this.data.garden) {
       this.log(
         "既存の畑と水源を確認・小麦の計画区画 " +
           String(this.data.garden.plots.length) +
