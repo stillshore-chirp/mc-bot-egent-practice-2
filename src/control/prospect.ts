@@ -276,6 +276,10 @@ export class Prospect {
       c.tick < 6000;
     // Reuse the lit approach only to reach a different working face.
     const approachHistory = switchRoute ? this.attempts : recent;
+    const spent = (q: Point) =>
+      !!experience &&
+      (experience.sites.find((s) => s.key === address("surface", q))?.retry ??
+        0) > Date.now();
     const hold =
       c.health < 14
         ? "体力14未満"
@@ -487,7 +491,11 @@ export class Prospect {
         unsafeLegs = 0,
         blockedGround = 0;
       const visited = (q: Point) => {
-        if (reject(q) || this.attempts.some((v) => distance(q, v) < 15))
+        if (
+          reject(q) ||
+          spent(q) ||
+          this.attempts.some((v) => distance(q, v) < 15)
+        )
           return true;
         if (!recent.slice(-9).some((v) => distance(q, v) < 11)) return false;
         recentSkipped++;
@@ -564,7 +572,9 @@ export class Prospect {
           (n) => n.endsWith("_stairs"),
         );
         const avoidRepeat = (q: Point) =>
-          reject(q) || recent.slice(-3).some((v) => distance(q, v) < 8);
+          reject(q) ||
+          spent(q) ||
+          recent.slice(-3).some((v) => distance(q, v) < 8);
         for (let i = 0; i < 24; i++) {
           const a = ((bearing * 2 + i) * Math.PI) / 12;
           const q = landing(
