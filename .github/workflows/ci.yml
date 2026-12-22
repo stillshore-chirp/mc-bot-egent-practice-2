@@ -38,6 +38,8 @@ jobs:
 
       - name: Test acceptance decisions
         run: python3 -m unittest discover -s tests/governance -p test_issue_acceptance.py
+      - name: Check autonomous life comparison windows
+        run: python3 -m unittest discover -s scripts -p test_life_window.py
 
       - name: Verify asset provenance and visual review
         run: |

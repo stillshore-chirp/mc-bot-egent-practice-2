@@ -1,0 +1,40 @@
+from datetime import datetime, timezone
+import unittest
+from life_window import measure, stamp
+
+
+def event(i, a, b, kind="look", ok=True):
+    def time(t):
+        return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+    return dict(operationId=i, operation=dict(kind=kind), purpose="試掘" if kind == "dig" else "",
+                status="successful" if ok else "failed",
+                bodyEvidence=dict(startedAt=time(a), completedAt=time(b), sameLife=True))
+
+
+class LifeWindow(unittest.TestCase):
+    def test_union_censoring_and_duplicates(self):
+        first = event(1, -30, 2)
+        result = measure([first, first, event(2, 1, 3), event(3, 63, 64),
+                          event(4, 3598, 3603), event(5, 3700, 7200)], 0, 2)
+        self.assertEqual(result["duplicates"], 1)
+        self.assertEqual(result["total"]["operations"], 4)
+        self.assertEqual(result["hours"][0]["active_ms"], 6000)
+        self.assertEqual(result["hours"][1]["active_ms"], 3503000)
+        self.assertEqual(result["total"]["gaps"], 3)
+        self.assertEqual(result["trailing_ms"], 0)
+
+    def test_missing_or_look_only_cannot_pass(self):
+        self.assertEqual(stamp("1970-01-01T09:00:00+09:00"), 0)
+        with self.assertRaises(ValueError):
+            stamp("1970-01-01T09:00:00")
+        r = measure([{}, event(1, 0, 1), event(1, 0, 2)], 0)
+        self.assertEqual(r["missing"], 2)
+        self.assertFalse(measure([event(i, i, i+1) for i in range(1, 3600)], 0)["timing_and_pickup_only"])
+
+    def test_only_immediate_pickup(self):
+        rows = [event(1, 0, 1, "dig"), event(2, 2, 3, "collect_item", False),
+                event(3, 4, 5, "collect_item"), event(4, 6, 7, "dig"),
+                event(5, 8, 9, "collect_item")]
+        r = measure(rows, 0)["total"]
+        self.assertEqual((r["attempts"], r["picked"]), (2, 1))
