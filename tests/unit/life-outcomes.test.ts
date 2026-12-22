@@ -814,3 +814,66 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
     )?.returning,
   ).toBe(true);
 });
+
+it("prefers a workable visible wall over nearer unsupported faces, then checks it again on arrival", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 400,
+    food: 20,
+    health: 20,
+  } as Context;
+  let behind = "stone",
+    exposed = true;
+  const world = {
+    safeApproach: () => true,
+    visibleFloor: (p: typeof home) => p.z === 1 && (p.x !== 19 || exposed),
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const y = 70 - p.x;
+      if (p.z === 0 && p.y >= y)
+        return p.x === 17 && p.y === y ? "torch" : "air";
+      if (p.z === 2) return p.x === 19 ? behind : "water";
+      return "stone";
+    },
+  } as unknown as World;
+  const trip = new Prospect();
+  const start = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!start) throw Error("no landing");
+  trip.recordResult(start, true);
+  const inspect = (protectedFace = false) =>
+    trip.branchStep(
+      world,
+      { ...c, position: start.survey },
+      (p) => protectedFace && p.x === 19 && p.z === 1,
+      e,
+    );
+  const selected = inspect();
+  expect(selected).toMatchObject({ kind: "inspect", p: { x: 19 }, steps: 2 });
+  if (selected?.kind !== "inspect") throw Error("no inspection");
+  behind = "iron_ore";
+  expect(inspect()).toEqual(selected);
+  expect(inspect(true)?.p.x).not.toBe(19);
+  exposed = false;
+  expect(inspect()?.p.x).not.toBe(19);
+  exposed = true;
+  trip.recordResult(
+    {
+      ...start,
+      inspectFace: true,
+      alternativeLanding: true,
+      survey: selected.p,
+      stairSteps: selected.steps,
+    },
+    true,
+  );
+  const arrive = () =>
+    trip.branchStep(world, { ...c, position: selected.p }, () => false, e);
+  expect(arrive()?.kind).toBe("dig");
+  behind = "lava";
+  expect(arrive()?.kind).not.toBe("dig");
+  expect(e.probes).toBe(0);
+});

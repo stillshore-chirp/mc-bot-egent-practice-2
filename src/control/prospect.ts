@@ -824,7 +824,8 @@ export class Prospect {
     if (budget < 1) return;
     const home = this.home;
     const depth = new Map<Point, number>();
-    const candidates: Point[] = [];
+    const supported: Point[] = [];
+    const inspections: Point[] = [];
     surfaceRoutes(
       w,
       here,
@@ -856,6 +857,7 @@ export class Prospect {
           return;
         // Look from the actual player. Only an exposed face can motivate a
         // move. Re-run segment from the new position before any excavation.
+        let witnessed = false;
         for (const [dx, dz] of [
           [1, 0],
           [-1, 0],
@@ -873,14 +875,26 @@ export class Prospect {
               (s) => s.key === address("probe", head) && s.retry > Date.now(),
             )
           ) {
-            candidates.push(p);
-            break;
+            const branch = { origin: p, dx, dz };
+            if (rested(branch)) continue;
+            witnessed = true;
+            // Visibility still comes from the player's actual position. Use
+            // the existing safety veto, never the material behind the face
+            // as a reward. The preview cannot authorize a dig.
+            if (
+              segment(w, { ...c, position: p }, branch, reject, e)?.kind ===
+              "dig"
+            ) {
+              supported.push(p);
+              return;
+            }
           }
         }
+        if (witnessed) inspections.push(p);
       },
       (n) => n === "tuff",
     )();
-    for (const p of candidates) {
+    for (const p of [...supported, ...inspections]) {
       const steps = depth.get(p);
       if (
         !steps ||
@@ -888,6 +902,11 @@ export class Prospect {
         !climbBack(w, p, home, reject)
       )
         continue;
+      if (supported.includes(p) && inspections.length)
+        checks?.add(
+          "岩面",
+          "見えている岩壁のうち支持・周囲の安全条件を満たす候補を優先",
+        );
       checks?.add(
         "探索",
         "露出した岩壁を視認・明るい足場を" + String(steps) + "歩移動して再確認",
