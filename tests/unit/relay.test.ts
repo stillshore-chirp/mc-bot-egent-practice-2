@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { candidate, inspectRelay, relayStep } from "../../src/control/relay.js";
+import {
+  candidate,
+  inspectRelay,
+  lightBehind,
+  relayStep,
+} from "../../src/control/relay.js";
 import { prepare } from "../../src/control/expedition.js";
 import { initial } from "../../src/control/outcomes.js";
 import { roomSchema } from "../../src/control/model.js";
@@ -120,4 +125,35 @@ it("excavates visible side niches, retains path, checks equipment and replenishe
   ]);
   blocks.set(key(site.chest), "air");
   expect(inspect()).toBe(false);
+});
+
+it("separates corridor light from safe working light and checks for a real torch", () => {
+  const { s, c, w, blocks } = tunnel();
+  c.position = { ...c.position, x: 3 };
+  const r = candidate(s, c);
+  if (!r) throw Error("no site");
+  const reasons: string[] = [];
+  w.blockLight = () => 5;
+  const valid = () =>
+    inspectRelay(
+      s,
+      w,
+      c,
+      r,
+      () => true,
+      () => false,
+      (x) => reasons.push(x),
+    );
+  expect(valid()).toBe(false);
+  expect(reasons).toEqual(["作業床の光量不足"]);
+  const pos = { ...r.work, x: 2 };
+  expect(lightBehind(w, r, { torch: 8 })).toBeUndefined();
+  expect(lightBehind(w, r, { torch: 9 })?.op).toMatchObject({
+    kind: "place",
+    position: pos,
+  });
+  blocks.set(key(pos), "torch");
+  expect(valid()).toBe(true);
+  blocks.set(key(pos), "water");
+  expect(valid()).toBe(false);
 });

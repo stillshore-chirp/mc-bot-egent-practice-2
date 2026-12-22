@@ -26,14 +26,17 @@ export function candidate(s: RoomState, c: Context): Site | undefined {
     !path ||
     s.experience?.dimension !== c.dimension ||
     !s.experience.depart ||
-    !path.at ||
+    path.at < s.experience.depart ||
+    path.at > Date.now() ||
     Date.now() - path.at > 3600000
   )
     return;
   const { origin, dx, dz } = path;
   if (
     Math.abs(dx) + Math.abs(dz) !== 1 ||
-    ![1, 2, 3].some((i) => here(q, offset(origin, dx * i, 0, dz * i)))
+    ![1, 2, 3, 4, 5, 6, 7, 8].some((i) =>
+      here(q, offset(origin, dx * i, 0, dz * i)),
+    )
   )
     return;
   return {
@@ -56,8 +59,13 @@ export function inspectRelay(
   r: Site,
   exit: (p: Point) => boolean,
   reject: (p: Point) => boolean,
+  report?: (reason: string) => void,
 ) {
   const home = s.landmarks?.home ?? s.landmarks?.bed;
+  const stop = (reason: string) => {
+    report?.(reason);
+    return false;
+  };
   if (
     !home ||
     c.dimension !== r.dimension ||
@@ -70,14 +78,14 @@ export function inspectRelay(
     home.y - r.work.y < 8 ||
     !exit(r.entry)
   )
-    return false;
+    return stop("体調・作業時刻・上り階段");
   const dx = Math.sign(r.work.x - r.entry.x),
     dz = Math.sign(r.work.z - r.entry.z);
   const d = distance(r.entry, r.work);
   if (
     Math.abs(dx) + Math.abs(dz) !== 1 ||
     d < 1 ||
-    d > 3 ||
+    d > 8 ||
     r.work.y !== r.entry.y ||
     !here(r.chest, offset(r.work, dz, 0, -dx)) ||
     !here(r.crafting_table, offset(r.work, -dz, 0, dx))
@@ -89,18 +97,22 @@ export function inspectRelay(
   const safe = (p: Point) =>
     ![offset(p, 0, -1), p, offset(p), offset(p, 0, 2)].some(veto) &&
     w.safeApproach?.(p, "supply") === true;
+  let direct = 0;
+  let workLight = 0;
   for (let i = 0; i <= d; i++) {
     const p = offset(r.entry, i * dx, 0, i * dz);
+    direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
+    workLight = Math.max(direct, w.blockLight?.(p) ?? 0);
+    if (workLight < 3) return stop("退路の光量不足");
     if (
       !safe(p) ||
       !(empty.test(block(p)) || block(p) === "torch") ||
       !empty.test(block(offset(p))) ||
-      (w.blockLight?.(p) ?? 0) < (i === d ? 8 : 4) ||
       (i > 0 && !stone.test(block(offset(p, 0, -1))))
     )
-      return false;
+      return stop("退路の障害・保護・脅威");
   }
-  if (!stone.test(block(offset(r.work, 0, 2)))) return false;
+  if (!stone.test(block(offset(r.work, 0, 2)))) return stop("天井が不安定");
   for (const name of sides) {
     const p = r[name];
     if (
@@ -108,7 +120,7 @@ export function inspectRelay(
       !stone.test(block(offset(p, 0, -1))) ||
       !stone.test(block(offset(p, 0, 2)))
     )
-      return false;
+      return stop("作業場の床・天井・脅威");
     for (const a of [p, offset(p)]) {
       if (
         [
@@ -117,13 +129,37 @@ export function inspectRelay(
           offset(a, p.x - r.work.x, 0, p.z - r.work.z),
         ].some((q) => !stone.test(block(q)))
       )
-        return false;
+        return stop("側壁の不連続・隣接空間");
       if (here(a, p) && r.placed.includes(name)) {
-        if (block(p) !== name || !empty.test(block(offset(p)))) return false;
-      } else if (!stone.test(block(a)) && !empty.test(block(a))) return false;
+        if (block(p) !== name || !empty.test(block(offset(p))))
+          return stop("設置済み設備の変化");
+      } else if (!stone.test(block(a)) && !empty.test(block(a)))
+        return stop("側壁の占有");
     }
   }
+  if (workLight < 8) return stop("作業床の光量不足");
   return true;
+}
+// Add light on the already traversed cell. It must stay walkable; never
+// dig or install equipment on the route, or consume the exit reserve.
+export function lightBehind(w: World, r: Site, free: Stock): Step | undefined {
+  const back = offset(
+    r.work,
+    Math.sign(r.entry.x - r.work.x),
+    0,
+    Math.sign(r.entry.z - r.work.z),
+  );
+  if (
+    (free.torch ?? 0) <= 8 ||
+    here(back, r.entry) ||
+    !empty.test(w.block(back) ?? "") ||
+    !w.visibleFloor?.(back, true)
+  )
+    return;
+  return {
+    phase: "地下作業場の手前を照らす",
+    op: { kind: "place", item: "torch", position: back, face: "up" },
+  };
 }
 export function reserve(item: string, free: Stock) {
   if (item === "torch") return 24;

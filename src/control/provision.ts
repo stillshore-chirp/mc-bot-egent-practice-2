@@ -1,4 +1,4 @@
-import { candidate, inspectRelay, relayStep } from "./relay.js";
+import { candidate, inspectRelay, lightBehind, relayStep } from "./relay.js";
 import { account, prepare, remaining, supplies } from "./expedition.js";
 import { cell, retrace, type Branch } from "./gallery.js";
 import { address, initial, detect } from "./outcomes.js";
@@ -1450,6 +1450,7 @@ export class Provisioner {
       if (site) {
         const reject = (q: Point) =>
           unsafe(q) || protectedWall(s, c.dimension, q);
+        let reason = "設営候補の範囲外";
         const safe = () =>
           inspectRelay(
             s,
@@ -1458,6 +1459,9 @@ export class Provisioner {
             site,
             (p) => !!climbBack(w, p, distantBase, reject),
             reject,
+            (issue) => {
+              reason = issue;
+            },
           );
         if (safe()) {
           stores.refresh(s, w, c, unsafe);
@@ -1475,11 +1479,23 @@ export class Provisioner {
               "地下中継拠点",
               "掘進前の設備・備蓄確認",
             );
-        } else
-          checks.reject(
-            "探索",
-            "地下作業場の退路・照明・設備を確認できず利用を保留",
-          );
+        } else {
+          checks.reject("探索", "地下作業場を保留・" + reason);
+          if (reason === "作業床の光量不足") {
+            const lamp = lightBehind(w, site, free);
+            if (eligible(lamp)) {
+              const guard = () =>
+                !safe() &&
+                reason === "作業床の光量不足" &&
+                !!lightBehind(w, site, free);
+              return choose(
+                { ...lamp, relay: site, relayGuard: guard },
+                "地下中継拠点",
+                "作業床の照明を補う",
+              );
+            }
+          }
+        }
       }
     }
     const restock =
@@ -4202,7 +4218,12 @@ export class Provisioner {
         if (a.repair.item === "dirt") rememberSoil(s, before, op.position);
       }
     }
-    if (a.branch && op.kind === "place" && op.item === "torch" && ok) {
+    if (
+      (a.branch || a.relay) &&
+      op.kind === "place" &&
+      op.item === "torch" &&
+      ok
+    ) {
       // Confirm the actual source. The next move independently requires
       // visible support and an uninterrupted path from a present source.
       for (let i = 0; i < 8 && w.block(op.position) !== "torch"; i++) {
