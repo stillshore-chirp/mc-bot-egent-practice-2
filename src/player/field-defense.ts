@@ -197,6 +197,14 @@ export function escapeRoute(
   const separation = (x: number, z: number) =>
     Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
   const start = separation(p.x, p.z);
+  const bedLevel = Math.floor(p.y);
+  const onBed =
+    Math.abs(p.y - bedLevel - 0.5625) < 0.08 &&
+    map
+      .cell({ x: Math.floor(p.x), y: bedLevel, z: Math.floor(p.z) })
+      ?.endsWith("_bed");
+  let offBed: PlayerOperation | undefined;
+  let offScore = -Infinity;
   // Only a confirmed shooter qualifies for trading distance for cover.
   const shooters = (view.perception.nearbyHostiles?.entities ?? []).filter(
     (m) =>
@@ -267,7 +275,19 @@ export function escapeRoute(
         const head = cell(y + 1);
         const door =
           foot?.endsWith("_door") && foot !== "iron_door" && head === foot;
-        if (!(door || (air(foot) && air(head))) || !allowed({ x, y, z }))
+        // A mattress is a partial-height transit surface, never a landing.
+        // Only traverse a row when already on it, with clearance above.
+        const mattress =
+          onBed &&
+          y === bedLevel &&
+          y === n.y &&
+          foot?.endsWith("_bed") &&
+          air(head) &&
+          air(cell(y + 2));
+        if (
+          !(door || mattress || (air(foot) && air(head))) ||
+          !allowed({ x, y, z })
+        )
           continue;
         const base = cell(y - 1);
         if (
@@ -298,6 +318,7 @@ export function escapeRoute(
         nodes.push({ x, y, z, risk, closest, steps: n.steps + 1 });
         if (
           door ||
+          mattress ||
           avoid.some((t) => Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 1.8)
         )
           break;
@@ -336,6 +357,20 @@ export function escapeRoute(
             turn = exit(x, y, z);
             turnScore = value;
           }
+        }
+        // When all exits cost a little distance, leave the exposed bed
+        // via clear floor instead of repeating scans under incoming fire.
+        if (
+          onBed &&
+          (spawnPursuit || underFire) &&
+          y === bedLevel &&
+          n.steps < 5 &&
+          closest >= Math.max(2.6, start - 1.5) &&
+          Math.hypot(ux, uz) >= 1.5 &&
+          score > offScore
+        ) {
+          offBed = exit(x, y, z);
+          offScore = score;
         }
         if (gap <= start + 0.4) {
           // A bank can block every retreat that strictly increases distance.
@@ -392,7 +427,8 @@ export function escapeRoute(
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
   if (turn) preserveClearance?.(cornerGap);
-  return turn;
+  if (!turn && offBed) preserveClearance?.(Math.max(2.6, start - 1.5));
+  return turn ?? offBed;
 }
 
 // When a dry bank is beyond local reach, break melee contact at the
