@@ -5,6 +5,7 @@ import { config as loadEnvironmentFile } from "dotenv";
 
 import type { CompanionApplication } from "./app/application.js";
 import { ConfigurationError, loadConfig } from "./config/load-config.js";
+import { claimInstance, InstanceInUse } from "./runtime/instance.js";
 import { registerGracefulShutdown } from "./runtime/shutdown.js";
 
 loadEnvironmentFile({ path: ".env.local", quiet: true });
@@ -15,6 +16,7 @@ let unregisterShutdown: (() => void) | undefined;
 
 try {
   const loadedConfig = loadConfig();
+  process.once("exit", claimInstance(loadedConfig.databasePath));
   const { createApplication } = await import("./app/application.js");
   const expedition = process.argv.includes("--diamond-expedition")
     ? (await import("./minecraft/diamond-expedition.js")).loadExpedition()
@@ -31,6 +33,8 @@ try {
 }
 
 function safeStartupError(error: unknown): string {
+  if (error instanceof InstanceInUse)
+    return "同じ保存先を使用中のため起動を中止しました。";
   if (error instanceof ConfigurationError) return error.message;
   return `起動に失敗しました（${error instanceof Error ? error.name : "UnknownError"}）。設定と安全な構造化ログを確認してください。`;
 }
