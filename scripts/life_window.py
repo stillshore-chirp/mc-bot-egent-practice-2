@@ -103,6 +103,71 @@ def episodes(db, begin, finish):
             yield {}
 
 
+def crosscheck(db, start, operations):
+    """Match local identities, never nearest timestamps. Separate other Body work."""
+    end = start + 14400000
+    ops = {o["operationId"]: o for o in operations
+           if o.get("operationId") and o.get("bodyEvidence", {}).get("completedAt")
+           and start <= stamp(o["bodyEvidence"]["completedAt"]) < end}
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='life_decisions'").fetchone():
+        return {"recorded": False}
+    boots = set()
+    decisions = Counter()
+    results = Counter()
+    linked = set()
+    slices = [0] * 4
+    last = None
+    for boot, at, lost, payload, report in db.execute(
+        "SELECT boot,at,missed,payload,report FROM life_decisions "
+        "WHERE at>=? AND at<? ORDER BY at,seq", (start, end)
+    ):
+        try:
+            d = json.loads(payload)
+            if d["version"] != 1:
+                decisions["unsupported"] += 1
+                continue
+            slices[(at-start)//3600000] += 1
+            boots.add(boot)
+            decisions["missed"] += lost
+            decisions["preview" if d["stage"] == "preview" else "selection"] += 1
+            if last is not None and at-last > 60000:
+                decisions["long_intervals"] += 1
+            last = at
+            if not report:
+                if d["stage"] == "selection" and d.get("op"):
+                    decisions["unconfirmed"] += 1
+                continue
+            actual = json.loads(report)
+            if actual["ended"] >= end:
+                decisions["cross_boundary"] += 1
+                continue
+            for sub in actual["operations"]:
+                k = sub["id"]
+                if k in linked:
+                    decisions["duplicates"] += 1
+                elif (k not in ops or ops[k]["operation"]["kind"] != sub["kind"]
+                      or ops[k]["status"] != sub["status"]):
+                    decisions["mismatch"] += 1
+                else:
+                    linked.add(k)
+            kind = actual["result"]
+            if kind in {"鉄を取得", "鉄を製錬", "鉄防具を製作", "鉄防具を装着", "新しい岩面", "生活維持",
+                        "目標差分なし", "未到達", "回収失敗", "採掘失敗", "消費・再照合"}:
+                results[kind] += 1
+            else:
+                results["other"] += 1
+            if d.get("review", {}).get("alarm"):
+                decisions["alarm_active"] += 1
+            for check in d["checks"]:
+                if check["area"] in ("方針転換", "割り込み", "復帰"):
+                    decisions[check["area"]] += 1
+        except (TypeError, KeyError, ValueError):
+            decisions["unreadable"] += 1
+    return dict(recorded=bool(boots), boots=len(boots), linked=len(linked),
+                hourly=slices, other_or_unlinked=len(ops)-len(linked),
+                decisions=decisions, results=results)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("database", type=Path)
@@ -110,4 +175,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     t = stamp(args.start)
     with sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True) as db:
-        print(json.dumps(measure(episodes(db, t, t + 14400000), t)))
+        rows = list(episodes(db, t, t + 14400000))
+        print(json.dumps(dict(measure(rows, t), audit=crosscheck(db, t, rows)), ensure_ascii=False))

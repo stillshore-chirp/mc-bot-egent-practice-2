@@ -38,3 +38,28 @@ class LifeWindow(unittest.TestCase):
                 event(5, 8, 9, "collect_item")]
         r = measure(rows, 0)["total"]
         self.assertEqual((r["attempts"], r["picked"]), (2, 1))
+
+    def test_exact_link_and_missing_history(self):
+        import json
+        import sqlite3
+        from life_window import crosscheck
+
+        from contextlib import closing
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.assertFalse(crosscheck(db, 0, [])["recorded"])
+            db.execute("CREATE TABLE life_decisions(seq,boot,at,missed,payload,report)")
+            choice = json.dumps(dict(version=1, stage="selection", op="dig", checks=[]))
+            for seq, action in enumerate(["dig", "dig", "sleep"]):
+                outcome = json.dumps(dict(ended=2000, result="未確認", operations=[
+                    dict(id=1, kind=action, status="successful")
+                ]))
+                db.execute("INSERT INTO life_decisions VALUES(?,?,?,?,?,?)",
+                           (seq, 1, 1000, 0, choice, outcome))
+            db.execute("INSERT INTO life_decisions VALUES(4,2,122000,1,?,NULL)", (choice,))
+            result = crosscheck(db, 0, [event(1, 1, 2, "dig"), event(2, 1, 2, "dig")])
+            self.assertEqual(result["linked"], 1)
+            self.assertEqual(result["boots"], 2)
+            self.assertEqual(result["decisions"]["duplicates"], 2)
+            self.assertEqual(result["decisions"]["unconfirmed"], 1)
+            self.assertEqual(result["decisions"]["missed"], 1)
