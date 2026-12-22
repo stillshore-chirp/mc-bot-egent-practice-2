@@ -18,6 +18,7 @@ export interface Walk extends Step {
   stairStart?: true;
   stairSteps?: number;
   alternativeLanding?: boolean;
+  inspectFace?: true;
 }
 export class Prospect {
   private home: Point | undefined;
@@ -266,6 +267,7 @@ export class Prospect {
     ) {
       this.wallStop = undefined;
       this.samples = 0;
+      this.faceStops = 0;
       this.dimension = c.dimension;
       this.home = undefined;
       this.attempts = [];
@@ -684,6 +686,7 @@ export class Prospect {
   private branch: Branch | undefined;
   private cuts = 0;
   private alternativeLanding = false;
+  private faceStops = 0;
   get returningToBase() {
     return this.homebound;
   }
@@ -767,7 +770,14 @@ export class Prospect {
       [0, 1],
       [0, -1],
     ] as const) {
-      const attempt = segment(w, c, { origin: here, dx, dz }, reject, e);
+      const attempt = segment(
+        w,
+        c,
+        { origin: here, dx, dz },
+        reject,
+        e,
+        (reason) => checks?.reject("岩面", reason),
+      );
       if (attempt?.kind === "dig") return attempt;
       if (
         attempt &&
@@ -781,6 +791,98 @@ export class Prospect {
       }
     }
     checks?.reject("掘進", "到着地点の四方に安全な試掘面・再開可能な通路なし");
+    if (
+      this.faceStops >= 2 ||
+      c.tick >= 6000 ||
+      !w.blockLight ||
+      !w.safeApproach ||
+      !this.attempts.at(-1)?.stairSteps ||
+      this.homebound ||
+      e.until > Date.now() ||
+      (w.blockLight(here) ?? 0) < 3 ||
+      reject(here) ||
+      !w.safeApproach(here, "supply")
+    )
+      return;
+    // Spend only unused steps, including the first approach in the cost.
+    // A change of footing is an inspection, never a new face or a yield.
+    const budget = this.attempts.reduce(
+      (n, leg) => n - (leg.stairSteps ?? 30),
+      150,
+    );
+    if (budget < 1) return;
+    const home = this.home;
+    const depth = new Map<Point, number>();
+    const candidates: Point[] = [];
+    surfaceRoutes(
+      w,
+      here,
+      reject,
+      Math.min(4, budget),
+      (p, parent) => {
+        const prev = depth.get(parent);
+        if (
+          (prev === undefined && distance(parent, here) !== 0) ||
+          home.y - p.y < 14 ||
+          home.y - p.y > 54 ||
+          (w.blockLight?.(p) ?? 0) < 4 ||
+          !w.safeApproach?.(p, "supply") ||
+          !/^(air|torch)$/u.test(w.block(p) ?? "") ||
+          !/^(stone|andesite|granite|diorite|tuff)$/u.test(
+            w.block({ ...p, y: p.y - 1 }) ?? "",
+          )
+        )
+          return;
+        depth.set(p, (prev ?? 0) + 1);
+        if (
+          this.attempts.some((a) => distance(p, a) === 0) ||
+          e.sites.some(
+            (s) =>
+              s.key === address("stairs", p) &&
+              (s.retry > Date.now() || Date.now() - s.at < 900000),
+          )
+        )
+          return;
+        // Look from the actual player. Only an exposed face can motivate a
+        // move. Re-run segment from the new position before any excavation.
+        for (const [dx, dz] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const head = { x: p.x + dx, y: p.y + 1, z: p.z + dz };
+          if (
+            !reject(head) &&
+            w.visibleFloor?.({ ...head, y: head.y + 1 }) &&
+            /^(stone|granite|diorite|andesite|tuff)$/u.test(
+              w.block(head) ?? "",
+            ) &&
+            !e.sites.some(
+              (s) => s.key === address("probe", head) && s.retry > Date.now(),
+            )
+          ) {
+            candidates.push(p);
+            break;
+          }
+        }
+      },
+      (n) => n === "tuff",
+    )();
+    for (const p of candidates) {
+      const steps = depth.get(p);
+      if (
+        !steps ||
+        !w.safeApproach(p, "travel") ||
+        !climbBack(w, p, home, reject)
+      )
+        continue;
+      checks?.add(
+        "探索",
+        "露出した岩壁を視認・明るい足場を" + String(steps) + "歩移動して再確認",
+      );
+      return { kind: "inspect" as const, p, steps };
+    }
   }
   rememberBranch(branch: Branch, ok: boolean, cut: boolean) {
     if (!ok) {
@@ -901,6 +1003,7 @@ export class Prospect {
     return this.next;
   }
   private pause() {
+    this.faceStops = 0;
     this.cuts = 0;
     this.branch = undefined;
     this.samples = 0;
@@ -916,6 +1019,10 @@ export class Prospect {
     this.home = undefined;
   }
   recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
+    if (a.inspectFace) {
+      this.faceStops++;
+      if (!arrived || this.faceStops >= 2) this.homebound = true;
+    }
     this.branch = undefined;
     this.alternativeLanding = arrived && a.alternativeLanding === true;
     this.wallStop =

@@ -26,7 +26,12 @@ export function segment(
   branch: Branch,
   reject: (p: Point) => boolean,
   exp: Experience,
+  explain?: (reason: string) => void,
 ) {
+  const stop = (reason: string) => {
+    explain?.(reason);
+    return undefined;
+  };
   const q = cell(c.position),
     { origin, dx, dz } = branch;
   const n = (q.x - origin.x) * dx + (q.z - origin.z) * dz;
@@ -61,7 +66,7 @@ export function segment(
       !w.safeApproach?.(at, "supply") ||
       !lit(at, 3)
     )
-      return;
+      return stop("通路の足場・照明・安全");
     if (i > 0 && !sound.test(block(shift(at, 0, -1, 0)))) return;
   }
   const foot = shift(q, dx, 0, dz),
@@ -70,13 +75,13 @@ export function segment(
     [foot, head, shift(foot, 0, -1, 0), shift(head, 0, 1, 0)].some(reject) ||
     !w.safeApproach?.(foot, "supply")
   )
-    return;
+    return stop("保護範囲・接近の危険");
   if (open(foot) && air.test(block(head))) {
     if (
       !sound.test(block(shift(foot, 0, -1, 0))) ||
       !w.visibleFloor?.(foot, true)
     )
-      return;
+      return stop("開口部の床・視界");
     if (!lit(foot, 5))
       return air.test(block(foot))
         ? { kind: "light" as const, p: foot, branch }
@@ -99,12 +104,12 @@ export function segment(
     (exp.sites.find((s) => s.key === address("probe", p))?.retry ?? 0) >
       Date.now()
   )
-    return;
+    return stop("視認できる未調査の岩なし");
   if (
     !sound.test(block(shift(foot, 0, -1, 0))) ||
     !sound.test(block(shift(head, 0, 1, 0)))
   )
-    return;
+    return stop("床または天井の支持なし");
   for (const v of [head, foot]) {
     if (v === head && air.test(block(v))) continue;
     if (
@@ -113,7 +118,7 @@ export function segment(
         (t) => !sound.test(block(t)),
       )
     )
-      return;
+      return stop("側面または奥の安全を確認できない");
   }
   return { kind: "dig" as const, p, rock: block(p), branch };
 }

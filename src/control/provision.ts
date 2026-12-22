@@ -3491,39 +3491,54 @@ export class Provisioner {
           (hand?.name !== pick || (hand.durability ?? 0) > 12)
         ) {
           const step: Action =
-            branch.kind === "dig"
-              ? v.self.equipment.hand?.name !== pick
-                ? {
-                    phase: "水平掘進の準備",
-                    op: { kind: "equip", item: pick, destination: "hand" },
-                  }
-                : {
-                    phase: "鉄の探索・通路を確保しながら岩壁を試掘",
-                    branch: branch.branch,
-                    probe: { pick, dimension: c.dimension },
-                    expectedBlock: branch.rock,
-                    op: { kind: "dig", position: branch.p },
-                  }
-              : branch.kind === "walk"
-                ? {
-                    ...move(branch.p, "水平坑道の新しい面へ前進", 0.6),
-                    branch: branch.branch,
-                  }
-                : {
-                    phase: "水平坑道の退路を照らす",
-                    op: {
-                      kind: "place",
-                      position: branch.p,
-                      item: "torch",
-                      face: "up",
-                    },
-                    branch: branch.branch,
-                  };
+            branch.kind === "inspect"
+              ? {
+                  ...move(
+                    branch.p,
+                    "鉄の探索・見えている岩壁の前で足場を再確認",
+                    0.45,
+                  ),
+                  survey: branch.p,
+                  returning: false,
+                  inspectFace: true,
+                  alternativeLanding: true,
+                  stairSteps: branch.steps,
+                }
+              : branch.kind === "dig"
+                ? v.self.equipment.hand?.name !== pick
+                  ? {
+                      phase: "水平掘進の準備",
+                      op: { kind: "equip", item: pick, destination: "hand" },
+                    }
+                  : {
+                      phase: "鉄の探索・通路を確保しながら岩壁を試掘",
+                      branch: branch.branch,
+                      probe: { pick, dimension: c.dimension },
+                      expectedBlock: branch.rock,
+                      op: { kind: "dig", position: branch.p },
+                    }
+                : branch.kind === "walk"
+                  ? {
+                      ...move(branch.p, "水平坑道の新しい面へ前進", 0.6),
+                      branch: branch.branch,
+                    }
+                  : {
+                      phase: "水平坑道の退路を照らす",
+                      op: {
+                        kind: "place",
+                        position: branch.p,
+                        item: "torch",
+                        face: "up",
+                      },
+                      branch: branch.branch,
+                    };
           if (
             (branch.kind !== "light" || (free.torch ?? 0) > 4) &&
             eligible(step)
           ) {
             if (branch.kind === "walk") checks.add("照明", branch.evidence);
+            if (branch.kind === "inspect")
+              return iron(step, "既設階段の別の岩面を確認");
             checks.add("方針転換", "地表・既設路から新しい岩面へ");
             return iron(step, "退路を確かめて水平に試掘");
           }
@@ -4123,7 +4138,10 @@ export class Provisioner {
         next &&
         "position" in op &&
         key(next.p) === key(cell(op.position)) &&
-        ((next.kind === "walk" && op.kind === "move_to") ||
+        ((next.kind === "inspect" &&
+          "inspectFace" in a &&
+          op.kind === "move_to") ||
+          (next.kind === "walk" && !!a.branch && op.kind === "move_to") ||
           (next.kind === "light" &&
             op.kind === "place" &&
             (live.stock.torch ?? 0) -
@@ -4137,7 +4155,7 @@ export class Provisioner {
             next.rock === a.expectedBlock))
       );
     };
-    if (a.branch && !verifyBranch()) return;
+    if ((!!a.branch || "inspectFace" in a) && !verifyBranch()) return;
     if (a.probe && op.kind === "dig") {
       const { pick, dimension } = a.probe;
       confirmDig = () => {

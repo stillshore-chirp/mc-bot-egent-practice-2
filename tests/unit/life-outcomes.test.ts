@@ -533,3 +533,83 @@ it("returns from a distant field during an exploration pause, respecting unfinis
   w.block = (p) => (p.x === 43 ? "water" : p.y < 65 ? "stone" : "air");
   expect(next()).toBeUndefined();
 });
+
+it("inspects only witnessed adjacent rock on lit stairs and stops after two changes of footing", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  let exposed = false,
+    lit = true,
+    allowed = true,
+    solid = false;
+  const world = {
+    safeApproach: (p: typeof home, purpose: string) =>
+      allowed || purpose !== "travel" || p.x === 17,
+    visibleFloor: (p: typeof home) => exposed && p.z === 1,
+    blockLight: (p: typeof home) => (lit || p.x === 17 ? 10 : 2),
+    block: (p: typeof home) => {
+      const y = 70 - p.x;
+      if (p.z === 0 && p.y >= y)
+        return p.x === 17 && p.y === y ? "torch" : "air";
+      if (p.z === 2 && (!solid || p.x === 17)) return "water";
+      return "stone";
+    },
+  } as unknown as World;
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 400,
+    food: 20,
+    health: 20,
+  } as Context;
+  const trip = new Prospect();
+  const start = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!start) throw Error("no stop");
+  trip.recordResult(start, true);
+  const check = (position: typeof home) =>
+    trip.branchStep(world, { ...c, position }, () => false, e);
+  expect(check(start.survey)).toBeUndefined();
+  exposed = true;
+  lit = false;
+  expect(check(start.survey)).toBeUndefined();
+  lit = true;
+  allowed = false;
+  expect(check(start.survey)).toBeUndefined();
+  allowed = true;
+  const first = check(start.survey);
+  if (first?.kind !== "inspect") throw Error("no inspection");
+  expect(check(start.survey)).toEqual(first);
+  const stop = (a: typeof first) =>
+    trip.recordResult(
+      {
+        ...start,
+        inspectFace: true,
+        alternativeLanding: true,
+        survey: a.p,
+        stairSteps: a.steps,
+      },
+      true,
+    );
+  stop(first);
+  solid = true;
+  expect(check(first.p)?.kind).toBe("dig");
+  solid = false;
+  const second = check(first.p);
+  if (second?.kind !== "inspect") throw Error("no second inspection");
+  expect(second.p).not.toEqual(start.survey);
+  stop(second);
+  expect(check(second.p)).toBeUndefined();
+  expect(e.probes).toBe(0);
+  expect(
+    trip.plan(
+      world,
+      { ...c, position: second.p },
+      home,
+      () => false,
+      [],
+      undefined,
+      true,
+      e,
+    )?.returning,
+  ).toBe(true);
+});
