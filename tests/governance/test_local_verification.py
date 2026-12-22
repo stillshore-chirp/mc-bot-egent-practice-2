@@ -56,3 +56,18 @@ def test_configured_runtime_must_match_even_with_valid_committed_proof(monkeypat
             patch.object(verification.subprocess, "call") as call:
         assert verification.prepare_evidence() == 1
         call.assert_not_called()
+
+
+def test_submission_never_starts_paper_or_reuses_cached_tests(tmp_path, monkeypatch):
+    monkeypatch.setattr(verification, "CACHE", tmp_path)
+    monkeypatch.setenv("COMPANION_SMOKE_SERVER_JAR", "synthetic.jar")
+    monkeypatch.setenv("BEHAVIOR_BASE", "a" * 40)
+    with patch.object(verification, "prepare_evidence") as prepare, \
+            patch.object(verification.subprocess, "call", side_effect=[1, 0, 0, 0, 1]) as call:
+        assert verification.run(["--submission"]) == 1
+        assert verification.run(["--submission"]) == 0
+        assert verification.run(["--submission"]) == 1
+        prepare.assert_not_called()
+        gate = ["node", "--import", "tsx", "scripts/behavior-gate.ts", "submission", "a" * 40]
+        assert [c.args[0] for c in call.call_args_list] == [
+            gate, gate, verification.NODE, gate, verification.NODE]

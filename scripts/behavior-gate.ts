@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { environmentKey } from "./behavior-inputs.js";
-import { git, plan, verifyRequired } from "./behavior-scenes.js";
+import { git, plan, verifyRequired, verifySubmission } from "./behavior-scenes.js";
 import { proof, reportPath } from "./behavior-proof.js";
 
 const [mode, base = ""] = process.argv.slice(2);
@@ -12,6 +12,8 @@ try {
       process.env.COMPANION_SMOKE_SERVER_JAR ? environmentKey() : undefined,
     );
     console.log(JSON.stringify({ required, excluded, reason }));
+  } else if (mode === "submission") {
+    console.log(JSON.stringify(verifySubmission(base)));
   } else if (mode === "verify" || mode === "integration" || mode === "weekly") {
     const status = verifyRequired(base, mode !== "verify");
     console.log(JSON.stringify(status));
@@ -28,7 +30,9 @@ try {
     );
   else {
     console.error(
-      "Missing, stale or inconsistent Paper evidence. Check the baseline and run npm run test:behavior.",
+      mode === "submission"
+        ? "Invalid baseline, historical record or required scene evidence."
+        : "Missing, stale or inconsistent Paper evidence. Check the baseline and run npm run test:behavior.",
     );
     process.exitCode = 1;
   }

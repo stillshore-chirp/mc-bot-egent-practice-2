@@ -154,6 +154,22 @@ export function plan(base: string, force = false, environment?: string) {
   };
 }
 
+// Submission may defer a continuous run, never an individual scene or a
+// corrupt record. Acceptance and weekly checks use verifyRequired directly.
+export function verifySubmission(base: string) {
+  const report = proof.parse(JSON.parse(readFileSync(reportPath, "utf8")));
+  const age = Date.now() - Date.parse(report.completed);
+  if (age < 0) throw Error("Future continuous evidence");
+  if (age > 7 * 86400000 || report.inputs !== fingerprint()) {
+    const { required, excluded, reason } = plan(
+      base || git("merge-base", "origin/main", "HEAD"),
+    );
+    if (required.includes("full"))
+      return { required, excluded, reason, continuous: "pending" };
+  }
+  return verifyRequired(base);
+}
+
 export function verifyRequired(base: string, force = false) {
   const report = proof.parse(JSON.parse(readFileSync(reportPath, "utf8")));
   const age = Date.now() - Date.parse(report.completed);
