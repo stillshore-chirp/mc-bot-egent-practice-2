@@ -2,18 +2,49 @@
 
 [検証記録の保存・再集計・公開](../evaluation/README.md)で、原本の保管と過去の比較方法を確認できます。
 
-## 現行ローカル検証
+## 全機能の検証手順
+
+既存・新規のどの課題でも、Node.js 24.24.0 以上の24系と Python 3 を使う。通常は `nvm install && nvm use`、`npm ci` の順に準備する。検証用データは作業ツリーごとに分ける。
+
+```mermaid
+flowchart TD
+    A[基点からの変更と未追跡ファイル] --> B{影響を追跡できるか}
+    B -->|局所| C[依存先を使うテストと関連回帰]
+    B -->|共有・不明・削除| D[広域検査]
+    C --> E[開発中の検査]
+    D --> E
+    E --> F{提出前に有効なPaper証明があるか}
+    F -->|不足| G[必要な場面または連続試験]
+    F -->|あり| H[証跡読戻しを含む提出検査]
+    G --> H
+    H --> I[PRとmainで入力を再判定]
+    I --> J[行動課題は通常ワールドの実証と照合]
+```
+
+| 時点           | コマンド                                       | 結果の扱い                                                                                                                                |
+| -------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 編集の途中     | `npm test`                                     | 差分からオフライン試験を選ぶ。実サーバー証跡の読戻しは提出時に必須。                                                                      |
+| 範囲の確認     | `npm run test:plan` と `npm run behavior:plan` | 試験名と選定理由を出す。Paperは起動しない。                                                                                               |
+| 提出前         | `npm run verify`                               | 先に証跡を確認し、不足時は[隔離環境](ai-player-e2e.md#自律行動の複合再現試験)で選定範囲を実行。未設定なら保留。新しい証跡を変更に含める。 |
+| 診断・広域回帰 | `npm run test:all`                             | 証跡確認を含む全Vitest。行動の統合時は `npm run test:behavior` で一連の生活も確認。                                                       |
+
+既定の基点は `origin/main` と HEAD の共通祖先。差分にはステージ前後と未追跡ファイルを含む。マージ後に手元で再現する場合は直前の main の40桁の版を `BEHAVIOR_BASE` に指定する。基点を取得できなければ広く検査する。GitHub の PR ではマージ後のツリーとマージ先、main では push 前後を比較する。
+
+[試験選択](../scripts/selected-tests.ts)は `tests/**/*.test.ts` を探索し、相対 import、再エクスポート、試験ヘルパーから利用側をたどる。描画・操作・行動に関係する回帰試験を加える。設定、権限、共通実行基盤、未知の依存、テストに到達できない変更では全件へ拡大する。外部入力、動的な読込み、実行順依存を導入するときは、選択試験を追加して保守的な判定を維持する。
+
+ローカルでは作業ツリー単位で同種の試験を直列化し、待機後に再判定する。通常の `npm test` は選択範囲・入力内容・依存導入状態・ランタイムと関連設定が一致する24時間以内の成功を再利用する。記録は `data/verification/` に置く。引数付きの実行・提出検査・CIはこの結果に依存しない。CIに手元のキャッシュを送らない。
+
+変更した領域の静的検査を節目に実施する。lint・format は内容ベース、型検査は増分情報を使う。配布内容に影響する変更ではビルドと出力の独立照合を対にする。
 
 ```bash
 npm run audit:moderate
 npm run format:check
 npm run lint
 npm run typecheck
-npm test
+npm run check:assets
 npm run build
+npm run check:assets:dist
 ```
-
-`npm test` はoffline unit / integration suiteです。`npm run test:e2e` は隔離されたローカルMinecraft server copyを使う確認を起動します。実ゲームでの観測がない場合、これらの結果を実Minecraft / OpenAIの成功証拠として扱いません。
 
 Pythonの検証はCIと同じPython 3.14の仮想環境で実行します。
 同梱のpipには[修正前の版](https://github.com/advisories/GHSA-qwm4-qh6w-59xr)が含まれる場合があるため、先に更新します。
@@ -49,4 +80,8 @@ SQLiteではメモリ上に合成した5,000件を用い、検索、直近の観
 
 ## CI
 
-変更pathは `scripts/classify_verification_inputs.py` で `product`、`governance`、`workflow_contract` に分類します。不明なpathはfail closedで全gateを選びます。Product gateはformat、lint、typecheck、テスト、build、中程度以上の脆弱性の監査を実行します。CI成功はコード検証の証拠であり、Minecraft worldの証拠ではありません。
+[分類器](../scripts/classify_verification_inputs.py)は製品、運用規則、ワークフローの検査を選ぶ。未分類入力は全検査に広げ、分類が解決するまで合格にしない。新しい Python 試験は `tests/governance/test_*.py` に置く。専用ジョブで実施する試験は重ねて起動しない。
+
+- PR作成、コード更新、再開、マージ先変更、main 反映で差分を判定する。説明だけの編集では別のワークフローで終了指定・必要な参照を確認する。製品検査を取り消さず、Ready 化でも再起動しない。
+- ソースの権利検査は全変更で行う。製品ジョブでは依存監査を導入前に行い、npm の取得キャッシュを使う。文書だけならコード検査を省き、配布物に影響しない単体試験だけならビルドと出力照合を省く。製品コード・配布入力の変更では両方を実施する。
+- [Paper 証跡](ai-governance/15-behavior-evidence.md)の検査は実サーバーの起動と区別する。CIの成功から通常ワールドでの達成を判定しない。

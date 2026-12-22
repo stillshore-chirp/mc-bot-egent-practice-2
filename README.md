@@ -115,7 +115,7 @@ LLMへ渡すのは型付きの状態と必要な会話・記憶だけです。cr
 
 ## 検証
 
-`npm run format:check`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`、`npm run audit:moderate` を使います。ローカルtest、fake provider、isolated acceptance、実Minecraft / OpenAI評価は別の証拠です。実環境での達成は、PlayerBodyの結果とMinecraft側の観測で確認します。
+開発中は `npm test`、提出前は `npm run verify` を使います。選定理由、静的検査、配布物の照合と実地確認は[検証手順](docs/testing.md)を参照してください。ローカルtest、fake provider、isolated acceptance、実Minecraft / OpenAI評価は別の証拠です。実環境での達成は、PlayerBodyの結果とMinecraft側の観測で確認します。
 
 ## 開発者向け
 
