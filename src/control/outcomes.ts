@@ -1,0 +1,274 @@
+import { z } from "zod";
+import type { PlayerBodyObservation } from "../minecraft/player-body.js";
+import type { Context } from "./planning.js";
+import type { Point } from "../minecraft/survey.js";
+
+const site = z.object({
+  key: z.string().max(160),
+  at: z.number(),
+  visits: z.int(),
+  dry: z.int(),
+  cost: z.number(),
+  food: z.number(),
+  wear: z.number(),
+  gained: z.number(),
+  retry: z.number(),
+  result: z.string().max(60),
+});
+export const experience = z.object({
+  dimension: z.string(),
+  since: z.number(),
+  progress: z.number(),
+  last: z.number(),
+  sites: z.array(site).max(128),
+  misses: z.int(),
+  probes: z.int(),
+  idle: z.number(),
+  repeats: z.int(),
+  reason: z.string(),
+  alarm: z.string(),
+  switched: z.number(),
+  until: z.number(),
+  loop: z.array(z.string()).max(6),
+  side: z
+    .object({
+      since: z.number(),
+      until: z.number(),
+      reason: z.string(),
+      steps: z.int(),
+    })
+    .optional(),
+  depart: z.number().optional(),
+  checked: z.int().optional(),
+  result: z.string(),
+  method: z.string(),
+  lastId: z.string().optional(),
+});
+export type Experience = z.infer<typeof experience>;
+export const initial = (dimension: string, now: number): Experience => ({
+  dimension,
+  since: now,
+  progress: now,
+  last: now,
+  sites: [],
+  misses: 0,
+  probes: 0,
+  idle: 0,
+  repeats: 0,
+  reason: "",
+  alarm: "",
+  switched: 0,
+  until: 0,
+  loop: [],
+  result: "観測開始",
+  method: "地表調査",
+});
+export function address(kind: string, p: Point) {
+  return [kind, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)].join("/");
+}
+export function observe(c: Context, v?: PlayerBodyObservation) {
+  const entries = Object.entries(c.stock);
+  const worn = v
+    ? Object.entries(v.self.equipment).filter(
+        ([slot, item]) =>
+          !slot.includes("hand") &&
+          item &&
+          /^iron_(helmet|chestplate|leggings|boots)$/u.test(item.name) &&
+          item.durability !== 0,
+      ).length
+    : null;
+  return {
+    health: c.health,
+    food: c.food,
+    raw: entries.reduce(
+      (n, [k, x]) =>
+        n + (/^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(k) ? x : 0),
+      0,
+    ),
+    ingots: c.stock.iron_ingot ?? 0,
+    armor: entries.reduce(
+      (n, [k, x]) =>
+        n + (/^iron_(helmet|chestplate|leggings|boots)$/u.test(k) ? x : 0),
+      0,
+    ),
+    worn,
+    torches: c.stock.torch ?? 0,
+    bread: c.stock.bread ?? 0,
+    tool: v?.self.equipment.hand?.durability ?? null,
+  };
+}
+export type Reading = ReturnType<typeof observe>;
+export function assess(
+  before: Reading,
+  after: Reading | undefined,
+  op: string,
+  ok: boolean,
+  fresh: boolean,
+) {
+  if (!after && ok) return "未確認";
+  if (after && after.health <= 0) return "死亡・再照合";
+  if (!ok)
+    return op === "collect_item"
+      ? "回収失敗"
+      : op === "move_to"
+        ? "未到達"
+        : op === "dig"
+          ? "採掘失敗"
+          : "未確認";
+  if (!after) return "未確認";
+  if (
+    after.worn !== null &&
+    before.worn !== null &&
+    after.worn > before.worn &&
+    op === "equip"
+  )
+    return "鉄防具を装着";
+  if (
+    after.armor > before.armor &&
+    after.ingots < before.ingots &&
+    op === "craft"
+  )
+    return "鉄防具を製作";
+  if (after.ingots > before.ingots && op === "smelt") return "鉄を製錬";
+  if (after.raw > before.raw && (op === "collect_item" || op === "dig"))
+    return "鉄を取得";
+  if (op === "dig" && fresh) return "新しい岩面";
+  if (
+    after.food > before.food ||
+    after.health > before.health ||
+    after.bread > before.bread ||
+    after.torches > before.torches ||
+    op === "sleep" ||
+    op === "place"
+  )
+    return "生活維持";
+  if (
+    after.raw < before.raw ||
+    after.ingots < before.ingots ||
+    after.health < before.health
+  )
+    return "消費・再照合";
+  return "目標差分なし";
+}
+export function record(
+  e: Experience,
+  id: string,
+  k: string,
+  op: string,
+  b: Reading,
+  a: Reading | undefined,
+  ok: boolean,
+  start: number,
+  now: number,
+) {
+  if (e.lastId === id) return;
+  e.lastId = id;
+  const previous = e.sites.find((x) => x.key === k);
+  const result = assess(b, a, op, ok, k.startsWith("probe/") && !previous);
+  const productive = result.startsWith("鉄");
+  const moved = op === "move_to";
+  if (productive) {
+    e.progress = now;
+    e.alarm = "";
+    e.misses = 0;
+    e.loop = [];
+    e.probes = 0;
+    e.until = 0;
+  } else if (result === "新しい岩面") e.probes++;
+  if (moved && ok && /^(surface|gallery)\//u.test(k)) {
+    e.loop = [...e.loop, k].slice(-6);
+    if (k.startsWith("surface/") || previous) e.misses++;
+  }
+  if (moved && ok && /^(surface|stairs|gallery)\//u.test(k) && !e.depart) {
+    e.depart = start;
+    e.checked = e.probes;
+  }
+  if (k === "home/return" && ok && e.depart) {
+    if (e.progress < e.depart && e.probes === e.checked) {
+      e.misses++;
+      // Give an unsuccessful expedition a different destination on the next pass.
+      if (e.alarm && e.misses % 3 === 0) {
+        e.until = now + 180000;
+        e.method = "別の地表を調査";
+      }
+    } else if (e.probes !== e.checked) e.method = "水平坑道の新しい面を確認";
+    delete e.depart;
+    delete e.checked;
+  }
+  e.result = result;
+  if (!k) return;
+  const missed = ["未到達", "回収失敗", "採掘失敗", "未確認"].includes(result);
+  const dry =
+    productive || result === "新しい岩面"
+      ? 0
+      : (previous?.dry ?? 0) + (missed ? 0 : 1);
+  e.sites = [
+    {
+      key: k,
+      at: now,
+      result,
+      visits: (previous?.visits ?? 0) + 1,
+      dry,
+      cost: (previous?.cost ?? 0) + Math.max(0, now - start),
+      food: (previous?.food ?? 0) + Math.max(0, b.food - (a?.food ?? b.food)),
+      wear:
+        (previous?.wear ?? 0) +
+        (a?.tool != null && b.tool !== null && op === "dig"
+          ? Math.max(0, b.tool - a.tool)
+          : 0),
+      gained:
+        (previous?.gained ?? 0) +
+        (result === "鉄を取得" && a ? a.raw - b.raw : 0),
+      retry: now + (missed ? 60000 : dry >= 3 ? 900000 : 0),
+    },
+    ...e.sites.filter((x) => x.key !== k),
+  ].slice(0, 128);
+}
+export function detect(
+  e: Experience,
+  now: number,
+  wait: string,
+  guard: string,
+  needsIron: boolean,
+) {
+  const gap = now - e.last > 60000 || now < e.last;
+  e.last = now;
+  if (guard || gap || !needsIron) {
+    e.idle = 0;
+    e.repeats = 0;
+    e.reason = "";
+    if (!needsIron) e.alarm = "";
+    return guard || (gap ? "観測間隔超過" : "");
+  }
+  if (wait) {
+    if (wait !== e.reason || !e.idle) {
+      e.idle = now;
+      e.repeats = 0;
+    }
+    e.repeats++;
+  } else {
+    e.idle = 0;
+    e.repeats = 0;
+  }
+  e.reason = wait;
+  const repeated =
+    e.loop.length >= 4 &&
+    e.loop.slice(-2).every((k, i) => e.loop.at(i - 4) === k);
+  const reason = repeated
+    ? "同区間の反復"
+    : e.misses >= 3
+      ? "無収穫の調査が継続"
+      : e.repeats >= 10
+        ? "同じ見送りが反復"
+        : e.idle && now - e.idle >= 60000
+          ? "日中の待機超過"
+          : now - e.progress >= 900000
+            ? "鉄の工程が15分停滞"
+            : "";
+  if (reason && !e.alarm) {
+    e.alarm = reason;
+    e.switched = now;
+    e.method = "照明路から水平掘進";
+  }
+  return e.alarm;
+}

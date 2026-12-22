@@ -1,3 +1,5 @@
+import { initial, detect } from "../../src/control/outcomes.js";
+import { cell, segment } from "../../src/control/gallery.js";
 import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
@@ -920,6 +922,19 @@ async function longStairTrial(
         );
         await delay(550);
         const face = () => trip.sampleWall(w, w.context(), () => false);
+        const exp = initial(w.context().dimension, 1);
+        for (let i = 0; i < 26; i++)
+          detect(exp, 1 + 7300 * i, "探索待ち", "", true);
+        const branch = { origin: cell(p), dx: 0, dz: 1 };
+        const probe = () => segment(w, w.context(), branch, () => false, exp);
+        const candidate = probe();
+        if (
+          !exp.alarm ||
+          candidate?.kind !== "dig" ||
+          candidate.p.z !== -3 ||
+          candidate.p.y !== 119
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
         const first = face();
         if (
           first?.position.x !== x ||
@@ -935,6 +950,8 @@ async function longStairTrial(
         const next = face();
         if (
           !next ||
+          key(probe()?.p ?? home) !== key(candidate.p) ||
+          segment(w, w.context(), branch, (q) => q.z === -3, exp) ||
           key(next.position) !== key(first.position) ||
           sees() ||
           trip.sampleWall(w, w.context(), (q) => q.z === -3)

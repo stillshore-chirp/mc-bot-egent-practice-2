@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { experience } from "./outcomes.js";
 import { key, type Point } from "../minecraft/survey.js";
 
 const axis = z.int().min(-30000000).max(30000000);
@@ -214,6 +215,7 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  experience: experience.optional(),
   extraChests: z
     .array(
       z.strictObject({

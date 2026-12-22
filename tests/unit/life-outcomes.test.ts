@@ -1,0 +1,161 @@
+import { it, expect } from "vitest";
+import {
+  experience,
+  initial,
+  assess,
+  record,
+  detect,
+} from "../../src/control/outcomes.js";
+import { segment } from "../../src/control/gallery.js";
+import type { Context, World } from "../../src/control/planning.js";
+import { CompanionStore } from "../../src/player/store.js";
+import type { Provisioner } from "../../src/control/provision.js";
+
+const b = {
+  health: 20,
+  food: 19,
+  ingots: 4,
+  raw: 0,
+  armor: 0,
+  worn: 0,
+  torches: 8,
+  bread: 3,
+  tool: 32,
+};
+it("separates work products, maintenance, inventory transfers, losses and missing evidence", () => {
+  expect(assess(b, { ...b, raw: 1 }, "move_to", true, false)).toBe(
+    "目標差分なし",
+  );
+  expect(assess(b, { ...b, raw: 1 }, "collect_item", false, false)).toBe(
+    "回収失敗",
+  );
+  expect(assess(b, { ...b, raw: 1 }, "collect_item", true, false)).toBe(
+    "鉄を取得",
+  );
+  expect(assess(b, undefined, "equip", true, false)).toBe("未確認");
+  expect(assess(b, { ...b, worn: 1 }, "equip", true, false)).toBe(
+    "鉄防具を装着",
+  );
+  expect(assess(b, { ...b, armor: 1, ingots: 0 }, "craft", true, false)).toBe(
+    "鉄防具を製作",
+  );
+  expect(assess(b, { ...b, health: 0 }, "move_to", true, false)).toContain(
+    "死亡",
+  );
+  expect(assess(b, { ...b, food: 20 }, "consume", true, false)).toBe(
+    "生活維持",
+  );
+});
+it("retains real failures past 18 stops and reopens a stalled goal on real yield", () => {
+  const e = initial("overworld", 1);
+  for (let i = 0; i < 25; i++)
+    record(
+      e,
+      String(i),
+      "surface/" + String(i),
+      "move_to",
+      b,
+      b,
+      i !== 0,
+      i,
+      i + 1,
+    );
+  const saved = experience.parse(JSON.parse(JSON.stringify(e)));
+  expect(saved.sites.at(-1)).toMatchObject({ result: "未到達", dry: 0 });
+  expect(detect(saved, 100, "", "", true)).toContain("無収穫");
+  record(
+    saved,
+    "ore",
+    "pickup/1",
+    "collect_item",
+    b,
+    { ...b, raw: 1 },
+    true,
+    100,
+    200,
+  );
+  record(
+    saved,
+    "ore",
+    "pickup/1",
+    "collect_item",
+    b,
+    { ...b, raw: 1 },
+    true,
+    100,
+    300,
+  );
+  expect(saved.sites[0]?.gained).toBe(1);
+  expect(saved.alarm).toBe("");
+  expect(saved.progress).toBe(200);
+});
+it("detects the 26-decision pause once but respects blocked rest and gaps", () => {
+  const e = initial("overworld", 1);
+  for (let i = 0; i < 26; i++) detect(e, 1 + i * 7300, "再開待ち", "", true);
+  expect(e.switched).toBe(65701);
+  expect(e.repeats).toBe(26);
+  const other = initial("overworld", 1);
+  for (const guard of ["睡眠", "退避", "停止", "製錬", "生育"])
+    for (let i = 0; i < 26; i++)
+      detect(other, other.last + 7000, "再開待ち", guard, true);
+  expect(other.alarm).toBe("");
+  expect(detect(other, other.last + 90000, "", "", true)).toBe("観測間隔超過");
+});
+it("revalidates both halves of a lit corridor without selecting on hidden ore", () => {
+  const origin = { x: 0, y: 16, z: 0 };
+  const e = initial("overworld", 1);
+  const blocks = new Map<string, string>();
+  const w = {
+    block: (p: typeof origin) =>
+      blocks.get([p.x, p.y, p.z].join()) ??
+      (p.x === 0 && p.y >= 16 ? "air" : "stone"),
+    blockLight: () => 10,
+    safeApproach: () => true,
+    visibleFloor: () => true,
+  } as unknown as World;
+  const step = () =>
+    segment(
+      w,
+      { position: origin } as Context,
+      { origin, dx: 1, dz: 0 },
+      () => false,
+      e,
+    );
+  const head = step();
+  expect(head?.p.y).toBe(17);
+  blocks.set("2,17,0", "iron_ore");
+  expect(step()).toEqual(head);
+  for (const h of ["lava", "chest", "air", "gravel"]) {
+    blocks.set("2,17,0", h);
+    expect(step()).toBeUndefined();
+  }
+  blocks.set("2,17,0", "stone");
+  blocks.set("1,17,0", "air");
+  expect(step()?.p.y).toBe(16);
+  blocks.set("1,16,0", "air");
+  expect(step()?.kind).toBe("walk");
+  blocks.set("1,15,0", "water");
+  expect(step()).toBeUndefined();
+});
+it("links to a single decision even at identical times and keeps operation ids private", () => {
+  const store = CompanionStore.open(":memory:");
+  const row = {
+    at: 100,
+    stage: "selection",
+    reason: "調査",
+  } as Provisioner["decisions"][number];
+  store.life.add(row, b);
+  const next = store.life.add(row, b);
+  if (!next) throw Error("no record");
+  store.life.finish(next, {
+    result: "確認",
+    after: b,
+    ended: 101,
+    operations: [{ kind: "dig", status: "successful", id: "private" }],
+  });
+  const rows = store.life.read(100).entries;
+  expect(rows.map((r) => r.result)).toEqual([undefined, "確認"]);
+  expect(JSON.stringify(rows)).not.toContain("private");
+  store.close();
+  expect(store.life.add(row, b)).toBeUndefined();
+});

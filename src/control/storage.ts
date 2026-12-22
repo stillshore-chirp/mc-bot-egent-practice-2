@@ -112,10 +112,11 @@ export class Stores {
         this.locations.map((store) => key(store.position)),
       );
       for (const k of this.visits.keys())
-        if (!present.has(k)) {
+        if (!present.has(k) && this.visits.size > 48) {
           this.visits.delete(k);
           this.known.delete(k);
         }
+      // Losing sight of the base on a long trip is not a change in inventory.
       for (const [k, v] of this.known)
         if (v.expires <= now) this.known.delete(k);
       for (const [k, v] of this.blocked) if (v <= now) this.blocked.delete(k);

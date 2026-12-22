@@ -1,3 +1,4 @@
+import { Archive } from "../control/archive.js";
 import type { PlayerOperationResult } from "../minecraft/player-body.js";
 import { workSchema, type Work } from "./fieldwork.js";
 import { InferenceBudget, type InferenceLimits } from "./inference-budget.js";
@@ -521,6 +522,11 @@ const memoryUpdateSchema = z
   .strict();
 
 const stateJsonSchema = `
+  CREATE TABLE IF NOT EXISTS life_decisions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, boot INTEGER NOT NULL,
+    missed INTEGER NOT NULL, payload TEXT NOT NULL, report TEXT
+  );
+  CREATE INDEX IF NOT EXISTS life_time ON life_decisions(at);
   CREATE TABLE IF NOT EXISTS companion_room (
     id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL
   );
@@ -589,6 +595,10 @@ const emptySnapshot: CompanionSnapshot = {
 };
 
 export class CompanionStore {
+  private archive: Archive | undefined;
+  get life() {
+    return (this.archive ??= new Archive(this.#database));
+  }
   readonly #database: Database.Database;
   readonly #evaluation: CompanionStoreOptions["evaluation"];
   readonly #now: () => string;

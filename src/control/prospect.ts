@@ -1,3 +1,5 @@
+import { cell, segment, type Branch } from "./gallery.js";
+import { address, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
 import { move, type Context, type Step, type World } from "./planning.js";
@@ -42,6 +44,7 @@ export class Prospect {
     eligible: (step: Step) => boolean,
     seekIron = false,
     checks?: DecisionChecks,
+    renew = false,
   ): Walk | undefined {
     if (
       !this.localWork(Date.now(), c.dimension) ||
@@ -60,7 +63,7 @@ export class Prospect {
     // of the three surface visits before we even headed for the stairs.
     if (
       seekIron &&
-      recent.length >= 12 &&
+      (renew || recent.length >= 12) &&
       c.tick < 6000 &&
       Date.now() >= this.nextDescent &&
       w.blockLight
@@ -80,7 +83,7 @@ export class Prospect {
           (hint !== undefined &&
             distance(p, c.position) + distance(p, hint) > within) ||
           avoid(p),
-        recent,
+        renew ? [] : recent,
         checks,
       );
       const waypoint = descent?.end;
@@ -109,6 +112,7 @@ export class Prospect {
         }
       }
     }
+    if (renew) return;
     const known = [...recent, ...this.inspected, ...this.excluded];
     const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
       n.endsWith("_stairs"),
@@ -229,6 +233,7 @@ export class Prospect {
     recent: Point[] = [],
     checks?: DecisionChecks,
     seekIron = false,
+    experience?: Experience,
   ): Walk | undefined {
     if (
       !w.safeApproach ||
@@ -261,6 +266,16 @@ export class Prospect {
       checks?.reject("探索", "拠点が未確定");
       return;
     }
+    const switchRoute =
+      seekIron &&
+      !!experience?.alarm &&
+      experience.until <= Date.now() &&
+      !c.rain &&
+      c.health >= 18 &&
+      c.food >= 16 &&
+      c.tick < 6000;
+    // Reuse the lit approach only to reach a different working face.
+    const approachHistory = switchRoute ? this.attempts : recent;
     const hold =
       c.health < 14
         ? "体力14未満"
@@ -370,7 +385,13 @@ export class Prospect {
         c.position,
         home,
         reject,
-        recent,
+        switchRoute
+          ? recent.filter(
+              (p) =>
+                (experience.sites.find((s) => s.key === address("gallery", p))
+                  ?.retry ?? 0) > Date.now(),
+            )
+          : recent,
         Math.min(20, remaining),
       );
       if (gallery) {
@@ -409,14 +430,17 @@ export class Prospect {
       );
       const avoided = (q: Point) =>
         reject(q) ||
+        (experience?.sites.find((s) => s.key === address("surface", q))
+          ?.retry ?? 0) > Date.now() ||
         this.attempts.some((v) => distance(q, v) < 15) ||
         recent.slice(-9).some((v) => distance(q, v) < 11);
       // On depleted circuits survey a new face of the terrain. The old
       // landing rings are still useful when the house hides the ground.
-      const depleted = seekIron && !c.rain && recent.length >= 6;
+      const depleted =
+        seekIron && !c.rain && (recent.length >= 6 || switchRoute);
       if (
         depleted &&
-        recent.length >= 12 &&
+        (recent.length >= 12 || switchRoute) &&
         c.tick < 8000 &&
         c.food >= 16 &&
         c.health >= 18 &&
@@ -429,7 +453,7 @@ export class Prospect {
           c.position,
           home,
           reject,
-          recent,
+          approachHistory,
           checks,
         );
         if (landing) {
@@ -577,7 +601,71 @@ export class Prospect {
   }
   // A small horizontal sample from an actual stop on the lit descent.
   // The anchor is not restored on login. No standing surface is excavated.
+  returnLeg(
+    w: World,
+    c: Context,
+    home: Point,
+    reject: (p: Point) => boolean,
+  ): Walk | undefined {
+    const via = climbBack(w, c.position, home, reject);
+    if (!via) return;
+    return {
+      ...move(via, "製錬の帰路・照明をたどって階段を上る", 1.5),
+      survey: via,
+      returning: true,
+      via: true,
+    };
+  }
   private wallStop: Point | undefined;
+  private branch: Branch | undefined;
+  private cuts = 0;
+  branchStep(
+    w: World,
+    c: Context,
+    reject: (q: Point) => boolean,
+    e: Experience,
+  ) {
+    const here = cell(c.position);
+    if (
+      !e.alarm ||
+      !this.wallStop ||
+      !this.home ||
+      this.dimension !== c.dimension ||
+      c.rain ||
+      c.tick >= 6800 ||
+      c.food < 16 ||
+      c.health < 18 ||
+      w.thunderstorm?.() ||
+      this.cuts >= 20 ||
+      this.misses ||
+      this.home.y - here.y < 30 ||
+      this.home.y - here.y > 54 ||
+      distance(here, this.wallStop) > 11 ||
+      !climbBack(w, here, this.home, reject)
+    )
+      return;
+    if (this.branch) return segment(w, c, this.branch, reject, e);
+    if (distance(here, this.wallStop) > 2) return;
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const attempt = segment(w, c, { origin: here, dx, dz }, reject, e);
+      if (attempt?.kind === "dig") return attempt;
+    }
+  }
+  rememberBranch(branch: Branch, ok: boolean, cut: boolean) {
+    if (!ok) {
+      this.wallStop = undefined;
+      this.branch = undefined;
+      return;
+    }
+    this.branch = branch;
+    if (cut) this.cuts++;
+  }
+
   private samples = 0;
 
   sampleWall(
@@ -683,7 +771,12 @@ export class Prospect {
     if (!ok) this.wallStop = undefined;
   }
 
+  get resumeAt() {
+    return this.next;
+  }
   private pause() {
+    this.cuts = 0;
+    this.branch = undefined;
     this.samples = 0;
     this.wallStop = undefined;
     this.homebound = false;
@@ -697,6 +790,7 @@ export class Prospect {
     this.home = undefined;
   }
   recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
+    this.branch = undefined;
     this.wallStop =
       arrived && !a.returning && (a.stairSteps !== undefined || a.gallery)
         ? a.survey
