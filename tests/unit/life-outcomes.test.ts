@@ -1,3 +1,4 @@
+import { Prospect } from "../../src/control/prospect.js";
 import { it, expect } from "vitest";
 import {
   experience,
@@ -158,4 +159,44 @@ it("links to a single decision even at identical times and keeps operation ids p
   expect(JSON.stringify(rows)).not.toContain("private");
   store.close();
   expect(store.life.add(row, b)).toBeUndefined();
+});
+
+it("uses a lit intermediate face only if deeper work is unsafe and return remains open", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  let deeper = false;
+  let exit = true;
+  const world = {
+    safeApproach: (p: typeof home) =>
+      (deeper || p.x < 24) && (exit || p.x !== 14),
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.z !== 0 || p.y < height) return "stone";
+      if (p.y === height && [17, 30].includes(p.x)) return "torch";
+      return "air";
+    },
+  } as unknown as World;
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 500,
+    food: 20,
+    health: 20,
+  } as Context;
+  const trip = new Prospect();
+  const step = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!step) throw Error("no landing");
+  expect(step.survey.x).toBe(17);
+  trip.recordResult(step, true);
+  const low = { ...c, position: step.survey };
+  const attempt = () => trip.branchStep(world, low, () => false, e);
+  expect(attempt()?.kind).toBe("dig");
+  deeper = true;
+  expect(attempt()).toBeUndefined();
+  deeper = false;
+  exit = false;
+  expect(attempt()).toBeUndefined();
 });

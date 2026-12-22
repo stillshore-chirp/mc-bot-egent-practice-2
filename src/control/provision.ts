@@ -113,6 +113,7 @@ type Action = (
   visitField?: boolean;
   timber?: Point;
   kilnFuel?: number;
+  spareUntil?: number;
   reopen?: boolean;
   inspection?: Point;
   alternativeDimension?: string;
@@ -262,6 +263,7 @@ export class Provisioner {
         dimension: string;
         returning: boolean;
         limit: number;
+        spareUntil?: number;
         fuel?: { until: number; units: number };
       }
     | undefined;
@@ -1938,7 +1940,7 @@ export class Provisioner {
     };
     let timber: Action | undefined;
     let searched = false;
-    const tree = () => {
+    const tree = (spare = false) => {
       if (weakened || this.timberTrip?.returning) return;
       if (searched) return timber;
       searched = true;
@@ -1954,7 +1956,9 @@ export class Provisioner {
           if (
             offLimits(p, zones) ||
             unsafe(p) ||
-            (restock &&
+            (spare && home && range(p, home) > 32) ||
+            (!spare &&
+              restock &&
               home &&
               (range(p, home) > 14 || this.prospect.resumeAt - now < 60000)) ||
             !eligible(dig(p, name, phase))
@@ -1980,6 +1984,35 @@ export class Provisioner {
     // A furnace can fall outside the 32-block observation radius en route.
     // Retain the purpose, never a permission to fell a particular tree.
     const tripFuel = this.timberTrip;
+    if (tripFuel?.spareUntil && !tripFuel.returning) {
+      const until = tripFuel.spareUntil;
+      if (
+        !local &&
+        upkeep &&
+        !c.rain &&
+        now < until &&
+        c.tick < 9000 &&
+        c.food >= 16 &&
+        c.health >= 18 &&
+        !s.locks.includes("dig") &&
+        !s.locks.includes("move_to") &&
+        (free.stick ?? 0) < 4 &&
+        !wood.length &&
+        !s.replant &&
+        !s.smelting
+      ) {
+        const pickup = drop(fallenLogs, true);
+        if (eligible(pickup)) return choose(pickup, "予備の道具の材料回収");
+        const leg = tree(true);
+        if (leg?.timber && !leg.timberWater?.length)
+          return choose(
+            { ...leg, spareUntil: until, alternativeDimension: c.dimension },
+            "予備の道具の材料調達",
+          );
+      }
+      tripFuel.returning = true;
+      return pause("材料調達を切り上げて帰路を再確認");
+    }
     if (tripFuel?.fuel && !tripFuel.returning && !local) {
       const { units } = tripFuel.fuel;
       const needed = s.repairs.some(
@@ -2560,6 +2593,32 @@ export class Provisioner {
         )
           return substitute(step, "修繕待ちに暗所へ接近");
       }
+      if (
+        restock &&
+        iron &&
+        !hungry &&
+        c.tick < 8300 &&
+        (free.stick ?? 0) < 4 &&
+        (free.stone_pickaxe ?? 0) < 2 &&
+        !s.locks.includes("dig") &&
+        this.prospect.resumeAt - now > 85000
+      ) {
+        const planks = Object.keys(choices).find(
+          (k) => k.endsWith("_planks") && total(k) >= 2,
+        );
+        const prep = planks
+          ? materials("stick", 4)
+          : wood.length
+            ? materials("oak_planks", 2)
+            : (drop(fallenLogs, true) ?? tree(true));
+        if (eligible(prep) && !prep.timberWater?.length)
+          return substitute(
+            prep.timber
+              ? { ...prep, spareUntil: this.prospect.resumeAt - 35000 }
+              : prep,
+            "採掘具の予備に必要な木材を確保",
+          );
+      }
       if (exp?.alarm && iron && !hungry && exp.until <= now && c.tick < 6000) {
         const retry = this.prospect.reconsider(
           w,
@@ -2920,6 +2979,16 @@ export class Provisioner {
             return iron(step, "退路を確かめて水平に試掘");
           }
         }
+        const home = s.landmarks?.home ?? s.landmarks?.bed;
+        if (exp?.alarm && home && home.y - c.position.y >= 14)
+          checks.reject(
+            "掘進",
+            !pick
+              ? "耐久のある採掘具なし"
+              : !branch
+                ? "足場・退路・岩面または出発条件を満たさず"
+                : "掘進操作または照明の余裕なし",
+          );
         const sample =
           pick &&
           !exp?.alarm &&
@@ -3572,13 +3641,14 @@ export class Provisioner {
     ) {
       // Do not reset the outward budget at each waypoint or failed dig.
       const distance = range(a.timber, base);
-      if (distance > 24 || this.timberTrip || a.kilnFuel) {
+      if (distance > 24 || this.timberTrip || a.kilnFuel || a.spareUntil) {
         this.timberTrip ??= {
           home: base,
           dimension: before.dimension,
           limit: distance + 4,
           returning: false,
         };
+        if (a.spareUntil) this.timberTrip.spareUntil ??= a.spareUntil;
         if (a.kilnFuel)
           this.timberTrip.fuel ??= {
             until: Date.now() + 120000,

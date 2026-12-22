@@ -638,13 +638,20 @@ export class Prospect {
       w.thunderstorm?.() ||
       this.cuts >= 20 ||
       this.misses ||
-      this.home.y - here.y < 30 ||
+      this.home.y - here.y < 14 ||
       this.home.y - here.y > 54 ||
       distance(here, this.wallStop) > 11 ||
       !climbBack(w, here, this.home, reject)
     )
       return;
     if (this.branch) return segment(w, c, this.branch, reject, e);
+    // The next marker can be inside a hostile mob's reach. Prefer a
+    // deeper safe stop, otherwise work from the last covered landing.
+    if (
+      this.home.y - here.y < 30 &&
+      markedDescent(w, c.position, this.home, reject, this.attempts)
+    )
+      return;
     if (distance(here, this.wallStop) > 2) return;
     for (const [dx, dz] of [
       [1, 0],
