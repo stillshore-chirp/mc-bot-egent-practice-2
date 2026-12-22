@@ -52,6 +52,12 @@ it("tracks helpers, including all runtime suites using one fixture", () => {
 });
 
 it("includes source-reading regressions and all their file inputs for cache invalidation", () => {
+  const display = selectTests(["src/dashboard/decisions.ts"]);
+  expect(display.tests).not.toContain("tests/unit/node-version.test.ts");
+  expect(display).not.toHaveProperty(
+    "inputs",
+    expect.arrayContaining(["src/index.ts"]),
+  );
   const inspected = [
     "src/control/yard.ts",
     "src/control/storehouse.ts",

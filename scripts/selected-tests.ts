@@ -56,6 +56,7 @@ export function selectTests(paths: string[], all = false) {
     return full("shared, deleted or unknown input");
   const affected = new Set(sources);
   const consumers = new Map<string, string[]>();
+  const reads = new Map<string, Set<string>>();
   function addEdge(dependency: string, file: string) {
     const list = consumers.get(dependency) ?? [];
     list.push(file);
@@ -88,7 +89,12 @@ export function selectTests(paths: string[], all = false) {
         const path = name.startsWith(".")
           ? relative(".", resolve(dirname(file), name))
           : name;
-        if (files.has(path)) addEdge(path, file);
+        if (!files.has(path)) continue;
+        const inputs = reads.get(file) ?? new Set<string>();
+        inputs.add(path);
+        reads.set(file, inputs);
+        // readFile does not execute the inspected module or its imports.
+        if (sources.includes(path)) affected.add(file);
       }
     }
   }
@@ -115,6 +121,8 @@ export function selectTests(paths: string[], all = false) {
     }
   for (const path of covered)
     for (const dep of deps.get(path) ?? []) covered.add(dep);
+  for (const path of [...covered])
+    for (const input of reads.get(path) ?? []) covered.add(input);
   if (!selected.length || sources.some((f) => !covered.has(f)))
     return full("no proven test coverage");
   return {
