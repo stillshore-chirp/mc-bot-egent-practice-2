@@ -23,6 +23,8 @@ import {
   beyondBank,
 } from "./outcomes.js";
 import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
+import { food, shortages, tool } from "./provision-needs.js";
+import { candidatePolicy, range } from "./provision-policy.js";
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
 import {
@@ -84,46 +86,6 @@ import {
 import { stoneReserve, type Stores, type Trip } from "./storage.js";
 import type { Execute } from "./room.js";
 
-const food = [
-  "bread",
-  "cooked_beef",
-  "cooked_porkchop",
-  "golden_carrot",
-  "cooked_mutton",
-  "cooked_chicken",
-  "baked_potato",
-  "cooked_salmon",
-  "cooked_cod",
-  "apple",
-  "carrot",
-  "beetroot",
-  "sweet_berries",
-  "melon_slice",
-  "pumpkin_pie",
-  "cooked_rabbit",
-  "cookie",
-  "glow_berries",
-];
-const equipment = (part: string, materials: string[]) =>
-  materials.map((m) => m + "_" + part);
-const tool = (item: string) =>
-  equipment(item, ["netherite", "diamond", "iron"]);
-const armor = tool;
-const categories = [
-  food,
-  tool("sword"),
-  tool("pickaxe"),
-  ["shield"],
-  armor("chestplate"),
-  armor("leggings"),
-  armor("helmet"),
-  armor("boots"),
-  tool("axe"),
-  ["torch"],
-  tool("shovel"),
-  tool("hoe"),
-];
-
 function availableStock(s: RoomState, c: Context, w: World) {
   const free = { ...c.stock };
   for (const job of allocate(s, c, w))
@@ -172,8 +134,6 @@ type Action = (
   guardSwim?: () => boolean;
 };
 type Unsafe = (p: Point) => boolean;
-const range = (p: Point, q: Point) =>
-  Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
 
 // Opportunistic pickup is not a recovery mission. A small horizontal
 // distance alone can hide a long walk down a ledge and back.
@@ -190,19 +150,6 @@ function protectedWall(s: RoomState, dimension: string, p: Point) {
     reservedSite(s, dimension, p) ||
     s.repairs.some((r) => r.dimension === dimension && range(r.position, p) < 4)
   );
-}
-
-function shortages(c: Context, v: View) {
-  const equipped = Object.values(v.self.equipment).filter(
-    (i) => i && i.durability !== 0,
-  );
-  return categories.flatMap((items) => {
-    const target = items === food ? 4 : items[0] === "torch" ? 8 : 1;
-    const held = items.reduce((n, i) => n + (c.stock[i] ?? 0), 0);
-    if (target === 1 && equipped.some((i) => i && items.includes(i.name)))
-      return [];
-    return held >= target ? [] : [{ items, count: target - held }];
-  });
 }
 
 export interface ApproachCounts {
@@ -871,38 +818,13 @@ export class Provisioner {
     if (this.steps >= 40) this.steps = 0;
     this.blockedBanks = this.blockedBanks.filter((b) => b.until > now);
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
-    const overworld = ["overworld", "minecraft:overworld"].includes(
-      c.dimension,
+    const { overworld, evening, daylight, eligible } = candidatePolicy<Action>(
+      s,
+      c,
+      unsafe,
+      this.failures,
+      checks,
     );
-    const evening = overworld && c.tick >= 10500 && c.tick <= 23458;
-    // Budget both legs, not just the outbound leg. At 20 ticks/sec allow
-    // 1.6 blocks/sec on uneven ground, plus 30 seconds at the destination.
-    const daylight = (distance: number) =>
-      !overworld ||
-      distance <= 4 ||
-      (!evening && c.tick + 25 * distance + 600 < 11500);
-    const eligible = (a: Action | undefined): a is Action => {
-      if (!a?.op) return false;
-      const until = this.failures.get(JSON.stringify(a.op));
-      if (until !== undefined)
-        return checks.reject("再試行", a.op.kind + " ・ 直近の失敗", until);
-      if (!allowed(a.op, s, c.dimension))
-        return checks.reject(
-          "操作制限",
-          a.op.kind + " ・ 禁止操作または保護範囲",
-        );
-      if (a.op.kind === "move_to") {
-        if (unsafe(a.op.position))
-          return checks.reject("移動", "危険地点または直近の死亡地点付近");
-        if (
-          !("bed" in a) &&
-          !("retrace" in a) &&
-          !daylight(range(c.position, a.op.position))
-        )
-          return checks.reject("移動", "帰路を含めると日照時間が不足");
-      }
-      return true;
-    };
     const choose = (a: Action, ...route: string[]): Action => {
       this.after = 0;
       return route.length

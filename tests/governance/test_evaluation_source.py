@@ -85,3 +85,18 @@ def test_real_cli_keeps_hashes_only(tmp_path, monkeypatch):
     assert b"example-only" not in db.read_bytes()
     monkeypatch.setenv("CODEX_THREAD_ID", "different")
     assert "example-only" in read(path)
+
+
+def test_domain_reading_refuses_missing_calls_and_dispatch_from_selection():
+    from scripts.evaluation_source import DECISIONS, decisions
+
+    calls = [("run" if name in {"execute", "run", "recordResult"} else "evaluate", name, i)
+             for i, (_, *names) in enumerate(DECISIONS, 1) for name in names]
+    rows = decisions(calls).splitlines()
+    assert len(rows) == 11
+    assert "shortages@1" in rows[0] and "execute@11" in rows[-1]
+    with pytest.raises(KeyError):
+        decisions(calls[1:])
+    for effect in ("execute", "run", "recordResult"):
+        with pytest.raises(ValueError):
+            decisions([*calls, ("evaluate", effect, 12)])
