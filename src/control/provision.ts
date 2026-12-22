@@ -1,3 +1,4 @@
+import { escapeStep, supportsPlayer } from "./escape.js";
 import { candidate, inspectRelay, lightBehind, relayStep } from "./relay.js";
 import { account, prepare, remaining, supplies } from "./expedition.js";
 import { cell, retrace, type Branch } from "./gallery.js";
@@ -119,6 +120,7 @@ type Action = (
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
   relayGuard?: () => boolean;
+  exitGuard?: () => boolean;
   trace?: SupplyTrace;
   extension?: Point;
   visitField?: boolean;
@@ -1104,6 +1106,25 @@ export class Provisioner {
             j.intent.crop === "wheat" &&
             j.field?.plots.length,
         ));
+    const escape = () =>
+      escapeStep(
+        s,
+        w,
+        w.context(),
+        (p) => unsafe(p) || protectedWall(s, c.dimension, p),
+        v.self.equipment.hand?.name,
+      );
+    const notch = escape();
+    if (eligible(notch))
+      return choose(
+        {
+          ...notch,
+          exitGuard: () =>
+            JSON.stringify(escape()?.op) === JSON.stringify(notch.op),
+        },
+        "帰路",
+        "採掘した低所から退避",
+      );
     // A restart or emergency can end an outbound trip beyond the bed
     // survey. A remembered base is a direction, not proof of a safe bed.
     const stranded =
@@ -3229,6 +3250,7 @@ export class Provisioner {
       const ore = nearby.find(
         (p) =>
           /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
+          !supportsPlayer(w, c, s, p) &&
           eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
       );
       // A short batch strands a player with a pickaxe and no armour.
@@ -3391,6 +3413,22 @@ export class Provisioner {
         range(base, c.position) > 32 &&
         !s.locks.includes("move_to")
       ) {
+        const mouth = retrace(
+          w,
+          c,
+          exp,
+          (q) => unsafe(q) || protectedWall(s, c.dimension, q),
+        );
+        if (mouth) {
+          const via: Walk = {
+            ...move(mouth, "鉄を持ち水平坑道から階段の踊り場へ戻る", 0.55),
+            survey: mouth,
+            via: true,
+            returning: true,
+            retrace: true,
+          };
+          if (eligible(via)) return iron(via, "取得した鉄を持ち帰る");
+        }
         const back = this.prospect.returnLeg(
           w,
           c,
@@ -3749,7 +3787,7 @@ export class Provisioner {
           nearLoss(s, p, before.dimension) ||
           protectedWall(s, before.dimension, p),
       );
-      if (!end || op.kind !== "move_to" || key(end) !== key(op.position))
+      if (!end || op.kind !== "move_to" || key(end) !== key(cell(op.position)))
         return;
     }
     if (op.kind === "sleep") {
@@ -3829,6 +3867,24 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    if (a.exitGuard) {
+      if (!a.exitGuard()) return;
+      if (op.kind === "dig")
+        confirmDig = () => current() && s.mode === "auto" && !!a.exitGuard?.();
+    }
+    if (
+      op.kind === "dig" &&
+      /^(deepslate_)?iron_ore$/u.test(a.expectedBlock ?? "")
+    ) {
+      confirmDig = () =>
+        current() &&
+        s.mode === "auto" &&
+        w.context().dimension === before.dimension &&
+        allowed(op, s, before.dimension) &&
+        !supportsPlayer(w, w.context(), s, op.position) &&
+        w.block(op.position) === a.expectedBlock;
+      if (!confirmDig()) return;
+    }
     if (a.relay) {
       if (!a.relayGuard?.() || (s.relay && s.relay !== a.relay)) return;
       const free = { ...before.stock };
