@@ -1,14 +1,15 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened]
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-product-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -23,6 +24,8 @@ jobs:
     outputs:
       classification_ok: ${{ steps.classify.outputs.classification_ok }}
       product: ${{ steps.classify.outputs.product }}
+      code: ${{ steps.classify.outputs.code }}
+      distribution: ${{ steps.classify.outputs.distribution }}
       governance: ${{ steps.classify.outputs.governance }}
       workflow_contract: ${{ steps.classify.outputs.workflow_contract }}
     steps:
@@ -47,11 +50,10 @@ jobs:
       - name: Classify verification inputs
         id: classify
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
             python3 scripts/classify_verification_inputs.py \
               --base "$BASE_SHA" --head "$HEAD_SHA" --github-output
           else
@@ -88,9 +90,11 @@ jobs:
         run: npm run format:check
 
       - name: Lint
+        if: needs.verification_scope.outputs.code == 'true'
         run: npm run lint
 
       - name: Type-check
+        if: needs.verification_scope.outputs.code == 'true'
         run: npm run typecheck
 
       - name: Verify research records offline
@@ -105,14 +109,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/behavior_ci.py
       - name: Test
+        if: needs.verification_scope.outputs.code == 'true'
         env:
           BEHAVIOR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: npm test
+        run: npm test -- --acceptance
 
       - name: Build
+        if: needs.verification_scope.outputs.distribution == 'true'
         run: npm run build
 
       - name: Compare distribution with compiler output and inspect package
+        if: needs.verification_scope.outputs.distribution == 'true'
         run: npm run check:assets:dist
 
   governance:
@@ -149,14 +156,12 @@ jobs:
         run: |
           python scripts/validate_governance.py
           python scripts/verify_task_skills.py
-          python -m pytest -q \
-            tests/governance/test_behavior_history.py \
-            tests/governance/test_task_state.py \
-            tests/governance/test_movement_monitor.py \
-            tests/governance/test_repair_monitor.py \
-            tests/governance/test_approach_monitor.py \
-            tests/governance/test_prospect_monitor.py \
-            tests/governance/test_validate_governance.py
+          python -m pytest -q tests/governance \
+            --ignore=tests/governance/test_assets.py \
+            --ignore=tests/governance/test_issue_acceptance.py \
+            --ignore=tests/governance/test_evaluation_import.py \
+            --ignore=tests/governance/test_verification_inputs.py \
+            --ignore=tests/governance/test_workflow_contract.py
 
   workflow_contract:
     name: Workflow contract

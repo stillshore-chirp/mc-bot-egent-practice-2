@@ -296,6 +296,16 @@ def main():
         log = subprocess.run(["git", "log", "--format=%B", revs], capture_output=True)
         require(log.returncode == 0, "コミット取得失敗")
         check_pr([pr["title"], pr["body"] or "", log.stdout.decode(errors="replace")])
+        # An edit cannot remove the issue obligations of a scoped Paper run.
+        # Compare committed bytes without installing or executing Node code.
+        if data.get("action") == "edited" and "base" not in data.get("changes", {}):
+            revision = subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+            anchor = json.loads(Path("tests/e2e/behavior-result.json").read_text())
+            if anchor["inputs"] != full_input(revision):
+                refs = re.findall(r"\bRefs\s+#([0-9]+)", pr["title"]+"\n"+(pr["body"] or ""), re.I)
+                require(refs, "局所試験には課題の参照が必要です")
+                for number in set(refs):
+                    verify_remote(repo, int(number), False)
 
 
 if __name__ == "__main__":

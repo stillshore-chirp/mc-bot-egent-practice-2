@@ -47,6 +47,7 @@ GOVERNANCE_PATTERNS = (
     "scripts/behavior_history.py",
     "scripts/behavior_summary.py",
     "scripts/behavior_ci.py",
+    "scripts/verification.py",
     "scripts/behavior_workflow.py",
     "scripts/movement_monitor.py",
     "scripts/repair_monitor.py",
@@ -82,6 +83,12 @@ PRODUCT_PATTERNS = (
     ".nvmrc",
     "src/**",
     "scripts/*.ts",
+    "scripts/verification.py",
+    "scripts/behavior_ci.py",
+    "scripts/behavior_workflow.py",
+    "tests/governance/test_evaluation_import.py",
+    "tests/**/*.test.ts",
+    "tests/*.test.ts",
     "evaluation/**",
     "docs/evaluation/**",
     "scripts/evaluation_*.py",
@@ -247,7 +254,17 @@ def classify_paths(paths: Iterable[str], *, full: bool = False) -> dict[str, obj
         # aggregate gate cannot pass silently.
         selected = {gate: True for gate in GATES}
 
+    # Only exclude known non-code inputs. Keep distribution and compiler
+    # readback paired; either both run or neither can have changed.
+    broad = full or bool(unknown) or not normalized
+    code = broad or any(not _matches(path, ("README.md", "docs/**/*.md", "docs/*.md"))
+                        for path in normalized)
+    distribution = broad or any(not _matches(path, ("README.md", "docs/*.md",
+                         "tests/unit/*.ts", "tests/integration/*.ts", "tests/support/*.ts"))
+                         for path in normalized)
     return {
+        "code": code,
+        "distribution": distribution,
         "classification_ok": not unknown,
         **selected,
         "changed_paths": normalized,
@@ -271,7 +288,7 @@ def changed_paths(base: str, head: str) -> list[str]:
 
 def _write_github_output(result: dict[str, object], output_path: Path) -> None:
     lines: list[str] = []
-    for key in ("classification_ok", *GATES):
+    for key in ("classification_ok", "code", "distribution", *GATES):
         lines.append(f"{key}={str(result[key]).lower()}")
     lines.append(f"unknown_paths={json.dumps(result['unknown_paths'], ensure_ascii=False)}")
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

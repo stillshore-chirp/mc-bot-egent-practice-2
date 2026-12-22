@@ -26,10 +26,21 @@ def test_normal_pr_has_one_always_created_workflow() -> None:
     assert set(acceptance["permissions"].values()) == {"read"}
     assert "python3 scripts/issue_acceptance.py" in WORKFLOW.read_text()
 
-    assert workflows == ["ci.yml"]
+    assert workflows == ["ci.yml", "pr-metadata.yml"]
+    edits = yaml.load((WORKFLOW_DIR / "pr-metadata.yml").read_text(), Loader=yaml.BaseLoader)
+    assert edits["on"]["pull_request"]["types"] == ["edited"]
+    assert edits["jobs"]["retarget"]["if"] == "github.event.changes.base"
+    assert edits["jobs"]["retarget"]["uses"] == "./.github/workflows/ci.yml"
+    description = edits["jobs"]["description"]
+    assert description["concurrency"]["group"].startswith("description-")
+    assert [s["run"] for s in description["steps"] if "run" in s] == ["python3 scripts/issue_acceptance.py"]
+    assert set(edits["permissions"].values()) == {"read"}
     document = load_workflow()
     triggers = document["on"]
     assert "push" in triggers
+    assert "workflow_call" in triggers
+    assert set(triggers["pull_request"]["types"]) == {"opened","synchronize","reopened"}
+    assert document["concurrency"]["group"].startswith("ci-product-")
     assert "pull_request" in triggers
     assert "paths" not in triggers["pull_request"]
 
@@ -57,9 +68,10 @@ def test_workflow_uses_classifier_selected_jobs_and_aggregate_gate() -> None:
 
 def test_every_step_level_external_action_is_immutably_pinned() -> None:
     uses_lines = [
-        line.strip()
-        for line in WORKFLOW.read_text(encoding="utf-8").splitlines()
-        if line.strip().startswith("uses:")
+        line.strip().removeprefix("- ")
+        for path in (WORKFLOW, WORKFLOW_DIR / "pr-metadata.yml")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip().removeprefix("- ").startswith("uses:") and "./.github/" not in line
     ]
 
     assert uses_lines
@@ -103,7 +115,9 @@ def test_single_node_lane_runs_static_checks_once() -> None:
     }
 
     assert len(guarded) == 4
-    assert set(guarded.values()) == {None}
+    assert guarded["Check formatting"] is guarded["Audit moderate and higher vulnerabilities"] is None
+    assert guarded["Lint"] == guarded["Type-check"] == "needs.verification_scope.outputs.code == 'true'"
+    assert any(step.get("run") == "npm test -- --acceptance" for step in product_steps)
     assert "strategy" not in document["jobs"]["product"]
 
 
@@ -133,3 +147,6 @@ def test_asset_checks_run_before_classification_and_after_build() -> None:
     assert checks < next(i for i, s in enumerate(steps) if s.get("id") == "classify")
     runs = [step.get("run") for step in jobs["product"]["steps"]]
     assert runs.index("npm run build") < runs.index("npm run check:assets:dist")
+    paired = [s["if"] for s in jobs["product"]["steps"]
+              if s.get("run") in ("npm run build","npm run check:assets:dist")]
+    assert paired == ["needs.verification_scope.outputs.distribution == 'true'"] * 2
