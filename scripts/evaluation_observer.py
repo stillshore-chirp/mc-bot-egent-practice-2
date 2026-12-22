@@ -25,8 +25,9 @@ def snapshot(path, cursor, pending):
     # A report is filled in after the decision INSERT. Revisit unfinished rows.
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
         db.execute("BEGIN")
-        stopped, until = db.execute(
-            "SELECT json_extract(payload_json,'$.stopped'),json_extract(payload_json,'$.waitUntil') "
+        stopped, until, busy = db.execute(
+            "SELECT json_extract(payload_json,'$.stopped'),json_extract(payload_json,'$.waitUntil'),"
+            "json_type(payload_json,'$.activeOperation')='object' "
             "FROM companion_runtime_state WHERE singleton_id=1").fetchone()
         seq, boot, at = db.execute(
             "SELECT seq,boot,at FROM life_decisions ORDER BY seq DESC LIMIT 1").fetchone()
@@ -56,7 +57,7 @@ def snapshot(path, cursor, pending):
                 except (KeyError, ValueError, TypeError, RecursionError):
                     # Malformed decisions are gaps. Keep processing subsequent records.
                     continue
-        return seq, boot, at, bool(stopped), wait, rows, ops
+        return seq, boot, at, bool(stopped), wait, rows, ops, bool(busy)
 
 
 def arrived(outcome):
@@ -78,12 +79,12 @@ def arrived(outcome):
 class Observer:
     def __init__(self, target):
         self.target = target
-        self.cursor = self.boot = self.health = None
+        self.cursor = self.boot = self.health = self.no_choice_since = None
         self.pending = {}
         self.seen = deque(maxlen=512)
         self.events = Counter()
         self.total = Counter()
-        self.stats = Counter(reads=0, quiet=0, notices=0, maxDetectionMs=0, maxNoticeMs=0)
+        self.stats = Counter(reads=0, quiet=0, notices=0)
         self.oldest = None
         self.reset_path()
 
@@ -182,7 +183,8 @@ class Observer:
             self.failure = self.replanning = None
 
     def process(self, data):
-        seq, boot, at, stopped, wait, rows, ops = data
+        seq, boot, at, stopped, wait, rows, ops, busy = data
+        selected = False
         if self.cursor is not None:
             if seq < self.cursor or (seq == self.cursor and boot != self.boot):
                 self.gap()
@@ -210,6 +212,7 @@ class Observer:
                         raise ValueError()
                     if d["stage"] != "selection":
                         continue
+                    selected |= fresh
                     if fresh:
                         # Rejection of one candidate is not a failed plan if another was selected.
                         rejected = [c for c in d["checks"] if c["area"] == "再計画" and c["blocked"]]
@@ -239,11 +242,23 @@ class Observer:
             self.event("reconnected")
         health = ("stopped" if stopped else "waiting" if wait > self.now else
                   "expired" if self.now - at >= TIMEOUT else "active")
+        # Fresh previews alone do not establish that any action was selected.
+        # Silence is a diagnostic, never evidence that the bot should be restarted.
+        if (health != "active" or busy or selected or
+                self.health not in ("active", "previewOnly") or "gap" in self.events or
+                "restart" in self.events):
+            self.no_choice_since = None
+        elif self.no_choice_since is not None and self.now - self.no_choice_since >= TIMEOUT:
+            health = "previewOnly"
+        if health == "active" and not busy and self.no_choice_since is None:
+            self.no_choice_since = self.now
         if health != self.health:
-            if health in ("stopped", "expired"):
+            if health == "previewOnly":
+                self.event("noSelection", self.no_choice_since + TIMEOUT)
+            elif health in ("stopped", "expired"):
                 self.event(health)
                 self.reset_path()
-            elif self.health in ("stopped", "expired"):
+            elif self.health in ("stopped", "expired") or (self.health == "previewOnly" and selected):
                 self.event("resumed")
             self.health = health
 
@@ -269,6 +284,8 @@ class Observer:
         message = dict(events=dict(self.events), health=self.health, pending=len(self.pending))
         if final:
             message["summary"] = dict(self.stats)
+            for key in ("maxDetectionMs", "maxNoticeMs"):
+                message["summary"].setdefault(key, None)
         self.total.update(self.events)
         self.events.clear()
         self.oldest = None
@@ -287,6 +304,8 @@ def watch(path, target, interval, duration, emit=print):
             return 0
         finally:
             counts.update(observer.stats)
+            for key in ("maxDetectionMs", "maxNoticeMs"):
+                counts.setdefault(key, None)
             counts["pending"] = len(observer.pending)
             counts["events"] = dict(observer.total + observer.events)
 

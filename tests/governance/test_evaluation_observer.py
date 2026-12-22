@@ -187,3 +187,29 @@ class ObserverTest(unittest.TestCase):
         self.assertEqual(self.o.events, dict(replanRejected=1, reasonChanged=1, resumed=1,
                                              target=1, arrival=1))
         self.assertNotIn("private", json.dumps(self.o.flush(True)))
+
+    def test_previews_alone_signal_once_and_clear_on_selection(self):
+        for seq, when in enumerate([60, 121, 140], 2):
+            self.db.execute("INSERT INTO life_decisions VALUES(?,1,?,0,?,NULL)",
+                            (seq, when*1000, json.dumps(dict(stage="preview", version=1))))
+            self.db.commit()
+            self.o.read(self.path, when*1000)
+        self.assertEqual(self.o.events, {"noSelection": 1})
+        self.assertEqual(self.o.health, "previewOnly")
+        self.assertEqual(self.o.stats["maxDetectionMs"], 1000)
+        self.add(5, when=150)
+        self.o.read(self.path, 151000)
+        self.assertEqual(self.o.health, "active")
+        self.assertEqual(self.o.events["resumed"], 1)
+
+    def test_busy_previews_and_no_latency_without_events(self):
+        self.db.execute("UPDATE companion_runtime_state SET payload_json=?",
+                        (json.dumps(dict(stopped=False, activeOperation={})),))
+        self.db.execute("INSERT INTO life_decisions VALUES(2,1,130000,0,?,NULL)",
+                        (json.dumps(dict(stage="preview", version=1)),))
+        self.db.commit()
+        self.o.read(self.path, 131000)
+        self.assertFalse(self.o.events)
+        report = self.o.flush(True)["summary"]
+        self.assertIsNone(report["maxDetectionMs"])
+        self.assertIsNone(report["maxNoticeMs"])
