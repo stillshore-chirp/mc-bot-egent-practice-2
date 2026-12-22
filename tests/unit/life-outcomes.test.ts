@@ -657,6 +657,40 @@ it("rechecks the entire mined corridor after reconnect and separates the landing
   expect(check()).toBeUndefined();
 });
 
+it("revalidates floor, headroom and protection on every return after an interruption", () => {
+  const e = initial("overworld", 1);
+  const origin = { x: 2, y: 24, z: 7 };
+  e.depart = 1;
+  e.passage = { origin, dx: -1, dz: 0, at: 2, walked: true };
+  const saved = experience.parse(e);
+  const c = {
+    position: { ...origin, x: -3 },
+    dimension: e.dimension,
+  } as Context;
+  let floor = "stone";
+  let head = "air";
+  const w = {
+    block: (p: typeof origin) => {
+      if (p.y === 23) return p.x === 0 ? floor : "stone";
+      return p.y === 25 && p.x === 0 ? head : "air";
+    },
+    safeApproach: () => true,
+    blockLight: () => 5,
+  } as unknown as World;
+  const back = (protectedY?: number) =>
+    retrace(w, c, saved, (p) => p.x === 0 && p.y === protectedY);
+  expect(back()).toEqual(origin);
+  for (const y of [23, 24, 25]) expect(back(y)).toBeUndefined();
+  for (floor of ["air", "water", "lava", "gravel"])
+    expect(back()).toBeUndefined();
+  floor = "stone";
+  for (head of ["stone", "water", "lava"]) expect(back()).toBeUndefined();
+  head = "air";
+  expect(back()).toEqual(origin);
+  expect(saved.passage).toEqual(e.passage);
+  expect(saved.probes).toBe(0);
+});
+
 it("returns through a revisited passage after five walks and no dig, even after reconnect", () => {
   const e = initial("overworld", 1);
   record(e, "landing", "stairs/0/42/0", "move_to", b, b, true, 100, 110);
