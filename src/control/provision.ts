@@ -687,13 +687,12 @@ export class Provisioner {
         range(this.swimming.p, c.position) < 1.6;
       // A shelf can be wider than the local five-cell wading search.
       // Continue along it only with uninterrupted, verified footing.
+      const wading = (p: Point) =>
+        ["water", "seagrass", "tall_seagrass", "kelp", "kelp_plant"].includes(
+          w.block(p) ?? "",
+        );
       const shelf = solid(below);
-      if (
-        shelf &&
-        !continuation &&
-        w.block(p) === "water" &&
-        dry(offset(p, 0, 1))
-      ) {
+      if (shelf && !continuation && wading(p) && dry(offset(p, 0, 1))) {
         const exits: Point[] = [];
         for (const [x, z] of [
           [1, 0],
@@ -711,7 +710,7 @@ export class Provisioner {
               !dry({ ...q, y: q.y + 1 })
             )
               break;
-            if (w.block(q) === "water" && solid({ ...q, y: q.y - 1 })) continue;
+            if (wading(q) && solid({ ...q, y: q.y - 1 })) continue;
             const land = solid(q) ? { ...q, y: q.y + 1 } : q;
             if (
               dry(land) &&
