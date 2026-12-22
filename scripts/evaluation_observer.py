@@ -14,6 +14,8 @@ else:
     from evaluation_checkpoints import monitored
 
 TIMEOUT = 120_000
+# Leave time for the SQLite busy timeout and scheduling before the two-minute goal.
+NOTIFY_AFTER = TIMEOUT - 2_000
 FAILURES = {"採掘失敗", "回収失敗", "未到達", "死亡・再照合", "未確認", "実行未確認"}
 ERRORS = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError,
           IndexError, OverflowError, RecursionError)
@@ -305,14 +307,14 @@ def follow(observer, path, interval, duration, emit):
             observer.stats["quiet"] += 1
         urgent = observer.events.keys() - {"arrival", "target"}
         final = time.monotonic() >= end
-        due = TIMEOUT if observer.oldest is None else TIMEOUT - (observer.now - observer.oldest)
+        due = NOTIFY_AFTER if observer.oldest is None else NOTIFY_AFTER - (observer.now - observer.oldest)
         if final or urgent or due <= 0:
             notice = observer.flush(final)
             if notice:
                 emit(json.dumps(notice), flush=True)
             if final:
                 return
-            due = TIMEOUT
+            due = NOTIFY_AFTER
         if changed:
             delay = interval
         elif observer.stats["reads"] > 1:

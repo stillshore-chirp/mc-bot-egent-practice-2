@@ -154,7 +154,7 @@ class ObserverTest(unittest.TestCase):
             m.watch(self.path, "move_to", 10, 200, lambda raw, **kw: notices.append(json.loads(raw)))
         self.assertEqual(delays[:4], [10, 20, 40, 10])
         self.assertEqual(notices[0]["events"], {"target": 2, "arrival": 2})
-        self.assertEqual(notices[-1]["summary"]["maxNoticeMs"], 120000)
+        self.assertEqual(notices[-1]["summary"]["maxNoticeMs"], 118000)
         self.assertEqual(notices[-1]["summary"]["notices"], 1)
 
 
