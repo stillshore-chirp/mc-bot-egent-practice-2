@@ -38,12 +38,12 @@ export function segment(
   if (
     Math.abs(dx) + Math.abs(dz) !== 1 ||
     n < 0 ||
-    n >= 9 ||
     origin.y !== q.y ||
     q.x !== origin.x + n * dx ||
     q.z !== origin.z + n * dz
   )
-    return;
+    return stop("現在地と坑道の軸が不一致");
+  if (n >= 9) return stop("水平坑道の延長上限");
   const block = (p: Point) => w.block(p) ?? "";
   const open = (p: Point) => air.test(block(p)) || block(p) === "torch";
   // Light packets need not follow a local block update. Bound the light
@@ -59,33 +59,29 @@ export function segment(
   // Revalidate every cell back to the marked descent. Do not follow cave air into a void.
   for (let i = 0; i <= n; i++) {
     const at = shift(origin, i * dx, 0, i * dz);
-    if (
-      reject(at) ||
-      !open(at) ||
-      !air.test(block(shift(at, 0, 1, 0))) ||
-      !w.safeApproach?.(at, "supply") ||
-      !lit(at, 3)
-    )
-      return stop("通路の足場・照明・安全");
-    if (i > 0 && !sound.test(block(shift(at, 0, -1, 0)))) return;
+    if (reject(at)) return stop("通路が保護範囲または危険箇所");
+    if (!open(at) || !air.test(block(shift(at, 0, 1, 0))))
+      return stop("通路の足元または頭上に障害物");
+    if (!w.safeApproach?.(at, "supply"))
+      return stop("通路への安全な接近を確認できない");
+    if (!lit(at, 3)) return stop("通路の照度を確認できない");
+    if (i > 0 && !sound.test(block(shift(at, 0, -1, 0))))
+      return stop("通路の床の支持を確認できない");
   }
   const foot = shift(q, dx, 0, dz),
     head = shift(foot, 0, 1, 0);
-  if (
-    [foot, head, shift(foot, 0, -1, 0), shift(head, 0, 1, 0)].some(reject) ||
-    !w.safeApproach?.(foot, "supply")
-  )
-    return stop("保護範囲・接近の危険");
+  if ([foot, head, shift(foot, 0, -1, 0), shift(head, 0, 1, 0)].some(reject))
+    return stop("次の掘進区間が保護範囲または危険箇所");
+  if (!w.safeApproach?.(foot, "supply"))
+    return stop("次の足場への安全な接近を確認できない");
   if (open(foot) && air.test(block(head))) {
-    if (
-      !sound.test(block(shift(foot, 0, -1, 0))) ||
-      !w.visibleFloor?.(foot, true)
-    )
-      return stop("開口部の床・視界");
+    if (!sound.test(block(shift(foot, 0, -1, 0))))
+      return stop("開口部の床の支持を確認できない");
+    if (!w.visibleFloor?.(foot, true)) return stop("開口部の床を視認できない");
     if (!lit(foot, 5))
       return air.test(block(foot))
         ? { kind: "light" as const, p: foot, branch }
-        : undefined;
+        : stop("次の足場の照度を確認できない");
     return {
       kind: "walk" as const,
       p: foot,
@@ -98,13 +94,14 @@ export function segment(
   }
   const p = air.test(block(head)) ? foot : head;
   // Select by visible rock alone. Hidden neighbours supply a binary safety veto.
+  if (!w.visibleFloor?.(shift(p, 0, 1, 0)))
+    return stop("次の岩面を視認できない");
+  if (!natural.test(block(p))) return stop("試掘対象の岩面なし");
   if (
-    !w.visibleFloor?.(shift(p, 0, 1, 0)) ||
-    !natural.test(block(p)) ||
     (exp.sites.find((s) => s.key === address("probe", p))?.retry ?? 0) >
-      Date.now()
+    Date.now()
   )
-    return stop("視認できる未調査の岩なし");
+    return stop("同じ岩面の再調査待ち");
   if (
     !sound.test(block(shift(foot, 0, -1, 0))) ||
     !sound.test(block(shift(head, 0, 1, 0)))
