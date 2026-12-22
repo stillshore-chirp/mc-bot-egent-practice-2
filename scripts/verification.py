@@ -71,12 +71,20 @@ def prepare_evidence():
 
 
 def run(args):
+    submission = "--submission" in args
+    if submission:
+        base = os.environ.get("BEHAVIOR_BASE")
+        gate = ["node", "--import", "tsx", "scripts/behavior-gate.ts", "submission"]
+        if subprocess.call(gate + ([base] if base else [])):
+            return 1
+        # Run uncached even when the caller is outside CI.
+        args = [arg for arg in args if arg != "--submission"]
     if "--acceptance" in args and not os.environ.get("CI"):
         if prepare_evidence():
             return 1
     with exclusive("tests"):
         path = CACHE / "tests.json"
-        if os.environ.get("CI") or args:
+        if submission or os.environ.get("CI") or args:
             result = subprocess.call([*NODE,*args])
             if result:
                 path.unlink(missing_ok=True)

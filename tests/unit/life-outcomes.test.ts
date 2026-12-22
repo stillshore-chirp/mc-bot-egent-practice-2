@@ -1,0 +1,1013 @@
+import { fieldExit } from "../../src/control/garden.js";
+import { roomSchema as fieldRoom } from "../../src/control/model.js";
+import {
+  Prospect,
+  closerLeg,
+  rememberedEntry,
+} from "../../src/control/prospect.js";
+import { it, expect, vi } from "vitest";
+import {
+  experience,
+  address,
+  initial,
+  assess,
+  record,
+  detect,
+  rememberBank,
+  beyondBank,
+} from "../../src/control/outcomes.js";
+import {
+  recordPassageWalk,
+  retrace,
+  segment,
+} from "../../src/control/gallery.js";
+import type { Context, World } from "../../src/control/planning.js";
+import { CompanionStore } from "../../src/player/store.js";
+import type { Provisioner } from "../../src/control/provision.js";
+
+const b = {
+  health: 20,
+  food: 19,
+  ingots: 4,
+  raw: 0,
+  armor: 0,
+  worn: 0,
+  torches: 8,
+  bread: 3,
+  tool: 32,
+};
+it("separates work products, maintenance, inventory transfers, losses and missing evidence", () => {
+  expect(assess(b, { ...b, raw: 1 }, "move_to", true, false)).toBe(
+    "目標差分なし",
+  );
+  expect(assess(b, { ...b, raw: 1 }, "collect_item", false, false)).toBe(
+    "回収失敗",
+  );
+  expect(assess(b, { ...b, raw: 1 }, "collect_item", true, false)).toBe(
+    "鉄を取得",
+  );
+  expect(assess(b, undefined, "equip", true, false)).toBe("未確認");
+  expect(assess(b, { ...b, worn: 1 }, "equip", true, false)).toBe(
+    "鉄防具を装着",
+  );
+  expect(assess(b, { ...b, armor: 1, ingots: 0 }, "craft", true, false)).toBe(
+    "鉄防具を製作",
+  );
+  expect(assess(b, { ...b, health: 0 }, "move_to", true, false)).toContain(
+    "死亡",
+  );
+  expect(assess(b, { ...b, food: 20 }, "consume", true, false)).toBe(
+    "生活維持",
+  );
+});
+it("retains real failures past 18 stops and reopens a stalled goal on real yield", () => {
+  const e = initial("overworld", 1);
+  for (let i = 0; i < 25; i++)
+    record(
+      e,
+      String(i),
+      "surface/" + String(i),
+      "move_to",
+      b,
+      b,
+      i !== 0,
+      i,
+      i + 1,
+    );
+  const saved = experience.parse(JSON.parse(JSON.stringify(e)));
+  expect(saved.sites.at(-1)).toMatchObject({ result: "未到達", dry: 0 });
+  expect(detect(saved, 100, "", "", true)).toContain("無収穫");
+  record(
+    saved,
+    "ore",
+    "pickup/1",
+    "collect_item",
+    b,
+    { ...b, raw: 1 },
+    true,
+    100,
+    200,
+  );
+  record(
+    saved,
+    "ore",
+    "pickup/1",
+    "collect_item",
+    b,
+    { ...b, raw: 1 },
+    true,
+    100,
+    300,
+  );
+  expect(saved.sites[0]?.gained).toBe(1);
+  expect(saved.alarm).toBe("");
+  expect(saved.progress).toBe(200);
+});
+it("detects the 26-decision pause once but respects blocked rest and gaps", () => {
+  const e = initial("overworld", 1);
+  for (let i = 0; i < 26; i++) detect(e, 1 + i * 7300, "再開待ち", "", true);
+  expect(e.switched).toBe(65701);
+  expect(e.repeats).toBe(26);
+  const other = initial("overworld", 1);
+  for (const guard of ["睡眠", "退避", "停止", "製錬", "生育"])
+    for (let i = 0; i < 26; i++)
+      detect(other, other.last + 7000, "再開待ち", guard, true);
+  expect(other.alarm).toBe("");
+  expect(detect(other, other.last + 90000, "", "", true)).toBe("観測間隔超過");
+});
+it("revalidates both halves of a lit corridor without selecting on hidden ore", () => {
+  const origin = { x: 0, y: 16, z: 0 };
+  const e = initial("overworld", 1);
+  const blocks = new Map<string, string>();
+  const w = {
+    block: (p: typeof origin) =>
+      blocks.get([p.x, p.y, p.z].join()) ??
+      (p.x === 0 && p.y >= 16 ? "air" : "stone"),
+    blockLight: () => 10,
+    safeApproach: () => true,
+    visibleFloor: () => true,
+  } as unknown as World;
+  const step = () =>
+    segment(
+      w,
+      { position: origin } as Context,
+      { origin, dx: 1, dz: 0 },
+      () => false,
+      e,
+    );
+  const head = step();
+  expect(head?.p.y).toBe(17);
+  blocks.set("2,17,0", "iron_ore");
+  expect(step()).toEqual(head);
+  for (const h of ["lava", "chest", "air", "gravel"]) {
+    blocks.set("2,17,0", h);
+    expect(step()).toBeUndefined();
+  }
+  blocks.set("2,17,0", "stone");
+  blocks.set("1,17,0", "air");
+  expect(step()?.p.y).toBe(16);
+  blocks.set("1,16,0", "air");
+  expect(step()?.kind).toBe("walk");
+  blocks.set("1,15,0", "water");
+  expect(step()).toBeUndefined();
+});
+it("links to a single decision even at identical times and keeps operation ids private", () => {
+  const store = CompanionStore.open(":memory:");
+  const row = {
+    at: 100,
+    stage: "selection",
+    reason: "調査",
+  } as Provisioner["decisions"][number];
+  store.life.add(row, b);
+  const next = store.life.add(row, b);
+  if (!next) throw Error("no record");
+  store.life.finish(next, {
+    result: "確認",
+    after: b,
+    ended: 101,
+    operations: [{ kind: "dig", status: "successful", id: "private" }],
+  });
+  const rows = store.life.read(100).entries;
+  expect(rows.map((r) => r.result)).toEqual([undefined, "確認"]);
+  expect(JSON.stringify(rows)).not.toContain("private");
+  store.close();
+  expect(store.life.add(row, b)).toBeUndefined();
+});
+
+it("uses a lit intermediate face only if deeper work is unsafe and return remains open", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  let deeper = false;
+  let exit = true;
+  const world = {
+    safeApproach: (p: typeof home) =>
+      (deeper || p.x < 24) && (exit || p.x !== 14),
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.z !== 0 || p.y < height) return "stone";
+      if (p.y === height && [17, 30].includes(p.x)) return "torch";
+      return "air";
+    },
+  } as unknown as World;
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 500,
+    food: 20,
+    health: 20,
+  } as Context;
+  const trip = new Prospect();
+  const step = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!step) throw Error("no landing");
+  expect(step.survey.x).toBe(17);
+  trip.recordResult(step, true);
+  const low = { ...c, position: step.survey };
+  const attempt = () => trip.branchStep(world, low, () => false, e);
+  const firstDig = attempt();
+  if (firstDig?.kind !== "dig") throw Error("missing dig");
+  const at = Date.now();
+  const dry = experience.parse(e);
+  record(
+    dry,
+    "down",
+    "stairs/17/53/0",
+    "move_to",
+    b,
+    b,
+    true,
+    at - 100,
+    at - 90,
+  );
+  dry.passage = { ...firstDig.branch, at: at - 70 };
+  record(dry, "dig", "probe/1", "dig", b, b, true, at - 80, at - 70);
+  record(dry, "return", "home/return", "move_to", b, b, true, at - 60, at - 50);
+  const resumed = experience.parse(JSON.parse(JSON.stringify(dry)));
+  const otherFace = trip.branchStep(world, low, () => false, resumed);
+  expect(otherFace?.kind).toBe("dig");
+  expect(otherFace?.p).not.toEqual(firstDig.p);
+  expect(resumed.passage).toEqual(dry.passage);
+  expect(resumed.dryPassages).toHaveLength(1);
+  for (const d of resumed.dryPassages ?? []) d.retry = at - 1;
+  expect(trip.branchStep(world, low, () => false, resumed)?.p).toEqual(
+    firstDig.p,
+  );
+  deeper = true;
+  expect(attempt()).toBeUndefined();
+  // Two arrivals without a yield: stop on the same verified route
+  // before the depleted marker, and inspect a new visible face.
+  for (const id of ["first", "second"])
+    record(e, id, "stairs/30/40/0", "move_to", b, b, true, 1, 100);
+  const alternate = new Prospect();
+  const next = alternate.plan(
+    world,
+    c,
+    home,
+    () => false,
+    [],
+    undefined,
+    true,
+    e,
+  );
+  if (!next) throw Error("missing alternative");
+  expect(next.alternativeLanding).toBe(true);
+  expect(next.survey.x).toBeLessThan(30);
+  alternate.recordResult(next, true);
+  const other = { ...c, position: next.survey };
+  expect(alternate.branchStep(world, other, () => false, e)?.kind).toBe("dig");
+  expect(
+    alternate.branchStep(world, other, (p) => p.x === next.survey.x, e),
+  ).toBeUndefined();
+  expect(
+    alternate.branchStep(world, { ...other, tick: 7600 }, () => false, e),
+  ).toBeUndefined();
+  deeper = false;
+  exit = false;
+  expect(attempt()).toBeUndefined();
+});
+
+it("keeps access distinct from yield across delayed duplicate delivery and discharge", () => {
+  const e = initial("overworld", 1);
+  const land = (id: string, ok: boolean) =>
+    record(e, id, "surface/site", "move_to", b, b, ok, 100, 200);
+  land("a", false);
+  land("b", true);
+  expect(e.result).toBe("初回到達");
+  land("c", true);
+  land("a", false);
+  expect(e.sites[0]).toMatchObject({
+    visits: 3,
+    dry: 2,
+    result: "再訪・目標差分なし",
+  });
+  expect(e.progress).toBe(1);
+  expect(
+    assess(b, { ...b, health: 0, raw: 2 }, "collect_item", true, false),
+  ).toBe("死亡・再照合");
+  expect(assess(b, { ...b, ingots: 4 }, "craft", true, false)).toBe(
+    "目標差分なし",
+  );
+  e.misses = 4;
+  expect(detect(e, 300, "", "", true)).toBeTruthy();
+  detect(e, 400, "", "", false);
+  expect(detect(e, 500, "", "", true)).toBe("");
+});
+it("changes course after dry digs even across a surface detour and restart", () => {
+  let e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  let n = 100;
+  const act = (key: string, op = "move_to", after = b, ok = true) => {
+    n += 10;
+    return record(e, String(n), key, op, b, after, ok, n, n + 1);
+  };
+  for (const count of [18, 7]) {
+    act("stairs/30/40/0");
+    for (let i = 0; i < count; i++) act("probe/" + String(n), "dig");
+    act("home/return", "move_to", b, false);
+    expect(e.until).toBe(0);
+    act("home/return");
+    if (count === 18) {
+      expect(e.emptyTrips).toBe(1);
+      act("surface/detour");
+      act("home/return");
+      e = experience.parse(JSON.parse(JSON.stringify(e)));
+    }
+  }
+  expect(e.probes).toBe(25);
+  expect(e.until).toBe(n + 1 + 180000);
+  expect(e.method).toBe("別の地表を調査");
+  expect(act("surface/b", "move_to", b, false)).toBeUndefined();
+  expect(act("surface/c")).toBe("地下から地表へ");
+  expect(act("surface/d")).toBeUndefined();
+  act("home/return");
+  expect(act("surface/e")).toBeUndefined();
+  act("pickup/1", "collect_item", { ...b, raw: 1 });
+  expect(e.until).toBe(0);
+  expect(e.emptyTrips).toBe(0);
+  act("home/return");
+  expect(e.method).toBe("製錬準備");
+});
+it("does not reuse a marked descent during a dry-trip hold despite extensive history", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  const world = {
+    safeApproach: () => true,
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.z !== 0 || p.y < height) return "stone";
+      if (p.y === height && p.x === 30) return "torch";
+      return "air";
+    },
+  } as unknown as World;
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 500,
+    food: 20,
+    health: 20,
+  } as Context;
+  const recent = Array.from({ length: 18 }, (_, i) => ({ ...home, z: i + 12 }));
+  const plan = () =>
+    new Prospect().plan(
+      world,
+      c,
+      home,
+      () => false,
+      recent,
+      undefined,
+      true,
+      e,
+    );
+  e.until = Date.now() + 180000;
+  expect(plan()?.stairSteps).toBeUndefined();
+  e.until = Date.now() - 1;
+  expect(plan()?.stairSteps).toBe(30);
+});
+it("passes over a repeatedly dry alternative for an unvisited safe landing on the same stair", () => {
+  const home = { x: 0, y: 46, z: 0 };
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 400,
+    food: 20,
+    health: 20,
+  } as Context;
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  const now = Date.now();
+  let id = 0;
+  for (const [x, visits] of [
+    [30, 6],
+    [28, 5],
+    [27, 1],
+  ] as const) {
+    for (let i = 0; i < visits; i++) {
+      record(
+        e,
+        String(++id),
+        "stairs/" + String(x) + "/" + String(home.y - x) + "/0",
+        "move_to",
+        b,
+        b,
+        true,
+        now - 500,
+        now - 400,
+      );
+    }
+  }
+  let safe = true;
+  const world = {
+    block: (p: typeof home) => {
+      const y = home.y - p.x;
+      if (p.z !== 0 || p.y < y) return "stone";
+      return p.x === 30 && p.y === y ? "torch" : "air";
+    },
+    blockLight: (p: typeof home) => (p.x === 26 ? 3 : 10),
+    safeApproach: (p: typeof home, kind: string) =>
+      kind !== "travel" || (safe && p.x !== 25),
+  } as unknown as World;
+  const plan = () =>
+    new Prospect().plan(world, c, home, () => false, [], undefined, true, e);
+  const next = plan();
+  expect(next?.alternativeLanding).toBe(true);
+  expect(next?.survey.x).toBe(24);
+  expect(next?.stairSteps).toBe(24);
+  // The last stop is still safe to reach, but all substitute work sites
+  // are unsafe. Do not fall through to a temporarily retired work site.
+  const onlyTip = () =>
+    new Prospect().plan(
+      { ...world, safeApproach: (p, kind) => kind !== "travel" || p.x === 30 },
+      c,
+      home,
+      () => false,
+      [],
+      undefined,
+      true,
+      e,
+    );
+  expect(onlyTip()?.stairSteps).toBeUndefined();
+  const tip = e.sites.find((s) => s.key === "stairs/30/16/0");
+  if (!tip) throw Error("absent visit");
+  tip.retry = now - 1;
+  expect(onlyTip()?.stairSteps).toBe(30);
+  safe = false;
+  expect(plan()?.stairSteps).toBeUndefined();
+});
+it("cannot renew a dry descent's timeout by revisiting a surface site", () => {
+  const e = initial("overworld", 1);
+  e.alarm = "停滞";
+  let t = 10;
+  const visit = (site: string) => {
+    const n = t++;
+    record(e, String(n), site, "move_to", b, b, true, n, n + 1);
+  };
+  for (let i = 0; i < 2; i++) {
+    visit("stairs/a");
+    visit("home/return");
+  }
+  const deadline = e.until;
+  expect(deadline).toBeGreaterThan(t);
+  for (let i = 0; i < 4; i++) {
+    visit("surface/a");
+    visit("home/return");
+  }
+  expect(e.until).toBe(deadline);
+});
+it("requires a connected, safe and materially closer return after the timber trip", () => {
+  const from = { x: 29, y: 70, z: 0 };
+  const home = { ...from, x: 0 };
+  const w = {
+    block: (p: typeof home) =>
+      p.z !== 0 ? "water" : p.y === 69 ? "stone" : "air",
+    safeApproach: (p: typeof home) => p.x >= 16,
+  } as unknown as World;
+  expect(closerLeg(w, from, home, () => false)?.x).toBe(16);
+  expect(closerLeg(w, from, home, (p) => p.x === 26)).toBeUndefined();
+});
+it("rechecks the last approach after reconnect and refuses a newly flooded crossing", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  const now = Date.now();
+  record(e, "route", "stairs/17/67/0", "move_to", b, b, true, now - 5000, now);
+  let flooded = false;
+  const w = {
+    block: (p: typeof home) =>
+      p.z !== 0 || (flooded && p.x === 9)
+        ? "water"
+        : p.y === 69 - Math.min(3, Math.max(0, p.x - 4))
+          ? "stone"
+          : "air",
+    blockLight: () => 10,
+    safeApproach: () => true,
+  } as unknown as World;
+  const saved = experience.parse(JSON.parse(JSON.stringify(e)));
+  expect(rememberedEntry(w, home, home, () => false, saved)?.steps).toBe(17);
+  expect(
+    rememberedEntry(w, home, home, (p) => p.x === 9, saved),
+  ).toBeUndefined();
+  flooded = true;
+  expect(rememberedEntry(w, home, home, () => false, saved)).toBeUndefined();
+});
+
+it("interrupts repeated supply shuttles but not productive deliveries, gaps or missed arrivals", () => {
+  for (const mode of ["shuttle", "delivery", "gap", "failed"]) {
+    const e = initial("overworld", 0);
+    for (let i = 0; i < 4; i++) {
+      const time = i * (mode === "gap" ? 40000 : 5000);
+      record(
+        e,
+        String(i),
+        i % 2 ? "storage/2/70/0" : "timber/13/70/0",
+        "move_to",
+        b,
+        b,
+        mode !== "failed" || i !== 2,
+        time,
+        time + 1000,
+      );
+      if (mode === "delivery" && i === 1)
+        record(
+          e,
+          "extra",
+          "storage/2/70/0",
+          "open_window",
+          b,
+          b,
+          true,
+          time + 1100,
+          time + 1300,
+        );
+    }
+    expect(e.supply?.hold === "timber/13/70/0").toBe(mode === "shuttle");
+    expect(experience.parse(e)).toEqual(e);
+  }
+});
+
+it("advances after a light update only with a continuous safe return path", () => {
+  const origin = { x: 0, y: 17, z: 0 },
+    branch = { origin, dx: 1, dz: 0 };
+  const memory = initial("overworld", 1);
+  let light = 0,
+    bad = false;
+  const world = {
+    block: (p: typeof origin) =>
+      p.y === 16 && bad && p.x === 1
+        ? "water"
+        : p.y === 17 && p.x === 1
+          ? "torch"
+          : p.y >= 17 && p.y <= 18 && p.x <= 1
+            ? "air"
+            : "stone",
+    blockLight: (p: typeof origin) => (p.x === 1 ? light : 10),
+    safeApproach: () => true,
+    visibleFloor: () => true,
+  } as unknown as World;
+  const step = (x: number) =>
+    segment(
+      world,
+      { position: { ...origin, x } } as Context,
+      branch,
+      () => false,
+      memory,
+    );
+  expect(step(0)).toMatchObject({
+    kind: "walk",
+    evidence: "実在する松明から直線の通路で照度を推定",
+  });
+  const original = world.block;
+  world.block = (p) => (p.x === 1 && p.y === 17 ? "air" : original(p));
+  expect(step(0)?.kind).toBe("light");
+  expect(step(1)).toBeUndefined();
+  world.block = original;
+  light = 14;
+  expect(step(0)?.kind).toBe("walk");
+  expect(step(1)?.kind).toBe("dig");
+  bad = true;
+  expect(step(1)).toBeUndefined();
+});
+
+it("requires unbroken light from the current torch through a supported corridor", () => {
+  const origin = { x: 0, y: 17, z: 0 };
+  let obstruction = "air";
+  const w = {
+    block: (p: typeof origin) =>
+      p.y === 16
+        ? "stone"
+        : p.y === 18
+          ? "air"
+          : p.x === 1
+            ? "torch"
+            : p.x === 2
+              ? obstruction
+              : "air",
+    safeApproach: () => true,
+    visibleFloor: () => true,
+    blockLight: (p: typeof origin) => (p.x === 0 ? 6 : null),
+  } as unknown as World;
+  const next = () =>
+    segment(
+      w,
+      { position: { ...origin, x: 3 } } as Context,
+      { origin, dx: 1, dz: 0 },
+      () => false,
+      initial("overworld", 1),
+    );
+  expect(next()?.kind).toBe("walk");
+  for (obstruction of ["stone", "water", "gravel", "chest", ""])
+    expect(next()).toBeUndefined();
+});
+
+it("rechecks the entire mined corridor after reconnect and separates the landing from home", () => {
+  const dimension = "overworld",
+    origin = { x: 0, y: 31, z: 0 };
+  const e = initial(dimension, 1);
+  e.depart = 10;
+  e.passage = { origin, dx: 1, dz: 0, at: 15 };
+  const c = {
+    position: { ...origin, x: 9 },
+    dimension,
+    tick: 7000,
+    health: 20,
+    food: 20,
+  } as unknown as Context;
+  let middle = "air";
+  const w = {
+    block: (p: typeof origin) =>
+      p.y === 30 ? "stone" : p.x === 4 && p.y === 31 ? middle : "air",
+    safeApproach: () => true,
+    blockLight: () => 6,
+  } as unknown as World;
+  const saved = experience.parse(e);
+  const check = () => retrace(w, c, saved, () => false);
+  expect(check()).toEqual(origin);
+  const trip = new Prospect();
+  const step = trip.plan(
+    w,
+    c,
+    { x: -32, y: 70, z: 0 },
+    () => false,
+    [c.position],
+    undefined,
+    true,
+    saved,
+  );
+  expect(step).toMatchObject({
+    survey: origin,
+    returning: true,
+    via: true,
+    retrace: true,
+  });
+  if (step) trip.recordResult(step, true);
+  expect(trip.returningToBase).toBe(true);
+  for (middle of ["water", "stone", "lava"]) expect(check()).toBeUndefined();
+  middle = "air";
+  expect(retrace(w, c, saved, (p) => p.x === 4)).toBeUndefined();
+  w.blockLight = () => 1;
+  expect(check()).toBeUndefined();
+  w.blockLight = () => 8;
+  w.safeApproach = (p) => p.x !== 5;
+  expect(check()).toBeUndefined();
+  w.safeApproach = () => true;
+  saved.depart = 30;
+  expect(check()).toBeUndefined();
+});
+
+it("returns through a revisited passage after five walks and no dig, even after reconnect", () => {
+  const e = initial("overworld", 1);
+  record(e, "landing", "stairs/0/42/0", "move_to", b, b, true, 100, 110);
+  const old = { origin: { x: 19, y: 22, z: 6 }, dx: 0, dz: -1, at: 55 };
+  e.passage = old;
+  const context = (z: number) =>
+    ({
+      dimension: e.dimension,
+      position: { x: 0, y: 42, z },
+      tick: 5964,
+    }) as Context;
+  const route = { origin: context(0).position, dx: 0, dz: -1 };
+  const w = {
+    block: (p: typeof route.origin) => (p.y === 41 ? "stone" : "air"),
+    safeApproach: () => true,
+    blockLight: () => 8,
+  } as unknown as World;
+  expect(retrace(w, context(-5), e, () => false)).toBeUndefined();
+  for (const after of [
+    context(0),
+    context(-2),
+    { ...context(-1), dimension: "the_nether" as const },
+  ]) {
+    expect(
+      recordPassageWalk(e, route, context(0), after, context(-1).position),
+    ).toBe(false);
+    expect(e.passage).toEqual(old);
+  }
+  for (let z = 0; z > -5; z--)
+    expect(
+      recordPassageWalk(
+        e,
+        route,
+        context(z),
+        context(z - 1),
+        context(z - 1).position,
+      ),
+    ).toBe(true);
+  const saved = experience.parse(e);
+  expect(retrace(w, context(-5), saved, () => false)).toEqual(route.origin);
+  expect(retrace(w, context(-5), saved, (p) => p.z === -3)).toBeUndefined();
+  expect(saved.probes).toBe(0);
+  expect(saved.descended).toBe(true);
+  const now = Date.now();
+  const home = (state: typeof e, ok: boolean) =>
+    record(
+      state,
+      ok ? "arrived" : "blocked",
+      "home/return",
+      "move_to",
+      b,
+      b,
+      ok,
+      now,
+      now + 1,
+    );
+  home(saved, false);
+  expect(saved.dryPassages).toBeUndefined();
+  expect(retrace(w, context(-5), saved, () => false)).toEqual(route.origin);
+  // A relay's return anchor is not evidence of prospecting. Nor should
+  // a passage from an earlier trip or a successful pickup cause a veto.
+  const relay = experience.parse({ ...saved, passage: { ...route, at: now } });
+  const stale = experience.parse({
+    ...saved,
+    passage: { ...saved.passage, at: 55 },
+  });
+  const found = experience.parse(saved);
+  record(
+    found,
+    "iron",
+    "pickup/1",
+    "collect_item",
+    b,
+    { ...b, raw: 1 },
+    true,
+    now,
+    now,
+  );
+  for (const state of [relay, stale, found]) {
+    home(state, true);
+    expect(state.dryPassages).toBeUndefined();
+  }
+  home(saved, true);
+  expect(saved.probes).toBe(0);
+  expect(saved.dryPassages).toEqual([
+    { key: "branch/0/42/0/0/-1", retry: now + 1 + 900000 },
+  ]);
+  expect(saved.method).toBe("既設坑道を再訪したが鉄の取得なし");
+  expect(saved.passage).toEqual(e.passage);
+});
+
+it("temporarily avoids alternate trunks beyond failed banks without rejecting near-side logs or bridges", () => {
+  const e = initial("overworld", 1);
+  const p = (x: number, z = 0) => ({ x, y: 64, z });
+  rememberBank(e, p(38), 1);
+  rememberBank(e, p(-38), 2);
+  const next = experience.parse(e);
+  const blocked = (x: number, z = 0, name = "water", at = 50) =>
+    beyondBank(next, p(0), p(x, z), at, () => name);
+  expect(blocked(85, 12)).toBe(true);
+  expect(blocked(-60)).toBe(true);
+  expect(blocked(28)).toBe(false);
+  expect(blocked(70, 31)).toBe(false);
+  expect(blocked(70, 5, "oak_planks")).toBe(false);
+  expect(blocked(70, 5, "water", 300002)).toBe(false);
+});
+
+it("returns from a distant field during an exploration pause, respecting unfinished work and disconnected ground", () => {
+  const home = { x: 0, y: 65, z: 0 },
+    position = { x: 44, y: 65, z: 0 },
+    dimension = "overworld";
+  const s = fieldRoom.parse({
+    garden: {
+      anchor: position,
+      plots: [0, 1, 2, 3].map((z) => ({ ...position, z })),
+      dimension,
+    },
+  });
+  const c = {
+    position,
+    dimension,
+    health: 20,
+    food: 18,
+    tick: 4550,
+  } as Context;
+  const w = {
+    block: (p: typeof position) => (p.y < 65 ? "stone" : "air"),
+    safeApproach: () => true,
+  } as unknown as World;
+  const next = () => fieldExit(s, w, c, home, () => false);
+  expect(next()).toBeUndefined();
+  s.experience = initial(dimension, 1);
+  s.experience.side = { since: 1, until: 180001, steps: 9, reason: "探索休止" };
+  expect(next()?.x).toBeLessThanOrEqual(40);
+  s.replant = { dimension, position };
+  expect(next()).toBeUndefined();
+  delete s.replant;
+  w.safeApproach = () => false;
+  expect(next()).toBeUndefined();
+  w.safeApproach = () => true;
+  w.block = (p) => (p.x === 43 ? "water" : p.y < 65 ? "stone" : "air");
+  expect(next()).toBeUndefined();
+});
+
+it("inspects only witnessed adjacent rock on lit stairs and stops after two changes of footing", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  let exposed = false,
+    lit = true,
+    allowed = true,
+    solid = false;
+  const world = {
+    safeApproach: (p: typeof home, purpose: string) =>
+      allowed || purpose !== "travel" || p.x === 17,
+    visibleFloor: (p: typeof home) => exposed && p.z === 1,
+    blockLight: (p: typeof home) => (lit || p.x === 17 ? 10 : 2),
+    block: (p: typeof home) => {
+      const y = 70 - p.x;
+      if (p.z === 0 && p.y >= y)
+        return p.x === 17 && p.y === y ? "torch" : "air";
+      if (p.z === 2 && (!solid || p.x === 17)) return "water";
+      return "stone";
+    },
+  } as unknown as World;
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 400,
+    food: 20,
+    health: 20,
+  } as Context;
+  const trip = new Prospect();
+  const start = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!start) throw Error("no stop");
+  trip.recordResult(start, true);
+  const check = (position: typeof home) =>
+    trip.branchStep(world, { ...c, position }, () => false, e);
+  expect(check(start.survey)).toBeUndefined();
+  exposed = true;
+  lit = false;
+  expect(check(start.survey)).toBeUndefined();
+  lit = true;
+  allowed = false;
+  expect(check(start.survey)).toBeUndefined();
+  allowed = true;
+  const first = check(start.survey);
+  if (first?.kind !== "inspect") throw Error("no inspection");
+  expect(check(start.survey)).toEqual(first);
+  const stop = (a: typeof first) =>
+    trip.recordResult(
+      {
+        ...start,
+        inspectFace: true,
+        alternativeLanding: true,
+        survey: a.p,
+        stairSteps: a.steps,
+      },
+      true,
+    );
+  stop(first);
+  solid = true;
+  expect(check(first.p)?.kind).toBe("dig");
+  solid = false;
+  const second = check(first.p);
+  if (second?.kind !== "inspect") throw Error("no second inspection");
+  expect(second.p).not.toEqual(start.survey);
+  stop(second);
+  expect(check(second.p)).toBeUndefined();
+  expect(e.probes).toBe(0);
+  expect(
+    trip.plan(
+      world,
+      { ...c, position: second.p },
+      home,
+      () => false,
+      [],
+      undefined,
+      true,
+      e,
+    )?.returning,
+  ).toBe(true);
+});
+
+it("prefers a workable visible wall over nearer unsupported faces, then checks it again on arrival", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 400,
+    food: 20,
+    health: 20,
+  } as Context;
+  let behind = "stone",
+    exposed = true;
+  const world = {
+    safeApproach: () => true,
+    visibleFloor: (p: typeof home) => p.z === 1 && (p.x !== 19 || exposed),
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const y = 70 - p.x;
+      if (p.z === 0 && p.y >= y)
+        return p.x === 17 && p.y === y ? "torch" : "air";
+      if (p.z === 2) return p.x === 19 ? behind : "water";
+      return "stone";
+    },
+  } as unknown as World;
+  const trip = new Prospect();
+  const start = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!start) throw Error("no landing");
+  trip.recordResult(start, true);
+  const inspect = (protectedFace = false) =>
+    trip.branchStep(
+      world,
+      { ...c, position: start.survey },
+      (p) => protectedFace && p.x === 19 && p.z === 1,
+      e,
+    );
+  const selected = inspect();
+  expect(selected).toMatchObject({ kind: "inspect", p: { x: 19 }, steps: 2 });
+  if (selected?.kind !== "inspect") throw Error("no inspection");
+  behind = "iron_ore";
+  expect(inspect()).toEqual(selected);
+  expect(inspect(true)?.p.x).not.toBe(19);
+  exposed = false;
+  expect(inspect()?.p.x).not.toBe(19);
+  exposed = true;
+  trip.recordResult(
+    {
+      ...start,
+      inspectFace: true,
+      alternativeLanding: true,
+      survey: selected.p,
+      stairSteps: selected.steps,
+    },
+    true,
+  );
+  const arrive = () =>
+    trip.branchStep(world, { ...c, position: selected.p }, () => false, e);
+  expect(arrive()?.kind).toBe("dig");
+  behind = "lava";
+  expect(arrive()?.kind).not.toBe("dig");
+  expect(e.probes).toBe(0);
+});
+
+it("respects a failed surface approach during early replanning until its retry time", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const home = { x: 0, y: 70, z: 0 };
+    const e = initial("overworld", Date.now());
+    const w = {
+      block: (p: typeof home) => (p.y === 69 ? "grass_block" : "air"),
+      safeApproach: () => true,
+    } as unknown as World;
+    const c = {
+      position: home,
+      dimension: "overworld",
+      tick: 500,
+      food: 20,
+      health: 20,
+    } as Context;
+    const trip = new Prospect();
+    const recent: (typeof home)[] = [];
+    const out = trip.plan(w, c, home, () => false, recent);
+    if (!out) throw Error("missing outbound leg");
+    trip.recordResult(out, true, recent);
+    const back = trip.plan(
+      w,
+      { ...c, position: out.survey, food: 13 },
+      home,
+      () => false,
+      recent,
+    );
+    if (!back?.returning) throw Error("missing return");
+    trip.recordResult(back, true, recent);
+    vi.advanceTimersByTime(22000);
+    const resume = () =>
+      trip.reconsider(
+        w,
+        c,
+        home,
+        () => false,
+        recent,
+        () => true,
+        true,
+        undefined,
+        false,
+        e,
+      );
+    const original = resume();
+    if (!original) throw Error("no safe sector");
+    record(
+      e,
+      "failed",
+      address("surface", original.survey),
+      "move_to",
+      b,
+      b,
+      false,
+      Date.now() - 500,
+      Date.now(),
+    );
+    const next = resume();
+    expect(next).toBeDefined();
+    expect(next?.survey).not.toEqual(original.survey);
+    vi.advanceTimersByTime(60000);
+    expect(resume()?.survey).toEqual(original.survey);
+    expect(recent).toEqual([out.survey]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

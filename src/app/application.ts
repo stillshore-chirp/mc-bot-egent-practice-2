@@ -248,6 +248,7 @@ export function createApplication(
         recording: recorder
           ? {
               recorder,
+              life: (from: number) => store.life.read(from),
               status: () => runtime.recordingStatus(),
             }
           : undefined,

@@ -31,8 +31,13 @@ def run(base):
         result = subprocess.run(["node", "--import", "tsx", "scripts/behavior-gate.ts", mode, base],
                                 check=True, capture_output=True)
         return json.loads(result.stdout)
-    verified = gate("verify")
+    verified = gate("submission")
     print(json.dumps(verified))
+    if verified.get("continuous") == "pending":
+        if verified["required"] != ["full"]:
+            raise ValueError("only continuous evidence may be pending")
+        print("::notice::Continuous Paper run pending. Not evidence for issue acceptance.")
+        return
     if verified["required"] == ["full"]:
         # A passing hash by itself cannot excuse a change outside the known
         # manifest. Fail closed if an unknown executable/config changed
@@ -63,4 +68,4 @@ if __name__ == "__main__":
     try:
         run(os.environ["BEHAVIOR_BASE"])
     except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError):
-        raise SystemExit("Unverified Paper scope, references or input. Run continuous acceptance.")
+        raise SystemExit("Invalid Paper evidence, scope, references or input.")

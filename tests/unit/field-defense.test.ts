@@ -1105,3 +1105,42 @@ it("reaches a ten block bank through the real worksite without widening general 
   loaded = false;
   expect(exit()).toBeUndefined();
 });
+
+it("escapes across a row of beds during a pillager volley without using a blocked head space", () => {
+  const mob = enemy("pillager", 5);
+  const v = view([mob], 11);
+  const live = {
+    ...v,
+    self: { ...v.self, position: { ...v.self.position, y: 70.5625 } },
+  };
+  let blocked = false;
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) => {
+      if (y === 69) return "stone_bricks";
+      if (x > 0 || x < -5 || Math.abs(z) > 1) return "birch_planks";
+      if (y === 70 && x >= -1) return "white_bed";
+      if (y === 72 && x === -1 && blocked) return "glass";
+      return "air";
+    },
+  };
+  const next = (deny = false) =>
+    escapeRoute(
+      live,
+      map,
+      [mob.position],
+      (q) => !deny || q.x !== -1,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      true,
+      true,
+    );
+  const op = next();
+  if (op?.kind !== "move_to") throw Error("no escape");
+  expect(op.position.x).toBeLessThan(-1);
+  expect(next(true)).toBeUndefined();
+  blocked = true;
+  expect(next()).toBeUndefined();
+});

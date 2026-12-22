@@ -1,6 +1,18 @@
+import { cell, retrace, segment, type Branch } from "./gallery.js";
+import { address, passageKey, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
 import { move, type Context, type Step, type World } from "./planning.js";
+// Only exclude an outbound target. Passing a resting site on the way
+// to another target, restocking and returning must remain possible.
+function deferred(
+  e: Experience | undefined,
+  kind: "surface" | "stairs",
+  p: Point,
+) {
+  const key = address(kind, p);
+  return (e?.sites.find((s) => s.key === key)?.retry ?? 0) > Date.now();
+}
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
@@ -10,10 +22,13 @@ export interface Walk extends Step {
   survey: Point;
   returning: boolean;
   via?: true;
+  retrace?: true;
   gallery?: true;
   restartFrom?: Point;
   stairStart?: true;
   stairSteps?: number;
+  alternativeLanding?: boolean;
+  inspectFace?: true;
 }
 export class Prospect {
   private home: Point | undefined;
@@ -42,6 +57,9 @@ export class Prospect {
     eligible: (step: Step) => boolean,
     seekIron = false,
     checks?: DecisionChecks,
+    renew = false,
+    memory?: Experience,
+    service?: Point,
   ): Walk | undefined {
     if (
       !this.localWork(Date.now(), c.dimension) ||
@@ -60,7 +78,8 @@ export class Prospect {
     // of the three surface visits before we even headed for the stairs.
     if (
       seekIron &&
-      recent.length >= 12 &&
+      (renew || recent.length >= 12) &&
+      (memory?.until ?? 0) <= Date.now() &&
       c.tick < 6000 &&
       Date.now() >= this.nextDescent &&
       w.blockLight
@@ -80,12 +99,18 @@ export class Prospect {
           (hint !== undefined &&
             distance(p, c.position) + distance(p, hint) > within) ||
           avoid(p),
-        recent,
+        renew ? [] : recent,
         checks,
+        memory,
+        service,
       );
-      const waypoint = descent?.end;
+      const entry =
+        descent ??
+        (renew && memory
+          ? rememberedEntry(w, c.position, home, avoid, memory)
+          : undefined);
+      const waypoint = entry?.end;
       if (
-        descent &&
         waypoint &&
         ![...this.excluded, ...this.inspected].some(
           (p) => distance(p, waypoint) < 10,
@@ -95,11 +120,16 @@ export class Prospect {
           ...move(
             waypoint,
             "鉄の探索・露出した岩場を調査・再開時から既設の照明をたどる",
-            1.5,
+            descent?.service
+              ? 0.45
+              : renew && home.y - waypoint.y >= 14
+                ? 0.75
+                : 1.5,
           ),
           survey: waypoint,
           stairStart: true as const,
-          stairSteps: descent.steps,
+          stairSteps: entry.steps,
+          alternativeLanding: descent?.alternative === true,
           returning: false,
           restartFrom: home,
         };
@@ -109,12 +139,15 @@ export class Prospect {
         }
       }
     }
+    if (renew) return;
     const known = [...recent, ...this.inspected, ...this.excluded];
     const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
       n.endsWith("_stairs"),
     );
     const skip = (p: Point) =>
-      avoid(p) || known.some((q) => distance(p, q) < 10);
+      avoid(p) ||
+      deferred(memory, "surface", p) ||
+      known.some((q) => distance(p, q) < 10);
     // Fill gaps between the normal spokes. Don't relax the exclusion
     // radius when no alternative exists.
     for (const radius of [26, 38, 18]) {
@@ -229,6 +262,8 @@ export class Prospect {
     recent: Point[] = [],
     checks?: DecisionChecks,
     seekIron = false,
+    experience?: Experience,
+    service?: Point,
   ): Walk | undefined {
     if (
       !w.safeApproach ||
@@ -245,6 +280,7 @@ export class Prospect {
     ) {
       this.wallStop = undefined;
       this.samples = 0;
+      this.faceStops = 0;
       this.dimension = c.dimension;
       this.home = undefined;
       this.attempts = [];
@@ -261,6 +297,17 @@ export class Prospect {
       checks?.reject("探索", "拠点が未確定");
       return;
     }
+    const switchRoute =
+      seekIron &&
+      !!experience?.alarm &&
+      experience.until <= Date.now() &&
+      !c.rain &&
+      c.health >= 18 &&
+      c.food >= 16 &&
+      c.tick < 6000;
+    // Reuse the lit approach only to reach a different working face.
+    const approachHistory = switchRoute ? this.attempts : recent;
+    const spent = (q: Point) => deferred(experience, "surface", q);
     const hold =
       c.health < 14
         ? "体力14未満"
@@ -306,6 +353,19 @@ export class Prospect {
       const remaining = distance(c.position, home);
       if (remaining <= 5 || reject(home)) return;
       if (deep && remaining > 32) {
+        const mouth = retrace(w, c, experience, reject);
+        if (mouth) {
+          checks?.add(
+            "帰路",
+            "開通済みの明るい通路を坑口まで戻り上り階段を再確認",
+          );
+          return {
+            ...plan(mouth, true),
+            ...move(mouth, "水平坑道から階段の踊り場へ戻る", 0.55),
+            via: true as const,
+            retrace: true as const,
+          };
+        }
         const via = climbBack(w, c.position, home, reject);
         if (via) {
           checks?.add("探索", "照明と上りの足場を確認・地上へ戻る");
@@ -322,13 +382,25 @@ export class Prospect {
       }
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.reject("探索", "拠点までの直接移動は危険");
+      if (!deep && experience?.alarm) {
+        const leg = closerLeg(w, c.position, home, reject);
+        if (leg)
+          return {
+            ...plan(leg, true),
+            ...move(leg, "安全な陸路から拠点に接近", 1),
+            via: true as const,
+          };
+      }
     };
     // A restart drops the in-memory leg count. Recover a confirmed
     // underground stop only in the immediate vicinity of the last arrival.
     const last = recent.at(-1);
     if (
       this.homebound ||
-      (deep && !this.attempts.length && last && distance(c.position, last) < 3)
+      (deep &&
+        !this.attempts.length &&
+        ((last && distance(c.position, last) < 3) ||
+          retrace(w, c, experience, reject)))
     ) {
       if (distance(c.position, home) > 5) return back();
       this.pause();
@@ -336,8 +408,11 @@ export class Prospect {
     }
     // Do not turn a longer descent into extra surface excursions. Only
     // follow the connected stair while there is daylight for the return.
+    // A surface detour plus two confirmed approaches can spend the three
+    // ordinary legs before arrival. The remaining legs are for descent only.
+    const onApproach = switchRoute && !!this.attempts.at(-1)?.stairSteps;
     const follow =
-      deep &&
+      (deep || onApproach) &&
       seekIron &&
       !c.rain &&
       c.tick < 6000 &&
@@ -370,7 +445,13 @@ export class Prospect {
         c.position,
         home,
         reject,
-        recent,
+        switchRoute
+          ? recent.filter(
+              (p) =>
+                (experience.sites.find((s) => s.key === address("gallery", p))
+                  ?.retry ?? 0) > Date.now(),
+            )
+          : recent,
         Math.min(20, remaining),
       );
       if (gallery) {
@@ -409,15 +490,18 @@ export class Prospect {
       );
       const avoided = (q: Point) =>
         reject(q) ||
+        spent(q) ||
         this.attempts.some((v) => distance(q, v) < 15) ||
         recent.slice(-9).some((v) => distance(q, v) < 11);
       // On depleted circuits survey a new face of the terrain. The old
       // landing rings are still useful when the house hides the ground.
-      const depleted = seekIron && !c.rain && recent.length >= 6;
+      const depleted =
+        seekIron && !c.rain && (recent.length >= 6 || switchRoute);
       if (
         depleted &&
-        recent.length >= 12 &&
-        c.tick < 8000 &&
+        (recent.length >= 12 || switchRoute) &&
+        (experience?.until ?? 0) <= Date.now() &&
+        c.tick < (experience?.alarm ? 6000 : 8000) &&
         c.food >= 16 &&
         c.health >= 18 &&
         !this.misses &&
@@ -429,14 +513,24 @@ export class Prospect {
           c.position,
           home,
           reject,
-          recent,
+          approachHistory,
           checks,
+          experience,
+          service,
         );
         if (landing) {
           checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
           return {
             ...plan(landing.end, false),
+            ...(landing.service || (switchRoute && home.y - landing.end.y >= 14)
+              ? move(
+                  landing.end,
+                  "鉄の探索・露出した岩場を調査・既設の照明をたどる",
+                  landing.service ? 0.45 : 0.75,
+                )
+              : {}),
             stairSteps: landing.steps,
+            alternativeLanding: landing.alternative,
             phase: "鉄の探索・露出した岩場を調査・既設の照明をたどる",
           };
         }
@@ -448,7 +542,7 @@ export class Prospect {
           this.nextDescent,
         );
       }
-      if (deep) return back();
+      if (deep || (onApproach && this.attempts.length >= 3)) return back();
       if (depleted && w.visibleFloor) {
         const bench = rockBench(w, c.position, home, avoided, reachable);
         if (bench) {
@@ -463,7 +557,11 @@ export class Prospect {
         unsafeLegs = 0,
         blockedGround = 0;
       const visited = (q: Point) => {
-        if (reject(q) || this.attempts.some((v) => distance(q, v) < 15))
+        if (
+          reject(q) ||
+          spent(q) ||
+          this.attempts.some((v) => distance(q, v) < 15)
+        )
           return true;
         if (!recent.slice(-9).some((v) => distance(q, v) < 11)) return false;
         recentSkipped++;
@@ -540,7 +638,9 @@ export class Prospect {
           (n) => n.endsWith("_stairs"),
         );
         const avoidRepeat = (q: Point) =>
-          reject(q) || recent.slice(-3).some((v) => distance(q, v) < 8);
+          reject(q) ||
+          spent(q) ||
+          recent.slice(-3).some((v) => distance(q, v) < 8);
         for (let i = 0; i < 24; i++) {
           const a = ((bearing * 2 + i) * Math.PI) / 12;
           const q = landing(
@@ -577,7 +677,261 @@ export class Prospect {
   }
   // A small horizontal sample from an actual stop on the lit descent.
   // The anchor is not restored on login. No standing surface is excavated.
+  returnLeg(
+    w: World,
+    c: Context,
+    home: Point,
+    reject: (p: Point) => boolean,
+  ): Walk | undefined {
+    const via = climbBack(w, c.position, home, reject);
+    if (!via) return;
+    return {
+      ...move(via, "製錬の帰路・照明をたどって階段を上る", 1.5),
+      survey: via,
+      returning: true,
+      via: true,
+    };
+  }
   private wallStop: Point | undefined;
+  private branch: Branch | undefined;
+  private cuts = 0;
+  private alternativeLanding = false;
+  private faceStops = 0;
+  get returningToBase() {
+    return this.homebound;
+  }
+  get undergroundWork() {
+    return !!this.wallStop || !!this.branch;
+  }
+  branchStep(
+    w: World,
+    c: Context,
+    reject: (q: Point) => boolean,
+    e: Experience,
+    checks?: DecisionChecks,
+  ) {
+    const here = cell(c.position);
+    if (
+      !e.alarm ||
+      !this.wallStop ||
+      !this.home ||
+      this.dimension !== c.dimension ||
+      c.rain ||
+      c.tick >= 6800 ||
+      c.food < 16 ||
+      c.health < 18 ||
+      w.thunderstorm?.() ||
+      this.cuts >= 20 ||
+      this.misses ||
+      this.home.y - here.y < 14 ||
+      this.home.y - here.y > 54 ||
+      distance(here, this.wallStop) > 11
+    ) {
+      if (this.wallStop)
+        checks?.reject(
+          "掘進",
+          c.tick >= 6800
+            ? "帰還に必要な日照時間を優先"
+            : this.cuts >= 20
+              ? "今回の掘削上限"
+              : "作業高度・体調・天候または到達条件外",
+        );
+      return;
+    }
+    if (!climbBack(w, this.branch?.origin ?? here, this.home, reject)) {
+      checks?.reject("掘進", "掘進地点から照明のある上り道を確認できない");
+      return;
+    }
+    if (this.branch) {
+      const next = segment(w, c, this.branch, reject, e);
+      if (!next) checks?.reject("掘進", "掘進中の通路または次の岩面の条件外");
+      return next;
+    }
+    // The next marker can be inside a hostile mob's reach. Prefer a
+    // deeper safe stop, otherwise work from the last covered landing.
+    if (
+      this.home.y - here.y < 30 &&
+      !this.alternativeLanding &&
+      markedDescent(w, c.position, this.home, reject, this.attempts)
+    )
+      return;
+    if (distance(here, this.wallStop) > 2) return;
+    // Resume only from the witnessed landing and recheck each block,
+    // support, sight line, hazard and light before advancing.
+    const rested = (branch: Branch) =>
+      e.dryPassages?.some(
+        (d) => d.retry > Date.now() && d.key === passageKey(branch),
+      );
+    const remember = e.passage;
+    if (
+      remember &&
+      !rested(remember) &&
+      Date.now() >= remember.at &&
+      Date.now() - remember.at < 3600000 &&
+      distance(here, remember.origin) === 0
+    ) {
+      const again = segment(
+        w,
+        c,
+        { origin: here, dx: remember.dx, dz: remember.dz },
+        reject,
+        e,
+      );
+      if (again) return again;
+    }
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      if (rested({ origin: here, dx, dz })) {
+        checks?.reject("掘進", "前回鉄を得られなかった方向を一時除外");
+        continue;
+      }
+      const attempt = segment(
+        w,
+        c,
+        { origin: here, dx, dz },
+        reject,
+        e,
+        (reason) => checks?.reject("岩面", reason),
+      );
+      if (attempt?.kind === "dig") return attempt;
+      if (
+        attempt &&
+        e.sites.some(
+          (s) =>
+            s.key === address("probe", attempt.p) && s.result === "新しい岩面",
+        )
+      ) {
+        checks?.add("掘進", "前回開いた通路を再検証して続行");
+        return attempt;
+      }
+    }
+    checks?.reject("掘進", "到着地点の四方に安全な試掘面・再開可能な通路なし");
+    if (
+      this.faceStops >= 2 ||
+      c.tick >= 6000 ||
+      !w.blockLight ||
+      !w.safeApproach ||
+      !this.attempts.at(-1)?.stairSteps ||
+      this.homebound ||
+      e.until > Date.now() ||
+      (w.blockLight(here) ?? 0) < 3 ||
+      reject(here) ||
+      !w.safeApproach(here, "supply")
+    )
+      return;
+    // Spend only unused steps, including the first approach in the cost.
+    // A change of footing is an inspection, never a new face or a yield.
+    const budget = this.attempts.reduce(
+      (n, leg) => n - (leg.stairSteps ?? 30),
+      150,
+    );
+    if (budget < 1) return;
+    const home = this.home;
+    const depth = new Map<Point, number>();
+    const supported: Point[] = [];
+    const inspections: Point[] = [];
+    surfaceRoutes(
+      w,
+      here,
+      reject,
+      Math.min(4, budget),
+      (p, parent) => {
+        const prev = depth.get(parent);
+        if (
+          (prev === undefined && distance(parent, here) !== 0) ||
+          home.y - p.y < 14 ||
+          home.y - p.y > 54 ||
+          (w.blockLight?.(p) ?? 0) < 4 ||
+          !w.safeApproach?.(p, "supply") ||
+          !/^(air|torch)$/u.test(w.block(p) ?? "") ||
+          !/^(stone|andesite|granite|diorite|tuff)$/u.test(
+            w.block({ ...p, y: p.y - 1 }) ?? "",
+          )
+        )
+          return;
+        depth.set(p, (prev ?? 0) + 1);
+        if (
+          this.attempts.some((a) => distance(p, a) === 0) ||
+          e.sites.some(
+            (s) =>
+              s.key === address("stairs", p) &&
+              (s.retry > Date.now() || Date.now() - s.at < 900000),
+          )
+        )
+          return;
+        // Look from the actual player. Only an exposed face can motivate a
+        // move. Re-run segment from the new position before any excavation.
+        let witnessed = false;
+        for (const [dx, dz] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const head = { x: p.x + dx, y: p.y + 1, z: p.z + dz };
+          if (
+            !reject(head) &&
+            w.visibleFloor?.({ ...head, y: head.y + 1 }) &&
+            /^(stone|granite|diorite|andesite|tuff)$/u.test(
+              w.block(head) ?? "",
+            ) &&
+            !e.sites.some(
+              (s) => s.key === address("probe", head) && s.retry > Date.now(),
+            )
+          ) {
+            const branch = { origin: p, dx, dz };
+            if (rested(branch)) continue;
+            witnessed = true;
+            // Visibility still comes from the player's actual position. Use
+            // the existing safety veto, never the material behind the face
+            // as a reward. The preview cannot authorize a dig.
+            if (
+              segment(w, { ...c, position: p }, branch, reject, e)?.kind ===
+              "dig"
+            ) {
+              supported.push(p);
+              return;
+            }
+          }
+        }
+        if (witnessed) inspections.push(p);
+      },
+      (n) => n === "tuff",
+    )();
+    for (const p of [...supported, ...inspections]) {
+      const steps = depth.get(p);
+      if (
+        !steps ||
+        !w.safeApproach(p, "travel") ||
+        !climbBack(w, p, home, reject)
+      )
+        continue;
+      if (supported.includes(p) && inspections.length)
+        checks?.add(
+          "岩面",
+          "見えている岩壁のうち支持・周囲の安全条件を満たす候補を優先",
+        );
+      checks?.add(
+        "探索",
+        "露出した岩壁を視認・明るい足場を" + String(steps) + "歩移動して再確認",
+      );
+      return { kind: "inspect" as const, p, steps };
+    }
+  }
+  rememberBranch(branch: Branch, ok: boolean, cut: boolean) {
+    if (!ok) {
+      this.wallStop = undefined;
+      this.branch = undefined;
+      return;
+    }
+    this.branch = branch;
+    if (cut) this.cuts++;
+  }
+
   private samples = 0;
 
   sampleWall(
@@ -683,7 +1037,13 @@ export class Prospect {
     if (!ok) this.wallStop = undefined;
   }
 
+  get resumeAt() {
+    return this.next;
+  }
   private pause() {
+    this.faceStops = 0;
+    this.cuts = 0;
+    this.branch = undefined;
     this.samples = 0;
     this.wallStop = undefined;
     this.homebound = false;
@@ -697,6 +1057,12 @@ export class Prospect {
     this.home = undefined;
   }
   recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
+    if (a.inspectFace) {
+      this.faceStops++;
+      if (!arrived || this.faceStops >= 2) this.homebound = true;
+    }
+    this.branch = undefined;
+    this.alternativeLanding = arrived && a.alternativeLanding === true;
     this.wallStop =
       arrived && !a.returning && (a.stairSteps !== undefined || a.gallery)
         ? a.survey
@@ -848,6 +1214,30 @@ export function shelterLeg(
   }
 }
 
+export function closerLeg(
+  w: World,
+  from: Point,
+  home: Point,
+  reject: (p: Point) => boolean,
+) {
+  const initial = distance(from, home);
+  const options: Point[] = [];
+  surfaceRoutes(
+    w,
+    from,
+    reject,
+    18,
+    (q) => {
+      if (distance(q, home) <= initial - 4 && !w.block(q)?.endsWith("_door"))
+        options.push(q);
+    },
+    (n) => n.endsWith("_stairs"),
+  )();
+  return options
+    .sort((a, b) => distance(a, home) - distance(b, home))
+    .find((q) => w.safeApproach?.(q, "travel"));
+}
+
 // Lazily flood the observed walking surface once per decision. Several banks
 // may share the same doorway. Never excavate a shortcut or cross open water.
 // The body still validates actual movement, including door interactions.
@@ -966,6 +1356,63 @@ export function patrolWaypoint(
 // Follow an existing marked descent, never the location of underground
 // resources. Only the walking surface and placed lighting inform this route.
 // The separate ore survey has to see a face on arrival before it can mine.
+// A broad flood around the house can exhaust its budget before reaching
+// the marker. Re-check a short, previously travelled approach on foot.
+// No digging or discovery is authorized by this entry waypoint.
+export function rememberedEntry(
+  w: World,
+  from: Point,
+  home: Point,
+  reject: (p: Point) => boolean,
+  e: Experience,
+) {
+  const now = Date.now();
+  if (distance(from, home) > 13 || !w.safeApproach || !w.blockLight) return;
+  const entries = e.sites.flatMap((site) => {
+    if (
+      !site.key.startsWith("stairs/") ||
+      site.result === "未到達" ||
+      site.at > now ||
+      now - site.at > 3600000
+    )
+      return [];
+    const [, x = NaN, y = NaN, z = NaN] = site.key.split("/").map(Number);
+    const p = { x, y, z };
+    return Number.isInteger(x) &&
+      Number.isInteger(y) &&
+      Number.isInteger(z) &&
+      distance(p, home) >= 14 &&
+      distance(p, home) <= 30 &&
+      home.y - y >= 2 &&
+      home.y - y < 8 &&
+      distance(from, p) > 6
+      ? [p]
+      : [];
+  });
+  if (!entries.length) return;
+  const previous = new Map<string, Point>();
+  const key = (q: Point) => [q.x, q.y, q.z].join(",");
+  const connected = surfaceRoutes(
+    w,
+    from,
+    reject,
+    30,
+    (q, parent) => previous.set(key(q), parent),
+    (n) => n.endsWith("_stairs"),
+  );
+  for (const end of entries) {
+    if (!connected(end) || !w.safeApproach(end, "travel")) continue;
+    let steps = 0;
+    let q: Point | undefined = end;
+    while (q && previous.has(key(q)) && w.safeApproach(q, "supply")) {
+      steps++;
+      q = previous.get(key(q));
+    }
+    if (q && !previous.has(key(q)) && steps > 0 && steps <= 30)
+      return { end, steps };
+  }
+}
+
 function markedDescent(
   w: World,
   from: Point,
@@ -973,6 +1420,8 @@ function markedDescent(
   reject: (p: Point) => boolean,
   recent: Point[],
   checks?: DecisionChecks,
+  memory?: Experience,
+  service?: Point,
 ) {
   if (!w.blockLight || !w.safeApproach) return;
   const prev = new Map<Point, Point>();
@@ -1028,10 +1477,66 @@ function markedDescent(
     // Re-evaluate the next leg at each waypoint. Every intermediate
     // sample needs cover, but only the actual destination has to leave
     // a buried archer's range. An exposed section still vetoes the leg.
-    const leg = path.slice(0, 30);
+    let alternative = false;
+    let leg = path.slice(0, 30);
+    // A long movement can skip an intermediate workstation. Split only
+    // an already reconstructed descent. Never target a remembered point
+    // through a wall or grant extra legs to reach it.
+    const stop = service
+      ? leg.findIndex((p) => distance(p, service) === 0)
+      : -1;
+    const via =
+      stop >= 0 &&
+      !!service &&
+      distance(service, from) > 4 &&
+      w.safeApproach(service, "travel");
+    if (via) leg = leg.slice(0, stop + 1);
+    const tip = leg.at(-1);
+    if (!via && memory?.alarm && tip && home.y - tip.y >= 14) {
+      const visit = (p: Point) =>
+        memory.sites.find((s) => s.key === address("stairs", p));
+      const count = visit(tip)?.dry ?? 0;
+      if (count >= 2) {
+        // Vary the stop along the same connected, lit stairs. Only use
+        // visited waypoints, visible walking space and observed lighting;
+        // never choose a location by sampling what lies inside the wall.
+        // A less-used stop can itself be exhausted. Rank all candidates
+        // before testing travel safety. Break ties toward the deeper stop.
+        const now = Date.now();
+        const alt = leg
+          .slice(-13, -2)
+          .reverse()
+          .map((p) => ({ p, site: visit(p) }))
+          .filter(
+            ({ site }) => (site?.retry ?? 0) <= now && (site?.dry ?? 0) < count,
+          )
+          .sort((a, b) => (a.site?.dry ?? 0) - (b.site?.dry ?? 0))
+          .find(
+            ({ p }) =>
+              home.y - p.y >= 14 &&
+              distance(from, p) > 5 &&
+              !recent.slice(-3).some((q) => distance(q, p) < 4) &&
+              (w.blockLight?.(p) ?? 0) >= 4 &&
+              w.safeApproach?.(p, "travel"),
+          );
+        if (alt) {
+          checks?.add(
+            "探索候補",
+            "同じ階段で成果のない到着が少ない足場を選択（" +
+              String(count) +
+              "回から" +
+              String(alt.site?.dry ?? 0) +
+              "回）",
+          );
+          alternative = true;
+          leg = leg.slice(0, leg.indexOf(alt.p) + 1);
+        }
+      }
+    }
     const end = leg.at(-1);
     if (
       !end ||
+      (!via && end === target && deferred(memory, "stairs", end)) ||
       distance(from, end) <= 4 ||
       recent.slice(-3).some((q) => distance(q, end) < 4)
     ) {
@@ -1052,7 +1557,12 @@ function markedDescent(
       threats++;
       continue;
     }
-    return { end, steps: leg.length };
+    if (via)
+      checks?.add(
+        "探索",
+        "補給が必要なため確認済みの下り道を中継拠点の入口で区切る",
+      );
+    return { end, steps: leg.length, alternative, service: via };
   }
   checks?.add(
     "探索",
@@ -1072,7 +1582,7 @@ function markedDescent(
 
 // Retrace connected walkable ground out of a deep survey. The home
 // landmark can be a chest, so require progress toward it, not a stand on it.
-function climbBack(
+export function climbBack(
   w: World,
   from: Point,
   home: Point,

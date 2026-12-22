@@ -1,3 +1,4 @@
+import { address, observe, record } from "./outcomes.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   hasMeal,
@@ -112,6 +113,11 @@ export class ControlRoom {
   private lastUsage = 0;
   private stores = new Stores();
   private provisioner = new Provisioner();
+  private choices = new WeakMap<
+    object,
+    { id: number | undefined; before: ReturnType<typeof observe>; at: number }
+  >();
+
   private supplying?:
     { title: string; phase: string; trace?: SupplyTrace } | undefined;
   get questionHealth() {
@@ -165,6 +171,7 @@ export class ControlRoom {
     )
       return;
     const garden = this.data.garden;
+    const priorOrder = this.data.expedition;
     const count = this.data.repairs.length;
     const action = this.provisioner.next(
       this.data,
@@ -175,13 +182,21 @@ export class ControlRoom {
       unsafe,
       stage,
     );
+    const row = this.provisioner.decisions[0];
+    if (row) {
+      const before = observe(this.world.context(), view);
+      const id = this.store.life.add(row, before);
+      if (action && stage === "selection")
+        this.choices.set(action, { id, before, at: row.at });
+    }
     if (count !== this.data.repairs.length) {
       this.log(
         "拠点修繕・現地照合後の候補 " + String(this.data.repairs.length),
       );
       this.save();
     }
-    if (!garden && this.data.garden) {
+    if (priorOrder !== this.data.expedition) this.save();
+    if (garden !== this.data.garden && this.data.garden) {
       this.log(
         "既存の畑と水源を確認・小麦の計画区画 " +
           String(this.data.garden.plots.length) +
@@ -223,6 +238,27 @@ export class ControlRoom {
       !current()
     )
       return;
+    const choice = this.choices.get(action);
+    const operations: { id: string; kind: string; status: string }[] = [];
+    const observed: { view?: PlayerBodyObservation | null } = {};
+    const tracked: Execute = async (...args) => {
+      const old = this.store.snapshot().lastOutcome?.operationId;
+      const view = await execute(...args);
+      observed.view = view;
+      const actual = this.store.snapshot().lastOutcome;
+      if (
+        actual &&
+        old !== actual.operationId &&
+        isDeepStrictEqual(actual.operation, args[0])
+      )
+        operations.push({
+          id: actual.operationId,
+          kind: actual.operation.kind,
+          status: actual.status,
+        });
+      return view;
+    };
+    let confirmed = false;
     try {
       this.supplying = {
         title:
@@ -238,16 +274,71 @@ export class ControlRoom {
         phase: action.phase,
         ...(action.trace ? { trace: action.trace } : {}),
       };
-      await this.provisioner.run(
-        action,
-        this.data,
-        this.world,
-        this.stores,
-        execute,
-        current,
-      );
+      confirmed =
+        (await this.provisioner.run(
+          action,
+          this.data,
+          this.world,
+          this.stores,
+          tracked,
+          current,
+        )) === true;
     } finally {
       this.supplying = undefined;
+      const e = this.data.experience;
+      if (choice && e) {
+        this.choices.delete(action);
+        const now = Date.now(),
+          c = this.world.context();
+        const after =
+          current() && observed.view && c.dimension === e.dimension
+            ? observe(c, observed.view)
+            : null;
+        const op = action.op;
+        const site =
+          "survey" in action && action.returning && !action.via
+            ? "home/return"
+            : "survey" in action && !action.returning
+              ? address(
+                  action.gallery
+                    ? "gallery"
+                    : action.stairSteps
+                      ? "stairs"
+                      : "surface",
+                  action.survey,
+                )
+              : op?.kind === "move_to" && (action.timber || "furnace" in action)
+                ? address(action.timber ? "timber" : "kiln", op.position)
+                : "storage" in action
+                  ? address("storage", action.storage.position)
+                  : op?.kind === "dig"
+                    ? address(action.probe ? "probe" : "dig", op.position)
+                    : op?.kind === "collect_item"
+                      ? address("pickup", c.position)
+                      : "";
+        const id = operations.at(-1)?.id;
+        const transition = id
+          ? record(
+              e,
+              id,
+              site,
+              "furnace" in action ? "smelt" : (op?.kind ?? ""),
+              choice.before,
+              after ?? undefined,
+              confirmed,
+              choice.at,
+              now,
+            )
+          : undefined;
+        if (choice.id !== undefined)
+          this.store.life.finish(choice.id, {
+            ended: now,
+            ...(transition ? { transition } : {}),
+            result: id ? e.result : "実行未確認",
+            operations,
+            after,
+          });
+      }
       this.save();
     }
   }
@@ -1432,6 +1523,17 @@ export class ControlRoom {
   }
   life(type: string, death = false) {
     if (death) {
+      // End only the failed trip. Keep the observations, job queue and
+      // reservations, but never attribute its probes to a future return.
+      this.provisioner = new Provisioner();
+      const e = this.data.experience;
+      if (e) {
+        delete e.depart;
+        delete e.checked;
+        delete e.descended;
+        delete e.side;
+        e.result = "死亡・再照合";
+      }
       const { position: p, dimension } = this.world.context();
       const at = Date.now();
       this.data.losses = this.data.losses

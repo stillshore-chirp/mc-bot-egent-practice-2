@@ -3,6 +3,13 @@ export const decisionMarkup = `
 <section id="decisions" class="widget wide historic tall" data-label="判断モニター" aria-label="生活作業の判断モニター" tabindex="-1">
   <div class="content">
     <div class="dcToolbar"><strong id="dcMode">生活判断の観測待ち</strong><button id="dcFollow" aria-pressed="true">最新を追う</button></div>
+    <details id="dcArchive">
+      <summary>判断履歴を調べる</summary>
+      <form id="dcSearch"><label>開始時刻（端末時刻）<input id="dcFrom" type="datetime-local" required></label>
+        <button id="dcRead" type="submit">5分間を表示</button></form>
+      <div id="dcReport" role="status"></div>
+      <div id="dcPast" tabindex="0" role="region" aria-label="過去の判断と結果"></div>
+    </details>
     <div id="dcQuestions" hidden></div>
     <div id="dcStrip" role="group" aria-label="直近の生活判断。時刻を選ぶとその判断を固定"></div>
     <div class="dcTools"><label><input type="checkbox" id="dcOnly"> 制約のみ</label><span id="dcTotal"></span></div>
@@ -11,6 +18,19 @@ export const decisionMarkup = `
 </section>`;
 
 export const decisionStyle = `
+#dcArchive{padding:8px 0;border-bottom:1px solid #594a80;margin-bottom:10px}
+#dcArchive summary{cursor:pointer;color:#dfd2ff;padding:7px 3px;font-weight:650}
+#dcSearch{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:10px 0}
+#dcSearch input{display:block;max-width:100%;margin-top:4px}
+#dcPast{max-height:300px;overflow:auto;scroll-padding-top:42px}
+#dcPast table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+#dcPast th,#dcPast td{text-align:left;white-space:normal;overflow-wrap:anywhere;vertical-align:top;padding:8px;border-bottom:1px solid #54486d}
+#dcPast th:first-child{width:86px}
+#dcPast th{position:sticky;top:0;background:#34295a}
+#dcPast summary{padding:0}
+#dcPast small,#dcReport{color:#cdc3e1;font-size:12px}
+#dcPast b{color:#84e9ce}
+#dcReport{margin:6px 0}
 #decisions .content{padding:0 16px 16px;line-height:1.55;font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;scrollbar-gutter:stable}
 .dcToolbar,.dcMeta,.dcRow,.dcNeed{display:flex;align-items:center;gap:8px}
 .dcToolbar{justify-content:space-between;padding-block:10px;color:#ddd2ff;flex-wrap:wrap;position:sticky;top:0;background:#252040;z-index:1}
@@ -98,6 +118,54 @@ export const decisionScript = String.raw`
 ${decisionModel}
 const dcNames={food:"食料",iron_sword:"鉄の剣",iron_pickaxe:"鉄のツルハシ",shield:"盾",iron_chestplate:"鉄の胸当て",iron_leggings:"鉄の脚甲",iron_helmet:"鉄のヘルメット",iron_boots:"鉄のブーツ",iron_axe:"鉄の斧",iron_hoe:"鉄のクワ",iron_shovel:"鉄のシャベル",torch:"松明"};
 let dcPin=null,dcLast=null,dcKey="",dcTimes="";
+const dateField=byId("dcFrom")
+const localDate=new Date(Date.now()-240000)
+dateField.value=new Date(localDate.getTime()-localDate.getTimezoneOffset()*60000).toISOString().slice(0,16)
+let historyRequest=0
+byId("dcSearch").onsubmit=async event=>{
+ event.preventDefault()
+ const request=++historyRequest
+ const from=new Date(dateField.value).getTime()
+ clear("dcPast")
+ setText("dcReport","照合中…")
+ try{
+ const data=await api("/api/life?from="+from)
+ if(request!==historyRequest)return
+ const rows=data.entries
+ const table=elt("table"),header=elt("tr"),body=elt("tbody")
+ for(const label of ["時刻","判断と理由","実行結果"])header.append(elt("th",label))
+ const thead=elt("thead");thead.append(header);table.append(thead,body)
+ let last=null
+ for(const d of rows){
+ const tr=elt("tr"),time=elt("td",clockLabel(d.at)),detail=elt("td"),result=elt("td")
+ time.append(elt("div",d.stage==="preview"?"事前点検":"再判定"))
+ if(d.missed)time.append(elt("div","欠測 "+d.missed))
+ if(last&&last.boot!==d.boot)time.append(elt("div","再起動"))
+ if(last&&d.at-last.at>60000)time.append(elt("div","観測間隔 60秒超"))
+ const info=elt("details")
+ info.append(elt("summary",d.reason))
+ const rev=d.review
+ if(rev?.alarm)detail.append(elt("div","停滞 ・ "+rev.alarm))
+ if(rev?.side)detail.append(elt("div",rev.side.reason+" ・ 別作業"))
+ if(d.route?.length)info.append(elt("div",d.route.join(" → ")))
+ if(rev)info.append(elt("div",rev.method+" ・ 直前 "+rev.previous))
+ for(const check of d.checks||[])info.append(elt("div",check.area+" ・ "+check.detail+(check.until?" 〜 "+clockLabel(check.until):"")))
+ detail.append(info)
+ const back=d.checks?.find(v=>v.area==="復帰")
+ if(back)detail.append(elt("b",back.detail))
+ result.append(elt("b",d.result||(d.stage==="preview"?"点検のみ":d.op?"結果未確認":"保留")))
+ if(d.after){
+ for(const [k,label] of [["raw","原料"],["ingots","鉄"],["worn","鉄防具"],["torches","松明"],["bread","パン"]])
+ if(d.before[k]!==d.after[k])result.append(elt("div",label+" "+(d.before[k]??"—")+" → "+(d.after[k]??"—")))
+ }
+ for(const op of d.operations||[])result.append(elt("div",(operationLabels[op.kind]||op.kind)+" ・ "+({successful:"成功",failed:"失敗",interrupted:"中断"}[op.status]||"未確認")))
+ if(d.retry)result.append(elt("div",clockLabel(d.retry)+" 以降"))
+ tr.append(time,detail,result);body.append(tr);last=d
+ }
+ setText("dcReport","過去 "+clockLabel(from)+" 〜 "+clockLabel(from+300000)+" ・ "+(rows.length?rows.length+"件":"記録なし（原因不明）")+(data.truncated?" ・ 先頭250件のみ":"")+(data.lost?" ・ 未保存 "+data.lost+"件":""))
+ if(rows.length)byId("dcPast").append(table)
+ }catch{if(request===historyRequest)setText("dcReport","取得できません。開始時刻と接続を確認してください。")}
+}
 function showQuestions(r){
   const line=byId("dcQuestions"),text=questionSummary(r);
   if(line.textContent!==text)line.textContent=text;

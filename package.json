@@ -45,7 +45,7 @@
     "eval:reports:check": "node --import tsx scripts/evaluation-reports.ts --check",
     "test:all": "python3 scripts/verification.py --all --acceptance",
     "test:plan": "tsx scripts/selected-tests.ts --plan",
-    "verify": "python3 scripts/verification.py --acceptance"
+    "verify": "python3 scripts/verification.py --submission"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

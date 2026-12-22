@@ -1,3 +1,4 @@
+import { closerLeg } from "./prospect.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
@@ -15,7 +16,7 @@ export const hoes = [
   "stone_hoe",
   "wooden_hoe",
 ];
-const limit = 24;
+
 const isSoil = (n: string | null) =>
   n === "farmland" || n === "grass_block" || n === "dirt";
 
@@ -51,6 +52,7 @@ export function designGarden(
   d: string,
   anchor: Point,
 ): Bed | undefined {
+  const limit = s.expedition?.frequent ? 40 : 24;
   const cache = new Map<string, string | null>();
   const read = (p: Point) => {
     const id = key(p);
@@ -77,7 +79,7 @@ export function designGarden(
   // side of at most four keeps the middle accessible from the perimeter.
   for (let width = 2; width <= 8; width++)
     for (let depth = 2; depth <= 8; depth++) {
-      if (width * depth > limit || Math.min(width, depth) > 4) continue;
+      if (width * depth > 24 || Math.min(width, depth) > 4) continue;
       for (let x = -width; x <= 1; x++)
         for (let z = -depth; z <= 1; z++) {
           if (Math.max(x, 1 - x - width, 0) + Math.max(z, 1 - z - depth, 0) > 1)
@@ -144,6 +146,17 @@ export class Garden {
       s.replant
     )
       return;
+    if (
+      s.expedition?.frequent &&
+      s.garden?.dimension === c.dimension &&
+      !local &&
+      (free.bread ?? 0) < 12 &&
+      (free.wheat_seeds ?? 0) > 1 &&
+      s.garden.plots.every((p) => w.block(offset(p)) === "wheat")
+    ) {
+      const extension = designGarden(s, w, c.dimension, s.garden.anchor);
+      if (extension) s.garden = extension;
+    }
     if (!s.garden) {
       const remembered = s.jobs.flatMap((j) =>
         j.dimension === c.dimension &&
@@ -246,4 +259,34 @@ export class Garden {
     if (!local) this.check = Date.now() + 60000;
     return;
   }
+}
+
+// A field may be just outside the local survey radius. Return on connected
+// ground without enlarging the search area or counting a survey visit.
+export function fieldExit(
+  s: RoomState,
+  w: World,
+  c: Context,
+  home: Point,
+  reject: (p: Point) => boolean,
+) {
+  const farm = s.garden;
+  if (
+    farm?.dimension !== c.dimension ||
+    s.experience?.side?.reason !== "探索休止" ||
+    distance(farm.anchor, c.position) > 12 ||
+    distance(home, c.position) <= 40 ||
+    home.y - c.position.y >= 8 ||
+    s.replant ||
+    s.seedPlot ||
+    s.smelting ||
+    s.locks.includes("move_to") ||
+    c.rain ||
+    c.health < 18 ||
+    c.food < 16 ||
+    c.tick >= 9500 ||
+    w.thunderstorm?.()
+  )
+    return;
+  return closerLeg(w, c.position, home, reject);
 }

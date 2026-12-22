@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { expedition } from "./expedition.js";
+import { experience } from "./outcomes.js";
 import { key, type Point } from "../minecraft/survey.js";
 
 const axis = z.int().min(-30000000).max(30000000);
@@ -214,6 +216,24 @@ const message = z.strictObject({
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
 export const roomSchema = z.strictObject({
+  relay: z
+    .strictObject({
+      dimension: z.string(),
+      work: position,
+      entry: position,
+      chest: position,
+      crafting_table: position,
+      placed: z.array(z.enum(["chest", "crafting_table"])).max(2),
+      visits: z.int().nonnegative(),
+      lastVisit: z.number().optional(),
+      detour: z.number().optional(),
+      returning: z.boolean().optional(),
+      cache: z.strictObject({ at: z.number(), stock: numbers }).optional(),
+    })
+    .optional(),
+  expedition: expedition.optional(),
+  provisionUntil: z.number().optional(),
+  experience: experience.optional(),
   extraChests: z
     .array(
       z.strictObject({

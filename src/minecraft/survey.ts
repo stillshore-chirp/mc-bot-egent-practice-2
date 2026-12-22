@@ -310,7 +310,14 @@ export class Survey {
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
     if (floor?.boundingBox !== "block") return false;
     if (!surface) return bot.canSeeBlock(floor);
-    return visibleTop(bot, floor.position);
+    if (visibleTop(bot, floor.position)) return true;
+    // A torch can occlude the centre of its support. Accept only a
+    // separate unobstructed ray whose first hit is still the same floor.
+    if (bot.blockAt(new Vec3(p.x, p.y, p.z), false)?.name !== "torch")
+      return false;
+    return [0.18, 0.82].some((x) =>
+      [0.18, 0.82].some((z) => visibleTop(bot, floor.position, x, z)),
+    );
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
   safeApproach(p: Point, purpose: "travel" | "rest" | "supply" = "travel") {

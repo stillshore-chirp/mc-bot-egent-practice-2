@@ -96,7 +96,12 @@ export interface DashboardHttpServerOptions {
   readonly survey?: Pick<Survey, "live" | "terrain"> &
     Partial<Pick<Survey, "volume">>;
   readonly recording?:
-    { recorder: Recorder; status: () => unknown } | undefined;
+    | {
+        recorder: Recorder;
+        status: () => unknown;
+        life?: (from: number) => unknown;
+      }
+    | undefined;
   readonly control?: {
     read(since: number, version: number): unknown;
     send(input: unknown): Promise<undefined | { jobId: number }>;
@@ -338,6 +343,18 @@ export class DashboardHttpServer {
         'Bearer realm="companion-dashboard"',
       );
       sendJson(response, 401, { error: "authentication_required" });
+      return;
+    }
+    if (requestUrl.pathname === "/api/life" && this.#recording?.life) {
+      const from = Number(requestUrl.searchParams.get("from"));
+      if (!Number.isSafeInteger(from) || from <= 0 || from > Date.now())
+        sendJson(response, 400, { error: "invalid_query" });
+      else
+        try {
+          sendJson(response, 200, this.#recording.life(from));
+        } catch {
+          sendJson(response, 503, { error: "history_unavailable" });
+        }
       return;
     }
     if (requestUrl.pathname === "/api/history" && this.#recording) {

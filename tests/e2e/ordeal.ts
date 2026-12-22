@@ -1,3 +1,10 @@
+import { initial, detect } from "../../src/control/outcomes.js";
+import {
+  cell,
+  recordPassageWalk,
+  retrace,
+  segment,
+} from "../../src/control/gallery.js";
 import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
@@ -165,6 +172,9 @@ async function savedLight(serverDirectory: string, p: Point) {
     join(
       serverDirectory,
       "companion-fixture",
+      "dimensions",
+      "minecraft",
+      "overworld",
       "region",
       `r.${x >> 5}.${z >> 5}.mca`,
     ),
@@ -285,6 +295,34 @@ async function rainyTrial(
       Number(Reflect.get(client.requireBot(), "rainState"));
     // Paper ramps weather and sends chunk and inventory updates separately.
     // Do not start the clock until the complete fixture is visible.
+    // Run in the actual player's dimension, not the command sender's.
+    // A missing entity, predicate error or unreadable score fails closed.
+    const verifyWeather = async () => {
+      const matches = async (test: string) => {
+        await r.command("scoreboard players set #weather fixture 0");
+        const reply = await r.command(
+          "execute as " +
+            bot +
+            ' at @s if predicate {type:"minecraft:weather_check",' +
+            test +
+            "} run scoreboard players set #weather fixture 1",
+        );
+        if (
+          /error|invalid|unknown|expected|incorrect|parse|incomplete|malformed|position/iu.test(
+            reply,
+          )
+        ) {
+          checkpoint("weather-command-invalid");
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        return readScore(r, "#weather", "fixture");
+      };
+      const rain = await matches("raining:true");
+      const calm = await matches("thundering:false");
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        checkpoint("weather-rain-" + String(rain) + "-calm-" + String(calm));
+      return rain === 1 && calm === 1 ? 1 : 0;
+    };
     const ready = () => {
       const c = w.context();
       return {
@@ -348,6 +386,10 @@ async function rainyTrial(
               : "other",
         missing.join(",") || "ready",
       );
+    if ((await verifyWeather()) !== 1) {
+      checkpoint("rain-prerequisite-mismatch");
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     if (source !== 1 || missing.length)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const start = new Date().toISOString();
@@ -392,11 +434,7 @@ async function rainyTrial(
         "execute if block 25 69 -18 dirt if block 32 70 -18 grass_block if block 20 69 -17 iron_block run scoreboard players set #rain fixture 1",
       );
       const score = await readScore(r, "#rain", "fixture");
-      await r.command("scoreboard players set #weather fixture 0");
-      await r.command(
-        'execute if predicate {condition:"minecraft:weather_check",raining:true,thundering:false} run scoreboard players set #weather fixture 1',
-      );
-      const wet = await readScore(r, "#weather", "fixture");
+      const wet = await verifyWeather();
       if (process.env.COMPANION_SMOKE_PROGRESS === "1")
         console.log(
           "rainy result",
@@ -920,6 +958,19 @@ async function longStairTrial(
         );
         await delay(550);
         const face = () => trip.sampleWall(w, w.context(), () => false);
+        const exp = initial(w.context().dimension, 1);
+        for (let i = 0; i < 26; i++)
+          detect(exp, 1 + 7300 * i, "探索待ち", "", true);
+        const branch = { origin: cell(p), dx: 0, dz: 1 };
+        const probe = () => segment(w, w.context(), branch, () => false, exp);
+        const candidate = probe();
+        if (
+          !exp.alarm ||
+          candidate?.kind !== "dig" ||
+          candidate.p.z !== -3 ||
+          candidate.p.y !== 119
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
         const first = face();
         if (
           first?.position.x !== x ||
@@ -935,6 +986,8 @@ async function longStairTrial(
         const next = face();
         if (
           !next ||
+          key(probe()?.p ?? home) !== key(candidate.p) ||
+          segment(w, w.context(), branch, (q) => q.z === -3, exp) ||
           key(next.position) !== key(first.position) ||
           sees() ||
           trip.sampleWall(w, w.context(), (q) => q.z === -3)
@@ -1219,6 +1272,60 @@ async function galleryTrial(
           "execute positioned 36.5 83 -17.5 if entity @a[name=" +
             bot +
             ",distance=..2] if block 34 81 -18 iron_ore if block 34 82 -18 stone run scoreboard players set #gallery fixture 1",
+        );
+        if ((await readScore(r, "#gallery", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        // Re-enter an already open section with a stale return anchor.
+        // Neither collecting nor digging may be required to find the exit.
+        const anchor = cell(p);
+        const route = { origin: anchor, dx: -1, dz: 0 };
+        const exp = initial(w.context().dimension, 1);
+        exp.depart = Date.now();
+        exp.passage = { origin: home, dx: 0, dz: -1, at: exp.depart - 1000 };
+        for (let i = 1; i <= 5; i++) {
+          const before = w.context();
+          const part = segment(w, before, route, () => false, exp);
+          if (part?.kind !== "walk" || part.p.x !== anchor.x - i)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const target = { x: part.p.x + 0.5, y: part.p.y, z: part.p.z + 0.5 };
+          if (
+            (
+              await body.execute({
+                kind: "move_to",
+                position: target,
+                range: 0.6,
+              })
+            ).status !== "successful" ||
+            !recordPassageWalk(exp, route, before, w.context(), target)
+          )
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+        }
+        checkpoint("gallery-revisit");
+        const mouth = retrace(w, w.context(), exp, () => false);
+        if (
+          !mouth ||
+          key(mouth) !== key(anchor) ||
+          retrace(w, w.context(), exp, (q) => q.x === anchor.x - 2)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (
+          (
+            await body.execute({
+              kind: "move_to",
+              position: { x: mouth.x + 0.5, y: mouth.y, z: mouth.z + 0.5 },
+              range: 0.55,
+            })
+          ).status !== "successful" ||
+          key(cell(w.context().position)) !== key(anchor)
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        await r.command("scoreboard players set #gallery fixture 0");
+        await r.command(
+          "execute positioned " +
+            String(anchor.x + 0.5) +
+            " 83 -17.5 if entity @a[name=" +
+            bot +
+            ",distance=..1] if block 34 82 -18 stone run scoreboard players set #gallery fixture 1",
         );
         if ((await readScore(r, "#gallery", "fixture")) !== 1)
           throw new SmokeError("SERVER_READBACK_MISMATCH");

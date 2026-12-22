@@ -117,7 +117,11 @@ def test_single_node_lane_runs_static_checks_once() -> None:
     assert len(guarded) == 4
     assert guarded["Check formatting"] is guarded["Audit moderate and higher vulnerabilities"] is None
     assert guarded["Lint"] == guarded["Type-check"] == "needs.verification_scope.outputs.code == 'true'"
-    assert any(step.get("run") == "npm test -- --acceptance" for step in product_steps)
+    commands = [step.get("run") for step in product_steps]
+    assert commands.index("python3 scripts/behavior_ci.py") < commands.index("npm test")
+    assert not any("--acceptance" in (cmd or "") or "test:behavior" in (cmd or "")
+                   for cmd in commands)
+    assert product_steps[commands.index("npm test")]["if"] == guarded["Lint"]
     assert "strategy" not in document["jobs"]["product"]
 
 
