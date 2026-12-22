@@ -41,6 +41,16 @@ export function segment(
     return;
   const block = (p: Point) => w.block(p) ?? "";
   const open = (p: Point) => air.test(block(p)) || block(p) === "torch";
+  // Light packets need not follow a local block update. Bound the light
+  // along this one unobstructed line only. No inference from inventory,
+  // an earlier placement, a hidden neighbour or an unobserved span.
+  let direct = 0;
+  function lit(p: Point, minimum: number) {
+    direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
+    const observed = w.blockLight?.(p);
+    if (observed != null && observed >= minimum) return true;
+    return direct >= minimum;
+  }
   // Revalidate every cell back to the marked descent. Do not follow cave air into a void.
   for (let i = 0; i <= n; i++) {
     const at = shift(origin, i * dx, 0, i * dz);
@@ -49,7 +59,7 @@ export function segment(
       !open(at) ||
       !air.test(block(shift(at, 0, 1, 0))) ||
       !w.safeApproach?.(at, "supply") ||
-      (w.blockLight?.(at) ?? 0) < 3
+      !lit(at, 3)
     )
       return;
     if (i > 0 && !sound.test(block(shift(at, 0, -1, 0)))) return;
@@ -67,11 +77,19 @@ export function segment(
       !w.visibleFloor?.(foot, true)
     )
       return;
-    if ((w.blockLight?.(foot) ?? 0) < 5)
+    if (!lit(foot, 5))
       return air.test(block(foot))
         ? { kind: "light" as const, p: foot, branch }
         : undefined;
-    return { kind: "walk" as const, p: foot, branch };
+    return {
+      kind: "walk" as const,
+      p: foot,
+      branch,
+      evidence:
+        (w.blockLight?.(foot) ?? 0) >= 5
+          ? "配信照度"
+          : "実在する松明から直線の通路で照度を推定",
+    };
   }
   const p = air.test(block(head)) ? foot : head;
   // Select by visible rock alone. Hidden neighbours supply a binary safety veto.

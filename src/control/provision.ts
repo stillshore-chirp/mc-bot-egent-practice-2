@@ -3106,6 +3106,7 @@ export class Provisioner {
             (branch.kind !== "light" || (free.torch ?? 0) > 4) &&
             eligible(step)
           ) {
+            if (branch.kind === "walk") checks.add("照明", branch.evidence);
             checks.add("方針転換", "地表・既設路から新しい岩面へ");
             return iron(step, "退路を確かめて水平に試掘");
           }
@@ -3874,17 +3875,17 @@ export class Provisioner {
       }
     }
     if (a.branch && op.kind === "place" && op.item === "torch" && ok) {
-      // The server can confirm a block before sending the lighting update.
-      // Wait for observation, never infer safe light from the item itself.
-      for (let i = 0; i < 12 && (w.blockLight?.(op.position) ?? 0) < 5; i++) {
+      // Confirm the actual source. The next move independently requires
+      // visible support and an uninterrupted path from a present source.
+      for (let i = 0; i < 8 && w.block(op.position) !== "torch"; i++) {
         if (!current() || w.context().dimension !== before.dimension) return;
-        if (w.context().health < 18 || w.block(op.position) !== "torch") break;
+        if (w.context().health < 18) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       if (!current()) return;
       ok =
-        w.block(op.position) === "torch" &&
-        (w.blockLight?.(op.position) ?? 0) >= 5;
+        w.context().dimension === before.dimension &&
+        w.block(op.position) === "torch";
     }
     if ("lighting" in a && op.kind === "place") {
       // Confirm the block itself. A fresh light array may never arrive.

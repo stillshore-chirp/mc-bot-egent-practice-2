@@ -348,10 +348,49 @@ it("advances after a light update only with a continuous safe return path", () =
       () => false,
       memory,
     );
-  expect(step(0)).toBeUndefined();
+  expect(step(0)).toMatchObject({
+    kind: "walk",
+    evidence: "実在する松明から直線の通路で照度を推定",
+  });
+  const original = world.block;
+  world.block = (p) => (p.x === 1 && p.y === 17 ? "air" : original(p));
+  expect(step(0)?.kind).toBe("light");
+  expect(step(1)).toBeUndefined();
+  world.block = original;
   light = 14;
   expect(step(0)?.kind).toBe("walk");
   expect(step(1)?.kind).toBe("dig");
   bad = true;
   expect(step(1)).toBeUndefined();
+});
+
+it("requires unbroken light from the current torch through a supported corridor", () => {
+  const origin = { x: 0, y: 17, z: 0 };
+  let obstruction = "air";
+  const w = {
+    block: (p: typeof origin) =>
+      p.y === 16
+        ? "stone"
+        : p.y === 18
+          ? "air"
+          : p.x === 1
+            ? "torch"
+            : p.x === 2
+              ? obstruction
+              : "air",
+    safeApproach: () => true,
+    visibleFloor: () => true,
+    blockLight: (p: typeof origin) => (p.x === 0 ? 6 : null),
+  } as unknown as World;
+  const next = () =>
+    segment(
+      w,
+      { position: { ...origin, x: 3 } } as Context,
+      { origin, dx: 1, dz: 0 },
+      () => false,
+      initial("overworld", 1),
+    );
+  expect(next()?.kind).toBe("walk");
+  for (obstruction of ["stone", "water", "gravel", "chest", ""])
+    expect(next()).toBeUndefined();
 });
