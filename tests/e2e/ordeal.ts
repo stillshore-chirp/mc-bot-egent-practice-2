@@ -884,9 +884,32 @@ async function longStairTrial(
   }));
   const trip = new Prospect(),
     w = client.survey;
+  const store = CompanionStore.open(":memory:");
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  const room = makeRoom(client, store);
   try {
     checkpoint("long-approach");
     await r.command("time set 1400");
+    // An inaccessible drop remains on the stairs through both crossings.
+    await r.command(
+      'summon item 39.5 125 -3.5 {Tags:["lower_ore"],PickupDelay:32767s,Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    );
+    await r.command(
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+    );
+    for (const stack of [
+      "bread 8",
+      "torch 24",
+      "raw_iron 2",
+      "iron_sword",
+      "stone_axe",
+      "stick 6",
+      "oak_planks 4",
+    ])
+      await r.command("give " + bot + " " + stack);
+    await r.command(
+      "item replace entity " + bot + " weapon.offhand with shield",
+    );
     await r.command("tp " + bot + " 0.5 170 -17.5 90 0");
     await delay(800);
     let used = 0;
@@ -929,10 +952,20 @@ async function longStairTrial(
           throw new SmokeError("WORLD_FIXTURE_FAILED");
       } else if (!step.returning || !step.via)
         throw new SmokeError("WORLD_FIXTURE_FAILED");
-      const result = await body.execute(step.op);
+      let moved = false;
+      if (leg === 7) {
+        await room.supply(
+          step,
+          async (op) => {
+            moved = (await body.execute(op)).status === "successful";
+            return moved ? body.observe() : null;
+          },
+          () => true,
+        );
+      } else moved = (await body.execute(step.op)).status === "successful";
       const p = w.context().position;
       if (
-        result.status !== "successful" ||
+        !moved ||
         Math.hypot(
           Math.floor(p.x) - step.survey.x,
           Math.floor(p.y) - step.survey.y,
@@ -953,9 +986,6 @@ async function longStairTrial(
         checkpoint("wall-visible");
         const x = Math.floor(p.x);
         await r.command("fill 54 118 -3 61 120 0 stone");
-        await r.command(
-          "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
-        );
         await delay(550);
         const face = () => trip.sampleWall(w, w.context(), () => false);
         const exp = initial(w.context().dimension, 1);
@@ -1025,7 +1055,43 @@ async function longStairTrial(
     if (w.context().position.y < 121)
       throw new SmokeError("MOVE_NOT_CONFIRMED");
     checkpoint("long-ascent");
+    const view = await body.observe();
+    const c = w.context();
+    const lower = view.perception.nearbyDroppedItems?.entities.find(
+      (e) =>
+        e.droppedItem?.name === "raw_iron" &&
+        e.distance <= 24 &&
+        e.position.y <= c.position.y - 8,
+    );
+    if (!lower || c.stock.raw_iron !== 2)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("lower-ore-visible");
+    const onward = room.provision(view, () => false);
+    if (
+      !room.decisions[0]?.checks.some(
+        (check) => check.detail === "階下の原料・携行分の持ち帰りを優先",
+      ) ||
+      onward?.op?.kind !== "move_to" ||
+      onward.op.position.y <= c.position.y
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if (
+      (await body.execute(onward.op)).status !== "successful" ||
+      w.context().position.y <= c.position.y
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("scoreboard players set #cargo fixture 0");
+    await r.command(
+      "execute if entity @e[type=item,tag=lower_ore] store result score #cargo fixture run clear " +
+        bot +
+        " raw_iron 0",
+    );
+    if ((await readScore(r, "#cargo", "fixture")) !== 2)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("ore-carried-up");
   } finally {
+    store.close();
+    await r.command("kill @e[type=item,tag=lower_ore]");
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill -34 168 -20 1 174 -2 air");
     await r.command("fill -7 116 -5 60 174 -3 air");
