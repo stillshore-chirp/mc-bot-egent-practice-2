@@ -287,6 +287,34 @@ async function rainyTrial(
       Number(Reflect.get(client.requireBot(), "rainState"));
     // Paper ramps weather and sends chunk and inventory updates separately.
     // Do not start the clock until the complete fixture is visible.
+    // Run in the actual player's dimension, not the command sender's.
+    // A missing entity, predicate error or unreadable score fails closed.
+    const verifyWeather = async () => {
+      const matches = async (test: string) => {
+        await r.command("scoreboard players set #weather fixture 0");
+        const reply = await r.command(
+          "execute as " +
+            bot +
+            ' at @s if predicate {type:"minecraft:weather_check",' +
+            test +
+            "} run scoreboard players set #weather fixture 1",
+        );
+        if (
+          /error|invalid|unknown|expected|incorrect|parse|incomplete|malformed|position/iu.test(
+            reply,
+          )
+        ) {
+          checkpoint("weather-command-invalid");
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        return readScore(r, "#weather", "fixture");
+      };
+      const rain = await matches("raining:true");
+      const calm = await matches("thundering:false");
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        checkpoint("weather-rain-" + String(rain) + "-calm-" + String(calm));
+      return rain === 1 && calm === 1 ? 1 : 0;
+    };
     const ready = () => {
       const c = w.context();
       return {
@@ -350,6 +378,10 @@ async function rainyTrial(
               : "other",
         missing.join(",") || "ready",
       );
+    if ((await verifyWeather()) !== 1) {
+      checkpoint("rain-prerequisite-mismatch");
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     if (source !== 1 || missing.length)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const start = new Date().toISOString();
@@ -394,11 +426,7 @@ async function rainyTrial(
         "execute if block 25 69 -18 dirt if block 32 70 -18 grass_block if block 20 69 -17 iron_block run scoreboard players set #rain fixture 1",
       );
       const score = await readScore(r, "#rain", "fixture");
-      await r.command("scoreboard players set #weather fixture 0");
-      await r.command(
-        'execute if predicate {condition:"minecraft:weather_check",raining:true,thundering:false} run scoreboard players set #weather fixture 1',
-      );
-      const wet = await readScore(r, "#weather", "fixture");
+      const wet = await verifyWeather();
       if (process.env.COMPANION_SMOKE_PROGRESS === "1")
         console.log(
           "rainy result",
