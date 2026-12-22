@@ -56,6 +56,11 @@ export function selectTests(paths: string[], all = false) {
     return full("shared, deleted or unknown input");
   const affected = new Set(sources);
   const consumers = new Map<string, string[]>();
+  function addEdge(dependency: string, file: string) {
+    const list = consumers.get(dependency) ?? [];
+    list.push(file);
+    consumers.set(dependency, list);
+  }
   for (const file of files) {
     const text = readFileSync(file, "utf8");
     if (/\bimport\s*\(\s*[^\s"']|\bimport\.meta\.glob\b/u.test(text))
@@ -71,9 +76,20 @@ export function selectTests(paths: string[], all = false) {
         path + "/index.ts",
       ].find((p) => files.has(p));
       if (!dependency) return full("unresolved import");
-      const list = consumers.get(dependency) ?? [];
-      list.push(file);
-      consumers.set(dependency, list);
+      addEdge(dependency, file);
+    }
+    // Source inspections may read paths from a table instead of importing
+    // the module. Link these files in both selection and the cache key.
+    if (/\breadFile(?:Sync)?\b/u.test(text)) {
+      for (const [, name] of text.matchAll(
+        /["'`]+((?:\.{1,2}\/|(?:src|scripts|tests)\/)[^"'`\r\n]+?\.[mc]?[jt]s)["'`]/gu,
+      )) {
+        if (!name) continue;
+        const path = name.startsWith(".")
+          ? relative(".", resolve(dirname(file), name))
+          : name;
+        if (files.has(path)) addEdge(path, file);
+      }
     }
   }
   for (const path of affected)

@@ -50,3 +50,21 @@ it("tracks helpers, including all runtime suites using one fixture", () => {
     ]),
   );
 });
+
+it("includes source-reading regressions and all their file inputs for cache invalidation", () => {
+  const inspected = [
+    "src/control/yard.ts",
+    "src/control/storehouse.ts",
+    "src/control/prospect.ts",
+    "src/minecraft/timber.ts",
+  ];
+  for (const path of inspected) {
+    const selection = selectTests([path]);
+    expect(selection.full, path).toBe(false);
+    expect(selection.tests).toContain("tests/unit/behavior-scenes.test.ts");
+    expect(selection).toHaveProperty(
+      "inputs",
+      expect.arrayContaining(inspected),
+    );
+  }
+});
