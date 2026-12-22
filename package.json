@@ -20,7 +20,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "bench:companion": "node --import tsx scripts/benchmark-companion.ts",
-    "test": "vitest run",
+    "test": "python3 scripts/verification.py",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "behavior:plan": "tsx scripts/behavior-gate.ts plan",
@@ -41,7 +41,10 @@
     "eval:summary": "node --import tsx scripts/evaluation.ts summary",
     "eval:export": "node --import tsx scripts/evaluation.ts export",
     "eval:reports": "node --import tsx scripts/evaluation-reports.ts",
-    "eval:reports:check": "node --import tsx scripts/evaluation-reports.ts --check"
+    "eval:reports:check": "node --import tsx scripts/evaluation-reports.ts --check",
+    "test:all": "python3 scripts/verification.py --all --acceptance",
+    "test:plan": "tsx scripts/selected-tests.ts --plan",
+    "verify": "python3 scripts/verification.py --acceptance"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

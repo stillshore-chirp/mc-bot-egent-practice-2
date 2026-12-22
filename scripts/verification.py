@@ -1,0 +1,65 @@
+"""Serialize local verification. Only development tests may use local results."""
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+CACHE = Path("data/verification")
+NODE = ["node", "--import", "tsx", "scripts/selected-tests.ts"]
+
+
+@contextlib.contextmanager
+def exclusive(name):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE / (name + ".lock")).open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def key(args):
+    # Hash file contents, never HEAD. Untracked tests and configuration count.
+    plan = subprocess.check_output([*NODE, "--plan", *args])
+    h = hashlib.sha256(plan)
+    h.update(subprocess.check_output(["node", "-p", "JSON.stringify([process.versions,process.platform,process.arch])"]))
+    h.update(json.dumps(sorted((k,v) for k,v in os.environ.items()
+        if k.startswith(("NODE_", "VITE", "COMPANION_", "LC_")) or k in ("TZ","LANG","PATH","CI"))).encode())
+    lock = Path("node_modules/.package-lock.json")
+    h.update(str(lock.stat().st_mtime_ns).encode())
+    paths = subprocess.check_output(["git","ls-files","-co","--exclude-standard","-z"]).split(b"\0")
+    for raw in sorted(filter(None,paths)):
+        path = Path(os.fsdecode(raw))
+        if path.is_file():
+            h.update(raw+b"\0"+hashlib.sha256(path.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def run(args):
+    with exclusive("tests"):
+        if os.environ.get("CI") or args:
+            return subprocess.call([*NODE,*args])
+        path = CACHE / "tests.json"
+        before = key(args)
+        try:
+            record = json.loads(path.read_text())
+            if (record["key"] == before and isinstance(record["at"], (int,float))
+                    and 0 <= time.time()-record["at"] < 86400):
+                print("Reused matching local tests. Paper evidence pending acceptance.")
+                return 0
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        path.unlink(missing_ok=True)
+        result = subprocess.call(NODE)
+        if not result:
+            if key(args) != before:
+                raise SystemExit("Verification inputs changed during execution")
+            path.write_text(json.dumps(dict(key=before, at=time.time())))
+        return result
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1:]))
