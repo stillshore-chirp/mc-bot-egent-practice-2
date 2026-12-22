@@ -63,3 +63,15 @@ class LifeWindow(unittest.TestCase):
             self.assertEqual(result["decisions"]["duplicates"], 2)
             self.assertEqual(result["decisions"]["unconfirmed"], 1)
             self.assertEqual(result["decisions"]["missed"], 1)
+
+    def test_incomplete_window_is_not_accepted_by_fast_pickups(self):
+        from life_window import audit_window
+        rows = [event(2*i+1, 2*i, 2*i+1, "dig") for i in range(8)]
+        rows.extend(event(2*i+2, 2*i+1, 2*i+2, "collect_item") for i in range(8))
+        report = measure(rows, 0)
+        self.assertTrue(report["timing_and_pickup_only"])
+        audit = dict(recorded=True, boots=2, hourly=[1, 1, 0, 0], decisions={"missed": 2})
+        result = audit_window(0, 16000, report, audit)
+        self.assertTrue(result["requires_world_review"])
+        self.assertEqual(result["review_flags"], ["observation_in_progress", "split_or_missing_window",
+                                                 "decision_evidence", "inspect_censored_edges"])

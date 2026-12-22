@@ -103,12 +103,38 @@ def episodes(db, begin, finish):
             yield {}
 
 
+def audit_window(start, now, metrics, audit):
+    """Necessary evidence for comparing runs. Never auto-accept a mission."""
+    problems = []
+    if now < start + 14400000:
+        problems.append("observation_in_progress")
+    if not audit.get("recorded"):
+        problems.append("no_decisions")
+    elif audit["boots"] != 1 or not all(audit["hourly"]):
+        problems.append("split_or_missing_window")
+    if any(audit.get("decisions", {}).get(k) for k in
+           ("duplicates", "missed", "unconfirmed", "unreadable", "unsupported", "mismatch")):
+        problems.append("decision_evidence")
+    if metrics["missing"] or metrics["duplicates"]:
+        problems.append("operation_evidence")
+    if not metrics["timing_and_pickup_only"]:
+        problems.append("timing_or_pickup")
+    if any(metrics[k] is None or metrics[k] >= 60000 for k in ("leading_ms", "trailing_ms")):
+        problems.append("inspect_censored_edges")
+    return dict(review_flags=problems, requires_world_review=True)
+
+
 def crosscheck(db, start, operations):
     """Match local identities, never nearest timestamps. Separate other Body work."""
     end = start + 14400000
-    ops = {o["operationId"]: o for o in operations
-           if o.get("operationId") and o.get("bodyEvidence", {}).get("completedAt")
-           and start <= stamp(o["bodyEvidence"]["completedAt"]) < end}
+    ops = {}
+    for o in operations:
+        try:
+            if start <= stamp(o["bodyEvidence"]["completedAt"]) < end:
+                ops[o["operationId"]] = o
+        except (KeyError, TypeError, ValueError, AttributeError):
+            # The independent measurement counts malformed operation rows.
+            continue
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='life_decisions'").fetchone():
         return {"recorded": False}
     boots = set()
@@ -150,6 +176,12 @@ def crosscheck(db, start, operations):
                     decisions["mismatch"] += 1
                 else:
                     linked.add(k)
+            before = d.get("before") or {}
+            after = actual.get("after") or {}
+            for item in ("raw", "ingots", "worn", "bread", "torches"):
+                old, new = before.get(item), after.get(item)
+                if isinstance(old, int) and isinstance(new, int) and old != new:
+                    decisions[item + ("_up" if new > old else "_down")] += abs(new - old)
             kind = actual["result"]
             if kind in {"鉄を取得", "鉄を製錬", "鉄防具を製作", "鉄防具を装着", "新しい岩面", "生活維持",
                         "初回到達", "再訪・目標差分なし", "死亡・再照合", "目標差分なし", "未到達", "回収失敗", "採掘失敗", "消費・再照合"}:
@@ -175,5 +207,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     t = stamp(args.start)
     with sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        db.execute("BEGIN")
         rows = list(episodes(db, t, t + 14400000))
-        print(json.dumps(dict(measure(rows, t), audit=crosscheck(db, t, rows)), ensure_ascii=False))
+        audit = crosscheck(db, t, rows)
+        metrics = measure(rows, t)
+        now = int(datetime.now(timezone.utc).timestamp()*1000)
+        metrics.update(audit_window(t, now, metrics, audit))
+        print(json.dumps(dict(metrics, audit=audit), ensure_ascii=False))
