@@ -1,5 +1,5 @@
 import { cell, type Branch } from "./gallery.js";
-import { initial, detect } from "./outcomes.js";
+import { address, initial, detect } from "./outcomes.js";
 import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
@@ -263,12 +263,29 @@ export class Provisioner {
     reason: string;
   };
 
+  // A recipe can disappear from the local candidate set as a furnace or
+  // chest comes into view. Finish the last confirmed approach before
+  // ranking optional jobs again. Revalidate using the fresh observation.
+  private arrival:
+    | undefined
+    | {
+        dimension: string;
+        until: number;
+        item: string;
+        count: number;
+        held: number;
+        at: Point;
+      };
+  private failedTimber?: { dimension: string; until: number; at: Point };
   private timberTrip:
     | {
         home: Point;
         dimension: string;
         returning: boolean;
         limit: number;
+        until: number;
+        target: Point;
+        legs: number;
         spareUntil?: number;
         fuel?: { until: number; units: number };
       }
@@ -1826,6 +1843,28 @@ export class Provisioner {
     const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
     const take = (items: string[], n: number) =>
       n > 0 ? stores.fetch(c, items, n) : undefined;
+    const delivery = this.arrival;
+    if (
+      delivery &&
+      delivery.until > now &&
+      delivery.dimension === c.dimension &&
+      !local &&
+      !s.smelting &&
+      !s.replant &&
+      (c.stock[delivery.item] ?? 0) === delivery.held &&
+      !weakened &&
+      !s.locks.includes("open_window")
+    ) {
+      const transfer = take([delivery.item], delivery.count);
+      if (
+        transfer?.op?.kind === "open_window" &&
+        key(transfer.storage.position) === key(delivery.at) &&
+        eligible(transfer)
+      ) {
+        checks.add("収納", "到着した収納で材料の取り出しを再確認");
+        return choose(transfer, "調達の続き");
+      }
+    }
     const replant = s.replant;
     if (replant?.dimension === c.dimension) {
       const p = replant.position;
@@ -1990,6 +2029,9 @@ export class Provisioner {
           if (
             offLimits(p, zones) ||
             unsafe(p) ||
+            (this.failedTimber?.dimension === c.dimension &&
+              this.failedTimber.until > now &&
+              range(p, this.failedTimber.at) < 6) ||
             (spare && home && range(p, home) > 32) ||
             (!spare &&
               restock &&
@@ -2008,6 +2050,20 @@ export class Provisioner {
         [],
         (detail, blocked) => checks.add("原木", detail, blocked),
       );
+      const repeated = exp?.supply;
+      if (
+        step?.op?.kind === "move_to" &&
+        repeated &&
+        repeated.until > now &&
+        repeated.hold === address("timber", step.op.position)
+      ) {
+        checks.reject(
+          "原木",
+          "資材を得ずに往復した中継点を見送り",
+          repeated.until,
+        );
+        return;
+      }
       if (eligible(step)) timber = step;
       else {
         checks.reject("原木", "採取条件を通る木なし");
@@ -2018,6 +2074,44 @@ export class Provisioner {
     // A furnace can fall outside the 32-block observation radius en route.
     // Retain the purpose, never a permission to fell a particular tree.
     const tripFuel = this.timberTrip;
+    if (
+      tripFuel &&
+      !tripFuel.returning &&
+      !tripFuel.spareUntil &&
+      !tripFuel.fuel
+    ) {
+      const ready =
+        upkeep &&
+        !local &&
+        !s.replant &&
+        !s.smelting &&
+        !s.locks.includes("move_to") &&
+        !s.locks.includes("dig") &&
+        !c.rain &&
+        !weakened &&
+        c.food >= 16 &&
+        c.health >= 18 &&
+        now < tripFuel.until &&
+        tripFuel.legs < 14 &&
+        daylight(range(c.position, tripFuel.home));
+      if (ready && !wood.length) {
+        const pickup = drop(fallenLogs, true);
+        if (eligible(pickup)) return choose(pickup, "原木の回収");
+        const leg = tree();
+        if (leg) {
+          checks.add("原木", "安全な中継から採木を継続");
+          return choose(leg, "採取前の調達を継続");
+        }
+      }
+      if (!wood.length)
+        this.failedTimber = {
+          dimension: c.dimension,
+          until: now + 180000,
+          at: tripFuel.target,
+        };
+      tripFuel.returning = true;
+      checks.reject("原木", "往路の条件が変化したため採取を中断");
+    }
     if (tripFuel?.spareUntil && !tripFuel.returning) {
       const until = tripFuel.spareUntil;
       if (
@@ -3593,6 +3687,16 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    this.arrival =
+      ok && op.kind === "move_to" && "storage" in a && a.take
+        ? {
+            ...a.take,
+            at: a.storage.position,
+            held: before.stock[a.take.item] ?? 0,
+            dimension: before.dimension,
+            until: Date.now() + 15000,
+          }
+        : undefined;
     if (a.probe && op.kind === "dig") {
       ok = ok && ["air", "cave_air"].includes(w.block(op.position) ?? "");
       if (!a.branch) this.prospect.recordSample(ok);
@@ -3704,8 +3808,13 @@ export class Provisioner {
           home: base,
           dimension: before.dimension,
           limit: distance + 4,
+          target: a.timber,
+          until: Date.now() + 120000,
+          legs: 0,
           returning: false,
         };
+        this.timberTrip.legs++;
+        this.timberTrip.target = a.timber;
         if (a.spareUntil) this.timberTrip.spareUntil ??= a.spareUntil;
         if (a.kilnFuel)
           this.timberTrip.fuel ??= {

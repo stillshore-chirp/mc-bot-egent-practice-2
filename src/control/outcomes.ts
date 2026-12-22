@@ -29,6 +29,14 @@ export const experience = z.object({
   alarm: z.string(),
   switched: z.number(),
   until: z.number(),
+  supply: z
+    .object({
+      moves: z.array(z.string().max(160)).max(4),
+      last: z.number(),
+      hold: z.string().max(160),
+      until: z.number(),
+    })
+    .optional(),
   loop: z.array(z.string()).max(6),
   side: z
     .object({
@@ -188,6 +196,30 @@ export function record(
         ? "初回到達"
         : "再訪・目標差分なし"
       : assessed;
+  // Successful alternating approaches with no interaction between them
+  // are different from carrying goods on the same route. Scope any veto
+  // to the outbound waypoint: never gate shelter, storage access or escape.
+  if (
+    op === "move_to" &&
+    ok &&
+    a &&
+    a.health > 0 &&
+    /^(storage|timber|kiln)\//u.test(k)
+  ) {
+    const state = (e.supply ??= { moves: [], last: 0, hold: "", until: 0 });
+    if (start < state.last || start - state.last > 30000) state.moves = [];
+    state.last = now;
+    state.moves = [...state.moves, k].slice(-4);
+    const [one, two, three, four] = state.moves;
+    if (one && two && one === three && two === four && one !== two) {
+      const outbound = state.moves.find((t) => t.startsWith("timber/"));
+      if (outbound) {
+        state.hold = outbound;
+        state.until = now + 120000;
+        state.moves = [];
+      }
+    }
+  } else if (e.supply) e.supply.moves = [];
   const productive = result.startsWith("鉄");
   const moved = op === "move_to";
   if (productive) {

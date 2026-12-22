@@ -305,13 +305,15 @@ export class ControlRoom {
                       : "surface",
                   action.survey,
                 )
-              : "storage" in action
-                ? address("storage", action.storage.position)
-                : op?.kind === "dig"
-                  ? address(action.probe ? "probe" : "dig", op.position)
-                  : op?.kind === "collect_item"
-                    ? address("pickup", c.position)
-                    : "";
+              : op?.kind === "move_to" && (action.timber || "furnace" in action)
+                ? address(action.timber ? "timber" : "kiln", op.position)
+                : "storage" in action
+                  ? address("storage", action.storage.position)
+                  : op?.kind === "dig"
+                    ? address(action.probe ? "probe" : "dig", op.position)
+                    : op?.kind === "collect_item"
+                      ? address("pickup", c.position)
+                      : "";
         const id = operations.at(-1)?.id;
         if (id)
           record(

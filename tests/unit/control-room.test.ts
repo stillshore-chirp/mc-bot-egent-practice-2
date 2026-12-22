@@ -4676,3 +4676,106 @@ it.each(["arrive", "veto", "reserve", "exposure"])(
       });
   },
 );
+
+it.each(["continue", "blocked", "late"] as const)(
+  "rechecks the timber leg when the shovel recipe competes with charcoal (%s)",
+  async (condition) => {
+    const { world, store, agent, blocks } = setup();
+    store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));
+    const registry = minecraftData("1.21.11");
+    const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+    const trunk = { ...origin, x: 46 },
+      via = { ...origin, x: 13 };
+    const stock = {
+      bread: 4,
+      stone_axe: 1,
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      stick: 3,
+    };
+    let position = origin,
+      tick = 300,
+      blocked = false;
+    for (const [p, n] of [
+      [trunk, "birch_log"],
+      [{ ...trunk, y: 69 }, "dirt"],
+      [{ ...trunk, y: 71 }, "birch_leaves"],
+      [target, "chest"],
+      [{ ...origin, z: 2 }, "crafting_table"],
+    ] as const)
+      blocks.set(key(p), n);
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock, position, tick }),
+        recipe: survey.recipe.bind(survey),
+        baseChests: () => [target],
+        trees: () => [trunk],
+        safeApproach: (p) => !blocked || p.x < 20,
+        timberRoute: () => ({
+          target: trunk,
+          via: position.x === 0 ? via : { ...via, x: 26 },
+        }),
+      },
+      agent,
+    );
+    const next = () =>
+      room.provision(
+        { ...view, perception: { ...view.perception, blocks: [] } },
+        () => false,
+      );
+    async function perform(kind: string) {
+      const a = next();
+      expect(a?.op?.kind).toBe(kind);
+      if (!a) throw Error();
+      await room.supply(
+        a,
+        async (op) => {
+          if (op.kind === "move_to") position = { ...op.position };
+          return {
+            ...view,
+            window: {
+              id: 1,
+              type: "minecraft:generic_9x3",
+              slots: Array.from({ length: 63 }, (_, i) =>
+                i === 0 ? { name: "cobblestone", count: 1 } : null,
+              ),
+              inventoryStart: 27,
+              inventoryEnd: 63,
+            },
+          } as unknown as PlayerBodyObservation;
+        },
+        () => true,
+      );
+    }
+    await perform("open_window");
+    expect(next()?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 13.5 },
+    });
+    await perform("move_to");
+    blocked = condition === "blocked";
+    if (condition === "blocked") {
+      await perform("move_to");
+      expect(position.x).toBeLessThan(4);
+      blocked = false;
+      expect(next()).toMatchObject({
+        op: { kind: "open_window" },
+        take: { item: "cobblestone", count: 1 },
+      });
+      return;
+    }
+    if (condition === "late") tick = 11300;
+    if (condition === "continue")
+      expect(next()?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: 26.5 },
+      });
+    else
+      expect(next()?.op).not.toMatchObject({
+        kind: "move_to",
+        position: { x: 26.5 },
+      });
+  },
+);

@@ -286,3 +286,37 @@ it("rechecks the last approach after reconnect and refuses a newly flooded cross
   flooded = true;
   expect(rememberedEntry(w, home, home, () => false, saved)).toBeUndefined();
 });
+
+it("interrupts repeated supply shuttles but not productive deliveries, gaps or missed arrivals", () => {
+  for (const mode of ["shuttle", "delivery", "gap", "failed"]) {
+    const e = initial("overworld", 0);
+    for (let i = 0; i < 4; i++) {
+      const time = i * (mode === "gap" ? 40000 : 5000);
+      record(
+        e,
+        String(i),
+        i % 2 ? "storage/2/70/0" : "timber/13/70/0",
+        "move_to",
+        b,
+        b,
+        mode !== "failed" || i !== 2,
+        time,
+        time + 1000,
+      );
+      if (mode === "delivery" && i === 1)
+        record(
+          e,
+          "extra",
+          "storage/2/70/0",
+          "open_window",
+          b,
+          b,
+          true,
+          time + 1100,
+          time + 1300,
+        );
+    }
+    expect(e.supply?.hold === "timber/13/70/0").toBe(mode === "shuttle");
+    expect(experience.parse(e)).toEqual(e);
+  }
+});
