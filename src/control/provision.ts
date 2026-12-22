@@ -9,6 +9,7 @@ import {
 import {
   account,
   observeUse,
+  remoteSurvey,
   prepare,
   remaining,
   supplies,
@@ -111,6 +112,13 @@ const categories = [
   tool("hoe"),
 ];
 
+function availableStock(s: RoomState, c: Context, w: World) {
+  const free = { ...c.stock };
+  for (const job of allocate(s, c, w))
+    for (const [item, n] of Object.entries(job.reserved))
+      free[item] = Math.max(0, (free[item] ?? 0) - n);
+  return free;
+}
 interface Rest extends Step {
   bed: Point;
   exitStep?: boolean;
@@ -376,15 +384,32 @@ export class Provisioner {
       selectedCovered: false,
       arrival: null,
     };
+    const surveyStep = (a: Action): a is Walk & Action =>
+      "survey" in a && "returning" in a;
     const confirmedCover = (a: Action) =>
       "survey" in a && accepted.has(a.survey);
-    const result = w.observeApproaches
+    let result = w.observeApproaches
       ? w.observeApproaches((target, reason) => {
           if (reason !== "clear") counts[reason]++;
           if (reason === "covered") accepted.add(target);
           else accepted.delete(target);
         }, evaluate)
       : evaluate();
+    if (result && surveyStep(result) && remoteSurvey(s, c, result)) {
+      const kit = supplies(availableStock(s, c, w), true);
+      if (!kit.ready) {
+        checks.reject(
+          "探索",
+          "遠征の前に補充 ・ 食料 " +
+            String(Math.floor(kit.meals)) +
+            "/8 ・ 松明 " +
+            String(kit.light) +
+            "/24",
+        );
+        if (stage === "selection") s.provisionUntil = now + 1800000;
+        result = undefined;
+      }
+    }
     if (result && result.op?.kind === "move_to" && confirmedCover(result)) {
       counts.selectedCovered = true;
       if (stage === "selection") {
@@ -1349,10 +1374,7 @@ export class Provisioner {
       }
     }
     const needs = shortages(c, v).filter((n) => !weakened || n.items === food);
-    const free = { ...c.stock };
-    for (const job of allocate(s, c, w))
-      for (const [item, n] of Object.entries(job.reserved))
-        free[item] = Math.max(0, (free[item] ?? 0) - n);
+    const free = availableStock(s, c, w);
     const growing = s.jobs.filter(
       (j) =>
         j.dimension === c.dimension &&
@@ -1422,12 +1444,12 @@ export class Provisioner {
         checks.add("照明", "地下では退路の予備を維持し、木炭の補充は帰宅後");
       }
     }
-    const kit = supplies(free, !!s.expedition?.frequent);
+    const large = !!s.expedition?.frequent || (s.provisionUntil ?? 0) > now;
+    const kit = supplies(free, large);
     const atBase =
       !!distantBase && !underground && range(c.position, distantBase) < 32;
     const planning =
       upkeep && atBase && !weakened && !c.rain && !this.timberTrip;
-    const large = !!s.expedition?.frequent;
     const needsBatch = remaining(s);
     const order = s.expedition;
     if (order && needsBatch) {
@@ -3816,6 +3838,12 @@ export class Provisioner {
       !a.op ||
       !allowed(a.op, s, w.context().dimension) ||
       s.mode !== "auto"
+    )
+      return;
+    if (
+      "survey" in a &&
+      remoteSurvey(s, w.context(), a) &&
+      !supplies(availableStock(s, w.context(), w), true).ready
     )
       return;
     if (a.alternativeDimension) {

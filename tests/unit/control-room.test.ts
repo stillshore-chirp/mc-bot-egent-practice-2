@@ -4630,6 +4630,11 @@ it.each(["arrive", "veto", "reserve", "exposure"])(
     );
     const room = new ControlRoom(store, w, agent);
     const next = () => room.provision(v, () => false);
+    // Keep the original low stock and check the first descent is denied.
+    expect(next()).toBeUndefined();
+    expect(c.position.y).toBe(70);
+    c.stock.torch = 24;
+    c.stock.bread = 8;
     for (let i = 0; i < 2; i++) {
       const step = next();
       if (!step || step.op?.kind !== "move_to") throw Error("approach");

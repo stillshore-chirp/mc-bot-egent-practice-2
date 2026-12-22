@@ -5,6 +5,7 @@ import {
   prepare,
   remaining,
   supplies,
+  remoteSurvey,
 } from "../../src/control/expedition.js";
 import { roomSchema } from "../../src/control/model.js";
 import type { Context } from "../../src/control/planning.js";
@@ -99,4 +100,29 @@ it("records only the isolated change before the next operation", async () => {
       () => false,
     ),
   ).toBeUndefined();
+});
+
+it("requires provisions before the first deep or distant survey, never for an exit", () => {
+  const home = { x: 0, y: 64, z: 0 };
+  const s = roomSchema.parse({ landmarks: { home } });
+  const c = { ...live(32), position: home };
+  const step = { survey: { ...home, x: 10 }, returning: false };
+  expect(remoteSurvey(s, c, step)).toBe(false);
+  expect(remoteSurvey(s, c, { ...step, stairStart: true })).toBe(true);
+  expect(remoteSurvey(s, c, { ...step, survey: { ...home, x: 48 } })).toBe(
+    true,
+  );
+  expect(remoteSurvey(s, c, { ...step, survey: { ...home, y: 56 } })).toBe(
+    true,
+  );
+  expect(
+    remoteSurvey(s, c, { ...step, returning: true, stairStart: true }),
+  ).toBe(false);
+  expect(
+    remoteSurvey(
+      s,
+      { ...c, position: { ...home, y: 50 } },
+      { ...step, stairStart: true },
+    ),
+  ).toBe(false);
 });

@@ -232,6 +232,7 @@ export const roomSchema = z.strictObject({
     })
     .optional(),
   expedition: expedition.optional(),
+  provisionUntil: z.number().optional(),
   experience: experience.optional(),
   extraChests: z
     .array(

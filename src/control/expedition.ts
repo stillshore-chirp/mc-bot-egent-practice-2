@@ -115,3 +115,25 @@ export async function observeUse(
     if (i < 10) await wait();
   }
 }
+
+// A descent can be risky on the very first trip, before the site has
+// enough visits to justify a permanent logistics route.
+export function remoteSurvey(
+  s: RoomState,
+  c: Context,
+  step: {
+    survey: Context["position"];
+    returning: boolean;
+    stairStart?: true;
+    stairSteps?: number;
+  },
+) {
+  const home = s.landmarks?.home ?? s.landmarks?.bed;
+  if (!home || step.returning || home.y - c.position.y >= 8) return false;
+  return (
+    !!step.stairStart ||
+    !!step.stairSteps ||
+    home.y - step.survey.y >= 8 ||
+    Math.hypot(step.survey.x - home.x, step.survey.z - home.z) >= 48
+  );
+}
