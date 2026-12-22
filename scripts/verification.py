@@ -45,7 +45,23 @@ def key(args):
     return h.hexdigest()
 
 
+def prepare_evidence():
+    """Do not start evidence-dependent tests while a Paper proof is missing."""
+    base = os.environ.get("BEHAVIOR_BASE")
+    verify = ["node", "--import", "tsx", "scripts/behavior-gate.ts", "verify"]
+    if subprocess.run(verify + ([base] if base else []), capture_output=True).returncode == 0:
+        return 0
+    if not os.environ.get("COMPANION_SMOKE_SERVER_JAR"):
+        print("Paper evidence pending. Configure the isolated server and run npm run behavior.")
+        return 1
+    return subprocess.call([sys.executable, "scripts/behavior_workflow.py"] +
+                           (["--base", base] if base else []))
+
+
 def run(args):
+    if "--acceptance" in args and not os.environ.get("CI"):
+        if prepare_evidence():
+            return 1
     with exclusive("tests"):
         path = CACHE / "tests.json"
         if os.environ.get("CI") or args:

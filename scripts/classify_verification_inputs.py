@@ -23,6 +23,8 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
 WORKFLOW_PATTERNS = (
     ".github/workflows/**",
     "scripts/classify_verification_inputs.py",
+    "scripts/selected-tests.ts",
+    "scripts/verification.py",
     "tests/governance/test_verification_inputs.py",
     "tests/governance/test_workflow_contract.py",
 )
@@ -47,7 +49,6 @@ GOVERNANCE_PATTERNS = (
     "scripts/behavior_history.py",
     "scripts/behavior_summary.py",
     "scripts/behavior_ci.py",
-    "scripts/verification.py",
     "scripts/behavior_workflow.py",
     "scripts/movement_monitor.py",
     "scripts/repair_monitor.py",

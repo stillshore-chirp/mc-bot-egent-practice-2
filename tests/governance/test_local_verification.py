@@ -16,7 +16,11 @@ def test_cache_identity_age_failure_and_gate(tmp_path, monkeypatch):
         assert verification.run([]) == 0
         assert verification.run([]) == 0
         assert call.call_count == 1
-        assert verification.run(["--acceptance"]) == 0
+        with patch.object(verification, "prepare_evidence", return_value=1):
+            assert verification.run(["--acceptance"]) == 1
+            assert call.call_count == 1
+        with patch.object(verification, "prepare_evidence", return_value=0):
+            assert verification.run(["--acceptance"]) == 0
         monkeypatch.setenv("CI", "true")
         assert verification.run([]) == 0
         monkeypatch.delenv("CI")
