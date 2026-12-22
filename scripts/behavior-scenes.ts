@@ -84,9 +84,10 @@ export function componentHashes() {
 }
 export function choose(
   files: string[],
-  before: ReturnType<typeof componentHashes>,
+  before: ReturnType<typeof componentHashes> & { environment?: string },
   now: ReturnType<typeof componentHashes>,
   force = false,
+  environment?: string,
 ) {
   const full = (reason: string) => ({
     required: ["full"],
@@ -94,6 +95,8 @@ export function choose(
     excluded: [] as string[],
   });
   if (force) return full("integration or periodic");
+  if (environment !== undefined && environment !== before.environment)
+    return full("continuous run environment changed");
   if (before.core !== now.core)
     return full("shared input or dependency changed");
   if (
@@ -127,7 +130,7 @@ export function git(...args: string[]) {
     stdio: ["ignore", "pipe", "pipe"],
   }).trimEnd();
 }
-export function plan(base: string, force = false) {
+export function plan(base: string, force = false, environment?: string) {
   if (!/^[0-9a-f]{40}$/u.test(base) || /^0+$/u.test(base))
     throw Error("Missing base");
   if (git("merge-base", base, "HEAD") !== base) throw Error("Invalid base");
@@ -145,6 +148,7 @@ export function plan(base: string, force = false) {
       prev.meta,
       componentHashes(),
       force || expired,
+      environment,
     ),
     prev,
   };

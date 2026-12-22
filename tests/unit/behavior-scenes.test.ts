@@ -179,3 +179,16 @@ it("keeps the real competing scenes and escalates shared setup", () => {
     expect(choose([], before, after, true).required).toEqual(["full"]);
   }
 });
+
+it("requires a new continuous run when the local Paper configuration changes", () => {
+  const before = { ...keys, environment: "previous" };
+  const after = { ...keys, byScene: { ...keys.byScene, storage: "new" } };
+  const files = ["src/control/storehouse.ts"];
+  expect(choose(files, before, after, false, "previous").required).toEqual([
+    "storage",
+  ]);
+  expect(choose(files, before, after, false, "changed").required).toEqual([
+    "full",
+  ]);
+  expect(choose([], before, keys, false, "changed").required).toEqual(["full"]);
+});

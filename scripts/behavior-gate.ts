@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { environmentKey } from "./behavior-inputs.js";
 import { git, plan, verifyRequired } from "./behavior-scenes.js";
 import { proof, reportPath } from "./behavior-proof.js";
 
@@ -7,6 +8,8 @@ try {
   if (mode === "plan") {
     const { required, excluded, reason } = plan(
       base || git("merge-base", "origin/main", "HEAD"),
+      false,
+      process.env.COMPANION_SMOKE_SERVER_JAR ? environmentKey() : undefined,
     );
     console.log(JSON.stringify({ required, excluded, reason }));
   } else if (mode === "verify" || mode === "integration" || mode === "weekly") {
