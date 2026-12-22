@@ -71,3 +71,70 @@ def test_submission_never_starts_paper_or_reuses_cached_tests(tmp_path, monkeypa
         gate = ["node", "--import", "tsx", "scripts/behavior-gate.ts", "submission", "a" * 40]
         assert [c.args[0] for c in call.call_args_list] == [
             gate, gate, verification.NODE, gate, verification.NODE]
+
+
+def test_explanation_can_change_but_execution_identity_cannot():
+    plan = dict(reason="full or missing diff", tests=["one", "two"], full=True)
+    digest = verification.plan_bytes(plan)
+    assert verification.plan_bytes({**plan, "reason": "unknown"}) == digest
+    for delta in (dict(tests=["two","one"]), dict(tests=["one"]), dict(full=False),
+                  dict(inputs=["other"]), dict(extra=True)):
+        assert verification.plan_bytes({**plan, **delta}) != digest
+
+
+def test_waiter_rechecks_locked_result_and_retries_failure(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    monkeypatch.setattr(verification, "CACHE", tmp_path)
+    monkeypatch.delenv("CI", raising=False)
+    entered, contended = threading.Event(), threading.Event()
+    lock = verification.fcntl.flock
+
+    def acquire(stream, flags):
+        try:
+            lock(stream, flags)
+        except BlockingIOError:
+            contended.set()
+            raise
+
+    def finish(_):
+        entered.set()
+        assert contended.wait(5)
+        return 0
+
+    first, waiter = {}, {}
+    with patch.object(verification, "key", return_value="same"), \
+            patch.object(verification.fcntl, "flock", side_effect=acquire), \
+            patch.object(verification.subprocess, "call", side_effect=finish) as call, \
+            ThreadPoolExecutor(max_workers=2) as pool:
+        result = pool.submit(verification.run, [], first)
+        assert entered.wait(5)
+        other = pool.submit(verification.run, [], waiter)
+        assert result.result(timeout=10) == other.result(timeout=10) == 0
+        assert call.call_count == 1 and first["executed"] == 1
+        assert waiter["waited"] == waiter["reused"] == 1
+        assert not waiter["executed"]
+        call.side_effect = [1, 0]
+        assert verification.run(["--all"]) == 1
+        retry = {}
+        assert verification.run([], retry) == 0
+        assert retry["cache"] == "retry" and retry["executed"] == 1
+
+
+def test_interruption_is_not_a_pass_on_resume(tmp_path, monkeypatch):
+    from scripts import evaluation_state
+
+    monkeypatch.setattr(verification, "CACHE", tmp_path)
+    monkeypatch.setattr(evaluation_state, "CACHE", tmp_path / "tests.json")
+    monkeypatch.delenv("CI", raising=False)
+    with patch.object(verification, "key", return_value="same"), \
+            patch.object(verification.subprocess, "call", side_effect=[0, KeyboardInterrupt, 0]):
+        assert verification.run([]) == 0
+        with pytest.raises(KeyboardInterrupt):
+            verification.run(["--all"])
+        assert evaluation_state.test_status(verification.time.time(), False)["state"] == "incomplete"
+        metrics = {}
+        assert verification.run([], metrics) == 0
+        assert metrics["cache"] == "retry" and metrics["executed"] == 1
+        assert not (tmp_path / "tests.pending").exists()
