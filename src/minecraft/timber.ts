@@ -75,7 +75,11 @@ class TrunkGoal extends pathfinder.goals.GoalNear {
   }
 }
 
-export type TimberReport = (detail: string, blocked: boolean) => void;
+export type TimberReport = (
+  detail: string,
+  blocked: boolean,
+  bank?: Point,
+) => void;
 export interface TimberRoute {
   target: Point;
   via?: Point;
@@ -135,7 +139,7 @@ export function timberRoute(
     planner.movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid;
   const leg = path.slice(0, 14);
   const first = leg.findIndex(wet);
-  const note = (reason: string, blocked = false, alt?: number) =>
+  const note = (reason: string, blocked = false, alt?: number, bank?: Point) =>
     report?.(
       "候補" +
         String(options.length) +
@@ -155,6 +159,7 @@ export function timberRoute(
         " ・ " +
         reason,
       blocked,
+      ...(bank ? [bank] : []),
     );
   const crossing = first >= 0 ? shortCrossing(bot, path, first) : undefined;
   if (status !== "success" || first >= 0) {
@@ -183,7 +188,7 @@ export function timberRoute(
       note("対岸確認");
       return { target, ...crossing, precise: true };
     }
-    note("渡水先未確認", true);
+    note("渡水先未確認", true, undefined, leg[first]);
     return;
   }
   if (status === "success" && hit && path.length <= 14) {

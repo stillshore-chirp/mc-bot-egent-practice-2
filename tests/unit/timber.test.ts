@@ -268,7 +268,13 @@ it.each(["partial", "success", "timeout"] as const)(
         };
       });
     try {
-      expect(timberRoute(bot, [near])).toBeUndefined();
+      const report = vi.fn();
+      expect(timberRoute(bot, [near], undefined, report)).toBeUndefined();
+      expect(report).toHaveBeenCalledWith(
+        expect.stringContaining("渡水先未確認"),
+        true,
+        expect.objectContaining({ y: 63 }),
+      );
       expect(timberRoute(bot, [near, dry])?.target).toEqual(dry);
     } finally {
       mock.mockRestore();

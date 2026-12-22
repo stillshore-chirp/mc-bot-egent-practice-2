@@ -15,7 +15,13 @@ import {
   supplies,
 } from "./expedition.js";
 import { cell, retrace, type Branch } from "./gallery.js";
-import { address, initial, detect } from "./outcomes.js";
+import {
+  address,
+  initial,
+  detect,
+  rememberBank,
+  beyondBank,
+} from "./outcomes.js";
 import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
@@ -373,7 +379,17 @@ export class Provisioner {
     if (c.dimension !== e.dimension) s.experience = initial(c.dimension, now);
     if (stage === "selection") prepare(s, c, now);
     const evaluate = (): Action | undefined =>
-      this.evaluate(s, w, c, v, stores, unsafe, checks, now);
+      this.evaluate(
+        s,
+        w,
+        c,
+        v,
+        stores,
+        unsafe,
+        checks,
+        now,
+        stage === "selection",
+      );
     // Count checks, not enemies. A different candidate may be rejected
     // after a covered approach was accepted. Match the exact survey point.
     const accepted = new WeakSet<Point>();
@@ -511,6 +527,7 @@ export class Provisioner {
     unsafe: Unsafe,
     checks: DecisionChecks,
     now: number,
+    commit: boolean,
   ): Action | undefined {
     const pause = (reason: string, delay = 5000) => {
       const needs: string[] = [];
@@ -1321,10 +1338,10 @@ export class Provisioner {
         (trip.returning && range(c.position, trip.home) <= 12))
     )
       this.timberTrip = undefined;
-    if (this.timberTrip?.returning && !s.locks.includes("move_to")) {
+    const timberReturn = (home: Point) => {
       const pickup = drop(fallenLogs, true);
       if (eligible(pickup)) return choose(pickup, "原木の回収");
-      const home = this.timberTrip.home;
+
       const reject = (p: Point) => unsafe(p) || offLimits(p, zones);
       const leg =
         range(c.position, home) <= 24 &&
@@ -1352,7 +1369,9 @@ export class Provisioner {
       // homeward hop is obstructed. Rest and survival retain precedence.
       checks.reject("帰路", "伐採後の安全な帰路を再確認・炉への移動を保留");
       return pause("資材を持ち帰れる経路を再確認");
-    }
+    };
+    if (this.timberTrip?.returning && !s.locks.includes("move_to"))
+      return timberReturn(this.timberTrip.home);
     const batch = s.smelting;
     if (
       batch?.dimension === c.dimension &&
@@ -2307,11 +2326,21 @@ export class Provisioner {
         ? (s.landmarks?.home ?? s.landmarks?.bed)
         : undefined;
       const phase = "生活用の原木を採取";
+      let skipped = 0;
       const step = timberStep(
         w,
         c,
         phase,
         (p, name) => {
+          if (
+            exp &&
+            home &&
+            range(p, c.position) > 5 &&
+            beyondBank(exp, home, p, now, (q) => w.block(q))
+          ) {
+            skipped++;
+            return false;
+          }
           if (
             offLimits(p, zones) ||
             unsafe(p) ||
@@ -2334,8 +2363,16 @@ export class Provisioner {
         },
         home,
         [],
-        (detail, blocked) => checks.add("原木", detail, blocked),
+        (detail, blocked, bank) => {
+          checks.add("原木", detail, blocked);
+          if (bank && exp && commit) rememberBank(exp, bank, now);
+        },
       );
+      if (skipped)
+        checks.add(
+          "原木",
+          "対岸未確認の経路を一時回避 ・ " + String(skipped) + " 本",
+        );
       const repeated = exp?.supply;
       if (
         step?.op?.kind === "move_to" &&
@@ -2397,6 +2434,8 @@ export class Provisioner {
         };
       tripFuel.returning = true;
       checks.reject("原木", "往路の条件が変化したため採取を中断");
+      if (range(c.position, tripFuel.home) > 12)
+        return timberReturn(tripFuel.home);
     }
     if (tripFuel?.spareUntil && !tripFuel.returning) {
       const until = tripFuel.spareUntil;

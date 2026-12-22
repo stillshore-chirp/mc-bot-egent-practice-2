@@ -10,6 +10,8 @@ import {
   assess,
   record,
   detect,
+  rememberBank,
+  beyondBank,
 } from "../../src/control/outcomes.js";
 import { retrace, segment } from "../../src/control/gallery.js";
 import type { Context, World } from "../../src/control/planning.js";
@@ -475,4 +477,20 @@ it("rechecks the entire mined corridor after reconnect and separates the landing
   w.safeApproach = () => true;
   saved.depart = 30;
   expect(check()).toBeUndefined();
+});
+
+it("temporarily avoids alternate trunks beyond failed banks without rejecting near-side logs or bridges", () => {
+  const e = initial("overworld", 1);
+  const p = (x: number, z = 0) => ({ x, y: 64, z });
+  rememberBank(e, p(38), 1);
+  rememberBank(e, p(-38), 2);
+  const next = experience.parse(e);
+  const blocked = (x: number, z = 0, name = "water", at = 50) =>
+    beyondBank(next, p(0), p(x, z), at, () => name);
+  expect(blocked(85, 12)).toBe(true);
+  expect(blocked(-60)).toBe(true);
+  expect(blocked(28)).toBe(false);
+  expect(blocked(70, 31)).toBe(false);
+  expect(blocked(70, 5, "oak_planks")).toBe(false);
+  expect(blocked(70, 5, "water", 300002)).toBe(false);
 });

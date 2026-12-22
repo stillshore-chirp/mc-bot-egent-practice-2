@@ -29,6 +29,17 @@ export const experience = z.object({
   alarm: z.string(),
   switched: z.number(),
   until: z.number(),
+  banks: z
+    .array(
+      z.object({
+        x: z.number(),
+        y: z.number(),
+        z: z.number(),
+        until: z.number(),
+      }),
+    )
+    .max(6)
+    .optional(),
   supply: z
     .object({
       moves: z.array(z.string().max(160)).max(4),
@@ -369,4 +380,40 @@ export function detect(
     e.method = "照明路から水平掘進";
   }
   return e.alarm;
+}
+
+// A failed crossing is a temporary route cost, not evidence about a tree.
+// Only discourage the outward fan behind the water, keeping nearby trees
+// and other banks available. Drop it as soon as a dry crossing is observed.
+export function rememberBank(e: Experience, p: Point, now: number) {
+  const others = (e.banks ?? []).filter(
+    (b) => b.until > now && Math.hypot(p.x - b.x, p.z - b.z) > 5,
+  );
+  e.banks = [
+    ...others.slice(-5),
+    { x: p.x, y: p.y, z: p.z, until: now + 300000 },
+  ];
+}
+export function beyondBank(
+  e: Experience,
+  home: Point,
+  target: Point,
+  now: number,
+  block: (p: Point) => string | null | undefined,
+) {
+  return (
+    e.banks?.some((b) => {
+      if (b.until <= now) return false;
+      const dx = b.x - home.x,
+        dz = b.z - home.z,
+        len = Math.hypot(dx, dz);
+      if (len < 3) return false;
+      const x = target.x - b.x,
+        z = target.z - b.z;
+      if ((x * dx + z * dz) / len < -1 || Math.abs(x * dz - z * dx) / len > 18)
+        return false;
+      const name = block(b);
+      return name == null || name === "water" || name === "bubble_column";
+    }) ?? false
+  );
 }
