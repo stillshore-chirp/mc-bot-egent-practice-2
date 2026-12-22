@@ -3,13 +3,18 @@ import { readFileSync, readdirSync } from "node:fs";
 import { z } from "zod";
 
 export const reportPath = "tests/e2e/behavior-result.json";
-import { intact, metadata, sandBoundary } from "./behavior-inputs.js";
+import { intact, metadata, project } from "./behavior-inputs.js";
 export function fingerprint(scope = "full") {
   const hash = createHash("sha256");
   const files = [
     "package-lock.json",
     "package.json",
     "tsconfig.json",
+    ".npmrc",
+    ".nvmrc",
+    "scripts/behavior-reuse.ts",
+    "scripts/behavior_workflow.py",
+    "scripts/behavior_ci.py",
     "scripts/behavior-proof.ts",
     "scripts/behavior-inputs.ts",
     "scripts/behavior-scenes.ts",
@@ -17,27 +22,22 @@ export function fingerprint(scope = "full") {
     "scripts/run-behavior.ts",
     "scripts/patch-mineflayer-respawn-position-delay.ts",
   ];
-  for (const dir of ["src", "tests/e2e"]) {
+  for (const dir of ["src", "tests/e2e", "config"]) {
     for (const file of readdirSync(dir, {
       recursive: true,
       encoding: "utf8",
     })) {
       const name = dir + "/" + file.replaceAll("\\", "/");
-      if (!name.startsWith("src/dashboard/") && /\.[cm]?[jt]s$/u.test(name))
+      if (
+        !name.startsWith("src/dashboard/") &&
+        /\.(?:[cm]?[jt]s|json|yaml|yml|toml)$/u.test(name) &&
+        !/^tests\/e2e\/behavior-[a-z]+\.json$/u.test(name)
+      )
         files.push(name);
     }
   }
   for (const file of files.sort()) {
-    if (
-      scope !== "full" &&
-      scope !== "timber" &&
-      file === "tests/e2e/timber-trial.ts"
-    )
-      continue;
-    const data =
-      scope !== "full" && scope !== "kiln" && file === "src/control/yard.ts"
-        ? Buffer.from(sandBoundary(readFileSync(file, "utf8")))
-        : readFileSync(file);
+    const data = Buffer.from(project(file, readFileSync(file, "utf8"), scope));
     hash.update(JSON.stringify([file, data.length])).update(data);
   }
   return hash.digest("hex");

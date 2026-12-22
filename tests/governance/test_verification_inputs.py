@@ -277,3 +277,15 @@ def test_monitor_selects_its_python_checks(monitor) -> None:
     result = MODULE.classify_paths([f"scripts/{monitor}_monitor.py"])
     assert result["classification_ok"] and result["governance"]
     assert not result["product"]
+
+
+def test_product_subsets_expand_for_unknown_changes_and_new_tests():
+    for path in ["tests/unit/future.test.ts", "tests/integration/future.test.ts"]:
+        selected = MODULE.classify_paths([path])
+        assert selected["product"] and selected["code"] and not selected["distribution"]
+    assert MODULE.classify_paths(["tests/future/new.test.ts"])["product"]
+    for path in ["src/future/model.ts", "package-lock.json", "unclassified"]:
+        selected = MODULE.classify_paths(["tests/unit/example.test.ts", path])
+        assert selected["code"] and selected["distribution"]
+    docs = MODULE.classify_paths(["README.md"])
+    assert docs["product"] and not docs["code"] and not docs["distribution"]

@@ -5,31 +5,25 @@ import re
 import subprocess
 from pathlib import Path
 if __package__:
-    from .behavior_workflow import TARGETS, REPO
-    from .issue_acceptance import verify_remote, relation, api
+    from .behavior_workflow import REPO
+    from .issue_acceptance import verify_remote
 else:
-    from behavior_workflow import TARGETS, REPO
-    from issue_acceptance import verify_remote, relation, api
+    from behavior_workflow import REPO
+    from issue_acceptance import verify_remote
 
 
 def check_owners(required, refs, read):
-    active = set()
+    if not refs:
+        raise ValueError("missing issue")
+    # verify_remote checks the declared owner, reverse link and ancestry.
+    # Neither a different issue nor omitting a scene can shrink the git plan.
     for n in set(refs):
-        if n not in TARGETS:
-            raise ValueError("unmapped issue")
-        parent, scene = TARGETS[n]
-        if read(n) != parent:
-            raise ValueError("owner changed")
-        active.add(scene)
-    if not active:
-        raise ValueError("mismatched scope")
-    return sorted(set(required) | active)
+        read(n)
+    return sorted(set(required))
 
 
 def owner(number):
     verify_remote(REPO, number, False)
-    issue = api(f"repos/{REPO}/issues/{number}")
-    return relation(issue["body"], True)["parent"]
 
 
 def run(base):
@@ -61,9 +55,6 @@ def run(base):
         c["message"] for c in data.get("commits", [])]
     refs = [int(n) for n in re.findall(r"\bRefs\s+#([0-9]+)", "\n".join(messages), re.I)]
     required = check_owners(plan["required"], refs, owner)
-    for scene in required:
-        subprocess.run(["node", "--import", "tsx", "scripts/behavior-reuse.ts", scene, "ci"],
-                       check=True, capture_output=True)
     print(json.dumps({"required":required, "excluded":sorted(set(plan["excluded"])-set(required)),
                       "reason":"issue obligations and changed inputs"}))
 

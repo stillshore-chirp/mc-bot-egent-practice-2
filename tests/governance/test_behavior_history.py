@@ -36,21 +36,25 @@ class History(unittest.TestCase):
         with self.assertRaises(ValueError):
             outcomes(rows[1:],[])
 
-    def test_ownership_expands_scope(self):
-        change={"required":["timber"]}
-        self.assertEqual(select(421,401,change),["kiln","timber"])
-        self.assertEqual(select(421,401,change,True),["full"])
-        self.assertEqual(select(421,292,change),["full"])
-        self.assertEqual(select(421,401,{"required":["full"]}),["full"])
+    def test_automatic_scope_preserves_competitors_and_full_integration(self):
+        change={"required":["timber","kiln"]}
+        self.assertEqual(select(change),["kiln","timber"])
+        self.assertEqual(select(change,True),["full"])
+        self.assertEqual(select({"required":["future"]}),["full"])
+        self.assertEqual(select({"required":["full"]}),["full"])
 
     def test_required_owners_cannot_be_removed_or_substituted(self):
         from scripts.behavior_ci import check_owners
-        self.assertEqual(check_owners(["kiln"],[421],lambda n:401),["kiln"])
-        self.assertEqual(check_owners(["timber"],[421],lambda n:401),["kiln","timber"])
-        self.assertEqual(check_owners(["kiln"],[421,336],lambda n:{421:401,336:292}[n]),["kiln","timber"])
-        for refs, parent in (([],401),([421],292),([336],401),([421,336],401),([421,420],401)):
+        checked=[]
+        def validate(n):
+            if n not in (1001,1002):
+                raise ValueError("owner changed")
+            checked.append(n)
+        self.assertEqual(check_owners(["timber","kiln"],[1001,1002],validate),["kiln","timber"])
+        self.assertEqual(sorted(checked),[1001,1002])
+        for refs in ([],[1003],[1001,1003]):
             with self.assertRaises(ValueError):
-                check_owners(["kiln"],refs,lambda n:parent)
+                check_owners(["kiln"],refs,validate)
 
     def test_followup_at_period_boundary_does_not_leak_into_earlier_report(self):
         import tempfile

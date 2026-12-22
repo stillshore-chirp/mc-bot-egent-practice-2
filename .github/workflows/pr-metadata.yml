@@ -1,0 +1,28 @@
+name: PR metadata
+on:
+  pull_request:
+    types: [edited]
+    branches: [main]
+permissions:
+  contents: read
+  issues: read
+jobs:
+  description:
+    if: ${{ !github.event.changes.base }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: description-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate title, references and automatic closure policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/issue_acceptance.py
+  retarget:
+    if: github.event.changes.base
+    uses: ./.github/workflows/ci.yml

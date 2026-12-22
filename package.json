@@ -5,7 +5,7 @@
   "description": "A persistent Japanese-speaking Minecraft AI companion",
   "type": "module",
   "engines": {
-    "node": "^22.24.0 || ^24.24.0 || ^26.15.0"
+    "node": "^24.24.0"
   },
   "scripts": {
     "build": "npm run build:server",
@@ -15,18 +15,19 @@
     "start": "node dist/index.js",
     "postinstall": "tsx scripts/patch-mineflayer-respawn-position-delay.ts",
     "preflight:local": "tsx scripts/local-play-preflight.ts",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
+    "lint": "eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format:check": "prettier --check . --cache --cache-strategy content",
     "bench:companion": "node --import tsx scripts/benchmark-companion.ts",
-    "test": "vitest run",
+    "test": "python3 scripts/verification.py",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
+    "behavior": "python3 scripts/behavior_workflow.py",
     "behavior:plan": "tsx scripts/behavior-gate.ts plan",
     "behavior:verify": "tsx scripts/behavior-gate.ts verify",
-    "behavior:scene": "tsx scripts/run-behavior.ts",
-    "test:behavior": "tsx scripts/run-behavior.ts && npm test",
+    "behavior:scene": "python3 scripts/behavior_workflow.py --scene",
+    "test:behavior": "python3 scripts/behavior_workflow.py --integration && npm run test:all",
     "test:e2e": "tsx tests/e2e/companion-smoke.ts",
     "audit:high": "npm audit --audit-level=high",
     "audit:moderate": "npm audit --audit-level=moderate",
@@ -41,7 +42,10 @@
     "eval:summary": "node --import tsx scripts/evaluation.ts summary",
     "eval:export": "node --import tsx scripts/evaluation.ts export",
     "eval:reports": "node --import tsx scripts/evaluation-reports.ts",
-    "eval:reports:check": "node --import tsx scripts/evaluation-reports.ts --check"
+    "eval:reports:check": "node --import tsx scripts/evaluation-reports.ts --check",
+    "test:all": "python3 scripts/verification.py --all --acceptance",
+    "test:plan": "tsx scripts/selected-tests.ts --plan",
+    "verify": "python3 scripts/verification.py --acceptance"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

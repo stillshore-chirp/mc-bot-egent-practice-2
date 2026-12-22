@@ -10,12 +10,12 @@ import {
 
 describe("Node.js runtime support", () => {
   it.each([
-    ["22.24.0", true],
-    ["22.24.1", true],
+    ["22.24.0", false],
+    ["22.24.1", false],
     ["24.24.0", true],
     ["24.25.0", true],
-    ["26.15.0", true],
-    ["26.16.0", true],
+    ["26.15.0", false],
+    ["26.16.0", false],
     ["22.23.4", false],
     ["24.23.99", false],
     ["26.14.99", false],
