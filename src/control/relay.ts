@@ -60,6 +60,7 @@ export function inspectRelay(
   exit: (p: Point) => boolean,
   reject: (p: Point) => boolean,
   report?: (reason: string) => void,
+  fromEntry = false,
 ) {
   const home = s.landmarks?.home ?? s.landmarks?.bed;
   const stop = (reason: string) => {
@@ -74,7 +75,7 @@ export function inspectRelay(
     c.rain ||
     c.tick >= 6800 ||
     w.thunderstorm?.() ||
-    !here(cell(c.position), r.work) ||
+    !here(cell(c.position), fromEntry ? r.entry : r.work) ||
     home.y - r.work.y < 8 ||
     !exit(r.entry)
   )
@@ -176,6 +177,7 @@ export function relayStep(
   free: Stock,
   hand: string | undefined,
   stock: Stock | undefined,
+  usablePicks = free.stone_pickaxe ?? 0,
 ): RelayWork | undefined {
   for (const name of sides) {
     if (r.placed.includes(name)) continue;
@@ -222,7 +224,8 @@ export function relayStep(
   const wanted =
     kit.light < 20
       ? "torch"
-      : (free.stone_pickaxe ?? 0) < 2 &&
+      : usablePicks < 2 &&
+          (free.stone_pickaxe ?? 0) < 3 &&
           !free.diamond_pickaxe &&
           !free.iron_pickaxe
         ? "stone_pickaxe"
@@ -250,12 +253,14 @@ export function relayStep(
         };
     }
   }
+  let delivery: RelayWork | undefined;
   for (const [item, amount] of [
     ["bread", 4],
     ["torch", 16],
     ["stick", 4],
     ["cobblestone", 6],
     ["charcoal", 4],
+    ["coal", 4],
   ] as const) {
     const held = free[item] ?? 0,
       stored = stock[item] ?? 0,
@@ -267,10 +272,48 @@ export function relayStep(
         take: { item, count: Math.min(keep - held, stored) },
       };
     if (held > keep && stored < amount)
-      return {
+      delivery ??= {
         ...trip,
         phase: "地下備蓄へ搬入・" + item,
         deposit: { item, count: Math.min(held - keep, amount - stored) },
       };
   }
+  return delivery;
+}
+
+// A previous count can justify the short walk, never a transfer. Once on
+// site open the real chest before taking any action, even on a fast return.
+export function visitNeeded(
+  s: RoomState,
+  w: World,
+  c: Context,
+  free: Stock,
+  usable: number,
+) {
+  const r = s.relay,
+    e = s.experience;
+  if (
+    !r ||
+    !e?.depart ||
+    e.dimension !== c.dimension ||
+    r.dimension !== c.dimension ||
+    r.lastVisit === e.depart ||
+    r.detour === e.depart ||
+    !here(cell(c.position), r.entry) ||
+    !r.placed.includes("chest") ||
+    !r.placed.includes("crafting_table") ||
+    s.locks.includes("open_window") ||
+    s.locks.includes("move_to") ||
+    c.tick >= 6200 ||
+    (free.torch ?? 0) <= 4 ||
+    c.health < 18 ||
+    c.food < 16 ||
+    c.rain
+  )
+    return;
+  const cache = r.cache;
+  const fresh =
+    cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
+  if (!fresh || relayStep(w, c, r, free, undefined, cache.stock, usable))
+    return r;
 }

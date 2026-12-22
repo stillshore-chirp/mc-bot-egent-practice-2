@@ -1,5 +1,11 @@
 import { escapeStep, supportsPlayer } from "./escape.js";
-import { candidate, inspectRelay, lightBehind, relayStep } from "./relay.js";
+import {
+  candidate,
+  inspectRelay,
+  lightBehind,
+  relayStep,
+  visitNeeded,
+} from "./relay.js";
 import {
   account,
   observeUse,
@@ -1493,7 +1499,14 @@ export class Provisioner {
       !s.replant &&
       v.self.inventory.length < 34
     ) {
-      const site = candidate(s, c);
+      const usable = Math.min(
+        free.stone_pickaxe ?? 0,
+        v.self.inventory.filter(
+          (i) => i.name === "stone_pickaxe" && (i.durability ?? 0) > 16,
+        ).length,
+      );
+      const via = visitNeeded(s, w, c, free, usable);
+      const site = via ?? candidate(s, c);
       if (site) {
         const reject = (q: Point) =>
           unsafe(q) || protectedWall(s, c.dimension, q);
@@ -1509,26 +1522,53 @@ export class Provisioner {
             (issue) => {
               reason = issue;
             },
+            !!via,
           );
         if (safe()) {
-          stores.refresh(s, w, c, unsafe);
-          const task = relayStep(
-            w,
-            c,
-            site,
-            free,
-            v.self.equipment.hand?.name,
-            stores.cacheAt(site.chest, c.dimension),
-          );
-          if (eligible(task))
-            return choose(
-              { ...task, relayGuard: safe },
-              "地下中継拠点",
-              "掘進前の設備・備蓄確認",
+          if (via) {
+            const step = move(site.work, "地下作業場へ補給に寄る", 0.45);
+            if (eligible(step))
+              return choose(
+                { ...step, relay: via, relayGuard: safe },
+                "地下中継拠点",
+                "通路と帰路の安全を再確認",
+              );
+          } else {
+            stores.refresh(s, w, c, unsafe);
+            const task = relayStep(
+              w,
+              c,
+              site,
+              free,
+              v.self.equipment.hand?.name,
+              site.lastVisit === exp?.depart
+                ? stores.cacheAt(site.chest, c.dimension)
+                : undefined,
+              usable,
             );
+            if (eligible(task))
+              return choose(
+                { ...task, relayGuard: safe },
+                "地下中継拠点",
+                "掘進前の設備・備蓄確認",
+              );
+            if (site.returning && site.detour === exp?.depart) {
+              const back = move(
+                site.entry,
+                "補給を終えて探索の分岐へ戻る",
+                0.45,
+              );
+              if (eligible(back))
+                return choose(
+                  { ...back, relay: site, relayGuard: safe },
+                  "地下中継拠点",
+                  "探索の再開",
+                );
+            }
+          }
         } else {
           checks.reject("探索", "地下作業場を保留・" + reason);
-          if (reason === "作業床の光量不足") {
+          if (!via && reason === "作業床の光量不足") {
             const lamp = lightBehind(w, site, free);
             if (eligible(lamp)) {
               const guard = () =>
@@ -4076,8 +4116,24 @@ export class Provisioner {
         ok = ["air", "cave_air"].includes(w.block(op.position) ?? "");
       else if (op.kind === "craft")
         ok = (w.context().stock[op.item] ?? 0) > (before.stock[op.item] ?? 0);
+      if (op.kind === "move_to") {
+        const end = cell(w.context().position);
+        ok = key(end) === key(cell(op.position));
+        if (ok && s.experience?.depart) {
+          r.detour = s.experience.depart;
+          r.returning = key(end) === key(r.work);
+        }
+      }
       if (ok && r.placed.length) {
-        if (r.placed.length === 2 && r.lastVisit !== s.experience?.depart) {
+        if (op.kind === "open_window") {
+          const stock = stores.cacheAt(r.chest, before.dimension);
+          if (stock) r.cache = { at: Date.now(), stock: { ...stock } };
+        }
+        if (
+          op.kind === "open_window" &&
+          r.placed.length === 2 &&
+          r.lastVisit !== s.experience?.depart
+        ) {
           r.visits++;
           r.lastVisit = s.experience?.depart ?? Date.now();
         }

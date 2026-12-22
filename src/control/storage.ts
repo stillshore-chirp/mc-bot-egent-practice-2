@@ -311,7 +311,7 @@ export class Stores {
   async run(
     s: RoomState,
     w: World,
-    t: Trip,
+    t: Trip & { relayGuard?: () => boolean },
     execute: Execute,
     current: () => boolean,
   ) {
@@ -354,6 +354,7 @@ export class Stores {
       update(window);
       if (deposit && take) return false;
       if (!deposit && (!take || !before[take.item])) return true;
+      if ("relay" in t && t.relayGuard && !t.relayGuard()) return false;
       const request = deposit ?? take;
       if (!request || window.selectedItem || s.locks.includes("open_window"))
         return false;

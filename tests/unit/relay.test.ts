@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   candidate,
+  visitNeeded,
   inspectRelay,
   lightBehind,
   relayStep,
@@ -156,4 +157,81 @@ it("separates corridor light from safe working light and checks for a real torch
   expect(valid()).toBe(true);
   blocks.set(key(pos), "water");
   expect(valid()).toBe(false);
+});
+
+it("checks the real side passage and visit identity before diverting from a landing", () => {
+  const { s, c, w, site, blocks } = tunnel();
+  for (const name of ["chest", "crafting_table"] as const) {
+    site.placed.push(name);
+    blocks.set(key({ ...site[name], y: site[name].y + 1 }), "air");
+    blocks.set(key(site[name]), name);
+  }
+  s.relay = site;
+  c.position = site.entry;
+  const free = {
+    bread: 9,
+    torch: 28,
+    stone_pickaxe: 2,
+    stick: 4,
+    cobblestone: 6,
+  };
+  const visit = () => visitNeeded(s, w, c, free, 2);
+  const safe = () =>
+    inspectRelay(
+      s,
+      w,
+      c,
+      site,
+      () => true,
+      () => false,
+      undefined,
+      true,
+    );
+  expect(visit()).toBe(site);
+  expect(safe()).toBe(true);
+  expect(candidate(s, c)).toBeUndefined();
+  blocks.set(key(site.work), "water");
+  expect(safe()).toBe(false);
+  blocks.delete(key(site.work));
+  blocks.delete(key(site.chest));
+  expect(safe()).toBe(false);
+  site.cache = {
+    at: Date.now(),
+    stock: { bread: 4, torch: 16, stick: 4, cobblestone: 6 },
+  };
+  expect(visit()).toBeUndefined();
+  free.bread = 5;
+  expect(visit()).toBe(site);
+  site.detour = 1;
+  expect(visit()).toBeUndefined();
+  if (s.experience) s.experience.depart = 2;
+  expect(visit()).toBe(site);
+  c.tick = 6700;
+  expect(visit()).toBeUndefined();
+});
+it("prioritises missing supplies over deliveries and replaces worn picks with bounded spares", () => {
+  const { c, w, site } = tunnel();
+  site.placed.push("chest", "crafting_table");
+  const free = {
+    bread: 12,
+    torch: 21,
+    stone_pickaxe: 2,
+    stick: 4,
+    cobblestone: 6,
+  };
+  const stored = { torch: 4 };
+  expect(relayStep(w, c, site, free, undefined, stored, 2)).toMatchObject({
+    take: { item: "torch", count: 3 },
+  });
+  expect(relayStep(w, c, site, free, undefined, stored, 1)?.op).toMatchObject({
+    kind: "craft",
+    item: "stone_pickaxe",
+  });
+  expect(
+    relayStep(w, c, site, { ...free, stone_pickaxe: 3 }, undefined, stored, 1)
+      ?.op?.kind,
+  ).toBe("open_window");
+  expect(relayStep(w, c, site, free, undefined, undefined, 1)?.op?.kind).toBe(
+    "open_window",
+  );
 });
