@@ -13,8 +13,10 @@ import sys
 
 if __package__:
     from .evaluation_codex import PrivateParser
+    from .evaluation_checkpoints import record_activity
 else:
     from evaluation_codex import PrivateParser
+    from evaluation_checkpoints import record_activity
 
 # Use the compiler already pinned by the project. Names are syntactic, not type resolution.
 INDEX = """
@@ -277,6 +279,9 @@ def main():
             else:
                 stats = {"lookups": 1, "lookup_chars": len(output)}
             db.execute("INSERT INTO activity(file,data) VALUES (?,?)", (key, json.dumps(stats)))
+        if change:
+            record_activity(read_lines=stats["sent"], reread_lines=stats["repeated"],
+                            pending_reads=stats["pending"])
     except (ValueError, OSError, TypeError, SyntaxError, sqlite3.Error, subprocess.SubprocessError,
             KeyError, RecursionError, OverflowError):
         sys.exit("Source unavailable or changed. Check path and range, or use --index and --full.")

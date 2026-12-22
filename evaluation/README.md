@@ -607,3 +607,86 @@ python3 scripts/evaluation_github.py --apply "$review" < data/evaluation/milesto
 更新と再読の件数を確認します。通常の完了は終了コード0、本文・管理コメント等の停止は1、Projectの未確認は2です。終了コード2でも他の更新が既に反映されている場合があります。通信断ではまず現在の表示を照合し、反映済みの内容を取り消さず同じ入力で再開します。別の編集があれば本人の変更を残して新しい差分を確認します。
 
 同じローカルリポジトリの同時実行を防ぎ、GitHubの投稿者、親、PRの版と内容を確認します。管理コメントは見出しごとに1件、対象は最初の100件で取得が完了する課題です。他の投稿者、重複、未取得ページでは編集を停止します。[GitHubの更新要求](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests)では読取と更新の間に別の端末から書き込まれる競合を完全には防げません。共同編集中は変更者と調整します。手順はIssueの終了やマージを行いません。完了前にGitHub上の本文、成果と根拠、子課題を個別に照合します。
+
+## 実地受入にかかった開発費を比較する
+
+この集計は開発中のCodexが対象です。単位はトークンと、[固定した標準料金](https://developers.openai.com/api/docs/pricing)に換算した米ドルです。アカウント残高やBotの運転費用は混ぜません。次の図で比較に含める記録と、判定を保留する条件を示します。
+
+```mermaid
+flowchart TD
+    A[比較条件と組を事前登録] --> B[対象の計測を開始]
+    B --> C[検査後に結果と費用を更新]
+    C --> D{実地の結果を確認したか}
+    D -->|未確認| E[未達の費用を含めて保留]
+    D -->|確認済み| F[受入と品質の根拠を登録]
+    F --> G{同条件で両群に受入ありか}
+    G -->|なし| E
+    G -->|あり| H[単価と費用の回収を比較]
+    H --> I[週次の集計と再発を確認]
+```
+
+### 対象と期間を決める
+
+1. 同じ作業ツリーで計測します。開始前に従来方式と改善方式の作業、分野、難易度、実地の発生条件、受入、必要な試験、モデルと推論努力、キャッシュ、並行作業を決め、条件を保存した版を `criteria` に指定します。実装側で照合するのは指定された版と実行設定の一致です。条件自体が同等かどうかは事前に確認します。達成できなかった作業も登録したままにします。
+2. 例の番号と版を実際の値に置き換え、配列を `python3 scripts/evaluation_outcomes.py register --brief` へ標準入力で渡します。実地の比較対象は計測開始前に限り登録でき、後から組を変更できません。共通の導入費は setup、運用保守費は maintenance として別区間に一度だけ登録します。未登録は unassigned です。
+3. `python3 scripts/evaluation_checkpoints.py --enable 番号` で計測を開始し、対象を変えるたびに `--switch 番号` で切り替えます。計測したスレッドごとに確認します。書込保持時間が全区間同じで確認できる場合だけ `retention` に JSON 文字列 `"30m"` または `"12h"` を一度指定します。保持時間が分からない書込は単価を保留します。
+
+```json
+[
+  {
+    "issue": 101,
+    "role": "before",
+    "pair": 1,
+    "criteria": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "issue": 102,
+    "role": "after",
+    "pair": 1,
+    "criteria": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  { "issue": 103, "role": "setup" },
+  { "issue": 104, "role": "maintenance" }
+]
+```
+
+通常の検査、提出検査、監視、反映、GitHubの記録更新が終了すると、失敗も含めて計測中の区間が反映されます。記録に失敗しても操作の再実行や成功への変更はしません。警告時は原本と直近の記録を確認してから `refresh` で取り直します。新しい作業のない週の観測は作りません。
+
+計測開始前の導入費を含める場合は、対象履歴が該当作業だけの期間だと照合してから、`earlier` に `{"issue":103,"start":"2026-01-01T00:00:00Z"}` のように渡します。開始時刻以上、計測器が保存した最初の応答明細未満の明細を一度だけ加えます。その期間に完結した導入作業で個別費用を分離できない場合に限り、両者を setup に登録した上で `pool` に `{"issue":105,"included_in":103}` のように渡します。合算対象を includes_prior に残します。
+
+### 判断を記録する
+
+実地の結果を照合し、最終の測定後に `outcome` へ次の形式で渡します。例は架空の値です。revision は受入根拠を追跡できる版です。未達・断念は accepted を false、品質未確認は quality を false とし、欠測した指標は省略します。quality を true にできるのは品質の退行、安全上の問題、検証漏れ、差し戻しの4項目がすべて確認済みで0件の場合だけです。登録後に区間の内容が変われば再確認するまでその受入を除外します。
+
+```json
+{
+  "issue": 102,
+  "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "accepted": true,
+  "quality": true,
+  "metrics": {
+    "regressions": 0,
+    "safety": 0,
+    "omissions": 0,
+    "reopened": 0,
+    "acquired": 1,
+    "returned": 1,
+    "resumed": 1
+  }
+}
+```
+
+受入登録後7日・30日の経過後に実績を調べ、`follow` に `{"issue":102,"day":7,"recurred":false,"revision":"cccccccccccccccccccccccccccccccccccccccc"}` のように渡します。日数不足は early、経過後の未確認は due です。経過だけでは再発なしと判定しません。
+
+### 数値を読む
+
+```sh
+python3 scripts/evaluation_outcomes.py read --brief
+python3 scripts/evaluation_outcomes.py refresh
+python3 scripts/evaluation_outcomes.py history
+```
+
+- `read` は保存済みの記録から再計算します。`refresh` は現在の計測も反映します。`history` は UTC の週ごとの最終集計です。操作履歴と変更前の判定は Git 管理外の `data/evaluation/development/outcomes/` に保持します。同一ツリーの別スレッドは別々に更新し、同じ課題の受入は1回だけ数えます。作業ツリー間の自動転送はありません。ローカルの記録や出力をそのまま共有しないでください。
+- `issues` に対象期間・確認版・検査・担当設定・トークン種別、`groups` に母数と欠測、`comparison` に前後・差・変化率を示します。自動観測は対象操作の範囲だけです。差分閲覧の送信行・再送行・続きありの回数、再開照会と案内対象の文書容量（guide_bytes）は次の集計に加算します。案内対象の容量と実際に読み込んだ量（rule_bytes）は区別します。追加の実地成果、検出漏れや手動操作などは根拠があるものだけ [指標一覧](../scripts/evaluation_comparison.py) に合わせて補います。時間はミリ秒、遅延は最大値、比率は1が100%です。未取得値や分母0は null です。
+- 単価は失敗を含む合計を実地受入数で割ります。受入0件なら総費用のみです。measured_usd は取得分の小計です。未帰属、料金不明、条件の不一致などは reasons に示します。削減量は従来単価から改善後単価を引き、悪化も表示します。純効果は削減量に改善後の受入数を掛けた推定回避額から導入費・維持費を引いた値です。回収件数は今回の1件あたり維持費が続く仮定で切り上げます。
+- 一組ごとの削減量の中央値と範囲を確認します。3組未満または確認期間不足は最大でも暫定です。未確認の品質、再発、導入費未回収などがあれば判定を保留します。結果からIssueを自動終了しません。

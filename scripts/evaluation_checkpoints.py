@@ -238,6 +238,36 @@ def monitored(operation, action, issue=None, *, metrics=None):
                 update(automatic=True)
             except Exception:
                 print("Resume state incomplete.", file=sys.stderr)
+            try:
+                if __package__:
+                    from .evaluation_outcomes import update as compare_outcomes
+                else:
+                    from evaluation_outcomes import update as compare_outcomes
+                compare_outcomes(automatic=True)
+            except Exception:
+                print("Outcome comparison incomplete.", file=sys.stderr)
+
+
+def record_activity(**counts):
+    """Buffer small numeric observations. Do not replay a session for every read."""
+    try:
+        if os.getenv("CI") or not os.getenv("CODEX_THREAD_ID"):
+            return
+        folder = directory()
+        if not (folder/"checkpoints.sqlite").is_file() or (folder/"disabled").exists():
+            return
+        names = {"read_lines", "reread_lines", "pending_reads", "resume_queries",
+                 "guide_bytes", "github_reads"}
+        if not all(k in names and type(v) is int and v >= 0 for k, v in counts.items()):
+            raise ValueError
+        with closing(connect(folder)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS activity(
+                issue INTEGER, name TEXT, n INTEGER, PRIMARY KEY(issue,name))""")
+            db.executemany("""INSERT INTO activity SELECT issue,?,? FROM cursor WHERE true
+                              ON CONFLICT(issue,name) DO UPDATE SET n=n+excluded.n""", counts.items())
+    except Exception:
+        print("Activity measurement incomplete.", file=sys.stderr)
 
 
 def summary(retention=None, *, assignments=False):
@@ -252,12 +282,21 @@ def summary(retention=None, *, assignments=False):
         groups = [[] for _ in periods]
         receipts = [[] for _ in periods]
         indexed = [[] for _ in periods]
+        activity = [dict(first=None, last=None, calls=0, compactions=0, response_chars=0)
+                    for _ in periods]
         group = 0
         samples, counters = [], {}
         characters = 0
         for pos, at, kind, value in rows:
             while group+1 < len(periods) and periods[group+1][0] <= pos:
                 group += 1
+            part = activity[group]
+            part["first"] = part["first"] or at
+            part["last"] = at
+            part["calls"] += int(kind == "call")
+            part["compactions"] += int(kind == "compacted")
+            if kind == "response":
+                part["response_chars"] += int(value)
             counters[kind] = counters.get(kind, 0) + 1
             if kind == "token_count":
                 samples.append((at, json.loads(value)))
@@ -300,6 +339,14 @@ def summary(retention=None, *, assignments=False):
                 from .evaluation_assignments import report
             else:
                 from evaluation_assignments import report
+            result["activity"] = {}
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='activity'").fetchone():
+                for issue, name, count in db.execute("SELECT issue,name,n FROM activity"):
+                    result["activity"].setdefault(issue, {})[name] = count
+            result["source_matches"] = all(row is None or row["source"] == folder.name
+                                           for batch in receipts for row in batch)
+            for part, details in zip(parts, activity, strict=True):
+                part["activity"] = details
             with source().open("rb") as stream:
                 result["assignments"] = report(stream, periods, indexed, checkpoints, pricing, retention)
         return result
