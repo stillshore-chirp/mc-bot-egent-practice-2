@@ -8,9 +8,11 @@ import subprocess
 import sys
 
 if __package__:
+    from .evaluation_checkpoints import monitored
     from .evaluation_delivery import ROLES, fingerprint, need, render
     from .evaluation_state import REPO
 else:
+    from evaluation_checkpoints import monitored
     from evaluation_delivery import ROLES, fingerprint, need, render
     from evaluation_state import REPO
 
@@ -251,8 +253,19 @@ def main():
         apply = len(sys.argv) == 3
         need(len(sys.argv) == 1 or
              (apply and sys.argv[1] == "--apply" and sys.argv[2] == signature(record)))
-        with locked():
-            report = sync(record, Remote(record), apply)
+        report = {}
+        counts = {}
+
+        def publish():
+            remote = Remote(record)
+            try:
+                with locked():
+                    report.update(sync(record, remote, apply))
+            finally:
+                counts.update(reads=remote.reads, writes=remote.writes)
+            return 0
+
+        monitored("delivery", publish, metrics=counts)
         print(json.dumps(report))
         if report["project"] == "unverified":
             return 2

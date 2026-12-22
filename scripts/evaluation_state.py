@@ -278,6 +278,10 @@ def main():
     try:
         result = update(offline=args.offline, full=args.full,
                         note=json.load(sys.stdin) if args.note else None)
+        counts = dict(resume_queries=1, github_reads=int(not args.offline))
+        if "rules" in result:
+            counts["guide_bytes"] = result["rules"]["bytes"]
+        meter.record_activity(**counts)
         print(json.dumps(result, ensure_ascii=False))
         return int(result["remote"] == "unavailable")
     except Exception:
