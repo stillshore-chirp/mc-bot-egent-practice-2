@@ -1533,6 +1533,20 @@ export class Provisioner {
           String(kit.light) +
           "/24",
       );
+    const usable = Math.min(
+      free.stone_pickaxe ?? 0,
+      v.self.inventory.filter(
+        (i) => i.name === "stone_pickaxe" && (i.durability ?? 0) > 16,
+      ).length,
+    );
+    const scheduled =
+      s.relay && !s.smelting && !s.replant && v.self.inventory.length < 34
+        ? visitNeeded(s, w, c, free, usable, true)
+        : undefined;
+    const landing =
+      scheduled && c.position.y > scheduled.entry.y
+        ? scheduled.entry
+        : undefined;
     if (
       underground &&
       !this.prospect.returningToBase &&
@@ -1540,13 +1554,12 @@ export class Provisioner {
       !s.replant &&
       v.self.inventory.length < 34
     ) {
-      const usable = Math.min(
-        free.stone_pickaxe ?? 0,
-        v.self.inventory.filter(
-          (i) => i.name === "stone_pickaxe" && (i.durability ?? 0) > 16,
-        ).length,
-      );
-      const via = visitNeeded(s, w, c, free, usable);
+      const via =
+        scheduled &&
+        key(cell(c.position)) === key(scheduled.entry) &&
+        exp?.depart
+          ? scheduled
+          : undefined;
       const site = via ?? candidate(s, c);
       if (site) {
         const reject = (q: Point) =>
@@ -3137,6 +3150,7 @@ export class Provisioner {
           checks,
           true,
           exp,
+          landing,
         );
         if (retry && "stairStart" in retry)
           return substitute(retry, "空振り後に別の岩面へ");
@@ -3636,6 +3650,7 @@ export class Provisioner {
               !smeltable &&
               [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
             exp,
+            landing,
           );
     // Reserve the short descent window for mining when the expedition is
     // packed. A 128-torch production order can continue when we return.
@@ -4212,6 +4227,13 @@ export class Provisioner {
         if (ok && s.experience?.depart) {
           r.detour = s.experience.depart;
           r.returning = key(end) === key(r.work);
+          if (r.returning)
+            s.experience.passage = {
+              origin: r.entry,
+              dx: Math.sign(end.x - r.entry.x),
+              dz: Math.sign(end.z - r.entry.z),
+              at: Date.now(),
+            };
         }
       }
       if (ok && r.placed.length) {

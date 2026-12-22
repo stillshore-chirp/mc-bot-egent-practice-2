@@ -48,6 +48,7 @@ export class Prospect {
     checks?: DecisionChecks,
     renew = false,
     memory?: Experience,
+    service?: Point,
   ): Walk | undefined {
     if (
       !this.localWork(Date.now(), c.dimension) ||
@@ -89,6 +90,7 @@ export class Prospect {
         renew ? [] : recent,
         checks,
         renew ? memory : undefined,
+        service,
       );
       const entry =
         descent ??
@@ -106,7 +108,11 @@ export class Prospect {
           ...move(
             waypoint,
             "鉄の探索・露出した岩場を調査・再開時から既設の照明をたどる",
-            renew && home.y - waypoint.y >= 14 ? 0.75 : 1.5,
+            descent?.service
+              ? 0.45
+              : renew && home.y - waypoint.y >= 14
+                ? 0.75
+                : 1.5,
           ),
           survey: waypoint,
           stairStart: true as const,
@@ -243,6 +249,7 @@ export class Prospect {
     checks?: DecisionChecks,
     seekIron = false,
     experience?: Experience,
+    service?: Point,
   ): Walk | undefined {
     if (
       !w.safeApproach ||
@@ -497,16 +504,17 @@ export class Prospect {
           approachHistory,
           checks,
           switchRoute ? experience : undefined,
+          service,
         );
         if (landing) {
           checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
           return {
             ...plan(landing.end, false),
-            ...(switchRoute && home.y - landing.end.y >= 14
+            ...(landing.service || (switchRoute && home.y - landing.end.y >= 14)
               ? move(
                   landing.end,
                   "鉄の探索・露出した岩場を調査・既設の照明をたどる",
-                  0.75,
+                  landing.service ? 0.45 : 0.75,
                 )
               : {}),
             stairSteps: landing.steps,
@@ -1268,6 +1276,7 @@ function markedDescent(
   recent: Point[],
   checks?: DecisionChecks,
   memory?: Experience,
+  service?: Point,
 ) {
   if (!w.blockLight || !w.safeApproach) return;
   const prev = new Map<Point, Point>();
@@ -1325,8 +1334,20 @@ function markedDescent(
     // a buried archer's range. An exposed section still vetoes the leg.
     let alternative = false;
     let leg = path.slice(0, 30);
+    // A long movement can skip an intermediate workstation. Split only
+    // an already reconstructed descent. Never target a remembered point
+    // through a wall or grant extra legs to reach it.
+    const stop = service
+      ? leg.findIndex((p) => distance(p, service) === 0)
+      : -1;
+    const via =
+      stop >= 0 &&
+      !!service &&
+      distance(service, from) > 4 &&
+      w.safeApproach(service, "travel");
+    if (via) leg = leg.slice(0, stop + 1);
     const tip = leg.at(-1);
-    if (memory?.alarm && tip && home.y - tip.y >= 14) {
+    if (!via && memory?.alarm && tip && home.y - tip.y >= 14) {
       const dry = (p: Point) =>
         memory.sites.find((s) => s.key === address("stairs", p))?.dry ?? 0;
       const count = dry(tip);
@@ -1376,7 +1397,12 @@ function markedDescent(
       threats++;
       continue;
     }
-    return { end, steps: leg.length, alternative };
+    if (via)
+      checks?.add(
+        "探索",
+        "補給が必要なため確認済みの下り道を中継拠点の入口で区切る",
+      );
+    return { end, steps: leg.length, alternative, service: via };
   }
   checks?.add(
     "探索",

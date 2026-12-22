@@ -289,17 +289,19 @@ export function visitNeeded(
   c: Context,
   free: Stock,
   usable: number,
+  passing = false,
 ) {
   const r = s.relay,
     e = s.experience;
   if (
     !r ||
-    !e?.depart ||
+    !e ||
+    (!passing && !e.depart) ||
     e.dimension !== c.dimension ||
     r.dimension !== c.dimension ||
-    r.lastVisit === e.depart ||
-    r.detour === e.depart ||
-    !here(cell(c.position), r.entry) ||
+    (e.depart !== undefined &&
+      (r.lastVisit === e.depart || r.detour === e.depart)) ||
+    (!passing && !here(cell(c.position), r.entry)) ||
     !r.placed.includes("chest") ||
     !r.placed.includes("crafting_table") ||
     s.locks.includes("open_window") ||

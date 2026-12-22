@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
   visitNeeded,
@@ -234,4 +235,38 @@ it("prioritises missing supplies over deliveries and replaces worn picks with bo
   expect(relayStep(w, c, site, free, undefined, undefined, 1)?.op?.kind).toBe(
     "open_window",
   );
+});
+
+it("splits only a verified downward path and still rejects a newly blocked relay approach", () => {
+  const { s, c, w, site } = tunnel();
+  s.relay = site;
+  site.placed.push("chest", "crafting_table");
+  const free = { bread: 12, torch: 32 };
+  c.position = { x: 0, y: 64, z: 0 };
+  expect(visitNeeded(s, w, c, free, 1)).toBeUndefined();
+  expect(visitNeeded(s, w, c, free, 1, true)).toBe(site);
+  const home = c.position;
+  const p = (x: number) => ({ x, y: 64 - x, z: 0 });
+  w.block = (q) =>
+    q.z !== 0 || q.x < 0 || q.x > 24 || q.y < p(q.x).y
+      ? "stone"
+      : q.x === 24 && q.y === 40
+        ? "torch"
+        : "air";
+  const run = (stop: Point) =>
+    new Prospect().plan(
+      w,
+      c,
+      home,
+      () => false,
+      Array.from({ length: 12 }, (_, i) => p(-i - 1)),
+      undefined,
+      true,
+      s.experience,
+      stop,
+    );
+  expect(run(p(16))?.survey).toEqual(p(16));
+  expect(run({ ...p(16), z: 2 })?.survey).toEqual(p(24));
+  w.safeApproach = (q) => q.x !== 16;
+  expect(run(p(16))?.survey).not.toEqual(p(16));
 });
