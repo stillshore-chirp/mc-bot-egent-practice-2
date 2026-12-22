@@ -1,0 +1,440 @@
+"""Verified, single-host normal bot delivery. No administrative game operations."""
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+import fcntl
+import hashlib
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+if __package__:
+    from .evaluation_codex import PrivateParser
+    from .evaluation_checkpoints import monitored
+else:
+    from evaluation_codex import PrivateParser
+    from evaluation_checkpoints import monitored
+
+
+class Hold(Exception):
+    """Only fixed, public reason codes may cross the CLI boundary."""
+
+
+def check(condition, reason):
+    if not condition:
+        raise Hold(reason)
+
+
+def command(*args, cwd=None, timeout=10):
+    return subprocess.check_output(args, cwd=cwd, stderr=subprocess.DEVNULL, timeout=timeout)
+
+
+def rev(value):
+    check(re.fullmatch("[a-f0-9]{7,40}", value), "revision")
+    return command("git", "rev-parse", "--verify", value+"^{commit}").decode().strip()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
+def executable(directory):
+    files = {str(p.relative_to(directory)): digest(p) for p in directory.rglob("*")
+             if p.suffix in (".js", ".cjs", ".mjs", ".json")}
+    check("index.js" in files and len(files) > 1, "incomplete_build")
+    return files
+
+
+def sources(commit, destination):
+    # Read only regular source blobs. Avoid working tree filters and links.
+    tree = command("git", "ls-tree", "-rz", commit, "--", "src", "package.json",
+                   "package-lock.json", "tsconfig.json", "tsconfig.build.json")
+    files = []
+    for entry in tree.rstrip(b"\0").split(b"\0"):
+        fields, name = entry.split(b"\t", 1)
+        mode, kind, key = fields.split()
+        check(mode in (b"100644", b"100755") and kind == b"blob", "source_link")
+        path = destination/name.decode()
+        check(path.resolve().is_relative_to(destination.resolve()), "source_path")
+        files.append((key, path))
+    blobs = io.BytesIO(subprocess.check_output(
+        ["git", "cat-file", "--batch"], input=b"".join(key+b"\n" for key, _ in files),
+        timeout=30, stderr=subprocess.DEVNULL))
+    for key, path in files:
+        actual, kind, size = blobs.readline().split()
+        check(actual == key and kind == b"blob", "source_blob")
+        data = blobs.read(int(size))
+        check(len(data) == int(size) and blobs.read(1) == b"\n", "source_blob")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as out:
+            out.write(data)
+
+
+def build(commit, destination, dependencies, node, *, isolate=False):
+    sources(commit, destination)
+    check(digest(destination/"package-lock.json") == digest(dependencies.parent/"package-lock.json"),
+          "dependency_change")
+    if isolate:
+        shutil.copytree(dependencies, destination/"node_modules", symlinks=True,
+                        ignore=shutil.ignore_patterns(".cache"))
+    else:
+        (destination/"node_modules").symlink_to(dependencies, target_is_directory=True)
+    command(node, "node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json",
+            cwd=destination, timeout=180)
+    return destination/"dist/index.js"
+
+
+def config(root, node):
+    # Evaluate only the installed dotenv parser, without transmitting credentials.
+    script = """
+const env={};
+for (const path of [".env.local",".env"]) {
+  if(require("node:fs").existsSync(path) &&
+     require("dotenv").config({path,processEnv:env,quiet:true}).error)process.exit(1)
+}
+const {MINECRAFT_HOST:h,MINECRAFT_PORT:p,DASHBOARD_PORT:d,DATABASE_PATH:b}=env;
+if(!env.MINECRAFT_USERNAME||!env.OWNER_USERNAME||!env.OPENAI_API_KEY||
+   !["localhost","127.0.0.1","::1"].includes(h)||env.DASHBOARD_ENABLED==="false"||
+   env.DASHBOARD_AUTH_TOKEN||!["127.0.0.1",undefined].includes(env.DASHBOARD_HOST))process.exit(1);
+process.stdout.write(JSON.stringify([b||"data/companion.sqlite",Number(p||25565),Number(d||4310)]))
+"""
+    database, game, dashboard = json.loads(command(node, "-e", script, cwd=root))
+    files = [root/".env.local", root/".env"]
+    signature = tuple(digest(f) if f.exists() else None for f in files)
+    return (root/database).resolve(strict=True), game, dashboard, signature
+
+
+@dataclass(frozen=True)
+class Process:
+    pid: int
+    start: bytes
+    entry: Path
+
+
+def owners(db):
+    result = subprocess.run(["lsof", "-nP", "-t", "-a", "-c", "node", db],
+                            capture_output=True, timeout=5)
+    check(not result.stderr and result.returncode in (0, 1), "ownership_unknown")
+    return {int(p) for p in result.stdout.split()}
+
+
+def identify(pid, root, node):
+    # Resolve the exact process locally; no command lines or paths in reports.
+    check(pid > 1, "process")
+    stamp = command("ps", "-p", str(pid), "-o", "lstart=").strip()
+    check(stamp and int(command("ps", "-p", str(pid), "-o", "uid=")) == os.getuid(), "process_owner")
+    fields = command("lsof", "-nP", "-a", "-p", str(pid), "-d", "cwd,txt", "-Fn").decode()
+    paths = [Path(line[1:]) for line in fields.splitlines() if line.startswith("n")]
+    check(root in paths and node in paths, "startup_context")
+    args = shlex.split(command("ps", "-p", str(pid), "-o", "command=").decode())
+    check(len(args) == 2 and Path(args[0]).name == "node", "startup_flags")
+    entry = (root/args[1]).resolve(strict=True)
+    check(entry.name == "index.js" and (entry.parent.name == "dist" or
+          entry.parent.name.endswith("-dist")), "entry")
+    return Process(pid, stamp, entry)
+
+
+def dashboard(process, game, port):
+    nets = command("lsof", "-nP", "-a", "-p", str(process.pid), "-iTCP", "-Fn").decode().splitlines()
+    check("n127.0.0.1:"+str(port) in nets and any(
+        n.endswith(":"+str(game)) and re.search(r"->(?:127[.]0[.]0[.]1|\[::1\]):", n)
+        for n in nets), "connection")
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=3)) as conn:
+        conn.request("GET", "/api/snapshot", headers={
+            "Sec-Fetch-Site": "same-origin", "X-Companion-Dashboard": "1"})
+        reply = conn.getresponse()
+        check(reply.status == 200, "dashboard")
+        snapshot = json.loads(reply.read(8_000_000))
+    live = snapshot["runtime"]
+    check(not live["stopped"], "stopped")
+    check(snapshot["connectionState"] == "connected" and live["running"], "disconnected")
+    return bool(live["thinking"] or live["currentOperation"] or snapshot["activeOperation"])
+
+
+@dataclass(frozen=True)
+class Reading:
+    generation: int
+    busy: bool
+    jobs: frozenset
+    memories: frozenset
+    boot: int
+    at: int
+
+
+def read(path, *, identities=True):
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=3)) as db:
+        db.execute("BEGIN")
+        stopped, generation, busy = db.execute(
+            "SELECT json_extract(payload_json,'$.stopped'),json_extract(payload_json,'$.stopGeneration'),"
+            "json_type(payload_json,'$.activeOperation') FROM companion_runtime_state WHERE singleton_id=1"
+        ).fetchone()
+        check(stopped == 0 and type(generation) is int and busy in ("null", "object"), "stopped")
+        jobs = frozenset(db.execute(
+            "SELECT json_extract(value,'$.id'),json_extract(value,'$.schedule') "
+            "FROM companion_room, json_each(payload,'$.jobs') WHERE companion_room.id=1 "
+            "AND json_extract(value,'$.status') IN ('queued','working','waiting')"))
+        memories = (frozenset(row[0] for row in db.execute("SELECT memory_id FROM companion_memories"))
+                    if identities else frozenset())
+        boot, at = db.execute("SELECT boot,at FROM life_decisions ORDER BY seq DESC LIMIT 1").fetchone()
+        return Reading(generation, busy == "object", jobs, memories, boot, at)
+
+
+def backup(path, out):
+    check(not out.exists() and shutil.disk_usage(out.parent).free > path.stat().st_size*2,
+          "backup_space")
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db, \
+            closing(sqlite3.connect(out)) as copy:
+        deadline = time.monotonic()+90
+        def budget(*_):
+            check(time.monotonic() < deadline, "backup_timeout")
+        db.backup(copy, pages=2048, progress=budget)
+        check(copy.execute("PRAGMA quick_check").fetchone() == ("ok",), "backup_invalid")
+
+
+@contextmanager
+def lock(root):
+    path = root/"data/evaluation/rollouts"
+    check(path.resolve() == path, "storage")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    check(path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077, "storage")
+    with (path/"delivery.lock").open("a") as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Hold("another_rollout") from None
+        yield path
+
+
+def record(path, data):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+        json.dump(data, out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+
+
+def same_state(before, after):
+    check(before.generation == after.generation, "stop_changed")
+    check(before.memories <= after.memories and before.jobs <= after.jobs, "continuity")
+
+
+def wait(checkpoint, seconds):
+    deadline = time.monotonic()+seconds
+    pause = 1
+    while True:
+        value = checkpoint()
+        if value:
+            return value
+        remaining = deadline - time.monotonic()
+        check(remaining > 0, "timeout")
+        time.sleep(min(remaining, pause))
+        pause = min(8, pause*2)
+
+
+class Normal:
+    def __init__(self, root, directory, running, target):
+        self.root, self.directory = root, directory
+        self.running, self.target = running, target
+        self.node = Path(shutil.which("node")).resolve()
+        self.settings = config(root, self.node)
+        self.db, self.game, self.port, _ = self.settings
+        self.identity = self.db.stat()
+        self.start = time.time()
+        self.stopped = False
+        self.backup = False
+        self.started = False
+        self.verified = None
+
+    def read(self, identities=True):
+        check(os.path.samestat(self.identity, self.db.stat()), "database_changed")
+        return read(self.db, identities=identities)
+
+    def guard(self, identities=True):
+        check(config(self.root, self.node) == self.settings, "config_changed")
+        state = self.read(identities)
+        check(state.generation == self.before.generation, "stop_changed")
+        return state
+
+    def prepare(self):
+        self.before = self.read()
+        pids = owners(self.db)
+        check(len(pids) == 1, "not_single_owner")
+        self.old = identify(next(iter(pids)), self.root, self.node)
+        dashboard(self.old, self.game, self.port)
+        deps = next(folder/"node_modules" for folder in self.old.entry.parents
+                    if (folder/"node_modules").is_dir())
+        self.deps = deps.resolve()
+        with tempfile.TemporaryDirectory(dir=self.directory) as work:
+            verified = build(self.running, Path(work), self.deps, self.node)
+            self.previous = executable(verified.parent)
+        check(executable(self.old.entry.parent) == self.previous, "unverified_build")
+        self.change = False
+        if self.running != self.target:
+            # A deployment must point at a reviewed local commit, not a moving ref.
+            check(self.target == rev(command("git", "rev-parse", "HEAD").decode().strip()), "target_moved")
+            check(subprocess.run(["git", "merge-base", "--is-ancestor", self.running, self.target],
+                                 capture_output=True).returncode == 0, "diverged")
+            with tempfile.TemporaryDirectory(dir=self.directory) as work:
+                new = build(self.target, Path(work), self.deps, self.node)
+                self.candidate = executable(new.parent)
+                self.change = self.candidate != self.previous
+        self.verify_old()
+        return self.change
+
+    def verify_old(self):
+        current = self.guard()
+        check(owners(self.db) == {self.old.pid} and
+              identify(self.old.pid, self.root, self.node) == self.old, "process_changed")
+        check(executable(self.old.entry.parent) == self.previous, "build_changed")
+        busy = dashboard(self.old, self.game, self.port)
+        same_state(self.before, current)
+        check(current.boot == self.before.boot and 0 <= time.time()-current.at/1000 <= 120,
+              "observation_stale")
+        return None if busy or current.busy else current
+
+    def stage(self):
+        check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
+        self.work = Path(tempfile.mkdtemp(dir=self.directory, prefix=self.target[:12]+"-"))
+        self.new = build(self.target, self.work, self.deps, self.node, isolate=True)
+        check(executable(self.new.parent) == self.candidate, "build_changed")
+        backup(self.db, self.work/"before.sqlite")
+        self.backup = True
+        self.before = wait(self.verify_old, 90)
+
+    def stop(self):
+        check(self.verify_old(), "busy")
+        check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
+        # No forced shutdown, and no launch on timeout or PID replacement.
+        os.kill(self.old.pid, signal.SIGTERM)
+
+        def gone():
+            try:
+                os.kill(self.old.pid, 0)
+            except ProcessLookupError:
+                return True
+            return False
+
+        wait(gone, 60)
+        self.stopped = True
+        self.vacant()
+
+    def vacant(self):
+        check(not owners(self.db), "another_process")
+        current = self.guard()
+        check(not current.busy, "unfinished_operation")
+        same_state(self.before, current)
+        return current
+
+    def launch(self, restore=False):
+        entry = self.old.entry if restore else self.new
+        expected = self.previous if restore else self.candidate
+        check(executable(entry.parent) == expected, "build_changed")
+        self.vacant()
+        env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TZ", "TMPDIR") if k in os.environ}
+        try:
+            child = subprocess.Popen([self.node, entry], cwd=self.root, env=env,
+                                     start_new_session=True, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return False
+        self.started = True
+
+        def online():
+            status = child.poll()
+            check(status is None, "startup_exited")
+            current = self.guard(False)
+            pids = owners(self.db)
+            check(not pids - {child.pid}, "another_process")
+            if not pids or current.boot == self.before.boot or current.at <= self.before.at:
+                return False
+            process = identify(child.pid, self.root, self.node)
+            check(process.entry == entry, "process_changed")
+            dashboard(process, self.game, self.port)
+            current = self.guard()
+            same_state(self.before, current)
+            check(0 <= time.time()-current.at/1000 <= 120, "observation_stale")
+            return True
+
+        wait(online, 90)
+        return True
+
+
+def deliver(bot, apply):
+    if not bot.prepare():
+        bot.verified = bot.running
+        return "unchanged"
+    if not apply:
+        bot.verified = bot.running
+        return "prepared"
+    bot.stage()
+    bot.stop()
+    if bot.launch():
+        bot.verified = bot.target
+        return "applied"
+    # Only an OS failure to create a process is safe for automatic fallback.
+    # A process that was launched and later disappeared might have been stopped.
+    if bot.launch(restore=True):
+        bot.verified = bot.running
+        return "restored"
+    raise Hold("launch_failed")
+
+
+def main(metrics):
+    parser = PrivateParser()
+    parser.add_argument("--running", required=True, help="current build revision")
+    parser.add_argument("--target", required=True, help="intended commit")
+    parser.add_argument("--apply", action="store_true", help="allow an actual behavioral deployment")
+    args = parser.parse_args()
+    os.umask(0o077)
+    result = "held"
+    reason = "verification_failed"
+    try:
+        root = Path(command("git", "rev-parse", "--git-common-dir").decode().strip()).resolve().parent
+        check((root/".git").is_dir(), "worktree")
+        remote = command("git", "remote", "get-url", "origin").decode().strip().removesuffix(".git")
+        check(remote in ("https://github.com/stillshore-chirp/mc-bot-egent-practice-2",
+                         "git@github.com:stillshore-chirp/mc-bot-egent-practice-2"), "repository")
+        current, target = rev(args.running), rev(args.target)
+        with lock(root) as directory:
+            bot = Normal(root, directory, current, target)
+            try:
+                result = deliver(bot, args.apply)
+                reason = None
+            except Hold as exc:
+                reason = str(exc)
+            finally:
+                info = dict(result=result, reason=reason, revision=bot.verified,
+                            verified=bot.verified is not None, observed=time.time(),
+                            target=target, started=bot.start, backup=bot.backup,
+                            shutdown=bot.stopped, launched=bot.started)
+                metrics.update(backup=int(bot.backup), shutdown=int(bot.stopped), launched=int(bot.started))
+                record(directory/(str(time.time_ns())+".json"), info)
+                record(directory.parent/"normal-runtime.json", info)
+                local = Path("data/evaluation")
+                if local.resolve() != directory.parent:
+                    check(local.resolve() == Path.cwd().resolve()/local, "storage")
+                    local.mkdir(parents=True, exist_ok=True)
+                    record(local/"normal-runtime.json", info)
+    except Hold as exc:
+        reason = str(exc)
+    except Exception:
+        result, reason = "held", "verification_failed"
+    metrics[result] = 1
+    print(json.dumps(dict(result=result, reason=reason)))
+    return 0 if result in ("applied", "unchanged", "prepared") and not reason else 1
+
+
+if __name__ == "__main__":
+    counts = {}
+    sys.exit(monitored("rollout", lambda: main(counts), metrics=counts))
