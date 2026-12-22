@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   account,
+  observeUse,
   prepare,
   remaining,
   supplies,
@@ -54,4 +55,48 @@ it("separates the risk reserve from the longer production run", () => {
   expect(supplies({ bread: 6, cooked_beef: 2, torch: 24 }, true).ready).toBe(
     true,
   );
+});
+
+it("records only the isolated change before the next operation", async () => {
+  for (const delay of [0, 3, 12]) {
+    let calls = 0;
+    const consumed = await observeUse(
+      live(39),
+      () => live(calls >= delay ? 38 : 39),
+      () => true,
+      () => true,
+      async () => {
+        calls++;
+      },
+    );
+    expect(consumed?.torch).toBe(delay <= 10 ? 38 : undefined);
+    expect(calls).toBe(Math.min(delay, 10));
+  }
+  for (const invalid of [live(40), live(37), { ...live(38), health: 0 }]) {
+    expect(
+      await observeUse(
+        live(39),
+        () => invalid,
+        () => true,
+        () => true,
+      ),
+    ).toBeUndefined();
+  }
+  expect(
+    await observeUse(
+      live(39),
+      () => live(38),
+      () => false,
+      () => true,
+      () => Promise.resolve(),
+    ),
+  ).toBeUndefined();
+  expect(
+    await observeUse(
+      live(39),
+      () => live(38),
+      () => true,
+      () => false,
+    ),
+  ).toBeUndefined();
 });

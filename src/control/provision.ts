@@ -1,6 +1,12 @@
 import { escapeStep, supportsPlayer } from "./escape.js";
 import { candidate, inspectRelay, lightBehind, relayStep } from "./relay.js";
-import { account, prepare, remaining, supplies } from "./expedition.js";
+import {
+  account,
+  observeUse,
+  prepare,
+  remaining,
+  supplies,
+} from "./expedition.js";
 import { cell, retrace, type Branch } from "./gallery.js";
 import { address, initial, detect } from "./outcomes.js";
 import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
@@ -1417,6 +1423,26 @@ export class Provisioner {
       upkeep && atBase && !weakened && !c.rain && !this.timberTrip;
     const large = !!s.expedition?.frequent;
     const needsBatch = remaining(s);
+    const order = s.expedition;
+    if (order && needsBatch) {
+      const diff =
+        order.initial +
+        order.made +
+        order.withdrawn +
+        order.returned -
+        order.used -
+        order.deposited -
+        (c.stock.torch ?? 0);
+      if (diff || order.uncertain)
+        checks.add(
+          "照明",
+          "携行数との未照合差 " +
+            String(diff) +
+            " 本 ・ 消費未確認 " +
+            String(order.uncertain) +
+            " 件",
+        );
+    }
     const batchWork =
       planning && needsBatch > 0 && v.self.inventory.length < 34;
     if (
@@ -4064,8 +4090,17 @@ export class Provisioner {
       const after = w.context().stock;
       if (op.kind === "craft" && op.item === "torch")
         account(s, "made", before.stock, after, op.count, Date.now());
-      if (op.kind === "place" && op.item === "torch")
-        account(s, "used", before.stock, after, 1, Date.now());
+      if (op.kind === "place" && op.item === "torch" && remaining(s)) {
+        const consumed = await observeUse(
+          before,
+          () => w.context(),
+          () => w.block(op.position) === "torch",
+          current,
+        );
+        if (!current()) return;
+        if (consumed) account(s, "used", before.stock, consumed, 1, Date.now());
+        else if (s.expedition) s.expedition.uncertain++;
+      }
       if (
         op.kind === "open_window" &&
         "storage" in a &&

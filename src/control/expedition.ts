@@ -8,6 +8,7 @@ export const expedition = z.strictObject({
   made: z.int().nonnegative(),
   withdrawn: z.int().nonnegative(),
   used: z.int().nonnegative(),
+  uncertain: z.int().nonnegative().default(0),
   deposited: z.int().nonnegative(),
   returned: z.int().nonnegative(),
   finished: z.number().optional(),
@@ -32,6 +33,7 @@ export function prepare(s: RoomState, c: Context, now: number) {
       made: 0,
       withdrawn: 0,
       used: 0,
+      uncertain: 0,
       deposited: 0,
       returned: 0,
       frequent,
@@ -87,4 +89,29 @@ export function supplies(free: Stock, frequent: boolean) {
     minLight,
     ready: meals >= minMeals && light >= minLight,
   };
+}
+
+// Placement and inventory use separate network updates. Only reconcile
+// during this operation; do not attribute a later trip or death to it.
+export async function observeUse(
+  before: Context,
+  read: () => Context,
+  placed: () => boolean,
+  current: () => boolean,
+  wait = () => new Promise<void>((resolve) => setTimeout(resolve, 100)),
+) {
+  for (let i = 0; i <= 10; i++) {
+    if (!current()) return;
+    const after = read();
+    if (
+      before.dimension !== after.dimension ||
+      after.health <= 0 ||
+      after.health < before.health
+    )
+      return;
+    const delta = (before.stock.torch ?? 0) - (after.stock.torch ?? 0);
+    if (delta > 1 || delta < 0) return;
+    if (delta === 1 && placed()) return after.stock;
+    if (i < 10) await wait();
+  }
 }
