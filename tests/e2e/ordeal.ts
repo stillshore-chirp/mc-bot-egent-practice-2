@@ -1014,10 +1014,20 @@ async function longStairTrial(
         await delay(400);
         checkpoint("wall-hidden");
         const next = face();
+        const blocked: string[] = [];
         if (
           !next ||
           key(probe()?.p ?? home) !== key(candidate.p) ||
-          segment(w, w.context(), branch, (q) => q.z === -3, exp) ||
+          segment(
+            w,
+            w.context(),
+            branch,
+            (q) => q.z === -3,
+            exp,
+            (reason) => blocked.push(reason),
+          ) ||
+          blocked.length !== 1 ||
+          blocked[0] !== "次の掘進区間が保護範囲または危険箇所" ||
           key(next.position) !== key(first.position) ||
           sees() ||
           trip.sampleWall(w, w.context(), (q) => q.z === -3)

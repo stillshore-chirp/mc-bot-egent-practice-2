@@ -743,9 +743,10 @@ export class Prospect {
       return;
     }
     if (this.branch) {
-      const next = segment(w, c, this.branch, reject, e);
-      if (!next) checks?.reject("掘進", "掘進中の通路または次の岩面の条件外");
-      return next;
+      // Only report the committed passage, never tentative directions.
+      return segment(w, c, this.branch, reject, e, (reason) =>
+        checks?.reject("掘進", reason),
+      );
     }
     // The next marker can be inside a hostile mob's reach. Prefer a
     // deeper safe stop, otherwise work from the last covered landing.

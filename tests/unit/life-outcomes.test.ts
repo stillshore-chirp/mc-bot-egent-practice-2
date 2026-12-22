@@ -1,3 +1,4 @@
+import { DecisionChecks } from "../../src/control/decision.js";
 import { fieldExit } from "../../src/control/garden.js";
 import { roomSchema as fieldRoom } from "../../src/control/model.js";
 import {
@@ -151,6 +152,62 @@ it("revalidates both halves of a lit corridor without selecting on hidden ore", 
   blocks.set("1,15,0", "water");
   expect(step()).toBeUndefined();
 });
+it("separates light, floor, sight and retry stops without resampling the wall", () => {
+  const origin = { x: 0, y: 16, z: 0 };
+  const branch = { origin, dx: 1, dz: 0 };
+  const exp = initial("overworld", 1);
+  let lit = false,
+    solid = false,
+    visible = false;
+  const w = {
+    block: (p: typeof origin) => {
+      if (p.x === 0 && p.y >= 16) return "air";
+      if (p.x === 1 && p.y === 15 && !solid) return "water";
+      return "stone";
+    },
+    safeApproach: () => true,
+    blockLight: () => (lit ? 10 : 0),
+    visibleFloor: () => visible,
+  } as unknown as World;
+  const reasons: string[] = [];
+  const next = () =>
+    segment(
+      w,
+      { position: origin } as Context,
+      branch,
+      () => false,
+      exp,
+      (why) => reasons.push(why),
+    );
+  expect(next()).toBeUndefined();
+  lit = true;
+  expect(next()).toBeUndefined();
+  visible = true;
+  expect(next()).toBeUndefined();
+  solid = true;
+  const action = next();
+  if (action?.kind !== "dig") throw Error("no dig");
+  exp.sites.push({
+    key: address("probe", action.p),
+    at: 1,
+    visits: 1,
+    dry: 1,
+    cost: 0,
+    food: 0,
+    wear: 0,
+    gained: 0,
+    retry: Date.now() + 60000,
+    result: "調査済み",
+  });
+  expect(next()).toBeUndefined();
+  expect(reasons).toEqual([
+    "通路の照度を確認できない",
+    "次の岩面を視認できない",
+    "床または天井の支持なし",
+    "同じ岩面の再調査待ち",
+  ]);
+});
+
 it("links to a single decision even at identical times and keeps operation ids private", () => {
   const store = CompanionStore.open(":memory:");
   const row = {
@@ -172,6 +229,89 @@ it("links to a single decision even at identical times and keeps operation ids p
   expect(JSON.stringify(rows)).not.toContain("private");
   store.close();
   expect(store.life.add(row, b)).toBeUndefined();
+});
+
+it("preserves the first passage stop and its query cost through the decision archive", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  const world = {
+    safeApproach: (p: typeof home) => p.x < 24,
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.z !== 0 || p.y < height) return "stone";
+      if (p.y === height && [17, 30].includes(p.x)) return "torch";
+      return "air";
+    },
+  };
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 500,
+    food: 20,
+    health: 20,
+  } as Context;
+  const trip = new Prospect();
+  const w = world as unknown as World;
+  const step = trip.plan(w, c, home, () => false, [], undefined, true, e);
+  if (!step) throw Error("no landing");
+  trip.recordResult(step, true);
+  const origin = step.survey;
+  trip.rememberBranch({ origin, dx: 0, dz: 1 }, true, false);
+  const read = vi.spyOn(world, "block");
+  const light = vi.spyOn(world, "blockLight");
+  const safe = vi.spyOn(world, "safeApproach");
+  const seen = vi.spyOn(world, "visibleFloor");
+  const probes = [read, light, safe, seen];
+  const low = { ...c, position: origin };
+  const call = (checks?: DecisionChecks) => {
+    probes.forEach((p) => p.mockClear());
+    const action = trip.branchStep(w, low, (p) => p.z === 1, e, checks);
+    return { action, counts: probes.map((p) => p.mock.calls.length) };
+  };
+  const checks = new DecisionChecks();
+  const plain = call();
+  expect(plain.action).toBeUndefined();
+  expect(call(checks)).toEqual(plain);
+  const store = CompanionStore.open(":memory:");
+  try {
+    store.life.add(
+      {
+        at: 100,
+        stage: "selection",
+        reason: "帰路",
+        checks: checks.rows,
+      } as Provisioner["decisions"][number],
+      b,
+    );
+    expect(store.life.read(100).entries[0]?.checks).toEqual([
+      {
+        area: "掘進",
+        detail: "次の掘進区間が保護範囲または危険箇所",
+        blocked: true,
+        count: 1,
+      },
+    ]);
+  } finally {
+    store.close();
+  }
+  const limit = new DecisionChecks();
+  expect(
+    trip.branchStep(
+      w,
+      { ...low, position: { ...origin, z: 9 } },
+      () => false,
+      e,
+      limit,
+    ),
+  ).toBeUndefined();
+  expect(limit.rows[0]?.detail).toBe("水平坑道の延長上限");
+  const clear = new DecisionChecks();
+  expect(trip.branchStep(w, low, () => false, e, clear)?.kind).toBe("dig");
+  expect(clear.rows).toEqual([]);
+  expect(trip.returnLeg(w, low, home, () => false)?.returning).toBe(true);
 });
 
 it("uses a lit intermediate face only if deeper work is unsafe and return remains open", () => {
