@@ -4,6 +4,7 @@ import type { Reading } from "./outcomes.js";
 type Decision = Provisioner["decisions"][number];
 interface Report {
   result: string;
+  transition?: "地下から地表へ";
   after: Reading | null;
   operations: { id: string; kind: string; status: string }[];
   ended: number;
@@ -90,6 +91,7 @@ export class Archive {
           before: v.before,
           after: report?.after,
           result: report?.result,
+          transition: report?.transition,
           operations: report?.operations.map((o) => ({
             kind: o.kind,
             status: o.status,

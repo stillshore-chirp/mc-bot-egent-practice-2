@@ -68,6 +68,11 @@ export const experience = z.object({
   depart: z.number().optional(),
   descended: z.boolean().optional(),
   emptyTrips: z.int().optional(),
+  surfacePending: z.boolean().optional(),
+  dryPassages: z
+    .array(z.object({ key: z.string().max(160), retry: z.number() }))
+    .max(8)
+    .optional(),
   checked: z.int().optional(),
   result: z.string(),
   method: z.string(),
@@ -95,6 +100,17 @@ export const initial = (dimension: string, now: number): Experience => ({
 });
 export function address(kind: string, p: Point) {
   return [kind, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)].join("/");
+}
+export function passageKey({
+  origin,
+  dx,
+  dz,
+}: {
+  origin: Point;
+  dx: number;
+  dz: number;
+}) {
+  return address("branch", origin) + "/" + String(dx) + "/" + String(dz);
 }
 export function observe(c: Context, v?: PlayerBodyObservation) {
   const entries = Object.entries(c.stock);
@@ -246,6 +262,8 @@ export function record(
     e.alarm = "";
     e.misses = 0;
     e.emptyTrips = 0;
+    delete e.dryPassages;
+    delete e.surfacePending;
     e.loop = [];
     e.probes = 0;
     e.until = 0;
@@ -258,30 +276,57 @@ export function record(
             ? "着用確認"
             : "残りの装備を再確認";
   } else if (result === "新しい岩面") e.probes++;
-  if (moved && ok && /^(surface|gallery)\//u.test(k)) {
+  const arrived = moved && ok && !!a && a.health > 0;
+  const changed =
+    arrived &&
+    k.startsWith("surface/") &&
+    !e.depart &&
+    e.surfacePending &&
+    start < e.until;
+  if (changed) {
+    e.method = "地表の調査を開始";
+    delete e.surfacePending;
+  } else if (arrived && e.surfacePending && start >= e.until) {
+    delete e.surfacePending;
+    e.method = "探索先を再評価";
+  }
+  if (arrived && /^(surface|gallery)\//u.test(k)) {
     e.loop = [...e.loop, k].slice(-6);
     if (k.startsWith("surface/") || !first) e.misses++;
   }
-  if (moved && ok && /^(surface|stairs|gallery)\//u.test(k) && !e.depart) {
+  if (arrived && /^(surface|stairs|gallery)\//u.test(k) && !e.depart) {
     e.depart = start;
     e.checked = e.probes;
   }
-  if (moved && ok && /^(stairs|gallery)\//u.test(k)) e.descended = true;
-  if (k === "home/return" && ok && e.depart) {
-    if (e.progress < e.depart && e.probes === e.checked) {
+  if (arrived && /^(stairs|gallery)\//u.test(k)) e.descended = true;
+  if (k === "home/return" && arrived && e.depart) {
+    if (e.progress < e.depart) {
       e.misses++;
-      // Give an unsuccessful expedition a different destination on the next pass.
-      // Count failed descents, not interleaved surface legs. A surface
-      // visit must not renew the exclusion of an unrelated approach.
-      if (e.descended) e.emptyTrips = (e.emptyTrips ?? 0) + 1;
-      if (e.alarm && e.descended && (e.emptyTrips ?? 0) >= 2) {
-        e.emptyTrips = 0;
-        e.until = now + 180000;
-        e.method = "別の地表を調査";
+      // New rock is exploration evidence, not iron. Count completed
+      // underground trips only, even if a surface visit intervened.
+      if (e.descended) {
+        e.emptyTrips = (e.emptyTrips ?? 0) + 1;
+        if (e.probes > (e.checked ?? e.probes)) {
+          e.method = "試掘したが鉄の取得なし";
+          // Keep the return anchor. Only suppress starting the same
+          // direction from this landing, never retracing it to safety.
+          if (e.passage && e.passage.at >= e.depart && e.passage.at <= now) {
+            const key = passageKey(e.passage);
+            e.dryPassages = [
+              { key, retry: now + 900000 },
+              ...(e.dryPassages ?? []).filter(
+                (d) => d.key !== key && d.retry > now,
+              ),
+            ].slice(0, 8);
+          }
+        }
+        if (e.alarm && e.emptyTrips >= 2) {
+          e.emptyTrips = 0;
+          e.until = now + 180000;
+          e.surfacePending = true;
+          e.method = "別の地表を調査";
+        }
       }
-    } else if (e.probes !== e.checked) {
-      e.method = "水平坑道の新しい面を確認";
-      e.emptyTrips = 0;
     }
     delete e.descended;
     delete e.depart;
@@ -321,6 +366,7 @@ export function record(
     },
     ...e.sites.filter((x) => x.key !== k),
   ].slice(0, 128);
+  if (changed) return "地下から地表へ" as const;
 }
 export function detect(
   e: Experience,
@@ -345,6 +391,8 @@ export function detect(
       delete e.checked;
       delete e.descended;
       delete e.emptyTrips;
+      delete e.dryPassages;
+      delete e.surfacePending;
       delete e.side;
     }
     return guard || (gap ? "観測間隔超過" : "");

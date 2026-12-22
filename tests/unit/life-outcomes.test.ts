@@ -205,7 +205,34 @@ it("uses a lit intermediate face only if deeper work is unsafe and return remain
   trip.recordResult(step, true);
   const low = { ...c, position: step.survey };
   const attempt = () => trip.branchStep(world, low, () => false, e);
-  expect(attempt()?.kind).toBe("dig");
+  const firstDig = attempt();
+  if (firstDig?.kind !== "dig") throw Error("missing dig");
+  const at = Date.now();
+  const dry = experience.parse(e);
+  record(
+    dry,
+    "down",
+    "stairs/17/53/0",
+    "move_to",
+    b,
+    b,
+    true,
+    at - 100,
+    at - 90,
+  );
+  dry.passage = { ...firstDig.branch, at: at - 70 };
+  record(dry, "dig", "probe/1", "dig", b, b, true, at - 80, at - 70);
+  record(dry, "return", "home/return", "move_to", b, b, true, at - 60, at - 50);
+  const resumed = experience.parse(JSON.parse(JSON.stringify(dry)));
+  const otherFace = trip.branchStep(world, low, () => false, resumed);
+  expect(otherFace?.kind).toBe("dig");
+  expect(otherFace?.p).not.toEqual(firstDig.p);
+  expect(resumed.passage).toEqual(dry.passage);
+  expect(resumed.dryPassages).toHaveLength(1);
+  for (const d of resumed.dryPassages ?? []) d.retry = at - 1;
+  expect(trip.branchStep(world, low, () => false, resumed)?.p).toEqual(
+    firstDig.p,
+  );
   deeper = true;
   expect(attempt()).toBeUndefined();
   // Two arrivals without a yield: stop on the same verified route
@@ -265,6 +292,80 @@ it("keeps access distinct from yield across delayed duplicate delivery and disch
   expect(detect(e, 300, "", "", true)).toBeTruthy();
   detect(e, 400, "", "", false);
   expect(detect(e, 500, "", "", true)).toBe("");
+});
+it("changes course after dry digs even across a surface detour and restart", () => {
+  let e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  let n = 100;
+  const act = (key: string, op = "move_to", after = b, ok = true) => {
+    n += 10;
+    return record(e, String(n), key, op, b, after, ok, n, n + 1);
+  };
+  for (const count of [18, 7]) {
+    act("stairs/30/40/0");
+    for (let i = 0; i < count; i++) act("probe/" + String(n), "dig");
+    act("home/return", "move_to", b, false);
+    expect(e.until).toBe(0);
+    act("home/return");
+    if (count === 18) {
+      expect(e.emptyTrips).toBe(1);
+      act("surface/detour");
+      act("home/return");
+      e = experience.parse(JSON.parse(JSON.stringify(e)));
+    }
+  }
+  expect(e.probes).toBe(25);
+  expect(e.until).toBe(n + 1 + 180000);
+  expect(e.method).toBe("別の地表を調査");
+  expect(act("surface/b", "move_to", b, false)).toBeUndefined();
+  expect(act("surface/c")).toBe("地下から地表へ");
+  expect(act("surface/d")).toBeUndefined();
+  act("home/return");
+  expect(act("surface/e")).toBeUndefined();
+  act("pickup/1", "collect_item", { ...b, raw: 1 });
+  expect(e.until).toBe(0);
+  expect(e.emptyTrips).toBe(0);
+  act("home/return");
+  expect(e.method).toBe("製錬準備");
+});
+it("does not reuse a marked descent during a dry-trip hold despite extensive history", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  const world = {
+    safeApproach: () => true,
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.z !== 0 || p.y < height) return "stone";
+      if (p.y === height && p.x === 30) return "torch";
+      return "air";
+    },
+  } as unknown as World;
+  const c = {
+    position: home,
+    dimension: "overworld",
+    tick: 500,
+    food: 20,
+    health: 20,
+  } as Context;
+  const recent = Array.from({ length: 18 }, (_, i) => ({ ...home, z: i + 12 }));
+  const plan = () =>
+    new Prospect().plan(
+      world,
+      c,
+      home,
+      () => false,
+      recent,
+      undefined,
+      true,
+      e,
+    );
+  e.until = Date.now() + 180000;
+  expect(plan()?.stairSteps).toBeUndefined();
+  e.until = Date.now() - 1;
+  expect(plan()?.stairSteps).toBe(30);
 });
 it("cannot renew a dry descent's timeout by revisiting a surface site", () => {
   const e = initial("overworld", 1);

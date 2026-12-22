@@ -3232,6 +3232,8 @@ export class Provisioner {
           eligible,
           iron && !hungry,
           checks,
+          false,
+          exp,
         );
         if (fresh) return substitute(fresh, "経路を再確認して探索再開");
       }
@@ -3539,7 +3541,7 @@ export class Provisioner {
             if (branch.kind === "walk") checks.add("照明", branch.evidence);
             if (branch.kind === "inspect")
               return iron(step, "既設階段の別の岩面を確認");
-            checks.add("方針転換", "地表・既設路から新しい岩面へ");
+            checks.add("掘進", "退路を確保しながら水平坑道を調査");
             return iron(step, "退路を確かめて水平に試掘");
           }
         }

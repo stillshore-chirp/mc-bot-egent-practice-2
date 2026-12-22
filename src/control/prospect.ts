@@ -1,5 +1,5 @@
 import { cell, retrace, segment, type Branch } from "./gallery.js";
-import { address, type Experience } from "./outcomes.js";
+import { address, passageKey, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
 import { move, type Context, type Step, type World } from "./planning.js";
@@ -69,6 +69,7 @@ export class Prospect {
     if (
       seekIron &&
       (renew || recent.length >= 12) &&
+      (memory?.until ?? 0) <= Date.now() &&
       c.tick < 6000 &&
       Date.now() >= this.nextDescent &&
       w.blockLight
@@ -491,6 +492,7 @@ export class Prospect {
       if (
         depleted &&
         (recent.length >= 12 || switchRoute) &&
+        (experience?.until ?? 0) <= Date.now() &&
         c.tick < (experience?.alarm ? 6000 : 8000) &&
         c.food >= 16 &&
         c.health >= 18 &&
@@ -748,9 +750,14 @@ export class Prospect {
     if (distance(here, this.wallStop) > 2) return;
     // Resume only from the witnessed landing and recheck each block,
     // support, sight line, hazard and light before advancing.
+    const rested = (branch: Branch) =>
+      e.dryPassages?.some(
+        (d) => d.retry > Date.now() && d.key === passageKey(branch),
+      );
     const remember = e.passage;
     if (
       remember &&
+      !rested(remember) &&
       Date.now() >= remember.at &&
       Date.now() - remember.at < 3600000 &&
       distance(here, remember.origin) === 0
@@ -770,6 +777,10 @@ export class Prospect {
       [0, 1],
       [0, -1],
     ] as const) {
+      if (rested({ origin: here, dx, dz })) {
+        checks?.reject("掘進", "前回鉄を得られなかった方向を一時除外");
+        continue;
+      }
       const attempt = segment(
         w,
         c,
@@ -1475,7 +1486,7 @@ function markedDescent(
               w.safeApproach?.(p, "travel"),
           );
         if (alt) {
-          checks?.add("方針転換", "繰り返し到着した地点の手前で別の足場を調査");
+          checks?.add("探索候補", "繰り返し到着した地点の手前で別の足場を調査");
           alternative = true;
           leg = leg.slice(0, leg.indexOf(alt) + 1);
         }

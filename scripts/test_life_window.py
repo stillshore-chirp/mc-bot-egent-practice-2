@@ -64,6 +64,31 @@ class LifeWindow(unittest.TestCase):
             self.assertEqual(result["decisions"]["unconfirmed"], 1)
             self.assertEqual(result["decisions"]["missed"], 1)
 
+    def test_only_count_verified_switch_once(self):
+        import json
+        import sqlite3
+        from contextlib import closing
+        from life_window import crosscheck
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE life_decisions(seq,boot,at,missed,payload,report)")
+            for seq, ident in enumerate([1, 2, 2, 3, 4]):
+                choice = dict(version=1, stage="selection", op="move_to", checks=[])
+                outcome = dict(ended=2000, result="初回到達", operations=[
+                    dict(id=ident, kind="move_to", status="successful")
+                ])
+                if seq == 0:
+                    choice["checks"].append(dict(area="方針転換"))
+                else:
+                    outcome["transition"] = "地下から地表へ"
+                if seq == 3:
+                    outcome["result"] = "未確認"
+                db.execute("INSERT INTO life_decisions VALUES(?,?,?,?,?,?)",
+                           (seq, 1, 1000, 0, json.dumps(choice), json.dumps(outcome)))
+            results = crosscheck(db, 0, [event(i, 1, 2, "move_to") for i in (1, 2, 3)])
+            self.assertEqual(results["decisions"]["旧方針転換記録"], 1)
+            self.assertEqual(results["decisions"]["方針転換"], 1)
+
     def test_incomplete_window_is_not_accepted_by_fast_pickups(self):
         from life_window import audit_window
         rows = [event(2*i+1, 2*i, 2*i+1, "dig") for i in range(8)]

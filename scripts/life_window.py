@@ -167,6 +167,7 @@ def crosscheck(db, start, operations):
             if actual["ended"] >= end:
                 decisions["cross_boundary"] += 1
                 continue
+            confirmed_move = False
             for sub in actual["operations"]:
                 k = sub["id"]
                 if k in linked:
@@ -176,6 +177,8 @@ def crosscheck(db, start, operations):
                     decisions["mismatch"] += 1
                 else:
                     linked.add(k)
+                    if sub["kind"] == "move_to" and sub["status"] == "successful":
+                        confirmed_move = True
             before = d.get("before") or {}
             after = actual.get("after") or {}
             for item in ("raw", "ingots", "worn", "bread", "torches"):
@@ -190,8 +193,16 @@ def crosscheck(db, start, operations):
                 results["other"] += 1
             if d.get("review", {}).get("alarm"):
                 decisions["alarm_active"] += 1
+            # Older checks describe candidates, sometimes once per dig.
+            # Count a switch only on an independently matched arrival.
+            if (actual.get("transition") == "地下から地表へ" and confirmed_move
+                    and d["stage"] == "selection" and d.get("op") == "move_to"
+                    and kind in {"初回到達", "再訪・目標差分なし", "生活維持", "消費・再照合"}):
+                decisions["方針転換"] += 1
             for check in d["checks"]:
-                if check["area"] in ("方針転換", "割り込み", "復帰"):
+                if check["area"] == "方針転換":
+                    decisions["旧方針転換記録"] += 1
+                elif check["area"] in ("割り込み", "復帰"):
                     decisions[check["area"]] += 1
         except (TypeError, KeyError, ValueError):
             decisions["unreadable"] += 1

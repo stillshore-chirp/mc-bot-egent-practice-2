@@ -317,21 +317,23 @@ export class ControlRoom {
                       ? address("pickup", c.position)
                       : "";
         const id = operations.at(-1)?.id;
-        if (id)
-          record(
-            e,
-            id,
-            site,
-            "furnace" in action ? "smelt" : (op?.kind ?? ""),
-            choice.before,
-            after ?? undefined,
-            confirmed,
-            choice.at,
-            now,
-          );
+        const transition = id
+          ? record(
+              e,
+              id,
+              site,
+              "furnace" in action ? "smelt" : (op?.kind ?? ""),
+              choice.before,
+              after ?? undefined,
+              confirmed,
+              choice.at,
+              now,
+            )
+          : undefined;
         if (choice.id !== undefined)
           this.store.life.finish(choice.id, {
             ended: now,
+            ...(transition ? { transition } : {}),
             result: id ? e.result : "実行未確認",
             operations,
             after,
