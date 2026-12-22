@@ -1,0 +1,157 @@
+from dataclasses import replace
+import json
+import sqlite3
+from unittest.mock import Mock
+
+import pytest
+
+from scripts import evaluation_rollout as rollout
+
+
+@pytest.fixture
+def database(tmp_path):
+    path = tmp_path/"sample #.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            CREATE TABLE companion_runtime_state(singleton_id,payload_json);
+            INSERT INTO companion_runtime_state VALUES(1,'{"stopped":false,"stopGeneration":1,"activeOperation":null}');
+            CREATE TABLE companion_room(id,payload);
+            INSERT INTO companion_room VALUES(1,'{"jobs":[{"id":1,"status":"queued","schedule":"once"}]}');
+            CREATE TABLE companion_memories(memory_id TEXT PRIMARY KEY);
+            INSERT INTO companion_memories VALUES('first');
+            CREATE TABLE life_decisions(seq INTEGER PRIMARY KEY,boot,at);
+            INSERT INTO life_decisions VALUES(1,12,30);
+        """)
+    return path
+
+
+def fake():
+    bot = Mock(running="source", target="candidate", verified=None)
+    bot.prepare.return_value = True
+    return bot
+
+
+def test_apply_order_and_unchanged():
+    bot = fake()
+    assert rollout.deliver(bot, False) == "prepared"
+    bot.prepare.return_value = False
+    assert rollout.deliver(bot, True) == "unchanged"
+    assert bot.verified == "source"
+    bot.stage.assert_not_called()
+    bot.stop.assert_not_called()
+    bot.prepare.return_value = True
+    assert rollout.deliver(bot, True) == "applied"
+    assert bot.verified == "candidate"
+    assert [c[0] for c in bot.method_calls[-4:]] == ["prepare", "stage", "stop", "launch"]
+
+
+def test_backup_preserves_wal_and_never_overwrites(database):
+    out = database.parent/"save.sqlite"
+    with sqlite3.connect(database) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("INSERT INTO companion_memories VALUES('second')")
+        conn.commit()
+        rollout.backup(database, out)
+        assert rollout.read(out) == rollout.read(database)
+        with pytest.raises(rollout.Hold):
+            rollout.backup(database, out)
+
+
+def test_stop_and_identity_changes(database):
+    initial = rollout.read(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE companion_memories SET memory_id='replacement'")
+    with pytest.raises(rollout.Hold, match="continuity"):
+        rollout.same_state(initial, rollout.read(database))
+    with pytest.raises(rollout.Hold, match="stop_changed"):
+        rollout.same_state(initial, replace(initial, generation=2))
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE companion_runtime_state SET payload_json=?", (
+            json.dumps(dict(stopped=True, stopGeneration=2, activeOperation=None)),))
+    with pytest.raises(rollout.Hold, match="stopped"):
+        rollout.read(database)
+
+
+def test_concurrent_rollout_holds(tmp_path):
+    with rollout.lock(tmp_path):
+        with pytest.raises(rollout.Hold, match="another_rollout"), rollout.lock(tmp_path):
+            pass
+
+
+def test_refuse_busy_without_signal(monkeypatch):
+    bot = object.__new__(rollout.Normal)
+    bot.verify_old = lambda: None
+    send = Mock()
+    monkeypatch.setattr(rollout.os, "kill", send)
+    with pytest.raises(rollout.Hold, match="busy"):
+        bot.stop()
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", ["another_process", "stopped", "stop_changed", "timeout"])
+def test_recheck_after_exit_prevents_start(reason):
+    bot = fake()
+    bot.stop.side_effect = rollout.Hold(reason)
+    with pytest.raises(rollout.Hold, match=reason):
+        rollout.deliver(bot, True)
+    bot.launch.assert_not_called()
+
+
+def test_only_spawn_failure_can_restore():
+    bot = fake()
+    bot.launch.side_effect = [False, True]
+    assert rollout.deliver(bot, True) == "restored"
+    assert bot.verified == bot.running
+    bot.launch.assert_called_with(restore=True)
+    bot = fake()
+    bot.launch.side_effect = rollout.Hold("startup_exited")
+    with pytest.raises(rollout.Hold, match="startup_exited"):
+        rollout.deliver(bot, True)
+    bot.launch.assert_called_once_with()
+
+
+def test_vacant_checks_owner_and_active_operation(database, monkeypatch):
+    bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.before = rollout.read(database)
+    bot.guard = lambda: replace(bot.before, busy=True)
+    monkeypatch.setattr(rollout, "owners", lambda _: {42})
+    with pytest.raises(rollout.Hold, match="another_process"):
+        bot.vacant()
+    monkeypatch.setattr(rollout, "owners", lambda _: set())
+    with pytest.raises(rollout.Hold, match="unfinished_operation"):
+        bot.vacant()
+
+
+def test_invalid_dependency_blocks_before_shutdown(tmp_path):
+    bot = fake()
+    bot.stage.side_effect = rollout.Hold("build_changed")
+    with pytest.raises(rollout.Hold, match="build_changed"):
+        rollout.deliver(bot, True)
+    bot.stop.assert_not_called()
+    bot.launch.assert_not_called()
+
+
+def test_reviewed_build_requires_entry_and_dependencies(tmp_path):
+    entry = tmp_path/"index.js"
+    entry.write_text("export {}")
+    with pytest.raises(rollout.Hold, match="incomplete_build"):
+        rollout.executable(tmp_path)
+    (tmp_path/"module.js").write_text("test")
+    before = rollout.executable(tmp_path)
+    (tmp_path/"module.js").write_text("updated")
+    assert rollout.executable(tmp_path) != before
+
+
+@pytest.mark.parametrize("entry", [b"120000 blob id\tsrc/link", b"100644 blob id\t../outside"])
+def test_sources_reject_links_and_escapes(monkeypatch, tmp_path, entry):
+    monkeypatch.setattr(rollout, "command", lambda *_: entry+b"\0")
+    with pytest.raises(rollout.Hold, match="source_"):
+        rollout.sources("revision", tmp_path)
+
+
+def test_sources_consume_only_selected_commit(tmp_path):
+    rollout.sources("HEAD", tmp_path)
+    assert (tmp_path/"src/index.ts").is_file()
+    assert (tmp_path/"package-lock.json").is_file()
+    assert not (tmp_path/"tests").exists()
