@@ -833,7 +833,11 @@ export class Provisioner {
       if (a.op.kind === "move_to") {
         if (unsafe(a.op.position))
           return checks.reject("移動", "危険地点または直近の死亡地点付近");
-        if (!("bed" in a) && !daylight(range(c.position, a.op.position)))
+        if (
+          !("bed" in a) &&
+          !("retrace" in a) &&
+          !daylight(range(c.position, a.op.position))
+        )
           return checks.reject("移動", "帰路を含めると日照時間が不足");
       }
       return true;
@@ -1122,6 +1126,22 @@ export class Provisioner {
         w.safeApproach
       ) {
         const reject = (p: Point) => unsafe(p) || offLimits(p, zones);
+        const mouth = retrace(
+          w,
+          c,
+          s.experience,
+          (q) => reject(q) || protectedWall(s, c.dimension, q),
+        );
+        if (mouth) {
+          const step: Walk = {
+            ...move(mouth, "退避・水平坑道から階段の踊り場へ戻る", 0.55),
+            survey: mouth,
+            via: true,
+            returning: true,
+            retrace: true,
+          };
+          if (eligible(step)) return choose(step, "帰路", "採掘区間から退出");
+        }
         const dest =
           range(base, c.position) <= 24 &&
           !reject(base) &&
