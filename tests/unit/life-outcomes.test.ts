@@ -320,3 +320,38 @@ it("interrupts repeated supply shuttles but not productive deliveries, gaps or m
     expect(experience.parse(e)).toEqual(e);
   }
 });
+
+it("advances after a light update only with a continuous safe return path", () => {
+  const origin = { x: 0, y: 17, z: 0 },
+    branch = { origin, dx: 1, dz: 0 };
+  const memory = initial("overworld", 1);
+  let light = 0,
+    bad = false;
+  const world = {
+    block: (p: typeof origin) =>
+      p.y === 16 && bad && p.x === 1
+        ? "water"
+        : p.y === 17 && p.x === 1
+          ? "torch"
+          : p.y >= 17 && p.y <= 18 && p.x <= 1
+            ? "air"
+            : "stone",
+    blockLight: (p: typeof origin) => (p.x === 1 ? light : 10),
+    safeApproach: () => true,
+    visibleFloor: () => true,
+  } as unknown as World;
+  const step = (x: number) =>
+    segment(
+      world,
+      { position: { ...origin, x } } as Context,
+      branch,
+      () => false,
+      memory,
+    );
+  expect(step(0)).toBeUndefined();
+  light = 14;
+  expect(step(0)?.kind).toBe("walk");
+  expect(step(1)?.kind).toBe("dig");
+  bad = true;
+  expect(step(1)).toBeUndefined();
+});

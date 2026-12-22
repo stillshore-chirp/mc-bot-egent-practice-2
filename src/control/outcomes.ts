@@ -37,6 +37,14 @@ export const experience = z.object({
       until: z.number(),
     })
     .optional(),
+  passage: z
+    .object({
+      origin: z.object({ x: z.int(), y: z.int(), z: z.int() }),
+      dx: z.int(),
+      dz: z.int(),
+      at: z.number(),
+    })
+    .optional(),
   loop: z.array(z.string()).max(6),
   side: z
     .object({

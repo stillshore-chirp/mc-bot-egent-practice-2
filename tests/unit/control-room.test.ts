@@ -4779,3 +4779,23 @@ it.each(["continue", "blocked", "late"] as const)(
       });
   },
 );
+
+it("requires an actual ray to the supporting floor beside the torch", () => {
+  const p = new Vec3(1, 69, 0),
+    t = p.offset(0, 1, 0);
+  let covered = false;
+  const bot = {
+    entity: { position: new Vec3(0.5, 70, 0.5), eyeHeight: 1.62 },
+    blockAt: (v: Vec3) =>
+      v.equals(t) ? { name: "torch" } : { position: p, boundingBox: "block" },
+    world: {
+      raycast: (_eye: Vec3, d: Vec3) => ({
+        position: covered || Math.abs(d.z) < 0.05 ? t : p,
+      }),
+    },
+  } as unknown as Bot;
+  const survey = new Survey(() => bot, "test");
+  expect(survey.visibleFloor(t, true)).toBe(true);
+  covered = true;
+  expect(survey.visibleFloor(t, true)).toBe(false);
+});

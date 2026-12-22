@@ -1168,12 +1168,12 @@ export function raycastHitPosition(hit: unknown): Vec3 | null {
   return null;
 }
 
-export function visibleTop(bot: Bot, position: Vec3) {
+export function visibleTop(bot: Bot, position: Vec3, x = 0.5, z = 0.5) {
   // A ray to the centre of a distant flush block enters the neighbouring
   // floor first. Aim at the top, and require this exact block as first hit.
   const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
   if (eye.y <= position.y + 1) return false;
-  const ray = position.offset(0.5, 0.999, 0.5).minus(eye);
+  const ray = position.offset(x, 0.999, z).minus(eye);
   const length = ray.norm();
   const hit = bot.world.raycast(eye, ray.scaled(1 / length), length + 0.01);
   return raycastHitPosition(hit)?.equals(position) === true;

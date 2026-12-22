@@ -646,6 +646,9 @@ export class Prospect {
   private wallStop: Point | undefined;
   private branch: Branch | undefined;
   private cuts = 0;
+  get returningToBase() {
+    return this.homebound;
+  }
   get undergroundWork() {
     return !!this.wallStop || !!this.branch;
   }
@@ -671,7 +674,7 @@ export class Prospect {
       this.home.y - here.y < 14 ||
       this.home.y - here.y > 54 ||
       distance(here, this.wallStop) > 11 ||
-      !climbBack(w, here, this.home, reject)
+      !climbBack(w, this.branch?.origin ?? here, this.home, reject)
     )
       return;
     if (this.branch) return segment(w, c, this.branch, reject, e);
@@ -683,6 +686,24 @@ export class Prospect {
     )
       return;
     if (distance(here, this.wallStop) > 2) return;
+    // Resume only from the witnessed landing and recheck each block,
+    // support, sight line, hazard and light before advancing.
+    const remember = e.passage;
+    if (
+      remember &&
+      Date.now() >= remember.at &&
+      Date.now() - remember.at < 3600000 &&
+      distance(here, remember.origin) === 0
+    ) {
+      const again = segment(
+        w,
+        c,
+        { origin: here, dx: remember.dx, dz: remember.dz },
+        reject,
+        e,
+      );
+      if (again) return again;
+    }
     for (const [dx, dz] of [
       [1, 0],
       [-1, 0],

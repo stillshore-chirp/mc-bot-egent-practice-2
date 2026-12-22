@@ -1309,9 +1309,10 @@ export class Provisioner {
     const exp = s.experience;
     const underground =
       !!distantBase &&
-      distantBase.y - c.position.y >= 8 &&
-      (this.prospect.undergroundWork ||
-        (!!exp?.depart && exp.dimension === c.dimension));
+      (this.prospect.returningToBase ||
+        (distantBase.y - c.position.y >= 8 &&
+          (this.prospect.undergroundWork ||
+            (!!exp?.depart && exp.dimension === c.dimension))));
     if (underground) {
       // Do not abandon a lit corridor for surface fuel. The branch itself
       // enforces the four-torch reserve and a confirmed escape route.
@@ -3872,6 +3873,19 @@ export class Provisioner {
         if (a.repair.item === "dirt") rememberSoil(s, before, op.position);
       }
     }
+    if (a.branch && op.kind === "place" && op.item === "torch" && ok) {
+      // The server can confirm a block before sending the lighting update.
+      // Wait for observation, never infer safe light from the item itself.
+      for (let i = 0; i < 12 && (w.blockLight?.(op.position) ?? 0) < 5; i++) {
+        if (!current() || w.context().dimension !== before.dimension) return;
+        if (w.context().health < 18 || w.block(op.position) !== "torch") break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (!current()) return;
+      ok =
+        w.block(op.position) === "torch" &&
+        (w.blockLight?.(op.position) ?? 0) >= 5;
+    }
     if ("lighting" in a && op.kind === "place") {
       // Confirm the block itself. A fresh light array may never arrive.
       for (let n = 0; ok && n < 8 && w.block(op.position) !== "torch"; n++) {
@@ -3926,6 +3940,9 @@ export class Provisioner {
           this.retryRest = Date.now() + (this.refusals === 2 ? 90000 : 180000);
         }
       }
+    }
+    if (a.branch && s.experience && ok && op.kind === "dig") {
+      s.experience.passage = { ...a.branch, at: Date.now() };
     }
     if (a.branch) this.prospect.rememberBranch(a.branch, ok, op.kind === "dig");
     if (!ok) {
