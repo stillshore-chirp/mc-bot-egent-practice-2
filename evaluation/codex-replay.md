@@ -1,6 +1,6 @@
 # 開発履歴の集計を再現する
 
-[検証記録](../evaluation/README.md)のうち、開発負担を比較する際の改善前の集計手順。Bot の実行費、CI 時間、Codex の利用枠は別に扱う。集計器は読み取り専用で、Bot や GitHub に接続しない。
+[検証記録](README.md)のうち、開発負担を比較する際の改善前の集計手順。Bot の実行費、CI 時間、Codex の利用枠は別に扱う。集計器は読み取り専用で、Bot や GitHub に接続しない。
 
 ```mermaid
 flowchart LR
