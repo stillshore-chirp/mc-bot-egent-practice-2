@@ -67,6 +67,35 @@ def index(text, suffix):
     return functions, calls
 
 
+# Direct call sites in Provisioner. A missing edge means the guide needs review.
+DECISIONS = (
+    ("調達", "shortages", "grow"),
+    ("採掘", "quarryStands", "dig"),
+    ("装備", "findInventoryEquipmentUpgrade", "tool"),
+    ("収納", "take", "allocate"),
+    ("修繕", "repairStep", "canPatch"),
+    ("照明", "lightStep", "canLight"),
+    ("帰宅", "retreat", "daylight"),
+    ("探索", "plan", "recordResult"),
+    ("再計画", "replan", "fieldExit"),
+    ("共通", "candidatePolicy", "allowed"),
+    ("実行", "execute", "run"),
+)
+
+
+def decisions(calls):
+    sites = {}
+    for owner, name, line in calls:
+        if name in {"execute", "run", "recordResult"} and owner != "run":
+            raise ValueError
+        sites.setdefault(name, []).append(line)
+    result = []
+    for domain, *targets in DECISIONS:
+        entries = [name + "@" + ",".join(map(str, sites[name])) for name in targets]
+        result.append(" ".join([domain, *entries]))
+    return "\n".join(result) + "\n"
+
+
 def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -183,8 +212,12 @@ def read(db, args):
     row = db.execute("SELECT value FROM state WHERE file=?", (key,)).fetchone()
     previous = json.loads(row[0]) if row else {}
     first, last = 1, None
-    if args.index or args.symbol or args.calls:
+    if args.index or args.symbol or args.calls or args.decisions:
         functions, calls = index(text, path.suffix)
+        if args.decisions:
+            if path.as_posix() != "src/control/provision.ts" or args.full:
+                raise ValueError
+            return decisions(calls), None, key
         if args.index:
             return "".join(f"{a}-{b} {name}\n" for name,a,b in functions), None, key
         if args.calls:
@@ -214,6 +247,7 @@ def main():
     mode.add_argument("--index", action="store_true")
     mode.add_argument("--lines", nargs=2, type=int)
     mode.add_argument("--next", action="store_true")
+    mode.add_argument("--decisions", action="store_true")
     mode.add_argument("--stats", action="store_true")
     parser.add_argument("--limit", type=int, default=4000)
     parser.add_argument("--full", action="store_true")

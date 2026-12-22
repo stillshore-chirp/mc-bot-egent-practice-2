@@ -263,7 +263,7 @@ export function allocate(state: RoomState, c: Context, world: World) {
 }
 export function allowed(
   op: PlayerOperation,
-  state: RoomState,
+  state: Pick<RoomState, "locks" | "zones">,
   dimension: string,
 ) {
   if (
