@@ -102,13 +102,15 @@ async function harvest(
       (scene === "wide" &&
         (walk.timberWater.length !== 6 ||
           !walk.timberWater.some((p) => s.block(p) === "seagrass") ||
-          walk.op.position.z !== -12)) ||
+          Math.floor(walk.op.position.z) !== -12)) ||
       (
         await body.execute(walk.op, undefined, false, {
           timberWater: walk.timberWater,
         })
       ).status !== "successful"
     )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    if (scene === "wide" && Math.floor(s.context().position.z) !== -12)
       throw new SmokeError("MOVE_NOT_CONFIRMED");
     let cut = plan();
     // Adjacent to a trunk the upper log can hide the stump centre.
