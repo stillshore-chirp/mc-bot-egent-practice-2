@@ -28,13 +28,9 @@ export function canStore(s: RoomState, w: World, c: Context, p: Point) {
     distance(p, home) > 10 ||
     !overworld(c.dimension) ||
     s.mode !== "auto" ||
-    c.health < 14 ||
-    c.food < 12 ||
-    w.thunderstorm?.() ||
     s.locks.includes("place") ||
     s.locks.includes("open_window") ||
     !free(p) ||
-    !w.safeApproach?.(p, "supply") ||
     s.repairs.some(
       (r) => r.dimension === c.dimension && distance(p, r.position) < 2,
     ) ||

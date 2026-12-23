@@ -488,8 +488,6 @@ export interface FieldActionChecks {
   readonly minimumDurability?: number;
   readonly timberWater?: readonly { x: number; y: number; z: number }[];
   readonly escapeGap?: EscapeGap;
-  readonly wading?: boolean;
-  readonly evasiveSwim?: boolean;
   readonly surfaceSwim?: () => boolean;
   readonly guardAgainst?: number;
   readonly rangedContact?: number;
@@ -3460,33 +3458,9 @@ export class MineflayerPlayerBody implements PlayerBody {
                   Math.floor(pos.y) === Math.floor(target.y)
                 )
                   return;
-                // A fresh client may have no air packet while wading.
-                // Require direct evidence on every tick, never assume full air.
-                const oxygen = this.getAuthoritativeOxygen?.();
-                const breathing =
-                  oxygen == null
-                    ? bot.blockAt(
-                        pos.offset(0, entityEyeHeight(bot.entity), 0).floored(),
-                        false,
-                      )?.name === "air" &&
-                      ((active.checks.homeSurface !== undefined &&
-                        pos.y >= active.checks.homeSurface - 1.1) ||
-                        (active.checks.wading === true &&
-                          bot.blockAt(
-                            new Vec3(
-                              Math.floor(pos.x),
-                              Math.floor(start.y) - 1,
-                              Math.floor(pos.z),
-                            ),
-                            false,
-                          )?.boundingBox === "block"))
-                    : oxygen >= 10;
-                if (
-                  !breathing ||
-                  !valid() ||
-                  (!active.checks.evasiveSwim && bot.health < 12) ||
-                  pos.y < start.y - 1.25
-                )
+                // The swim already steers up to breathe. Yield to an actual
+                // recovery interrupt or a lost surface, not a health estimate.
+                if (!valid() || pos.y < start.y - 1.25)
                   throw new Error("Surface leg interrupted");
                 if (distance > 0.25)
                   await bot.look(Math.atan2(-dx, -dz), 0, true);

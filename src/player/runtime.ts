@@ -1980,8 +1980,6 @@ export class CompanionRuntime {
         v,
         swim
           ? {
-              evasiveSwim: true,
-              wading,
               surfaceSwim: () =>
                 this.#isBodyDispatchAllowed(generation) &&
                 !!this.#room?.permits(op, v.dimension) &&
@@ -2302,7 +2300,6 @@ export class CompanionRuntime {
                     stopOnStall: true,
                     ...(stock?.swim && stock.op === op
                       ? {
-                          wading: stock.wading === true,
                           ...(stock.passage
                             ? { homeSurface: stock.passage.start.y }
                             : {}),

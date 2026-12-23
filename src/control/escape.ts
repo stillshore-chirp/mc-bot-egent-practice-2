@@ -75,11 +75,7 @@ export function escapeStep(
   const clear = (p: Point) => air.test(block(p)) || block(p) === "torch";
   for (let i = 0; i <= depth; i++) {
     const p = back(i, i);
-    if (
-      [p, offset(p), back(i, -1 + i)].some(forbidden) ||
-      !w.safeApproach?.(p, "supply")
-    )
-      return;
+    if ([p, offset(p), back(i, -1 + i)].some(forbidden)) return;
     if ((i !== 1 || depth !== 2) && !clear(p)) return;
     if (
       !clear(offset(p)) ||
@@ -89,7 +85,7 @@ export function escapeStep(
       return;
     if (i < depth && !clear(back(i, i + 2))) return;
   }
-  if ((w.blockLight?.(back(depth, depth)) ?? 0) < 3) return;
+
   if (depth === 2 && !clear(ledge)) {
     const wall = block(ledge);
     if (

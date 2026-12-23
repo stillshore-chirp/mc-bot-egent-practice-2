@@ -297,7 +297,7 @@ export function drySandEdge(
   )
     return false;
   onVisible?.();
-  if (!w.safeApproach?.(p, "supply")) return false;
+
   return supportedLip(w, p, blocked);
 }
 

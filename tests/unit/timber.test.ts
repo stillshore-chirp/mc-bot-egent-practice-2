@@ -114,7 +114,7 @@ it("takes a modest dry detour and still permits swimming when there is no altern
   expect(wet()).toBe(false);
 });
 
-it("rejects unsafe and denied logs before scoring the route", () => {
+it("prefers safer logs and excludes denied ones", () => {
   const { bot } = banks();
   const w = new Survey(() => bot, "test");
   const points = [4, 7, 11].map((x) => ({ x, y: 64, z: 5 }));

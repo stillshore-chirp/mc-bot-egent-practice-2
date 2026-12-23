@@ -63,6 +63,7 @@ export function segment(
   reject: (p: Point) => boolean,
   exp: Experience,
   explain?: (reason: string) => void,
+  canIlluminate = true,
 ) {
   const stop = (reason: string) => {
     explain?.(reason);
@@ -86,57 +87,38 @@ export function segment(
     return stop("現在の行程で歩いた通路を確認できない");
   const block = (p: Point) => w.block(p) ?? "";
   const open = (p: Point) => air.test(block(p)) || block(p) === "torch";
-  // Light packets need not follow a local block update. Bound the light
-  // along this one unobstructed line only. No inference from inventory,
-  // an earlier placement, a hidden neighbour or an unobserved span.
-  const start = Math.max(0, n - passageLegLength);
-  let direct = incomingLight(w, branch, start);
-  function lit(p: Point, minimum: number) {
-    direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
-    const observed = w.blockLight?.(p);
-    if (observed != null && observed >= minimum) return true;
-    return direct >= minimum;
-  }
-  // Recheck the return leg at each advance. Distant legs are rechecked
-  // again as they come into range on the return journey.
-  for (let i = start; i <= n; i++) {
-    const at = shift(origin, i * dx, 0, i * dz);
-    if ([at, shift(at, 0, 1, 0), shift(at, 0, -1, 0)].some(reject))
-      return stop("通路が保護範囲または危険箇所");
-    if (!open(at) || !air.test(block(shift(at, 0, 1, 0))))
-      return stop("通路の足元または頭上に障害物");
-    if (!w.safeApproach?.(at, "supply"))
-      return stop("通路への安全な接近を確認できない");
-    if (!lit(at, 3)) return stop("通路の照度を確認できない");
-    if (i > 0 && !sound.test(block(shift(at, 0, -1, 0))))
-      return stop("通路の床の支持を確認できない");
-  }
+  // An uncertain return route is not an obstruction at the working face.
+  if ([q, shift(q, 0, 1, 0), shift(q, 0, -1, 0)].some(reject))
+    return stop("通路が保護範囲");
+  if (!open(q) || !air.test(block(shift(q, 0, 1, 0))))
+    return stop("通路の足元または頭上に障害物");
   const foot = shift(q, dx, 0, dz),
     head = shift(foot, 0, 1, 0);
   if ([foot, head, shift(foot, 0, -1, 0), shift(head, 0, 1, 0)].some(reject))
-    return stop("次の掘進区間が保護範囲または危険箇所");
-  if (!w.safeApproach?.(foot, "supply"))
-    return stop("次の足場への安全な接近を確認できない");
+    return stop("次の掘進区間が保護範囲");
   if (open(foot) && air.test(block(head))) {
     if (!sound.test(block(shift(foot, 0, -1, 0))))
       return stop("開口部の床の支持を確認できない");
     if (!w.visibleFloor?.(foot, true)) return stop("開口部の床を視認できない");
-    if (!lit(foot, 5))
-      return air.test(block(foot))
-        ? { kind: "light" as const, p: foot, branch }
-        : stop("次の足場の照度を確認できない");
+    const illuminated =
+      block(foot) === "torch" ||
+      (w.blockLight?.(foot) ?? 0) >= 5 ||
+      incomingLight(w, branch, n + 1) - 1 >= 5;
+    if (!illuminated && canIlluminate && air.test(block(foot)))
+      return { kind: "light" as const, p: foot, branch };
     return {
       kind: "walk" as const,
       p: foot,
       branch,
-      evidence:
-        (w.blockLight?.(foot) ?? 0) >= 5
+      evidence: !illuminated
+        ? "照度不足・次の足場を再観測"
+        : (w.blockLight?.(foot) ?? 0) >= 5
           ? "配信照度"
           : "実在する松明から直線の通路で照度を推定",
     };
   }
   const p = air.test(block(head)) ? foot : head;
-  // Select by visible rock alone. Hidden neighbours supply a binary safety veto.
+  // The block must actually be reachable and visible.
   if (!w.visibleFloor?.(shift(p, 0, 1, 0)))
     return stop("次の岩面を視認できない");
   if (!natural.test(block(p))) return stop("試掘対象の岩面なし");
@@ -145,21 +127,8 @@ export function segment(
     Date.now()
   )
     return stop("同じ岩面の再調査待ち");
-  if (
-    !sound.test(block(shift(foot, 0, -1, 0))) ||
-    !sound.test(block(shift(head, 0, 1, 0)))
-  )
-    return stop("床または天井の支持なし");
-  for (const v of [head, foot]) {
-    if (v === head && air.test(block(v))) continue;
-    if (
-      !sound.test(block(v)) ||
-      [shift(v, dx, 0, dz), shift(v, dz, 0, -dx), shift(v, -dz, 0, dx)].some(
-        (t) => !sound.test(block(t)),
-      )
-    )
-      return stop("側面または奥の安全を確認できない");
-  }
+  // Dig the visible face without reading hidden neighbours. The next
+  // observation decides where to stand, including after a cave opens.
   return { kind: "dig" as const, p, rock: block(p), branch };
 }
 
@@ -272,19 +241,15 @@ export function retrace(
   const block = (p: Point) => w.block(p) ?? "";
   const floor = (p: Point) => shift(p, 0, -1, 0);
   const start = Math.max(0, n - passageLegLength);
-  let direct = incomingLight(w, branch, start);
   for (let i = start; i <= n; i++) {
     const p = shift(origin, i * dx, 0, i * dz),
       head = shift(p, 0, 1, 0);
-    direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
     if (
       [p, head, floor(p)].some(reject) ||
-      !w.safeApproach?.(p, "supply") ||
       (!air.test(block(p)) && block(p) !== "torch") ||
       !air.test(block(head)) ||
       (!sound.test(block(floor(p))) &&
-        !(i === 0 && block(floor(p)).endsWith("_stairs"))) ||
-      Math.max(w.blockLight?.(p) ?? 0, direct) < 3
+        !(i === 0 && block(floor(p)).endsWith("_stairs")))
     )
       return;
   }

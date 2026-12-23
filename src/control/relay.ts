@@ -5,7 +5,7 @@ import type { RoomState, Stock } from "./model.js";
 import type { Context, World, Step } from "./planning.js";
 import type { Trip } from "./storage.js";
 import { supplies } from "./expedition.js";
-import { nearLoss } from "./recovery.js";
+
 type Site = NonNullable<RoomState["relay"]>;
 export type RelayWork = (Step | Trip) & { relay: Site };
 const stone = /^(stone|andesite|diorite|granite|deepslate|tuff)$/u;
@@ -70,14 +70,11 @@ export function inspectRelay(
   if (
     !home ||
     c.dimension !== r.dimension ||
-    c.health < 18 ||
-    c.food < 16 ||
-    w.thunderstorm?.() ||
     !here(cell(c.position), fromEntry ? r.entry : r.work) ||
-    home.y - r.work.y < 8 ||
-    !exit(r.entry)
+    home.y - r.work.y < 8
   )
-    return stop("体調・作業時刻・上り階段");
+    return stop("次元・作業位置の不一致");
+  if (!exit(r.entry)) report?.("上り経路は未確定");
   const dx = Math.sign(r.work.x - r.entry.x),
     dz = Math.sign(r.work.z - r.entry.z);
   const d = distance(r.entry, r.work);
@@ -90,45 +87,31 @@ export function inspectRelay(
     !here(r.crafting_table, offset(r.work, -dz, 0, dx))
   )
     return false;
-  const veto = (p: Point) =>
-    reject(p) || reservedSite(s, c.dimension, p) || nearLoss(s, p, c.dimension);
+  const veto = (p: Point) => reject(p) || reservedSite(s, c.dimension, p);
   const block = (p: Point) => w.block(p) ?? "";
   const safe = (p: Point) =>
-    ![offset(p, 0, -1), p, offset(p), offset(p, 0, 2)].some(veto) &&
-    w.safeApproach?.(p, "supply") === true;
+    ![offset(p, 0, -1), p, offset(p), offset(p, 0, 2)].some(veto);
   let direct = 0;
   let workLight = 0;
   for (let i = 0; i <= d; i++) {
     const p = offset(r.entry, i * dx, 0, i * dz);
     direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
     workLight = Math.max(direct, w.blockLight?.(p) ?? 0);
-    if (workLight < 3) return stop("退路の光量不足");
+    if (workLight < 3) report?.("退路の光量不足");
     if (
       !safe(p) ||
       !(empty.test(block(p)) || block(p) === "torch") ||
       !empty.test(block(offset(p))) ||
       (i > 0 && !stone.test(block(offset(p, 0, -1))))
     )
-      return stop("退路の障害・保護・脅威");
+      return stop("通路の障害・保護");
   }
-  if (!stone.test(block(offset(r.work, 0, 2)))) return stop("天井が不安定");
+
   for (const name of sides) {
     const p = r[name];
-    if (
-      !safe(p) ||
-      !stone.test(block(offset(p, 0, -1))) ||
-      !stone.test(block(offset(p, 0, 2)))
-    )
-      return stop("作業場の床・天井・脅威");
+    if (!safe(p) || !stone.test(block(offset(p, 0, -1))))
+      return stop("作業場の支持・保護");
     for (const a of [p, offset(p)]) {
-      if (
-        [
-          offset(a, dx, 0, dz),
-          offset(a, -dx, 0, -dz),
-          offset(a, p.x - r.work.x, 0, p.z - r.work.z),
-        ].some((q) => !stone.test(block(q)))
-      )
-        return stop("側壁の不連続・隣接空間");
       if (here(a, p) && r.placed.includes(name)) {
         if (block(p) !== name || !empty.test(block(offset(p))))
           return stop("設置済み設備の変化");
@@ -136,7 +119,7 @@ export function inspectRelay(
         return stop("側壁の占有");
     }
   }
-  if (workLight < 8) return stop("作業床の光量不足");
+  if (workLight < 8) report?.("作業床の光量不足");
   return true;
 }
 // Add light on the already traversed cell. It must stay walkable; never
@@ -304,10 +287,7 @@ export function visitNeeded(
     !r.placed.includes("crafting_table") ||
     s.locks.includes("open_window") ||
     s.locks.includes("move_to") ||
-    (free.torch ?? 0) <= 4 ||
-    c.health < 18 ||
-    c.food < 16 ||
-    w.thunderstorm?.()
+    (free.torch ?? 0) <= 4
   )
     return;
   const cache = r.cache;

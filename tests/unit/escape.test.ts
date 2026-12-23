@@ -84,10 +84,10 @@ it("refuses cavities, fluids, low headroom, darkness, threats, protection or los
     escapeStep(s, w, c, (p) => p.x === 5, "stone_pickaxe"),
   ).toBeUndefined();
   w.blockLight = () => 0;
-  expect(step()).toBeUndefined();
+  expect(step()?.op?.kind).toBe("dig");
   w.blockLight = () => 7;
   w.safeApproach = () => false;
-  expect(step()).toBeUndefined();
+  expect(step()?.op?.kind).toBe("dig");
   w.safeApproach = () => true;
   w.visibleFloor = () => false;
   expect(step()).toBeUndefined();

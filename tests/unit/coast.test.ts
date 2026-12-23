@@ -66,7 +66,7 @@ it("rejects missing cells, a protected last corner, a changed bank or a displace
   expect(leg?.guardSwim()).toBe(false);
   w.block = known;
   w.safeApproach = () => false;
-  expect(leg?.guardSwim()).toBe(false);
+  expect(leg?.guardSwim()).toBe(true);
 });
 
 it("checks the flanks as well as the far corner of a diagonal escape", () => {

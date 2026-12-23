@@ -61,8 +61,7 @@ export function recovery(
   food: readonly string[],
   unsafe: (p: Point) => boolean,
 ): Recovery | undefined {
-  if (c.health < 14 || c.food < 10 || !s.losses.length || !w.safeApproach)
-    return;
+  if (c.health <= 0 || !s.losses.length) return;
   const now = Date.now(),
     zones = s.zones.filter((z) => z.dimension === c.dimension);
   const owned = [
@@ -70,7 +69,7 @@ export function recovery(
     ...Object.values(v.self.equipment).flatMap((i) => (i ? [i.name] : [])),
   ];
   let best: Recovery | undefined,
-    high = 0;
+    high = -Infinity;
   for (const e of v.perception.nearbyDroppedItems?.entities ?? []) {
     const item = e.droppedItem,
       p = e.position;
@@ -78,8 +77,7 @@ export function recovery(
       !item ||
       p.dimension !== c.dimension ||
       !Number.isFinite(e.distance) ||
-      e.distance > 64 ||
-      unsafe(p)
+      e.distance > 64
     )
       continue;
     const losses = s.losses.filter(
@@ -89,8 +87,7 @@ export function recovery(
         distance(p, x.site) <= 16,
     );
     const loss = losses[0];
-    if (!loss || losses.length > 1 || loss.failed || distance(p, loss.site) > 8)
-      continue;
+    if (!loss || loss.failed || distance(p, loss.site) > 8) continue;
     const age = now - loss.at;
     if (age < 8000 || age > 270000 || age + e.distance * 550 > 280000) continue;
     const worth = value(item.name, item.count, owned, food, c.stock);
@@ -101,15 +98,20 @@ export function recovery(
       loss.carried?.includes(item.name) &&
       !owned.includes(item.name);
     if (e.distance > 48 && (!personal || age > 225000)) continue;
+    if (worth + (personal ? 28 : 0) <= e.distance) continue;
     const score =
-      worth + (personal ? 28 : 0) - e.distance - (20 - c.health) * 2;
+      worth +
+      (personal ? 28 : 0) -
+      e.distance -
+      ((20 - c.health) * e.distance) / 32 -
+      (losses.length > 1 ? 16 : 0) -
+      (unsafe(p) || w.safeApproach?.(p) === false ? 12 : 0);
     if (
       score <= high ||
       offLimits(
         { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },
         zones,
-      ) ||
-      !w.safeApproach(p)
+      )
     )
       continue;
     high = score;

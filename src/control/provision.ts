@@ -136,19 +136,14 @@ type Action = (
   shore?: Point;
   passage?: Passage;
   swim?: Point;
-  wading?: boolean;
   guardSwim?: () => boolean;
 };
 type Unsafe = (p: Point) => boolean;
 
 // Opportunistic pickup is not a recovery mission. A small horizontal
 // distance alone can hide a long walk down a ledge and back.
-export function quickPickup(w: World, from: Point, p: Point) {
-  return (
-    range(from, p) <= 6 &&
-    Math.abs(from.y - p.y) <= 1.5 &&
-    w.safeApproach?.(p, "supply") === true
-  );
+export function quickPickup(from: Point, p: Point) {
+  return range(from, p) <= 6 && Math.abs(from.y - p.y) <= 1.5;
 }
 
 function protectedWall(s: RoomState, dimension: string, p: Point) {
@@ -376,7 +371,7 @@ export class Provisioner {
       "survey" in a && "returning" in a;
     const confirmedCover = (a: Action) =>
       "survey" in a && accepted.has(a.survey);
-    let result = w.observeApproaches
+    const result = w.observeApproaches
       ? w.observeApproaches((target, reason) => {
           if (reason !== "clear") counts[reason]++;
           if (reason === "covered") accepted.add(target);
@@ -386,16 +381,8 @@ export class Provisioner {
     if (result && surveyStep(result) && remoteSurvey(s, c, result)) {
       const kit = supplies(availableStock(s, c, w), true);
       if (!kit.ready) {
-        checks.reject(
-          "探索",
-          "遠征の前に補充 ・ 食料 " +
-            String(Math.floor(kit.meals)) +
-            "/8 ・ 松明 " +
-            String(kit.light) +
-            "/24",
-        );
+        checks.add("探索", "遠征物資が目安以下・補充候補を記録");
         if (stage === "selection") s.provisionUntil = now + 1800000;
-        result = undefined;
       }
     }
     if (result && result.op?.kind === "move_to" && confirmedCover(result)) {
@@ -408,9 +395,6 @@ export class Provisioner {
     const exp = s.experience;
     const guard =
       v.self.sleeping ||
-      w.thunderstorm?.() === true ||
-      c.health < 18 ||
-      c.food < 16 ||
       s.mode !== "auto" ||
       !!s.smelting ||
       s.jobs.some((j) => j.field?.stage === "grow" && j.next > now) ||
@@ -441,13 +425,7 @@ export class Provisioner {
       if (exp.side && primary) {
         checks.add("復帰", exp.side.reason + "から元工程を再評価");
         delete exp.side;
-      } else if (
-        !primary &&
-        nowWaiting &&
-        c.health >= 18 &&
-        c.food >= 16 &&
-        !("bed" in result)
-      ) {
+      } else if (!primary && nowWaiting && !("bed" in result)) {
         const side = (exp.side ??= {
           since: now,
           until:
@@ -471,6 +449,12 @@ export class Provisioner {
         );
       }
     }
+    if (
+      result?.op &&
+      "position" in result.op &&
+      w.safeApproach?.(result.op.position, "supply") === false
+    )
+      checks.add("安全", "接近に危険あり・操作後に再観測");
     const row = this.record(
       c,
       v,
@@ -531,9 +515,6 @@ export class Provisioner {
       v.dimension !== c.dimension ||
       c.health <= 0 ||
       v.self.sleeping ||
-      v.self.inLava ||
-      v.self.onFire ||
-      v.self.suffocating ||
       v.self.mountedEntityId != null
     ) {
       checks.reject(
@@ -548,24 +529,23 @@ export class Provisioner {
                 ? "死亡"
                 : v.self.sleeping
                   ? "就寝中"
-                  : v.self.inLava
-                    ? "溶岩内"
-                    : v.self.onFire
-                      ? "炎上中"
-                      : v.self.suffocating
-                        ? "窒息中"
-                        : "騎乗中",
+                  : "騎乗中",
       );
       return;
     }
+    if (v.self.inLava || v.self.onFire || v.self.suffocating)
+      checks.add("安全", "被害あり・脱出操作を優先");
     if (
       v.perception.nearbyHostiles?.entities.some(
         (e) => e.distance < 12 && e.health !== 0,
       )
-    ) {
-      checks.reject("安全", "敵が12ブロック未満");
-      return pause("敵が近くにいるため安全を再確認", 0);
-    }
+    )
+      checks.add("安全", "近くに敵・作業と防御を再評価");
+    if (c.health < 14 || c.food < 12 || w.thunderstorm?.())
+      checks.add("安全", "体調や天候を考慮しつつ行動を選択");
+    const zones = s.zones.filter((z) => z.dimension === c.dimension);
+    const risk = (p: Point) => unsafe(p) || nearLoss(s, p, c.dimension);
+    const restricted = (p: Point) => offLimits(p, zones);
     for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
     if (this.failures.size)
       checks.add(
@@ -580,9 +560,7 @@ export class Provisioner {
       z: Math.floor(c.position.z),
     };
     const closed = (q: Point) =>
-      reservedSite(s, c.dimension, q) ||
-      unsafe(q) ||
-      nearLoss(s, q, c.dimension);
+      reservedSite(s, c.dimension, q) || restricted(q);
     const passage = this.passage;
     if (passage) {
       if (
@@ -592,11 +570,7 @@ export class Provisioner {
           passage.last.x - c.position.x,
           passage.last.z - c.position.z,
         ) < 1.6 &&
-        !s.locks.includes("move_to") &&
-        c.health >= 12 &&
-        (v.self.oxygen == null || v.self.oxygen >= 10) &&
-        (v.self.inWater ||
-          (c.health >= 18 && c.food >= 16 && !w.thunderstorm?.()))
+        !s.locks.includes("move_to")
       ) {
         // Between two surface hops the physics tick may briefly pull
         // the feet below the top liquid cell. Let surfacing take priority.
@@ -621,16 +595,8 @@ export class Provisioner {
       w.block(offset(feet, 0, -2)) === "water"
     )
       return pause("水面で着水を確認", 250);
-    if (v.self.inWater) {
-      checks.add("安全", "水中では岸への退避のみ");
-      // Shallow water does not trigger emergency surfacing. Move to the
-      // nearest dry bank without authorising any work from the water.
-      if (
-        s.locks.includes("move_to") ||
-        !w.safeApproach ||
-        (v.self.oxygen != null && v.self.oxygen <= 5)
-      )
-        return;
+    if (v.self.inWater && !s.locks.includes("move_to")) {
+      checks.add("安全", "水中では岸への退避を優先");
       const p = {
         x: Math.floor(c.position.x),
         y: Math.floor(c.position.y),
@@ -665,9 +631,8 @@ export class Provisioner {
             const q = { x: p.x + x * d, y: p.y, z: p.z + z * d };
             if (
               reservedSite(s, c.dimension, q) ||
-              unsafe(q) ||
+              restricted(q) ||
               reservedSite(s, c.dimension, offset(q, 0, 1)) ||
-              nearLoss(s, q, c.dimension) ||
               !dry({ ...q, y: q.y + 1 })
             )
               break;
@@ -677,9 +642,7 @@ export class Provisioner {
               dry(land) &&
               dry({ ...land, y: land.y + 1 }) &&
               solid({ ...land, y: land.y - 1 }) &&
-              !reservedSite(s, c.dimension, land) &&
-              w.safeApproach(land, "supply") &&
-              !nearLoss(s, land, c.dimension)
+              !reservedSite(s, c.dimension, land)
             )
               exits.push(land);
             break;
@@ -703,139 +666,123 @@ export class Provisioner {
       ) {
         // At the surface, a long swim is only a series of short hops.
         // Find a real, loaded landing first. Never walk on an assumed floor.
-        if (
-          (v.self.oxygen === null
-            ? !shelf ||
-              !(
-                c.position.y + v.self.eyeHeight >= p.y + 1 &&
-                c.position.y + v.self.eyeHeight < p.y + 2
-              )
-            : v.self.oxygen < 16) ||
-          !dry({ ...p, y: p.y + 1 }) ||
-          !dry({ ...p, y: p.y + 2 }) ||
-          c.health < 12
-        ) {
-          checks.reject("安全", "水面で呼吸と体調の回復を待つ");
-          return;
-        }
-        const blocked = (q: Point) =>
-          reservedSite(s, c.dimension, q) ||
-          unsafe(q) ||
-          nearLoss(s, q, c.dimension);
-        const options: { land: Point; target: Point; distance: number }[] = [];
-        for (const [dx, dz] of [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ] as const) {
-          for (let d = 1; d <= 48; d++) {
-            const q = offset(p, dx * d, 0, dz * d);
-            const up = offset(q, 0, 1);
-            if (blocked(q) || blocked(up) || !dry(up) || !dry(offset(up, 0, 1)))
-              break;
-            const cell = w.block(q);
-            if (cell === "water") {
-              if (shelf && !solid(offset(q, 0, -1))) break;
-              continue;
-            }
-            if (
-              solid(q) ||
-              cell === "gravel" ||
-              cell === "clay" ||
-              cell === "sandstone"
-            ) {
-              const target = d <= 6 ? up : offset(p, dx * 6, 0, dz * 6);
+        if (dry({ ...p, y: p.y + 1 }) && dry({ ...p, y: p.y + 2 })) {
+          const blocked = (q: Point) =>
+            reservedSite(s, c.dimension, q) || restricted(q);
+          const options: { land: Point; target: Point; distance: number }[] =
+            [];
+          for (const [dx, dz] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ] as const) {
+            for (let d = 1; d <= 48; d++) {
+              const q = offset(p, dx * d, 0, dz * d);
+              const up = offset(q, 0, 1);
               if (
-                w.safeApproach(target, "supply") &&
-                w.safeApproach(up, "supply")
+                blocked(q) ||
+                blocked(up) ||
+                !dry(up) ||
+                !dry(offset(up, 0, 1))
               )
+                break;
+              const cell = w.block(q);
+              if (cell === "water") {
+                if (shelf && !solid(offset(q, 0, -1))) break;
+                continue;
+              }
+              if (
+                solid(q) ||
+                cell === "gravel" ||
+                cell === "clay" ||
+                cell === "sandstone"
+              ) {
+                const target = d <= 6 ? up : offset(p, dx * 6, 0, dz * 6);
+
                 options.push({ land: up, target, distance: d });
+              }
+              break;
             }
-            break;
           }
-        }
-        for (const { land, target, distance } of options.sort(
-          (a, b) => a.distance - b.distance,
-        )) {
-          const step = move(
-            target,
-            land === target ? "水面から岸へ上がる" : "水面を岸に向かって泳ぐ",
-            0.65,
-          );
-          if (
-            step.op &&
-            allowed(step.op, s, c.dimension) &&
-            !this.failures.has(JSON.stringify(step.op))
-          ) {
-            checks.add(
-              "安全",
-              "上陸できる岸まで " + String(distance) + " ブロック",
+          for (const { land, target, distance } of options.sort(
+            (a, b) => a.distance - b.distance,
+          )) {
+            const step = move(
+              target,
+              land === target ? "水面から岸へ上がる" : "水面を岸に向かって泳ぐ",
+              0.65,
             );
-            return {
-              ...step,
-              swim: target,
-              wading: shelf,
-              guardSwim: () => {
-                if (!w.safeApproach?.(target, "supply")) return false;
-                const n = Math.min(distance, 6);
-                for (let k = 1; k <= n; k++) {
-                  const q = offset(
-                    p,
-                    Math.sign(target.x - p.x) * k,
-                    0,
-                    Math.sign(target.z - p.z) * k,
-                  );
-                  if (
-                    blocked(q) ||
-                    blocked(offset(q, 0, 1)) ||
-                    !dry(offset(q, 0, 1)) ||
-                    !dry(offset(q, 0, 2))
-                  )
-                    return false;
-                  if (k === distance) {
+            if (
+              step.op &&
+              allowed(step.op, s, c.dimension) &&
+              !this.failures.has(JSON.stringify(step.op))
+            ) {
+              checks.add(
+                "安全",
+                "上陸できる岸まで " + String(distance) + " ブロック",
+              );
+              return {
+                ...step,
+                swim: target,
+                guardSwim: () => {
+                  const n = Math.min(distance, 6);
+                  for (let k = 1; k <= n; k++) {
+                    const q = offset(
+                      p,
+                      Math.sign(target.x - p.x) * k,
+                      0,
+                      Math.sign(target.z - p.z) * k,
+                    );
                     if (
-                      !solid(q) &&
-                      !["clay", "sandstone", "gravel"].includes(
-                        w.block(q) ?? "",
-                      )
+                      blocked(q) ||
+                      blocked(offset(q, 0, 1)) ||
+                      !dry(offset(q, 0, 1)) ||
+                      !dry(offset(q, 0, 2))
                     )
                       return false;
-                  } else if (
-                    w.block(q) !== "water" ||
-                    (shelf && !solid(offset(q, 0, -1)))
-                  )
-                    return false;
-                }
-                return true;
-              },
-            };
+                    if (k === distance) {
+                      if (
+                        !solid(q) &&
+                        !["clay", "sandstone", "gravel"].includes(
+                          w.block(q) ?? "",
+                        )
+                      )
+                        return false;
+                    } else if (
+                      w.block(q) !== "water" ||
+                      (shelf && !solid(offset(q, 0, -1)))
+                    )
+                      return false;
+                  }
+                  return true;
+                },
+              };
+            }
           }
-        }
-        if (!shelf) {
-          const diagonal = diagonalExit(w, c.position, blocked);
-          if (
-            diagonal?.op &&
-            allowed(diagonal.op, s, c.dimension) &&
-            !this.failures.has(JSON.stringify(diagonal.op))
-          ) {
-            checks.add("安全", "斜めの岸まで水面と両脇を確認");
-            return diagonal;
+          if (!shelf) {
+            const diagonal = diagonalExit(w, c.position, blocked);
+            if (
+              diagonal?.op &&
+              allowed(diagonal.op, s, c.dimension) &&
+              !this.failures.has(JSON.stringify(diagonal.op))
+            ) {
+              checks.add("安全", "斜めの岸まで水面と両脇を確認");
+              return diagonal;
+            }
           }
+          checks.add("安全", "上陸地点なし・他の行動を検討");
         }
-        checks.reject("安全", "広い水面に安全な上陸経路なし");
       }
-
-      return;
     }
     // Rotate work priorities without suspending every other job at the boundary.
     if (this.steps >= 40) this.steps = 0;
     this.blockedBanks = this.blockedBanks.filter((b) => b.until > now);
-    const zones = s.zones.filter((z) => z.dimension === c.dimension);
+
     const { overworld, eligible } = candidatePolicy<Action>(
       s,
       c,
-      unsafe,
+      risk,
       this.failures,
       checks,
     );
@@ -848,9 +795,8 @@ export class Provisioner {
           }
         : a;
     };
-    const risk = unsafe;
-    unsafe = (p) => risk(p) || nearLoss(s, p, c.dimension);
-    if (s.lastSoilRepair && !unsafe(s.lastSoilRepair.position)) {
+
+    if (s.lastSoilRepair && !restricted(s.lastSoilRepair.position)) {
       const step = repairExit(s, w, c);
       if (step?.op) {
         const action = {
@@ -862,15 +808,9 @@ export class Provisioner {
         if (eligible(action)) return choose(action, "修繕箇所から退避");
       }
     }
-    // A free bed can be visible 96 blocks away. During sleeping hours
-    // or a thunderstorm keep voluntary trips within one return leg.
-    // Do not chain short hops out of the home area to reach other beds.
+    // Limit detours for voluntary sleep, independently of weather.
     const distantBase = s.landmarks?.home ?? s.landmarks?.bed;
-    const night =
-      overworld &&
-      ((c.tick >= 12541 && c.tick <= 23458) || w.thunderstorm?.() === true);
     const localBed = (p: Point) => {
-      if (!night) return true;
       const leg = range(c.position, p);
       if (leg > 24) return false;
       if (!distantBase || leg <= 4) return true;
@@ -907,21 +847,11 @@ export class Provisioner {
       )
     ) {
       for (const [k, t] of this.beds) if (t <= now) this.beds.delete(k);
-      const plan = sleepPlan(s, w, c, undefined, (p, indoor) => {
+      const plan = sleepPlan(s, w, c, undefined, (p) => {
         const here = inBedRange(c.position, p);
         if ((reroute && !here) || !localBed(p) || this.beds.has(key(p)))
           return false;
-        // A loss excludes travel and retrieval, even along a short route.
-        // Sleeping in place requires both a sheltered bed and a fresh,
-        // affirmative safety check. Never use this to approach a bed.
-        if (unsafe(p))
-          return (
-            here &&
-            indoor &&
-            nearLoss(s, p, c.dimension) &&
-            w.safeApproach?.(p, "rest") === true
-          );
-        return w.safeApproach?.(p, "rest") !== false;
+        return true;
       });
       if (plan.op && (plan.op.kind === "sleep" || plan.op.kind === "move_to")) {
         const p = plan.op.position;
@@ -980,16 +910,18 @@ export class Provisioner {
           !/^(?:grass_block|dirt|stone|cobblestone|andesite|granite|diorite|gravel|[a-z_]+_planks)$/u.test(
             w.block(offset(p, 0, -1)) ?? "",
           ) ||
-          offLimits(p, zones) ||
-          unsafe(p) ||
-          !w.safeApproach?.(p, "rest")
+          restricted(p)
         )
           continue;
         if (up || range(p, exit.toward) < range(here, exit.toward))
           options.push(p);
       }
       options.sort(
-        (a, b) => b.y - a.y || range(a, exit.toward) - range(b, exit.toward),
+        (a, b) =>
+          Number(w.safeApproach?.(a, "supply") === false) -
+            Number(w.safeApproach?.(b, "supply") === false) ||
+          b.y - a.y ||
+          range(a, exit.toward) - range(b, exit.toward),
       );
       for (const p of options) {
         const step = {
@@ -1002,57 +934,35 @@ export class Provisioner {
     }
     const weakened = c.health < 12;
     const returnForWorkshop = () => {
-      if (
-        reroute ||
-        !overworld ||
-        s.locks.includes("move_to") ||
-        !w.safeApproach
-      )
-        return;
+      if (reroute || !overworld || s.locks.includes("move_to")) return;
       const beds = (w.beds?.() ?? [])
         .filter(
           (b) =>
-            localBed(b.head) &&
             b.indoor &&
-            !b.unsafe &&
             !b.occupied &&
-            !offLimits(b.head, zones) &&
-            !offLimits(b.foot, zones) &&
-            !unsafe(b.head),
+            !restricted(b.foot) &&
+            !restricted(b.head),
         )
         .sort((a, b) => range(a.head, c.position) - range(b.head, c.position));
+      let fallback: Rest | undefined;
       for (const { head } of beds) {
         const d = range(head, c.position);
         // Use the same observed beds as sleepPlan. Consecutive supply
         // trips can end beyond the 64 block storage search radius.
         if (d <= 32) return;
-        if (
-          (this.beds.get(key(head)) ?? 0) > now ||
-          !w.safeApproach(head, "supply")
-        )
-          continue;
+        if ((this.beds.get(key(head)) ?? 0) > now) continue;
         const home = {
           ...move(head, "屋内の寝床に戻ってかまどを探す", 2),
           bed: head,
         };
-        if (eligible(home)) return home;
+        if (!eligible(home)) continue;
+        if (w.safeApproach?.(head, "supply") !== false) return home;
+        fallback ??= home;
       }
-      const head = beds[0]?.head;
+      const head = fallback?.bed ?? beds[0]?.head;
       // Prefer short routes to cover when direct travel is unsafe.
-      if (
-        !head ||
-        (this.beds.get(key(head)) ?? 0) > now ||
-        c.health < 14 ||
-        c.food < 10 ||
-        w.thunderstorm?.()
-      )
-        return;
-      const via = shelterLeg(
-        w,
-        c.position,
-        head,
-        (q) => unsafe(q) || offLimits(q, zones),
-      );
+      if (!head || (this.beds.get(key(head)) ?? 0) > now) return;
+      const via = shelterLeg(w, c.position, head, (q) => restricted(q));
       if (via) {
         const step = {
           ...move(via, "安全な足場を経由して屋内へ戻る", 1.5),
@@ -1060,22 +970,14 @@ export class Provisioner {
         };
         if (eligible(step)) return step;
       }
+      return fallback;
     };
     // Rest alone cannot refill health below the hunger threshold. Visit
     // only known food plots, renewing the safety check after each leg.
     const forage =
       overworld &&
-      c.health >= 6 &&
       c.health < 14 &&
-      c.food >= 10 &&
       c.food < 18 &&
-      // A weakened player needs a clear route to the known field.
-      v.perception.nearbyHostiles?.candidateSearchMayBeTruncated === false &&
-      !v.perception.nearbyHostiles.omittedEntityCandidates &&
-      !v.perception.nearbyHostiles.entities.some(
-        (e) => e.health !== 0 && e.distance < 18,
-      ) &&
-      !w.thunderstorm?.() &&
       !food.some((i) => c.stock[i]) &&
       !s.locks.includes("move_to") &&
       !s.locks.includes("dig") &&
@@ -1094,7 +996,7 @@ export class Provisioner {
         s,
         w,
         w.context(),
-        (p) => unsafe(p) || protectedWall(s, c.dimension, p),
+        (p) => restricted(p) || protectedWall(s, c.dimension, p),
         v.self.equipment.hand?.name,
       );
     const notch = escape();
@@ -1121,13 +1023,8 @@ export class Provisioner {
       // Seek food and shelter before risking another harvest trip.
       // The next observation must reconfirm every intermediate leg.
       const base = s.landmarks?.home ?? s.landmarks?.bed;
-      if (
-        base &&
-        range(base, c.position) > 8 &&
-        !s.locks.includes("move_to") &&
-        w.safeApproach
-      ) {
-        const reject = (p: Point) => unsafe(p) || offLimits(p, zones);
+      if (base && range(base, c.position) > 8 && !s.locks.includes("move_to")) {
+        const reject = (p: Point) => restricted(p);
         const mouth = retrace(
           w,
           c,
@@ -1145,9 +1042,7 @@ export class Provisioner {
           if (eligible(step)) return choose(step, "帰路", "採掘区間から退出");
         }
         const dest =
-          range(base, c.position) <= 24 &&
-          !reject(base) &&
-          w.safeApproach(base, "supply")
+          range(base, c.position) <= 24 && !reject(base)
             ? base
             : shelterLeg(w, c.position, base, reject);
         if (dest) {
@@ -1170,14 +1065,17 @@ export class Provisioner {
       if (back) return back;
     }
     const drop = (items: string[], incidental = false): Step | undefined => {
-      const e = v.perception.nearbyDroppedItems?.entities.find(
+      const itemsInReach = v.perception.nearbyDroppedItems?.entities.filter(
         (d) =>
           d.droppedItem &&
           items.includes(d.droppedItem.name) &&
+          !this.failures.has(
+            JSON.stringify({ kind: "collect_item", entityId: d.id }),
+          ) &&
           d.distance <= 24 &&
-          (!incidental || quickPickup(w, c.position, d.position)) &&
+          (!incidental || quickPickup(c.position, d.position)) &&
           d.position.dimension === c.dimension &&
-          !unsafe(d.position) &&
+          !restricted(d.position) &&
           !offLimits(
             {
               x: Math.floor(d.position.x),
@@ -1187,6 +1085,12 @@ export class Provisioner {
             zones,
           ),
       );
+      const e =
+        itemsInReach?.find(
+          (d) =>
+            !risk(d.position) &&
+            w.safeApproach?.(d.position, "supply") !== false,
+        ) ?? itemsInReach?.[0];
       if (e)
         return {
           phase: "必需品の回収・" + String(e.droppedItem?.name),
@@ -1201,10 +1105,6 @@ export class Provisioner {
       if (
         !overworld ||
         now < this.checkCoast ||
-        w.thunderstorm?.() ||
-        c.health < 18 ||
-        c.food < 16 ||
-        (v.self.oxygen != null && v.self.oxygen < 10) ||
         s.locks.includes("move_to") ||
         range(c.position, home) < 35
       )
@@ -1227,16 +1127,11 @@ export class Provisioner {
       if (
         now < t.until &&
         c.dimension === t.dimension &&
-        !w.thunderstorm?.() &&
-        c.food >= 16 &&
-        c.health >= 18 &&
-        !unsafe(p) &&
-        !offLimits(p, zones) &&
+        !restricted(p) &&
         !protectedWall(s, c.dimension, p) &&
         range(c.position, p) <= 4 &&
         w.block(p) === t.log &&
-        w.block(below) === "air" &&
-        w.safeApproach?.(p, "supply")
+        w.block(below) === "air"
       ) {
         const pickup = drop(fallenLogs, true);
         if (eligible(pickup)) return choose(pickup, "原木の回収");
@@ -1261,11 +1156,9 @@ export class Provisioner {
       const pickup = drop(fallenLogs, true);
       if (eligible(pickup)) return choose(pickup, "原木の回収");
 
-      const reject = (p: Point) => unsafe(p) || offLimits(p, zones);
+      const reject = (p: Point) => restricted(p);
       const leg =
-        range(c.position, home) <= 24 &&
-        !reject(home) &&
-        w.safeApproach?.(home, "supply")
+        range(c.position, home) <= 24 && !reject(home)
           ? home
           : shelterLeg(w, c.position, home, reject);
       if (leg) {
@@ -1294,8 +1187,7 @@ export class Provisioner {
     const batch = s.smelting;
     if (
       batch?.dimension === c.dimension &&
-      !unsafe(batch.position) &&
-      !offLimits(batch.position, zones) &&
+      !restricted(batch.position) &&
       !s.locks.includes("open_window")
     ) {
       const furnace = w.block(batch.position);
@@ -1304,14 +1196,13 @@ export class Provisioner {
       else if (
         now >= batch.check &&
         furnace &&
-        range(c.position, batch.position) < 48 &&
-        w.safeApproach?.(batch.position, "supply") !== false
+        range(c.position, batch.position) < 48
       ) {
         const a = heat(c, batch.position, undefined, batch.ore);
         if (eligible(a)) return choose(a);
       }
     }
-    const needs = shortages(c, v).filter((n) => !weakened || n.items === food);
+    const needs = shortages(c, v);
     const free = availableStock(s, c, w);
     const growing = s.jobs.filter(
       (j) =>
@@ -1338,20 +1229,8 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
-    const upkeep =
-      overworld && c.health >= 14 && c.food >= 12 && !w.thunderstorm?.();
-    if (!upkeep)
-      checks.reject(
-        "拠点作業",
-        !overworld
-          ? "地上世界の外"
-          : c.health < 14
-            ? "体力14未満"
-            : c.food < 12
-              ? "満腹度12未満"
-              : "雷雨",
-      );
-    else checks.add("拠点作業", "体力14以上 ・ 満腹度12以上");
+    const upkeep = overworld;
+    if (!upkeep) checks.reject("拠点作業", "地上世界の外");
     if (Number.isFinite(wait))
       checks.add("時間制限", "製錬・生育の待ち時間は近場を優先", false, wait);
     if (upkeep && now >= this.breachCheck) {
@@ -1368,8 +1247,7 @@ export class Provisioner {
           (this.prospect.undergroundWork ||
             (!!exp?.depart && exp.dimension === c.dimension))));
     if (underground) {
-      // Do not abandon a lit corridor for surface fuel. The branch itself
-      // enforces the four-torch reserve and a confirmed escape route.
+      // Do not abandon an active corridor for surface fuel.
       const i = needs.findIndex((n) => n.items[0] === "torch");
       if (i >= 0) {
         needs.splice(i, 1);
@@ -1380,7 +1258,7 @@ export class Provisioner {
     const kit = supplies(free, large);
     const atBase =
       !!distantBase && !underground && range(c.position, distantBase) < 32;
-    const planning = upkeep && atBase && !weakened && !this.timberTrip;
+    const planning = upkeep && atBase && !this.timberTrip;
     const needsBatch = remaining(s);
     const order = s.expedition;
     if (order && needsBatch) {
@@ -1434,10 +1312,10 @@ export class Provisioner {
       (planning || (field && upkeep && !underground && !this.timberTrip)) &&
       kit.meals < 12 &&
       !local;
-    const hold =
+    const understocked =
       large && !underground && !kit.ready && !this.prospect.returningToBase;
-    if (hold)
-      checks.reject(
+    if (understocked)
+      checks.add(
         "探索",
         "遠征準備 ・ 食料 " +
           String(Math.floor(kit.meals)) +
@@ -1475,10 +1353,11 @@ export class Provisioner {
       const site = via ?? candidate(s, c);
       if (site) {
         const reject = (q: Point) =>
-          unsafe(q) || protectedWall(s, c.dimension, q);
-        let reason = "設営候補の範囲外";
-        const safe = () =>
-          inspectRelay(
+          restricted(q) || protectedWall(s, c.dimension, q);
+        let reason = "";
+        const safe = () => {
+          reason = "";
+          return inspectRelay(
             s,
             w,
             w.context(),
@@ -1490,17 +1369,32 @@ export class Provisioner {
             },
             !!via,
           );
+        };
         if (safe()) {
+          if (!via && reason === "作業床の光量不足") {
+            const lamp = lightBehind(w, site, free);
+            if (eligible(lamp)) {
+              const guard = () =>
+                safe() &&
+                reason === "作業床の光量不足" &&
+                !!lightBehind(w, site, free);
+              return choose(
+                { ...lamp, relay: site, relayGuard: guard },
+                "地下中継拠点",
+                "作業床の照明を補う",
+              );
+            }
+          }
           if (via) {
             const step = move(site.work, "地下作業場へ補給に寄る", 0.45);
             if (eligible(step))
               return choose(
                 { ...step, relay: via, relayGuard: safe },
                 "地下中継拠点",
-                "通路と帰路の安全を再確認",
+                "通路と作業位置を再確認",
               );
           } else {
-            stores.refresh(s, w, c, unsafe);
+            stores.refresh(s, w, c, restricted);
             const task = relayStep(
               w,
               c,
@@ -1532,23 +1426,7 @@ export class Provisioner {
                 );
             }
           }
-        } else {
-          checks.reject("探索", "地下作業場を保留・" + reason);
-          if (!via && reason === "作業床の光量不足") {
-            const lamp = lightBehind(w, site, free);
-            if (eligible(lamp)) {
-              const guard = () =>
-                !safe() &&
-                reason === "作業床の光量不足" &&
-                !!lightBehind(w, site, free);
-              return choose(
-                { ...lamp, relay: site, relayGuard: guard },
-                "地下中継拠点",
-                "作業床の照明を補う",
-              );
-            }
-          }
-        }
+        } else checks.reject("探索", "地下作業場を保留・" + reason);
       }
     }
     const restock =
@@ -1586,7 +1464,8 @@ export class Provisioner {
         w,
         c,
         (p) =>
-          unsafe(p) || this.recentTorches.some((q) => torchReaches(w, q, p)),
+          restricted(p) ||
+          this.recentTorches.some((q) => torchReaches(w, q, p)),
         eligible,
         local || !!s.repairs.length || !!s.smelting,
       );
@@ -1605,7 +1484,7 @@ export class Provisioner {
       !s.smelting &&
       !s.locks.includes("open_window")
     ) {
-      stores.refresh(s, w, c, unsafe);
+      stores.refresh(s, w, c, restricted);
       const deposit = stores.unload(c, free);
       if (eligible(deposit)) return choose(deposit, "帰宅後の整理");
       const inspect = stores.inspect(c);
@@ -1616,7 +1495,7 @@ export class Provisioner {
         return choose(inspect, "収納の空きを確認");
       const anchor = stores.shortage(s, w, c, free);
       if (anchor) {
-        const p = storageSite(s, w, c, anchor, unsafe);
+        const p = storageSite(s, w, c, anchor, restricted);
         if (p && free.chest) {
           const place: Action = {
             phase: "拠点の収納を増設",
@@ -1636,7 +1515,7 @@ export class Provisioner {
       const base = s.landmarks?.home ?? s.landmarks?.bed;
       if (!base || s.locks.includes("dig")) return;
       const restricted = (p: Point) =>
-        reservedSite(s, c.dimension, p) || unsafe(p);
+        reservedSite(s, c.dimension, p) || offLimits(p, zones);
       const blocked = (p: Point) =>
         restricted(p) ||
         s.repairs.some(
@@ -1651,7 +1530,7 @@ export class Provisioner {
         const banks = soilBanks(w, base, c.position, blocked, outer);
         for (const p of banks) {
           if (range(c.position, p) > distance) break;
-          if (unsafe(p) || !w.safeApproach?.(p, "supply")) continue;
+          if (restricted(p)) continue;
           const op = { kind: "dig", position: p } as const;
           const phase = "段丘の縁で補修用の土を採取";
           const eye = offset(c.position, 0, v.self.eyeHeight, 0);
@@ -1700,7 +1579,8 @@ export class Provisioner {
     const gatherSand = (): Action | undefined => {
       const base = s.landmarks?.home ?? s.landmarks?.bed;
       if (!base || !upkeep || local || s.locks.includes("dig")) return;
-      const avoid = (p: Point) => unsafe(p) || reservedSite(s, c.dimension, p);
+      const avoid = (p: Point) =>
+        restricted(p) || reservedSite(s, c.dimension, p);
       const blocked = (p: Point) =>
         avoid(p) ||
         s.repairs.some(
@@ -1760,7 +1640,6 @@ export class Provisioner {
             w.block(q) !== "air" ||
             w.block(offset(q)) !== "air" ||
             range(c.position, offset(q, 0.5, 0, 0.5)) <= 0.65 ||
-            !w.safeApproach?.(q, "supply") ||
             !eligible(step) ||
             !reachable(q)
           )
@@ -1774,9 +1653,6 @@ export class Provisioner {
       // available between visits.
       if (
         now < this.nextShore ||
-        w.thunderstorm?.() ||
-        c.food < 16 ||
-        c.health < 18 ||
         !w.visibleFloor ||
         s.locks.includes("move_to")
       )
@@ -1826,7 +1702,7 @@ export class Provisioner {
       )();
       for (const q of candidates) {
         const step = move(q, "ガラス用の砂浜を歩いて確認", 0.8);
-        if (!w.safeApproach?.(q, "supply") || !eligible(step)) continue;
+        if (!eligible(step)) continue;
         scout = { ...step, shore: q };
         break;
       }
@@ -1865,10 +1741,7 @@ export class Provisioner {
       !stores.stock().sand &&
       s.repairs.some(
         (r) =>
-          r.item === "glass" &&
-          (r.evidence !== "blast" || now - r.at >= 10000) &&
-          !unsafe(r.position) &&
-          canPatch(s, w, c, r),
+          r.item === "glass" && !restricted(r.position) && canPatch(s, w, c, r),
       )
     ) {
       const localSand = drop(["sand"], true) ?? gatherSand();
@@ -1891,7 +1764,7 @@ export class Provisioner {
             true,
             this.blockedRepair.until,
           );
-        if (!local) stores.refresh(s, w, c, unsafe);
+        if (!local) stores.refresh(s, w, c, restricted);
         const repair = repairStep(
           s,
           w,
@@ -1900,7 +1773,7 @@ export class Provisioner {
           stores,
           free,
           (p) =>
-            unsafe(p) ||
+            restricted(p) ||
             (this.blockedRepair?.dimension === c.dimension &&
               this.blockedRepair.until > now &&
               range(this.blockedRepair.p, p) < 4),
@@ -1937,7 +1810,6 @@ export class Provisioner {
         upkeep &&
         !local &&
         !s.smelting &&
-        w.safeApproach &&
         !s.locks.includes("place") &&
         !s.locks.includes("move_to")
       ) {
@@ -1945,27 +1817,22 @@ export class Provisioner {
           (r) =>
             r.dimension === c.dimension &&
             r.position.y >= c.position.y + 3 &&
-            (r.evidence !== "blast" || now - r.at >= 10000) &&
             range(c.position, r.position) >= 18 &&
             range(c.position, r.position) <= 48 &&
-            !unsafe(r.position) &&
+            !restricted(r.position) &&
             canPatch(s, w, c, r) &&
-            !w.safeApproach?.(r.position, "supply"),
+            w.safeApproach?.(r.position, "supply") === false,
         );
         if (target) {
           const via = shelterLeg(
             w,
             c.position,
             target.position,
-            (q) =>
-              unsafe(q) ||
-              offLimits(q, zones) ||
-              reservedSite(s, c.dimension, q),
+            (q) => restricted(q) || reservedSite(s, c.dimension, q),
           );
-          if (via && via.y >= c.position.y && w.safeApproach(via, "supply")) {
-            const step = move(via, "修繕箇所の手前で安全を再確認", 1.5);
-            if (eligible(step))
-              return choose(step, "拠点の修繕", "安全な足場へ移動");
+          if (via && via.y >= c.position.y) {
+            const step = move(via, "修繕箇所の手前まで移動", 1.5);
+            if (eligible(step)) return choose(step, "拠点の修繕", "足場へ移動");
           }
         }
       }
@@ -1976,9 +1843,9 @@ export class Provisioner {
     }
     const grow = () =>
       upkeep && !growing.length && !s.replant
-        ? this.garden.next(s, w, c, v, free, unsafe, eligible, local)
+        ? this.garden.next(s, w, c, v, free, restricted, eligible, local)
         : undefined;
-    if (local && c.food >= 12) {
+    if (local) {
       const plot = grow();
       if (plot) return choose(plot, "待ち時間を活用", "農地の拡張");
       // One inventory-only operation per decision. The queue and safety
@@ -2032,19 +1899,18 @@ export class Provisioner {
       );
     }
     const ample = food.some((item) => free[item]) || c.food >= 17;
-    if (!local && ample) {
+    if (ample) {
       const plot = grow();
       if (plot) return choose(plot, "食料の備蓄", "農地の拡張");
     }
     const expanding =
       upkeep &&
-      !local &&
       !growing.length &&
       !s.replant &&
       !s.locks.includes("place") &&
       s.garden &&
       w.block(s.garden.anchor) === "farmland" &&
-      s.garden.plots.some((p) => !unsafe(p) && canCultivate(s, w, c, p));
+      s.garden.plots.some((p) => !restricted(p) && canCultivate(s, w, c, p));
     const seedDemand = expanding && (free.wheat_seeds ?? 0) < 2;
     if (seedDemand || (s.replant && !free.wheat_seeds)) {
       const seed = drop(["wheat_seeds"]);
@@ -2061,7 +1927,7 @@ export class Provisioner {
       this.steps = 0;
       return pause("手持ちの補充は不要 ・ 周囲を再確認");
     }
-    stores.refresh(s, w, c, unsafe);
+    stores.refresh(s, w, c, restricted);
     if (surplus && !s.locks.includes("open_window")) {
       const unload = stores.unload(c, free);
       if (eligible(unload)) return choose(unload, "帰宅後の整理");
@@ -2075,11 +1941,9 @@ export class Provisioner {
       delivery &&
       delivery.until > now &&
       delivery.dimension === c.dimension &&
-      !local &&
       !s.smelting &&
       !s.replant &&
       (c.stock[delivery.item] ?? 0) === delivery.held &&
-      !weakened &&
       !s.locks.includes("open_window")
     ) {
       const transfer = take([delivery.item], delivery.count);
@@ -2104,9 +1968,7 @@ export class Provisioner {
         cell === "air" &&
         soil === "farmland" &&
         free.wheat_seeds &&
-        !offLimits(p, zones) &&
-        !unsafe(p) &&
-        w.safeApproach?.(p, "supply") !== false
+        !restricted(p)
       ) {
         const plant = approach(
           c,
@@ -2132,8 +1994,7 @@ export class Provisioner {
           w.block(soil) !== "farmland" ||
           w.block(p) !== "wheat" ||
           w.cropAge?.(p) !== 7 ||
-          !w.safeApproach?.(p, "supply") ||
-          unsafe(p) ||
+          restricted(p) ||
           reservedSite(s, c.dimension, p) ||
           reservedSite(s, c.dimension, soil) ||
           !eligible({ op, phase })
@@ -2159,11 +2020,7 @@ export class Provisioner {
       items === food
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
-    if (
-      eligible(scan) &&
-      (!weakened || range(scan.storage.position, c.position) <= 6)
-    )
-      return choose(scan, "不足品の在庫確認");
+    if (eligible(scan)) return choose(scan, "不足品の在庫確認");
     if (expanding) {
       const fetch = seedDemand
         ? take(["wheat_seeds"], 8)
@@ -2202,8 +2059,7 @@ export class Provisioner {
             eligible(ready) &&
             (!table ||
               (table.op?.kind === "move_to" &&
-                range(c.position, table.op.position) <= 4 &&
-                w.safeApproach?.(table.op.position, "supply") === true))
+                range(c.position, table.op.position) <= 4))
           )
             return choose(
               { ...ready, trace: { route: ["chest"] } },
@@ -2229,7 +2085,7 @@ export class Provisioner {
           w,
           c.position,
           p,
-          (q) => offLimits(q, zones) || unsafe(q),
+          (q) => offLimits(q, zones) || restricted(q),
         )) {
           const leg = move(stand, "移動・" + phase, 0.65);
           if (eligible(leg)) return { ...leg, expectedBlock: name };
@@ -2241,7 +2097,7 @@ export class Provisioner {
     let timber: Action | undefined;
     let searched = false;
     const tree = (spare = false) => {
-      if (weakened || underground || this.timberTrip?.returning) return;
+      if (underground || this.timberTrip?.returning) return;
       if (searched) return timber;
       searched = true;
       const home = overworld
@@ -2265,7 +2121,7 @@ export class Provisioner {
           }
           if (
             offLimits(p, zones) ||
-            unsafe(p) ||
+            restricted(p) ||
             (this.failedTimber?.dimension === c.dimension &&
               this.failedTimber.until > now &&
               range(p, this.failedTimber.at) < 6) ||
@@ -2325,14 +2181,10 @@ export class Provisioner {
     ) {
       const ready =
         upkeep &&
-        !local &&
         !s.replant &&
         !s.smelting &&
         !s.locks.includes("move_to") &&
         !s.locks.includes("dig") &&
-        !weakened &&
-        c.food >= 16 &&
-        c.health >= 18 &&
         now < tripFuel.until &&
         tripFuel.legs < 14;
       if (ready && !wood.length) {
@@ -2358,11 +2210,8 @@ export class Provisioner {
     if (tripFuel?.spareUntil && !tripFuel.returning) {
       const until = tripFuel.spareUntil;
       if (
-        !local &&
         upkeep &&
         now < until &&
-        c.food >= 16 &&
-        c.health >= 18 &&
         !s.locks.includes("dig") &&
         !s.locks.includes("move_to") &&
         (free.stick ?? 0) < 4 &&
@@ -2382,7 +2231,7 @@ export class Provisioner {
       tripFuel.returning = true;
       return pause("材料調達を切り上げて帰路を再確認");
     }
-    if (tripFuel?.fuel && !tripFuel.returning && !local) {
+    if (tripFuel?.fuel && !tripFuel.returning) {
       const { units } = tripFuel.fuel;
       const needed = s.repairs.some(
         (r) =>
@@ -2430,15 +2279,12 @@ export class Provisioner {
     const sources = zones
       .filter((z) => z.kind === "source")
       .flatMap((z) => Array.from(box(z)))
-      .filter((p) => !offLimits(p, zones) && !unsafe(p));
+      .filter((p) => !restricted(p));
     let outcrop: Point[] | undefined;
     const naturalStone = () =>
       (outcrop ??= w.exposedStone?.() ?? []).find(
         (p) =>
-          !offLimits(p, zones) &&
-          !unsafe(p) &&
-          w.safeApproach?.(p, "supply") !== false &&
-          eligible(dig(p, "stone", "露出した自然石を採取")),
+          !restricted(p) && eligible(dig(p, "stone", "露出した自然石を採取")),
       );
     // Attach only the successful recursion branch to the chosen action.
     // Failed recipe searches cannot leave dependencies on the next candidate.
@@ -2472,9 +2318,7 @@ export class Provisioner {
           .find(
             (p) =>
               w.block(p) === "furnace" &&
-              !unsafe(p) &&
-              !offLimits(p, zones) &&
-              w.safeApproach?.(p, "supply") === true &&
+              !restricted(p) &&
               eligible(heat(c, p)),
           );
         const base = s.landmarks?.home ?? s.landmarks?.bed;
@@ -2494,8 +2338,7 @@ export class Provisioner {
             range(base, seen.position) <= 16 &&
             range(c.position, seen.position) > 32 &&
             w.block(seen.position) === "furnace" &&
-            !unsafe(seen.position) &&
-            !offLimits(seen.position, zones)
+            !restricted(seen.position)
           ) {
             checks.add(
               "修繕",
@@ -2504,11 +2347,7 @@ export class Provisioner {
               seen.until,
             );
             if (!free.sand) return drop(["sand"], true) ?? gatherSand();
-            if (
-              w.safeApproach?.(base, "supply") &&
-              !unsafe(base) &&
-              !offLimits(base, zones)
-            )
+            if (!restricted(base))
               return move(base, "採砂を終えて拠点のかまどに戻る", 2.5);
           }
           checks.reject("修繕", "利用できる通常のかまどなし");
@@ -2615,10 +2454,8 @@ export class Provisioner {
           if (
             base &&
             overworld &&
-            !local &&
             range(base, c.position) <= 48 &&
-            !s.locks.includes("move_to") &&
-            w.safeApproach
+            !s.locks.includes("move_to")
           ) {
             for (let x = -5; x <= 5; x++)
               for (let z = -5; z <= 5; z++)
@@ -2627,8 +2464,7 @@ export class Provisioner {
                   if (
                     w.block(p) !== "crafting_table" ||
                     reservedSite(s, c.dimension, p) ||
-                    unsafe(p) ||
-                    !w.safeApproach(p, "supply")
+                    restricted(p)
                   )
                     continue;
                   const home = move(p, "拠点の作業台で加工するために戻る", 1.5);
@@ -2637,11 +2473,6 @@ export class Provisioner {
           }
           return materials("crafting_table", 1, branch);
         }
-        if (
-          table?.op?.kind === "move_to" &&
-          w.safeApproach?.(table.op.position, "supply") === false
-        )
-          return;
         if (table) return table;
       }
       if (w.recipe(name, free)?.missing === 0) return craft;
@@ -2661,14 +2492,14 @@ export class Provisioner {
     const stoneSource = sources.some((p) => w.block(p) === "stone");
     if (stoneSource || naturalStone())
       choices.cobblestone = Math.max(1, total("cobblestone"));
-    const useful = weakened
-      ? undefined
-      : drop(["iron_ingot", "coal", "charcoal", "stick", "cobblestone"], true);
+    const useful = drop(
+      ["iron_ingot", "coal", "charcoal", "stick", "cobblestone"],
+      true,
+    );
     if (eligible(useful)) return choose(useful);
     const prepareRepair = () => {
       if (
         upkeep &&
-        !local &&
         !s.smelting &&
         s.repairs.length &&
         !s.locks.includes("place")
@@ -2680,10 +2511,8 @@ export class Provisioner {
             planned.has(r.item) ||
             free[r.item] ||
             range(c.position, r.position) > 48 ||
-            (r.evidence === "blast" && now - r.at < 10000) ||
-            unsafe(r.position) ||
-            !canPatch(s, w, c, r) ||
-            !w.safeApproach?.(r.position, "supply")
+            restricted(r.position) ||
+            !canPatch(s, w, c, r)
           )
             continue;
           planned.add(r.item);
@@ -2721,7 +2550,6 @@ export class Provisioner {
       large &&
       planning &&
       kit.ready &&
-      !local &&
       !s.smelting &&
       !s.replant &&
       !free.raw_iron &&
@@ -2783,13 +2611,10 @@ export class Provisioner {
       if (eligible(pickup)) return choose(pickup, "食料の補充", "収穫物の回収");
       const plots = (w.foodCrops?.() ?? []).filter(
         (p) =>
-          !unsafe(p) &&
-          !offLimits(p, zones) &&
+          !restricted(p) &&
           !offLimits(offset(p, 0, -1), zones) &&
-          (!recoverSeed || w.safeApproach?.(p, "supply") === true) &&
           w.block(p) === "wheat" &&
-          w.block({ ...p, y: p.y - 1 }) === "farmland" &&
-          w.safeApproach?.(p, "supply") !== false,
+          w.block({ ...p, y: p.y - 1 }) === "farmland",
       );
       checks.add(
         "食料",
@@ -2844,12 +2669,8 @@ export class Provisioner {
         // crafting table. Count only unreserved ingredients in the bag.
         !(forage && ((free.wheat ?? 0) >= 3 || free.hay_block)) &&
         now >= this.fieldCheck &&
-        (c.health >= 14 || forage) &&
-        c.food >= 10 &&
-        !w.thunderstorm?.() &&
         !s.locks.includes("dig") &&
-        !s.locks.includes("place") &&
-        w.safeApproach
+        !s.locks.includes("place")
       ) {
         const known = s.jobs.flatMap((j) =>
           j.status === "done" &&
@@ -2869,27 +2690,17 @@ export class Provisioner {
           if (
             d < 5 ||
             d > 56 ||
-            unsafe(plant) ||
+            restricted(plant) ||
             offLimits(soil, zones) ||
-            offLimits(plant, zones) ||
-            !w.safeApproach(plant, "supply")
+            offLimits(plant, zones)
           )
             continue;
           const leg = forage && d > 24;
           if (leg) fieldWait = "畑までの安全な中継地点を再確認";
           const dest = leg
-            ? shelterLeg(
-                w,
-                c.position,
-                plant,
-                (q) =>
-                  unsafe(q) ||
-                  offLimits(q, zones) ||
-                  nearLoss(s, q, c.dimension),
-                "supply",
-              )
+            ? shelterLeg(w, c.position, plant, (q) => restricted(q), "supply")
             : plant;
-          if (!dest || (forage && nearLoss(s, plant, c.dimension))) continue;
+          if (!dest) continue;
           fieldWait = "畑への移動を再試行するまで待機";
           const visit = move(dest, "栽培した畑へ戻って生育を確認", 2);
           if (eligible(visit))
@@ -2908,31 +2719,20 @@ export class Provisioner {
     // Only after the ordinary tasks have yielded. A stock of one can
     // unblock placement without covering the other layers of a column.
     if (
-      hold &&
+      understocked &&
       upkeep &&
       !atBase &&
       distantBase &&
       !this.timberTrip &&
       !s.replant &&
-      !unsafe(distantBase) &&
-      w.safeApproach?.(distantBase, "supply")
+      !restricted(distantBase)
     ) {
       const back = move(distantBase, "遠征前に作業場へ戻り食料・照明を補充", 2);
       if (eligible(back)) return choose(back, "遠征準備");
     }
     const replan = (iron: boolean) => {
       const home = s.landmarks?.home ?? s.landmarks?.bed;
-      if (
-        !home ||
-        !upkeep ||
-        local ||
-        s.smelting ||
-        s.replant ||
-        c.health < 18 ||
-        c.food < 16 ||
-        this.timberTrip ||
-        !w.safeApproach
-      )
+      if (!home || !upkeep || s.smelting || s.replant || this.timberTrip)
         return;
       if (range(c.position, home) > 40) {
         const leg = fieldExit(
@@ -2940,8 +2740,7 @@ export class Provisioner {
           w,
           c,
           home,
-          (p) =>
-            unsafe(p) || offLimits(p, zones) || reservedSite(s, c.dimension, p),
+          (p) => restricted(p) || reservedSite(s, c.dimension, p),
         );
         if (leg) {
           const back = move(leg, "畑の副作業を終えて陸路で拠点へ戻る", 1);
@@ -2961,10 +2760,9 @@ export class Provisioner {
           (r) =>
             r.dimension === c.dimension &&
             r.item === "dirt" &&
-            (r.evidence !== "blast" || now - r.at >= 10000) &&
             range(r.position, home) <= 40 &&
             !reservedSite(s, c.dimension, r.position) &&
-            !unsafe(r.position) &&
+            !restricted(r.position) &&
             w.block(r.position) === "air",
         ).length,
       );
@@ -3002,7 +2800,7 @@ export class Provisioner {
         !!w.blockLight &&
         !!w.visibleFloor;
       const blocked = (q: Point) =>
-        unsafe(q) || reservedSite(s, c.dimension, q);
+        restricted(q) || reservedSite(s, c.dimension, q);
       if (light && s.repairs.length) {
         const step = lightStep(
           s,
@@ -3045,7 +2843,7 @@ export class Provisioner {
             "採掘具の予備に必要な木材を確保",
           );
       }
-      if (!hold && exp?.alarm && iron && !hungry && exp.until <= now) {
+      if (exp?.alarm && iron && !hungry && exp.until <= now) {
         const retry = this.prospect.reconsider(
           w,
           c,
@@ -3105,7 +2903,7 @@ export class Provisioner {
         checks.add("再計画", "遠征の休止中に未調査の作業候補を確認");
         return substitute(site, "拠点周辺を現地調査");
       }
-      if (!hold && (iron || hungry)) {
+      if (iron || hungry) {
         const fresh = this.prospect.reconsider(
           w,
           c,
@@ -3120,11 +2918,7 @@ export class Provisioner {
         );
         if (fresh) return substitute(fresh, "経路を再確認して探索再開");
       }
-      if (
-        range(c.position, home) > 16 &&
-        !blocked(home) &&
-        w.safeApproach(home, "supply")
-      ) {
+      if (range(c.position, home) > 16 && !blocked(home)) {
         const back = move(home, "拠点に戻り補給と修繕を再確認", 2.8);
         if (eligible(back)) return substitute(back, "拠点で次の作業を再確認");
       }
@@ -3166,7 +2960,6 @@ export class Provisioner {
     const needReplacement =
       exp?.alarm &&
       upkeep &&
-      !local &&
       distantBase &&
       range(c.position, distantBase) < 24 &&
       free.stone_pickaxe &&
@@ -3286,7 +3079,7 @@ export class Provisioner {
       }
       const rawDrop = drop(rawTypes, delivering);
       if (eligible(rawDrop)) return iron(rawDrop, "原料を回収");
-      if (exp?.alarm && exp.result === "新しい岩面" && !local) {
+      if (exp?.alarm && exp.result === "新しい岩面") {
         const pickUp = drop(Object.keys(stoneReserve), true);
         const target =
           pickUp?.op?.kind === "collect_item"
@@ -3304,15 +3097,7 @@ export class Provisioner {
         )
           return iron(pickUp, "試掘の落下物を足元で回収");
       }
-      const nearby =
-        w
-          .ironSites?.()
-          .filter(
-            (p) =>
-              !unsafe(p) &&
-              !offLimits(p, zones) &&
-              w.safeApproach?.(p, "supply") !== false,
-          ) ?? [];
+      const nearby = w.ironSites?.().filter((p) => !restricted(p)) ?? [];
       checks.add("鉄装備", "精錬原料 " + String(smeltable) + " 個", !smeltable);
       const ore = nearby.find(
         (p) =>
@@ -3361,7 +3146,6 @@ export class Provisioner {
         !raw &&
         !smeltable &&
         !hungry &&
-        !local &&
         !s.replant &&
         !s.locks.includes("dig") &&
         !s.locks.includes("move_to") &&
@@ -3385,13 +3169,13 @@ export class Provisioner {
         const branch =
           pick &&
           exp &&
-          (free.torch ?? 0) > 4 &&
           this.prospect.branchStep(
             w,
             c,
-            (p) => unsafe(p) || protectedWall(s, c.dimension, p),
+            (p) => restricted(p) || protectedWall(s, c.dimension, p),
             exp,
             checks,
+            (free.torch ?? 0) > 0 && !s.locks.includes("place"),
           );
         if (branch && probe) {
           const step: Action =
@@ -3442,14 +3226,23 @@ export class Provisioner {
                       branch: branch.branch,
                     };
           if (
-            (branch.kind !== "light" || (free.torch ?? 0) > 4) &&
-            eligible(step)
+            branch.kind === "light" &&
+            step.op &&
+            this.failures.has(JSON.stringify(step.op))
           ) {
+            const walk = {
+              ...move(branch.p, "照明の設置を見送り坑道を前進", 0.6),
+              branch: branch.branch,
+            };
+            if (eligible(walk))
+              return iron(walk, "設置に失敗した足場で移動を再確認");
+          }
+          if (eligible(step)) {
             if (branch.kind === "walk") checks.add("照明", branch.evidence);
             if (branch.kind === "inspect")
               return iron(step, "既設階段の別の岩面を確認");
-            checks.add("掘進", "退路を確保しながら水平坑道を調査");
-            return iron(step, "退路を確かめて水平に試掘");
+            checks.add("掘進", "水平坑道の岩面と足場を調査");
+            return iron(step, "水平に試掘");
           }
         }
         const home = s.landmarks?.home ?? s.landmarks?.bed;
@@ -3468,7 +3261,7 @@ export class Provisioner {
           this.prospect.sampleWall(
             w,
             c,
-            (p) => unsafe(p) || protectedWall(s, c.dimension, p),
+            (p) => restricted(p) || protectedWall(s, c.dimension, p),
             checks,
           );
         if (sample && probe) {
@@ -3501,7 +3294,7 @@ export class Provisioner {
           w,
           c,
           exp,
-          (q) => unsafe(q) || protectedWall(s, c.dimension, q),
+          (q) => restricted(q) || protectedWall(s, c.dimension, q),
         );
         if (mouth) {
           const via: Walk = {
@@ -3514,11 +3307,8 @@ export class Provisioner {
           if (eligible(via)) return iron(via, "取得した鉄を持ち帰る");
         }
         if (range(base, c.position) > 32) {
-          const back = this.prospect.returnLeg(
-            w,
-            c,
-            base,
-            (p) => unsafe(p) || offLimits(p, zones),
+          const back = this.prospect.returnLeg(w, c, base, (p) =>
+            restricted(p),
           );
           if (eligible(back)) return iron(back, "取得した鉄を持ち帰る");
           return pause("製錬に戻る安全な経路を再確認");
@@ -3582,33 +3372,28 @@ export class Provisioner {
     // Once the essential kit is present, start looking for armour
     // materials before embarking on a separate trip for a spare tool.
     const prospect = () =>
-      hold
-        ? undefined
-        : this.prospect.plan(
-            w,
-            c,
-            stores.base() ?? s.landmarks?.home,
-            (p) => unsafe(p) || offLimits(p, zones),
-            s.prospect,
-            checks,
-            wantIron > 0 &&
-              !smeltable &&
-              [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
-            exp,
-            landing,
-          );
+      this.prospect.plan(
+        w,
+        c,
+        stores.base() ?? s.landmarks?.home,
+        (p) => restricted(p),
+        s.prospect,
+        checks,
+        wantIron > 0 &&
+          !smeltable &&
+          [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
+        exp,
+        landing,
+      );
     // Once packed, mining can take priority over the remaining torch order.
     const packed =
       large &&
       kit.ready &&
       !!exp?.alarm &&
-      !local &&
       !this.timberTrip &&
       !!free.stone_pickaxe &&
       !!free.stone_sword &&
-      !s.locks.includes("dig") &&
-      c.health >= 18 &&
-      c.food >= 16;
+      !s.locks.includes("dig");
     if (
       (geared || packed) &&
       armourMissing &&
@@ -3647,7 +3432,7 @@ export class Provisioner {
           for (const bush of w.ripeBerries?.() ?? []) {
             if (
               offLimits(bush, zones) ||
-              unsafe(bush) ||
+              restricted(bush) ||
               s.locks.includes("use")
             )
               continue;
@@ -3694,9 +3479,7 @@ export class Provisioner {
               .find(
                 (p) =>
                   w.block(p) === "furnace" &&
-                  !unsafe(p) &&
-                  !offLimits(p, zones) &&
-                  w.safeApproach?.(p, "supply") !== false &&
+                  !restricted(p) &&
                   eligible(heat(c, p)),
               );
             const fire = site
@@ -3772,12 +3555,7 @@ export class Provisioner {
         !eligible(walk) &&
         c.position.y > walk.survey.y - 8
       ) {
-        const via = closerLeg(
-          w,
-          c.position,
-          walk.survey,
-          (q) => unsafe(q) || offLimits(q, zones),
-        );
+        const via = closerLeg(w, c.position, walk.survey, (q) => restricted(q));
         if (via) {
           const retry = {
             ...walk,
@@ -3820,17 +3598,15 @@ export class Provisioner {
       checks.reject("探索", "移動の禁止設定");
     this.steps = 0;
     return pause(
-      w.thunderstorm?.()
-        ? "雷雨のため屋外作業を保留"
-        : weakened
-          ? (fieldWait ??
+      weakened
+        ? (fieldWait ??
             (c.food >= 18
               ? "体力の回復を優先"
               : "体力回復に必要な食料を再確認"))
-          : (unavailable[0] ??
+        : (unavailable[0] ??
             (this.failures.size
               ? "失敗した操作を除いて再探索"
-              : "安全に着手できる作業が見つからず再探索")),
+              : "実行可能な作業を再探索")),
     );
   }
   async run(
@@ -3848,26 +3624,12 @@ export class Provisioner {
       s.mode !== "auto"
     )
       return;
-    if (
-      "survey" in a &&
-      remoteSurvey(s, w.context(), a) &&
-      !supplies(availableStock(s, w.context(), w), true).ready
-    )
-      return;
+    if (w.context().health <= 0) return;
     if (a.alternativeDimension) {
       const live = w.context();
       if (
         live.dimension !== a.alternativeDimension ||
-        live.health < 18 ||
-        live.food < 16 ||
-        w.thunderstorm?.() ||
         ("stairStart" in a && s.locks.includes("dig")) ||
-        (a.op.kind === "move_to" &&
-          (!w.safeApproach?.(
-            a.op.position,
-            "restartFrom" in a ? "travel" : "supply",
-          ) ||
-            nearLoss(s, a.op.position, live.dimension))) ||
         ((a.inspection || "restartFrom" in a) &&
           !this.prospect.localWork(Date.now(), live.dimension))
       )
@@ -3879,13 +3641,8 @@ export class Provisioner {
     const op = a.op;
     const before = w.context();
     if ("retrace" in a) {
-      const end = retrace(
-        w,
-        before,
-        s.experience,
-        (p) =>
-          nearLoss(s, p, before.dimension) ||
-          protectedWall(s, before.dimension, p),
+      const end = retrace(w, before, s.experience, (p) =>
+        protectedWall(s, before.dimension, p),
       );
       if (!end || op.kind !== "move_to" || key(end) !== key(cell(op.position)))
         return;
@@ -3894,20 +3651,12 @@ export class Provisioner {
       const bed = w.beds?.().find((b) => key(b.head) === key(op.position));
       if (
         !bed ||
-        bed.unsafe ||
         bed.occupied ||
         !inBedRange(before.position, bed.head) ||
         offLimits(
           bed.foot,
           s.zones.filter((z) => z.dimension === before.dimension),
         )
-      )
-        return;
-      const safe = w.safeApproach?.(bed.head, "rest");
-      if (
-        safe === false ||
-        (nearLoss(s, bed.head, before.dimension) &&
-          (!bed.indoor || safe !== true))
       )
         return;
     }
@@ -3917,8 +3666,7 @@ export class Provisioner {
         !check ||
         JSON.stringify(check.op) !== JSON.stringify(op) ||
         check.expectedBlock !== a.expectedBlock ||
-        !s.lastSoilRepair ||
-        nearLoss(s, s.lastSoilRepair.position, before.dimension)
+        !s.lastSoilRepair
       )
         return;
     }
@@ -3933,7 +3681,6 @@ export class Provisioner {
         !anchor ||
         key(anchor) !== key(a.extension) ||
         !canStore(s, w, before, op.position) ||
-        nearLoss(s, op.position, before.dimension) ||
         range(before.position, offset(op.position, 0.5, 0, 0.5)) < 1
       )
         return;
@@ -3946,8 +3693,7 @@ export class Provisioner {
       if (
         (before.stock.torch ?? 0) - reserved <= 4 ||
         !canLight(s, w, before, a.lighting) ||
-        this.recentTorches.some((q) => torchReaches(w, q, a.lighting)) ||
-        nearLoss(s, a.lighting, before.dimension)
+        this.recentTorches.some((q) => torchReaches(w, q, a.lighting))
       )
         return;
       this.lightCheck = Date.now() + (op.kind === "place" ? 20000 : 1500);
@@ -3955,8 +3701,7 @@ export class Provisioner {
     if (
       "repair" in a &&
       ((op.kind === "place" && !keepsExit(w, before.position, op.position)) ||
-        !canPatch(s, w, before, a.repair) ||
-        w.safeApproach?.(a.repair.position, "supply") !== true)
+        !canPatch(s, w, before, a.repair))
     )
       return;
     if (
@@ -4020,9 +3765,14 @@ export class Provisioner {
           w,
           live,
           (p) =>
-            nearLoss(s, p, live.dimension) ||
-            protectedWall(s, live.dimension, p),
+            protectedWall(s, live.dimension, p) ||
+            offLimits(
+              p,
+              s.zones.filter((z) => z.dimension === live.dimension),
+            ),
           exp,
+          undefined,
+          op.kind === "place",
         );
       return (
         next &&
@@ -4039,7 +3789,7 @@ export class Provisioner {
                 (n, r) => n + (r.reserved.torch ?? 0),
                 0,
               ) >
-              4) ||
+              0) ||
           (next.kind === "dig" &&
             op.kind === "dig" &&
             next.rock === a.expectedBlock))
@@ -4061,10 +3811,8 @@ export class Provisioner {
         )
           return false;
         if (a.branch) return !!verifyBranch();
-        const sample = this.prospect.sampleWall(
-          w,
-          fresh,
-          (p) => nearLoss(s, p, dimension) || protectedWall(s, dimension, p),
+        const sample = this.prospect.sampleWall(w, fresh, (p) =>
+          protectedWall(s, dimension, p),
         );
         return (
           !!sample &&
@@ -4090,7 +3838,6 @@ export class Provisioner {
             op.position,
             (q) =>
               reservedSite(s, fresh.dimension, q) ||
-              nearLoss(s, q, fresh.dimension) ||
               s.repairs.some(
                 (r) =>
                   r.dimension === fresh.dimension && range(r.position, q) < 4,

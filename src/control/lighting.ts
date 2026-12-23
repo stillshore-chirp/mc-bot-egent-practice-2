@@ -55,9 +55,6 @@ export function canLight(s: RoomState, w: World, c: Context, p: Point) {
     Math.abs(p.y - base.y) > 4 ||
     Math.abs(c.position.y - p.y) > 1.5 ||
     s.mode !== "auto" ||
-    c.health < 14 ||
-    c.food < 12 ||
-    w.thunderstorm?.() ||
     s.locks.includes("place") ||
     !floor.test(w.block(under) ?? "") ||
     w.block(p) !== "air" ||
@@ -70,8 +67,7 @@ export function canLight(s: RoomState, w: World, c: Context, p: Point) {
       (r) => r.dimension === c.dimension && distance(r.position, p) < 2,
     ) ||
     (s.garden?.dimension === c.dimension &&
-      s.garden.plots.some((q) => distance(q, p) < 2)) ||
-    !w.safeApproach?.(p, "supply")
+      s.garden.plots.some((q) => distance(q, p) < 2))
   )
     return false;
   for (const [dx, dz] of sides) {

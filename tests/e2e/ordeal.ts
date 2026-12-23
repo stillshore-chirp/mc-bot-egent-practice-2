@@ -1029,6 +1029,7 @@ async function longStairTrial(
           candidate.p.y !== 119
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("wall-nearest");
         const first = face();
         if (
           first?.position.x !== x ||
@@ -1055,10 +1056,12 @@ async function longStairTrial(
             (reason) => blocked.push(reason),
           ) ||
           blocked.length !== 1 ||
-          blocked[0] !== "次の掘進区間が保護範囲または危険箇所" ||
+          blocked[0] !== "次の掘進区間が保護範囲" ||
           key(next.position) !== key(first.position) ||
           sees() ||
-          trip.sampleWall(w, w.context(), (q) => q.z === -3)
+          trip.sampleWall(w, w.context(), (q) => q.z === -3)?.position.z ===
+            -3 ||
+          trip.sampleWall(w, w.context(), () => true)
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("wall-pick");

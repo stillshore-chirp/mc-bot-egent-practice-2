@@ -27,7 +27,7 @@ export function candidatePolicy<Action extends Pick<Step, "op">>(
         a.op.kind + " ・ 禁止操作または保護範囲",
       );
     if (a.op.kind === "move_to" && unsafe(a.op.position))
-      return checks.reject("移動", "危険地点または直近の死亡地点付近");
+      checks.add("移動", "危険地点または直近の死亡地点付近・移動後に再評価");
     return true;
   };
 

@@ -122,8 +122,7 @@ export function canCultivate(s: RoomState, w: World, c: Context, p: Point) {
   return (
     s.garden?.dimension === c.dimension &&
     w.block(offset(p)) === "air" &&
-    usable(s, c.dimension, p, (q) => w.block(q)) &&
-    w.safeApproach?.(offset(p), "supply") === true
+    usable(s, c.dimension, p, (q) => w.block(q))
   );
 }
 
@@ -139,12 +138,7 @@ export class Garden {
     eligible: (a: Step) => boolean,
     local: boolean,
   ): GardenWork | undefined {
-    if (
-      this.check > Date.now() ||
-      !w.safeApproach ||
-      s.locks.includes("place") ||
-      s.replant
-    )
+    if (this.check > Date.now() || s.locks.includes("place") || s.replant)
       return;
     if (
       s.expedition?.frequent &&
@@ -280,10 +274,7 @@ export function fieldExit(
     s.replant ||
     s.seedPlot ||
     s.smelting ||
-    s.locks.includes("move_to") ||
-    c.health < 18 ||
-    c.food < 16 ||
-    w.thunderstorm?.()
+    s.locks.includes("move_to")
   )
     return;
   return closerLeg(w, c.position, home, reject);

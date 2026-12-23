@@ -60,10 +60,10 @@ function tunnel() {
     );
   return { s, c, w, site, blocks, inspect };
 }
-it("rejects broken exit, new danger, blocked corridor, liquid, low light and occupied work site", () => {
+it("allows uncertain exits and poor light but rejects protected or occupied work sites", () => {
   const { site, w, blocks, inspect } = tunnel();
   expect(inspect()).toBe(true);
-  expect(inspect(false)).toBe(false);
+  expect(inspect(false)).toBe(true);
   expect(inspect(true, true)).toBe(false);
   for (const [p, name] of [
     [site.work, "stone"],
@@ -76,10 +76,10 @@ it("rejects broken exit, new danger, blocked corridor, liquid, low light and occ
     blocks.clear();
   }
   w.blockLight = () => 1;
-  expect(inspect()).toBe(false);
+  expect(inspect()).toBe(true);
   w.blockLight = () => 10;
   w.safeApproach = () => false;
-  expect(inspect()).toBe(false);
+  expect(inspect()).toBe(true);
 });
 it("excavates visible side niches, retains path, checks equipment and replenishes from a fresh inventory", () => {
   const { site, w, s, c, blocks, inspect } = tunnel();
@@ -146,7 +146,7 @@ it("separates corridor light from safe working light and checks for a real torch
       () => false,
       (x) => reasons.push(x),
     );
-  expect(valid()).toBe(false);
+  expect(valid()).toBe(true);
   expect(reasons).toEqual(["作業床の光量不足"]);
   const pos = { ...r.work, x: 2 };
   expect(lightBehind(w, r, { torch: 8 })).toBeUndefined();
@@ -238,7 +238,7 @@ it("prioritises missing supplies over deliveries and replaces worn picks with bo
   );
 });
 
-it("splits only a verified downward path and still rejects a newly blocked relay approach", () => {
+it("splits only a verified downward path and retains a risky relay approach", () => {
   const { s, c, w, site } = tunnel();
   s.relay = site;
   site.placed.push("chest", "crafting_table");
@@ -269,5 +269,5 @@ it("splits only a verified downward path and still rejects a newly blocked relay
   expect(run(p(16))?.survey).toEqual(p(16));
   expect(run({ ...p(16), z: 2 })?.survey).toEqual(p(24));
   w.safeApproach = (q) => q.x !== 16;
-  expect(run(p(16))?.survey).not.toEqual(p(16));
+  expect(run(p(16))?.survey).toEqual(p(16));
 });

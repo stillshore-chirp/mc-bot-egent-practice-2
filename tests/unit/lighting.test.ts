@@ -111,5 +111,5 @@ it("prefers a sheltered floor, leaves lit floors alone and rechecks safety after
   expect(plan()).toBeUndefined();
   s.locks = [];
   w.safeApproach = () => false;
-  expect(plan()).toBeUndefined();
+  expect(plan()?.op?.kind).toBe("move_to");
 });
