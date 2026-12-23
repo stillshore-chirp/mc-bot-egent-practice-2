@@ -1361,3 +1361,41 @@ it("respects a failed surface approach during early replanning until its retry t
     vi.useRealTimers();
   }
 });
+
+it("rechecks a single just-mined cell when pickup settles past the last walk", () => {
+  const e = initial("overworld", 1);
+  const origin = { x: 0, y: 42, z: 0 };
+  e.depart = 100;
+  e.passage = { origin, dx: 0, dz: 1, walked: true, walkedTo: 3, at: 150 };
+  const c = {
+    dimension: e.dimension,
+    position: { ...origin, z: 4.19 },
+  } as Context;
+  const w = {
+    block: (p: typeof origin) => (p.y === 41 ? "stone" : "air"),
+    blockLight: () => 6,
+    safeApproach: () => true,
+  } as unknown as World;
+  const back = () => retrace(w, c, experience.parse(e), () => false);
+  expect(back()).toBeUndefined();
+  record(e, "cut", "probe/0/42/4", "dig", b, b, true, 151, 152);
+  expect(back()).toEqual(origin);
+  expect(e.passage.walkedTo).toBe(3);
+  expect(retrace(w, c, e, (p) => p.z === 4)).toBeUndefined();
+  expect(
+    retrace(
+      { ...w, block: (p) => (p.z === 2 ? "stone" : w.block(p)) },
+      c,
+      e,
+      () => false,
+    ),
+  ).toBeUndefined();
+  expect(
+    retrace(w, { ...c, position: { ...origin, z: 5 } }, e, () => false),
+  ).toBeUndefined();
+  expect(
+    retrace(w, { ...c, position: { ...origin, x: 1, z: 4 } }, e, () => false),
+  ).toBeUndefined();
+  e.depart = 153;
+  expect(back()).toBeUndefined();
+});

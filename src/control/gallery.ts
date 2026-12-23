@@ -246,15 +246,29 @@ export function retrace(
   if (
     Math.abs(dx) + Math.abs(dz) !== 1 ||
     n < 1 ||
-    n >
-      (branch === e.passage
-        ? (e.passage.walkedTo ?? passageLegLength)
-        : passageLegLength) ||
     origin.y !== q.y ||
     origin.x + n * dx !== q.x ||
     origin.z + n * dz !== q.z
   )
     return;
+  const departed = e.depart;
+  const walked = branch === e.passage ? e.passage.walkedTo : undefined;
+  if (n > (walked ?? passageLegLength)) {
+    // A pickup can finish just before momentum carries us into the
+    // cell we opened. This proves only the present cell for retracing.
+    if (
+      walked === undefined ||
+      n !== walked + 1 ||
+      !e.sites.some(
+        (site) =>
+          site.key === address("probe", q) &&
+          site.result === "新しい岩面" &&
+          site.at >= departed &&
+          site.at <= now,
+      )
+    )
+      return;
+  }
   const block = (p: Point) => w.block(p) ?? "";
   const floor = (p: Point) => shift(p, 0, -1, 0);
   const start = Math.max(0, n - passageLegLength);
