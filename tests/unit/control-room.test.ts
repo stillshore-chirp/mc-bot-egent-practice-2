@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { watchFootfalls } from "../../src/minecraft/footfalls.js";
 import { questionHealth } from "../../src/control/question-health.js";
 import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
@@ -99,6 +101,73 @@ function setup() {
   };
   return { room, world, agent, store, send, add, state, run, blocks, operator };
 }
+it("only ranks the confirmed routine crossing in a mixed sequence of supply moves", async () => {
+  const { room, store, world } = setup();
+  const bot = Object.assign(new EventEmitter(), {
+    health: 20,
+    game: { dimension: "overworld" },
+    entity: { onGround: true, position: new Vec3(0.5, 70, 0.5) },
+    blockAt: () => ({ boundingBox: "block" }),
+  });
+  let now = 100;
+  Object.assign(world, {
+    watchFootfalls: () => watchFootfalls(bot as unknown as Bot, () => now),
+  });
+  let far = false;
+  const move = async (
+    kind: "flat" | "retreat" | "gap" | "normal" | "cancel",
+  ) => {
+    bot.entity.position = new Vec3(0.5, 70, 0.5);
+    far = !far;
+    const y = kind === "flat" ? 70 : 71;
+    await room.supply(
+      {
+        phase: "通行確認",
+        op: {
+          kind: "move_to",
+          position: { x: far ? 3.5 : 2.5, y, z: 0.5 },
+          range: 0.5,
+        },
+        ...(kind === "retreat" ? { retreat: true as const } : {}),
+      },
+      async () => {
+        const tick = (ms: number) => {
+          now += ms;
+          bot.emit("physicsTick");
+        };
+        for (let i = 0; i < 4; i++) tick(100);
+        bot.entity.position = new Vec3(1.5, y, 0.5);
+        tick(kind === "gap" ? 500 : 100);
+        bot.entity.position = new Vec3(2.5, y, 0.5);
+        tick(200);
+        if (far) {
+          bot.entity.position = new Vec3(3.5, y, 0.5);
+          tick(200);
+        }
+        return kind === "cancel" ? null : view;
+      },
+      () => true,
+    );
+    expect(bot.eventNames()).toEqual([]);
+  };
+  await move("flat");
+  await move("flat");
+  await move("retreat");
+  await move("gap");
+  await move("cancel");
+  await move("normal");
+  expect(store.traffic.read(view.dimension)).toMatchObject({
+    legs: 4,
+    gaps: 1,
+    candidates: [],
+  });
+  await move("normal");
+  expect(store.traffic.read(view.dimension)).toMatchObject({
+    legs: 5,
+    gaps: 1,
+    candidates: [{ kind: "step", forward: 2, reverse: 0, ms: 1000 }],
+  });
+});
 it("checks protected zones, nearby pens and uninspected storage before treating animals as wild", async () => {
   const { room, send, blocks } = setup();
   const inspect = () => room.animalContext(origin, "overworld");
