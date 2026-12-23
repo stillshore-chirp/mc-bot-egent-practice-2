@@ -19,6 +19,7 @@ import {
   beyondBank,
 } from "../../src/control/outcomes.js";
 import {
+  reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
   retrace,
@@ -1451,6 +1452,72 @@ it("respects a failed surface approach during early replanning until its retry t
     vi.useRealTimers();
   }
 });
+
+it.each([true, false])(
+  "resumes a long gallery from a witnessed step after pickup (collected %s)",
+  (collected) => {
+    const origin = { x: 0, y: 42, z: 0 };
+    const branch = { origin, dx: -1, dz: 0 };
+    const e = initial("overworld", 1);
+    e.depart = 100;
+    e.passage = { ...branch, walked: true, walkedTo: 12, at: 150 };
+    const here = { ...origin, x: -13 };
+    const c = {
+      dimension: e.dimension,
+      position: { ...here, x: -12.2 },
+    } as Context;
+    const w = {
+      block: (p: typeof origin) => (p.y === 41 || p.x < -13 ? "stone" : "air"),
+      visibleFloor: () => true,
+    } as unknown as World;
+    const clear = () => false;
+    const next = () => segment(w, c, branch, clear, e);
+    record(e, "cut", address("probe", here), "dig", b, b, true, 151, 152);
+    record(
+      e,
+      "drop",
+      address("pickup", here),
+      "collect_item",
+      b,
+      collected ? b : undefined,
+      collected,
+      153,
+      154,
+    );
+    expect(next()).toBeUndefined();
+    // The next decision sees the settled position, which may differ from the pickup result.
+    for (const position of [
+      origin,
+      { ...here, x: -14 },
+      { ...here, z: 1 },
+      { ...here, y: 41 },
+    ]) {
+      expect(reconcilePassageStep(w, { ...c, position }, e, clear)).toBe(false);
+    }
+    expect(
+      reconcilePassageStep(w, { ...c, dimension: "the_end" }, e, clear),
+    ).toBe(false);
+    expect(reconcilePassageStep(w, c, { ...e, depart: 153 }, clear)).toBe(
+      false,
+    );
+    expect(reconcilePassageStep(w, c, { ...e, sites: [] }, clear)).toBe(false);
+    expect(reconcilePassageStep(w, c, e, (p) => p.x === -13)).toBe(false);
+    for (const floor of ["air", "water", null]) {
+      const missing = {
+        ...w,
+        block: (p: typeof here) =>
+          p.y === 41 && p.x === -13 ? floor : w.block(p),
+      };
+      expect(reconcilePassageStep(missing, c, e, clear)).toBe(false);
+    }
+    expect(e.passage.walkedTo).toBe(12);
+    expect(reconcilePassageStep(w, c, e, clear)).toBe(true);
+    expect(e.passage.walkedTo).toBe(13);
+    expect(reconcilePassageStep(w, c, e, clear)).toBe(false);
+    expect(next()).toMatchObject({ kind: "dig", p: { x: -14, y: 43 } });
+    expect(retrace(w, c, e, clear)).toEqual({ ...origin, x: -4 });
+  },
+);
 
 it("rechecks a single just-mined cell when pickup settles past the last walk", () => {
   const e = initial("overworld", 1);

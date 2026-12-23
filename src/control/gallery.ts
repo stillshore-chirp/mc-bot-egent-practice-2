@@ -234,6 +234,29 @@ function minedApproach(
   };
 }
 
+// A pickup can move the player after its result was recorded. Reconcile
+// only the cell immediately beyond the confirmed end on this trip.
+// retrace checks the matching cut, loaded floor, clearance and permissions.
+export function reconcilePassageStep(
+  w: World,
+  c: Context,
+  e: Experience | undefined,
+  reject: (p: Point) => boolean,
+) {
+  const branch = e?.passage;
+  if (!e || !branch?.walkedTo || !confirmedLength(e, branch)) return false;
+  const n = branch.walkedTo + 1;
+  const q = cell(c.position);
+  if (
+    q.x !== branch.origin.x + n * branch.dx ||
+    q.z !== branch.origin.z + n * branch.dz ||
+    !retrace(w, c, e, reject)
+  )
+    return false;
+  e.passage = { ...branch, at: Date.now(), walked: true, walkedTo: n };
+  return true;
+}
+
 // Ascending is a second leg. A horizontal tunnel may use up the entire
 // stair search budget even if the same stairs are reachable from its mouth.
 export function retrace(
@@ -263,8 +286,8 @@ export function retrace(
   const departed = e.depart;
   const walked = branch === e.passage ? e.passage.walkedTo : undefined;
   if (n > (walked ?? passageLegLength)) {
-    // A pickup can finish just before momentum carries us into the
-    // cell we opened. This proves only the present cell for retracing.
+    // Beyond the recorded endpoint, require evidence of opening this
+    // exact cell. Checking a return route alone never changes memory.
     if (
       walked === undefined ||
       n !== walked + 1 ||

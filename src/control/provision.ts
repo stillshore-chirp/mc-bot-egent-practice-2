@@ -18,6 +18,7 @@ import {
 import {
   cell,
   galleryFloor,
+  reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
   retrace,
@@ -560,6 +561,16 @@ export class Provisioner {
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
     const risk = (p: Point) => unsafe(p) || nearLoss(s, p, c.dimension);
     const restricted = (p: Point) => offLimits(p, zones);
+    if (
+      commit &&
+      reconcilePassageStep(
+        w,
+        c,
+        s.experience,
+        (p) => restricted(p) || protectedWall(s, c.dimension, p),
+      )
+    )
+      checks.add("掘進", "直前に掘ったマスへの前進を現在地で確認");
     for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
     if (this.failures.size)
       checks.add(

@@ -1,6 +1,13 @@
-import { initial, detect } from "../../src/control/outcomes.js";
+import {
+  initial,
+  detect,
+  observe,
+  address,
+  record,
+} from "../../src/control/outcomes.js";
 import {
   cell,
+  reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
   retrace,
@@ -1621,7 +1628,56 @@ async function galleryTrial(
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         recordPassageCut(exp, route);
         checkpoint("gallery-extension");
-        for (const remaining of [3, 0]) {
+        // Step into the opened cell outside the gallery walk dispatcher.
+        // The next observation, not the command, has to establish progress.
+        const foot = segment(w, w.context(), route, () => false, exp);
+        if (foot?.kind !== "dig" || foot.p.x !== wall || foot.p.y !== 83)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const beforeCut = observe(w.context());
+        const started = Date.now();
+        const opened = await body.execute({ kind: "dig", position: foot.p });
+        if (opened.status !== "successful" || w.block(foot.p) !== "air")
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        recordPassageCut(exp, route);
+        record(
+          exp,
+          "gallery-foot",
+          address("probe", foot.p),
+          "dig",
+          beforeCut,
+          observe(w.context()),
+          true,
+          started,
+          Date.now(),
+        );
+        const arrived = await body.execute({
+          kind: "move_to",
+          position: { x: wall + 0.5, y: 83, z: -17.5 },
+          range: 0.55,
+        });
+        if (
+          arrived.status !== "successful" ||
+          !reconcilePassageStep(w, w.context(), exp, () => false) ||
+          exp.passage.walkedTo !== 13
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        const deeper = segment(w, w.context(), route, () => false, exp);
+        if (
+          deeper?.kind !== "dig" ||
+          deeper.p.x !== wall - 1 ||
+          deeper.p.y !== 84 ||
+          (await body.execute({ kind: "dig", position: deeper.p })).status !==
+            "successful"
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        await r.command("scoreboard players set #continued fixture 0");
+        await r.command(
+          `execute positioned ${wall + 0.5} 83 -17.5 if entity @a[name=${bot},distance=..1] if block ${wall} 83 -18 air if block ${wall - 1} 84 -18 air if block ${wall - 1} 83 -18 stone run scoreboard players set #continued fixture 1`,
+        );
+        if ((await readScore(r, "#continued", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("gallery-settled");
+        for (const remaining of [4, 0]) {
           const mouth = retrace(w, w.context(), exp, () => false);
           if (
             mouth?.x !== anchor.x - remaining ||
