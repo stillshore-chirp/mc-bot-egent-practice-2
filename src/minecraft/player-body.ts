@@ -1,3 +1,4 @@
+import { workTool, workToolCopy } from "./work-tool.js";
 import { navigate, type Access, type Edit } from "./terrain-route.js";
 import { consumeHeld, edible, routineFood } from "./food.js";
 import { placedName, isSeed } from "./planting.js";
@@ -546,6 +547,7 @@ interface ActiveOperation {
   readonly startedAtMs: number;
   readonly startedLifeGeneration: number;
   interruptedForAir?: boolean;
+  equippedToolDurability?: number;
   confirmedTransferWindow?: Window;
   targetBlockStateIdBefore?: number;
   resolvedMoveTarget?: Vec3;
@@ -1650,6 +1652,8 @@ function operationEvidence(
       const minimum = active.checks?.minimumDurability;
       return (
         equipped?.name === operation.item &&
+        (active.equippedToolDurability === undefined ||
+          equipped.durability === active.equippedToolDurability) &&
         (minimum === undefined || (equipped.durability ?? 0) >= minimum)
       );
     }
@@ -3624,12 +3628,26 @@ export class MineflayerPlayerBody implements PlayerBody {
               "Minecraft bot life changed while closing a window before equip",
             );
         }
-        const item = findInventoryItem(
-          bot,
-          operation.item,
-          active.checks?.minimumDurability,
-        );
-        await bot.equip(item, operation.destination);
+        const minimum = active.checks?.minimumDurability;
+        const item = findInventoryItem(bot, operation.item, minimum);
+        const source =
+          operation.destination === "hand" && workTool(item.name)
+            ? workToolCopy(
+                item,
+                bot.inventory.items(),
+                minimum,
+                bot.heldItem?.slot,
+              )
+            : item;
+        if (
+          operation.destination === "hand" &&
+          workTool(source.name) &&
+          source.maxDurability &&
+          Number.isFinite(source.durabilityUsed)
+        )
+          active.equippedToolDurability =
+            source.maxDurability - source.durabilityUsed;
+        await bot.equip(source, operation.destination);
         return;
       }
       case "use": {
@@ -4089,7 +4107,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           if (rod === undefined)
             throw new Error("A fishing_rod is required to fish");
           if (bot.heldItem?.name !== rod.name) {
-            await bot.equip(rod, "hand");
+            await bot.equip(workToolCopy(rod, bot.inventory.items()), "hand");
             if (signal.aborted) throw abortError(signal);
           }
         }
@@ -5471,10 +5489,14 @@ export async function performRouteEdit(
   const { at, from, state } = edit;
   const target = bot.blockAt(at);
   if (target?.stateId !== state) return;
-  const tool =
+  const selected =
     edit.kind === "dig"
       ? bot.pathfinder.bestHarvestTool(target)
       : findInventoryItem(bot, edit.item);
+  const tool =
+    selected && edit.kind === "dig" && workTool(selected.name)
+      ? workToolCopy(selected, bot.inventory.items(), 1, bot.heldItem?.slot)
+      : selected;
   const valid = () => {
     const policy = current();
     return (

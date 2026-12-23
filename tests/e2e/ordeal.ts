@@ -960,9 +960,10 @@ async function longStairTrial(
     await r.command(
       "item replace entity " +
         bot +
-        " weapon.mainhand with stone_pickaxe[damage=119]",
+        " weapon.mainhand with stone_pickaxe[damage=130]",
     );
-    // The first inventory match and the hand are both at the reserve.
+    // One last use, plus two spares. Equip a spare for a higher minimum,
+    // then resume the old tool for ordinary one-block work.
     await r.command(
       "item replace entity " +
         bot +
@@ -1130,7 +1131,7 @@ async function longStairTrial(
         if (
           !(await rainyNight()) ||
           hand?.name !== "stone_pickaxe" ||
-          hand.durability !== 12
+          hand.durability !== 1
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         const change = await body.execute(
@@ -1142,6 +1143,19 @@ async function longStairTrial(
         if (
           change.status !== "successful" ||
           change.after?.self.equipment.hand?.durability !== 13
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        const resume = () =>
+          body.execute(
+            { kind: "equip", item: "stone_pickaxe", destination: "hand" },
+            undefined,
+            true,
+            { minimumDurability: 1 },
+          );
+        const last = await resume();
+        if (
+          last.status !== "successful" ||
+          last.after?.self.equipment.hand?.durability !== 1
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         await body.execute({
@@ -1162,18 +1176,46 @@ async function longStairTrial(
             String(x) +
             " 118 -3 stone if block " +
             String(x) +
-            " 119 -2 iron_ore if items entity " +
+            " 119 -2 iron_ore store result score #wall fixture run clear " +
             bot +
-            " weapon.mainhand stone_pickaxe[damage=119] run scoreboard players set #wall fixture 1",
+            " stone_pickaxe 0",
         );
         if (
           result.status !== "successful" ||
-          (await body.observe()).self.equipment.hand?.durability !== 12 ||
+          w.context().stock.stone_pickaxe !== 2 ||
           !sees() ||
-          (await readScore(r, "#wall", "fixture")) !== 1
+          (await readScore(r, "#wall", "fixture")) !== 2
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("wall-exposed");
+        const spare = await resume();
+        if (
+          spare.status !== "successful" ||
+          spare.after?.self.equipment.hand?.durability !== 12
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        const adjacent = { x: x + 1, y: 119, z: -3 };
+        const continued = await body.execute({
+          kind: "dig",
+          position: adjacent,
+        });
+        await delay(450);
+        await r.command("scoreboard players set #continued fixture 0");
+        await r.command(
+          "execute if block " +
+            String(adjacent.x) +
+            " 119 -3 air if items entity " +
+            bot +
+            " weapon.mainhand stone_pickaxe[damage=120] store result score #continued fixture run clear " +
+            bot +
+            " stone_pickaxe[damage=118] 0",
+        );
+        if (
+          continued.status !== "successful" ||
+          (await readScore(r, "#continued", "fixture")) !== 1
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("wall-continued");
       }
     }
     if (w.context().position.y < 121)
