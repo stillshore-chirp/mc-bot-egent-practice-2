@@ -1,4 +1,4 @@
-import { compareRoad, type RoadMap } from "./road-review.js";
+import { compareRoad, type RoadMap, type Comparison } from "./road-review.js";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import {
@@ -138,7 +138,11 @@ export class Traffic {
   }
   // Persist the watermark along with the result so a restart neither
   // replays every leg nor freezes a decision when fresh walks arrive.
-  review(dimension: string, map: RoadMap, now = Date.now()) {
+  review(
+    dimension: string,
+    map: RoadMap,
+    now = Date.now(),
+  ): Comparison[] | undefined {
     try {
       const latest = this.db
         .prepare<[string], { at: number; leg: number }>(
