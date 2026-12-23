@@ -1656,6 +1656,17 @@ async function trafficTrial(
         stock,
         async (op, _p, _expected, guard) => {
           checkpoint("road-execute-" + op.kind);
+          if (op.kind === "place" || op.kind === "dig") {
+            const { x, y, z } = op.position;
+            await body.execute({
+              kind: "look",
+              target: {
+                x: x + 0.5,
+                y: y + (op.kind === "place" ? 0 : 0.5),
+                z: z + 0.5,
+              },
+            });
+          }
           const result = await body.execute(
             op,
             undefined,
@@ -1666,12 +1677,42 @@ async function trafficTrial(
                 : { confirmPlacement: guard }
               : undefined,
           );
+          if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+            const state = w.roadSite(site);
+            process.stdout.write(
+              "road-result " +
+                JSON.stringify([
+                  op.kind,
+                  result.status,
+                  stock().cobblestone_stairs ?? 0,
+                  w.block(site) === "cobblestone_stairs",
+                  state.busy,
+                  state.facing,
+                  state.half,
+                  state.shape,
+                ]) +
+                "\n",
+            );
+          }
           if (result.status !== "successful") return null;
           return body.observe();
         },
         () => true,
       );
-      if (!ok) throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (!ok) {
+        await delay(350);
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+          process.stdout.write(
+            "road-settled " +
+              JSON.stringify([
+                stock().cobblestone_stairs ?? 0,
+                w.block(site) === "cobblestone_stairs",
+                w.roadSite(site).facing,
+              ]) +
+              "\n",
+          );
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
     }
     checkpoint("road-pass");
     if (inspect().proposal || w.block(site) !== "cobblestone_stairs")
