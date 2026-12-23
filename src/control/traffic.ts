@@ -50,6 +50,7 @@ export interface Crossing {
 // one operation is not evidence of multiple journeys. Never connect runs.
 function accumulate(
   groups: Map<string, Crossing>,
+  journeys: Map<string, number>,
   steps: Footfall[],
   at: number,
 ) {
@@ -106,15 +107,18 @@ function accumulate(
       };
       const first = steps[0],
         last = steps.at(-1);
-      if (
-        step &&
-        climbs === 1 &&
-        first &&
-        last &&
-        steps.length < stepLimit &&
-        (group.journeys?.length ?? 0) < 8
-      ) {
-        (group.journeys ??= []).push({ start: point(first), end: point(last) });
+      if (step && climbs === 1 && first && last && steps.length < stepLimit) {
+        // Two identical endpoint pairs suffice for onWay. Other routes
+        // over this rise must not evict the evidence for a bend.
+        const pair = key + "/" + tile(first) + "/" + tile(last);
+        const count = journeys.get(pair) ?? 0;
+        if (count < 2) {
+          journeys.set(pair, count + 1);
+          (group.journeys ??= []).push({
+            start: point(first),
+            end: point(last),
+          });
+        }
       }
       if (forward) group.forward++;
       else group.reverse++;
@@ -209,6 +213,7 @@ export class Traffic {
       )
       .all(dimension, now - lifetime, now, legs);
     const groups = new Map<string, Crossing>();
+    const journeys = new Map<string, number>();
     let samples = 0,
       gaps = 0,
       invalid = 0;
@@ -217,7 +222,7 @@ export class Traffic {
         const steps = saved.parse(JSON.parse(row.steps));
         samples += steps.length;
         gaps += row.gaps;
-        accumulate(groups, steps, row.at);
+        accumulate(groups, journeys, steps, row.at);
       } catch {
         invalid++;
       }

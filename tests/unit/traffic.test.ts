@@ -203,6 +203,7 @@ it("bounds retained walks, reopens observations and ages old candidates out", ()
     const snap = restored.traffic.read(dim, 1500);
     expect(snap.legs).toBe(384);
     expect(snap.candidates[0]?.forward).toBe(384);
+    expect(snap.candidates[0]?.journeys).toHaveLength(2);
     expect(restored.traffic.read(dim, 1500 + 4 * 3600000).candidates).toEqual(
       [],
     );
@@ -271,4 +272,21 @@ it("associates an observed rise with the endpoints of its journey without joinin
     ms: 1210,
     journeys: [ends, ends],
   });
+});
+
+it("keeps a repeated uphill route among many other approaches to the same step", () => {
+  const t = store();
+  const ascend = (start: number) =>
+    t.record({
+      ...climb,
+      gaps: 1,
+      steps: [[start, 68, -4, 0], ...climb.steps, [2, 71, 0, 230]],
+    });
+  ascend(-9);
+  for (let n = 0; n < 10; n++) ascend(n);
+  ascend(-9);
+  const step = t.read(dim).candidates[0];
+  expect(step?.journeys?.filter((j) => j.start.x === -9)).toHaveLength(2);
+  expect(step?.forward).toBe(12);
+  expect(step?.ms).toBe(6000);
 });
