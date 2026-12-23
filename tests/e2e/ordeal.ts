@@ -1,3 +1,4 @@
+import { compareRoad } from "../../src/control/road-review.js";
 import {
   initial,
   detect,
@@ -1584,6 +1585,19 @@ async function trafficTrial(
       top.reverse !== 1 ||
       top.climbs !== 1 ||
       top.ms <= 0
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const review = compareRoad(top, {
+      block: (p) => w.block(p),
+      forbidden: () => false,
+      reserved: () => false,
+    });
+    if (
+      review.present?.blocks !== 1 ||
+      review.present.rises !== 1 ||
+      review.decision !== "cost" ||
+      review.proposal?.work.kind !== "stairs" ||
+      review.proposal.netMs >= 0
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     await r.command("scoreboard players set #traffic fixture 0");

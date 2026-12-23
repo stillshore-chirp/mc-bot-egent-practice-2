@@ -1,3 +1,4 @@
+import { compareRoad, type RoadMap, type Comparison } from "./road-review.js";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import {
@@ -134,6 +135,52 @@ export class Traffic {
       return false;
     }
     return true;
+  }
+  // Persist the watermark along with the result so a restart neither
+  // replays every leg nor freezes a decision when fresh walks arrive.
+  review(
+    dimension: string,
+    map: RoadMap,
+    now = Date.now(),
+  ): Comparison[] | undefined {
+    try {
+      const latest = this.db
+        .prepare<[string], { at: number; leg: number }>(
+          "SELECT at,leg FROM road_reviews WHERE dimension=? ORDER BY seq DESC LIMIT 1",
+        )
+        .get(dimension);
+      if (latest && latest.at <= now && now - latest.at < 45000) return;
+      const leg = this.db
+        .prepare<[string, number, number], { seq: number }>(
+          "SELECT seq FROM travel_legs WHERE dimension=? AND at BETWEEN ? AND ? ORDER BY seq DESC LIMIT 1",
+        )
+        .get(dimension, now - lifetime, now);
+      if (!leg || leg.seq === latest?.leg) return;
+      const { candidates } = this.read(dimension, now);
+      // Compare the busiest bends and steps independently. A single
+      // winding road should not crowd out every heavily used slope.
+      const take = (kind: Crossing["kind"], limit: number) =>
+        candidates.filter((c) => c.kind === kind).slice(0, limit);
+      const comparisons = [...take("detour", 4), ...take("step", 24)].map((c) =>
+        compareRoad(c, map),
+      );
+      this.db.transaction(() => {
+        this.db
+          .prepare(
+            "INSERT INTO road_reviews(at,dimension,leg,comparisons) VALUES(?,?,?,?)",
+          )
+          .run(now, dimension, leg.seq, JSON.stringify(comparisons));
+        this.db
+          .prepare(
+            "DELETE FROM road_reviews WHERE seq <= (SELECT max(seq) FROM road_reviews) - 64 OR at < ?",
+          )
+          .run(now - lifetime);
+      })();
+      return comparisons;
+    } catch {
+      // A missing world or an unavailable archive must not retry a move.
+      return;
+    }
   }
   read(dimension: string, now = Date.now()) {
     const rows = this.db
