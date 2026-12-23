@@ -431,9 +431,16 @@ export class Roadwork {
         op.kind === "craft"
           ? (w.context().stock[stair] ?? 0) > (before[stair] ?? 0)
           : distance(w.context().position, op.position) <= op.range + 0.1;
-      if (ok && buildOnArrival && op.kind === "move_to") {
-        if (!aligned(work, w.context().position, stand)) return false;
-        return this.run(this.build(road), s, w, stock, execute, current);
+      if (buildOnArrival && op.kind === "move_to") {
+        // Body confirms entry into the goal cell, sometimes mid-jump.
+        // Observe the landing without issuing another movement.
+        for (let tick = 0; tick <= 12; tick++) {
+          if (!guard()) return false;
+          if (aligned(work, w.context().position, stand))
+            return this.run(this.build(road), s, w, stock, execute, current);
+          if (tick < 12) await delay(50);
+        }
+        return false;
       }
       if (ok) this.until = 0;
       return ok;

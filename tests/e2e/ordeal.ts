@@ -1857,6 +1857,17 @@ async function trafficTrial(
       },
       () => cuts < 2,
     );
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      process.stdout.write(
+        "road-interrupt " +
+          JSON.stringify([
+            cuts,
+            trip.report.result,
+            key(cell(w.context().position)) === key(lower),
+            Math.round(Math.abs(w.context().position.y - lower.y) * 100),
+          ]) +
+          "\n",
+      );
     if (
       finished ||
       cuts !== 2 ||

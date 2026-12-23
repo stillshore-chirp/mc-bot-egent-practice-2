@@ -433,6 +433,21 @@ it("approaches before clearing the escape and validates it before cutting the tr
   expect(t.moves).toEqual(["move_to", "dig", "dig", "place", "original"]);
   expect(t.report).toMatchObject({ built: true, result: "arrived" });
 });
+it("waits for a real landing after an early move acknowledgement, with no second approach", async () => {
+  const a = journey(true);
+  a.c.position.x -= 2;
+  let lifted = false;
+  const result = await a.travel((kind) => {
+    if (kind !== "move_to" || lifted) return;
+    lifted = true;
+    a.c.position.y += 0.24;
+    setTimeout(() => {
+      a.c.position.y = 70;
+    }, 70);
+  });
+  expect(result.moves).toEqual(["move_to", "dig", "dig", "place", "original"]);
+  expect(result.ok).toBe(true);
+});
 it("recognizes a bent return only after repeated uphill passages between the same endpoints", () => {
   const a = journey();
   a.c.position = { x: -3.5, y: 67, z: -8.5 };
