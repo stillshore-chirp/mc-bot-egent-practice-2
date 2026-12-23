@@ -719,21 +719,40 @@ async function recoveryTrial(
     await manager.connect();
     client.canRecoverOperation = () => manager.state === "connected";
     await r.command("tp " + bot + " 23.5 70 -15.5");
-    await r.command("setblock 23 70 -13 chest");
-    await r.command("setblock 23 71 -13 stone");
+    await r.command("setblock 23 70 -13 stone");
+    await r.command("setblock 23 71 -13 chest");
+    await r.command("setblock 23 72 -13 stone");
     await r.command("give " + bot + " stone_pickaxe");
     await delay(800);
+    const position = { x: 23, y: 71, z: -13 };
+    if (
+      client.survey.block(position) !== "chest" ||
+      client.survey.block({ ...position, y: 72 }) !== "stone" ||
+      (await body.observe()).window
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("storage-blocked-window");
     const blocked = await body.execute({
       kind: "open_window",
-      target: { kind: "block", position: { x: 23, y: 70, z: -13 } },
+      target: { kind: "block", position },
     });
     if (
       !blocked.recoveryRequired ||
       requests !== 1 ||
       blocked.status === "successful"
-    )
+    ) {
+      checkpoint(
+        "storage-window-" +
+          blocked.status +
+          "-" +
+          (blocked.detail.includes("occluded")
+            ? "occluded"
+            : blocked.detail.includes("reach")
+              ? "reach"
+              : "unexpected"),
+      );
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     checkpoint("storage-recovery-request");
     for (
       let i = 0;
