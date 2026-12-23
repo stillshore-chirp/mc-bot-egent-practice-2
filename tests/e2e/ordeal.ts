@@ -2798,7 +2798,29 @@ async function kilnTrial(
     at: Date.now() - 15000,
     evidence: "blast",
   }));
-  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
+  // The risk callback is advisory. Fence off resources from the other
+  // scenarios with the normal deny zones of this isolated room only.
+  const min = { x: -119, y: 69, z: -39 },
+    max = { x: -51, y: 73, z: 1 };
+  const axes = ["x", "y", "z"] as const;
+  const zones = axes.flatMap((axis, i) =>
+    [false, true].map((above) => {
+      const a = { x: -512, y: -512, z: -512 },
+        b = { x: 512, y: 512, z: 512 };
+      if (above) a[axis] = max[axis] + 1;
+      else b[axis] = min[axis] - 1;
+      return {
+        id: 1 + 2 * i + Number(above),
+        kind: "deny",
+        dimension: "overworld",
+        a,
+        b,
+      };
+    }),
+  );
+  const outside = (p: Point) =>
+    axes.some((axis) => p[axis] < min[axis] || p[axis] > max[axis]);
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs, zones }));
   let room = makeRoom(client, store);
   const state = () => roomSchema.parse(store.readRoom());
   let fetched = false,
@@ -2844,17 +2866,7 @@ async function kilnTrial(
     await delay(1500);
     for (let i = 0; i < 36; i++) {
       const evaluate = async (stage: "preview" | "selection") =>
-        room.provision(
-          await body.observe(),
-          (p) =>
-            p.y < 69 ||
-            p.y > 73 ||
-            p.x < -119 ||
-            p.x > -51 ||
-            p.z < -39 ||
-            p.z > 1,
-          stage,
-        );
+        room.provision(await body.observe(), outside, stage);
       const preview = await evaluate("preview");
       const step = preview?.shore ? await evaluate("selection") : preview;
       if (
@@ -2869,6 +2881,8 @@ async function kilnTrial(
         preview?.shore &&
         (!step?.shore || JSON.stringify(step.op) !== JSON.stringify(preview.op))
       )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (step?.timber && outside(step.timber))
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       if (step?.shore) shore = true;
       checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));
