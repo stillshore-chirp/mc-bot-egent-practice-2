@@ -335,10 +335,8 @@ export class Prospect {
             via: true as const,
           };
         }
-        // A clear destination says nothing about the staircase leading
-        // to it. Recheck the blocked ascent on the next observation.
-        checks?.reject("探索", "帰路の中継地点なし");
-        return;
+        checks?.add("探索", "上りの中継地点は未確定・拠点への経路を直接探索");
+        return plan(home, true);
       }
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.add("探索", "拠点までの直接移動に危険あり");
@@ -627,7 +625,14 @@ export class Prospect {
     reject: (p: Point) => boolean,
   ): Walk | undefined {
     const via = climbBack(w, c.position, home, reject);
-    if (!via) return;
+    if (!via) {
+      if (reject(home)) return;
+      return {
+        ...move(home, "製錬の帰路・拠点への経路を探索", 2.8),
+        survey: home,
+        returning: true,
+      };
+    }
     return {
       ...move(via, "製錬の帰路・照明をたどって階段を上る", 1.5),
       survey: via,
@@ -1057,7 +1062,7 @@ function landing(
     const y = Math.floor(elevation) + dy;
     const p = { x, y, z };
     if (
-      !/^(?:grass_block|stone|dirt|podzol|gravel|andesite|granite)$/u.test(
+      !/^(?:grass_block|magma_block|stone|dirt|podzol|gravel|andesite|granite)$/u.test(
         w.block({ ...p, y: y - 1 }) ?? "",
       ) ||
       !/^(?:air|short_grass|fern)$/u.test(w.block(p) ?? "") ||
@@ -1073,19 +1078,13 @@ function landing(
         y: Math.floor(from.y + ((y - from.y) * k) / steps),
         z: Math.floor(from.z + ((z - from.z) * k) / steps),
       };
-      if (
-        blocked(q) ||
-        /^(?:water|lava|fire|cactus|powder_snow|unknown)$/u.test(
-          w.block(q) ?? "unknown",
-        )
-      )
-        return;
+      if (blocked(q)) return;
     }
     return p;
   }
 }
 
-// Never override a rejected straight route. Every new leg must make
+// Respect protected cells even on a direct route. Every new leg must make
 // measurable progress, even when the pathfinder stops short of the target.
 export function shelterLeg(
   w: World,
@@ -1161,12 +1160,12 @@ export function surfaceRoutes(
   };
   const id = (q: Point) => [q.x, q.y, q.z].join(",");
   const floor =
-    /^(?:grass_block|dirt|dirt_path|stone|smooth_stone|iron_block|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
+    /^(?:grass_block|magma_block|dirt|dirt_path|stone|smooth_stone|iron_block|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
   const open = (p: Point) => {
     const b = w.block(p);
     return (
       !!b &&
-      (/^(?:air|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
+      (/^(?:air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
         b,
       ) ||
         (b.endsWith("_door") && b !== "iron_door"))

@@ -3311,7 +3311,7 @@ export class Provisioner {
             restricted(p),
           );
           if (eligible(back)) return iron(back, "取得した鉄を持ち帰る");
-          return pause("製錬に戻る安全な経路を再確認");
+          return pause("製錬の帰路が制限対象または直近に失敗");
         }
       }
       if (raw && !s.locks.includes("open_window")) {

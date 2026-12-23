@@ -3704,7 +3704,11 @@ it("climbs a lit return leg after restart and never records it as a survey or a 
       history,
     );
   gap = true;
-  expect(next()).toBeUndefined();
+  expect(next()).toMatchObject({
+    survey: origin,
+    returning: true,
+    op: { kind: "move_to" },
+  });
   gap = false;
   dark = true;
   expect(next()?.returning).toBe(true);

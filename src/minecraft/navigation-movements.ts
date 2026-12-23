@@ -204,6 +204,8 @@ const unsafeFooting = new Set([
   "fire",
   "soul_fire",
   "lava",
+  "cobweb",
+  "web",
 ]);
 
 function unsafeSurface(block: SafeBlock): boolean {
@@ -222,8 +224,7 @@ export interface EscapeGap {
 
 export class NavigationMovements extends Movements {
   private gap: EscapeGap | undefined;
-  // The executor runs its own search. Restrict water to the observed
-  // crossing for this leg. An empty array requires a dry approach.
+  // Prefer the selected bank on replans but allow another crossing.
   private crossing?: readonly { x: number; y: number; z: number }[];
   public limitWater(cells: readonly { x: number; y: number; z: number }[]) {
     this.crossing = cells;
@@ -249,36 +250,56 @@ export class NavigationMovements extends Movements {
   }
 
   public override getNeighbors(node: Move): Move[] {
-    let choices = super.getNeighbors(node);
-    const crossing = this.crossing;
-    if (crossing)
-      choices = choices.filter((p) => {
-        const at = new Vec3(p.x, p.y, p.z);
-        const feet = this.getBlock(at, 0, 0, 0);
-        if (!feet.liquid) return !this.getBlock(at, 0, -1, 0).liquid;
-        return (
-          feet.name === "water" &&
-          !this.getBlock(at, 0, 1, 0).liquid &&
-          crossing.some((q) => q.x === p.x && q.y === p.y && q.z === p.z)
-        );
-      });
+    const choices = super.getNeighbors(node);
     const guard = this.gap;
-    if (!guard) return choices;
-    // Check the closest point on each edge between block centres. A
-    // diagonal shortcut may pass closer than either end of the step.
-    return choices.filter((next) => {
+    const crossing = this.crossing;
+    for (const next of choices) {
+      const at = new Vec3(next.x, next.y, next.z);
+      const feet = this.getBlock(at, 0, 0, 0);
+      const floor = this.getBlock(at, 0, -1, 0);
+      const head = this.getBlock(at, 0, 1, 0);
       const dx = next.x - node.x,
         dz = next.z - node.z;
+      // Price the actual edge, including both lips of a diagonal. Never
+      // change collision or support in order to express a preference.
+      if (
+        unsafeSurface(feet) ||
+        unsafeSurface(head) ||
+        unsafeSurface(floor) ||
+        (dx &&
+          dz &&
+          (unsafeSurface(this.getBlock(at, -dx, -1, 0)) ||
+            unsafeSurface(this.getBlock(at, 0, -1, -dz))))
+      )
+        next.cost += 12;
+      if (
+        crossing &&
+        (feet.liquid || floor.liquid) &&
+        !(
+          feet.name === "water" &&
+          !head.liquid &&
+          crossing.some(
+            (q) => q.x === next.x && q.y === next.y && q.z === next.z,
+          )
+        )
+      )
+        next.cost += 8;
+      if (!guard) continue;
       const length2 = dx * dx + dz * dz;
-      return guard.hazards.every((h) => {
-        const x = node.x + 0.5 - h.x,
-          z = node.z + 0.5 - h.z;
-        const t = length2
-          ? Math.max(0, Math.min(1, -(x * dx + z * dz) / length2))
-          : 0;
-        return Math.hypot(x + dx * t, z + dz * t) >= guard.minimum;
-      });
-    });
+      // Distance at the closest point of the edge, not just the endpoints.
+      if (
+        guard.hazards.some((h) => {
+          const x = node.x + 0.5 - h.x,
+            z = node.z + 0.5 - h.z;
+          const t = length2
+            ? Math.max(0, Math.min(1, -(x * dx + z * dz) / length2))
+            : 0;
+          return Math.hypot(x + dx * t, z + dz * t) < guard.minimum;
+        })
+      )
+        next.cost += 8;
+    }
+    return choices;
   }
 
   public constructor(bot: Bot) {
@@ -297,6 +318,7 @@ export class NavigationMovements extends Movements {
     this.canOpenDoors = true;
     this.openable.clear();
     for (const block of bot.registry.blocksArray) {
+      if (unsafeFooting.has(block.name)) this.blocksToAvoid.delete(block.id);
       if (isHandOperableDoor(block.name)) this.openable.add(block.id);
     }
   }
@@ -308,13 +330,6 @@ export class NavigationMovements extends Movements {
     dz: number,
   ): SafeBlock {
     const block = super.getBlock(position, dx, dy, dz);
-    // blocksToAvoid alone doesn't prevent using a solid hazard as a
-    // landing surface. Deny both passage and support, including drops.
-    if (unsafeSurface(block)) {
-      block.safe = false;
-      block.physical = false;
-      return block;
-    }
     if (
       !isHandOperableDoor(block.name) &&
       !(
@@ -345,14 +360,6 @@ export class NavigationMovements extends Movements {
       [dir.x, 0],
       [0, dir.z],
     ] as const) {
-      // A diagonal can clip either adjacent floor before the player reaches
-      // the next safe block, including the lip of a step up.
-      if (
-        unsafeSurface(
-          this.getBlock(position, dx, destination.physical ? 0 : -1, dz),
-        )
-      )
-        return;
       if (!destination.physical) {
         // The upstream planner permits a diagonal when either side is clear.
         // A player-sized body cannot cut through the corner of the blocked side.

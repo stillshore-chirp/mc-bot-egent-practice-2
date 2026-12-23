@@ -1,5 +1,4 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { isHostileEntity } from "../decision/hostile-classification.js";
 import type { Bot } from "mineflayer";
 import type { Block } from "prismarine-block";
 import type { Vec3 } from "vec3";
@@ -206,7 +205,7 @@ function indoorApproach(
       if (
         !floor ||
         !solid(floor) ||
-        /magma|campfire|cactus|powder_snow|_trapdoor/.test(floor.name) ||
+        floor.name.endsWith("_trapdoor") ||
         !covered(bot, q) ||
         !permit(q)
       )
@@ -356,18 +355,11 @@ export class IndoorDoors {
   ) {
     if (!permit) return bot.pathfinder.goto(goal);
     const dimension = bot.game.dimension;
-    const safe = () =>
+    const stillCurrent = () =>
       !signal.aborted &&
       current() &&
       bot.game.dimension === dimension &&
-      bot.health >= 12 &&
-      !Object.values(bot.entities).some(
-        (e) =>
-          e !== bot.entity &&
-          e.health !== 0 &&
-          e.position.distanceTo(bot.entity.position) < 10 &&
-          isHostileEntity(e.name ?? "", e.type, bot.registry),
-      );
+      bot.health > 0;
     const seen = new Set<string>();
     for (;;) {
       signal.throwIfAborted();
@@ -413,7 +405,7 @@ export class IndoorDoors {
         if (
           !bot.entity.onGround ||
           (!leftRoom && !indoors(bot, here)) ||
-          !safe() ||
+          !stillCurrent() ||
           occupied(bot, crossed.position, 2)
         )
           return;
@@ -444,7 +436,7 @@ export class IndoorDoors {
         crossed,
       );
       if (!door) continue;
-      const valid = () => safe() && door.canClose(bot);
+      const valid = () => stillCurrent() && door.canClose(bot);
       if (!valid()) continue;
       const target = bot.blockAt(
         crossed.position.offset(0, door.position.y - crossed.position.y, 0),

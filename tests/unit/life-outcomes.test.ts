@@ -944,6 +944,31 @@ it("revalidates floor, headroom and protection on every return after an interrup
   expect(saved.probes).toBe(0);
 });
 
+it("tries the actual route home when a partial ascent has no visible waypoint", () => {
+  const home = { x: 45, y: 64, z: 0 },
+    position = { x: 0, y: 20, z: 0 };
+  const c = { dimension: "overworld", position, health: 4, food: 5 } as Context;
+  const w = {
+    block: () => undefined,
+    safeApproach: () => false,
+  } as unknown as World;
+  const trip = new Prospect();
+  for (const blocked of [false, true]) {
+    const plans = [
+      trip.plan(w, c, home, () => blocked, [position]),
+      trip.returnLeg(w, c, home, () => blocked),
+    ];
+    for (const plan of plans) {
+      if (blocked) expect(plan).toBeUndefined();
+      else
+        expect(plan).toMatchObject({
+          survey: home,
+          returning: true,
+          op: { kind: "move_to" },
+        });
+    }
+  }
+});
 it("takes a safe uphill leg even when the sixteen closest destinations are unsafe", () => {
   const from = { x: 0, y: 20, z: 0 },
     home = { x: 40, y: 60, z: 0 };
