@@ -14,7 +14,13 @@ import {
   remaining,
   supplies,
 } from "./expedition.js";
-import { cell, recordPassageWalk, retrace, type Branch } from "./gallery.js";
+import {
+  cell,
+  recordPassageCut,
+  recordPassageWalk,
+  retrace,
+  type Branch,
+} from "./gallery.js";
 import {
   address,
   initial,
@@ -3489,7 +3495,6 @@ export class Provisioner {
         !ore &&
         base &&
         base.y - c.position.y >= 8 &&
-        range(base, c.position) > 32 &&
         !s.locks.includes("move_to")
       ) {
         const mouth = retrace(
@@ -3508,14 +3513,16 @@ export class Provisioner {
           };
           if (eligible(via)) return iron(via, "取得した鉄を持ち帰る");
         }
-        const back = this.prospect.returnLeg(
-          w,
-          c,
-          base,
-          (p) => unsafe(p) || offLimits(p, zones),
-        );
-        if (eligible(back)) return iron(back, "取得した鉄を持ち帰る");
-        return pause("製錬に戻る安全な経路を再確認");
+        if (range(base, c.position) > 32) {
+          const back = this.prospect.returnLeg(
+            w,
+            c,
+            base,
+            (p) => unsafe(p) || offLimits(p, zones),
+          );
+          if (eligible(back)) return iron(back, "取得した鉄を持ち帰る");
+          return pause("製錬に戻る安全な経路を再確認");
+        }
       }
       if (raw && !s.locks.includes("open_window")) {
         const count = Math.min(wantIron, total(raw), 8);
@@ -4476,7 +4483,7 @@ export class Provisioner {
       }
     }
     if (a.branch && s.experience && ok && op.kind === "dig") {
-      s.experience.passage = { ...a.branch, at: Date.now() };
+      recordPassageCut(s.experience, a.branch);
     }
     if (a.branch && s.experience && ok && op.kind === "move_to") {
       ok = recordPassageWalk(
@@ -4487,7 +4494,7 @@ export class Provisioner {
         op.position,
       );
     }
-    if (a.branch) this.prospect.rememberBranch(a.branch, ok, op.kind === "dig");
+    if (a.branch) this.prospect.rememberBranch(a.branch, ok);
     if (!ok) {
       if (a.bank)
         this.blockedBanks.push({

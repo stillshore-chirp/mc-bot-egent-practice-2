@@ -1,4 +1,10 @@
-import { cell, retrace, segment, type Branch } from "./gallery.js";
+import {
+  cell,
+  passageLegLength,
+  retrace,
+  segment,
+  type Branch,
+} from "./gallery.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
@@ -341,12 +347,12 @@ export class Prospect {
     const back = () => {
       const remaining = distance(c.position, home);
       if (remaining <= 5 || reject(home)) return;
-      if (deep && remaining > 32) {
+      if (deep) {
         const mouth = retrace(w, c, experience, reject);
         if (mouth) {
           checks?.add(
             "帰路",
-            "開通済みの明るい通路を坑口まで戻り上り階段を再確認",
+            "開通済みの明るい通路を区間ごとに戻り上り階段を再確認",
           );
           return {
             ...plan(mouth, true),
@@ -355,6 +361,8 @@ export class Prospect {
             retrace: true as const,
           };
         }
+      }
+      if (deep && remaining > 32) {
         const via = climbBack(w, c.position, home, reject);
         if (via) {
           checks?.add("探索", "照明と上りの足場を確認・地上へ戻る");
@@ -676,7 +684,6 @@ export class Prospect {
   }
   private wallStop: Point | undefined;
   private branch: Branch | undefined;
-  private cuts = 0;
   private alternativeLanding = false;
   private faceStops = 0;
   get returningToBase() {
@@ -701,22 +708,21 @@ export class Prospect {
       c.food < 16 ||
       c.health < 18 ||
       w.thunderstorm?.() ||
-      this.cuts >= 20 ||
       this.misses ||
       this.home.y - here.y < 14 ||
-      this.home.y - here.y > 54 ||
-      distance(here, this.wallStop) > 11
+      this.home.y - here.y > 54
     ) {
       if (this.wallStop)
-        checks?.reject(
-          "掘進",
-          this.cuts >= 20
-            ? "今回の掘削上限"
-            : "作業高度・体調・雷雨または到達条件外",
-        );
+        checks?.reject("掘進", "作業高度・体調・雷雨または到達条件外");
       return;
     }
-    if (!climbBack(w, this.branch?.origin ?? here, this.home, reject)) {
+    // Once the landing is outside this leg, segment verifies the walked
+    // approach and the live path back to the previous stretch instead.
+    if (
+      (!this.branch ||
+        distance(here, this.branch.origin) <= passageLegLength) &&
+      !climbBack(w, this.branch?.origin ?? here, this.home, reject)
+    ) {
       checks?.reject("掘進", "掘進地点から照明のある上り道を確認できない");
       return;
     }
@@ -900,14 +906,13 @@ export class Prospect {
       return { kind: "inspect" as const, p, steps };
     }
   }
-  rememberBranch(branch: Branch, ok: boolean, cut: boolean) {
+  rememberBranch(branch: Branch, ok: boolean) {
     if (!ok) {
       this.wallStop = undefined;
       this.branch = undefined;
       return;
     }
     this.branch = branch;
-    if (cut) this.cuts++;
   }
 
   private samples = 0;
@@ -935,10 +940,6 @@ export class Prospect {
       home.y - here.y > 54
     )
       return;
-    if (this.samples >= 6) {
-      checks?.reject("探索", "試掘はこの往復で6回まで");
-      return;
-    }
     if (
       c.health < 18 ||
       c.food < 16 ||
@@ -963,13 +964,20 @@ export class Prospect {
     ] as const) {
       // Only the first visible face along a straight, eye-level line.
       // A newly opened hole can reveal the next face on a later observation.
-      for (let step = 1; step <= 3; step++) {
+      // Bound this scan by arm reach, not by the number of samples taken.
+      const reach = 4.5;
+      for (let step = 1; step <= Math.ceil(reach); step++) {
         const p = {
           x: here.x + dx * step,
           y: here.y + 1,
           z: here.z + dz * step,
         };
-        if (reject(p)) break;
+        if (
+          Math.hypot(p.x + 0.5 - c.position.x, p.z + 0.5 - c.position.z) >
+            reach ||
+          reject(p)
+        )
+          break;
         const rock = w.block(p);
         if (rock === "air" || rock === "cave_air") continue;
         const above = { ...p, y: p.y + 1 };
@@ -1001,7 +1009,7 @@ export class Prospect {
           break;
         checks?.add(
           "探索",
-          "試掘候補を視認 ・ この往復で実施 " + String(this.samples) + " / 6",
+          "試掘候補を視認 ・ この往復で実施 " + String(this.samples) + " 回",
         );
         return { position: p, rock };
       }
@@ -1009,8 +1017,8 @@ export class Prospect {
     checks?.reject("探索", "試掘できる岩壁なし");
   }
   recordSample(ok: boolean) {
-    this.samples++;
-    if (!ok) this.wallStop = undefined;
+    if (ok) this.samples++;
+    else this.wallStop = undefined;
   }
 
   get resumeAt() {
@@ -1018,7 +1026,6 @@ export class Prospect {
   }
   private pause() {
     this.faceStops = 0;
-    this.cuts = 0;
     this.branch = undefined;
     this.samples = 0;
     this.wallStop = undefined;
@@ -1585,19 +1592,25 @@ export function climbBack(
     (n) => n.endsWith("_stairs") || n === "tuff",
   )();
   candidates.sort((a, b) => distance(a, home) - distance(b, home));
-  for (const target of candidates.slice(0, 16)) {
-    if (!w.safeApproach(target, "supply")) continue;
-    let p: Point | undefined = target;
-    while (p && prev.has(p)) {
-      if (
-        (p.y < home.y - 8 && (w.blockLight(p) ?? 0) < 2) ||
-        !w.safeApproach(p, "supply")
-      )
-        break;
-      p = prev.get(p);
-    }
-    if (p && !prev.has(p)) return target;
+  // The surface walk already bounds this search. A crowded landing can
+  // have many blocked endpoints beyond a perfectly usable earlier step.
+  // Evaluate each shared prefix only once, for this observation only.
+  const safe = w.safeApproach.bind(w);
+  const light = w.blockLight.bind(w);
+  const checked = new Map<Point, boolean>();
+  function connected(p: Point): boolean {
+    const parent = prev.get(p);
+    if (!parent) return true;
+    const known = checked.get(p);
+    if (known !== undefined) return known;
+    const ok =
+      connected(parent) &&
+      (p.y >= home.y - 8 || (light(p) ?? 0) >= 2) &&
+      safe(p, "ascent");
+    checked.set(p, ok);
+    return ok;
   }
+  return candidates.find(connected);
 }
 
 // Only use passage geometry and light. Test a real climb from the

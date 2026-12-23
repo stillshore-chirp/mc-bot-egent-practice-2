@@ -1,4 +1,4 @@
-import { cell } from "./gallery.js";
+import { cell, passageLegLength } from "./gallery.js";
 import { offset, reservedSite } from "./homestead.js";
 import { move, type Context, type World, type Step } from "./planning.js";
 import type { RoomState } from "./model.js";
@@ -20,7 +20,12 @@ export function supportsPlayer(w: World, c: Context, s: RoomState, p: Point) {
     const x = p.x - a.origin.x,
       z = p.z - a.origin.z;
     const along = x * a.dx + z * a.dz;
-    if (along >= 0 && along <= 9 && x * a.dz === z * a.dx) return true;
+    if (
+      along >= 0 &&
+      along <= Math.max(passageLegLength, a.walkedTo ?? 0) &&
+      x * a.dz === z * a.dx
+    )
+      return true;
   }
   // Outside the return lane, keep a firm landing under any shallow cut.
   return q.y - p.y > 1 || !rock.test(w.block(offset(p, 0, -1)) ?? "");
@@ -55,7 +60,7 @@ export function escapeStep(
   if (
     Math.abs(dx) + Math.abs(dz) !== 1 ||
     n < 2 ||
-    n > 9 ||
+    n > (a.walkedTo ?? passageLegLength) ||
     depth < 1 ||
     depth > 2 ||
     origin.x + n * dx !== q.x ||

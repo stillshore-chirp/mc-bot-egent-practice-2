@@ -1,5 +1,5 @@
 import type { Point } from "../minecraft/survey.js";
-import { address, type Experience } from "./outcomes.js";
+import { address, passageKey, type Experience } from "./outcomes.js";
 import type { World, Context } from "./planning.js";
 
 const natural = /^(stone|granite|diorite|andesite|tuff)$/u;
@@ -20,6 +20,42 @@ export interface Branch {
   dx: number;
   dz: number;
 }
+// This is the size of a single checked leg, never the length of a trip.
+// Older saves recorded only the entrance and could cover at most one leg.
+export const passageLegLength = 9;
+
+function confirmedLength(e: Experience, branch: Branch) {
+  const active = e.passage;
+  return active &&
+    e.depart &&
+    active.at >= e.depart &&
+    active.at <= Date.now() &&
+    passageKey(active) === passageKey(branch)
+    ? (active.walkedTo ?? 0)
+    : 0;
+}
+
+export function recordPassageCut(e: Experience, branch: Branch) {
+  const walkedTo = confirmedLength(e, branch);
+  e.passage = {
+    ...branch,
+    at: Date.now(),
+    ...(walkedTo ? { walkedTo, walked: true as const } : {}),
+  };
+}
+
+// A moving window can start just past a torch. Re-establish the light
+// from actual blocks, never from inventory or the last observation.
+function incomingLight(w: World, b: Branch, start: number) {
+  for (let gap = 1; gap <= Math.min(11, start); gap++) {
+    const p = shift(b.origin, (start - gap) * b.dx, 0, (start - gap) * b.dz);
+    const name = w.block(p) ?? "";
+    if (name === "torch") return 15 - gap;
+    if (!air.test(name)) break;
+  }
+  return 0;
+}
+
 export function segment(
   w: World,
   c: Context,
@@ -43,23 +79,30 @@ export function segment(
     q.z !== origin.z + n * dz
   )
     return stop("現在地と坑道の軸が不一致");
-  if (n >= 9) return stop("水平坑道の延長上限");
+  if (
+    n > passageLegLength &&
+    (exp.dimension !== c.dimension || n > confirmedLength(exp, branch))
+  )
+    return stop("現在の行程で歩いた通路を確認できない");
   const block = (p: Point) => w.block(p) ?? "";
   const open = (p: Point) => air.test(block(p)) || block(p) === "torch";
   // Light packets need not follow a local block update. Bound the light
   // along this one unobstructed line only. No inference from inventory,
   // an earlier placement, a hidden neighbour or an unobserved span.
-  let direct = 0;
+  const start = Math.max(0, n - passageLegLength);
+  let direct = incomingLight(w, branch, start);
   function lit(p: Point, minimum: number) {
     direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
     const observed = w.blockLight?.(p);
     if (observed != null && observed >= minimum) return true;
     return direct >= minimum;
   }
-  // Revalidate every cell back to the marked descent. Do not follow cave air into a void.
-  for (let i = 0; i <= n; i++) {
+  // Recheck the return leg at each advance. Distant legs are rechecked
+  // again as they come into range on the return journey.
+  for (let i = start; i <= n; i++) {
     const at = shift(origin, i * dx, 0, i * dz);
-    if (reject(at)) return stop("通路が保護範囲または危険箇所");
+    if ([at, shift(at, 0, 1, 0), shift(at, 0, -1, 0)].some(reject))
+      return stop("通路が保護範囲または危険箇所");
     if (!open(at) || !air.test(block(shift(at, 0, 1, 0))))
       return stop("通路の足元または頭上に障害物");
     if (!w.safeApproach?.(at, "supply"))
@@ -139,7 +182,7 @@ export function recordPassageWalk(
     e.dimension !== after.dimension ||
     Math.abs(dx) + Math.abs(dz) !== 1 ||
     n < 1 ||
-    n > 9 ||
+    (n > passageLegLength && confirmedLength(e, branch) < n - 1) ||
     to.y !== origin.y ||
     from.y !== origin.y ||
     to.x !== origin.x + n * dx ||
@@ -149,8 +192,37 @@ export function recordPassageWalk(
     address("walk", to) !== address("walk", target)
   )
     return false;
-  e.passage = { ...branch, at: Date.now(), walked: true };
+  e.passage = { ...branch, at: Date.now(), walked: true, walkedTo: n };
   return true;
+}
+
+// Walking directly to exposed ore bypasses recordPassageWalk. Recover only
+// the most recent arrival of this trip, never an old or unvisited staircase.
+// This is a candidate for the same live checks below, not a new dig target.
+function minedApproach(
+  e: Experience,
+  q: Point,
+  now: number,
+): Branch | undefined {
+  const landing = e.sites.find((s) => /^(stairs|gallery)\//u.test(s.key));
+  if (
+    !landing ||
+    !e.depart ||
+    landing.at < e.depart ||
+    landing.at > now ||
+    !["初回到達", "再訪・目標差分なし"].includes(landing.result) ||
+    !e.sites.some(
+      (s) => s.key.startsWith("dig/") && s.at >= landing.at && s.at <= now,
+    )
+  )
+    return;
+  const [, x = NaN, y = NaN, z = NaN] = landing.key.split("/").map(Number);
+  if (![x, y, z].every(Number.isSafeInteger)) return;
+  return {
+    origin: { x, y, z },
+    dx: Math.sign(q.x - x),
+    dz: Math.sign(q.z - z),
+  };
 }
 
 // Ascending is a second leg. A horizontal tunnel may use up the entire
@@ -161,22 +233,23 @@ export function retrace(
   e: Experience | undefined,
   reject: (p: Point) => boolean,
 ) {
-  const branch = e?.passage;
-  if (
-    !branch ||
-    e.dimension !== c.dimension ||
-    !e.depart ||
-    branch.at < e.depart ||
-    branch.at > Date.now()
-  )
-    return;
-  const q = cell(c.position),
-    { origin, dx, dz } = branch;
+  if (!e?.depart || e.dimension !== c.dimension) return;
+  const q = cell(c.position);
+  const now = Date.now();
+  const branch =
+    e.passage && e.passage.at >= e.depart && e.passage.at <= now
+      ? e.passage
+      : minedApproach(e, q, now);
+  if (!branch) return;
+  const { origin, dx, dz } = branch;
   const n = (q.x - origin.x) * dx + (q.z - origin.z) * dz;
   if (
     Math.abs(dx) + Math.abs(dz) !== 1 ||
     n < 1 ||
-    n > 9 ||
+    n >
+      (branch === e.passage
+        ? (e.passage.walkedTo ?? passageLegLength)
+        : passageLegLength) ||
     origin.y !== q.y ||
     origin.x + n * dx !== q.x ||
     origin.z + n * dz !== q.z
@@ -184,8 +257,9 @@ export function retrace(
     return;
   const block = (p: Point) => w.block(p) ?? "";
   const floor = (p: Point) => shift(p, 0, -1, 0);
-  let direct = 0;
-  for (let i = 0; i <= n; i++) {
+  const start = Math.max(0, n - passageLegLength);
+  let direct = incomingLight(w, branch, start);
+  for (let i = start; i <= n; i++) {
     const p = shift(origin, i * dx, 0, i * dz),
       head = shift(p, 0, 1, 0);
     direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
@@ -200,5 +274,5 @@ export function retrace(
     )
       return;
   }
-  return origin;
+  return shift(origin, start * dx, 0, start * dz);
 }

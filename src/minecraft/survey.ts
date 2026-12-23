@@ -320,7 +320,10 @@ export class Survey {
     );
   }
   // Reject a risky return corridor, without using occluded mobs as attack targets.
-  safeApproach(p: Point, purpose: "travel" | "rest" | "supply" = "travel") {
+  safeApproach(
+    p: Point,
+    purpose: "travel" | "rest" | "supply" | "ascent" = "travel",
+  ) {
     const b = this.current(),
       a = b.entity.position;
     const dx = p.x - a.x,
@@ -343,7 +346,12 @@ export class Survey {
       )
         ? 16
         : 8;
-      if (Math.hypot(x - dx * t, y - dy * t, z - dz * t) >= reach) return false;
+      const separation = Math.hypot(x - dx * t, y - dy * t, z - dz * t);
+      if (separation >= reach) return false;
+      // Only the return planner checks every intervening step as well as
+      // the destination. Distant archers still require both rays to be blocked.
+      const ascent =
+        purpose === "ascent" && dy > 0 && reach === 16 && separation >= 8;
       // An underground archer may already be within range at departure.
       // Permit travel only out of its range, without moving closer. For
       // local work the same solid cover must extend to the destination.
@@ -351,7 +359,9 @@ export class Survey {
       // A repair target may be the bottom of a crater. It isn't the
       // player's standing elevation. Keep both ray checks down to its floor.
       const lowerWork =
-        purpose === "supply" && e.position.y <= a.y - 2 && p.y > e.position.y;
+        (purpose === "supply" || purpose === "ascent") &&
+        e.position.y <= a.y - 2 &&
+        p.y > e.position.y;
       // A distant field can be below the cellar. Only a receding shooter
       // can use this exception, and only after checking the covered descent.
       const descending =
@@ -371,6 +381,7 @@ export class Survey {
         length > (purpose === "rest" ? 8 ** 2 : 56 ** 2) ||
         (!below &&
           !lowerWork &&
+          !ascent &&
           !descending &&
           e.position.y <= Math.max(a.y, p.y) + 6)
       )

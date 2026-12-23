@@ -200,6 +200,40 @@ it("leaves a covered cellar without ignoring an exposed section or another shoot
   expect(decisions).toHaveLength(7);
 });
 
+it("checks upper archers behind solid cover only on the verified ascent", () => {
+  const enemy = {
+    name: "skeleton",
+    type: "hostile",
+    height: 1.95,
+    position: new Vec3(10, 73, 11),
+  };
+  const entities = [enemy];
+  let gap = false;
+  const s = new Survey(
+    () =>
+      ({
+        registry: { entitiesByName: {} },
+        entity: { position: new Vec3(0.5, 65, 0.5) },
+        entities,
+        world: {
+          raycast: (src: Vec3, dir: Vec3, len: number) =>
+            gap && Math.abs(src.x + dir.x * len - 5) < 0.6 ? null : {},
+        },
+      }) as unknown as Bot,
+    "test",
+  );
+  const top = new Vec3(10, 75, 0);
+  expect(s.safeApproach(top, "supply")).toBe(false);
+  expect(s.safeApproach(top, "ascent")).toBe(true);
+  gap = true;
+  expect(s.safeApproach(top, "ascent")).toBe(false);
+  gap = false;
+  entities.push({ ...enemy, position: new Vec3(8, 72, 3) });
+  expect(s.safeApproach(top, "ascent")).toBe(false);
+  entities[1] = { ...enemy, name: "zombie", position: new Vec3(8, 72, 3) };
+  expect(s.safeApproach(top, "ascent")).toBe(false);
+});
+
 it("filters the rock mass before truncating visible natural stone candidates", () => {
   const site = new Vec3(17, 70, 1);
   let visible = true;
