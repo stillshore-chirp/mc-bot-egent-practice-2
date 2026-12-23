@@ -287,6 +287,47 @@ describe("visible entity equipment observation", () => {
   );
 });
 
+describe("tool reserve on local equipment requests", () => {
+  it.each(["usable", "worn only", "unconfirmed", "ordinary"])(
+    "checks the actual stack before and after equipping (%s)",
+    async (mode) => {
+      const bot = makeBot([]);
+      const body = new MineflayerPlayerBody(() => bot);
+      const pick = (slot: number, left: number) =>
+        ({
+          name: "stone_pickaxe",
+          type: 1,
+          slot,
+          count: 1,
+          metadata: 0,
+          maxDurability: 131,
+          durabilityUsed: 131 - left,
+          enchants: [],
+        }) as unknown as Item;
+      bot.inventory.slots[9] = pick(9, 12);
+      bot.inventory.slots[36] = pick(36, 12);
+      if (mode !== "worn only") bot.inventory.slots[37] = pick(37, 13);
+      if (mode === "unconfirmed")
+        vi.mocked(bot.equip).mockResolvedValue(undefined);
+      const result = await body.execute(
+        { kind: "equip", item: "stone_pickaxe", destination: "hand" },
+        undefined,
+        true,
+        mode === "ordinary" ? undefined : { minimumDurability: 13 },
+      );
+      if (mode === "worn only") expect(bot.equip).not.toHaveBeenCalled();
+      if (mode === "worn only" || mode === "unconfirmed") {
+        expect(result.status).not.toBe("successful");
+        return;
+      }
+      expect(result.status).toBe("successful");
+      expect(result.after?.self.equipment.hand?.durability).toBe(
+        mode === "ordinary" ? 12 : 13,
+      );
+    },
+  );
+});
+
 function makeTransferPlayer() {
   const bot = makeBot([]);
   const window = transferWindow();

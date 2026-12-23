@@ -2243,7 +2243,8 @@ export class CompanionRuntime {
               )
                 return null;
             }
-            const checks =
+            const probe = stock?.op === op ? stock.probe : undefined;
+            const checks: FieldActionChecks | undefined =
               timberWater && op.kind === "move_to"
                 ? { timberWater }
                 : till && aim
@@ -2268,7 +2269,11 @@ export class CompanionRuntime {
                       }
                     : op.kind === "dig" && expected
                       ? {
-                          confirmDig: () =>
+                          confirmDig: (fresh) =>
+                            (!probe ||
+                              (fresh.self.equipment.hand?.name === probe.pick &&
+                                (fresh.self.equipment.hand.durability ?? 0) >=
+                                  probe.minimumDurability)) &&
                             (!confirmDig ||
                               (current() &&
                                 room.mode === "auto" &&
@@ -2282,7 +2287,9 @@ export class CompanionRuntime {
                             (expected !== "wheat" ||
                               room.matureWheat(op.position)),
                         }
-                      : undefined;
+                      : probe && op.kind === "equip"
+                        ? { minimumDurability: probe.minimumDurability }
+                        : undefined;
             const result = await this.#executeLocalAction(
               op,
               phase,

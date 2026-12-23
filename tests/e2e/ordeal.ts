@@ -895,7 +895,20 @@ async function longStairTrial(
       'summon item 39.5 125 -3.5 {Tags:["lower_ore"],PickupDelay:32767s,Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
     );
     await r.command(
-      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      "item replace entity " +
+        bot +
+        " weapon.mainhand with stone_pickaxe[damage=119]",
+    );
+    // The first inventory match and the hand are both at the reserve.
+    await r.command(
+      "item replace entity " +
+        bot +
+        " inventory.0 with stone_pickaxe[damage=119]",
+    );
+    await r.command(
+      "item replace entity " +
+        bot +
+        " inventory.1 with stone_pickaxe[damage=118]",
     );
     for (const stack of [
       "bread 8",
@@ -1033,6 +1046,21 @@ async function longStairTrial(
           trip.sampleWall(w, w.context(), (q) => q.z === -3)
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("wall-pick");
+        const hand = (await body.observe()).self.equipment.hand;
+        if (hand?.name !== "stone_pickaxe" || hand.durability !== 12)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const change = await body.execute(
+          { kind: "equip", item: "stone_pickaxe", destination: "hand" },
+          undefined,
+          true,
+          { minimumDurability: 13 },
+        );
+        if (
+          change.status !== "successful" ||
+          change.after?.self.equipment.hand?.durability !== 13
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
         await body.execute({
           kind: "look",
           target: { x: x + 0.5, y: 119.5, z: -2.5 },
@@ -1051,10 +1079,13 @@ async function longStairTrial(
             String(x) +
             " 118 -3 stone if block " +
             String(x) +
-            " 119 -2 iron_ore run scoreboard players set #wall fixture 1",
+            " 119 -2 iron_ore if items entity " +
+            bot +
+            " weapon.mainhand stone_pickaxe[damage=119] run scoreboard players set #wall fixture 1",
         );
         if (
           result.status !== "successful" ||
+          (await body.observe()).self.equipment.hand?.durability !== 12 ||
           !sees() ||
           (await readScore(r, "#wall", "fixture")) !== 1
         )

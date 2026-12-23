@@ -4696,7 +4696,7 @@ it.each([
   for (let i = 1; i < 6; i++) trip.recordSample(true);
   expect(check()).toBeUndefined();
 });
-it.each(["arrive", "veto", "reserve", "exposure"])(
+it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
   "rechecks a small sample before digging in the live supply path (%s)",
   async (mode) => {
     const { world, store, agent } = setup();
@@ -4775,6 +4775,34 @@ it.each(["arrive", "veto", "reserve", "exposure"])(
       );
     }
     expect(c.position.y).toBe(30);
+    if (mode === "worn hand" || mode === "empty hand") {
+      c.stock.stone_pickaxe = 3;
+      const worn = { name: "stone_pickaxe", durability: 12 };
+      const usable = { name: "stone_pickaxe", durability: 13 };
+      Object.assign(v.self, {
+        inventory: [worn, { ...worn }, usable],
+        equipment: { hand: mode === "worn hand" ? worn : null },
+      });
+      const swap = next();
+      expect(swap).toMatchObject({
+        op: { kind: "equip", item: "stone_pickaxe", destination: "hand" },
+        probe: { pick: "stone_pickaxe", minimumDurability: 13 },
+      });
+      if (!swap) throw Error("missing replacement");
+      await room.supply(
+        swap,
+        async () => {
+          Object.assign(v.self.equipment, { hand: usable });
+          return v;
+        },
+        () => true,
+      );
+      expect(next()).toMatchObject({
+        op: { kind: "dig" },
+        probe: { minimumDurability: 13 },
+      });
+      return;
+    }
     const cut = next();
     if (mode === "reserve") {
       expect(cut?.op?.kind).not.toBe("dig");
