@@ -722,13 +722,24 @@ async function recoveryTrial(
     await r.command("setblock 23 70 -13 stone");
     await r.command("setblock 23 71 -13 chest");
     await r.command("setblock 23 72 -13 stone");
-    await r.command("give " + bot + " stone_pickaxe");
+    await r.command(
+      "item replace entity " + bot + " hotbar.4 with stone_pickaxe",
+    );
     await delay(800);
     const position = { x: 23, y: 71, z: -13 };
+    await body.execute({
+      kind: "look",
+      target: { x: 23.5, y: 71.5, z: -12.5 },
+    });
+    const before = await body.observe();
     if (
       client.survey.block(position) !== "chest" ||
       client.survey.block({ ...position, y: 72 }) !== "stone" ||
-      (await body.observe()).window
+      before.window ||
+      !before.perception.blocks.some(
+        ({ position: p }) =>
+          p.x === position.x && p.y === position.y && p.z === position.z,
+      )
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("storage-blocked-window");
