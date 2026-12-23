@@ -146,6 +146,8 @@ export function quickPickup(from: Point, p: Point) {
   return range(from, p) <= 6 && Math.abs(from.y - p.y) <= 1.5;
 }
 
+const failureRetryMs = 60000;
+
 function protectedWall(s: RoomState, dimension: string, p: Point) {
   return (
     reservedSite(s, dimension, p) ||
@@ -315,6 +317,7 @@ export class Provisioner {
   private missedPickups = new Set<number>();
   private previous = "";
   private repeats = 0;
+  private repeatUntil = 0;
   private steps = 0;
   get due() {
     return Date.now() >= this.after;
@@ -3901,8 +3904,13 @@ export class Provisioner {
         };
     }
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
-    this.repeats = this.previous === stamp ? this.repeats + 1 : 0;
+    // The failure deadline already defers selection. A fresh route can
+    // open without any change to our position or inventory.
+    const retry = op.kind === "move_to" && Date.now() >= this.repeatUntil;
+    this.repeats = this.previous === stamp && !retry ? this.repeats + 1 : 0;
     this.previous = stamp;
+    if (op.kind === "move_to" && !this.repeats)
+      this.repeatUntil = Date.now() + failureRetryMs;
     let ok =
       this.repeats < 3 &&
       ("furnace" in a
@@ -4281,7 +4289,12 @@ export class Provisioner {
           until: Date.now() + 60000,
         });
       if (op.kind === "collect_item") this.missedPickups.add(op.entityId);
-      this.failures.set(JSON.stringify(op), Date.now() + 60000);
+      const until =
+        op.kind === "move_to" && this.repeats >= 3
+          ? this.repeatUntil
+          : Date.now() + failureRetryMs;
+      this.failures.set(JSON.stringify(op), until);
+      if (op.kind === "move_to") this.repeatUntil = until;
       this.after = Date.now() + 500;
     }
     return ok;

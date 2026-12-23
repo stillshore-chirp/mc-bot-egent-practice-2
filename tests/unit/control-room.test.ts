@@ -4999,3 +4999,46 @@ it("requires an actual ray to the supporting floor beside the torch", () => {
   covered = true;
   expect(survey.visibleFloor(t, true)).toBe(false);
 });
+
+it("dispatches a newly reachable supply route from unchanged feet after repeated cooldowns", async () => {
+  const { room, world } = setup();
+  const now = vi.spyOn(Date, "now");
+  try {
+    let at = Date.now();
+    now.mockImplementation(() => at);
+    const back = {
+      phase: "return",
+      op: { kind: "move_to" as const, position: target, range: 0.5 },
+      survey: target,
+      returning: true,
+    };
+    const execute = vi.fn(async () => null as PlayerBodyObservation | null);
+    for (let n = 0; n < 4; n++) {
+      await room.supply(back, execute, () => true);
+      at += 60001;
+    }
+    expect(execute).toHaveBeenCalledTimes(4);
+    const state = world.context();
+    execute.mockImplementation(async () => {
+      world.context = () => ({ ...state, position: target });
+      return view;
+    });
+    await room.supply(back, execute, () => false);
+    expect(execute).toHaveBeenCalledTimes(4);
+    await room.supply(back, execute, () => true);
+    expect(execute).toHaveBeenCalledTimes(5);
+    expect(world.context().position).toEqual(target);
+  } finally {
+    now.mockRestore();
+  }
+});
+it("keeps rapid repeated movement bounded until the failure deadline", async () => {
+  const { room } = setup();
+  const step = {
+    phase: "approach",
+    op: { kind: "move_to" as const, position: target, range: 0.5 },
+  };
+  const execute = vi.fn(async () => null);
+  for (let n = 0; n < 6; n++) await room.supply(step, execute, () => true);
+  expect(execute).toHaveBeenCalledTimes(3);
+});
