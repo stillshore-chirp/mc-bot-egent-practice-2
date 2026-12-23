@@ -304,7 +304,7 @@ async function rainyTrial(
         const reply = await r.command(
           "execute as " +
             bot +
-            ' at @s if predicate {type:"minecraft:weather_check",' +
+            ' at @s if predicate {condition:"minecraft:weather_check",' +
             test +
             "} run scoreboard players set #weather fixture 1",
         );
