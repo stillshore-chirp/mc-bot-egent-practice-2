@@ -177,6 +177,17 @@ class Reading:
     at: int
 
 
+def latest_decision(db):
+    # Selection is persisted before the body publishes activeOperation.
+    # Treat that whole interval, including multi-step actions, as busy.
+    return db.execute(
+        "SELECT boot, at, report IS NULL "
+        "AND json_extract(payload,'$.stage')='selection' "
+        "AND json_extract(payload,'$.op') IS NOT NULL "
+        "FROM life_decisions ORDER BY seq DESC LIMIT 1"
+    ).fetchone()
+
+
 def read(path, *, identities=True):
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=3)) as db:
         db.execute("BEGIN")
@@ -191,8 +202,8 @@ def read(path, *, identities=True):
             "AND json_extract(value,'$.status') IN ('queued','working','waiting')"))
         memories = (frozenset(row[0] for row in db.execute("SELECT memory_id FROM companion_memories"))
                     if identities else frozenset())
-        boot, at = db.execute("SELECT boot,at FROM life_decisions ORDER BY seq DESC LIMIT 1").fetchone()
-        return Reading(generation, busy == "object", jobs, memories, boot, at)
+        boot, at, pending = latest_decision(db)
+        return Reading(generation, busy == "object" or bool(pending), jobs, memories, boot, at)
 
 
 def backup(path, out):
@@ -272,7 +283,7 @@ def idle_window(path, generation, confirm, seconds=90):
                 ).fetchone()
                 check(stopped == 0 and kind in ("null", "object"), "stopped")
                 check(epoch == generation, "stop_changed")
-                if kind == "null":
+                if kind == "null" and not latest_decision(db)[2]:
                     value = confirm()
                     if value and time.monotonic() < end:
                         return value
@@ -280,7 +291,7 @@ def idle_window(path, generation, confirm, seconds=90):
                     refresh = time.monotonic() + retry
                     retry = min(8, retry*2)
             time.sleep(min(pause, max(0, end-time.monotonic())))
-            pause = min(0.1, pause*2)
+            pause = min(0.05, pause*2)
     raise Hold("timeout")
 
 

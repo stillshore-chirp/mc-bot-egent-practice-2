@@ -19,8 +19,8 @@ def database(tmp_path):
             INSERT INTO companion_room VALUES(1,'{"jobs":[{"id":1,"status":"queued","schedule":"once"}]}');
             CREATE TABLE companion_memories(memory_id TEXT PRIMARY KEY);
             INSERT INTO companion_memories VALUES('first');
-            CREATE TABLE life_decisions(seq INTEGER PRIMARY KEY,boot,at);
-            INSERT INTO life_decisions VALUES(1,12,30);
+            CREATE TABLE life_decisions(seq INTEGER PRIMARY KEY,boot,at,payload,report);
+            INSERT INTO life_decisions VALUES(1,12,30,'{"stage":"selection"}',NULL);
         """)
     return path
 
@@ -83,6 +83,27 @@ def set_operation(database, *, busy=False, stopped=False, generation=1):
         state = dict(stopped=stopped, stopGeneration=generation,
                      activeOperation={"active": True} if busy else None)
         db.execute("UPDATE companion_runtime_state SET payload_json=?", (json.dumps(state),))
+
+
+def test_selected_move_before_dispatch_is_not_an_idle_window(database, monkeypatch):
+    bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.identity = database.stat()
+    bot.target = "candidate"
+    bot.refresh_capacity = float("inf")
+    monkeypatch.setattr(rollout, "command", lambda *args: b"candidate")
+    bot.before = rollout.read(database)
+    assert not bot.before.busy
+    bot.verify_old = Mock(return_value=bot.before)
+    with sqlite3.connect(database) as db:
+        db.execute("INSERT INTO life_decisions VALUES(2,12,40,?,NULL)", (
+            json.dumps(dict(stage="selection", op="move_to")),))
+    assert bot.shutdown_candidate() is None
+    assert rollout.read(database).busy
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE life_decisions SET report=? WHERE seq=2",
+                   (json.dumps(dict(ended=41)),))
+    assert not rollout.read(database).busy
 
 
 def test_refuse_busy_without_signal(database, monkeypatch):
