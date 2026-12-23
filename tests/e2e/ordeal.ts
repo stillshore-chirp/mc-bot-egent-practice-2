@@ -1616,17 +1616,20 @@ async function galleryTrial(
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         };
         await r.command("fill 31 83 -17 34 85 -17 air");
+        checkpoint("gallery-flood");
         await r.command("setblock 33 82 -18 water");
         await waitBlock(33, 82, "water");
         if (back()) throw new SmokeError("SERVER_READBACK_MISMATCH");
         await r.command("setblock 33 82 -18 stone");
         await waitBlock(33, 82, "stone");
         if (!back()) throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("gallery-gravel");
         for (const y of [83, 84]) {
           await r.command("setblock 32 85 -18 gravel");
           await waitBlock(32, y, "gravel");
         }
         if (back()) throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("gallery-bypass");
         const transit = { bypass: false };
         const watch = setInterval(() => {
           const q = cell(w.context().position);
@@ -1647,9 +1650,10 @@ async function galleryTrial(
         } finally {
           clearInterval(watch);
         }
+        checkpoint("gallery-arrival");
         await r.command("scoreboard players set #bypass fixture 0");
         await r.command(
-          `execute positioned 36.5 83 -17.5 if entity @a[name=${bot},distance=..1] if block 32 83 -18 gravel if block 32 84 -18 gravel run scoreboard players set #bypass fixture 1`,
+          `execute positioned ${anchor.x + 0.5} 83 -17.5 if entity @a[name=${bot},distance=..1] if block 32 83 -18 gravel if block 32 84 -18 gravel run scoreboard players set #bypass fixture 1`,
         );
         if ((await readScore(r, "#bypass", "fixture")) !== 1)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -1658,6 +1662,7 @@ async function galleryTrial(
         await r.command("fill 31 83 -17 34 85 -17 stone");
         await waitBlock(32, 83, "air");
         await waitBlock(32, 84, "air");
+        checkpoint("gallery-reentry");
         exp.depart = Date.now();
         for (let i = 1; i <= 12; i++) await advance(i);
         checkpoint("gallery-revisit");
