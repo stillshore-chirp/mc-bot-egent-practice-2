@@ -781,6 +781,67 @@ it("interrupts repeated supply shuttles but not productive deliveries, gaps or m
   }
 });
 
+it("bridges an open gallery without counting a proposal or a drop as walking", () => {
+  const origin = { x: 0, y: 17, z: 0 },
+    branch = { origin, dx: 1, dz: 0 };
+  const memory = initial("overworld", 1);
+  memory.depart = 1;
+  const foot = { ...origin, x: 1 };
+  const c = {
+    position: origin,
+    dimension: "overworld",
+    stock: { cobblestone: 1 },
+  } as unknown as Context;
+  let floor: string | undefined = "air";
+  const world = {
+    block: (p: typeof origin) =>
+      p.x === 1 && p.y === 16 ? floor : p.x >= 2 || p.y < 17 ? "stone" : "air",
+    visibleFloor: () => floor !== "air",
+    blockLight: () => 9,
+  } as unknown as World;
+  const next = (allowed = true, blocked = false) =>
+    segment(
+      world,
+      c,
+      branch,
+      (p) => blocked && p.y === 16 && p.x === 1,
+      memory,
+      undefined,
+      true,
+      allowed,
+    );
+  expect(next()).toMatchObject({ kind: "bridge", p: foot });
+  expect(next(false)).toBeUndefined();
+  expect(next(true, true)).toBeUndefined();
+  for (floor of ["water", "lava", "gravel", undefined])
+    expect(next()).toBeUndefined();
+  expect(
+    recordPassageWalk(
+      memory,
+      branch,
+      c,
+      { ...c, position: { ...foot, y: 16 } },
+      foot,
+    ),
+  ).toBe(false);
+  expect(memory.passage).toBeUndefined();
+  const arrived = { ...c, position: foot };
+  for (floor of [
+    "cobblestone",
+    "cobbled_deepslate",
+    "dirt",
+    "stone",
+    "blackstone",
+    "netherrack",
+  ]) {
+    expect(next(false)?.kind).toBe("walk");
+    expect(recordPassageWalk(memory, branch, c, arrived, foot)).toBe(true);
+    expect(retrace(world, arrived, memory, () => false)).toEqual(origin);
+  }
+  floor = "air";
+  expect(retrace(world, arrived, memory, () => false)).toBeUndefined();
+});
+
 it("offers light on the way forward without requiring a lit return path", () => {
   const origin = { x: 0, y: 17, z: 0 },
     branch = { origin, dx: 1, dz: 0 };

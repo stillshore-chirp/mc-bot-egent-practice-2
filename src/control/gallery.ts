@@ -1,9 +1,12 @@
+import { footingMaterials } from "../minecraft/footing.js";
 import type { Point } from "../minecraft/survey.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { World, Context } from "./planning.js";
 
 const natural = /^(stone|granite|diorite|andesite|tuff)$/u;
 const sound = /^(stone|granite|diorite|andesite|tuff|deepslate|[a-z_]+_ore)$/u;
+export const galleryFloor = (name: string) =>
+  sound.test(name) || footingMaterials.includes(name);
 const air = /^(air|cave_air)$/u;
 export const cell = (p: Point) => ({
   x: Math.floor(p.x),
@@ -95,6 +98,7 @@ export function segment(
   exp: Experience,
   explain?: (reason: string) => void,
   canIlluminate = true,
+  canBridge = false,
 ) {
   const stop = (reason: string) => {
     explain?.(reason);
@@ -128,8 +132,12 @@ export function segment(
   if ([foot, head, shift(foot, 0, -1, 0), shift(head, 0, 1, 0)].some(reject))
     return stop("次の掘進区間が保護範囲");
   if (open(foot) && air.test(block(head))) {
-    if (!sound.test(block(shift(foot, 0, -1, 0))))
-      return stop("開口部の床の支持を確認できない");
+    const floor = block(shift(foot, 0, -1, 0));
+    // Request the next cell, never credit a placement as a step. The
+    // movement planner checks reachable faces and confirms the actual edit.
+    if (air.test(floor) && air.test(block(foot)) && canBridge)
+      return { kind: "bridge" as const, p: foot, branch };
+    if (!galleryFloor(floor)) return stop("開口部の床の支持を確認できない");
     if (!w.visibleFloor?.(foot, true)) return stop("開口部の床を視認できない");
     const illuminated =
       block(foot) === "torch" ||
@@ -280,7 +288,7 @@ export function retrace(
       [p, head, floor(p)].some(reject) ||
       (!air.test(block(p)) && block(p) !== "torch") ||
       !air.test(block(head)) ||
-      (!sound.test(block(floor(p))) &&
+      (!galleryFloor(block(floor(p))) &&
         !(i === 0 && block(floor(p)).endsWith("_stairs")))
     )
       return;

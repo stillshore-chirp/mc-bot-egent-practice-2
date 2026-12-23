@@ -1,3 +1,4 @@
+import { footingMaterials } from "./footing.js";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import type { Bot } from "mineflayer";
 import pathfinder, { type Move, type goals } from "mineflayer-pathfinder";
@@ -14,17 +15,6 @@ export type Access = () => TerrainPolicy | undefined;
 export type Edit = { at: Vec3; state: number; from: Vec3 } & (
   { kind: "dig" } | { kind: "place"; item: string; face: Vec3 }
 );
-const material = [
-  "cobblestone",
-  "cobbled_deepslate",
-  "dirt",
-  "stone",
-  "andesite",
-  "granite",
-  "diorite",
-  "netherrack",
-  "blackstone",
-];
 const vector = ({ x, y, z }: Pick<Move, "x" | "y" | "z">) => new Vec3(x, y, z);
 const air = (b: string) => b === "air" || b === "cave_air";
 
@@ -54,7 +44,7 @@ export async function firstEdit(
   if (!(live instanceof NavigationMovements)) return;
   const from = bot.entity.position.floored();
   const plan = live.routePlanner();
-  const available = material.filter(
+  const available = footingMaterials.filter(
     (name) =>
       policy.stock(name) > 0 &&
       (bot.heldItem?.name === name || policy.equip(name)),

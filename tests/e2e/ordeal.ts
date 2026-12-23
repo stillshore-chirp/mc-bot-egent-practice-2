@@ -815,7 +815,10 @@ async function hollowTrial(
         "fill -19 80 -19 -17 83 -19 air",
         "fill -16 82 -19 -12 83 -19 air",
         "setblock -14 83 -19 stone",
-        "give " + bot + " cobblestone 1",
+        "setblock -13 81 -19 stone",
+        "setblock -12 81 -19 air",
+        "setblock -12 80 -19 stone",
+        "give " + bot + " cobblestone 2",
         "give " + bot + " stone_pickaxe 1",
         "tp " + bot + " -18.5 80 -18.5",
       ])
@@ -861,6 +864,55 @@ async function hollowTrial(
         Math.floor(after.position.x) !== -13
       )
         throw new SmokeError("MOVE_NOT_CONFIRMED");
+
+      // Continue from the same landing, using only the remaining supplies.
+      const gap = { x: -12, y: 81, z: -19 };
+      const branch = { origin: cell(after.position), dx: 1, dz: 0 };
+      const memory = initial(after.dimension, Date.now());
+      memory.depart = Date.now();
+      const step = segment(
+        view,
+        after,
+        branch,
+        () => false,
+        memory,
+        undefined,
+        true,
+        (after.stock.cobblestone ?? 0) > 0,
+      );
+      if (step?.kind !== "bridge" || view.block(gap) !== "air")
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const walk = async (p: typeof gap) =>
+        body.execute(
+          {
+            kind: "move_to",
+            position: { ...p, x: p.x + 0.5, z: p.z + 0.5 },
+            range: 0.6,
+          },
+          undefined,
+          true,
+          { terrain: () => room.navigation(after.dimension) },
+        );
+      checkpoint("gallery-bridge");
+      const forward = await walk(step.p);
+      const end = view.context();
+      if (
+        forward.status !== "successful" ||
+        view.block(gap) !== "cobblestone" ||
+        (end.stock.cobblestone ?? 0) !== (after.stock.cobblestone ?? 0) - 1 ||
+        !recordPassageWalk(memory, branch, after, end, step.p)
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      const back = retrace(view, end, memory, () => false);
+      if (
+        !back ||
+        key(back) !== key(branch.origin) ||
+        (await walk(back)).status !== "successful" ||
+        key(cell(view.context().position)) !== key(branch.origin) ||
+        view.block(gap) !== "cobblestone"
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("gallery-bridge-return");
     } finally {
       await r.command("tp " + bot + " 0.5 70 0.5");
       await r.command("clear " + bot);
