@@ -841,6 +841,47 @@ it("revalidates floor, headroom and protection on every return after an interrup
   expect(saved.probes).toBe(0);
 });
 
+it("recovers a lit landing after direct ore work without trusting a stale branch", () => {
+  const e = initial("overworld", 1);
+  e.passage = { origin: { x: 0, y: 42, z: 1 }, dx: 1, dz: 0, at: 50 };
+  const origin = { x: 0, y: 42, z: 0 };
+  const c = {
+    dimension: e.dimension,
+    position: { ...origin, z: 7 },
+  } as Context;
+  const w = {
+    block: (p: typeof origin) =>
+      p.y === 41 ? "iron_ore" : p.z === 1 && p.y === 42 ? "torch" : "air",
+    blockLight: () => 6,
+    safeApproach: () => true,
+  } as unknown as World;
+  const back = () => retrace(w, c, experience.parse(e), () => false);
+  record(e, "landing", "stairs/0/42/0", "move_to", b, b, true, 100, 110);
+  expect(back()).toBeUndefined();
+  record(e, "ore", "dig/0/41/9", "dig", b, b, true, 120, 130);
+  expect(back()).toEqual(origin);
+  expect(retrace(w, c, e, (p) => p.z === 3)).toBeUndefined();
+  expect(
+    retrace({ ...w, blockLight: () => 0 }, c, e, () => false),
+  ).toBeUndefined();
+  expect(
+    retrace(
+      { ...w, block: (p) => (p.z === 4 ? "lava" : w.block(p)) },
+      c,
+      e,
+      () => false,
+    ),
+  ).toBeUndefined();
+  expect(
+    retrace(w, { ...c, position: { ...c.position, x: 1 } }, e, () => false),
+  ).toBeUndefined();
+  e.depart = 111;
+  expect(back()).toBeUndefined();
+  record(e, "miss", "stairs/0/42/1", "move_to", b, b, false, 140, 150);
+  record(e, "another", "dig/0/41/8", "dig", b, b, true, 160, 170);
+  expect(back()).toBeUndefined();
+});
+
 it("returns through a revisited passage after five walks and no dig, even after reconnect", () => {
   const e = initial("overworld", 1);
   record(e, "landing", "stairs/0/42/0", "move_to", b, b, true, 100, 110);

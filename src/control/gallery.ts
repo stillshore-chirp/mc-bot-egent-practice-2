@@ -153,6 +153,35 @@ export function recordPassageWalk(
   return true;
 }
 
+// Walking directly to exposed ore bypasses recordPassageWalk. Recover only
+// the most recent arrival of this trip, never an old or unvisited staircase.
+// This is a candidate for the same live checks below, not a new dig target.
+function minedApproach(
+  e: Experience,
+  q: Point,
+  now: number,
+): Branch | undefined {
+  const landing = e.sites.find((s) => /^(stairs|gallery)\//u.test(s.key));
+  if (
+    !landing ||
+    !e.depart ||
+    landing.at < e.depart ||
+    landing.at > now ||
+    !["初回到達", "再訪・目標差分なし"].includes(landing.result) ||
+    !e.sites.some(
+      (s) => s.key.startsWith("dig/") && s.at >= landing.at && s.at <= now,
+    )
+  )
+    return;
+  const [, x = NaN, y = NaN, z = NaN] = landing.key.split("/").map(Number);
+  if (![x, y, z].every(Number.isSafeInteger)) return;
+  return {
+    origin: { x, y, z },
+    dx: Math.sign(q.x - x),
+    dz: Math.sign(q.z - z),
+  };
+}
+
 // Ascending is a second leg. A horizontal tunnel may use up the entire
 // stair search budget even if the same stairs are reachable from its mouth.
 export function retrace(
@@ -161,17 +190,15 @@ export function retrace(
   e: Experience | undefined,
   reject: (p: Point) => boolean,
 ) {
-  const branch = e?.passage;
-  if (
-    !branch ||
-    e.dimension !== c.dimension ||
-    !e.depart ||
-    branch.at < e.depart ||
-    branch.at > Date.now()
-  )
-    return;
-  const q = cell(c.position),
-    { origin, dx, dz } = branch;
+  if (!e?.depart || e.dimension !== c.dimension) return;
+  const q = cell(c.position);
+  const now = Date.now();
+  const branch =
+    e.passage && e.passage.at >= e.depart && e.passage.at <= now
+      ? e.passage
+      : minedApproach(e, q, now);
+  if (!branch) return;
+  const { origin, dx, dz } = branch;
   const n = (q.x - origin.x) * dx + (q.z - origin.z) * dz;
   if (
     Math.abs(dx) + Math.abs(dz) !== 1 ||
