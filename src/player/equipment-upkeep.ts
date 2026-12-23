@@ -1,3 +1,4 @@
+import { workToolCopy } from "../minecraft/work-tool.js";
 import type {
   BodyItemStack,
   BodyWindowSnapshot,
@@ -201,21 +202,21 @@ function bestItem(
   items: readonly (BodyItemStack | null)[],
   destination: EquipmentDestination,
   excludedSlots: ReadonlySet<number>,
+  fromChest = false,
 ): { readonly item: BodyItemStack; readonly rank: Rank } | undefined {
   let best: { readonly item: BodyItemStack; readonly rank: Rank } | undefined;
   const seenNames = new Set<string>();
-  for (const item of [...items].sort((left, right) => {
+  for (const first of [...items].sort((left, right) => {
     if (left === null) return 1;
     if (right === null) return -1;
     return left.slot - right.slot;
   })) {
-    if (item === null) continue;
-    if (seenNames.has(item.name)) continue;
-    seenNames.add(item.name);
-    // Body operations resolve a name to its first source-order stack. Keep
-    // that same first-stack rule even when the first item is already equipped
-    // or cannot be ranked, otherwise a later duplicate would be selected here
-    // but the operation would still act on the earlier stack.
+    if (first === null || seenNames.has(first.name)) continue;
+    seenNames.add(first.name);
+    // Match the actual hand operation for axes. Chest transfers still
+    // address the first stack, as do armour and other weapons.
+    const item =
+      !fromChest && destination === "hand" ? workToolCopy(first, items) : first;
     if (excludedSlots.has(item.slot)) continue;
     const itemRank = rank(item, destination);
     if (
@@ -391,8 +392,8 @@ export function findChestEquipmentWithdrawal(
     const before = currentRank(observation, destination);
     if (before === undefined) continue;
     const owned = bestItem(playerInventory, destination, excludedSlots);
-    const chest = bestItem(chestSlots, destination, new Set());
-    // After withdrawal, equip still addresses the first inventory stack by
+    const chest = bestItem(chestSlots, destination, new Set(), true);
+    // After withdrawal, equip still addresses an inventory stack by
     // name. Do not withdraw a duplicate that the later equip operation cannot
     // target deterministically.
     if (chest === undefined || ownedNames.has(chest.item.name)) continue;

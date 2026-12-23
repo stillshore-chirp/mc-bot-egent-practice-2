@@ -1,3 +1,4 @@
+import { workToolCopy } from "./work-tool.js";
 import { consumeHeld } from "./food.js";
 import {
   kit,
@@ -204,8 +205,10 @@ export class DiamondExpedition implements Expedition {
   }
   async equip(name: string) {
     this.check();
-    const i = this.bot.inventory.items().find((x) => x.name === name);
-    if (!i) throw Error("missing_tool");
+    const items = this.bot.inventory.items();
+    const first = items.find((x) => x.name === name);
+    if (!first) throw Error("missing_tool");
+    const i = workToolCopy(first, items, 1, this.bot.heldItem?.slot);
     if (this.bot.heldItem?.slot !== i.slot) await this.bot.equip(i, "hand");
     this.check();
     if (this.bot.heldItem?.name !== name) throw Error("not_equipped");

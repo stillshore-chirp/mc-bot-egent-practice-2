@@ -324,6 +324,18 @@ describe("deterministic equipment upkeep", () => {
     ).toBeNull();
   });
 
+  it("agrees with hand selection when a spare axe precedes the used one", () => {
+    const spare = item("iron_axe", 9);
+    const used = item("iron_axe", 36, { durability: 1 });
+    const inventory = [spare, used];
+    expect(
+      findInventoryEquipmentUpgrade(observation({ inventory }))?.item,
+    ).toBe(used);
+    const view = observation({ inventory, equipment: { hand: used } });
+    expect(findInventoryEquipmentUpgrade(view)).toBeNull();
+    expect(findRetaliationWeaponUpgrade(view)).toBeNull();
+  });
+
   it("does not skip an already held first stack to target a later duplicate", () => {
     const held = item("iron_sword", 36, { durability: 20 });
     const laterDuplicate = item("iron_sword", 37, { durability: 100 });

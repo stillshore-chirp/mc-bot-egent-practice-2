@@ -4795,7 +4795,7 @@ it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
         equipment: {
           hand: {
             name: "stone_pickaxe",
-            durability: mode === "reserve" ? 12 : 120,
+            durability: mode === "reserve" ? 0 : 120,
           },
         },
       },
@@ -4832,29 +4832,48 @@ it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
     expect(c.position.y).toBe(30);
     if (mode === "worn hand" || mode === "empty hand") {
       c.stock.stone_pickaxe = 3;
-      const worn = { name: "stone_pickaxe", durability: 12 };
-      const usable = { name: "stone_pickaxe", durability: 13 };
+      const worn = { name: "stone_pickaxe", durability: 1 };
+      const spare = { name: "stone_pickaxe", durability: 12 };
+      const fresh = { name: "stone_pickaxe", durability: 131 };
       Object.assign(v.self, {
-        inventory: [worn, { ...worn }, usable],
+        inventory: [fresh, spare, worn],
         equipment: { hand: mode === "worn hand" ? worn : null },
       });
-      const swap = next();
-      expect(swap).toMatchObject({
-        op: { kind: "equip", item: "stone_pickaxe", destination: "hand" },
-        probe: { pick: "stone_pickaxe", minimumDurability: 13 },
+      if (mode === "empty hand") {
+        expect(next()).toMatchObject({
+          op: { kind: "equip", item: "stone_pickaxe", destination: "hand" },
+          probe: { pick: "stone_pickaxe", minimumDurability: 1 },
+        });
+        Object.assign(v.self.equipment, { hand: worn });
+      }
+      const last = next();
+      expect(last).toMatchObject({
+        op: { kind: "dig" },
+        probe: { minimumDurability: 1 },
       });
-      if (!swap) throw Error("missing replacement");
+      if (!last) throw Error("missing last cut");
       await room.supply(
-        swap,
+        last,
         async () => {
-          Object.assign(v.self.equipment, { hand: usable });
+          opened = true;
+          Object.assign(v.self, {
+            inventory: [fresh, spare],
+            equipment: { hand: null },
+          });
+          c.stock.stone_pickaxe = 2;
           return v;
         },
         () => true,
       );
-      expect(next()).toMatchObject({
-        op: { kind: "dig" },
-        probe: { minimumDurability: 13 },
+      expect(next()?.op).toMatchObject({
+        kind: "equip",
+        item: "stone_pickaxe",
+        destination: "hand",
+      });
+      Object.assign(v.self.equipment, { hand: spare });
+      expect(next()?.op).toMatchObject({
+        kind: "dig",
+        position: { x: 41, y: 31, z: 2 },
       });
       return;
     }

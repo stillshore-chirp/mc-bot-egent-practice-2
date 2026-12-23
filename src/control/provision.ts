@@ -2994,7 +2994,7 @@ export class Provisioner {
       upkeep &&
       distantBase &&
       range(c.position, distantBase) < 24 &&
-      free.stone_pickaxe &&
+      free.stone_pickaxe === 1 &&
       ![...v.self.inventory, v.self.equipment.hand].some(
         (i) =>
           i?.name.endsWith("_pickaxe") &&
@@ -3172,7 +3172,7 @@ export class Provisioner {
         }
       }
       // A visible ore or an available batch always wins. Sample only at
-      // an actual marked stop, without spending the reserve of a worn tool.
+      // an actual marked stop. One cut only needs one remaining use.
       if (
         !ore &&
         !raw &&
@@ -3185,7 +3185,7 @@ export class Provisioner {
         v.self.inventory.length < 33
       ) {
         const hand = v.self.equipment.hand;
-        const minimumDurability = 13;
+        const minimumDurability = 1;
         const pick = ["stone_pickaxe", ...tool("pickaxe")].find(
           (n) =>
             free[n] &&

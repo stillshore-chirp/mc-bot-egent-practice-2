@@ -288,7 +288,49 @@ describe("visible entity equipment observation", () => {
 });
 
 describe("tool reserve on local equipment requests", () => {
-  it.each(["usable", "worn only", "unconfirmed", "ordinary"])(
+  it.each([
+    "stone_pickaxe",
+    "iron_axe",
+    "stone_hoe",
+    "iron_shovel",
+    "shears",
+    "fishing_rod",
+  ])("uses the last point before touching a spare %s", async (name) => {
+    const bot = makeBot([]);
+    const body = new MineflayerPlayerBody(() => bot);
+    const stack = (slot: number, left: number) =>
+      ({
+        name,
+        slot,
+        count: 1,
+        type: 1,
+        metadata: 0,
+        maxDurability: 131,
+        durabilityUsed: 131 - left,
+        enchants: [],
+        customName: null,
+      }) as unknown as Item;
+    bot.inventory.slots[9] = stack(9, 131);
+    bot.inventory.slots[10] = stack(10, 12);
+    bot.inventory.slots[11] = Object.assign(stack(11, 1), {
+      customName: "custom",
+    });
+    bot.inventory.slots[12] = Object.assign(stack(12, 1), {
+      enchants: [{ name: "unbreaking", lvl: 1 }],
+    });
+    bot.inventory.slots[38] = stack(38, 1);
+    const equip = () =>
+      body.execute({ kind: "equip", item: name, destination: "hand" });
+    const first = await equip();
+    expect(first.status).toBe("successful");
+    expect(first.after?.self.equipment.hand?.durability).toBe(1);
+    expect(bot.inventory.slots[38]).toBeNull();
+    bot.inventory.slots[36] = null;
+    expect((await equip()).after?.self.equipment.hand?.durability).toBe(12);
+    expect(bot.inventory.slots[9].durabilityUsed).toBe(0);
+  });
+
+  it.each(["usable", "worn only", "unconfirmed", "ordinary", "wrong copy"])(
     "checks the actual stack before and after equipping (%s)",
     async (mode) => {
       const bot = makeBot([]);
@@ -307,16 +349,23 @@ describe("tool reserve on local equipment requests", () => {
       bot.inventory.slots[9] = pick(9, 12);
       bot.inventory.slots[36] = pick(36, 12);
       if (mode !== "worn only") bot.inventory.slots[37] = pick(37, 13);
-      if (mode === "unconfirmed")
+      if (mode === "wrong copy") bot.inventory.slots[9] = pick(9, 1);
+      if (mode === "unconfirmed" || mode === "wrong copy")
         vi.mocked(bot.equip).mockResolvedValue(undefined);
       const result = await body.execute(
         { kind: "equip", item: "stone_pickaxe", destination: "hand" },
         undefined,
         true,
-        mode === "ordinary" ? undefined : { minimumDurability: 13 },
+        mode === "ordinary" || mode === "wrong copy"
+          ? undefined
+          : { minimumDurability: 13 },
       );
       if (mode === "worn only") expect(bot.equip).not.toHaveBeenCalled();
-      if (mode === "worn only" || mode === "unconfirmed") {
+      if (
+        mode === "worn only" ||
+        mode === "unconfirmed" ||
+        mode === "wrong copy"
+      ) {
         expect(result.status).not.toBe("successful");
         return;
       }
