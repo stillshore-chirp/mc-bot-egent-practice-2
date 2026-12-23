@@ -4,6 +4,7 @@ import pathfinder, { type Move } from "mineflayer-pathfinder";
 import type { Point } from "./survey.js";
 
 export const timberRadius = 168;
+const legLength = 14;
 export const treeSoil = new Set([
   "grass_block",
   "dirt",
@@ -87,6 +88,51 @@ export interface TimberRoute {
   crossing?: Point[];
 }
 
+// Pathfinder marks water plants as passable, but they still submerge
+// the player. Match the shallow-water escape decision at every landing.
+function submerged(block: { name: string }) {
+  return ["water", "seagrass", "tall_seagrass", "kelp", "kelp_plant"].includes(
+    block.name,
+  );
+}
+
+function wet(block: { name: string; liquid: boolean }) {
+  return block.liquid || submerged(block);
+}
+
+// A partial A* may stop on dry ground long before a lake. Estimate
+// water cost before pruning the goal list, leaving the actual crossing
+// and every edge to the normal planner. A bridge replaces the water
+// immediately, and a lone candidate remains available.
+function distantWater(bot: Bot, from: Point, target: Point) {
+  const dx = target.x - from.x,
+    dz = target.z - from.z;
+  const distance = Math.max(Math.abs(dx), Math.abs(dz));
+  if (distance <= legLength) return 0;
+  const stride = 4;
+  let run = 0,
+    longest = 0;
+  for (let d = stride; d < distance; d += stride) {
+    const x = Math.floor(from.x + ((dx + 0.5) * d) / distance),
+      z = Math.floor(from.z + ((dz + 0.5) * d) / distance);
+    let water = false;
+    for (
+      let y = Math.floor(Math.min(from.y, target.y)) - 1, depth = 0;
+      depth < 8;
+      depth++, y--
+    ) {
+      const block = bot.blockAt(new Vec3(x, y, z), false);
+      if (!block) break;
+      if (block.name === "air") continue;
+      water = submerged(block);
+      break;
+    }
+    run = water ? run + stride : 0;
+    longest = Math.max(longest, run);
+  }
+  return longest > legLength ? longest : 0;
+}
+
 export function timberRoute(
   bot: Bot,
   trees: Point[],
@@ -98,7 +144,14 @@ export function timberRoute(
   const distance = (a: Point, b: Point) =>
     Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   const options = trees
-    .map((p) => new TrunkGoal(p, home ? distance(p, home) * 0.35 : 0))
+    .map(
+      (p) =>
+        new TrunkGoal(
+          p,
+          (home ? distance(p, home) * 0.35 : 0) +
+            (trees.length > 1 ? distantWater(bot, from, p) : 0),
+        ),
+    )
     .sort(
       (a, b) =>
         distance(a.trunk, from) +
@@ -135,10 +188,10 @@ export function timberRoute(
     .next();
   if (step.done) return;
   const { path, status, cost } = step.value.result;
-  const wet = (p: Point) =>
-    planner.movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid;
-  const leg = path.slice(0, 14);
-  const first = leg.findIndex(wet);
+  const inWater = (p: Point) =>
+    wet(planner.movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0));
+  const leg = path.slice(0, legLength);
+  const first = leg.findIndex(inWater);
   const note = (reason: string, blocked = false, alt?: number, bank?: Point) =>
     report?.(
       "候補" +
@@ -152,7 +205,7 @@ export function timberRoute(
         " ・ 費用" +
         String(Math.round(cost * 10) / 10) +
         " ・ 水中" +
-        String(leg.filter(wet).length) +
+        String(leg.filter(inWater).length) +
         (alt === undefined
           ? ""
           : " ・ 陸路費用" + String(Math.round(alt * 10) / 10)) +
@@ -161,7 +214,7 @@ export function timberRoute(
       blocked,
       ...(bank ? [bank] : []),
     );
-  const crossing = first >= 0 ? shortCrossing(bot, path, first) : undefined;
+  const crossing = first >= 0 ? bankCrossing(bot, path, first) : undefined;
   if (status !== "success" || first >= 0) {
     const dry = directDryGoal(bot, distant);
     if (dry && (status !== "success" || !crossing || dry.cost <= cost + 5)) {
@@ -191,7 +244,7 @@ export function timberRoute(
     note("渡水先未確認", true, undefined, leg[first]);
     return;
   }
-  if (status === "success" && hit && path.length <= 14) {
+  if (status === "success" && hit && path.length <= legLength) {
     note("陸路到達圏");
     return { target };
   }
@@ -204,37 +257,49 @@ export function timberRoute(
   return { target, via: { x: next.x, y: next.y, z: next.z } };
 }
 
-function shortCrossing(bot: Bot, path: Move[], first: number) {
+function bankCrossing(bot: Bot, path: Move[], first: number) {
   const moves = bot.pathfinder.movements;
   const crossing: Point[] = [];
   const entry = path[first],
     from = path[first - 1] ?? bot.entity.position.floored();
   if (!entry) return;
-  const dx = entry.x - from.x,
-    dz = entry.z - from.z;
-  if (Math.abs(dx) + Math.abs(dz) !== 1) return;
+  // Use the normal leg as the search horizon. A partial path may
+  // suggest a direction, but each missing edge needs a real neighbor
+  // and the final target must be a supported landing, never water.
+  let previous: Point = from;
+  const seen = new Set<string>([[from.x, from.z].join(",")]);
   let current = entry;
-  for (let i = 0; i <= 3; i++) {
+  for (let i = first; i < legLength; i++) {
+    const dx = current.x - previous.x,
+      dz = current.z - previous.z;
+    const id = [current.x, current.z].join(",");
+    if (
+      Math.max(Math.abs(dx), Math.abs(dz)) !== 1 ||
+      seen.has(id) ||
+      Math.abs(current.y - previous.y) > 1
+    )
+      return;
+    seen.add(id);
     const p = new Vec3(current.x, current.y, current.z);
     const feet = moves.getBlock(p, 0, 0, 0),
       head = moves.getBlock(p, 0, 1, 0);
     if (
       !feet.safe ||
       !head.safe ||
-      head.liquid ||
+      wet(head) ||
       current.toBreak.length ||
       current.toPlace.length ||
       current.parkour
     )
       return;
-    if (!feet.liquid) {
+    if (!submerged(feet)) {
+      if (feet.liquid) return;
       if (!moves.getBlock(p, 0, -1, 0).physical) return;
       return { via: { x: p.x, y: p.y, z: p.z }, crossing };
     }
-    if (feet.name !== "water" || i === 3) return;
     crossing.push({ x: p.x, y: p.y, z: p.z });
     const next: Move | undefined =
-      path[first + i + 1] ??
+      path[i + 1] ??
       moves
         .getNeighbors(current)
         .find(
@@ -244,7 +309,8 @@ function shortCrossing(bot: Bot, path: Move[], first: number) {
             q.y >= p.y &&
             q.y <= p.y + 1,
         );
-    if (next?.x !== p.x + dx || next.z !== p.z + dz) return;
+    if (!next) return;
+    previous = current;
     current = next;
   }
 }
@@ -289,7 +355,7 @@ function directDryGoal(bot: Bot, options: TrunkGoal[]) {
             !p.toBreak.length &&
             !p.parkour &&
             p.cost <= Math.SQRT2 &&
-            !movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid &&
+            !wet(movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0)) &&
             movements.getBlock(new Vec3(p.x, p.y, p.z), 0, -1, 0).physical,
         );
       if (!next) break;

@@ -1,4 +1,6 @@
-import { Roadwork } from "../../src/control/roadwork.js";
+import { Provisioner } from "../../src/control/provision.js";
+import { Stores } from "../../src/control/storage.js";
+import type { Execute } from "../../src/control/room.js";
 import { compareRoad } from "../../src/control/road-review.js";
 import {
   initial,
@@ -1627,7 +1629,8 @@ async function trafficTrial(
       (a) => a.from.x === 30 && a.to.x === 31,
     );
     if (!edge) throw new SmokeError("MOVE_NOT_CONFIRMED");
-    const roads = new Roadwork(),
+    const provision = new Provisioner(),
+      roads = provision.roads,
       state = roomSchema.parse({});
     const site = { x: 31, y: 83, z: -18 };
     const inspect = () =>
@@ -1645,60 +1648,91 @@ async function trafficTrial(
     if (roads.next(state, w, initial, { cobblestone: 6 }, Date.now()))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     const stock = () => w.context().stock;
+    const dispatch: Execute = async (op, _p, _expected, guard) => {
+      checkpoint("road-execute-" + op.kind);
+      if (op.kind === "place" || op.kind === "dig") {
+        const { x, y, z } = op.position;
+        await body.execute({
+          kind: "look",
+          target: {
+            x: x + 0.5,
+            y: y + (op.kind === "place" ? 0 : 0.5),
+            z: z + 0.5,
+          },
+        });
+      }
+      const result = await body.execute(
+        op,
+        undefined,
+        true,
+        guard
+          ? op.kind === "dig"
+            ? { confirmDig: guard }
+            : { confirmPlacement: guard }
+          : undefined,
+      );
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+        const state = w.roadSite(site);
+        process.stdout.write(
+          "road-result " +
+            JSON.stringify([
+              op.kind,
+              result.status,
+              stock().cobblestone_stairs ?? 0,
+              w.block(site) === "cobblestone_stairs",
+              state.busy,
+              state.facing,
+              state.half,
+              state.shape,
+            ]) +
+            "\n",
+        );
+      }
+      if (result.status !== "successful") return null;
+      return body.observe();
+    };
     for (const kind of ["craft", "dig"]) {
       checkpoint("road-" + kind);
-      const a = roads.next(state, w, await body.observe(), stock(), Date.now());
+      const v = await body.observe();
+      const a = roads.next(state, w, v, stock(), Date.now());
       if (a?.op.kind !== kind) throw new SmokeError("SERVER_READBACK_MISMATCH");
-      const ok = await roads.run(
-        a,
-        state,
-        w,
-        stock,
-        async (op, _p, _expected, guard) => {
-          checkpoint("road-execute-" + op.kind);
-          if (op.kind === "place" || op.kind === "dig") {
-            const { x, y, z } = op.position;
-            await body.execute({
-              kind: "look",
-              target: {
-                x: x + 0.5,
-                y: y + (op.kind === "place" ? 0 : 0.5),
-                z: z + 0.5,
-              },
-            });
-          }
-          const result = await body.execute(
-            op,
-            undefined,
-            true,
-            guard
-              ? op.kind === "dig"
-                ? { confirmDig: guard }
-                : { confirmPlacement: guard }
-              : undefined,
-          );
-          if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
-            const state = w.roadSite(site);
-            process.stdout.write(
-              "road-result " +
-                JSON.stringify([
-                  op.kind,
-                  result.status,
-                  stock().cobblestone_stairs ?? 0,
-                  w.block(site) === "cobblestone_stairs",
-                  state.busy,
-                  state.facing,
-                  state.half,
-                  state.shape,
-                ]) +
-                "\n",
-            );
-          }
-          if (result.status !== "successful") return null;
-          return body.observe();
-        },
-        () => true,
-      );
+      const goal = {
+        kind: "move_to" as const,
+        position: { x: 32.5, y: 84, z: -17.5 },
+        range: 0.45,
+      };
+      const trip =
+        kind === "dig"
+          ? roads.trip(state, w, v, stock(), Date.now(), goal, () => true)
+          : undefined;
+      if (kind === "dig" && !trip)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const ok = trip
+        ? await provision.run(
+            {
+              op: goal,
+              phase: "帰宅",
+              survey: cell(goal.position),
+              returning: true,
+              maintenance: trip,
+            },
+            state,
+            w,
+            new Stores(),
+            dispatch,
+            () => true,
+          )
+        : await roads.run(a, state, w, stock, dispatch, () => true);
+      if (trip) {
+        if (
+          trip.report.result !== "arrived" ||
+          !trip.report.built ||
+          key(cell(w.context().position)) !== key(cell(goal.position))
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        checkpoint("road-original-arrival");
+        await walk(30, 83);
+      }
       if (!ok) {
         await delay(350);
         if (process.env.COMPANION_SMOKE_PROGRESS === "1")
@@ -1750,8 +1784,169 @@ async function trafficTrial(
     );
     if ((await readScore(r, "#traffic", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // Even an interruption between excavating the next tread and
+    // installing it must leave a real walkable route to the upper path.
+    checkpoint("road-side-exit");
+    for (const command of [
+      "fill 61 100 -20 65 100 -16 stone",
+      "fill 62 101 -20 65 102 -16 dirt",
+      "fill 62 101 -18 62 102 -18 air",
+      "setblock 62 101 -18 grass_block",
+      "setblock 62 102 -19 grass_block",
+      "setblock 63 102 -18 cobblestone_stairs[facing=east,half=bottom]",
+      "setblock 60 99 -18 stone",
+      "tp " + bot + " 60.5 100 -17.5 -90 0",
+    ])
+      await r.command(command);
+    await delay(650);
+    const lower = { x: 61, y: 101, z: -18 },
+      upper = { x: 62, y: 102, z: -18 };
+    const extension = compareRoad(
+      {
+        ...edge,
+        from: lower,
+        to: upper,
+        forward: 20,
+        reverse: 0,
+        climbs: 20,
+        ms: 9500,
+        blocks: 20,
+        witness: [],
+      },
+      {
+        block: (p) => w.block(p),
+        stair: (p) => w.roadSite(p),
+        forbidden: () => false,
+        reserved: () => false,
+      },
+    );
+    const next = new Provisioner().roads;
+    next.consider(w.context().dimension, [extension]);
+    const goal = {
+      kind: "move_to" as const,
+      position: { x: 64.5, y: 103, z: -17.5 },
+      range: 0.45,
+    };
+    const trip = next.trip(
+      state,
+      w,
+      await body.observe(),
+      stock(),
+      Date.now(),
+      goal,
+      () => true,
+    );
+    const work = trip?.step.road.work;
+    if (
+      trip?.step.op.kind !== "move_to" ||
+      work?.kind !== "crest" ||
+      !work.landing
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    let cuts = 0;
+    const finished = await next.interrupt(
+      trip,
+      goal,
+      state,
+      w,
+      stock,
+      async (...args) => {
+        const observed = await dispatch(...args);
+        if (observed && args[0].kind === "dig") cuts++;
+        return observed;
+      },
+      () => cuts < 2,
+    );
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      process.stdout.write(
+        "road-interrupt " +
+          JSON.stringify([
+            cuts,
+            trip.report.result,
+            key(cell(w.context().position)) === key(lower),
+            Math.round(Math.abs(w.context().position.y - lower.y) * 100),
+          ]) +
+          "\n",
+      );
+    if (
+      finished ||
+      cuts !== 2 ||
+      w.block(work.landing) !== "air" ||
+      w.block(work.at) !== "air"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    for (const p of [
+      work.at,
+      work.landing,
+      { x: 63, y: 103, z: -19 },
+      { x: 64, y: 103, z: -18 },
+    ]) {
+      const step = await body.execute({
+        kind: "move_to",
+        position: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+        range: 0.45,
+      });
+      if (
+        step.status !== "successful" ||
+        key(cell(w.context().position)) !== key(p)
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
+    checkpoint("road-side-arrival");
+
+    // The corner immediately beside the player hides the original
+    // diagonal at this small offset. Keep it intact and use the other exit.
+    for (const command of [
+      "setblock 62 101 -18 grass_block",
+      "setblock 62 102 -19 grass_block",
+      "setblock 62 102 -17 grass_block",
+      "fill 61 101 -19 61 102 -19 dirt",
+      "tp " + bot + " 61.49 101 -17.5 -90 0",
+    ])
+      await r.command(command);
+    await delay(650);
+    const opposite = { x: 62, y: 102, z: -17 };
+    if (
+      w.visibleFloor({ ...work.landing, y: 103 }) ||
+      !w.visibleFloor({ ...opposite, y: 103 })
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("road-visible-exit");
+    const mirrored = new Provisioner().roads;
+    mirrored.consider(w.context().dimension, [extension]);
+    const resume = mirrored.trip(
+      state,
+      w,
+      await body.observe(),
+      stock(),
+      Date.now(),
+      goal,
+      () => true,
+    );
+    if (
+      !resume ||
+      !(await mirrored.interrupt(
+        resume,
+        goal,
+        state,
+        w,
+        stock,
+        dispatch,
+        () => true,
+      )) ||
+      w.block(work.landing) !== "grass_block" ||
+      w.block(opposite) !== "air" ||
+      w.block(work.at) !== "cobblestone_stairs" ||
+      !(await dispatch(goal, "resume")) ||
+      key(cell(w.context().position)) !== key(cell(goal.position))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("road-visible-arrival");
   } finally {
     store.close();
+    await r.command("tp " + bot + " 30.5 83 -17.5");
+    await r.command("fill 61 100 -20 65 102 -16 air");
+    await r.command("setblock 60 99 -18 air");
     await r.command("fill 31 83 -18 32 83 -18 air");
     await r.command("setblock 29 82 -18 stone");
     await r.command("setblock 29 83 -17 stone");
@@ -2652,7 +2847,29 @@ async function kilnTrial(
     at: Date.now() - 15000,
     evidence: "blast",
   }));
-  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
+  // The risk callback is advisory. Fence off resources from the other
+  // scenarios with the normal deny zones of this isolated room only.
+  const min = { x: -119, y: 69, z: -39 },
+    max = { x: -51, y: 73, z: 1 };
+  const axes = ["x", "y", "z"] as const;
+  const zones = axes.flatMap((axis, i) =>
+    [false, true].map((above) => {
+      const a = { x: -512, y: -512, z: -512 },
+        b = { x: 512, y: 512, z: 512 };
+      if (above) a[axis] = max[axis] + 1;
+      else b[axis] = min[axis] - 1;
+      return {
+        id: 1 + 2 * i + Number(above),
+        kind: "deny",
+        dimension: "overworld",
+        a,
+        b,
+      };
+    }),
+  );
+  const outside = (p: Point) =>
+    axes.some((axis) => p[axis] < min[axis] || p[axis] > max[axis]);
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs, zones }));
   let room = makeRoom(client, store);
   const state = () => roomSchema.parse(store.readRoom());
   let fetched = false,
@@ -2698,17 +2915,7 @@ async function kilnTrial(
     await delay(1500);
     for (let i = 0; i < 36; i++) {
       const evaluate = async (stage: "preview" | "selection") =>
-        room.provision(
-          await body.observe(),
-          (p) =>
-            p.y < 69 ||
-            p.y > 73 ||
-            p.x < -119 ||
-            p.x > -51 ||
-            p.z < -39 ||
-            p.z > 1,
-          stage,
-        );
+        room.provision(await body.observe(), outside, stage);
       const preview = await evaluate("preview");
       const step = preview?.shore ? await evaluate("selection") : preview;
       if (
@@ -2723,6 +2930,8 @@ async function kilnTrial(
         preview?.shore &&
         (!step?.shore || JSON.stringify(step.op) !== JSON.stringify(preview.op))
       )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (step?.timber && outside(step.timber))
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       if (step?.shore) shore = true;
       checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));

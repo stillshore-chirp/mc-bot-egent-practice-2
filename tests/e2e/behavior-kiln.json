@@ -1,16 +1,23 @@
 {
-  "checksum": "a0ad099b70f5ccea3bf9cb5584da51bb4548f82d2cb430698e10617517e7712a",
-  "inputs": "f8e62af6883e900a158c886caa0431665ed30933893793cb8cfc3ad30b27c15a",
+  "checksum": "51997a6486ef851554b642f96e51f12ed75fa5d10b56ab9b4f163073833cf9ce",
+  "inputs": "2e5738f01e0f4238a8736c3e78b4ecd4d47625fa857d95fc8cede702025fab63",
   "meta": {
-    "started": "2026-12-21T13:53:54.368Z",
-    "elapsedMs": 170646,
-    "revision": "460b391fb6c70e96d5a97f9e097b5f0942830ecf",
-    "environment": "ad7ece2ae91844038e6c5f6f580c8dc8b2c43d7efe7ebe49fe40330f14f12f07",
-    "core": "2a8d82f45f84ff763c36567d39f2493cff1363efe3a660f4fde9b4849ac0fe36",
-    "sand": "31fd9a09bce15ee8594edb6777ff91daeb0aed0b548422dba31dedf96d301912",
-    "timber": "c7c5233e978a1c420693cef33ab67699655ff67bb0cdc80f5baf7dc8712d2655"
+    "started": "2026-12-23T20:56:52.542Z",
+    "elapsedMs": 189447,
+    "revision": "17f72cb541ebb6b0ec5c77b33989974f0b6b83c7",
+    "environment": "af1ef126d894e554c9a4ce83dbecd89c3514bfb1361d58591e56971e17b2cea2",
+    "core": "127064944799b721907c9fed1b6575b14c9243b364bfb6f01ce78df3b43703d9",
+    "byScene": {
+      "kiln": "2e5738f01e0f4238a8736c3e78b4ecd4d47625fa857d95fc8cede702025fab63",
+      "lower": "9a2c3d4969900b19dbb6fd15df667bd16dfe1fcec638bc22d598ef1a810354e5",
+      "rock": "50f708e9022a9247641804186b3b2d373d5b5efa1a8379828740172126b3d326",
+      "timber": "c30801928e04ac02f490b33c1c4cacb9e558f757ef0efeef2c3f09d6377e529e",
+      "repairs": "c0d16b97b9f3fd31120f1e5b3688b598c2f202024fd701c093b26345d51e93ae",
+      "storage": "4065b4f8e1a6cd4f3e426988d47508d2a5f2a80bdfdd26d745ac05c655370080",
+      "escape": "8dc527c3e3dc9f3832b8af826ee3697bdec5d3e771e17c23012f0de6a5254d84"
+    }
   },
-  "completed": "2026-12-21T13:56:45.015Z",
+  "completed": "2026-12-23T21:00:01.990Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",

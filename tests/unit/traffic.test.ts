@@ -193,7 +193,7 @@ it("bounds retained walks, reopens observations and ages old candidates out", ()
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const s = CompanionStore.open(path);
   try {
-    for (let i = 0; i < 200; i++)
+    for (let i = 0; i < 400; i++)
       expect(s.traffic.record(climb, 1000 + i)).toBe(true);
   } finally {
     s.close();
@@ -201,8 +201,9 @@ it("bounds retained walks, reopens observations and ages old candidates out", ()
   const restored = CompanionStore.open(path);
   try {
     const snap = restored.traffic.read(dim, 1500);
-    expect(snap.legs).toBe(192);
-    expect(snap.candidates[0]?.forward).toBe(192);
+    expect(snap.legs).toBe(384);
+    expect(snap.candidates[0]?.forward).toBe(384);
+    expect(snap.candidates[0]?.journeys).toHaveLength(2);
     expect(restored.traffic.read(dim, 1500 + 4 * 3600000).candidates).toEqual(
       [],
     );
@@ -244,4 +245,48 @@ it("does not bridge a missed tick, a different support or a different stair leve
     tick(2, height);
     expect(end()?.steps.map((p) => p[3])).toEqual([0, 100, 0, 100]);
   }
+});
+
+it("associates an observed rise with the endpoints of its journey without joining across a gap", () => {
+  const t = store();
+  const steps: Footfall[] = [
+    [-4, 69, -3, 0],
+    [0, 70, 0, 0],
+    [1, 71, 0, 410],
+    [2, 71, 0, 210],
+  ];
+  for (let n = 0; n < 2; n++) t.record({ ...climb, steps, gaps: 1 });
+  t.record({
+    ...climb,
+    steps: [
+      [1, 71, 0, 0],
+      [0, 70, 0, 390],
+    ],
+  });
+  const c = t.read(dim).candidates;
+  expect(c).toHaveLength(1);
+  const ends = { start: { x: -4, y: 69, z: -3 }, end: { x: 2, y: 71, z: 0 } };
+  expect(c[0]).toMatchObject({
+    forward: 2,
+    reverse: 1,
+    ms: 1210,
+    journeys: [ends, ends],
+  });
+});
+
+it("keeps a repeated uphill route among many other approaches to the same step", () => {
+  const t = store();
+  const ascend = (start: number) =>
+    t.record({
+      ...climb,
+      gaps: 1,
+      steps: [[start, 68, -4, 0], ...climb.steps, [2, 71, 0, 230]],
+    });
+  ascend(-9);
+  for (let n = 0; n < 10; n++) ascend(n);
+  ascend(-9);
+  const step = t.read(dim).candidates[0];
+  expect(step?.journeys?.filter((j) => j.start.x === -9)).toHaveLength(2);
+  expect(step?.forward).toBe(12);
+  expect(step?.ms).toBe(6000);
 });

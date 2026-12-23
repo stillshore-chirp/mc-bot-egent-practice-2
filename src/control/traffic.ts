@@ -9,7 +9,9 @@ import {
 import type { Point } from "../minecraft/survey.js";
 
 const lifetime = 4 * 60 * 60 * 1000;
-const legs = 192;
+// Frequent short advances in a gallery otherwise evict the return trips
+// within half an hour. Keep the same time bound and review cadence.
+const legs = 384;
 const coordinate = z.number().int().min(-30000000).max(30000000);
 const saved = z
   .array(
@@ -39,12 +41,16 @@ export interface Crossing {
   last: number;
   // Latest measured walk, in its actual direction, not a hypothetical path.
   witness: Footfall[];
+  // Endpoints of successful operations containing this exact ascent.
+  // They do not supply elapsed time or fill gaps in the sampled route.
+  journeys?: { start: Point; end: Point }[];
 }
 
 // Group exact pairs of witnessed landings. A loop or repeated jitter in
 // one operation is not evidence of multiple journeys. Never connect runs.
 function accumulate(
   groups: Map<string, Crossing>,
+  journeys: Map<string, number>,
   steps: Footfall[],
   at: number,
 ) {
@@ -99,6 +105,21 @@ function accumulate(
         last: 0,
         witness: steps.slice(i, k + 1),
       };
+      const first = steps[0],
+        last = steps.at(-1);
+      if (step && climbs === 1 && first && last && steps.length < stepLimit) {
+        // Two identical endpoint pairs suffice for onWay. Other routes
+        // over this rise must not evict the evidence for a bend.
+        const pair = key + "/" + tile(first) + "/" + tile(last);
+        const count = journeys.get(pair) ?? 0;
+        if (count < 2) {
+          journeys.set(pair, count + 1);
+          (group.journeys ??= []).push({
+            start: point(first),
+            end: point(last),
+          });
+        }
+      }
       if (forward) group.forward++;
       else group.reverse++;
       group.ms += ms;
@@ -192,6 +213,7 @@ export class Traffic {
       )
       .all(dimension, now - lifetime, now, legs);
     const groups = new Map<string, Crossing>();
+    const journeys = new Map<string, number>();
     let samples = 0,
       gaps = 0,
       invalid = 0;
@@ -200,7 +222,7 @@ export class Traffic {
         const steps = saved.parse(JSON.parse(row.steps));
         samples += steps.length;
         gaps += row.gaps;
-        accumulate(groups, steps, row.at);
+        accumulate(groups, journeys, steps, row.at);
       } catch {
         invalid++;
       }

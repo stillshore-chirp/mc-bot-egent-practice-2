@@ -367,3 +367,64 @@ it("permits one supported step towards an inaccessible trunk only inside an allo
   bot.world.setBlockStateId(p.offset(0, -1, 0), 0);
   expect(trunkEdge(bot, target)).toBeUndefined();
 });
+
+it("follows a longer observed crossing to a firm landing and reconsiders a new bridge", () => {
+  const { bot, line } = banks();
+  const water = bot.registry.blocksByName.water?.defaultState;
+  if (water === undefined) throw Error("missing water");
+  for (let x = 14; x < 18; x++)
+    for (let z = -16; z < 32; z++)
+      bot.world.setBlockStateId(new Vec3(x, 63, z), water);
+  const tree = new Vec3(20, 64, 7);
+  const wet = timberRoute(bot, [tree]);
+  expect(wet?.via).toMatchObject({ x: 18, y: 64 });
+  expect(wet?.crossing).toHaveLength(7);
+  const plank = bot.registry.blocksByName.oak_planks?.defaultState;
+  if (plank === undefined) throw Error("missing bridge");
+  line(7, "oak_planks");
+  for (let x = 14; x < 18; x++)
+    bot.world.setBlockStateId(new Vec3(x, 63, 7), plank);
+  expect(timberRoute(bot, [tree])?.crossing).toBeUndefined();
+});
+
+it("crosses submerged grass instead of treating it as a bank after a retreat", () => {
+  const { bot, near, dry, line } = banks();
+  const id = bot.registry.blocksByName.seagrass?.defaultState;
+  if (id === undefined) throw Error("missing seagrass");
+  for (let z = -16; z < 32; z++)
+    bot.world.setBlockStateId(new Vec3(12, 63, z), id);
+  const plan = () => timberRoute(bot, [near]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const crossing = plan();
+    expect(crossing?.via).toMatchObject({ x: 14, y: 64 });
+    expect(crossing?.crossing?.map((cell) => cell.x)).toEqual([11, 12, 13]);
+  }
+  expect(timberRoute(bot, [near, dry])?.target).toEqual(dry);
+  line(7, "oak_planks");
+  expect(plan()?.crossing).toBeUndefined();
+});
+
+it("compares a broad lake beyond the first relay before trimming the tree list", () => {
+  const bot = loadedWorld(3);
+  Object.assign(bot, { clearControlStates: vi.fn() });
+  Object.assign(bot.inventory, { items: () => [] });
+  pathfinder.pathfinder(bot);
+  bot.pathfinder.setMovements(new NavigationMovements(bot));
+  const lake = bot.registry.blocksByName.water?.defaultState;
+  const plank = bot.registry.blocksByName.oak_planks?.defaultState;
+  if (lake === undefined || plank === undefined) throw Error("missing blocks");
+  for (let x = 22; x <= 39; x++)
+    for (let z = -32; z < 48; z++)
+      bot.world.setBlockStateId(new Vec3(x, 63, z), lake);
+  const forest = Array.from(
+    { length: 32 },
+    (_, i) => new Vec3(42 + (i % 4), 64, 4 + Math.floor(i / 4)),
+  );
+  const dry = new Vec3(-34, 64, 7);
+  const choose = () => timberRoute(bot, [...forest, dry], bot.entity.position);
+  expect(choose()?.target).toEqual(dry);
+  expect(timberRoute(bot, forest)?.via?.x).toBeLessThan(22);
+  for (let x = 22; x <= 39; x++)
+    bot.world.setBlockStateId(new Vec3(x, 63, 7), plank);
+  expect(choose()?.target.x).toBe(42);
+});

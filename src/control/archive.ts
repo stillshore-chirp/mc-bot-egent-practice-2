@@ -1,8 +1,10 @@
 import type Database from "better-sqlite3";
+import type { RoadTrip } from "./roadwork.js";
 import type { Provisioner } from "./provision.js";
 import type { Reading } from "./outcomes.js";
 type Decision = Provisioner["decisions"][number];
 interface Report {
+  road?: RoadTrip["report"];
   result: string;
   transition?: "地下から地表へ";
   after: Reading | null;

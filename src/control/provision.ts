@@ -1,4 +1,4 @@
-import { Roadwork, type RoadStep } from "./roadwork.js";
+import { Roadwork, type RoadStep, type RoadTrip } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
 import {
@@ -135,6 +135,7 @@ type Action = (
   exitGuard?: () => boolean;
   retreat?: true;
   trace?: SupplyTrace;
+  maintenance?: RoadTrip;
   extension?: Point;
   visitField?: boolean;
   timber?: Point;
@@ -388,6 +389,7 @@ export class Provisioner {
     };
     const surveyStep = (a: Action): a is Walk & Action =>
       "survey" in a && "returning" in a;
+    const storageStep = (a: Action): a is Trip & Action => "storage" in a;
     const confirmedCover = (a: Action) =>
       "survey" in a && accepted.has(a.survey);
     const result = w.observeApproaches
@@ -474,6 +476,88 @@ export class Provisioner {
       w.safeApproach?.(result.op.position, "supply") === false
     )
       checks.add("安全", "接近に危険あり・操作後に再観測");
+    if (
+      stage === "selection" &&
+      result?.op?.kind === "move_to" &&
+      !guard &&
+      !result.retreat &&
+      !result.exitGuard &&
+      !result.swim &&
+      !result.passage &&
+      !result.relay &&
+      !result.relayGuard &&
+      !result.timberWater &&
+      !s.repairs.length &&
+      !s.replant &&
+      this.roads.pending &&
+      ((surveyStep(result) &&
+        !result.retrace &&
+        !result.gallery &&
+        !result.stairSteps &&
+        !result.inspectFace &&
+        !result.restartFrom) ||
+        "storage" in result)
+    ) {
+      const goal = result.op;
+      const context = () =>
+        JSON.stringify([
+          s.landmarks,
+          s.locks,
+          s.zones,
+          s.jobs.map((j) => [j.id, j.status, j.urgent]),
+          s.experience?.depart,
+        ]);
+      const target = cell(goal.position);
+      const previous = context();
+      const original = w.block(target);
+      const needs = shortages(c, v);
+      const needed = (fresh: View) => {
+        if (
+          context() !== previous ||
+          s.smelting ||
+          s.repairs.length ||
+          s.replant ||
+          w.block(target) !== original ||
+          unsafe(target)
+        )
+          return false;
+        const live = w.context();
+        if (storageStep(result)) {
+          if (
+            s.locks.includes("open_window") ||
+            !["chest", "barrel"].includes(original ?? "")
+          )
+            return false;
+          if (result.deposit)
+            return (
+              (live.stock[result.deposit.item] ?? 0) >= result.deposit.count
+            );
+          if (result.take)
+            return (
+              (live.stock[result.take.item] ?? 0) <
+              (c.stock[result.take.item] ?? 0) + result.take.count
+            );
+          return !stores.cacheAt(target, live.dimension);
+        }
+        if (surveyStep(result) && result.returning) return true;
+        return shortages(live, fresh).some((n) =>
+          needs.some((old) => old.items === n.items),
+        );
+      };
+      const trip = this.roads.trip(
+        s,
+        w,
+        v,
+        availableStock(s, c, w),
+        now,
+        goal,
+        needed,
+      );
+      if (trip) {
+        result.maintenance = trip;
+        checks.add("帰路", "目的地を保持して通過区間を整備");
+      }
+    }
     const row = this.record(
       c,
       v,
@@ -1264,7 +1348,7 @@ export class Provisioner {
     const free = availableStock(s, c, w);
     if (overworld && !s.smelting && !s.repairs.length && !s.replant) {
       const road = this.roads.next(s, w, v, free, now);
-      if (road && eligible(road))
+      if (road?.op.kind === "craft" && eligible(road))
         return choose(road, "通路の整備", "反復した通行と実地の段差を確認");
     }
     const growing = s.jobs.filter(
@@ -3957,6 +4041,22 @@ export class Provisioner {
     this.previous = stamp;
     if (op.kind === "move_to" && !this.repeats)
       this.repeatUntil = Date.now() + failureRetryMs;
+    const trip = a.maintenance;
+    if (
+      trip &&
+      op.kind === "move_to" &&
+      (this.repeats >= 3 ||
+        !(await this.roads.interrupt(
+          trip,
+          op,
+          s,
+          w,
+          () => availableStock(s, w.context(), w),
+          execute,
+          current,
+        )))
+    )
+      return;
     let ok =
       this.repeats < 3 &&
       ("furnace" in a
@@ -3971,6 +4071,14 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (trip && op.kind === "move_to") {
+      const live = w.context();
+      ok =
+        ok &&
+        live.dimension === before.dimension &&
+        range(cell(live.position), cell(trip.goal.position)) <= trip.goal.range;
+      trip.report.result = ok ? "arrived" : "missed";
+    }
     if (a.exitGuard && op.kind === "place")
       ok = ok && w.block(op.position) === op.item;
     if (a.relay && ok) {
