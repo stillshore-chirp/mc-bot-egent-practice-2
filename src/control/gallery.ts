@@ -56,6 +56,37 @@ function incomingLight(w: World, b: Branch, start: number) {
   return 0;
 }
 
+// A loaded run of rising treads is useful infrastructure, even if its
+// destination is unknown. Do not require proof of a safe exit to dig.
+export function startsStair(w: World, p: Point) {
+  const open = (q: Point) =>
+    /^(air|cave_air|torch|wall_torch)$/u.test(w.block(q) ?? "");
+  if (
+    !open(shift(p, 0, 1, 0)) ||
+    !open(shift(p, 0, 2, 0)) ||
+    !open(shift(p, 0, 3, 0))
+  )
+    return false;
+  return (
+    [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const
+  ).some(([dx, dz]) =>
+    [1, 2].every((i) => {
+      const tread = shift(p, i * dx, i, i * dz);
+      const n = w.block(tread) ?? "";
+      return (
+        (sound.test(n) || n === "cobblestone" || n.endsWith("_stairs")) &&
+        open(shift(tread, 0, 1, 0)) &&
+        open(shift(tread, 0, 2, 0))
+      );
+    }),
+  );
+}
+
 export function segment(
   w: World,
   c: Context,
@@ -122,12 +153,13 @@ export function segment(
   if (!w.visibleFloor?.(shift(p, 0, 1, 0)))
     return stop("次の岩面を視認できない");
   if (!natural.test(block(p))) return stop("試掘対象の岩面なし");
+  if (startsStair(w, p)) return stop("上り階段の踏み面を残す");
   if (
     (exp.sites.find((s) => s.key === address("probe", p))?.retry ?? 0) >
     Date.now()
   )
     return stop("同じ岩面の再調査待ち");
-  // Dig the visible face without reading hidden neighbours. The next
+  // No proof of hidden terrain is needed to dig a visible face. The next
   // observation decides where to stand, including after a cave opens.
   return { kind: "dig" as const, p, rock: block(p), branch };
 }

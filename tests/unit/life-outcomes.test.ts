@@ -1455,3 +1455,21 @@ it("can cut a visible face before proving its hidden surroundings or the ascent"
   w.visibleFloor = () => false;
   expect(step(() => false)).toBeUndefined();
 });
+
+it("preserves an intersecting stair tread instead of mining it as the next rock", () => {
+  const origin = { x: 0, y: 12, z: 0 },
+    c = { position: origin, dimension: "overworld" } as Context;
+  const w = {
+    block: (p: typeof origin) => (p.x > 0 && p.y <= 11 + p.x ? "stone" : "air"),
+    visibleFloor: () => true,
+  } as unknown as World;
+  expect(
+    segment(
+      w,
+      c,
+      { origin, dx: 1, dz: 0 },
+      () => false,
+      initial("overworld", 1),
+    ),
+  ).toBeUndefined();
+});

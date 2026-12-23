@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { supportsPlayer, escapeStep } from "../../src/control/escape.js";
+import {
+  supportsPlayer,
+  escapeStep,
+  restoreTread,
+} from "../../src/control/escape.js";
 import { roomSchema } from "../../src/control/model.js";
 import { initial } from "../../src/control/outcomes.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
@@ -90,5 +94,52 @@ it("refuses cavities, fluids, low headroom, darkness, threats, protection or los
   expect(step()?.op?.kind).toBe("dig");
   w.safeApproach = () => true;
   w.visibleFloor = () => false;
+  expect(step()).toBeUndefined();
+});
+
+it("replaces only a witnessed missing stair on the current trip, from beside the gap", () => {
+  const { s, c, w } = shaft();
+  c.position = { x: 0.5, y: 10, z: 4.5 };
+  const hole = { x: 0, y: 9, z: 0 };
+  let fill = "air";
+  w.block = (p) =>
+    p.x === 0 && p.z === 0 && p.y === 9
+      ? fill
+      : p.y <= 9 + (p.z === 0 ? p.x : 0)
+        ? "stone"
+        : "air";
+  const e = s.experience;
+  if (!e) throw Error();
+  const step = (deny = false) =>
+    restoreTread(s, w, c, () => deny, { cobblestone: 1 });
+  expect(step()).toBeUndefined();
+  e.sites.push({
+    key: "probe/0/9/0",
+    at: 5,
+    result: "新しい岩面",
+    visits: 1,
+    cost: 0,
+    food: 0,
+    wear: 1,
+    gained: 0,
+    dry: 0,
+    retry: 0,
+  });
+  expect(step()?.op).toMatchObject({ kind: "move_to" });
+  c.position = { x: 0.5, y: 10, z: 1.5 };
+  expect(step()?.op).toMatchObject({
+    kind: "place",
+    item: "cobblestone",
+    position: hole,
+  });
+  expect(step(true)).toBeUndefined();
+  expect(restoreTread(s, w, c, () => false, {})).toBeUndefined();
+  s.locks.push("place");
+  expect(step()).toBeUndefined();
+  s.locks.pop();
+  fill = "cobblestone";
+  expect(step()).toBeUndefined();
+  fill = "air";
+  e.depart = 6;
   expect(step()).toBeUndefined();
 });

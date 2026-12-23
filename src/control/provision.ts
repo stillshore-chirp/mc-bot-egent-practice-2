@@ -1,4 +1,4 @@
-import { escapeStep, supportsPlayer } from "./escape.js";
+import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
 import {
   candidate,
   inspectRelay,
@@ -991,6 +991,35 @@ export class Provisioner {
             j.intent.crop === "wheat" &&
             j.field?.plots.length,
         ));
+    const repairStair = () => {
+      const live = w.context();
+      if (
+        !overworld ||
+        !s.experience?.depart ||
+        !distantBase ||
+        distantBase.y - live.position.y < 8 ||
+        live.dimension !== c.dimension
+      )
+        return;
+      return restoreTread(
+        s,
+        w,
+        live,
+        (p) => restricted(p) || protectedWall(s, live.dimension, p),
+        availableStock(s, live, w),
+      );
+    };
+    const tread = repairStair();
+    if (eligible(tread))
+      return choose(
+        {
+          ...tread,
+          exitGuard: () =>
+            JSON.stringify(repairStair()?.op) === JSON.stringify(tread.op),
+        },
+        "帰路",
+        "上りの段差を復旧",
+      );
     const escape = () =>
       escapeStep(
         s,
@@ -3888,6 +3917,8 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (a.exitGuard && op.kind === "place")
+      ok = ok && w.block(op.position) === op.item;
     if (a.relay && ok) {
       const r = a.relay;
       if (
