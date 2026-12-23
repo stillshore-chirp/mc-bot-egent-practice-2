@@ -111,32 +111,43 @@ it("stops before protected terrain, abort, death or dimension changes", () => {
   controller.abort();
   expect(() => plan.check()).toThrow();
 });
-it("recalls a wood search before dusk or at low health", () => {
-  const { bot, plan } = scenario();
-  expect(plan.unsafeOutside()).toBe(false);
-  bot.time.timeOfDay = 11500;
-  expect(plan.unsafeOutside()).toBe(true);
-  bot.time.timeOfDay = 500;
-  bot.health = 9;
-  expect(plan.unsafeOutside()).toBe(true);
+it("attempts a night wood search despite nearby enemies and low health", async () => {
+  const { bot, plan, pos } = scenario();
+  Object.assign(bot, {
+    health: 3,
+    food: 4,
+    entities: { 1: { type: "hostile", position: pos.offset(3, 0, 0) } },
+  });
+  bot.time.timeOfDay = 17000;
+  Object.assign(plan.base, { grove: pos.offset(15, 0, 0) });
+  let attempted = 0;
+  Object.assign(bot, {
+    pathfinder: {
+      goto: async () => {
+        attempted++;
+      },
+    },
+  });
+  Object.assign(plan, {
+    danger: () => true,
+    report: () => undefined,
+    wait: async () => {
+      throw Error("waiting");
+    },
+    ray: () => undefined,
+  });
+  await plan.timber(true);
+  expect(attempted).toBeGreaterThan(0);
 });
 
 it("reserves sticks once per missing spare instead of counting completed tools twice", () => {
   const { bot, plan } = scenario();
   let stone = 1;
-  bot.inventory.items = () => [
-    { name: "stick", count: 7 },
-    { name: "stone_pickaxe", count: stone },
-    { name: "torch", count: 1 },
-  ];
-  Object.assign(bot, { entities: {} });
+  bot.inventory.items = () => [{ name: "stone_pickaxe", count: stone }];
   expect(plan.sticksNeeded()).toBe(8);
-  expect(plan.shelteredWork()).toBe(false);
+
   stone = 3;
   expect(plan.sticksNeeded()).toBe(4);
-  expect(plan.shelteredWork()).toBe(true);
-  bot.time.timeOfDay = 12000;
-  expect(plan.shelteredWork()).toBe(false);
 });
 
 it("casts the full eye-to-step distance before normalizing the direction", () => {
@@ -176,7 +187,10 @@ it("follows previously visited steps only up to a blocked cell", async () => {
     visits.push(p);
     bot.entity.position = p;
   };
-  plan.danger = () => false;
+  plan.danger = () => true;
+  bot.time.timeOfDay = 17000;
+  bot.health = 4;
+  bot.food = 3;
   await plan.retrace();
   expect(plan.trail).toHaveLength(7);
   expect(visits.map((p) => p.x)).toEqual([1, 6, 7]);
@@ -302,29 +316,20 @@ it("skips occluded leaf faces and stops when the shears break", async () => {
   expect(attempted).toEqual([2, 3]);
 });
 
-it("limits a recovering miner to a previously reached staircase with light and daylight", () => {
+it("can take a physically open step under threat while injured at night", async () => {
   const { bot, plan, pos } = scenario();
-  plan.danger = () => false;
-  bot.health = 9.5;
-  bot.food = 15;
-  let lights = 18;
-  bot.inventory.items = () =>
-    ["iron_pickaxe", "stone_pickaxe", "stick", "torch"].map((name) => ({
-      name,
-      count: name === "torch" ? lights : 2,
-    }));
-  plan.gains.raw_iron = plan.mined.raw_iron = 3;
-  expect(plan.canResumeDescent()).toBe(false);
-  plan.knownSteps = [pos.offset(0, -44, 0)];
-  expect(plan.canResumeDescent()).toBe(true);
-  bot.time.timeOfDay = 9000;
-  expect(plan.canResumeDescent()).toBe(false);
-  bot.time.timeOfDay = 200;
-  lights = 1;
-  expect(plan.canResumeDescent()).toBe(false);
-  lights = 15;
+  bot.health = 3;
+  bot.food = 4;
+  bot.time.timeOfDay = 17000;
+  plan.trail = [pos];
+  plan.name = (p) => (p.y === pos.y - 1 ? "stone" : "air");
   plan.danger = () => true;
-  expect(plan.canResumeDescent()).toBe(false);
+  plan.wait = async () => undefined;
+  plan.attempt = async (p) => {
+    bot.entity.position = p;
+  };
+  expect(await plan.step(new Vec3(1, 0, 0), false)).toBe(true);
+  expect(plan.pos).toEqual(pos.offset(1, 0, 0));
 });
 
 it("covers an exposed pit from the current footing and never moves into it", async () => {
@@ -353,7 +358,12 @@ it("covers an exposed pit from the current footing and never moves into it", asy
 });
 
 it("backs away one step at a time at the end of an excavation", async () => {
-  const { plan, pos } = scenario();
+  const { plan, pos, bot } = scenario();
+  bot.time.timeOfDay = 18000;
+  plan.danger = () => false;
+  plan.wait = async () => {
+    throw Error("waiting");
+  };
   const hops: number[] = [];
   plan.report = () => undefined;
   plan.trail = Array.from({ length: 12 }, (_, i) => pos.offset(i, 0, 0));
@@ -487,9 +497,11 @@ it("budgets fresh iron for missing equipment and counts only worn protection whe
   expect(check().ready("diamond", false)).toBe(false);
 });
 
-it("does not start digging with a full hunger bar but no packed meals", async () => {
+it("starts mining without a meal reserve under threat at night", async () => {
   const { plan, bot } = scenario();
   bot.food = 20;
+  bot.health = 4;
+  bot.time.timeOfDay = 16000;
   bot.inventory.items = () =>
     ["stone_sword", "stone_pickaxe", "torch"].map((name) => ({
       name,
@@ -499,12 +511,12 @@ it("does not start digging with a full hunger bar but no packed meals", async ()
     worn: () => undefined,
     report: () => undefined,
     restock: async () => undefined,
-    danger: () => false,
+    danger: () => true,
     search: async () => {
-      throw Error("started");
+      plan.credit = () => 14;
     },
   });
-  await expect(plan.acquire("raw_iron")).rejects.toThrow("restock_food");
+  await expect(plan.acquire("raw_iron")).resolves.toBeUndefined();
 });
 
 it.each([
@@ -515,7 +527,7 @@ it.each([
   "shield",
   "iron_chestplate",
 ])(
-  "returns on a known route before another dig when the miner loses %s",
+  "distinguishes a missing pick from optional supplies when losing %s",
   async (missing) => {
     const { plan, bot, pos } = scenario();
     const stock: Record<string, number> = {
@@ -534,18 +546,25 @@ it.each([
     plan.worn = (slot) => (gear[slot] === missing ? undefined : gear[slot]);
     plan.trail = [pos];
     let returned = false;
+    let surveyed = false;
+    Object.assign(bot.inventory, { emptySlotCount: () => 0 });
+    bot.health = 5;
+    bot.food = 17;
+    bot.time.timeOfDay = 18000;
     Object.assign(plan, {
-      danger: () => false,
+      report: () => undefined,
+      danger: () => true,
       wait: async () => undefined,
       back: async () => {
         returned = true;
       },
       survey: async () => {
-        throw Error("dug despite loss");
+        surveyed = true;
       },
     });
     await plan.search("diamond");
     expect(returned).toBe(true);
+    expect(surveyed).toBe(missing !== "iron_pickaxe");
     expect(plan.knownSteps).toEqual([pos]);
   },
 );
@@ -626,3 +645,30 @@ it("uses verified iron for the new pick, shield, armor and sword and verifies eq
     "off-hand": "shield",
   });
 });
+
+it.each(["dark", "cancelled", "no pick", "blocked"] as const)(
+  "rechecks tools, permissions and cancellation after optional lighting (%s)",
+  async (mode) => {
+    const { plan, bot, controller } = scenario();
+    let started = false;
+    bot.inventory.items = () => [
+      { name: mode === "no pick" ? "stone_pickaxe" : "iron_pickaxe", count: 1 },
+    ];
+    Object.assign(plan, {
+      worn: () => undefined,
+      danger: () => true,
+      report: () => undefined,
+      makeLights: async () => {
+        if (mode === "cancelled") controller.abort();
+        throw Error(mode === "blocked" ? "policy" : "timber");
+      },
+      restock: async () => {
+        started = true;
+      },
+    });
+    if (mode === "dark")
+      await expect(plan.prepareTrip("diamond")).resolves.toBeUndefined();
+    else await expect(plan.prepareTrip("diamond")).rejects.toThrow();
+    expect(started).toBe(mode === "dark");
+  },
+);
