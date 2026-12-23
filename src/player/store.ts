@@ -1,3 +1,4 @@
+import { Traffic } from "../control/traffic.js";
 import { Archive } from "../control/archive.js";
 import type { PlayerOperationResult } from "../minecraft/player-body.js";
 import { workSchema, type Work } from "./fieldwork.js";
@@ -522,6 +523,10 @@ const memoryUpdateSchema = z
   .strict();
 
 const stateJsonSchema = `
+  CREATE TABLE IF NOT EXISTS travel_legs (
+    seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, dimension TEXT NOT NULL,
+    steps TEXT NOT NULL, gaps INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS life_decisions (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, boot INTEGER NOT NULL,
     missed INTEGER NOT NULL, payload TEXT NOT NULL, report TEXT
@@ -595,6 +600,10 @@ const emptySnapshot: CompanionSnapshot = {
 };
 
 export class CompanionStore {
+  private travel: Traffic | undefined;
+  public get traffic() {
+    return (this.travel ??= new Traffic(this.#database));
+  }
   private archive: Archive | undefined;
   get life() {
     return (this.archive ??= new Archive(this.#database));

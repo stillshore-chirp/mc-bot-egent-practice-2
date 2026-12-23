@@ -1497,6 +1497,107 @@ async function coverTrial(
   }
 }
 
+// Use the same movement observer as ordinary supply trips. Flat repeats
+// and one emergency crossing must not promote a new step on their own.
+async function trafficTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    const w = client.survey;
+    const room = makeRoom(client, store);
+    const read = () => store.traffic.read(w.context().dimension);
+    const walk = async (x: number, y: number, retreat = false) => {
+      const move = { reached: false };
+      await room.supply(
+        {
+          phase: "通行確認",
+          ...(retreat ? { retreat: true as const } : {}),
+          op: {
+            kind: "move_to",
+            position: { x: x + 0.5, y, z: -17.5 },
+            range: 0.45,
+          },
+        },
+        async (op) => {
+          move.reached = (await body.execute(op)).status === "successful";
+          if (!move.reached) return null;
+          // Entering the target voxel can precede landing. Inspect the
+          // stable result in this fixture, without delaying live travel.
+          for (
+            let i = 0;
+            i < 12 && Math.abs(w.context().position.y - y) > 0.001;
+            i++
+          )
+            await delay(50);
+          await delay(100);
+          return body.observe();
+        },
+        () => true,
+      );
+      if (
+        !move.reached ||
+        key(cell(w.context().position)) !== key({ x, y, z: -18 })
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    };
+    checkpoint("traffic-flat");
+    await r.command("tp " + bot + " 30.5 83 -17.5 -90 0");
+    await delay(900);
+    await walk(34, 83);
+    await walk(30, 83);
+    if (read().legs !== 2 || read().candidates.length)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("traffic-step");
+    await r.command("setblock 31 83 -18 stone");
+    await delay(350);
+    await walk(31, 84, true);
+    if (read().legs !== 2) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("traffic-descent");
+    await walk(30, 83);
+    if (read().candidates.length || read().legs !== 3)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("traffic-ascent");
+    await walk(31, 84);
+    const result = read(),
+      top = result.candidates[0];
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      process.stdout.write(
+        "traffic-counts " +
+          JSON.stringify([
+            result.legs,
+            result.samples,
+            result.gaps,
+            result.candidates.length,
+            top?.ms,
+          ]) +
+          "\n",
+      );
+    if (
+      top?.kind !== "step" ||
+      top.from.x !== 30 ||
+      top.to.x !== 31 ||
+      top.forward !== 1 ||
+      top.reverse !== 1 ||
+      top.climbs !== 1 ||
+      top.ms <= 0
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("scoreboard players set #traffic fixture 0");
+    await r.command(
+      `execute positioned 31.5 84 -17.5 if entity @a[name=${bot},distance=..1] if block 31 83 -18 stone run scoreboard players set #traffic fixture 1`,
+    );
+    if ((await readScore(r, "#traffic", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
+    await r.command("setblock 31 83 -18 air");
+  }
+}
+
 // A gallery with a covered deposit and fixed lights. Route choices must
 // depend on the staircase and the measured light, never on the deposit.
 async function galleryTrial(
@@ -1808,6 +1909,7 @@ async function rockTrial(
   r: LocalRcon,
   bot: string,
 ) {
+  await trafficTrial(client, body, r, bot);
   await galleryTrial(client, body, r, bot);
   // Keep the daylight controls independent of night spawns. The long
   // descent has its own starting equipment and a separate survey history.

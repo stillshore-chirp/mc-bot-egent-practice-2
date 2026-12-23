@@ -131,6 +131,7 @@ type Action = (
   relay?: NonNullable<RoomState["relay"]>;
   relayGuard?: () => boolean;
   exitGuard?: () => boolean;
+  retreat?: true;
   trace?: SupplyTrace;
   extension?: Point;
   visitField?: boolean;
@@ -1116,7 +1117,7 @@ export class Provisioner {
     };
     if (!forage || stranded) {
       const back = retreat();
-      if (back) return back;
+      if (back) return { ...back, retreat: true };
     }
     const drop = (items: string[], incidental = false): Step | undefined => {
       const itemsInReach = v.perception.nearbyDroppedItems?.entities.filter(
@@ -2768,7 +2769,7 @@ export class Provisioner {
     }
     if (forage) {
       const back = retreat();
-      if (back) return back;
+      if (back) return { ...back, retreat: true };
     }
     // Only after the ordinary tasks have yielded. A stock of one can
     // unblock placement without covering the other layers of a column.
