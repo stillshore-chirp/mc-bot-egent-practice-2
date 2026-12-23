@@ -2167,7 +2167,64 @@ export class Provisioner {
       items === food
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
-    if (eligible(scan)) return choose(scan, "不足品の在庫確認");
+    const hungry = needs.some((n) => n.items === food);
+    const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
+    const raw = rawTypes.find((n) => total(n) > 0);
+    const canProbe =
+      !raw &&
+      !hungry &&
+      !s.replant &&
+      !s.locks.includes("dig") &&
+      !s.locks.includes("move_to") &&
+      !s.locks.includes("open_window") &&
+      v.self.inventory.length < 33;
+    const planProbe = () => {
+      const hand = v.self.equipment.hand;
+      const minimumDurability = 1;
+      const pick = ["stone_pickaxe", ...tool("pickaxe")].find(
+        (n) =>
+          free[n] &&
+          [hand, ...v.self.inventory].some(
+            (i) => i?.name === n && (i.durability ?? 0) >= minimumDurability,
+          ),
+      );
+      const readyPick =
+        hand?.name === pick && (hand?.durability ?? 0) >= minimumDurability;
+      const probe = pick
+        ? { pick, dimension: c.dimension, minimumDurability }
+        : undefined;
+      const branch =
+        pick &&
+        exp &&
+        this.prospect.branchStep(
+          w,
+          c,
+          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+          exp,
+          checks,
+          (free.torch ?? 0) > 0 && !s.locks.includes("place"),
+          canBridge(s, free),
+        );
+      return { pick, readyPick, probe, branch };
+    };
+    let continuation: ReturnType<typeof planProbe> | undefined;
+    if (eligible(scan)) {
+      // An expired inventory snapshot is not a supply request. Defer
+      // only this inspection, never a withdrawal, deposit or return.
+      if (
+        range(c.position, scan.storage.position) > 16 &&
+        this.prospect.advancingBranch &&
+        canProbe &&
+        !s.smelting &&
+        needs.some(({ items }) =>
+          items.some((name) => name.startsWith("iron_")),
+        )
+      ) {
+        continuation = planProbe();
+      }
+      if (!continuation?.branch) return choose(scan, "不足品の在庫確認");
+      checks.add("収納", "坑道作業を継続・遠い収納の点検は帰宅後");
+    }
     if (expanding) {
       const fetch = seedDemand
         ? take(["wheat_seeds"], 8)
@@ -2714,7 +2771,6 @@ export class Provisioner {
           return choose(sticks, "地下中継拠点", "採掘具用の棒を準備");
       }
     }
-    const hungry = needs.some((n) => n.items === food);
     if (hungry) {
       checks.add(
         "食料",
@@ -3156,10 +3212,7 @@ export class Provisioner {
     const armourMissing = upgrades.some((u) =>
       /_(chestplate|leggings|helmet|boots)$/u.test(u.item),
     );
-    const smeltable = ["raw_iron", "iron_ore", "deepslate_iron_ore"].reduce(
-      (n, i) => n + total(i),
-      0,
-    );
+    const smeltable = rawTypes.reduce((n, i) => n + total(i), 0);
     const geared =
       !pickFirst &&
       !upgrades.some((u) => u.item === "iron_sword") &&
@@ -3200,8 +3253,6 @@ export class Provisioner {
         const a = materials("iron_ingot", 1);
         if (eligible(a)) return iron(a);
       }
-      const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
-      const raw = rawTypes.find((n) => total(n) > 0);
       // A failed pickup can become eligible again several landings later.
       // Only ore in hand (not stock at home) makes this a delivery trip.
       const delivering =
@@ -3288,43 +3339,8 @@ export class Provisioner {
       }
       // A visible ore or an available batch always wins. Sample only at
       // an actual marked stop. One cut only needs one remaining use.
-      if (
-        !ore &&
-        !raw &&
-        !smeltable &&
-        !hungry &&
-        !s.replant &&
-        !s.locks.includes("dig") &&
-        !s.locks.includes("move_to") &&
-        !s.locks.includes("open_window") &&
-        v.self.inventory.length < 33
-      ) {
-        const hand = v.self.equipment.hand;
-        const minimumDurability = 1;
-        const pick = ["stone_pickaxe", ...tool("pickaxe")].find(
-          (n) =>
-            free[n] &&
-            [hand, ...v.self.inventory].some(
-              (i) => i?.name === n && (i.durability ?? 0) >= minimumDurability,
-            ),
-        );
-        const readyPick =
-          hand?.name === pick && (hand?.durability ?? 0) >= minimumDurability;
-        const probe = pick
-          ? { pick, dimension: c.dimension, minimumDurability }
-          : undefined;
-        const branch =
-          pick &&
-          exp &&
-          this.prospect.branchStep(
-            w,
-            c,
-            (p) => restricted(p) || protectedWall(s, c.dimension, p),
-            exp,
-            checks,
-            (free.torch ?? 0) > 0 && !s.locks.includes("place"),
-            canBridge(s, free),
-          );
+      if (!ore && canProbe) {
+        const { pick, readyPick, probe, branch } = continuation ?? planProbe();
         if (branch && probe) {
           const step: Action =
             branch.kind === "inspect"

@@ -652,6 +652,9 @@ export class Prospect {
   get returningToBase() {
     return this.homebound;
   }
+  get advancingBranch() {
+    return !!this.branch && !this.homebound;
+  }
   get undergroundWork() {
     return !!this.wallStop || !!this.branch;
   }
