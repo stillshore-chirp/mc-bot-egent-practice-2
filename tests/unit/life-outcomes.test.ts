@@ -417,7 +417,7 @@ it("keeps mining fresh faces over multiple return legs and retraces after a rest
   expect(pos).toBe(0);
 });
 
-it("prefers the intermediate face when the deeper route is exposed, even with an uncertain exit", () => {
+it("uses a lit intermediate face when the deeper route is exposed, even with an uncertain exit", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);
   e.alarm = "無収穫の調査が継続";
@@ -1260,7 +1260,7 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
   ).toBe(true);
 });
 
-it("selects a visible face without checking hidden blocks and verifies it again on arrival", () => {
+it("prefers a workable visible wall without checking hidden blocks and verifies it again on arrival", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);
   e.alarm = "無収穫の調査が継続";
