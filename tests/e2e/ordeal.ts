@@ -1524,7 +1524,17 @@ async function trafficTrial(
         },
         async (op) => {
           move.reached = (await body.execute(op)).status === "successful";
-          return move.reached ? body.observe() : null;
+          if (!move.reached) return null;
+          // Entering the target voxel can precede landing. Inspect the
+          // stable result in this fixture, without delaying live travel.
+          for (
+            let i = 0;
+            i < 12 && Math.abs(w.context().position.y - y) > 0.001;
+            i++
+          )
+            await delay(50);
+          await delay(100);
+          return body.observe();
         },
         () => true,
       );
@@ -1545,9 +1555,12 @@ async function trafficTrial(
     await r.command("setblock 31 83 -18 stone");
     await delay(350);
     await walk(31, 84, true);
+    if (read().legs !== 2) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("traffic-descent");
     await walk(30, 83);
     if (read().candidates.length || read().legs !== 3)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("traffic-ascent");
     await walk(31, 84);
     const result = read(),
       top = result.candidates[0];
