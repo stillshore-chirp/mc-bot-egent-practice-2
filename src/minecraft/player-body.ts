@@ -1,3 +1,4 @@
+import { navigate, type Access, type Edit } from "./terrain-route.js";
 import { consumeHeld, edible, routineFood } from "./food.js";
 import { placedName, isSeed } from "./planting.js";
 import { WaterRecovery } from "./water-recovery.js";
@@ -10,7 +11,9 @@ import type { Block } from "prismarine-block";
 import type { Entity } from "prismarine-entity";
 import type { Item } from "prismarine-item";
 import type { Window } from "prismarine-windows";
-import pathfinderPackage from "mineflayer-pathfinder";
+import pathfinderPackage, {
+  type goals as GoalTypes,
+} from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
 import {
   animalInfo,
@@ -483,6 +486,7 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly terrain?: Access;
   readonly homeSurface?: number;
   /** Local equip constraint, including after closing a container. */
   readonly minimumDurability?: number;
@@ -3480,21 +3484,35 @@ export class MineflayerPlayerBody implements PlayerBody {
             }
           }
           try {
-            await this.doors.travel(
-              bot,
-              goal,
-              signal,
-              active.checks?.securePassage,
-              (block, valid) =>
-                activateBlockCancellable(
-                  bot,
-                  block,
-                  signal,
-                  undefined,
-                  1,
-                  valid,
-                ),
-            );
+            const walk = (leg: GoalTypes.Goal) =>
+              this.doors.travel(
+                bot,
+                leg,
+                signal,
+                active.checks?.securePassage,
+                (block, valid) =>
+                  activateBlockCancellable(
+                    bot,
+                    block,
+                    signal,
+                    undefined,
+                    1,
+                    valid,
+                  ),
+              );
+            if (active.checks?.terrain) {
+              await navigate(
+                bot,
+                goal,
+                signal,
+                () =>
+                  this.isCurrentTravel(bot, signal, active)
+                    ? active.checks?.terrain?.()
+                    : undefined,
+                walk,
+                (edit, current) => performRouteEdit(bot, edit, current, signal),
+              );
+            } else await walk(goal);
           } catch (error) {
             if (
               !isAbortSignalAborted(signal) &&
@@ -3571,7 +3589,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         return;
       }
       case "follow_owner":
-        await this.followOwner(bot, signal);
+        await this.followOwner(bot, signal, active);
         return;
       case "look":
         await bot.lookAt(positionVector(operation.target), true);
@@ -4207,7 +4225,11 @@ export class MineflayerPlayerBody implements PlayerBody {
     }
   }
 
-  private async followOwner(bot: Bot, signal: AbortSignal): Promise<void> {
+  private async followOwner(
+    bot: Bot,
+    signal: AbortSignal,
+    active: ActiveOperation,
+  ): Promise<void> {
     const ownerUsername = this.ownerUsername;
     if (ownerUsername === undefined)
       throw new Error("Owner identity is not configured for following.");
@@ -4227,23 +4249,67 @@ export class MineflayerPlayerBody implements PlayerBody {
       throw new Error(
         "Configured owner is not currently tracked by Mineflayer.",
       );
-    bot.pathfinder.setGoal(new goals.GoalFollow(owner, 3), true);
-
-    while (!signal.aborted) {
-      const currentOwner = findOwnerEntity();
-      if (currentOwner === undefined)
-        throw new Error("Configured owner is no longer tracked by Mineflayer.");
-      if (currentOwner !== owner) {
-        owner = currentOwner;
-        bot.pathfinder.setGoal(new goals.GoalFollow(owner, 3), true);
+    const path = { blocked: false };
+    const onPath = ({ status }: { status: string }) => {
+      path.blocked = status === "noPath" || status === "timeout";
+    };
+    const access = active.checks?.terrain;
+    if (access) bot.on("path_update", onPath);
+    try {
+      bot.pathfinder.setGoal(new goals.GoalFollow(owner, 3), true);
+      while (!signal.aborted) {
+        const currentOwner = findOwnerEntity();
+        if (currentOwner === undefined)
+          throw new Error(
+            "Configured owner is no longer tracked by Mineflayer.",
+          );
+        if (currentOwner !== owner) {
+          owner = currentOwner;
+          bot.pathfinder.setGoal(new goals.GoalFollow(owner, 3), true);
+        }
+        if (
+          path.blocked &&
+          access &&
+          bot.pathfinder.movements instanceof NavigationMovements
+        ) {
+          path.blocked = false;
+          const destination = owner.position.floored();
+          const same = () =>
+            this.isCurrentTravel(bot, signal, active) &&
+            findOwnerEntity() === owner &&
+            currentOwner.position.floored().equals(destination);
+          bot.pathfinder.setGoal(null);
+          try {
+            const goal = new goals.GoalNear(
+              destination.x,
+              destination.y,
+              destination.z,
+              3,
+            );
+            await navigate(
+              bot,
+              goal,
+              signal,
+              () => (same() ? access() : undefined),
+              (leg) => bot.pathfinder.goto(leg),
+              (edit, current) => performRouteEdit(bot, edit, current, signal),
+            );
+          } catch (error) {
+            if (same()) throw error;
+          }
+          if (!this.isCurrentTravel(bot, signal, active)) break;
+          bot.pathfinder.setGoal(new goals.GoalFollow(owner, 3), true);
+        }
+        await bot.lookAt(
+          owner.position.offset(0, Math.max(0.1, owner.height * 0.55), 0),
+          true,
+        );
+        await waitTicks(4, signal);
       }
-      await bot.lookAt(
-        owner.position.offset(0, Math.max(0.1, owner.height * 0.55), 0),
-        true,
-      );
-      await waitTicks(4, signal);
+      throwIfAborted(signal);
+    } finally {
+      if (access) bot.removeListener("path_update", onPath);
     }
-    throwIfAborted(signal);
   }
 
   private async collectItem(
@@ -4536,20 +4602,43 @@ export class MineflayerPlayerBody implements PlayerBody {
           });
           void pathFailurePromise.catch(() => undefined);
           const routeKey = targetKey;
-          pathPromise = this.doors.travel(
-            bot,
-            new goals.GoalNear(
-              targetPosition.x,
-              targetPosition.y,
-              targetPosition.z,
-              exactPickup ? 0 : itemCollectionGoalRange,
-            ),
-            signal,
-            active.checks?.securePassage,
-            (block, valid) =>
-              activateBlockCancellable(bot, block, signal, undefined, 1, valid),
-            () => pathTargetKey === routeKey && !pickupObserved(),
+          const pickupGoal = new goals.GoalNear(
+            targetPosition.x,
+            targetPosition.y,
+            targetPosition.z,
+            exactPickup ? 0 : itemCollectionGoalRange,
           );
+          const relevant = () =>
+            pathTargetKey === routeKey &&
+            !pickupObserved() &&
+            this.isCurrentTravel(bot, signal, active);
+          const approach = (leg: GoalTypes.Goal) =>
+            this.doors.travel(
+              bot,
+              leg,
+              signal,
+              active.checks?.securePassage,
+              (block, valid) =>
+                activateBlockCancellable(
+                  bot,
+                  block,
+                  signal,
+                  undefined,
+                  1,
+                  valid,
+                ),
+              relevant,
+            );
+          pathPromise = active.checks?.terrain
+            ? navigate(
+                bot,
+                pickupGoal,
+                signal,
+                () => (relevant() ? active.checks?.terrain?.() : undefined),
+                approach,
+                (edit, current) => performRouteEdit(bot, edit, current, signal),
+              )
+            : approach(pickupGoal);
         }
 
         const pendingPath = pathPromise;
@@ -5369,6 +5458,99 @@ function visibleSupportFace(bot: Bot, block: Block, face: Vec3): boolean {
   if (distance > interactRange || distance === 0) return false;
   const hit = bot.world.raycast(eye, aim.scaled(1 / distance), distance + 0.02);
   return raycastHitPosition(hit)?.equals(block.position) === true;
+}
+
+// Use the same server acknowledgements as standalone dig/place. Mineflayer
+// predicts air before the server accepts a dig, so the local map is not proof.
+export async function performRouteEdit(
+  bot: Bot,
+  edit: Edit,
+  current: Access,
+  signal: AbortSignal,
+) {
+  const { at, from, state } = edit;
+  const target = bot.blockAt(at);
+  if (target?.stateId !== state) return;
+  const tool =
+    edit.kind === "dig"
+      ? bot.pathfinder.bestHarvestTool(target)
+      : findInventoryItem(bot, edit.item);
+  const valid = () => {
+    const policy = current();
+    return (
+      !!policy &&
+      !signal.aborted &&
+      bot.entity.position.floored().equals(from) &&
+      bot.blockAt(at, false)?.stateId === state &&
+      (edit.kind === "dig"
+        ? policy.dig(at)
+        : policy.place(at, edit.item) && policy.stock(edit.item) > 0)
+    );
+  };
+  if (!valid()) return;
+  if (tool && tool.slot !== bot.heldItem?.slot && current()?.equip(tool.name)) {
+    await bot.equip(tool, "hand");
+  }
+  if (!valid()) return;
+  const evidence = captureServerBlockUpdates(bot, at);
+  try {
+    if (edit.kind === "dig") {
+      await bot.lookAt(at.offset(0.5, 0.5, 0.5), true);
+      if (!valid() || !bot.canSeeBlock(target) || !bot.canDigBlock(target))
+        return;
+      const stop = () => bot.stopDigging();
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        await bot.dig(target, "ignore");
+      } finally {
+        signal.removeEventListener("abort", stop);
+      }
+      if (
+        !(await evidence.waitForTargetAirUpdate(signal, digServerUpdateGraceMs))
+      )
+        throw Error("Unconfirmed terrain dig");
+    } else {
+      if (bot.heldItem?.name !== edit.item) return;
+      const faces = [
+        edit.face,
+        new Vec3(0, 1, 0),
+        new Vec3(1, 0, 0),
+        new Vec3(-1, 0, 0),
+        new Vec3(0, 0, 1),
+        new Vec3(0, 0, -1),
+      ];
+      for (const face of faces) {
+        const reference = bot.blockAt(at.minus(face));
+        if (
+          reference?.boundingBox !== "block" ||
+          !visibleSupportFace(bot, reference, face)
+        )
+          continue;
+        await placeBlockCancellable(
+          bot,
+          reference,
+          face,
+          signal,
+          () =>
+            valid() &&
+            bot.heldItem?.name === edit.item &&
+            bot.blockAt(reference.position)?.stateId === reference.stateId &&
+            visibleSupportFace(bot, reference, face),
+        );
+        if (
+          !(await evidence.waitForTargetNamedUpdate(
+            signal,
+            placeServerUpdateGraceMs,
+            edit.item,
+          ))
+        )
+          throw Error("Unconfirmed terrain placement");
+        break;
+      }
+    }
+  } finally {
+    evidence.dispose();
+  }
 }
 
 async function placeBlockCancellable(

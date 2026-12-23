@@ -20,7 +20,8 @@ import {
   heading,
   crafted,
 } from "./mine-route.js";
-import { activateBlockCancellable } from "./player-body.js";
+import { navigate } from "./terrain-route.js";
+import { activateBlockCancellable, performRouteEdit } from "./player-body.js";
 import { IndoorDoors, indoors } from "./indoor-doors.js";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Bot } from "mineflayer";
@@ -160,16 +161,40 @@ export class DiamondExpedition implements Expedition {
     const b = this.bot;
     const timer = setTimeout(() => b.pathfinder.setGoal(null), 16000);
     try {
-      await this.doors.travel(
+      const goal = range
+        ? new goals.GoalNear(p.x, p.y, p.z, range)
+        : new goals.GoalBlock(p.x, p.y, p.z);
+      await navigate(
         b,
-        range
-          ? new goals.GoalNear(p.x, p.y, p.z, range)
-          : new goals.GoalBlock(p.x, p.y, p.z),
+        goal,
         this.signal,
-        (at) => this.allowed(at),
-        (block, valid) =>
-          activateBlockCancellable(b, block, this.signal, undefined, 1, valid),
-        () => !this.lost && this.allowed(p),
+        () =>
+          !this.lost && this.allowed(p)
+            ? {
+                stock: (name) => this.count(name),
+                dig: (q) => this.allowed(q),
+                place: (q) => this.allowed(q),
+                equip: () => this.allowed(p),
+              }
+            : undefined,
+        (leg) =>
+          this.doors.travel(
+            b,
+            leg,
+            this.signal,
+            (at) => this.allowed(at),
+            (block, valid) =>
+              activateBlockCancellable(
+                b,
+                block,
+                this.signal,
+                undefined,
+                1,
+                valid,
+              ),
+            () => !this.lost && this.allowed(p),
+          ),
+        (edit, current) => performRouteEdit(b, edit, current, this.signal),
       );
       await this.wait(220);
       if (this.pos.distanceTo(p) > range + 0.01) throw Error("short_walk");
