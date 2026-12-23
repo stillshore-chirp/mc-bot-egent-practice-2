@@ -19,10 +19,12 @@ import tempfile
 import time
 
 if __package__:
+    from . import evaluation_capacity as capacity
     from . import evaluation_retention as retention
     from .evaluation_codex import PrivateParser
     from .evaluation_checkpoints import monitored
 else:
+    import evaluation_capacity as capacity
     import evaluation_retention as retention
     from evaluation_codex import PrivateParser
     from evaluation_checkpoints import monitored
@@ -307,7 +309,17 @@ class Normal:
               "observation_stale")
         return None if busy or current.busy else current
 
+    def check_capacity(self, before_build):
+        try:
+            extra = capacity.estimate(self.deps, self.db) if before_build else 0
+            self.capacity_report = capacity.report(self.root, extra)
+        except (OSError, ValueError):
+            raise Hold("storage_unavailable") from None
+        if self.capacity_report["hold"]:
+            raise Hold(self.capacity_report["hold"])
+
     def stage(self):
+        self.check_capacity(True)
         check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
         self.work = Path(tempfile.mkdtemp(dir=self.directory, prefix=self.target[:12]+"-"))
         self.new = build(self.target, self.work, self.deps, self.node, isolate=True)
@@ -315,6 +327,7 @@ class Normal:
         backup(self.db, self.work/"before.sqlite")
         self.backup = True
         self.storage = retention.receipt(self.work)
+        self.check_capacity(False)
         self.before = wait(self.verify_old, 90)
 
     def stop(self):
@@ -404,6 +417,7 @@ def main(metrics):
     args = parser.parse_args()
     os.umask(0o077)
     cleanup = None
+    usage = None
     result = "held"
     reason = "verification_failed"
     try:
@@ -421,6 +435,7 @@ def main(metrics):
             except Hold as exc:
                 reason = str(exc)
             finally:
+                usage = getattr(bot, "capacity_report", None)
                 info = dict(result=result, reason=reason, revision=bot.verified,
                             verified=bot.verified is not None, observed=time.time(),
                             target=target, started=bot.start, backup=bot.backup,
@@ -446,6 +461,8 @@ def main(metrics):
         result, reason = "held", "verification_failed"
     metrics[result] = 1
     report = dict(result=result, reason=reason)
+    if isinstance(usage, dict):
+        report["capacity"] = usage
     if cleanup is not None:
         report["cleanup"] = cleanup
     print(json.dumps(report))
