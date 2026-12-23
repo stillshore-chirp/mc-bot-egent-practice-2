@@ -19,9 +19,11 @@ import tempfile
 import time
 
 if __package__:
+    from . import evaluation_retention as retention
     from .evaluation_codex import PrivateParser
     from .evaluation_checkpoints import monitored
 else:
+    import evaluation_retention as retention
     from evaluation_codex import PrivateParser
     from evaluation_checkpoints import monitored
 
@@ -255,6 +257,8 @@ class Normal:
         self.backup = False
         self.started = False
         self.verified = None
+        self.work = None
+        self.stop_requested = False
 
     def read(self, identities=True):
         check(os.path.samestat(self.identity, self.db.stat()), "database_changed")
@@ -310,12 +314,14 @@ class Normal:
         check(executable(self.new.parent) == self.candidate, "build_changed")
         backup(self.db, self.work/"before.sqlite")
         self.backup = True
+        self.storage = retention.receipt(self.work)
         self.before = wait(self.verify_old, 90)
 
     def stop(self):
         check(self.verify_old(), "busy")
         check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
         # No forced shutdown, and no launch on timeout or PID replacement.
+        self.stop_requested = True
         os.kill(self.old.pid, signal.SIGTERM)
 
         def gone():
@@ -397,6 +403,7 @@ def main(metrics):
     parser.add_argument("--apply", action="store_true", help="allow an actual behavioral deployment")
     args = parser.parse_args()
     os.umask(0o077)
+    cleanup = None
     result = "held"
     reason = "verification_failed"
     try:
@@ -419,19 +426,29 @@ def main(metrics):
                             target=target, started=bot.start, backup=bot.backup,
                             shutdown=bot.stopped, launched=bot.started)
                 metrics.update(backup=int(bot.backup), shutdown=int(bot.stopped), launched=int(bot.started))
-                record(directory/(str(time.time_ns())+".json"), info)
+                journal = dict(info, storage=bot.storage) if result == "applied" else info
+                record(directory/(str(time.time_ns())+".json"), journal)
                 record(directory.parent/"normal-runtime.json", info)
                 local = Path("data/evaluation")
                 if local.resolve() != directory.parent:
                     check(local.resolve() == Path.cwd().resolve()/local, "storage")
                     local.mkdir(parents=True, exist_ok=True)
                     record(local/"normal-runtime.json", info)
+                if result == "applied":
+                    cleanup = retention.prune(directory, [bot.new, bot.old.entry, bot.db, bot.deps])
+                elif bot.work is not None and not bot.stop_requested:
+                    # Only our ephemeral build, before any signal or handoff.
+                    if not os.path.lexists(bot.work/"KEEP"):
+                        shutil.rmtree(bot.work)
     except Hold as exc:
         reason = str(exc)
     except Exception:
         result, reason = "held", "verification_failed"
     metrics[result] = 1
-    print(json.dumps(dict(result=result, reason=reason)))
+    report = dict(result=result, reason=reason)
+    if cleanup is not None:
+        report["cleanup"] = cleanup
+    print(json.dumps(report))
     return 0 if result in ("applied", "unchanged", "prepared") and not reason else 1
 
 
