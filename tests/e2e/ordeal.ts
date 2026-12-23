@@ -756,9 +756,9 @@ async function recoveryTrial(
         "storage-window-" +
           blocked.status +
           "-" +
-          (blocked.detail.includes("occluded")
+          (blocked.detail?.includes("occluded")
             ? "occluded"
-            : blocked.detail.includes("reach")
+            : blocked.detail?.includes("reach")
               ? "reach"
               : "unexpected"),
       );
