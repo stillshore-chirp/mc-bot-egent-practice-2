@@ -1,3 +1,4 @@
+import { distance, reservedSite } from "./homestead.js";
 import { address, observe, record } from "./outcomes.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -64,6 +65,7 @@ import {
 } from "./model.js";
 import {
   estimate,
+  offLimits,
   move,
   allowed,
   due,
@@ -247,8 +249,26 @@ export class ControlRoom {
         return view;
       } finally {
         const trail = finish();
-        if (view && trail?.dimension === view.dimension && current())
-          this.store.traffic.record(trail);
+        if (
+          view &&
+          trail?.dimension === view.dimension &&
+          current() &&
+          this.store.traffic.record(trail)
+        ) {
+          const dimension = trail.dimension;
+          const zones = this.data.zones.filter(
+            (z) => z.dimension === dimension,
+          );
+          this.store.traffic.review(dimension, {
+            block: (p) => this.world.block(p),
+            forbidden: (p) => offLimits(p, zones),
+            reserved: (p) =>
+              reservedSite(this.data, dimension, p) ||
+              this.data.repairs.some(
+                (r) => r.dimension === dimension && distance(r.position, p) < 4,
+              ),
+          });
+        }
       }
     };
   }

@@ -523,6 +523,10 @@ const memoryUpdateSchema = z
   .strict();
 
 const stateJsonSchema = `
+  CREATE TABLE IF NOT EXISTS road_reviews (
+    seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, dimension TEXT NOT NULL,
+    leg INTEGER NOT NULL, comparisons TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS travel_legs (
     seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, dimension TEXT NOT NULL,
     steps TEXT NOT NULL, gaps INTEGER NOT NULL
