@@ -18,6 +18,7 @@ export function watchFootfalls(bot: Bot, clock = Date.now) {
   let valid = health >= 14 && !mounted();
   let lastTick = 0;
   let entered = 0;
+  let stairY: number | undefined;
   let gaps = 0;
   let cut = false;
   const invalidate = () => {
@@ -58,6 +59,21 @@ export function watchFootfalls(bot: Bot, clock = Date.now) {
         if (!below) cut = true;
         return;
       }
+      // Both halves of the same stair are one horizontal cell. Keep
+      // the first entry time, including the half-step in the next edge.
+      const stair = below.name.endsWith("_stairs")
+        ? below.position.y
+        : undefined;
+      if (
+        !cut &&
+        stair !== undefined &&
+        stairY === stair &&
+        prev?.[0] === x &&
+        prev[2] === z &&
+        Math.abs(prev[1] - y) === 1
+      )
+        return;
+      stairY = stair;
       const elapsed = now - entered;
       const next =
         prev &&

@@ -1717,8 +1717,33 @@ async function trafficTrial(
     checkpoint("road-pass");
     if (inspect().proposal || w.block(site) !== "cobblestone_stairs")
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    await walk(32, 84);
-    await walk(30, 83);
+    for (const [start, finish, y] of [
+      [30, 32, 84],
+      [32, 30, 83],
+    ] as const) {
+      const capture = w.watchFootfalls();
+      let trip;
+      try {
+        await walk(finish, y);
+      } finally {
+        trip = capture();
+      }
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        process.stdout.write(
+          "road-elapsed " +
+            JSON.stringify([trip?.gaps, trip?.steps.map((p) => p[3])]) +
+            "\n",
+        );
+      if (
+        !trip ||
+        trip.gaps ||
+        trip.steps.length !== 3 ||
+        trip.steps[0]?.[0] !== start ||
+        trip.steps[1]?.[0] !== 31 ||
+        trip.steps[2]?.[0] !== finish
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
     await r.command("scoreboard players set #traffic fixture 0");
     await r.command(
       `execute positioned 30.5 83 -17.5 if entity @a[name=${bot},distance=..1] if block 31 83 -18 cobblestone_stairs[facing=east,half=bottom] if block 31 82 -18 stone if block 32 83 -18 grass_block run scoreboard players set #traffic fixture 1`,

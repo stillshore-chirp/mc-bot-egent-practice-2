@@ -107,7 +107,7 @@ it("only ranks the confirmed routine crossing in a mixed sequence of supply move
     health: 20,
     game: { dimension: "overworld" },
     entity: { onGround: true, position: new Vec3(0.5, 70, 0.5) },
-    blockAt: () => ({ boundingBox: "block" }),
+    blockAt: () => ({ boundingBox: "block", name: "stone" }),
   });
   let now = 100;
   Object.assign(world, {

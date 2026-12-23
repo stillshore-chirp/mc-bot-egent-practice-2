@@ -13,7 +13,7 @@ import {
 } from "../../src/minecraft/footfalls.js";
 import { CompanionStore } from "../../src/player/store.js";
 
-function observe() {
+function observe(stair = false) {
   let now = 1000;
   const bot = Object.assign(new EventEmitter(), {
     game: { dimension: "overworld" },
@@ -23,7 +23,11 @@ function observe() {
       onGround: true,
       isInWater: false,
     },
-    blockAt: () => ({ boundingBox: "block" }),
+    blockAt: (p: Vec3) => ({
+      boundingBox: "block",
+      name: stair && Math.floor(p.x) === 1 ? "cobblestone_stairs" : "stone",
+      position: p.floored(),
+    }),
   });
   const end = watchFootfalls(bot as unknown as Bot, () => now);
   const tick = (x: number, y = 70, ms = 100) => {
@@ -207,4 +211,37 @@ it("bounds retained walks, reopens observations and ages old candidates out", ()
     restored.close();
   }
   expect(restored.traffic.record(climb)).toBe(false);
+});
+
+it.each([false, true])(
+  "includes both halves of the same stair in elapsed time, descending %s",
+  (reverse) => {
+    const { end, tick } = observe(true);
+    if (reverse) {
+      tick(2, 71);
+      tick(1, 71, 190);
+      tick(1, 70.5, 135);
+      tick(0, 70, 170);
+    } else {
+      tick(1, 70.5, 190);
+      tick(1, 71, 135);
+      tick(2, 71, 170);
+    }
+    const t = end();
+    expect(t?.gaps).toBe(reverse ? 1 : 0);
+    expect(t?.steps.slice(-3).map((p) => p[3])).toEqual([0, 190, 305]);
+  },
+);
+it("does not bridge a missed tick, a different support or a different stair level", () => {
+  for (const [stair, height, elapsed] of [
+    [true, 71, 400],
+    [false, 71, 150],
+    [true, 72, 150],
+  ] as const) {
+    const { end, tick } = observe(stair);
+    tick(1, 70.5);
+    tick(1, height, elapsed);
+    tick(2, height);
+    expect(end()?.steps.map((p) => p[3])).toEqual([0, 100, 0, 100]);
+  }
 });
