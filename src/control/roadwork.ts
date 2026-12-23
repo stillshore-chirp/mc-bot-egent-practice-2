@@ -15,7 +15,12 @@ import {
   type Step,
   type World,
 } from "./planning.js";
-import { feasible, type Comparison, type Work } from "./road-review.js";
+import {
+  feasible,
+  straightStair,
+  type Comparison,
+  type Work,
+} from "./road-review.js";
 import type { Execute } from "./room.js";
 
 const stair = "cobblestone_stairs";
@@ -43,6 +48,74 @@ function aligned(work: Work, position: Point, stand: Point) {
   return (
     (work.up.x - work.at.x) * dx + (work.up.z - work.at.z) * dz >
     Math.hypot(dx, dz) * 0.76
+  );
+}
+
+type Journey = Extract<PlayerOperation, { kind: "move_to" }>;
+export interface RoadTrip {
+  step: RoadStep;
+  goal: Journey;
+  until: number;
+  needed: (view: View) => boolean;
+  report: {
+    destination: Point;
+    range: number;
+    site: Point;
+    built: boolean;
+    result:
+      | "interrupted"
+      | "changed"
+      | "danger"
+      | "expired"
+      | "missed"
+      | "resuming"
+      | "arrived";
+  };
+}
+
+function danger(v: View) {
+  return (
+    v.self.inWater === true ||
+    v.self.onFire === true ||
+    v.self.inLava === true ||
+    v.self.suffocating === true ||
+    v.self.sleeping ||
+    v.perception.nearbyHostiles?.entities.some(
+      (e) => e.distance < 10 && e.health !== 0,
+    )
+  );
+}
+
+function onWay(start: Point, plan: Plan, goal: Journey) {
+  const { work, stand } = plan;
+  const via = center(stand),
+    end = goal.position;
+  const dx = end.x - start.x,
+    dz = end.z - start.z;
+  const along = (via.x - start.x) * dx + (via.z - start.z) * dz;
+  if (along < 0 && distance(start, via) > 0.6) return false;
+  // Finish beyond the improvement. Never walk back to it, or leave the
+  // original corridor just to use a proposal from an earlier journey.
+  if (
+    distance(end, center(work.at)) <= goal.range ||
+    (end.x - work.at.x - 0.5) * dx + (end.z - work.at.z - 0.5) * dz <= 0
+  )
+    return false;
+  if (
+    "up" in work &&
+    (dx * (work.up.x - work.at.x) + dz * (work.up.z - work.at.z) <= 0 ||
+      start.y > stand.y + 0.5 ||
+      end.y < stand.y + 1)
+  )
+    return false;
+  // Charge lateral detours on the ground plane. The rise on a staircase
+  // is already part of the trip, not an extra excursion from a 3-D chord.
+  const horizontal = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+  return (
+    horizontal(start, via) + horizontal(via, end) - horizontal(start, end) <=
+      1.5 &&
+    Math.abs((via.x - start.x) * dz - (via.z - start.z) * dx) <=
+      3 * Math.hypot(dx, dz)
   );
 }
 
@@ -75,6 +148,7 @@ function valid(s: RoomState, w: World, p: Plan, cut = false) {
   )
     return false;
   return feasible(work, {
+    stair: (p) => w.roadSite?.(p),
     block: (q) => (cut && key(q) === key(work.at) ? expected : w.block(q)),
     forbidden: (q) => offLimits(q, zones),
     reserved: (q) =>
@@ -90,6 +164,9 @@ function valid(s: RoomState, w: World, p: Plan, cut = false) {
 export class Roadwork {
   private plans: Plan[] = [];
   private until = 0;
+  get pending() {
+    return this.plans.length > 0 && Date.now() >= this.until;
+  }
   consider(dimension: string, reviews: Comparison[]) {
     if (!overworld(dimension)) return;
     this.plans = [];
@@ -114,26 +191,16 @@ export class Roadwork {
     v: View,
     free: Stock,
     now: number,
+    goal?: Journey,
   ): RoadStep | undefined {
-    if (
-      now < this.until ||
-      !this.plans.length ||
-      v.self.inWater ||
-      v.self.onFire ||
-      v.self.inLava ||
-      v.self.suffocating ||
-      v.perception.nearbyHostiles?.entities.some(
-        (e) => e.distance < 10 && e.health !== 0,
-      )
-    )
-      return;
+    if (now < this.until || !this.plans.length || danger(v)) return;
     const c = w.context();
     for (const plan of this.plans) {
       const { work, stand, dimension } = plan;
       if (c.dimension !== dimension || now - plan.last > 30 * 60 * 1000)
         continue;
       const d = distance(c.position, center(stand));
-      if (d > 60) continue;
+      if (d > 60 || (goal && !onWay(c.position, plan, goal))) continue;
       const expected = w.block(work.at);
       if (!expected) continue;
       const road = { ...plan, expected };
@@ -153,49 +220,134 @@ export class Roadwork {
           w,
           s.zones.filter((z) => z.dimension === dimension),
         );
-        if (table) {
-          if (
-            table.op?.kind === "move_to" &&
-            distance(table.op.position, c.position) < 7
-          )
-            return {
-              road,
-              phase: "往来する坂の階段を作るため作業台へ",
-              op: table.op,
-            };
-          continue;
-        }
+        if (table || goal) continue;
         return {
           road,
           phase: "往来する坂の階段を加工",
           op: { kind: "craft", item: stair, count: r.count },
         };
       }
-      if (d > 14 || (work.kind === "fill" && (free.dirt ?? 0) < 2)) continue;
+      if (
+        Math.hypot(c.position.x - stand.x - 0.5, c.position.z - stand.z - 0.5) >
+          14 ||
+        d > 20 ||
+        (work.kind === "fill" && (free.dirt ?? 0) < 2)
+      )
+        continue;
       if (!aligned(work, c.position, stand)) {
         const step = move(stand, "頻用する段差の手前へ", 0.4);
         if (step.op) return { road, phase: step.phase, op: step.op };
         continue;
       }
-      const op: PlayerOperation =
-        work.kind === "cut" || work.kind === "crest"
-          ? { kind: "dig", position: work.at }
-          : {
-              kind: "place",
-              position: work.at,
-              item: work.kind === "fill" ? "dirt" : stair,
-              face: "up",
-            };
-      return {
-        op,
-        road,
-        expectedBlock: expected,
-        phase:
-          work.kind === "crest"
-            ? "坂の上端に階段をはめる"
-            : "反復通路の段差を整える",
-      };
+      return this.build(road);
     }
+  }
+  private build(road: Plan): RoadStep {
+    const { work, expected } = road;
+    const op: PlayerOperation =
+      work.kind === "cut" || work.kind === "crest"
+        ? { kind: "dig", position: work.at }
+        : {
+            kind: "place",
+            position: work.at,
+            item: work.kind === "fill" ? "dirt" : stair,
+            face: "up",
+          };
+    return {
+      op,
+      road,
+      expectedBlock: expected,
+      phase:
+        work.kind === "crest"
+          ? "坂の上端に階段をはめる"
+          : "反復通路の段差を整える",
+    };
+  }
+  trip(
+    s: RoomState,
+    w: World,
+    v: View,
+    free: Stock,
+    now: number,
+    goal: Journey,
+    needed: RoadTrip["needed"],
+  ): RoadTrip | undefined {
+    const step = this.next(s, w, v, free, now, goal);
+    if (
+      !step ||
+      !allowed(step.op, s, step.road.dimension) ||
+      !needed(v) ||
+      w.safeApproach?.(goal.position, "supply") === false
+    )
+      return;
+    return {
+      step,
+      goal: { ...goal, position: { ...goal.position } },
+      until: now + 30000,
+      needed,
+      report: {
+        destination: { ...goal.position },
+        range: goal.range,
+        site: step.road.work.at,
+        built: false,
+        result: "interrupted",
+      },
+    };
+  }
+  async interrupt(
+    trip: RoadTrip,
+    goal: Journey,
+    s: RoomState,
+    w: World,
+    stock: () => Stock,
+    execute: Execute,
+    current: () => boolean,
+  ) {
+    const { step, report } = trip;
+    const dimension = step.road.dimension;
+    let latest: View | null | undefined;
+    const validTrip = () => {
+      if (!current() || s.mode !== "auto") return false;
+      const c = w.context();
+      if (Date.now() > trip.until) {
+        report.result = "expired";
+        return false;
+      }
+      if (
+        c.food < 10 ||
+        c.health < 14 ||
+        (latest && danger(latest)) ||
+        w.roadSite?.(step.road.work.at).busy ||
+        w.safeApproach?.(goal.position, "supply") === false
+      ) {
+        report.result = "danger";
+        return false;
+      }
+      if (
+        c.dimension !== dimension ||
+        latest === null ||
+        (latest && latest.dimension !== dimension) ||
+        !allowed(goal, s, dimension) ||
+        goal.range !== trip.goal.range ||
+        distance(goal.position, trip.goal.position) !== 0 ||
+        (latest && !trip.needed(latest))
+      ) {
+        report.result = "changed";
+        return false;
+      }
+      return true;
+    };
+    const observe: Execute = async (...args) => {
+      latest = await execute(...args);
+      return latest;
+    };
+    if (Date.now() < this.until || !validTrip()) return false;
+    report.built = await this.run(step, s, w, stock, observe, validTrip, true);
+    // A failed edit may have left a different foothold. Let ordinary
+    // selection inspect it again. Never charge a failed trip to the goal.
+    if (!report.built || !validTrip()) return false;
+    report.result = "resuming";
+    return true;
   }
   async run(
     a: RoadStep,
@@ -204,7 +356,8 @@ export class Roadwork {
     stock: () => Stock,
     execute: Execute,
     current: () => boolean,
-  ) {
+    buildOnArrival = false,
+  ): Promise<boolean> {
     const { road, op } = a;
     const { dimension, work, stand } = road;
     const guard = (cut = false) => {
@@ -232,13 +385,41 @@ export class Roadwork {
     this.until = Date.now() + 90000;
     if (!guard()) return false;
     const before = w.context().stock;
-    const view = await execute(op, a.phase, a.expectedBlock, () => guard());
+    if (op.kind === "dig" && work.kind === "crest" && work.landing) {
+      const landing = work.landing;
+      const clear = { kind: "dig", position: landing } as const;
+      const sideReady = () =>
+        guard() &&
+        allowed(clear, s, dimension) &&
+        w.roadSite?.(landing).busy === false;
+      if (w.block(landing) === "grass_block") {
+        const check = () => sideReady() && w.block(landing) === "grass_block";
+        if (
+          !check() ||
+          !(await execute(clear, "階段の横に退路を確保", "grass_block", check))
+        )
+          return false;
+      }
+      if (!sideReady() || w.block(landing) !== "air") return false;
+    }
+    const check = () =>
+      guard() &&
+      (work.kind !== "crest" ||
+        !work.landing ||
+        (w.block(work.landing) === "air" &&
+          w.roadSite?.(work.landing).busy === false));
+    if (!check()) return false;
+    const view = await execute(op, a.phase, a.expectedBlock, check);
     if (!view || !current() || view.dimension !== dimension) return false;
     if (op.kind === "craft" || op.kind === "move_to") {
       const ok =
         op.kind === "craft"
           ? (w.context().stock[stair] ?? 0) > (before[stair] ?? 0)
           : distance(w.context().position, op.position) <= op.range + 0.1;
+      if (ok && buildOnArrival && op.kind === "move_to") {
+        if (!aligned(work, w.context().position, stand)) return false;
+        return this.run(this.build(road), s, w, stock, execute, current);
+      }
       if (ok) this.until = 0;
       return ok;
     }
@@ -272,19 +453,6 @@ export class Roadwork {
     }
     if (!("up" in work)) return true;
     const { at, up } = work;
-    const facing =
-      up.x > at.x
-        ? "east"
-        : up.x < at.x
-          ? "west"
-          : up.z > at.z
-            ? "south"
-            : "north";
-    const state = w.roadSite?.(at);
-    return (
-      state?.facing === facing &&
-      state.half === "bottom" &&
-      state.shape === "straight"
-    );
+    return straightStair(at, up, w.roadSite?.(at));
   }
 }

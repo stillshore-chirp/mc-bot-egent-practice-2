@@ -260,6 +260,7 @@ export class ControlRoom {
             (z) => z.dimension === dimension,
           );
           const reviews = this.store.traffic.review(dimension, {
+            stair: (p) => this.world.roadSite?.(p),
             block: (p) => this.world.block(p),
             forbidden: (p) => offLimits(p, zones),
             reserved: (p) =>
@@ -374,7 +375,11 @@ export class ControlRoom {
                     : op?.kind === "collect_item"
                       ? address("pickup", c.position)
                       : "";
-        const id = operations.at(-1)?.id;
+        const road = action.maintenance?.report;
+        const id =
+          !road || road.result === "arrived" || road.result === "missed"
+            ? operations.at(-1)?.id
+            : undefined;
         const transition = id
           ? record(
               e,
@@ -390,6 +395,7 @@ export class ControlRoom {
           : undefined;
         if (choice.id !== undefined)
           this.store.life.finish(choice.id, {
+            ...(road ? { road } : {}),
             ended: now,
             ...(transition ? { transition } : {}),
             result: id ? e.result : "実行未確認",

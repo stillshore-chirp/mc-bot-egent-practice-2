@@ -193,7 +193,7 @@ it("bounds retained walks, reopens observations and ages old candidates out", ()
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const s = CompanionStore.open(path);
   try {
-    for (let i = 0; i < 200; i++)
+    for (let i = 0; i < 400; i++)
       expect(s.traffic.record(climb, 1000 + i)).toBe(true);
   } finally {
     s.close();
@@ -201,8 +201,8 @@ it("bounds retained walks, reopens observations and ages old candidates out", ()
   const restored = CompanionStore.open(path);
   try {
     const snap = restored.traffic.read(dim, 1500);
-    expect(snap.legs).toBe(192);
-    expect(snap.candidates[0]?.forward).toBe(192);
+    expect(snap.legs).toBe(384);
+    expect(snap.candidates[0]?.forward).toBe(384);
     expect(restored.traffic.read(dim, 1500 + 4 * 3600000).candidates).toEqual(
       [],
     );

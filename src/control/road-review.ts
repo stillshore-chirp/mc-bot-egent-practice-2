@@ -6,9 +6,13 @@ export interface RoadMap {
   block: (p: Point) => string | null;
   forbidden: (p: Point) => boolean;
   reserved: (p: Point) => boolean;
+  stair?: (
+    p: Point,
+  ) => { facing: unknown; half: unknown; shape: unknown } | undefined;
 }
 export type Work =
-  | { kind: "stairs" | "crest"; at: Point; up: Point }
+  | { kind: "stairs"; at: Point; up: Point }
+  | { kind: "crest"; at: Point; up: Point; landing?: Point }
   | { kind: "fill"; at: Point }
   | { kind: "cut"; at: Point };
 
@@ -121,7 +125,27 @@ function search(
   return null;
 }
 
-// Only evaluate reversible, one-cell changes. No edit is sent to the
+export function straightStair(
+  at: Point,
+  up: Point,
+  state: ReturnType<NonNullable<RoadMap["stair"]>>,
+) {
+  const facing =
+    up.x > at.x
+      ? "east"
+      : up.x < at.x
+        ? "west"
+        : up.z > at.z
+          ? "south"
+          : "north";
+  return (
+    state?.facing === facing &&
+    state.half === "bottom" &&
+    state.shape === "straight"
+  );
+}
+
+// Only evaluate local changes with a supported exit. No edit is sent to the
 // survey. Recheck the entire site and the live player before construction.
 export function feasible(work: Work, map: RoadMap) {
   const p = work.at;
@@ -129,7 +153,15 @@ export function feasible(work: Work, map: RoadMap) {
     map.forbidden(q) || map.reserved(q) ? "" : (map.block(q) ?? "");
   for (const [x, z] of [[0, 0], ...around] as const) {
     for (let y = -1; y <= 2; y++) {
-      const name = read(offset(p, x, y, z));
+      const q = offset(p, x, y, z);
+      const name = read(q);
+      if (
+        work.kind === "crest" &&
+        work.landing &&
+        name === "cobblestone_stairs" &&
+        key(q) === key(offset(work.up))
+      )
+        continue;
       if (!name || (!natural.test(name) && !clear(name))) return false;
     }
   }
@@ -146,11 +178,40 @@ export function feasible(work: Work, map: RoadMap) {
       sides.every(([x, z]) => !read(offset(p, x, 0, z)).endsWith("torch"))
     );
   if (work.kind === "crest") {
-    // Recess a stair into the very last turf block. If work stops
-    // after the cut, the new landing still has a full supporting block
-    // and the last jump just moves one cell forward.
+    // At a plain crest the last jump moves one cell forward. Below an
+    // existing stair the lip would be 1.5 high. In that case open a
+    // supported side landing *first*, with a full step back to the path.
     const h = work.up,
       front = offset(p, p.x - h.x, 0, p.z - h.z);
+    const side = work.landing;
+    if (side) {
+      const above = offset(h),
+        exit = offset(side, h.x - p.x, 0, h.z - p.z);
+      const surface = read(side);
+      if (
+        side.y !== p.y + 1 ||
+        horizontal(side, p) !== 1 ||
+        horizontal(exit, h) !== 1 ||
+        (side.x - p.x) * (h.x - p.x) + (side.z - p.z) * (h.z - p.z) !== 0 ||
+        read(above) !== "cobblestone_stairs" ||
+        !straightStair(p, h, map.stair?.(above)) ||
+        !natural.test(read(below(side))) ||
+        !(isAir(surface) || surface === "grass_block") ||
+        !natural.test(read(exit)) ||
+        !isAir(read(offset(side))) ||
+        !isAir(read(offset(side, 0, 2))) ||
+        !clear(read(offset(exit))) ||
+        !clear(read(offset(exit, 0, 2))) ||
+        !clear(read(offset(h, 0, 3))) ||
+        !clear(read(offset(p, 0, 3))) ||
+        sides.some(([x, z]) => {
+          const q = offset(side, x, 0, z),
+            name = read(q);
+          return !natural.test(name) && !isAir(name);
+        })
+      )
+        return false;
+    }
     return (
       horizontal(p, h) === 1 &&
       p.y === h.y &&
@@ -161,7 +222,7 @@ export function feasible(work: Work, map: RoadMap) {
       clear(read(offset(front, 0, 2))) &&
       isAir(read(offset(p))) &&
       natural.test(read(h)) &&
-      clear(read(offset(h))) &&
+      (side !== undefined || clear(read(offset(h)))) &&
       clear(read(offset(h, 0, 2))) &&
       sides.every(([x, z]) => !read(offset(p, x, 0, z)).endsWith("torch"))
     );
@@ -188,10 +249,20 @@ function alternatives(a: Point, b: Point, read: (p: Point) => string): Work[] {
     const low = a.y < b.y ? a : b,
       high = a.y < b.y ? b : a;
     const at = below(high);
-    return [
-      { kind: "stairs", at: low, up: high },
-      { kind: "crest", at, up: offset(at, at.x - low.x, 0, at.z - low.z) },
-    ];
+    const dx = at.x - low.x,
+      dz = at.z - low.z;
+    const up = offset(at, dx, 0, dz);
+    const works: Work[] = [{ kind: "stairs", at: low, up: high }];
+    if (read(offset(up)) === "cobblestone_stairs") {
+      for (const sign of [-1, 1])
+        works.push({
+          kind: "crest",
+          at,
+          up,
+          landing: offset(at, dz * sign, 1, -dx * sign),
+        });
+    } else works.push({ kind: "crest", at, up });
+    return works;
   }
   if (a.y !== b.y) return [];
   // Test a single notch or a single dip along the chord. The actual route
@@ -313,7 +384,7 @@ export function compareRoad(c: Crossing, map: RoadMap, budget = 320) {
       // Local action and material time allowance, not an observed duration.
       const costMs =
         work.kind === "crest"
-          ? 1450
+          ? 1450 + (work.landing && !isAir(read(work.landing)) ? 900 : 0)
           : stairs
             ? 850
             : work.kind === "cut"

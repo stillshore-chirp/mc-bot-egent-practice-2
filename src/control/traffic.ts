@@ -9,7 +9,9 @@ import {
 import type { Point } from "../minecraft/survey.js";
 
 const lifetime = 4 * 60 * 60 * 1000;
-const legs = 192;
+// Frequent short advances in a gallery otherwise evict the return trips
+// within half an hour. Keep the same time bound and review cadence.
+const legs = 384;
 const coordinate = z.number().int().min(-30000000).max(30000000);
 const saved = z
   .array(

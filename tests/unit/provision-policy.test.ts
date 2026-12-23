@@ -110,7 +110,14 @@ it("keeps candidate selection independent of dispatch and result recording", () 
       file.endsWith("/provision.ts")
         ? ["run.execute", "run.recordResult", "run.run", "run.run"]
         : file.endsWith("/roadwork.ts")
-          ? ["run.execute", "run.execute"]
+          ? [
+              "interrupt.execute",
+              "interrupt.run",
+              "run.execute",
+              "run.execute",
+              "run.execute",
+              "run.run",
+            ]
           : [],
     );
   }
