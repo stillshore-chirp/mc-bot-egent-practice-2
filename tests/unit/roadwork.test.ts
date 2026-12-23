@@ -216,8 +216,8 @@ it("waits for the slot update after the block without placing twice", async () =
   expect(a.execute).toHaveBeenCalledTimes(2);
 });
 
-function journey() {
-  const a = fixture();
+function journey(extend = false) {
+  const a = fixture(extend);
   let needed = true,
     active = true;
   const goal = {
@@ -424,4 +424,32 @@ it("opens the escape before the lower tread, and checks neighbors and orientatio
   ).toBe(false);
   expect(c.execute).toHaveBeenCalledTimes(1);
   expect(c.map.top).toBe("grass_block");
+});
+
+it("approaches before clearing the escape and validates it before cutting the tread", async () => {
+  const a = journey(true);
+  a.c.position.x -= 3;
+  const t = await a.travel();
+  expect(t.moves).toEqual(["move_to", "dig", "dig", "place", "original"]);
+  expect(t.report).toMatchObject({ built: true, result: "arrived" });
+});
+it("recognizes a bent return only after repeated uphill passages between the same endpoints", () => {
+  const a = journey();
+  a.c.position = { x: -3.5, y: 67, z: -8.5 };
+  const witness = {
+    start: { x: -4, y: 67, z: -9 },
+    end: { x: 5, y: 71, z: 0 },
+  };
+  const other = { ...witness, end: { x: 5, y: 71, z: -8 } };
+  const review = a.inspect();
+  for (const journeys of [[], [witness], [witness, other], [other, other]]) {
+    a.roads.consider(a.c.dimension, [{ ...review, journeys }]);
+    expect(a.start()).toBeUndefined();
+  }
+  a.roads.consider(a.c.dimension, [
+    { ...review, journeys: [witness, witness] },
+  ]);
+  expect(a.start()?.step.op.kind).toBe("move_to");
+  a.c.position.z += 3;
+  expect(a.start()).toBeUndefined();
 });

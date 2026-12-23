@@ -245,3 +245,30 @@ it("does not bridge a missed tick, a different support or a different stair leve
     expect(end()?.steps.map((p) => p[3])).toEqual([0, 100, 0, 100]);
   }
 });
+
+it("associates an observed rise with the endpoints of its journey without joining across a gap", () => {
+  const t = store();
+  const steps: Footfall[] = [
+    [-4, 69, -3, 0],
+    [0, 70, 0, 0],
+    [1, 71, 0, 410],
+    [2, 71, 0, 210],
+  ];
+  for (let n = 0; n < 2; n++) t.record({ ...climb, steps, gaps: 1 });
+  t.record({
+    ...climb,
+    steps: [
+      [1, 71, 0, 0],
+      [0, 70, 0, 390],
+    ],
+  });
+  const c = t.read(dim).candidates;
+  expect(c).toHaveLength(1);
+  const ends = { start: { x: -4, y: 69, z: -3 }, end: { x: 2, y: 71, z: 0 } };
+  expect(c[0]).toMatchObject({
+    forward: 2,
+    reverse: 1,
+    ms: 1210,
+    journeys: [ends, ends],
+  });
+});

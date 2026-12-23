@@ -314,6 +314,7 @@ export function compareRoad(c: Crossing, map: RoadMap, budget = 320) {
     last,
     kind,
     direct: horizontal(from, to),
+    ...(c.journeys ? { journeys: c.journeys } : {}),
   };
   const unknown = new Set<string>();
   const cache = new Map<string, string>();

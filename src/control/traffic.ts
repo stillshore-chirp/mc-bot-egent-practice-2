@@ -41,6 +41,9 @@ export interface Crossing {
   last: number;
   // Latest measured walk, in its actual direction, not a hypothetical path.
   witness: Footfall[];
+  // Endpoints of successful operations containing this exact ascent.
+  // They do not supply elapsed time or fill gaps in the sampled route.
+  journeys?: { start: Point; end: Point }[];
 }
 
 // Group exact pairs of witnessed landings. A loop or repeated jitter in
@@ -101,6 +104,18 @@ function accumulate(
         last: 0,
         witness: steps.slice(i, k + 1),
       };
+      const first = steps[0],
+        last = steps.at(-1);
+      if (
+        step &&
+        climbs === 1 &&
+        first &&
+        last &&
+        steps.length < stepLimit &&
+        (group.journeys?.length ?? 0) < 8
+      ) {
+        (group.journeys ??= []).push({ start: point(first), end: point(last) });
+      }
       if (forward) group.forward++;
       else group.reverse++;
       group.ms += ms;

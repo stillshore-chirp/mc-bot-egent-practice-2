@@ -1794,7 +1794,8 @@ async function trafficTrial(
       "setblock 62 101 -18 grass_block",
       "setblock 62 102 -19 grass_block",
       "setblock 63 102 -18 cobblestone_stairs[facing=east,half=bottom]",
-      "tp " + bot + " 61.5 101 -17.5 -90 0",
+      "setblock 60 99 -18 stone",
+      "tp " + bot + " 60.5 100 -17.5 -90 0",
     ])
       await r.command(command);
     await delay(650);
@@ -1821,16 +1822,31 @@ async function trafficTrial(
     );
     const next = new Provisioner().roads;
     next.consider(w.context().dimension, [extension]);
-    const a = next.next(state, w, await body.observe(), stock(), Date.now());
+    const goal = {
+      kind: "move_to" as const,
+      position: { x: 64.5, y: 103, z: -17.5 },
+      range: 0.45,
+    };
+    const trip = next.trip(
+      state,
+      w,
+      await body.observe(),
+      stock(),
+      Date.now(),
+      goal,
+      () => true,
+    );
+    const work = trip?.step.road.work;
     if (
-      a?.op.kind !== "dig" ||
-      a.road.work.kind !== "crest" ||
-      !a.road.work.landing
+      trip?.step.op.kind !== "move_to" ||
+      work?.kind !== "crest" ||
+      !work.landing
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     let cuts = 0;
-    const finished = await next.run(
-      a,
+    const finished = await next.interrupt(
+      trip,
+      goal,
       state,
       w,
       stock,
@@ -1844,13 +1860,13 @@ async function trafficTrial(
     if (
       finished ||
       cuts !== 2 ||
-      w.block(a.road.work.landing) !== "air" ||
-      w.block(a.op.position) !== "air"
+      w.block(work.landing) !== "air" ||
+      w.block(work.at) !== "air"
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     for (const p of [
-      a.op.position,
-      a.road.work.landing,
+      work.at,
+      work.landing,
       { x: 63, y: 103, z: -19 },
       { x: 64, y: 103, z: -18 },
     ]) {
@@ -1870,6 +1886,7 @@ async function trafficTrial(
     store.close();
     await r.command("tp " + bot + " 30.5 83 -17.5");
     await r.command("fill 61 100 -20 65 102 -16 air");
+    await r.command("setblock 60 99 -18 air");
     await r.command("fill 31 83 -18 32 83 -18 air");
     await r.command("setblock 29 82 -18 stone");
     await r.command("setblock 29 83 -17 stone");

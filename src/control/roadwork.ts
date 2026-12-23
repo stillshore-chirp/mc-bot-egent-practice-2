@@ -108,6 +108,18 @@ function onWay(start: Point, plan: Plan, goal: Journey) {
       end.y < stand.y + 1)
   )
     return false;
+  // A bend in an underground passage can be far from the chord, even
+  // when this is exactly the staircase used to reach this destination.
+  if (
+    "up" in work &&
+    plan.journeys &&
+    plan.journeys.filter(
+      (j) =>
+        distance(j.start, cell(start)) <= 1 &&
+        distance(j.end, cell(end)) <= goal.range,
+    ).length >= 2
+  )
+    return true;
   // Charge lateral detours on the ground plane. The rise on a staircase
   // is already part of the trip, not an extra excursion from a 3-D chord.
   const horizontal = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -124,6 +136,7 @@ interface Plan {
   work: Work;
   stand: Point;
   expected: string;
+  journeys?: Comparison["journeys"];
   last: number;
 }
 export interface RoadStep extends Step {
@@ -180,6 +193,7 @@ export class Roadwork {
         work,
         stand,
         last: r.last,
+        ...(r.journeys ? { journeys: r.journeys } : {}),
         expected:
           work.kind === "cut" || work.kind === "crest" ? "grass_block" : "air",
       });
@@ -404,7 +418,8 @@ export class Roadwork {
     }
     const check = () =>
       guard() &&
-      (work.kind !== "crest" ||
+      (op.kind !== "dig" ||
+        work.kind !== "crest" ||
         !work.landing ||
         (w.block(work.landing) === "air" &&
           w.roadSite?.(work.landing).busy === false));
