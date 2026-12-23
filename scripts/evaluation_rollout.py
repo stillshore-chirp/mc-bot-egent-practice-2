@@ -175,6 +175,18 @@ class Reading:
     memories: frozenset
     boot: int
     at: int
+    ended: int | None = None
+
+
+def latest_decision(db):
+    # Selection is persisted before the body publishes activeOperation.
+    # Treat that whole interval, including multi-step actions, as busy.
+    return db.execute(
+        "SELECT boot, at, report IS NULL "
+        "AND json_extract(payload,'$.stage')='selection' "
+        "AND json_extract(payload,'$.op') IS NOT NULL, json_extract(report,'$.ended') "
+        "FROM life_decisions ORDER BY seq DESC LIMIT 1"
+    ).fetchone()
 
 
 def read(path, *, identities=True):
@@ -191,8 +203,8 @@ def read(path, *, identities=True):
             "AND json_extract(value,'$.status') IN ('queued','working','waiting')"))
         memories = (frozenset(row[0] for row in db.execute("SELECT memory_id FROM companion_memories"))
                     if identities else frozenset())
-        boot, at = db.execute("SELECT boot,at FROM life_decisions ORDER BY seq DESC LIMIT 1").fetchone()
-        return Reading(generation, busy == "object", jobs, memories, boot, at)
+        boot, at, pending, ended = latest_decision(db)
+        return Reading(generation, busy == "object" or bool(pending), jobs, memories, boot, at, ended)
 
 
 def backup(path, out):
@@ -272,7 +284,7 @@ def idle_window(path, generation, confirm, seconds=90):
                 ).fetchone()
                 check(stopped == 0 and kind in ("null", "object"), "stopped")
                 check(epoch == generation, "stop_changed")
-                if kind == "null":
+                if kind == "null" and not latest_decision(db)[2]:
                     value = confirm()
                     if value and time.monotonic() < end:
                         return value
@@ -280,8 +292,18 @@ def idle_window(path, generation, confirm, seconds=90):
                     refresh = time.monotonic() + retry
                     retry = min(8, retry*2)
             time.sleep(min(pause, max(0, end-time.monotonic())))
-            pause = min(0.1, pause*2)
+            pause = min(0.05, pause*2)
     raise Hold("timeout")
+
+
+def near_wake(ended):
+    # Provisioner schedules the next wake after 240 ms. Planning can
+    # already be running before its selection hits SQLite. Use only the
+    # early part of this gap, or a settled idle state after the wake.
+    if ended is None:
+        return False
+    elapsed = time.time()*1000 - ended
+    return elapsed < 0 or 200 <= elapsed < 1000
 
 
 class Normal:
@@ -339,12 +361,13 @@ class Normal:
     def verify_old(self):
         # The connection and local identity checks are read-only and can
         # overlap. Require both, then read the latest operation before stop.
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             status = pool.submit(dashboard, self.old, self.game, self.port)
-            current = self.guard()
+            guarding = pool.submit(self.guard)
             check(owners(self.db) == {self.old.pid} and
                   identify(self.old.pid, self.root, self.node) == self.old, "process_changed")
             check(executable(self.old.entry.parent) == self.previous, "build_changed")
+            current = guarding.result()
             busy = status.result()
         same_state(self.before, current)
         check(current.boot == self.before.boot and 0 <= time.time()-current.at/1000 <= 120,
@@ -385,7 +408,7 @@ class Normal:
         check(latest.generation == checked.generation, "stop_changed")
         check(latest.boot == checked.boot, "process_changed")
         same_state(checked, latest)
-        return None if latest.busy else latest
+        return None if latest.busy or near_wake(latest.ended) else latest
 
     def stop(self):
         self.refresh_capacity = time.monotonic() + 8

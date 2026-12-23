@@ -95,7 +95,7 @@ def test_space_lost_while_waiting_never_sends_signal(tmp_path, monkeypatch, when
     bot.check_capacity(False)
 
     bot.db = tmp_path / "state.sqlite"
-    bot.before = SimpleNamespace(generation=1, boot=1, memories=set(), jobs=set(), busy=False)
+    bot.before = SimpleNamespace(generation=1, boot=1, memories=set(), jobs=set(), busy=False, ended=None)
     bot.read = Mock(return_value=bot.before)
 
     def after_wait(path, generation, confirm):
