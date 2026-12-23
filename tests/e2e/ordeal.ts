@@ -1266,16 +1266,21 @@ async function coverTrial(
     ])
       await r.command(cmd);
     await delay(850);
+    const sky = w.context();
+    if (sky.tick >= 10500 || sky.rain || w.thunderstorm())
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     const before = check();
     if (!before.safe || before.reasons[0] !== "covered")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     await r.command("fill -10 110 -2 -1 110 2 air");
     await delay(500);
+    checkpoint("cover-open");
     const gap = check();
     if (gap.safe || gap.reasons[0] !== "unshielded")
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     await r.command("fill -10 110 -2 -1 110 2 stone");
     await delay(500);
+    checkpoint("cover-restored");
     const after = check();
     if (!after.safe || after.reasons[0] !== "covered")
       throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -1457,7 +1462,8 @@ async function rockTrial(
   bot: string,
 ) {
   await galleryTrial(client, body, r, bot);
-  await longStairTrial(client, body, r, bot);
+  // Keep the daylight controls independent of night spawns. The long
+  // descent has its own starting equipment and a separate survey history.
   await coverTrial(client, body, r, bot);
   const w = client.survey;
   try {
@@ -1707,7 +1713,6 @@ async function rockTrial(
       !trip.localWork(Date.now(), c.dimension)
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    return true;
   } finally {
     await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
     await r.command("clear " + bot);
@@ -1719,6 +1724,8 @@ async function rockTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await delay(500);
   }
+  await longStairTrial(client, body, r, bot);
+  return true;
 }
 
 // Two remembered repairs, one directly under an intact walking surface.
