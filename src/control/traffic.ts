@@ -36,6 +36,8 @@ export interface Crossing {
   climbs: number;
   excessMs: number;
   last: number;
+  // Latest measured walk, in its actual direction, not a hypothetical path.
+  witness: Footfall[];
 }
 
 // Group exact pairs of witnessed landings. A loop or repeated jitter in
@@ -94,6 +96,7 @@ function accumulate(
         climbs: 0,
         excessMs: 0,
         last: 0,
+        witness: steps.slice(i, k + 1),
       };
       if (forward) group.forward++;
       else group.reverse++;
@@ -155,9 +158,37 @@ export class Traffic {
         invalid++;
       }
     }
-    const candidates = [...groups.values()]
+    const ranked = [...groups.values()]
       .filter((s) => s.forward + s.reverse >= 2 && s.excessMs > 0)
       .sort((a, b) => b.excessMs - a.excessMs || b.last - a.last);
-    return { legs: rows.length, samples, gaps, invalid, candidates };
+    // Shifted windows on the same bend can crowd out every other road.
+    // Keep the highest burden first. Never add the hidden counts to it.
+    const covered = new Set<string>();
+    const candidates = ranked.filter((candidate) => {
+      if (candidate.kind === "step") return true;
+      const edges: string[] = [];
+      let prior: string | undefined;
+      for (const cell of candidate.witness) {
+        const next = tile(cell);
+        if (prior)
+          edges.push(prior < next ? prior + "/" + next : next + "/" + prior);
+        prior = next;
+      }
+      if (
+        edges.filter((edge) => covered.has(edge)).length * 3 >=
+        edges.length * 2
+      )
+        return false;
+      for (const edge of edges) covered.add(edge);
+      return true;
+    });
+    return {
+      legs: rows.length,
+      samples,
+      gaps,
+      invalid,
+      overlap: ranked.length - candidates.length,
+      candidates,
+    };
   }
 }

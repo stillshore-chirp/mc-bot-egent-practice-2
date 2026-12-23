@@ -162,7 +162,10 @@ it("ranks a repeated detour by elapsed overhead without attributing it to an unv
       .reverse()
       .map(([x, y, z], i) => [x, y, z, i ? 250 : 0]),
   });
-  const ranked = t.read(dim).candidates;
+  const report = t.read(dim);
+  expect(report.overlap).toBeGreaterThan(0);
+  const ranked = report.candidates;
+  expect(ranked.filter((r) => r.kind === "detour")).toHaveLength(1);
   expect(ranked[0]).toMatchObject({
     kind: "detour",
     ms: 3020,
