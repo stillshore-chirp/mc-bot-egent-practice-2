@@ -78,15 +78,70 @@ def test_concurrent_rollout_holds(tmp_path):
             pass
 
 
-def test_refuse_busy_without_signal(monkeypatch):
+def set_operation(database, *, busy=False, stopped=False, generation=1):
+    with sqlite3.connect(database) as db:
+        state = dict(stopped=stopped, stopGeneration=generation,
+                     activeOperation={"active": True} if busy else None)
+        db.execute("UPDATE companion_runtime_state SET payload_json=?", (json.dumps(state),))
+
+
+def test_refuse_busy_without_signal(database, monkeypatch):
     bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.before = rollout.read(database)
+    bot.target = "candidate"
     bot.check_capacity = Mock()
-    bot.verify_old = lambda: None
+    bot.verify_old = Mock(return_value=None)
     send = Mock()
     monkeypatch.setattr(rollout.os, "kill", send)
-    with pytest.raises(rollout.Hold, match="busy"):
+    monkeypatch.setattr(rollout, "command", lambda *args: b"candidate")
+    monkeypatch.setattr(rollout.time, "monotonic", iter(range(0, 500, 10)).__next__)
+    monkeypatch.setattr(rollout.time, "sleep", lambda delay: None)
+    with pytest.raises(rollout.Hold, match="timeout"):
         bot.stop()
+    assert bot.verify_old.called
     send.assert_not_called()
+
+
+def test_brief_gap_reopens_without_rebuilding(database, monkeypatch):
+    set_operation(database, busy=True)
+    bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.before = rollout.read(database)
+    bot.refresh_capacity = 0
+    bot.check_capacity = Mock()
+    bot.target = "candidate"
+    bot.identity = database.stat()
+    monkeypatch.setattr(rollout, "command", lambda *args: b"candidate")
+    def verify():
+        state = rollout.read(database)
+        if bot.verify_old.call_count == 1:
+            set_operation(database, busy=True)
+        return state
+    bot.verify_old = Mock(side_effect=verify)
+    monkeypatch.setattr(rollout.time, "sleep", lambda delay: set_operation(database))
+    after = rollout.idle_window(database, 1, bot.shutdown_candidate, 1)
+    assert not after.busy and bot.verify_old.call_count == 2
+    bot.check_capacity.assert_called_once()
+
+
+@pytest.mark.parametrize("change,reason", [
+    (dict(stopped=True), "stopped"), (dict(generation=2), "stop_changed"),
+])
+def test_stop_while_waiting_never_reaches_shutdown(database, monkeypatch, change, reason):
+    set_operation(database, busy=True)
+    check = Mock()
+    monkeypatch.setattr(rollout.time, "sleep", lambda delay: set_operation(database, **change))
+    with pytest.raises(rollout.Hold, match=reason):
+        rollout.idle_window(database, 1, check, 1)
+    check.assert_not_called()
+
+
+def test_competing_process_aborts_the_idle_wait(database):
+    check = Mock(side_effect=rollout.Hold("process_changed"))
+    with pytest.raises(rollout.Hold, match="process_changed"):
+        rollout.idle_window(database, 1, check, 1)
+    check.assert_called_once()
 
 
 @pytest.mark.parametrize("reason", ["another_process", "stopped", "stop_changed", "timeout"])

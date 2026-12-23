@@ -94,10 +94,20 @@ def test_space_lost_while_waiting_never_sends_signal(tmp_path, monkeypatch, when
     space(monkeypatch, 40*capacity.GB)
     bot.check_capacity(False)
 
+    bot.db = tmp_path / "state.sqlite"
+    bot.before = SimpleNamespace(generation=1, boot=1, memories=set(), jobs=set(), busy=False)
+    bot.read = Mock(return_value=bot.before)
+
+    def after_wait(path, generation, confirm):
+        bot.refresh_capacity = 0
+        return confirm()
+
+    monkeypatch.setattr(rollout, "idle_window", after_wait)
+
     def check_old():
         if when == "last_check":
             space(monkeypatch, capacity.MIN_FREE-1)
-        return True
+        return bot.before
 
     if when == "wait":
         space(monkeypatch, capacity.MIN_FREE-1)
