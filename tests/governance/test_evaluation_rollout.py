@@ -106,6 +106,15 @@ def test_selected_move_before_dispatch_is_not_an_idle_window(database, monkeypat
     assert not rollout.read(database).busy
 
 
+def test_near_wake_avoids_planning_before_selection(monkeypatch):
+    monkeypatch.setattr(rollout.time, "time", lambda: 2)
+    assert not rollout.near_wake(None)
+    assert not rollout.near_wake(1850)
+    assert rollout.near_wake(1800)
+    assert rollout.near_wake(1750)
+    assert not rollout.near_wake(950)
+
+
 def test_refuse_busy_without_signal(database, monkeypatch):
     bot = object.__new__(rollout.Normal)
     bot.db = database
