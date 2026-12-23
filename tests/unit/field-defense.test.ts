@@ -492,7 +492,7 @@ describe("defense decisions during ordinary fieldwork", () => {
     ).toBe(true);
   });
   it.each([null, "lava", "air", "magma_block"])(
-    "will not cross missing or dangerous floor (%s)",
+    "prefers ordinary footing over missing or dangerous floor (%s)",
     (bad) => {
       const mob = enemy("creeper", 4);
       const edge: Worksite = {
@@ -508,6 +508,14 @@ describe("defense decisions during ordinary fieldwork", () => {
       ).toBeUndefined();
     },
   );
+  it("uses a magma floor when it is the only supported exit", () => {
+    const mob = enemy("creeper", 4);
+    const edge: Worksite = {
+      ...floor,
+      cell: (p) => (p.y === 69 ? "magma_block" : floor.cell(p)),
+    };
+    expect(retreat(view([mob]), edge, [mob])?.kind).toBe("move_to");
+  });
   it("does not resume into a group when only one pursuer crosses the initial threshold", () => {
     const d = new FieldDefense();
     for (const distance of [6, 8]) {
@@ -601,7 +609,7 @@ describe("shoreline during combat", () => {
         position: { x: 3.5, y: 71, z: 0.5 },
       });
   });
-  it("leaves low oxygen recovery in charge and rejects blind or blocked crossings", () => {
+  it("keeps a reachable bank at low or unknown oxygen and rejects blocked crossings", () => {
     const eyes = (eyeHeight: number) => ({
       ...wet,
       self: { ...wet.self, eyeHeight, oxygen: null },
@@ -609,7 +617,7 @@ describe("shoreline during combat", () => {
     expect(bankExit(eyes(1.62), pond, hazards, open, [])).toMatchObject({
       kind: "move_to",
     });
-    expect(bankExit(eyes(0.4), pond, hazards, open, [])).toBeUndefined();
+    expect(bankExit(eyes(0.4), pond, hazards, open, [])?.kind).toBe("move_to");
     for (const oxygen of [null, 0, 5])
       expect(
         bankExit(
@@ -619,7 +627,7 @@ describe("shoreline during combat", () => {
           open,
           [],
         ),
-      ).toBeUndefined();
+      ).toMatchObject({ kind: "move_to" });
     for (const ceiling of [null, "lava", "stone"]) {
       const blocked = {
         ...pond,
@@ -1022,7 +1030,7 @@ describe("melee far from a bank", () => {
       (p) => mode !== "denied" || p.z !== -2,
       mode === "turned" ? [{ x: 0.5, z: -4.5 }] : [],
     );
-    if (mode !== "swim") {
+    if (mode !== "swim" && mode !== "oxygen") {
       expect(exit).toBeUndefined();
       return;
     }
@@ -1062,7 +1070,7 @@ it.each(["shelf", "gap", "head", "no bank", "unsafe", "avoid", "air"])(
       (p) => mode !== "unsafe" || p.z !== -9,
       mode === "avoid" ? [{ x: 0.5, z: -5.5 }] : [],
     );
-    if (mode === "shelf")
+    if (mode === "shelf" || mode === "air")
       expect(step).toMatchObject({
         kind: "move_to",
         position: { x: 0.5, y: 70, z: -5.5 },

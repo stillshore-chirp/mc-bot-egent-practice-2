@@ -706,7 +706,7 @@ describe("CompanionRuntime", () => {
   });
 
   it.each(["skeleton", "pillager", "witch", "zombie"])(
-    "holds routine food while exposed to %s, then eats with a fresh clear observation",
+    "eats even while exposed to %s when defense has no action",
     async (name) => {
       vi.useFakeTimers();
       const { store } = freshStore();
@@ -727,7 +727,7 @@ describe("CompanionRuntime", () => {
       const runtime = createRuntime(store, body, agent);
       await runtime.start();
       await vi.advanceTimersByTimeAsync(5100);
-      expect(body.executed.map((a) => a.kind)).not.toContain("consume");
+      expect(body.executed.map((a) => a.kind)).toContain("consume");
       body.observation = makeObservation(hungry);
       await vi.advanceTimersByTimeAsync(5100);
       expect(body.executed.map((a) => a.kind)).toContain("consume");
@@ -777,7 +777,7 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(0);
   });
 
-  it("rechecks danger promptly when a shooter appears during food pickup", async () => {
+  it("reassesses and resumes eating when a shooter appears during food pickup", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -821,7 +821,7 @@ describe("CompanionRuntime", () => {
     observation.mockClear();
     await vi.advanceTimersByTimeAsync(350);
     expect(observation).toHaveBeenCalled();
-    expect(body.executed.map((o) => o.kind)).not.toContain("consume");
+    expect(body.executed.map((o) => o.kind)).toContain("consume");
     await runtime.shutdown();
   });
 
@@ -988,7 +988,7 @@ describe("CompanionRuntime", () => {
   });
 
   it.each(["water", "low oxygen", "above threshold"] as const)(
-    "does not use held rotten flesh with %s",
+    "uses hunger to decide on held rotten flesh with %s",
     async (condition) => {
       const { store } = freshStore();
       const body = new FakeBody(store);
@@ -1014,7 +1014,9 @@ describe("CompanionRuntime", () => {
       await runtime.start();
       await eventually(() => agent.inputs.length === 1);
 
-      expect(body.executed).toEqual([]);
+      expect(body.executed.map((op) => op.kind)).toEqual(
+        condition === "above threshold" ? [] : ["consume"],
+      );
       await runtime.stop("Builder");
     },
   );
@@ -1721,7 +1723,7 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(1);
   });
 
-  it("retries an interrupted meal after damage once the shooter is hidden", async () => {
+  it("retries an interrupted meal after damage even with the shooter still visible", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -1763,8 +1765,8 @@ describe("CompanionRuntime", () => {
       confidence: "unknown",
     });
     await vi.advanceTimersByTimeAsync(5300);
-    expect(attempts).toBe(1);
-    body.observation = makeObservation({ ...supplies, health: 10 });
+    expect(attempts).toBe(2);
+    expect(body.observation.self.food).toBe(20);
     await vi.advanceTimersByTimeAsync(11000);
     expect(attempts).toBe(2);
     expect(body.observation.self.food).toBe(20);
@@ -2981,12 +2983,12 @@ describe("CompanionRuntime", () => {
     await a.start();
     await eventuallyWithFakeTimers(() => first.results.length > 0);
     await a.shutdown();
-    const check = async () => {
+    const check = async (alternative = true) => {
       const body = new FakeBody(store);
       body.observation = makeObservation({
         nearbyDroppedItems: makeNearbyDroppedItems([
           droppedItemEntity(91, 2),
-          droppedItemEntity(92, 22),
+          ...(alternative ? [droppedItemEntity(92, 22)] : []),
         ]),
       });
       const runtime = createRuntime(
@@ -3000,6 +3002,7 @@ describe("CompanionRuntime", () => {
       return body.executed[0];
     };
     expect(await check()).toEqual({ kind: "collect_item", entityId: 92 });
+    expect(await check(false)).toEqual({ kind: "collect_item", entityId: 91 });
     await vi.advanceTimersByTimeAsync(301000);
     expect(await check()).toEqual({ kind: "collect_item", entityId: 91 });
   });

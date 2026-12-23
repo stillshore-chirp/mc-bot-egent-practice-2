@@ -1,10 +1,4 @@
-import {
-  cell,
-  passageLegLength,
-  retrace,
-  segment,
-  type Branch,
-} from "./gallery.js";
+import { cell, retrace, segment, type Branch } from "./gallery.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
@@ -70,10 +64,6 @@ export class Prospect {
     if (
       !this.localWork(Date.now(), c.dimension) ||
       Date.now() < this.reconsiderAt ||
-      !w.safeApproach ||
-      c.health < 18 ||
-      c.food < 16 ||
-      w.thunderstorm?.() ||
       distance(home, c.position) > 40 ||
       Math.abs(c.position.y - home.y) > 6
     )
@@ -84,8 +74,7 @@ export class Prospect {
       seekIron &&
       (renew || recent.length >= 12) &&
       (memory?.until ?? 0) <= Date.now() &&
-      Date.now() >= this.nextDescent &&
-      w.blockLight
+      Date.now() >= this.nextDescent
     ) {
       // On open terrain the bounded flood can run out of cells before
       // reaching the stair. Use a confirmed deep visit to focus the scan,
@@ -194,12 +183,8 @@ export class Prospect {
     if (
       !this.localWork(Date.now(), c.dimension) ||
       this.inspections >= 5 ||
-      !w.safeApproach ||
       (!iron && !light) ||
-      distance(c.position, home) > 40 ||
-      c.food < 16 ||
-      c.health < 18 ||
-      w.thunderstorm?.()
+      distance(c.position, home) > 40
     )
       return;
     const options: { p: Point; score: number; phase: string }[] = [];
@@ -241,7 +226,6 @@ export class Prospect {
       (n) => n.endsWith("_stairs"),
     )();
     for (const { p, phase } of options.sort((a, b) => a.score - b.score)) {
-      if (!w.safeApproach(p, "supply")) continue;
       const step = { ...move(p, phase, 1.5), inspection: p };
       if (eligible(step)) return step;
     }
@@ -266,10 +250,7 @@ export class Prospect {
     experience?: Experience,
     service?: Point,
   ): Walk | undefined {
-    if (
-      !w.safeApproach ||
-      !["overworld", "minecraft:overworld"].includes(c.dimension)
-    ) {
+    if (!["overworld", "minecraft:overworld"].includes(c.dimension)) {
       checks?.reject("探索", "地上の経路確認が利用不可");
       return;
     }
@@ -299,30 +280,12 @@ export class Prospect {
       return;
     }
     const switchRoute =
-      seekIron &&
-      !!experience?.alarm &&
-      experience.until <= Date.now() &&
-      c.health >= 18 &&
-      c.food >= 16;
+      seekIron && !!experience?.alarm && experience.until <= Date.now();
     // Reuse the lit approach only to reach a different working face.
     const approachHistory = switchRoute ? this.attempts : recent;
     const spent = (q: Point) => deferred(experience, "surface", q);
-    const hold =
-      c.health < 14
-        ? "体力14未満"
-        : c.food < 10
-          ? "満腹度10未満"
-          : Date.now() < this.next
-            ? "探索の再開待ち"
-            : w.thunderstorm?.()
-              ? "雷雨"
-              : null;
-    if (hold) {
-      checks?.reject(
-        "探索",
-        hold,
-        hold === "探索の再開待ち" ? this.next : undefined,
-      );
+    if (Date.now() < this.next) {
+      checks?.reject("探索", "探索の再開待ち", this.next);
       return;
     }
     if (this.misses)
@@ -365,20 +328,18 @@ export class Prospect {
       if (deep && remaining > 32) {
         const via = climbBack(w, c.position, home, reject);
         if (via) {
-          checks?.add("探索", "照明と上りの足場を確認・地上へ戻る");
+          checks?.add("探索", "上りの足場を確認・地上へ戻る");
           return {
             ...plan(via, true),
             ...move(via, "資材探索の帰路・階段を上る", 1.5),
             via: true as const,
           };
         }
-        // A clear destination says nothing about the staircase leading
-        // to it. Recheck the blocked ascent on the next observation.
-        checks?.reject("探索", "帰路の中継地点なし");
-        return;
+        checks?.add("探索", "上りの中継地点は未確定・拠点への経路を直接探索");
+        return plan(home, true);
       }
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
-      checks?.reject("探索", "拠点までの直接移動は危険");
+      checks?.add("探索", "拠点までの直接移動に危険あり");
       if (!deep && experience?.alarm) {
         const leg = closerLeg(w, c.position, home, reject);
         if (leg)
@@ -388,7 +349,14 @@ export class Prospect {
             via: true as const,
           };
       }
+      if (!reject(home)) return plan(home, true);
     };
+    // On a surface trip, prefer a real meal stop when hunger builds up.
+    // If home is unavailable, keep looking for supplies in the field.
+    if (!deep && this.attempts.length && c.food < 14) {
+      const meal = back();
+      if (meal) return meal;
+    }
     // A restart drops the in-memory leg count. Recover a confirmed
     // underground stop only in the immediate vicinity of the last arrival.
     const last = recent.at(-1);
@@ -408,12 +376,7 @@ export class Prospect {
     // A surface detour plus two confirmed approaches can spend the three
     // ordinary legs before arrival. The remaining legs are for descent only.
     const onApproach = switchRoute && !!this.attempts.at(-1)?.stairSteps;
-    const follow =
-      (deep || onApproach) &&
-      seekIron &&
-      c.food >= 16 &&
-      c.health >= 18 &&
-      !this.misses;
+    const follow = (deep || onApproach) && seekIron && !this.misses;
     // Five short marked approaches may still fit a single horizontal
     // stop inside the original 5 x 30 planned edges. Never grant credit
     // for an unknown route, a failed walk or an unrelated surface trip.
@@ -457,7 +420,7 @@ export class Prospect {
               String(remaining) +
               " 歩以内で水平区間を調査",
           );
-        checks?.add("探索", "水平な既設照明と階段への復路を確認");
+        checks?.add("探索", "既設照明までの水平な通路を確認");
         return {
           ...plan(gallery, false),
           gallery: true,
@@ -465,7 +428,7 @@ export class Prospect {
         };
       }
     }
-    if (this.attempts.length < (follow ? 5 : 3) && c.food >= 14) {
+    if (this.attempts.length < (follow ? 5 : 3)) {
       // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
       // Finishing a repair can already put us on the first ring.
@@ -495,11 +458,8 @@ export class Prospect {
         depleted &&
         (recent.length >= 12 || switchRoute) &&
         (experience?.until ?? 0) <= Date.now() &&
-        c.food >= 16 &&
-        c.health >= 18 &&
         !this.misses &&
-        Date.now() >= this.nextDescent &&
-        w.blockLight
+        Date.now() >= this.nextDescent
       ) {
         const landing = markedDescent(
           w,
@@ -531,7 +491,7 @@ export class Prospect {
         this.nextDescent = Date.now() + 20000;
         checks?.reject(
           "探索",
-          "未訪問かつ照明のある安全な下り道なし",
+          "未訪問の目印に通じる下り道なし",
           this.nextDescent,
         );
       }
@@ -560,9 +520,8 @@ export class Prospect {
         recentSkipped++;
         return true;
       };
-      const onRisk = () => {
-        unsafeLegs++;
-      };
+      let alternate: Point | undefined;
+
       for (const radius of outward
         ? [32, 44, 20]
         : this.attempts.length === 1
@@ -577,32 +536,28 @@ export class Prospect {
           const x = Math.floor(home.x + Math.cos(angle) * radius),
             z = Math.floor(home.z + Math.sin(angle) * radius);
           attempts++;
-          const p = landing(
-            w,
-            c.position,
-            x,
-            z,
-            home.y,
-            visited,
-            reject,
-            "travel",
-            onRisk,
-          );
+          const p = landing(w, c.position, x, z, home.y, visited, reject);
           if (!p) continue;
           if (this.misses && !reachable(p)) {
             blockedGround++;
             continue;
           }
+          if (w.safeApproach?.(p, "travel") === false) {
+            unsafeLegs++;
+            alternate ??= p;
+            continue;
+          }
           return plan(p, false);
         }
       }
+
       checks?.add(
         "探索",
         "候補 " +
           String(attempts) +
           " / 再訪 " +
           String(recentSkipped) +
-          " / 接近不可 " +
+          " / 接近に危険 " +
           String(unsafeLegs) +
           " / 陸路なし " +
           String(blockedGround),
@@ -615,9 +570,7 @@ export class Prospect {
         unsafeLegs &&
         recentSkipped &&
         !this.attempts.length &&
-        distance(c.position, home) < 12 &&
-        c.food >= 16 &&
-        c.health >= 18
+        distance(c.position, home) < 12
       ) {
         const connected = surfaceRoutes(
           w,
@@ -643,23 +596,21 @@ export class Prospect {
             reject,
           );
           if (q && connected(q)) {
-            checks?.add(
-              "探索",
-              "進路の安全と陸路を確認・以前通った方面も再検討",
-            );
+            if (w.safeApproach?.(q, "travel") === false) {
+              alternate ??= q;
+              continue;
+            }
+            checks?.add("探索", "陸路を確認・以前通った方面も再検討");
             return plan(q, false);
           }
         }
-        checks?.reject("探索", "再訪範囲を広げても安全な陸路なし");
+        if (!alternate) checks?.reject("探索", "再訪範囲を広げても陸路なし");
       }
+      if (alternate) return plan(alternate, false);
     }
     checks?.reject(
       "探索",
-      attempts
-        ? String(attempts) + " 方向候補で着地点なし"
-        : c.food < 14
-          ? "満腹度14未満で遠征保留"
-          : "今回の訪問上限",
+      attempts ? String(attempts) + " 方向候補で着地点なし" : "今回の訪問上限",
     );
     if (!this.attempts.length) return;
     if (distance(c.position, home) > 5) return back();
@@ -674,7 +625,14 @@ export class Prospect {
     reject: (p: Point) => boolean,
   ): Walk | undefined {
     const via = climbBack(w, c.position, home, reject);
-    if (!via) return;
+    if (!via) {
+      if (reject(home)) return;
+      return {
+        ...move(home, "製錬の帰路・拠点への経路を探索", 2.8),
+        survey: home,
+        returning: true,
+      };
+    }
     return {
       ...move(via, "製錬の帰路・照明をたどって階段を上る", 1.5),
       survey: via,
@@ -698,6 +656,7 @@ export class Prospect {
     reject: (q: Point) => boolean,
     e: Experience,
     checks?: DecisionChecks,
+    canIlluminate = true,
   ) {
     const here = cell(c.position);
     if (
@@ -705,31 +664,25 @@ export class Prospect {
       !this.wallStop ||
       !this.home ||
       this.dimension !== c.dimension ||
-      c.food < 16 ||
-      c.health < 18 ||
-      w.thunderstorm?.() ||
       this.misses ||
       this.home.y - here.y < 14 ||
       this.home.y - here.y > 54
     ) {
-      if (this.wallStop)
-        checks?.reject("掘進", "作業高度・体調・雷雨または到達条件外");
+      if (this.wallStop) checks?.reject("掘進", "作業高度または到達条件外");
       return;
     }
-    // Once the landing is outside this leg, segment verifies the walked
-    // approach and the live path back to the previous stretch instead.
-    if (
-      (!this.branch ||
-        distance(here, this.branch.origin) <= passageLegLength) &&
-      !climbBack(w, this.branch?.origin ?? here, this.home, reject)
-    ) {
-      checks?.reject("掘進", "掘進地点から照明のある上り道を確認できない");
-      return;
-    }
+    if (checks && !this.branch && !climbBack(w, here, this.home, reject))
+      checks.add("掘進", "上り道は未確定・現地の岩面を調査");
     if (this.branch) {
       // Only report the committed passage, never tentative directions.
-      return segment(w, c, this.branch, reject, e, (reason) =>
-        checks?.reject("掘進", reason),
+      return segment(
+        w,
+        c,
+        this.branch,
+        reject,
+        e,
+        (reason) => checks?.reject("掘進", reason),
+        canIlluminate,
       );
     }
     // The next marker can be inside a hostile mob's reach. Prefer a
@@ -737,7 +690,7 @@ export class Prospect {
     if (
       this.home.y - here.y < 30 &&
       !this.alternativeLanding &&
-      markedDescent(w, c.position, this.home, reject, this.attempts)
+      markedDescent(w, c.position, this.home, reject, this.attempts)?.preferred
     )
       return;
     if (distance(here, this.wallStop) > 2) return;
@@ -761,6 +714,8 @@ export class Prospect {
         { origin: here, dx: remember.dx, dz: remember.dz },
         reject,
         e,
+        undefined,
+        canIlluminate,
       );
       if (again) return again;
     }
@@ -781,6 +736,7 @@ export class Prospect {
         reject,
         e,
         (reason) => checks?.reject("岩面", reason),
+        canIlluminate,
       );
       if (attempt?.kind === "dig") return attempt;
       if (
@@ -794,17 +750,13 @@ export class Prospect {
         return attempt;
       }
     }
-    checks?.reject("掘進", "到着地点の四方に安全な試掘面・再開可能な通路なし");
+    checks?.reject("掘進", "到着地点の四方に試掘面・再開可能な通路なし");
     if (
       this.faceStops >= 2 ||
-      !w.blockLight ||
-      !w.safeApproach ||
       !this.attempts.at(-1)?.stairSteps ||
       this.homebound ||
       e.until > Date.now() ||
-      (w.blockLight(here) ?? 0) < 3 ||
-      reject(here) ||
-      !w.safeApproach(here, "supply")
+      reject(here)
     )
       return;
     // Spend only unused steps, including the first approach in the cost.
@@ -829,8 +781,6 @@ export class Prospect {
           (prev === undefined && distance(parent, here) !== 0) ||
           home.y - p.y < 14 ||
           home.y - p.y > 54 ||
-          (w.blockLight?.(p) ?? 0) < 4 ||
-          !w.safeApproach?.(p, "supply") ||
           !/^(air|torch)$/u.test(w.block(p) ?? "") ||
           !/^(stone|andesite|granite|diorite|tuff)$/u.test(
             w.block({ ...p, y: p.y - 1 }) ?? "",
@@ -870,9 +820,7 @@ export class Prospect {
             const branch = { origin: p, dx, dz };
             if (rested(branch)) continue;
             witnessed = true;
-            // Visibility still comes from the player's actual position. Use
-            // the existing safety veto, never the material behind the face
-            // as a reward. The preview cannot authorize a dig.
+            // Preview reachability only. Recheck visibility after moving.
             if (
               segment(w, { ...c, position: p }, branch, reject, e)?.kind ===
               "dig"
@@ -888,12 +836,7 @@ export class Prospect {
     )();
     for (const p of [...supported, ...inspections]) {
       const steps = depth.get(p);
-      if (
-        !steps ||
-        !w.safeApproach(p, "travel") ||
-        !climbBack(w, p, home, reject)
-      )
-        continue;
+      if (!steps) continue;
       if (supported.includes(p) && inspections.length)
         checks?.add(
           "岩面",
@@ -901,7 +844,7 @@ export class Prospect {
         );
       checks?.add(
         "探索",
-        "露出した岩壁を視認・明るい足場を" + String(steps) + "歩移動して再確認",
+        "露出した岩壁を視認・足場を" + String(steps) + "歩移動して再確認",
       );
       return { kind: "inspect" as const, p, steps };
     }
@@ -940,22 +883,11 @@ export class Prospect {
       home.y - here.y > 54
     )
       return;
-    if (
-      c.health < 18 ||
-      c.food < 16 ||
-      w.thunderstorm?.() ||
-      reject(here) ||
-      (w.blockLight?.(here) ?? 0) < 4 ||
-      !w.safeApproach?.(here, "supply") ||
-      !w.visibleFloor
-    ) {
-      checks?.reject("探索", "試掘の体調・雷雨・照明・安全条件外");
+    if (reject(here) || !w.visibleFloor) {
+      checks?.reject("探索", "試掘位置の制限または視認情報なし");
       return;
     }
-    if (!climbBack(w, here, home, reject)) {
-      checks?.reject("探索", "試掘前の上り経路を確認できない");
-      return;
-    }
+    let nearest: { position: Point; rock: string; steps: number } | undefined;
     for (const [dx, dz] of [
       [1, 0],
       [-1, 0],
@@ -966,7 +898,11 @@ export class Prospect {
       // A newly opened hole can reveal the next face on a later observation.
       // Bound this scan by arm reach, not by the number of samples taken.
       const reach = 4.5;
-      for (let step = 1; step <= Math.ceil(reach); step++) {
+      for (
+        let step = 1;
+        step <= Math.ceil(reach) && (!nearest || step < nearest.steps);
+        step++
+      ) {
         const p = {
           x: here.x + dx * step,
           y: here.y + 1,
@@ -980,39 +916,32 @@ export class Prospect {
           break;
         const rock = w.block(p);
         if (rock === "air" || rock === "cave_air") continue;
+        // Leave the walked staircase intact when sampling lateral rock.
+        if (
+          step > 1 &&
+          w.block({ ...p, y: here.y }) !== "air" &&
+          w.block({ ...p, y: here.y + 2 }) === "air"
+        )
+          break;
         const above = { ...p, y: p.y + 1 };
         if (
           !rock ||
           !/^(stone|granite|diorite|andesite|tuff)$/u.test(rock) ||
-          !w.visibleFloor(above) ||
-          !w.safeApproach(p, "supply")
+          !w.visibleFloor(above)
         )
           break;
-        // Veto a potential breach, falling ceiling, unsupported floor,
-        // or adjacent fixture. Never use neighbouring resources as a score.
-        const sound = (q: Point) => {
-          const n = w.block(q);
-          return (
-            !!n &&
-            /^(stone|granite|diorite|andesite|tuff|deepslate|[a-z_]+_ore)$/u.test(
-              n,
-            )
-          );
-        };
-        if (
-          !sound(above) ||
-          !sound({ ...p, y: p.y - 1 }) ||
-          !sound({ ...p, x: p.x + dx, z: p.z + dz }) ||
-          !sound({ ...p, x: p.x + dz, z: p.z - dx }) ||
-          !sound({ ...p, x: p.x - dz, z: p.z + dx })
-        )
-          break;
-        checks?.add(
-          "探索",
-          "試掘候補を視認 ・ この往復で実施 " + String(this.samples) + " 回",
-        );
-        return { position: p, rock };
+        // Do not prefer the far end of a tunnel over a reachable side wall.
+        if (!nearest || step < nearest.steps)
+          nearest = { position: p, rock, steps: step };
+        break;
       }
+    }
+    if (nearest) {
+      checks?.add(
+        "探索",
+        "試掘候補を視認 ・ この往復で実施 " + String(this.samples) + " 回",
+      );
+      return { position: nearest.position, rock: nearest.rock };
     }
     checks?.reject("探索", "試掘できる岩壁なし");
   }
@@ -1109,8 +1038,7 @@ function rockBench(
           distance(p, home) > 48 ||
           distance(p, home) < 12 ||
           avoid(p) ||
-          !w.visibleFloor?.(p, true) ||
-          !w.safeApproach?.(p, "supply")
+          !w.visibleFloor?.(p, true)
         )
           continue;
         if (reachable(p)) return p;
@@ -1129,14 +1057,12 @@ function landing(
   elevation: number,
   reject: (p: Point) => boolean,
   blocked: (p: Point) => boolean,
-  purpose: "travel" | "supply" = "travel",
-  onRisk?: () => void,
 ) {
   for (let dy = 6; dy >= -8; dy--) {
     const y = Math.floor(elevation) + dy;
     const p = { x, y, z };
     if (
-      !/^(?:grass_block|stone|dirt|podzol|gravel|andesite|granite)$/u.test(
+      !/^(?:grass_block|magma_block|stone|dirt|podzol|gravel|andesite|granite)$/u.test(
         w.block({ ...p, y: y - 1 }) ?? "",
       ) ||
       !/^(?:air|short_grass|fern)$/u.test(w.block(p) ?? "") ||
@@ -1144,10 +1070,7 @@ function landing(
     )
       continue;
     if (distance(p, from) < 9 || distance(p, from) > 37 || reject(p)) return;
-    if (!w.safeApproach?.(p, purpose)) {
-      onRisk?.();
-      return;
-    }
+
     const steps = Math.ceil(distance(p, from));
     for (let k = 1; k < steps; k++) {
       const q = {
@@ -1155,19 +1078,13 @@ function landing(
         y: Math.floor(from.y + ((y - from.y) * k) / steps),
         z: Math.floor(from.z + ((z - from.z) * k) / steps),
       };
-      if (
-        blocked(q) ||
-        /^(?:water|lava|fire|cactus|powder_snow|unknown)$/u.test(
-          w.block(q) ?? "unknown",
-        )
-      )
-        return;
+      if (blocked(q)) return;
     }
     return p;
   }
 }
 
-// Never override a rejected straight route. Every new leg must make
+// Respect protected cells even on a direct route. Every new leg must make
 // measurable progress, even when the pathfinder stops short of the target.
 export function shelterLeg(
   w: World,
@@ -1178,6 +1095,7 @@ export function shelterLeg(
 ) {
   const remaining = distance(from, home);
   if (remaining < 18) return;
+  let fallback: Point | undefined;
   const bearing = Math.atan2(home.z - from.z, home.x - from.x);
   for (const radius of [22, 12]) {
     for (const turn of [0, 1, -1, 2, -2, 3, -3]) {
@@ -1190,11 +1108,12 @@ export function shelterLeg(
         from.y,
         (q) => distance(q, home) > remaining - 5 || blocked(q),
         blocked,
-        purpose,
       );
-      if (p) return p;
+      if (p && w.safeApproach?.(p, purpose) !== false) return p;
+      fallback ??= p;
     }
   }
+  return fallback;
 }
 
 export function closerLeg(
@@ -1216,9 +1135,11 @@ export function closerLeg(
     },
     (n) => n.endsWith("_stairs"),
   )();
-  return options
-    .sort((a, b) => distance(a, home) - distance(b, home))
-    .find((q) => w.safeApproach?.(q, "travel"));
+  return (
+    options
+      .sort((a, b) => distance(a, home) - distance(b, home))
+      .find((q) => w.safeApproach?.(q, "travel")) ?? options[0]
+  );
 }
 
 // Lazily flood the observed walking surface once per decision. Several banks
@@ -1239,12 +1160,12 @@ export function surfaceRoutes(
   };
   const id = (q: Point) => [q.x, q.y, q.z].join(",");
   const floor =
-    /^(?:grass_block|dirt|dirt_path|stone|smooth_stone|iron_block|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
+    /^(?:grass_block|magma_block|dirt|dirt_path|stone|smooth_stone|iron_block|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
   const open = (p: Point) => {
     const b = w.block(p);
     return (
       !!b &&
-      (/^(?:air|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
+      (/^(?:air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
         b,
       ) ||
         (b.endsWith("_door") && b !== "iron_door"))
@@ -1328,8 +1249,7 @@ export function patrolWaypoint(
     if (
       distance(q, from) < 3 ||
       distance(q, target) < 2 ||
-      w.block(q)?.endsWith("_door") ||
-      w.safeApproach?.(q, "supply") === false
+      w.block(q)?.endsWith("_door")
     )
       continue;
     return q;
@@ -1350,7 +1270,7 @@ export function rememberedEntry(
   e: Experience,
 ) {
   const now = Date.now();
-  if (distance(from, home) > 13 || !w.safeApproach || !w.blockLight) return;
+  if (distance(from, home) > 13) return;
   const entries = e.sites.flatMap((site) => {
     if (
       !site.key.startsWith("stairs/") ||
@@ -1384,10 +1304,10 @@ export function rememberedEntry(
     (n) => n.endsWith("_stairs"),
   );
   for (const end of entries) {
-    if (!connected(end) || !w.safeApproach(end, "travel")) continue;
+    if (!connected(end)) continue;
     let steps = 0;
     let q: Point | undefined = end;
-    while (q && previous.has(key(q)) && w.safeApproach(q, "supply")) {
+    while (q && previous.has(key(q))) {
       steps++;
       q = previous.get(key(q));
     }
@@ -1406,7 +1326,6 @@ function markedDescent(
   memory?: Experience,
   service?: Point,
 ) {
-  if (!w.blockLight || !w.safeApproach) return;
   const prev = new Map<Point, Point>();
   const landings: Point[] = [];
   let markers = 0,
@@ -1435,16 +1354,21 @@ function markedDescent(
       for (let i = 0; i < 3; i++) {
         const up: Point | undefined = prev.get(cursor);
         if (up?.y !== cursor.y + 1) return;
-        if ((w.blockLight?.(cursor) ?? 0) < 2) {
-          dim++;
-          return;
-        }
         cursor = up;
       }
       landings.push(p);
     },
     (n) => n.endsWith("_stairs") || n === "tuff",
   )();
+  let fallback:
+    | {
+        end: Point;
+        steps: number;
+        alternative: boolean;
+        service: boolean;
+        preferred: boolean;
+      }
+    | undefined;
   for (const target of landings.sort((a, b) => a.y - b.y)) {
     if (recent.slice(-9).some((q) => distance(q, target) < 5)) {
       visited++;
@@ -1457,9 +1381,7 @@ function markedDescent(
       p = prev.get(p);
     }
     path.reverse();
-    // Re-evaluate the next leg at each waypoint. Every intermediate
-    // sample needs cover, but only the actual destination has to leave
-    // a buried archer's range. An exposed section still vetoes the leg.
+    // Prefer covered, lit routes. Keep the first usable leg as a fallback.
     let alternative = false;
     let leg = path.slice(0, 30);
     // A long movement can skip an intermediate workstation. Split only
@@ -1468,11 +1390,7 @@ function markedDescent(
     const stop = service
       ? leg.findIndex((p) => distance(p, service) === 0)
       : -1;
-    const via =
-      stop >= 0 &&
-      !!service &&
-      distance(service, from) > 4 &&
-      w.safeApproach(service, "travel");
+    const via = stop >= 0 && !!service && distance(service, from) > 4;
     if (via) leg = leg.slice(0, stop + 1);
     const tip = leg.at(-1);
     if (!via && memory?.alarm && tip && home.y - tip.y >= 14) {
@@ -1526,8 +1444,16 @@ function markedDescent(
       visited++;
       continue;
     }
+    const candidate = {
+      end,
+      steps: leg.length,
+      alternative,
+      service: via,
+      preferred: false,
+    };
     if (leg.some((q) => q.y < home.y - 8 && (w.blockLight?.(q) ?? 0) < 2)) {
       dim++;
+      fallback ??= candidate;
       continue;
     }
     if (
@@ -1538,6 +1464,7 @@ function markedDescent(
       )
     ) {
       threats++;
+      fallback ??= candidate;
       continue;
     }
     if (via)
@@ -1545,7 +1472,7 @@ function markedDescent(
         "探索",
         "補給が必要なため確認済みの下り道を中継拠点の入口で区切る",
       );
-    return { end, steps: leg.length, alternative, service: via };
+    return { ...candidate, preferred: true };
   }
   checks?.add(
     "探索",
@@ -1555,12 +1482,13 @@ function markedDescent(
       String(landings.length) +
       " / 明るさ不足 " +
       String(dim) +
-      " / 接近不可 " +
+      " / 接近に危険 " +
       String(threats) +
       " / 再訪など " +
       String(visited),
     true,
   );
+  return fallback;
 }
 
 // Retrace connected walkable ground out of a deep survey. The home
@@ -1571,7 +1499,6 @@ export function climbBack(
   home: Point,
   reject: (p: Point) => boolean,
 ) {
-  if (!w.blockLight || !w.safeApproach) return;
   const prev = new Map<Point, Point>(),
     candidates: Point[] = [];
   const left = distance(from, home);
@@ -1595,8 +1522,7 @@ export function climbBack(
   // The surface walk already bounds this search. A crowded landing can
   // have many blocked endpoints beyond a perfectly usable earlier step.
   // Evaluate each shared prefix only once, for this observation only.
-  const safe = w.safeApproach.bind(w);
-  const light = w.blockLight.bind(w);
+
   const checked = new Map<Point, boolean>();
   function connected(p: Point): boolean {
     const parent = prev.get(p);
@@ -1605,12 +1531,12 @@ export function climbBack(
     if (known !== undefined) return known;
     const ok =
       connected(parent) &&
-      (p.y >= home.y - 8 || (light(p) ?? 0) >= 2) &&
-      safe(p, "ascent");
+      (p.y >= home.y - 8 || (w.blockLight?.(p) ?? 0) >= 2) &&
+      w.safeApproach?.(p, "ascent") !== false;
     checked.set(p, ok);
     return ok;
   }
-  return candidates.find(connected);
+  return candidates.find(connected) ?? candidates.at(-1);
 }
 
 // Only use passage geometry and light. Test a real climb from the
@@ -1624,16 +1550,6 @@ function litGallery(
   recent: Point[],
   limit: number,
 ) {
-  if (
-    !w.safeApproach ||
-    !w.blockLight ||
-    (w.blockLight({
-      x: Math.floor(from.x),
-      y: Math.floor(from.y),
-      z: Math.floor(from.z),
-    }) ?? 0) < 2
-  )
-    return;
   const prev = new Map<Point, Point>();
   const options: Point[] = [];
   const y = Math.floor(from.y);
@@ -1657,25 +1573,21 @@ function litGallery(
     },
     (n) => n.endsWith("_stairs") || n === "tuff",
   )();
+  let fallback: Point | undefined;
   for (const target of options
     .sort((a, b) => distance(from, b) - distance(from, a))
     .slice(0, 6)) {
     let p: Point | undefined = target;
+    let risk = w.safeApproach?.(target, "travel") === false;
     while (p && prev.has(p)) {
-      if (
-        Math.abs(p.y - y) > 1 ||
-        (w.blockLight(p) ?? 0) < 2 ||
-        !w.safeApproach(p, "supply")
-      )
-        break;
+      if (Math.abs(p.y - y) > 1) break;
+      risk ||=
+        (w.blockLight?.(p) ?? 0) < 2 || w.safeApproach?.(p, "supply") === false;
       p = prev.get(p);
     }
-    if (
-      p &&
-      !prev.has(p) &&
-      w.safeApproach(target, "travel") &&
-      climbBack(w, target, home, reject)
-    )
-      return target;
+    if (!p || prev.has(p)) continue;
+    fallback ??= target;
+    if (!risk && climbBack(w, target, home, reject)) return target;
   }
+  return fallback;
 }

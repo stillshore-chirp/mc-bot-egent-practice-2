@@ -87,7 +87,7 @@ it.each([
   if (change === "reserved") c.stock.cobblestone = 32;
   const execute = vi.fn(async () => view);
   await planner.run(action, s, w, stores, execute, () => change !== "stopped");
-  expect(execute).not.toHaveBeenCalled();
+  expect(execute).toHaveBeenCalledTimes(change === "risk" ? 1 : 0);
   expect(s.extraChests).toBeUndefined();
 });
 it("dispatches a safe placement after nightfall and rain begin", async () => {
@@ -143,14 +143,14 @@ it("does not record a phantom chest and backs off when the target is still air",
 it.each([
   ["ready", "craft"],
   ["near table", "move_to"],
-  ["unsafe table", "collect_item"],
+  ["unsafe table", "move_to"],
   ["far table", "collect_item"],
   ["move disabled", "blocked"],
   ["missing plank", "collect_item"],
   ["full stock reserved", "collect_item"],
   ["craft disabled", "collect_item"],
-  ["unsafe site", "collect_item"],
-  ["low health", "collect_item"],
+  ["unsafe site", "craft"],
+  ["low health", "craft"],
   ["no table", "collect_item"],
 ])(
   "orders storage and a distant torch after a full inspection (%s)",

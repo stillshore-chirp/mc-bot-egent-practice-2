@@ -32,7 +32,7 @@ export function quarryStands(
       )
     )
       continue;
-    if (blocked(feet) || w.safeApproach?.(feet, "supply") === false) continue;
+    if (blocked(feet)) continue;
     cells.push(feet);
   }
   const distance = (p: Point) =>

@@ -114,7 +114,7 @@ it("takes a modest dry detour and still permits swimming when there is no altern
   expect(wet()).toBe(false);
 });
 
-it("rejects unsafe and denied logs before scoring the route", () => {
+it("prefers safer logs and excludes denied ones", () => {
   const { bot } = banks();
   const w = new Survey(() => bot, "test");
   const points = [4, 7, 11].map((x) => ({ x, y: 64, z: 5 }));
@@ -292,7 +292,19 @@ it("interrupts on the near bank or targets the far bank, never water", () => {
   expect(route?.via?.x).toBeGreaterThanOrEqual(14);
 });
 
-it("keeps a new search on the selected bank and releases it after the operation", () => {
+it("detours around magma when possible and crosses it when it is the only floor", () => {
+  const { line, path } = banks();
+  for (let z = -16; z < 32; z++) line(z, "magma_block");
+  const required = path();
+  expect(required.status).toBe("success");
+  expect(required.path.some((q) => q.x === 12)).toBe(true);
+  line(10, "stone");
+  const detour = path();
+  expect(detour.status).toBe("success");
+  expect(detour.path.find((q) => q.x === 12)?.z).toBe(10);
+  expect(detour.cost).toBeLessThan(required.cost);
+});
+it("prefers the selected bank but keeps the only crossing and releases it after the operation", () => {
   const { bot, path, near } = banks();
   const moves = bot.pathfinder.movements;
   if (!(moves instanceof NavigationMovements)) throw Error();
@@ -303,15 +315,18 @@ it("keeps a new search on the selected bank and releases it after the operation"
       .map((p) => ({ x: p.x, y: p.y, z: p.z }));
   const original = observation();
   expect(original).toHaveLength(3);
+  const normalCost = path().cost;
   const dry = moves.limitWater([]);
   try {
-    expect(observation()).toEqual([]);
+    expect(observation()).toHaveLength(3);
+    expect(path().cost).toBeGreaterThan(normalCost);
   } finally {
     dry();
   }
   const permitted = moves.limitWater(route?.crossing ?? []);
   try {
     expect(observation()).toEqual(original);
+    expect(path().cost).toEqual(normalCost);
   } finally {
     permitted();
   }

@@ -1,4 +1,5 @@
-import { cell, passageLegLength } from "./gallery.js";
+import { surfaceRoutes } from "./prospect.js";
+import { cell, passageLegLength, startsStair } from "./gallery.js";
 import { offset, reservedSite } from "./homestead.js";
 import { move, type Context, type World, type Step } from "./planning.js";
 import type { RoomState } from "./model.js";
@@ -75,11 +76,7 @@ export function escapeStep(
   const clear = (p: Point) => air.test(block(p)) || block(p) === "torch";
   for (let i = 0; i <= depth; i++) {
     const p = back(i, i);
-    if (
-      [p, offset(p), back(i, -1 + i)].some(forbidden) ||
-      !w.safeApproach?.(p, "supply")
-    )
-      return;
+    if ([p, offset(p), back(i, -1 + i)].some(forbidden)) return;
     if ((i !== 1 || depth !== 2) && !clear(p)) return;
     if (
       !clear(offset(p)) ||
@@ -89,7 +86,7 @@ export function escapeStep(
       return;
     if (i < depth && !clear(back(i, i + 2))) return;
   }
-  if ((w.blockLight?.(back(depth, depth)) ?? 0) < 3) return;
+
   if (depth === 2 && !clear(ledge)) {
     const wall = block(ledge);
     if (
@@ -120,4 +117,106 @@ export function escapeStep(
         };
   }
   return move(ledge, "採掘跡から一段ずつ通路に戻る", 0.55);
+}
+
+// Repair a single missing tread only at our own recorded cut. The opening
+// may be behind us when pathfinding first discovers the broken stair.
+export function restoreTread(
+  s: RoomState,
+  w: World,
+  c: Context,
+  reject: (p: Point) => boolean,
+  free: Context["stock"],
+): Step | undefined {
+  const e = s.experience;
+  if (
+    !e?.depart ||
+    e.dimension !== c.dimension ||
+    s.locks.includes("place") ||
+    s.locks.includes("move_to")
+  )
+    return;
+  const item = [
+    "cobblestone",
+    "cobbled_deepslate",
+    "stone",
+    "andesite",
+    "diorite",
+    "granite",
+  ].find((n) => (free[n] ?? 0) > 0);
+  if (!item) return;
+  const here = cell(c.position);
+  const blocked = (p: Point) => reject(p) || reservedSite(s, c.dimension, p);
+  const support = (p: Point) =>
+    /^(?:cobblestone|cobbled_deepslate|stone|tuff|deepslate|andesite|diorite|granite)$/u.test(
+      w.block(p) ?? "",
+    );
+  for (const site of e.sites) {
+    if (
+      site.at < e.depart ||
+      site.at > Date.now() ||
+      site.result !== "新しい岩面" ||
+      !site.key.startsWith("probe/")
+    )
+      continue;
+    const [, x, y, z] = site.key.split("/").map(Number);
+    if (
+      x === undefined ||
+      y === undefined ||
+      z === undefined ||
+      ![x, y, z].every(Number.isSafeInteger) ||
+      y + 1 !== here.y ||
+      Math.hypot(here.x - x, here.z - z) > 7
+    )
+      continue;
+    const p = { x, y, z },
+      below = offset(p, 0, -1);
+    if (
+      blocked(p) ||
+      blocked(below) ||
+      w.block(p) !== "air" ||
+      !support(below) ||
+      !startsStair(w, p)
+    )
+      continue;
+    const connected = surfaceRoutes(
+      w,
+      here,
+      blocked,
+      9,
+      undefined,
+      (n) => n === "tuff" || n === "deepslate",
+    );
+    const adjacent = (
+      [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const
+    )
+      .map(([dx, dz]) => offset(p, dx, 1, dz))
+      .filter(
+        (q) =>
+          !blocked(q) &&
+          !blocked(offset(q)) &&
+          !blocked(offset(q, 0, -1)) &&
+          support(offset(q, 0, -1)) &&
+          connected(q),
+      );
+    if (adjacent.some((q) => q.x === here.x && q.z === here.z)) {
+      if (
+        Math.abs(c.position.x - x - 0.5) < 0.81 &&
+        Math.abs(c.position.z - z - 0.5) < 0.81
+      )
+        continue;
+      return {
+        phase: "採掘で欠けた階段を一段補修",
+        expectedBlock: "air",
+        op: { kind: "place", item, position: p, face: "up" },
+      };
+    }
+    if (adjacent[0])
+      return move(adjacent[0], "階段補修のため欠損の横へ移動", 0.5);
+  }
 }

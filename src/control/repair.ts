@@ -163,13 +163,6 @@ function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
   if (reservedSite(s, c.dimension, p)) return "指定区域または他の作業と重複";
   if (!clear(w, p)) return "空き区画を確認できない";
   const around = adjacent(p).map((q) => w.block(q));
-  for (const n of around) {
-    if (!n) return "隣接ブロックが未観測";
-    if (
-      /^(?:water|lava|fire|soul_fire|powder_snow|cactus|sand|gravel)$/u.test(n)
-    )
-      return "隣接する危険・落下ブロック ・ " + n;
-  }
   if (!around.some((n) => ordinary(n ?? ""))) return "隣接する支持ブロックなし";
   if (
     s.repairs.some(
@@ -245,7 +238,6 @@ export function repairExit(s: RoomState, w: World, c: Context) {
     !neighbors.some((q) => key(q) === key(p)) ||
     !inBase(s, p) ||
     reservedSite(s, c.dimension, p) ||
-    !w.safeApproach?.(p, "supply") ||
     !ordinary(w.block(offset(p, 0, -1)) ?? "") ||
     !clear(w, offset(p)) ||
     !clear(w, offset(p, 0, 2)) ||
@@ -367,8 +359,7 @@ function stance(
           ) ||
           !nearSite(w, offset(feet, 0.5, 0, 0.5), p) ||
           distance(offset(feet, 0.5, 0, 0.5), c.position) <= 0.9 ||
-          unsafe(feet) ||
-          !w.safeApproach?.(feet, "supply")
+          unsafe(feet)
         )
           continue;
         options.push(feet);
@@ -404,11 +395,8 @@ export function repairStep(
   local: boolean,
   checks?: DecisionChecks,
 ): RepairWork | Trip | Step | undefined {
-  if (s.locks.includes("place") || !w.safeApproach) {
-    checks?.reject(
-      "修繕",
-      s.locks.includes("place") ? "設置の禁止設定" : "経路を判定できない",
-    );
+  if (s.locks.includes("place")) {
+    checks?.reject("修繕", "設置の禁止設定");
     return;
   }
   const now = Date.now();
@@ -419,11 +407,7 @@ export function repairStep(
     return current === null || current === "air";
   });
   const candidates = s.repairs
-    .filter(
-      (r) =>
-        r.dimension === c.dimension &&
-        (r.evidence !== "blast" || now - r.at >= 10000),
-    )
+    .filter((r) => r.dimension === c.dimension)
     .sort(
       (a, b) =>
         // canPatch already enforces bottom-up support within a column.
@@ -454,9 +438,8 @@ export function repairStep(
           ? "近場の範囲外（3.3超）"
           : "48ブロック超"
         : unsafe(p)
-          ? "危険または再試行の制限範囲"
-          : (patchBlocker(s, w, c, r) ??
-            (!w.safeApproach(p, "supply") ? "接近経路の安全条件外" : null));
+          ? "保護または再試行の制限範囲"
+          : patchBlocker(s, w, c, r);
     if (excluded) {
       checks?.reject("修繕", excluded);
       continue;
@@ -470,8 +453,7 @@ export function repairStep(
           e.distance < 12 &&
           e.position.dimension === c.dimension &&
           !reservedSite(s, c.dimension, e.position) &&
-          !unsafe(e.position) &&
-          w.safeApproach?.(e.position, "supply"),
+          !unsafe(e.position),
       );
       if (drop)
         material = {

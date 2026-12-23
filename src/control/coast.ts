@@ -52,7 +52,7 @@ export function coastLeg(
   blocked: Blocked,
 ) {
   const d = distance(from, home);
-  if (d < 35 || Math.abs(from.y - home.y) > 8 || !w.safeApproach) return;
+  if (d < 35 || Math.abs(from.y - home.y) > 8) return;
   const ground: Point[] = [
     { x: Math.floor(from.x), y: Math.floor(from.y), z: Math.floor(from.z) },
   ];
@@ -69,11 +69,12 @@ export function coastLeg(
     left: distance(p, home),
     walk: distance(p, from),
   }));
-  const dry = options
+  const paths = options
     .filter((g) => g.left <= d - 10)
     .sort((a, b) => a.left - b.left)
-    .slice(0, 8)
-    .find((g) => w.safeApproach?.(g.p, "supply"));
+    .slice(0, 8);
+  const dry =
+    paths.find((g) => w.safeApproach?.(g.p, "supply") !== false) ?? paths[0];
   if (dry)
     return { ...move(dry.p, "陸路を迂回して拠点に戻る", 1), timberWater: [] };
   const dirs = [-1, 0, 1]
@@ -113,11 +114,6 @@ export function coastLeg(
     .sort((a, b) => a.cost - b.cost)
     .slice(0, 12)) {
     if (
-      !w.safeApproach(line.land, "supply") ||
-      !w.safeApproach(line.start, "supply")
-    )
-      continue;
-    if (
       ground[0]?.x !== line.start.x ||
       ground[0].z !== line.start.z ||
       ground[0].y !== line.start.y
@@ -152,13 +148,7 @@ export function passageLeg(
   const next = Math.min(i + 4, n);
   const swim = above(at(next), next === n ? 0 : -1);
   const guardSwim = () => {
-    if (
-      !w.safeApproach?.(line.land, "supply") ||
-      !w.safeApproach(swim, "supply") ||
-      !shore(w, line.land) ||
-      !clear(w, blocked, line.land)
-    )
-      return false;
+    if (!shore(w, line.land) || !clear(w, blocked, line.land)) return false;
     for (let j = i + 1; j <= n; j++) {
       const q = at(j),
         prev = at(j - 1);

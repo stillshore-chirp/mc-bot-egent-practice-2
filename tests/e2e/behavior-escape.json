@@ -1,0 +1,46 @@
+{
+  "checksum": "7bbb1cddf146ab4c18aa1c78e71f3b476b4dc256dede6810d2223b957f8e8eb1",
+  "inputs": "ab277b3438499ec2533fe37a1bafb57d9ea6d68b4a92605e880bde72c6469977",
+  "meta": {
+    "started": "2026-12-23T12:26:54.567Z",
+    "elapsedMs": 46320,
+    "revision": "92d843043573721ecf3252f6fedc155e27b91968",
+    "environment": "207d120c619ebf959104cfeb8a8a0a07e0c590f30c2fe4e07904e8c62bf46484",
+    "core": "66b752210a48ba8ad63a8fc363e6325a5512b668615c9832d35546dbe7c7d14f",
+    "byScene": {
+      "kiln": "145f161e55adfbcc3bda6519a15e8a0eb25a53dee72e3cebca1c7bc1bef9b3dd",
+      "lower": "82ac9181aa3c33ffe47b310ef024961586c2228615e87320e737fa30d1b3d6c5",
+      "rock": "7f8bfd8b3a48f8cbcd846ea744dd8f25a7673403352c5de505c15764dc9059d6",
+      "timber": "98999bebeb65b1641b44a3de04f59c9665232fbf698b0bf3522eaed33230ec56",
+      "repairs": "9b48b9d6a8b7d639cd0200b4567acbe0a85062de8901df7beb90e324b059d76f",
+      "storage": "8356ec792cb5a219b41459fb9070ae98f028e88081a41d170a66cf7fedcc927c",
+      "escape": "ab277b3438499ec2533fe37a1bafb57d9ea6d68b4a92605e880bde72c6469977"
+    }
+  },
+  "completed": "2026-12-23T12:27:40.887Z",
+  "result": {
+    "status": "pass",
+    "scope": "isolated-local-minecraft-no-provider",
+    "actions": ["ordeal"],
+    "evidence": {
+      "serverReady": true,
+      "botConnected": true,
+      "providerCalls": 0,
+      "localOrdeal": {
+        "selected": "escape",
+        "observed": { "escapeTurn": true }
+      }
+    },
+    "cleanup": {
+      "recordingClosed": true,
+      "bodyStopped": true,
+      "clientDisconnected": true,
+      "serverProcessExited": true,
+      "ownedProcessGroupGone": true,
+      "minecraftListenerClosed": true,
+      "rconListenerClosed": true,
+      "temporaryWorldRemoved": true,
+      "privateLogClosed": true
+    }
+  }
+}

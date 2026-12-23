@@ -42,7 +42,7 @@ function fixture() {
   const next = () => planner.next(s, w, c, view, stores, () => false);
   return { s, stores, planner, c, map, w, next };
 }
-it("keeps four torches and skips lighting under low health, hunger, storm or a placement lock", () => {
+it("respects reserves and locks but allows lighting during hunger, injury and storms", () => {
   for (const change of ["low", "hungry", "storm", "lock", "reserve"]) {
     const { s, c, w, next } = fixture();
     if (change === "low") c.health = 8;
@@ -50,7 +50,9 @@ it("keeps four torches and skips lighting under low health, hunger, storm or a p
     if (change === "storm") Object.assign(w, { thunderstorm: () => true });
     if (change === "lock") s.locks = ["place"];
     if (change === "reserve") c.stock.torch = 4;
-    expect(next()?.op).not.toMatchObject({ kind: "place", item: "torch" });
+    if (change === "lock" || change === "reserve")
+      expect(next()?.op).not.toMatchObject({ kind: "place", item: "torch" });
+    else expect(next()?.op).toMatchObject({ kind: "place", item: "torch" });
   }
 });
 it("lights a safe dark spot on a rainy night", () => {

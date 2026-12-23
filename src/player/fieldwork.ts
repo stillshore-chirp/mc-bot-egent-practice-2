@@ -98,10 +98,8 @@ export function initiative(
   if (
     v.window ||
     v.self.sleeping ||
-    v.self.inWater ||
     v.self.mountedEntityId !== null ||
-    !v.self.health ||
-    v.self.health < 12
+    !v.self.health
   )
     return null;
   if (previous)
@@ -131,7 +129,6 @@ export function recoverWork(work: Work, v: View) {
     (work.replans ?? 0) >= 2 ||
     v.window ||
     v.self.sleeping ||
-    v.self.inWater ||
     v.self.mountedEntityId !== null ||
     !v.self.health
   )
@@ -330,8 +327,6 @@ function harvest(
   const target = map.targets(kind).find(({ position: p }) => {
     if (w.rejected.includes(key(p)) || p.y > self.y + 4) return false;
     if (kind === "stone") {
-      if (p.y < Math.floor(self.y) && map.cell(offset(p, 0, -1, 0)) === "air")
-        return false;
       if (p.y < self.y && horizontal(self, offset(p, 0.5, 0, 0.5)) < 1.45)
         return false;
       if (

@@ -350,24 +350,32 @@ export function timberStep(
   const include = (p: Point) => {
     if (distance(c.position, p) > timberRadius) return false;
     const log = naturalTrunk((q) => w.block(q), p);
-    if (!log || !accept(p, log) || w.safeApproach?.(p, "supply") === false)
-      return false;
+    if (!log || !accept(p, log)) return false;
     logs.set(key(p), log);
     return true;
   };
   const trees = Array.from(w.trees?.(include) ?? fallback).filter(
     (p) => logs.has(key(p)) || include(p),
   );
-  const first = trees[0];
-  if (!first) return;
-  const route = w.timberRoute
-    ? w.timberRoute(trees, home, report)
-    : { target: first, via: undefined };
+  const preferred: Point[] = [],
+    exposed: Point[] = [];
+  for (const tree of trees)
+    (w.safeApproach?.(tree, "supply") === false ? exposed : preferred).push(
+      tree,
+    );
+  const routeTo = (options: Point[]) => {
+    const first = options[0];
+    if (!first) return;
+    return w.timberRoute
+      ? w.timberRoute(options, home, report)
+      : { target: first, via: undefined };
+  };
+  const route = routeTo(preferred) ?? routeTo(exposed);
   if (!route) return;
   const { target, via } = route;
   const log = logs.get(key(target));
   if (!log) return;
-  if (via && w.safeApproach?.(via, "supply") === false) return;
+
   const step = via
     ? move(
         via,
@@ -648,12 +656,10 @@ export function sleepPlan(
   if (!usable.length)
     return { phase, ask: "確認したベッドはすべて保護・使用禁止区域です" };
   const free = usable.filter((b) => !b.occupied);
-  const safe = free.filter(
-    (b) => !b.unsafe && (!accept || accept(b.head, b.indoor)),
-  );
-  if (!safe.length) {
+  const candidates = free.filter((b) => !accept || accept(b.head, b.indoor));
+  if (!candidates.length) {
     const why = free.length
-      ? "ベッドの近くに敵がいます"
+      ? "今回は到達できる寝床がありません"
       : "確認したベッドは使用中です";
     if (!job || job.cursor++ < 3)
       return { phase: why + "。再確認待ち", delay: 10000 };
@@ -662,12 +668,13 @@ export function sleepPlan(
       ask: why + "。安全な空きベッドを用意して再試行してください",
     };
   }
-  safe.sort(
+  candidates.sort(
     (a, b) =>
+      Number(a.unsafe) - Number(b.unsafe) ||
       Number(b.indoor) - Number(a.indoor) ||
       distance(c.position, a.head) - distance(c.position, b.head),
   );
-  const bed = safe.find((b) => !job?.skipped.includes(key(b.head)));
+  const bed = candidates.find((b) => !job?.skipped.includes(key(b.head)));
   if (!bed)
     return {
       phase,

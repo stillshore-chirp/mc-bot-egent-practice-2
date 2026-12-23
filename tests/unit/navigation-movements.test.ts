@@ -196,7 +196,7 @@ describe("companion pathfinder movements", () => {
     );
   });
 
-  it("excludes a shorter approach on every replan until the protected move ends", () => {
+  it("penalizes a closer approach on every replan until the protected move ends", () => {
     const bot = {
       registry,
       game: { minY: -64 },
@@ -215,18 +215,25 @@ describe("companion pathfinder movements", () => {
       const v = new Vec3(x, 64, z);
       return moves.getNeighbors(Object.assign(v, makePathNode(v)));
     };
-    const direct = () => step(0, 0).some((m) => m.x === 1 && m.z === 0);
-    expect(direct()).toBe(true);
+    const direct = () => step(0, 0).find((m) => m.x === 1 && m.z === 0)?.cost;
+    const normal = direct();
+    expect(normal).toBeDefined();
     const release = moves.maintainGap({
       hazards: [{ x: 6.5, z: 0.5 }],
       minimum: 5.75,
     });
-    expect(direct()).toBe(false);
-    expect(step(0, 0).some((m) => m.x === 0 && m.z === 1)).toBe(true);
-    expect(step(0, 1).some((m) => m.x === 1)).toBe(false);
-    expect(step(0, 4).some((m) => m.x === 1 && m.z === 4)).toBe(true);
+    expect(direct()).toBeGreaterThan(normal ?? Infinity);
+    expect(step(0, 0).find((m) => m.x === 0 && m.z === 1)?.cost).toEqual(
+      normal,
+    );
+    expect(
+      step(0, 1).find((m) => m.x === 1 && m.z === 1)?.cost,
+    ).toBeGreaterThan(normal ?? Infinity);
+    expect(step(0, 4).find((m) => m.x === 1 && m.z === 4)?.cost).toEqual(
+      normal,
+    );
     release();
-    expect(direct()).toBe(true);
+    expect(direct()).toEqual(normal);
     expect(moves.exclusionAreasStep).toHaveLength(0);
   });
 
@@ -239,12 +246,27 @@ describe("companion pathfinder movements", () => {
     "campfire",
     "soul_campfire",
     "wither_rose",
-  ])("rejects %s as a shortcut or landing", (name) => {
+    "fire",
+    "soul_fire",
+    "lava",
+  ])("charges for %s where passable without fabricating a floor", (name) => {
     const bot = {
       registry,
       game: { minY: -64 },
       blockAt: (pos: Vec3) => {
-        const type = pos.y === 63 ? (pos.x === 1 ? name : "stone") : "air";
+        const floor = [
+          "magma_block",
+          "cactus",
+          "pointed_dripstone",
+          "campfire",
+          "soul_campfire",
+        ].includes(name);
+        const type =
+          pos.x === 1 && pos.y === (floor ? 63 : 64)
+            ? name
+            : pos.y === 63
+              ? "stone"
+              : "air";
         const b = blockFactory.fromProperties(
           type,
           type.endsWith("campfire") ? { lit: true } : {},
@@ -255,22 +277,21 @@ describe("companion pathfinder movements", () => {
       },
     } as unknown as Bot;
     const moves = new NavigationMovements(bot);
-    expect(moves.getBlock(new Vec3(0, 64, 0), 1, -1, 0)).toMatchObject({
-      safe: false,
-      physical: false,
-    });
-    for (const height of [63, 64, 65]) {
-      const node = Object.assign(
-        new Vec3(0, height, 0),
-        makePathNode(new Vec3(0, height, 0)),
-      );
-      const options = moves.getNeighbors(node);
-      expect(options.some((m) => m.x === 1)).toBe(false);
-      if (height === 64) expect(options.some((m) => m.x === -1)).toBe(true);
+    const p = new Vec3(0, 64, 0);
+    const options = moves.getNeighbors(Object.assign(p, makePathNode(p)));
+    const risky = options.find((m) => m.x === 1 && m.z === 0);
+    const clean = options.find((m) => m.x === -1 && m.z === 0);
+    expect(clean).toBeDefined();
+    const support = moves.getBlock(p, 1, -1, 0);
+    if (!support.physical) {
+      expect(risky).toBeUndefined();
+      return;
     }
+    expect(risky?.cost).toBeGreaterThan(clean?.cost ?? Infinity);
+    expect(Number.isFinite(risky?.cost)).toBe(true);
   });
   it.each(["magma_block", "powder_snow", "campfire"])(
-    "keeps both edges of a diagonal clear of %s even with a safe destination",
+    "charges for a diagonal passing beside %s even with a safe destination",
     (hazard) => {
       for (const side of [new Vec3(1, 63, 0), new Vec3(0, 63, 1)]) {
         const bot = {
@@ -293,7 +314,11 @@ describe("companion pathfinder movements", () => {
           makePathNode(new Vec3(0, 64, 0)),
         );
         const options = m.getNeighbors(node);
-        expect(options.some((v) => v.x === 1 && v.z === 1)).toBe(false);
+        expect(
+          options.find((v) => v.x === 1 && v.z === 1)?.cost,
+        ).toBeGreaterThan(
+          options.find((v) => v.x === -1 && v.z === -1)?.cost ?? Infinity,
+        );
         expect(options.some((v) => v.x === -1 && v.z === -1)).toBe(true);
         expect(options.some((v) => v.x === side.z && v.z === side.x)).toBe(
           true,
@@ -633,6 +658,7 @@ describe("indoor door upkeep", () => {
     "interrupted",
     "arrival",
     "landing",
+    "injured",
     "outside",
   ])(
     "secures the actual crossed threshold before resuming the trip: %s",
@@ -657,7 +683,10 @@ describe("indoor door upkeep", () => {
         put(new Vec3(0, 67, -1), "air");
         put(new Vec3(0, 67, 0), "air");
       }
-      const close = ["clear", "arrival", "landing"].includes(scenario);
+      if (scenario === "injured") bot.health = 3;
+      const close = ["clear", "arrival", "landing", "injured"].includes(
+        scenario,
+      );
       let runs = 0,
         clicks = 0;
       Object.assign(raw.pathfinder, {
@@ -775,7 +804,7 @@ describe("indoor door upkeep", () => {
     expect(attempt()).toBeUndefined();
     put(new Vec3(0, 67, 6), "stone");
     put(new Vec3(0, 63, 5), "magma_block");
-    expect(attempt()).toBeUndefined();
+    expect(attempt()?.approach?.z).toBe(9.5);
     for (let z = 5; z <= 20; z++) {
       put(new Vec3(0, 63, z), "stone");
       put(new Vec3(0, 64, z), "air");

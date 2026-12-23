@@ -35,7 +35,7 @@ const food = [
 ];
 const clear = (cell: string | null) => cell === "air" || cell === "cave_air";
 const usableFloor =
-  /^(?:grass_block|stone|dirt|coarse_dirt|podzol|gravel|sand|sandstone|andesite|diorite|granite|tuff|deepslate|cobblestone|bricks|stone_bricks|moss_block|netherrack|[a-z_]+_planks)$/;
+  /^(?:grass_block|magma_block|stone|dirt|coarse_dirt|podzol|gravel|sand|sandstone|andesite|diorite|granite|tuff|deepslate|cobblestone|bricks|stone_bricks|moss_block|netherrack|[a-z_]+_planks)$/;
 
 // Estimate cover using two solid blocks between the candidate and the threat.
 // Only the next observation determines whether visibility actually changed.
@@ -77,7 +77,8 @@ export function retreat(
   const sidestep = cover !== undefined && mobs.length === 1 && initial > 3;
   const minimum =
     sidestep && !breakContact ? Math.max(2.7, initial - 1) : initial - 0.25;
-  let best = sidestep || (breakContact && cover) ? minimum : initial + 1;
+  const required = sidestep || (breakContact && cover) ? minimum : initial + 1;
+  let best = -Infinity;
   let choice: PlayerOperation | undefined;
   for (const [dx, dz] of [
     [0, -1],
@@ -85,6 +86,7 @@ export function retreat(
     [-1, 0],
     [0, 1],
   ] as const) {
+    let risk = 0;
     for (let i = 1; i <= 7; i++) {
       const x = Math.floor(p.x) + i * dx,
         z = Math.floor(p.z) + i * dz;
@@ -96,6 +98,7 @@ export function retreat(
         break;
       const dist = separation(x + 0.5, z + 0.5);
       if (dist < minimum) break;
+      if (map.cell({ x, y: y - 1, z }) === "magma_block") risk += 8;
       if (cover && !behindCover(map, cover, x + 0.5, y, z + 0.5)) continue;
       // After the initial retreat, another exposed step is useful only
       // when it can clear the observation radius (including arrival slack).
@@ -114,8 +117,8 @@ export function retreat(
           ))
       )
         continue;
-      if (dist > best) {
-        best = dist;
+      if (dist > required && dist - risk > best) {
+        best = dist - risk;
         choice = {
           kind: "move_to",
           position: { x: x + 0.5, y, z: z + 0.5 },
@@ -310,6 +313,7 @@ export function escapeRoute(
         ].join(",");
         const risk =
           n.risk +
+          (base === "magma_block" ? 8 : 0) +
           Math.max(0, Math.min(2, start) - gap) * 2 +
           (door ? 0.3 : 0) +
           Math.abs(y - n.y) * 0.15;
@@ -441,14 +445,7 @@ export function swimClear(
   avoid: readonly { x: number; z: number }[],
 ) {
   const s = view.self;
-  if (
-    !hazards.length ||
-    !s.inWater ||
-    (s.oxygen ?? 0) < 16 ||
-    s.inLava ||
-    (s.health ?? 0) <= 0
-  )
-    return;
+  if (!hazards.length || !s.inWater || (s.health ?? 0) <= 0) return;
   const { x, y, z } = s.position;
   const from = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) };
   if (
@@ -525,12 +522,7 @@ export function bankExit(
   avoid: readonly { x: number; z: number }[],
 ): PlayerOperation | undefined {
   const s = view.self;
-  if (
-    !hazards.length ||
-    s.inWater !== true ||
-    (s.oxygen !== null && !(s.oxygen > 5))
-  )
-    return;
+  if (!hazards.length || s.inWater !== true || (s.health ?? 0) <= 0) return;
   const read = (q: { x: number; y: number; z: number }) =>
     map.bankCell ? map.bankCell(q) : map.cell(q);
   const p = s.position;
@@ -538,10 +530,6 @@ export function bankExit(
     oz = Math.floor(p.z);
   const y = Math.floor(p.y);
   if (
-    // A new session may not have received its first oxygen update yet.
-    // In that case require direct evidence that the eyes are above water.
-    (s.oxygen === null &&
-      !(p.y + s.eyeHeight >= y + 1 && p.y + s.eyeHeight < y + 2)) ||
     read({ x: ox, y, z: oz }) !== "water" ||
     !clear(read({ x: ox, y: y + 1, z: oz }))
   )
@@ -559,9 +547,7 @@ export function bankExit(
   ] as const) {
     // Look beyond the immediate bank only along an intact shelf.
     // Never use that extension to wade into an unobserved drop.
-    let shelf =
-      usableFloor.test(read({ x: ox, y: y - 1, z: oz }) ?? "") &&
-      (s.oxygen === null || s.oxygen >= 16);
+    let shelf = usableFloor.test(read({ x: ox, y: y - 1, z: oz }) ?? "");
     for (let i = 1; i <= (shelf ? 48 : 7); i++) {
       const x = ox + i * dx,
         z = oz + i * dz;
@@ -634,8 +620,6 @@ export function damageExit(
     view.window ||
     self.sleeping ||
     self.mountedEntityId !== null ||
-    self.inWater !== false ||
-    self.inLava !== false ||
     (self.health ?? 0) <= 0
   )
     return;
@@ -762,12 +746,8 @@ export class FieldDefense {
     if (
       self.health === null ||
       self.health <= 0 ||
-      self.inLava ||
-      self.onFire ||
-      self.suffocating ||
       self.sleeping ||
       self.mountedEntityId !== null ||
-      self.inWater ||
       v.window
     )
       return;

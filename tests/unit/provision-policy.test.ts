@@ -31,7 +31,8 @@ it("keeps failure, prohibition and danger in order even at dusk", () => {
   expect(policy.eligible(step)).toBe(false);
   expect(unsafe).not.toHaveBeenCalled();
   locks.pop();
-  expect(policy.eligible(step)).toBe(false);
+  expect(policy.eligible(step)).toBe(true);
+  expect(checks.rows[2]?.blocked).toBe(false);
   unsafe.mockReturnValue(false);
   expect(policy.eligible(step)).toBe(true);
   expect(checks.rows.map((r) => r.area)).toEqual([
@@ -61,7 +62,7 @@ it.each([10400, 10500, 14000, 23000])(
     ]) {
       expect(policy.eligible(action)).toBe(true);
       unsafe.mockReturnValueOnce(true);
-      expect(policy.eligible(action)).toBe(false);
+      expect(policy.eligible(action)).toBe(true);
     }
   },
 );

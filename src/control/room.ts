@@ -149,7 +149,7 @@ export class ControlRoom {
     return this.mode === "auto" && this.provisioner.due;
   }
   quickPickup(from: Point, p: Point) {
-    return quickPickup(this.world, from, p);
+    return quickPickup(from, p);
   }
   observedEmpty(p: Point, dimension: string) {
     return this.stores.observedEmpty(p, dimension);

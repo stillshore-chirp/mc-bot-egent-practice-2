@@ -39,19 +39,15 @@ export class ReturnTrail {
     view: PlayerBodyObservation,
     map: Worksite,
   ): PlayerOperation | undefined {
-    const { self, perception } = view;
+    const { self } = view;
     if (
       !this.blocked ||
       this.digs >= 4 ||
       Date.now() - this.lastStep > 120000 ||
       !self.health ||
-      self.health < 12 ||
-      self.inWater ||
-      self.inLava ||
-      self.onFire ||
-      self.suffocating ||
-      perception.nearbyHostiles?.entities.length !== 0 ||
-      perception.entities.some((e) => e.isPlayer && e.distance < 6)
+      self.sleeping ||
+      self.mountedEntityId != null ||
+      view.window
     )
       return;
     const pos = self.position;
@@ -91,8 +87,7 @@ export class ReturnTrail {
       }
       if (i === 0) return;
       if (i >= 4) return move(i - 2);
-      // A known gap immediately behind a thin obstruction, stable support,
-      // and only air or ordinary rock around the entire opening are required.
+      // Require a known gap beyond a thin obstruction on the outbound trail.
       for (let j = i; j <= i + 2; j++) {
         const cell = segment[j];
         if (!cell || !same(cell, step(j)) || !rock(map.cell(up(cell, -1))))
@@ -116,21 +111,11 @@ export class ReturnTrail {
           return { kind: "dig", position: target };
         }
         if (j === i + 2) return;
-        for (const [x, z] of [
-          [0, 0],
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ] as const) {
-          for (let y = 0; y <= 2; y++) {
-            const name = map.cell({
-              x: cell.x + x,
-              y: cell.y + y,
-              z: cell.z + z,
-            });
-            if (!air(name) && !rock(name)) return;
-          }
+        // Only the obstructing blocks on the recorded path are targets.
+        // A risky neighbour cannot make a visible rock impassable.
+        for (const q of [cell, up(cell, 1)]) {
+          const name = map.cell(q);
+          if (!air(name) && !rock(name)) return;
         }
       }
     }

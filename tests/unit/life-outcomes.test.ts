@@ -144,7 +144,7 @@ it("revalidates both halves of a lit corridor without selecting on hidden ore", 
   expect(step()).toEqual(head);
   for (const h of ["lava", "chest", "air", "gravel"]) {
     blocks.set("2,17,0", h);
-    expect(step()).toBeUndefined();
+    expect(step()).toEqual(head);
   }
   blocks.set("2,17,0", "stone");
   blocks.set("1,17,0", "air");
@@ -154,7 +154,7 @@ it("revalidates both halves of a lit corridor without selecting on hidden ore", 
   blocks.set("1,15,0", "water");
   expect(step()).toBeUndefined();
 });
-it("separates light, floor, sight and retry stops without resampling the wall", () => {
+it("checks visibility and retry without a lighting or hidden support veto", () => {
   const origin = { x: 0, y: 16, z: 0 };
   const branch = { origin, dx: 1, dz: 0 };
   const exp = initial("overworld", 1);
@@ -185,7 +185,7 @@ it("separates light, floor, sight and retry stops without resampling the wall", 
   lit = true;
   expect(next()).toBeUndefined();
   visible = true;
-  expect(next()).toBeUndefined();
+  expect(next()?.kind).toBe("dig");
   solid = true;
   const action = next();
   if (action?.kind !== "dig") throw Error("no dig");
@@ -203,9 +203,9 @@ it("separates light, floor, sight and retry stops without resampling the wall", 
   });
   expect(next()).toBeUndefined();
   expect(reasons).toEqual([
-    "通路の照度を確認できない",
     "次の岩面を視認できない",
-    "床または天井の支持なし",
+    "次の岩面を視認できない",
+
     "同じ岩面の再調査待ち",
   ]);
 });
@@ -291,7 +291,7 @@ it("preserves the first passage stop and its query cost through the decision arc
     expect(store.life.read(100).entries[0]?.checks).toEqual([
       {
         area: "掘進",
-        detail: "次の掘進区間が保護範囲または危険箇所",
+        detail: "次の掘進区間が保護範囲",
         blocked: true,
         count: 1,
       },
@@ -371,7 +371,7 @@ it("keeps mining fresh faces over multiple return legs and retraces after a rest
   expect(next(25)?.kind).toBe("dig");
   expect(
     trip.branchStep(world, { ...at(25), food: 5 }, () => false, e),
-  ).toBeUndefined();
+  ).toMatchObject({ kind: "dig" });
   expect(trip.branchStep(world, at(25), (p) => p.z === 26, e)).toBeUndefined();
   const saved = experience.parse(e);
   const back = (z: number) => retrace(world, at(z), saved, () => false);
@@ -402,7 +402,7 @@ it("keeps mining fresh faces over multiple return legs and retraces after a rest
     recordPassageWalk(saved, branch, at(28), at(29), at(29).position),
   ).toBe(false);
   closed = 20;
-  expect(next(25)).toBeUndefined();
+  expect(next(25)?.kind).toBe("dig");
   expect(back(25)).toBeUndefined();
   closed = -1;
   let pos = 25,
@@ -417,7 +417,7 @@ it("keeps mining fresh faces over multiple return legs and retraces after a rest
   expect(pos).toBe(0);
 });
 
-it("uses a lit intermediate face only if deeper work is unsafe and return remains open", () => {
+it("uses a lit intermediate face when the deeper route is exposed, even with an uncertain exit", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);
   e.alarm = "無収穫の調査が継続";
@@ -515,10 +515,10 @@ it("uses a lit intermediate face only if deeper work is unsafe and return remain
       () => false,
       e,
     ),
-  ).toBeUndefined();
+  ).toMatchObject({ kind: "dig" });
   deeper = false;
   exit = false;
-  expect(attempt()).toBeUndefined();
+  expect(attempt()).toMatchObject({ kind: "dig" });
 });
 
 it("keeps access distinct from yield across delayed duplicate delivery and discharge", () => {
@@ -689,7 +689,7 @@ it("passes over a repeatedly dry alternative for an unvisited safe landing on th
   tip.retry = now - 1;
   expect(onlyTip()?.stairSteps).toBe(30);
   safe = false;
-  expect(plan()?.stairSteps).toBeUndefined();
+  expect(plan()?.stairSteps).toBe(30);
 });
 it("cannot renew a dry descent's timeout by revisiting a surface site", () => {
   const e = initial("overworld", 1);
@@ -781,7 +781,7 @@ it("interrupts repeated supply shuttles but not productive deliveries, gaps or m
   }
 });
 
-it("advances after a light update only with a continuous safe return path", () => {
+it("offers light on the way forward without requiring a lit return path", () => {
   const origin = { x: 0, y: 17, z: 0 },
     branch = { origin, dx: 1, dz: 0 };
   const memory = initial("overworld", 1);
@@ -815,13 +815,13 @@ it("advances after a light update only with a continuous safe return path", () =
   const original = world.block;
   world.block = (p) => (p.x === 1 && p.y === 17 ? "air" : original(p));
   expect(step(0)?.kind).toBe("light");
-  expect(step(1)).toBeUndefined();
+  expect(step(1)?.kind).toBe("dig");
   world.block = original;
   light = 14;
   expect(step(0)?.kind).toBe("walk");
   expect(step(1)?.kind).toBe("dig");
   bad = true;
-  expect(step(1)).toBeUndefined();
+  expect(step(1)?.kind).toBe("dig");
 });
 
 it("requires unbroken light from the current torch through a supported corridor", () => {
@@ -852,7 +852,7 @@ it("requires unbroken light from the current torch through a supported corridor"
     );
   expect(next()?.kind).toBe("walk");
   for (obstruction of ["stone", "water", "gravel", "chest", ""])
-    expect(next()).toBeUndefined();
+    expect(next()?.kind).toBe("light");
 });
 
 it("rechecks the entire mined corridor after reconnect and separates the landing from home", () => {
@@ -901,10 +901,10 @@ it("rechecks the entire mined corridor after reconnect and separates the landing
   middle = "air";
   expect(retrace(w, c, saved, (p) => p.x === 4)).toBeUndefined();
   w.blockLight = () => 1;
-  expect(check()).toBeUndefined();
+  expect(check()).toEqual(origin);
   w.blockLight = () => 8;
   w.safeApproach = (p) => p.x !== 5;
-  expect(check()).toBeUndefined();
+  expect(check()).toEqual(origin);
   w.safeApproach = () => true;
   saved.depart = 30;
   expect(check()).toBeUndefined();
@@ -944,6 +944,31 @@ it("revalidates floor, headroom and protection on every return after an interrup
   expect(saved.probes).toBe(0);
 });
 
+it("tries the actual route home when a partial ascent has no visible waypoint", () => {
+  const home = { x: 45, y: 64, z: 0 },
+    position = { x: 0, y: 20, z: 0 };
+  const c = { dimension: "overworld", position, health: 4, food: 5 } as Context;
+  const w = {
+    block: () => undefined,
+    safeApproach: () => false,
+  } as unknown as World;
+  const trip = new Prospect();
+  for (const blocked of [false, true]) {
+    const plans = [
+      trip.plan(w, c, home, () => blocked, [position]),
+      trip.returnLeg(w, c, home, () => blocked),
+    ];
+    for (const plan of plans) {
+      if (blocked) expect(plan).toBeUndefined();
+      else
+        expect(plan).toMatchObject({
+          survey: home,
+          returning: true,
+          op: { kind: "move_to" },
+        });
+    }
+  }
+});
 it("takes a safe uphill leg even when the sixteen closest destinations are unsafe", () => {
   const from = { x: 0, y: 20, z: 0 },
     home = { x: 40, y: 60, z: 0 };
@@ -960,10 +985,10 @@ it("takes a safe uphill leg even when the sixteen closest destinations are unsaf
     w.safeApproach.mock.calls.length,
   );
   danger = 3;
-  expect(via()).toBeUndefined();
+  expect(via()?.y).toBeGreaterThan(from.y);
   danger = 13;
   w.blockLight = () => 0;
-  expect(via()).toBeUndefined();
+  expect(via()?.y).toBeGreaterThan(from.y);
 });
 
 it("recovers a lit landing after direct ore work without trusting a stale branch", () => {
@@ -986,9 +1011,9 @@ it("recovers a lit landing after direct ore work without trusting a stale branch
   record(e, "ore", "dig/0/41/9", "dig", b, b, true, 120, 130);
   expect(back()).toEqual(origin);
   expect(retrace(w, c, e, (p) => p.z === 3)).toBeUndefined();
-  expect(
-    retrace({ ...w, blockLight: () => 0 }, c, e, () => false),
-  ).toBeUndefined();
+  expect(retrace({ ...w, blockLight: () => 0 }, c, e, () => false)).toEqual(
+    origin,
+  );
   expect(
     retrace(
       { ...w, block: (p) => (p.z === 4 ? "lava" : w.block(p)) },
@@ -1145,7 +1170,7 @@ it("returns from a distant field during an exploration pause, respecting unfinis
   expect(next()).toBeUndefined();
   delete s.replant;
   w.safeApproach = () => false;
-  expect(next()).toBeUndefined();
+  expect(next()?.x).toBe(26);
   w.safeApproach = () => true;
   w.block = (p) => (p.x === 43 ? "water" : p.y < 65 ? "stone" : "air");
   expect(next()).toBeUndefined();
@@ -1158,11 +1183,13 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
   let exposed = false,
     lit = true,
     allowed = true,
-    solid = false;
+    solid = false,
+    current = 17;
   const world = {
     safeApproach: (p: typeof home, purpose: string) =>
       allowed || purpose !== "travel" || p.x === 17,
-    visibleFloor: (p: typeof home) => exposed && p.z === 1,
+    visibleFloor: (p: typeof home) =>
+      exposed && p.z === 1 && (p.x !== current || solid),
     blockLight: (p: typeof home) => (lit || p.x === 17 ? 10 : 2),
     block: (p: typeof home) => {
       const y = 70 - p.x;
@@ -1188,10 +1215,10 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
   expect(check(start.survey)).toBeUndefined();
   exposed = true;
   lit = false;
-  expect(check(start.survey)).toBeUndefined();
+  expect(check(start.survey)?.kind).toBe("inspect");
   lit = true;
   allowed = false;
-  expect(check(start.survey)).toBeUndefined();
+  expect(check(start.survey)?.kind).toBe("inspect");
   allowed = true;
   const first = check(start.survey);
   if (first?.kind !== "inspect") throw Error("no inspection");
@@ -1209,12 +1236,14 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
     );
   stop(first);
   solid = true;
+  current = first.p.x;
   expect(check(first.p)?.kind).toBe("dig");
   solid = false;
   const second = check(first.p);
   if (second?.kind !== "inspect") throw Error("no second inspection");
   expect(second.p).not.toEqual(start.survey);
   stop(second);
+  current = second.p.x;
   expect(check(second.p)).toBeUndefined();
   expect(e.probes).toBe(0);
   expect(
@@ -1231,7 +1260,7 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
   ).toBe(true);
 });
 
-it("prefers a workable visible wall over nearer unsupported faces, then checks it again on arrival", () => {
+it("prefers a workable visible wall without checking hidden blocks and verifies it again on arrival", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);
   e.alarm = "無収穫の調査が継続";
@@ -1246,7 +1275,7 @@ it("prefers a workable visible wall over nearer unsupported faces, then checks i
     exposed = true;
   const world = {
     safeApproach: () => true,
-    visibleFloor: (p: typeof home) => p.z === 1 && (p.x !== 19 || exposed),
+    visibleFloor: (p: typeof home) => p.z === 1 && p.x === 19 && exposed,
     blockLight: () => 10,
     block: (p: typeof home) => {
       const y = 70 - p.x;
@@ -1290,7 +1319,7 @@ it("prefers a workable visible wall over nearer unsupported faces, then checks i
     trip.branchStep(world, { ...c, position: selected.p }, () => false, e);
   expect(arrive()?.kind).toBe("dig");
   behind = "lava";
-  expect(arrive()?.kind).not.toBe("dig");
+  expect(arrive()?.kind).toBe("dig");
   expect(e.probes).toBe(0);
 });
 
@@ -1360,4 +1389,87 @@ it("respects a failed surface approach during early replanning until its retry t
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("rechecks a single just-mined cell when pickup settles past the last walk", () => {
+  const e = initial("overworld", 1);
+  const origin = { x: 0, y: 42, z: 0 };
+  e.depart = 100;
+  e.passage = { origin, dx: 0, dz: 1, walked: true, walkedTo: 3, at: 150 };
+  const c = {
+    dimension: e.dimension,
+    position: { ...origin, z: 4.19 },
+  } as Context;
+  const w = {
+    block: (p: typeof origin) => (p.y === 41 ? "stone" : "air"),
+    blockLight: () => 6,
+    safeApproach: () => true,
+  } as unknown as World;
+  const back = () => retrace(w, c, experience.parse(e), () => false);
+  expect(back()).toBeUndefined();
+  record(e, "cut", "probe/0/42/4", "dig", b, b, true, 151, 152);
+  expect(back()).toEqual(origin);
+  expect(e.passage.walkedTo).toBe(3);
+  expect(retrace(w, c, e, (p) => p.z === 4)).toBeUndefined();
+  expect(
+    retrace(
+      { ...w, block: (p) => (p.z === 2 ? "stone" : w.block(p)) },
+      c,
+      e,
+      () => false,
+    ),
+  ).toBeUndefined();
+  expect(
+    retrace(w, { ...c, position: { ...origin, z: 5 } }, e, () => false),
+  ).toBeUndefined();
+  expect(
+    retrace(w, { ...c, position: { ...origin, x: 1, z: 4 } }, e, () => false),
+  ).toBeUndefined();
+  e.depart = 153;
+  expect(back()).toBeUndefined();
+});
+
+it("can cut a visible face before proving its hidden surroundings or the ascent", () => {
+  const origin = { x: 0, y: 12, z: 0 };
+  const c = {
+    position: origin,
+    dimension: "overworld",
+    health: 8,
+    food: 5,
+  } as Context;
+  const w = {
+    block: (p: typeof origin) =>
+      p.x === 0 && p.y >= 12
+        ? "air"
+        : p.x === 1 && p.z === 0 && p.y <= 13
+          ? "stone"
+          : undefined,
+    visibleFloor: () => true,
+    blockLight: () => 0,
+    safeApproach: () => false,
+  } as unknown as World;
+  const step = (deny: (p: typeof origin) => boolean) =>
+    segment(w, c, { origin, dx: 1, dz: 0 }, deny, initial("overworld", 1));
+  expect(step(() => false)?.kind).toBe("dig");
+  expect(step((p) => p.x === 1)).toBeUndefined();
+  w.visibleFloor = () => false;
+  expect(step(() => false)).toBeUndefined();
+});
+
+it("preserves an intersecting stair tread instead of mining it as the next rock", () => {
+  const origin = { x: 0, y: 12, z: 0 },
+    c = { position: origin, dimension: "overworld" } as Context;
+  const w = {
+    block: (p: typeof origin) => (p.x > 0 && p.y <= 11 + p.x ? "stone" : "air"),
+    visibleFloor: () => true,
+  } as unknown as World;
+  expect(
+    segment(
+      w,
+      c,
+      { origin, dx: 1, dz: 0 },
+      () => false,
+      initial("overworld", 1),
+    ),
+  ).toBeUndefined();
 });

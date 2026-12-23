@@ -55,17 +55,20 @@ describe("local return after a lost path", () => {
     "redstone_wire",
     "oak_planks",
     null,
-  ])("refuses an unsafe neighbour or missing data (%s)", (hazard) => {
-    const { trail, view, map } = passage();
-    trail.blocked = true;
-    expect(
-      trail.next(view, {
-        ...map,
-        cell: (p) => (p.z === 1 ? hazard : map.cell(p)),
-      }),
-    ).toBeUndefined();
-  });
-  it("leaves the floor, a deep obstruction or a dangerous worksite alone", () => {
+  ])(
+    "allows a visible obstruction despite neighbouring risk (%s)",
+    (hazard) => {
+      const { trail, view, map } = passage();
+      trail.blocked = true;
+      expect(
+        trail.next(view, {
+          ...map,
+          cell: (p) => (p.z === 1 ? hazard : map.cell(p)),
+        }),
+      ).toMatchObject({ kind: "dig" });
+    },
+  );
+  it("preserves the floor and structures but allows risk on a known trail", () => {
     const { trail, view, map } = passage();
     trail.blocked = true;
     for (const cell of [
@@ -73,6 +76,8 @@ describe("local return after a lost path", () => {
         p.y === 19 ? "air" : map.cell(p),
       (p: Parameters<Worksite["cell"]>[0]) =>
         p.x === 4 ? "stone" : map.cell(p),
+      (p: Parameters<Worksite["cell"]>[0]) =>
+        p.x === 6 && p.y === 21 ? "chest" : map.cell(p),
     ])
       expect(trail.next(view, { ...map, cell })).toBeUndefined();
     for (const risk of [
@@ -84,7 +89,7 @@ describe("local return after a lost path", () => {
     ]) {
       expect(
         trail.next({ ...view, self: { ...view.self, ...risk } }, map),
-      ).toBeUndefined();
+      ).toMatchObject({ kind: "dig" });
     }
   });
 });

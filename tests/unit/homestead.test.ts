@@ -199,7 +199,7 @@ it("checks risk, occupation, changed blocks, disabled controls and reservations 
   await r.supply(pending, execute, () => true);
   expect(execute).not.toHaveBeenCalled();
   put(floor, "air");
-  expect(open().provision(view, () => true)?.op?.kind).not.toBe("place");
+  expect(open().provision(view, () => true)?.op?.kind).toBe("place");
   const occupied = {
     ...view,
     perception: { ...view.perception, entities: [{ position: floor }] },
@@ -207,7 +207,7 @@ it("checks risk, occupation, changed blocks, disabled controls and reservations 
   expect(open().provision(occupied, () => false)?.op?.kind).not.toBe("place");
   const plan = roomSchema.parse(store.readRoom());
   w.safeApproach = () => false;
-  expect(next(open())?.op?.kind).not.toBe("place");
+  expect(next(open())?.op?.kind).toBe("place");
   w.safeApproach = () => true;
   plan.locks = ["place"];
   store.writeRoom(plan);
@@ -400,7 +400,7 @@ it("defers expansion when seed is scarce or a new obstruction or danger appears"
   c.rain = true;
   expect(room().provision(withHoe, () => false)).toHaveProperty("garden");
   c.tick = 100;
-  expect(room().provision(withHoe, () => true)).toBeUndefined();
+  expect(room().provision(withHoe, () => true)).toHaveProperty("garden");
   const r = room();
   const action = r.provision(view, () => false);
   if (!action || !("garden" in action)) throw Error();
@@ -597,7 +597,10 @@ it.each(["water", "seagrass", "kelp"])(
       kind: "move_to",
       position: { x: 3.5, y: 65 },
     });
-    expect(step(3)).toBeUndefined();
+    expect(step(3)?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 3.5, y: 65 },
+    });
     put(offset(origin, 1, -1), "water");
     expect(step()).toBeUndefined();
     put(offset(origin, 1, -1), "dirt");
@@ -786,7 +789,7 @@ it("returns to a base workbench after quarrying instead of leaving for another t
   const toBench = { kind: "move_to", position: { x: 0.5, z: 3.5 } };
   expect(next()).toMatchObject(toBench);
   blocked = true;
-  expect(next()).not.toMatchObject(toBench);
+  expect(next()).toMatchObject(toBench);
   blocked = false;
   put(bench, "air");
   expect(next()).not.toMatchObject(toBench);
@@ -824,7 +827,7 @@ it("can regain higher ground without walking straight to a rejected repair site"
   });
   expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
   safe = false;
-  expect(observe()?.op?.kind).not.toBe("move_to");
+  expect(observe()?.op?.kind).toBe("move_to");
   safe = true;
   state.locks = ["move_to"];
   store.writeRoom(state);
@@ -1021,7 +1024,7 @@ it("returns via safe land beyond the bed search after a restart at dusk", () => 
   const next = () => open().provision(view, () => false)?.op;
   expect(next()).toMatchObject({ kind: "move_to", position: { x: 68.5 } });
   w.safeApproach = () => false;
-  expect(next()).toBeUndefined();
+  expect(next()).toMatchObject({ kind: "move_to", position: { x: 68.5 } });
 });
 
 it("leaves the last horizontal exit below a wall and finishes from outside, including a late obstruction", async () => {
@@ -1118,7 +1121,7 @@ it("only reopens the last confirmed soil repair from the same trapped cell after
     expect(choose()?.reopen).toBeFalsy();
   }
   store.writeRoom(saved);
-  expect(open().provision(view, () => true)?.reopen).toBeFalsy();
+  expect(open().provision(view, () => true)?.reopen).toBe(true);
   c.position = offset(origin, 5, 0);
   expect(choose()?.reopen).toBeFalsy();
   c.position = origin;
@@ -1241,10 +1244,10 @@ it("can fetch soil beyond an exhausted inner ring and switch to another bank aft
     ),
   ).toBeGreaterThan(3);
   const rejected = open().provision(view, (p) => p.x > 15);
-  expect(rejected?.expectedBlock).not.toBe("grass_block");
+  expect(rejected?.expectedBlock).toBe("grass_block");
 });
 
-it("chooses the same survey in ordinary rain and stays put in thunder", () => {
+it("chooses the same survey in ordinary rain and during a thunderstorm", () => {
   const { w, c, open, put, stock } = fixture();
   c.rain = true;
   Object.assign(stock, {
@@ -1263,7 +1266,7 @@ it("chooses the same survey in ordinary rain and stays put in thunder", () => {
   expect(open().provision(view, () => false)?.op).toEqual(step.op);
   c.rain = true;
   Object.assign(w, { thunderstorm: () => true });
-  expect(open().provision(view, () => false)).toBeUndefined();
+  expect(open().provision(view, () => false)?.op).toEqual(step.op);
 });
 
 it("routes from a brick floor through an offset wooden door but never through a closed barrier", () => {
@@ -1313,9 +1316,9 @@ it("avoids a nearby blind dig and rechecks visibility when the soil can be reach
 it.each([
   [60000, false, true],
   [8000, false, false],
-  [60000, true, false],
+  [60000, true, true],
 ] as const)(
-  "fits safe local pickup before smelting (%i, danger %s)",
+  "fits nearby pickup before smelting (%i, danger %s)",
   (remaining, danger, expected) => {
     const { open, state, store, put, c } = fixture();
     put(origin, "furnace");
@@ -1392,38 +1395,33 @@ it("keeps the 41st local action available, still checking danger before dispatch
       nearbyHostiles: { entities: [{ distance: 3, health: 10 }] },
     },
   } as unknown as PlayerBodyObservation;
-  expect(room.provision(danger, () => false)).toBeUndefined();
-  expect(room.upkeep?.reason).toContain("敵");
+  expect(room.provision(danger, () => false)?.op?.kind).toBe("equip");
+  expect(room.decisions[0]?.checks).toContainEqual(
+    expect.objectContaining({ area: "安全", blocked: false }),
+  );
   expect(room.provision(view, () => false)?.op?.kind).toBe("equip");
 });
 
-it("records the actual repair rejection and a later proposal without rerunning safety checks", () => {
+it("records the repair risk alongside the proposal without rerunning the planner", () => {
   vi.useFakeTimers();
   const { open, w, event, c } = fixture();
   let safe = false;
   const route = vi.fn(() => safe);
   w.safeApproach = route;
   const room = open();
-  room.noteBlast(event);
+  room.noteBlast({ ...event, at: Date.now() });
   room.provision(view, () => false);
   const calls = route.mock.calls.length;
   const first = room.decisions[0];
   expect(first?.checks).toContainEqual(
     expect.objectContaining({
-      area: "修繕",
-      detail: "接近経路の安全条件外",
-      blocked: true,
+      area: "安全",
+      detail: "接近に危険あり・操作後に再観測",
+      blocked: false,
     }),
   );
   expect(first?.repairs).toBe(2);
-  expect(first?.checks).toContainEqual(
-    expect.objectContaining({
-      area: "修繕",
-      detail: "隣接する支持ブロックなし",
-      blocked: true,
-    }),
-  );
-  expect(first?.op).not.toBe("place");
+  expect(first?.op).toBe("place");
   expect(route).toHaveBeenCalledTimes(calls);
   safe = true;
   vi.advanceTimersByTime(6000);
@@ -1442,14 +1440,16 @@ it("records the actual repair rejection and a later proposal without rerunning s
   } as unknown as PlayerBodyObservation;
   for (let i = 0; i < 8; i++) {
     vi.advanceTimersByTime(6000);
-    expect(room.provision(danger, () => false)).toBeUndefined();
+    expect(room.provision(danger, () => false)).toHaveProperty("op");
   }
   expect(room.decisions).toHaveLength(6);
   expect(room.decisions[0]).toMatchObject({
     nearest: 7,
     partial: true,
-    checks: [{ area: "安全", blocked: true }],
   });
+  expect(room.decisions[0]?.checks).toContainEqual(
+    expect.objectContaining({ area: "安全", blocked: false }),
+  );
   expect(room.decisions[0]?.needs).toContainEqual({ name: "food", count: 4 });
   c.food = 1;
   expect(room.decisions[0]?.food).toBe(20);
@@ -1601,7 +1601,7 @@ it.each(["collect", "danger", "weak", "timeout", "bread"])(
     if (mode === "weak") c.health = 8;
     if (mode === "timeout") vi.advanceTimersByTime(180000);
     const onward = next();
-    if (mode !== "collect") {
+    if (mode === "timeout" || mode === "weak") {
       expect(onward?.timber).toBeUndefined();
       return;
     }
@@ -1749,7 +1749,7 @@ it("harvests only a visible dry sand lip for outstanding glass, and rechecks bef
   );
   expect(guard.mock.calls.flat()).toEqual([true, false, false, false, true]);
 });
-it("retains a preview and a rejected selection in the same millisecond without claiming execution", () => {
+it("retains a preview and a risky selection in the same millisecond without claiming execution", () => {
   vi.useFakeTimers();
   const { open, w, event } = fixture();
   let safe = true;
@@ -1762,7 +1762,7 @@ it("retains a preview and a rejected selection in the same millisecond without c
   const [selection, preview] = room.decisions;
   expect(selection?.at).toBe(preview?.at);
   expect(selection?.stage).toBe("selection");
-  expect(selection?.op).not.toBe("place");
+  expect(selection?.op).toBe("place");
   expect(preview).toMatchObject({
     stage: "preview",
     op: "place",
@@ -1978,7 +1978,17 @@ it.each([
       (q) => mode === "unsafe" && q.x === 3,
     );
   const first = plan();
-  if (mode === "open" || mode === "lost air") {
+  if (
+    [
+      "open",
+      "lost air",
+      "unknown",
+      "spent",
+      "injury",
+      "hazard",
+      "unsafe",
+    ].includes(mode)
+  ) {
     expect(first?.op).toMatchObject({
       kind: "move_to",
       position: { x: 6.5, y: 64 },
@@ -1990,7 +2000,7 @@ it.each([
           { ...view, self: { ...view.self, inWater: true, oxygen: 3 } },
           () => false,
         ),
-      ).toBeUndefined();
+      ).toMatchObject({ op: { kind: "move_to" } });
     else {
       expect(plan()?.op).toMatchObject({ position: { x: 12.5 } });
       c.position = offset(origin, 15, 0);
@@ -2041,7 +2051,9 @@ it.each([
     },
     (q) => mode === "unsafe" && q.x === 5,
   );
-  if (mode === "land" || mode === "change" || mode === "initial") {
+  if (
+    ["land", "change", "initial", "danger", "unsafe", "oxygen"].includes(mode)
+  ) {
     expect(plan?.op).toMatchObject({
       kind: "move_to",
       position: { x: 6.5, y: 64 },
