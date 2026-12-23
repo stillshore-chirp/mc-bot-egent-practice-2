@@ -129,7 +129,7 @@ def test_per_response_cost_and_switch(history):
                       cache_write_input_tokens=0, reasoning_output_tokens=10, total_tokens=1050)
         return json.dumps(dict(type="token_usage_record", timestamp=f"2026-01-01T00:00:0{n}Z",
                                payload=dict(model="gpt-6.3-astra", usage=values, response_id=f"private-sample-{n}",
-                                            thread_id="private-thread", thread_token_usage={
+                                            thread_id="1"*32, thread_token_usage={
                                                 k: v*n for k, v in values.items()})))
     append(history, item(1))
     meter.switch(8)
