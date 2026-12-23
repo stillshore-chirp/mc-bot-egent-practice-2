@@ -386,3 +386,20 @@ it("follows a longer observed crossing to a firm landing and reconsiders a new b
     bot.world.setBlockStateId(new Vec3(x, 63, 7), plank);
   expect(timberRoute(bot, [tree])?.crossing).toBeUndefined();
 });
+
+it("crosses submerged grass instead of treating it as a bank after a retreat", () => {
+  const { bot, near, dry, line } = banks();
+  const id = bot.registry.blocksByName.seagrass?.defaultState;
+  if (id === undefined) throw Error("missing seagrass");
+  for (let z = -16; z < 32; z++)
+    bot.world.setBlockStateId(new Vec3(12, 63, z), id);
+  const plan = () => timberRoute(bot, [near]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const crossing = plan();
+    expect(crossing?.via).toMatchObject({ x: 14, y: 64 });
+    expect(crossing?.crossing?.map((cell) => cell.x)).toEqual([11, 12, 13]);
+  }
+  expect(timberRoute(bot, [near, dry])?.target).toEqual(dry);
+  line(7, "oak_planks");
+  expect(plan()?.crossing).toBeUndefined();
+});

@@ -51,6 +51,7 @@ async function harvest(
       "time set 3000",
       ...(scene === "wide" ? ["fill -36 69 -18 0 69 -13 water"] : []),
       "fill -25 69 -15 -3 69 -13 water",
+      ...(scene === "wide" ? ["fill -36 69 -17 0 69 -17 seagrass"] : []),
       ...(scene === "river" ? ["fill -36 69 -15 0 69 -13 water"] : []),
       ...(scene === "bridge" ? ["fill -18 69 -15 -18 69 -13 oak_planks"] : []),
       ...(scene === "detour" ? ["fill -21 69 -15 -21 69 -13 grass_block"] : []),
@@ -98,7 +99,10 @@ async function harvest(
       walk?.op?.kind !== "move_to" ||
       walk.expectedBlock !== log ||
       walk.timberWater === undefined ||
-      (scene === "wide" && walk.timberWater.length !== 6) ||
+      (scene === "wide" &&
+        (walk.timberWater.length !== 6 ||
+          !walk.timberWater.some((p) => s.block(p) === "seagrass") ||
+          walk.op.position.z !== -12)) ||
       (
         await body.execute(walk.op, undefined, false, {
           timberWater: walk.timberWater,

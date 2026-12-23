@@ -88,6 +88,18 @@ export interface TimberRoute {
   crossing?: Point[];
 }
 
+// Pathfinder marks water plants as passable, but they still submerge
+// the player. Match the shallow-water escape decision at every landing.
+function submerged(block: { name: string }) {
+  return ["water", "seagrass", "tall_seagrass", "kelp", "kelp_plant"].includes(
+    block.name,
+  );
+}
+
+function wet(block: { name: string; liquid: boolean }) {
+  return block.liquid || submerged(block);
+}
+
 export function timberRoute(
   bot: Bot,
   trees: Point[],
@@ -136,10 +148,10 @@ export function timberRoute(
     .next();
   if (step.done) return;
   const { path, status, cost } = step.value.result;
-  const wet = (p: Point) =>
-    planner.movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid;
+  const inWater = (p: Point) =>
+    wet(planner.movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0));
   const leg = path.slice(0, legLength);
-  const first = leg.findIndex(wet);
+  const first = leg.findIndex(inWater);
   const note = (reason: string, blocked = false, alt?: number, bank?: Point) =>
     report?.(
       "候補" +
@@ -153,7 +165,7 @@ export function timberRoute(
         " ・ 費用" +
         String(Math.round(cost * 10) / 10) +
         " ・ 水中" +
-        String(leg.filter(wet).length) +
+        String(leg.filter(inWater).length) +
         (alt === undefined
           ? ""
           : " ・ 陸路費用" + String(Math.round(alt * 10) / 10)) +
@@ -234,17 +246,17 @@ function bankCrossing(bot: Bot, path: Move[], first: number) {
     if (
       !feet.safe ||
       !head.safe ||
-      head.liquid ||
+      wet(head) ||
       current.toBreak.length ||
       current.toPlace.length ||
       current.parkour
     )
       return;
-    if (!feet.liquid) {
+    if (!submerged(feet)) {
+      if (feet.liquid) return;
       if (!moves.getBlock(p, 0, -1, 0).physical) return;
       return { via: { x: p.x, y: p.y, z: p.z }, crossing };
     }
-    if (feet.name !== "water") return;
     crossing.push({ x: p.x, y: p.y, z: p.z });
     const next: Move | undefined =
       path[i + 1] ??
@@ -303,7 +315,7 @@ function directDryGoal(bot: Bot, options: TrunkGoal[]) {
             !p.toBreak.length &&
             !p.parkour &&
             p.cost <= Math.SQRT2 &&
-            !movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid &&
+            !wet(movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0)) &&
             movements.getBlock(new Vec3(p.x, p.y, p.z), 0, -1, 0).physical,
         );
       if (!next) break;
