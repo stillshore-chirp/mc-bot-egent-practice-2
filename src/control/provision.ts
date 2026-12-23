@@ -1,3 +1,4 @@
+import { Roadwork, type RoadStep } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
 import {
@@ -126,6 +127,7 @@ type Action = (
   | Walk
   | RepairWork
   | GardenWork
+  | RoadStep
   | LightWork
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
@@ -179,6 +181,7 @@ export interface ApproachCounts {
 // Rebuild the next prerequisite from fresh inventory on every wake. Nothing
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
+  readonly roads = new Roadwork();
   private readonly observed = new WeakMap<Action, ApproachCounts>();
   private history: ReturnType<Provisioner["record"]>[] = [];
   get decisions() {
@@ -1259,6 +1262,11 @@ export class Provisioner {
     }
     const needs = shortages(c, v);
     const free = availableStock(s, c, w);
+    if (overworld && !s.smelting && !s.repairs.length && !s.replant) {
+      const road = this.roads.next(s, w, v, free, now);
+      if (road && eligible(road))
+        return choose(road, "通路の整備", "反復した通行と実地の段差を確認");
+    }
     const growing = s.jobs.filter(
       (j) =>
         j.dimension === c.dimension &&
@@ -3698,6 +3706,15 @@ export class Provisioner {
     if (a.visitField) this.fieldCheck = Date.now() + 180000;
     const op = a.op;
     const before = w.context();
+    if ("road" in a)
+      return this.roads.run(
+        a,
+        s,
+        w,
+        () => availableStock(s, w.context(), w),
+        execute,
+        current,
+      );
     if ("retrace" in a) {
       const end = retrace(w, before, s.experience, (p) =>
         protectedWall(s, before.dimension, p),

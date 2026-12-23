@@ -1,3 +1,4 @@
+import { Roadwork } from "../../src/control/roadwork.js";
 import { compareRoad } from "../../src/control/road-review.js";
 import {
   initial,
@@ -1606,9 +1607,156 @@ async function trafficTrial(
     );
     if ((await readScore(r, "#traffic", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("road-setup");
+    // A new section of turf ends a descending flight. There is no
+    // flat approach behind the lower cell for an extra block.
+    for (const command of [
+      "fill 31 83 -18 32 83 -18 grass_block",
+      "setblock 29 82 -18 air",
+      "setblock 29 83 -17 crafting_table",
+      "give " + bot + " cobblestone 14",
+    ])
+      await r.command(command);
+    await delay(500);
+    await walk(30, 83);
+    for (let i = 0; i < 4; i++) {
+      await walk(31, 84);
+      await walk(30, 83);
+    }
+    const edge = read().candidates.find(
+      (a) => a.from.x === 30 && a.to.x === 31,
+    );
+    if (!edge) throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const roads = new Roadwork(),
+      state = roomSchema.parse({});
+    const site = { x: 31, y: 83, z: -18 };
+    const inspect = () =>
+      compareRoad(edge, {
+        block: (p) => w.block(p),
+        forbidden: () => false,
+        reserved: () => false,
+      });
+    checkpoint("road-review");
+    const plan = inspect();
+    if (plan.decision !== "improve" || plan.proposal?.work.kind !== "crest")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    roads.consider(w.context().dimension, [plan]);
+    const initial = await body.observe();
+    if (roads.next(state, w, initial, { cobblestone: 6 }, Date.now()))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const stock = () => w.context().stock;
+    for (const kind of ["craft", "dig"]) {
+      checkpoint("road-" + kind);
+      const a = roads.next(state, w, await body.observe(), stock(), Date.now());
+      if (a?.op.kind !== kind) throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const ok = await roads.run(
+        a,
+        state,
+        w,
+        stock,
+        async (op, _p, _expected, guard) => {
+          checkpoint("road-execute-" + op.kind);
+          if (op.kind === "place" || op.kind === "dig") {
+            const { x, y, z } = op.position;
+            await body.execute({
+              kind: "look",
+              target: {
+                x: x + 0.5,
+                y: y + (op.kind === "place" ? 0 : 0.5),
+                z: z + 0.5,
+              },
+            });
+          }
+          const result = await body.execute(
+            op,
+            undefined,
+            true,
+            guard
+              ? op.kind === "dig"
+                ? { confirmDig: guard }
+                : { confirmPlacement: guard }
+              : undefined,
+          );
+          if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+            const state = w.roadSite(site);
+            process.stdout.write(
+              "road-result " +
+                JSON.stringify([
+                  op.kind,
+                  result.status,
+                  stock().cobblestone_stairs ?? 0,
+                  w.block(site) === "cobblestone_stairs",
+                  state.busy,
+                  state.facing,
+                  state.half,
+                  state.shape,
+                ]) +
+                "\n",
+            );
+          }
+          if (result.status !== "successful") return null;
+          return body.observe();
+        },
+        () => true,
+      );
+      if (!ok) {
+        await delay(350);
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+          process.stdout.write(
+            "road-settled " +
+              JSON.stringify([
+                stock().cobblestone_stairs ?? 0,
+                w.block(site) === "cobblestone_stairs",
+                w.roadSite(site).facing,
+              ]) +
+              "\n",
+          );
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+    }
+    checkpoint("road-pass");
+    if (inspect().proposal || w.block(site) !== "cobblestone_stairs")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    for (const [start, finish, y] of [
+      [30, 32, 84],
+      [32, 30, 83],
+    ] as const) {
+      const capture = w.watchFootfalls();
+      let trip;
+      try {
+        await walk(finish, y);
+      } finally {
+        trip = capture();
+      }
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        process.stdout.write(
+          "road-elapsed " +
+            JSON.stringify([trip?.gaps, trip?.steps.map((p) => p[3])]) +
+            "\n",
+        );
+      if (
+        !trip ||
+        trip.gaps ||
+        trip.steps.length !== 3 ||
+        trip.steps[0]?.[0] !== start ||
+        trip.steps[1]?.[0] !== 31 ||
+        trip.steps[2]?.[0] !== finish
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
+    await r.command("scoreboard players set #traffic fixture 0");
+    await r.command(
+      `execute positioned 30.5 83 -17.5 if entity @a[name=${bot},distance=..1] if block 31 83 -18 cobblestone_stairs[facing=east,half=bottom] if block 31 82 -18 stone if block 32 83 -18 grass_block run scoreboard players set #traffic fixture 1`,
+    );
+    if ((await readScore(r, "#traffic", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     store.close();
-    await r.command("setblock 31 83 -18 air");
+    await r.command("fill 31 83 -18 32 83 -18 air");
+    await r.command("setblock 29 82 -18 stone");
+    await r.command("setblock 29 83 -17 stone");
+    await r.command("clear " + bot + " cobblestone_stairs 3");
+    await r.command("clear " + bot + " cobblestone 8");
   }
 }
 

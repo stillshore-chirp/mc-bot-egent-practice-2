@@ -277,6 +277,25 @@ export class Survey {
     private readonly owner: string,
     private readonly oxygen: () => number | null = () => null,
   ) {}
+  roadSite(p: Point) {
+    const bot = this.current(),
+      center = new Vec3(p.x + 0.5, p.y + 0.5, p.z + 0.5);
+    const state = bot.blockAt(center, false)?.getProperties();
+    const busy = Object.values(bot.entities).some(
+      (e) =>
+        e !== bot.entity &&
+        e.isValid &&
+        !isItem(e) &&
+        e.position.distanceTo(center) <
+          (isHostileEntity(e.name ?? "", e.type, bot.registry) ? 10 : 2.1),
+    );
+    return {
+      busy,
+      facing: state?.facing,
+      half: state?.half,
+      shape: state?.shape,
+    };
+  }
   watchFootfalls() {
     return watchFootfalls(this.current());
   }
