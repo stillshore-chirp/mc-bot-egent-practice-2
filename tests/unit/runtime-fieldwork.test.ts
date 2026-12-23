@@ -19,6 +19,7 @@ import {
   stores,
   freshStore,
   makeObservation,
+  chestWindow,
   foodItem,
   droppedItemEntity,
   makeNearbyDroppedItems,
@@ -617,6 +618,120 @@ it("does not wake on late expedition completion after shutdown", async () => {
   expect(agent.inputs).toHaveLength(0);
   expect(body.executed).toEqual([]);
 });
+
+it.each(["auto", "manual", "pause"])(
+  "respects %s storage dispatch when a distant archer leaves no retreat",
+  async (mode) => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const { store } = freshStore();
+    store.writeRoom({ mode });
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({ cell: () => null, targets: () => [] }),
+    });
+    const chest = { x: 6, y: 64, z: 0 };
+    const observe = (x: number, opened = false) => {
+      const archer = {
+        ...hostileEntity(13, 15.73),
+        name: "skeleton",
+        distance: 15.73 - x,
+      };
+      const view = makeObservation({
+        entities: [archer],
+        nearbyHostiles: makeNearbyHostiles([archer]),
+        window: opened ? chestWindow(null) : null,
+      });
+      return {
+        ...view,
+        self: { ...view.self, position: { ...view.self.position, x } },
+      };
+    };
+    body.observation = observe(0);
+    body.executeHandler = async (op, _signal, self) => {
+      const before = self.observation;
+      self.observation = observe(
+        op.kind === "move_to" ? 4 : before.self.position.x,
+        op.kind === "open_window",
+      );
+      return self.result(
+        op,
+        String(self.executed.length),
+        "successful",
+        self.observation,
+        before,
+      );
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        block: (p) =>
+          p.x === chest.x && p.y === chest.y && p.z === chest.z
+            ? "chest"
+            : "air",
+        baseChests: () => [chest],
+        recipe: () => undefined,
+        context: () => ({
+          dimension: "overworld",
+          position: body.observation.self.position,
+          stock: {},
+          day: 1,
+          tick: 6000,
+          away: false,
+          health: 20,
+          food: 20,
+          rain: false,
+        }),
+      },
+      {
+        consult: vi.fn(),
+        status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+      },
+    );
+    const runtime = new CompanionRuntime({
+      ownerUsername: "Builder",
+      store,
+      room,
+      body,
+      agent: new FakeAgent([emptyDecision()]),
+      say: async () => undefined,
+    });
+    runtimes.push(runtime);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(6000);
+    const decisions = store.life
+      .read(start)
+      .entries.filter((d) => d.stage === "selection" && d.op);
+    if (mode !== "auto") {
+      expect(room.mode).toBe(mode);
+      expect(decisions).toEqual([]);
+      expect(
+        body.executed.some(
+          (op) => op.kind === "move_to" || op.kind === "open_window",
+        ),
+      ).toBe(false);
+      expect(room.observedEmpty(chest, "overworld")).toBe(false);
+      return;
+    }
+    expect(decisions.map((d) => d.op).slice(0, 2)).toEqual([
+      "move_to",
+      "open_window",
+    ]);
+    expect(decisions[0]?.operations).toContainEqual({
+      kind: "move_to",
+      status: "successful",
+    });
+    expect(decisions[1]?.operations).toContainEqual({
+      kind: "open_window",
+      status: "successful",
+    });
+    expect(body.executed.map((op) => op.kind)).toContain("window_close");
+    expect(room.observedEmpty(chest, "overworld")).toBe(true);
+    await runtime.stop("Builder");
+    const count = body.executed.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(body.executed).toHaveLength(count);
+  },
+);
 
 it("shares a failed autonomous supply pickup with the subsequent idle pass", async () => {
   vi.useFakeTimers();
