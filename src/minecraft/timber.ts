@@ -100,6 +100,39 @@ function wet(block: { name: string; liquid: boolean }) {
   return block.liquid || submerged(block);
 }
 
+// A partial A* may stop on dry ground long before a lake. Estimate
+// water cost before pruning the goal list, leaving the actual crossing
+// and every edge to the normal planner. A bridge replaces the water
+// immediately, and a lone candidate remains available.
+function distantWater(bot: Bot, from: Point, target: Point) {
+  const dx = target.x - from.x,
+    dz = target.z - from.z;
+  const distance = Math.max(Math.abs(dx), Math.abs(dz));
+  if (distance <= legLength) return 0;
+  const stride = 4;
+  let run = 0,
+    longest = 0;
+  for (let d = stride; d < distance; d += stride) {
+    const x = Math.floor(from.x + ((dx + 0.5) * d) / distance),
+      z = Math.floor(from.z + ((dz + 0.5) * d) / distance);
+    let water = false;
+    for (
+      let y = Math.floor(Math.min(from.y, target.y)) - 1, depth = 0;
+      depth < 8;
+      depth++, y--
+    ) {
+      const block = bot.blockAt(new Vec3(x, y, z), false);
+      if (!block) break;
+      if (block.name === "air") continue;
+      water = submerged(block);
+      break;
+    }
+    run = water ? run + stride : 0;
+    longest = Math.max(longest, run);
+  }
+  return longest > legLength ? longest : 0;
+}
+
 export function timberRoute(
   bot: Bot,
   trees: Point[],
@@ -111,7 +144,14 @@ export function timberRoute(
   const distance = (a: Point, b: Point) =>
     Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   const options = trees
-    .map((p) => new TrunkGoal(p, home ? distance(p, home) * 0.35 : 0))
+    .map(
+      (p) =>
+        new TrunkGoal(
+          p,
+          (home ? distance(p, home) * 0.35 : 0) +
+            (trees.length > 1 ? distantWater(bot, from, p) : 0),
+        ),
+    )
     .sort(
       (a, b) =>
         distance(a.trunk, from) +

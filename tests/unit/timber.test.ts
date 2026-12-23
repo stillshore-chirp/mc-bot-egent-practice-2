@@ -403,3 +403,28 @@ it("crosses submerged grass instead of treating it as a bank after a retreat", (
   line(7, "oak_planks");
   expect(plan()?.crossing).toBeUndefined();
 });
+
+it("compares a broad lake beyond the first relay before trimming the tree list", () => {
+  const bot = loadedWorld(3);
+  Object.assign(bot, { clearControlStates: vi.fn() });
+  Object.assign(bot.inventory, { items: () => [] });
+  pathfinder.pathfinder(bot);
+  bot.pathfinder.setMovements(new NavigationMovements(bot));
+  const lake = bot.registry.blocksByName.water?.defaultState;
+  const plank = bot.registry.blocksByName.oak_planks?.defaultState;
+  if (lake === undefined || plank === undefined) throw Error("missing blocks");
+  for (let x = 22; x <= 39; x++)
+    for (let z = -32; z < 48; z++)
+      bot.world.setBlockStateId(new Vec3(x, 63, z), lake);
+  const forest = Array.from(
+    { length: 32 },
+    (_, i) => new Vec3(42 + (i % 4), 64, 4 + Math.floor(i / 4)),
+  );
+  const dry = new Vec3(-34, 64, 7);
+  const choose = () => timberRoute(bot, [...forest, dry], bot.entity.position);
+  expect(choose()?.target).toEqual(dry);
+  expect(timberRoute(bot, forest)?.via?.x).toBeLessThan(22);
+  for (let x = 22; x <= 39; x++)
+    bot.world.setBlockStateId(new Vec3(x, 63, 7), plank);
+  expect(choose()?.target.x).toBe(42);
+});
