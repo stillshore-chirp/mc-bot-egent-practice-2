@@ -402,10 +402,9 @@ export class Provisioner {
     const exp = s.experience;
     const guard =
       v.self.sleeping ||
-      c.tick >= 10500 ||
+      w.thunderstorm?.() === true ||
       c.health < 18 ||
       c.food < 16 ||
-      c.rain ||
       s.mode !== "auto" ||
       !!s.smelting ||
       s.jobs.some((j) => j.field?.stage === "grow" && j.next > now) ||
@@ -591,11 +590,7 @@ export class Provisioner {
         c.health >= 12 &&
         (v.self.oxygen == null || v.self.oxygen >= 10) &&
         (v.self.inWater ||
-          (c.health >= 18 &&
-            c.food >= 16 &&
-            !c.rain &&
-            !w.thunderstorm?.() &&
-            c.tick < 9500))
+          (c.health >= 18 && c.food >= 16 && !w.thunderstorm?.()))
       ) {
         // Between two surface hops the physics tick may briefly pull
         // the feet below the top liquid cell. Let surfacing take priority.
@@ -831,7 +826,7 @@ export class Provisioner {
     if (this.steps >= 40) this.steps = 0;
     this.blockedBanks = this.blockedBanks.filter((b) => b.until > now);
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
-    const { overworld, evening, daylight, eligible } = candidatePolicy<Action>(
+    const { overworld, eligible } = candidatePolicy<Action>(
       s,
       c,
       unsafe,
@@ -1000,7 +995,7 @@ export class Provisioner {
       }
     }
     const weakened = c.health < 12;
-    const returnIndoors = (forWorkshop: boolean) => {
+    const returnForWorkshop = () => {
       if (
         reroute ||
         !overworld ||
@@ -1024,27 +1019,20 @@ export class Provisioner {
         const d = range(head, c.position);
         // Use the same observed beds as sleepPlan. Consecutive supply
         // trips can end beyond the 64 block storage search radius.
-        if (d <= (forWorkshop ? 32 : 4)) return;
-        if (!forWorkshop && !evening && c.tick + 12.5 * d + 600 < 11500) return;
+        if (d <= 32) return;
         if (
           (this.beds.get(key(head)) ?? 0) > now ||
-          !w.safeApproach(head, forWorkshop ? "supply" : "rest")
+          !w.safeApproach(head, "supply")
         )
           continue;
         const home = {
-          ...move(
-            head,
-            forWorkshop
-              ? "屋内の寝床に戻ってかまどを探す"
-              : "日暮れ前に屋内の寝床へ戻る",
-            2,
-          ),
+          ...move(head, "屋内の寝床に戻ってかまどを探す", 2),
           bed: head,
         };
         if (eligible(home)) return home;
       }
       const head = beds[0]?.head;
-      // Prefer short routes to cover when already exposed in ordinary rain.
+      // Prefer short routes to cover when direct travel is unsafe.
       if (
         !head ||
         (this.beds.get(key(head)) ?? 0) > now ||
@@ -1075,18 +1063,13 @@ export class Provisioner {
       c.health < 14 &&
       c.food >= 10 &&
       c.food < 18 &&
-      // Ordinary rain can persist through multiple nights. In daylight,
-      // limit this exception to known fields and require fresh threat data.
-      (!c.rain ||
-        (w.thunderstorm?.() === false &&
-          v.perception.nearbyHostiles?.candidateSearchMayBeTruncated ===
-            false &&
-          !v.perception.nearbyHostiles.omittedEntityCandidates &&
-          !v.perception.nearbyHostiles.entities.some(
-            (e) => e.health !== 0 && e.distance < 18,
-          ))) &&
+      // A weakened player needs a clear route to the known field.
+      v.perception.nearbyHostiles?.candidateSearchMayBeTruncated === false &&
+      !v.perception.nearbyHostiles.omittedEntityCandidates &&
+      !v.perception.nearbyHostiles.entities.some(
+        (e) => e.health !== 0 && e.distance < 18,
+      ) &&
       !w.thunderstorm?.() &&
-      c.tick < 9500 &&
       !food.some((i) => c.stock[i]) &&
       !s.locks.includes("move_to") &&
       !s.locks.includes("dig") &&
@@ -1124,11 +1107,9 @@ export class Provisioner {
     const stranded =
       overworld &&
       distantBase &&
-      range(c.position, distantBase) > (night ? 24 : 56) &&
-      (night ||
-        evening ||
-        !daylight(range(c.position, distantBase)) ||
-        (c.health < 14 && c.food < 18));
+      range(c.position, distantBase) > 56 &&
+      c.health < 14 &&
+      c.food < 18;
     const retreat = () => {
       if ((!weakened && !stranded) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
@@ -1182,10 +1163,6 @@ export class Provisioner {
       const back = retreat();
       if (back) return back;
     }
-    if (overworld && c.tick >= 9500 && c.tick < 12541) {
-      const home = returnIndoors(false);
-      if (home) return choose(home, "夜に備えて帰宅");
-    }
     const drop = (items: string[], incidental = false): Step | undefined => {
       const e = v.perception.nearbyDroppedItems?.entities.find(
         (d) =>
@@ -1193,7 +1170,6 @@ export class Provisioner {
           items.includes(d.droppedItem.name) &&
           d.distance <= 24 &&
           (!incidental || quickPickup(w, c.position, d.position)) &&
-          daylight(d.distance) &&
           d.position.dimension === c.dimension &&
           !unsafe(d.position) &&
           !offLimits(
@@ -1219,13 +1195,11 @@ export class Provisioner {
       if (
         !overworld ||
         now < this.checkCoast ||
-        c.rain ||
         w.thunderstorm?.() ||
         c.health < 18 ||
         c.food < 16 ||
         (v.self.oxygen != null && v.self.oxygen < 10) ||
         s.locks.includes("move_to") ||
-        !daylight(56) ||
         range(c.position, home) < 35
       )
         return;
@@ -1247,8 +1221,7 @@ export class Provisioner {
       if (
         now < t.until &&
         c.dimension === t.dimension &&
-        !c.rain &&
-        c.tick < 9500 &&
+        !w.thunderstorm?.() &&
         c.food >= 16 &&
         c.health >= 18 &&
         !unsafe(p) &&
@@ -1360,25 +1333,19 @@ export class Provisioner {
         .map((j) => j.next),
     );
     const upkeep =
-      overworld &&
-      !evening &&
-      c.health >= 14 &&
-      c.food >= 12 &&
-      !w.thunderstorm?.();
+      overworld && c.health >= 14 && c.food >= 12 && !w.thunderstorm?.();
     if (!upkeep)
       checks.reject(
         "拠点作業",
         !overworld
           ? "地上世界の外"
-          : evening
-            ? "日没前から夜間は保留"
-            : c.health < 14
-              ? "体力14未満"
-              : c.food < 12
-                ? "満腹度12未満"
-                : "雷雨",
+          : c.health < 14
+            ? "体力14未満"
+            : c.food < 12
+              ? "満腹度12未満"
+              : "雷雨",
       );
-    else checks.add("拠点作業", "日中 ・ 体力14以上 ・ 満腹度12以上");
+    else checks.add("拠点作業", "体力14以上 ・ 満腹度12以上");
     if (Number.isFinite(wait))
       checks.add("時間制限", "製錬・生育の待ち時間は近場を優先", false, wait);
     if (upkeep && now >= this.breachCheck) {
@@ -1407,8 +1374,7 @@ export class Provisioner {
     const kit = supplies(free, large);
     const atBase =
       !!distantBase && !underground && range(c.position, distantBase) < 32;
-    const planning =
-      upkeep && atBase && !weakened && !c.rain && !this.timberTrip;
+    const planning = upkeep && atBase && !weakened && !this.timberTrip;
     const needsBatch = remaining(s);
     const order = s.expedition;
     if (order && needsBatch) {
@@ -1584,8 +1550,6 @@ export class Provisioner {
       this.prospect.localWork(now, c.dimension) &&
       upkeep &&
       !local &&
-      !c.rain &&
-      c.tick < 9200 &&
       !s.replant &&
       !s.smelting &&
       distantBase &&
@@ -1801,11 +1765,10 @@ export class Provisioner {
       }
       // Survey a walkable beach, never issue a dig from terrain alone.
       // Even a failed survey consumes its budget. Keep ordinary provisioning
-      // available between visits and while waiting for daylight.
+      // available between visits.
       if (
         now < this.nextShore ||
-        c.rain ||
-        c.tick >= 9000 ||
+        w.thunderstorm?.() ||
         c.food < 16 ||
         c.health < 18 ||
         !w.visibleFloor ||
@@ -2310,9 +2273,7 @@ export class Provisioner {
             return false;
           if (home && this.timberTrip && range(p, home) > this.timberTrip.limit)
             return false;
-          return daylight(
-            Math.max(range(c.position, p), home ? range(p, home) : 0),
-          );
+          return true;
         },
         home,
         [],
@@ -2363,13 +2324,11 @@ export class Provisioner {
         !s.smelting &&
         !s.locks.includes("move_to") &&
         !s.locks.includes("dig") &&
-        !c.rain &&
         !weakened &&
         c.food >= 16 &&
         c.health >= 18 &&
         now < tripFuel.until &&
-        tripFuel.legs < 14 &&
-        daylight(range(c.position, tripFuel.home));
+        tripFuel.legs < 14;
       if (ready && !wood.length) {
         const pickup = drop(fallenLogs, true);
         if (eligible(pickup)) return choose(pickup, "原木の回収");
@@ -2395,9 +2354,7 @@ export class Provisioner {
       if (
         !local &&
         upkeep &&
-        !c.rain &&
         now < until &&
-        c.tick < 9000 &&
         c.food >= 16 &&
         c.health >= 18 &&
         !s.locks.includes("dig") &&
@@ -2881,7 +2838,6 @@ export class Provisioner {
         // crafting table. Count only unreserved ingredients in the bag.
         !(forage && ((free.wheat ?? 0) >= 3 || free.hay_block)) &&
         now >= this.fieldCheck &&
-        c.tick < 10500 &&
         (c.health >= 14 || forage) &&
         c.food >= 10 &&
         !w.thunderstorm?.() &&
@@ -2927,11 +2883,7 @@ export class Provisioner {
                 "supply",
               )
             : plant;
-          if (
-            !dest ||
-            (forage && (!daylight(d) || nearLoss(s, plant, c.dimension)))
-          )
-            continue;
+          if (!dest || (forage && nearLoss(s, plant, c.dimension))) continue;
           fieldWait = "畑への移動を再試行するまで待機";
           const visit = move(dest, "栽培した畑へ戻って生育を確認", 2);
           if (eligible(visit))
@@ -2970,8 +2922,6 @@ export class Provisioner {
         local ||
         s.smelting ||
         s.replant ||
-        c.tick >= 9500 ||
-        c.rain ||
         c.health < 18 ||
         c.food < 16 ||
         this.timberTrip ||
@@ -3068,7 +3018,6 @@ export class Provisioner {
         restock &&
         iron &&
         !hungry &&
-        c.tick < 8300 &&
         (free.stick ?? 0) < 4 &&
         (free.stone_pickaxe ?? 0) < 2 &&
         !s.locks.includes("dig") &&
@@ -3090,14 +3039,7 @@ export class Provisioner {
             "採掘具の予備に必要な木材を確保",
           );
       }
-      if (
-        !hold &&
-        exp?.alarm &&
-        iron &&
-        !hungry &&
-        exp.until <= now &&
-        c.tick < 6000
-      ) {
+      if (!hold && exp?.alarm && iron && !hungry && exp.until <= now) {
         const retry = this.prospect.reconsider(
           w,
           c,
@@ -3180,12 +3122,7 @@ export class Provisioner {
         const back = move(home, "拠点に戻り補給と修繕を再確認", 2.8);
         if (eligible(back)) return substitute(back, "拠点で次の作業を再確認");
       }
-      checks.reject(
-        "再計画",
-        c.tick >= 8500
-          ? "帰宅に備えて新しい遠征を保留"
-          : "安全に追加調査できる地点なし",
-      );
+      checks.reject("再計画", "安全に追加調査できる地点なし");
     };
     if (!needs.length)
       return (
@@ -3590,7 +3527,7 @@ export class Provisioner {
             ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),
           )
         ) {
-          const home = returnIndoors(true);
+          const home = returnForWorkshop();
           if (home) return iron(home, "製錬のため帰宅");
         }
         const fuel = [
@@ -3653,19 +3590,16 @@ export class Provisioner {
             exp,
             landing,
           );
-    // Reserve the short descent window for mining when the expedition is
-    // packed. A 128-torch production order can continue when we return.
+    // Once packed, mining can take priority over the remaining torch order.
     const packed =
       large &&
       kit.ready &&
       !!exp?.alarm &&
       !local &&
       !this.timberTrip &&
-      c.tick < 6000 &&
       !!free.stone_pickaxe &&
       !!free.stone_sword &&
       !s.locks.includes("dig") &&
-      !c.rain &&
       c.health >= 18 &&
       c.food >= 16;
     if (
@@ -3815,13 +3749,8 @@ export class Provisioner {
     }
     // Chained gathering trips can move beyond the furnace and storage
     // searches. A bed is a landmark, never proof that a furnace exists.
-    if (
-      missingFurnace &&
-      !evening &&
-      !s.smelting &&
-      !s.locks.includes("open_window")
-    ) {
-      const home = returnIndoors(true);
+    if (missingFurnace && !s.smelting && !s.locks.includes("open_window")) {
+      const home = returnForWorkshop();
       if (home) return choose(home, "照明を補充", "木炭の準備");
     }
     if (
@@ -3886,21 +3815,15 @@ export class Provisioner {
     return pause(
       w.thunderstorm?.()
         ? "雷雨のため屋外作業を保留"
-        : evening
-          ? "夜間のため外出を保留"
-          : weakened
-            ? (fieldWait ??
-              (c.food >= 18
-                ? "体力の回復を優先"
-                : c.tick >= 9500
-                  ? "朝になったら食料源を再確認"
-                  : c.rain
-                    ? "天候と畑までの安全を再確認"
-                    : "体力回復に必要な食料を再確認"))
-            : (unavailable[0] ??
-              (this.failures.size
-                ? "失敗した操作を除いて再探索"
-                : "安全に着手できる作業が見つからず再探索")),
+        : weakened
+          ? (fieldWait ??
+            (c.food >= 18
+              ? "体力の回復を優先"
+              : "体力回復に必要な食料を再確認"))
+          : (unavailable[0] ??
+            (this.failures.size
+              ? "失敗した操作を除いて再探索"
+              : "安全に着手できる作業が見つからず再探索")),
     );
   }
   async run(
@@ -3930,10 +3853,8 @@ export class Provisioner {
         live.dimension !== a.alternativeDimension ||
         live.health < 18 ||
         live.food < 16 ||
-        live.rain ||
         w.thunderstorm?.() ||
-        ("stairStart" in a && (live.tick >= 6000 || s.locks.includes("dig"))) ||
-        live.tick >= ("restartFrom" in a ? 8500 : 9500) ||
+        ("stairStart" in a && s.locks.includes("dig")) ||
         (a.op.kind === "move_to" &&
           (!w.safeApproach?.(
             a.op.position,

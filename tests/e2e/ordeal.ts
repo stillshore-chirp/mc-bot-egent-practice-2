@@ -9,7 +9,7 @@ import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { step as missionStep } from "../../src/control/planning.js";
-import { Prospect } from "../../src/control/prospect.js";
+import { Prospect, surfaceRoutes } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -889,7 +889,8 @@ async function longStairTrial(
   const room = makeRoom(client, store);
   try {
     checkpoint("long-approach");
-    await r.command("time set 1400");
+    await r.command("time set 16000");
+    await r.command("minecraft:weather rain 12000");
     // An inaccessible drop remains on the stairs through both crossings.
     await r.command(
       'summon item 39.5 125 -3.5 {Tags:["lower_ore"],PickupDelay:32767s,Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
@@ -925,6 +926,19 @@ async function longStairTrial(
     );
     await r.command("tp " + bot + " 0.5 170 -17.5 90 0");
     await delay(800);
+    const rainyNight = async () => {
+      const c = w.context();
+      return (
+        c.tick >= 12541 &&
+        c.tick <= 23458 &&
+        c.rain &&
+        !w.thunderstorm() &&
+        (await body.observe()).time.raining
+      );
+    };
+    for (let i = 0; i < 60 && !(await rainyNight()); i++) await delay(100);
+    if (!(await rainyNight())) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("rainy-night-approach");
     let used = 0;
     for (let leg = 1; leg <= 7; leg++) {
       const step = trip.plan(
@@ -1048,7 +1062,11 @@ async function longStairTrial(
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("wall-pick");
         const hand = (await body.observe()).self.equipment.hand;
-        if (hand?.name !== "stone_pickaxe" || hand.durability !== 12)
+        if (
+          !(await rainyNight()) ||
+          hand?.name !== "stone_pickaxe" ||
+          hand.durability !== 12
+        )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         const change = await body.execute(
           { kind: "equip", item: "stone_pickaxe", destination: "hand" },
@@ -1127,11 +1145,15 @@ async function longStairTrial(
         bot +
         " raw_iron 0",
     );
-    if ((await readScore(r, "#cargo", "fixture")) !== 2)
+    if (
+      !(await rainyNight()) ||
+      (await readScore(r, "#cargo", "fixture")) !== 2
+    )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("ore-carried-up");
   } finally {
     store.close();
+    await r.command("weather clear");
     await r.command("kill @e[type=item,tag=lower_ore]");
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill -34 168 -20 1 174 -2 air");
@@ -1266,16 +1288,21 @@ async function coverTrial(
     ])
       await r.command(cmd);
     await delay(850);
+    const sky = w.context();
+    if (sky.tick >= 10500 || sky.rain || w.thunderstorm())
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     const before = check();
     if (!before.safe || before.reasons[0] !== "covered")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     await r.command("fill -10 110 -2 -1 110 2 air");
     await delay(500);
+    checkpoint("cover-open");
     const gap = check();
     if (gap.safe || gap.reasons[0] !== "unshielded")
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     await r.command("fill -10 110 -2 -1 110 2 stone");
     await delay(500);
+    checkpoint("cover-restored");
     const after = check();
     if (!after.safe || after.reasons[0] !== "covered")
       throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -1457,10 +1484,12 @@ async function rockTrial(
   bot: string,
 ) {
   await galleryTrial(client, body, r, bot);
-  await longStairTrial(client, body, r, bot);
+  // Keep the daylight controls independent of night spawns. The long
+  // descent has its own starting equipment and a separate survey history.
   await coverTrial(client, body, r, bot);
   const w = client.survey;
   try {
+    checkpoint("outcrop-setup");
     for (const cmd of [
       "time set 3000",
       "fill 24 69 -20 28 69 -16 andesite",
@@ -1472,6 +1501,17 @@ async function rockTrial(
       await r.command(cmd);
     await delay(700);
     const c = w.context();
+    if (
+      c.rain ||
+      w.thunderstorm() ||
+      c.tick < 3000 ||
+      c.tick >= 4000 ||
+      Math.hypot(c.position.x - 8.5, c.position.y - 70, c.position.z + 17.5) >
+        0.75 ||
+      w.block({ x: 26, y: 69, z: -18 }) !== "andesite"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("outcrop-baseline");
     const ores = () => w.ironSites().filter((p) => w.block(p) === "iron_ore");
     if (ores().length) throw new SmokeError("WORLD_FIXTURE_FAILED");
     const recent = Array.from({ length: 9 }, (_, i) => ({ x: i, y: 70, z: 1 }));
@@ -1489,24 +1529,64 @@ async function rockTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     trip.recordResult(missed, false, recent);
     if (recent.length !== 9) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("outcrop-selection");
+    const selection = new DecisionChecks();
     const leg = trip.plan(
       w,
       c,
       c.position,
       () => false,
       recent,
-      undefined,
+      selection,
       true,
     );
+    if (!leg || leg.op?.kind !== "move_to") {
+      // Diagnose the *expected* fixture surface only after planning failed.
+      // Never feed the known destination back to the prospector.
+      const expected = { x: 26, y: 70, z: -18 };
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log(
+          "outcrop-check",
+          JSON.stringify({
+            health: c.health,
+            food: c.food,
+            ready:
+              w.block(expected) === "air" &&
+              w.block({ ...expected, y: 71 }) === "air",
+            visible: w.visibleFloor(expected, true),
+            safe: w.safeApproach(expected, "supply"),
+            connected: surfaceRoutes(w, c.position, () => false, 37)(expected),
+            excluded:
+              Math.hypot(
+                missed.survey.x - expected.x,
+                missed.survey.y - expected.y,
+                missed.survey.z - expected.z,
+              ) < 15,
+            reasons: selection.rows.map((row) => row.detail),
+          }),
+        );
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
+    checkpoint("outcrop-target");
     if (
-      !leg ||
-      leg.op?.kind !== "move_to" ||
       leg.survey.x < 24 ||
       leg.survey.x > 28 ||
       leg.survey.z < -20 ||
       leg.survey.z > -16 ||
-      leg.survey.y !== 70 ||
-      (await body.execute(leg.op)).status !== "successful"
+      leg.survey.y !== 70
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("outcrop-move");
+    if ((await body.execute(leg.op)).status !== "successful")
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("outcrop-arrival");
+    const landed = w.context().position;
+    if (
+      Math.hypot(
+        landed.x - leg.op.position.x,
+        landed.y - leg.op.position.y,
+        landed.z - leg.op.position.z,
+      ) > leg.op.range
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
     trip.recordResult(leg, true, recent);
@@ -1655,7 +1735,6 @@ async function rockTrial(
       !trip.localWork(Date.now(), c.dimension)
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    return true;
   } finally {
     await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
     await r.command("clear " + bot);
@@ -1667,6 +1746,8 @@ async function rockTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await delay(500);
   }
+  await longStairTrial(client, body, r, bot);
+  return true;
 }
 
 // Two remembered repairs, one directly under an intact walking surface.

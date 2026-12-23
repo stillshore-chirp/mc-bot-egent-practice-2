@@ -207,8 +207,9 @@ it("checks the real side passage and visit identity before diverting from a land
   expect(visit()).toBeUndefined();
   if (s.experience) s.experience.depart = 2;
   expect(visit()).toBe(site);
-  c.tick = 6700;
-  expect(visit()).toBeUndefined();
+  c.tick = 17000;
+  c.rain = true;
+  expect(visit()).toBe(site);
 });
 it("prioritises missing supplies over deliveries and replaces worn picks with bounded spares", () => {
   const { c, w, site } = tunnel();

@@ -281,10 +281,8 @@ export function fieldExit(
     s.seedPlot ||
     s.smelting ||
     s.locks.includes("move_to") ||
-    c.rain ||
     c.health < 18 ||
     c.food < 16 ||
-    c.tick >= 9500 ||
     w.thunderstorm?.()
   )
     return;

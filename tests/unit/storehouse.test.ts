@@ -66,7 +66,6 @@ it.each([
   "lock",
   "protected",
   "risk",
-  "night",
   "reserved",
   "stopped",
 ])("rechecks %s after choosing the site", async (change) => {
@@ -85,12 +84,21 @@ it.each([
   if (change === "protected")
     s.zones = [{ id: 1, dimension: c.dimension, kind: "protect", a: p, b: p }];
   if (change === "risk") w.safeApproach = () => false;
-  if (change === "night") c.tick = 12550;
   if (change === "reserved") c.stock.cobblestone = 32;
   const execute = vi.fn(async () => view);
   await planner.run(action, s, w, stores, execute, () => change !== "stopped");
   expect(execute).not.toHaveBeenCalled();
   expect(s.extraChests).toBeUndefined();
+});
+it("dispatches a safe placement after nightfall and rain begin", async () => {
+  const { w, c, s, next, planner, stores } = fixture();
+  const action = next();
+  if (!action) throw Error("missing plan");
+  c.tick = 16000;
+  c.rain = true;
+  const execute = vi.fn(async () => view);
+  await planner.run(action, s, w, stores, execute, () => true);
+  expect(execute).toHaveBeenCalledTimes(1);
 });
 it("keeps the new container discoverable after reopening the room and does not place another while unverified", async () => {
   const { w, c, s, map, next, planner, stores } = fixture();

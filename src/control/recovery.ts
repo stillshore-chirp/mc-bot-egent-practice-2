@@ -100,8 +100,7 @@ export function recovery(
       worth >= 52 &&
       loss.carried?.includes(item.name) &&
       !owned.includes(item.name);
-    if (e.distance > 48 && (!personal || c.tick >= 11000 || age > 225000))
-      continue;
+    if (e.distance > 48 && (!personal || age > 225000)) continue;
     const score =
       worth + (personal ? 28 : 0) - e.distance - (20 - c.health) * 2;
     if (

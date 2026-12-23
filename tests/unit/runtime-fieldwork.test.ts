@@ -219,7 +219,7 @@ describe("persistent fieldwork", () => {
     expect(body.executed.length).toBeGreaterThan(1);
   });
 
-  it("holds autonomous dusk trips but honors an explicit round trip without inference", async () => {
+  it("starts an autonomous dusk trip and honors an explicit round trip without inference", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
     const body = Object.assign(new FakeBody(store), { worksite: ground });
@@ -234,8 +234,8 @@ describe("persistent fieldwork", () => {
     const runtime = createRuntime(store, body, agent);
     await runtime.start();
     await vi.advanceTimersByTimeAsync(400);
-    expect(store.work()).toBeNull();
-    expect(body.executed.some((op) => op.kind === "move_to")).toBe(false);
+    expect(store.work()).toMatchObject({ activity: "explore", owner: false });
+    expect(body.executed.some((op) => op.kind === "move_to")).toBe(true);
     const prior = agent.inputs.length;
     await runtime.receiveChat("Builder", "探索して");
     expect(store.work()).toMatchObject({

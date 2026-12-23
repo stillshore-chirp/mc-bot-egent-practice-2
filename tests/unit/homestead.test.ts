@@ -397,7 +397,8 @@ it("defers expansion when seed is scarce or a new obstruction or danger appears"
   expect(room().provision(withHoe, () => false)).toBeUndefined();
   stock.wheat_seeds = 2;
   c.tick = 14500;
-  expect(room().provision(withHoe, () => false)).toBeUndefined();
+  c.rain = true;
+  expect(room().provision(withHoe, () => false)).toHaveProperty("garden");
   c.tick = 100;
   expect(room().provision(withHoe, () => true)).toBeUndefined();
   const r = room();
@@ -1243,7 +1244,7 @@ it("can fetch soil beyond an exhausted inner ring and switch to another bank aft
   expect(rejected?.expectedBlock).not.toBe("grass_block");
 });
 
-it("uses only short, dry survey legs in ordinary rain and stays put in thunder", () => {
+it("chooses the same survey in ordinary rain and stays put in thunder", () => {
   const { w, c, open, put, stock } = fixture();
   c.rain = true;
   Object.assign(stock, {
@@ -1258,7 +1259,9 @@ it("uses only short, dry survey legs in ordinary rain and stays put in thunder",
   const step = open().provision(view, () => false);
   expect(step).toHaveProperty("survey");
   if (step?.op?.kind !== "move_to") throw Error();
-  expect(Math.hypot(step.op.position.x, step.op.position.z)).toBeLessThan(21);
+  c.rain = false;
+  expect(open().provision(view, () => false)?.op).toEqual(step.op);
+  c.rain = true;
   Object.assign(w, { thunderstorm: () => true });
   expect(open().provision(view, () => false)).toBeUndefined();
 });

@@ -11,7 +11,7 @@ const position = { x: 0.5, y: 64, z: 0.5 };
 const now = { tick: 10500, dimension: "overworld" as const, position };
 const step = move({ x: 9, y: 64, z: 0 }, "example");
 
-it("keeps failure, prohibition, danger and return daylight in order", () => {
+it("keeps failure, prohibition and danger in order even at dusk", () => {
   const checks = new DecisionChecks();
   const failures = new Map([[JSON.stringify(step.op), 20]]);
   const unsafe = vi.fn(() => true);
@@ -33,44 +33,38 @@ it("keeps failure, prohibition, danger and return daylight in order", () => {
   locks.pop();
   expect(policy.eligible(step)).toBe(false);
   unsafe.mockReturnValue(false);
-  expect(policy.eligible(step)).toBe(false);
+  expect(policy.eligible(step)).toBe(true);
   expect(checks.rows.map((r) => r.area)).toEqual([
     "再試行",
     "操作制限",
     "移動",
-    "移動",
   ]);
   expect(checks.rows[2]?.detail).toContain("危険");
-  expect(checks.rows[3]?.detail).toContain("日照");
 });
 
-it("exempts rest and retracing from daylight only, including the exact range boundary", () => {
-  const unsafe = vi.fn(() => false);
-  const policy = candidatePolicy<Step>(
-    { locks: [], zones: [] },
-    now,
-    unsafe,
-    new Map(),
-    new DecisionChecks(),
-  );
-  expect(policy.daylight(4)).toBe(true);
-  expect(policy.daylight(4.01)).toBe(false);
-  for (const exception of [{ bed: position }, { retrace: true }]) {
-    const action = { ...step, ...exception };
-    expect(policy.eligible(action)).toBe(true);
-    unsafe.mockReturnValueOnce(true);
-    expect(policy.eligible(action)).toBe(false);
-  }
-  const day = candidatePolicy(
-    { locks: [], zones: [] },
-    { ...now, tick: 10400 },
-    unsafe,
-    new Map(),
-    new DecisionChecks(),
-  );
-  expect(day.daylight(19.99)).toBe(true);
-  expect(day.daylight(20)).toBe(false);
-});
+it.each([10400, 10500, 14000, 23000])(
+  "uses the same safety checks for work, rest and return at %i",
+  (tick) => {
+    const unsafe = vi.fn(() => false);
+    const c = { ...now, tick };
+    const policy = candidatePolicy<Step>(
+      { locks: [], zones: [] },
+      c,
+      unsafe,
+      new Map(),
+      new DecisionChecks(),
+    );
+    for (const action of [
+      step,
+      { ...step, bed: position },
+      { ...step, retrace: true },
+    ]) {
+      expect(policy.eligible(action)).toBe(true);
+      unsafe.mockReturnValueOnce(true);
+      expect(policy.eligible(action)).toBe(false);
+    }
+  },
+);
 
 it("counts food together and preserves separate tool and light targets without consuming stock", () => {
   const stock = Object.freeze({

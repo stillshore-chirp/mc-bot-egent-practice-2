@@ -65,8 +65,6 @@ export class Prospect {
       !this.localWork(Date.now(), c.dimension) ||
       Date.now() < this.reconsiderAt ||
       !w.safeApproach ||
-      c.tick >= 8500 ||
-      c.rain ||
       c.health < 18 ||
       c.food < 16 ||
       w.thunderstorm?.() ||
@@ -80,7 +78,6 @@ export class Prospect {
       seekIron &&
       (renew || recent.length >= 12) &&
       (memory?.until ?? 0) <= Date.now() &&
-      c.tick < 6000 &&
       Date.now() >= this.nextDescent &&
       w.blockLight
     ) {
@@ -194,8 +191,6 @@ export class Prospect {
       !w.safeApproach ||
       (!iron && !light) ||
       distance(c.position, home) > 40 ||
-      c.tick >= 9500 ||
-      c.rain ||
       c.food < 16 ||
       c.health < 18 ||
       w.thunderstorm?.()
@@ -301,10 +296,8 @@ export class Prospect {
       seekIron &&
       !!experience?.alarm &&
       experience.until <= Date.now() &&
-      !c.rain &&
       c.health >= 18 &&
-      c.food >= 16 &&
-      c.tick < 6000;
+      c.food >= 16;
     // Reuse the lit approach only to reach a different working face.
     const approachHistory = switchRoute ? this.attempts : recent;
     const spent = (q: Point) => deferred(experience, "surface", q);
@@ -315,13 +308,9 @@ export class Prospect {
           ? "満腹度10未満"
           : Date.now() < this.next
             ? "探索の再開待ち"
-            : c.tick >= 10500
-              ? "日没が近いか夜間"
-              : w.thunderstorm?.()
-                ? "雷雨"
-                : c.rain && (c.tick >= 9500 || c.food < 16 || c.health < 18)
-                  ? "雨天の時間・体力・満腹度の条件外"
-                  : null;
+            : w.thunderstorm?.()
+              ? "雷雨"
+              : null;
     if (hold) {
       checks?.reject(
         "探索",
@@ -407,15 +396,13 @@ export class Prospect {
       return;
     }
     // Do not turn a longer descent into extra surface excursions. Only
-    // follow the connected stair while there is daylight for the return.
+    // follow connected stairs within the existing trip budget.
     // A surface detour plus two confirmed approaches can spend the three
     // ordinary legs before arrival. The remaining legs are for descent only.
     const onApproach = switchRoute && !!this.attempts.at(-1)?.stairSteps;
     const follow =
       (deep || onApproach) &&
       seekIron &&
-      !c.rain &&
-      c.tick < 6000 &&
       c.food >= 16 &&
       c.health >= 18 &&
       !this.misses;
@@ -470,7 +457,7 @@ export class Prospect {
         };
       }
     }
-    if (this.attempts.length < (c.rain ? 1 : follow ? 5 : 3) && c.food >= 14) {
+    if (this.attempts.length < (follow ? 5 : 3) && c.food >= 14) {
       // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
       // Finishing a repair can already put us on the first ring.
@@ -495,13 +482,11 @@ export class Prospect {
         recent.slice(-9).some((v) => distance(q, v) < 11);
       // On depleted circuits survey a new face of the terrain. The old
       // landing rings are still useful when the house hides the ground.
-      const depleted =
-        seekIron && !c.rain && (recent.length >= 6 || switchRoute);
+      const depleted = seekIron && (recent.length >= 6 || switchRoute);
       if (
         depleted &&
         (recent.length >= 12 || switchRoute) &&
         (experience?.until ?? 0) <= Date.now() &&
-        c.tick < (experience?.alarm ? 6000 : 8000) &&
         c.food >= 16 &&
         c.health >= 18 &&
         !this.misses &&
@@ -570,17 +555,15 @@ export class Prospect {
       const onRisk = () => {
         unsafeLegs++;
       };
-      for (const radius of c.rain
-        ? [14, 18]
-        : outward
-          ? [32, 44, 20]
-          : this.attempts.length === 1
-            ? recent.length > 3
-              ? [48, 32]
-              : [32, 44]
-            : [20, 30]) {
+      for (const radius of outward
+        ? [32, 44, 20]
+        : this.attempts.length === 1
+          ? recent.length > 3
+            ? [48, 32]
+            : [32, 44]
+          : [20, 30]) {
         for (let i = 0; i < 12; i++) {
-          // Shift the bearing between the old spokes on a dry circuit.
+          // Shift the bearing between the old spokes on a new circuit.
           const angle = ((bearing + i + (depleted ? 0.5 : 0)) * Math.PI) / 6;
 
           const x = Math.floor(home.x + Math.cos(angle) * radius),
@@ -597,8 +580,8 @@ export class Prospect {
             "travel",
             onRisk,
           );
-          if (!p || (c.rain && distance(p, c.position) > 21)) continue;
-          if ((c.rain || this.misses) && !reachable(p)) {
+          if (!p) continue;
+          if (this.misses && !reachable(p)) {
             blockedGround++;
             continue;
           }
@@ -623,7 +606,6 @@ export class Prospect {
       if (
         unsafeLegs &&
         recentSkipped &&
-        !c.rain &&
         !this.attempts.length &&
         distance(c.position, home) < 12 &&
         c.food >= 16 &&
@@ -716,8 +698,6 @@ export class Prospect {
       !this.wallStop ||
       !this.home ||
       this.dimension !== c.dimension ||
-      c.rain ||
-      c.tick >= 6800 ||
       c.food < 16 ||
       c.health < 18 ||
       w.thunderstorm?.() ||
@@ -730,11 +710,9 @@ export class Prospect {
       if (this.wallStop)
         checks?.reject(
           "掘進",
-          c.tick >= 6800
-            ? "帰還に必要な日照時間を優先"
-            : this.cuts >= 20
-              ? "今回の掘削上限"
-              : "作業高度・体調・天候または到達条件外",
+          this.cuts >= 20
+            ? "今回の掘削上限"
+            : "作業高度・体調・雷雨または到達条件外",
         );
       return;
     }
@@ -813,7 +791,6 @@ export class Prospect {
     checks?.reject("掘進", "到着地点の四方に安全な試掘面・再開可能な通路なし");
     if (
       this.faceStops >= 2 ||
-      c.tick >= 6000 ||
       !w.blockLight ||
       !w.safeApproach ||
       !this.attempts.at(-1)?.stairSteps ||
@@ -963,17 +940,15 @@ export class Prospect {
       return;
     }
     if (
-      c.tick >= 6000 ||
       c.health < 18 ||
       c.food < 16 ||
-      c.rain ||
       w.thunderstorm?.() ||
       reject(here) ||
       (w.blockLight?.(here) ?? 0) < 4 ||
       !w.safeApproach?.(here, "supply") ||
       !w.visibleFloor
     ) {
-      checks?.reject("探索", "試掘の時間・体調・照明・安全条件外");
+      checks?.reject("探索", "試掘の体調・雷雨・照明・安全条件外");
       return;
     }
     if (!climbBack(w, here, home, reject)) {
