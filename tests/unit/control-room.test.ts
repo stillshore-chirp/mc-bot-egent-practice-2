@@ -27,7 +27,7 @@ const origin = { x: 0, y: 70, z: 0 },
   target = { ...origin, x: 2 };
 const view = {
   dimension: "overworld",
-  perception: { placementCandidates: [] },
+  perception: { blocks: [], entities: [], placementCandidates: [] },
   self: { equipment: {}, inventory: [] },
 } as unknown as PlayerBodyObservation;
 const stores: CompanionStore[] = [];
@@ -944,7 +944,7 @@ it("leaves an occupied furnace untouched and checks a prior batch before withdra
   expect(kinds).toEqual(["open_window", "window_close"]);
   expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
 });
-it("bounds a daylight resource search, evaluates each approach and returns to known storage", () => {
+it("bounds a resource search in any weather, evaluates each approach and returns to known storage", () => {
   const { world } = setup();
   const w = {
     ...world,
@@ -957,8 +957,8 @@ it("bounds a daylight resource search, evaluates each approach and returns to kn
   expect(trip.plan(w, c, undefined, () => false)).toBeUndefined();
   expect(trip.plan(w, c, origin, () => true)).toBeUndefined();
   expect(
-    trip.plan(w, { ...c, tick: 14000 }, origin, () => false),
-  ).toBeUndefined();
+    trip.plan(w, { ...c, tick: 14000, rain: true }, origin, () => false),
+  ).toEqual(next());
   for (let i = 0; i < 3; i++) {
     const a = next();
     if (!a) throw Error("expected a bounded trip");
@@ -1039,7 +1039,7 @@ it("requires a connected alternative after a miss and caps even an empty trip", 
     expect(next()).toBeUndefined();
     clock.mockReturnValue(70001);
     c.tick = 13000;
-    expect(next()).toBeUndefined();
+    expect(next()).toBeDefined();
     c.tick = 3000;
     expect(next()).toBeDefined();
   } finally {
@@ -1905,7 +1905,7 @@ it("targets an observed missing diamond tool beyond 48 blocks only after a safe 
   expect(next()).toBeUndefined();
   safe = true;
   tick = 14000;
-  expect(next()).toBeUndefined();
+  expect(next()).toEqual({ kind: "collect_item", entityId: 71 });
   tick = 300;
   delete loss.carried;
   store.writeRoom(s);
@@ -1914,7 +1914,7 @@ it("targets an observed missing diamond tool beyond 48 blocks only after a safe 
   expect(next()).toBeUndefined();
 });
 
-it("budgets daylight for a round trip, returns to shelter before dusk and sleeps only at night", () => {
+it("keeps safe supply trips available at dusk and sleeps at an available bed at night", () => {
   const { store, world, agent } = setup();
   let tick = 4000,
     position = origin,
@@ -1934,23 +1934,18 @@ it("budgets daylight for a round trip, returns to shelter before dusk and sleeps
   const next = () =>
     new ControlRoom(store, w, agent).provision(view, () => false);
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 54.5 } });
-  tick = 10000;
-  expect(next()?.op).toBeUndefined();
-  position = chest;
-  tick = 10100;
-  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
-  position = origin;
-  tick = 10800;
-  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
-  position = chest;
-  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: -16.5 } });
-  position = origin;
-  safe = false;
-  expect(next()?.op).toBeUndefined();
-  safe = true;
+  for (tick of [10000, 10100, 10800, 12000]) {
+    expect(next()?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 54.5 },
+    });
+  }
   position = head;
-  expect(next()?.op).toBeUndefined();
+  expect(next()?.op?.kind).not.toBe("sleep");
   tick = 14000;
+  safe = false;
+  expect(next()?.op?.kind).not.toBe("sleep");
+  safe = true;
   expect(next()?.op).toEqual({ kind: "sleep", position: head });
 });
 
@@ -2455,12 +2450,23 @@ it("resumes food work after losing seeds without losing either unplanted cell on
     cropAge: () => 7,
   };
   const room = () => new ControlRoom(store, w, agent);
-  const next = (r = room()) => r.provision(view, () => false);
+  const observed = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: {
+        entities: [],
+        candidateSearchMayBeTruncated: false,
+        omittedEntityCandidates: 0,
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  const next = (r = room()) => r.provision(observed, () => false);
   safe = false;
   expect(next()).toBeUndefined();
   safe = true;
   tick = 15000;
-  expect(next()).toBeUndefined();
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
   tick = 400;
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
   x = 46;
@@ -2582,7 +2588,7 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
   expect(next()).toBeUndefined();
   safe = true;
   tick = 14000;
-  expect(next()).toBeUndefined();
+  expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 22.5 } });
   tick = 400;
   food = 19;
   expect(next()).toBeUndefined();
@@ -2903,7 +2909,7 @@ it("keeps carried ore on the way to the furnace after a failed pickup expires", 
   }
 });
 
-it.each([11100, 14000])(
+it.each([12541, 14000])(
   "stops rotating distant beds after two failed routes from a repaired hollow at tick %i",
   async (tick) => {
     const { store, world, agent, blocks } = setup();
@@ -3107,7 +3113,7 @@ it.each([
   },
 );
 
-it("breaks a long night return into observed steps toward the base", () => {
+it("breaks a long low-health return into observed steps toward the base at night", () => {
   const { store, world, agent, blocks } = setup();
   const state = roomSchema.parse(store.readRoom());
   state.landmarks = { home: origin };
@@ -3122,6 +3128,7 @@ it("breaks a long night return into observed steps toward the base", () => {
       context: () => ({
         ...world.context(),
         tick: 19000,
+        health: 11,
         position: { ...origin, x: 49 },
       }),
       safeApproach: () => true,
@@ -3325,7 +3332,7 @@ it("leaves repeated survey rings for a visible connected rock bench without foll
   expect(onRock(next())).not.toBe(true);
   visible = true;
   expect(onRock(next(false, true))).not.toBe(true);
-  expect(onRock(next(true))).not.toBe(true);
+  expect(onRock(next(true))).toBe(true);
   if (first) trip.recordResult(first, true, recent);
   expect(onRock(next())).not.toBe(true);
 });
@@ -3648,7 +3655,7 @@ it("follows only connected, illuminated stone descents without using a hidden re
   exposed = false;
   buried = "stone";
   expect(next()?.survey.y).toBe(58);
-  expect(next(true)?.survey.y).not.toBe(58);
+  expect(next(true)?.survey.y).toBe(58);
   expect(next(false, true)?.survey.y).not.toBe(58);
   covered = false;
   expect(next()?.survey.y).not.toBe(58);
@@ -3717,7 +3724,7 @@ it("climbs a lit return leg after restart and never records it as a survey or a 
   trip.recordResult(home, true, history);
   expect(history).toEqual([low]);
 });
-it("continues along lit steps from the third waypoint only while there is enough daylight to come home", () => {
+it("continues along lit steps from the third waypoint with a safe return route regardless of time", () => {
   const { world } = setup();
   const recent = Array.from({ length: 12 }, (_, i) => ({
     x: -18 - i,
@@ -3756,7 +3763,7 @@ it("continues along lit steps from the third waypoint only while there is enough
     trip.recordResult(leg, true, recent);
     deep = leg.survey;
   }
-  expect(next(deep, 6400)?.returning).toBe(true);
+  expect(next(deep, 16400)).toEqual(next(deep));
   const last = next(deep);
   expect(last?.survey).toEqual({ x: 90, y: 18, z: 0 });
   if (!last) throw Error();
@@ -3862,13 +3869,16 @@ it("uses a blocked repair's outstanding material count during a real prospect pa
     c.health = 13;
     await room.supply(newTrip, never, () => true);
     c.health = 20;
-    c.tick = 6000;
-    if (!("restartFrom" in newTrip)) throw Error();
-    await room.supply({ ...newTrip, stairStart: true }, never, () => true);
-    c.tick = 9600;
-    await room.supply(newTrip, never, () => true);
     expect(never).not.toHaveBeenCalled();
-    expect(next() ?? {}).not.toHaveProperty("restartFrom");
+    c.tick = 16000;
+    c.rain = true;
+    if (!("restartFrom" in newTrip)) throw Error();
+    const execute = vi.fn(async () => view);
+    await room.supply({ ...newTrip, stairStart: true }, never, () => true);
+    expect(never).not.toHaveBeenCalled(); // Insufficient provisions for stairs.
+    await room.supply(newTrip, execute, () => true);
+    expect(execute).toHaveBeenCalledOnce();
+    c.rain = false;
     c.tick = 200;
 
     vi.advanceTimersByTime(181000);
@@ -3974,7 +3984,7 @@ it.each([true, false])(
         ),
       ).toBeUndefined();
       c.rain = true;
-      expect(fresh()).toBeUndefined();
+      expect(fresh()).toBeDefined();
       c.rain = false;
       const flat = w.block;
       const exit = (p: Point) => Math.abs(p.x) + Math.abs(p.z) === 1;
@@ -4226,7 +4236,7 @@ it("checks the return stair before leaving a descent for a lit gallery and turns
     trip.recordResult(slope, true, history);
     if (mode === "visited") history.unshift({ x: 36, y: 54, z: 0 });
     const stop = next({ x: 17.4, y: 54, z: 0.45 });
-    if (!["open", "screened", "failed"].includes(mode)) {
+    if (!["open", "screened", "failed", "expired"].includes(mode)) {
       expect(stop?.gallery, mode).toBeUndefined();
       continue;
     }
@@ -4415,9 +4425,10 @@ it.each(["arrived", "failed"])(
       expect(step.survey).toEqual({ x: 30, y: 70, z: 0 });
       expect(fresh()).toEqual(step);
       expect(history).toHaveLength(13);
-      for (const cond of [{ rain: true }, { food: 15 }, { health: 17 }])
+      expect(fresh({ rain: true, tick: 15000 })).toEqual(step);
+      for (const cond of [{ food: 15 }, { health: 17 }])
         expect(fresh(cond)).toBeUndefined();
-      expect(fresh({ tick: 6000 })?.phase).not.toContain("照明");
+      expect(fresh({ tick: 6000 })?.phase).toContain("照明");
       expect(fresh({}, {}, false)?.phase).not.toContain("照明");
       expect(fresh({}, { blockLight: () => 0 })?.phase).not.toContain("照明");
       expect(fresh({}, { safeApproach: () => false })).toBeUndefined();
@@ -4513,7 +4524,7 @@ it.each([
     const here =
       mode === "diverted" ? { ...descent.survey, x: 21 } : descent.survey;
     const next = plan(here);
-    if (mode !== "fit") {
+    if (mode !== "fit" && mode !== "late") {
       expect(next?.gallery).toBeUndefined();
       return;
     }
@@ -4669,13 +4680,13 @@ it.each([
         position: p,
         health: mode === "injury" ? 15 : 20,
         food: mode === "hunger" ? 12 : 20,
-        tick: mode === "late" ? 7000 : 100,
+        tick: mode === "late" ? 18000 : 100,
         rain: mode === "weather",
         dimension: mode === "foreign" ? "the_end" : c.dimension,
       },
       (q) => mode === "protected" && q.z !== 0,
     );
-  if (!["limit", "failure"].includes(mode)) {
+  if (!["limit", "failure", "weather", "late"].includes(mode)) {
     expect(check()).toBeUndefined();
     return;
   }
@@ -4927,16 +4938,10 @@ it.each(["continue", "blocked", "late"] as const)(
       return;
     }
     if (condition === "late") tick = 11300;
-    if (condition === "continue")
-      expect(next()?.op).toMatchObject({
-        kind: "move_to",
-        position: { x: 26.5 },
-      });
-    else
-      expect(next()?.op).not.toMatchObject({
-        kind: "move_to",
-        position: { x: 26.5 },
-      });
+    expect(next()?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 26.5 },
+    });
   },
 );
 

@@ -79,7 +79,7 @@ it("respects visibility, light updates, exits, headroom, queued repairs and both
   ];
   expect(check()).toBe(false);
 });
-it("prefers a sheltered floor, leaves lit floors alone and limits a short approach to free daylight", () => {
+it("prefers a sheltered floor, leaves lit floors alone and rechecks safety after dusk", () => {
   const { s, w, c, terrain } = site();
   const plan = (local = false) =>
     lightStep(
@@ -105,7 +105,7 @@ it("prefers a sheltered floor, leaves lit floors alone and limits a short approa
   expect(plan(true)).toBeUndefined();
   expect(plan()?.op?.kind).toBe("move_to");
   c.tick = 11700;
-  expect(plan()).toBeUndefined();
+  expect(plan()?.op?.kind).toBe("move_to");
   c.tick = 200;
   s.locks = ["move_to"];
   expect(plan()).toBeUndefined();

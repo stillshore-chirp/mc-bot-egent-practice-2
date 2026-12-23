@@ -400,8 +400,18 @@ it("uses a lit intermediate face only if deeper work is unsafe and return remain
   expect(
     alternate.branchStep(world, other, (p) => p.x === next.survey.x, e),
   ).toBeUndefined();
+  const wetNight = { ...other, tick: 17600, rain: true };
+  for (const state of [{ ...other, tick: 7600 }, wetNight])
+    expect(alternate.branchStep(world, state, () => false, e)).toEqual(
+      alternate.branchStep(world, other, () => false, e),
+    );
   expect(
-    alternate.branchStep(world, { ...other, tick: 7600 }, () => false, e),
+    alternate.branchStep(
+      { ...world, thunderstorm: () => true },
+      wetNight,
+      () => false,
+      e,
+    ),
   ).toBeUndefined();
   deeper = false;
   exit = false;

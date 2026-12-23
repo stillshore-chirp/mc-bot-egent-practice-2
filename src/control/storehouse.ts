@@ -30,7 +30,6 @@ export function canStore(s: RoomState, w: World, c: Context, p: Point) {
     s.mode !== "auto" ||
     c.health < 14 ||
     c.food < 12 ||
-    (c.tick >= 10500 && c.tick <= 23458) ||
     w.thunderstorm?.() ||
     s.locks.includes("place") ||
     s.locks.includes("open_window") ||

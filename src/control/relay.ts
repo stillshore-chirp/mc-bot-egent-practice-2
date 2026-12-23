@@ -72,8 +72,6 @@ export function inspectRelay(
     c.dimension !== r.dimension ||
     c.health < 18 ||
     c.food < 16 ||
-    c.rain ||
-    c.tick >= 6800 ||
     w.thunderstorm?.() ||
     !here(cell(c.position), fromEntry ? r.entry : r.work) ||
     home.y - r.work.y < 8 ||
@@ -306,11 +304,10 @@ export function visitNeeded(
     !r.placed.includes("crafting_table") ||
     s.locks.includes("open_window") ||
     s.locks.includes("move_to") ||
-    c.tick >= 6200 ||
     (free.torch ?? 0) <= 4 ||
     c.health < 18 ||
     c.food < 16 ||
-    c.rain
+    w.thunderstorm?.()
   )
     return;
   const cache = r.cache;

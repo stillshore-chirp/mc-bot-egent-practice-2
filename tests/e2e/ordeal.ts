@@ -889,7 +889,8 @@ async function longStairTrial(
   const room = makeRoom(client, store);
   try {
     checkpoint("long-approach");
-    await r.command("time set 1400");
+    await r.command("time set 16000");
+    await r.command("minecraft:weather rain 12000");
     // An inaccessible drop remains on the stairs through both crossings.
     await r.command(
       'summon item 39.5 125 -3.5 {Tags:["lower_ore"],PickupDelay:32767s,Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
@@ -925,6 +926,19 @@ async function longStairTrial(
     );
     await r.command("tp " + bot + " 0.5 170 -17.5 90 0");
     await delay(800);
+    const rainyNight = async () => {
+      const c = w.context();
+      return (
+        c.tick >= 12541 &&
+        c.tick <= 23458 &&
+        c.rain &&
+        !w.thunderstorm() &&
+        (await body.observe()).time.raining
+      );
+    };
+    for (let i = 0; i < 60 && !(await rainyNight()); i++) await delay(100);
+    if (!(await rainyNight())) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("rainy-night-approach");
     let used = 0;
     for (let leg = 1; leg <= 7; leg++) {
       const step = trip.plan(
@@ -1048,7 +1062,11 @@ async function longStairTrial(
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("wall-pick");
         const hand = (await body.observe()).self.equipment.hand;
-        if (hand?.name !== "stone_pickaxe" || hand.durability !== 12)
+        if (
+          !(await rainyNight()) ||
+          hand?.name !== "stone_pickaxe" ||
+          hand.durability !== 12
+        )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         const change = await body.execute(
           { kind: "equip", item: "stone_pickaxe", destination: "hand" },
@@ -1127,11 +1145,15 @@ async function longStairTrial(
         bot +
         " raw_iron 0",
     );
-    if ((await readScore(r, "#cargo", "fixture")) !== 2)
+    if (
+      !(await rainyNight()) ||
+      (await readScore(r, "#cargo", "fixture")) !== 2
+    )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("ore-carried-up");
   } finally {
     store.close();
+    await r.command("weather clear");
     await r.command("kill @e[type=item,tag=lower_ore]");
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill -34 168 -20 1 174 -2 air");

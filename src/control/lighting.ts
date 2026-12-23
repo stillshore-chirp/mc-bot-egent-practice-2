@@ -55,7 +55,6 @@ export function canLight(s: RoomState, w: World, c: Context, p: Point) {
     Math.abs(p.y - base.y) > 4 ||
     Math.abs(c.position.y - p.y) > 1.5 ||
     s.mode !== "auto" ||
-    (c.tick >= 10500 && c.tick <= 23458) ||
     c.health < 14 ||
     c.food < 12 ||
     w.thunderstorm?.() ||
