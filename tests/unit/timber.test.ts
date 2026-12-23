@@ -367,3 +367,22 @@ it("permits one supported step towards an inaccessible trunk only inside an allo
   bot.world.setBlockStateId(p.offset(0, -1, 0), 0);
   expect(trunkEdge(bot, target)).toBeUndefined();
 });
+
+it("follows a longer observed crossing to a firm landing and reconsiders a new bridge", () => {
+  const { bot, line } = banks();
+  const water = bot.registry.blocksByName.water?.defaultState;
+  if (water === undefined) throw Error("missing water");
+  for (let x = 14; x < 18; x++)
+    for (let z = -16; z < 32; z++)
+      bot.world.setBlockStateId(new Vec3(x, 63, z), water);
+  const tree = new Vec3(20, 64, 7);
+  const wet = timberRoute(bot, [tree]);
+  expect(wet?.via).toMatchObject({ x: 18, y: 64 });
+  expect(wet?.crossing).toHaveLength(7);
+  const plank = bot.registry.blocksByName.oak_planks?.defaultState;
+  if (plank === undefined) throw Error("missing bridge");
+  line(7, "oak_planks");
+  for (let x = 14; x < 18; x++)
+    bot.world.setBlockStateId(new Vec3(x, 63, 7), plank);
+  expect(timberRoute(bot, [tree])?.crossing).toBeUndefined();
+});

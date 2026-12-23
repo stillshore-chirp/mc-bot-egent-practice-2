@@ -4,6 +4,7 @@ import pathfinder, { type Move } from "mineflayer-pathfinder";
 import type { Point } from "./survey.js";
 
 export const timberRadius = 168;
+const legLength = 14;
 export const treeSoil = new Set([
   "grass_block",
   "dirt",
@@ -137,7 +138,7 @@ export function timberRoute(
   const { path, status, cost } = step.value.result;
   const wet = (p: Point) =>
     planner.movements.getBlock(new Vec3(p.x, p.y, p.z), 0, 0, 0).liquid;
-  const leg = path.slice(0, 14);
+  const leg = path.slice(0, legLength);
   const first = leg.findIndex(wet);
   const note = (reason: string, blocked = false, alt?: number, bank?: Point) =>
     report?.(
@@ -161,7 +162,7 @@ export function timberRoute(
       blocked,
       ...(bank ? [bank] : []),
     );
-  const crossing = first >= 0 ? shortCrossing(bot, path, first) : undefined;
+  const crossing = first >= 0 ? bankCrossing(bot, path, first) : undefined;
   if (status !== "success" || first >= 0) {
     const dry = directDryGoal(bot, distant);
     if (dry && (status !== "success" || !crossing || dry.cost <= cost + 5)) {
@@ -191,7 +192,7 @@ export function timberRoute(
     note("渡水先未確認", true, undefined, leg[first]);
     return;
   }
-  if (status === "success" && hit && path.length <= 14) {
+  if (status === "success" && hit && path.length <= legLength) {
     note("陸路到達圏");
     return { target };
   }
@@ -204,17 +205,29 @@ export function timberRoute(
   return { target, via: { x: next.x, y: next.y, z: next.z } };
 }
 
-function shortCrossing(bot: Bot, path: Move[], first: number) {
+function bankCrossing(bot: Bot, path: Move[], first: number) {
   const moves = bot.pathfinder.movements;
   const crossing: Point[] = [];
   const entry = path[first],
     from = path[first - 1] ?? bot.entity.position.floored();
   if (!entry) return;
-  const dx = entry.x - from.x,
-    dz = entry.z - from.z;
-  if (Math.abs(dx) + Math.abs(dz) !== 1) return;
+  // Use the normal leg as the search horizon. A partial path may
+  // suggest a direction, but each missing edge needs a real neighbor
+  // and the final target must be a supported landing, never water.
+  let previous: Point = from;
+  const seen = new Set<string>([[from.x, from.z].join(",")]);
   let current = entry;
-  for (let i = 0; i <= 3; i++) {
+  for (let i = first; i < legLength; i++) {
+    const dx = current.x - previous.x,
+      dz = current.z - previous.z;
+    const id = [current.x, current.z].join(",");
+    if (
+      Math.max(Math.abs(dx), Math.abs(dz)) !== 1 ||
+      seen.has(id) ||
+      Math.abs(current.y - previous.y) > 1
+    )
+      return;
+    seen.add(id);
     const p = new Vec3(current.x, current.y, current.z);
     const feet = moves.getBlock(p, 0, 0, 0),
       head = moves.getBlock(p, 0, 1, 0);
@@ -231,10 +244,10 @@ function shortCrossing(bot: Bot, path: Move[], first: number) {
       if (!moves.getBlock(p, 0, -1, 0).physical) return;
       return { via: { x: p.x, y: p.y, z: p.z }, crossing };
     }
-    if (feet.name !== "water" || i === 3) return;
+    if (feet.name !== "water") return;
     crossing.push({ x: p.x, y: p.y, z: p.z });
     const next: Move | undefined =
-      path[first + i + 1] ??
+      path[i + 1] ??
       moves
         .getNeighbors(current)
         .find(
@@ -244,7 +257,8 @@ function shortCrossing(bot: Bot, path: Move[], first: number) {
             q.y >= p.y &&
             q.y <= p.y + 1,
         );
-    if (next?.x !== p.x + dx || next.z !== p.z + dz) return;
+    if (!next) return;
+    previous = current;
     current = next;
   }
 }

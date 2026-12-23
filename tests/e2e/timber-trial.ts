@@ -15,7 +15,7 @@ export async function timberTrial(
   r: LocalRcon,
   bot: string,
 ) {
-  for (const scene of ["same", "bridge", "detour", "river"] as const)
+  for (const scene of ["same", "bridge", "detour", "river", "wide"] as const)
     await harvest(s, body, r, bot, scene);
   return true;
 }
@@ -25,7 +25,7 @@ async function harvest(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  scene: "same" | "bridge" | "detour" | "river",
+  scene: "same" | "bridge" | "detour" | "river" | "wide",
 ) {
   const log = scene === "same" ? "birch_log" : "oak_log";
   const filming =
@@ -49,6 +49,7 @@ async function harvest(
   try {
     for (const command of [
       "time set 3000",
+      ...(scene === "wide" ? ["fill -36 69 -18 0 69 -13 water"] : []),
       "fill -25 69 -15 -3 69 -13 water",
       ...(scene === "river" ? ["fill -36 69 -15 0 69 -13 water"] : []),
       ...(scene === "bridge" ? ["fill -18 69 -15 -18 69 -13 oak_planks"] : []),
@@ -58,7 +59,7 @@ async function harvest(
       "fill -8 73 -21 -4 75 -17 birch_leaves[persistent=true]",
       "fill -6 70 -19 -6 74 -19 birch_log",
       "setblock -6 75 -19 air",
-      ...(scene === "detour" || scene === "river"
+      ...(scene === "detour" || scene === "river" || scene === "wide"
         ? ["fill -6 70 -19 -6 74 -19 air"]
         : []),
       "setblock -13 70 -16 poppy",
@@ -97,6 +98,7 @@ async function harvest(
       walk?.op?.kind !== "move_to" ||
       walk.expectedBlock !== log ||
       walk.timberWater === undefined ||
+      (scene === "wide" && walk.timberWater.length !== 6) ||
       (
         await body.execute(walk.op, undefined, false, {
           timberWater: walk.timberWater,
@@ -164,7 +166,7 @@ async function harvest(
             " run scoreboard players set #trunks fixture 1",
     );
     if (
-      crossing.wet !== (scene === "river") ||
+      crossing.wet !== (scene === "river" || scene === "wide") ||
       s.context().stock[log] !== 1 ||
       (await readScore(r, "#trunks", "fixture")) !== 1 ||
       (await readInventoryCount(r, bot, log, "#logs", "fixture")) !== 1
@@ -182,9 +184,11 @@ async function harvest(
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command(
-      scene === "river"
-        ? "fill -36 69 -15 0 69 -13 grass_block"
-        : "fill -25 69 -15 -3 69 -13 grass_block",
+      scene === "wide"
+        ? "fill -36 69 -18 0 69 -13 grass_block"
+        : scene === "river"
+          ? "fill -36 69 -15 0 69 -13 grass_block"
+          : "fill -25 69 -15 -3 69 -13 grass_block",
     );
     await r.command("fill -20 70 -21 -4 76 -8 air");
     await r.command("kill @e[type=item,x=-24,y=68,z=-22,dx=22,dy=10,dz=15]");
