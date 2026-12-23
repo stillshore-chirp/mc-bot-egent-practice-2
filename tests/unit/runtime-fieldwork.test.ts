@@ -22,6 +22,8 @@ import {
   foodItem,
   droppedItemEntity,
   makeNearbyDroppedItems,
+  hostileEntity,
+  makeNearbyHostiles,
   makeDecision,
   emptyDecision,
   interleavedReplyDecision,
@@ -33,6 +35,27 @@ import {
 } from "./runtime-fixture.js";
 describe("persistent fieldwork", () => {
   const ground = () => ({ cell: () => null, targets: () => [] });
+  it("continues work under a sustained threat when no defense can run, and honors stop", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), { worksite: ground });
+    const mob = { ...hostileEntity(13, 9), name: "witch" };
+    body.observation = makeObservation({
+      health: 8,
+      entities: [mob],
+      nearbyHostiles: makeNearbyHostiles([mob]),
+    });
+    const runtime = createRuntime(store, body, new FakeAgent([]));
+    await runtime.receiveChat("Builder", "木材を集めて");
+    expect(body.executed[0]?.kind).toBe("move_to");
+    expect(store.work()?.activity).toBe("timber");
+    await vi.advanceTimersByTimeAsync(700);
+    expect(body.executed.length).toBeGreaterThan(1);
+    await runtime.stop("Builder");
+    const count = body.executed.length;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(body.executed).toHaveLength(count);
+  });
   it("keeps working through conversation and rechecks inventory after a durable stop", async () => {
     vi.useFakeTimers();
     const { store, path } = freshStore();
