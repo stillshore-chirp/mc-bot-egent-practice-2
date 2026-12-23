@@ -79,3 +79,30 @@ def test_unanticipated_growth_holds_before_stop(tmp_path, monkeypatch):
     with pytest.raises(rollout.Hold, match="storage_free"):
         rollout.deliver(bot, True)
     bot.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("when", ["wait", "last_check"])
+def test_space_lost_while_waiting_never_sends_signal(tmp_path, monkeypatch, when):
+    bot = object.__new__(rollout.Normal)
+    bot.root = tmp_path
+    bot.target = "c"*40
+    bot.stop_requested = False
+    bot.old = SimpleNamespace(pid=99999)
+    signal = Mock(side_effect=AssertionError("unexpected signal"))
+    monkeypatch.setattr(rollout.os, "kill", signal)
+    monkeypatch.setattr(rollout, "command", lambda *a: bot.target.encode())
+    space(monkeypatch, 40*capacity.GB)
+    bot.check_capacity(False)
+
+    def check_old():
+        if when == "last_check":
+            space(monkeypatch, capacity.MIN_FREE-1)
+        return True
+
+    if when == "wait":
+        space(monkeypatch, capacity.MIN_FREE-1)
+    bot.verify_old = check_old
+    with pytest.raises(rollout.Hold, match="storage_free"):
+        bot.stop()
+    signal.assert_not_called()
+    assert not bot.stop_requested

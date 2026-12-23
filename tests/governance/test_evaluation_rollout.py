@@ -80,6 +80,7 @@ def test_concurrent_rollout_holds(tmp_path):
 
 def test_refuse_busy_without_signal(monkeypatch):
     bot = object.__new__(rollout.Normal)
+    bot.check_capacity = Mock()
     bot.verify_old = lambda: None
     send = Mock()
     monkeypatch.setattr(rollout.os, "kill", send)

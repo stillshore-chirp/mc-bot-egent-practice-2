@@ -331,8 +331,18 @@ class Normal:
         self.before = wait(self.verify_old, 90)
 
     def stop(self):
+        # The idle wait may take 90 seconds. Scan before revalidating PID and state.
+        self.check_capacity(False)
         check(self.verify_old(), "busy")
         check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
+        # Avoid a second directory walk between the identity check and the signal.
+        try:
+            free = shutil.disk_usage(self.root).free
+        except OSError:
+            raise Hold("storage_unavailable") from None
+        if free < capacity.MIN_FREE:
+            self.capacity_report.update(free=free, warning=True, hold="storage_free")
+            raise Hold("storage_free")
         # No forced shutdown, and no launch on timeout or PID replacement.
         self.stop_requested = True
         os.kill(self.old.pid, signal.SIGTERM)
