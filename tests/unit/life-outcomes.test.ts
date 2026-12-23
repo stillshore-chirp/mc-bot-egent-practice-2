@@ -1453,9 +1453,14 @@ it("respects a failed surface approach during early replanning until its retry t
   }
 });
 
-it.each([true, false])(
-  "resumes a long gallery from a witnessed step after pickup (collected %s)",
-  (collected) => {
+it.each([
+  [true, 0],
+  [false, 0],
+  [true, 1],
+  [false, 1],
+] as const)(
+  "resumes a long gallery from a witnessed step after pickup (collected %s, cut height %i)",
+  (collected, height) => {
     const origin = { x: 0, y: 42, z: 0 };
     const branch = { origin, dx: -1, dz: 0 };
     const e = initial("overworld", 1);
@@ -1472,7 +1477,17 @@ it.each([true, false])(
     } as unknown as World;
     const clear = () => false;
     const next = () => segment(w, c, branch, clear, e);
-    record(e, "cut", address("probe", here), "dig", b, b, true, 151, 152);
+    record(
+      e,
+      "cut",
+      address("probe", { ...here, y: here.y + height }),
+      "dig",
+      b,
+      b,
+      true,
+      151,
+      152,
+    );
     record(
       e,
       "drop",
@@ -1509,6 +1524,14 @@ it.each([true, false])(
           p.y === 41 && p.x === -13 ? floor : w.block(p),
       };
       expect(reconcilePassageStep(missing, c, e, clear)).toBe(false);
+    }
+    for (const y of [here.y, here.y + 1]) {
+      const blocked = {
+        ...w,
+        block: (p: typeof here) =>
+          p.x === here.x && p.y === y ? "stone" : w.block(p),
+      };
+      expect(reconcilePassageStep(blocked, c, e, clear)).toBe(false);
     }
     expect(e.passage.walkedTo).toBe(12);
     expect(reconcilePassageStep(w, c, e, clear)).toBe(true);

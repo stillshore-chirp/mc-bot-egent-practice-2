@@ -286,14 +286,16 @@ export function retrace(
   const departed = e.depart;
   const walked = branch === e.passage ? e.passage.walkedTo : undefined;
   if (n > (walked ?? passageLegLength)) {
-    // Beyond the recorded endpoint, require evidence of opening this
-    // exact cell. Checking a return route alone never changes memory.
+    // Either half can already be open. Require a cut in this column,
+    // then verify both halves and the supporting floor below.
+    const footCut = address("probe", q);
+    const headCut = address("probe", shift(q, 0, 1, 0));
     if (
       walked === undefined ||
       n !== walked + 1 ||
       !e.sites.some(
         (site) =>
-          site.key === address("probe", q) &&
+          (site.key === footCut || site.key === headCut) &&
           site.result === "新しい岩面" &&
           site.at >= departed &&
           site.at <= now,
