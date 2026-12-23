@@ -484,6 +484,8 @@ export type PlayerBodyEvent =
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
   readonly homeSurface?: number;
+  /** Local equip constraint, including after closing a container. */
+  readonly minimumDurability?: number;
   readonly timberWater?: readonly { x: number; y: number; z: number }[];
   readonly escapeGap?: EscapeGap;
   readonly wading?: boolean;
@@ -1641,10 +1643,14 @@ function operationEvidence(
           after.self.velocity.z,
         ) > 0.1
       );
-    case "equip":
+    case "equip": {
+      const equipped = after.self.equipment[operation.destination];
+      const minimum = active.checks?.minimumDurability;
       return (
-        after.self.equipment[operation.destination]?.name === operation.item
+        equipped?.name === operation.item &&
+        (minimum === undefined || (equipped.durability ?? 0) >= minimum)
       );
+    }
     case "dig": {
       const update = serverBlockUpdates.get(blockKey(operation.position));
       const observed = bot.blockAt(blockPosition(operation.position));
@@ -3633,7 +3639,11 @@ export class MineflayerPlayerBody implements PlayerBody {
               "Minecraft bot life changed while closing a window before equip",
             );
         }
-        const item = findInventoryItem(bot, operation.item);
+        const item = findInventoryItem(
+          bot,
+          operation.item,
+          active.checks?.minimumDurability,
+        );
         await bot.equip(item, operation.destination);
         return;
       }
@@ -5009,10 +5019,22 @@ export class MineflayerPlayerBody implements PlayerBody {
   }
 }
 
-function findInventoryItem(bot: Bot, name: string): Item {
+function findInventoryItem(
+  bot: Bot,
+  name: string,
+  minimumDurability?: number,
+): Item {
   const item = bot.inventory
     .items()
-    .find((candidate) => candidate.name === name);
+    .find(
+      (candidate) =>
+        candidate.name === name &&
+        (minimumDurability === undefined ||
+          (typeof candidate.maxDurability === "number" &&
+            typeof candidate.durabilityUsed === "number" &&
+            candidate.maxDurability - candidate.durabilityUsed >=
+              minimumDurability)),
+    );
   if (item === undefined)
     throw new PlayerOperationFailure(
       { code: "item_not_in_inventory", itemName: name },

@@ -126,7 +126,7 @@ type Action = (
   alternativeDimension?: string;
   bank?: Point;
   branch?: Branch;
-  probe?: { pick: string; dimension: string };
+  probe?: { pick: string; dimension: string; minimumDurability: number };
   shore?: Point;
   passage?: Passage;
   swim?: Point;
@@ -3426,13 +3426,19 @@ export class Provisioner {
         v.self.inventory.length < 33
       ) {
         const hand = v.self.equipment.hand;
+        const minimumDurability = 13;
         const pick = ["stone_pickaxe", ...tool("pickaxe")].find(
           (n) =>
             free[n] &&
             [hand, ...v.self.inventory].some(
-              (i) => i?.name === n && (i.durability ?? 0) > 12,
+              (i) => i?.name === n && (i.durability ?? 0) >= minimumDurability,
             ),
         );
+        const readyPick =
+          hand?.name === pick && (hand?.durability ?? 0) >= minimumDurability;
+        const probe = pick
+          ? { pick, dimension: c.dimension, minimumDurability }
+          : undefined;
         const branch =
           pick &&
           exp &&
@@ -3444,11 +3450,7 @@ export class Provisioner {
             exp,
             checks,
           );
-        if (
-          branch &&
-          pick &&
-          (hand?.name !== pick || (hand.durability ?? 0) > 12)
-        ) {
+        if (branch && probe) {
           const step: Action =
             branch.kind === "inspect"
               ? {
@@ -3464,15 +3466,20 @@ export class Provisioner {
                   stairSteps: branch.steps,
                 }
               : branch.kind === "dig"
-                ? v.self.equipment.hand?.name !== pick
+                ? !readyPick
                   ? {
                       phase: "水平掘進の準備",
-                      op: { kind: "equip", item: pick, destination: "hand" },
+                      probe,
+                      op: {
+                        kind: "equip",
+                        item: probe.pick,
+                        destination: "hand",
+                      },
                     }
                   : {
                       phase: "鉄の探索・通路を確保しながら岩壁を試掘",
                       branch: branch.branch,
-                      probe: { pick, dimension: c.dimension },
+                      probe,
                       expectedBlock: branch.rock,
                       op: { kind: "dig", position: branch.p },
                     }
@@ -3521,25 +3528,21 @@ export class Provisioner {
             (p) => unsafe(p) || protectedWall(s, c.dimension, p),
             checks,
           );
-        if (sample && pick) {
+        if (sample && probe) {
           const ready: Action = {
             phase: "鉄の探索・見えている岩壁を試掘",
-            probe: { pick, dimension: c.dimension },
+            probe,
             expectedBlock: sample.rock,
             op: { kind: "dig", position: sample.position },
           };
-          const step: Action =
-            hand?.name === pick
-              ? ready
-              : {
-                  phase: "試掘の準備",
-                  op: { kind: "equip", item: pick, destination: "hand" },
-                };
-          if (
-            eligible(ready) &&
-            eligible(step) &&
-            (hand?.name !== pick || (hand.durability ?? 0) > 12)
-          )
+          const step: Action = readyPick
+            ? ready
+            : {
+                phase: "試掘の準備",
+                probe,
+                op: { kind: "equip", item: probe.pick, destination: "hand" },
+              };
+          if (eligible(ready) && eligible(step))
             return iron(step, "新しい岩肌を観測");
         }
       }
