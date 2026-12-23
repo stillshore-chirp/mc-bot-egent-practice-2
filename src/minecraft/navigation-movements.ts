@@ -302,6 +302,19 @@ export class NavigationMovements extends Movements {
     return choices;
   }
 
+  // Only used to compute a proposal. Never install these movements on the
+  // live pathfinder: it would dispatch edits without our per-action checks.
+  public routePlanner() {
+    const copy = new NavigationMovements(this.bot);
+    copy.exclusionAreasStep = [...this.exclusionAreasStep];
+    if (this.gap) copy.gap = this.gap;
+    if (this.crossing) copy.crossing = this.crossing;
+    copy.canDig = true;
+    copy.digCost = 4;
+    copy.placeCost = 5;
+    return copy;
+  }
+
   public constructor(bot: Bot) {
     super(bot);
     // Mineflayer charges this on departure from a liquid cell (including

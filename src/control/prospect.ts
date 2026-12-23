@@ -357,14 +357,19 @@ export class Prospect {
       const meal = back();
       if (meal) return meal;
     }
-    // A restart drops the in-memory leg count. Recover a confirmed
-    // underground stop only in the immediate vicinity of the last arrival.
+    // Resume a failed return from this trip even after pathfinding moved
+    // us away from the last landing and a restart cleared the leg count.
     const last = recent.at(-1);
     if (
       this.homebound ||
       (deep &&
         !this.attempts.length &&
-        ((last && distance(c.position, last) < 3) ||
+        ((experience?.depart &&
+          experience.dimension === c.dimension &&
+          experience.sites[0]?.key === "home/return" &&
+          experience.sites[0].at >= experience.depart &&
+          experience.sites[0].result === "未到達") ||
+          (last && distance(c.position, last) < 3) ||
           retrace(w, c, experience, reject)))
     ) {
       if (distance(c.position, home) > 5) return back();

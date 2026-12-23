@@ -9,7 +9,12 @@ import { patrolWaypoint } from "./prospect.js";
 import { nearLoss } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
 import { recordBlast } from "./repair.js";
-import { Provisioner, quickPickup, type SupplyTrace } from "./provision.js";
+import {
+  availableStock,
+  Provisioner,
+  quickPickup,
+  type SupplyTrace,
+} from "./provision.js";
 import { Stores } from "./storage.js";
 import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
@@ -1454,6 +1459,20 @@ export class ControlRoom {
   }
   permits(op: PlayerOperation, dimension: string) {
     return allowed(op, this.data, dimension) && this.data.mode !== "pause";
+  }
+  navigation(dimension: string) {
+    const c = this.world.context();
+    if (this.mode !== "auto" || c.dimension !== dimension) return;
+    const free = availableStock(this.data, c, this.world);
+    return {
+      stock: (name: string) => free[name] ?? 0,
+      dig: (position: Point) =>
+        this.permits({ kind: "dig", position }, dimension),
+      place: (position: Point, item: string) =>
+        this.permits({ kind: "place", item, position }, dimension),
+      equip: (item: string) =>
+        this.permits({ kind: "equip", item, destination: "hand" }, dimension),
+    };
   }
   get idle() {
     return (

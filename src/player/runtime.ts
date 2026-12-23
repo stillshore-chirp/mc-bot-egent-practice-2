@@ -4559,8 +4559,17 @@ export class CompanionRuntime {
       operationId: undefined,
     });
     const controller = new AbortController();
+    const room = this.#room;
     const promise = Promise.resolve().then(() =>
-      this.#body.execute(operation, controller.signal),
+      room?.mode === "auto"
+        ? this.#body.execute(operation, controller.signal, false, {
+            terrain: () =>
+              this.#isBodyDispatchAllowed(generation) &&
+              room.permits(operation, preActionObservation.dimension)
+                ? room.navigation(preActionObservation.dimension)
+                : undefined,
+          })
+        : this.#body.execute(operation, controller.signal),
     );
     const run: ActiveBodyRun = {
       operationId,
@@ -4751,19 +4760,28 @@ export class CompanionRuntime {
       const dimension = beforeObservation.dimension;
       const travel =
         room?.mode === "auto" &&
-        !damageReflex &&
-        (operation.kind === "move_to" || operation.kind === "collect_item")
+        (operation.kind === "move_to" ||
+          operation.kind === "move_relative" ||
+          operation.kind === "collect_item")
           ? {
               ...checks,
-              securePassage: (position: BodyBlockCoordinates) =>
+              terrain: () =>
                 this.#isBodyDispatchAllowed(generation) &&
-                room.mode === "auto" &&
-                (operation.kind !== "collect_item" ||
-                  room.permits(operation, dimension)) &&
-                room.permits(
-                  { kind: "use", target: { kind: "block", position } },
-                  dimension,
-                ),
+                room.permits(operation, dimension)
+                  ? room.navigation(dimension)
+                  : undefined,
+              ...(!damageReflex &&
+                operation.kind !== "move_relative" && {
+                  securePassage: (position: BodyBlockCoordinates) =>
+                    this.#isBodyDispatchAllowed(generation) &&
+                    room.mode === "auto" &&
+                    (operation.kind !== "collect_item" ||
+                      room.permits(operation, dimension)) &&
+                    room.permits(
+                      { kind: "use", target: { kind: "block", position } },
+                      dimension,
+                    ),
+                }),
             }
           : undefined;
       const run: ActiveBodyRun = {

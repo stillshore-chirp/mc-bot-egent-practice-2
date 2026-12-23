@@ -92,7 +92,7 @@ import {
 import { stoneReserve, type Stores, type Trip } from "./storage.js";
 import type { Execute } from "./room.js";
 
-function availableStock(s: RoomState, c: Context, w: World) {
+export function availableStock(s: RoomState, c: Context, w: World) {
   const free = { ...c.stock };
   for (const job of allocate(s, c, w))
     for (const [item, n] of Object.entries(job.reserved))

@@ -1473,3 +1473,30 @@ it("preserves an intersecting stair tread instead of mining it as the next rock"
     ),
   ).toBeUndefined();
 });
+
+it("continues the latest failed return after a restart away from the last landing", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const c = {
+    position: { x: 14, y: 26, z: 0 },
+    dimension: "overworld",
+    health: 20,
+    food: 20,
+  } as Context;
+  const w = { block: () => "stone" } as unknown as World;
+  const e = initial("overworld", 1);
+  record(e, "descent", "stairs/22/26/0", "move_to", b, b, true, 10, 15);
+  record(e, "miss", "home/return", "move_to", b, b, false, 20, 30);
+  const back = (deny: boolean) =>
+    new Prospect().plan(
+      w,
+      c,
+      home,
+      () => deny,
+      [{ x: 22, y: 26, z: 0 }],
+      undefined,
+      true,
+      experience.parse(e),
+    );
+  expect(back(false)).toMatchObject({ returning: true, survey: home });
+  expect(back(true)).toBeUndefined();
+});

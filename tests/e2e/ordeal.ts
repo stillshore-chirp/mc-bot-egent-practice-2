@@ -807,6 +807,67 @@ async function hollowTrial(
     await delay(350);
   };
   try {
+    // No mining history. A two-block ledge needs a step and a low ceiling
+    // needs a cut. Only movement is requested after the fixture is ready.
+    try {
+      for (const line of [
+        "fill -20 79 -20 -11 85 -18 bedrock",
+        "fill -19 80 -19 -17 83 -19 air",
+        "fill -16 82 -19 -12 83 -19 air",
+        "setblock -14 83 -19 stone",
+        "give " + bot + " cobblestone 1",
+        "give " + bot + " stone_pickaxe 1",
+        "tp " + bot + " -18.5 80 -18.5",
+      ])
+        await r.command(line);
+      await delay(900);
+      const view = client.survey;
+      const low = { x: -17, y: 80, z: -19 },
+        ceiling = { x: -14, y: 83, z: -19 };
+      const blocks = view.context().stock.cobblestone ?? 0;
+      if (
+        !blocks ||
+        view.block(low) !== "air" ||
+        view.block(ceiling) !== "stone"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("terrain-route-start");
+      const moved = await body.execute(
+        {
+          kind: "move_to",
+          position: { x: -12.5, y: 82, z: -18.5 },
+          range: 0.5,
+        },
+        undefined,
+        true,
+        { terrain: () => room.navigation(view.context().dimension) },
+      );
+      const after = view.context();
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        checkpoint(
+          "terrain-route-" +
+            moved.status +
+            "-" +
+            String(Number(view.block(low) === "cobblestone")) +
+            "-" +
+            String(Number(view.block(ceiling) === "air")),
+        );
+      if (
+        moved.status !== "successful" ||
+        view.block(low) !== "cobblestone" ||
+        view.block(ceiling) !== "air" ||
+        (after.stock.cobblestone ?? 0) > blocks ||
+        Math.floor(after.position.y) !== 82 ||
+        Math.floor(after.position.x) !== -13
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    } finally {
+      await r.command("tp " + bot + " 0.5 70 0.5");
+      await r.command("clear " + bot);
+      await r.command("fill -20 79 -20 -11 85 -18 air");
+      await r.command("kill @e[type=item,x=-20,y=79,z=-20,dx=10,dy=7,dz=3]");
+      await delay(600);
+    }
     for (const line of [
       "time set 3500",
       "fill -19 70 -20 -19 71 -18 dirt",
