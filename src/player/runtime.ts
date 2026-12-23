@@ -1485,7 +1485,6 @@ export class CompanionRuntime {
       !this.#body.indoorDoor ||
       !this.#isBodyDispatchAllowed(generation) ||
       !canPerformUpkeep(view) ||
-      view.self.inWater ||
       view.self.mountedEntityId !== null ||
       view.window ||
       this.#runnablePendingOwnerRequest() ||
@@ -1778,19 +1777,7 @@ export class CompanionRuntime {
     // Loss of contact ends the spawn-specific tactics even when this
     // observation needs no action. Keep the ordinary escape timer intact.
     if (!chase) this.#spawnPursuit = false;
-    if (
-      s.inLava !== false ||
-      (s.inWater !== false &&
-        !(
-          s.inWater === true &&
-          (s.oxygen === null || s.oxygen > 5) &&
-          near &&
-          (near.distance <= damageReflexAttackRange || chase)
-        )) ||
-      s.sleeping ||
-      s.mountedEntityId !== null ||
-      (s.health ?? 0) <= 0
-    )
+    if (s.sleeping || s.mountedEntityId !== null || (s.health ?? 0) <= 0)
       return false;
     const map = this.#body.worksite();
     const repeated = hurt && now - this.#lastWound < 6000;
@@ -1825,7 +1812,7 @@ export class CompanionRuntime {
       (hurt &&
         near &&
         near.distance <= damageReflexAttackRange &&
-        (s.inWater || (s.health ?? 20) <= 17 || repeated) &&
+        (s.inWater === true || (s.health ?? 20) <= 17 || repeated) &&
         unarmed(v));
     if (
       !chase &&
@@ -1879,7 +1866,6 @@ export class CompanionRuntime {
       : undefined;
     const deep =
       s.inWater &&
-      (s.oxygen ?? 0) >= 16 &&
       map.cell({
         x: Math.floor(s.position.x),
         y: Math.floor(s.position.y) - 1,
@@ -5337,9 +5323,6 @@ export class CompanionRuntime {
             this.#ownerUsername,
             5,
           ) ||
-          fresh.self.inWater ||
-          fresh.self.onFire ||
-          fresh.self.inLava ||
           fresh.window ||
           !fresh.self.health
         )
@@ -6442,24 +6425,9 @@ function canContinuePlan(
   nextOperation: PlayerOperation | undefined,
 ): boolean {
   if (after.dimension !== fresh.dimension) return false;
-  if (
-    after.self.health !== null &&
-    fresh.self.health !== null &&
-    fresh.self.health < after.self.health
-  )
-    return false;
-  if (
-    after.self.oxygen !== null &&
-    fresh.self.oxygen !== null &&
-    fresh.self.oxygen < after.self.oxygen
-  )
-    return false;
-  if (
-    (fresh.self.inLava === true && after.self.inLava !== true) ||
-    (fresh.self.onFire === true && after.self.onFire !== true) ||
-    (fresh.self.suffocating === true && after.self.suffocating !== true)
-  )
-    return false;
+  if (fresh.self.health !== null && fresh.self.health <= 0) return false;
+  // Damage events can interrupt an operation for a concrete response.
+  // On re-observation, check that the next target still exists.
   return (
     nextOperation === undefined ||
     nextOperationTargetIsAvailable(nextOperation, fresh)

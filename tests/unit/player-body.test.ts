@@ -4831,15 +4831,16 @@ describe("player body", () => {
         false,
         { rangedContact: mob.id, sameContact: body.trackContact(mob.id) },
       );
-      expect(result.status === "successful").toBe(mode === "confirmed");
-      if (mode === "confirmed")
+      const hit = mode === "confirmed" || mode === "hurt";
+      expect(result.status === "successful").toBe(hit);
+      if (hit)
         expect(result.observedEffect).toEqual({
           type: "entity_hit",
           entityId: mob.id,
         });
       if (mode === "stopped") expect(result.status).toBe("interrupted");
       expect(bot.activateItem).toHaveBeenCalledTimes(
-        ["stopped", "confirmed", "unrelated"].includes(mode) ? 1 : 0,
+        ["stopped", "confirmed", "hurt", "unrelated"].includes(mode) ? 1 : 0,
       );
       expect(events.listenerCount("entityHurt")).toBe(listeners);
       expect(bot.deactivateItem).toHaveBeenCalled();

@@ -3093,16 +3093,12 @@ export class MineflayerPlayerBody implements PlayerBody {
         !active.checks?.sameContact?.() ||
         this.getBot() !== bot ||
         active.startedLifeGeneration !== this.lifeGeneration ||
-        !(bot.health >= 16) ||
+        !(bot.health > 0) ||
         bot.heldItem?.name !== "crossbow"
       )
         throw new Error("Contact changed");
       const mob = requireReachableEntity(bot, id, 16);
-      if (
-        mob.name !== "creeper" ||
-        mob.position.distanceTo(bot.entity.position) < 3.5
-      )
-        throw new Error("Contact no longer safe");
+      if (mob.name !== "creeper") throw new Error("Contact changed");
       return mob;
     };
     const charged = () => {
@@ -3145,9 +3141,6 @@ export class MineflayerPlayerBody implements PlayerBody {
           m.health > 0 &&
           m.name === "creeper" &&
           !m.isPlayer,
-      ) ||
-      view.perception.nearbyHostiles.entities.some(
-        (m) => m.id !== id && m.distance <= 16 && m.health !== 0,
       ) ||
       Object.values(bot.entities).some(
         (m) =>
