@@ -1599,7 +1599,7 @@ export function climbBack(
     const ok =
       connected(parent) &&
       (p.y >= home.y - 8 || (light(p) ?? 0) >= 2) &&
-      safe(p, "supply");
+      safe(p, "ascent");
     checked.set(p, ok);
     return ok;
   }
