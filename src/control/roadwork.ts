@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { key, type Point } from "../minecraft/survey.js";
 import type {
   PlayerBodyObservation as View,
@@ -258,11 +259,17 @@ export class Roadwork {
         return false;
     }
     const item = work.kind === "fill" ? "dirt" : stair;
-    if (
-      w.block(work.at) !== item ||
-      (before[item] ?? 0) - (w.context().stock[item] ?? 0) !== 1
-    )
-      return false;
+    // Paper can acknowledge the block before the inventory slot. Wait
+    // for that same debit only, never send a second placement.
+    for (let tick = 0; ; tick++) {
+      if (!current() || s.mode !== "auto") return false;
+      const c = w.context();
+      if (c.dimension !== dimension || w.block(work.at) !== item) return false;
+      const debit = (before[item] ?? 0) - (c.stock[item] ?? 0);
+      if (debit === 1) break;
+      if (debit !== 0 || tick >= 12) return false;
+      await delay(50);
+    }
     if (!("up" in work)) return true;
     const { at, up } = work;
     const facing =

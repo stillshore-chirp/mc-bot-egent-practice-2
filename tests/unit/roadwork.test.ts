@@ -158,3 +158,20 @@ it("requires the actual direction, shape and inventory change before reporting c
     ).toBe(false);
   }
 });
+
+it("waits for the slot update after the block without placing twice", async () => {
+  const a = fixture();
+  expect(
+    await a.run(async (...args) => {
+      const view = await a.execute(...args);
+      if (args[0].kind === "place") {
+        a.c.stock.cobblestone_stairs++;
+        setTimeout(() => {
+          a.c.stock.cobblestone_stairs--;
+        }, 60);
+      }
+      return view;
+    }),
+  ).toBe(true);
+  expect(a.execute).toHaveBeenCalledTimes(2);
+});
