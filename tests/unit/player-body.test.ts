@@ -4993,6 +4993,68 @@ describe("player body", () => {
     }
   });
 
+  it.each(["stuck", "settled", "stopped", "disconnected"] as const)(
+    "only recycles the session still holding a window request (%s)",
+    async (mode) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot({ deferWindowOpen: true });
+        const end = vi.fn();
+        fake.bot.end = end;
+        const target = new Vec3(0, 64, -2);
+        fake.blocks.set("0,64,-2", makeBlock("brewing_stand", 2, target));
+        fake.candidates.push(target);
+        fake.setWindow(makeWindow());
+        let allowed = true;
+        let current = fake.bot;
+        const body = new MineflayerPlayerBody(
+          () => current,
+          undefined,
+          undefined,
+          undefined,
+          () => allowed,
+        );
+        const pending = body.execute({
+          kind: "open_window",
+          target: { kind: "block", position: target },
+        });
+        await vi.advanceTimersByTimeAsync(17_100);
+        expect((await pending).recoveryRequired).toBe(true);
+        expect(end).not.toHaveBeenCalled();
+        if (mode === "settled") fake.emitWindowOpen();
+        if (mode === "stopped") allowed = false;
+        if (mode === "disconnected") fake.bot.emit("end", "external");
+        await vi.advanceTimersByTimeAsync(1100);
+        if (mode === "stuck") {
+          expect(end).toHaveBeenCalledTimes(1);
+          await expect(body.execute({ kind: "window_close" })).rejects.toThrow(
+            /still settling/,
+          );
+          fake.bot.emit("end", "lost session");
+          const next = makeFakeBot({ deferWindowOpen: true });
+          current = next.bot;
+          current.end = end;
+          next.blocks.set("0,64,-2", makeBlock("brewing_stand", 2, target));
+          next.candidates.push(target);
+          next.setWindow(makeWindow());
+          body.attach(current);
+          const retry = body.execute({
+            kind: "open_window",
+            target: { kind: "block", position: target },
+          });
+          await vi.advanceTimersByTimeAsync(59_000);
+          expect((await retry).recoveryRequired).toBe(true);
+          expect(end).toHaveBeenCalledTimes(1);
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(end).toHaveBeenCalledTimes(2);
+        } else expect(end).not.toHaveBeenCalled();
+        if (mode !== "disconnected") current.emit("end", "cleanup");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("opens and exposes a generic brewing window and verifies a specific slot click", async () => {
     const fake = makeFakeBot();
     const target = new Vec3(0, 64, -2);

@@ -240,6 +240,10 @@ export function createApplication(
     },
     logger,
   });
+  minecraft.canRecoverOperation = () =>
+    config.connection.reconnectEnabled &&
+    connection.state === "connected" &&
+    runtime.status().running;
   const dashboard = config.dashboard.enabled
     ? new DashboardHttpServer({
         host: config.dashboard.host,
