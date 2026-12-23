@@ -9,7 +9,7 @@ import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { step as missionStep } from "../../src/control/planning.js";
-import { Prospect } from "../../src/control/prospect.js";
+import { Prospect, surfaceRoutes } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1461,6 +1461,7 @@ async function rockTrial(
   await coverTrial(client, body, r, bot);
   const w = client.survey;
   try {
+    checkpoint("outcrop-setup");
     for (const cmd of [
       "time set 3000",
       "fill 24 69 -20 28 69 -16 andesite",
@@ -1472,6 +1473,17 @@ async function rockTrial(
       await r.command(cmd);
     await delay(700);
     const c = w.context();
+    if (
+      c.rain ||
+      w.thunderstorm() ||
+      c.tick < 3000 ||
+      c.tick >= 4000 ||
+      Math.hypot(c.position.x - 8.5, c.position.y - 70, c.position.z + 17.5) >
+        0.75 ||
+      w.block({ x: 26, y: 69, z: -18 }) !== "andesite"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("outcrop-baseline");
     const ores = () => w.ironSites().filter((p) => w.block(p) === "iron_ore");
     if (ores().length) throw new SmokeError("WORLD_FIXTURE_FAILED");
     const recent = Array.from({ length: 9 }, (_, i) => ({ x: i, y: 70, z: 1 }));
@@ -1489,24 +1501,64 @@ async function rockTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     trip.recordResult(missed, false, recent);
     if (recent.length !== 9) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("outcrop-selection");
+    const selection = new DecisionChecks();
     const leg = trip.plan(
       w,
       c,
       c.position,
       () => false,
       recent,
-      undefined,
+      selection,
       true,
     );
+    if (!leg || leg.op?.kind !== "move_to") {
+      // Diagnose the *expected* fixture surface only after planning failed.
+      // Never feed the known destination back to the prospector.
+      const expected = { x: 26, y: 70, z: -18 };
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log(
+          "outcrop-check",
+          JSON.stringify({
+            health: c.health,
+            food: c.food,
+            ready:
+              w.block(expected) === "air" &&
+              w.block({ ...expected, y: 71 }) === "air",
+            visible: w.visibleFloor(expected, true),
+            safe: w.safeApproach(expected, "supply"),
+            connected: surfaceRoutes(w, c.position, () => false, 37)(expected),
+            excluded:
+              Math.hypot(
+                missed.survey.x - expected.x,
+                missed.survey.y - expected.y,
+                missed.survey.z - expected.z,
+              ) < 15,
+            reasons: selection.rows.map((row) => row.detail),
+          }),
+        );
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
+    checkpoint("outcrop-target");
     if (
-      !leg ||
-      leg.op?.kind !== "move_to" ||
       leg.survey.x < 24 ||
       leg.survey.x > 28 ||
       leg.survey.z < -20 ||
       leg.survey.z > -16 ||
-      leg.survey.y !== 70 ||
-      (await body.execute(leg.op)).status !== "successful"
+      leg.survey.y !== 70
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("outcrop-move");
+    if ((await body.execute(leg.op)).status !== "successful")
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("outcrop-arrival");
+    const landed = w.context().position;
+    if (
+      Math.hypot(
+        landed.x - leg.op.position.x,
+        landed.y - leg.op.position.y,
+        landed.z - leg.op.position.z,
+      ) > leg.op.range
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
     trip.recordResult(leg, true, recent);
