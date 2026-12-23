@@ -8,7 +8,7 @@ export interface RoadMap {
   reserved: (p: Point) => boolean;
 }
 export type Work =
-  | { kind: "stairs"; at: Point; up: Point }
+  | { kind: "stairs" | "crest"; at: Point; up: Point }
   | { kind: "fill"; at: Point }
   | { kind: "cut"; at: Point };
 
@@ -145,6 +145,27 @@ export function feasible(work: Work, map: RoadMap) {
       isAir(read(offset(p))) &&
       sides.every(([x, z]) => !read(offset(p, x, 0, z)).endsWith("torch"))
     );
+  if (work.kind === "crest") {
+    // Recess a stair into the very last turf block. If work stops
+    // after the cut, the new landing still has a full supporting block
+    // and the last jump just moves one cell forward.
+    const h = work.up,
+      front = offset(p, p.x - h.x, 0, p.z - h.z);
+    return (
+      horizontal(p, h) === 1 &&
+      p.y === h.y &&
+      /^(?:grass_block|dirt)$/u.test(read(p)) &&
+      natural.test(read(below(front))) &&
+      clear(read(front)) &&
+      clear(read(offset(front))) &&
+      clear(read(offset(front, 0, 2))) &&
+      isAir(read(offset(p))) &&
+      natural.test(read(h)) &&
+      clear(read(offset(h))) &&
+      clear(read(offset(h, 0, 2))) &&
+      sides.every(([x, z]) => !read(offset(p, x, 0, z)).endsWith("torch"))
+    );
+  }
   if (!isAir(read(p))) return false;
   if (work.kind === "fill") return true;
   const h = work.up;
@@ -163,8 +184,15 @@ export function feasible(work: Work, map: RoadMap) {
 }
 
 function alternatives(a: Point, b: Point, read: (p: Point) => string): Work[] {
-  if (horizontal(a, b) === 1 && Math.abs(a.y - b.y) === 1)
-    return [{ kind: "stairs", at: a.y < b.y ? a : b, up: a.y < b.y ? b : a }];
+  if (horizontal(a, b) === 1 && Math.abs(a.y - b.y) === 1) {
+    const low = a.y < b.y ? a : b,
+      high = a.y < b.y ? b : a;
+    const at = below(high);
+    return [
+      { kind: "stairs", at: low, up: high },
+      { kind: "crest", at, up: offset(at, at.x - low.x, 0, at.z - low.z) },
+    ];
+  }
   if (a.y !== b.y) return [];
   // Test a single notch or a single dip along the chord. The actual route
   // must still exist after the edit, including its approaches.
@@ -256,7 +284,7 @@ export function compareRoad(c: Crossing, map: RoadMap, budget = 320) {
     const current = present;
     for (const work of alternatives(from, to, read)) {
       if (!feasible(work, { ...map, block: read })) continue;
-      const stairs = work.kind === "stairs";
+      const stairs = work.kind === "stairs" || work.kind === "crest";
       // A stair replaces one jump with two half-steps, not a change
       // to the elevation of either end.
       const route = stairs
@@ -274,13 +302,23 @@ export function compareRoad(c: Crossing, map: RoadMap, budget = 320) {
           );
       if (
         !route?.path.some(
-          (p) => key(work.kind === "fill" ? below(p) : p) === key(work.at),
+          (p) =>
+            key(
+              work.kind === "fill" || work.kind === "crest" ? below(p) : p,
+            ) === key(work.at),
         )
       )
         continue;
       const travelMs = effort(route, c, stairs);
       // Local action and material time allowance, not an observed duration.
-      const costMs = stairs ? 850 : work.kind === "cut" ? 1100 : 650;
+      const costMs =
+        work.kind === "crest"
+          ? 1450
+          : stairs
+            ? 850
+            : work.kind === "cut"
+              ? 1100
+              : 650;
       const netMs = Math.min(currentMs, ms) - travelMs - costMs;
       if (!proposal || netMs > proposal.netMs)
         proposal = { work, route, travelMs, costMs, netMs };

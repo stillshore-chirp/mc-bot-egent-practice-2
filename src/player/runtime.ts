@@ -2230,6 +2230,7 @@ export class CompanionRuntime {
                     ? {
                         confirmPlacement: () =>
                           current() &&
+                          (!confirmDig || confirmDig()) &&
                           room.mode === "auto" &&
                           room.permits(op, observation.dimension) &&
                           room.matches(

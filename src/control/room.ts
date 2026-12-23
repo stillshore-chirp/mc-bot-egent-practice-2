@@ -259,7 +259,7 @@ export class ControlRoom {
           const zones = this.data.zones.filter(
             (z) => z.dimension === dimension,
           );
-          this.store.traffic.review(dimension, {
+          const reviews = this.store.traffic.review(dimension, {
             block: (p) => this.world.block(p),
             forbidden: (p) => offLimits(p, zones),
             reserved: (p) =>
@@ -268,6 +268,7 @@ export class ControlRoom {
                 (r) => r.dimension === dimension && distance(r.position, p) < 4,
               ),
           });
+          if (reviews) this.provisioner.roads.consider(dimension, reviews);
         }
       }
     };

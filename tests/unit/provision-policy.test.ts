@@ -85,6 +85,7 @@ it("keeps candidate selection independent of dispatch and result recording", () 
     "src/control/provision.ts",
     "src/control/provision-needs.ts",
     "src/control/provision-policy.ts",
+    "src/control/roadwork.ts",
   ]) {
     const tree = ts.createSourceFile(
       file,
@@ -107,8 +108,10 @@ it("keeps candidate selection independent of dispatch and result recording", () 
     visit(tree, "module");
     expect(effects.sort()).toEqual(
       file.endsWith("/provision.ts")
-        ? ["run.execute", "run.recordResult", "run.run"]
-        : [],
+        ? ["run.execute", "run.recordResult", "run.run", "run.run"]
+        : file.endsWith("/roadwork.ts")
+          ? ["run.execute", "run.execute"]
+          : [],
     );
   }
 });
