@@ -1,5 +1,6 @@
 """Verified, single-host normal bot delivery. No administrative game operations."""
 from contextlib import closing, contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -246,6 +247,43 @@ def wait(checkpoint, seconds):
         pause = min(8, pause*2)
 
 
+def idle_window(path, generation, confirm, seconds=90):
+    # data_version is connection-local. Never hold a read transaction
+    # while the player is moving. A write only wakes the full checks.
+    end = time.monotonic() + seconds
+    seen = None
+    refresh = end
+    retry = 1
+    pause = 0.025
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=1)) as db:
+        while time.monotonic() < end:
+            version = db.execute("PRAGMA data_version").fetchone()[0]
+            if seen != version or time.monotonic() >= refresh:
+                if seen != version:
+                    retry = 1
+                seen = version
+                refresh = end
+                pause = 0.025
+                stopped, epoch, kind = db.execute(
+                    "SELECT json_extract(payload_json,'$.stopped'),"
+                    "json_extract(payload_json,'$.stopGeneration'),"
+                    "json_type(payload_json,'$.activeOperation') "
+                    "FROM companion_runtime_state WHERE singleton_id=1"
+                ).fetchone()
+                check(stopped == 0 and kind in ("null", "object"), "stopped")
+                check(epoch == generation, "stop_changed")
+                if kind == "null":
+                    value = confirm()
+                    if value and time.monotonic() < end:
+                        return value
+                    # The dashboard may finish thinking without a DB write.
+                    refresh = time.monotonic() + retry
+                    retry = min(8, retry*2)
+            time.sleep(min(pause, max(0, end-time.monotonic())))
+            pause = min(0.1, pause*2)
+    raise Hold("timeout")
+
+
 class Normal:
     def __init__(self, root, directory, running, target):
         self.root, self.directory = root, directory
@@ -299,11 +337,15 @@ class Normal:
         return self.change
 
     def verify_old(self):
-        current = self.guard()
-        check(owners(self.db) == {self.old.pid} and
-              identify(self.old.pid, self.root, self.node) == self.old, "process_changed")
-        check(executable(self.old.entry.parent) == self.previous, "build_changed")
-        busy = dashboard(self.old, self.game, self.port)
+        # The connection and local identity checks are read-only and can
+        # overlap. Require both, then read the latest operation before stop.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            status = pool.submit(dashboard, self.old, self.game, self.port)
+            current = self.guard()
+            check(owners(self.db) == {self.old.pid} and
+                  identify(self.old.pid, self.root, self.node) == self.old, "process_changed")
+            check(executable(self.old.entry.parent) == self.previous, "build_changed")
+            busy = status.result()
         same_state(self.before, current)
         check(current.boot == self.before.boot and 0 <= time.time()-current.at/1000 <= 120,
               "observation_stale")
@@ -328,13 +370,26 @@ class Normal:
         self.backup = True
         self.storage = retention.receipt(self.work)
         self.check_capacity(False)
-        self.before = wait(self.verify_old, 90)
+
+    def shutdown_candidate(self):
+        # Never put a directory walk between the final idle check and
+        # the signal. Refresh capacity during long waits, before validation.
+        if time.monotonic() >= self.refresh_capacity:
+            self.check_capacity(False)
+            self.refresh_capacity = time.monotonic() + 8
+        check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
+        checked = self.verify_old()
+        if not checked:
+            return None
+        latest = self.read()
+        check(latest.generation == checked.generation, "stop_changed")
+        check(latest.boot == checked.boot, "process_changed")
+        same_state(checked, latest)
+        return None if latest.busy else latest
 
     def stop(self):
-        # The idle wait may take 90 seconds. Scan before revalidating PID and state.
-        self.check_capacity(False)
-        check(self.verify_old(), "busy")
-        check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
+        self.refresh_capacity = time.monotonic() + 8
+        self.before = idle_window(self.db, self.before.generation, self.shutdown_candidate)
         # Avoid a second directory walk between the identity check and the signal.
         try:
             free = shutil.disk_usage(self.root).free
