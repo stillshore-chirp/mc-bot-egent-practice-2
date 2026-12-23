@@ -1585,19 +1585,25 @@ export function climbBack(
     (n) => n.endsWith("_stairs") || n === "tuff",
   )();
   candidates.sort((a, b) => distance(a, home) - distance(b, home));
-  for (const target of candidates.slice(0, 16)) {
-    if (!w.safeApproach(target, "supply")) continue;
-    let p: Point | undefined = target;
-    while (p && prev.has(p)) {
-      if (
-        (p.y < home.y - 8 && (w.blockLight(p) ?? 0) < 2) ||
-        !w.safeApproach(p, "supply")
-      )
-        break;
-      p = prev.get(p);
-    }
-    if (p && !prev.has(p)) return target;
+  // The surface walk already bounds this search. A crowded landing can
+  // have many blocked endpoints beyond a perfectly usable earlier step.
+  // Evaluate each shared prefix only once, for this observation only.
+  const safe = w.safeApproach.bind(w);
+  const light = w.blockLight.bind(w);
+  const checked = new Map<Point, boolean>();
+  function connected(p: Point): boolean {
+    const parent = prev.get(p);
+    if (!parent) return true;
+    const known = checked.get(p);
+    if (known !== undefined) return known;
+    const ok =
+      connected(parent) &&
+      (p.y >= home.y - 8 || (light(p) ?? 0) >= 2) &&
+      safe(p, "supply");
+    checked.set(p, ok);
+    return ok;
   }
+  return candidates.find(connected);
 }
 
 // Only use passage geometry and light. Test a real climb from the

@@ -3,6 +3,7 @@ import { fieldExit } from "../../src/control/garden.js";
 import { roomSchema as fieldRoom } from "../../src/control/model.js";
 import {
   Prospect,
+  climbBack,
   closerLeg,
   rememberedEntry,
 } from "../../src/control/prospect.js";
@@ -839,6 +840,28 @@ it("revalidates floor, headroom and protection on every return after an interrup
   expect(back()).toEqual(origin);
   expect(saved.passage).toEqual(e.passage);
   expect(saved.probes).toBe(0);
+});
+
+it("takes a safe uphill leg even when the sixteen closest destinations are unsafe", () => {
+  const from = { x: 0, y: 20, z: 0 },
+    home = { x: 40, y: 60, z: 0 };
+  let danger = 13;
+  const w = {
+    block: (p: typeof home) =>
+      p.z !== 0 ? "air" : p.y < 20 + p.x ? "stone" : "air",
+    blockLight: () => 8,
+    safeApproach: vi.fn((p: typeof home) => p.x < danger),
+  };
+  const via = () => climbBack(w as unknown as World, from, home, () => false);
+  expect(via()).toEqual({ x: 12, y: 32, z: 0 });
+  expect(new Set(w.safeApproach.mock.calls.map(([p]) => p.x)).size).toBe(
+    w.safeApproach.mock.calls.length,
+  );
+  danger = 3;
+  expect(via()).toBeUndefined();
+  danger = 13;
+  w.blockLight = () => 0;
+  expect(via()).toBeUndefined();
 });
 
 it("recovers a lit landing after direct ore work without trusting a stale branch", () => {
