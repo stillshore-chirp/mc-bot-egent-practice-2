@@ -563,6 +563,7 @@ interface ActiveOperation {
   actionPromise?: Promise<void>;
   runFinished: boolean;
   botDisconnected: boolean;
+  recoveryPending?: boolean;
   effectItemName?: string;
   shieldBlocked?: boolean;
   consumeStatusObserved?: boolean;
@@ -2158,12 +2159,14 @@ export class MineflayerPlayerBody implements PlayerBody {
       }
     | undefined;
   private disconnectedSinceBind = false;
+  private nextRecoveryAt = 0;
 
   public constructor(
     private readonly getBot: () => Bot,
     private readonly ownerUsername?: string,
     private readonly getAuthoritativeOxygen?: () => number | null,
     private readonly checkAnimal?: AnimalCheck,
+    private readonly mayRecover?: () => boolean,
   ) {}
 
   /** @internal MineflayerClient uses this to keep lifecycle events across reconnects. */
@@ -2273,6 +2276,8 @@ export class MineflayerPlayerBody implements PlayerBody {
           !previous.actionSettled &&
           !(previous.botDisconnected && previous.bot !== bot)
         ) {
+          // A stop can defer recovery until the next deliberate action.
+          this.scheduleRecovery(previous);
           throw new Error(
             "The previous Mineflayer action is still settling; no replacement action was started.",
           );
@@ -2805,6 +2810,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       detail,
     };
     if (recoveryRequired) {
+      this.scheduleRecovery(active);
       this.emit({
         type: "operation_recovery_required",
         at: completedAt,
@@ -2997,6 +3003,35 @@ export class MineflayerPlayerBody implements PlayerBody {
       options,
       this.getAuthoritativeOxygen?.() ?? null,
     );
+  }
+
+  // Never release an unfinished native operation on a timer. Only the
+  // end of its own connection (or late settlement) releases admission.
+  private scheduleRecovery(active: ActiveOperation): void {
+    if (!this.mayRecover || active.recoveryPending || active.botDisconnected)
+      return;
+    active.recoveryPending = true;
+    const delay = Math.max(1000, this.nextRecoveryAt - Date.now());
+    setTimeout(() => {
+      if (
+        this.active !== active ||
+        active.actionSettled ||
+        active.botDisconnected ||
+        this.boundBot !== active.bot ||
+        this.boundBotEnded
+      )
+        return;
+      try {
+        if (this.mayRecover?.() && this.getBot() === active.bot) {
+          this.nextRecoveryAt = Date.now() + 60_000;
+          active.bot.end("Unsettled player operation");
+          return;
+        }
+      } catch {
+        // An unavailable connection or unreadable stop state cannot authorize recovery.
+      }
+      active.recoveryPending = false;
+    }, delay).unref();
   }
 
   private noteActionSettled(active: ActiveOperation): void {

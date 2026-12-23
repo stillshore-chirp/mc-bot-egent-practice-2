@@ -32,6 +32,7 @@ import nbt from "prismarine-nbt";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
+import { ConnectionManager } from "../../src/minecraft/connection-manager.js";
 import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
 import { InferenceBlocked } from "../../src/player/inference-budget.js";
@@ -683,6 +684,103 @@ async function storageTrial(
     await r.command("fill 20 70 -21 26 72 -11 air");
     await r.command("kill @e[type=item,x=19,y=68,z=-22,dx=9,dy=5,dz=13]");
     await delay(800);
+  }
+}
+
+// Only the isolated storage scene may interrupt its connection. A chest
+// with a solid lid receives the activation but never opens a window.
+async function recoveryTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const manager = new ConnectionManager(
+    client,
+    {
+      maxAttempts: 3,
+      initialDelayMs: 500,
+      maxDelayMs: 1000,
+      multiplier: 2,
+    },
+    30_000,
+  );
+  let requests = 0,
+    disconnects = 0,
+    reconnects = 0;
+  const recoveredOnce = () =>
+    requests === 1 && disconnects === 1 && reconnects === 1;
+  const off = body.onEvent((event) => {
+    if (event.type === "operation_recovery_required") requests++;
+    if (event.type === "disconnected") disconnects++;
+    if (event.type === "reconnected") reconnects++;
+  });
+  try {
+    await manager.connect();
+    client.canRecoverOperation = () => manager.state === "connected";
+    await r.command("tp " + bot + " 23.5 70 -15.5");
+    await r.command("setblock 23 70 -13 chest");
+    await r.command("setblock 23 71 -13 stone");
+    await r.command("give " + bot + " stone_pickaxe");
+    await delay(800);
+    checkpoint("storage-blocked-window");
+    const blocked = await body.execute({
+      kind: "open_window",
+      target: { kind: "block", position: { x: 23, y: 70, z: -13 } },
+    });
+    if (
+      !blocked.recoveryRequired ||
+      requests !== 1 ||
+      blocked.status === "successful"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("storage-recovery-request");
+    for (
+      let i = 0;
+      i < 300 && (!reconnects || manager.state !== "connected");
+      i++
+    )
+      await delay(100);
+    if (
+      disconnects !== 1 ||
+      reconnects !== 1 ||
+      manager.state !== "connected" ||
+      (await body.observe()).window
+    )
+      throw new SmokeError("BOT_CONNECT_FAILED");
+    checkpoint("storage-reconnected");
+    const equip = await body.execute({
+      kind: "equip",
+      item: "stone_pickaxe",
+      destination: "hand",
+    });
+    const move = await body.execute({
+      kind: "move_to",
+      position: { x: 26.5, y: 70, z: -15.5 },
+      range: 0.6,
+    });
+    const after = await body.observe();
+    if (
+      equip.status !== "successful" ||
+      move.status !== "successful" ||
+      after.self.equipment.hand?.name !== "stone_pickaxe" ||
+      Math.floor(client.survey.context().position.x) !== 26 ||
+      !recoveredOnce()
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("scoreboard players set #recovered fixture 0");
+    await r.command(
+      "execute positioned 26.5 70 -15.5 if entity @a[name=" +
+        bot +
+        ',distance=..1,nbt={SelectedItem:{id:"minecraft:stone_pickaxe"}}] run scoreboard players set #recovered fixture 1',
+    );
+    if ((await readScore(r, "#recovered", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("storage-recovery-arrival");
+  } finally {
+    off();
+    delete client.canRecoverOperation;
+    await manager.shutdown("storage recovery trial complete");
   }
 }
 
@@ -3150,6 +3248,7 @@ export async function verifyOrdeal(
       )
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if (selected === "storage") await recoveryTrial(client, body, r, bot);
     return { selected, observed };
   }
   checkpoint("kilnRepair");
