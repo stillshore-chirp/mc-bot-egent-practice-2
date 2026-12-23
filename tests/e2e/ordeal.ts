@@ -1582,7 +1582,7 @@ async function galleryTrial(
         const exp = initial(w.context().dimension, 1);
         exp.depart = Date.now();
         exp.passage = { origin: home, dx: 0, dz: -1, at: exp.depart - 1000 };
-        for (let i = 1; i <= 12; i++) {
+        const advance = async (i: number) => {
           const before = w.context();
           const part = segment(w, before, route, () => false, exp);
           if (part?.kind !== "walk" || part.p.x !== anchor.x - i)
@@ -1599,7 +1599,67 @@ async function galleryTrial(
             !recordPassageWalk(exp, route, before, w.context(), target)
           )
             throw new SmokeError("MOVE_NOT_CONFIRMED");
+        };
+        for (let i = 1; i <= 7; i++) await advance(i);
+        checkpoint("gallery-interruption");
+        // The return goal was chosen before the ground changed. Invalidate
+        // the straight leg, then let normal movement find its own detour.
+        const back = () => retrace(w, w.context(), exp, () => false);
+        const mouth = back();
+        if (!mouth || key(mouth) !== key(anchor))
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const waitBlock = async (x: number, y: number, name: string) => {
+          for (let i = 0; i < 60; i++) {
+            if (w.block({ x, y, z: -18 }) === name) return;
+            await delay(50);
+          }
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        };
+        await r.command("fill 31 83 -17 34 85 -17 air");
+        await r.command("setblock 33 82 -18 water");
+        await waitBlock(33, 82, "water");
+        if (back()) throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await r.command("setblock 33 82 -18 stone");
+        await waitBlock(33, 82, "stone");
+        if (!back()) throw new SmokeError("SERVER_READBACK_MISMATCH");
+        for (const y of [83, 84]) {
+          await r.command("setblock 32 85 -18 gravel");
+          await waitBlock(32, y, "gravel");
         }
+        if (back()) throw new SmokeError("SERVER_READBACK_MISMATCH");
+        const transit = { bypass: false };
+        const watch = setInterval(() => {
+          const q = cell(w.context().position);
+          if (q.x === 32 && q.z === -17 && q.y === 83) transit.bypass = true;
+        }, 50);
+        try {
+          const result = await body.execute({
+            kind: "move_to",
+            position: { x: mouth.x + 0.5, y: mouth.y, z: mouth.z + 0.5 },
+            range: 0.55,
+          });
+          if (
+            result.status !== "successful" ||
+            key(cell(w.context().position)) !== key(anchor) ||
+            !transit.bypass
+          )
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+        } finally {
+          clearInterval(watch);
+        }
+        await r.command("scoreboard players set #bypass fixture 0");
+        await r.command(
+          `execute positioned 36.5 83 -17.5 if entity @a[name=${bot},distance=..1] if block 32 83 -18 gravel if block 32 84 -18 gravel run scoreboard players set #bypass fixture 1`,
+        );
+        if ((await readScore(r, "#bypass", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        // Restore the fixture only after independent evidence of arrival.
+        await r.command("fill 32 83 -18 32 84 -18 air");
+        await r.command("fill 31 83 -17 34 85 -17 stone");
+        await waitBlock(32, 83, "air");
+        await waitBlock(32, 84, "air");
+        exp.depart = Date.now();
+        for (let i = 1; i <= 12; i++) await advance(i);
         checkpoint("gallery-revisit");
         // At the far end of the extension, sample a real, supported wall.
         // Preserve the covered deposit and reopen the fixture before climbing.
