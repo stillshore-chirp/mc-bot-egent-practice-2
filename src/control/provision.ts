@@ -1,3 +1,4 @@
+import { footingMaterials } from "../minecraft/footing.js";
 import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
 import {
   candidate,
@@ -16,6 +17,7 @@ import {
 } from "./expedition.js";
 import {
   cell,
+  galleryFloor,
   recordPassageCut,
   recordPassageWalk,
   retrace,
@@ -98,6 +100,13 @@ export function availableStock(s: RoomState, c: Context, w: World) {
     for (const [item, n] of Object.entries(job.reserved))
       free[item] = Math.max(0, (free[item] ?? 0) - n);
   return free;
+}
+function canBridge(s: RoomState, free: Context["stock"]) {
+  return (
+    !s.locks.includes("place") &&
+    !s.locks.includes("equip") &&
+    footingMaterials.some((name) => (free[name] ?? 0) > 0)
+  );
 }
 interface Rest extends Step {
   bed: Point;
@@ -3208,6 +3217,7 @@ export class Provisioner {
             exp,
             checks,
             (free.torch ?? 0) > 0 && !s.locks.includes("place"),
+            canBridge(s, free),
           );
         if (branch && probe) {
           const step: Action =
@@ -3242,9 +3252,15 @@ export class Provisioner {
                       expectedBlock: branch.rock,
                       op: { kind: "dig", position: branch.p },
                     }
-                : branch.kind === "walk"
+                : branch.kind === "walk" || branch.kind === "bridge"
                   ? {
-                      ...move(branch.p, "水平坑道の新しい面へ前進", 0.6),
+                      ...move(
+                        branch.p,
+                        branch.kind === "bridge"
+                          ? "水平坑道の床を補い前進"
+                          : "水平坑道の新しい面へ前進",
+                        0.6,
+                      ),
                       branch: branch.branch,
                     }
                   : {
@@ -3805,6 +3821,7 @@ export class Provisioner {
           exp,
           undefined,
           op.kind === "place",
+          op.kind === "move_to" && canBridge(s, availableStock(s, live, w)),
         );
       return (
         next &&
@@ -3813,7 +3830,9 @@ export class Provisioner {
         ((next.kind === "inspect" &&
           "inspectFace" in a &&
           op.kind === "move_to") ||
-          (next.kind === "walk" && !!a.branch && op.kind === "move_to") ||
+          ((next.kind === "walk" || next.kind === "bridge") &&
+            !!a.branch &&
+            op.kind === "move_to") ||
           (next.kind === "light" &&
             op.kind === "place" &&
             (live.stock.torch ?? 0) -
@@ -4272,13 +4291,15 @@ export class Provisioner {
       recordPassageCut(s.experience, a.branch);
     }
     if (a.branch && s.experience && ok && op.kind === "move_to") {
-      ok = recordPassageWalk(
-        s.experience,
-        a.branch,
-        before,
-        w.context(),
-        op.position,
-      );
+      ok =
+        galleryFloor(w.block(offset(cell(op.position), 0, -1)) ?? "") &&
+        recordPassageWalk(
+          s.experience,
+          a.branch,
+          before,
+          w.context(),
+          op.position,
+        );
     }
     if (a.branch) this.prospect.rememberBranch(a.branch, ok);
     if (!ok) {

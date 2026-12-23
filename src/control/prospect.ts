@@ -662,6 +662,7 @@ export class Prospect {
     e: Experience,
     checks?: DecisionChecks,
     canIlluminate = true,
+    canBridge = false,
   ) {
     const here = cell(c.position);
     if (
@@ -688,6 +689,7 @@ export class Prospect {
         e,
         (reason) => checks?.reject("掘進", reason),
         canIlluminate,
+        canBridge,
       );
     }
     // The next marker can be inside a hostile mob's reach. Prefer a
@@ -721,6 +723,7 @@ export class Prospect {
         e,
         undefined,
         canIlluminate,
+        canBridge,
       );
       if (again) return again;
     }
@@ -742,6 +745,7 @@ export class Prospect {
         e,
         (reason) => checks?.reject("岩面", reason),
         canIlluminate,
+        canBridge,
       );
       if (attempt?.kind === "dig") return attempt;
       if (
