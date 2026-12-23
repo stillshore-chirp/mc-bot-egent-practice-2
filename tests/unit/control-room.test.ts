@@ -4,7 +4,7 @@ import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
 import { Survey } from "../../src/minecraft/survey.js";
 import { randomUUID } from "node:crypto";
-import { it, expect, afterEach, vi } from "vitest";
+import { it, expect, afterEach, vi, onTestFinished } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { ControlRoom } from "../../src/control/room.js";
@@ -4751,10 +4751,19 @@ it.each([
   hidden = "lava";
   expect(check()).toBeUndefined();
 });
-it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
+const sampleCases = [
+  "arrive",
+  "veto",
+  "reserve",
+  "exposure",
+  "worn hand",
+  "empty hand",
+  "late equip",
+];
+it.each(sampleCases)(
   "rechecks a small sample before digging in the live supply path (%s)",
   async (mode) => {
-    const { world, store, agent } = setup();
+    const { world, store, agent, operator } = setup();
     let blocked = false,
       opened = false;
     const c = {
@@ -4830,7 +4839,11 @@ it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
       );
     }
     expect(c.position.y).toBe(30);
-    if (mode === "worn hand" || mode === "empty hand") {
+    if (
+      mode === "worn hand" ||
+      mode === "empty hand" ||
+      mode === "late equip"
+    ) {
       c.stock.stone_pickaxe = 3;
       const worn = { name: "stone_pickaxe", durability: 1 };
       const spare = { name: "stone_pickaxe", durability: 12 };
@@ -4839,11 +4852,35 @@ it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
         inventory: [fresh, spare, worn],
         equipment: { hand: mode === "worn hand" ? worn : null },
       });
-      if (mode === "empty hand") {
-        expect(next()).toMatchObject({
+      if (mode !== "worn hand") {
+        const equip = next();
+        expect(equip).toMatchObject({
           op: { kind: "equip", item: "stone_pickaxe", destination: "hand" },
           probe: { pick: "stone_pickaxe", minimumDurability: 1 },
         });
+        if (mode === "late equip") {
+          if (!equip) throw Error("missing equip");
+          await room.supply(
+            equip,
+            async () => null,
+            () => true,
+          );
+          const clock = vi
+            .spyOn(Date, "now")
+            .mockReturnValue(Date.now() + 5000);
+          onTestFinished(() => {
+            clock.mockRestore();
+          });
+          // Past the dispatch delay, the unconfirmed operation is still suppressed.
+          expect(next()?.op).not.toEqual(equip.op);
+          expect(
+            room.decisions[0]?.checks.some(
+              (check) =>
+                check.area === "再試行" && check.detail.includes("equip"),
+            ),
+          ).toBe(true);
+          clock.mockReturnValue(Date.now() + 5000);
+        }
         Object.assign(v.self.equipment, { hand: worn });
       }
       const last = next();
@@ -4870,6 +4907,18 @@ it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
         item: "stone_pickaxe",
         destination: "hand",
       });
+      if (mode === "late equip") {
+        await room.command(
+          {
+            command: { op: "mode", mode: "auto", locks: ["equip"] },
+            request: randomUUID(),
+            dimension: c.dimension,
+          },
+          operator,
+        );
+        expect(roomSchema.parse(store.readRoom()).locks).toEqual(["equip"]);
+        expect(next()?.op?.kind).not.toBe("equip");
+      }
       Object.assign(v.self.equipment, { hand: spare });
       expect(next()?.op).toMatchObject({
         kind: "dig",

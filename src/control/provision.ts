@@ -156,6 +156,8 @@ export function quickPickup(from: Point, p: Point) {
 }
 
 const failureRetryMs = 60000;
+const equipPick = (item: string) =>
+  ({ kind: "equip", item, destination: "hand" }) as const;
 
 function protectedWall(s: RoomState, dimension: string, p: Point) {
   return (
@@ -2447,7 +2449,7 @@ export class Provisioner {
           if (v.self.equipment.hand?.name !== pick)
             return {
               phase: "採石の準備",
-              op: { kind: "equip", item: pick, destination: "hand" },
+              op: equipPick(pick),
             };
         }
         if (block && block !== "wheat")
@@ -3175,7 +3177,7 @@ export class Provisioner {
               ? dig(ore, w.block(ore) ?? "", "鉄鉱石を採掘")
               : {
                   phase: "鉄鉱石の採掘準備",
-                  op: { kind: "equip", item: pick, destination: "hand" },
+                  op: equipPick(pick),
                 };
           if (eligible(mine)) return iron(mine, "鉱石の採掘");
         }
@@ -3239,11 +3241,7 @@ export class Provisioner {
                   ? {
                       phase: "水平掘進の準備",
                       probe,
-                      op: {
-                        kind: "equip",
-                        item: probe.pick,
-                        destination: "hand",
-                      },
+                      op: equipPick(probe.pick),
                     }
                   : {
                       phase: "鉄の探索・通路を確保しながら岩壁を試掘",
@@ -3324,7 +3322,7 @@ export class Provisioner {
             : {
                 phase: "試掘の準備",
                 probe,
-                op: { kind: "equip", item: probe.pick, destination: "hand" },
+                op: equipPick(probe.pick),
               };
           if (eligible(ready) && eligible(step))
             return iron(step, "新しい岩肌を観測");
@@ -4041,6 +4039,9 @@ export class Provisioner {
         : undefined;
     if (a.probe && op.kind === "dig") {
       ok = ok && ["air", "cave_air"].includes(w.block(op.position) ?? "");
+      // The runtime checked the pick in hand just before this cut. Its
+      // earlier equip miss must not block a spare after the last use.
+      if (ok) this.failures.delete(JSON.stringify(equipPick(a.probe.pick)));
       if (!a.branch) this.prospect.recordSample(ok);
     }
     if (a.swim && op.kind === "move_to") {
