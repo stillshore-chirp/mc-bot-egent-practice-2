@@ -40,6 +40,16 @@ it("retains the supporting column and passage floor before and after walking", (
     expect(supportsPlayer(w, c, s, { x, y: -1, z: 0 })).toBe(true);
   expect(supportsPlayer(w, c, s, { x: 5, y: 0, z: 1 })).toBe(false);
 });
+it("protects a mined passage floor beyond the first return leg after reload", () => {
+  const { s, c, w } = shaft();
+  if (!s.experience?.passage) throw Error();
+  s.experience.passage.walkedTo = 22;
+  c.position = { x: 22.5, y: 0, z: 0.5 };
+  const saved = roomSchema.parse(s);
+  expect(supportsPlayer(w, c, saved, { x: 20, y: -1, z: 0 })).toBe(true);
+  expect(supportsPlayer(w, c, saved, { x: 20, y: -1, z: 1 })).toBe(false);
+});
+
 it("uses a visible single notch and two uphill steps after reconnect", () => {
   const { s, c, w, patches } = shaft();
   const step = () =>

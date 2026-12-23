@@ -1,6 +1,7 @@
 import { initial, detect } from "../../src/control/outcomes.js";
 import {
   cell,
+  recordPassageCut,
   recordPassageWalk,
   retrace,
   segment,
@@ -1416,7 +1417,7 @@ async function galleryTrial(
         const exp = initial(w.context().dimension, 1);
         exp.depart = Date.now();
         exp.passage = { origin: home, dx: 0, dz: -1, at: exp.depart - 1000 };
-        for (let i = 1; i <= 5; i++) {
+        for (let i = 1; i <= 12; i++) {
           const before = w.context();
           const part = segment(w, before, route, () => false, exp);
           if (part?.kind !== "walk" || part.p.x !== anchor.x - i)
@@ -1435,24 +1436,64 @@ async function galleryTrial(
             throw new SmokeError("MOVE_NOT_CONFIRMED");
         }
         checkpoint("gallery-revisit");
-        const mouth = retrace(w, w.context(), exp, () => false);
+        // At the far end of the extension, sample a real, supported wall.
+        // Preserve the covered deposit and reopen the fixture before climbing.
+        const wall = anchor.x - 13;
+        await r.command(`fill ${wall - 1} 83 -18 ${wall} 85 -18 stone`);
+        await r.command(
+          "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+        );
+        await delay(500);
+        const cut = segment(w, w.context(), route, () => false, exp);
+        if (cut?.kind !== "dig" || cut.p.x !== wall || cut.p.y !== 84)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        await body.execute({
+          kind: "look",
+          target: { x: wall + 0.5, y: 84.5, z: -17.5 },
+        });
+        const mined = await body.execute({ kind: "dig", position: cut.p });
+        await r.command("scoreboard players set #gallery fixture 0");
+        await r.command(
+          `execute if block ${wall} 84 -18 air if block ${wall} 83 -18 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1] run scoreboard players set #gallery fixture 1`,
+        );
         if (
-          !mouth ||
-          key(mouth) !== key(anchor) ||
-          retrace(w, w.context(), exp, (q) => q.x === anchor.x - 2)
+          mined.status !== "successful" ||
+          (await readScore(r, "#gallery", "fixture")) !== 1
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
-        if (
-          (
-            await body.execute({
-              kind: "move_to",
-              position: { x: mouth.x + 0.5, y: mouth.y, z: mouth.z + 0.5 },
-              range: 0.55,
-            })
-          ).status !== "successful" ||
-          key(cell(w.context().position)) !== key(anchor)
-        )
-          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        recordPassageCut(exp, route);
+        checkpoint("gallery-extension");
+        for (const remaining of [3, 0]) {
+          const mouth = retrace(w, w.context(), exp, () => false);
+          if (
+            mouth?.x !== anchor.x - remaining ||
+            retrace(w, w.context(), exp, (q) => q.x === mouth.x - 2)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          if (
+            (
+              await body.execute({
+                kind: "move_to",
+                position: { x: mouth.x + 0.5, y: mouth.y, z: mouth.z + 0.5 },
+                range: 0.55,
+              })
+            ).status !== "successful" ||
+            key(cell(w.context().position)) !== key(mouth)
+          )
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+        }
+        await r.command(`fill ${wall - 1} 83 -18 ${wall} 85 -18 air`);
+        // RCON can acknowledge the reset before Mineflayer has received
+        // the block and light updates needed for the climb.
+        const reopened = () =>
+          [wall - 1, wall].every(
+            (x) =>
+              [83, 84, 85].every((y) => w.block({ x, y, z: -18 }) === "air") &&
+              (w.blockLight({ x, y: 83, z: -18 }) ?? 0) >= 2,
+          );
+        for (let i = 0; !reopened() && i < 40; i++) await delay(50);
+        if (!reopened()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        await r.command("clear " + bot);
         await r.command("scoreboard players set #gallery fixture 0");
         await r.command(
           "execute positioned " +

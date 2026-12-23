@@ -55,6 +55,7 @@ export const experience = z.object({
       dz: z.int(),
       at: z.number(),
       walked: z.literal(true).optional(),
+      walkedTo: z.int().positive().optional(),
     })
     .optional(),
   loop: z.array(z.string()).max(6),

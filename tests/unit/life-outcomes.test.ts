@@ -19,6 +19,7 @@ import {
   beyondBank,
 } from "../../src/control/outcomes.js";
 import {
+  recordPassageCut,
   recordPassageWalk,
   retrace,
   segment,
@@ -260,7 +261,7 @@ it("preserves the first passage stop and its query cost through the decision arc
   if (!step) throw Error("no landing");
   trip.recordResult(step, true);
   const origin = step.survey;
-  trip.rememberBranch({ origin, dx: 0, dz: 1 }, true, false);
+  trip.rememberBranch({ origin, dx: 0, dz: 1 }, true);
   const read = vi.spyOn(world, "block");
   const light = vi.spyOn(world, "blockLight");
   const safe = vi.spyOn(world, "safeApproach");
@@ -308,11 +309,112 @@ it("preserves the first passage stop and its query cost through the decision arc
       limit,
     ),
   ).toBeUndefined();
-  expect(limit.rows[0]?.detail).toBe("水平坑道の延長上限");
+  expect(limit.rows[0]?.detail).toBe("通路の足元または頭上に障害物");
   const clear = new DecisionChecks();
   expect(trip.branchStep(w, low, () => false, e, clear)?.kind).toBe("dig");
   expect(clear.rows).toEqual([]);
   expect(trip.returnLeg(w, low, home, () => false)?.returning).toBe(true);
+});
+
+it("keeps mining fresh faces over multiple return legs and retraces after a restart", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  e.alarm = "無収穫の調査が継続";
+  const c = {
+    position: home,
+    dimension: e.dimension,
+    tick: 500,
+    food: 20,
+    health: 20,
+  } as Context;
+  const trip = new Prospect();
+  let closed = -1;
+  const opened = new Set<string>();
+  const world = {
+    safeApproach: (p: typeof home) => p.x < 24,
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      if (p.z !== 0)
+        return p.z !== closed && opened.has(address("open", p))
+          ? "air"
+          : "stone";
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.y < height) return "stone";
+      return p.y === height && [17, 30].includes(p.x) ? "torch" : "air";
+    },
+  } as unknown as World;
+  const step = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!step) throw Error("missing landing");
+  trip.recordResult(step, true);
+  const origin = step.survey;
+  const branch = { origin, dx: 0, dz: 1 };
+  trip.rememberBranch(branch, true);
+  const at = (z: number) => ({ ...c, position: { ...origin, z } });
+  const next = (z: number) => trip.branchStep(world, at(z), () => false, e);
+  for (let z = 0; z < 25; z++) {
+    for (let j = 0; j < 2; j++) {
+      const dig = next(z);
+      expect(dig?.kind).toBe("dig");
+      if (dig?.kind !== "dig") throw Error("missing cut");
+      opened.add(address("open", dig.p));
+      recordPassageCut(e, dig.branch);
+      trip.rememberBranch(dig.branch, true);
+    }
+    const walk = next(z);
+    if (walk?.kind !== "walk") throw Error("missing advance");
+    expect(recordPassageWalk(e, branch, at(z), at(z + 1), walk.p)).toBe(true);
+    trip.rememberBranch(walk.branch, true);
+  }
+  expect(opened.size).toBe(50);
+  expect(next(25)?.kind).toBe("dig");
+  expect(
+    trip.branchStep(world, { ...at(25), food: 5 }, () => false, e),
+  ).toBeUndefined();
+  expect(trip.branchStep(world, at(25), (p) => p.z === 26, e)).toBeUndefined();
+  const saved = experience.parse(e);
+  const back = (z: number) => retrace(world, at(z), saved, () => false);
+  expect(back(26)).toBeUndefined();
+  const reloaded = new Prospect();
+  const nearbyHome = { ...origin, y: origin.y + 15 };
+  expect(
+    reloaded.plan(
+      world,
+      at(25),
+      nearbyHome,
+      () => false,
+      [],
+      undefined,
+      true,
+      saved,
+    ),
+  ).toMatchObject({
+    returning: true,
+    via: true,
+    retrace: true,
+    survey: back(25),
+  });
+  expect(
+    retrace(world, at(25), { ...saved, depart: Date.now() + 1 }, () => false),
+  ).toBeUndefined();
+  expect(
+    recordPassageWalk(saved, branch, at(28), at(29), at(29).position),
+  ).toBe(false);
+  closed = 20;
+  expect(next(25)).toBeUndefined();
+  expect(back(25)).toBeUndefined();
+  closed = -1;
+  let pos = 25,
+    legs = 0;
+  while (pos > 0) {
+    const previous = back(pos);
+    if (!previous || previous.z >= pos) throw Error("missing return leg");
+    pos = previous.z;
+    legs++;
+  }
+  expect(legs).toBeGreaterThan(1);
+  expect(pos).toBe(0);
 });
 
 it("uses a lit intermediate face only if deeper work is unsafe and return remains open", () => {

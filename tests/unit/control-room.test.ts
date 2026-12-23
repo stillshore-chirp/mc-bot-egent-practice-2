@@ -4628,6 +4628,7 @@ it.each([
     y: 70,
     z: 0,
   }));
+  const mined = new Set<number>();
   let hidden = "stone",
     opened = false,
     arrived = false;
@@ -4648,7 +4649,9 @@ it.each([
               ? "torch"
               : "air";
       }
-      if (q.z < 0) return "air";
+      if (mode === "limit" && q.x === 41 && q.y === 31 && mined.has(q.z))
+        return "air";
+      if (q.z < 0 && mode !== "limit") return "air";
       if (q.x === 41 && q.y === 31 && q.z === 1)
         return opened ? "air" : mode === "exposed" ? "iron_ore" : "stone";
       if (q.x === 41 && q.y === 31 && q.z === 2)
@@ -4677,7 +4680,7 @@ it.each([
       w,
       {
         ...c,
-        position: p,
+        position: mode === "limit" ? { ...p, x: p.x + 0.5, z: p.z + 0.5 } : p,
         health: mode === "injury" ? 15 : 20,
         food: mode === "hunger" ? 12 : 20,
         tick: mode === "late" ? 18000 : 100,
@@ -4701,10 +4704,20 @@ it.each([
   }
   opened = true;
   trip.recordSample(true);
-  expect(check()).toBeUndefined();
+  if (mode === "limit") expect(check()?.position.z).toBe(-1);
+  else expect(check()).toBeUndefined();
   hidden = "stone";
   expect(check()?.position.z).toBe(2);
-  for (let i = 1; i < 6; i++) trip.recordSample(true);
+  if (mode === "limit") {
+    for (const z of [2, 3, 4, -1, -2, -3, -4]) {
+      expect(check()?.position.z).toBe(z);
+      mined.add(z);
+      trip.recordSample(true);
+    }
+    expect(check()).toBeUndefined();
+    return;
+  }
+  hidden = "lava";
   expect(check()).toBeUndefined();
 });
 it.each(["arrive", "veto", "reserve", "exposure", "worn hand", "empty hand"])(
