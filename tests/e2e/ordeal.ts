@@ -1893,6 +1893,55 @@ async function trafficTrial(
         throw new SmokeError("MOVE_NOT_CONFIRMED");
     }
     checkpoint("road-side-arrival");
+
+    // The corner immediately beside the player hides the original
+    // diagonal at this small offset. Keep it intact and use the other exit.
+    for (const command of [
+      "setblock 62 101 -18 grass_block",
+      "setblock 62 102 -19 grass_block",
+      "setblock 62 102 -17 grass_block",
+      "fill 61 101 -19 61 102 -19 dirt",
+      "tp " + bot + " 61.49 101 -17.5 -90 0",
+    ])
+      await r.command(command);
+    await delay(650);
+    const opposite = { x: 62, y: 102, z: -17 };
+    if (
+      w.visibleFloor({ ...work.landing, y: 103 }) ||
+      !w.visibleFloor({ ...opposite, y: 103 })
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("road-visible-exit");
+    const mirrored = new Provisioner().roads;
+    mirrored.consider(w.context().dimension, [extension]);
+    const resume = mirrored.trip(
+      state,
+      w,
+      await body.observe(),
+      stock(),
+      Date.now(),
+      goal,
+      () => true,
+    );
+    if (
+      !resume ||
+      !(await mirrored.interrupt(
+        resume,
+        goal,
+        state,
+        w,
+        stock,
+        dispatch,
+        () => true,
+      )) ||
+      w.block(work.landing) !== "grass_block" ||
+      w.block(opposite) !== "air" ||
+      w.block(work.at) !== "cobblestone_stairs" ||
+      !(await dispatch(goal, "resume")) ||
+      key(cell(w.context().position)) !== key(cell(goal.position))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("road-visible-arrival");
   } finally {
     store.close();
     await r.command("tp " + bot + " 30.5 83 -17.5");

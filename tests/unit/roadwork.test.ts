@@ -468,3 +468,37 @@ it("recognizes a bent return only after repeated uphill passages between the sam
   a.c.position.z += 3;
   expect(a.start()).toBeUndefined();
 });
+
+it("uses the visible side of the crest and keeps the original exit intact if neither side works", async () => {
+  for (const blocked of ["clear", "hidden", "water", "occupied"]) {
+    const a = fixture(true);
+    const original = a.w.block;
+    let side = "grass_block";
+    a.w.block = (p) => {
+      if (p.z === 1 && p.x === 1 && p.y === 71) return side;
+      if (p.z === 1 && p.x === 1 && p.y === 70)
+        return blocked === "water" ? "water" : "dirt";
+      if (p.z === 1 && p.x === 2 && p.y === 71) return "grass_block";
+      return original(p);
+    };
+    a.w.visibleFloor = (p) => p.z === 1 && p.y === 72 && blocked !== "hidden";
+    a.w.roadSite = (p) => ({
+      ...a.site,
+      busy: blocked === "occupied" && p.z === 1,
+    });
+    const ok = await a.run(async (...args) => {
+      const [op, , , check] = args;
+      if (op.kind === "dig" && op.position.z !== 0) {
+        expect(op.position.z).toBe(1);
+        expect(check?.()).toBe(true);
+        side = "air";
+        return a.view;
+      }
+      return a.execute(...args);
+    });
+    expect(ok).toBe(blocked === "clear");
+    expect(a.map.landing).toBe("grass_block");
+    expect(a.map.top).toBe(ok ? "cobblestone_stairs" : "grass_block");
+    expect(side).toBe(ok ? "air" : "grass_block");
+  }
+});

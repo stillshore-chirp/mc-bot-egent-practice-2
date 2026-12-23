@@ -372,7 +372,8 @@ export class Roadwork {
     current: () => boolean,
     buildOnArrival = false,
   ): Promise<boolean> {
-    const { road, op } = a;
+    const { op } = a;
+    let road = a.road;
     const { dimension, work, stand } = road;
     const guard = (cut = false) => {
       if (!current() || !valid(s, w, road, cut) || !allowed(op, s, dimension))
@@ -400,14 +401,28 @@ export class Roadwork {
     if (!guard()) return false;
     const before = w.context().stock;
     if (op.kind === "dig" && work.kind === "crest" && work.landing) {
-      const landing = work.landing;
+      // A small offset at the end of the approach can hide the diagonal
+      // behind the adjacent bank. Compare the opposite exit before any
+      // cut, then validate that same exit throughout the operation.
+      const visible = (p: Point) => w.visibleFloor?.(offset(p)) !== false;
+      let landing = work.landing;
+      if (w.block(landing) === "grass_block" && !visible(landing)) {
+        landing = offset(
+          work.at,
+          work.at.x - landing.x,
+          1,
+          work.at.z - landing.z,
+        );
+        road = { ...road, work: { ...work, landing } };
+      }
       const clear = { kind: "dig", position: landing } as const;
       const sideReady = () =>
         guard() &&
         allowed(clear, s, dimension) &&
         w.roadSite?.(landing).busy === false;
       if (w.block(landing) === "grass_block") {
-        const check = () => sideReady() && w.block(landing) === "grass_block";
+        const check = () =>
+          sideReady() && w.block(landing) === "grass_block" && visible(landing);
         if (
           !check() ||
           !(await execute(clear, "階段の横に退路を確保", "grass_block", check))
@@ -419,10 +434,10 @@ export class Roadwork {
     const check = () =>
       guard() &&
       (op.kind !== "dig" ||
-        work.kind !== "crest" ||
-        !work.landing ||
-        (w.block(work.landing) === "air" &&
-          w.roadSite?.(work.landing).busy === false));
+        road.work.kind !== "crest" ||
+        !road.work.landing ||
+        (w.block(road.work.landing) === "air" &&
+          w.roadSite?.(road.work.landing).busy === false));
     if (!check()) return false;
     const view = await execute(op, a.phase, a.expectedBlock, check);
     if (!view || !current() || view.dimension !== dimension) return false;
