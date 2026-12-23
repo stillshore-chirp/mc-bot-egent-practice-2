@@ -231,6 +231,27 @@ export class ControlRoom {
       this.save();
     }
   }
+  private observeTravel(dispatch: Execute, current: () => boolean): Execute {
+    return async (...args) => {
+      if (args[0].kind !== "move_to" || !this.world.watchFootfalls)
+        return dispatch(...args);
+      let finish;
+      try {
+        finish = this.world.watchFootfalls();
+      } catch {
+        return dispatch(...args);
+      }
+      let view: PlayerBodyObservation | null = null;
+      try {
+        view = await dispatch(...args);
+        return view;
+      } finally {
+        const trail = finish();
+        if (view && trail?.dimension === view.dimension && current())
+          this.store.traffic.record(trail);
+      }
+    };
+  }
   async supply(
     action: Parameters<Provisioner["run"]>[0],
     execute: Execute,
@@ -246,9 +267,20 @@ export class ControlRoom {
     const choice = this.choices.get(action);
     const operations: { id: string; kind: string; status: string }[] = [];
     const observed: { view?: PlayerBodyObservation | null } = {};
+    // Reactive defense is dispatched separately. Skip explicit retreats,
+    // escape from a drop or water, and recovery of inventory after death.
+    const dispatch =
+      action.retreat ||
+      action.exitGuard ||
+      action.swim ||
+      action.passage ||
+      "loss" in action ||
+      ("exitStep" in action && action.exitStep)
+        ? execute
+        : this.observeTravel(execute, current);
     const tracked: Execute = async (...args) => {
       const old = this.store.snapshot().lastOutcome?.operationId;
-      const view = await execute(...args);
+      const view = await dispatch(...args);
       observed.view = view;
       const actual = this.store.snapshot().lastOutcome;
       if (
@@ -1705,7 +1737,7 @@ export class ControlRoom {
   async run(
     j: Job,
     view: PlayerBodyObservation,
-    execute: Execute,
+    dispatch: Execute,
     current: () => boolean,
   ) {
     if (
@@ -1714,6 +1746,7 @@ export class ControlRoom {
       !this.data.jobs.includes(j)
     )
       return;
+    const execute = j.urgent ? dispatch : this.observeTravel(dispatch, current);
     this.running = j.id;
     const s = this.data;
     try {

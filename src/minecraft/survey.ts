@@ -1,3 +1,4 @@
+import { watchFootfalls } from "./footfalls.js";
 import { visibleTop } from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
@@ -276,6 +277,9 @@ export class Survey {
     private readonly owner: string,
     private readonly oxygen: () => number | null = () => null,
   ) {}
+  watchFootfalls() {
+    return watchFootfalls(this.current());
+  }
   route(path: readonly Point[]) {
     this.path = path.slice(0, 96).map(point);
   }
