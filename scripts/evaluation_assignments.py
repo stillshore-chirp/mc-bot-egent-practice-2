@@ -55,10 +55,11 @@ def outcomes(checkpoints):
                 incomplete=counts["incomplete"], latest=latest)
 
 
-def report(stream, periods, indexed, checkpoints, pricing, retention):
+def report(stream, periods, indexed, checkpoints, pricing, retention, *, priced_issues=None):
     effort = settings(stream, {pos: row for batch in indexed for pos, row in batch})
     issues = {}
-    reliable = pricing["equivalent_usd"] is not None and not pricing["duplicates"]
+    if priced_issues is None:
+        priced_issues = {issue for _, issue in periods} if pricing["equivalent_usd"] is not None else set()
     for (_, issue), batch in zip(periods, indexed, strict=True):
         entry = issues.setdefault(issue, dict(issue=issue, assignments=[], missing=0, intervals=0))
         entry["intervals"] += 1
@@ -75,6 +76,7 @@ def report(stream, periods, indexed, checkpoints, pricing, retention):
             entry["assignments"][-1]["records"].append(row)
 
     for issue, entry in issues.items():
+        reliable = issue in priced_issues and not pricing["duplicates"]
         entry.update(outcomes([c for c in checkpoints if c["issue"] == issue]))
         total = Decimal(0)
         valid = reliable and not entry["missing"] and bool(entry["assignments"])

@@ -270,6 +270,34 @@ def record_activity(**counts):
         print("Activity measurement incomplete.", file=sys.stderr)
 
 
+def independent_costs(periods, receipts, pricing, retention):
+    """Only an explicit re-enrollment may break the cumulative chain."""
+    if pricing["duplicates"] or pricing["sources"] != 1:
+        return set()
+    starts = [0] + [i for i in range(1, len(periods)) if periods[i-1][1] == periods[i][1]]
+    if len(starts) == 1:
+        return {issue for _, issue in periods} if pricing["equivalent_usd"] is not None else set()
+
+    seen, repeated, valid = set(), set(), set()
+    previous = None
+    for start, end in zip(starts, starts[1:] + [len(periods)], strict=True):
+        issues = {issue for _, issue in periods[start:end]}
+        repeated.update(seen & issues)
+        seen.update(issues)
+        batch = [r for part in receipts[start:end] for r in part]
+        # A pause may skip receipts, never roll the thread counters back.
+        for row in batch:
+            if row is None:
+                continue
+            if previous and any(c - n < old for c, n, old in
+                                zip(row["cumulative"], row["usage"], previous, strict=True)):
+                return set()
+            previous = row["cumulative"]
+        if price(batch, retention)["equivalent_usd"] is not None:
+            valid.update(issues)
+    return valid - repeated
+
+
 def summary(retention=None, *, assignments=False):
     folder = directory()
     with closing(connect(folder)) as db, db:
@@ -326,9 +354,14 @@ def summary(retention=None, *, assignments=False):
         pauses = sum(a[1] == b[1] for a, b in zip(periods, periods[1:]))
         if pauses:
             pricing["equivalent_usd"] = None
-        if len(parts) > 1 and (pricing["equivalent_usd"] is None or pricing["duplicates"]):
-            # Do not assign a gap or replay to either side of an issue switch.
-            for part in parts:
+        priced = independent_costs(periods, receipts, pricing, retention)
+        source_matches = all(row is None or row["source"] == folder.name
+                             for batch in receipts for row in batch)
+        if not source_matches:
+            priced.clear()
+            pricing["equivalent_usd"] = None
+        for part in parts:
+            if part["issue"] not in priced:
                 part["api"]["equivalent_usd"] = None
         result = dict(version=1, events=counters, response_chars=characters, checkpoints=checkpoints,
                     periods=parts, api=pricing, pauses=pauses,
@@ -343,12 +376,12 @@ def summary(retention=None, *, assignments=False):
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='activity'").fetchone():
                 for issue, name, count in db.execute("SELECT issue,name,n FROM activity"):
                     result["activity"].setdefault(issue, {})[name] = count
-            result["source_matches"] = all(row is None or row["source"] == folder.name
-                                           for batch in receipts for row in batch)
+            result["source_matches"] = source_matches
             for part, details in zip(parts, activity, strict=True):
                 part["activity"] = details
             with source().open("rb") as stream:
-                result["assignments"] = report(stream, periods, indexed, checkpoints, pricing, retention)
+                result["assignments"] = report(stream, periods, indexed, checkpoints, pricing, retention,
+                                               priced_issues=priced)
         return result
 
 

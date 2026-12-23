@@ -118,6 +118,66 @@ def log(tmp_path, monkeypatch):
     return path
 
 
+def resume(log, first=5):
+    meter.switch(8)
+    with log.open("a") as f:
+        f.write(receipt(3))
+    meter.summary()
+    (meter.directory()/"disabled").touch()
+    with log.open("a") as f:
+        f.write(receipt(4))
+    meter.enable(8)
+    with log.open("a") as f:
+        f.write(receipt(first))
+    meter.switch(9)
+
+
+def test_entirely_foreign_receipts_cannot_be_priced(log):
+    # The pre-enrollment prefix is protected by the cursor signature.
+    log.write_text(log.read_text().replace(receipt(2), receipt(2, "2"*32)))
+    data = meter.summary(assignments=True)
+    assert not data["source_matches"]
+    assert data["api"]["equivalent_usd"] is None
+    assert data["assignments"][0]["equivalent_usd"] is None
+
+
+def test_pause_preserves_only_independent_costs(log):
+    resume(log)
+    with log.open("a") as f:
+        f.write(receipt(6))
+    data = meter.summary(assignments=True)
+    assert data["pauses"] == 1 and data["api"]["equivalent_usd"] is None
+    assert data["api"]["responses"] == 4 and data["api"]["gaps"] == 1
+    one = "0.000057200"
+    assert [p["api"]["equivalent_usd"] for p in data["periods"]] == [one, None, None, one]
+    before = ledger.update("refresh")
+    assert before == ledger.update("refresh") == ledger.update("read")
+    rows = before["issues"]
+    assert [r["usd"] for r in rows] == [one, None, one]
+    assert [r["tokens"]["cached"] for r in rows] == [3, 6, 3]
+    assert rows[2]["assignments"][0]["equivalent_usd"] == one
+    assert before["result"]["status"] == "withheld"
+    # Revisiting the first issue also makes it span the pause.
+    meter.switch(7)
+    with log.open("a") as f:
+        f.write(receipt(7))
+    assert [r["usd"] for r in ledger.update("refresh")["issues"]] == [None, None, one]
+
+
+@pytest.mark.parametrize("bad", ["gap", "duplicate", "foreign", "reset"])
+def test_pause_does_not_authorize_bad_receipts(log, bad):
+    resume(log, first=1 if bad == "reset" else 5)
+    with log.open("a") as f:
+        f.write({"gap":receipt(7), "duplicate":receipt(2),
+                 "foreign":receipt(6, "2"*32), "reset":receipt(4)}[bad])
+    data = meter.summary(assignments=True)
+    assert data["api"]["equivalent_usd"] is None
+    assert data["assignments"][-1]["equivalent_usd"] is None
+    if bad == "foreign":
+        with pytest.raises(ValueError):
+            ledger.update("refresh")
+
+
 def test_automatic_serialized_retry_and_earlier_cost(log):
     assert meter.monitored("tests", lambda: 1) == 1
     assert meter.monitored("tests", lambda: 0) == 0
