@@ -2862,6 +2862,40 @@ it.each([
   },
 );
 
+it("keeps the last coal for armour instead of making more torches", () => {
+  const { store, world, agent, blocks } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  blocks.set(key(target), "furnace");
+  const stock = {
+    bread: 12,
+    torch: 1,
+    coal: 1,
+    stick: 2,
+    iron_ingot: 2,
+    raw_iron: 3,
+    stone_pickaxe: 1,
+    iron_sword: 1,
+    stone_axe: 1,
+  };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      recipe: survey.recipe.bind(survey),
+      ironSites: () => [target],
+    },
+    agent,
+  );
+  expect(room.provision(view, () => false)).toMatchObject({
+    op: { kind: "open_window" },
+    input: { ore: "raw_iron", count: 3, fuel: "coal", units: 1 },
+  });
+});
+
 it("uses stone to finish the first armour batch and restores pick priority afterwards", () => {
   const { store, world, agent, blocks } = setup();
   const survey = new Survey(
