@@ -2741,9 +2741,14 @@ it("searches beyond completed work for armour before making a spare wooden shove
   expect(batch?.op).toMatchObject({ kind: "open_window" });
 });
 
-it.each([true, false])(
-  "finishes a split smelt before preparing a shield or mining again (shield=%s)",
-  (shield) => {
+it.each([
+  [true, "iron_pickaxe"],
+  [false, "iron_pickaxe"],
+  [true, "stone_pickaxe"],
+  [false, "stone_pickaxe"],
+] as const)(
+  "finishes a split smelt before upgrading tools or mining again (shield=%s, pick=%s)",
+  (shield, pick) => {
     const { store, world, agent } = setup();
     const survey = new Survey(
       () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
@@ -2754,7 +2759,7 @@ it.each([true, false])(
     const stock = {
       bread: 4,
       torch: 8,
-      iron_pickaxe: 1,
+      [pick]: 1,
       iron_sword: 1,
       stone_axe: 1,
       stick: 6,
@@ -2796,6 +2801,37 @@ it.each([true, false])(
     });
   },
 );
+
+it("uses stone to finish the first armour batch and restores pick priority afterwards", () => {
+  const { store, world, agent, blocks } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  blocks.set(key(target), "crafting_table");
+  const stock: Record<string, number> = {
+    stick: 4,
+    stone_pickaxe: 1,
+    iron_sword: 1,
+    iron_ingot: 4,
+    bread: 4,
+    torch: 8,
+  };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    recipe: survey.recipe.bind(survey),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false)?.op;
+  expect(next()).toMatchObject({ kind: "craft", item: "iron_boots" });
+  stock.iron_boots = 1;
+  stock.iron_ingot = 5;
+  expect(next()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
+  delete stock.iron_boots;
+  delete stock.stone_pickaxe;
+  expect(next()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
+});
 
 it.each([
   { x: 5, y: 0, safe: true, pickup: true },
