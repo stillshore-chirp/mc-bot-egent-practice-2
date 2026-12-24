@@ -3,25 +3,24 @@ import { quarryStands } from "../../src/control/quarry.js";
 import pathfinder from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
 import { expect, it, vi } from "vitest";
-import { loadedWorld } from "../support/loaded-world.js";
+import { addEmptyColumn, loadedWorld } from "../support/loaded-world.js";
 import { NavigationMovements } from "../../src/minecraft/navigation-movements.js";
 import { naturalTrunk, timberRoute } from "../../src/minecraft/timber.js";
 import { Survey, key } from "../../src/minecraft/survey.js";
 import { timberStep } from "../../src/control/planning.js";
 
-it("includes complete diagonal sections and the 168 block boundary after filtering posts", () => {
+it("includes complete diagonal sections and the 200 block boundary after filtering posts", () => {
   const bot = loadedWorld(0);
   const survey = new Survey(() => bot, "test");
   bot.entity.position = new Vec3(0, 64, 0);
   Object.assign(bot.inventory, { items: () => [] });
   const points = [
-    new Vec3(168, 64, 0),
-    new Vec3(169, 64, 0),
-    new Vec3(-118, 64, -118),
+    new Vec3(200, 64, 0),
+    new Vec3(201, 64, 0),
+    new Vec3(-141, 64, -141),
   ];
   for (const p of points) {
-    const col = bot.world.getColumn(0, 0);
-    bot.world.setColumn(p.x >> 4, p.z >> 4, col, false);
+    addEmptyColumn(bot, p);
     for (const [dy, n] of [
       [-1, "dirt"],
       [0, "oak_log"],
@@ -36,9 +35,9 @@ it("includes complete diagonal sections and the 168 block boundary after filteri
     survey.trees(
       (p) => !!naturalTrunk((q) => survey.block(q), p) && Math.abs(p.x) > 100,
     );
-  expect(candidates().map(key)).toEqual(["-118,64,-118", "168,64,0"]);
+  expect(candidates().map(key)).toEqual(["-141,64,-141", "200,64,0"]);
   bot.entity.position = new Vec3(1, 64, 0);
-  expect(candidates().map(key)).toContain("169,64,0");
+  expect(candidates().map(key)).toContain("201,64,0");
 });
 
 it("requires matching foliage at the top and excludes built corners even under leaves", () => {
