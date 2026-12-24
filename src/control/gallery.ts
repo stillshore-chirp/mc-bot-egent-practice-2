@@ -298,7 +298,12 @@ export function segment(
           s.at <= Date.now() &&
           s.result === "新しい岩面",
       );
-    if (exp.alarm && exp.probes >= 64 && q.y > 16 && air.test(block(foot))) {
+    if (
+      (exp.alarm || exp.descended) &&
+      exp.probes > 0 &&
+      q.y > 16 &&
+      air.test(block(foot))
+    ) {
       if (
         natural.test(floor) &&
         // Unknown or unsupported ground can veto lowering this tread.
@@ -332,7 +337,7 @@ export function segment(
           kind: "walk" as const,
           p: lower,
           branch,
-          evidence: "空振りが続いたため新しい岩面から一段下へ",
+          evidence: "新しい岩面から採鉄高度へ一段下る",
         };
       }
     }
