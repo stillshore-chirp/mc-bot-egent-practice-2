@@ -41,6 +41,33 @@ export const homeReserve: Readonly<Record<string, number>> = {
   lead: 0,
   ...stoneReserve,
 };
+function family(item: string) {
+  if (
+    Object.hasOwn(stoneReserve, item) ||
+    /^(stone|deepslate|dirt|sand|calcite|stone_bricks|flint)$/u.test(item)
+  )
+    return "rock";
+  if (
+    /_seeds$|^(wheat|carrot|potato|beetroot|hay_block|sugar_cane|pumpkin|melon_slice)$/u.test(
+      item,
+    )
+  )
+    return "crop";
+  if (
+    /^(rotten_flesh|bone|string|spider_eye|gunpowder|slime_ball|ender_pearl|feather|leather)$/u.test(
+      item,
+    )
+  )
+    return "drop";
+  if (/^(lead|saddle|name_tag|shears)$/u.test(item)) return "animal";
+  return item;
+}
+function affinity(stock: Stock, item: string) {
+  if (stock[item]) return 0;
+  const names = Object.keys(stock);
+  if (names.some((name) => family(name) === family(item))) return 1;
+  return names.length ? 3 : 2;
+}
 function capacity(w: BodyWindowSnapshot, item: string) {
   return w.slots
     .slice(0, w.inventoryStart)
@@ -401,30 +428,30 @@ export class Stores {
     );
   }
   unload(c: Context, surplus: Stock, mining = false) {
-    for (const storage of this.accessible) {
-      if (
-        !this.canStow(c, storage.position, mining) ||
-        !this.read(storage.position)
-      )
-        continue;
-      const room = this.snapshot(storage.position)?.space;
-      for (const [item, reserve] of Object.entries(homeReserve)) {
-        const count = Math.min(
-          64,
-          (surplus[item] ?? 0) - reserve,
-          room?.[item] ?? 0,
-        );
+    // refresh orders logical containers by distance. Preserve it on ties.
+    for (const [item, reserve] of Object.entries(homeReserve)) {
+      const surplusCount = (surplus[item] ?? 0) - reserve;
+      if (surplusCount <= 0) continue;
+      let best: { rank: number; storage: Stockroom; count: number } | undefined;
+      for (const storage of this.accessible) {
+        if (!this.canStow(c, storage.position, mining)) continue;
+        const snapshot = this.snapshot(storage.position);
+        if (!snapshot) continue;
+        const count = Math.min(64, surplusCount, snapshot.space[item] ?? 0);
         if (count <= 0) continue;
-        const trip = this.trip(c, storage);
+        const rank = affinity(snapshot.stock, item);
+        if (!best || rank < best.rank) best = { rank, storage, count };
+        if (rank === 0) break;
+      }
+      if (best)
         return {
-          ...trip,
+          ...this.trip(c, best.storage),
           phase:
             (Object.hasOwn(stoneReserve, item)
               ? "余剰石材を収納・"
               : "余剰品を収納・") + item,
-          deposit: { item, count },
+          deposit: { item, count: best.count },
         };
-      }
     }
   }
   stock() {
