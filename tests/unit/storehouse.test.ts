@@ -250,3 +250,13 @@ it.each([
     );
   },
 );
+
+it("uses a clear home wall beyond the full chest's immediate neighbourhood", () => {
+  const { s, w, c, map } = fixture();
+  const anchor = offset(home, -6, 0, 0);
+  map.set(key(anchor), "chest");
+  expect(storageSite(s, w, c, anchor, () => false)).toEqual(p);
+  expect(storageSite(s, w, c, anchor, () => true)).toBeUndefined();
+  map.set(key(offset(p, 0, 0, -1)), "oak_door");
+  expect(storageSite(s, w, c, anchor, () => false)).not.toEqual(p);
+});

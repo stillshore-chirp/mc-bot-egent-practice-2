@@ -75,16 +75,23 @@ export function storageSite(
   unsafe: (q: Point) => boolean,
 ) {
   const sites: Point[] = [];
-  for (let dx = -5; dx <= 5; dx++)
-    for (let dz = -5; dz <= 5; dz++) {
-      const p = offset(anchor, dx, 0, dz);
-      if (
-        distance(c.position, offset(p, 0.5, 0, 0.5)) >= 1 &&
-        !unsafe(p) &&
-        canStore(s, w, c, p)
-      )
-        sites.push(p);
-    }
+  const search = (center: Point, radius: number) => {
+    for (let dx = -radius; dx <= radius; dx++)
+      for (let dz = -radius; dz <= radius; dz++) {
+        const p = offset(center, dx, 0, dz);
+        if (
+          distance(c.position, offset(p, 0.5, 0, 0.5)) >= 1 &&
+          !unsafe(p) &&
+          canStore(s, w, c, p)
+        )
+          sites.push(p);
+      }
+  };
+  search(anchor, 5);
+  // A full chest may be on the opposite side of a crowded base.
+  // Only widen the search when the original neighbourhood has no usable wall.
+  const home = s.landmarks?.home ?? s.landmarks?.bed;
+  if (home && !sites.length) search(home, 10);
   return sites.sort(
     (p, q) =>
       distance(p, c.position) - distance(q, c.position) ||
