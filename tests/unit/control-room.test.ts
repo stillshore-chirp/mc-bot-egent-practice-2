@@ -6076,7 +6076,29 @@ it("continues gathering at an established iron mine after the last equipment upg
   expect(
     new ControlRoom(store, w, agent).provision(equipped, () => false),
   ).toMatchObject({ survey: end });
+  if (!state.relay) throw Error();
+  state.landmarks = {
+    home: state.relay.chest,
+    bed: state.relay.entry,
+    respawn: state.relay.entry,
+  };
+  const low = { ...end, y: 16 };
+  state.experience.galleries = [
+    { y: 16, line: 1, alongX: true, low: 7, high: 12 },
+  ];
+  store.writeRoom(state);
+  expect(
+    new ControlRoom(store, w, agent).provision(equipped, () => false),
+  ).toMatchObject({ survey: low });
   stock.raw_iron = 128;
+  expect(
+    new ControlRoom(store, w, agent).provision(equipped, () => false),
+  ).not.toMatchObject({ survey: low });
+  state.landmarks = { home: { ...origin, y: 78, x: 40 } };
+  state.experience.galleries = [
+    { y: end.y, line: 1, alongX: true, low: 7, high: 12 },
+  ];
+  store.writeRoom(state);
   expect(
     new ControlRoom(store, w, agent).provision(equipped, () => false),
   ).not.toMatchObject({ survey: end });

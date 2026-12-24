@@ -50,6 +50,18 @@ export function candidate(s: RoomState, c: Context): Site | undefined {
   };
 }
 
+// Respawning at the mine changes both bed and spawn height. The
+// workshop is still the same visited site, with the same equipment.
+function settled(s: RoomState, w: World, r: Site) {
+  return !!(
+    r.visits &&
+    r.furnace &&
+    s.landmarks?.home &&
+    here(s.landmarks.home, r.chest) &&
+    sides.every((k) => r.placed.includes(k) && (w.block(r[k]) ?? k) === k) &&
+    (w.block(r.furnace) ?? "furnace") === "furnace"
+  );
+}
 // Only two one-cell recesses on opposite sides of a witnessed corridor.
 // The working tile and every tile back to the stairs must remain open.
 export function inspectRelay(
@@ -72,7 +84,7 @@ export function inspectRelay(
     c.dimension !== r.dimension ||
     (fromEntry !== "approach" &&
       !here(cell(c.position), fromEntry ? r.entry : r.work)) ||
-    home.y - r.work.y < 8
+    (home.y - r.work.y < 8 && !settled(s, w, r))
   )
     return stop("次元・作業位置の不一致");
   if (!exit(r.entry)) report?.("上り経路は未確定");
@@ -630,7 +642,7 @@ export function residence(s: RoomState, w: World, c: Context) {
     !site ||
     !base ||
     site.dimension !== c.dimension ||
-    base.y - site.work.y < 8 ||
+    (base.y - site.work.y < 8 && !settled(s, w, site)) ||
     !sides.every(
       (k) => site.placed.includes(k) && (w.block(site[k]) ?? k) === k,
     )

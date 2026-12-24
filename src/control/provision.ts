@@ -1695,7 +1695,7 @@ export class Provisioner {
     const liveStation =
       station?.dimension === c.dimension &&
       distantBase &&
-      distantBase.y - station.work.y >= 8 &&
+      (front || distantBase.y - station.work.y >= 8) &&
       inspectRelay(s, w, c, station, () => true, denyBay, undefined, "approach")
         ? station
         : undefined;
@@ -2579,7 +2579,11 @@ export class Provisioner {
       !s.smelting &&
       !s.replant &&
       !tight;
-    if (commit && onLevel && !this.prospect.undergroundWork)
+    if (
+      commit &&
+      onLevel &&
+      (!this.prospect.undergroundWork || this.prospect.returningToBase)
+    )
       this.prospect.resumeLevel(c, distantBase);
     const gathering =
       (!atWork ||
