@@ -8,6 +8,7 @@ import { Survey } from "../../src/minecraft/survey.js";
 import { randomUUID } from "node:crypto";
 import { it, expect, afterEach, vi, onTestFinished } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
+import { availableStock } from "../../src/control/provision.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
@@ -21,6 +22,7 @@ import { loadConfig } from "../../src/config/load-config.js";
 import { roomSchema } from "../../src/control/model.js";
 import {
   estimate,
+  materialQuestion,
   order,
   step as missionStep,
 } from "../../src/control/planning.js";
@@ -4109,6 +4111,65 @@ async function ironQueue() {
   if (!child) throw Error();
   return { ...env, parent, child };
 }
+
+it("releases a material question and its blocked supply parent until retry, without touching other reservations", async () => {
+  const { send, child, parent, state, run, room, world, add, store, agent } =
+    await ironQueue();
+  await send({
+    op: "arrange",
+    action: "insert",
+    id: child.id,
+    other: parent.id,
+  });
+  await run();
+  const before = state();
+  const question = before.messages.find(
+    (m) => m.job === child.id && !m.resolved,
+  );
+  expect(question).toBeDefined();
+  const current = world.context();
+  const stock = Object.assign(current.stock, { iron_ingot: 3, iron_ore: 1 });
+  vi.spyOn(world, "context").mockReturnValue(current);
+  await add({ kind: "supply", item: "iron_ingot", count: 1 });
+  const free = () => availableStock(state(), current, world);
+  expect(free()).toMatchObject({ iron_ingot: 2, iron_ore: 1 });
+  expect(
+    new ControlRoom(store, world, agent)
+      .snapshot(-1)
+      .allocations.filter((a) => [parent.id, child.id].includes(a.id))
+      .every((a) => Object.keys(a.reserved).length === 0),
+  ).toBe(true);
+  expect(state().messages.find((m) => m.id === question?.id)).toEqual(question);
+  stock.iron_ingot = 2;
+  await send({ op: "message", id: question?.id, action: "retry" });
+  expect(free()).toMatchObject({ iron_ingot: 0, iron_ore: 0 });
+  const rows = room.snapshot(-1).allocations;
+  expect(rows.reduce((n, a) => n + (a.reserved.iron_ingot ?? 0), 0)).toBe(2);
+  expect(rows.find((a) => a.id === parent.id)?.reserved.iron_ingot).toBe(1);
+});
+
+it("keeps ordinary waiting, paused and already cycled dependencies distinct from a missing material", async () => {
+  const { world, child, parent, state } = await ironQueue();
+  const s = state();
+  const ctx = world.context();
+  Object.assign(ctx.stock, { iron_ingot: 2, iron_ore: 1 });
+  const top = { ...parent, status: "queued" as const };
+  const input = {
+    ...child,
+    parent: top.id,
+    status: "waiting" as const,
+    phase: materialQuestion("iron_ore"),
+  };
+  s.jobs = [top, input];
+  const free = () => availableStock(s, ctx, world);
+  expect(free()).toMatchObject({ iron_ingot: 2, iron_ore: 1 });
+  s.jobs = [top, { ...input, cycles: 1 }];
+  expect(free()).toMatchObject({ iron_ingot: 0, iron_ore: 1 });
+  s.jobs = [top, { ...input, phase: "retry" }];
+  expect(free()).toMatchObject({ iron_ingot: 0, iron_ore: 0 });
+  s.jobs = [{ ...top, status: "paused" }, input];
+  expect(free()).toMatchObject({ iron_ingot: 0, iron_ore: 1 });
+});
 
 it("retains the material goal but retires its source question when a matching child is inserted", async () => {
   const { send, child, parent, state, run, room, store, agent, world } =
