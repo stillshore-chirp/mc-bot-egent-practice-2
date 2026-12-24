@@ -357,6 +357,7 @@ export class CompanionRuntime {
   #escapingSince = 0;
   #projectileUntil = 0;
   #lastWound = 0;
+  #lavaBurnUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1787,7 +1788,37 @@ export class CompanionRuntime {
         { kind: "move_to", position, range: 0.5 },
         v.dimension,
       );
-    const lava = lavaExit(v, map, permitted, this.#failedExits);
+    if (s.inWater || s.onFire === false) this.#lavaBurnUntil = 0;
+    const lava = lavaExit(
+      v,
+      map,
+      permitted,
+      this.#failedExits,
+      now < this.#lavaBurnUntil,
+    );
+    if (lava?.contact) this.#lavaBurnUntil = now + 16000;
+    // Fire ticks continue after leaving the spill. A damage wake owns
+    // the meal so the next burn tick cannot cancel it halfway through.
+    if (
+      !lava &&
+      hurt &&
+      now < this.#lavaBurnUntil &&
+      !near &&
+      !map.rangedHazards?.().length &&
+      !s.inLava &&
+      !s.inWater &&
+      !v.window
+    ) {
+      if (
+        (s.food ?? 20) < 20 &&
+        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name)) &&
+        (!this.#room || this.#room.permits({ kind: "consume" }, v.dimension))
+      )
+        await this.#runFoodUpkeep(v, generation);
+      // Do not flee back through the tunnel from a fictitious shooter.
+      if (this.#isBodyDispatchAllowed(generation)) retry();
+      return true;
+    }
     const repeated = hurt && !lava && now - this.#lastWound < 6000;
     if (hurt && !lava) this.#lastWound = now;
     const unseen =
@@ -5142,6 +5173,7 @@ export class CompanionRuntime {
       this.#body.worksite &&
       (!this.#room || this.#room.mode === "auto")
     ) {
+      this.#lavaBurnUntil = 0;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#spawnPursuit = false;

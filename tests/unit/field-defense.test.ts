@@ -1182,3 +1182,22 @@ it("uses a dry landing through an existing spill and rechecks the entire exit", 
   pool = false;
   expect(next()).toBeUndefined();
 });
+
+it("continues beyond the spreading edge after contact without crossing it on dry ground", () => {
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) =>
+      y === 69 || z !== 0 || x > 3
+        ? "stone"
+        : y === 70 && x === -1
+          ? "lava"
+          : "air",
+  };
+  const run = (recent: boolean) =>
+    lavaExit(view([]), map, () => true, [], recent);
+  expect(run(false)).toBeUndefined();
+  expect(run(true)).toMatchObject({
+    contact: false,
+    op: { position: { x: 3.5, y: 70, z: 0.5 } },
+  });
+});

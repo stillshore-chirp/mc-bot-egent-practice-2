@@ -1139,13 +1139,30 @@ export function lavaExit(
   map: Worksite,
   allowed: (p: { x: number; y: number; z: number }) => boolean,
   avoid: readonly { x: number; z: number }[],
+  recentSpill = false,
 ) {
   const { x, y, z } = v.self.position;
   const from = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) };
+  const directions = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const;
+  const inside =
+    v.self.inLava === true ||
+    map.cell(from) === "lava" ||
+    map.cell({ ...from, y: from.y + 1 }) === "lava";
+  // The next flowing layer can catch up to a dry landing a second later.
   if (
-    !v.self.inLava &&
-    map.cell(from) !== "lava" &&
-    map.cell({ ...from, y: from.y + 1 }) !== "lava"
+    !inside &&
+    !(
+      recentSpill &&
+      directions.some(
+        ([dx, dz]) =>
+          map.cell({ x: from.x + dx, y: from.y, z: from.z + dz }) === "lava",
+      )
+    )
   )
     return;
   const passable = (p: typeof from, hot: boolean) => {
@@ -1166,20 +1183,16 @@ export function lavaExit(
     | {
         op: Extract<PlayerOperation, { kind: "move_to" }>;
         guard: () => boolean;
+        contact: boolean;
       }
     | undefined;
-  for (const [dx, dz] of [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ] as const) {
+  for (const [dx, dz] of directions) {
     const cells: (typeof from)[] = [];
     let hot = 0;
     for (let i = 1; i <= 5; i++) {
       const p = { x: from.x + i * dx, y: from.y, z: from.z + i * dz };
       // Cross only an already flooded stretch. Never enter a new pool.
-      if (!passable(p, hot === cells.length)) break;
+      if (!passable(p, inside && hot === cells.length)) break;
       cells.push(p);
       if (map.cell(p) === "lava") {
         hot++;
@@ -1197,6 +1210,7 @@ export function lavaExit(
         flooded = hot;
       best = score;
       choice = {
+        contact: inside,
         op: { kind: "move_to", position, range: 0.5 },
         guard: () => route.every((q, j) => passable(q, j < flooded)),
       };

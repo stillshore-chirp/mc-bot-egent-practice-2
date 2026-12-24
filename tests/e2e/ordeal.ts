@@ -858,6 +858,16 @@ async function lavaTrial(
   try {
     await r.command("fill 9 87 -17 17 90 -15 stone");
     await r.command("fill 10 88 -16 16 89 -16 air");
+    for (const [slot, item] of [
+      ["head", "helmet"],
+      ["chest", "chestplate"],
+      ["legs", "leggings"],
+      ["feet", "boots"],
+    ] as const)
+      await r.command(
+        "item replace entity " + bot + " armor." + slot + " with iron_" + item,
+      );
+    await r.command("give " + bot + " bread 4");
     await r.command("tp " + bot + " 10.5 88 -15.5");
     await delay(550);
     const before = client.survey.context();
@@ -896,7 +906,35 @@ async function lavaTrial(
           bot +
           " at @s if block ~ ~ ~ air if block ~ ~-1 ~ stone run scoreboard players set #dry fixture 1",
       );
-      if ((await readScore(r, "#dry", "fixture")) === 1) return true;
+      if ((await readScore(r, "#dry", "fixture")) !== 1) continue;
+      // Leave the spill and fire ticks active past the burn duration.
+      // Cleanup water must never contribute to the survival result.
+      for (let j = 0; j < 36; j++) {
+        await delay(500);
+        const live = client.survey.context();
+        if (live.health <= 4 || Math.floor(live.position.y) !== 88)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      const survived = client.survey.context();
+      if (
+        (survived.stock.bread ?? 0) >= (before.stock.bread ?? 0) &&
+        survived.health < before.health &&
+        survived.food < 20
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await r.command("scoreboard players set #alive fixture 0");
+      await r.command(
+        "execute as " +
+          bot +
+          " at @s if block ~ ~ ~ air if block ~ ~-1 ~ stone if items entity @s armor.head iron_helmet if items entity @s armor.chest iron_chestplate if items entity @s armor.legs iron_leggings if items entity @s armor.feet iron_boots run scoreboard players set #alive fixture 1",
+      );
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        process.stdout.write(
+          "lava settled " +
+            [survived.health, survived.food, survived.stock.bread].join(" ") +
+            "\n",
+        );
+      return (await readScore(r, "#alive", "fixture")) === 1;
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
@@ -905,6 +943,11 @@ async function lavaTrial(
     store.close();
     await delay(450);
     await r.command("tp " + bot + " 0.5 70 0.5");
+    for (const slot of ["head", "chest", "legs", "feet"])
+      await r.command(
+        "item replace entity " + bot + " armor." + slot + " with air",
+      );
+    await r.command("clear " + bot + " bread 4");
     await r.command("fill 9 87 -17 17 90 -15 air");
     await delay(550);
   }
