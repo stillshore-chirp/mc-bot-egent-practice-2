@@ -4955,7 +4955,7 @@ export class Provisioner {
           Date.now(),
         );
     }
-    if (ok)
+    if (ok && !("bed" in a))
       this.sorting = a.sortingAt
         ? { site: a.sortingAt, until: Date.now() + 60000 }
         : undefined;
