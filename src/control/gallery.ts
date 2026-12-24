@@ -305,7 +305,7 @@ export function segment(
       canBridge &&
       floor === "torch" &&
       air.test(block(foot)) &&
-      w.visibleFloor?.(foot, true)
+      w.visibleFloor?.(lower, true)
     )
       return { kind: "dig" as const, p: lower, rock: floor, branch };
     // After a dry run, change elevation only inside a freshly cut column.

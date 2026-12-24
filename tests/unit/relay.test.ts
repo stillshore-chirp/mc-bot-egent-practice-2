@@ -598,7 +598,15 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
   blocks.set(key(foot), "air");
   blocks.set(key(floor), "torch");
   const nextStep = () =>
-    trip.branchStep(w, next, () => false, e, undefined, true, true);
+    trip.branchStep(
+      { ...w, visibleFloor: (p) => w.block({ ...p, y: p.y - 1 }) !== "torch" },
+      next,
+      () => false,
+      e,
+      undefined,
+      true,
+      true,
+    );
   expect(nextStep()).toMatchObject({
     kind: "dig",
     p: head,
