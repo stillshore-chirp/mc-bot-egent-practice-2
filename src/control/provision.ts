@@ -2799,8 +2799,25 @@ export class Provisioner {
     // Carrying ore does not by itself start a return or a furnace batch.
     const delivering =
       !front && this.prospect.returningToBase && rawTypes.some((n) => free[n]);
+    // A batch without fuel is not a runnable job. Near the workshop
+    // source wood first, but keep the mine available if no tree is reachable.
+    const missingFuel =
+      front &&
+      fieldTrip &&
+      foundFurnace &&
+      carried &&
+      !fuel &&
+      armourShortfall > 0 &&
+      !onLevel &&
+      (range(c.position, front.work) <= 8 || !!this.timberTrip) &&
+      ![free, front.cache?.stock ?? {}].some((items) =>
+        Object.keys(items).some(
+          (k) =>
+            items[k] && /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
+        ),
+      );
     const canProbe =
-      !raw &&
+      (!raw || missingFuel) &&
       !hungry &&
       !s.replant &&
       !s.locks.includes("dig") &&
@@ -3074,8 +3091,9 @@ export class Provisioner {
         (k) => k.endsWith("_planks") && (free[k] ?? 0) >= 2,
       ) &&
       !canResupplyPick(w, front, free);
+    const needWood = !!missingHandle || !!missingFuel;
     const tree = (spare = false) => {
-      if ((underground && !missingHandle) || this.timberTrip?.returning) return;
+      if ((underground && !needWood) || this.timberTrip?.returning) return;
       if (searched) return timber;
       searched = true;
       const home = overworld ? surfaceBase(s) : undefined;
@@ -3104,7 +3122,7 @@ export class Provisioner {
             (spare && home && range(p, home) > 32) ||
             (!spare &&
               restock &&
-              !missingHandle &&
+              !needWood &&
               home &&
               (range(p, home) > 14 || this.prospect.resumeAt - now < 60000)) ||
             !eligible(dig(p, name, phase))
@@ -3162,6 +3180,22 @@ export class Provisioner {
       }
       const source = drop(fallenLogs, true) ?? tree();
       if (eligible(source)) return choose(source, "採掘具の木材調達");
+    }
+    if (
+      missingFuel &&
+      canProbe &&
+      !this.timberTrip &&
+      !s.locks.includes("craft") &&
+      !w
+        .ironSites?.()
+        .some(
+          (p) =>
+            /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
+            range(p, c.position) <= 4,
+        )
+    ) {
+      const source = drop(["coal", "charcoal", ...fallenLogs], true) ?? tree();
+      if (eligible(source)) return choose(source, "前線の製錬燃料を調達");
     }
     // A furnace can fall outside the 32-block observation radius en route.
     // Retain the purpose, never a permission to fell a particular tree.

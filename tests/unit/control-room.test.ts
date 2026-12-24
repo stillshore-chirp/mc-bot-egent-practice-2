@@ -6467,3 +6467,26 @@ it("filters submerged repair drops once while keeping shore alternatives and the
     new ControlRoom(store, world, agent).provision(v, () => false)?.op,
   ).toEqual({ kind: "collect_item", entityId: 1 });
 });
+
+it("sources workshop fuel for armour even with spare picks and uses local supplies first", () => {
+  const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+  state.landmarks = { home: { ...origin, y: 86, x: 40 } };
+  store.writeRoom(state);
+  Object.assign(stock, { iron_ingot: 1, raw_iron: 30, stick: 1 });
+  delete stock.coal;
+  const root = { ...origin, x: 12, y: 78 };
+  blocks.set(key({ ...root, y: 77 }), "grass_block");
+  blocks.set(key(root), "birch_log");
+  blocks.set(key({ ...root, y: 79 }), "birch_leaves");
+  const next = () =>
+    new ControlRoom(store, { ...w, trees: () => [root] }, agent).provision(
+      v,
+      () => false,
+    );
+  expect(next()).toMatchObject({ timber: root });
+  stock.birch_log = 1;
+  expect(next()).toMatchObject({ op: { kind: "craft", item: "birch_planks" } });
+  delete stock.birch_log;
+  stock.raw_iron = 23;
+  expect(next() ?? {}).not.toHaveProperty("timber");
+});
