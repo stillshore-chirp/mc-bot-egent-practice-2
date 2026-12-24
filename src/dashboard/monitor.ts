@@ -444,14 +444,14 @@ function telemetry(v) {
       meters.append(track);
     }
     const eq = clear("equipment");
-    pair(eq, "装備", v.equipment.filter(Boolean).join(" · ") || "なし");
+    pair(eq, "装備", v.equipment.filter(Boolean).map(itemLabel).join(" · ") || "なし");
   }
   if (!byId("vitals").hidden) showNearby(v);
   const key = JSON.stringify(v.stock);
   if (key === stockKey) return;
   stockKey = key;
   const stock = clear("stock");
-  for (const [name, n] of Object.entries(v.stock)) pair(stock, name, n);
+  for (const [name, n] of Object.entries(v.stock)) pair(stock, itemLabel(name), n);
   if (!stock.children.length) stock.append(elt("small", "所持品なし"));
   bill();
 }

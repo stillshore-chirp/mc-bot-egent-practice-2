@@ -667,7 +667,7 @@ function drawStation(now) {
       }
       c.heldNotice.hidden = false;
       c.heldNotice.textContent =
-        (actItems[selected.name] || selected.name) +
+        itemLabel(selected.name) +
         (selected.max ? " ・ 耐久 " + selected.left + " / " + selected.max : "");
       clearTimeout(c.heldTimer);
       c.heldTimer = setTimeout(() => {
@@ -682,7 +682,7 @@ function drawStation(now) {
         ? "一部未読込 · "
         : "") +
       (c.zoom !== 1 ? c.zoom.toFixed(1) + "× · " : "") +
-      (operationLabels[action] || action || v.equipment[0] || "空手") +
+      (operationLabels[action] || action || itemLabel(v.equipment[0]) || "空手") +
       "  " +
       (c.soft ? "CPU" : "3D");
     const readout = c.panel.querySelector(".camReadout");

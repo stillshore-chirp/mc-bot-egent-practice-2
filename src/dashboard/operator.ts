@@ -186,14 +186,14 @@ async function update() {
         for (const [name, n] of Object.entries(total))
           pair(
             el,
-            phaseNames[stage] + " ・ " + name,
+            phaseNames[stage] + " ・ " + itemLabel(name),
             "残り " + (remaining[name] || 0) + " / " + n,
           );
       for (const [name, n] of Object.entries(p.craft))
-        pair(el, "加工 " + name, n + " 回");
-      for (const [name, n] of Object.entries(p.raw)) pair(el, "不足原料 " + name, n);
+        pair(el, "加工 " + itemLabel(name), n + " 回");
+      for (const [name, n] of Object.entries(p.raw)) pair(el, "不足原料 " + itemLabel(name), n);
       if (p.smelts) pair(el, "精錬 " + p.smelts + " 回", "石炭換算 " + p.coal);
-      if (p.tools.length) pair(el, "必要設備・道具", p.tools.join(" / "));
+      if (p.tools.length) pair(el, "必要設備・道具", p.tools.map(itemLabel).join(" / "));
     }
     for (const a of data.allocations) {
       const job = state.jobs.find((j) => j.id === a.id);
@@ -202,7 +202,7 @@ async function update() {
       for (const [item, count] of Object.entries(a.need))
         pair(
           el,
-          item,
+          itemLabel(item),
           "要 " +
             count +
             " 引当 " +
@@ -211,14 +211,14 @@ async function update() {
             (a.short[item] || 0),
         );
       for (const [item, count] of Object.entries(a.ingredients))
-        pair(el, "原料 " + item, count);
+        pair(el, "原料 " + itemLabel(item), count);
     }
     for (const c of state.chests)
       pair(
         el,
         "保管庫 #" + c.zone + " ・ " + time(c.at),
         Object.entries(c.stock)
-          .map(([k, n]) => k + " ×" + n)
+          .map(([k, n]) => itemLabel(k) + " ×" + n)
           .join("、") || "空",
       );
     if (!el.children.length)
@@ -331,7 +331,7 @@ function selectCell(c, ghost) {
     return hint("設計の重ね表示を外して現地を選択してください");
   }
   selected = base;
-  setText("cursor", fmt(base) + " " + (c.name || c.item));
+  setText("cursor", fmt(base) + " " + itemLabel(c.name || c.item));
   const action = val("pick");
   if (action === "add" || action === "delete") {
     const p = {

@@ -257,7 +257,7 @@ export const consoleMarkup = `
  </section>
  <dialog id="bag" aria-labelledby="bagTitle">
  <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>
- <div class="line"><input type="search" id="bagSearch" class="stretch" placeholder="アイテムID・一部の日本語名で探す" aria-label="持ち物を検索"><output id="bagCount"></output></div>
+ <div class="line"><input type="search" id="bagSearch" class="stretch" placeholder="日本語名・アイテムIDで探す" aria-label="持ち物を検索"><output id="bagCount"></output></div>
  <div id="gear"><small>装備</small><div id="armorSlots" class="slots"></div></div>
  <small>持ち物</small><div id="bagSlots" class="slots"></div>
  <small>ホットバー</small><div id="barSlots" class="slots"></div>

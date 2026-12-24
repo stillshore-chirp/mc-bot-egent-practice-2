@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "0d122a48ffd11fa96f8cf031171ec7d6509fb896e49b3e229bb8a00c3bc30b36",
-  "reviewSha256": "28309f0262757b211bac6c9b9cdcdabc15b6d63f9b05b663e804086fd369eab0",
-  "reviewedSet": "ce966fb09919e945a5d57a52369dbbb11ae537ec39dae6b58b3f07fe202284bf",
+  "reviewSha256": "f07fbdd50df9ce9afbb35a35cf4fda37a4ffb1c213889ddb630472d9d69c8989",
+  "reviewedSet": "3aa88d43f4cb76ed559b4f148b25d5f375a13d8d6c1ec38f04a4d61ecfff197b",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -488,7 +488,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/activity.ts": {
-      "sha256": "c9020f7720bbfff584d1031ab348091ef916a62cb0614af9d49784f624f66f3f",
+      "sha256": "9c31bbed8c6c9397b9d9e3ebccd526419c5d19a4bea46de3d5582c42a74c1865",
       "source": "src/dashboard/activity.ts",
       "kind": "ai-assisted",
       "method": "CSSの多角形と陰影による観測画面の意匠",
@@ -499,7 +499,7 @@
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/analytics.ts": {
-      "sha256": "36d449b9b89a5fdcf09261689e43c7dc2ff51d25f299439faa201ae07ea34140",
+      "sha256": "bc4a4549fc3339cf96a7a6b2ee79e6be67fca0ee8341a8748302a46c01276c69",
       "source": "src/dashboard/analytics.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -509,7 +509,7 @@
       "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "2a268c24a4cbdc7e461014ad85d4322a9ee17041d08c9cfc4b76d74b51cd9a8b",
+      "sha256": "22959b6f4ca4f955ca377629d69421f9fb9183ec38f3f5bf8e06253915af7bf1",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -560,7 +560,7 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/inventory.ts": {
-      "sha256": "46685a8e410528c7d3c223f15e30736262576e9235063537581fd6f424128ca5",
+      "sha256": "39de9796c2346dd20be9aa0cbf28196ff775f0e0038753baad3ea90020309c0a",
       "source": "src/dashboard/inventory.ts",
       "kind": "ai-assisted",
       "method": "自作の立体部品と既存の手続き生成模様から品目を描画",
@@ -592,7 +592,7 @@
       "evidence": "docs/observation-examples/view-materials.png"
     },
     "src/dashboard/monitor.ts": {
-      "sha256": "7a77958458e808d4711dcad84299feb5d5b0bb9fbf7c37bf8dfdc891a6472b31",
+      "sha256": "83067054800179af66a6f786ec6f8b471cf033634884dda049fdc0232db07134",
       "source": "src/dashboard/monitor.ts",
       "kind": "original",
       "method": "パネルの配置・復元と観測状態をHTMLで表示",
@@ -622,7 +622,7 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "ca4359a48a0bc87d6c014a75c47dc668a110d9ebc75402daa1e70392a1aec679",
+      "sha256": "c053807129471889197d9b9f7b88b3d924172cc5133e6d32090d30650d0e5b22",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -683,7 +683,7 @@
       "evidence": "docs/observation-examples/expedition-mine.png"
     },
     "src/dashboard/station.ts": {
-      "sha256": "b3cbcd6014f97cc7ae223f1cd63a3f82734ea055d339dfd1e45327635160876e",
+      "sha256": "285f7b9bb6f2b91b5072e2bd0768a5a8a4aca830622c3c4fc8bc1b7c0f0a75a1",
       "source": "src/dashboard/station.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
