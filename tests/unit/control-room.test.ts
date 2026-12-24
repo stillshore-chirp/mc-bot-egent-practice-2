@@ -1908,75 +1908,85 @@ it("prefers mature wheat, replants after harvest across restarts and skips prote
   expect(next()?.op?.kind).not.toBe("dig");
 });
 
-it("reserves the furnace while charcoal cooks and uses only the verified output for torches", async () => {
-  const { world, store, agent, blocks } = setup();
-  blocks.set(key(target), "furnace");
-  const stock: Record<string, number> = {
-    stick: 4,
-    birch_log: 2,
-    birch_planks: 2,
-    stone_axe: 1,
-    stone_sword: 1,
-    stone_pickaxe: 1,
-  };
-  const registry = minecraftData("1.21.11");
-  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
-  const w = {
-    ...world,
-    context: () => ({ ...world.context(), stock }),
-    ironSites: () => [target],
-    recipe: survey.recipe.bind(survey),
-  };
-  const room = new ControlRoom(store, w, agent);
-  const fire = room.provision(view, () => false);
-  expect(fire).toMatchObject({
-    input: { ore: "birch_log", fuel: "birch_planks", count: 2, units: 2 },
-  });
-  if (!fire) throw Error();
-  const slots: ({ name: string; count: number } | null)[] = [null, null, null];
-  const execute = async (op: PlayerOperation) => {
-    if (op.kind === "window_transfer") {
-      if (op.direction === "inventory_to_window") {
-        slots[op.item === "birch_log" ? 0 : 1] = {
-          name: op.item,
-          count: op.count,
-        };
-        stock[op.item] = 0;
-      } else {
-        stock[op.item] = op.count;
-        slots[3] = slots[2] ?? null;
-        slots[2] = null;
+it.each([0, 1, 2, 3])(
+  "reserves the furnace with %i planks left and uses only verified charcoal for torches",
+  async (left) => {
+    const { world, store, agent, blocks } = setup();
+    blocks.set(key(target), "furnace");
+    const stock: Record<string, number> = {
+      stick: 4,
+      birch_log: 2,
+      birch_planks: 2,
+      stone_axe: 1,
+      stone_sword: 1,
+      stone_pickaxe: 1,
+    };
+    const registry = minecraftData("1.21.11");
+    const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      ironSites: () => [target],
+      recipe: survey.recipe.bind(survey),
+    };
+    const room = new ControlRoom(store, w, agent);
+    const fire = room.provision(view, () => false);
+    expect(fire).toMatchObject({
+      input: { ore: "birch_log", fuel: "birch_planks", count: 2, units: 2 },
+    });
+    if (!fire) throw Error();
+    const slots: ({ name: string; count: number } | null)[] = [
+      null,
+      left ? { name: "birch_planks", count: left } : null,
+      null,
+    ];
+    const added: number[] = [];
+    const execute = async (op: PlayerOperation) => {
+      if (op.kind === "window_transfer") {
+        if (op.direction === "inventory_to_window") {
+          if (op.item === "birch_planks") added.push(op.count);
+          slots[op.item === "birch_log" ? 0 : 1] = {
+            name: op.item,
+            count: op.count + (op.item === "birch_planks" ? left : 0),
+          };
+          stock[op.item] = (stock[op.item] ?? 0) - op.count;
+        } else {
+          stock[op.item] = op.count;
+          slots[3] = slots[2] ?? null;
+          slots[2] = null;
+        }
       }
-    }
-    return {
-      ...view,
-      window: {
-        type: "minecraft:furnace",
-        id: 3,
-        inventoryStart: 3,
-        selectedItem: null,
-        slots: [...slots],
-      },
-    } as unknown as PlayerBodyObservation;
-  };
-  await room.supply(fire, execute, () => true);
-  expect(room.awaitingSmelt).toBe(true);
-  expect(room.provision(view, () => false)).toBeUndefined();
-  const saved = roomSchema.parse(store.readRoom());
-  if (!saved.smelting) throw Error();
-  saved.smelting.check = 0;
-  store.writeRoom(saved);
-  slots.splice(0, 3, null, null, { name: "charcoal", count: 2 });
-  const resumed = new ControlRoom(store, w, agent),
-    take = resumed.provision(view, () => false);
-  if (!take) throw Error();
-  await resumed.supply(take, execute, () => true);
-  expect(stock.charcoal).toBe(2);
-  expect(resumed.provision(view, () => false)?.op).toMatchObject({
-    kind: "craft",
-    item: "torch",
-  });
-});
+      return {
+        ...view,
+        window: {
+          type: "minecraft:furnace",
+          id: 3,
+          inventoryStart: 3,
+          selectedItem: null,
+          slots: [...slots],
+        },
+      } as unknown as PlayerBodyObservation;
+    };
+    await room.supply(fire, execute, () => true);
+    expect(added).toEqual(left < 2 ? [2 - left] : []);
+    expect(room.awaitingSmelt).toBe(true);
+    expect(room.provision(view, () => false)).toBeUndefined();
+    const saved = roomSchema.parse(store.readRoom());
+    if (!saved.smelting) throw Error();
+    saved.smelting.check = 0;
+    store.writeRoom(saved);
+    slots.splice(0, 3, null, null, { name: "charcoal", count: 2 });
+    const resumed = new ControlRoom(store, w, agent),
+      take = resumed.provision(view, () => false);
+    if (!take) throw Error();
+    await resumed.supply(take, execute, () => true);
+    expect(stock.charcoal).toBe(2);
+    expect(resumed.provision(view, () => false)?.op).toMatchObject({
+      kind: "craft",
+      item: "torch",
+    });
+  },
+);
 
 it("requires solid cover along the whole resupply corridor before discounting a buried skeleton", () => {
   const start = new Vec3(0, 70, 0);
@@ -3708,80 +3718,92 @@ it("keeps the actual range of a ray across level ground and checks the first hit
   expect(w.visibleFloor(feet, true)).toBe(false);
 });
 
-it("keeps scheduled sand and fuel out of masonry repairs, and leaves a busy kiln alone", async () => {
-  const { world, store, blocks, agent, add } = setup();
-  const stock: Record<string, number> = {
-    sand: 1,
-    birch_planks: 1,
-    torch: 8,
-    stone_pickaxe: 1,
-    bread: 4,
-    stone_sword: 1,
-  };
-  const site = { ...origin, x: -1 };
-  blocks.set(key(target), "furnace");
-  blocks.set(key({ ...site, y: site.y - 1 }), "stone");
-  await add(
-    { kind: "supply", item: "sand", count: 1 },
-    { when: "at", time: Date.now() + 300000 },
-  );
-  await add(
-    { kind: "supply", item: "birch_planks", count: 1 },
-    { when: "at", time: Date.now() + 300000 },
-  );
-  const s = roomSchema.parse(store.readRoom());
-  s.landmarks = { ...s.landmarks, home: origin };
-  s.repairs = [
-    {
-      position: site,
-      item: "glass",
-      dimension: "overworld",
-      evidence: "blast",
-      at: Date.now() - 25000,
-    },
-  ];
-  store.writeRoom(s);
-  const w = {
-    ...world,
-    context: () => ({ ...world.context(), stock }),
-    safeApproach: () => true,
-    ironSites: () => [target],
-  };
-  const room = () => new ControlRoom(store, w, agent);
-  const next = (r: ControlRoom) =>
-    r.provision(
-      { ...view, perception: { ...view.perception, entities: [], blocks: [] } },
-      () => false,
+it.each([
+  [0, "iron_ore"],
+  [1, "coal"],
+  [2, "glass"],
+] as const)(
+  "keeps reserved materials and leaves occupied kiln slot %i alone",
+  async (index, name) => {
+    const { world, store, blocks, agent, add } = setup();
+    const stock: Record<string, number> = {
+      sand: 1,
+      birch_planks: 1,
+      torch: 8,
+      stone_pickaxe: 1,
+      bread: 4,
+      stone_sword: 1,
+    };
+    const site = { ...origin, x: -1 };
+    blocks.set(key(target), "furnace");
+    blocks.set(key({ ...site, y: site.y - 1 }), "stone");
+    await add(
+      { kind: "supply", item: "sand", count: 1 },
+      { when: "at", time: Date.now() + 300000 },
     );
-  const kiln = { input: { ore: "sand" } };
-  expect(next(room())).not.toMatchObject(kiln);
-  stock.sand = 2;
-  expect(next(room())).not.toMatchObject(kiln);
-  stock.birch_planks = 2;
-  const active = room();
-  const a = next(active);
-  expect(a).toMatchObject(kiln);
-  if (!a) throw Error();
-  const ops: string[] = [];
-  await active.supply(
-    a,
-    async (op) => {
-      ops.push(op.kind);
-      return {
-        ...view,
-        window: {
-          type: "minecraft:furnace",
-          inventoryStart: 3,
-          selectedItem: null,
-          slots: [null, null, { name: "glass", count: 1 }],
+    await add(
+      { kind: "supply", item: "birch_planks", count: 1 },
+      { when: "at", time: Date.now() + 300000 },
+    );
+    const s = roomSchema.parse(store.readRoom());
+    s.landmarks = { ...s.landmarks, home: origin };
+    s.repairs = [
+      {
+        position: site,
+        item: "glass",
+        dimension: "overworld",
+        evidence: "blast",
+        at: Date.now() - 25000,
+      },
+    ];
+    store.writeRoom(s);
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      safeApproach: () => true,
+      ironSites: () => [target],
+    };
+    const room = () => new ControlRoom(store, w, agent);
+    const next = (r: ControlRoom) =>
+      r.provision(
+        {
+          ...view,
+          perception: { ...view.perception, entities: [], blocks: [] },
         },
-      } as unknown as PlayerBodyObservation;
-    },
-    () => true,
-  );
-  expect(ops).toEqual(["open_window", "window_close"]);
-  expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
-});
+        () => false,
+      );
+    const kiln = { input: { ore: "sand" } };
+    expect(next(room())).not.toMatchObject(kiln);
+    stock.sand = 2;
+    expect(next(room())).not.toMatchObject(kiln);
+    stock.birch_planks = 2;
+    const active = room();
+    const a = next(active);
+    expect(a).toMatchObject(kiln);
+    if (!a) throw Error();
+    const ops: string[] = [];
+    await active.supply(
+      a,
+      async (op) => {
+        ops.push(op.kind);
+        return {
+          ...view,
+          window: {
+            type: "minecraft:furnace",
+            inventoryStart: 3,
+            selectedItem: null,
+            slots: [0, 1, 2].map((i) =>
+              i === index ? { name, count: 1 } : null,
+            ),
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+    expect(ops).toEqual(["open_window", "window_close"]);
+    expect(roomSchema.parse(store.readRoom()).smelting).toBeUndefined();
+  },
+);
 
 it("scouts a connected beach, rechecks the exposed edge beyond kiln range and carries sand back", async () => {
   const { world, store, agent } = setup();

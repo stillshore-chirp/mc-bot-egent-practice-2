@@ -86,31 +86,38 @@ export async function smelt(
     )
       return false;
     if (input) {
+      const [raw, existing, output] = win.slots;
       if (
-        win.slots.slice(0, 3).some(Boolean) ||
+        raw ||
+        output ||
+        (existing && existing.name !== input.fuel) ||
         s.smelting ||
         (product(input.ore) !== "iron_ingot" && w.block(p) !== "furnace")
       )
         return false;
-      const fuel = await execute(
-        {
-          kind: "window_transfer",
-          direction: "inventory_to_window",
-          item: input.fuel,
-          count: input.units,
-        },
-        "空の炉に燃料を入れる",
-      );
-      const f = fuel?.window;
-      if (
-        !current() ||
-        f?.id !== win.id ||
-        f.slots[1]?.name !== input.fuel ||
-        f.slots[1].count !== input.units ||
-        f.slots[0] ||
-        f.slots[2]
-      )
-        return false;
+      const loaded = existing?.count ?? 0;
+      const missing = Math.max(0, input.units - loaded);
+      if (missing) {
+        const fuel = await execute(
+          {
+            kind: "window_transfer",
+            direction: "inventory_to_window",
+            item: input.fuel,
+            count: missing,
+          },
+          "炉の不足分の燃料を入れる",
+        );
+        const f = fuel?.window;
+        if (
+          !current() ||
+          f?.id !== win.id ||
+          f.slots[1]?.name !== input.fuel ||
+          f.slots[1].count !== loaded + missing ||
+          f.slots[0] ||
+          f.slots[2]
+        )
+          return false;
+      }
       const ore = await execute(
         {
           kind: "window_transfer",
