@@ -503,3 +503,36 @@ export function retrace(
   }
   return shift(origin, start * dx, 0, start * dz);
 }
+
+// Replay only the leg that was actually climbed for tool replacement.
+// A changed floor, blocked return or a new expedition invalidates it.
+export function refillTarget(
+  w: World,
+  c: Context,
+  e: Experience,
+  reject: (p: Point) => boolean,
+  work: Point,
+) {
+  const path = e.passage;
+  const to = path?.refill?.at(-1);
+  if (
+    !path ||
+    !to ||
+    !e.depart ||
+    path.at < e.depart ||
+    path.at > Date.now() ||
+    c.dimension !== e.dimension ||
+    same(cell(c.position), to)
+  )
+    return;
+  const back = retrace(w, { ...c, position: to }, e, reject);
+  if (!back) return;
+  if (same(back, cell(c.position))) return { to, step: "out" as const };
+  // The workshop can be off the axis of the last verified stair.
+  const here = cell(c.position);
+  if (
+    Math.hypot(here.x - work.x, here.y - work.y, here.z - work.z) <= 1 &&
+    Math.hypot(here.x - back.x, here.y - back.y, here.z - back.z) <= 16
+  )
+    return { to: back, step: "join" as const };
+}

@@ -31,6 +31,7 @@ import {
   reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
+  refillTarget,
   retrace,
   type Branch,
 } from "./gallery.js";
@@ -145,6 +146,7 @@ type Action = (
   | LightWork
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
+  refillStep?: "out" | "back" | "join";
   relayGuard?: () => boolean;
   exitGuard?: () => boolean;
   retreat?: true;
@@ -2293,6 +2295,31 @@ export class Provisioner {
     const pickCount =
       (free.stone_pickaxe ?? 0) +
       tool("pickaxe").reduce((sum, k) => sum + (free[k] ?? 0), 0);
+    const stay = shelter?.stay;
+    const path = exp?.passage;
+    if (
+      shelter &&
+      stay &&
+      exp?.depart &&
+      stay.depart === exp.depart &&
+      stay.probes === exp.probes &&
+      path?.refill?.length &&
+      canProbe &&
+      pickCount &&
+      (free.torch ?? 0) > 4
+    ) {
+      const reject = (p: Point) =>
+        restricted(p) || protectedWall(s, c.dimension, p);
+      const leg = refillTarget(w, c, exp, reject, shelter.work);
+      if (leg) {
+        const resume = {
+          ...move(leg.to, "補給後に坑道の作業先へ戻る", 0.45),
+          refillStep: leg.step,
+        };
+        if (eligible(resume))
+          return choose(resume, "地下中継拠点", "掘削位置を復元");
+      }
+    }
     // Once the final pick breaks, a distant stock inspection would
     // otherwise win before the gallery can lead us back to the table.
     if (
@@ -2315,6 +2342,7 @@ export class Provisioner {
         if (target) {
           const back = {
             ...move(target, "道具補給のため坑道を戻る", 0.55),
+            refillStep: "back" as const,
             survey: target,
             returning: true,
             via: true as const,
@@ -4614,6 +4642,28 @@ export class Provisioner {
           // A server-wide refusal is not resolved by cycling through every
           // bed in the village. Leave other maintenance and safety available.
           this.retryRest = Date.now() + (this.refusals === 2 ? 90000 : 180000);
+        }
+      }
+    }
+    if (a.refillStep && op.kind === "move_to" && s.experience?.passage) {
+      const path = s.experience.passage;
+      const end = w.context();
+      if (
+        !ok ||
+        end.dimension !== before.dimension ||
+        key(cell(end.position)) !== key(cell(op.position))
+      ) {
+        delete path.refill;
+      } else if (a.refillStep === "back") {
+        (path.refill ??= []).push(cell(before.position));
+      } else if (a.refillStep === "out") {
+        path.refill?.pop();
+        if (!path.refill?.length) {
+          delete path.refill;
+          this.prospect.rememberBranch(
+            { origin: path.origin, dx: path.dx, dz: path.dz },
+            true,
+          );
         }
       }
     }
