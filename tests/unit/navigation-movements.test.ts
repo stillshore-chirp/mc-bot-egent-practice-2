@@ -196,6 +196,32 @@ describe("companion pathfinder movements", () => {
     );
   });
 
+  it("allows only open water as a deep landing", () => {
+    const bot = {
+      registry,
+      game: { minY: -64 },
+      blockAt: (p: Vec3) => {
+        const b = blockFactory.fromProperties(
+          p.y === 50 && p.x === 1
+            ? "water"
+            : p.y === 50 && p.x === -1
+              ? "lava"
+              : p.y <= 49
+                ? "stone"
+                : "air",
+          {},
+          0,
+        );
+        b.position = p;
+        return b;
+      },
+    } as unknown as Bot;
+    const p = new Vec3(0, 64, 0);
+    const deep = new NavigationMovements(bot)
+      .getNeighbors(Object.assign(p, makePathNode(p)))
+      .filter((n) => n.y < 62);
+    expect(deep.map((n) => n.x)).toEqual([1]);
+  });
   it("penalizes a closer approach on every replan until the protected move ends", () => {
     const bot = {
       registry,

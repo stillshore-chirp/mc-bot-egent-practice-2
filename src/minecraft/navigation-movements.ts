@@ -299,7 +299,16 @@ export class NavigationMovements extends Movements {
       )
         next.cost += 8;
     }
-    return choices;
+    // Allow an open water landing below a ledge, never a long drop
+    // onto solid ground, lava, or into a submerged passage.
+    return choices.filter((next) => {
+      if (node.y - next.y <= this.maxDropDown) return true;
+      const p = new Vec3(next.x, next.y, next.z);
+      return (
+        this.getBlock(p, 0, 0, 0).name === "water" &&
+        ["air", "cave_air"].includes(this.getBlock(p, 0, 1, 0).name)
+      );
+    });
   }
 
   // Only used to compute a proposal. Never install these movements on the
@@ -326,7 +335,7 @@ export class NavigationMovements extends Movements {
     this.allowParkour = false;
     this.allowSprinting = false;
     this.maxDropDown = 2;
-    this.infiniteLiquidDropdownDistance = false;
+    this.infiniteLiquidDropdownDistance = true;
     this.scafoldingBlocks = [];
     this.canOpenDoors = true;
     this.openable.clear();
