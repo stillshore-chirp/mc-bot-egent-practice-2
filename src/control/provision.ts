@@ -13,6 +13,7 @@ import {
   relayDestination,
   fitFurnace,
   stowCargo,
+  processingMinimum,
   furnaceBay,
   surfaceBase,
   relayLanding,
@@ -2358,8 +2359,25 @@ export class Provisioner {
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
     const hungry = needs.some((n) => n.items === food);
     const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
-    const raw = rawTypes.find((n) => total(n) > 0);
-    const carried = rawTypes.find((n) => free[n]);
+    // Continue an active face even when a stack fills. A quantity makes
+    // processing possible, never mandatory.
+    const gathering =
+      !atWork &&
+      !tight &&
+      !this.prospect.returningToBase &&
+      this.prospect.undergroundWork &&
+      (free.torch ?? 0) > 4 &&
+      c.food >= 10 &&
+      [...v.self.inventory, v.self.equipment.hand].some(
+        (i) =>
+          i?.name.endsWith("_pickaxe") &&
+          free[i.name] &&
+          (i.durability ?? 0) > 0,
+      );
+    const carried = rawTypes.find((n) => (free[n] ?? 0) >= processingMinimum);
+    const raw = gathering ? undefined : carried;
+    if (!raw && rawTypes.some((n) => free[n]))
+      checks.add("鉄装備", "原石を携行して採集を継続");
     const fuel = [
       "coal",
       "charcoal",
@@ -2375,6 +2393,7 @@ export class Provisioner {
       !s.locks.includes("open_window");
     if (
       fieldTrip &&
+      !gathering &&
       carried &&
       (fuel ||
         (!atWork &&
@@ -2455,8 +2474,7 @@ export class Provisioner {
         if (eligible(task)) return choose(task, "地下中継拠点", "燃料を補給");
       }
     }
-    const delivering =
-      this.prospect.returningToBase && rawTypes.some((n) => (free[n] ?? 0) > 0);
+    const delivering = this.prospect.returningToBase && !!raw;
     const canProbe =
       !raw &&
       !hungry &&
@@ -3633,7 +3651,7 @@ export class Provisioner {
     // A short batch (e.g. two boards for three ingots) must not be
     // exhausted by secondary tools before the next batch can make armour.
     const armourMissing = missingArmour.length > 0;
-    const smeltable = rawTypes.reduce((n, i) => n + total(i), 0);
+    const smeltable = raw ? (free[raw] ?? 0) : 0;
     const geared =
       !pickFirst &&
       !upgrades.some((u) => u.item === "iron_sword") &&
@@ -3927,7 +3945,7 @@ export class Provisioner {
         }
       }
       if (raw && !s.locks.includes("open_window")) {
-        const count = Math.min(wantIron, total(raw), 8);
+        const count = Math.min(wantIron, free[raw] ?? 0, 8);
         const a = take([raw], count - (free[raw] ?? 0));
         if ((free[raw] ?? 0) < count && eligible(a))
           return iron(a, "製錬の原料");
@@ -4084,7 +4102,13 @@ export class Provisioner {
                     ? tree()
                     : undefined;
           if (eligible(a)) return choose(a, "照明を補充", "木炭の材料");
-          if (log && planks && free[log] && free[planks]) {
+          if (
+            log &&
+            planks &&
+            free[log] &&
+            free[planks] &&
+            (free[log] >= processingMinimum || (free.torch ?? 0) < 8)
+          ) {
             const count = Math.min(
               batchWork ? 6 : 2,
               free[log],

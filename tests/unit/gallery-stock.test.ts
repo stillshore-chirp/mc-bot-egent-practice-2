@@ -155,7 +155,15 @@ it.each(["working", "gallery", "descent"])(
     }
   },
 );
-it.each(["near", "food", "broken", "full", "returning", "hidden", "ore"])(
+it.each([1, 23, 24, 64, 85])(
+  "continues a productive heading carrying %i ore",
+  (n) => {
+    const { c, next } = gallery("ore");
+    c.stock.raw_iron = n;
+    expect(next()?.op?.kind).toBe("dig");
+  },
+);
+it.each(["near", "food", "broken", "full", "returning", "hidden"])(
   "does not defer a stock visit for %s",
   (mode) => {
     const { next, chest } = gallery(mode);

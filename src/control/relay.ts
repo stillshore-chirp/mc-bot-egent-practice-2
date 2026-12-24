@@ -159,6 +159,7 @@ export function lightBehind(w: World, r: Site, free: Stock): Step | undefined {
     op: { kind: "place", item: "torch", position: back, face: "up" },
   };
 }
+export const processingMinimum = 24;
 const workshopCargo = [
   "raw_copper",
   "andesite",
@@ -176,7 +177,10 @@ const workshopCargo = [
 ];
 
 export function stowCargo(r: Site, free: Stock): RelayWork | undefined {
-  const item = workshopCargo.find((name) => free[name]);
+  const item = workshopCargo.find(
+    (name) =>
+      (free[name] ?? 0) >= (name === "raw_copper" ? processingMinimum : 1),
+  );
   if (!item) return;
   return {
     relay: r,
@@ -424,7 +428,9 @@ export function miningShelter(s: RoomState, c: Context) {
     s.smelting ||
     s.replant ||
     (!r.furnace &&
-      (c.stock.raw_iron || c.stock.iron_ore || c.stock.deepslate_iron_ore)) ||
+      [c.stock.raw_iron, c.stock.iron_ore, c.stock.deepslate_iron_ore].some(
+        (n) => (n ?? 0) >= processingMinimum,
+      )) ||
     s.locks.includes("dig") ||
     s.locks.includes("open_window") ||
     s.locks.includes("move_to")

@@ -1,4 +1,4 @@
-import { reserve, surfaceBase } from "./relay.js";
+import { reserve, surfaceBase, processingMinimum } from "./relay.js";
 import type { Point } from "../minecraft/survey.js";
 import { expansionRadius } from "./storehouse.js";
 import { key, storageRadius } from "../minecraft/survey.js";
@@ -25,7 +25,7 @@ export const stoneReserve: Readonly<Record<string, number>> = {
   cobblestone: 32,
   // An alternative input for tools and furnaces. Keep a full recipe in
   // hand even across restarts; otherwise unloading cancels every withdrawal.
-  cobbled_deepslate: 8,
+  cobbled_deepslate: processingMinimum - 1,
   andesite: 0,
   granite: 0,
   diorite: 0,

@@ -3045,8 +3045,8 @@ async function workshopTrial(
         "iron_sword",
         "torch 24",
         "bread 12",
-        "coal",
-        "raw_iron",
+        "birch_planks",
+        "raw_iron 24",
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
@@ -3111,7 +3111,7 @@ async function workshopTrial(
       if (
         fired &&
         current.stock.iron_ingot === 1 &&
-        !current.stock.raw_iron &&
+        current.stock.raw_iron === 23 &&
         cell(current.position).x === -84 &&
         client.survey.block(furnace) === "furnace" &&
         client.survey.block(chest) === "chest" &&
