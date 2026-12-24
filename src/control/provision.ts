@@ -1447,10 +1447,10 @@ export class Provisioner {
       tool("sword").some((i) => free[i]) &&
       needs.filter(({ items }) =>
         items.some((i) => /_(chestplate|leggings|helmet|boots)$/u.test(i)),
-      ).length === 4;
+      ).length > 0;
     const exp = s.experience;
     if (commit && shortBatch && exp && !exp.alarm) {
-      exp.alarm = "初回の鉄防具に必要な材料が不足";
+      exp.alarm = "次の鉄防具に必要な材料が不足";
       exp.switched = now;
     }
     const underground =
@@ -3632,17 +3632,20 @@ export class Provisioner {
         ...via,
       );
     const pickFirst = upgrades.find((x) => x.item === "iron_pickaxe");
-    // A stone pick can finish the first suit component. Reserve only a
-    // reachable batch; a small isolated find can still upgrade the pick.
+    // Keep iron for the next missing piece whenever mining can continue.
     const missingArmour = upgrades.filter((u) =>
       /_(chestplate|leggings|helmet|boots)$/u.test(u.item),
     );
-    const firstArmour =
-      !!free.stone_pickaxe &&
-      tool("sword").some((i) => free[i]) &&
-      missingArmour.length === 4;
+    const hasPick = [...tool("pickaxe"), "stone_pickaxe"].some((name) => {
+      if (!free[name]) return false;
+      const observed = [...v.self.inventory, v.self.equipment.hand].filter(
+        (i) => i?.name === name,
+      );
+      return !observed.length || observed.some((i) => i?.durability !== 0);
+    });
+    const reserveArmour = hasPick && missingArmour.length > 0;
     const wearable =
-      (!pickFirst || firstArmour) &&
+      (!pickFirst || reserveArmour) &&
       missingArmour.find((u) => total("iron_ingot") >= u.n);
     if (wearable && !upgrades.some((u) => u.item === "iron_sword")) {
       const ready = materials(wearable.item, 1);
@@ -3660,7 +3663,7 @@ export class Provisioner {
     // A shield recipe can send us back out for six boards, consuming
     // the fuel for the unfinished armour batch in the process.
     const finishingArmour =
-      (geared || firstArmour) &&
+      (geared || reserveArmour) &&
       smeltable > 0 &&
       !s.locks.includes("open_window") &&
       missingArmour.some(
@@ -3678,6 +3681,7 @@ export class Provisioner {
       if (eligible(a)) return choose(a, "照明を補充");
     }
     for (const { item, n } of upgrades) {
+      if (reserveArmour && /_(pickaxe|shovel|axe|hoe)$/u.test(item)) continue;
       if (
         (finishingArmour || (shortBatch && total("iron_ingot") < 4)) &&
         (item === "iron_pickaxe" ||
@@ -3738,7 +3742,7 @@ export class Provisioner {
         total(raw) >=
           Math.min(
             wantIron,
-            pickFirst && !firstArmour
+            pickFirst && !reserveArmour
               ? 3
               : finishingArmour
                 ? 8 - total("iron_ingot")

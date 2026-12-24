@@ -3095,7 +3095,7 @@ it("keeps the last coal for armour instead of making more torches", () => {
   });
 });
 
-it("uses stone to finish the first armour batch and restores pick priority afterwards", () => {
+it("reserves iron for successive armour pieces while a serviceable pick remains", () => {
   const { store, world, agent, blocks } = setup();
   const survey = new Survey(
     () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
@@ -3119,7 +3119,21 @@ it("uses stone to finish the first armour batch and restores pick priority after
     new ControlRoom(store, w, agent).provision(view, () => false)?.op;
   expect(next()).toMatchObject({ kind: "craft", item: "iron_boots" });
   stock.iron_boots = 1;
+  stock.stone_shovel = 1;
+  for (const count of [1, 2, 3, 4]) {
+    stock.iron_ingot = count;
+    expect(next()).not.toMatchObject({
+      kind: "craft",
+      item: expect.stringMatching(/^iron_(pickaxe|shovel|hoe|axe)$/u),
+    });
+  }
   stock.iron_ingot = 5;
+  expect(next()).toMatchObject({ kind: "craft", item: "iron_helmet" });
+  Object.assign(stock, {
+    iron_helmet: 1,
+    iron_chestplate: 1,
+    iron_leggings: 1,
+  });
   expect(next()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
   delete stock.iron_boots;
   delete stock.stone_pickaxe;
