@@ -1,23 +1,23 @@
 {
-  "checksum": "9c3f83c13e3d0448955caff86e78b80864f97f60adc3f4be22a922d9b519964d",
-  "inputs": "81af12cb779ba653d8c55b2a128722f78ab2eee2d4dd73e92e4719fe90e74cdb",
+  "checksum": "a2f8c0f0768f5fcc300e66aaf16552cbe021a945a8150465dc2a5d2ad72513dc",
+  "inputs": "4475a445cd56fc5635c9c0f3b04aae54cf7f00532d6824a4c2df44f7bdb733e5",
   "meta": {
-    "started": "2026-12-24T03:24:22.933Z",
-    "elapsedMs": 98903,
-    "revision": "188b2c407f1dcf38f4ebb9bdc68dfcb0e7d5f889",
+    "started": "2026-12-24T03:29:17.212Z",
+    "elapsedMs": 95535,
+    "revision": "eac525bf8625965242a9356ee4f3a1b982274a42",
     "environment": "af1ef126d894e554c9a4ce83dbecd89c3514bfb1361d58591e56971e17b2cea2",
-    "core": "a190663edec3ed96db42625d54a9be078a50813488a4056ad16002c72340f4ec",
+    "core": "9265284f90fd1c8568c3ca91dda9aa6080e75fc8752984bbb35ce985b930432a",
     "byScene": {
-      "kiln": "ab59d17f2cd1bd931844a4f51b6b892e8f32bde8d481020d2a3bb0ae12d674cf",
-      "lower": "26dcbdf99ab5c7ba77f68923e58fdb76d97014dd08a6c9b0b8fa90b4d967ff91",
-      "rock": "e970eab0db76582cf449228f766dd3b7705fafd1ec1772cffd06beedde1c2805",
-      "timber": "842924bc2dea2548e9129723be479f16171dfbf9b89a664b87a332a9b80a0e43",
-      "repairs": "b3edf023d5d84b59fc2a7041548b03a9f27dfb28ddcca7837609d444254a85a3",
-      "storage": "81af12cb779ba653d8c55b2a128722f78ab2eee2d4dd73e92e4719fe90e74cdb",
-      "escape": "bf02f18080aec78b64598d436abd83d5932407fc58397befe5e9be2e8efd6953"
+      "kiln": "5d280c23f4cbb8472b404b97ce4f3c70005462e5bbf7f2c39f737673d806dd70",
+      "lower": "370b9943a2100817edf16ed2b1dc2109ac8f84050a6da7d289704df8180a325f",
+      "rock": "865963a187ec95418bf5515f07e92f5614b99f04e722f73fe3f21d542f4da005",
+      "timber": "33977f2ec648f6225bb5a49bc3c6fea992eafd706b506ade8b69e9b6870cf5d0",
+      "repairs": "3a160b102a65a24dc98916a2513b9d857f3ab3314b79a30d1451bf0366af320c",
+      "storage": "4475a445cd56fc5635c9c0f3b04aae54cf7f00532d6824a4c2df44f7bdb733e5",
+      "escape": "fa1c507f94fd8a3644bb239c5b8e152770bc8e294b39b8ccd9d726dc395e1fca"
     }
   },
-  "completed": "2026-12-24T03:26:01.837Z",
+  "completed": "2026-12-24T03:30:52.747Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",
