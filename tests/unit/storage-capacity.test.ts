@@ -262,3 +262,35 @@ it("retains the last 20 distinct openings across reloads and corrects stale cont
   reloaded.refresh(saved, { ...w, block: () => "air" }, c);
   expect(reloaded.cacheAt(box, c.dimension)).toBeUndefined();
 });
+
+it("does not patrol evicted boxes among 24 locations, but can still search for food", () => {
+  const { s, c, stores } = fixture();
+  const boxes = Array.from({ length: 24 }, (_, i) => ({ ...home, x: i + 1 }));
+  const w = {
+    block: () => "chest",
+    baseChests: () => boxes,
+    context: () => c,
+    recipe: () => undefined,
+  };
+  const win = {
+    id: 1,
+    title: "Chest",
+    type: "generic_9x3",
+    inventoryStart: 27,
+    inventoryEnd: 63,
+    selectedItem: null,
+    slots: Array.from({ length: 63 }, () => null),
+  };
+  for (const p of boxes) stores.noteInspection(p, c.dimension, win);
+  const reloaded = new Stores();
+  Object.assign(c.stock, { stone_pickaxe: 1 });
+  reloaded.refresh(s, w, c);
+  expect(reloaded.inspect(c)).toBeUndefined();
+  c.food = 10;
+  for (const p of boxes.slice(0, 4)) {
+    expect(reloaded.inspect(c)?.storage.position).toEqual(p);
+    reloaded.noteInspection(p, c.dimension, win);
+  }
+  expect(reloaded.inspect(c)).toBeUndefined();
+  expect(s.storageMemory).toHaveLength(20);
+});

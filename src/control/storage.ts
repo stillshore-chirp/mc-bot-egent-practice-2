@@ -95,6 +95,8 @@ export class Stores {
     const entry = this.snapshot(p);
     return entry && entry.at <= Date.now() && Date.now() - entry.at < 120000;
   }
+  // An evicted snapshot is not a new discovery. Keep no item data here.
+  private checked = new Set<string>();
   private blocked = new Map<string, number>();
   private accessible: Stockroom[] = [];
   private home: Point | undefined;
@@ -115,6 +117,9 @@ export class Stores {
       this.setup = setup;
       this.searchAfter = 0;
       this.blocked.clear();
+      this.checked.clear();
+      for (const m of s.storageMemory ?? [])
+        if (m.dimension === c.dimension) this.checked.add(key(m.position));
     }
     if (now >= this.searchAfter) {
       this.searchAfter = now + 30000;
@@ -135,16 +140,16 @@ export class Stores {
           continue;
         this.locations.push({ position: box.position });
       }
+      const present = new Set(this.locations.map((x) => key(x.position)));
+      for (const k of this.checked) if (!present.has(k)) this.checked.delete(k);
       for (const [k, v] of this.blocked) if (v <= now) this.blocked.delete(k);
     }
     for (const { position } of this.locations) {
       const block = w.block(position);
-      if (
-        block &&
-        !["chest", "barrel"].includes(block) &&
-        this.snapshot(position)
-      )
-        this.forget(key(position));
+      if (block && !["chest", "barrel"].includes(block)) {
+        if (this.snapshot(position)) this.forget(key(position));
+        this.checked.delete(key(position));
+      }
     }
     this.accessible = s.locks.includes("open_window")
       ? []
@@ -210,6 +215,7 @@ export class Stores {
       Object.keys(homeReserve).map((name) => [name, capacity(win, name)]),
     );
     if (this.state) {
+      if (dimension === this.dimension) this.checked.add(key(p));
       const position = { x: p.x, y: p.y, z: p.z };
       const rest = (this.state.storageMemory ?? []).filter(
         (m) => m.dimension !== dimension || key(m.position) !== key(p),
@@ -230,7 +236,22 @@ export class Stores {
     return this.accessible.find((x) => this.read(x.position))?.position;
   }
   inspect(c: Context, forExpansion = false) {
-    const next = this.accessible.find((x) => !this.read(x.position));
+    const full = this.state?.storageMemory?.length === 20;
+    const next = this.accessible.find(
+      (x) =>
+        !this.read(x.position) &&
+        !this.checked.has(key(x.position)) &&
+        (!full ||
+          x.zone !== undefined ||
+          forExpansion ||
+          c.food < 14 ||
+          ![
+            "stone_pickaxe",
+            "iron_pickaxe",
+            "diamond_pickaxe",
+            "netherite_pickaxe",
+          ].some((k) => c.stock[k])),
+    );
     if (next) return this.trip(c, next);
     if (
       forExpansion &&
@@ -241,6 +262,7 @@ export class Stores {
       const stale = this.accessible.find(
         (x) =>
           distance(x.position, home) <= expansionRadius &&
+          !!this.read(x.position) &&
           !this.fresh(x.position),
       );
       if (stale) return this.trip(c, stale);
@@ -299,6 +321,7 @@ export class Stores {
     this.expandAfter = Date.now() + (confirmed ? 120000 : 5000);
     if (!confirmed) return;
     this.forget(key(p));
+    this.checked.delete(key(p));
     this.blocked.delete(key(p));
     s.extraChests = [
       { position: p, anchor, dimension: c.dimension },
@@ -451,6 +474,7 @@ export class Stores {
       ) {
         this.blocked.set(k, Date.now() + 60000);
         this.forget(k);
+        this.checked.delete(k);
         return false;
       }
       const remaining = contents(moved.window);
