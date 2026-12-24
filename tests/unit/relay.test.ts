@@ -6,6 +6,7 @@ import {
   relayDestination,
   relayLanding,
   visitNeeded,
+  unloadStone,
   inspectRelay,
   lightBehind,
   relayStep,
@@ -426,12 +427,23 @@ it("uses actual relay capacity for excess stone before replacing a pick", () => 
     stone_pickaxe: 2,
     cobblestone: 513,
   };
+  c.stock = free;
+  for (const count of [33, 55, 64]) {
+    const one = { ...free, cobblestone: count };
+    expect(
+      visitNeeded(s, w, { ...c, stock: one }, one, 2, true, true),
+    ).toBeUndefined();
+  }
+  expect(unloadStone({ cobblestone: 65 }, { cobblestone: 33 }, 1)).toBe(1);
+  expect(unloadStone({ cobblestone: 66 }, { cobblestone: 33 }, 1)).toBe(0);
+  expect(unloadStone({ cobblestone: 128 }, { cobblestone: 128 }, 63)).toBe(0);
+  expect(unloadStone({ cobblestone: 128 }, { cobblestone: 128 }, 64)).toBe(64);
   expect(visitNeeded(s, w, c, free, 2, true)).toBeUndefined();
   expect(visitNeeded(s, w, c, free, 2, true, true)).toBe(site);
   const next = (space: number, count = 513) =>
     relayStep(
       w,
-      c,
+      { ...c, stock: { ...free, cobblestone: count } },
       site,
       { ...free, cobblestone: count },
       undefined,
@@ -441,7 +453,7 @@ it("uses actual relay capacity for excess stone before replacing a pick", () => 
     )?.deposit;
   expect(next(90)).toEqual({ item: "cobblestone", count: 64 });
   expect(next(3)?.count).toBe(3);
-  expect(next(64, 33)?.count).toBe(1);
+  expect(next(64, 33)).toBeUndefined();
   expect(next(64, 32)).toBeUndefined();
   expect(next(0)).toBeUndefined();
   site.detour = s.experience?.depart;
