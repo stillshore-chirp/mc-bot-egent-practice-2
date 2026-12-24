@@ -64,3 +64,27 @@ it.each([
     expect(find()).toEqual([]);
   },
 );
+
+it.each(["iron_ore", "deepslate_iron_ore"])(
+  "sees a flush %s side along a tunnel but never through a wall",
+  (name) => {
+    const bot = loadedWorld(0);
+    bot.entity.position = new Vec3(0.5, 64, 0.5);
+    const survey = new Survey(() => bot, "test");
+    const ore = new Vec3(1, 65, 3);
+    const put = (p: Vec3, n: string) => {
+      const id = bot.registry.blocksByName[n]?.defaultState;
+      if (id === undefined) throw Error();
+      bot.world.setBlockStateId(p, id);
+    };
+    put(ore, name);
+    put(ore.offset(0, 0, -1), "stone");
+    put(ore.offset(0, 1, 0), "stone");
+    const block = bot.blockAt(ore);
+    if (!block) throw Error();
+    expect(bot.canSeeBlock(block)).toBeFalsy();
+    expect(survey.ironSites().map(key)).toContain(key(ore));
+    put(ore.offset(-1, 0, -1), "stone");
+    expect(survey.ironSites()).toEqual([]);
+  },
+);

@@ -2272,6 +2272,34 @@ export class CompanionRuntime {
                 ? {
                     ...checks,
                     stopOnStall: true,
+                    ...(stock?.op === op &&
+                    "resumeFace" in stock &&
+                    stock.resumeFace
+                      ? {
+                          onReachableIron: (position: {
+                            x: number;
+                            y: number;
+                            z: number;
+                          }) => {
+                            if (
+                              current() &&
+                              room.mode === "auto" &&
+                              !this.#pendingWake &&
+                              !this.#damageReflexPending &&
+                              this.#activeBody &&
+                              sameOperation(this.#activeBody.operation, op) &&
+                              room.permits(
+                                { kind: "dig", position },
+                                observation.dimension,
+                              )
+                            )
+                              this.#fireWake({
+                                reason:
+                                  "Reassess exposed iron on the mining route",
+                              });
+                          },
+                        }
+                      : {}),
                     ...(stock?.swim && stock.op === op
                       ? {
                           ...(stock.passage

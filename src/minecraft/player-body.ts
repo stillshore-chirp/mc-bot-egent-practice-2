@@ -30,7 +30,8 @@ import {
 } from "./player-body-schema.js";
 import {
   entityEyeHeight,
-  visibleTop,
+  visibleIronFace,
+  oreAim,
   raycastHitPosition,
   observePlayerBody,
   travelThreat,
@@ -499,6 +500,7 @@ export interface FieldActionChecks {
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly stopOnStall?: boolean;
+  readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
@@ -2567,11 +2569,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         const target = requireReachableBlock(bot, operation.position, false);
         await waitForAction(
           bot.lookAt(
-            target.position.offset(
-              0.5,
-              exposedIronTop(bot, target) ? 0.999 : 0.5,
-              0.5,
-            ),
+            oreAim(target.position, visibleIronFace(bot, target)),
             true,
           ),
           controller.signal,
@@ -3451,6 +3449,41 @@ export class MineflayerPlayerBody implements PlayerBody {
             ? bot.pathfinder.movements
             : undefined;
         const sprint = policy?.allowSprinting;
+        const ore = active.checks?.onReachableIron;
+        let lastScan: Vec3 | undefined;
+        const ironMonitor =
+          ore && operation.kind === "move_to"
+            ? setInterval(() => {
+                if (
+                  !this.isCurrentTravel(bot, signal, active) ||
+                  (bot.entity as { isInWater?: boolean }).isInWater
+                )
+                  return;
+                const pos = bot.entity.position;
+                if (lastScan && pos.distanceTo(lastScan) < 0.5) return;
+                lastScan = pos.clone();
+                const eye = pos.offset(0, entityEyeHeight(bot.entity), 0);
+                let target;
+                try {
+                  [target] = findBlocksByName(bot, {
+                    maxDistance: 6,
+                    count: 1,
+                    spherical: true,
+                    matchesName: (n) =>
+                      n === "iron_ore" || n === "deepslate_iron_ore",
+                    matchesBlock: (b) =>
+                      eye.distanceTo(oreAim(b.position)) <= interactRange &&
+                      !b.position.equals(pos.floored().offset(0, -1, 0)) &&
+                      (bot.canSeeBlock(b) || !!visibleIronFace(bot, b)),
+                  });
+                } catch {
+                  return;
+                }
+                if (!target) return;
+                clearInterval(ironMonitor);
+                ore({ x: target.x, y: target.y, z: target.z });
+              }, 150)
+            : undefined;
         const interrupt = active.checks?.onTravelThreat;
         const monitor =
           interrupt && operation.kind === "move_to"
@@ -3619,6 +3652,7 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw error;
           }
         } finally {
+          clearInterval(ironMonitor);
           clearInterval(monitor);
           if (policy && sprint !== undefined) policy.allowSprinting = sprint;
           releaseWater?.();
@@ -3864,8 +3898,8 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw new Error("Return passage changed before digging");
         }
         throwIfAborted(signal);
-        if (exposedIronTop(bot, block))
-          await bot.dig(block, true, new Vec3(0, 1, 0));
+        const face = visibleIronFace(bot, block);
+        if (face) await bot.dig(block, true, face);
         else await bot.dig(block);
         return;
       }
@@ -5177,13 +5211,6 @@ function chooseFood(bot: Bot, requested?: string): Item {
   return food;
 }
 
-function exposedIronTop(bot: Bot, block: Block) {
-  if (block.name !== "iron_ore" && block.name !== "deepslate_iron_ore")
-    return false;
-  const above = bot.blockAt(block.position.offset(0, 1, 0), false);
-  return !!above && isAirBlock(above.name) && visibleTop(bot, block.position);
-}
-
 function requireReachableBlock(
   bot: Bot,
   rawPosition: { readonly x: number; readonly y: number; readonly z: number },
@@ -5200,7 +5227,7 @@ function requireReachableBlock(
   if (!checkVisibility) return block;
   if (
     !bot.canSeeBlock(block) &&
-    !(checkVisibility === "dig" && exposedIronTop(bot, block))
+    !(checkVisibility === "dig" && visibleIronFace(bot, block))
   )
     throw new Error("Target block is occluded");
   const visible = observePlayerBody(bot, undefined).perception.blocks.some(

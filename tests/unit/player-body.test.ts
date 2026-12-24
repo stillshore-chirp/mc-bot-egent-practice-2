@@ -3351,38 +3351,46 @@ describe("player body", () => {
     expect(result.status).toBe("successful");
   });
 
-  it("aims at a visible ore top and refuses cover or a nearer ray hit", async () => {
-    const fake = makeFakeBot();
-    const target = new Vec3(0, 63, -3);
-    const ore = makeBlock("iron_ore", 15, target);
-    fake.blocks.set("0,63,-3", ore);
-    fake.candidates.push(target);
-    fake.hiddenBlockKeys.add("0,63,-3");
-    Object.assign(fake.bot, { digTime: vi.fn(() => 1_000) });
-    const body = new MineflayerPlayerBody(() => fake.bot);
-    const dig = () =>
-      body.execute({
-        kind: "dig",
-        position: { x: 0, y: 63, z: -3 },
+  it.each(["top", "side"])(
+    "aims at a visible ore %s and refuses cover or a nearer ray hit",
+    async (face) => {
+      const fake = makeFakeBot();
+      const target = new Vec3(0, 63, -3);
+      const ore = makeBlock("iron_ore", 15, target);
+      fake.blocks.set("0,63,-3", ore);
+      fake.candidates.push(target);
+      fake.hiddenBlockKeys.add("0,63,-3");
+      Object.assign(fake.bot, { digTime: vi.fn(() => 1_000) });
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const dig = () =>
+        body.execute({
+          kind: "dig",
+          position: { x: 0, y: 63, z: -3 },
+        });
+      const cover = makeBlock("stone", 1, target.offset(0, 1, 0));
+      fake.setCrosshairRaycastResult(cover);
+      expect((await dig()).status).toBe("failed");
+      fake.setCrosshairRaycastResult(ore);
+      fake.blocks.set("0,64,-3", cover);
+      fake.blocks.set("0,63,-2", makeBlock("stone", 1, target.offset(0, 0, 1)));
+      expect((await dig()).status).toBe("failed");
+      expect(fake.bot.dig).not.toHaveBeenCalled();
+      fake.blocks.delete(face === "top" ? "0,64,-3" : "0,63,-2");
+      vi.mocked(fake.bot.dig).mockImplementationOnce(async () => {
+        fake.blocks.set("0,63,-3", makeBlock("air", 0, target));
+        (fake.bot._client as unknown as EventEmitter).emit("block_change", {
+          location: target,
+          type: 0,
+        });
       });
-    const cover = makeBlock("stone", 1, target.offset(0, 1, 0));
-    fake.setCrosshairRaycastResult(cover);
-    expect((await dig()).status).toBe("failed");
-    fake.setCrosshairRaycastResult(ore);
-    fake.blocks.set("0,64,-3", cover);
-    expect((await dig()).status).toBe("failed");
-    expect(fake.bot.dig).not.toHaveBeenCalled();
-    fake.blocks.delete("0,64,-3");
-    vi.mocked(fake.bot.dig).mockImplementationOnce(async () => {
-      fake.blocks.set("0,63,-3", makeBlock("air", 0, target));
-      (fake.bot._client as unknown as EventEmitter).emit("block_change", {
-        location: target,
-        type: 0,
-      });
-    });
-    expect((await dig()).status).toBe("successful");
-    expect(fake.bot.dig).toHaveBeenCalledWith(ore, true, new Vec3(0, 1, 0));
-  });
+      expect((await dig()).status).toBe("successful");
+      expect(fake.bot.dig).toHaveBeenCalledWith(
+        ore,
+        true,
+        face === "top" ? new Vec3(0, 1, 0) : new Vec3(0, 0, 1),
+      );
+    },
+  );
 
   it("does not dig after aiming if the block stays occluded or the Bot changes", async () => {
     const fake = makeFakeBot();
@@ -6044,6 +6052,50 @@ it("rechecks a moving supply route against a screened, lateral and then head-on 
     await vi.advanceTimersByTimeAsync(3000);
     await move;
     expect(interrupt).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("wakes only an opted-in mining trip on reaching visible iron", async () => {
+  vi.useFakeTimers();
+  try {
+    const fake = makeFakeBot(),
+      bot = fake.bot;
+    const p = new Vec3(0, 65, -7);
+    fake.blocks.set("0,65,-7", makeBlock("iron_ore", 15, p));
+    fake.candidates.push(p);
+    const body = new MineflayerPlayerBody(() => bot);
+    const wake = vi.fn();
+    for (const scan of [false, true]) {
+      let finish!: () => void;
+      vi.spyOn(bot.pathfinder, "goto").mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      bot.entity.position.set(0, 64, 0);
+      const move = body.execute(
+        { kind: "move_to", position: { x: 0, y: 64, z: -16 }, range: 1 },
+        undefined,
+        true,
+        scan ? { onReachableIron: wake } : {},
+      );
+      await vi.advanceTimersByTimeAsync(300);
+      fake.hiddenBlockKeys.add("0,65,-7");
+      bot.entity.position.set(0, 64, -3);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(wake).not.toHaveBeenCalled();
+      fake.hiddenBlockKeys.clear();
+      bot.entity.position.set(0, 64, -4);
+      await vi.advanceTimersByTimeAsync(300);
+      finish();
+      await vi.advanceTimersByTimeAsync(3000);
+      await move;
+      expect(wake).toHaveBeenCalledTimes(scan ? 1 : 0);
+    }
+    expect(wake).toHaveBeenCalledWith({ x: 0, y: 65, z: -7 });
   } finally {
     vi.useRealTimers();
   }

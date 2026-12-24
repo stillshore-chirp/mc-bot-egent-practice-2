@@ -1,5 +1,5 @@
 import { watchFootfalls } from "./footfalls.js";
-import { visibleTop } from "./player-body-observation.js";
+import { visibleTop, visibleIronFace } from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import {
@@ -601,11 +601,7 @@ export class Survey {
       spherical: true,
       count: 64,
       matchesBlock: (block) =>
-        (b.canSeeBlock(block) ||
-          (isAir(
-            b.blockAt(block.position.offset(0, 1, 0), false)?.name ?? "",
-          ) &&
-            this.visibleFloor(block.position.offset(0, 1, 0), true))) &&
+        (b.canSeeBlock(block) || !!visibleIronFace(b, block)) &&
         (!acceptOre || acceptOre(point(block.position), block.name)),
     }).slice(0, 12);
     return [...furnaces, ...ores].map(point);
