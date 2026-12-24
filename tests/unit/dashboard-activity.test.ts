@@ -658,6 +658,9 @@ it("labels inventory, equipment and ores and retains unmapped IDs", () => {
       ids: [
         "stone_hoe",
         "minecraft:raw_iron",
+        "trapped_chest",
+        "leaf_litter",
+        "wildflowers",
         "iron_chestplate",
         "deepslate_diamond_ore",
         "dark_oak_log",
@@ -669,6 +672,9 @@ it("labels inventory, equipment and ores and retains unmapped IDs", () => {
   ).toEqual([
     "石のクワ",
     "鉄の原石",
+    "トラップチェスト",
+    "落ち葉",
+    "野花",
     "鉄のチェストプレート",
     "深層ダイヤモンド鉱石",
     "ダークオークの原木",
