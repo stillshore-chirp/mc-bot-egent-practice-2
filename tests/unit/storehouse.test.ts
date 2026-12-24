@@ -260,3 +260,19 @@ it("uses a clear home wall beyond the full chest's immediate neighbourhood", () 
   map.set(key(offset(p, 0, 0, -1)), "oak_door");
   expect(storageSite(s, w, c, anchor, () => false)).not.toEqual(p);
 });
+
+it.each([-1, 0, 1])("finds another wall on a terrace at height %+i", (dy) => {
+  const { s, w, c } = fixture();
+  const floor = home.y + dy;
+  const terrain = {
+    ...w,
+    block: (q: Point) =>
+      q.y === floor - 1 ||
+      (q.x === 14 && q.z === 0 && (q.y === floor || q.y === floor + 1))
+        ? "stone"
+        : "air",
+  };
+  const wall = offset(home, 13, dy, 0);
+  expect(storageSite(s, terrain, c, home, () => false)).toEqual(wall);
+  expect(canStore(s, terrain, c, offset(home, 17, dy, 0))).toBe(false);
+});

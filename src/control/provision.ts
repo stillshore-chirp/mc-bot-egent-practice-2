@@ -1749,6 +1749,11 @@ export class Provisioner {
       const anchor = stores.shortage(s, w, c, free);
       if (anchor) {
         const p = storageSite(s, w, c, anchor, restricted);
+        checks.add(
+          "収納",
+          p ? "増設可能な壁際あり" : "拠点周辺の壁際に増設候補なし",
+          !p,
+        );
         if (p && free.chest) {
           const place: Action = {
             phase: "拠点の収納を増設",
@@ -1761,6 +1766,13 @@ export class Provisioner {
           if (d >= 1 && eligible(place) && eligible(step))
             return choose(step, "拠点の収納を増設");
         } else if (p && !s.locks.includes("craft")) extend = p;
+      } else if (distantBase && range(c.position, distantBase) <= 16) {
+        checks.reject(
+          "収納",
+          deposit
+            ? "移送先への操作を保留"
+            : "収納不足の確定または増設条件の成立前",
+        );
       }
     }
     const unavailable: string[] = [];
