@@ -47,8 +47,22 @@ function same(a: Point, b: Point) {
 // previewing another direction must never change the way home.
 function atTip(e: Experience, branch: Branch, here: Point) {
   const n = confirmedLength(e, branch);
-  return (
-    n > 0 && same(shift(branch.origin, n * branch.dx, 0, n * branch.dz), here)
+  if (n > 0)
+    return same(shift(branch.origin, n * branch.dx, 0, n * branch.dz), here);
+  // A descent records the landing as a new origin, not a horizontal step.
+  const active = e.passage,
+    top = active?.turns?.at(-1);
+  return !!(
+    active?.walked &&
+    !active.walkedTo &&
+    top &&
+    e.depart &&
+    active.at >= e.depart &&
+    active.at <= Date.now() &&
+    passageKey(active) === passageKey(branch) &&
+    same(here, branch.origin) &&
+    top.y === here.y + 1 &&
+    Math.abs(top.x - here.x) + Math.abs(top.z - here.z) === 1
   );
 }
 
@@ -62,6 +76,8 @@ function trail(e: Experience, branch: Branch) {
     old.dx * branch.dx + old.dz * branch.dz !== 0
   )
     return {};
+  // Turning on the landing itself adds no horizontal leg to retrace.
+  if (same(old.origin, branch.origin)) return { turns: old.turns };
   return { turns: [...(old.turns ?? []), old.origin] };
 }
 
@@ -131,7 +147,7 @@ export function crosscut(
   branch: Branch,
   reject: (p: Point) => boolean,
   e: Experience,
-  followOpenSide = false,
+  followOpenSide: boolean | "visibleFace" = false,
   canIlluminate = true,
 ) {
   const origin = cell(c.position);
@@ -164,8 +180,21 @@ export function crosscut(
       followOpenSide &&
       (step?.kind === "walk" || step?.kind === "light") &&
       !e.passage?.turns?.some((p) => same(p, step.p))
-    )
-      open ??= step;
+    ) {
+      // A single sidestep may expose the end of a short alcove. Preview
+      // from the new footing but keep the current line-of-sight check.
+      if (
+        followOpenSide === true ||
+        // Leave two columns between the workshop and a side gallery.
+        (step.kind === "walk" &&
+          confirmedLength(e, branch) >= 3 &&
+          step.p.y === origin.y &&
+          !overlap(e, origin, next) &&
+          segment(w, { ...c, position: step.p }, next, reject, e)?.kind ===
+            "dig")
+      )
+        open ??= step;
+    }
     if (step?.kind === "dig") {
       const value = overlap(e, origin, next);
       if (!value) return step;
@@ -175,7 +204,7 @@ export function crosscut(
       }
     }
   }
-  return best ?? open;
+  return followOpenSide === "visibleFace" ? (open ?? best) : (best ?? open);
 }
 
 // A just-placed torch may arrive before the light array. Trace the shortest

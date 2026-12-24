@@ -747,8 +747,16 @@ export class Prospect {
           straight.p.y === here.y &&
           rested(this.branch)
         ) {
-          const side = crosscut(w, c, this.branch, reject, e);
-          if (side?.kind === "dig" && !overlap(e, here, side.branch)) {
+          const side = crosscut(
+            w,
+            c,
+            this.branch,
+            reject,
+            e,
+            "visibleFace",
+            canIlluminate,
+          );
+          if (side && !overlap(e, here, side.branch)) {
             checks?.add("掘進", "前回収穫のない通路から未調査の側壁へ転進");
             return side;
           }
