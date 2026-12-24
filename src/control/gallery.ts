@@ -328,6 +328,9 @@ export function segment(
     ) {
       if (
         natural.test(floor) &&
+        // A player on the edge may still be standing on the proposed tread.
+        (Math.abs(c.position.x - lower.x - 0.5) >= 0.81 ||
+          Math.abs(c.position.z - lower.z - 0.5) >= 0.81) &&
         // Unknown or unsupported ground can veto lowering this tread.
         // Never use the identity of buried ore to pick a direction.
         !reject(shift(lower, 0, -1, 0)) &&

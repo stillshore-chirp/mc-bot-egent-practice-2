@@ -5665,7 +5665,7 @@ it("switches away from submerged losses for both gear and ordinary supplies", ()
   expect(next(false)).toBe("collect_item");
 });
 
-it("smelts at the relay and resumes through the passage without inspecting the surface", () => {
+function relayWorkshop() {
   const { store, world, blocks, agent } = setup();
   const entry = { ...origin, x: -1 },
     chest = { ...origin, z: -1 },
@@ -5714,6 +5714,72 @@ it("smelts at the relay and resumes through the passage without inspecting the s
       inventory: [{ name: "stone_pickaxe", durability: 100, count: 1 }],
     },
   } as unknown as PlayerBodyObservation;
+  return { store, state, blocks, agent, stock, w, v, furnace };
+}
+
+it("rechecks a fresh ore tread as a descent after switching back to a pick", async () => {
+  const { store, state, blocks, agent, stock, w, v } = relayWorkshop();
+  const e = state.experience;
+  if (!e) throw Error();
+  const foot = { ...origin, x: 1 };
+  const tread = { ...foot, y: 69 };
+  const support = { ...foot, y: 68 };
+  e.passage = { origin, dx: 1, dz: 0, at: Date.now() };
+  e.probes = 1;
+  e.sites.push({
+    key: "probe/1/70/0",
+    result: "新しい岩面",
+    at: Date.now(),
+    retry: 0,
+    cost: 0,
+    food: 0,
+    wear: 1,
+    gained: 0,
+    visits: 1,
+    dry: 0,
+  });
+  store.writeRoom(state);
+  stock.raw_iron = 4;
+  blocks.set(key(tread), "copper_ore");
+  blocks.set(key(support), "copper_ore");
+  const position = { ...origin, x: 0.5, z: 0.5 };
+  const room = new ControlRoom(
+    store,
+    { ...w, context: () => ({ ...w.context(), position }) },
+    agent,
+  );
+  const held = {
+    ...v,
+    self: { ...v.self, equipment: { hand: v.self.inventory[0] } },
+  } as PlayerBodyObservation;
+  const step = room.provision(held, () => false);
+  expect(step?.op).toEqual({ kind: "dig", position: tread });
+  if (!step) throw Error();
+  const execute = vi.fn(async () => held);
+  blocks.set(key(support), "air");
+  await room.supply(step, execute, () => true);
+  expect(execute).not.toHaveBeenCalled();
+  blocks.set(key(support), "copper_ore");
+  await room.supply(
+    step,
+    async (_op, _phase, _expected, confirm) => {
+      expect(confirm?.()).toBe(true);
+      position.x = 0.95;
+      expect(confirm?.()).toBe(false);
+      position.x = 0.5;
+      blocks.set(key(support), "lava");
+      expect(confirm?.()).toBe(false);
+      blocks.set(key(support), "stone");
+      blocks.set(key(tread), "air");
+      return execute();
+    },
+    () => true,
+  );
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+it("smelts at the relay and resumes through the passage without inspecting the surface", () => {
+  const { store, agent, stock, w, v, furnace } = relayWorkshop();
   const next = () => new ControlRoom(store, w, agent).provision(v, () => false);
   stock.raw_iron = 23;
   expect(next()?.op?.kind).toBe("move_to");
