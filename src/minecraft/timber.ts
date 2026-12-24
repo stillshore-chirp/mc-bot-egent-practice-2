@@ -29,24 +29,7 @@ export function naturalTrunk(
   const leaves = log.slice(0, -4) + "_leaves";
   let top = p.y;
   while (top < p.y + 12 && block({ ...p, y: top + 1 }) === log) top++;
-  // Logs on grass can be corner posts. Check for adjoining construction
-  // before accepting even an intact canopy.
-  for (let y = p.y; y <= top; y++)
-    for (const [dx, dz] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const) {
-      const side = block({ x: p.x + dx, y, z: p.z + dz });
-      if (
-        side &&
-        /_planks$|_stairs$|_slab$|_door$|glass|bricks|_fence$|cobblestone|_wall$|stripped_|_wood$/u.test(
-          side,
-        )
-      )
-        return;
-    }
+  for (let y = p.y; y <= top; y++) if (construction(block, { ...p, y })) return;
   const cap = block({ ...p, y: top + 1 });
   if (cap === leaves) return log;
   if (top - p.y < 2 || cap !== "air") return;
@@ -60,6 +43,68 @@ export function naturalTrunk(
         nearby++;
       }
   return touching && nearby >= 8 ? log : undefined;
+}
+
+type BlockAt = (p: Point) => string | null | undefined;
+function construction(block: BlockAt, p: Point) {
+  // Logs on grass can be corner posts. Check for adjoining construction
+  // before accepting even an intact canopy.
+
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const side = block({ x: p.x + dx, y: p.y, z: p.z + dz });
+    if (
+      side &&
+      /_planks$|_stairs$|_slab$|_door$|glass|bricks|_fence$|cobblestone|_wall$|stripped_|_wood$/u.test(
+        side,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+// Snapshot the connected crown while the ground still identifies the tree.
+// A second soil-supported column belongs to another tree, even under shared leaves.
+export function treeLogs(block: BlockAt, root: Point, log: string) {
+  const logs: Point[] = [];
+  for (let y = root.y; block({ ...root, y }) === log; y++)
+    logs.push({ ...root, y });
+  const leaves = log.slice(0, -4) + "_leaves";
+  const seen = new Set(logs.map((p) => [p.x, p.y, p.z].join(",")));
+  for (const p of logs) {
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dy = -1; dy <= 1; dy++) {
+          const q = { x: p.x + dx, y: p.y + dy, z: p.z + dz };
+          if (q.y < root.y + 2) continue;
+          const id = [q.x, q.y, q.z].join(",");
+          if (seen.has(id)) continue;
+          seen.add(id);
+          if (block(q) !== log || construction(block, q)) continue;
+          let y = q.y - 1;
+          while (block({ ...q, y }) === log) y--;
+          const base = block({ ...q, y });
+          if (!base || treeSoil.has(base)) continue;
+          if (
+            ![
+              block({ ...q, y: q.y + 1 }),
+              base,
+              block({ ...q, x: q.x - 1 }),
+              block({ ...q, x: q.x + 1 }),
+              block({ ...q, z: q.z - 1 }),
+              block({ ...q, z: q.z + 1 }),
+            ].includes(leaves)
+          )
+            continue;
+          logs.push(q);
+        }
+  }
+  return logs;
 }
 
 // Bias the last few blocks of a tie toward home. A tree on the opposite

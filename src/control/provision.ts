@@ -101,6 +101,9 @@ import { box, type RoomState } from "./model.js";
 import {
   move,
   timberStep,
+  afterTreeStep,
+  continueTree,
+  type Harvest,
   allocate,
   furnaceInputs,
   allowed,
@@ -166,6 +169,7 @@ type Action = (
   extension?: Point;
   visitField?: boolean;
   timber?: Point;
+  harvest?: Harvest;
   kilnFuel?: number;
   spareUntil?: number;
   reopen?: boolean;
@@ -309,15 +313,7 @@ export class Provisioner {
         held: number;
         at: Point;
       };
-  private trunk:
-    | {
-        log: string;
-        next: Point;
-        left: number;
-        until: number;
-        dimension: string;
-      }
-    | undefined;
+  private trunk: Harvest | undefined;
   private failedTimber?: { dimension: string; until: number; at: Point };
   private timberTrip:
     | {
@@ -1315,26 +1311,25 @@ export class Provisioner {
     };
     if (this.trunk) {
       const t = this.trunk;
-      const p = t.next;
-      const below = offset(p, 0, -1);
-      if (
-        now < t.until &&
-        c.dimension === t.dimension &&
-        !restricted(p) &&
-        !protectedWall(s, c.dimension, p) &&
-        range(c.position, p) <= 4 &&
-        w.block(p) === t.log &&
-        w.block(below) === "air"
-      ) {
-        const pickup = drop(fallenLogs, true);
+      if (c.dimension === t.dimension && range(c.position, t.root) <= 24) {
+        checks.add(
+          "原木",
+          "伐採対象の残り " +
+            String(t.logs.length) +
+            " 個・仮設足場 " +
+            String(t.scaffold.length) +
+            " 個",
+        );
+        const pickup = !t.scaffold.length ? drop([t.log], true) : undefined;
         if (eligible(pickup)) return choose(pickup, "原木の回収");
-        const dig: Action = {
-          op: { kind: "dig", position: p },
-          expectedBlock: t.log,
-          phase: "同じ天然木から続けて採取",
-          timber: p,
-        };
-        if (eligible(dig)) return choose(dig, "備蓄の材料");
+        const next = continueTree(
+          w,
+          c,
+          t,
+          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+          eligible,
+        );
+        if (next) return choose(next, "備蓄の材料");
       }
       this.trunk = undefined;
     }
@@ -4290,28 +4285,16 @@ export class Provisioner {
       };
       if (!confirmDig()) return;
     }
-    // Only continue a tree already approved by the natural-trunk survey.
-    let stem: typeof this.trunk;
-    if (
-      a.timber &&
-      op.kind === "dig" &&
-      remaining(s) &&
-      a.expectedBlock?.endsWith("_log")
-    ) {
-      const p = op.position,
-        log = a.expectedBlock;
-      const next = offset(p);
-      const prev = this.trunk;
-      this.trunk = undefined;
-      const left = prev ? prev.left - 1 : 3;
-      if (left > 0 && w.block(next) === log && w.block(p) === log)
-        stem = {
-          log,
-          next,
-          left,
-          dimension: before.dimension,
-          until: prev?.until ?? Date.now() + 25000,
-        };
+    const stem = a.harvest;
+    if (stem && op.kind === "dig") {
+      confirmDig = () =>
+        current() &&
+        s.mode === "auto" &&
+        w.context().dimension === stem.dimension &&
+        allowed(op, s, stem.dimension) &&
+        !protectedWall(s, stem.dimension, op.position) &&
+        w.block(op.position) === a.expectedBlock;
+      if (!confirmDig()) return;
     }
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
     // The failure deadline already defers selection. A fresh route can
@@ -4412,8 +4395,24 @@ export class Provisioner {
         s.relay = r;
       }
     }
-    if (ok && stem && op.kind === "dig" && w.block(op.position) === "air")
-      this.trunk = stem;
+    if (
+      ok &&
+      stem?.dimension === before.dimension &&
+      w.context().dimension === before.dimension
+    ) {
+      afterTreeStep(w, stem, op);
+      // A failed sightline is no longer evidence after a real displacement
+      // or removal of an occluder. Keep all unrelated retry deadlines.
+      if (
+        (op.kind === "move_to" &&
+          range(before.position, w.context().position) > 0.25) ||
+        (op.kind === "dig" && w.block(op.position) === "air")
+      )
+        for (const position of stem.logs)
+          this.failures.delete(JSON.stringify({ kind: "dig", position }));
+      if (op.kind === "dig" && w.block(op.position) === "air")
+        this.trunk = stem;
+    }
     if (ok && w.context().dimension === before.dimension) {
       const after = w.context().stock;
       if (op.kind === "craft" && op.item === "torch")

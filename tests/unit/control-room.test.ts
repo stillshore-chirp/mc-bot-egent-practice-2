@@ -26,6 +26,7 @@ import {
   estimate,
   materialQuestion,
   order,
+  timberStep,
   step as missionStep,
 } from "../../src/control/planning.js";
 
@@ -1350,13 +1351,137 @@ it("requires container-side stock evidence, closes the window and does not depos
   ]);
   expect(j.field?.deposited).toBe(1);
 });
+it("retries a missed fourth log after walking under a birch", async () => {
+  const { world, blocks, agent, store } = setup();
+  const root = { ...origin, x: 3 };
+  const at = (n: number) => ({ ...root, y: root.y + n });
+  blocks.set(key(at(-1)), "grass_block");
+  for (let i = 0; i < 6; i++) blocks.set(key(at(i)), "birch_log");
+  blocks.set(key(at(6)), "birch_leaves");
+  let position = origin,
+    cut = 0,
+    miss = false;
+  const w = {
+    ...world,
+    trees: () => [root],
+    context: () => ({ ...world.context(), position }),
+    visibleFloor: (p: Point) => p.y === root.y + cut + 1,
+  };
+  const room = new ControlRoom(store, w, agent);
+  const first = timberStep(w, w.context(), "tree", () => true);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    for (let i = 0; i < 8; i++) {
+      const a = i ? room.provision(view, () => false) : first;
+      if (!a?.op) throw Error("tree abandoned");
+      await room.supply(
+        a,
+        async (op) => {
+          if (op.kind === "move_to") {
+            position = op.position;
+            return view;
+          }
+          if (op.kind !== "dig") throw Error("tree abandoned");
+          expect(op.position).toEqual(at(cut));
+          if (cut === 3 && !miss) {
+            miss = true;
+            return null;
+          }
+          if (miss) expect(Math.floor(position.x)).toBe(root.x);
+          blocks.delete(key(op.position));
+          cut++;
+          return view;
+        },
+        () => true,
+      );
+      vi.setSystemTime(Date.now() + 600);
+    }
+    expect(cut).toBe(6);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it.each([5, 7, 9])(
+  "finishes a %i-log tree and branch before leaving, without a torch order",
+  async (height) => {
+    const { world, blocks, agent, store } = setup();
+    const root = { ...origin, x: 3 };
+    const put = (dx: number, dy: number, item: string, z = 0) =>
+      blocks.set(key({ x: root.x + dx, y: root.y + dy, z }), item);
+    for (const x of [0, 2]) {
+      put(x, -1, "grass_block");
+      for (let y = 0; y < height; y++) put(x, y, "oak_log");
+      put(x, height, "oak_leaves");
+    }
+    put(1, height - 1, "oak_log");
+    put(1, height, "oak_leaves");
+    put(0, 3, "oak_log", 1);
+    put(0, 4, "oak_leaves", 1);
+    put(0, 3, "oak_planks", 2);
+    put(1, -1, "dirt");
+    let position = origin;
+    const stock = { dirt: 8, oak_log: 0 };
+    const w = {
+      ...world,
+      trees: () => [root],
+      context: () => ({ ...world.context(), position, stock }),
+      visibleFloor: (p: Point) => world.block({ ...p, y: p.y - 1 }) !== "air",
+    };
+    const room = new ControlRoom(store, w, agent);
+    const first = timberStep(w, w.context(), "tree", () => true);
+    if (!first) throw Error();
+    const cuts: Point[] = [];
+    for (let i = 0; i < 40; i++) {
+      const action = i ? room.provision(view, () => false) : first;
+      if (!action?.op || (!action.harvest && i && action.op.kind !== "move_to"))
+        break;
+      await room.supply(
+        action,
+        async (op, _, expected, confirm) => {
+          if (op.kind === "dig") {
+            expect(world.block(op.position)).toBe(expected);
+            expect(confirm).toBeDefined();
+            if (expected === "oak_log") {
+              cuts.push(op.position);
+              stock.oak_log++;
+            }
+            blocks.delete(key(op.position));
+            if (
+              position.y === op.position.y + 1 &&
+              Math.floor(position.x) === op.position.x
+            )
+              position = { ...position, y: position.y - 1 };
+          } else if (op.kind === "move_to") {
+            position = op.position;
+          } else if (op.kind === "place") {
+            blocks.set(key(op.position), op.item);
+            stock.dirt--;
+          }
+          return view;
+        },
+        () => true,
+      );
+      if (cuts.length === height + 1) break;
+    }
+    expect(cuts).toHaveLength(height + 1);
+    expect(cuts.every((p) => p.x < 5 && p.z === 0)).toBe(true);
+    expect(
+      Array.from(blocks.values()).filter((n) => n === "oak_log"),
+    ).toHaveLength(height + 1);
+    expect(
+      Array.from(blocks.values()).filter((n) => n === "dirt"),
+    ).toHaveLength(1);
+    if (height >= 7) expect(cuts.at(-1)).toEqual(root);
+  },
+);
 it("makes hoe materials from available tree species instead of demanding the first recipe", async () => {
   const { store, agent, add, world, blocks } = setup();
   const plot = { ...target, y: 69 };
   blocks.set(key(plot), "dirt");
   blocks.set(key(origin), "birch_log");
   blocks.set(key({ ...origin, y: 69 }), "dirt");
-  blocks.set(key({ ...origin, y: 71 }), "birch_leaves");
+  blocks.set(key({ ...origin, y: 71 }), "birch_log");
+  blocks.set(key({ ...origin, y: 72 }), "birch_leaves");
   const stock: Record<string, number> = { wheat_seeds: 1 };
   const materials: Record<string, string> = {
     wooden_hoe: "cherry_planks",
@@ -1400,6 +1525,8 @@ it("makes hoe materials from available tree species instead of demanding the fir
     return view;
   };
   await room.run(job, view, execute, () => true);
+  await room.run(job, view, execute, () => true);
+  expect(world.block({ ...origin, y: 71 })).toBe("air");
   await room.run(job, view, execute, () => true);
   expect(stock.birch_planks).toBe(4);
 });

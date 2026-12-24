@@ -386,6 +386,45 @@ describe("exploration across terrain", () => {
       workSchema.parse(startWork("timber", empty, true)).objective,
     ).toBeUndefined();
   });
+  it.each(["timber", "camp"] as const)(
+    "finishes a selected tree across a saved %s work step",
+    (activity) => {
+      const v = at(0.5);
+      const bare = { ...v, self: { ...v.self, inventory: [] } };
+      const work = startWork(activity, bare, true);
+      let bottom = 70;
+      const map = {
+        cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
+          x !== 2 || z !== 0
+            ? "air"
+            : y === 69
+              ? "dirt"
+              : y === 75
+                ? "oak_leaves"
+                : y >= bottom && y < 75
+                  ? "oak_log"
+                  : "air",
+        targets: () => [{ position: { x: 2, y: 70, z: 0 }, name: "oak_log" }],
+      };
+      expect(nextWork(work, bare, map)).toMatchObject({
+        kind: "dig",
+        position: { y: 70 },
+      });
+      bottom = 74;
+      const saved = workSchema.parse(JSON.parse(JSON.stringify(work)));
+      const stocked = {
+        ...v,
+        self: { ...v.self, inventory: [foodItem("oak_log", 9, 4)] },
+      };
+      expect(nextWork(saved, stocked, map)).toMatchObject({
+        kind: "dig",
+        position: { y: 74 },
+      });
+      bottom = 75;
+      expect(nextWork(saved, stocked, map)?.kind).not.toBe("dig");
+      expect(saved.harvest).toBeUndefined();
+    },
+  );
   it("returns to interrupted timber work once without digging a stale block", () => {
     const tree = {
       ...unknown,
