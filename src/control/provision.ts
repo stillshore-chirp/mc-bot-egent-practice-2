@@ -109,7 +109,12 @@ import {
   type World,
   type Step,
 } from "./planning.js";
-import { stoneReserve, type Stores, type Trip } from "./storage.js";
+import {
+  homeReserve,
+  stoneReserve,
+  type Stores,
+  type Trip,
+} from "./storage.js";
 import type { Execute } from "./room.js";
 
 export function availableStock(s: RoomState, c: Context, w: World) {
@@ -1720,7 +1725,7 @@ export class Provisioner {
       if (step) return choose(step, "拠点の安全確保", "湧き潰し");
       this.lightCheck = now + 4000;
     }
-    const surplus = Object.entries(stoneReserve).some(
+    const surplus = Object.entries(homeReserve).some(
       ([name, n]) => (free[name] ?? 0) > n,
     );
     let extend: Point | undefined;

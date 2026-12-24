@@ -31,6 +31,15 @@ export const stoneReserve: Readonly<Record<string, number>> = {
   gravel: 0,
   tuff: 0,
 };
+// Keep home deposits separate from items worth pursuing on the mine floor.
+// Seeds cover a full sixteen-plot replant in addition to job reservations.
+export const homeReserve: Readonly<Record<string, number>> = {
+  wheat_seeds: 16,
+  rotten_flesh: 0,
+  flint: 0,
+  lead: 0,
+  ...stoneReserve,
+};
 function capacity(w: BodyWindowSnapshot, item: string) {
   return w.slots
     .slice(0, w.inventoryStart)
@@ -177,7 +186,7 @@ export class Stores {
   private remember(k: string, win: BodyWindowSnapshot, passive: boolean) {
     const stock = contents(win);
     const space = Object.fromEntries(
-      Object.keys(stoneReserve).map((name) => [name, capacity(win, name)]),
+      Object.keys(homeReserve).map((name) => [name, capacity(win, name)]),
     );
     // Only repeated passive reads of the same inventory back off.
     // A transfer or changed contents restores the short refresh window.
@@ -227,7 +236,7 @@ export class Stores {
       distance(home, c.position) > 16 ||
       s.locks.some((k) => k === "place" || k === "open_window") ||
       (s.extraChests?.length ?? 0) >= 12 ||
-      !Object.entries(stoneReserve).some(([id, n]) => (free[id] ?? 0) > n) ||
+      !Object.entries(homeReserve).some(([id, n]) => (free[id] ?? 0) > n) ||
       this.unload(c, free)
     )
       return;
@@ -284,7 +293,7 @@ export class Stores {
       )
         continue;
       const room = this.known.get(key(storage.position))?.space;
-      for (const [item, reserve] of Object.entries(stoneReserve)) {
+      for (const [item, reserve] of Object.entries(homeReserve)) {
         const count = Math.min(
           64,
           (surplus[item] ?? 0) - reserve,
@@ -294,7 +303,10 @@ export class Stores {
         const trip = this.trip(c, storage);
         return {
           ...trip,
-          phase: "余剰石材を収納・" + item,
+          phase:
+            (Object.hasOwn(stoneReserve, item)
+              ? "余剰石材を収納・"
+              : "余剰品を収納・") + item,
           deposit: { item, count },
         };
       }
@@ -381,10 +393,10 @@ export class Stores {
           0,
         );
         if (
-          (!relay && !Object.hasOwn(stoneReserve, item)) ||
+          (!relay && !Object.hasOwn(homeReserve, item)) ||
           ctx.dimension !== this.dimension ||
           (ctx.stock[item] ?? 0) - reserved - count <
-            (relay ? reserve(item, ctx.stock) : (stoneReserve[item] ?? 0))
+            (relay ? reserve(item, ctx.stock) : (homeReserve[item] ?? 0))
         )
           return false;
       }

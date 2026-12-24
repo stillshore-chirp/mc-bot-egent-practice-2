@@ -106,3 +106,82 @@ it("does not turn an open failure into evidence of insufficient space", async ()
   stores.refresh(s, w, c);
   expect(stores.shortage(s, w, c, stock)).toBeUndefined();
 });
+
+it("stows extra seeds and incidental drops while keeping replant stock", async () => {
+  const { stores, c, scan } = fixture();
+  await scan(null);
+  const free = {
+    wheat_seeds: 272,
+    rotten_flesh: 9,
+    flint: 1,
+    lead: 2,
+    raw_iron: 2,
+    iron_sword: 1,
+    bread: 12,
+    torch: 32,
+  };
+  const next = () => stores.unload(c, free)?.deposit;
+  for (let i = 0; i < 4; i++) {
+    expect(next()).toEqual({ item: "wheat_seeds", count: 64 });
+    free.wheat_seeds -= 64;
+  }
+  expect(free.wheat_seeds).toBe(16);
+  for (const item of ["rotten_flesh", "flint", "lead"] as const) {
+    expect(next()).toEqual({ item, count: free[item] });
+    free[item] = 0;
+  }
+  expect(next()).toBeUndefined();
+  expect(stores.unload(c, { wheat_seeds: 17 })?.deposit).toEqual({
+    item: "wheat_seeds",
+    count: 1,
+  });
+});
+it("fills only the space left in a partial seed stack", async () => {
+  const { stores, c, scan } = fixture();
+  await scan({ name: "wheat_seeds", count: 61 });
+  expect(stores.unload(c, { wheat_seeds: 80 })?.deposit).toEqual({
+    item: "wheat_seeds",
+    count: 3,
+  });
+  expect(stores.unload(c, { wheat_seeds: 16 })).toBeUndefined();
+});
+it("rechecks seeds in hand and confirms the actual chest delta", async () => {
+  const { s, w, c, stores, scan } = fixture();
+  await scan(null);
+  const trip = stores.unload(c, { wheat_seeds: 80 });
+  if (!trip) throw Error("no deposit");
+  const transfer = vi.fn();
+  const run = () =>
+    stores.run(
+      s,
+      w,
+      trip,
+      async (op) => {
+        if (op.kind === "window_transfer") transfer(op.item, op.count);
+        const window = {
+          id: 1,
+          type: "minecraft:generic_9x3",
+          inventoryStart: 27,
+          inventoryEnd: 63,
+          selectedItem: null,
+          slots: Array.from({ length: 63 }, (_, i) =>
+            i === 0 && op.kind === "window_transfer"
+              ? { name: "wheat_seeds", count: 64 }
+              : null,
+          ),
+        };
+        return {
+          dimension: c.dimension,
+          window,
+        } as unknown as PlayerBodyObservation;
+      },
+      now,
+    );
+  c.stock = { ...stock, ...{ wheat_seeds: 79 } };
+  expect(await run()).toBe(false);
+  expect(transfer).not.toHaveBeenCalled();
+  c.stock = { ...stock, ...{ wheat_seeds: 80 } };
+  expect(await run()).toBe(true);
+  expect(transfer).toHaveBeenCalledWith("wheat_seeds", 64);
+  expect(stores.stock().wheat_seeds).toBe(64);
+});
