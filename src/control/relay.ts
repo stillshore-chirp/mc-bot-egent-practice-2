@@ -211,11 +211,46 @@ export function reserve(item: string, free: Stock) {
   if (item === "charcoal" || item === "coal") return 2;
   return free[item] ?? 0;
 }
+// Simulate only the two personal-grid steps. Re-evaluate actual stock
+// after each craft, including any job reservations.
+function handles(w: World, free: Stock) {
+  const stock = { ...free };
+  let first: string | undefined;
+  for (const item of [
+    "stick",
+    ...Object.keys(free)
+      .filter((k) => k.endsWith("_log") && free[k])
+      .map((k) => k.replace(/_log$/u, "_planks")),
+    "stick",
+  ]) {
+    if (first && item !== "stick") continue;
+    const r = w.recipe(item, stock);
+    if (
+      !r ||
+      r.missing ||
+      r.table ||
+      !Object.keys(r.input).length ||
+      Object.entries(r.input).some(([k, n]) => (stock[k] ?? 0) < n)
+    )
+      continue;
+    for (const [k, n] of Object.entries(r.input))
+      stock[k] = (stock[k] ?? 0) - n;
+    stock[item] = (stock[item] ?? 0) + r.count;
+    first ??= item;
+    if (item === "stick") return { first, stock };
+  }
+}
 // Cached amounts can justify a trip, not a withdrawal or a craft.
 export function canResupplyPick(w: World, site: Site, free: Stock) {
   const stock = { ...free };
   for (const [item, count] of Object.entries(site.cache?.stock ?? {}))
     stock[item] = (stock[item] ?? 0) + count;
+  if ((stock.stick ?? 0) < 2) {
+    const prep = handles(w, free);
+    if (prep)
+      stock.stick =
+        (stock.stick ?? 0) + (prep.stock.stick ?? 0) - (free.stick ?? 0);
+  }
   const recipe = w.recipe("stone_pickaxe", stock);
   return (
     !!recipe &&
@@ -342,6 +377,19 @@ export function relayStep(
           phase: "地下作業場で製作・" + wanted,
           op: { kind: "craft", item: wanted, count: recipe.count },
         };
+      if (
+        missing?.[0] === "stick" &&
+        (stock.stick ?? 0) < missing[1] - (free.stick ?? 0) &&
+        (wanted === "torch" || (free.cobblestone ?? 0) >= 3)
+      ) {
+        const prep = handles(w, free);
+        if (prep)
+          return {
+            relay: r,
+            phase: "地下作業場で棒の材料を準備",
+            op: { kind: "craft", item: prep.first, count: 1 },
+          };
+      }
       if (missing && stock[missing[0]])
         return {
           ...trip,
