@@ -1826,10 +1826,10 @@ it("cuts over 200 blocks through coal and two turns and retraces the actual rout
   expect(position).toEqual(origin);
 });
 
-it("changes height on fresh dry cuts and climbs the recorded steps after reload", () => {
+it("descends from the first fresh cut and climbs the recorded steps after reload", () => {
   const e = initial("overworld", 1);
   e.depart = 1;
-  e.probes = 80;
+  e.probes = 1;
   e.alarm = "無収穫の調査が継続";
   const origin = { x: 0, y: 19, z: 0 };
   const c = { position: origin, dimension: e.dimension } as Context;
@@ -1865,7 +1865,7 @@ it("changes height on fresh dry cuts and climbs the recorded steps after reload"
         }
         e.probes = 0;
         expect(next()?.kind).toBe("walk");
-        e.probes = 80;
+        e.probes = 1;
       }
       holes.add(address("air", cut.p));
       recordPassageCut(e, cut.branch);
