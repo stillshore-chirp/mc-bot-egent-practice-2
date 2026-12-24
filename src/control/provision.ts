@@ -1426,7 +1426,22 @@ export class Provisioner {
       surveyYard(s, w, c);
     }
     const local = Number.isFinite(wait);
+    // Smelting is progress, but a short first batch cannot make armour.
+    // Re-enter exploration without waiting for another inactivity alarm.
+    const shortBatch =
+      s.experience?.method === "装備の製作" &&
+      (free.iron_ingot ?? 0) > 0 &&
+      (free.iron_ingot ?? 0) < 4 &&
+      !!free.stone_pickaxe &&
+      tool("sword").some((i) => free[i]) &&
+      needs.filter(({ items }) =>
+        items.some((i) => /_(chestplate|leggings|helmet|boots)$/u.test(i)),
+      ).length === 4;
     const exp = s.experience;
+    if (commit && shortBatch && exp && !exp.alarm) {
+      exp.alarm = "初回の鉄防具に必要な材料が不足";
+      exp.switched = now;
+    }
     const underground =
       !!distantBase &&
       (this.prospect.returningToBase ||
@@ -3404,7 +3419,7 @@ export class Provisioner {
       );
     for (const { item, n } of upgrades) {
       if (
-        finishingArmour &&
+        (finishingArmour || (shortBatch && total("iron_ingot") < 4)) &&
         (item === "iron_pickaxe" ||
           item === "shield" ||
           /_(axe|shovel|hoe)$/u.test(item))
