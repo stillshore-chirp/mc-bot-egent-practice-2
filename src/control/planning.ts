@@ -232,7 +232,7 @@ function waitingForMaterials(state: RoomState) {
     )
       continue;
     let current: Job | undefined = job;
-    while (current && !blocked.has(current.id)) {
+    while (!blocked.has(current.id)) {
       blocked.add(current.id);
       if (current.cycles || current.parent === undefined) break;
       current = jobs.get(current.parent);
