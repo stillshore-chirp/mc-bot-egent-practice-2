@@ -371,10 +371,13 @@ export function relayStep(
     (free.iron_pickaxe ?? 0) +
     (free.diamond_pickaxe ?? 0) +
     (free.netherite_pickaxe ?? 0);
+  // A torch top-up can require coal from the very tunnel that
+  // cannot be worked until the first usable pick is ready.
+  const needPick = usablePicks + metal < 2 && (free.stone_pickaxe ?? 0) < 3;
   const wanted =
-    kit.light < 20
+    kit.light < 20 && !(kit.light >= 8 && needPick && usablePicks + metal === 0)
       ? "torch"
-      : usablePicks + metal < 2 && (free.stone_pickaxe ?? 0) < 3
+      : needPick
         ? "stone_pickaxe"
         : undefined;
   if (wanted) {
