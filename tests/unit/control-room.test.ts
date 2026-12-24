@@ -6411,3 +6411,59 @@ it("uses an existing stop to process iron for missing armour before descending",
   stock.iron_ingot = 9;
   expect(next() ?? {}).not.toHaveProperty("furnace");
 });
+
+it("filters submerged repair drops once while keeping shore alternatives and the original observation", () => {
+  const { world, store, agent, blocks } = setup();
+  const site = { ...origin, y: origin.y - 6 };
+  const state = roomSchema.parse(store.readRoom());
+  state.landmarks = { home: origin };
+  state.repairs = [
+    {
+      position: { ...origin, x: -1 },
+      item: "glass",
+      dimension: "overworld",
+      evidence: "blast",
+      at: Date.now() - 25000,
+    },
+  ];
+  blocks.set(key({ ...origin, x: -1, y: origin.y - 1 }), "stone");
+  const loss = {
+    dimension: "overworld",
+    site,
+    at: Date.now() - 15000,
+    failed: true,
+  };
+  state.losses = [loss];
+  store.writeRoom(state);
+  blocks.set(key(site), "water");
+  const entities = [site, { ...site, x: 1 }, { ...origin, x: 3 }].map(
+    (p, id) => ({
+      id: id + 1,
+      distance: id === 2 ? 3 : 7,
+      position: { ...p, dimension: "overworld" },
+      droppedItem: { name: "glass", count: 1 },
+    }),
+  );
+  const v = {
+    ...view,
+    perception: { ...view.perception, nearbyDroppedItems: { entities } },
+  } as unknown as PlayerBodyObservation;
+  const room = new ControlRoom(store, world, agent);
+  expect(room.provision(v, () => false)?.op).toEqual({
+    kind: "collect_item",
+    entityId: 3,
+  });
+  expect(room.decisions[0]?.checks).toContainEqual(
+    expect.objectContaining({
+      area: "回収",
+      detail: "死亡地点の水没品を見送り",
+      count: 2,
+    }),
+  );
+  expect(v.perception.nearbyDroppedItems?.entities).toHaveLength(3);
+  loss.at -= 300000;
+  store.writeRoom(state);
+  expect(
+    new ControlRoom(store, world, agent).provision(v, () => false)?.op,
+  ).toEqual({ kind: "collect_item", entityId: 1 });
+});
