@@ -175,9 +175,9 @@ it.each(["near", "food", "broken", "full", "returning", "hidden"])(
 );
 
 it.each(["spent", "full"])(
-  "uses the relay before surface inspection with %s inventory",
+  "uses the relay instead of speculative surface inspection with %s inventory",
   (mode) => {
-    const { next, state, c, w, chest } = gallery(mode);
+    const { next, state, c, w } = gallery(mode);
     const e = state.experience;
     if (!e?.passage) throw Error("missing passage");
     e.descended = true;
@@ -215,7 +215,7 @@ it.each(["spent", "full"])(
     });
     if (mode === "full") {
       // Leaving 32 of the 45 blocks still needs the same slot.
-      expect(next()).toMatchObject({ storage: { position: chest } });
+      expect(next()).toMatchObject({ retrace: true, survey: entry });
       c.stock.cobblestone = 65;
       expect(next()).toMatchObject({
         survey: work,
@@ -223,7 +223,7 @@ it.each(["spent", "full"])(
         returning: false,
       });
       site.detour = e.depart;
-      expect(next()).toMatchObject({ storage: { position: chest } });
+      expect(next()).toMatchObject({ retrace: true, survey: entry });
       return;
     }
     expect(next()).toMatchObject({ retrace: true, survey: entry });
@@ -234,6 +234,51 @@ it.each(["spent", "full"])(
       returning: false,
     });
     site.cache = undefined;
-    expect(next()).toMatchObject({ storage: { position: chest } });
+    expect(next()).toMatchObject({ survey: work, returning: false });
+  },
+);
+
+it.each([0, 8])(
+  "only visits known surface food when relay stock is insufficient (%i loaves)",
+  (bread) => {
+    const { state, c, w, chest, next } = gallery("food");
+    const entry = state.experience?.passage?.origin;
+    if (!entry) throw Error();
+    const work = { ...entry, z: 1 };
+    const site = (state.relay = {
+      dimension: c.dimension,
+      entry,
+      work,
+      chest: { ...work, x: work.x + 1 },
+      crafting_table: { ...work, x: work.x - 1 },
+      placed: ["chest", "crafting_table"] as ("chest" | "crafting_table")[],
+      visits: 1,
+      cache: { at: Date.now(), stock: { bread } },
+    });
+    const block = w.block;
+    Object.assign(w, {
+      block: (p: Point) =>
+        p.y === work.y && p.z === 1 && p.x === site.chest.x
+          ? "chest"
+          : p.y === work.y && p.z === 1 && p.x === site.crafting_table.x
+            ? "crafting_table"
+            : block(p),
+    });
+    state.storageMemory = [
+      {
+        position: chest,
+        dimension: c.dimension,
+        at: Date.now(),
+        stock: { bread: 16 },
+        space: {},
+      },
+    ];
+    const plan = next();
+    if (!bread)
+      expect(plan).toMatchObject({
+        storage: { position: chest },
+        take: { item: "bread" },
+      });
+    else expect(plan).not.toMatchObject({ storage: { position: chest } });
   },
 );
