@@ -125,6 +125,67 @@ describe("DashboardHttpServer", () => {
     await Promise.all(servers.splice(0).map((server) => server.close()));
   });
 
+  it("drains a finishing response, bounds shutdown and releases the port for restart", async () => {
+    const deferred = () => {
+      let resolve!: (snapshot: DashboardSnapshot) => void;
+      const promise = new Promise<DashboardSnapshot>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const slow = deferred();
+    const fast = deferred();
+    let requests = 0;
+    const server = makeServer(() => {
+      requests++;
+      return requests === 1 ? slow.promise : fast.promise;
+    });
+    servers.push(server);
+    await server.start();
+    const port = boundPort(server);
+    const get = () =>
+      rawRequest(port, "/api/snapshot", "GET", {
+        Authorization: "Bearer " + secret,
+        Connection: "close",
+      });
+    const pending = get().then(
+      (r) => r.status,
+      () => "closed",
+    );
+    await vi.waitFor(() => expect(requests).toBe(1));
+    const completing = get().then(
+      (r) => r.status,
+      () => "closed",
+    );
+    await vi.waitFor(() => expect(requests).toBe(2));
+    let closed = false;
+    const stopped = server.close().then(() => {
+      closed = true;
+    });
+    fast.resolve(fixture());
+    try {
+      expect(await completing).toBe(200);
+      await vi.waitFor(() => expect(closed).toBe(true), {
+        timeout: 3500,
+        interval: 100,
+      });
+      expect(await pending).toBe("closed");
+    } finally {
+      slow.resolve(fixture());
+      await stopped;
+    }
+    const replacement = new DashboardHttpServer({
+      host: "127.0.0.1",
+      port,
+      authToken: secret,
+      getSnapshot: () => fixture(),
+    });
+    servers.push(replacement);
+    await replacement.start();
+    expect((await get()).status).toBe(200);
+    await replacement.close();
+  });
+
   it("serves a nonce-protected shell and protects all snapshot data with bearer auth", async () => {
     const publicSnapshot = fixture();
     const getSnapshot = vi.fn(
