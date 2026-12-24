@@ -1179,6 +1179,42 @@ export function visibleTop(bot: Bot, position: Vec3, x = 0.5, z = 0.5) {
   return raycastHitPosition(hit)?.equals(position) === true;
 }
 
+const oreFaces = [
+  new Vec3(0, 1, 0),
+  new Vec3(1, 0, 0),
+  new Vec3(-1, 0, 0),
+  new Vec3(0, 0, 1),
+  new Vec3(0, 0, -1),
+  new Vec3(0, -1, 0),
+];
+
+export function oreAim(position: Vec3, face?: Vec3) {
+  const centre = position.offset(0.5, 0.5, 0.5);
+  return face ? centre.plus(face.scaled(0.499)) : centre;
+}
+
+// A flush vein is often visible at a grazing angle only. Never accept
+// an adjacent air cell as proof: the first hit must be the ore itself.
+export function visibleIronFace(
+  bot: Bot,
+  block: { name: string; position: Vec3 },
+) {
+  if (block.name !== "iron_ore" && block.name !== "deepslate_iron_ore") return;
+  const p = block.position;
+  const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
+  const delta = eye.minus(oreAim(p));
+  for (const face of oreFaces) {
+    if (delta.dot(face) <= 0.5) continue;
+    const adjacent = bot.blockAt(p.plus(face), false);
+    if (!adjacent || !/^(air|cave_air|void_air)$/u.test(adjacent.name))
+      continue;
+    const ray = oreAim(p, face).minus(eye);
+    const length = ray.norm();
+    const hit = bot.world.raycast(eye, ray.scaled(1 / length), length + 0.01);
+    if (raycastHitPosition(hit)?.equals(p)) return face;
+  }
+}
+
 function crosshairBlockPosition(bot: Bot, origin: Vec3): Vec3 | null {
   const { yaw, pitch } = bot.entity;
   if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return null;
@@ -1323,7 +1359,7 @@ function visibleBlockCandidates(
       (isPriority
         ? block.boundingBox !== "block" ||
           ["air", "cave_air", "void_air"].includes(block.name)
-        : !bot.canSeeBlock(block))
+        : !bot.canSeeBlock(block) && !visibleIronFace(bot, block))
     )
       continue;
     const signText = block.name.endsWith("sign")

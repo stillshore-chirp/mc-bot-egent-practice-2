@@ -30,7 +30,8 @@ import {
 } from "./player-body-schema.js";
 import {
   entityEyeHeight,
-  visibleTop,
+  visibleIronFace,
+  oreAim,
   raycastHitPosition,
   observePlayerBody,
   travelThreat,
@@ -2567,11 +2568,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         const target = requireReachableBlock(bot, operation.position, false);
         await waitForAction(
           bot.lookAt(
-            target.position.offset(
-              0.5,
-              exposedIronTop(bot, target) ? 0.999 : 0.5,
-              0.5,
-            ),
+            oreAim(target.position, visibleIronFace(bot, target)),
             true,
           ),
           controller.signal,
@@ -3864,8 +3861,8 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw new Error("Return passage changed before digging");
         }
         throwIfAborted(signal);
-        if (exposedIronTop(bot, block))
-          await bot.dig(block, true, new Vec3(0, 1, 0));
+        const face = visibleIronFace(bot, block);
+        if (face) await bot.dig(block, true, face);
         else await bot.dig(block);
         return;
       }
@@ -5177,13 +5174,6 @@ function chooseFood(bot: Bot, requested?: string): Item {
   return food;
 }
 
-function exposedIronTop(bot: Bot, block: Block) {
-  if (block.name !== "iron_ore" && block.name !== "deepslate_iron_ore")
-    return false;
-  const above = bot.blockAt(block.position.offset(0, 1, 0), false);
-  return !!above && isAirBlock(above.name) && visibleTop(bot, block.position);
-}
-
 function requireReachableBlock(
   bot: Bot,
   rawPosition: { readonly x: number; readonly y: number; readonly z: number },
@@ -5200,7 +5190,7 @@ function requireReachableBlock(
   if (!checkVisibility) return block;
   if (
     !bot.canSeeBlock(block) &&
-    !(checkVisibility === "dig" && exposedIronTop(bot, block))
+    !(checkVisibility === "dig" && visibleIronFace(bot, block))
   )
     throw new Error("Target block is occluded");
   const visible = observePlayerBody(bot, undefined).perception.blocks.some(
