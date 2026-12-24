@@ -28,8 +28,23 @@ export function supportsPlayer(w: World, c: Context, s: RoomState, p: Point) {
     )
       return true;
   }
-  // Outside the return lane, keep a firm landing under any shallow cut.
-  return q.y - p.y > 1 || !rock.test(w.block(offset(p, 0, -1)) ?? "");
+  // A vein below a ledge is not supporting the player when there
+  // is an open approach beside it. Recheck the adjacent landing at dig time.
+  if (!rock.test(w.block(offset(p, 0, -1)) ?? "")) return true;
+  if (q.y - p.y <= 1) return false;
+  return ![
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ].some(([dx, dz]) => {
+    const side = offset(p, dx, 0, dz);
+    return (
+      air.test(w.block(side) ?? "") &&
+      air.test(w.block(offset(side)) ?? "") &&
+      rock.test(w.block(offset(side, 0, -1)) ?? "")
+    );
+  });
 }
 
 // Climb out of a witnessed one-cell shaft using one lateral notch, never
