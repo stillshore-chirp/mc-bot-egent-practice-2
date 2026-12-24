@@ -2213,7 +2213,7 @@ export class Provisioner {
       // only this inspection, never a withdrawal, deposit or return.
       if (
         range(c.position, scan.storage.position) > 16 &&
-        this.prospect.advancingBranch &&
+        this.prospect.undergroundWork &&
         canProbe &&
         !s.smelting &&
         needs.some(({ items }) =>
@@ -2222,7 +2222,13 @@ export class Provisioner {
       ) {
         continuation = planProbe();
       }
-      if (!continuation?.branch) return choose(scan, "不足品の在庫確認");
+      // A marked descent is still in progress before its first cut.
+      // After landing, only an actionable face can defer the inspection.
+      if (
+        !continuation?.branch &&
+        !(continuation?.pick && this.prospect.onDescent)
+      )
+        return choose(scan, "不足品の在庫確認");
       checks.add("収納", "坑道作業を継続・遠い収納の点検は帰宅後");
     }
     if (expanding) {

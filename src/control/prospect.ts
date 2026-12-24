@@ -653,10 +653,14 @@ export class Prospect {
   get returningToBase() {
     return this.homebound;
   }
-  get advancingBranch() {
-    // A gallery landing ends the survey, not work on the branch.
-    // recordResult clears the branch when an actual return leg starts.
-    return !!this.branch;
+  get onDescent() {
+    return (
+      !!this.wallStop &&
+      !this.branch &&
+      !this.homebound &&
+      !this.misses &&
+      !!this.attempts.at(-1)?.stairSteps
+    );
   }
   get undergroundWork() {
     return !!this.wallStop || !!this.branch;

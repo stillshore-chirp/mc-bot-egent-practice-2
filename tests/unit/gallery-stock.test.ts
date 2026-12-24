@@ -71,15 +71,21 @@ function gallery(mode = "working") {
   };
   const step = trip.plan(w, c, home, () => false, [], undefined, true, e);
   if (!step) throw Error("no landing");
-  trip.recordResult(
-    mode === "gallery" ? { ...step, gallery: true } : step,
-    true,
-  );
-  const origin = step.survey;
-  const branch = { origin, dx: 0, dz: 1 };
-  trip.rememberBranch(branch, true);
-  e.passage = { ...branch, walked: true, walkedTo: 2, at: Date.now() };
-  c.position = { ...origin, z: 2 };
+  if (mode === "descent") {
+    chest = { ...chest, z: -22 };
+    c.position = { x: 5, y: 65, z: 0 };
+    trip.recordResult({ ...step, survey: c.position, stairSteps: 5 }, true);
+  } else {
+    trip.recordResult(
+      mode === "gallery" ? { ...step, gallery: true } : step,
+      true,
+    );
+    const origin = step.survey;
+    const branch = { origin, dx: 0, dz: 1 };
+    trip.rememberBranch(branch, true);
+    e.passage = { ...branch, walked: true, walkedTo: 2, at: Date.now() };
+    c.position = { ...origin, z: 2 };
+  }
   if (mode === "near") chest = { ...c.position, x: c.position.x + 2 };
   if (mode === "returning")
     trip.recordResult({ ...step, returning: true, via: true }, true);
@@ -98,8 +104,8 @@ function gallery(mode = "working") {
   };
 }
 
-it.each(["working", "gallery"])(
-  "keeps working from a %s landing through stock expiry and reads the same chest on return",
+it.each(["working", "gallery", "descent"])(
+  "keeps working from a %s landing through stock expiry",
   (mode) => {
     vi.useFakeTimers();
     try {
@@ -118,6 +124,13 @@ it.each(["working", "gallery"])(
       expect(stores.inspect(c)).toBeUndefined();
       vi.advanceTimersByTime(120001);
       expect(stores.inspect(c)?.op?.kind).toBe("move_to");
+      if (mode === "descent") {
+        expect(next()).toMatchObject({
+          op: { kind: "move_to" },
+          survey: { x: 17, y: 53 },
+        });
+        return;
+      }
       expect(next()?.op?.kind).toBe("dig");
       expect(
         provision.decisions[0]?.checks.some((r) =>
