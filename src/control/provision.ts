@@ -437,6 +437,45 @@ export class Provisioner {
           this.missedPickups.delete(id);
       }
     }
+    // Finishing equipment must not end an active stockpile trip. Rebuild
+    // a missing departure only at a witnessed mine level, never at spawn.
+    const mine = s.experience;
+    const front = residence(s, w, c);
+    const home = surfaceBase(s);
+    const level = home && Math.max(16, home.y - 54);
+    let remainingIron = 0;
+    if (
+      front &&
+      level !== undefined &&
+      c.position.y <= front.work.y + 3 &&
+      mine.galleries?.some((g) => Math.abs(g.y - level) <= 6)
+    ) {
+      const below =
+        c.position.y <= front.work.y - 8 && Math.abs(c.position.y - level) <= 6;
+      if (mine.depart || below) {
+        const stock = availableStock(s, c, w);
+        remainingIron = Math.max(
+          0,
+          128 -
+            (stock.raw_iron ?? 0) -
+            (stock.iron_ingot ?? 0) -
+            (stock.iron_ore ?? 0) -
+            (stock.deepslate_iron_ore ?? 0),
+        );
+        if (
+          remainingIron &&
+          !mine.depart &&
+          below &&
+          stage === "selection" &&
+          s.mode === "auto" &&
+          c.health > 0
+        ) {
+          mine.depart = now;
+          mine.checked = mine.probes;
+          mine.descended = true;
+        }
+      }
+    }
     const evaluate = (): Action | undefined =>
       this.evaluate(
         s,
@@ -448,6 +487,7 @@ export class Provisioner {
         checks,
         now,
         stage === "selection",
+        remainingIron,
       );
     // Count checks, not enemies. A different candidate may be rejected
     // after a covered approach was accepted. Match the exact survey point.
@@ -501,7 +541,8 @@ export class Provisioner {
             checks.rows.find((r) => r.blocked)?.detail ??
             "保留"),
       guard ? "安全・休息・工程待ち" : "",
-      shortages(c, v).some((n) => n.items.some((i) => i.startsWith("iron_"))),
+      remainingIron > 0 ||
+        shortages(c, v).some((n) => n.items.some((i) => i.startsWith("iron_"))),
     );
     if (alarm && !checks.rows.some((r) => r.area === "安全" && r.blocked))
       checks.add("進捗", alarm);
@@ -660,6 +701,7 @@ export class Provisioner {
     checks: DecisionChecks,
     now: number,
     commit: boolean,
+    remainingIron: number,
   ): Action | undefined {
     const pause = (reason: string, delay = 5000) => {
       const needs: string[] = [];
@@ -1544,27 +1586,6 @@ export class Provisioner {
         items.some((i) => /_(chestplate|leggings|helmet|boots)$/u.test(i)),
       ).length > 0;
     const exp = s.experience;
-    // An established mine also serves a stockpile after armour is complete.
-    // Count carried metal once, including raw material, not remote estimates.
-    const mineStock =
-      !!front &&
-      exp?.dimension === c.dimension &&
-      !!exp.depart &&
-      !!distantBase &&
-      !!exp.galleries?.some(
-        (g) => Math.abs(g.y - Math.max(16, distantBase.y - 54)) <= 6,
-      ) &&
-      c.position.y <= front.work.y + 3;
-    const remainingIron = mineStock
-      ? Math.max(
-          0,
-          2 * 64 -
-            (free.raw_iron ?? 0) -
-            (free.iron_ingot ?? 0) -
-            (free.iron_ore ?? 0) -
-            (free.deepslate_iron_ore ?? 0),
-        )
-      : 0;
     if (commit && shortBatch && exp && !exp.alarm) {
       exp.alarm = "次の鉄防具に必要な材料が不足";
       exp.switched = now;

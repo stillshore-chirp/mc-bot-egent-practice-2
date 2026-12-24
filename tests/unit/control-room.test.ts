@@ -6094,6 +6094,20 @@ it("continues gathering at an established iron mine after the last equipment upg
   expect(
     new ControlRoom(store, w, agent).provision(equipped, () => false),
   ).toMatchObject({ survey: end });
+  expect(roomSchema.parse(store.readRoom()).experience?.depart).toBe(1);
+  const stranded = roomSchema.parse(state);
+  if (!stranded.experience) throw Error();
+  delete stranded.experience.depart;
+  store.writeRoom(stranded);
+  const underground = new ControlRoom(
+    store,
+    { ...w, context: () => ({ ...w.context(), position: end }) },
+    agent,
+  );
+  underground.provision(equipped, () => false);
+  expect(roomSchema.parse(store.readRoom()).experience?.depart).toBeGreaterThan(
+    1,
+  );
   const choose = () => {
     store.writeRoom(state);
     return new ControlRoom(store, w, agent).provision(equipped, () => false);
