@@ -307,8 +307,11 @@ export function record(
     e.progress = now;
     e.alarm = "";
     e.misses = 0;
-    e.emptyTrips = 0;
-    delete e.dryPassages;
+    // Processing carried ore advances equipment, not the yield of a mine.
+    if (result === "鉄を取得" || balance) {
+      e.emptyTrips = 0;
+      delete e.dryPassages;
+    }
     delete e.surfacePending;
     e.loop = [];
     e.probes = 0;
