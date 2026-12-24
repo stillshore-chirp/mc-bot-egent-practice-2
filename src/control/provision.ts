@@ -408,6 +408,7 @@ export class Provisioner {
   // Evidence only. Keep a miss past the retry deadline while the drop
   // remains in view, without persisting an entity ID or extending the ban.
   private missedPickups = new Set<number>();
+  private readonly craftCounts = new WeakMap<Action, number>();
   private previous = "";
   private repeats = 0;
   private repeatUntil = 0;
@@ -510,6 +511,8 @@ export class Provisioner {
     if (alarm && !checks.rows.some((r) => r.area === "安全" && r.blocked))
       checks.add("進捗", alarm);
     if (stage === "selection" && result) {
+      if (result.op?.kind === "craft")
+        this.craftCounts.set(result, c.stock[result.op.item] ?? 0);
       const nowWaiting =
         this.prospect.localWork(now, c.dimension) ||
         !!s.smelting ||
@@ -4703,6 +4706,7 @@ export class Provisioner {
     stores: Stores,
     execute: Execute,
     current: () => boolean,
+    settledCraftMiss = () => false,
   ) {
     if (
       !current() ||
@@ -4727,6 +4731,13 @@ export class Provisioner {
     if (a.visitField) this.fieldCheck = Date.now() + 180000;
     const op = a.op;
     const before = w.context();
+    // A delayed inventory update can invalidate the selected recipe.
+    if (
+      op.kind === "craft" &&
+      this.craftCounts.has(a) &&
+      this.craftCounts.get(a) !== (before.stock[op.item] ?? 0)
+    )
+      return;
     if ("road" in a)
       return this.roads.run(
         a,
@@ -5456,6 +5467,29 @@ export class Provisioner {
           until: Date.now() + 60000,
         });
       if (op.kind === "collect_item") this.missedPickups.add(op.entityId);
+      // Replan once at the table after giving late inventory packets time
+      // to arrive. Never replay a command or assume it produced an item.
+      if (op.kind === "craft" && !this.repeats && settledCraftMiss()) {
+        const live = w.context();
+        const recipe = w.recipe(op.item, live.stock);
+        if (
+          live.dimension === before.dimension &&
+          key(cell(live.position)) === key(cell(before.position)) &&
+          recipe?.table &&
+          !recipe.missing &&
+          [op.item, ...Object.keys(recipe.input)].every(
+            (k) => (before.stock[k] ?? 0) === (live.stock[k] ?? 0),
+          ) &&
+          !supportTable(
+            live,
+            w,
+            s.zones.filter((z) => z.dimension === live.dimension),
+          )
+        ) {
+          this.after = Date.now() + 2000;
+          return false;
+        }
+      }
       const until =
         op.kind === "move_to" && this.repeats >= 3
           ? this.repeatUntil
