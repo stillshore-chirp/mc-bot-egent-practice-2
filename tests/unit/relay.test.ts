@@ -546,6 +546,16 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
   c.stock.raw_iron = 2;
   expect(miningShelter(s, c)).toBe(site);
   const trip = new Prospect();
+  trip.recordResult(
+    {
+      phase: "arrival",
+      survey: site.work,
+      gallery: true,
+      relayEntry: site.entry,
+      returning: false,
+    },
+    true,
+  );
   trip.resumeWorkshop(c, surface, site.entry);
   expect(trip.branchStep(w, c, () => false, e)).toMatchObject({ kind: "walk" });
 });

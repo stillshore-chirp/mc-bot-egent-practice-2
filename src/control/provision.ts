@@ -1554,12 +1554,7 @@ export class Provisioner {
         delete liveStation.furnace;
     }
     if (liveStation && atWork && !s.smelting && !s.replant) {
-      if (
-        foundFurnace &&
-        distantBase &&
-        exp?.depart &&
-        !this.prospect.returningToBase
-      )
+      if (foundFurnace && distantBase && !this.prospect.returningToBase)
         this.prospect.resumeWorkshop(c, distantBase, liveStation.entry);
       const install = () =>
         fitFurnace(
@@ -2381,7 +2376,15 @@ export class Provisioner {
     if (
       fieldTrip &&
       carried &&
-      fuel &&
+      (fuel ||
+        (!atWork &&
+          [free, liveStation.cache?.stock ?? {}].some((items) =>
+            Object.keys(items).some(
+              (k) =>
+                items[k] &&
+                /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
+            ),
+          ))) &&
       foundFurnace &&
       !v.perception.nearbyDroppedItems?.entities.some(
         (d) => rawTypes.includes(d.droppedItem?.name ?? "") && d.distance <= 4,
@@ -2394,26 +2397,30 @@ export class Provisioner {
             range(p, c.position) <= 4,
         )
     ) {
-      const plank = fuel.endsWith("_planks");
-      const count = Math.min(
-        free[carried] ?? 0,
-        plank ? Math.floor((free[fuel] ?? 0) * 1.5) : 8,
-        8,
-      );
-      const action = atWork
-        ? heat(c, foundFurnace, {
-            ore: carried,
-            count,
-            fuel,
-            units: plank ? Math.ceil(count / 1.5) : 1,
-          })
-        : {
-            ...move(liveStation.work, "前線の炉へ原料を運ぶ", 0.45),
-            survey: liveStation.work,
-            gallery: true as const,
-            relayEntry: liveStation.entry,
-            returning: false,
-          };
+      const localHeat = (kind: string, furnace: Point, ore: string) => {
+        const plank = kind.endsWith("_planks");
+        const count = Math.min(
+          free[ore] ?? 0,
+          plank ? Math.floor((free[kind] ?? 0) * 1.5) : 8,
+          8,
+        );
+        return heat(c, furnace, {
+          ore,
+          count,
+          fuel: kind,
+          units: plank ? Math.ceil(count / 1.5) : 1,
+        });
+      };
+      const action =
+        atWork && fuel
+          ? localHeat(fuel, foundFurnace, carried)
+          : {
+              ...move(liveStation.work, "前線の炉へ原料を運ぶ", 0.45),
+              survey: liveStation.work,
+              gallery: true as const,
+              relayEntry: liveStation.entry,
+              returning: false,
+            };
       if (eligible(action)) return choose(action, "地下中継拠点", "現地製錬");
     }
     if (fieldTrip && foundFurnace && carried && !fuel && atWork) {
@@ -2428,7 +2435,8 @@ export class Provisioner {
       }
       const stored = liveStation.cache?.stock ?? {};
       const item = Object.keys(stored).find(
-        (k) => stored[k] && /^(coal|charcoal|[a-z_]+_planks)$/u.test(k),
+        (k) =>
+          stored[k] && /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
       );
       if (item) {
         const task: Action = {
@@ -2491,7 +2499,10 @@ export class Provisioner {
       tool("pickaxe").reduce((sum, k) => sum + (free[k] ?? 0), 0);
     if (
       liveStation &&
-      !foundFurnace &&
+      (!foundFurnace ||
+        (!this.prospect.undergroundWork &&
+          !this.prospect.localWork(now, c.dimension) &&
+          !carried)) &&
       !atWork &&
       !this.prospect.returningToBase &&
       !s.smelting &&
@@ -2503,19 +2514,30 @@ export class Provisioner {
       (free.torch ?? 0) > 4 &&
       pickCount &&
       c.food >= 12 &&
-      (free.furnace ||
+      (foundFurnace ||
+        free.furnace ||
         (free.cobblestone ?? 0) + (liveStation.cache?.stock.cobblestone ?? 0) >=
           8)
     ) {
       const setup = {
-        ...move(liveStation.work, "前線の製錬設備を整えに向かう", 0.45),
+        ...move(
+          liveStation.work,
+          foundFurnace
+            ? "前線の作業場から採掘を再開"
+            : "前線の製錬設備を整えに向かう",
+          0.45,
+        ),
         survey: liveStation.work,
         returning: false,
         gallery: true as const,
         relayEntry: liveStation.entry,
       };
       if (eligible(setup))
-        return choose(setup, "地下中継拠点", "製錬設備を整備");
+        return choose(
+          setup,
+          "地下中継拠点",
+          foundFurnace ? "前線から採掘を再開" : "製錬設備を整備",
+        );
     }
     const stay = shelter?.stay;
     const path = exp?.passage;

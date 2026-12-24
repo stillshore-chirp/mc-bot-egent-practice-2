@@ -660,6 +660,8 @@ export class Prospect {
   private galleryStop = false;
   private relayEntry: Point | undefined;
   resumeWorkshop(c: Context, home: Point, entry: Point) {
+    this.dimension = c.dimension;
+    this.home = home;
     if (
       this.branch ||
       (this.relayEntry &&
@@ -667,8 +669,6 @@ export class Prospect {
         distance(this.wallStop, cell(c.position)) === 0)
     )
       return;
-    this.dimension = c.dimension;
-    this.home = home;
     this.recordResult(
       {
         phase: "前線から再開",
