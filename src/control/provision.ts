@@ -3557,6 +3557,8 @@ export class Provisioner {
         if (
           target &&
           target.distance <= 2.4 &&
+          target.position.y >= Math.floor(c.position.y) &&
+          galleryFloor(w.block(offset(cell(target.position), 0, -1)) ?? "") &&
           target.position.y <= c.position.y + 1.1 &&
           eligible(pickUp)
         )

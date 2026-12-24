@@ -211,6 +211,10 @@ export function segment(
     if (exp.alarm && exp.probes >= 64 && q.y > 16 && air.test(block(foot))) {
       if (
         natural.test(floor) &&
+        // Unknown or unsupported ground can veto lowering this tread.
+        // Never use the identity of buried ore to pick a direction.
+        !reject(shift(lower, 0, -1, 0)) &&
+        galleryFloor(block(shift(lower, 0, -1, 0))) &&
         freshCut(foot) &&
         w.visibleFloor?.(foot, true) &&
         !startsStair(w, lower) &&

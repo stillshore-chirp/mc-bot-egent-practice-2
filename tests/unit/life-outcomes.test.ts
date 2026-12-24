@@ -1850,6 +1850,19 @@ it("changes height on fresh dry cuts and climbs the recorded steps after reload"
       if (cut?.kind !== "dig") throw Error("missing cut");
       if (j === 2) {
         expect(cut.p.y).toBe(c.position.y - 1);
+        const support = { ...cut.p, y: cut.p.y - 1 };
+        for (const gap of ["water", "air", "lava", undefined]) {
+          const broken = {
+            ...w,
+            block: (p: typeof origin) =>
+              address("floor", p) === address("floor", support)
+                ? gap
+                : w.block(p),
+          };
+          expect(segment(broken, c, cut.branch, () => false, e)?.kind).toBe(
+            "walk",
+          );
+        }
         e.probes = 0;
         expect(next()?.kind).toBe("walk");
         e.probes = 80;
