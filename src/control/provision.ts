@@ -82,6 +82,7 @@ import {
   Prospect,
   surfaceRoutes,
   shelterLeg,
+  ironLandings,
   type Walk,
 } from "./prospect.js";
 import {
@@ -3906,6 +3907,27 @@ export class Provisioner {
       // an actual marked stop. One cut only needs one remaining use.
       if (!ore && canProbe) {
         const { pick, readyPick, probe, branch } = continuation ?? planProbe();
+        if (
+          atWork &&
+          front &&
+          exp &&
+          distantBase &&
+          probe &&
+          !path?.refill?.length
+        ) {
+          for (const p of ironLandings(c, distantBase, exp, now)) {
+            if (restricted(p) || protectedWall(s, c.dimension, p)) continue;
+            const resume: Walk = {
+              ...move(p, "前線から既知の採鉄高度へ復帰", 0.45),
+              survey: p,
+              returning: false,
+              gallery: true,
+              alternativeLanding: true,
+              resumeFace: true,
+            };
+            if (eligible(resume)) return iron(resume, "歩行済みの坑道を再開");
+          }
+        }
         if (branch && probe) {
           const step: Action =
             branch.kind === "inspect"

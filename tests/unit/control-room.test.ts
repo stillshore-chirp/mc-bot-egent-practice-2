@@ -5943,3 +5943,44 @@ it.each([
     });
   },
 );
+
+it("resumes the known iron level after unloading and checks the face on arrival", async () => {
+  const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+  const e = state.experience;
+  if (!e) throw Error();
+  stock.raw_iron = 4;
+  // Keep the workshop below the surface, with the lower tunnel in range.
+  state.landmarks = { home: { ...origin, y: 78, x: 40 } };
+  const end = { x: 7, y: 24, z: 1 };
+  e.galleries = [
+    { y: 55, line: 1, alongX: true, low: 1, high: 4 },
+    { y: 24, line: 1, alongX: true, low: 7, high: 12 },
+  ];
+  store.writeRoom(state);
+  let position = origin;
+  const room = new ControlRoom(
+    store,
+    { ...w, context: () => ({ ...w.context(), position }) },
+    agent,
+  );
+  const held = {
+    ...v,
+    self: { ...v.self, equipment: { hand: v.self.inventory[0] } },
+  } as PlayerBodyObservation;
+  const plan = () => room.provision(held, () => false);
+  const step = plan();
+  expect(step).toMatchObject({ survey: end, returning: false });
+  if (!step) throw Error();
+  const wall = { ...end, x: 6, y: 25 };
+  blocks.set(key(wall), "stone");
+  blocks.set(key({ ...end, y: 23 }), "stone");
+  await room.supply(
+    step,
+    async () => {
+      position = end;
+      return held;
+    },
+    () => true,
+  );
+  expect(plan()?.op).toEqual({ kind: "dig", position: wall });
+});
