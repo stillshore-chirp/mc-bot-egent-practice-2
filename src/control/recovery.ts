@@ -152,7 +152,7 @@ export function recovery(
   const loss = s.losses[0];
   if (
     !loss ||
-    loss.failed ||
+    (loss.failed && distance(c.position, loss.site) > 32) ||
     loss.dimension !== c.dimension ||
     !loss.carried?.includes("raw_iron") ||
     c.stock.raw_iron ||

@@ -5253,7 +5253,13 @@ export class Provisioner {
       s.replant = s.seedPlot;
       delete s.seedPlot;
     }
-    if ("loss" in a && !ok) a.loss.failed = true;
+    if ("loss" in a && !ok) {
+      const closer =
+        op.kind === "move_to" &&
+        range(w.context().position, a.loss.site) + 2 <
+          range(before.position, a.loss.site);
+      a.loss.failed = !closer;
+    }
     if ("bed" in a) {
       if (op.kind === "move_to" && !a.exitStep && !ok) {
         this.blockedExit = {
