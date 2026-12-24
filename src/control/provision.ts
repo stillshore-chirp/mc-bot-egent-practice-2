@@ -83,6 +83,7 @@ import {
   surfaceRoutes,
   shelterLeg,
   ironLandings,
+  nearbyWorkface,
   type Walk,
 } from "./prospect.js";
 import {
@@ -2537,11 +2538,26 @@ export class Provisioner {
     const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     // Continue an active face even when a stack fills. A quantity makes
     // processing possible, never mandatory.
+    const onLevel =
+      front &&
+      distantBase &&
+      exp?.depart &&
+      exp.dimension === c.dimension &&
+      c.position.y <= front.work.y - 8 &&
+      Math.abs(c.position.y - 16) <= 6 &&
+      !v.self.inWater &&
+      (free.torch ?? 0) > 4 &&
+      c.food >= 12 &&
+      !s.smelting &&
+      !s.replant &&
+      !tight;
+    if (commit && onLevel && !this.prospect.undergroundWork)
+      this.prospect.resumeLevel(c, distantBase);
     const gathering =
       !atWork &&
       !tight &&
-      !this.prospect.returningToBase &&
-      this.prospect.undergroundWork &&
+      (!!onLevel ||
+        (!this.prospect.returningToBase && this.prospect.undergroundWork)) &&
       (free.torch ?? 0) > 4 &&
       c.food >= 10 &&
       [...v.self.inventory, v.self.equipment.hand].some(
@@ -2698,7 +2714,8 @@ export class Provisioner {
       liveStation &&
       (!foundFurnace ||
         (tight && cargo(liveStation, c)) ||
-        (!this.prospect.undergroundWork &&
+        (!onLevel &&
+          !this.prospect.undergroundWork &&
           !this.prospect.localWork(now, c.dimension) &&
           !carried)) &&
       !atWork &&
@@ -4051,6 +4068,27 @@ export class Provisioner {
               return iron(step, "既設階段の別の岩面を確認");
             checks.add("掘進", "水平坑道の岩面と足場を調査");
             return iron(step, "水平に試掘");
+          }
+        }
+        if (onLevel && probe) {
+          const p = nearbyWorkface(
+            w,
+            c,
+            exp,
+            (q) => restricted(q) || protectedWall(s, c.dimension, q),
+            now,
+          );
+          if (p) {
+            const reposition: Walk = {
+              ...move(p, "同じ採鉄高度の岩面へ移る", 0.45),
+              survey: p,
+              returning: false,
+              gallery: true,
+              resumeFace: true,
+              restartFrom: distantBase,
+            };
+            if (eligible(reposition))
+              return iron(reposition, "現在の坑道で掘進を継続");
           }
         }
         const home = surfaceBase(s);

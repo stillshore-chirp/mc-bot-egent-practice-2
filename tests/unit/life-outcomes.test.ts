@@ -5,6 +5,7 @@ import {
   Prospect,
   climbBack,
   ironLandings,
+  nearbyWorkface,
   closerLeg,
   rememberedEntry,
 } from "../../src/control/prospect.js";
@@ -2108,4 +2109,25 @@ it("ranks only walked iron landings and skips failed or unproductive visits", ()
   expect(ironLandings(c, home, e, 30)).toEqual([far]);
   record(e, "visit", address("gallery", far), "move_to", b, b, true, 30, 40);
   expect(ironLandings(c, home, e, 50)).toEqual([]);
+});
+
+it("finds another visible dry wall on the same level after leaving the axis", () => {
+  const e = initial("overworld", 1);
+  const c = {
+    dimension: e.dimension,
+    position: { x: 0, y: 16, z: 0 },
+  } as Context;
+  const w = {
+    block: (p: { x: number; y: number; z: number }) =>
+      p.y === 15 ? "stone" : p.x === 1 && p.z === 1 ? "andesite" : "air",
+    visibleFloor: () => true,
+  } as unknown as World;
+  const p = nearbyWorkface(w, c, e, () => false, 20);
+  expect(p?.y).toBe(16);
+  expect(
+    nearbyWorkface({ ...w, visibleFloor: () => false }, c, e, () => false, 20),
+  ).toBeUndefined();
+  expect(
+    nearbyWorkface(w, c, e, (q) => q.x === 1 && q.z === 1, 20),
+  ).toBeUndefined();
 });
