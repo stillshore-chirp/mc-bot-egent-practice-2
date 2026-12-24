@@ -56,7 +56,7 @@ import {
   type GardenWork,
 } from "./garden.js";
 import { drySandEdge, sandEdges, soilBanks, supportedLip } from "./yard.js";
-import { canStore, storageSite } from "./storehouse.js";
+import { canStore, storageFront, storageSite } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
   canLight,
@@ -1775,7 +1775,15 @@ export class Provisioner {
             extension: anchor,
           };
           const d = range(c.position, offset(p, 0.5, 0, 0.5));
-          const step = d > 3.4 ? move(p, "収納の増設先へ移動", 2.3) : place;
+          // A radius around the target also includes the far side of its wall.
+          const front = storageFront(s, w, c, p);
+          const approach =
+            front &&
+            (d > 3.4 || w.visibleFloor?.(p, true) === false) &&
+            range(c.position, offset(front, 0.5, 0, 0.5)) > 0.45;
+          const step = approach
+            ? move(front, "収納の増設先へ移動", 0.45)
+            : place;
           if (d >= 1 && eligible(place) && eligible(step))
             return choose(step, "拠点の収納を増設");
         } else if (p && !s.locks.includes("craft")) extend = p;

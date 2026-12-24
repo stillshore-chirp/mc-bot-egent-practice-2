@@ -316,3 +316,25 @@ it("tries another wall while the failed chest position is cooling down", async (
     clock.mockRestore();
   }
 });
+
+it("walks to the open aisle when the supporting face is hidden at close range", () => {
+  const { s, w, c, planner, stores } = fixture();
+  const world = { ...w, visibleFloor: () => false };
+  const action = planner.next(s, world, c, view, stores, () => false);
+  expect(action?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 1.5, y: 70, z: 0.5 },
+    range: 0.45,
+  });
+  c.position = { x: 1.5, y: 70, z: 0.5 };
+  expect(
+    planner.next(
+      s,
+      { ...world, visibleFloor: () => true },
+      c,
+      view,
+      stores,
+      () => false,
+    )?.op,
+  ).toMatchObject({ kind: "place", item: "chest", position: p });
+});

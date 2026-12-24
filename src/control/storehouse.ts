@@ -15,6 +15,9 @@ const sides = [
 ] as const;
 
 export function canStore(s: RoomState, w: World, c: Context, p: Point) {
+  return !!storageFront(s, w, c, p);
+}
+export function storageFront(s: RoomState, w: World, c: Context, p: Point) {
   const home = s.landmarks?.home ?? s.landmarks?.bed;
   const free = (q: Point) =>
     w.block(q) === "air" &&
@@ -54,7 +57,7 @@ export function canStore(s: RoomState, w: World, c: Context, p: Point) {
       )
         return false;
     }
-  return sides.some(([x, z]) => {
+  const aisle = sides.find(([x, z]) => {
     const back = offset(p, -x, 0, -z);
     const front = offset(p, x, 0, z);
     return (
@@ -66,6 +69,7 @@ export function canStore(s: RoomState, w: World, c: Context, p: Point) {
       free(offset(front, x, 0, z))
     );
   });
+  return aisle && offset(p, aisle[0], 0, aisle[1]);
 }
 export function storageSite(
   s: RoomState,
