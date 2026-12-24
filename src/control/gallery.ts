@@ -3,7 +3,8 @@ import type { Point } from "../minecraft/survey.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { World, Context } from "./planning.js";
 
-const natural = /^(stone|granite|diorite|andesite|tuff)$/u;
+const natural =
+  /^(stone|granite|diorite|andesite|tuff|deepslate|(?:deepslate_)?(?:coal|copper)_ore)$/u;
 const sound = /^(stone|granite|diorite|andesite|tuff|deepslate|[a-z_]+_ore)$/u;
 export const galleryFloor = (name: string) =>
   sound.test(name) || footingMaterials.includes(name);
@@ -38,13 +39,74 @@ function confirmedLength(e: Experience, branch: Branch) {
     : 0;
 }
 
+function same(a: Point, b: Point) {
+  return a.x === b.x && a.y === b.y && a.z === b.z;
+}
+
+// Connect a turn only to the actual last step of this trip. Merely
+// previewing another direction must never change the way home.
+function atTip(e: Experience, branch: Branch, here: Point) {
+  const n = confirmedLength(e, branch);
+  return (
+    n > 0 && same(shift(branch.origin, n * branch.dx, 0, n * branch.dz), here)
+  );
+}
+
+function trail(e: Experience, branch: Branch) {
+  const old = e.passage;
+  if (!old || !e.depart || old.at < e.depart || old.at > Date.now()) return {};
+  if (passageKey(old) === passageKey(branch))
+    return old.turns ? { turns: old.turns } : {};
+  if (
+    !atTip(e, old, branch.origin) ||
+    old.dx * branch.dx + old.dz * branch.dz !== 0
+  )
+    return {};
+  return { turns: [...(old.turns ?? []), old.origin] };
+}
+
 export function recordPassageCut(e: Experience, branch: Branch) {
   const walkedTo = confirmedLength(e, branch);
   e.passage = {
     ...branch,
+    ...trail(e, branch),
     at: Date.now(),
     ...(walkedTo ? { walkedTo, walked: true as const } : {}),
   };
+}
+
+// When the straight face ends, try a visible crosscut. Stay away from
+// the previous run instead of repeatedly folding back over the same rock.
+export function crosscut(
+  w: World,
+  c: Context,
+  branch: Branch,
+  reject: (p: Point) => boolean,
+  e: Experience,
+) {
+  const origin = cell(c.position);
+  if (e.dimension !== c.dimension || !atTip(e, branch, origin)) return;
+  const front = shift(origin, branch.dx, 0, branch.dz);
+  if ([-1, 0, 1, 2].some((y) => reject(shift(front, 0, y, 0)))) return;
+  const previous = e.passage?.turns?.at(-1);
+  for (const sign of [1, -1]) {
+    const dx = -branch.dz * sign,
+      dz = branch.dx * sign;
+    if (
+      previous &&
+      (origin.x - previous.x) * dx + (origin.z - previous.z) * dz < 0
+    )
+      continue;
+    const next = { origin, dx, dz };
+    if (
+      e.dryPassages?.some(
+        (d) => d.retry > Date.now() && d.key === passageKey(next),
+      )
+    )
+      continue;
+    const step = segment(w, c, next, reject, e);
+    if (step?.kind === "dig") return step;
+  }
 }
 
 // A moving window can start just past a torch. Re-establish the light
@@ -201,7 +263,13 @@ export function recordPassageWalk(
     address("walk", to) !== address("walk", target)
   )
     return false;
-  e.passage = { ...branch, at: Date.now(), walked: true, walkedTo: n };
+  e.passage = {
+    ...branch,
+    ...trail(e, branch),
+    at: Date.now(),
+    walked: true,
+    walkedTo: n,
+  };
   return true;
 }
 
@@ -268,10 +336,36 @@ export function retrace(
   if (!e?.depart || e.dimension !== c.dimension) return;
   const q = cell(c.position);
   const now = Date.now();
-  const branch =
+  const active =
     e.passage && e.passage.at >= e.depart && e.passage.at <= now
       ? e.passage
-      : minedApproach(e, q, now);
+      : undefined;
+  let branch: Branch | undefined = active ?? minedApproach(e, q, now);
+  let walked = active?.walkedTo;
+  // On the way back select the leg containing the player. At a corner
+  // use the preceding leg. Recheck each loaded return window below.
+  if (active?.turns && active.origin.y === q.y) {
+    let end = active.origin;
+    for (let i = active.turns.length - 1; i >= 0; --i) {
+      const start = active.turns[i];
+      if (start?.y !== end.y) return;
+      const dx = Math.sign(end.x - start.x),
+        dz = Math.sign(end.z - start.z);
+      if (Math.abs(dx) + Math.abs(dz) !== 1) return;
+      const length = Math.abs(end.x - start.x) + Math.abs(end.z - start.z);
+      const step = (q.x - start.x) * dx + (q.z - start.z) * dz;
+      if (
+        step > 0 &&
+        step <= length &&
+        same(q, shift(start, step * dx, 0, step * dz))
+      ) {
+        branch = { origin: start, dx, dz };
+        walked = length;
+        break;
+      }
+      end = start;
+    }
+  }
   if (!branch) return;
   const { origin, dx, dz } = branch;
   const n = (q.x - origin.x) * dx + (q.z - origin.z) * dz;
@@ -284,7 +378,6 @@ export function retrace(
   )
     return;
   const departed = e.depart;
-  const walked = branch === e.passage ? e.passage.walkedTo : undefined;
   if (n > (walked ?? passageLegLength)) {
     // Either half can already be open. Require a cut in this column,
     // then verify both halves and the supporting floor below.

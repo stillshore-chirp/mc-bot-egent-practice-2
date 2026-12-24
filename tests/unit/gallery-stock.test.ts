@@ -1,0 +1,161 @@
+import { expect, it, vi } from "vitest";
+import { roomSchema } from "../../src/control/model.js";
+import { initial } from "../../src/control/outcomes.js";
+import { Provisioner } from "../../src/control/provision.js";
+import { Stores } from "../../src/control/storage.js";
+import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
+import type { Point } from "../../src/minecraft/survey.js";
+
+function gallery(mode = "working") {
+  const home = { x: 0, y: 70, z: 0 };
+  const state = roomSchema.parse({ landmarks: { home } });
+  const e = initial("overworld", Date.now());
+  e.alarm = "無収穫の調査が継続";
+  e.depart = Date.now();
+  state.experience = e;
+  const c = {
+    position: home,
+    dimension: "overworld" as const,
+    day: 1,
+    tick: 500,
+    food: 20,
+    health: 20,
+    away: true,
+    rain: false,
+    stock: {
+      bread: mode === "food" ? 0 : 12,
+      torch: 48,
+      stone_pickaxe: 1,
+      cobblestone: 45,
+      raw_iron: mode === "ore" ? 3 : 0,
+    },
+  };
+  const pick = {
+    name: "stone_pickaxe",
+    count: 1,
+    durability: mode === "broken" ? 0 : 90,
+  };
+  const view = {
+    dimension: c.dimension,
+    perception: { blocks: [], entities: [], placementCandidates: [] },
+    self: {
+      equipment: { hand: pick },
+      inventory:
+        mode === "full" ? Array.from({ length: 33 }, () => pick) : [pick],
+    },
+  } as unknown as PlayerBodyObservation;
+  const provision = new Provisioner();
+  const stores = new Stores();
+  // Seed a completed descent without replacing any planning methods.
+  // eslint-disable-next-line @typescript-eslint/dot-notation
+  const trip = provision["prospect"];
+  let chest = { ...home, x: -1 };
+  let wall = true;
+  const w = {
+    context: () => c,
+    recipe: () => undefined,
+    safeApproach: (p: Point) => p.x < 24,
+    visibleFloor: () => mode !== "hidden",
+    blockLight: () => 10,
+    baseChests: () => [chest],
+    block: (p: Point) => {
+      if (p.x === chest.x && p.y === chest.y && p.z === chest.z) return "chest";
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.z !== 0)
+        return p.y >= height && p.z > 0 && p.z <= (wall ? 2 : 3)
+          ? "air"
+          : "stone";
+      if (p.y < height) return "stone";
+      return p.y === height && [17, 30].includes(p.x) ? "torch" : "air";
+    },
+  };
+  const step = trip.plan(w, c, home, () => false, [], undefined, true, e);
+  if (!step) throw Error("no landing");
+  if (mode === "descent") {
+    chest = { ...chest, z: -22 };
+    c.position = { x: 5, y: 65, z: 0 };
+    trip.recordResult({ ...step, survey: c.position, stairSteps: 5 }, true);
+  } else {
+    trip.recordResult(
+      mode === "gallery" ? { ...step, gallery: true } : step,
+      true,
+    );
+    const origin = step.survey;
+    const branch = { origin, dx: 0, dz: 1 };
+    trip.rememberBranch(branch, true);
+    e.passage = { ...branch, walked: true, walkedTo: 2, at: Date.now() };
+    c.position = { ...origin, z: 2 };
+  }
+  if (mode === "near") chest = { ...c.position, x: c.position.x + 2 };
+  if (mode === "returning")
+    trip.recordResult({ ...step, returning: true, via: true }, true);
+  const next = () => provision.next(state, w, c, view, stores, () => false);
+  return {
+    next,
+    stores,
+    provision,
+    chest,
+    c,
+    w,
+    state,
+    open: () => {
+      wall = false;
+    },
+  };
+}
+
+it.each(["working", "gallery", "descent"])(
+  "keeps working from a %s landing through stock expiry",
+  (mode) => {
+    vi.useFakeTimers();
+    try {
+      const { next, stores, provision, chest, c, w, state, open } =
+        gallery(mode);
+      stores.refresh(state, w, c);
+      stores.noteInspection(chest, c.dimension, {
+        id: 1,
+        title: "Chest",
+        selectedItem: null,
+        type: "generic_9x3",
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        slots: Array.from({ length: 63 }, () => null),
+      });
+      expect(stores.inspect(c)).toBeUndefined();
+      vi.advanceTimersByTime(120001);
+      expect(stores.inspect(c)?.op?.kind).toBe("move_to");
+      if (mode === "descent") {
+        expect(next()).toMatchObject({
+          op: { kind: "move_to" },
+          survey: { x: 17, y: 53 },
+        });
+        return;
+      }
+      expect(next()?.op?.kind).toBe("dig");
+      expect(
+        provision.decisions[0]?.checks.some((r) =>
+          r.detail.includes("坑道作業"),
+        ),
+      ).toBe(true);
+      open();
+      expect(next()?.op).toMatchObject({
+        kind: "move_to",
+        position: { z: 3.5 },
+      });
+      c.position = { ...chest, x: 0 };
+      expect(next()?.op?.kind).toBe("open_window");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+it.each(["near", "food", "broken", "full", "returning", "hidden", "ore"])(
+  "does not defer a stock visit for %s",
+  (mode) => {
+    const { next, chest } = gallery(mode);
+    expect(next()).toMatchObject({
+      storage: { position: chest },
+      op: { kind: mode === "near" ? "open_window" : "move_to" },
+    });
+  },
+);

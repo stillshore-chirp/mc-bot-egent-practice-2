@@ -56,6 +56,10 @@ export const experience = z.object({
       at: z.number(),
       walked: z.literal(true).optional(),
       walkedTo: z.int().positive().optional(),
+      // Starting points of completed straight legs, in walking order.
+      turns: z
+        .array(z.object({ x: z.int(), y: z.int(), z: z.int() }))
+        .optional(),
     })
     .optional(),
   loop: z.array(z.string()).max(6),
