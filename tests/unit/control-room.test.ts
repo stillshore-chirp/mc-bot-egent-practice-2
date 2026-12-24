@@ -3016,13 +3016,21 @@ it("keeps carried ore on the way to the furnace after a failed pickup expires", 
       ],
     }),
   );
+  const distantChest = { ...origin, y: origin.y - 70 };
+  let discovered = false;
   const room = new ControlRoom(
     store,
     {
       ...world,
       context: () => ({ ...world.context(), stock, position, health }),
       ironSites: () => [target],
-      block: (p) => (key(p) === key(target) ? "furnace" : "air"),
+      baseChests: () => (discovered ? [distantChest] : []),
+      block: (p) =>
+        key(p) === key(distantChest)
+          ? "chest"
+          : key(p) === key(target)
+            ? "furnace"
+            : "air",
       safeApproach: (p) => key(p) === key(target) || safe,
     },
     agent,
@@ -3074,6 +3082,7 @@ it("keeps carried ore on the way to the furnace after a failed pickup expires", 
       },
       () => true,
     );
+    discovered = true;
     clock.mockReturnValue(start + 73000);
     expect(next(below)?.op?.kind).toBe("open_window");
     expect(room.decisions[0]?.checks).toContainEqual(
@@ -3104,6 +3113,12 @@ it("keeps carried ore on the way to the furnace after a failed pickup expires", 
       expect.objectContaining({ detail: "階下の原料・携行分の持ち帰りを優先" }),
     );
     stock.raw_iron = 0;
+    expect(next(below)?.op).toMatchObject({
+      kind: "move_to",
+      position: { y: distantChest.y },
+    });
+    discovered = false;
+    clock.mockReturnValue(start + 110000);
     expect(next(below)?.op).toEqual({ kind: "collect_item", entityId: 17 });
   } finally {
     clock.mockRestore();
