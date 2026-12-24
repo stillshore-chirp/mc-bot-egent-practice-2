@@ -6208,6 +6208,12 @@ it("uses the relay furnace when only a wooden pick remains on an iron trip", () 
   ];
   store.writeRoom(state);
   stock.raw_iron = 41;
+  Object.assign(stock, {
+    iron_helmet: 1,
+    iron_chestplate: 1,
+    iron_leggings: 1,
+    iron_boots: 1,
+  });
   stock.torch = 5;
   delete stock.coal;
   stock.birch_planks = 2;
@@ -6383,4 +6389,25 @@ it("does not re-enter a flooded pit via a second supply or an iron search", asyn
   expect(next(view)?.phase ?? "").not.toContain("失った原石");
   blocks.clear();
   expect(next(near("iron_sword"))?.op?.kind).toBe("collect_item");
+});
+
+it("uses an existing stop to process iron for missing armour before descending", () => {
+  const { store, state, stock, w, agent, v, furnace } = relayWorkshop();
+  if (!state.experience) throw Error();
+  state.landmarks = { home: { ...origin, y: 78, x: 40 } };
+  state.experience.galleries = [
+    { y: 24, line: 1, alongX: true, low: 7, high: 12 },
+  ];
+  store.writeRoom(state);
+  Object.assign(stock, { iron_chestplate: 1, iron_leggings: 1, raw_iron: 31 });
+  const next = () => new ControlRoom(store, w, agent).provision(v, () => false);
+  expect(next()).toMatchObject({
+    furnace,
+    input: { ore: "raw_iron", count: 8, units: 1, fuel: "coal" },
+  });
+  stock.raw_iron = 23;
+  expect(next() ?? {}).not.toHaveProperty("furnace");
+  stock.raw_iron = 64;
+  stock.iron_ingot = 9;
+  expect(next() ?? {}).not.toHaveProperty("furnace");
 });
