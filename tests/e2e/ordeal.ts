@@ -2974,6 +2974,139 @@ async function lowerTrial(
   }
 }
 
+async function workshopTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const work = { x: -85, y: 53, z: -20 },
+    entry = { ...work, x: -86 },
+    chest = { ...work, z: -21 },
+    crafting_table = { ...work, z: -19 },
+    furnace = { ...chest, x: -84 };
+  const experience = initial("overworld", Date.now());
+  experience.depart = Date.now();
+  experience.descended = true;
+  store.writeRoom(
+    roomSchema.parse({
+      experience,
+      landmarks: { home: chest, bed: entry, respawn: { ...work, y: 70 } },
+      relay: {
+        dimension: "overworld",
+        work,
+        entry,
+        chest,
+        crafting_table,
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+    }),
+  );
+  let room = makeRoom(client, store);
+  try {
+    for (const cmd of [
+      "clear " + bot,
+      "fill -87 52 -22 -82 56 -18 stone",
+      "fill -86 53 -21 -84 54 -19 air",
+      "setblock -85 53 -21 chest",
+      "setblock -85 53 -19 crafting_table",
+      "setblock -86 53 -20 torch",
+      "tp " + bot + " -84.5 53 -19.5",
+      ...[
+        "furnace",
+        "stone_pickaxe 2",
+        "iron_sword",
+        "torch 24",
+        "bread 12",
+        "coal",
+        "raw_iron",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1000);
+    let fired = false;
+    for (let i = 0; i < 10; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      checkpoint("workshop-" + (step?.op?.kind ?? "idle"));
+      if (!step?.op) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await room.supply(
+        step,
+        async (op, _phase, _expected, confirmDig) => {
+          const p =
+            op.kind === "place"
+              ? op.position
+              : op.kind === "open_window" && op.target.kind === "block"
+                ? op.target.position
+                : undefined;
+          if (p)
+            await body.execute({
+              kind: "look",
+              target: {
+                x: p.x + 0.5,
+                y: p.y + (op.kind === "place" ? 0 : 0.5),
+                z: p.z + 0.5,
+              },
+            });
+          if (
+            (
+              await body.execute(
+                op,
+                undefined,
+                false,
+                confirmDig ? { confirmDig } : undefined,
+              )
+            ).status !== "successful"
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          return body.observe();
+        },
+        () => true,
+      );
+      const current = client.survey.context();
+      if (cell(current.position).y !== work.y)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const batch = roomSchema.parse(store.readRoom()).smelting;
+      if (batch) {
+        if (
+          batch.ore !== "raw_iron" ||
+          batch.position.x !== furnace.x ||
+          batch.position.z !== furnace.z
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        fired = true;
+        room = makeRoom(client, store);
+        await delay(Math.max(0, batch.check - Date.now()) + 900);
+      }
+      if (
+        fired &&
+        current.stock.iron_ingot === 1 &&
+        !current.stock.raw_iron &&
+        cell(current.position).x === -84 &&
+        client.survey.block(furnace) === "furnace" &&
+        client.survey.block(chest) === "chest" &&
+        client.survey.block(crafting_table) === "crafting_table"
+      ) {
+        checkpoint("workshop-ingot-and-advance");
+        return;
+      }
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -87 52 -22 -82 56 -18 stone");
+    await delay(500);
+  }
+}
+
 // Only the controller chooses the next operation. Reload it from the
 // recorded batch on each firing, without advancing the server clock.
 async function kilnTrial(
@@ -3048,6 +3181,10 @@ async function kilnTrial(
           " 103 10 air",
       ),
       "fill -125 69 -45 -36 69 10 grass_block",
+    ])
+      await r.command(cmd);
+    await workshopTrial(client, body, r, bot, owner);
+    for (const cmd of [
       "fill -109 73 -20 -105 75 -16 birch_leaves[persistent=true]",
       "fill -107 70 -18 -107 74 -18 birch_log",
       "tp " + bot + " -65.5 70 -17.5",
