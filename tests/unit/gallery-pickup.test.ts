@@ -6,7 +6,7 @@ import { Stores } from "../../src/control/storage.js";
 import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
 import type { Point } from "../../src/minecraft/survey.js";
 
-function choose(material: string, face: string) {
+function choose(material: string, face: string, below = false) {
   const home = { x: 0, y: 70, z: 0 };
   const state = roomSchema.parse({ landmarks: { home } });
   const e = initial("overworld", Date.now());
@@ -67,6 +67,7 @@ function choose(material: string, face: string) {
             position: {
               ...c.position,
               x: c.position.x - 1,
+              y: c.position.y - (below ? 1 : 0),
               dimension: c.dimension,
             },
           },
@@ -94,3 +95,7 @@ it.each([
     );
   },
 );
+
+it("does not chase stone below a broken tread", () => {
+  expect(choose("cobblestone", "bedrock", true)?.kind).not.toBe("collect_item");
+});

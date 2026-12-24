@@ -1825,3 +1825,77 @@ it("cuts over 200 blocks through coal and two turns and retraces the actual rout
   }
   expect(position).toEqual(origin);
 });
+
+it("changes height on fresh dry cuts and climbs the recorded steps after reload", () => {
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  e.probes = 80;
+  e.alarm = "無収穫の調査が継続";
+  const origin = { x: 0, y: 19, z: 0 };
+  const c = { position: origin, dimension: e.dimension } as Context;
+  const holes = new Set<string>();
+  const w = {
+    block: (p: typeof origin) =>
+      (p.x === 0 && p.y >= 19) || holes.has(address("air", p))
+        ? "air"
+        : "stone",
+    visibleFloor: () => true,
+    blockLight: () => 10,
+  } as unknown as World;
+  const next = () =>
+    segment(w, c, { origin: c.position, dx: 1, dz: 0 }, () => false, e);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      const cut = next();
+      if (cut?.kind !== "dig") throw Error("missing cut");
+      if (j === 2) {
+        expect(cut.p.y).toBe(c.position.y - 1);
+        const support = { ...cut.p, y: cut.p.y - 1 };
+        for (const gap of ["water", "air", "lava", null]) {
+          const broken = {
+            ...w,
+            block: (p: typeof origin) =>
+              address("floor", p) === address("floor", support)
+                ? gap
+                : w.block(p),
+          };
+          expect(segment(broken, c, cut.branch, () => false, e)?.kind).toBe(
+            "walk",
+          );
+        }
+        e.probes = 0;
+        expect(next()?.kind).toBe("walk");
+        e.probes = 80;
+      }
+      holes.add(address("air", cut.p));
+      recordPassageCut(e, cut.branch);
+      e.sites.push({
+        key: address("probe", cut.p),
+        result: "新しい岩面",
+        at: Date.now(),
+        retry: 0,
+        cost: 0,
+        food: 0,
+        wear: 1,
+        gained: 0,
+        visits: 1,
+        dry: 0,
+      });
+    }
+    const step = next();
+    if (step?.kind !== "walk") throw Error("missing descent");
+    expect(
+      recordPassageWalk(e, step.branch, c, { ...c, position: step.p }, step.p),
+    ).toBe(true);
+    c.position = step.p;
+  }
+  expect(c.position.y).toBe(16);
+  const saved = experience.parse(e);
+  expect(retrace(w, c, saved, (p) => p.y === 18)).toBeUndefined();
+  for (let i = 0; i < 3; i++) {
+    const back = retrace(w, c, saved, () => false);
+    if (!back) throw Error("lost ascent");
+    c.position = back;
+  }
+  expect(c.position).toEqual(origin);
+});

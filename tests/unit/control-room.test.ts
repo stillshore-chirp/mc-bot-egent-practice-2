@@ -5240,3 +5240,46 @@ it("keeps rapid repeated movement bounded until the failure deadline", async () 
   for (let n = 0; n < 6; n++) await room.supply(step, execute, () => true);
   expect(execute).toHaveBeenCalledTimes(3);
 });
+
+it("switches away from submerged losses for both gear and ordinary supplies", () => {
+  const { world, store, agent } = setup();
+  const state = roomSchema.parse(store.readRoom());
+  state.losses = [
+    {
+      dimension: "overworld",
+      site: origin,
+      at: Date.now() - 15000,
+      failed: false,
+    },
+  ];
+  const drops = ["iron_sword", "bread"].map((name, id) => ({
+    id,
+    distance: 5,
+    position: { ...origin, dimension: "overworld" },
+    droppedItem: { name, count: 1 },
+  }));
+  const nearby = {
+    ...view,
+    perception: { ...view.perception, nearbyDroppedItems: { entities: drops } },
+  } as unknown as PlayerBodyObservation;
+  const next = (water: boolean) => {
+    store.writeRoom(state);
+    return new ControlRoom(
+      store,
+      {
+        ...world,
+        block: (p) =>
+          water && p.x === origin.x && p.z === origin.z
+            ? "water"
+            : world.block(p),
+        context: () => ({ ...world.context(), stock: {} }),
+      },
+      agent,
+    ).provision(nearby, () => false)?.op?.kind;
+  };
+  expect(next(true)).not.toBe("collect_item");
+  expect(next(false)).toBe("collect_item");
+  if (state.losses[0]) state.losses[0].failed = true;
+  expect(next(true)).not.toBe("collect_item");
+  expect(next(false)).toBe("collect_item");
+});

@@ -1,6 +1,11 @@
 import { Roadwork, type RoadStep, type RoadTrip } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
-import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
+import {
+  caveBank,
+  escapeStep,
+  supportsPlayer,
+  restoreTread,
+} from "./escape.js";
 import {
   candidate,
   miningShelter,
@@ -76,7 +81,12 @@ import {
   type RepairWork,
 } from "./repair.js";
 import { heat, smelt, type Heat } from "./smelting.js";
-import { nearLoss, recovery, type Recovery } from "./recovery.js";
+import {
+  nearLoss,
+  recovery,
+  submergedLoss,
+  type Recovery,
+} from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
@@ -913,6 +923,27 @@ export class Provisioner {
         : a;
     };
 
+    if (overworld && v.self.inWater) {
+      const bank = () =>
+        caveBank(
+          s,
+          w,
+          w.context(),
+          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+          v.self.equipment.hand?.name,
+        );
+      const exit = bank();
+      if (eligible(exit))
+        return choose(
+          {
+            ...exit,
+            exitGuard: () =>
+              JSON.stringify(bank()?.op) === JSON.stringify(exit.op),
+          },
+          "帰路",
+          "地下の岸へ上陸",
+        );
+    }
     if (s.lastSoilRepair && !restricted(s.lastSoilRepair.position)) {
       const step = repairExit(s, w, c);
       if (step?.op) {
@@ -1224,6 +1255,7 @@ export class Provisioner {
           (!incidental || quickPickup(c.position, d.position)) &&
           d.position.dimension === c.dimension &&
           !restricted(d.position) &&
+          !submergedLoss(s, w, d.position, c.dimension) &&
           !offLimits(
             {
               x: Math.floor(d.position.x),
@@ -3557,6 +3589,8 @@ export class Provisioner {
         if (
           target &&
           target.distance <= 2.4 &&
+          target.position.y >= Math.floor(c.position.y) &&
+          galleryFloor(w.block(offset(cell(target.position), 0, -1)) ?? "") &&
           target.position.y <= c.position.y + 1.1 &&
           eligible(pickUp)
         )
@@ -4590,7 +4624,14 @@ export class Provisioner {
           op.position,
         );
     }
-    if (a.branch) this.prospect.rememberBranch(a.branch, ok);
+    if (a.branch) {
+      const path = s.experience?.passage;
+      const branch =
+        ok && op.kind === "move_to" && path && path.origin.y < a.branch.origin.y
+          ? { origin: path.origin, dx: path.dx, dz: path.dz }
+          : a.branch;
+      this.prospect.rememberBranch(branch, ok);
+    }
     if (!ok) {
       if (a.bank)
         this.blockedBanks.push({
