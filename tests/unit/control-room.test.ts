@@ -6019,3 +6019,54 @@ it("chooses workshop overflow when the relay cannot take a complete stack", () =
     sortingAt: "overworld/" + key(origin),
   });
 });
+
+it("continues gathering at an established iron mine after the last equipment upgrade", () => {
+  const { store, state, stock, w, agent, v } = relayWorkshop();
+  if (!state.experience) throw Error();
+
+  const end = { x: 7, y: 24, z: 1 };
+  state.landmarks = { home: { ...origin, y: 78, x: 40 } };
+  state.experience.galleries = [
+    { y: end.y, line: 1, alongX: true, low: 7, high: 12 },
+  ];
+  const equipped = {
+    ...v,
+    self: {
+      ...v.self,
+      equipment: {
+        ...v.self.equipment,
+        "off-hand": {
+          name: "shield",
+          count: 1,
+          durability: 100,
+          slot: 45,
+          metadata: 0,
+          itemId: 1,
+          customName: null,
+          maxDurability: 336,
+          enchantments: [],
+        },
+      },
+    },
+  };
+  Object.assign(stock, {
+    iron_helmet: 1,
+    iron_chestplate: 1,
+    iron_leggings: 1,
+    iron_boots: 1,
+    iron_pickaxe: 1,
+    iron_axe: 1,
+    iron_shovel: 1,
+    iron_hoe: 1,
+    shield: 1,
+    raw_iron: 32,
+  });
+  store.writeRoom(state);
+  expect(
+    new ControlRoom(store, w, agent).provision(equipped, () => false),
+  ).toMatchObject({ survey: end });
+  stock.raw_iron = 128;
+  expect(
+    new ControlRoom(store, w, agent).provision(equipped, () => false),
+  ).not.toMatchObject({ survey: end });
+});

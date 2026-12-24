@@ -1530,6 +1530,27 @@ export class Provisioner {
         items.some((i) => /_(chestplate|leggings|helmet|boots)$/u.test(i)),
       ).length > 0;
     const exp = s.experience;
+    // An established mine also serves a stockpile after armour is complete.
+    // Count carried metal once, including raw material, not remote estimates.
+    const mineStock =
+      !!front &&
+      exp?.dimension === c.dimension &&
+      !!exp.depart &&
+      !!distantBase &&
+      !!exp.galleries?.some(
+        (g) => Math.abs(g.y - Math.max(16, distantBase.y - 54)) <= 6,
+      ) &&
+      c.position.y <= front.work.y + 3;
+    const remainingIron = mineStock
+      ? Math.max(
+          0,
+          2 * 64 -
+            (free.raw_iron ?? 0) -
+            (free.iron_ingot ?? 0) -
+            (free.iron_ore ?? 0) -
+            (free.deepslate_iron_ore ?? 0),
+        )
+      : 0;
     if (commit && shortBatch && exp && !exp.alarm) {
       exp.alarm = "次の鉄防具に必要な材料が不足";
       exp.switched = now;
@@ -2432,6 +2453,7 @@ export class Provisioner {
     }
     if (
       !needs.length &&
+      !remainingIron &&
       !(upkeep && s.repairs.length) &&
       !surplus &&
       !s.replant &&
@@ -2544,7 +2566,7 @@ export class Provisioner {
       exp?.depart &&
       exp.dimension === c.dimension &&
       c.position.y <= front.work.y - 8 &&
-      Math.abs(c.position.y - 16) <= 6 &&
+      Math.abs(c.position.y - Math.max(16, distantBase.y - 54)) <= 6 &&
       !v.self.inWater &&
       (free.torch ?? 0) > 4 &&
       c.food >= 12 &&
@@ -2554,7 +2576,11 @@ export class Provisioner {
     if (commit && onLevel && !this.prospect.undergroundWork)
       this.prospect.resumeLevel(c, distantBase);
     const gathering =
-      !atWork &&
+      (!atWork ||
+        (remainingIron > 0 &&
+          !!exp &&
+          !!distantBase &&
+          ironLandings(c, distantBase, exp, now).length > 0)) &&
       !tight &&
       (!!onLevel ||
         (!this.prospect.returningToBase && this.prospect.undergroundWork)) &&
@@ -3759,7 +3785,7 @@ export class Provisioner {
       }
       checks.reject("再計画", "安全に追加調査できる地点なし");
     };
-    if (!needs.length)
+    if (!needs.length && !remainingIron)
       return (
         replan(false) ?? pause(unavailable[0] ?? "現地で着手できる作業なし")
       );
@@ -3810,8 +3836,12 @@ export class Provisioner {
       if (eligible(fresh))
         return choose(fresh, "採掘の準備", "摩耗した道具を更新");
     }
-    const wantIron =
-      upgrades.reduce((sum, x) => sum + x.n, 0) - total("iron_ingot");
+    const wantIron = Math.max(
+      remainingIron,
+      upgrades.reduce((sum, x) => sum + x.n, 0) - total("iron_ingot"),
+    );
+    if (remainingIron)
+      checks.add("採鉄", "備蓄まで残り " + String(remainingIron) + " 個");
     if (upgrades.length)
       checks.add(
         "鉄装備",
@@ -4291,7 +4321,7 @@ export class Provisioner {
     };
     if (
       (geared || packed) &&
-      armourMissing &&
+      (armourMissing || remainingIron > 0) &&
       wantIron > 0 &&
       !smeltable &&
       !s.smelting &&
