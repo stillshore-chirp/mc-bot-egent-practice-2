@@ -75,6 +75,54 @@ export function recordPassageCut(e: Experience, branch: Branch) {
   };
 }
 
+// Two intact columns between parallel tunnels let each wall reveal
+// a distinct column. Compare confirmed walks, never buried blocks.
+export function overlap(e: Experience, here: Point, branch: Branch) {
+  const alongX = branch.dx !== 0;
+  const line = alongX ? here.z : here.x;
+  const start = alongX ? here.x : here.z;
+  const end = start + 2 * (branch.dx || branch.dz);
+  let cost = 0;
+  for (const run of e.galleries ?? []) {
+    if (run.y !== here.y || run.alongX !== alongX) continue;
+    const gap = Math.abs(run.line - line);
+    if (gap !== 1 && gap !== 2) continue;
+    const shared =
+      Math.min(run.high, Math.max(start, end)) -
+      Math.max(run.low, Math.min(start, end));
+    if (shared > 0) cost += (3 - gap) * shared;
+  }
+  return cost;
+}
+
+function rememberRun(e: Experience, from: Point, to: Point) {
+  const alongX = from.x !== to.x;
+  const line = alongX ? from.z : from.x;
+  const a = alongX ? from.x : from.z,
+    b = alongX ? to.x : to.z;
+  const run = {
+    y: from.y,
+    alongX,
+    line,
+    low: Math.min(a, b),
+    high: Math.max(a, b),
+  };
+  const others = (e.galleries ?? []).filter((old) => {
+    if (
+      old.y !== run.y ||
+      old.alongX !== alongX ||
+      old.line !== line ||
+      old.low > run.high ||
+      old.high < run.low
+    )
+      return true;
+    run.low = Math.min(run.low, old.low);
+    run.high = Math.max(run.high, old.high);
+    return false;
+  });
+  e.galleries = [run, ...others.slice(0, 127)];
+}
+
 // When the straight face ends, try a visible crosscut. Stay away from
 // the previous run instead of repeatedly folding back over the same rock.
 export function crosscut(
@@ -89,6 +137,8 @@ export function crosscut(
   const front = shift(origin, branch.dx, 0, branch.dz);
   if ([-1, 0, 1, 2].some((y) => reject(shift(front, 0, y, 0)))) return;
   const previous = e.passage?.turns?.at(-1);
+  let best: ReturnType<typeof segment>;
+  let score = Infinity;
   for (const sign of [1, -1]) {
     const dx = -branch.dz * sign,
       dz = branch.dx * sign;
@@ -105,8 +155,16 @@ export function crosscut(
     )
       continue;
     const step = segment(w, c, next, reject, e);
-    if (step?.kind === "dig") return step;
+    if (step?.kind === "dig") {
+      const value = overlap(e, origin, next);
+      if (!value) return step;
+      if (value < score) {
+        score = value;
+        best = step;
+      }
+    }
   }
+  return best?.kind === "dig" ? best : undefined;
 }
 
 // A moving window can start just past a torch. Re-establish the light
@@ -329,6 +387,7 @@ export function recordPassageWalk(
     e.passage = { origin: to, dx, dz, turns, at: Date.now(), walked: true };
     return true;
   }
+  rememberRun(e, from, to);
   e.passage = {
     ...branch,
     ...trail(e, branch),

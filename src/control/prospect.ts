@@ -1,4 +1,11 @@
-import { cell, crosscut, retrace, segment, type Branch } from "./gallery.js";
+import {
+  cell,
+  crosscut,
+  overlap,
+  retrace,
+  segment,
+  type Branch,
+} from "./gallery.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
@@ -705,7 +712,19 @@ export class Prospect {
         canIlluminate,
         canBridge,
       );
-      if (straight) return straight;
+      if (straight) {
+        if (straight.kind === "dig" && straight.p.y === here.y + 1) {
+          const cost = overlap(e, here, this.branch);
+          const other = cost
+            ? crosscut(w, c, this.branch, reject, e)
+            : undefined;
+          if (other && overlap(e, here, other.branch) < cost) {
+            checks?.add("掘進", "既設坑道に沿う重複を避けて転進");
+            return other;
+          }
+        }
+        return straight;
+      }
       const side = crosscut(w, c, this.branch, reject, e);
       if (side) checks?.add("掘進", "直進先から見えている横の岩面へ転進");
       else checks?.reject("掘進", stop);
@@ -730,6 +749,8 @@ export class Prospect {
     const remember = e.passage;
     let passage: ReturnType<typeof segment>;
     let onward: ReturnType<typeof segment>;
+    let fallback: ReturnType<typeof segment>;
+    let score = Infinity;
     if (
       remember &&
       !rested(remember) &&
@@ -749,7 +770,16 @@ export class Prospect {
       );
       // Finishing a cut and advancing an active branch keep priority.
       // Before walking an old passage again, compare the exposed faces.
-      if (again && (!remember.walked || again.kind === "dig")) return again;
+      if (again && (!remember.walked || again.kind === "dig")) {
+        if (
+          again.kind !== "dig" ||
+          again.p.y !== here.y + 1 ||
+          !overlap(e, here, remember)
+        )
+          return again;
+        fallback = again;
+        score = overlap(e, here, remember);
+      }
       passage = again;
     }
     for (const [dx, dz] of [
@@ -772,7 +802,19 @@ export class Prospect {
         canIlluminate,
         canBridge,
       );
-      if (attempt?.kind === "dig") return attempt;
+      if (attempt?.kind === "dig") {
+        const cost =
+          attempt.p.y === here.y + 1 ? overlap(e, here, attempt.branch) : 0;
+        if (!cost) {
+          if (fallback) checks?.add("掘進", "既設坑道と重ならない岩面を優先");
+          return attempt;
+        }
+        if (cost < score) {
+          score = cost;
+          fallback = attempt;
+        }
+        continue;
+      }
       // The exit beyond the workshop may predate the retained probe history.
       // Only credit a step after walking it, never from the relay geometry.
       if (
@@ -792,6 +834,7 @@ export class Prospect {
         passage ??= attempt;
       }
     }
+    if (fallback) return fallback;
     if (onward) {
       checks?.add("掘進", "中継拠点の先の通路を再確認して続行");
       return onward;
