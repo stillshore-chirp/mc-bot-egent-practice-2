@@ -2999,7 +2999,8 @@ async function kilnTrial(
   // The risk callback is advisory. Fence off resources from the other
   // scenarios with the normal deny zones of this isolated room only.
   const min = { x: -119, y: 69, z: -39 },
-    max = { x: -51, y: 73, z: 1 };
+    // Include the fifth log of the fixture tree in the permitted volume.
+    max = { x: -51, y: 74, z: 1 };
   const axes = ["x", "y", "z"] as const;
   const zones = axes.flatMap((axis, i) =>
     [false, true].map((above) => {
@@ -3184,7 +3185,7 @@ async function kilnTrial(
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
     await r.command(
-      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -107 71 -18 air if block -107 72 -18 air if block -107 73 -18 air if block -107 74 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     // Block updates and the final slot update arrive independently.

@@ -75,6 +75,9 @@ import {
   allocate,
   version,
   type World,
+  type Harvest,
+  afterTreeStep,
+  continueTree,
 } from "./planning.js";
 
 interface Operator {
@@ -119,6 +122,7 @@ export class ControlRoom {
   private lastSample = 0;
   private lastUsage = 0;
   private stores = new Stores();
+  private harvests = new WeakMap<Job, Harvest>();
   private provisioner = new Provisioner();
   private choices = new WeakMap<
     object,
@@ -1817,7 +1821,17 @@ export class ControlRoom {
         rememberPlan(s, j, "作業を再開 ・ 進捗と現地を照合");
       j.status = "working";
       j.triggered = true;
-      let action = step(s, j, view, this.world, c);
+      const tree = this.harvests.get(j);
+      const cut =
+        tree &&
+        continueTree(
+          this.world,
+          c,
+          tree,
+          (p) => !allowed({ kind: "dig", position: p }, s, c.dimension),
+        );
+      if (!cut) this.harvests.delete(j);
+      let action = cut ?? step(s, j, view, this.world, c);
       const patrol =
         j.intent.kind === "patrol" && action.op?.kind === "move_to";
       const rerouting = patrol && j.tries === 1;
@@ -1995,6 +2009,11 @@ export class ControlRoom {
         ok = ok && this.world.block(op.position) === placedName(op.item);
       if (op.kind === "dig")
         ok = ok && this.world.block(op.position) !== action.expectedBlock;
+      if (ok && action.harvest) {
+        afterTreeStep(this.world, action.harvest, op);
+        if (op.kind === "dig" && this.world.block(op.position) === "air")
+          this.harvests.set(j, action.harvest);
+      }
       if (j.intent.kind === "farm" && j.field) {
         const f = j.field;
         if (op.kind === "use" && op.target.kind === "block")

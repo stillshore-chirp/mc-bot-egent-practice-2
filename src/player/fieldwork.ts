@@ -1,3 +1,5 @@
+import { startTree, continueTree, afterTreeStep } from "../control/planning.js";
+import { naturalTrunk } from "../minecraft/timber.js";
 import { z } from "zod";
 import type {
   PlayerBodyObservation as View,
@@ -41,6 +43,19 @@ export const workSchema = z
     workId: z.uuid().optional(),
     site: point.nullable(),
     timberReturn: point.optional(),
+    harvest: z
+      .strictObject({
+        root: point,
+        dimension: z.string(),
+        log: z.string(),
+        logs: z.array(point),
+        stump: z.boolean(),
+        descending: z.boolean().optional(),
+        scaffold: z.array(
+          z.strictObject({ position: point, item: z.string() }),
+        ),
+      })
+      .optional(),
     status: z.enum(["active", "complete", "blocked"]),
     phase: z.string().max(80),
     attempts: counter,
@@ -309,6 +324,10 @@ function finish(w: Work): null {
   return null;
 }
 
+function treeReader(map: Worksite) {
+  return (p: Point) => (map.treeBlock ? map.treeBlock(p) : map.cell(p));
+}
+
 function harvest(
   w: Work,
   v: View,
@@ -368,6 +387,16 @@ function harvest(
   // If danger interrupts a dig, the tree can be out of observation range
   // after the encounter. Remember our footing, not permission to dig.
   if (w.activity === "timber") w.timberReturn = floor(self);
+  if (kind === "log") {
+    const block = treeReader(map);
+    let root = p;
+    while (block(offset(root, 0, -1, 0)) === target.name)
+      root = offset(root, 0, -1, 0);
+    if (naturalTrunk(block, root) === target.name) {
+      w.harvest = startTree({ block }, root, target.name, v.dimension);
+      return { kind: "dig", position: w.harvest.logs[0] ?? p };
+    }
+  }
   return { kind: "dig", position: p };
 }
 
@@ -400,6 +429,42 @@ export function nextWork(
   delete w.needs;
   if (v.window) return { kind: "window_close" };
   const pos = v.self.position;
+  if (w.harvest && horizontal(pos, w.harvest.root) <= 12) {
+    const h = w.harvest;
+    const stock: Record<string, number> = {};
+    for (const i of v.self.inventory)
+      stock[i.name] = (stock[i.name] ?? 0) + i.count;
+    const drop = (
+      v.perception.nearbyDroppedItems?.entities ?? v.perception.entities
+    ).find(
+      (e) =>
+        e.droppedItem?.name === h.log &&
+        e.distance <= 4 &&
+        !w.rejected.includes("drop" + String(e.id)),
+    );
+    if (drop && !h.scaffold.length) {
+      w.phase = "原木を回収";
+      w.resource = "log";
+      w.method = "pickup";
+      return { kind: "collect_item", entityId: drop.id };
+    }
+    const cut = continueTree(
+      {
+        block: treeReader(map),
+        visibleFloor: (p) => map.treeVisible?.(offset(p, 0, -1, 0)) ?? true,
+      },
+      { position: pos, dimension: v.dimension, stock },
+      h,
+      (p) => w.rejected.includes(key(p)),
+    );
+    if (cut?.op) {
+      w.phase = cut.phase;
+      w.resource = "log";
+      w.method = "extract";
+      return cut.op;
+    }
+    delete w.harvest;
+  }
   if (w.activity === "explore") {
     for (const b of v.perception.blocks) {
       if (w.discoveries.length >= 6) break;
@@ -580,7 +645,10 @@ export function recordWork(
   confirmed: boolean,
   before: View,
   after: View,
+  map?: Worksite,
 ) {
+  if (confirmed && w.harvest && map)
+    afterTreeStep({ block: treeReader(map) }, w.harvest, op);
   w.attempts++;
   w.lastLogs = logs(after);
   w.lastStone = count(after, "cobblestone");

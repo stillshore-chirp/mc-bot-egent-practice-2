@@ -8,6 +8,9 @@ export interface Worksite {
   // Short range readback of cells in the received chunk, for footing and
   // construction only. Never included in the model's observation.
   cell(point: Point): string | null;
+  // Readback near the chosen tree, including the crown outside the view cone.
+  treeBlock?(point: Point): string | null;
+  treeVisible?(point: Point): boolean;
   // Escape only, along a cardinal line at the water surface.
   bankCell?(point: Point): string | null;
   // For defensive movement only. A received mob behind terrain is neither
@@ -69,6 +72,16 @@ export function observeWorksite(bot: Bot): Worksite {
     cell({ x, y, z }) {
       const p = new Vec3(x, y, z);
       return p.distanceTo(origin) <= 8 ? (bot.blockAt(p)?.name ?? null) : null;
+    },
+    treeBlock({ x, y, z }) {
+      const p = new Vec3(x, y, z);
+      return p.distanceTo(origin) <= 18
+        ? (bot.blockAt(p, false)?.name ?? null)
+        : null;
+    },
+    treeVisible({ x, y, z }) {
+      const b = bot.blockAt(new Vec3(x, y, z), false);
+      return !!b && bot.canSeeBlock(b);
     },
     bankCell({ x, y, z }) {
       const dx = x - Math.floor(origin.x),

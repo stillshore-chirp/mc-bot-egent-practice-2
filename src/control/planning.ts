@@ -1,5 +1,7 @@
+import { footingMaterials } from "../minecraft/footing.js";
 import {
   naturalTrunk,
+  treeLogs,
   timberRadius,
   type TimberReport,
 } from "../minecraft/timber.js";
@@ -337,7 +339,19 @@ export function allowed(
     )
   );
 }
+export interface Harvest {
+  dimension: string;
+  root: Point;
+  log: string;
+  logs: Point[];
+  stump: boolean;
+  descending?: boolean | undefined;
+  scaffold: { position: Point; item: string }[];
+}
+
 export interface Step {
+  harvest?: Harvest;
+  timber?: Point;
   timberWater?: Point[];
   delay?: number;
   growing?: { plant: Point; age: number };
@@ -370,6 +384,186 @@ export function approach(
     ? move(p, "移動・" + phase)
     : { phase, op };
 }
+type TreeWorld = Pick<World, "block" | "visibleFloor">;
+interface TreeContext {
+  position: Point;
+  dimension: string;
+  stock: Stock;
+}
+export function startTree(
+  w: TreeWorld,
+  target: Point,
+  log: string,
+  dimension: string,
+): Harvest {
+  const logs = treeLogs((q) => w.block(q), target, log);
+  // Keep a step underfoot when the crown is beyond standing reach.
+  const stump = logs.some((p) => p.y - target.y >= 6) && logs.length > 1;
+  if (stump) {
+    logs.shift();
+    logs.push(target);
+  }
+  const harvest: Harvest = {
+    scaffold: [],
+    root: target,
+    dimension: dimension,
+    log,
+    logs,
+    stump,
+  };
+  return harvest;
+}
+
+// Keep the stump as the first step. For taller crowns alternate between the
+// trunk and an adjacent column. Only dismantle blocks we confirmed placing.
+function climb(
+  w: TreeWorld,
+  c: TreeContext,
+  h: Harvest,
+  blocked: (p: Point) => boolean,
+): Step | undefined {
+  const feet = {
+    x: Math.floor(c.position.x),
+    y: Math.floor(c.position.y),
+    z: Math.floor(c.position.z),
+  };
+  const top = h.scaffold.reduce(
+    (best, b) => (b.position.y > best.y ? b.position : best),
+    h.root,
+  );
+  const landing = { ...top, y: top.y + 1 };
+  if (key(feet) !== key(landing)) {
+    if (
+      !blocked(landing) &&
+      w.block(landing) === "air" &&
+      w.block({ ...landing, y: landing.y + 1 }) === "air"
+    )
+      return { ...move(landing, "移動・原木の上に立つ", 0.55), harvest: h };
+    return;
+  }
+  const item = footingMaterials.find((n) => c.stock[n]);
+  if (!item) return;
+  const options =
+    top.x === h.root.x && top.z === h.root.z
+      ? ([
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const)
+      : [[h.root.x - top.x, h.root.z - top.z] as const];
+  for (const [dx, dz] of options) {
+    const side = { x: top.x + dx, z: top.z + dz, y: feet.y };
+    if (
+      [0, 1, 2].some(
+        (dy) =>
+          blocked({ ...side, y: side.y + dy }) ||
+          w.block({ ...side, y: side.y + dy }) !== "air",
+      )
+    )
+      continue;
+    let y = side.y;
+    while (y > h.root.y && w.block({ ...side, y: y - 1 }) === "air") y--;
+    const position = { ...side, y };
+    if (blocked(position) || !w.visibleFloor?.(position)) continue;
+    return {
+      phase: "伐採の足場を組む",
+      harvest: h,
+      op: { kind: "place", position, item, face: "up" },
+    };
+  }
+}
+
+export function afterTreeStep(w: TreeWorld, h: Harvest, op: PlayerOperation) {
+  if (op.kind === "place" && w.block(op.position) === op.item)
+    h.scaffold.push({ position: op.position, item: op.item });
+  if (op.kind === "dig" && w.block(op.position) === "air") {
+    h.logs = h.logs.filter((p) => key(p) !== key(op.position));
+    if (h.scaffold.some((b) => key(b.position) === key(op.position)))
+      h.descending = true;
+    h.scaffold = h.scaffold.filter((b) => key(b.position) !== key(op.position));
+  }
+}
+
+export function continueTree(
+  w: TreeWorld,
+  c: TreeContext,
+  h: Harvest,
+  blocked: (p: Point) => boolean,
+  accept: (a: Step) => boolean = () => true,
+): Step | undefined {
+  if (h.dimension !== c.dimension || distance(c.position, h.root) > 24) return;
+  const pending = h.logs.filter((p) => w.block(p) === h.log && !blocked(p));
+  const eye = { ...c.position, y: c.position.y + 1.62 };
+  const reach = (p: Point) =>
+    distance(eye, { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 });
+  const cut = (
+    position: Point,
+    expectedBlock: string,
+    phase: string,
+  ): Step | undefined => {
+    if (
+      reach(position) > 4.65 ||
+      blocked(position) ||
+      w.visibleFloor?.({ ...position, y: position.y + 1 }) === false
+    )
+      return;
+    const a: Step = {
+      phase,
+      op: { kind: "dig", position },
+      expectedBlock,
+      timber: h.root,
+      harvest: h,
+    };
+    if (accept(a)) return a;
+  };
+  const crown = pending.filter((p) => !h.stump || key(p) !== key(h.root));
+  for (const p of crown) {
+    const a = cut(p, h.log, "同じ天然木から続けて採取");
+    if (a) return a;
+  }
+  if (crown.length && !h.descending) {
+    // Remove only matching foliage on the sightline to a known log.
+    const leaves = h.log.slice(0, -4) + "_leaves";
+    for (const p of crown) {
+      const steps = Math.ceil(reach(p) * 4);
+      for (let i = 1; i < steps; i++) {
+        const q = {
+          x: Math.floor(eye.x + ((p.x + 0.5 - eye.x) * i) / steps),
+          y: Math.floor(eye.y + ((p.y + 0.5 - eye.y) * i) / steps),
+          z: Math.floor(eye.z + ((p.z + 0.5 - eye.z) * i) / steps),
+        };
+        if (w.block(q) === "air") continue;
+        if (w.block(q) === leaves) {
+          const a = cut(q, leaves, "伐採の視界を確保");
+          if (a) return a;
+        }
+        break;
+      }
+    }
+    if (h.stump && w.block(h.root) === h.log) {
+      const a = climb(w, c, h, blocked);
+      if (a && accept(a)) return a;
+    } else if (
+      distance(c.position, {
+        ...h.root,
+        x: h.root.x + 0.5,
+        z: h.root.z + 0.5,
+      }) > 0.55 &&
+      !blocked(h.root)
+    ) {
+      const a = move(h.root, "移動・原木の下に立つ", 0.55);
+      if (accept(a)) return a;
+    }
+  }
+  for (const b of h.scaffold.slice().reverse()) {
+    if (w.block(b.position) === b.item)
+      return cut(b.position, b.item, "伐採の足場を回収");
+  }
+  if (!crown.length && pending.length)
+    return cut(h.root, h.log, "切り株を採取");
+}
+
 export function timberStep(
   w: World,
   c: Context,
@@ -418,6 +612,16 @@ export function timberStep(
     : distance(c.position, target) > 4
       ? move(target, "移動・" + phase, 2)
       : approach(c, target, { kind: "dig", position: target }, phase);
+  if (step.op?.kind === "dig") {
+    const harvest = startTree(w, target, log, c.dimension);
+    return {
+      ...step,
+      op: { kind: "dig" as const, position: harvest.logs[0] ?? target },
+      expectedBlock: log,
+      timber: target,
+      harvest,
+    };
+  }
   return {
     ...step,
     expectedBlock: log,

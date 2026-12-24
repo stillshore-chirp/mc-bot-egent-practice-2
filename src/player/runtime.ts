@@ -3199,7 +3199,14 @@ export class CompanionRuntime {
       unsubscribe?.();
     }
     if (!this.#isBodyDispatchAllowed(generation)) return;
-    recordWork(work, op, result.confirmed, view, result.observation ?? view);
+    recordWork(
+      work,
+      op,
+      result.confirmed,
+      view,
+      result.observation ?? view,
+      work.harvest ? this.#body.worksite() : undefined,
+    );
     // An owner can adopt the current project during an operation.
     if (!work.owner && this.#store.work()?.owner) work.owner = true;
     this.#store.saveWork(work, { plan: null, goal: goalFor(work) });
