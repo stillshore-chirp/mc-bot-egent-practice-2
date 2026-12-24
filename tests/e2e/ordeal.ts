@@ -2434,7 +2434,19 @@ async function rockTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("outcrop-baseline");
     const ores = () => w.ironSites().filter((p) => w.block(p) === "iron_ore");
-    if (ores().length) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // At radius 48 the exposed face (28 blocks away) and the fixture's
+    // eastern ore wall are in range. The deposit under andesite is not visible.
+    const exposed = (p: Point) => p.x === 36 && p.y === 69 && p.z === -18;
+    const initialOres = ores();
+    if (
+      !initialOres.some(exposed) ||
+      initialOres.some(
+        (p) =>
+          !exposed(p) &&
+          !(p.x === 40 && p.y >= 70 && p.y <= 72 && Math.abs(p.z) <= 6),
+      )
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     const recent = Array.from({ length: 9 }, (_, i) => ({ x: i, y: 70, z: 1 }));
     const trip = new Prospect();
     // Simulate a missed earlier leg on another bearing. A real walk
@@ -2518,7 +2530,7 @@ async function rockTrial(
     if (visible.some((p) => p.x === 26 && p.y === 68 && p.z === -18))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("exposed");
-    if (!visible.some((p) => p.x === 36 && p.y === 69 && p.z === -18))
+    if (!visible.some(exposed))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("rock-readback");
     await r.command("scoreboard players set #face fixture 0");
