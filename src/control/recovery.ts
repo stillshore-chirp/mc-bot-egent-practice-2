@@ -15,6 +15,24 @@ export function nearLoss(s: RoomState, p: Point, dimension: string) {
   );
 }
 
+// A submerged item can float at the ceiling of a flooded gallery.
+// Check both the item and the column below it before committing a trip.
+export function submergedLoss(
+  s: RoomState,
+  w: World,
+  p: Point,
+  dimension: string,
+) {
+  if (!nearLoss(s, p, dimension)) return false;
+  const wet = (dy: number) =>
+    w.block({
+      x: Math.floor(p.x),
+      y: Math.floor(p.y) + dy,
+      z: Math.floor(p.z),
+    }) === "water";
+  return (wet(0) && (wet(1) || wet(-1))) || (wet(-1) && wet(-2));
+}
+
 // Drops near a death are candidates, not proof of ownership. Compare replacement
 // cost and current shortages against the exposure of a return trip.
 function value(
@@ -76,6 +94,7 @@ export function recovery(
     if (
       !item ||
       p.dimension !== c.dimension ||
+      submergedLoss(s, w, p, c.dimension) ||
       !Number.isFinite(e.distance) ||
       e.distance > 64
     )

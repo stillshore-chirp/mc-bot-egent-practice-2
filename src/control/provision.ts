@@ -76,7 +76,12 @@ import {
   type RepairWork,
 } from "./repair.js";
 import { heat, smelt, type Heat } from "./smelting.js";
-import { nearLoss, recovery, type Recovery } from "./recovery.js";
+import {
+  nearLoss,
+  recovery,
+  submergedLoss,
+  type Recovery,
+} from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
@@ -1224,6 +1229,7 @@ export class Provisioner {
           (!incidental || quickPickup(c.position, d.position)) &&
           d.position.dimension === c.dimension &&
           !restricted(d.position) &&
+          !submergedLoss(s, w, d.position, c.dimension) &&
           !offLimits(
             {
               x: Math.floor(d.position.x),
