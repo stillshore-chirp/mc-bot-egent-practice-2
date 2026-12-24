@@ -1,6 +1,7 @@
 import { reserve } from "./relay.js";
 import type { Point } from "../minecraft/survey.js";
-import { key } from "../minecraft/survey.js";
+import { expansionRadius } from "./storehouse.js";
+import { key, storageRadius } from "../minecraft/survey.js";
 import type { RoomState, Stock } from "./model.js";
 import {
   allocate,
@@ -81,6 +82,7 @@ export class Stores {
   private visits = new Map<string, { signature: string; delay: number }>();
   private blocked = new Map<string, number>();
   private accessible: Stockroom[] = [];
+  private home: Point | undefined;
   private setup = "";
   refresh(
     s: RoomState,
@@ -89,6 +91,7 @@ export class Stores {
     unsafe: (p: Point) => boolean = () => false,
   ) {
     const now = Date.now();
+    this.home = s.landmarks?.home ?? s.landmarks?.bed;
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
     const setup = JSON.stringify(zones);
     if (this.dimension !== c.dimension || setup !== this.setup) {
@@ -143,7 +146,7 @@ export class Stores {
               (this.blocked.get(key(p)) ?? 0) <= now &&
               !unsafe(p) &&
               !offLimits(p, zones) &&
-              distance(p, c.position) <= 64 &&
+              distance(p, c.position) <= storageRadius &&
               ["chest", "barrel"].includes(w.block(p) ?? ""),
           )
           .sort(
@@ -233,7 +236,7 @@ export class Stores {
       !home ||
       this.dimension !== c.dimension ||
       Date.now() < this.expandAfter ||
-      distance(home, c.position) > 16 ||
+      distance(home, c.position) > expansionRadius ||
       s.locks.some((k) => k === "place" || k === "open_window") ||
       (s.extraChests?.length ?? 0) >= 12 ||
       !Object.entries(homeReserve).some(([id, n]) => (free[id] ?? 0) > n) ||
@@ -241,14 +244,13 @@ export class Stores {
     )
       return;
     const nearby = this.locations.filter(
-      (q) => distance(q.position, home) <= 16,
+      (q) => distance(q.position, home) <= expansionRadius,
     );
     if (
       nearby.some(
         (q) =>
           !this.accessible.includes(q) ||
           !this.read(q.position) ||
-          distance(c.position, q.position) > 16 ||
           !["chest", "barrel"].includes(w.block(q.position) ?? ""),
       )
     )
@@ -287,10 +289,22 @@ export class Stores {
       ),
     ].slice(0, 12);
   }
-  unload(c: Context, surplus: Stock) {
+  // Discovery and fetching use the full survey. Incidental deposits stay
+  // local, including two chests at opposite edges of the same home.
+  canStow(c: Context, p: Point, mining: boolean) {
+    const distanceToStore = distance(c.position, p);
+    if (mining) return distanceToStore <= 16;
+    return (
+      distanceToStore <= expansionRadius ||
+      (!!this.home &&
+        distance(this.home, c.position) <= expansionRadius &&
+        distance(this.home, p) <= expansionRadius)
+    );
+  }
+  unload(c: Context, surplus: Stock, mining = false) {
     for (const storage of this.accessible) {
       if (
-        distance(c.position, storage.position) > 16 ||
+        !this.canStow(c, storage.position, mining) ||
         !this.read(storage.position)
       )
         continue;

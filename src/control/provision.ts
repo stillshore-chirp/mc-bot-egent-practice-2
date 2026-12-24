@@ -56,7 +56,12 @@ import {
   type GardenWork,
 } from "./garden.js";
 import { drySandEdge, sandEdges, soilBanks, supportedLip } from "./yard.js";
-import { canStore, storageFront, storageSite } from "./storehouse.js";
+import {
+  expansionRadius,
+  canStore,
+  storageFront,
+  storageSite,
+} from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
   canLight,
@@ -1728,6 +1733,8 @@ export class Provisioner {
     const surplus = Object.entries(homeReserve).some(
       ([name, n]) => (free[name] ?? 0) > n,
     );
+    // A wider survey must not draw an active mining trip back to the surface.
+    const mining = this.prospect.undergroundWork || !!shelter;
     let extend: Point | undefined;
     if (
       surplus &&
@@ -1738,15 +1745,15 @@ export class Provisioner {
       !s.locks.includes("open_window")
     ) {
       stores.refresh(s, w, c, restricted);
-      const deposit = stores.unload(c, free);
+      const deposit = stores.unload(c, free, mining);
       if (eligible(deposit)) return choose(deposit, "帰宅後の整理");
       const inspect = stores.inspect(c);
       if (
         eligible(inspect) &&
-        range(c.position, inspect.storage.position) <= 16
+        stores.canStow(c, inspect.storage.position, mining)
       )
         return choose(inspect, "収納の空きを確認");
-      const anchor = stores.shortage(s, w, c, free);
+      const anchor = mining ? undefined : stores.shortage(s, w, c, free);
       if (anchor) {
         const chestAt = (position: Point) =>
           ({
@@ -1787,7 +1794,10 @@ export class Provisioner {
           if (d >= 1 && eligible(place) && eligible(step))
             return choose(step, "拠点の収納を増設");
         } else if (p && !s.locks.includes("craft")) extend = p;
-      } else if (distantBase && range(c.position, distantBase) <= 16) {
+      } else if (
+        distantBase &&
+        range(c.position, distantBase) <= expansionRadius
+      ) {
         checks.reject(
           "収納",
           deposit
@@ -2215,7 +2225,7 @@ export class Provisioner {
     }
     stores.refresh(s, w, c, restricted);
     if (surplus && !s.locks.includes("open_window")) {
-      const unload = stores.unload(c, free);
+      const unload = stores.unload(c, free, mining);
       if (eligible(unload)) return choose(unload, "帰宅後の整理");
     }
     const available = stores.stock();

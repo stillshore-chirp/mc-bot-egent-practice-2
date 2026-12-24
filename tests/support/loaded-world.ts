@@ -19,6 +19,16 @@ const injectBlocks = require("mineflayer/lib/plugins/blocks.js") as (
   options: { version: string },
 ) => void;
 
+export function addEmptyColumn(bot: Bot, p: Vec3) {
+  const x = p.x >> 4,
+    z = p.z >> 4;
+  // The runtime returns undefined for an unloaded column despite the declaration.
+  const existing = bot.world.getColumn(x, z) as world.Chunk | undefined;
+  if (existing) return;
+  const Chunk = chunkFor(bot.registry);
+  bot.world.setColumn(x, z, new Chunk(), false);
+}
+
 /** In-memory Java chunks and Mineflayer's own search and visibility logic. */
 export function loadedWorld(radius = 1, version = "1.21.11"): Bot {
   const registry = registryFor(version);

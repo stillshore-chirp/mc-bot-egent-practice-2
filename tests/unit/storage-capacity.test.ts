@@ -185,3 +185,23 @@ it("rechecks seeds in hand and confirms the actual chest delta", async () => {
   expect(transfer).toHaveBeenCalledWith("wheat_seeds", 64);
   expect(stores.stock().wheat_seeds).toBe(64);
 });
+
+it("retains detected storage through 96 blocks and excludes 97", () => {
+  const { s, c, w } = fixture();
+  const stores = new Stores();
+  const far = { ...home, x: 96 };
+  const world = { ...w, baseChests: () => [far], block: () => "chest" };
+  stores.refresh(s, world, c);
+  expect(stores.inspect(c)?.storage.position).toEqual(far);
+  c.position = { ...home, x: -1 };
+  stores.refresh(s, world, c);
+  expect(stores.inspect(c)).toBeUndefined();
+});
+
+it("uses opposite sides of the expanded home without interrupting mining", () => {
+  const { c, stores } = fixture();
+  c.position = { ...home, x: -24 };
+  expect(stores.canStow(c, { ...home, x: 24 }, false)).toBe(true);
+  expect(stores.canStow(c, { ...home, x: 25 }, false)).toBe(false);
+  expect(stores.canStow(c, home, true)).toBe(false);
+});

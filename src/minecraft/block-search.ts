@@ -125,7 +125,7 @@ export function findBlocksByName(bot: Bot, search: Search): Vec3[] {
   }
 
   // The native octahedron can miss diagonal sections. For long-range
-  // timber searches visit loaded sections by their minimum 3D distance
+  // searches visit loaded sections by their minimum 3D distance
   // and stop only once the nearest results cannot change.
   if (search.spherical) {
     const pending: { column: Column; p: Vec3; min: number }[] = [];

@@ -3,7 +3,7 @@ import type { Bot } from "mineflayer";
 import pathfinder, { type Move } from "mineflayer-pathfinder";
 import type { Point } from "./survey.js";
 
-export const timberRadius = 168;
+export const timberRadius = 200;
 const legLength = 14;
 export const treeSoil = new Set([
   "grass_block",
