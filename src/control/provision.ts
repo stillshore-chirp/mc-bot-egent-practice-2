@@ -1665,6 +1665,16 @@ export class Provisioner {
     // A bed or chest stop beside the workshop can trigger the long torch
     // order. Keep fuel for one local batch once the travel kit is covered.
     const coalUnits = (free.coal ?? 0) + (free.charcoal ?? 0);
+    // Leave a whole log for replacement handles. A spare log can be
+    // split into planks at the furnace even if no coal was exposed.
+    const logs = Object.keys(free).reduce(
+      (n, k) => n + (k.endsWith("_log") ? (free[k] ?? 0) : 0),
+      0,
+    );
+    const spareWood =
+      logs > 1 ||
+      (logs === 1 &&
+        Object.keys(free).some((k) => k.endsWith("_planks") && free[k]));
     const workshopBatch =
       !!front?.furnace &&
       !!carried &&
@@ -1672,7 +1682,7 @@ export class Provisioner {
       w.block(front.furnace) === "furnace" &&
       !restricted(front.furnace) &&
       (free.iron_ingot ?? 0) < 8 &&
-      coalUnits > 0 &&
+      (coalUnits > 0 || spareWood) &&
       (kit.light >= 24 || (kit.light >= 20 && coalUnits === 1));
     const batchWork = planning && needsBatch > 0 && !tight && !workshopBatch;
     if (
@@ -2776,7 +2786,14 @@ export class Provisioner {
             };
       if (eligible(action)) return choose(action, "地下中継拠点", "現地製錬");
     }
-    if (fieldTrip && foundFurnace && carried && !fuel && atWork) {
+    if (
+      fieldTrip &&
+      foundFurnace &&
+      carried &&
+      !fuel &&
+      atWork &&
+      (!gathering || armourShortfall > 0)
+    ) {
       const log = Object.keys(free).find((k) => k.endsWith("_log") && free[k]);
       if (log) {
         const item = log.replace(/_log$/u, "_planks");

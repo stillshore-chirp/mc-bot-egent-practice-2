@@ -6103,6 +6103,18 @@ it("continues gathering at an established iron mine after the last equipment upg
   expect(choose()).toMatchObject({
     input: { ore: "raw_iron", fuel: "coal", count: 8, units: 1 },
   });
+  delete stock.coal;
+  stock.birch_log = 5;
+  stock.birch_planks = 2;
+  expect(choose()).toMatchObject({
+    input: { ore: "raw_iron", fuel: "birch_planks", count: 3, units: 2 },
+  });
+  delete stock.birch_planks;
+  expect(choose()?.op).toMatchObject({ kind: "craft", item: "birch_planks" });
+  stock.birch_log = 1;
+  expect(choose()).toMatchObject({ survey: end });
+  delete stock.birch_log;
+  stock.coal = 3;
   stock.iron_ingot = 8;
   expect(choose()).toMatchObject({ survey: end });
   delete stock.iron_ingot;
