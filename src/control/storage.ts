@@ -274,7 +274,9 @@ export class Stores {
     confirmed: boolean,
   ) {
     this.searchAfter = 0;
-    this.expandAfter = Date.now() + 120000;
+    // Allow a different wall after a failed attempt while the failed
+    // position itself is still excluded by the planner.
+    this.expandAfter = Date.now() + (confirmed ? 120000 : 5000);
     if (!confirmed) return;
     this.known.delete(key(p));
     this.blocked.delete(key(p));

@@ -1748,7 +1748,20 @@ export class Provisioner {
         return choose(inspect, "収納の空きを確認");
       const anchor = stores.shortage(s, w, c, free);
       if (anchor) {
-        const p = storageSite(s, w, c, anchor, restricted);
+        const chestAt = (position: Point) =>
+          ({
+            kind: "place",
+            item: "chest",
+            position,
+            face: "up",
+          }) as const;
+        const p = storageSite(
+          s,
+          w,
+          c,
+          anchor,
+          (q) => restricted(q) || this.failures.has(JSON.stringify(chestAt(q))),
+        );
         checks.add(
           "収納",
           p ? "増設可能な壁際あり" : "拠点周辺の壁際に増設候補なし",
@@ -1757,7 +1770,7 @@ export class Provisioner {
         if (p && free.chest) {
           const place: Action = {
             phase: "拠点の収納を増設",
-            op: { kind: "place", item: "chest", position: p, face: "up" },
+            op: chestAt(p),
             expectedBlock: "air",
             extension: anchor,
           };

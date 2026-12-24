@@ -276,3 +276,43 @@ it.each([-1, 0, 1])("finds another wall on a terrace at height %+i", (dy) => {
   expect(storageSite(s, terrain, c, home, () => false)).toEqual(wall);
   expect(canStore(s, terrain, c, offset(home, 17, dy, 0))).toBe(false);
 });
+
+it("tries another wall while the failed chest position is cooling down", async () => {
+  const clock = vi.spyOn(Date, "now");
+  try {
+    const { w, s, map, next, planner, stores } = fixture();
+    const first = next();
+    if (!first) throw Error("missing plan");
+    await planner.run(
+      first,
+      s,
+      w,
+      stores,
+      async () => view,
+      () => true,
+    );
+    expect(next()?.op?.kind).not.toBe("place");
+    map.set(key(offset(home, -3, 0)), "stone");
+    map.set(key(offset(home, -3, 1)), "stone");
+    clock.mockReturnValue(Date.now() + 6000);
+    const second = next();
+    expect(second?.op?.kind).toBe("place");
+    if (second?.op?.kind !== "place") throw Error("missing alternative");
+    const dest = second.op.position;
+    expect(dest).not.toEqual(p);
+    await planner.run(
+      second,
+      s,
+      w,
+      stores,
+      async () => {
+        map.set(key(dest), "chest");
+        return view;
+      },
+      () => true,
+    );
+    expect(s.extraChests?.map((x) => x.position)).toEqual([dest]);
+  } finally {
+    clock.mockRestore();
+  }
+});
