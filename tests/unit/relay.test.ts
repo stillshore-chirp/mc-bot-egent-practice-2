@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
+  canReturnToRelay,
   visitNeeded,
   inspectRelay,
   lightBehind,
@@ -270,4 +271,58 @@ it("splits only a verified downward path and retains a risky relay approach", ()
   expect(run({ ...p(16), z: 2 })?.survey).toEqual(p(24));
   w.safeApproach = (q) => q.x !== 16;
   expect(run(p(16))?.survey).toEqual(p(16));
+});
+it("uses an intact relay between headings without marking a surface return", () => {
+  const { s, c, w, site, blocks } = tunnel();
+  const e = s.experience;
+  const home = s.landmarks?.home;
+  if (!e || !home) throw Error("missing trip");
+  e.descended = true;
+  e.alarm = "無収穫の調査が継続";
+  for (const name of ["chest", "crafting_table"] as const) {
+    site.placed.push(name);
+    blocks.set(key({ ...site[name], y: site[name].y + 1 }), "air");
+    blocks.set(key(site[name]), name);
+  }
+  s.relay = site;
+  c.position = { ...site.entry, x: -4 };
+  const allowed = () => canReturnToRelay(s, w, c, site, () => false);
+  expect(allowed()).toBe(true);
+  expect(
+    canReturnToRelay(s, w, c, site, (p) => key(p) === key(site.work)),
+  ).toBe(false);
+  site.stay = { depart: 1, probes: 0 };
+  expect(allowed()).toBe(false);
+  e.probes++;
+  expect(allowed()).toBe(true);
+  c.stock.raw_iron = 3;
+  expect(allowed()).toBe(false);
+  delete c.stock.raw_iron;
+  blocks.delete(key(site.chest));
+  expect(allowed()).toBe(false);
+  blocks.set(key(site.chest), "chest");
+  const trip = new Prospect();
+  trip.plan(w, c, home, () => false, [], undefined, true, e);
+  trip.recordResult(
+    { survey: site.entry, returning: true, via: true, phase: "return" },
+    true,
+  );
+  expect(trip.returningToBase).toBe(true);
+  trip.recordResult(
+    {
+      survey: site.work,
+      returning: false,
+      gallery: true,
+      stay: true,
+      phase: "relay",
+    },
+    true,
+  );
+  c.position = site.work;
+  expect(trip.returningToBase).toBe(false);
+  expect(allowed()).toBe(false);
+  const front = { ...site.work, x: site.work.x + 1 };
+  blocks.set(key({ ...front, y: front.y + 1 }), "stone");
+  expect(trip.branchStep(w, c, () => false, e)?.kind).toBe("dig");
+  expect(roomSchema.parse(s).landmarks?.home).toEqual(home);
 });

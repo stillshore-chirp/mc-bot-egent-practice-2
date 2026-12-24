@@ -227,6 +227,7 @@ export const roomSchema = z.strictObject({
       visits: z.int().nonnegative(),
       lastVisit: z.number().optional(),
       detour: z.number().optional(),
+      stay: z.strictObject({ depart: z.number(), probes: z.int() }).optional(),
       returning: z.boolean().optional(),
       cache: z.strictObject({ at: z.number(), stock: numbers }).optional(),
     })

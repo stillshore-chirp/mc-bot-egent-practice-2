@@ -3,6 +3,8 @@ import { footingMaterials } from "../minecraft/footing.js";
 import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
 import {
   candidate,
+  miningShelter,
+  canReturnToRelay,
   inspectRelay,
   lightBehind,
   relayStep,
@@ -923,7 +925,9 @@ export class Provisioner {
     }
     // Limit detours for voluntary sleep, independently of weather.
     const distantBase = s.landmarks?.home ?? s.landmarks?.bed;
+    const shelter = miningShelter(s, c);
     const localBed = (p: Point) => {
+      if (shelter && p.y > shelter.work.y + 5) return false;
       const leg = range(c.position, p);
       if (leg > 24) return false;
       if (!distantBase || leg <= 4) return true;
@@ -2213,7 +2217,7 @@ export class Provisioner {
       // only this inspection, never a withdrawal, deposit or return.
       if (
         range(c.position, scan.storage.position) > 16 &&
-        this.prospect.undergroundWork &&
+        (this.prospect.undergroundWork || !!shelter) &&
         canProbe &&
         !s.smelting &&
         needs.some(({ items }) =>
@@ -2226,7 +2230,7 @@ export class Provisioner {
       // After landing, only an actionable face can defer the inspection.
       if (
         !continuation?.branch &&
-        !(continuation?.pick && this.prospect.onDescent)
+        !(continuation?.pick && (this.prospect.onDescent || shelter))
       )
         return choose(scan, "不足品の在庫確認");
       checks.add("収納", "坑道作業を継続・遠い収納の点検は帰宅後");
@@ -3556,8 +3560,8 @@ export class Provisioner {
     }
     // Once the essential kit is present, start looking for armour
     // materials before embarking on a separate trip for a spare tool.
-    const prospect = () =>
-      this.prospect.plan(
+    const prospect = (): Walk | undefined => {
+      const leg = this.prospect.plan(
         w,
         c,
         stores.base() ?? s.landmarks?.home,
@@ -3570,6 +3574,37 @@ export class Provisioner {
         exp,
         landing,
       );
+      if (
+        !shelter ||
+        !leg?.returning ||
+        leg.retrace ||
+        wantIron <= 0 ||
+        smeltable ||
+        !canProbe ||
+        (free.torch ?? 0) <= 4 ||
+        ![...tool("pickaxe"), "stone_pickaxe"].some((k) => free[k])
+      )
+        return leg;
+      const guard = () =>
+        canReturnToRelay(
+          s,
+          w,
+          w.context(),
+          shelter,
+          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+        );
+      if (!guard()) return leg;
+      const stay = {
+        ...move(shelter.work, "地下中継拠点へ戻って採掘を継続", 0.45),
+        survey: shelter.work,
+        returning: false,
+        gallery: true as const,
+        stay: true as const,
+        relay: shelter,
+        relayGuard: guard,
+      };
+      return eligible(stay) ? stay : leg;
+    };
     // Once packed, mining can take priority over the remaining torch order.
     const packed =
       large &&
@@ -4133,7 +4168,15 @@ export class Provisioner {
         ok = key(end) === key(cell(op.position));
         if (ok && s.experience?.depart) {
           r.detour = s.experience.depart;
-          r.returning = key(end) === key(r.work);
+          const staying = "stay" in a && a.stay;
+          r.returning = !staying && key(end) === key(r.work);
+          if (staying) {
+            r.stay = {
+              depart: s.experience.depart,
+              probes: s.experience.probes,
+            };
+            delete r.lastVisit;
+          }
           if (r.returning)
             s.experience.passage = {
               origin: r.entry,

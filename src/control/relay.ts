@@ -60,7 +60,7 @@ export function inspectRelay(
   exit: (p: Point) => boolean,
   reject: (p: Point) => boolean,
   report?: (reason: string) => void,
-  fromEntry = false,
+  fromEntry: boolean | "approach" = false,
 ) {
   const home = s.landmarks?.home ?? s.landmarks?.bed;
   const stop = (reason: string) => {
@@ -70,7 +70,8 @@ export function inspectRelay(
   if (
     !home ||
     c.dimension !== r.dimension ||
-    !here(cell(c.position), fromEntry ? r.entry : r.work) ||
+    (fromEntry !== "approach" &&
+      !here(cell(c.position), fromEntry ? r.entry : r.work)) ||
     home.y - r.work.y < 8
   )
     return stop("次元・作業位置の不一致");
@@ -295,4 +296,54 @@ export function visitNeeded(
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
   if (!fresh || relayStep(w, c, r, free, undefined, cache.stock, usable))
     return r;
+}
+
+// A remembered workshop is a destination, never a replacement for home.
+// Verify the actual work floor and both fixtures before moving or resuming.
+export function miningShelter(s: RoomState, c: Context) {
+  const r = s.relay,
+    e = s.experience,
+    home = s.landmarks?.home ?? s.landmarks?.bed;
+  if (
+    !r ||
+    !home ||
+    !e?.depart ||
+    !e.descended ||
+    !e.alarm ||
+    r.dimension !== c.dimension ||
+    e.dimension !== c.dimension ||
+    home.y - c.position.y < 8 ||
+    !sides.every((k) => r.placed.includes(k)) ||
+    s.smelting ||
+    s.replant ||
+    c.stock.raw_iron ||
+    c.stock.iron_ore ||
+    c.stock.deepslate_iron_ore ||
+    s.locks.includes("dig") ||
+    s.locks.includes("open_window") ||
+    s.locks.includes("move_to")
+  )
+    return;
+  return r;
+}
+
+export function canReturnToRelay(
+  s: RoomState,
+  w: World,
+  c: Context,
+  site: Site,
+  reject: (p: Point) => boolean,
+) {
+  const e = s.experience;
+  if (!e || miningShelter(s, c) !== site || here(cell(c.position), site.work))
+    return false;
+  // A fruitless visit must fall through to the regular return instead
+  // of shuttling between the workshop and the same blocked heading.
+  if (
+    site.stay?.depart === e.depart &&
+    site.stay &&
+    e.probes <= site.stay.probes
+  )
+    return false;
+  return inspectRelay(s, w, c, site, () => true, reject, undefined, "approach");
 }

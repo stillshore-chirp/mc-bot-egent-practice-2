@@ -24,6 +24,7 @@ export interface Walk extends Step {
   via?: true;
   retrace?: true;
   gallery?: true;
+  stay?: true;
   restartFrom?: Point;
   stairStart?: true;
   stairSteps?: number;
@@ -1034,7 +1035,14 @@ export class Prospect {
       this.home = a.restartFrom;
       this.next = 0;
     }
-    if (a.gallery) this.homebound = true;
+    if (a.stay && arrived) {
+      // This is a new underground work site within the same expedition.
+      this.homebound = false;
+      this.faceStops = 0;
+      this.attempts = [];
+      this.misses = 0;
+      this.next = 0;
+    } else if (a.gallery) this.homebound = true;
     this.attempts.push(
       arrived && a.stairSteps !== undefined
         ? { ...a.survey, stairSteps: a.stairSteps }
