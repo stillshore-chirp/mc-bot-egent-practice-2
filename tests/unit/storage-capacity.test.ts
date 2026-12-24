@@ -333,3 +333,40 @@ it("counts a paired chest once from either side, including after reload and spli
   expect(again.cacheAt(left, c.dimension)).toBeUndefined();
   expect(again.inspect(c)?.storage.position).toEqual(left);
 });
+
+it.each([
+  ["stone", "cobblestone", "cobblestone", false, other],
+  ["wheat", "granite", "cobblestone", false, other],
+  ["stone", "wheat", "wheat_seeds", false, other],
+  ["bread", "bone", "rotten_flesh", false, other],
+  ["diorite", "granite", "cobblestone", false, box],
+  ["wheat", "cobblestone", "cobblestone", true, box],
+  ["wheat", "bread", "cobblestone", false, box],
+  ["wheat", "", "cobblestone", false, other],
+] as const)(
+  "chooses between %s and %s for %s (second full %s)",
+  (first, second, item, full, expected) => {
+    const { stores, c } = fixture();
+    for (const [position, name] of [
+      [box, first],
+      [other, second],
+    ] as const) {
+      stores.noteInspection(position, c.dimension, {
+        id: 1,
+        type: "generic_9x3",
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        selectedItem: null,
+        slots: Array.from({ length: 63 }, (_, i) =>
+          name && i < (position === other && full ? 27 : 1)
+            ? { name, count: 64 }
+            : null,
+        ),
+      } as unknown as NonNullable<PlayerBodyObservation["window"]>);
+    }
+    expect(stores.unload(c, { [item]: 50 })).toMatchObject({
+      storage: { position: expected },
+      deposit: { item },
+    });
+  },
+);
