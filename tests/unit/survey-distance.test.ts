@@ -37,3 +37,30 @@ it.each([
     expect(survey[method]().map(key)).toContain(key(outside));
   },
 );
+
+it.each([
+  ["iron_ore", 48],
+  ["deepslate_iron_ore", 48],
+  ["wheat", 64],
+] as const)(
+  "keeps the actual sight check at the new %s limit",
+  (name, radius) => {
+    const bot = loadedWorld(0);
+    bot.entity.position = new Vec3(0, 64, 0);
+    const survey = new Survey(() => bot, "test");
+    const find = () =>
+      name === "wheat" ? survey.foodCrops() : survey.ironSites();
+    for (let x = 16; x <= radius; x += 16)
+      addEmptyColumn(bot, new Vec3(x, 64, 0));
+    const place = (x: number, y: number, block: string) => {
+      const state = bot.registry.blocksByName[block]?.defaultState;
+      if (state === undefined) throw Error("missing state");
+      bot.world.setBlockStateId(new Vec3(x, y, 0), state);
+    };
+    place(radius, 64, name);
+    expect(find().map(key)).toEqual([String(radius) + ",64,0"]);
+    place(6, 64, "stone");
+    place(6, 65, "stone");
+    expect(find()).toEqual([]);
+  },
+);
