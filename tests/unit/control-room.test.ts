@@ -6175,3 +6175,26 @@ it("sources handles instead of pursuing excess stone when the last pick breaks",
     ).provision(fresh, () => false),
   ).toMatchObject({ timber: root });
 });
+
+it("restocks at a visited workshop after the previous stay expires", () => {
+  const { store, state, stock, w, agent, v } = relayWorkshop();
+  if (!state.relay || !state.experience) throw Error();
+  state.relay.stay = { depart: 1, probes: 2 };
+  state.experience.depart = Date.now();
+  state.relay.cache = {
+    at: 1,
+    stock: { bread: 4, torch: 16, cobblestone: 64 },
+  };
+  store.writeRoom(state);
+  delete stock.stone_pickaxe;
+  delete stock.raw_iron;
+  delete stock.torch;
+  delete stock.coal;
+  stock.wooden_pickaxe = 1;
+  stock.bread = 1;
+  expect(
+    new ControlRoom(store, w, agent).provision(v, () => false),
+  ).toMatchObject({
+    op: { kind: "open_window", target: { position: state.relay.chest } },
+  });
+});

@@ -1001,7 +1001,7 @@ export class Provisioner {
                 c.stock[k],
             ))) ||
         (("visitField" in a || a.expectedBlock === "wheat") &&
-          !food.some((k) => c.stock[k])) ||
+          food.reduce((n, k) => n + (c.stock[k] ?? 0), 0) < 4) ||
         ("furnace" in a && (s.smelting || (!front.furnace && a.input)))
       )
         return true;
@@ -1825,6 +1825,55 @@ export class Provisioner {
       };
       if (eligible(stay)) return stay;
     };
+    // A respawn starts a new expedition. The recorded stay may belong
+    // to the previous one even though we are already at the workshop.
+    if (
+      atWork &&
+      liveStation.visits &&
+      !tight &&
+      !s.smelting &&
+      !s.replant &&
+      !s.locks.includes("open_window") &&
+      ((free.torch ?? 0) < 8 ||
+        (!usable && !tool("pickaxe").some((k) => free[k]))) &&
+      liveStation.cache &&
+      liveStation.stay?.depart !== exp?.depart
+    ) {
+      stores.refresh(s, w, c, restricted);
+      const task = relayStep(
+        w,
+        c,
+        liveStation,
+        free,
+        v.self.equipment.hand?.name,
+        stores.cacheAt(liveStation.chest, c.dimension),
+        usable,
+      );
+      if (eligible(task) && !task.deposit) {
+        const guard = () => {
+          const live = w.context();
+          return (
+            live.dimension === c.dimension &&
+            key(cell(live.position)) === key(liveStation.work) &&
+            inspectRelay(
+              s,
+              w,
+              live,
+              liveStation,
+              () => true,
+              denyBay,
+              undefined,
+              "approach",
+            )
+          );
+        };
+        return choose(
+          { ...task, relayGuard: guard },
+          "地下中継拠点",
+          "再出発の補給",
+        );
+      }
+    }
     const crowded = tight && unloadStone(c.stock, free) > 0;
     const scheduled =
       s.relay && !s.smelting && !s.replant && (crowded || !tight)
