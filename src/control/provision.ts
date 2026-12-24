@@ -1055,7 +1055,11 @@ export class Provisioner {
       }
     }
     // Limit detours for voluntary sleep, independently of weather.
-    const shelter = miningShelter(s, c);
+    const shelter = miningShelter(
+      s,
+      c,
+      !!front && range(c.position, front.work) <= 2,
+    );
     const localBed = (p: Point) => {
       if (front && p.y > front.work.y + 5) return false;
       const leg = range(c.position, p);
@@ -1559,7 +1563,8 @@ export class Provisioner {
     }
     const underground =
       !!distantBase &&
-      (this.prospect.returningToBase ||
+      ((!!front && range(c.position, front.work) <= 2 && !!exp?.depart) ||
+        this.prospect.returningToBase ||
         (distantBase.y - c.position.y >= 8 &&
           (this.prospect.undergroundWork ||
             (!!exp?.depart && exp.dimension === c.dimension))));
@@ -4019,14 +4024,9 @@ export class Provisioner {
       // an actual marked stop. One cut only needs one remaining use.
       if (!ore && canProbe) {
         const { pick, readyPick, probe, branch } = continuation ?? planProbe();
-        if (
-          atWork &&
-          front &&
-          exp &&
-          distantBase &&
-          probe &&
-          !path?.refill?.length
-        ) {
+        if (atWork && front && exp && distantBase && probe) {
+          // A usable refill leg already won above. An unreachable or
+          // stale leg must not veto every other confirmed landing.
           for (const p of ironLandings(c, distantBase, exp, now)) {
             if (restricted(p) || protectedWall(s, c.dimension, p)) continue;
             const resume: Walk = {

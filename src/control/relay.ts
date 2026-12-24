@@ -481,7 +481,7 @@ export function visitNeeded(
 
 // A remembered workshop is a destination, never a replacement for home.
 // Verify the actual work floor and both fixtures before moving or resuming.
-export function miningShelter(s: RoomState, c: Context) {
+export function miningShelter(s: RoomState, c: Context, atFront = false) {
   const r = s.relay,
     e = s.experience,
     home = surfaceBase(s);
@@ -493,7 +493,7 @@ export function miningShelter(s: RoomState, c: Context) {
     (!e.alarm && !r.furnace) ||
     r.dimension !== c.dimension ||
     e.dimension !== c.dimension ||
-    home.y - c.position.y < 8 ||
+    (!atFront && home.y - c.position.y < 8) ||
     !sides.every((k) => r.placed.includes(k)) ||
     s.smelting ||
     s.replant ||

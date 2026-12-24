@@ -6083,6 +6083,16 @@ it("continues gathering at an established iron mine after the last equipment upg
     respawn: state.relay.entry,
   };
   const low = { ...end, y: 16 };
+  state.experience.passage = {
+    origin: low,
+    dx: 1,
+    dz: 0,
+    at: Date.now(),
+    walked: true,
+    walkedTo: 2,
+    refill: [{ ...low, x: 9 }],
+  };
+  state.relay.stay = { depart: 1, probes: state.experience.probes };
   state.experience.galleries = [
     { y: 16, line: 1, alongX: true, low: 7, high: 12 },
   ];
