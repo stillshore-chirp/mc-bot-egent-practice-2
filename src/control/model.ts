@@ -223,6 +223,7 @@ export const roomSchema = z.strictObject({
       entry: position,
       chest: position,
       crafting_table: position,
+      furnace: position.optional(),
       placed: z.array(z.enum(["chest", "crafting_table"])).max(2),
       visits: z.int().nonnegative(),
       lastVisit: z.number().optional(),

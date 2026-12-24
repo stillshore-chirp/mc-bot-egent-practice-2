@@ -659,6 +659,27 @@ export class Prospect {
   private faceStops = 0;
   private galleryStop = false;
   private relayEntry: Point | undefined;
+  resumeWorkshop(c: Context, home: Point, entry: Point) {
+    if (
+      this.branch ||
+      (this.relayEntry &&
+        this.wallStop &&
+        distance(this.wallStop, cell(c.position)) === 0)
+    )
+      return;
+    this.dimension = c.dimension;
+    this.home = home;
+    this.recordResult(
+      {
+        phase: "前線から再開",
+        survey: cell(c.position),
+        gallery: true,
+        relayEntry: entry,
+        returning: false,
+      },
+      true,
+    );
+  }
   get returningToBase() {
     return this.homebound;
   }
@@ -685,7 +706,7 @@ export class Prospect {
   ) {
     const here = cell(c.position);
     if (
-      !e.alarm ||
+      (!e.alarm && !this.relayEntry) ||
       !this.wallStop ||
       !this.home ||
       this.dimension !== c.dimension ||

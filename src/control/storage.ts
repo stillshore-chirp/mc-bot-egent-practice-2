@@ -1,4 +1,4 @@
-import { reserve } from "./relay.js";
+import { reserve, surfaceBase } from "./relay.js";
 import type { Point } from "../minecraft/survey.js";
 import { expansionRadius } from "./storehouse.js";
 import { key, storageRadius } from "../minecraft/survey.js";
@@ -91,7 +91,7 @@ export class Stores {
     unsafe: (p: Point) => boolean = () => false,
   ) {
     const now = Date.now();
-    this.home = s.landmarks?.home ?? s.landmarks?.bed;
+    this.home = surfaceBase(s);
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
     const setup = JSON.stringify(zones);
     if (this.dimension !== c.dimension || setup !== this.setup) {
@@ -231,7 +231,7 @@ export class Stores {
   // An inaccessible, unchecked or stale chest is not a full chest.
   // Include a partially filled stack in the available space before building.
   shortage(s: RoomState, w: World, c: Context, free: Stock) {
-    const home = s.landmarks?.home ?? s.landmarks?.bed;
+    const home = surfaceBase(s);
     if (
       !home ||
       this.dimension !== c.dimension ||

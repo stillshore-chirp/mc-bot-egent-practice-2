@@ -15,7 +15,7 @@ const here = (q: Point, r: Point) => key(q) === key(r);
 
 export function candidate(s: RoomState, c: Context): Site | undefined {
   const path = s.experience?.passage;
-  const home = s.landmarks?.home ?? s.landmarks?.bed;
+  const home = surfaceBase(s);
   const q = cell(c.position);
   if (!home || !s.expedition?.frequent || home.y - q.y < 8) return;
   if (s.relay)
@@ -62,7 +62,7 @@ export function inspectRelay(
   report?: (reason: string) => void,
   fromEntry: boolean | "approach" = false,
 ) {
-  const home = s.landmarks?.home ?? s.landmarks?.bed;
+  const home = surfaceBase(s);
   const stop = (reason: string) => {
     report?.(reason);
     return false;
@@ -381,22 +381,21 @@ export function visitNeeded(
 export function miningShelter(s: RoomState, c: Context) {
   const r = s.relay,
     e = s.experience,
-    home = s.landmarks?.home ?? s.landmarks?.bed;
+    home = surfaceBase(s);
   if (
     !r ||
     !home ||
     !e?.depart ||
     !e.descended ||
-    !e.alarm ||
+    (!e.alarm && !r.furnace) ||
     r.dimension !== c.dimension ||
     e.dimension !== c.dimension ||
     home.y - c.position.y < 8 ||
     !sides.every((k) => r.placed.includes(k)) ||
     s.smelting ||
     s.replant ||
-    c.stock.raw_iron ||
-    c.stock.iron_ore ||
-    c.stock.deepslate_iron_ore ||
+    (!r.furnace &&
+      (c.stock.raw_iron || c.stock.iron_ore || c.stock.deepslate_iron_ore)) ||
     s.locks.includes("dig") ||
     s.locks.includes("open_window") ||
     s.locks.includes("move_to")
@@ -450,4 +449,81 @@ export function relayDestination(
     return;
   const stand = relayLanding(s, w, c, site, reject);
   if (stand && !here(cell(c.position), stand)) return stand;
+}
+
+// Never measure depth from the underground supply chest itself.
+export function surfaceBase(s: RoomState) {
+  const { home, bed, respawn } = s.landmarks ?? {};
+  if (!s.relay || !home || !here(home, s.relay.chest)) return home ?? bed;
+  return bed && bed.y >= s.relay.work.y + 8 ? bed : (respawn ?? bed);
+}
+
+// Look for a usable furnace first, even when a closer bay is empty.
+// Side bays only: never occupy the passage, chest lid or table.
+export function furnaceBay(
+  w: World,
+  r: Site,
+  reject: (p: Point) => boolean,
+  scouting = false,
+) {
+  const dx = Math.sign(r.work.x - r.entry.x),
+    dz = Math.sign(r.work.z - r.entry.z);
+  const bays = [1, -1].flatMap((i) =>
+    [1, -1].map((j) => offset(r.work, dx * i + dz * j, 0, dz * i - dx * j)),
+  );
+  const free = bays.filter(
+    (p) => !reject(p) && !reject(offset(p)) && !reject(offset(p, 0, -1)),
+  );
+  return (
+    free.find((p) => w.block(p) === "furnace") ??
+    free.find(
+      (p) =>
+        empty.test(w.block(p) ?? "") &&
+        galleryFloor(w.block(offset(p, 0, -1)) ?? "") &&
+        (scouting || w.visibleFloor?.(p, true)),
+    )
+  );
+}
+
+export function fitFurnace(
+  w: World,
+  c: Context,
+  r: Site,
+  free: Stock,
+  reject: (p: Point) => boolean,
+): RelayWork | undefined {
+  if (
+    !here(cell(c.position), r.work) ||
+    w.block(r.crafting_table) !== "crafting_table" ||
+    w.block(r.chest) !== "chest"
+  )
+    return;
+  const bay = furnaceBay(w, r, reject);
+  if (!bay || w.block(bay) === "furnace") return;
+  if (free.furnace)
+    return {
+      relay: r,
+      phase: "地下作業場に炉を設置",
+      op: { kind: "place", item: "furnace", position: bay, face: "up" },
+    };
+  const recipe = w.recipe("furnace", free);
+  if (
+    recipe &&
+    !recipe.missing &&
+    Object.values(recipe.input).reduce((n, v) => n + v, 0) === 8
+  )
+    return {
+      relay: r,
+      phase: "地下作業場で炉を製作",
+      op: { kind: "craft", item: "furnace", count: 1 },
+    };
+  const missing = 8 - (free.cobblestone ?? 0);
+  if (missing > 0 && (r.cache?.stock.cobblestone ?? 0) >= missing)
+    return {
+      relay: r,
+      phase: "前線の炉に使う丸石を補給",
+      storage: { position: r.chest },
+      take: { item: "cobblestone", count: missing },
+      op: { kind: "open_window", target: { kind: "block", position: r.chest } },
+    };
 }
