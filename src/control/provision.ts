@@ -11,6 +11,10 @@ import {
   miningShelter,
   canResupplyPick,
   relayDestination,
+  fitFurnace,
+  stowCargo,
+  furnaceBay,
+  surfaceBase,
   relayLanding,
   inspectRelay,
   lightBehind,
@@ -966,7 +970,7 @@ export class Provisioner {
       }
     }
     // Limit detours for voluntary sleep, independently of weather.
-    const distantBase = s.landmarks?.home ?? s.landmarks?.bed;
+    const distantBase = surfaceBase(s);
     const shelter = miningShelter(s, c);
     const localBed = (p: Point) => {
       if (shelter && p.y > shelter.work.y + 5) return false;
@@ -1210,7 +1214,7 @@ export class Provisioner {
       if ((!weakened && !stranded) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
       // The next observation must reconfirm every intermediate leg.
-      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      const base = surfaceBase(s);
       if (base && range(base, c.position) > 8 && !s.locks.includes("move_to")) {
         const reject = (p: Point) => restricted(p);
         const mouth = retrace(
@@ -1531,6 +1535,51 @@ export class Provisioner {
           String(kit.light) +
           "/24",
       );
+    const station = s.relay;
+    const denyBay = (p: Point) =>
+      restricted(p) || protectedWall(s, c.dimension, p);
+    const liveStation =
+      station?.dimension === c.dimension &&
+      distantBase &&
+      distantBase.y - station.work.y >= 8 &&
+      inspectRelay(s, w, c, station, () => true, denyBay, undefined, "approach")
+        ? station
+        : undefined;
+    const atWork =
+      liveStation && key(cell(c.position)) === key(liveStation.work);
+    const bay = liveStation && furnaceBay(w, liveStation, denyBay, !atWork);
+    const foundFurnace = bay && w.block(bay) === "furnace" ? bay : undefined;
+    if (commit && liveStation) {
+      if (foundFurnace) liveStation.furnace = foundFurnace;
+      else if (liveStation.furnace && w.block(liveStation.furnace))
+        delete liveStation.furnace;
+    }
+    if (liveStation && atWork && !s.smelting && !s.replant) {
+      if (foundFurnace && distantBase && !this.prospect.returningToBase)
+        this.prospect.resumeWorkshop(c, distantBase, liveStation.entry);
+      const install = () =>
+        (v.self.inventory.length >= 31
+          ? stowCargo(liveStation, availableStock(s, w.context(), w))
+          : undefined) ??
+        fitFurnace(
+          w,
+          w.context(),
+          liveStation,
+          availableStock(s, w.context(), w),
+          denyBay,
+        );
+      const task = install();
+      if (eligible(task)) {
+        stores.refresh(s, w, c, restricted);
+        const guard = () =>
+          JSON.stringify(install()?.op) === JSON.stringify(task.op);
+        return choose(
+          { ...task, relayGuard: guard },
+          "地下中継拠点",
+          task.deposit ? "採掘用の空きを確保" : "製錬設備を整備",
+        );
+      }
+    }
     const usable = Math.min(
       free.stone_pickaxe ?? 0,
       v.self.inventory.filter(
@@ -1803,7 +1852,7 @@ export class Provisioner {
     }
     const unavailable: string[] = [];
     const bank = (distance: number, connected = false) => {
-      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      const base = surfaceBase(s);
       if (!base || s.locks.includes("dig")) return;
       const restricted = (p: Point) =>
         reservedSite(s, c.dimension, p) || offLimits(p, zones);
@@ -1868,7 +1917,7 @@ export class Provisioner {
           now - r.at < 60000,
       );
     const gatherSand = (): Action | undefined => {
-      const base = s.landmarks?.home ?? s.landmarks?.bed;
+      const base = surfaceBase(s);
       if (!base || !upkeep || local || s.locks.includes("dig")) return;
       const avoid = (p: Point) =>
         restricted(p) || reservedSite(s, c.dimension, p);
@@ -2314,6 +2363,102 @@ export class Provisioner {
     const hungry = needs.some((n) => n.items === food);
     const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     const raw = rawTypes.find((n) => total(n) > 0);
+    const carried = rawTypes.find((n) => free[n]);
+    const fuel = [
+      "coal",
+      "charcoal",
+      ...Object.keys(free).filter((n) => n.endsWith("_planks")),
+    ].find((n) => free[n]);
+
+    const fieldTrip =
+      liveStation &&
+      (underground || atWork) &&
+      !s.replant &&
+      !s.smelting &&
+      c.food >= 10 &&
+      !s.locks.includes("open_window");
+    if (
+      fieldTrip &&
+      carried &&
+      (fuel ||
+        (!atWork &&
+          [free, liveStation.cache?.stock ?? {}].some((items) =>
+            Object.keys(items).some(
+              (k) =>
+                items[k] &&
+                /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
+            ),
+          ))) &&
+      foundFurnace &&
+      !v.perception.nearbyDroppedItems?.entities.some(
+        (d) => rawTypes.includes(d.droppedItem?.name ?? "") && d.distance <= 4,
+      ) &&
+      !w
+        .ironSites?.()
+        .some(
+          (p) =>
+            /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
+            range(p, c.position) <= 4,
+        )
+    ) {
+      const localHeat = (kind: string, furnace: Point, ore: string) => {
+        const plank = kind.endsWith("_planks");
+        const count = Math.min(
+          free[ore] ?? 0,
+          plank ? Math.floor((free[kind] ?? 0) * 1.5) : 8,
+          8,
+        );
+        return heat(c, furnace, {
+          ore,
+          count,
+          fuel: kind,
+          units: plank ? Math.ceil(count / 1.5) : 1,
+        });
+      };
+      const action =
+        atWork && fuel
+          ? localHeat(fuel, foundFurnace, carried)
+          : {
+              ...move(liveStation.work, "前線の炉へ原料を運ぶ", 0.45),
+              survey: liveStation.work,
+              gallery: true as const,
+              relayEntry: liveStation.entry,
+              returning: false,
+            };
+      if (eligible(action)) return choose(action, "地下中継拠点", "現地製錬");
+    }
+    if (fieldTrip && foundFurnace && carried && !fuel && atWork) {
+      const log = Object.keys(free).find((k) => k.endsWith("_log") && free[k]);
+      if (log) {
+        const item = log.replace(/_log$/u, "_planks");
+        const task: Action = {
+          op: { kind: "craft", item, count: 1 },
+          phase: "前線で製錬用の板材を作る",
+        };
+        if (eligible(task)) return choose(task, "地下中継拠点", "燃料を補給");
+      }
+      const stored = liveStation.cache?.stock ?? {};
+      const item = Object.keys(stored).find(
+        (k) =>
+          stored[k] && /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
+      );
+      if (item) {
+        const task: Action = {
+          relay: liveStation,
+          storage: { position: liveStation.chest },
+          take: { item, count: 1 },
+          op: {
+            kind: "open_window",
+            target: { kind: "block", position: liveStation.chest },
+          },
+          phase: "地下備蓄から製錬燃料を補給",
+          relayGuard: () =>
+            w.block(liveStation.chest) === "chest" &&
+            !denyBay(liveStation.chest),
+        };
+        if (eligible(task)) return choose(task, "地下中継拠点", "燃料を補給");
+      }
+    }
     const delivering =
       this.prospect.returningToBase && rawTypes.some((n) => (free[n] ?? 0) > 0);
     const canProbe =
@@ -2356,6 +2501,49 @@ export class Provisioner {
     const pickCount =
       (free.stone_pickaxe ?? 0) +
       tool("pickaxe").reduce((sum, k) => sum + (free[k] ?? 0), 0);
+    if (
+      liveStation &&
+      (!foundFurnace ||
+        (v.self.inventory.length >= 33 && stowCargo(liveStation, free)) ||
+        (!this.prospect.undergroundWork &&
+          !this.prospect.localWork(now, c.dimension) &&
+          !carried)) &&
+      !atWork &&
+      !this.prospect.returningToBase &&
+      !s.smelting &&
+      !s.replant &&
+      bay &&
+      needs.some(({ items }) =>
+        items.some((name) => name.startsWith("iron_")),
+      ) &&
+      (free.torch ?? 0) > 4 &&
+      pickCount &&
+      c.food >= 12 &&
+      (foundFurnace ||
+        free.furnace ||
+        (free.cobblestone ?? 0) + (liveStation.cache?.stock.cobblestone ?? 0) >=
+          8)
+    ) {
+      const setup = {
+        ...move(
+          liveStation.work,
+          foundFurnace
+            ? "前線の作業場から採掘を再開"
+            : "前線の製錬設備を整えに向かう",
+          0.45,
+        ),
+        survey: liveStation.work,
+        returning: false,
+        gallery: true as const,
+        relayEntry: liveStation.entry,
+      };
+      if (eligible(setup))
+        return choose(
+          setup,
+          "地下中継拠点",
+          foundFurnace ? "前線から採掘を再開" : "製錬設備を整備",
+        );
+    }
     const stay = shelter?.stay;
     const path = exp?.passage;
     if (
@@ -2424,7 +2612,16 @@ export class Provisioner {
       }
     }
     let continuation: ReturnType<typeof planProbe> | undefined;
-    if (eligible(scan)) {
+    if (
+      eligible(scan) &&
+      !(
+        fieldTrip &&
+        foundFurnace &&
+        pickCount &&
+        !hungry &&
+        (free.torch ?? 0) > 4
+      )
+    ) {
       // An expired inventory snapshot is not a supply request. Defer
       // only this inspection, never a withdrawal, deposit or return.
       if (
@@ -2529,9 +2726,7 @@ export class Provisioner {
       if (underground || this.timberTrip?.returning) return;
       if (searched) return timber;
       searched = true;
-      const home = overworld
-        ? (s.landmarks?.home ?? s.landmarks?.bed)
-        : undefined;
+      const home = overworld ? surfaceBase(s) : undefined;
       const phase = "生活用の原木を採取";
       let skipped = 0;
       const step = timberStep(
@@ -2750,7 +2945,7 @@ export class Provisioner {
               !restricted(p) &&
               eligible(heat(c, p)),
           );
-        const base = s.landmarks?.home ?? s.landmarks?.bed;
+        const base = surfaceBase(s);
         if (furnace && base && range(base, furnace) <= 16 && ore === "sand")
           this.kilnSeen = {
             position: furnace,
@@ -2879,7 +3074,7 @@ export class Provisioner {
         if (table?.ask && !free.crafting_table) {
           // Local search has a ten-block limit. When the ingredients are
           // ready, check the workshop before leaving for more timber.
-          const base = s.landmarks?.home ?? s.landmarks?.bed;
+          const base = surfaceBase(s);
           if (
             base &&
             overworld &&
@@ -2935,7 +3130,7 @@ export class Provisioner {
         !s.locks.includes("place")
       ) {
         const planned = new Set<string>();
-        const base = s.landmarks?.home ?? s.landmarks?.bed;
+        const base = surfaceBase(s);
         for (const r of s.repairs) {
           if (
             planned.has(r.item) ||
@@ -3160,7 +3355,7 @@ export class Provisioner {
       if (eligible(back)) return choose(back, "遠征準備");
     }
     const replan = (iron: boolean) => {
-      const home = s.landmarks?.home ?? s.landmarks?.bed;
+      const home = surfaceBase(s);
       if (!home || !upkeep || s.smelting || s.replant || this.timberTrip)
         return;
       if (range(c.position, home) > 40) {
@@ -3634,7 +3829,7 @@ export class Provisioner {
             return iron(step, "水平に試掘");
           }
         }
-        const home = s.landmarks?.home ?? s.landmarks?.bed;
+        const home = surfaceBase(s);
         if (exp?.alarm && home && home.y - c.position.y >= 14)
           checks.reject(
             "掘進",
@@ -3703,7 +3898,7 @@ export class Provisioner {
         )
           return iron(pickUp, "試掘の落下物を足元で回収");
       }
-      const base = s.landmarks?.home;
+      const base = surfaceBase(s);
       if (
         raw &&
         !ore &&
@@ -3796,7 +3991,7 @@ export class Provisioner {
       const leg = this.prospect.plan(
         w,
         c,
-        stores.base() ?? s.landmarks?.home,
+        stores.base() ?? surfaceBase(s),
         (p) => restricted(p),
         s.prospect,
         checks,
@@ -4346,7 +4541,10 @@ export class Provisioner {
       ok = ok && w.block(op.position) === op.item;
     if (a.relay && ok) {
       const r = a.relay;
-      if (
+      if (op.kind === "place" && op.item === "furnace") {
+        ok = w.block(op.position) === "furnace";
+        if (ok) r.furnace = op.position;
+      } else if (
         op.kind === "place" &&
         (op.item === "chest" || op.item === "crafting_table")
       ) {
@@ -4562,7 +4760,7 @@ export class Provisioner {
         (op.kind === "move_to" && !a.expectedBlock))
     )
       this.oreArrival = undefined;
-    const base = s.landmarks?.home ?? s.landmarks?.bed;
+    const base = surfaceBase(s);
     if (
       a.timber &&
       base &&

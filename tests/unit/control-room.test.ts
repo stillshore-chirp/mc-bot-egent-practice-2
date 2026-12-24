@@ -5577,3 +5577,67 @@ it("switches away from submerged losses for both gear and ordinary supplies", ()
   expect(next(true)).not.toBe("collect_item");
   expect(next(false)).toBe("collect_item");
 });
+
+it("smelts at the relay and resumes through the passage without inspecting the surface", () => {
+  const { store, world, blocks, agent } = setup();
+  const entry = { ...origin, x: -1 },
+    chest = { ...origin, z: -1 },
+    table = { ...origin, z: 1 },
+    furnace = { ...chest, x: 1 };
+  const state = roomSchema.parse(store.readRoom());
+  state.landmarks = { home: chest, bed: entry, respawn: { ...origin, y: 86 } };
+  state.experience = initialExperience("overworld", 1);
+  state.experience.depart = 1;
+  state.experience.descended = true;
+  state.relay = {
+    dimension: "overworld",
+    work: origin,
+    entry,
+    chest,
+    crafting_table: table,
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+    furnace,
+  };
+  store.writeRoom(state);
+  blocks.set(key(chest), "chest");
+  blocks.set(key(table), "crafting_table");
+  blocks.set(key(furnace), "furnace");
+  blocks.set(key(target), "chest");
+  blocks.set(key({ ...origin, x: 1, y: 69 }), "cobblestone");
+  const stock: Record<string, number> = {
+    iron_sword: 1,
+    bread: 8,
+    torch: 16,
+    stone_pickaxe: 2,
+    raw_iron: 3,
+    coal: 1,
+  };
+  const w = {
+    ...world,
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    baseChests: () => [target],
+    context: () => ({ ...world.context(), stock }),
+  };
+  const v = {
+    ...view,
+    self: {
+      ...view.self,
+      inventory: [{ name: "stone_pickaxe", durability: 100, count: 1 }],
+    },
+  } as unknown as PlayerBodyObservation;
+  const next = () => new ControlRoom(store, w, agent).provision(v, () => false);
+  expect(next()).toMatchObject({
+    furnace,
+    input: { ore: "raw_iron", count: 3, units: 1, fuel: "coal" },
+  });
+  delete stock.coal;
+  stock.birch_log = 1;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "birch_planks" });
+  delete stock.raw_iron;
+  expect(next()).toMatchObject({
+    op: { kind: "move_to" },
+    phase: "水平坑道の新しい面へ前進",
+  });
+});

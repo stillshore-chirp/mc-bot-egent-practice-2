@@ -2,6 +2,12 @@ import { expect, it } from "vitest";
 import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
+  fitFurnace,
+  stowCargo,
+  reserve,
+  miningShelter,
+  furnaceBay,
+  surfaceBase,
   canResupplyPick,
   relayDestination,
   relayLanding,
@@ -488,4 +494,82 @@ it("does not relight a workshop when a side passage already lights the floor", (
   blocks.set(side(6), "air");
   blocks.set(side(7), "torch");
   expect(lamp()?.op?.kind).toBe("place");
+});
+
+it("keeps the surface landmark separate and builds a furnace beside a live workshop", () => {
+  const { s, c, w, site, blocks } = tunnel();
+  s.relay = site;
+  s.landmarks = { home: site.chest, bed: { ...site.entry, y: 68 } };
+  const surface = surfaceBase(s);
+  if (!surface) throw Error();
+  expect(surface).toEqual(s.landmarks.bed);
+  s.landmarks = { home: site.chest, bed: site.entry, respawn: surface };
+  expect(surfaceBase(s)).toEqual(surface);
+  const bay = { ...site.chest, x: site.chest.x + 1 };
+  for (const k of ["chest", "crafting_table"] as const) {
+    site.placed.push(k);
+    blocks.set(key(site[k]), k);
+    blocks.set(key({ ...site[k], y: 33 }), "air");
+  }
+  blocks.set(key(bay), "air");
+  site.cache = { at: Date.now(), stock: { cobblestone: 12 } };
+  const test = (free: Record<string, number>) =>
+    fitFurnace(
+      {
+        ...w,
+        recipe: () => ({
+          input: { cobblestone: 8 },
+          count: 1,
+          table: true,
+          missing: free.cobblestone ? 0 : 8,
+        }),
+      },
+      c,
+      site,
+      free,
+      () => false,
+    );
+  expect(test({})).toMatchObject({ take: { item: "cobblestone", count: 8 } });
+  expect(test({ cobblestone: 8 })?.op).toMatchObject({
+    kind: "craft",
+    item: "furnace",
+  });
+  expect(test({ furnace: 1 })?.op).toMatchObject({
+    kind: "place",
+    position: bay,
+  });
+  expect(furnaceBay(w, site, (p) => key(p) === key(bay))).toBeUndefined();
+  blocks.set(key(bay), "furnace");
+  expect(test({ furnace: 1 })).toBeUndefined();
+  site.furnace = bay;
+  const e = s.experience;
+  if (!e) throw Error();
+  e.descended = true;
+  c.stock.raw_iron = 2;
+  expect(miningShelter(s, c)).toBe(site);
+  const trip = new Prospect();
+  trip.recordResult(
+    {
+      phase: "arrival",
+      survey: site.work,
+      gallery: true,
+      relayEntry: site.entry,
+      returning: false,
+    },
+    true,
+  );
+  trip.resumeWorkshop(c, surface, site.entry);
+  expect(trip.branchStep(w, c, () => false, e)).toMatchObject({ kind: "walk" });
+});
+
+it("stores spare cargo in bounded stacks while retaining ore, food, tools and fuel", () => {
+  const { site } = tunnel();
+  const keep = { coal: 4, raw_iron: 3, iron_pickaxe: 1, bread: 12, oak_log: 8 };
+  expect(stowCargo(site, keep)).toBeUndefined();
+  expect(stowCargo(site, { ...keep, raw_copper: 85 })).toMatchObject({
+    deposit: { item: "raw_copper", count: 64 },
+    storage: { position: site.chest },
+  });
+  expect(reserve("raw_copper", { raw_copper: 85 })).toBe(0);
+  expect(reserve("raw_iron", keep)).toBe(3);
 });
