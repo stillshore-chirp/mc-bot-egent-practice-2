@@ -2659,9 +2659,33 @@ export class Provisioner {
       (!this.prospect.undergroundWork || this.prospect.returningToBase)
     )
       this.prospect.resumeLevel(c, distantBase);
+    const ironCosts: Record<string, number> = {
+      pickaxe: 3,
+      sword: 2,
+      axe: 3,
+      shovel: 1,
+      hoe: 2,
+      helmet: 5,
+      chestplate: 8,
+      leggings: 7,
+      boots: 4,
+    };
+    const upgrades = needs.flatMap(({ items }) => {
+      const iron = items.find((n) => n.startsWith("iron_"));
+      if (iron) return [{ item: iron, n: ironCosts[iron.slice(5)] ?? 0 }];
+      return items[0] === "shield" ? [{ item: "shield", n: 1 }] : [];
+    });
+    const missingArmour = upgrades.filter((u) =>
+      /_(chestplate|leggings|helmet|boots)$/u.test(u.item),
+    );
+    // Use an existing workshop stop, never a quantity-triggered trip.
+    const armourShortfall =
+      missingArmour.reduce((sum, part) => sum + part.n, 0) -
+      (free.iron_ingot ?? 0);
     const gathering =
       (!atWork ||
         (remainingIron > 0 &&
+          !(foundFurnace && armourShortfall > 0) &&
           !!exp &&
           !!distantBase &&
           ironLandings(c, distantBase, exp, now).length > 0)) &&
@@ -3922,22 +3946,6 @@ export class Provisioner {
       !s.locks.includes("dig");
     // Finished kit and recipe inputs come before any new mining. Count only
     // durable tiers towards the goal, even if a starter tool is already held.
-    const ironCosts: Record<string, number> = {
-      pickaxe: 3,
-      sword: 2,
-      axe: 3,
-      shovel: 1,
-      hoe: 2,
-      helmet: 5,
-      chestplate: 8,
-      leggings: 7,
-      boots: 4,
-    };
-    const upgrades = needs.flatMap(({ items }) => {
-      const iron = items.find((n) => n.startsWith("iron_"));
-      if (iron) return [{ item: iron, n: ironCosts[iron.slice(5)] ?? 0 }];
-      return items[0] === "shield" ? [{ item: "shield", n: 1 }] : [];
-    });
     upgrades.sort(
       (a, b) =>
         Number(b.item === "iron_pickaxe") - Number(a.item === "iron_pickaxe"),
@@ -3983,9 +3991,6 @@ export class Provisioner {
       );
     const pickFirst = upgrades.find((x) => x.item === "iron_pickaxe");
     // Keep iron for the next missing piece whenever mining can continue.
-    const missingArmour = upgrades.filter((u) =>
-      /_(chestplate|leggings|helmet|boots)$/u.test(u.item),
-    );
     const hasPick = [...tool("pickaxe"), "stone_pickaxe"].some((name) => {
       if (!free[name]) return false;
       const observed = [...v.self.inventory, v.self.equipment.hand].filter(
