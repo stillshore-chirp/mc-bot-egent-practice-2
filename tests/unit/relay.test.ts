@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { recordPassageWalk } from "../../src/control/gallery.js";
 import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
@@ -18,7 +19,7 @@ import {
   relayStep,
 } from "../../src/control/relay.js";
 import { prepare } from "../../src/control/expedition.js";
-import { initial } from "../../src/control/outcomes.js";
+import { initial, passageKey } from "../../src/control/outcomes.js";
 import { roomSchema } from "../../src/control/model.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import type { World, Context } from "../../src/control/planning.js";
@@ -562,6 +563,61 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
   );
   trip.resumeWorkshop(c, surface, site.entry);
   expect(trip.branchStep(w, c, () => false, e)).toMatchObject({ kind: "walk" });
+  const dx = Math.sign(site.work.x - site.entry.x),
+    dz = Math.sign(site.work.z - site.entry.z);
+  e.dryPassages = [
+    {
+      key: passageKey({ origin: site.work, dx, dz }),
+      retry: Date.now() + 900000,
+    },
+  ];
+  expect(trip.branchStep(w, c, () => false, e)).toMatchObject({
+    kind: "walk",
+    branch: { dx, dz },
+  });
+  expect(trip.branchStep(w, c, () => true, e)).toBeUndefined();
+  const forward = { origin: site.work, dx, dz };
+  const position = { ...site.work, x: site.work.x + dx, z: site.work.z + dz };
+  const next = { ...c, position };
+  expect(recordPassageWalk(e, forward, c, next, position)).toBe(true);
+  trip.rememberBranch(forward, true);
+  for (const y of [32, 33]) {
+    blocks.set(key({ ...position, x: position.x + 1, y }), "chest");
+    blocks.set(key({ ...position, z: 1, y }), "air");
+    blocks.set(key({ ...position, z: -1, y }), "chest");
+  }
+  expect(trip.branchStep(w, next, () => false, e)).toMatchObject({
+    kind: "walk",
+    p: { ...position, z: 1 },
+  });
+  expect(trip.branchStep(w, next, (p) => p.z === 1, e)).toBeUndefined();
+  const foot = { ...position, x: position.x + 1 },
+    head = { ...foot, y: 33 },
+    floor = { ...foot, y: 31 };
+  blocks.set(key(head), "cobblestone");
+  blocks.set(key(foot), "air");
+  blocks.set(key(floor), "torch");
+  const nextStep = () =>
+    trip.branchStep(
+      { ...w, visibleFloor: (p) => w.block({ ...p, y: p.y - 1 }) !== "torch" },
+      next,
+      () => false,
+      e,
+      undefined,
+      true,
+      true,
+    );
+  expect(nextStep()).toMatchObject({
+    kind: "dig",
+    p: head,
+    rock: "cobblestone",
+  });
+  blocks.set(key(head), "air");
+  expect(nextStep()).toMatchObject({ kind: "dig", p: floor, rock: "torch" });
+  blocks.set(key(floor), "air");
+  expect(nextStep()).toMatchObject({ kind: "bridge", p: foot });
+  blocks.set(key(floor), "cobblestone");
+  expect(nextStep()).toMatchObject({ kind: "walk", p: foot });
 });
 
 it("stores spare cargo in bounded stacks while retaining ore, food, tools and fuel", () => {

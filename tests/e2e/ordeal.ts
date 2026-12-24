@@ -1449,6 +1449,7 @@ async function longStairTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("lower-ore-visible");
     const onward = room.provision(view, () => false);
+    checkpoint("lower-ore-route-" + (onward?.op?.kind ?? "idle"));
     if (
       !room.decisions[0]?.checks.some(
         (check) => check.detail === "階下の原料・携行分の持ち帰りを優先",

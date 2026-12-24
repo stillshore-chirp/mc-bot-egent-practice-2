@@ -2558,7 +2558,10 @@ export class Provisioner {
         if (eligible(task)) return choose(task, "地下中継拠点", "燃料を補給");
       }
     }
-    const delivering = this.prospect.returningToBase && !!raw;
+    // A return already in progress must not reverse for a distant drop.
+    // Carrying ore does not by itself start a return or a furnace batch.
+    const delivering =
+      this.prospect.returningToBase && rawTypes.some((n) => free[n]);
     const canProbe =
       !raw &&
       !hungry &&
@@ -3884,7 +3887,12 @@ export class Provisioner {
                       op: equipPick(probe.pick),
                     }
                   : {
-                      phase: "鉄の探索・通路を確保しながら岩壁を試掘",
+                      phase:
+                        branch.rock === "torch"
+                          ? "坑道の床を補うため松明を外す"
+                          : branch.rock === "cobblestone"
+                            ? "頭上の丸石を取り除く"
+                            : "鉄の探索・通路を確保しながら岩壁を試掘",
                       branch: branch.branch,
                       probe,
                       expectedBlock: branch.rock,
@@ -4002,7 +4010,7 @@ export class Provisioner {
       }
       const base = surfaceBase(s);
       if (
-        raw &&
+        (raw || delivering) &&
         !ore &&
         base &&
         base.y - c.position.y >= 8 &&
@@ -4507,7 +4515,8 @@ export class Provisioner {
           exp,
           undefined,
           op.kind === "place",
-          op.kind === "move_to" && canBridge(s, availableStock(s, live, w)),
+          (op.kind === "move_to" || op.kind === "dig") &&
+            canBridge(s, availableStock(s, live, w)),
         );
       return (
         next &&

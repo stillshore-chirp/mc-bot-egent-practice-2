@@ -732,6 +732,7 @@ export class Prospect {
         },
         canIlluminate,
         canBridge,
+        !!this.relayEntry,
       );
       if (straight) {
         if (straight.kind === "dig" && straight.p.y === here.y + 1) {
@@ -746,8 +747,16 @@ export class Prospect {
         }
         return straight;
       }
-      const side = crosscut(w, c, this.branch, reject, e);
-      if (side) checks?.add("掘進", "直進先から見えている横の岩面へ転進");
+      const side = crosscut(
+        w,
+        c,
+        this.branch,
+        reject,
+        e,
+        !!this.relayEntry,
+        canIlluminate,
+      );
+      if (side) checks?.add("掘進", "直進先から見えている横の通路・岩面へ転進");
       else checks?.reject("掘進", stop);
       return side;
     }
@@ -863,6 +872,29 @@ export class Prospect {
     if (passage) {
       checks?.add("掘進", "前回開いた通路を再検証して続行");
       return passage;
+    }
+    // An unproductive trip is evidence about yield, not a blocked exit.
+    // Prefer every fresh option above, then revalidate the workshop exit.
+    if (this.relayEntry && distance(here, this.wallStop) === 0) {
+      const dx = Math.sign(here.x - this.relayEntry.x);
+      const dz = Math.sign(here.z - this.relayEntry.z);
+      const exit = { origin: here, dx, dz };
+      if (Math.abs(dx) + Math.abs(dz) === 1 && rested(exit)) {
+        const retry = segment(
+          w,
+          c,
+          exit,
+          reject,
+          e,
+          (reason) => checks?.reject("岩面", reason),
+          canIlluminate,
+          canBridge,
+        );
+        if (retry) {
+          checks?.add("掘進", "代替の岩面がないため前線の奥を再確認");
+          return retry;
+        }
+      }
     }
     checks?.reject("掘進", "到着地点の四方に試掘面・再開可能な通路なし");
     if (

@@ -3330,7 +3330,13 @@ it("keeps carried ore on the way to the furnace after a failed pickup expires", 
     expect(room.decisions[0]?.checks).toContainEqual(
       expect.objectContaining({ detail: "階下の原料・携行分の持ち帰りを優先" }),
     );
+    stock.raw_iron = 2;
+    expect(next(below)?.op?.kind).not.toBe("collect_item");
+    expect(room.decisions[0]?.checks).toContainEqual(
+      expect.objectContaining({ detail: "階下の原料・携行分の持ち帰りを優先" }),
+    );
     stock.raw_iron = 0;
+    clock.mockReturnValue(start + 80000);
     expect(next(below)?.op).toMatchObject({
       kind: "move_to",
       position: { y: distantChest.y },
