@@ -41,7 +41,9 @@ function gallery(mode = "working") {
     self: {
       equipment: { hand: pick },
       inventory:
-        mode === "full" ? Array.from({ length: 33 }, () => pick) : [pick],
+        mode === "full"
+          ? Array.from({ length: 34 }, (_, i) => ({ ...pick, slot: i + 9 }))
+          : [pick],
     },
   } as unknown as PlayerBodyObservation;
   if (mode === "spent") {
@@ -147,10 +149,7 @@ it.each(["working", "gallery", "descent"])(
         position: { z: 3.5 },
       });
       c.position = { ...chest, x: 0 };
-      expect(next()).toMatchObject({
-        op: { kind: "open_window" },
-        deposit: { item: "cobblestone" },
-      });
+      expect(next()?.deposit).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

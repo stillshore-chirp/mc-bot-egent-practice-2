@@ -550,6 +550,7 @@ async function storageTrial(
     await r.command("tp " + bot + " 23.5 70 -15.5");
     await r.command("give " + bot + " oak_planks 8");
     await r.command("give " + bot + " cobblestone 48");
+    await r.command("give " + bot + " wooden_shovel 33");
     await r.command(
       'summon item 35.5 70 -15.5 {Tags:["storage_pickup"],Item:{id:"minecraft:torch",count:1},Motion:[0.0d,0.0d,0.0d]}',
     );

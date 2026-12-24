@@ -400,8 +400,9 @@ export function visitNeeded(
   const fresh =
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
   if (crowded && unloadStone(c.stock, free)) return r;
-  if (!fresh || relayStep(w, c, r, free, undefined, cache.stock, usable))
-    return r;
+  if (!fresh) return r;
+  const step = relayStep(w, c, r, free, undefined, cache.stock, usable);
+  if (step && (crowded || !step.deposit)) return r;
 }
 
 // A remembered workshop is a destination, never a replacement for home.

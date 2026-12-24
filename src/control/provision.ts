@@ -1492,8 +1492,10 @@ export class Provisioner {
             " 件",
         );
     }
-    const batchWork =
-      planning && needsBatch > 0 && v.self.inventory.length < 34;
+    // Only the main inventory and hotbar compete for collected items.
+    const tight =
+      v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length >= 34;
+    const batchWork = planning && needsBatch > 0 && !tight;
     if (
       batchWork &&
       (large ||
@@ -1558,7 +1560,7 @@ export class Provisioner {
       if (foundFurnace && distantBase && !this.prospect.returningToBase)
         this.prospect.resumeWorkshop(c, distantBase, liveStation.entry);
       const install = () =>
-        (v.self.inventory.length >= 31
+        (tight
           ? stowCargo(liveStation, availableStock(s, w.context(), w))
           : undefined) ??
         fitFurnace(
@@ -1607,13 +1609,9 @@ export class Provisioner {
       };
       if (eligible(stay)) return stay;
     };
-    const crowded =
-      v.self.inventory.length >= 31 && unloadStone(c.stock, free) > 0;
+    const crowded = tight && unloadStone(c.stock, free) > 0;
     const scheduled =
-      s.relay &&
-      !s.smelting &&
-      !s.replant &&
-      (crowded || v.self.inventory.length < 34)
+      s.relay && !s.smelting && !s.replant && (crowded || !tight)
         ? visitNeeded(s, w, c, free, usable, true, crowded)
         : undefined;
     const landing =
@@ -1625,7 +1623,7 @@ export class Provisioner {
       (!this.prospect.returningToBase || (crowded && shelter)) &&
       !s.smelting &&
       !s.replant &&
-      (crowded || v.self.inventory.length < 34)
+      (crowded || !tight)
     ) {
       const via =
         scheduled &&
@@ -1702,13 +1700,11 @@ export class Provisioner {
               site,
               free,
               v.self.equipment.hand?.name,
-              site.lastVisit === exp?.depart
-                ? stores.cacheAt(site.chest, c.dimension)
-                : undefined,
+              stores.cacheAt(site.chest, c.dimension),
               usable,
               crowded ? stores.cobbleSpace(site.chest, c.dimension) : 0,
             );
-            if (eligible(task))
+            if (eligible(task) && (!task.deposit || tight))
               return choose(
                 { ...task, relayGuard: safe },
                 "地下中継拠点",
@@ -1774,9 +1770,9 @@ export class Provisioner {
       if (step) return choose(step, "拠点の安全確保", "湧き潰し");
       this.lightCheck = now + 4000;
     }
-    const surplus = Object.entries(homeReserve).some(
-      ([name, n]) => (free[name] ?? 0) > n,
-    );
+    const surplus =
+      tight &&
+      Object.entries(homeReserve).some(([name, n]) => (free[name] ?? 0) > n);
     // A wider survey must not draw an active mining trip back to the surface.
     const mining = this.prospect.undergroundWork || !!shelter;
     let extend: Point | undefined;
@@ -2468,7 +2464,7 @@ export class Provisioner {
       !s.locks.includes("dig") &&
       !s.locks.includes("move_to") &&
       !s.locks.includes("open_window") &&
-      v.self.inventory.length < 33;
+      !tight;
     const planProbe = () => {
       const hand = v.self.equipment.hand;
       const minimumDurability = 1;
@@ -2504,7 +2500,7 @@ export class Provisioner {
     if (
       liveStation &&
       (!foundFurnace ||
-        (v.self.inventory.length >= 33 && stowCargo(liveStation, free)) ||
+        (tight && stowCargo(liveStation, free)) ||
         (!this.prospect.undergroundWork &&
           !this.prospect.localWork(now, c.dimension) &&
           !carried)) &&
