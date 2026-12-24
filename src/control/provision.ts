@@ -4005,7 +4005,7 @@ export class Provisioner {
       }
       const base = surfaceBase(s);
       if (
-        raw &&
+        (raw || delivering) &&
         !ore &&
         base &&
         base.y - c.position.y >= 8 &&
