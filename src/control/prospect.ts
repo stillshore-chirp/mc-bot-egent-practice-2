@@ -719,6 +719,10 @@ export class Prospect {
     }
     if (checks && !this.branch && !climbBack(w, here, this.home, reject))
       checks.add("掘進", "上り道は未確定・現地の岩面を調査");
+    const rested = (branch: Branch) =>
+      e.dryPassages?.some(
+        (d) => d.retry > Date.now() && d.key === passageKey(branch),
+      );
     if (this.branch) {
       let stop = "";
       const straight = segment(
@@ -735,6 +739,20 @@ export class Prospect {
         !!this.relayEntry,
       );
       if (straight) {
+        // On a repeat trip, an open workshop corridor may lead only to
+        // exhausted junctions. Prefer a visible, non-overlapping new cut.
+        if (
+          this.relayEntry &&
+          straight.kind === "walk" &&
+          straight.p.y === here.y &&
+          rested(this.branch)
+        ) {
+          const side = crosscut(w, c, this.branch, reject, e);
+          if (side?.kind === "dig" && !overlap(e, here, side.branch)) {
+            checks?.add("掘進", "前回収穫のない通路から未調査の側壁へ転進");
+            return side;
+          }
+        }
         if (straight.kind === "dig" && straight.p.y === here.y + 1) {
           const cost = overlap(e, here, this.branch);
           const other = cost
@@ -772,10 +790,6 @@ export class Prospect {
     if (distance(here, this.wallStop) > 2) return;
     // Resume only from the witnessed landing and recheck each block,
     // support, sight line, hazard and light before advancing.
-    const rested = (branch: Branch) =>
-      e.dryPassages?.some(
-        (d) => d.retry > Date.now() && d.key === passageKey(branch),
-      );
     const remember = e.passage;
     let passage: ReturnType<typeof segment>;
     let onward: ReturnType<typeof segment>;
