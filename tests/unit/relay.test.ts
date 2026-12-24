@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
+  relayDestination,
+  relayLanding,
   visitNeeded,
   inspectRelay,
   lightBehind,
@@ -270,4 +272,106 @@ it("splits only a verified downward path and retains a risky relay approach", ()
   expect(run({ ...p(16), z: 2 })?.survey).toEqual(p(24));
   w.safeApproach = (q) => q.x !== 16;
   expect(run(p(16))?.survey).toEqual(p(16));
+});
+it("uses an intact relay between headings without marking a surface return", () => {
+  const { s, c, w, site, blocks } = tunnel();
+  const e = s.experience;
+  const home = s.landmarks?.home;
+  if (!e || !home) throw Error("missing trip");
+  e.descended = true;
+  e.alarm = "無収穫の調査が継続";
+  for (const name of ["chest", "crafting_table"] as const) {
+    site.placed.push(name);
+    blocks.set(key({ ...site[name], y: site[name].y + 1 }), "air");
+    blocks.set(key(site[name]), name);
+  }
+  s.relay = site;
+  c.position = { ...site.entry, x: -4 };
+  const allowed = () => !!relayDestination(s, w, c, site, () => false);
+  expect(allowed()).toBe(true);
+  expect(
+    !!relayDestination(s, w, c, site, (p) => key(p) === key(site.work)),
+  ).toBe(false);
+  site.stay = { depart: 1, probes: 0 };
+  expect(allowed()).toBe(false);
+  e.probes++;
+  expect(allowed()).toBe(true);
+  c.stock.raw_iron = 3;
+  expect(allowed()).toBe(false);
+  delete c.stock.raw_iron;
+  blocks.delete(key(site.chest));
+  expect(allowed()).toBe(false);
+  blocks.set(key(site.chest), "chest");
+  const trip = new Prospect();
+  trip.plan(w, c, home, () => false, [], undefined, true, e);
+  trip.recordResult(
+    { survey: site.entry, returning: true, via: true, phase: "return" },
+    true,
+  );
+  expect(trip.returningToBase).toBe(true);
+  trip.recordResult(
+    {
+      survey: site.work,
+      returning: false,
+      gallery: true,
+      relayEntry: site.entry,
+      phase: "relay",
+    },
+    true,
+  );
+  c.position = site.work;
+  expect(trip.returningToBase).toBe(false);
+  expect(allowed()).toBe(false);
+  const front = { ...site.work, x: site.work.x + 1 };
+  // Older probe entries need not survive past a visit to another heading.
+  expect(e.sites).toHaveLength(0);
+  w.visibleFloor = (p) => p.z === site.work.z;
+  expect(trip.branchStep(w, c, () => false, e)).toMatchObject({
+    kind: "walk",
+    p: front,
+  });
+  expect(
+    trip.branchStep(w, c, (q) => key(q) === key(front), e),
+  ).toBeUndefined();
+  blocks.set(key({ ...front, y: front.y + 1 }), "stone");
+  expect(trip.branchStep(w, c, () => false, e)?.kind).toBe("dig");
+  expect(roomSchema.parse(s).landmarks?.home).toEqual(home);
+});
+
+it("uses a surviving landing and opens a blocked chest before relying on reserves", () => {
+  const { s, c, w, site, blocks } = tunnel();
+  const e = s.experience;
+  if (!e) throw Error("missing trip");
+  e.descended = true;
+  e.alarm = "無収穫の調査が継続";
+  s.relay = site;
+  const above = (p: Point, dy = 1) => ({ ...p, y: p.y + dy });
+  for (const name of ["chest", "crafting_table"] as const) {
+    site.placed.push(name);
+    blocks.set(key(site[name]), name);
+    blocks.set(key(above(site[name])), "cobblestone");
+    blocks.set(key(above(site[name], -1)), "air");
+  }
+  blocks.set(key(above(site.work, -1)), "air");
+  blocks.set(key(above(site.work)), "cobblestone");
+  c.position = { ...site.entry, x: -4 };
+  const stand = () => relayLanding(s, w, c, site, () => false);
+  expect(stand()).toEqual(site.entry);
+  expect(
+    relayLanding(s, w, c, site, (p) => key(p) === key(above(site.chest))),
+  ).toBeUndefined();
+  c.position = site.entry;
+  const next = () =>
+    relayStep(w, c, site, { stone_pickaxe: 1 }, "stone_pickaxe", undefined);
+  w.visibleFloor = () => false;
+  expect(next()).toBeUndefined();
+  w.visibleFloor = () => true;
+  expect(next()?.op).toEqual({ kind: "dig", position: above(site.chest) });
+  blocks.set(key(above(site.chest)), "air");
+  expect(next()?.op?.kind).toBe("open_window");
+  blocks.set(key(above(site.entry, -1)), "air");
+  expect(stand()).toBeUndefined();
+  blocks.set(key(above(site.entry, -1)), "stone");
+  blocks.set(key(site.chest), "air");
+  expect(stand()).toBeUndefined();
 });

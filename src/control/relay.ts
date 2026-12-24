@@ -1,4 +1,4 @@
-import { cell } from "./gallery.js";
+import { cell, galleryFloor } from "./gallery.js";
 import { distance, offset, reservedSite } from "./homestead.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { RoomState, Stock } from "./model.js";
@@ -60,7 +60,7 @@ export function inspectRelay(
   exit: (p: Point) => boolean,
   reject: (p: Point) => boolean,
   report?: (reason: string) => void,
-  fromEntry = false,
+  fromEntry: boolean | "approach" = false,
 ) {
   const home = s.landmarks?.home ?? s.landmarks?.bed;
   const stop = (reason: string) => {
@@ -70,7 +70,8 @@ export function inspectRelay(
   if (
     !home ||
     c.dimension !== r.dimension ||
-    !here(cell(c.position), fromEntry ? r.entry : r.work) ||
+    (fromEntry !== "approach" &&
+      !here(cell(c.position), fromEntry ? r.entry : r.work)) ||
     home.y - r.work.y < 8
   )
     return stop("次元・作業位置の不一致");
@@ -98,6 +99,10 @@ export function inspectRelay(
     direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
     workLight = Math.max(direct, w.blockLight?.(p) ?? 0);
     if (workLight < 3) report?.("退路の光量不足");
+    if (fromEntry === "approach" && i === d) {
+      if (!safe(p)) return false;
+      break;
+    }
     if (
       !safe(p) ||
       !(empty.test(block(p)) || block(p) === "torch") ||
@@ -109,6 +114,14 @@ export function inspectRelay(
 
   for (const name of sides) {
     const p = r[name];
+    // Existing fixtures remain usable after excavation below them.
+    if (fromEntry === "approach") {
+      if (!safe(p) || block(p) !== name) return false;
+      const lid = block(offset(p));
+      if (name === "chest" && !empty.test(lid) && lid !== "cobblestone")
+        return false;
+      continue;
+    }
     if (!safe(p) || !stone.test(block(offset(p, 0, -1))))
       return stop("作業場の支持・保護");
     for (const a of [p, offset(p)]) {
@@ -193,6 +206,33 @@ export function relayStep(
       phase: "地下作業場を設営・" + name,
       op: { kind: "place", position: r[name], item: name, face: "up" },
     };
+  }
+  // Clear a blocked lid from the adjacent landing. Never dig the storage
+  // itself or trust an old inventory when the lid cannot be reached.
+  const lid = offset(r.chest);
+  if (w.block(lid) === "cobblestone") {
+    const target = [lid, offset(r.work)].find(
+      (p) => w.block(p) === "cobblestone" && w.visibleFloor?.(offset(p)),
+    );
+    const pick = [
+      "stone_pickaxe",
+      "iron_pickaxe",
+      "diamond_pickaxe",
+      "netherite_pickaxe",
+    ].find((k) => free[k]);
+    if (!target || !pick) return;
+    return hand === pick
+      ? {
+          relay: r,
+          phase: "地下備蓄の上の丸石を除く",
+          expectedBlock: "cobblestone",
+          op: { kind: "dig", position: target },
+        }
+      : {
+          relay: r,
+          phase: "地下備蓄の開口準備",
+          op: { kind: "equip", item: pick, destination: "hand" },
+        };
   }
   const trip: Trip & { relay: Site } = {
     relay: r,
@@ -295,4 +335,80 @@ export function visitNeeded(
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
   if (!fresh || relayStep(w, c, r, free, undefined, cache.stock, usable))
     return r;
+}
+
+// A remembered workshop is a destination, never a replacement for home.
+// Verify the actual work floor and both fixtures before moving or resuming.
+export function miningShelter(s: RoomState, c: Context) {
+  const r = s.relay,
+    e = s.experience,
+    home = s.landmarks?.home ?? s.landmarks?.bed;
+  if (
+    !r ||
+    !home ||
+    !e?.depart ||
+    !e.descended ||
+    !e.alarm ||
+    r.dimension !== c.dimension ||
+    e.dimension !== c.dimension ||
+    home.y - c.position.y < 8 ||
+    !sides.every((k) => r.placed.includes(k)) ||
+    s.smelting ||
+    s.replant ||
+    c.stock.raw_iron ||
+    c.stock.iron_ore ||
+    c.stock.deepslate_iron_ore ||
+    s.locks.includes("dig") ||
+    s.locks.includes("open_window") ||
+    s.locks.includes("move_to")
+  )
+    return;
+  return r;
+}
+
+export function relayLanding(
+  s: RoomState,
+  w: World,
+  c: Context,
+  site: Site,
+  reject: (p: Point) => boolean,
+) {
+  if (
+    miningShelter(s, c) !== site ||
+    !inspectRelay(s, w, c, site, () => true, reject, undefined, "approach")
+  )
+    return;
+  const back = offset(
+    site.work,
+    Math.sign(site.entry.x - site.work.x),
+    0,
+    Math.sign(site.entry.z - site.work.z),
+  );
+  return [site.work, back].find(
+    (p) =>
+      /^(air|cave_air|torch)$/u.test(w.block(p) ?? "") &&
+      empty.test(w.block(offset(p)) ?? "") &&
+      galleryFloor(w.block(offset(p, 0, -1)) ?? ""),
+  );
+}
+
+export function relayDestination(
+  s: RoomState,
+  w: World,
+  c: Context,
+  site: Site,
+  reject: (p: Point) => boolean,
+) {
+  const e = s.experience;
+  if (!e || here(cell(c.position), site.work)) return;
+  // A fruitless visit must fall through to the regular return instead
+  // of shuttling between the workshop and the same blocked heading.
+  if (
+    site.stay?.depart === e.depart &&
+    site.stay &&
+    e.probes <= site.stay.probes
+  )
+    return;
+  const stand = relayLanding(s, w, c, site, reject);
+  if (stand && !here(cell(c.position), stand)) return stand;
 }
