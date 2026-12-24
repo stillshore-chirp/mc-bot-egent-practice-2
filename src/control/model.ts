@@ -318,6 +318,18 @@ export const roomSchema = z.strictObject({
   stock: numbers.default({}),
   health: z.number().nullable().default(null),
   seen: z.number().default(0),
+  storageMemory: z
+    .array(
+      z.strictObject({
+        dimension: z.string(),
+        position,
+        at: z.int().nonnegative(),
+        stock: numbers,
+        space: numbers,
+      }),
+    )
+    .max(20)
+    .optional(),
   chests: z
     .array(z.strictObject({ at: z.number(), zone: id, stock: numbers }))
     .default([]),

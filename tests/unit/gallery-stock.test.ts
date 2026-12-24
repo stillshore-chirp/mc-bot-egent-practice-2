@@ -127,7 +127,7 @@ it.each(["working", "gallery", "descent"])(
       });
       expect(stores.inspect(c)).toBeUndefined();
       vi.advanceTimersByTime(120001);
-      expect(stores.inspect(c)?.op?.kind).toBe("move_to");
+      expect(stores.inspect(c)).toBeUndefined();
       if (mode === "descent") {
         expect(next()).toMatchObject({
           op: { kind: "move_to" },
@@ -138,7 +138,7 @@ it.each(["working", "gallery", "descent"])(
       expect(next()?.op?.kind).toBe("dig");
       expect(
         provision.decisions[0]?.checks.some((r) =>
-          r.detail.includes("坑道作業"),
+          r.detail.includes("今回の点検先なし"),
         ),
       ).toBe(true);
       open();
@@ -147,7 +147,10 @@ it.each(["working", "gallery", "descent"])(
         position: { z: 3.5 },
       });
       c.position = { ...chest, x: 0 };
-      expect(next()?.op?.kind).toBe("open_window");
+      expect(next()).toMatchObject({
+        op: { kind: "open_window" },
+        deposit: { item: "cobblestone" },
+      });
     } finally {
       vi.useRealTimers();
     }

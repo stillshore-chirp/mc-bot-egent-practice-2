@@ -1336,8 +1336,13 @@ it("requires container-side stock evidence, closes the window and does not depos
       ...view,
       window: {
         id: 1,
-        inventoryStart: 1,
-        slots: wheat ? [null] : [{ name: "wheat", count: 1 }],
+        type: "minecraft:generic_9x3",
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        selectedItem: null,
+        slots: Array.from({ length: 63 }, (_, i) =>
+          i === 0 && !wheat ? { name: "wheat", count: 1 } : null,
+        ),
       },
     } as unknown as PlayerBodyObservation;
   };
@@ -1350,6 +1355,9 @@ it("requires container-side stock evidence, closes the window and does not depos
     "window_close",
   ]);
   expect(j.field?.deposited).toBe(1);
+  expect(roomSchema.parse(store.readRoom()).storageMemory?.[0]?.stock).toEqual({
+    wheat: 1,
+  });
 });
 it("retries a missed fourth log after walking under a birch", async () => {
   const { world, blocks, agent, store } = setup();
@@ -2519,16 +2527,18 @@ it("does not interrupt work for unchanged storage every two minutes and refreshe
     expect(room.observedEmpty(origin, "overworld")).toBe(false);
     expect(room.observedEmpty(target, "the_nether")).toBe(false);
     clock.mockReturnValue(start + 120000);
-    expect(room.observedEmpty(target, "overworld")).toBe(false);
-    expect(await check(2)).toBe(true);
-    for (const minute of [4, 6, 8]) expect(await check(minute)).toBe(false);
-    expect(await check(10, true)).toBe(true);
-    expect(room.observedEmpty(target, "overworld")).toBe(false);
-    expect(room.provision(view, () => false)).toMatchObject({
-      take: { item: "iron_helmet" },
-    });
-    expect(await check(12)).toBe(true);
-    clock.mockReturnValue(start + 21 * 60000);
+    expect(room.observedEmpty(target, "overworld")).toBe(true);
+    for (const minute of [2, 4, 6, 8, 10, 30])
+      expect(await check(minute)).toBe(false);
+    const restarted = new ControlRoom(
+      store,
+      { ...world, baseChests: () => [target] },
+      agent,
+    );
+    expect(restarted.observedEmpty(target, "overworld")).toBe(true);
+    expect(restarted.provision(view, () => false)?.op?.kind).not.toBe(
+      "open_window",
+    );
     const window = {
       id: 1,
       type: "minecraft:generic_9x3",
@@ -2545,12 +2555,21 @@ it("does not interrupt work for unchanged storage every two minutes and refreshe
       } as unknown as PlayerBodyObservation);
     inspect("the_nether", target);
     inspect("overworld", origin);
-    expect(room.observedEmpty(target, "overworld")).toBe(false);
-    inspect("overworld", target);
     expect(room.observedEmpty(target, "overworld")).toBe(true);
-    expect(await check(21.1)).toBe(false);
-    expect(await check(30, true)).toBe(true);
+    room.noteInspection(target, {
+      ...view,
+      window: {
+        ...window,
+        slots: [{ name: "iron_helmet", count: 1 }, ...window.slots.slice(1)],
+      },
+    } as unknown as PlayerBodyObservation);
     expect(room.observedEmpty(target, "overworld")).toBe(false);
+    clock.mockReturnValue(start + 32 * 60000);
+    expect(room.provision(view, () => false)).toMatchObject({
+      take: { item: "iron_helmet" },
+    });
+    inspect("overworld", target);
+    expect(await check(34)).toBe(false);
   } finally {
     clock.mockRestore();
   }

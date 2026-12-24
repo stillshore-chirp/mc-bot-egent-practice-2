@@ -3413,6 +3413,11 @@ export class CompanionRuntime {
             equipmentChestFingerprint(observation.dimension, block),
           ]);
           if (
+            this.#room?.observedMissing(
+              block.position,
+              observation.dimension,
+              (name) => this.#isRoutineFood(name),
+            ) ||
             this.#foodChestSuppressed.has(chestKey) ||
             this.#foodChestSuppressed.size >= equipmentChestSuppressionLimit
           )
@@ -3463,6 +3468,11 @@ export class CompanionRuntime {
         );
         const hasUntriedFoodChest = visibleEquipmentChests(observation).some(
           (block) =>
+            !this.#room?.observedMissing(
+              block.position,
+              observation.dimension,
+              (name) => this.#isRoutineFood(name),
+            ) &&
             !this.#foodChestSuppressed.has(
               JSON.stringify([
                 food,
@@ -3816,6 +3826,7 @@ export class CompanionRuntime {
             confirmed = false;
             break;
           }
+          inspection = transfer.observation;
           withdrawn.push(candidate);
           observation = transfer.observation;
         }
@@ -4047,9 +4058,10 @@ export class CompanionRuntime {
             const block = visibleEquipmentChests(observation).find(
               (candidate) =>
                 (explicit ||
-                  !this.#room?.observedEmpty(
+                  !this.#room?.observedMissing(
                     candidate.position,
                     observation.dimension,
+                    (name) => equipmentDestinationForName(name) !== undefined,
                   )) &&
                 !this.#equipmentChestSuppressed.has(
                   equipmentChestFingerprint(observation.dimension, candidate),
@@ -4094,9 +4106,10 @@ export class CompanionRuntime {
                   return false;
                 if (
                   !explicit &&
-                  this.#room?.observedEmpty(
+                  this.#room?.observedMissing(
                     sweepCandidate.position,
                     observation.dimension,
+                    (name) => equipmentDestinationForName(name) !== undefined,
                   )
                 )
                   return false;
@@ -4258,9 +4271,10 @@ export class CompanionRuntime {
           !visibleEquipmentChests(observation).some(
             (block) =>
               (explicit ||
-                !this.#room?.observedEmpty(
+                !this.#room?.observedMissing(
                   block.position,
                   observation.dimension,
+                  (name) => equipmentDestinationForName(name) !== undefined,
                 )) &&
               !this.#equipmentChestSuppressed.has(
                 equipmentChestFingerprint(observation.dimension, block),
@@ -5879,6 +5893,7 @@ export class CompanionRuntime {
       window.inventoryStart > window.slots.length
     )
       return;
+    this.#room?.noteInspection(targetPosition, after);
     const contents = window.slots
       .slice(0, window.inventoryStart)
       .flatMap((item, slot) =>

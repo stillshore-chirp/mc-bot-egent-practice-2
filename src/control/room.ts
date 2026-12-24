@@ -166,7 +166,18 @@ export class ControlRoom {
     return this.stores.observedEmpty(p, dimension);
   }
   noteInspection(p: Point, view: PlayerBodyObservation) {
-    if (view.window) this.stores.noteInspection(p, view.dimension, view.window);
+    if (
+      view.window &&
+      this.stores.noteInspection(p, view.dimension, view.window)
+    )
+      this.save();
+  }
+  observedMissing(
+    p: Point,
+    dimension: string,
+    matches: (name: string) => boolean,
+  ) {
+    return this.stores.observedMissing(p, dimension, matches);
   }
   provision(
     view: PlayerBodyObservation,
@@ -418,6 +429,7 @@ export class ControlRoom {
     private recorder?: Recorder,
   ) {
     this.data = roomSchema.parse(store.readRoom());
+    this.stores.bind(this.data);
     for (const j of this.data.jobs)
       if (j.status === "working") {
         if (j.intent.kind === "control")
@@ -516,6 +528,7 @@ export class ControlRoom {
     } catch {
       this.cancel();
       this.data = roomSchema.parse(this.store.readRoom());
+      this.stores.bind(this.data);
       this.revision++;
       throw Error("Control state could not be saved");
     }
@@ -1988,13 +2001,36 @@ export class ControlRoom {
       this.selected = undefined;
       if (!current()) return;
       let ok = !!after;
+      const container =
+        op.kind === "open_window" && op.target.kind === "block"
+          ? op.target.position
+          : undefined;
+      if (container && after?.window)
+        this.stores.noteInspection(container, after.dimension, after.window);
+      const transfer: Execute = async (...args) => {
+        const result = await execute(...args);
+        if (
+          current() &&
+          container &&
+          args[0].kind === "window_transfer" &&
+          result?.window &&
+          result.window.id === after?.window?.id &&
+          result.dimension === after.dimension
+        )
+          this.stores.noteInspection(
+            container,
+            result.dimension,
+            result.window,
+          );
+        return result;
+      };
       if (after && op.kind === "open_window" && action.deposit)
         ok = await this.deposit(
           j,
           action.deposit.item,
           action.deposit.count,
           after,
-          execute,
+          transfer,
         );
       if (after && op.kind === "open_window" && action.chest)
         ok = await this.withdraw(
@@ -2002,7 +2038,7 @@ export class ControlRoom {
           action.chest.zone,
           action.chest.item,
           after,
-          execute,
+          transfer,
         );
       if (!current()) return;
       if (op.kind === "place")

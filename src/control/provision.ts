@@ -1791,7 +1791,7 @@ export class Provisioner {
       stores.refresh(s, w, c, restricted);
       const deposit = stores.unload(c, free, mining);
       if (eligible(deposit)) return choose(deposit, "帰宅後の整理");
-      const inspect = stores.inspect(c);
+      const inspect = stores.inspect(c, !mining);
       if (
         eligible(inspect) &&
         stores.canStow(c, inspect.storage.position, mining)

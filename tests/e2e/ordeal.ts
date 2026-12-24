@@ -673,6 +673,17 @@ async function storageTrial(
         )
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const saved = roomSchema.parse(store.readRoom());
+      const remembered = new Stores();
+      remembered.refresh(saved, client.survey, client.survey.context());
+      if (
+        remembered.cacheAt(boxes[0].position, "overworld")?.cobblestone !==
+          amount ||
+        remembered.cacheAt(old, "overworld")?.stone !== 27 * 64 ||
+        remembered.inspect(client.survey.context())
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("storage-recalled-after-transfer");
       return amount;
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
