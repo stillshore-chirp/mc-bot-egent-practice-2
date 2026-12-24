@@ -224,7 +224,12 @@ export class DashboardHttpServer {
     if (server === undefined) return Promise.resolve();
     this.#server = undefined;
     return new Promise((resolve, reject) => {
+      // Give pending responses time to finish, but do not let a stalled
+      // dashboard connection keep the game store open during shutdown.
+      const deadline = setTimeout(() => server.closeAllConnections(), 2000);
+      deadline.unref();
       server.close((error) => {
+        clearTimeout(deadline);
         if (error !== undefined)
           reject(new Error("Dashboard server could not close."));
         else resolve();

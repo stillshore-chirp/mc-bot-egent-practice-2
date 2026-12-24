@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "0d122a48ffd11fa96f8cf031171ec7d6509fb896e49b3e229bb8a00c3bc30b36",
-  "reviewSha256": "223c73ff1256a0c4c33855dc9944937b76eaaf20c9249691c97f3b5d62b1be73",
-  "reviewedSet": "846c52e57dc6e5157f86851ba658f2a079549f8ba4d67963611f05100c638b24",
+  "reviewSha256": "d42c8058b1864d17efa5ff0834bdc3fa01ef97dc387666871d9d1446742a4796",
+  "reviewedSet": "802aefd6c8c751dc71fbc92a011a2f6461c020288a8e77c0c560b00d666cf167",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -550,7 +550,7 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/http-server.ts": {
-      "sha256": "6832d78f349390cdd304da3340f10045a3cc12c556f2c8a319cc6004c5461fad",
+      "sha256": "a69870a176599f5420794ed1ae4a9f9398ce0910b0f955142de3091041344656",
       "source": "src/dashboard/http-server.ts",
       "kind": "original",
       "method": "画面へのローカル配信・記録",
