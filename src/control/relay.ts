@@ -186,6 +186,7 @@ export function relayStep(
   hand: string | undefined,
   stock: Stock | undefined,
   usablePicks = free.stone_pickaxe ?? 0,
+  unloadSpace = 0,
 ): RelayWork | undefined {
   for (const name of sides) {
     if (r.placed.includes(name)) continue;
@@ -255,6 +256,14 @@ export function relayStep(
     phase: "地下備蓄を照合",
   };
   if (!stock) return trip;
+  // Keep a bridge and tool reserve. Stock alone never proves free slots.
+  const surplus = Math.min(64, unloadSpace, (free.cobblestone ?? 0) - 32);
+  if (surplus > 0)
+    return {
+      ...trip,
+      phase: "地下備蓄に余剰丸石を預ける",
+      deposit: { item: "cobblestone", count: surplus },
+    };
   const kit = supplies(free, true);
   const metal =
     (free.iron_pickaxe ?? 0) +
@@ -326,6 +335,7 @@ export function visitNeeded(
   free: Stock,
   usable: number,
   passing = false,
+  crowded = false,
 ) {
   const r = s.relay,
     e = s.experience;
@@ -348,6 +358,7 @@ export function visitNeeded(
   const cache = r.cache;
   const fresh =
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
+  if (crowded && (free.cobblestone ?? 0) > 32) return r;
   if (!fresh || relayStep(w, c, r, free, undefined, cache.stock, usable))
     return r;
 }

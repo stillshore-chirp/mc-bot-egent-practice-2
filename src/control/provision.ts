@@ -1503,9 +1503,14 @@ export class Provisioner {
       };
       if (eligible(stay)) return stay;
     };
+    const crowded =
+      v.self.inventory.length >= 31 && (free.cobblestone ?? 0) > 32;
     const scheduled =
-      s.relay && !s.smelting && !s.replant && v.self.inventory.length < 34
-        ? visitNeeded(s, w, c, free, usable, true)
+      s.relay &&
+      !s.smelting &&
+      !s.replant &&
+      (crowded || v.self.inventory.length < 34)
+        ? visitNeeded(s, w, c, free, usable, true, crowded)
         : undefined;
     const landing =
       scheduled && c.position.y > scheduled.entry.y
@@ -1516,7 +1521,7 @@ export class Provisioner {
       !this.prospect.returningToBase &&
       !s.smelting &&
       !s.replant &&
-      v.self.inventory.length < 34
+      (crowded || v.self.inventory.length < 34)
     ) {
       const via =
         scheduled &&
@@ -1524,6 +1529,10 @@ export class Provisioner {
         exp?.depart
           ? scheduled
           : undefined;
+      if (crowded && via) {
+        const stay = workshopReturn();
+        if (stay) return choose(stay, "地下中継拠点", "採掘用の空きを確保");
+      }
       const stationed =
         shelter?.stay && shelter.stay.depart === exp?.depart && shelter;
       const site =
@@ -1591,6 +1600,7 @@ export class Provisioner {
                 ? stores.cacheAt(site.chest, c.dimension)
                 : undefined,
               usable,
+              crowded ? stores.cobbleSpace(site.chest, c.dimension) : 0,
             );
             if (eligible(task))
               return choose(

@@ -165,6 +165,11 @@ export class Stores {
   cacheAt(p: Point, dimension: string) {
     return dimension === this.dimension ? this.read(p) : undefined;
   }
+  cobbleSpace(p: Point, dimension: string) {
+    return this.cacheAt(p, dimension)
+      ? (this.known.get(key(p))?.space.cobblestone ?? 0)
+      : 0;
+  }
   observedEmpty(p: Point, dimension: string) {
     const stock = this.dimension === dimension ? this.read(p) : undefined;
     return stock !== undefined && Object.keys(stock).length === 0;

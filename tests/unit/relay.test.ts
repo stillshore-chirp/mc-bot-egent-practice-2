@@ -412,3 +412,38 @@ it("plans a replacement with no pick and verifies the actual sticks before craft
     )?.op?.kind,
   ).not.toBe("craft");
 });
+
+it("uses actual relay capacity for excess stone before replacing a pick", () => {
+  const { s, c, w, site } = tunnel();
+  site.placed.push("chest", "crafting_table");
+  s.relay = site;
+  const stock = { bread: 4, torch: 16, coal: 4, cobblestone: 6 };
+  site.cache = { at: Date.now(), stock };
+  const free = {
+    coal: 4,
+    bread: 12,
+    torch: 40,
+    stone_pickaxe: 2,
+    cobblestone: 513,
+  };
+  expect(visitNeeded(s, w, c, free, 2, true)).toBeUndefined();
+  expect(visitNeeded(s, w, c, free, 2, true, true)).toBe(site);
+  const next = (space: number, count = 513) =>
+    relayStep(
+      w,
+      c,
+      site,
+      { ...free, cobblestone: count },
+      undefined,
+      stock,
+      2,
+      space,
+    )?.deposit;
+  expect(next(90)).toEqual({ item: "cobblestone", count: 64 });
+  expect(next(3)?.count).toBe(3);
+  expect(next(64, 33)?.count).toBe(1);
+  expect(next(64, 32)).toBeUndefined();
+  expect(next(0)).toBeUndefined();
+  site.detour = s.experience?.depart;
+  expect(visitNeeded(s, w, c, free, 2, true, true)).toBeUndefined();
+});
