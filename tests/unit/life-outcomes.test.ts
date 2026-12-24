@@ -1851,7 +1851,7 @@ it("changes height on fresh dry cuts and climbs the recorded steps after reload"
       if (j === 2) {
         expect(cut.p.y).toBe(c.position.y - 1);
         const support = { ...cut.p, y: cut.p.y - 1 };
-        for (const gap of ["water", "air", "lava", undefined]) {
+        for (const gap of ["water", "air", "lava", null]) {
           const broken = {
             ...w,
             block: (p: typeof origin) =>
