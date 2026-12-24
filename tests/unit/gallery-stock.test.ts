@@ -71,7 +71,10 @@ function gallery(mode = "working") {
   };
   const step = trip.plan(w, c, home, () => false, [], undefined, true, e);
   if (!step) throw Error("no landing");
-  trip.recordResult(step, true);
+  trip.recordResult(
+    mode === "gallery" ? { ...step, gallery: true } : step,
+    true,
+  );
   const origin = step.survey;
   const branch = { origin, dx: 0, dz: 1 };
   trip.rememberBranch(branch, true);
@@ -95,35 +98,44 @@ function gallery(mode = "working") {
   };
 }
 
-it("keeps working through the stock expiry and reads the same chest on return", () => {
-  vi.useFakeTimers();
-  try {
-    const { next, stores, provision, chest, c, w, state, open } = gallery();
-    stores.refresh(state, w, c);
-    stores.noteInspection(chest, c.dimension, {
-      id: 1,
-      title: "Chest",
-      selectedItem: null,
-      type: "generic_9x3",
-      inventoryStart: 27,
-      inventoryEnd: 63,
-      slots: Array.from({ length: 63 }, () => null),
-    });
-    expect(stores.inspect(c)).toBeUndefined();
-    vi.advanceTimersByTime(120001);
-    expect(stores.inspect(c)?.op?.kind).toBe("move_to");
-    expect(next()?.op?.kind).toBe("dig");
-    expect(
-      provision.decisions[0]?.checks.some((r) => r.detail.includes("坑道作業")),
-    ).toBe(true);
-    open();
-    expect(next()?.op).toMatchObject({ kind: "move_to", position: { z: 3.5 } });
-    c.position = { ...chest, x: 0 };
-    expect(next()?.op?.kind).toBe("open_window");
-  } finally {
-    vi.useRealTimers();
-  }
-});
+it.each(["working", "gallery"])(
+  "keeps working from a %s landing through stock expiry and reads the same chest on return",
+  (mode) => {
+    vi.useFakeTimers();
+    try {
+      const { next, stores, provision, chest, c, w, state, open } =
+        gallery(mode);
+      stores.refresh(state, w, c);
+      stores.noteInspection(chest, c.dimension, {
+        id: 1,
+        title: "Chest",
+        selectedItem: null,
+        type: "generic_9x3",
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        slots: Array.from({ length: 63 }, () => null),
+      });
+      expect(stores.inspect(c)).toBeUndefined();
+      vi.advanceTimersByTime(120001);
+      expect(stores.inspect(c)?.op?.kind).toBe("move_to");
+      expect(next()?.op?.kind).toBe("dig");
+      expect(
+        provision.decisions[0]?.checks.some((r) =>
+          r.detail.includes("坑道作業"),
+        ),
+      ).toBe(true);
+      open();
+      expect(next()?.op).toMatchObject({
+        kind: "move_to",
+        position: { z: 3.5 },
+      });
+      c.position = { ...chest, x: 0 };
+      expect(next()?.op?.kind).toBe("open_window");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 it.each(["near", "food", "broken", "full", "returning", "hidden", "ore"])(
   "does not defer a stock visit for %s",
   (mode) => {

@@ -654,7 +654,9 @@ export class Prospect {
     return this.homebound;
   }
   get advancingBranch() {
-    return !!this.branch && !this.homebound;
+    // A gallery landing ends the survey, not work on the branch.
+    // recordResult clears the branch when an actual return leg starts.
+    return !!this.branch;
   }
   get undergroundWork() {
     return !!this.wallStop || !!this.branch;
