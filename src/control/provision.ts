@@ -3322,14 +3322,6 @@ export class Provisioner {
       !!free.stone_pickaxe &&
       (!!free.stone_sword || tool("sword").some((name) => free[name])) &&
       !s.locks.includes("dig");
-    if (
-      !packed &&
-      needs.some((n) => n.items[0] === "torch") &&
-      (total("charcoal") || total("coal"))
-    ) {
-      const a = materials("torch", 1);
-      if (eligible(a)) return choose(a, "照明を補充");
-    }
     // Finished kit and recipe inputs come before any new mining. Count only
     // durable tiers towards the goal, even if a starter tool is already held.
     const ironCosts: Record<string, number> = {
@@ -3423,6 +3415,16 @@ export class Provisioner {
         (u) =>
           total("iron_ingot") < u.n && total("iron_ingot") + smeltable >= u.n,
       );
+    // Torch stockpiling can spend the last furnace fuel or start a logging trip.
+    if (
+      !packed &&
+      !finishingArmour &&
+      needs.some((n) => n.items[0] === "torch") &&
+      (total("charcoal") || total("coal"))
+    ) {
+      const a = materials("torch", 1);
+      if (eligible(a)) return choose(a, "照明を補充");
+    }
     for (const { item, n } of upgrades) {
       if (
         (finishingArmour || (shortBatch && total("iron_ingot") < 4)) &&
