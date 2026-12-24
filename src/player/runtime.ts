@@ -14,6 +14,7 @@ import {
   escapeRoute,
   bankExit,
   swimClear,
+  lavaExit,
   unarmed,
   visibleThreats,
   mealThreat,
@@ -356,6 +357,7 @@ export class CompanionRuntime {
   #escapingSince = 0;
   #projectileUntil = 0;
   #lastWound = 0;
+  #lavaBurnUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1780,9 +1782,47 @@ export class CompanionRuntime {
     if (s.sleeping || s.mountedEntityId !== null || (s.health ?? 0) <= 0)
       return false;
     const map = this.#body.worksite();
-    const repeated = hurt && now - this.#lastWound < 6000;
-    if (hurt) this.#lastWound = now;
-    const unseen = hurt && !near && (repeated || (s.health ?? 20) <= 12);
+    const permitted = (position: { x: number; y: number; z: number }) =>
+      !this.#room ||
+      this.#room.permits(
+        { kind: "move_to", position, range: 0.5 },
+        v.dimension,
+      );
+    if (s.inWater || s.onFire === false) this.#lavaBurnUntil = 0;
+    const lava = lavaExit(
+      v,
+      map,
+      permitted,
+      this.#failedExits,
+      now < this.#lavaBurnUntil,
+    );
+    if (lava?.contact) this.#lavaBurnUntil = now + 16000;
+    // Fire ticks continue after leaving the spill. A damage wake owns
+    // the meal so the next burn tick cannot cancel it halfway through.
+    if (
+      !lava &&
+      hurt &&
+      now < this.#lavaBurnUntil &&
+      !near &&
+      !map.rangedHazards?.().length &&
+      !s.inLava &&
+      !s.inWater &&
+      !v.window
+    ) {
+      if (
+        (s.food ?? 20) < 20 &&
+        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name)) &&
+        (!this.#room || this.#room.permits({ kind: "consume" }, v.dimension))
+      )
+        await this.#runFoodUpkeep(v, generation);
+      // Do not flee back through the tunnel from a fictitious shooter.
+      if (this.#isBodyDispatchAllowed(generation)) retry();
+      return true;
+    }
+    const repeated = hurt && !lava && now - this.#lastWound < 6000;
+    if (hurt && !lava) this.#lastWound = now;
+    const unseen =
+      hurt && !lava && !near && (repeated || (s.health ?? 20) <= 12);
     if (unseen) this.#projectileUntil = now + 6000;
     const missiles =
       now < this.#projectileUntil || hurt || freshLife
@@ -1815,6 +1855,7 @@ export class CompanionRuntime {
         (s.inWater === true || (s.health ?? 20) <= 17 || repeated) &&
         unarmed(v));
     if (
+      !lava &&
       !chase &&
       !crisis &&
       !(freshLife && near && near.distance <= 12) &&
@@ -1873,11 +1914,6 @@ export class CompanionRuntime {
       }) === "water";
     // Escape is a move, not an expedition. Unrelated inventory locks
     // do not veto it. Check the destination and each intermediate cell.
-    const permitted = (position: { x: number; y: number; z: number }) =>
-      !!this.#room?.permits(
-        { kind: "move_to", position, range: 0.5 },
-        v.dimension,
-      );
     const safeBank = () =>
       bankExit(v, map, hazards, permitted, this.#failedExits);
     const wading =
@@ -1889,7 +1925,8 @@ export class CompanionRuntime {
         z: Math.floor(bank.position.z),
       }) === "water";
     const swim =
-      !v.window &&
+      lava ??
+      (!v.window &&
       this.#room &&
       bank?.kind === "move_to" &&
       (wading || (deep && bank.position.y === Math.floor(s.position.y) + 1))
@@ -1912,25 +1949,27 @@ export class CompanionRuntime {
             near &&
             this.#room
           ? swimClear(v, map, hazards, permitted, this.#failedExits)
-          : undefined;
+          : undefined);
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
-      : s.inWater
-        ? (bank ?? swim?.op)
-        : escapeRoute(
-            v,
-            map,
-            hazards,
-            (p) => !this.#room?.excludes(p, v.dimension),
-            this.#failedExits,
-            !freshLife || clearOfSpawn ? home : undefined,
-            sameSpawn ? fatal.to : undefined,
-            (gap) => {
-              clearance = gap;
-            },
-            this.#spawnPursuit,
-            hurt,
-          );
+      : lava
+        ? lava.op
+        : s.inWater
+          ? (bank ?? swim?.op)
+          : escapeRoute(
+              v,
+              map,
+              hazards,
+              (p) => !this.#room?.excludes(p, v.dimension),
+              this.#failedExits,
+              !freshLife || clearOfSpawn ? home : undefined,
+              sameSpawn ? fatal.to : undefined,
+              (gap) => {
+                clearance = gap;
+              },
+              this.#spawnPursuit,
+              hurt,
+            );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
       // With no walkable exit, allow the normal contact / damage defence.
@@ -1965,15 +2004,17 @@ export class CompanionRuntime {
     try {
       const result = await this.#executeLocalAction(
         op,
-        "退避後の位置と敵との距離を再確認",
+        lava
+          ? "溶岩を離れた位置と体力を再確認"
+          : "退避後の位置と敵との距離を再確認",
         generation,
-        "包囲・復活地点の危険から離脱",
+        lava ? "坑道の溶岩から離脱" : "包囲・復活地点の危険から離脱",
         v,
         swim
           ? {
               surfaceSwim: () =>
                 this.#isBodyDispatchAllowed(generation) &&
-                !!this.#room?.permits(op, v.dimension) &&
+                (!this.#room || this.#room.permits(op, v.dimension)) &&
                 swim.guard(),
             }
           : clearance !== undefined || sprint
@@ -5132,6 +5173,7 @@ export class CompanionRuntime {
       this.#body.worksite &&
       (!this.#room || this.#room.mode === "auto")
     ) {
+      this.#lavaBurnUntil = 0;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#spawnPursuit = false;

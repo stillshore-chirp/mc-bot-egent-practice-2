@@ -11,6 +11,7 @@ import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   bankExit,
   swimClear,
+  lavaExit,
   escapeRoute,
   FieldDefense,
   retreat,
@@ -1151,4 +1152,52 @@ it("escapes across a row of beds during a pillager volley without using a blocke
   expect(next(true)).toBeUndefined();
   blocked = true;
   expect(next()).toBeUndefined();
+});
+
+it("uses a dry landing through an existing spill and rechecks the entire exit", () => {
+  let pool = true,
+    blocked = false,
+    deny = false;
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) => {
+      if (z !== 0 || x < 0 || x > 5 || y > 71) return "stone";
+      if (y < 70) return x === 4 ? "magma_block" : "stone";
+      if (blocked && x === 2 && y === 71) return null;
+      return pool && y === 70 && (x <= 1 || x === 3) ? "lava" : "air";
+    },
+  };
+  const next = () => lavaExit(view([]), map, (p) => !deny || p.x !== 1, []);
+  const plan = next();
+  expect(plan?.op.position).toEqual({ x: 2.5, y: 70, z: 0.5 });
+  expect(plan?.guard()).toBe(true);
+  deny = true;
+  expect(plan?.guard()).toBe(false);
+  expect(next()).toBeUndefined();
+  deny = false;
+  blocked = true;
+  expect(plan?.guard()).toBe(false);
+  expect(next()).toBeUndefined();
+  blocked = false;
+  pool = false;
+  expect(next()).toBeUndefined();
+});
+
+it("continues beyond the spreading edge after contact without crossing it on dry ground", () => {
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) =>
+      y === 69 || z !== 0 || x > 3
+        ? "stone"
+        : y === 70 && x === -1
+          ? "lava"
+          : "air",
+  };
+  const run = (recent: boolean) =>
+    lavaExit(view([]), map, () => true, [], recent);
+  expect(run(false)).toBeUndefined();
+  expect(run(true)).toMatchObject({
+    contact: false,
+    op: { position: { x: 3.5, y: 70, z: 0.5 } },
+  });
 });
