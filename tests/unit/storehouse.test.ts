@@ -274,7 +274,7 @@ it.each([-1, 0, 1])("finds another wall on a terrace at height %+i", (dy) => {
   };
   const wall = offset(home, 13, dy, 0);
   expect(storageSite(s, terrain, c, home, () => false)).toEqual(wall);
-  expect(canStore(s, terrain, c, offset(home, 17, dy, 0))).toBe(false);
+  expect(canStore(s, terrain, c, offset(home, 25, dy, 0))).toBe(false);
 });
 
 it("tries another wall while the failed chest position is cooling down", async () => {
@@ -337,4 +337,25 @@ it("walks to the open aisle when the supporting face is hidden at close range", 
       () => false,
     )?.op,
   ).toMatchObject({ kind: "place", item: "chest", position: p });
+});
+
+it("uses the full 24-block home radius for placement and revalidation", () => {
+  const { s, w, c } = fixture();
+  const terrain = {
+    ...w,
+    block: (q: Point) =>
+      q.y === 69 || (q.x === 25 && q.z === 0 && (q.y === 70 || q.y === 71))
+        ? "stone"
+        : "air",
+  };
+  expect(storageSite(s, terrain, c, home, () => false)).toEqual(
+    offset(home, 24, 0),
+  );
+  expect(canStore(s, terrain, c, offset(home, 24, 0))).toBe(true);
+  const beyond = {
+    ...terrain,
+    block: (q: Point) => terrain.block(offset(q, -1, 0)),
+  };
+  expect(canStore(s, beyond, c, offset(home, 25, 0))).toBe(false);
+  expect(storageSite(s, beyond, c, home, () => false)).toBeUndefined();
 });

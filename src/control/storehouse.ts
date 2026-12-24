@@ -3,6 +3,7 @@ import { distance, offset, overworld, reservedSite } from "./homestead.js";
 import type { RoomState } from "./model.js";
 import type { Context, World } from "./planning.js";
 
+export const expansionRadius = 24;
 const solid =
   /^(?:grass_block|dirt|stone|andesite|granite|diorite|cobblestone|stone_bricks|bricks|polished_deepslate|deepslate_tiles|[a-z_]+_(?:planks|log))$/u;
 const fixture =
@@ -28,7 +29,7 @@ export function storageFront(s: RoomState, w: World, c: Context, p: Point) {
     );
   if (
     !home ||
-    distance(p, home) > 16 ||
+    distance(p, home) > expansionRadius ||
     !overworld(c.dimension) ||
     s.mode !== "auto" ||
     s.locks.includes("place") ||
@@ -86,7 +87,7 @@ export function storageSite(
         const p = offset(center, dx, 0, dz);
         if (
           home &&
-          distance(p, home) <= 16 &&
+          distance(p, home) <= expansionRadius &&
           w.block(p) === "air" &&
           sides.some(([x, z]) =>
             solid.test(w.block(offset(p, x, 0, z)) ?? ""),
@@ -102,10 +103,10 @@ export function storageSite(
   // A full chest may be on the opposite side of a crowded base.
   // Only widen the search when the original neighbourhood has no usable wall.
   if (home && !sites.length) {
-    search(home, 16);
+    search(home, expansionRadius);
     if (!sites.length) {
-      search(offset(home, 0, 1), 16);
-      search(offset(home, 0, -1), 16);
+      search(offset(home, 0, 1), expansionRadius);
+      search(offset(home, 0, -1), expansionRadius);
     }
   }
   return sites.sort(
