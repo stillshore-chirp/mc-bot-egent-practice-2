@@ -560,6 +560,13 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
   e.descended = true;
   c.stock.raw_iron = 2;
   expect(miningShelter(s, c)).toBe(site);
+  const prior = s.landmarks;
+  s.landmarks = { home: site.chest, bed: site.entry, respawn: site.entry };
+  site.visits = 1;
+  expect(
+    relayLanding(s, w, { ...c, position: site.work }, site, () => false),
+  ).toEqual(site.work);
+  s.landmarks = prior;
   const trip = new Prospect();
   trip.recordResult(
     {

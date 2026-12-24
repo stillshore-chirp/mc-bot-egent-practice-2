@@ -520,7 +520,11 @@ export function relayLanding(
   reject: (p: Point) => boolean,
 ) {
   if (
-    miningShelter(s, c) !== site ||
+    miningShelter(
+      s,
+      c,
+      here(cell(c.position), site.work) && settled(s, w, site),
+    ) !== site ||
     !inspectRelay(s, w, c, site, () => true, reject, undefined, "approach")
   )
     return;
