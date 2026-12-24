@@ -650,3 +650,30 @@ it("does not present background supply questions as the current action during au
     ).toBe("確認待ち");
   }
 });
+
+it("labels inventory, equipment and ores and retains unmapped IDs", () => {
+  const labels = new Script(activityModel + "\nids.map(itemLabel)");
+  expect(
+    labels.runInNewContext({
+      ids: [
+        "stone_hoe",
+        "minecraft:raw_iron",
+        "iron_chestplate",
+        "deepslate_diamond_ore",
+        "dark_oak_log",
+        "mod:custom",
+        "constructor",
+        null,
+      ],
+    }),
+  ).toEqual([
+    "石のクワ",
+    "鉄の原石",
+    "鉄のチェストプレート",
+    "深層ダイヤモンド鉱石",
+    "ダークオークの原木",
+    "mod:custom",
+    "constructor",
+    null,
+  ]);
+});

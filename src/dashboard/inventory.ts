@@ -179,7 +179,7 @@ function refreshBag(v) {
       : bagLabel(i) +
         " " +
         (item
-          ? item.name +
+          ? itemLabel(item.name) +
             " × " +
             item.count +
             (item.max ? " 耐久 " + item.left + " / " + item.max : "")
@@ -208,12 +208,12 @@ function refreshBag(v) {
       canvas.width = canvas.height = 96;
       const item = slots[i];
       button.dataset.slot = i;
-      const label = actItems[item?.name] || "";
+      const label = itemLabel(item?.name) || "";
       button.dataset.terms = item ? item.name + " " + label : "";
 
       button.title =
-        bagLabel(i) + " · " + (item ? item.name + " × " + item.count : "空き");
-      if (label) button.title += " ・ " + label;
+        bagLabel(i) + " · " + (item ? label + " × " + item.count : "空き");
+      if (item && label !== item.name) button.title += " ・ " + item.name;
       button.setAttribute("aria-label", button.title);
       if (i === 36 + v.selected) {
         button.className = "current";
@@ -334,8 +334,8 @@ function drawInventory(g, v, w, h, first) {
     g.fillText(text, x, base, width);
   }
   label(v.experience ?? 0, w / 2, y - s * 0.25, s, "#bcff8d");
-  const main = v.equipment[0] || "空手",
-    other = v.equipment[1];
+  const main = itemLabel(v.equipment[0]) || "空手",
+    other = itemLabel(v.equipment[1]);
   const air = v.oxygen != null && v.oxygen < 20 ? " 酸素 " + v.oxygen : "";
   const armor = v.equipment.slice(2).filter(Boolean).length;
   const text =
