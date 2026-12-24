@@ -35,6 +35,7 @@ import {
 import {
   cell,
   galleryFloor,
+  nearbyTip,
   reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
@@ -4049,11 +4050,13 @@ export class Provisioner {
                     }
                   : {
                       phase:
-                        branch.rock === "torch"
-                          ? "坑道の床を補うため松明を外す"
-                          : branch.rock === "cobblestone"
-                            ? "頭上の丸石を取り除く"
-                            : "鉄の探索・通路を確保しながら岩壁を試掘",
+                        "lateral" in branch
+                          ? "水平坑道の側壁を試掘"
+                          : branch.rock === "torch"
+                            ? "坑道の床を補うため松明を外す"
+                            : branch.rock === "cobblestone"
+                              ? "頭上の丸石を取り除く"
+                              : "鉄の探索・通路を確保しながら岩壁を試掘",
                       branch: branch.branch,
                       probe,
                       expectedBlock: branch.rock,
@@ -4101,6 +4104,29 @@ export class Provisioner {
           }
         }
         if (onLevel && probe) {
+          const tip = nearbyTip(
+            w,
+            c,
+            exp,
+            (q) => restricted(q) || protectedWall(s, c.dimension, q),
+          );
+          if (
+            tip &&
+            !exp.sites.some(
+              (site) =>
+                site.key === address("gallery", tip) && site.retry > now,
+            )
+          ) {
+            const rejoin: Walk = {
+              ...move(tip, "鉱物回収後に直前の掘進位置へ戻る", 0.45),
+              survey: tip,
+              returning: false,
+              gallery: true,
+              resumeFace: true,
+              restartFrom: distantBase,
+            };
+            if (eligible(rejoin)) return iron(rejoin, "掘進位置を復元");
+          }
           const p = nearbyWorkface(
             w,
             c,

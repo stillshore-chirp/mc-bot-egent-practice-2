@@ -1,5 +1,6 @@
 import {
   cell,
+  lateralSample,
   galleryFloor,
   crosscut,
   overlap,
@@ -889,6 +890,14 @@ export class Prospect {
             checks?.add("掘進", "既設坑道に沿う重複を避けて転進");
             return other;
           }
+        }
+        if (
+          straight.kind === "dig" &&
+          straight.p.y === here.y + 1 &&
+          !straight.rock.endsWith("_ore")
+        ) {
+          const sample = lateralSample(w, c, this.branch, e, reject);
+          if (sample) return sample;
         }
         return straight;
       }

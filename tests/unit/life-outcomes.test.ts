@@ -24,6 +24,8 @@ import {
   crosscut,
   reconcilePassageStep,
   recordPassageCut,
+  lateralSample,
+  nearbyTip,
   recordPassageWalk,
   refillTarget,
   retrace,
@@ -2130,4 +2132,39 @@ it("finds another visible dry wall on the same level after leaving the axis", ()
   expect(
     nearbyWorkface(w, c, e, (q) => q.x === 1 && q.z === 1, 20),
   ).toBeUndefined();
+});
+
+it("samples visible stone at spaced intervals and resumes the walked tip after a pickup", () => {
+  const e = initial("overworld", 1);
+  const b = { origin: { x: 0, y: 16, z: 0 }, dx: 1, dz: 0 };
+  e.depart = 1;
+  e.passage = { ...b, at: 2, walked: true, walkedTo: 3 };
+  const c = {
+    dimension: e.dimension,
+    position: { x: 3, y: 16, z: 0 },
+  } as Context;
+  let depth = 0;
+  const w = {
+    block: (p: { y: number; z: number }) =>
+      p.y < 16 || Math.abs(p.z) > depth ? "stone" : "air",
+    visibleFloor: () => true,
+  } as unknown as World;
+  const sample = () => lateralSample(w, c, b, e, () => false);
+  expect(sample()?.p).toEqual({ x: 3, y: 17, z: -1 });
+  depth = 3;
+  expect(sample()?.p.z).toBe(-4);
+  expect(lateralSample(w, c, b, e, (p) => p.z < 0)?.p.z).toBe(4);
+  expect(
+    lateralSample({ ...w, visibleFloor: () => false }, c, b, e, () => false),
+  ).toBeUndefined();
+  depth = 4;
+  expect(sample()).toBeUndefined();
+  expect(nearbyTip(w, c, e, () => false)).toBeUndefined();
+  c.position = { x: 4, y: 17, z: 1 };
+  expect(nearbyTip(w, c, e, () => false)).toEqual({ x: 3, y: 16, z: 0 });
+  expect(nearbyTip(w, c, e, () => true)).toBeUndefined();
+  c.position = { x: 4, y: 16, z: 0 };
+  e.passage.walkedTo = 4;
+  depth = 0;
+  expect(sample()).toBeUndefined();
 });
