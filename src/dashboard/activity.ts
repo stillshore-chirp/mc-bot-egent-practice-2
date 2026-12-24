@@ -122,6 +122,10 @@ function actName(op) {
   return operationLabels[op?.kind] || op?.kind || "操作";
 }
 const actItems = {
+  gravel:"砂利",sand:"砂",granite:"花崗岩",diorite:"閃緑岩",andesite:"安山岩",tuff:"凝灰岩",deepslate:"深層岩",cobbled_deepslate:"深層岩の丸石",calcite:"方解石",clay:"粘土",clay_ball:"粘土玉",sandstone:"砂岩",grass_block:"草ブロック",moss_block:"苔ブロック",mossy_cobblestone:"苔むした丸石",obsidian:"黒曜石",netherrack:"ネザーラック",basalt:"玄武岩",blackstone:"ブラックストーン",
+  raw_iron:"鉄の原石",raw_gold:"金の原石",raw_copper:"銅の原石",copper_ingot:"銅インゴット",gold_ingot:"金インゴット",gold_nugget:"金塊",iron_nugget:"鉄塊",netherite_ingot:"ネザライトインゴット",coal_block:"石炭ブロック",quartz:"ネザークォーツ",nether_quartz_ore:"ネザークォーツ鉱石",nether_gold_ore:"ネザー金鉱石",ancient_debris:"古代の残骸",lapis_lazuli:"ラピスラズリ",redstone:"レッドストーンダスト",diamond:"ダイヤモンド",emerald:"エメラルド",amethyst_shard:"アメジストの欠片",
+  wheat:"小麦",wheat_seeds:"小麦の種",beetroot_seeds:"ビートルートの種",potato:"ジャガイモ",baked_potato:"ベイクドポテト",sugar_cane:"サトウキビ",sugar:"砂糖",pumpkin:"カボチャ",melon_slice:"スイカの薄切り",egg:"卵",hay_block:"干草の俵",beef:"生の牛肉",cooked_beef:"ステーキ",porkchop:"生の豚肉",cooked_porkchop:"焼き豚",chicken:"生の鶏肉",cooked_chicken:"焼き鳥",mutton:"生の羊肉",cooked_mutton:"焼き羊肉",salmon:"生鮭",cooked_salmon:"焼き鮭",cod:"生鱈",cooked_cod:"焼き鱈",golden_apple:"金のリンゴ",
+  rotten_flesh:"腐った肉",bone:"骨",bone_meal:"骨粉",leather:"革",feather:"羽根",string:"糸",spider_eye:"クモの目",gunpowder:"火薬",slime_ball:"スライムボール",ender_pearl:"エンダーパール",lead:"リード",shears:"ハサミ",bucket:"バケツ",water_bucket:"水入りバケツ",lava_bucket:"溶岩入りバケツ",bow:"弓",arrow:"矢",crossbow:"クロスボウ",fishing_rod:"釣竿",flint_and_steel:"火打石と打ち金",compass:"コンパス",clock:"時計",ladder:"はしご",glass:"ガラス",barrel:"樽",smoker:"燻製器",blast_furnace:"溶鉱炉",lantern:"ランタン",campfire:"焚き火",rail:"レール",minecart:"トロッコ",anvil:"金床",stone_bricks:"石レンガ",cobblestone_slab:"丸石のハーフブロック",cobblestone_stairs:"丸石の階段",cobblestone_wall:"丸石の塀",
   furnace:"かまど",stick:"棒",apple:"リンゴ",bread:"パン",beetroot:"ビートルート",carrot:"ニンジン",coal:"石炭",charcoal:"木炭",flint:"火打石",paper:"紙",map:"白紙の地図",filled_map:"地図",book:"本",shield:"盾",iron_ingot:"鉄インゴット",iron_pickaxe:"鉄のツルハシ",stone_axe:"石の斧",spruce_planks:"トウヒの板材",birch_planks:"シラカバの板材",
   oak_log: "オークの原木",
   birch_log: "シラカバの原木",
@@ -140,9 +144,28 @@ const actItems = {
   skeleton: "スケルトン",
   creeper: "クリーパー",
 };
+function nameSeries(prefixes,suffixes) {
+  for(const [id,material] of Object.entries(prefixes))
+    for(const [part,label] of Object.entries(suffixes))
+      actItems[id+"_"+part]=material+"の"+label;
+}
+nameSeries({wooden:"木",stone:"石",copper:"銅",iron:"鉄",golden:"金",diamond:"ダイヤモンド",netherite:"ネザライト",leather:"革",chainmail:"チェーン"},
+ {pickaxe:"ツルハシ",axe:"斧",shovel:"シャベル",hoe:"クワ",sword:"剣",helmet:"ヘルメット",chestplate:"チェストプレート",leggings:"レギンス",boots:"ブーツ"});
+nameSeries({oak:"オーク",birch:"シラカバ",spruce:"トウヒ",jungle:"ジャングル",acacia:"アカシア",dark_oak:"ダークオーク",pale_oak:"ペールオーク",mangrove:"マングローブ",cherry:"サクラ"},
+ {log:"原木",wood:"木",leaves:"葉",sapling:"苗木",planks:"板材",slab:"ハーフブロック",stairs:"階段",fence:"フェンス",fence_gate:"フェンスゲート",door:"ドア",trapdoor:"トラップドア",boat:"ボート",sign:"看板",button:"ボタン",pressure_plate:"感圧板"});
+nameSeries({white:"白色",black:"黒色",gray:"灰色",light_gray:"薄灰色",red:"赤色",pink:"桃色",orange:"橙色",yellow:"黄色",lime:"黄緑色",green:"緑色",cyan:"青緑色",light_blue:"空色",blue:"青色",purple:"紫色",magenta:"赤紫色",brown:"茶色"},{bed:"ベッド",wool:"羊毛",carpet:"カーペット",dye:"染料",stained_glass:"色付きガラス"});
+for(const [id,label] of Object.entries({iron:"鉄",copper:"銅",gold:"金",coal:"石炭",diamond:"ダイヤモンド",redstone:"レッドストーン",lapis:"ラピスラズリ",emerald:"エメラルド"})){
+  actItems[id+"_ore"]=label+"鉱石";
+  actItems["deepslate_"+id+"_ore"]="深層"+label+"鉱石";
+  actItems[id+"_block"]=label+"ブロック";
+}
+function itemLabel(id){
+  const key=id?.replace(/^minecraft:/,"");
+  return Object.hasOwn(actItems,key)?actItems[key]:id;
+}
 function actVerb(op, name) {
   if (!op) return "";
-  const noun = op.kind === "attack" && name ? npcName(name) : actItems[name] || name;
+  const noun = op.kind === "attack" && name ? npcName(name) : itemLabel(name);
   const verb = {
     dig: "採掘",
     attack: "攻撃",
@@ -169,7 +192,7 @@ function actTarget(op) {
     sneak: "スニーク",
   };
   return [
-    op.item && op.item + (op.count ? " ×" + op.count : ""),
+    op.item && itemLabel(op.item) + (op.count ? " ×" + op.count : ""),
     Number.isFinite(p?.x) &&
       (op.offset ? "相対 " : "") + [p.x, p.y, p.z].map((n) => +n.toFixed(1)).join(", "),
     entity && "対象 #" + entity,
@@ -550,7 +573,7 @@ function showTaskAmount(s,v){
     total=job.total;count=job.matched;task="設計一致";unit="ブロック";
   }else if(job?.supply&&v?.stock){
     total=job.supply.count;count=v.stock[job.supply.item]||0;
-    task=(actItems[job.supply.item]||job.supply.item)+" ・ 所持";unit="個";
+    task=itemLabel(job.supply.item)+" ・ 所持";unit="個";
   }else if(!job&&s.work?.activity==="timber"&&s.work.status==="active"&&v?.stock){
     total=s.work.targetLogs;
     count=Object.entries(v.stock).reduce((n,[key,value])=>key.endsWith("_log")?n+value:n,0);

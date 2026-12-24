@@ -296,18 +296,18 @@ function diagnostics(record) {
         : "—",
   );
   pair(list, "直近の結果", s.lastOutcome?.summary || "未確認");
-  pair(list, "装備", count(v.equipment));
+  pair(list, "装備", count(v.equipment.map(itemLabel)));
   pair(
     list,
     "耐久",
-    count((v.durability || []).map((i) => i.name + " " + i.left + "/" + i.max)),
+    count((v.durability || []).map((i) => itemLabel(i.name) + " " + i.left + "/" + i.max)),
   );
-  pair(list, "所持品", count(Object.entries(v.stock).map(([k, n]) => k + " ×" + n)));
+  pair(list, "所持品", count(Object.entries(v.stock).map(([k, n]) => itemLabel(k) + " ×" + n)));
   pair(
     list,
     "前回との差",
     record.previousStock
-      ? count(changes.map(([k, n]) => k + " " + signed(n)))
+      ? count(changes.map(([k, n]) => itemLabel(k) + " " + signed(n)))
       : "比較不可",
   );
   pair(
@@ -537,7 +537,7 @@ async function inspectEvent(e) {
       if (Object.keys(delta).length)
         summary.push(
           Object.entries(delta)
-            .map(([k, n]) => k + " " + signed(n))
+            .map(([k, n]) => itemLabel(k) + " " + signed(n))
             .join(" / "),
         );
     }
