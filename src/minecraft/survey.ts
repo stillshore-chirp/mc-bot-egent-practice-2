@@ -501,6 +501,26 @@ export class Survey {
       ];
     });
   }
+  chestMate(p: Point): Point | undefined {
+    const bot = this.current(),
+      pos = new Vec3(p.x, p.y, p.z);
+    const a = bot.blockAt(pos, false);
+    if (!a || !["chest", "trapped_chest"].includes(a.name)) return;
+    const { type, facing } = a.getProperties();
+    if (type !== "left" && type !== "right") return;
+    const sign = type === "left" ? 1 : -1;
+    const dx = facing === "north" ? sign : facing === "south" ? -sign : 0;
+    const dz = facing === "east" ? sign : facing === "west" ? -sign : 0;
+    const q = pos.offset(dx, 0, dz),
+      b = bot.blockAt(q, false);
+    if (b?.name !== a.name) return;
+    const peer = b.getProperties();
+    if (
+      peer.facing === facing &&
+      peer.type === (type === "left" ? "right" : "left")
+    )
+      return point(q);
+  }
   baseChests() {
     const bot = this.current();
     const stores = findBlocksByName(bot, {

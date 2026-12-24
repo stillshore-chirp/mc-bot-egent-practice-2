@@ -323,6 +323,7 @@ export const roomSchema = z.strictObject({
       z.strictObject({
         dimension: z.string(),
         position,
+        mate: position.optional(),
         at: z.int().nonnegative(),
         stock: numbers,
         space: numbers,

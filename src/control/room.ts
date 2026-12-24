@@ -429,7 +429,7 @@ export class ControlRoom {
     private recorder?: Recorder,
   ) {
     this.data = roomSchema.parse(store.readRoom());
-    this.stores.bind(this.data);
+    this.stores.bind(this.data, this.world);
     for (const j of this.data.jobs)
       if (j.status === "working") {
         if (j.intent.kind === "control")
@@ -528,7 +528,7 @@ export class ControlRoom {
     } catch {
       this.cancel();
       this.data = roomSchema.parse(this.store.readRoom());
-      this.stores.bind(this.data);
+      this.stores.bind(this.data, this.world);
       this.revision++;
       throw Error("Control state could not be saved");
     }

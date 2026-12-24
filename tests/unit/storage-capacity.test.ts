@@ -294,3 +294,42 @@ it("does not patrol evicted boxes among 24 locations, but can still search for f
   expect(reloaded.inspect(c)).toBeUndefined();
   expect(s.storageMemory).toHaveLength(20);
 });
+
+it("counts a paired chest once from either side, including after reload and split", () => {
+  const { s, w, c } = fixture();
+  const left = box,
+    right = { ...box, x: box.x + 1 };
+  const world = {
+    ...w,
+    baseChests: () => [left, right, other],
+    block: () => "chest",
+    chestMate: (p: Point) =>
+      p.x === left.x ? right : p.x === right.x ? left : undefined,
+  };
+  const stores = new Stores();
+  stores.refresh(s, world, c);
+  const win = (n: number) =>
+    ({
+      id: 1,
+      title: "Chest",
+      type: "generic_9x6",
+      inventoryStart: 54,
+      inventoryEnd: 90,
+      selectedItem: null,
+      slots: Array.from({ length: 90 }, (_, i) =>
+        i === 50 ? { name: "bread", count: n } : null,
+      ),
+    }) as unknown as NonNullable<PlayerBodyObservation["window"]>;
+  stores.noteInspection(left, c.dimension, win(7));
+  expect(stores.stock()).toEqual({ bread: 7 });
+  expect(stores.inspect(c)?.storage.position).toEqual(other);
+  stores.noteInspection(right, c.dimension, win(5));
+  expect(s.storageMemory).toHaveLength(1);
+  const again = new Stores();
+  again.refresh(s, world, c);
+  expect(again.cacheAt(left, c.dimension)).toEqual({ bread: 5 });
+  expect(again.stock()).toEqual({ bread: 5 });
+  again.refresh(s, { ...world, chestMate: () => undefined }, c);
+  expect(again.cacheAt(left, c.dimension)).toBeUndefined();
+  expect(again.inspect(c)?.storage.position).toEqual(left);
+});

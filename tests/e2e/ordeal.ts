@@ -521,6 +521,18 @@ async function storageTrial(
     await r.command("time set 1000");
     await r.command("fill 20 70 -21 20 72 -11 stone_bricks");
     await r.command("setblock 24 70 -13 crafting_table");
+    await r.command("setblock 22 70 -13 chest[facing=north,type=left]");
+    await r.command("setblock 23 70 -13 chest[facing=north,type=right]");
+    await r.command("setblock 22 70 -13 chest[facing=north,type=left]");
+    await delay(450);
+    const right = { ...old, x: 23 };
+    if (
+      client.survey.chestMate(old)?.x !== right.x ||
+      client.survey.chestMate(right)?.x !== old.x
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("storage-double-chest");
+    await r.command("setblock 23 70 -13 air");
     await r.command("setblock 22 70 -13 chest");
     for (let i = 0; i < 27; i++)
       await r.command(

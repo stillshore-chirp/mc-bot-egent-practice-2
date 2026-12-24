@@ -76,18 +76,24 @@ export class Stores {
   private searchAfter = 0;
   private expandAfter = 0;
   private state?: RoomState;
-  bind(s: RoomState) {
+  private world?: World;
+  bind(s: RoomState, w: World) {
+    this.world = w;
     this.state = s;
   }
   private snapshot(p: Point, dimension = this.dimension) {
     return this.state?.storageMemory?.find(
-      (m) => m.dimension === dimension && key(m.position) === key(p),
+      (m) =>
+        m.dimension === dimension &&
+        (key(m.position) === key(p) || (m.mate && key(m.mate) === key(p))),
     );
   }
   private forget(k: string) {
     if (this.state?.storageMemory)
       this.state.storageMemory = this.state.storageMemory.filter(
-        (m) => m.dimension !== this.dimension || key(m.position) !== k,
+        (m) =>
+          m.dimension !== this.dimension ||
+          (key(m.position) !== k && (!m.mate || key(m.mate) !== k)),
       );
   }
   // Stale capacity cannot justify constructing another chest.
@@ -108,8 +114,29 @@ export class Stores {
     unsafe: (p: Point) => boolean = () => false,
   ) {
     const now = Date.now();
-    this.bind(s);
+    this.bind(s, w);
     this.home = surfaceBase(s);
+    if (w.chestMate && s.storageMemory) {
+      const seen = new Set<string>();
+      const retained = s.storageMemory.filter((m) => {
+        if (m.dimension !== c.dimension || !w.block(m.position)) return true;
+        const peer = w.chestMate?.(m.position);
+        if (m.mate && (!peer || key(peer) !== key(m.mate))) {
+          this.checked.delete(key(m.position));
+          this.checked.delete(key(m.mate));
+          return false;
+        }
+        if (seen.has(key(m.position))) return false;
+        seen.add(key(m.position));
+        if (peer) {
+          m.mate = peer;
+          seen.add(key(peer));
+        }
+        return true;
+      });
+      if (retained.length !== s.storageMemory.length)
+        s.storageMemory = retained;
+    }
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
     const setup = JSON.stringify(zones);
     if (this.dimension !== c.dimension || setup !== this.setup) {
@@ -119,7 +146,10 @@ export class Stores {
       this.blocked.clear();
       this.checked.clear();
       for (const m of s.storageMemory ?? [])
-        if (m.dimension === c.dimension) this.checked.add(key(m.position));
+        if (m.dimension === c.dimension) {
+          this.checked.add(key(m.position));
+          if (m.mate) this.checked.add(key(m.mate));
+        }
     }
     if (now >= this.searchAfter) {
       this.searchAfter = now + 30000;
@@ -151,18 +181,18 @@ export class Stores {
         this.checked.delete(key(position));
       }
     }
+    const included = new Set<string>();
+    const usable = (p: Point) =>
+      !(s.relay?.dimension === c.dimension && key(s.relay.chest) === key(p)) &&
+      (this.blocked.get(key(p)) ?? 0) <= now &&
+      !unsafe(p) &&
+      !offLimits(p, zones);
     this.accessible = s.locks.includes("open_window")
       ? []
       : this.locations
           .filter(
             ({ position: p }) =>
-              !(
-                s.relay?.dimension === c.dimension &&
-                key(s.relay.chest) === key(p)
-              ) &&
-              (this.blocked.get(key(p)) ?? 0) <= now &&
-              !unsafe(p) &&
-              !offLimits(p, zones) &&
+              usable(p) &&
               distance(p, c.position) <= storageRadius &&
               ["chest", "barrel"].includes(w.block(p) ?? ""),
           )
@@ -171,6 +201,14 @@ export class Stores {
               distance(a.position, c.position) -
               distance(b.position, c.position),
           )
+          .filter(({ position: p }) => {
+            if (included.has(key(p))) return false;
+            const mate = w.chestMate?.(p);
+            if (mate && !usable(mate)) return false;
+            included.add(key(p));
+            if (mate) included.add(key(mate));
+            return true;
+          })
           .slice(0, 20);
   }
   private trip(c: Context, storage: Stockroom, take?: Request): Trip {
@@ -217,11 +255,27 @@ export class Stores {
     if (this.state) {
       if (dimension === this.dimension) this.checked.add(key(p));
       const position = { x: p.x, y: p.y, z: p.z };
+      const mate =
+        win.inventoryStart === 54 ? this.world?.chestMate?.(p) : undefined;
+      const keys = new Set([key(p)]);
+      if (mate) {
+        keys.add(key(mate));
+        if (dimension === this.dimension) this.checked.add(key(mate));
+      }
       const rest = (this.state.storageMemory ?? []).filter(
-        (m) => m.dimension !== dimension || key(m.position) !== key(p),
+        (m) =>
+          m.dimension !== dimension ||
+          (!keys.has(key(m.position)) && (!m.mate || !keys.has(key(m.mate)))),
       );
       this.state.storageMemory = [
-        { position, dimension, stock, space, at: Date.now() },
+        {
+          position,
+          ...(mate ? { mate } : {}),
+          dimension,
+          stock,
+          space,
+          at: Date.now(),
+        },
         ...rest,
       ].slice(0, 20);
     }
@@ -289,7 +343,11 @@ export class Stores {
     if (
       nearby.some(
         (q) =>
-          !this.accessible.includes(q) ||
+          !this.accessible.some(
+            (a) =>
+              a === q ||
+              this.snapshot(a.position) === this.snapshot(q.position),
+          ) ||
           !this.fresh(q.position) ||
           !["chest", "barrel"].includes(w.block(q.position) ?? ""),
       )
