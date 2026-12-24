@@ -2319,6 +2319,8 @@ export class Provisioner {
     const hungry = needs.some((n) => n.items === food);
     const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     const raw = rawTypes.find((n) => total(n) > 0);
+    const delivering =
+      this.prospect.returningToBase && rawTypes.some((n) => (free[n] ?? 0) > 0);
     const canProbe =
       !raw &&
       !hungry &&
@@ -2443,7 +2445,10 @@ export class Provisioner {
       }
       // A marked descent is still in progress before its first cut.
       // After landing, only an actionable face can defer the inspection.
+      const distantDeliveryScan =
+        delivering && range(c.position, scan.storage.position) > 16;
       if (
+        !distantDeliveryScan &&
         !continuation?.branch &&
         !(continuation?.pick && (this.prospect.onDescent || shelter))
       )
@@ -3495,9 +3500,6 @@ export class Provisioner {
       }
       // A failed pickup can become eligible again several landings later.
       // Only ore in hand (not stock at home) makes this a delivery trip.
-      const delivering =
-        this.prospect.returningToBase &&
-        rawTypes.some((n) => (free[n] ?? 0) > 0);
       if (delivering) {
         for (const d of v.perception.nearbyDroppedItems?.entities ?? []) {
           if (

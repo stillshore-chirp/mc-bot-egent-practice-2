@@ -167,16 +167,48 @@ export function crosscut(
   return best?.kind === "dig" ? best : undefined;
 }
 
-// A moving window can start just past a torch. Re-establish the light
-// from actual blocks, never from inventory or the last observation.
-function incomingLight(w: World, b: Branch, start: number) {
-  for (let gap = 1; gap <= Math.min(11, start); gap++) {
-    const p = shift(b.origin, (start - gap) * b.dx, 0, (start - gap) * b.dz);
-    const name = w.block(p) ?? "";
-    if (name === "torch") return 15 - gap;
-    if (!air.test(name)) break;
+// A just-placed torch may arrive before the light array. Trace the shortest
+// open path back from the floor, including corners, side passages and steps.
+// A torch emits 14 and each face crossed costs one level. Never cache the
+// result across decisions: the source or the passage may have changed.
+const faces = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+  [0, 1, 0],
+  [0, -1, 0],
+] as const;
+
+export function torchLightsFloor(w: World, target: Point, minimum: 5 | 8) {
+  const radius = 14 - minimum;
+  const width = radius * 2 + 1;
+  const seen = new Set<number>([0]);
+  const queue = [target];
+  let start = 0;
+  for (
+    let distance = 0;
+    distance <= radius && start < queue.length;
+    distance++
+  ) {
+    const end = queue.length;
+    for (; start < end; start++) {
+      const p = queue[start];
+      if (!p) continue;
+      const name = w.block(p);
+      if (name === "torch" || name === "wall_torch") return true;
+      if (distance === radius || !air.test(name ?? "")) continue;
+      for (const [dx, dy, dz] of faces) {
+        const q = shift(p, dx, dy, dz);
+        const id =
+          q.x - target.x + width * (q.y - target.y + width * (q.z - target.z));
+        if (seen.has(id)) continue;
+        seen.add(id);
+        queue.push(q);
+      }
+    }
   }
-  return 0;
+  return false;
 }
 
 // A loaded run of rising treads is useful infrastructure, even if its
@@ -292,7 +324,8 @@ export function segment(
         if (
           canIlluminate &&
           air.test(floor) &&
-          (w.blockLight?.(lower) ?? 0) < 5
+          (w.blockLight?.(lower) ?? 0) < 5 &&
+          !torchLightsFloor(w, lower, 5)
         )
           return { kind: "light" as const, p: lower, branch };
         return {
@@ -312,7 +345,7 @@ export function segment(
     const illuminated =
       block(foot) === "torch" ||
       (w.blockLight?.(foot) ?? 0) >= 5 ||
-      incomingLight(w, branch, n + 1) - 1 >= 5;
+      (canIlluminate && torchLightsFloor(w, foot, 5));
     if (!illuminated && canIlluminate && air.test(block(foot)))
       return { kind: "light" as const, p: foot, branch };
     return {
@@ -323,7 +356,7 @@ export function segment(
         ? "照度不足・次の足場を再観測"
         : (w.blockLight?.(foot) ?? 0) >= 5
           ? "配信照度"
-          : "実在する松明から直線の通路で照度を推定",
+          : "周囲の松明から光が届く経路を確認",
     };
   }
   const p = air.test(block(head)) ? foot : head;

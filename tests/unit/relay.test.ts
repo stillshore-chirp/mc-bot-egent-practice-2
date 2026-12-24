@@ -459,3 +459,33 @@ it("uses actual relay capacity for excess stone before replacing a pick", () => 
   site.detour = s.experience?.depart;
   expect(visitNeeded(s, w, c, free, 2, true, true)).toBeUndefined();
 });
+
+it("does not relight a workshop when a side passage already lights the floor", () => {
+  const { s, c, w, blocks } = tunnel();
+  c.position = { ...c.position, x: 3 };
+  const r = candidate(s, c);
+  if (!r) throw Error("no site");
+  w.blockLight = () => 0;
+  const lamp = () => lightBehind(w, r, { torch: 12 });
+  const side = (z: number) => key({ ...r.work, z });
+  for (let z = 1; z < 6; z++) blocks.set(side(z), "air");
+  blocks.set(side(6), "torch");
+  expect(lamp()).toBeUndefined();
+  const reasons: string[] = [];
+  inspectRelay(
+    s,
+    w,
+    c,
+    r,
+    () => true,
+    () => false,
+    (x) => reasons.push(x),
+  );
+  expect(reasons).not.toContain("作業床の光量不足");
+  blocks.set(side(3), "stone");
+  expect(lamp()?.op?.kind).toBe("place");
+  blocks.set(side(3), "air");
+  blocks.set(side(6), "air");
+  blocks.set(side(7), "torch");
+  expect(lamp()?.op?.kind).toBe("place");
+});
