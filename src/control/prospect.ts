@@ -706,7 +706,7 @@ export class Prospect {
   ) {
     const here = cell(c.position);
     if (
-      (!e.alarm && !this.relayEntry) ||
+      (!e.alarm && !this.relayEntry && !(e.depart && this.branch)) ||
       !this.wallStop ||
       !this.home ||
       this.dimension !== c.dimension ||

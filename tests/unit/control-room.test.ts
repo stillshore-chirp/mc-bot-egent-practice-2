@@ -987,7 +987,7 @@ it("leaves an occupied furnace untouched and checks a prior batch before withdra
   blocks.set(key(target), "furnace");
   const w = {
     ...world,
-    context: () => ({ ...world.context(), stock: { raw_iron: 3, coal: 1 } }),
+    context: () => ({ ...world.context(), stock: { raw_iron: 24, coal: 1 } }),
     ironSites: () => [target],
   };
   const room = new ControlRoom(store, w, agent);
@@ -2312,7 +2312,7 @@ it("turns withdrawn deepslate into a missing axe rather than returning it as sur
   await step();
   expect(stock.cobbled_deepslate).toBe(3);
   expect(next()?.op).toMatchObject({ kind: "craft", item: "stone_axe" });
-  stock.cobbled_deepslate = 12;
+  stock.cobbled_deepslate = 27;
   expect(next()?.deposit).toBeUndefined();
   const full = {
     ...view,
@@ -2986,7 +2986,7 @@ it("searches beyond completed work for armour before making a spare wooden shove
   const next = () =>
     new ControlRoom(store, w, agent).provision(observed, () => false);
   expect(next()?.op).toMatchObject({ kind: "move_to", position: { x: 32.5 } });
-  Object.assign(stock, { raw_iron: 5, iron_ingot: 3, shield: 1 });
+  Object.assign(stock, { raw_iron: 24, iron_ingot: 3, shield: 1 });
   const furnace = { ...origin, x: 18 };
   const batch = new ControlRoom(
     store,
@@ -3023,7 +3023,7 @@ it.each([
       stone_axe: 1,
       stick: 6,
       oak_planks: 4,
-      raw_iron: 5,
+      raw_iron: 24,
       iron_ingot: 3,
       ...(shield ? { shield: 1 } : {}),
     };
@@ -3056,7 +3056,7 @@ it.each([
     } as unknown as PlayerBodyObservation;
     expect(room.provision(observed, () => false)).toMatchObject({
       op: { kind: "open_window" },
-      input: { ore: "raw_iron", count: 5, fuel: "oak_planks", units: 4 },
+      input: { ore: "raw_iron", count: 6, fuel: "oak_planks", units: 4 },
     });
   },
 );
@@ -3074,7 +3074,7 @@ it("keeps the last coal for armour instead of making more torches", () => {
     coal: 1,
     stick: 2,
     iron_ingot: 2,
-    raw_iron: 3,
+    raw_iron: 24,
     stone_pickaxe: 1,
     iron_sword: 1,
     stone_axe: 1,
@@ -3091,7 +3091,7 @@ it("keeps the last coal for armour instead of making more torches", () => {
   );
   expect(room.provision(view, () => false)).toMatchObject({
     op: { kind: "open_window" },
-    input: { ore: "raw_iron", count: 3, fuel: "coal", units: 1 },
+    input: { ore: "raw_iron", count: 8, fuel: "coal", units: 1 },
   });
 });
 
@@ -3194,7 +3194,7 @@ it("keeps carried ore on the way to the furnace after a failed pickup expires", 
     stone_axe: 1,
     stick: 6,
     oak_planks: 4,
-    raw_iron: 2,
+    raw_iron: 24,
     shield: 1,
   };
   let position = { ...origin, x: 12, y: origin.y - 10 };
@@ -5672,7 +5672,7 @@ it("smelts at the relay and resumes through the passage without inspecting the s
     bread: 8,
     torch: 16,
     stone_pickaxe: 2,
-    raw_iron: 3,
+    raw_iron: 24,
     coal: 1,
   };
   const w = {
@@ -5690,9 +5690,12 @@ it("smelts at the relay and resumes through the passage without inspecting the s
     },
   } as unknown as PlayerBodyObservation;
   const next = () => new ControlRoom(store, w, agent).provision(v, () => false);
+  stock.raw_iron = 23;
+  expect(next()?.op?.kind).toBe("move_to");
+  stock.raw_iron = 24;
   expect(next()).toMatchObject({
     furnace,
-    input: { ore: "raw_iron", count: 3, units: 1, fuel: "coal" },
+    input: { ore: "raw_iron", count: 8, units: 1, fuel: "coal" },
   });
   delete stock.coal;
   stock.birch_log = 1;

@@ -304,7 +304,9 @@ it("uses an intact relay between headings without marking a surface return", () 
   expect(allowed()).toBe(false);
   e.probes++;
   expect(allowed()).toBe(true);
-  c.stock.raw_iron = 3;
+  c.stock.raw_iron = 23;
+  expect(allowed()).toBe(true);
+  c.stock.raw_iron = 24;
   expect(allowed()).toBe(false);
   delete c.stock.raw_iron;
   blocks.delete(key(site.chest));
@@ -566,6 +568,8 @@ it("stores spare cargo in bounded stacks while retaining ore, food, tools and fu
   const { site } = tunnel();
   const keep = { coal: 4, raw_iron: 3, iron_pickaxe: 1, bread: 12, oak_log: 8 };
   expect(stowCargo(site, keep)).toBeUndefined();
+  expect(stowCargo(site, { raw_copper: 23 })).toBeUndefined();
+  expect(stowCargo(site, { raw_copper: 24 })?.deposit?.count).toBe(24);
   expect(stowCargo(site, { ...keep, raw_copper: 85 })).toMatchObject({
     deposit: { item: "raw_copper", count: 64 },
     storage: { position: site.chest },
