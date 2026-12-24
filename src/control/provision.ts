@@ -196,6 +196,45 @@ export function quickPickup(from: Point, p: Point) {
   return range(from, p) <= 6 && Math.abs(from.y - p.y) <= 1.5;
 }
 
+const oreTiers: Readonly<Record<string, number>> = {
+  coal_ore: 1,
+  nether_gold_ore: 1,
+  nether_quartz_ore: 1,
+  iron_ore: 2,
+  copper_ore: 2,
+  lapis_ore: 2,
+  redstone_ore: 3,
+  diamond_ore: 3,
+  emerald_ore: 3,
+  gold_ore: 3,
+  ancient_debris: 4,
+};
+function oreTier(name: string) {
+  return oreTiers[name.replace(/^deepslate_/u, "")] ?? 0;
+}
+const harvestPicks: Readonly<Record<string, number>> = {
+  wooden_pickaxe: 1,
+  golden_pickaxe: 1,
+  stone_pickaxe: 2,
+  copper_pickaxe: 2,
+  iron_pickaxe: 3,
+  diamond_pickaxe: 4,
+  netherite_pickaxe: 4,
+};
+const minerals = [
+  "raw_iron",
+  "raw_copper",
+  "raw_gold",
+  "coal",
+  "diamond",
+  "emerald",
+  "quartz",
+  "redstone",
+  "lapis_lazuli",
+  "gold_nugget",
+  ...Object.keys(oreTiers),
+];
+
 const failureRetryMs = 60000;
 const equipPick = (item: string) =>
   ({ kind: "equip", item, destination: "hand" }) as const;
@@ -1496,6 +1535,51 @@ export class Provisioner {
     // Only the main inventory and hotbar compete for collected items.
     const tight =
       v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length >= 34;
+    // Use current line of sight before spending another cut on plain rock.
+    if (
+      !tight &&
+      !s.smelting &&
+      !s.replant &&
+      !s.repairs.length &&
+      !v.self.inWater
+    ) {
+      const loose = drop(minerals, true);
+      if (eligible(loose)) return choose(loose, "露出鉱物", "鉱物を回収");
+      const hand = v.self.equipment.hand;
+      for (const b of v.perception.blocks) {
+        const tier = oreTier(b.name);
+        if (!tier || b.position.dimension !== c.dimension) continue;
+        const { x, y, z } = b.position,
+          p = { x, y, z };
+        const op = { kind: "dig", position: p } as const,
+          phase = "露出鉱物を採掘";
+        if (
+          restricted(p) ||
+          protectedWall(s, c.dimension, p) ||
+          w.block(p) !== b.name ||
+          supportsPlayer(w, c, s, p) ||
+          !eligible({ op, phase })
+        )
+          continue;
+        const usable = (name: string) =>
+          free[name] && (harvestPicks[name] ?? 0) >= tier;
+        const ready = hand && usable(hand.name) && hand.durability !== 0;
+        const pick = ready
+          ? hand.name
+          : Object.keys(harvestPicks).find(
+              (name) =>
+                usable(name) &&
+                v.self.inventory.some(
+                  (i) => i.name === name && i.durability !== 0,
+                ),
+            );
+        if (!pick) continue;
+        const action = ready
+          ? { ...approach(c, p, op, phase), expectedBlock: b.name }
+          : { op: equipPick(pick), phase: "露出鉱物の採掘準備" };
+        if (eligible(action)) return choose(action, "露出鉱物", phase);
+      }
+    }
     const batchWork = planning && needsBatch > 0 && !tight;
     if (
       batchWork &&
@@ -4370,10 +4454,7 @@ export class Provisioner {
       if (op.kind === "dig")
         confirmDig = () => current() && s.mode === "auto" && !!a.exitGuard?.();
     }
-    if (
-      op.kind === "dig" &&
-      /^(deepslate_)?iron_ore$/u.test(a.expectedBlock ?? "")
-    ) {
+    if (op.kind === "dig" && oreTier(a.expectedBlock ?? "") > 0) {
       confirmDig = () =>
         current() &&
         s.mode === "auto" &&
@@ -4767,11 +4848,7 @@ export class Provisioner {
       if ("survey" in a) this.prospect.recordResult(a, ok, s.prospect);
       else if (a.inspection) this.prospect.recordInspection(a.inspection, ok);
     }
-    if (
-      ok &&
-      op.kind === "move_to" &&
-      /^(deepslate_)?iron_ore$/u.test(a.expectedBlock ?? "")
-    )
+    if (ok && op.kind === "move_to" && oreTier(a.expectedBlock ?? "") > 0)
       this.oreArrival = {
         target: op.position,
         until: Date.now() + 15000,

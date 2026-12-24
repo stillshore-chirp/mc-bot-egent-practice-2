@@ -707,7 +707,10 @@ it("collects dropped bones, crafts, equips and applies meal only until the obser
     job.next = 0;
     const v = {
       ...view,
-      perception: { nearbyDroppedItems: { entities: [drop] } },
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: { entities: [drop] },
+      },
       self: {
         ...view.self,
         equipment: { hand: held ? { name: "bone_meal" } : null },
@@ -866,7 +869,7 @@ it("weighs value, duplicate gear, distance, health and a repeated loss before re
   );
   const nearby = {
     ...view,
-    perception: { nearbyDroppedItems: { entities: drops } },
+    perception: { ...view.perception, nearbyDroppedItems: { entities: drops } },
   } as unknown as PlayerBodyObservation;
   let clear = true,
     health = 20;
@@ -2139,7 +2142,10 @@ it("targets an observed missing diamond tool beyond 48 blocks after a recent los
     new ControlRoom(store, w, agent).provision(
       {
         ...view,
-        perception: { nearbyDroppedItems: { entities: drops } },
+        perception: {
+          ...view.perception,
+          nearbyDroppedItems: { entities: drops },
+        },
       } as unknown as PlayerBodyObservation,
       () => false,
     )?.op;
@@ -3122,10 +3128,9 @@ it("reserves iron for successive armour pieces while a serviceable pick remains"
   stock.stone_shovel = 1;
   for (const count of [1, 2, 3, 4]) {
     stock.iron_ingot = count;
-    expect(next()).not.toMatchObject({
-      kind: "craft",
-      item: expect.stringMatching(/^iron_(pickaxe|shovel|hoe|axe)$/u),
-    });
+    const op = next();
+    if (op?.kind === "craft")
+      expect(op.item).not.toMatch(/^iron_(pickaxe|shovel|hoe|axe)$/u);
   }
   stock.iron_ingot = 5;
   expect(next()).toMatchObject({ kind: "craft", item: "iron_helmet" });
@@ -5772,3 +5777,49 @@ it.each([33, 34, 35, 36])(
     expect(!!step?.deposit).toBe(slots >= 34);
   },
 );
+
+it.each([
+  ["coal_ore", "wooden_pickaxe", true],
+  ["deepslate_copper_ore", "stone_pickaxe", true],
+  ["diamond_ore", "stone_pickaxe", false],
+  ["diamond_ore", "iron_pickaxe", true],
+  ["ancient_debris", "iron_pickaxe", false],
+  ["nether_quartz_ore", "golden_pickaxe", true],
+] as const)("harvests visible %s only with a suitable %s", (name, pick, ok) => {
+  const { store, world, agent, blocks } = setup();
+  blocks.set(key(target), name);
+  const stock = { [pick]: 1, bread: 4, torch: 16, iron_sword: 1 };
+  const room = new ControlRoom(
+    store,
+    { ...world, context: () => ({ ...world.context(), stock }) },
+    agent,
+  );
+  const step = (held: boolean) =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inventory: [{ name: pick, slot: 12, durability: 1 }],
+          equipment: { hand: held ? { name: pick, durability: 1 } : undefined },
+        },
+        perception: {
+          ...view.perception,
+          blocks: [
+            {
+              name,
+              position: { ...target, dimension: "overworld" },
+              distance: 2,
+            },
+          ],
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  if (ok) {
+    expect(step(false)?.op).toMatchObject({ kind: "equip", item: pick });
+    expect(step(true)?.op).toEqual({ kind: "dig", position: target });
+    blocks.set(key(target), "air");
+  }
+  expect(step(true)?.op).not.toEqual({ kind: "dig", position: target });
+});

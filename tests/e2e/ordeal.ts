@@ -3118,7 +3118,48 @@ async function workshopTrial(
         client.survey.block(crafting_table) === "crafting_table"
       ) {
         checkpoint("workshop-ingot-and-advance");
-        return;
+        await r.command("setblock -83 54 -20 air");
+        await r.command("setblock -83 53 -20 coal_ore");
+        await body.execute({
+          kind: "look",
+          target: { x: -82.5, y: 53.5, z: -19.5 },
+        });
+        await delay(450);
+        for (let turn = 0; turn < 4; turn++) {
+          const ore = room.provision(
+            await body.observe(),
+            () => false,
+            "selection",
+          );
+          if (
+            !ore?.op ||
+            !["equip", "dig", "collect_item"].includes(ore.op.kind)
+          )
+            break;
+          checkpoint("mineral-" + ore.op.kind);
+          await room.supply(
+            ore,
+            async (op, _phase, _expected, confirmDig) => {
+              await body.execute(
+                op,
+                undefined,
+                false,
+                confirmDig ? { confirmDig } : undefined,
+              );
+              return body.observe();
+            },
+            () => true,
+          );
+          await delay(850);
+          if (
+            client.survey.context().stock.coal === 1 &&
+            client.survey.block({ x: -83, y: 53, z: -20 }) === "air"
+          ) {
+            checkpoint("mineral-coal-recovered");
+            return;
+          }
+        }
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
       }
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
