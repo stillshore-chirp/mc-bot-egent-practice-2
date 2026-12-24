@@ -213,7 +213,7 @@ export function reserve(item: string, free: Stock) {
 }
 // Simulate only the two personal-grid steps. Re-evaluate actual stock
 // after each craft, including any job reservations.
-function handles(w: World, free: Stock) {
+export function prepareHandles(w: World, free: Stock) {
   const stock = { ...free };
   let first: string | undefined;
   for (const item of [
@@ -246,7 +246,7 @@ export function canResupplyPick(w: World, site: Site, free: Stock) {
   for (const [item, count] of Object.entries(site.cache?.stock ?? {}))
     stock[item] = (stock[item] ?? 0) + count;
   if ((stock.stick ?? 0) < 2) {
-    const prep = handles(w, free);
+    const prep = prepareHandles(w, free);
     if (prep)
       stock.stick =
         (stock.stick ?? 0) + (prep.stock.stick ?? 0) - (free.stick ?? 0);
@@ -382,7 +382,7 @@ export function relayStep(
         (stock.stick ?? 0) < missing[1] - (free.stick ?? 0) &&
         (wanted === "torch" || (free.cobblestone ?? 0) >= 3)
       ) {
-        const prep = handles(w, free);
+        const prep = prepareHandles(w, free);
         if (prep)
           return {
             relay: r,

@@ -2475,6 +2475,17 @@ it("uses furnace time to prepare torch handles but never consumes reserved board
   const next = () =>
     new ControlRoom(store, w, agent).provision(view, () => false);
   expect(next()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  state.smelting.ore = "raw_iron";
+  store.writeRoom(state);
+  const logs = {
+    ...w,
+    context: () => ({ ...world.context(), stock: { birch_log: 1 } }),
+  };
+  expect(
+    new ControlRoom(store, logs, agent).provision(view, () => false)?.op,
+  ).toMatchObject({ kind: "craft", item: "birch_planks" });
+  state.smelting.ore = "birch_log";
+  store.writeRoom(state);
   await add(
     { kind: "supply", item: "birch_planks", count: 2 },
     { when: "at", time: Date.now() + 30000 },

@@ -11,6 +11,7 @@ import {
   miningShelter,
   residence,
   canResupplyPick,
+  prepareHandles,
   relayDestination,
   fitFurnace,
   stowCargo,
@@ -2397,6 +2398,10 @@ export class Provisioner {
           ? ["stick"]
           : []),
       ];
+      if (items.includes("stick") && batch?.ore.includes("iron") && !tight) {
+        const prep = prepareHandles(w, free);
+        if (prep && prep.first !== "stick") items.push(prep.first);
+      }
       for (const item of items) {
         const r = w.recipe(item, free);
         if (
