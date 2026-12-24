@@ -3887,7 +3887,12 @@ export class Provisioner {
                       op: equipPick(probe.pick),
                     }
                   : {
-                      phase: "鉄の探索・通路を確保しながら岩壁を試掘",
+                      phase:
+                        branch.rock === "torch"
+                          ? "坑道の床を補うため松明を外す"
+                          : branch.rock === "cobblestone"
+                            ? "頭上の丸石を取り除く"
+                            : "鉄の探索・通路を確保しながら岩壁を試掘",
                       branch: branch.branch,
                       probe,
                       expectedBlock: branch.rock,

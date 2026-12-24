@@ -386,7 +386,14 @@ export class ControlRoom {
                 : "storage" in action
                   ? address("storage", action.storage.position)
                   : op?.kind === "dig"
-                    ? address(action.probe ? "probe" : "dig", op.position)
+                    ? address(
+                        action.probe &&
+                          action.expectedBlock !== "torch" &&
+                          action.expectedBlock !== "cobblestone"
+                          ? "probe"
+                          : "dig",
+                        op.position,
+                      )
                     : op?.kind === "collect_item"
                       ? address("pickup", c.position)
                       : "";
