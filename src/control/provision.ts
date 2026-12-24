@@ -4,7 +4,8 @@ import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
 import {
   candidate,
   miningShelter,
-  canReturnToRelay,
+  relayDestination,
+  relayLanding,
   inspectRelay,
   lightBehind,
   relayStep,
@@ -1501,13 +1502,25 @@ export class Provisioner {
         exp?.depart
           ? scheduled
           : undefined;
-      const site = via ?? candidate(s, c);
+      const stationed =
+        shelter?.stay && shelter.stay.depart === exp?.depart && shelter;
+      const site =
+        via ??
+        candidate(s, c) ??
+        (stationed && range(cell(c.position), stationed.work) <= 1
+          ? stationed
+          : undefined);
       if (site) {
         const reject = (q: Point) =>
           restricted(q) || protectedWall(s, c.dimension, q);
         let reason = "";
         const safe = () => {
           reason = "";
+          if (site === stationed && !via) {
+            const current = w.context();
+            const stand = relayLanding(s, w, current, site, reject);
+            return !!stand && key(cell(current.position)) === key(stand);
+          }
           return inspectRelay(
             s,
             w,
@@ -3585,18 +3598,17 @@ export class Provisioner {
         ![...tool("pickaxe"), "stone_pickaxe"].some((k) => free[k])
       )
         return leg;
-      const guard = () =>
-        canReturnToRelay(
-          s,
-          w,
-          w.context(),
-          shelter,
-          (p) => restricted(p) || protectedWall(s, c.dimension, p),
-        );
-      if (!guard()) return leg;
+      const reject = (p: Point) =>
+        restricted(p) || protectedWall(s, c.dimension, p);
+      const stand = relayDestination(s, w, c, shelter, reject);
+      if (!stand) return leg;
+      const guard = () => {
+        const target = relayDestination(s, w, w.context(), shelter, reject);
+        return !!target && key(target) === key(stand);
+      };
       const stay = {
-        ...move(shelter.work, "地下中継拠点へ戻って採掘を継続", 0.45),
-        survey: shelter.work,
+        ...move(stand, "地下中継拠点へ戻って採掘を継続", 0.45),
+        survey: stand,
         returning: false,
         gallery: true as const,
         relayEntry: shelter.entry,
