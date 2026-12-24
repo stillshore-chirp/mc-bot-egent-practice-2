@@ -12,7 +12,14 @@ const p = offset(home, 2, 0);
 const view = {
   dimension: "overworld",
   perception: { entities: [], blocks: [], placementCandidates: [] },
-  self: { equipment: {}, inventory: [] },
+  self: {
+    equipment: {},
+    inventory: Array.from({ length: 34 }, (_, i) => ({
+      slot: 9 + i,
+      name: "stone",
+      count: 64,
+    })),
+  },
 } as unknown as PlayerBodyObservation;
 function fixture() {
   const s = roomSchema.parse({ landmarks: { home } });

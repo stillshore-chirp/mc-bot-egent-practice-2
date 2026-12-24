@@ -1776,7 +1776,21 @@ it("stores only unreserved mining surplus up to the free stack space and checks 
     },
     agent,
   );
-  const next = () => room.provision(view, () => false);
+  const next = (slots = 34) =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inventory: Array.from({ length: slots }, (_, i) => ({
+            slot: i + 9,
+            name: "stone",
+            count: 1,
+          })),
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
   const step = async (received = true) => {
     const a = next();
     if (!a) throw Error();
@@ -1847,7 +1861,21 @@ it("leaves the safety reserve and job materials in place even without any other 
     },
     agent,
   );
-  const next = () => room.provision(view, () => false);
+  const next = (slots = 34) =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inventory: Array.from({ length: slots }, (_, i) => ({
+            slot: i + 9,
+            name: "stone",
+            count: 1,
+          })),
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
   const scan = next();
   if (!scan) throw Error();
   const exec = vi.fn(
@@ -2285,7 +2313,22 @@ it("turns withdrawn deepslate into a missing axe rather than returning it as sur
   expect(stock.cobbled_deepslate).toBe(3);
   expect(next()?.op).toMatchObject({ kind: "craft", item: "stone_axe" });
   stock.cobbled_deepslate = 12;
-  expect(next()?.deposit).toEqual({ item: "cobbled_deepslate", count: 4 });
+  expect(next()?.deposit).toBeUndefined();
+  const full = {
+    ...view,
+    self: {
+      ...view.self,
+      inventory: Array.from({ length: 34 }, (_, i) => ({
+        slot: i + 9,
+        name: "stone",
+        count: 64,
+      })),
+    },
+  } as unknown as PlayerBodyObservation;
+  expect(room.provision(full, () => false)?.deposit).toEqual({
+    item: "cobbled_deepslate",
+    count: 4,
+  });
 });
 
 it("does not shuttle between a failed recipe and a failed tree while both cool down", async () => {
@@ -5660,3 +5703,55 @@ it("smelts at the relay and resumes through the passage without inspecting the s
     phase: "水平坑道の新しい面へ前進",
   });
 });
+
+it.each([33, 34, 35, 36])(
+  "counts only backpack and hotbar slots before depositing (%i occupied)",
+  (slots) => {
+    const { store, world, agent, blocks } = setup();
+    blocks.set(key(target), "chest");
+    const stock = {
+      cobblestone: 96,
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      bread: 12,
+      torch: 24,
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        baseChests: () => [target],
+        context: () => ({ ...world.context(), stock }),
+      },
+      agent,
+    );
+    room.noteInspection(target, {
+      ...view,
+      window: {
+        id: 1,
+        title: "Chest",
+        type: "generic_9x3",
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        selectedItem: null,
+        slots: Array.from({ length: 63 }, () => null),
+      },
+    });
+    const inventory = [
+      5,
+      6,
+      7,
+      8,
+      45,
+      ...Array.from({ length: slots }, (_, i) => i + 9),
+    ].map((slot) => ({ slot, name: "stone", count: 1 }));
+    const step = room.provision(
+      {
+        ...view,
+        self: { ...view.self, inventory },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+    expect(!!step?.deposit).toBe(slots >= 34);
+  },
+);
