@@ -178,6 +178,16 @@ export function canResupplyPick(w: World, site: Site, free: Stock) {
   );
 }
 
+// A partial transfer only helps a crowded bag if a stack disappears.
+// Reserved blocks still occupy inventory but cannot be transferred.
+export function unloadStone(stock: Stock, free: Stock, space = 64) {
+  const total = stock.cobblestone ?? 0;
+  const amount = Math.min(64, space, (free.cobblestone ?? 0) - 32);
+  return amount > 0 && Math.ceil((total - amount) / 64) < Math.ceil(total / 64)
+    ? amount
+    : 0;
+}
+
 export function relayStep(
   w: World,
   c: Context,
@@ -257,7 +267,7 @@ export function relayStep(
   };
   if (!stock) return trip;
   // Keep a bridge and tool reserve. Stock alone never proves free slots.
-  const surplus = Math.min(64, unloadSpace, (free.cobblestone ?? 0) - 32);
+  const surplus = unloadStone(c.stock, free, unloadSpace);
   if (surplus > 0)
     return {
       ...trip,
@@ -358,7 +368,7 @@ export function visitNeeded(
   const cache = r.cache;
   const fresh =
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
-  if (crowded && (free.cobblestone ?? 0) > 32) return r;
+  if (crowded && unloadStone(c.stock, free)) return r;
   if (!fresh || relayStep(w, c, r, free, undefined, cache.stock, usable))
     return r;
 }

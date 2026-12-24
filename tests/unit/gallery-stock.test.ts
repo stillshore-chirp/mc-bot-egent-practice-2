@@ -204,6 +204,9 @@ it.each(["spent", "full"])(
       },
     });
     if (mode === "full") {
+      // Leaving 32 of the 45 blocks still needs the same slot.
+      expect(next()).toMatchObject({ storage: { position: chest } });
+      c.stock.cobblestone = 65;
       expect(next()).toMatchObject({
         survey: work,
         relayEntry: entry,

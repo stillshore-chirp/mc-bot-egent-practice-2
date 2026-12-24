@@ -16,6 +16,7 @@ import {
   lightBehind,
   relayStep,
   visitNeeded,
+  unloadStone,
 } from "./relay.js";
 import {
   account,
@@ -1553,7 +1554,7 @@ export class Provisioner {
       if (eligible(stay)) return stay;
     };
     const crowded =
-      v.self.inventory.length >= 31 && (free.cobblestone ?? 0) > 32;
+      v.self.inventory.length >= 31 && unloadStone(c.stock, free) > 0;
     const scheduled =
       s.relay &&
       !s.smelting &&
