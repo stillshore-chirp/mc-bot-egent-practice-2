@@ -4590,7 +4590,14 @@ export class Provisioner {
           op.position,
         );
     }
-    if (a.branch) this.prospect.rememberBranch(a.branch, ok);
+    if (a.branch) {
+      const path = s.experience?.passage;
+      const branch =
+        ok && op.kind === "move_to" && path && path.origin.y < a.branch.origin.y
+          ? { origin: path.origin, dx: path.dx, dz: path.dz }
+          : a.branch;
+      this.prospect.rememberBranch(branch, ok);
+    }
     if (!ok) {
       if (a.bank)
         this.blockedBanks.push({

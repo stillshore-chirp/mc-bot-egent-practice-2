@@ -194,7 +194,53 @@ export function segment(
   if ([foot, head, shift(foot, 0, -1, 0), shift(head, 0, 1, 0)].some(reject))
     return stop("次の掘進区間が保護範囲");
   if (open(foot) && air.test(block(head))) {
-    const floor = block(shift(foot, 0, -1, 0));
+    const lower = shift(foot, 0, -1, 0);
+    const floor = block(lower);
+    // After a dry run, change elevation only inside a freshly cut column.
+    // Never mine the floor of an existing corridor or the player's support.
+    const freshCut = (p: Point) =>
+      exp.depart &&
+      exp.dimension === c.dimension &&
+      exp.sites.some(
+        (s) =>
+          s.key === address("probe", p) &&
+          s.at >= (exp.depart ?? Infinity) &&
+          s.at <= Date.now() &&
+          s.result === "新しい岩面",
+      );
+    if (exp.alarm && exp.probes >= 64 && q.y > 16 && air.test(block(foot))) {
+      if (
+        natural.test(floor) &&
+        freshCut(foot) &&
+        w.visibleFloor?.(foot, true) &&
+        !startsStair(w, lower) &&
+        !exp.sites.some(
+          (s) => s.key === address("probe", lower) && s.retry > Date.now(),
+        )
+      )
+        return { kind: "dig" as const, p: lower, rock: floor, branch };
+      if ((air.test(floor) || floor === "torch") && freshCut(lower)) {
+        const support = shift(lower, 0, -1, 0);
+        if (
+          reject(support) ||
+          !galleryFloor(block(support)) ||
+          !w.visibleFloor?.(lower, true)
+        )
+          return stop("下り段の支持を再確認");
+        if (
+          canIlluminate &&
+          air.test(floor) &&
+          (w.blockLight?.(lower) ?? 0) < 5
+        )
+          return { kind: "light" as const, p: lower, branch };
+        return {
+          kind: "walk" as const,
+          p: lower,
+          branch,
+          evidence: "空振りが続いたため新しい岩面から一段下へ",
+        };
+      }
+    }
     // Request the next cell, never credit a placement as a step. The
     // movement planner checks reachable faces and confirms the actual edit.
     if (air.test(floor) && air.test(block(foot)) && canBridge)
@@ -254,7 +300,7 @@ export function recordPassageWalk(
     Math.abs(dx) + Math.abs(dz) !== 1 ||
     n < 1 ||
     (n > passageLegLength && confirmedLength(e, branch) < n - 1) ||
-    to.y !== origin.y ||
+    (to.y !== origin.y && to.y !== origin.y - 1) ||
     from.y !== origin.y ||
     to.x !== origin.x + n * dx ||
     to.z !== origin.z + n * dz ||
@@ -263,6 +309,22 @@ export function recordPassageWalk(
     address("walk", to) !== address("walk", target)
   )
     return false;
+  if (to.y < from.y) {
+    if (
+      !e.sites.some(
+        (s) =>
+          s.key === address("probe", to) &&
+          s.at >= (e.depart ?? Infinity) &&
+          s.at <= Date.now() &&
+          s.result === "新しい岩面",
+      )
+    )
+      return false;
+    const turns = [...(trail(e, branch).turns ?? []), origin];
+    if (!same(from, origin)) turns.push(from);
+    e.passage = { origin: to, dx, dz, turns, at: Date.now(), walked: true };
+    return true;
+  }
   e.passage = {
     ...branch,
     ...trail(e, branch),
@@ -344,11 +406,35 @@ export function retrace(
   let walked = active?.walkedTo;
   // On the way back select the leg containing the player. At a corner
   // use the preceding leg. Recheck each loaded return window below.
-  if (active?.turns && active.origin.y === q.y) {
+  if (active?.turns) {
     let end = active.origin;
     for (let i = active.turns.length - 1; i >= 0; --i) {
       const start = active.turns[i];
-      if (start?.y !== end.y) return;
+      if (!start) return;
+      if (start.y !== end.y) {
+        if (
+          start.y !== end.y + 1 ||
+          Math.abs(start.x - end.x) + Math.abs(start.z - end.z) !== 1
+        )
+          return;
+        if (same(q, end)) {
+          for (const p of [start, end]) {
+            const base = shift(p, 0, -1, 0);
+            if (reject(base) || !galleryFloor(w.block(base) ?? "")) return;
+            for (let y = p.y; y <= start.y + 1; y++) {
+              const a = { ...p, y };
+              if (
+                reject(a) ||
+                !/^(air|cave_air|torch)$/u.test(w.block(a) ?? "")
+              )
+                return;
+            }
+          }
+          return start;
+        }
+        end = start;
+        continue;
+      }
       const dx = Math.sign(end.x - start.x),
         dz = Math.sign(end.z - start.z);
       if (Math.abs(dx) + Math.abs(dz) !== 1) return;
