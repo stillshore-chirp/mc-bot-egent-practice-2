@@ -81,7 +81,8 @@ it("does not treat unknown, blocked, stale or inaccessible containers as overflo
   s.locks = [];
   vi.advanceTimersByTime(120001);
   expect(need()).toBeUndefined();
-  expect(stores.inspect(c)).toBeDefined();
+  expect(stores.inspect(c)).toBeUndefined();
+  expect(stores.inspect(c, true)).toBeDefined();
 });
 it.each([null, { name: "cobblestone", count: 61 }])(
   "fills existing capacity first (%j)",
@@ -204,4 +205,131 @@ it("uses opposite sides of the expanded home without interrupting mining", () =>
   expect(stores.canStow(c, { ...home, x: 24 }, false)).toBe(true);
   expect(stores.canStow(c, { ...home, x: 25 }, false)).toBe(false);
   expect(stores.canStow(c, home, true)).toBe(false);
+});
+
+it("retains the last 20 distinct openings across reloads and corrects stale contents on use", async () => {
+  vi.useFakeTimers();
+  const { stores, s, w, c } = fixture();
+  const window = (n: number) =>
+    ({
+      id: 1,
+      title: "Chest",
+      type: "generic_9x3",
+      inventoryStart: 27,
+      inventoryEnd: 63,
+      selectedItem: null,
+      slots: Array.from({ length: 63 }, (_, i) =>
+        i === 0 && n ? { name: "bread", count: n } : null,
+      ),
+    }) as unknown as NonNullable<PlayerBodyObservation["window"]>;
+  for (let i = 0; i < 20; i++)
+    stores.noteInspection({ ...box, x: 2 + i }, c.dimension, window(i));
+  expect(s.storageMemory).toHaveLength(20);
+  expect(stores.observedEmpty(box, c.dimension)).toBe(true);
+  stores.noteInspection(box, c.dimension, window(4));
+  stores.noteInspection(box, "the_nether", window(0));
+  expect(s.storageMemory).toHaveLength(20);
+  expect(s.storageMemory?.some((m) => m.position.x === 3)).toBe(false);
+  expect(stores.observedEmpty(box, "the_nether")).toBe(true);
+  expect(
+    stores.observedMissing(box, c.dimension, (name) => name === "bread"),
+  ).toBe(false);
+  const saved = roomSchema.parse(JSON.parse(JSON.stringify(s)));
+  const reloaded = new Stores();
+  vi.advanceTimersByTime(86400000);
+  reloaded.refresh(saved, w, c);
+  expect(reloaded.inspect(c)).toBeUndefined();
+  expect(reloaded.cacheAt(box, c.dimension)).toEqual({ bread: 4 });
+  const trip = reloaded.fetch(c, ["bread"], 3);
+  if (!trip) throw Error();
+  const calls: string[] = [];
+  await reloaded.run(
+    saved,
+    w,
+    trip,
+    async (op) => {
+      calls.push(op.kind);
+      return {
+        dimension: c.dimension,
+        window: window(0),
+      } as unknown as PlayerBodyObservation;
+    },
+    now,
+  );
+  expect(calls).toEqual(["open_window", "window_close"]);
+  expect(reloaded.observedEmpty(box, c.dimension)).toBe(true);
+  expect(reloaded.fetch(c, ["bread"], 3)?.storage.position).toEqual(other);
+  reloaded.refresh(saved, { ...w, block: () => "air" }, c);
+  expect(reloaded.cacheAt(box, c.dimension)).toBeUndefined();
+});
+
+it("does not patrol evicted boxes among 24 locations, but can still search for food", () => {
+  const { s, c, stores } = fixture();
+  const boxes = Array.from({ length: 24 }, (_, i) => ({ ...home, x: i + 1 }));
+  const w = {
+    block: () => "chest",
+    baseChests: () => boxes,
+    context: () => c,
+    recipe: () => undefined,
+  };
+  const win = {
+    id: 1,
+    title: "Chest",
+    type: "generic_9x3",
+    inventoryStart: 27,
+    inventoryEnd: 63,
+    selectedItem: null,
+    slots: Array.from({ length: 63 }, () => null),
+  };
+  for (const p of boxes) stores.noteInspection(p, c.dimension, win);
+  const reloaded = new Stores();
+  Object.assign(c.stock, { stone_pickaxe: 1 });
+  reloaded.refresh(s, w, c);
+  expect(reloaded.inspect(c)).toBeUndefined();
+  c.food = 10;
+  for (const p of boxes.slice(0, 4)) {
+    expect(reloaded.inspect(c)?.storage.position).toEqual(p);
+    reloaded.noteInspection(p, c.dimension, win);
+  }
+  expect(reloaded.inspect(c)).toBeUndefined();
+  expect(s.storageMemory).toHaveLength(20);
+});
+
+it("counts a paired chest once from either side, including after reload and split", () => {
+  const { s, w, c } = fixture();
+  const left = box,
+    right = { ...box, x: box.x + 1 };
+  const world = {
+    ...w,
+    baseChests: () => [left, right, other],
+    block: () => "chest",
+    chestMate: (p: Point) =>
+      p.x === left.x ? right : p.x === right.x ? left : undefined,
+  };
+  const stores = new Stores();
+  stores.refresh(s, world, c);
+  const win = (n: number) =>
+    ({
+      id: 1,
+      title: "Chest",
+      type: "generic_9x6",
+      inventoryStart: 54,
+      inventoryEnd: 90,
+      selectedItem: null,
+      slots: Array.from({ length: 90 }, (_, i) =>
+        i === 50 ? { name: "bread", count: n } : null,
+      ),
+    }) as unknown as NonNullable<PlayerBodyObservation["window"]>;
+  stores.noteInspection(left, c.dimension, win(7));
+  expect(stores.stock()).toEqual({ bread: 7 });
+  expect(stores.inspect(c)?.storage.position).toEqual(other);
+  stores.noteInspection(right, c.dimension, win(5));
+  expect(s.storageMemory).toHaveLength(1);
+  const again = new Stores();
+  again.refresh(s, world, c);
+  expect(again.cacheAt(left, c.dimension)).toEqual({ bread: 5 });
+  expect(again.stock()).toEqual({ bread: 5 });
+  again.refresh(s, { ...world, chestMate: () => undefined }, c);
+  expect(again.cacheAt(left, c.dimension)).toBeUndefined();
+  expect(again.inspect(c)?.storage.position).toEqual(left);
 });
