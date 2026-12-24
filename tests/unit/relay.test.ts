@@ -3,6 +3,8 @@ import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
   fitFurnace,
+  stowCargo,
+  reserve,
   miningShelter,
   furnaceBay,
   surfaceBase,
@@ -558,4 +560,16 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
   );
   trip.resumeWorkshop(c, surface, site.entry);
   expect(trip.branchStep(w, c, () => false, e)).toMatchObject({ kind: "walk" });
+});
+
+it("stores spare cargo in bounded stacks while retaining ore, food, tools and fuel", () => {
+  const { site } = tunnel();
+  const keep = { coal: 4, raw_iron: 3, iron_pickaxe: 1, bread: 12, oak_log: 8 };
+  expect(stowCargo(site, keep)).toBeUndefined();
+  expect(stowCargo(site, { ...keep, raw_copper: 85 })).toMatchObject({
+    deposit: { item: "raw_copper", count: 64 },
+    storage: { position: site.chest },
+  });
+  expect(reserve("raw_copper", { raw_copper: 85 })).toBe(0);
+  expect(reserve("raw_iron", keep)).toBe(3);
 });

@@ -159,7 +159,35 @@ export function lightBehind(w: World, r: Site, free: Stock): Step | undefined {
     op: { kind: "place", item: "torch", position: back, face: "up" },
   };
 }
+const workshopCargo = [
+  "raw_copper",
+  "andesite",
+  "granite",
+  "diorite",
+  "tuff",
+  "gravel",
+  "flint",
+  "rotten_flesh",
+  "leaf_litter",
+  "wildflowers",
+  "glass",
+  "cobblestone_stairs",
+  "birch_stairs",
+];
+
+export function stowCargo(r: Site, free: Stock): RelayWork | undefined {
+  const item = workshopCargo.find((name) => free[name]);
+  if (!item) return;
+  return {
+    relay: r,
+    storage: { position: r.chest },
+    deposit: { item, count: Math.min(free[item] ?? 0, 64) },
+    phase: "前線の箱に副産物を預けて採掘枠を確保",
+    op: { kind: "open_window", target: { kind: "block", position: r.chest } },
+  };
+}
 export function reserve(item: string, free: Stock) {
+  if (workshopCargo.includes(item)) return 0;
   if (item === "torch") return 24;
   if (item === "bread") return 8;
   if (item === "stick") return 4;

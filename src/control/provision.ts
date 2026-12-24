@@ -12,6 +12,7 @@ import {
   canResupplyPick,
   relayDestination,
   fitFurnace,
+  stowCargo,
   furnaceBay,
   surfaceBase,
   relayLanding,
@@ -1557,6 +1558,9 @@ export class Provisioner {
       if (foundFurnace && distantBase && !this.prospect.returningToBase)
         this.prospect.resumeWorkshop(c, distantBase, liveStation.entry);
       const install = () =>
+        (v.self.inventory.length >= 31
+          ? stowCargo(liveStation, availableStock(s, w.context(), w))
+          : undefined) ??
         fitFurnace(
           w,
           w.context(),
@@ -1572,7 +1576,7 @@ export class Provisioner {
         return choose(
           { ...task, relayGuard: guard },
           "地下中継拠点",
-          "製錬設備を整備",
+          task.deposit ? "採掘用の空きを確保" : "製錬設備を整備",
         );
       }
     }
@@ -2500,6 +2504,7 @@ export class Provisioner {
     if (
       liveStation &&
       (!foundFurnace ||
+        (v.self.inventory.length >= 33 && stowCargo(liveStation, free)) ||
         (!this.prospect.undergroundWork &&
           !this.prospect.localWork(now, c.dimension) &&
           !carried)) &&
