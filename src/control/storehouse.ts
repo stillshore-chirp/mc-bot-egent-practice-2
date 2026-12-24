@@ -15,6 +15,9 @@ const sides = [
 ] as const;
 
 export function canStore(s: RoomState, w: World, c: Context, p: Point) {
+  return !!storageFront(s, w, c, p);
+}
+export function storageFront(s: RoomState, w: World, c: Context, p: Point) {
   const home = s.landmarks?.home ?? s.landmarks?.bed;
   const free = (q: Point) =>
     w.block(q) === "air" &&
@@ -25,7 +28,7 @@ export function canStore(s: RoomState, w: World, c: Context, p: Point) {
     );
   if (
     !home ||
-    distance(p, home) > 10 ||
+    distance(p, home) > 16 ||
     !overworld(c.dimension) ||
     s.mode !== "auto" ||
     s.locks.includes("place") ||
@@ -54,7 +57,7 @@ export function canStore(s: RoomState, w: World, c: Context, p: Point) {
       )
         return false;
     }
-  return sides.some(([x, z]) => {
+  const aisle = sides.find(([x, z]) => {
     const back = offset(p, -x, 0, -z);
     const front = offset(p, x, 0, z);
     return (
@@ -66,6 +69,7 @@ export function canStore(s: RoomState, w: World, c: Context, p: Point) {
       free(offset(front, x, 0, z))
     );
   });
+  return aisle && offset(p, aisle[0], 0, aisle[1]);
 }
 export function storageSite(
   s: RoomState,
@@ -74,17 +78,36 @@ export function storageSite(
   anchor: Point,
   unsafe: (q: Point) => boolean,
 ) {
+  const home = s.landmarks?.home ?? s.landmarks?.bed;
   const sites: Point[] = [];
-  for (let dx = -5; dx <= 5; dx++)
-    for (let dz = -5; dz <= 5; dz++) {
-      const p = offset(anchor, dx, 0, dz);
-      if (
-        distance(c.position, offset(p, 0.5, 0, 0.5)) >= 1 &&
-        !unsafe(p) &&
-        canStore(s, w, c, p)
-      )
-        sites.push(p);
+  const search = (center: Point, radius: number) => {
+    for (let dx = -radius; dx <= radius; dx++)
+      for (let dz = -radius; dz <= radius; dz++) {
+        const p = offset(center, dx, 0, dz);
+        if (
+          home &&
+          distance(p, home) <= 16 &&
+          w.block(p) === "air" &&
+          sides.some(([x, z]) =>
+            solid.test(w.block(offset(p, x, 0, z)) ?? ""),
+          ) &&
+          distance(c.position, offset(p, 0.5, 0, 0.5)) >= 1 &&
+          !unsafe(p) &&
+          canStore(s, w, c, p)
+        )
+          sites.push(p);
+      }
+  };
+  search(anchor, 5);
+  // A full chest may be on the opposite side of a crowded base.
+  // Only widen the search when the original neighbourhood has no usable wall.
+  if (home && !sites.length) {
+    search(home, 16);
+    if (!sites.length) {
+      search(offset(home, 0, 1), 16);
+      search(offset(home, 0, -1), 16);
     }
+  }
   return sites.sort(
     (p, q) =>
       distance(p, c.position) - distance(q, c.position) ||

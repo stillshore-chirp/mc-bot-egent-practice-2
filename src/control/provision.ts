@@ -56,7 +56,7 @@ import {
   type GardenWork,
 } from "./garden.js";
 import { drySandEdge, sandEdges, soilBanks, supportedLip } from "./yard.js";
-import { canStore, storageSite } from "./storehouse.js";
+import { canStore, storageFront, storageSite } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
   canLight,
@@ -1748,19 +1748,52 @@ export class Provisioner {
         return choose(inspect, "収納の空きを確認");
       const anchor = stores.shortage(s, w, c, free);
       if (anchor) {
-        const p = storageSite(s, w, c, anchor, restricted);
+        const chestAt = (position: Point) =>
+          ({
+            kind: "place",
+            item: "chest",
+            position,
+            face: "up",
+          }) as const;
+        const p = storageSite(
+          s,
+          w,
+          c,
+          anchor,
+          (q) => restricted(q) || this.failures.has(JSON.stringify(chestAt(q))),
+        );
+        checks.add(
+          "収納",
+          p ? "増設可能な壁際あり" : "拠点周辺の壁際に増設候補なし",
+          !p,
+        );
         if (p && free.chest) {
           const place: Action = {
             phase: "拠点の収納を増設",
-            op: { kind: "place", item: "chest", position: p, face: "up" },
+            op: chestAt(p),
             expectedBlock: "air",
             extension: anchor,
           };
           const d = range(c.position, offset(p, 0.5, 0, 0.5));
-          const step = d > 3.4 ? move(p, "収納の増設先へ移動", 2.3) : place;
+          // A radius around the target also includes the far side of its wall.
+          const front = storageFront(s, w, c, p);
+          const approach =
+            front &&
+            (d > 3.4 || w.visibleFloor?.(p, true) === false) &&
+            range(c.position, offset(front, 0.5, 0, 0.5)) > 0.45;
+          const step = approach
+            ? move(front, "収納の増設先へ移動", 0.45)
+            : place;
           if (d >= 1 && eligible(place) && eligible(step))
             return choose(step, "拠点の収納を増設");
         } else if (p && !s.locks.includes("craft")) extend = p;
+      } else if (distantBase && range(c.position, distantBase) <= 16) {
+        checks.reject(
+          "収納",
+          deposit
+            ? "移送先への操作を保留"
+            : "収納不足の確定または増設条件の成立前",
+        );
       }
     }
     const unavailable: string[] = [];

@@ -250,3 +250,91 @@ it.each([
     );
   },
 );
+
+it("uses a clear home wall beyond the full chest's immediate neighbourhood", () => {
+  const { s, w, c, map } = fixture();
+  const anchor = offset(home, -6, 0, 0);
+  map.set(key(anchor), "chest");
+  expect(storageSite(s, w, c, anchor, () => false)).toEqual(p);
+  expect(storageSite(s, w, c, anchor, () => true)).toBeUndefined();
+  map.set(key(offset(p, 0, 0, -1)), "oak_door");
+  expect(storageSite(s, w, c, anchor, () => false)).not.toEqual(p);
+});
+
+it.each([-1, 0, 1])("finds another wall on a terrace at height %+i", (dy) => {
+  const { s, w, c } = fixture();
+  const floor = home.y + dy;
+  const terrain = {
+    ...w,
+    block: (q: Point) =>
+      q.y === floor - 1 ||
+      (q.x === 14 && q.z === 0 && (q.y === floor || q.y === floor + 1))
+        ? "stone"
+        : "air",
+  };
+  const wall = offset(home, 13, dy, 0);
+  expect(storageSite(s, terrain, c, home, () => false)).toEqual(wall);
+  expect(canStore(s, terrain, c, offset(home, 17, dy, 0))).toBe(false);
+});
+
+it("tries another wall while the failed chest position is cooling down", async () => {
+  const clock = vi.spyOn(Date, "now");
+  try {
+    const { w, s, map, next, planner, stores } = fixture();
+    const first = next();
+    if (!first) throw Error("missing plan");
+    await planner.run(
+      first,
+      s,
+      w,
+      stores,
+      async () => view,
+      () => true,
+    );
+    expect(next()?.op?.kind).not.toBe("place");
+    map.set(key(offset(home, -3, 0)), "stone");
+    map.set(key(offset(home, -3, 1)), "stone");
+    clock.mockReturnValue(Date.now() + 6000);
+    const second = next();
+    expect(second?.op?.kind).toBe("place");
+    if (second?.op?.kind !== "place") throw Error("missing alternative");
+    const dest = second.op.position;
+    expect(dest).not.toEqual(p);
+    await planner.run(
+      second,
+      s,
+      w,
+      stores,
+      async () => {
+        map.set(key(dest), "chest");
+        return view;
+      },
+      () => true,
+    );
+    expect(s.extraChests?.map((x) => x.position)).toEqual([dest]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("walks to the open aisle when the supporting face is hidden at close range", () => {
+  const { s, w, c, planner, stores } = fixture();
+  const world = { ...w, visibleFloor: () => false };
+  const action = planner.next(s, world, c, view, stores, () => false);
+  expect(action?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 1.5, y: 70, z: 0.5 },
+    range: 0.45,
+  });
+  c.position = { x: 1.5, y: 70, z: 0.5 };
+  expect(
+    planner.next(
+      s,
+      { ...world, visibleFloor: () => true },
+      c,
+      view,
+      stores,
+      () => false,
+    )?.op,
+  ).toMatchObject({ kind: "place", item: "chest", position: p });
+});
