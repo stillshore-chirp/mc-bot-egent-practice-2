@@ -315,6 +315,7 @@ export class ControlRoom {
       ("exitStep" in action && action.exitStep)
         ? execute
         : this.observeTravel(execute, current);
+    let settledCraftMiss = false;
     const tracked: Execute = async (...args) => {
       const old = this.store.snapshot().lastOutcome?.operationId;
       const view = await dispatch(...args);
@@ -324,12 +325,18 @@ export class ControlRoom {
         actual &&
         old !== actual.operationId &&
         isDeepStrictEqual(actual.operation, args[0])
-      )
+      ) {
+        settledCraftMiss =
+          actual.operation.kind === "craft" &&
+          actual.status === "unverified" &&
+          actual.bodyEvidence?.sameLife === true &&
+          actual.bodyEvidence.recoveryRequired === false;
         operations.push({
           id: actual.operationId,
           kind: actual.operation.kind,
           status: actual.status,
         });
+      }
       return view;
     };
     let confirmed = false;
@@ -356,6 +363,7 @@ export class ControlRoom {
           this.stores,
           tracked,
           current,
+          () => settledCraftMiss,
         )) === true;
     } finally {
       this.supplying = undefined;

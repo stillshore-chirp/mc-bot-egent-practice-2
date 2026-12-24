@@ -6232,3 +6232,92 @@ it("uses the relay furnace when only a wooden pick remains on an iron trip", () 
   stock.raw_iron = 23;
   expect(plan("wooden_pickaxe") ?? {}).not.toHaveProperty("furnace");
 });
+
+it.each(["unchanged", "late", "materials", "removed", "pending"])(
+  "replans a missed table craft using the live inventory and table (%s)",
+  async (variant) => {
+    vi.useFakeTimers();
+    try {
+      const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+      if (!state.relay || !state.experience) throw Error();
+      state.relay.cache = { at: Date.now(), stock: {} };
+      state.relay.stay = { depart: 1, probes: 2 };
+      state.experience.depart = Date.now();
+      state.storageMemory = [
+        {
+          position: state.relay.chest,
+          dimension: "overworld",
+          at: Date.now(),
+          stock: {},
+          space: {},
+        },
+      ];
+      store.writeRoom(state);
+      delete stock.raw_iron;
+      delete stock.stone_pickaxe;
+      Object.assign(stock, { stick: 2, cobblestone: 6, torch: 24 });
+      const room = new ControlRoom(
+        store,
+        {
+          ...w,
+          recipe: (item) =>
+            item === "stone_pickaxe"
+              ? {
+                  input: { stick: 2, cobblestone: 3 },
+                  table: true,
+                  count: 1,
+                  missing: Math.max(0, 2 - (stock.stick ?? 0)),
+                }
+              : undefined,
+        },
+        agent,
+      );
+      const plan = () => room.provision(v, () => false);
+      const first = plan();
+      if (!first || first.op?.kind !== "craft") throw Error(first?.phase);
+      expect(first.op.item).toBe("stone_pickaxe");
+      const snapshot = store.snapshot.bind(store);
+      let calls = 0;
+      vi.spyOn(store, "snapshot").mockImplementation(() => {
+        const live = snapshot();
+        if (!calls) return live;
+        return {
+          ...live,
+          lastOutcome: {
+            operationId: String(calls),
+            operation: first.op,
+            status: "unverified",
+            bodyEvidence: {
+              sameLife: true,
+              recoveryRequired: variant === "pending",
+            },
+          },
+        } as typeof live;
+      });
+      const execute = async () => {
+        calls++;
+        if (variant === "materials") stock.stick = 0;
+        if (variant === "removed" && state.relay)
+          blocks.delete(key(state.relay.crafting_table));
+        return null;
+      };
+      await room.supply(first, execute, () => true);
+      vi.advanceTimersByTime(2100);
+      const second = plan();
+      if (variant === "unchanged" || variant === "late") {
+        expect(second?.op).toEqual(first.op);
+        if (!second) throw Error();
+        if (variant === "late") stock.stone_pickaxe = 1;
+        await room.supply(second, execute, () => true);
+        expect(calls).toBe(variant === "late" ? 1 : 2);
+        vi.advanceTimersByTime(2100);
+        if (variant === "unchanged") expect(plan()?.op).not.toEqual(first.op);
+      } else {
+        expect(second?.op).not.toEqual(first.op);
+        expect(calls).toBe(1);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
