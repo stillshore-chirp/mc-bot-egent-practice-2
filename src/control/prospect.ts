@@ -929,6 +929,7 @@ export class Prospect {
     const remember = e.passage;
     let passage: ReturnType<typeof segment>;
     let onward: ReturnType<typeof segment>;
+    let lastCut: ReturnType<typeof segment>;
     let fallback: ReturnType<typeof segment>;
     let score = Infinity;
     if (
@@ -968,10 +969,6 @@ export class Prospect {
       [0, 1],
       [0, -1],
     ] as const) {
-      if (rested({ origin: here, dx, dz })) {
-        checks?.reject("掘進", "前回鉄を得られなかった方向を一時除外");
-        continue;
-      }
       const attempt = segment(
         w,
         c,
@@ -982,6 +979,14 @@ export class Prospect {
         canIlluminate,
         canBridge,
       );
+      if (rested({ origin: here, dx, dz })) {
+        if (attempt?.kind === "dig" && !attempt.rock.endsWith("_ore")) {
+          checks?.add("掘進", "前回鉄を得られなかった方向より別の岩面を優先");
+          lastCut ??= attempt;
+          continue;
+        }
+        if (attempt?.kind !== "dig") continue;
+      }
       if (attempt?.kind === "dig") {
         const cost =
           attempt.p.y === here.y + 1 ? overlap(e, here, attempt.branch) : 0;
@@ -1015,6 +1020,10 @@ export class Prospect {
       }
     }
     if (fallback) return fallback;
+    if (lastCut) {
+      checks?.add("掘進", "別の岩面がないため前回の方向を再調査");
+      return lastCut;
+    }
     if (onward) {
       checks?.add("掘進", "中継拠点の先の通路を再確認して続行");
       return onward;

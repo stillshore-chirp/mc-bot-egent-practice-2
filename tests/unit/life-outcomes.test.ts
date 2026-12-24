@@ -475,6 +475,43 @@ it("uses a lit intermediate face when the deeper route is exposed, even with an 
   record(dry, "dig", "probe/1", "dig", b, b, true, at - 80, at - 70);
   record(dry, "return", "home/return", "move_to", b, b, true, at - 60, at - 50);
   const resumed = experience.parse(JSON.parse(JSON.stringify(dry)));
+  const processed = experience.parse(resumed);
+  const prior = processed.dryPassages;
+  const ingots = { ...b, ingots: 8 };
+  const armor = { ...b, armor: 1, ingots: 0 };
+  record(processed, "fire", "", "smelt", b, ingots, true, at, at + 1);
+  record(processed, "chest", "", "craft", ingots, armor, true, at + 2, at + 3);
+  record(
+    processed,
+    "wear",
+    "",
+    "equip",
+    armor,
+    { ...armor, worn: 1 },
+    true,
+    at + 4,
+    at + 5,
+  );
+  expect(processed.dryPassages).toEqual(prior);
+  expect(processed.emptyTrips).toBe(1);
+  expect(processed.progress).toBe(at + 5);
+  processed.alarm = "無収穫の調査が継続";
+  expect(trip.branchStep(world, low, () => false, processed)?.p.z).toBe(-1);
+  const only = trip.branchStep(world, low, (p) => p.z < 0, processed);
+  expect(only?.p).toEqual(firstDig.p);
+  record(
+    processed,
+    "find",
+    "pickup/1",
+    "collect_item",
+    b,
+    { ...b, raw: 1 },
+    true,
+    at + 6,
+    at + 7,
+  );
+  expect(processed.dryPassages).toBeUndefined();
+  expect(processed.emptyTrips).toBe(0);
   const otherFace = trip.branchStep(world, low, () => false, resumed);
   expect(otherFace?.kind).toBe("dig");
   expect(otherFace?.p).not.toEqual(firstDig.p);
