@@ -164,6 +164,20 @@ export function reserve(item: string, free: Stock) {
   if (item === "charcoal" || item === "coal") return 2;
   return free[item] ?? 0;
 }
+// Cached amounts can justify a trip, not a withdrawal or a craft.
+export function canResupplyPick(w: World, site: Site, free: Stock) {
+  const stock = { ...free };
+  for (const [item, count] of Object.entries(site.cache?.stock ?? {}))
+    stock[item] = (stock[item] ?? 0) + count;
+  const recipe = w.recipe("stone_pickaxe", stock);
+  return (
+    !!recipe &&
+    !recipe.missing &&
+    Object.keys(recipe.input).length > 0 &&
+    Object.entries(recipe.input).every(([k, n]) => (stock[k] ?? 0) >= n)
+  );
+}
+
 export function relayStep(
   w: World,
   c: Context,
@@ -242,13 +256,14 @@ export function relayStep(
   };
   if (!stock) return trip;
   const kit = supplies(free, true);
+  const metal =
+    (free.iron_pickaxe ?? 0) +
+    (free.diamond_pickaxe ?? 0) +
+    (free.netherite_pickaxe ?? 0);
   const wanted =
     kit.light < 20
       ? "torch"
-      : usablePicks < 2 &&
-          (free.stone_pickaxe ?? 0) < 3 &&
-          !free.diamond_pickaxe &&
-          !free.iron_pickaxe
+      : usablePicks + metal < 2 && (free.stone_pickaxe ?? 0) < 3
         ? "stone_pickaxe"
         : undefined;
   if (wanted) {

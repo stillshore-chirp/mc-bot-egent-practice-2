@@ -44,6 +44,10 @@ function gallery(mode = "working") {
         mode === "full" ? Array.from({ length: 33 }, () => pick) : [pick],
     },
   } as unknown as PlayerBodyObservation;
+  if (mode === "spent") {
+    c.stock.stone_pickaxe = 0;
+    Object.assign(view.self, { equipment: {}, inventory: [] });
+  }
   const provision = new Provisioner();
   const stores = new Stores();
   // Seed a completed descent without replacing any planning methods.
@@ -159,3 +163,51 @@ it.each(["near", "food", "broken", "full", "returning", "hidden", "ore"])(
     });
   },
 );
+
+it("returns for a replacement pick before scanning home stock and falls back without materials", () => {
+  const { next, state, c, w, chest } = gallery("spent");
+  const e = state.experience;
+  if (!e?.passage) throw Error("missing passage");
+  e.descended = true;
+  const entry = e.passage.origin;
+  const work = { ...entry, z: 1 };
+  const site: NonNullable<typeof state.relay> = {
+    dimension: c.dimension,
+    entry,
+    work,
+    chest: { ...work, x: work.x + 1 },
+    crafting_table: { ...work, x: work.x - 1 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+    cache: { at: Date.now(), stock: { stick: 2 } },
+  };
+  state.relay = site;
+  const block = w.block;
+  Object.assign(w, {
+    recipe: (item: string, stock: Record<string, number>) =>
+      item === "stone_pickaxe"
+        ? {
+            input: { stick: 2, cobblestone: 3 },
+            count: 1,
+            table: true,
+            missing: Math.max(0, 2 - (stock.stick ?? 0)),
+          }
+        : undefined,
+    block: (p: Point) => {
+      if (p.y === work.y && p.z === 1) {
+        if (p.x === site.chest.x) return "chest";
+        if (p.x === site.crafting_table.x) return "crafting_table";
+      }
+      return block(p);
+    },
+  });
+  expect(next()).toMatchObject({ retrace: true, survey: entry });
+  c.position = entry;
+  expect(next()).toMatchObject({
+    survey: work,
+    relayEntry: entry,
+    returning: false,
+  });
+  site.cache = undefined;
+  expect(next()).toMatchObject({ storage: { position: chest } });
+});

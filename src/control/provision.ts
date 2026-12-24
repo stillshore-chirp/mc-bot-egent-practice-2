@@ -4,6 +4,7 @@ import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
 import {
   candidate,
   miningShelter,
+  canResupplyPick,
   relayDestination,
   relayLanding,
   inspectRelay,
@@ -1481,6 +1482,27 @@ export class Provisioner {
         (i) => i.name === "stone_pickaxe" && (i.durability ?? 0) > 16,
       ).length,
     );
+    const workshopReturn = (): (Walk & Action) | undefined => {
+      if (!shelter) return;
+      const reject = (p: Point) =>
+        restricted(p) || protectedWall(s, c.dimension, p);
+      const stand = relayDestination(s, w, c, shelter, reject);
+      if (!stand) return;
+      const guard = () => {
+        const target = relayDestination(s, w, w.context(), shelter, reject);
+        return !!target && key(target) === key(stand);
+      };
+      const stay = {
+        ...move(stand, "地下中継拠点へ戻って採掘を継続", 0.45),
+        survey: stand,
+        returning: false,
+        gallery: true as const,
+        relayEntry: shelter.entry,
+        relay: shelter,
+        relayGuard: guard,
+      };
+      if (eligible(stay)) return stay;
+    };
     const scheduled =
       s.relay && !s.smelting && !s.replant && v.self.inventory.length < 34
         ? visitNeeded(s, w, c, free, usable, true)
@@ -2224,6 +2246,50 @@ export class Provisioner {
         );
       return { pick, readyPick, probe, branch };
     };
+    const pickCount =
+      (free.stone_pickaxe ?? 0) +
+      tool("pickaxe").reduce((sum, k) => sum + (free[k] ?? 0), 0);
+    // Once the final pick breaks, a distant stock inspection would
+    // otherwise win before the gallery can lead us back to the table.
+    if (
+      shelter &&
+      exp &&
+      canProbe &&
+      !s.locks.includes("craft") &&
+      (free.torch ?? 0) > 4 &&
+      pickCount < 2 &&
+      canResupplyPick(w, shelter, free)
+    ) {
+      const empty = pickCount === 0;
+      if (empty) {
+        const target = retrace(
+          w,
+          c,
+          exp,
+          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+        );
+        if (target) {
+          const back = {
+            ...move(target, "道具補給のため坑道を戻る", 0.55),
+            survey: target,
+            returning: true,
+            via: true as const,
+            retrace: true as const,
+          };
+          if (eligible(back))
+            return choose(back, "地下中継拠点", "採掘具の補給");
+        }
+      }
+      // Make a spare on the way in, but don't abandon an active face
+      // to replace a pick that is still usable.
+      if (
+        empty ||
+        (range(c.position, shelter.work) <= 12 && this.prospect.onDescent)
+      ) {
+        const stay = workshopReturn();
+        if (stay) return choose(stay, "地下中継拠点", "現地で採掘具を補う");
+      }
+    }
     let continuation: ReturnType<typeof planProbe> | undefined;
     if (eligible(scan)) {
       // An expired inventory snapshot is not a supply request. Defer
@@ -3598,24 +3664,7 @@ export class Provisioner {
         ![...tool("pickaxe"), "stone_pickaxe"].some((k) => free[k])
       )
         return leg;
-      const reject = (p: Point) =>
-        restricted(p) || protectedWall(s, c.dimension, p);
-      const stand = relayDestination(s, w, c, shelter, reject);
-      if (!stand) return leg;
-      const guard = () => {
-        const target = relayDestination(s, w, w.context(), shelter, reject);
-        return !!target && key(target) === key(stand);
-      };
-      const stay = {
-        ...move(stand, "地下中継拠点へ戻って採掘を継続", 0.45),
-        survey: stand,
-        returning: false,
-        gallery: true as const,
-        relayEntry: shelter.entry,
-        relay: shelter,
-        relayGuard: guard,
-      };
-      return eligible(stay) ? stay : leg;
+      return workshopReturn() ?? leg;
     };
     // Once packed, mining can take priority over the remaining torch order.
     const packed =
