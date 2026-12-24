@@ -3522,11 +3522,15 @@ export class Provisioner {
     // Handle loose cobblestone together with the other tunnel drops below.
     const deferStone = this.prospect.undergroundWork && !!exp?.alarm;
     const usefulItems = ["iron_ingot", "charcoal", "stick"];
+    // Walking the face replenishes stone. A furnace and two replacement
+    // picks are enough to skip detours. Keep explicit material requests
+    // independent of the storage target and count only unreserved items.
+    const stockedMine = underground && (free.cobblestone ?? 0) >= 8 + 2 * 3;
     const spareStone =
       (free.cobblestone ?? 0) > (stoneReserve.cobblestone ?? 32);
     if (!deferStone) {
       usefulItems.push("coal");
-      if (!spareStone) usefulItems.push("cobblestone");
+      if (!spareStone && !stockedMine) usefulItems.push("cobblestone");
     }
     const useful = drop(usefulItems, true);
     if (eligible(useful)) return choose(useful);

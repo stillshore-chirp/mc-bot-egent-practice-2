@@ -6508,3 +6508,46 @@ it("sources workshop fuel for armour even with spare picks and uses local suppli
   stock.raw_iron = 23;
   expect(next() ?? {}).not.toHaveProperty("timber");
 });
+
+it.each([
+  [23, "cobblestone", false],
+  [14, "cobblestone", false],
+  [3, "cobblestone", true],
+  [23, "coal", true],
+] as const)(
+  "checks carried stone before chasing loose cobblestone (%i, %s)",
+  (count, name, pickup) => {
+    const { store, agent, stock, w, v, state } = relayWorkshop();
+    state.landmarks = { home: { ...origin, y: 86 } };
+    store.writeRoom(state);
+    stock.cobblestone = count;
+    stock.raw_iron = 3;
+    const position = { ...origin, y: 32 };
+    const world = { ...w, context: () => ({ ...w.context(), position }) };
+    const observed = {
+      ...v,
+      perception: {
+        ...v.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 12,
+              distance: 3,
+              position: {
+                ...position,
+                x: position.x + 3,
+                dimension: "overworld",
+              },
+              droppedItem: { name, count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const step = new ControlRoom(store, world, agent).provision(
+      observed,
+      () => false,
+    );
+    expect(step?.op?.kind === "collect_item").toBe(pickup);
+  },
+);
