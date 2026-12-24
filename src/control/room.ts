@@ -126,7 +126,12 @@ export class ControlRoom {
   private provisioner = new Provisioner();
   private choices = new WeakMap<
     object,
-    { id: number | undefined; before: ReturnType<typeof observe>; at: number }
+    {
+      id: number | undefined;
+      before: ReturnType<typeof observe>;
+      at: number;
+      ironPickup?: number;
+    }
   >();
 
   private supplying?:
@@ -208,8 +213,24 @@ export class ControlRoom {
     if (row) {
       const before = observe(this.world.context(), view);
       const id = this.store.life.add(row, before);
-      if (action && stage === "selection")
-        this.choices.set(action, { id, before, at: row.at });
+      if (action && stage === "selection") {
+        const op = action.op;
+        const iron =
+          op?.kind === "collect_item" &&
+          view.perception.nearbyDroppedItems?.entities.some(
+            (d) =>
+              d.id === op.entityId &&
+              /^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(
+                d.droppedItem?.name ?? "",
+              ),
+          );
+        this.choices.set(action, {
+          id,
+          before,
+          at: row.at,
+          ...(iron ? { ironPickup: op.entityId } : {}),
+        });
+      }
     }
     if (count !== this.data.repairs.length) {
       this.log(
@@ -303,7 +324,10 @@ export class ControlRoom {
       return;
     const choice = this.choices.get(action);
     const operations: { id: string; kind: string; status: string }[] = [];
-    const observed: { view?: PlayerBodyObservation | null } = {};
+    const observed: {
+      view?: PlayerBodyObservation | null;
+      ironMiss?: boolean;
+    } = {};
     // Reactive defense is dispatched separately. Skip explicit retreats,
     // escape from a drop or water, and recovery of inventory after death.
     const dispatch =
@@ -326,6 +350,12 @@ export class ControlRoom {
         old !== actual.operationId &&
         isDeepStrictEqual(actual.operation, args[0])
       ) {
+        observed.ironMiss =
+          actual.operation.kind === "collect_item" &&
+          actual.operation.entityId === choice?.ironPickup &&
+          actual.status === "failed" &&
+          actual.bodyEvidence?.sameLife === true &&
+          actual.bodyEvidence.recoveryRequired === false;
         settledCraftMiss =
           actual.operation.kind === "craft" &&
           actual.status === "unverified" &&
@@ -373,8 +403,10 @@ export class ControlRoom {
         const now = Date.now(),
           c = this.world.context();
         const after =
-          current() && observed.view && c.dimension === e.dimension
-            ? observe(c, observed.view)
+          current() &&
+          (observed.view ?? observed.ironMiss) &&
+          c.dimension === e.dimension
+            ? observe(c, observed.view ?? undefined)
             : null;
         const op = action.op;
         const site =
@@ -421,6 +453,7 @@ export class ControlRoom {
               confirmed,
               choice.at,
               now,
+              observed.ironMiss,
             )
           : undefined;
         if (choice.id !== undefined)
