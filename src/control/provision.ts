@@ -1518,7 +1518,7 @@ export class Provisioner {
         : undefined;
     if (
       underground &&
-      !this.prospect.returningToBase &&
+      (!this.prospect.returningToBase || (crowded && shelter)) &&
       !s.smelting &&
       !s.replant &&
       (crowded || v.self.inventory.length < 34)
@@ -1529,7 +1529,9 @@ export class Provisioner {
         exp?.depart
           ? scheduled
           : undefined;
-      if (crowded && via) {
+      // The current stair may bypass the original entrance entirely.
+      // Recheck the workshop before a distant surface inventory inspection.
+      if (crowded && scheduled && shelter) {
         const stay = workshopReturn();
         if (stay) return choose(stay, "地下中継拠点", "採掘用の空きを確保");
       }
