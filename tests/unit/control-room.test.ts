@@ -6070,3 +6070,26 @@ it("continues gathering at an established iron mine after the last equipment upg
     new ControlRoom(store, w, agent).provision(equipped, () => false),
   ).not.toMatchObject({ survey: end });
 });
+
+it("revisits a recent iron haul outside tracking range before routine work", () => {
+  const { store, world, agent } = setup();
+  const state = roomSchema.parse(store.readRoom());
+  const loss = {
+    dimension: "overworld",
+    at: Date.now() - 60000,
+    site: { ...origin, y: origin.y - 63 },
+    failed: false,
+    carried: ["raw_iron"],
+  };
+  state.losses = [loss];
+  const next = () => {
+    store.writeRoom(state);
+    return new ControlRoom(store, world, agent).provision(view, () => false);
+  };
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { y: loss.site.y },
+  });
+  loss.failed = true;
+  expect(next()?.phase ?? "").not.toContain("失った原石");
+});

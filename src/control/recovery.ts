@@ -1,7 +1,13 @@
 import type { Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState } from "./model.js";
-import { offLimits, type Context, type Step, type World } from "./planning.js";
+import {
+  move,
+  offLimits,
+  type Context,
+  type Step,
+  type World,
+} from "./planning.js";
 
 export type Loss = RoomState["losses"][number];
 const distance = (p: Point, q: Point) =>
@@ -140,5 +146,23 @@ export function recovery(
       op: { kind: "collect_item", entityId: e.id },
     };
   }
-  return best;
+  if (best) return best;
+  // Revisit a recent iron haul even when respawn is outside entity
+  // tracking range. Only a live drop can authorize an actual pickup.
+  const loss = s.losses[0];
+  if (
+    !loss ||
+    loss.failed ||
+    loss.dimension !== c.dimension ||
+    !loss.carried?.includes("raw_iron") ||
+    c.stock.raw_iron ||
+    now - loss.at < 8000 ||
+    now - loss.at > 260000 ||
+    distance(c.position, loss.site) <= 5 ||
+    offLimits(loss.site, zones) ||
+    submergedLoss(s, w, loss.site, c.dimension) ||
+    w.block(loss.site) === "lava"
+  )
+    return;
+  return { ...move(loss.site, "採鉄中に失った原石を探しに戻る", 4), loss };
 }
