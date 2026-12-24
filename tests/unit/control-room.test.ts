@@ -6143,6 +6143,9 @@ it("sources handles instead of pursuing excess stone when the last pick breaks",
   delete stock.coal;
   stock.raw_iron = 26;
   stock.cobblestone = 319;
+  stock.wooden_pickaxe = 1;
+  delete stock.torch;
+  delete stock.bread;
   const root = { ...origin, x: 12, y: 78 };
   blocks.set(key({ ...root, y: 77 }), "grass_block");
   blocks.set(key(root), "birch_log");

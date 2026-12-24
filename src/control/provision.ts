@@ -993,9 +993,15 @@ export class Provisioner {
         "repair" in a ||
         "loss" in a ||
         (a.timber &&
-          !Object.keys(c.stock).some(
-            (k) => k.endsWith("_pickaxe") && c.stock[k],
-          )) ||
+          ((c.stock.torch ?? 0) < 5 ||
+            !Object.keys(c.stock).some(
+              (k) =>
+                k.endsWith("_pickaxe") &&
+                (harvestPicks[k] ?? 0) >= 2 &&
+                c.stock[k],
+            ))) ||
+        (("visitField" in a || a.expectedBlock === "wheat") &&
+          !food.some((k) => c.stock[k])) ||
         ("furnace" in a && (s.smelting || (!front.furnace && a.input)))
       )
         return true;
@@ -3616,7 +3622,10 @@ export class Provisioner {
             : plant;
           if (!dest) continue;
           fieldWait = "畑への移動を再試行するまで待機";
-          const visit = move(dest, "栽培した畑へ戻って生育を確認", 2);
+          const visit = {
+            ...move(dest, "栽培した畑へ戻って生育を確認", 2),
+            visitField: !leg,
+          };
           if (eligible(visit))
             return choose(
               { ...visit, visitField: !leg },
@@ -4007,7 +4016,21 @@ export class Provisioner {
         }
       }
       const rawDrop = drop(rawTypes, delivering);
-      if (eligible(rawDrop)) return iron(rawDrop, "原料を回収");
+      // A distant drop below the gallery can lead into a flooded shaft.
+      // Prefer a productive face when already carrying ore. Keep the
+      // pickup as a fallback if there is no more work at this level.
+      const remoteDrop =
+        onLevel &&
+        gathering &&
+        free.raw_iron &&
+        rawDrop?.op?.kind === "collect_item" &&
+        v.perception.nearbyDroppedItems?.entities.some(
+          (d) =>
+            rawDrop.op?.kind === "collect_item" &&
+            d.id === rawDrop.op.entityId &&
+            d.position.y < c.position.y - 1.5,
+        );
+      if (!remoteDrop && eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       const nearby = w.ironSites?.().filter((p) => !restricted(p)) ?? [];
       checks.add("鉄装備", "精錬原料 " + String(smeltable) + " 個", !smeltable);
       const ore = nearby.find(
@@ -4232,6 +4255,7 @@ export class Provisioner {
             return iron(step, "新しい岩肌を観測");
         }
       }
+      if (remoteDrop && eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       // Walking through a fresh cut collects nearby stone naturally.
       // A separate pickup can step off the tunnel axis and end the trip.
       if (
