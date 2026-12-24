@@ -313,7 +313,7 @@ it("uses an intact relay between headings without marking a surface return", () 
       survey: site.work,
       returning: false,
       gallery: true,
-      stay: true,
+      relayEntry: site.entry,
       phase: "relay",
     },
     true,
@@ -322,6 +322,16 @@ it("uses an intact relay between headings without marking a surface return", () 
   expect(trip.returningToBase).toBe(false);
   expect(allowed()).toBe(false);
   const front = { ...site.work, x: site.work.x + 1 };
+  // Older probe entries need not survive past a visit to another heading.
+  expect(e.sites).toHaveLength(0);
+  w.visibleFloor = (p) => p.z === site.work.z;
+  expect(trip.branchStep(w, c, () => false, e)).toMatchObject({
+    kind: "walk",
+    p: front,
+  });
+  expect(
+    trip.branchStep(w, c, (q) => key(q) === key(front), e),
+  ).toBeUndefined();
   blocks.set(key({ ...front, y: front.y + 1 }), "stone");
   expect(trip.branchStep(w, c, () => false, e)?.kind).toBe("dig");
   expect(roomSchema.parse(s).landmarks?.home).toEqual(home);

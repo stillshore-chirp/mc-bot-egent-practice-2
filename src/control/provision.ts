@@ -3599,7 +3599,7 @@ export class Provisioner {
         survey: shelter.work,
         returning: false,
         gallery: true as const,
-        stay: true as const,
+        relayEntry: shelter.entry,
         relay: shelter,
         relayGuard: guard,
       };
@@ -4168,7 +4168,7 @@ export class Provisioner {
         ok = key(end) === key(cell(op.position));
         if (ok && s.experience?.depart) {
           r.detour = s.experience.depart;
-          const staying = "stay" in a && a.stay;
+          const staying = "relayEntry" in a && a.relayEntry;
           r.returning = !staying && key(end) === key(r.work);
           if (staying) {
             r.stay = {

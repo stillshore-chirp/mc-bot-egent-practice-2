@@ -24,7 +24,7 @@ export interface Walk extends Step {
   via?: true;
   retrace?: true;
   gallery?: true;
-  stay?: true;
+  relayEntry?: Point;
   restartFrom?: Point;
   stairStart?: true;
   stairSteps?: number;
@@ -651,6 +651,7 @@ export class Prospect {
   private alternativeLanding = false;
   private faceStops = 0;
   private galleryStop = false;
+  private relayEntry: Point | undefined;
   get returningToBase() {
     return this.homebound;
   }
@@ -728,6 +729,7 @@ export class Prospect {
       );
     const remember = e.passage;
     let passage: ReturnType<typeof segment>;
+    let onward: ReturnType<typeof segment>;
     if (
       remember &&
       !rested(remember) &&
@@ -771,6 +773,15 @@ export class Prospect {
         canBridge,
       );
       if (attempt?.kind === "dig") return attempt;
+      // The exit beyond the workshop may predate the retained probe history.
+      // Only credit a step after walking it, never from the relay geometry.
+      if (
+        this.relayEntry &&
+        distance(here, this.wallStop) === 0 &&
+        dx === Math.sign(here.x - this.relayEntry.x) &&
+        dz === Math.sign(here.z - this.relayEntry.z)
+      )
+        onward = attempt;
       if (
         attempt &&
         e.sites.some(
@@ -780,6 +791,10 @@ export class Prospect {
       ) {
         passage ??= attempt;
       }
+    }
+    if (onward) {
+      checks?.add("掘進", "中継拠点の先の通路を再確認して続行");
+      return onward;
     }
     if (passage) {
       checks?.add("掘進", "前回開いた通路を再検証して続行");
@@ -1035,7 +1050,8 @@ export class Prospect {
       this.home = a.restartFrom;
       this.next = 0;
     }
-    if (a.stay && arrived) {
+    this.relayEntry = arrived ? a.relayEntry : undefined;
+    if (this.relayEntry) {
       // This is a new underground work site within the same expedition.
       this.homebound = false;
       this.faceStops = 0;
