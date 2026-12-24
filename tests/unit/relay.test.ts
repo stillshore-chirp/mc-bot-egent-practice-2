@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
+  canResupplyPick,
   relayDestination,
   relayLanding,
   visitNeeded,
@@ -374,4 +375,40 @@ it("uses a surviving landing and opens a blocked chest before relying on reserve
   blocks.set(key(above(site.entry, -1)), "stone");
   blocks.set(key(site.chest), "air");
   expect(stand()).toBeUndefined();
+});
+
+it("plans a replacement with no pick and verifies the actual sticks before crafting", () => {
+  const { w, c, site } = tunnel();
+  site.placed.push("chest", "crafting_table");
+  site.cache = { at: 1, stock: { stick: 4 } };
+  const free = { torch: 24, cobblestone: 6 };
+  expect(canResupplyPick(w, site, free)).toBe(true);
+  expect(canResupplyPick(w, site, { torch: 24, cobblestone: 2 })).toBe(false);
+  const task = (stock?: Record<string, number>) =>
+    relayStep(w, c, site, free, undefined, stock);
+  expect(task()?.op?.kind).toBe("open_window");
+  expect(task({})?.op?.kind).not.toBe("craft");
+  expect(task({ stick: 4 })).toMatchObject({
+    take: { item: "stick", count: 2 },
+  });
+  const after = { ...free, stick: 2 };
+  expect(relayStep(w, c, site, after, undefined, {})?.op).toMatchObject({
+    kind: "craft",
+    item: "stone_pickaxe",
+    count: 1,
+  });
+  expect(
+    relayStep(w, c, site, { ...after, iron_pickaxe: 1 }, undefined, {})?.op
+      ?.kind,
+  ).toBe("craft");
+  expect(
+    relayStep(
+      w,
+      c,
+      site,
+      { ...after, iron_pickaxe: 1, stone_pickaxe: 1 },
+      undefined,
+      {},
+    )?.op?.kind,
+  ).not.toBe("craft");
 });
