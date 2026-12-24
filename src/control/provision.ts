@@ -3265,7 +3265,16 @@ export class Provisioner {
       return (
         replan(false) ?? pause(unavailable[0] ?? "現地で着手できる作業なし")
       );
+    // Once packed, mining can take priority over the remaining torch order.
+    const packed =
+      (large ? kit.ready : supplies(free, true).ready) &&
+      !!exp?.alarm &&
+      !this.timberTrip &&
+      !!free.stone_pickaxe &&
+      (!!free.stone_sword || tool("sword").some((name) => free[name])) &&
+      !s.locks.includes("dig");
     if (
+      !packed &&
       needs.some((n) => n.items[0] === "torch") &&
       (total("charcoal") || total("coal"))
     ) {
@@ -3719,15 +3728,6 @@ export class Provisioner {
         return leg;
       return workshopReturn() ?? leg;
     };
-    // Once packed, mining can take priority over the remaining torch order.
-    const packed =
-      large &&
-      kit.ready &&
-      !!exp?.alarm &&
-      !this.timberTrip &&
-      !!free.stone_pickaxe &&
-      !!free.stone_sword &&
-      !s.locks.includes("dig");
     if (
       (geared || packed) &&
       armourMissing &&
