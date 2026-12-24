@@ -387,3 +387,19 @@ it("uses a nearby stack that actually frees a mining slot", async () => {
     stores.unload(bag, bag.stock, true, { ...home, x: 30 }),
   ).toBeUndefined();
 });
+
+it("clears spare stacks at a mine while keeping one bow and arrows, tools and ore", async () => {
+  const { stores, c, scan } = fixture();
+  await scan(null);
+  const bag = {
+    ...c,
+    stock: { arrow: 192, bow: 3, raw_iron: 51, stone_pickaxe: 2 },
+  };
+  const plan = () => stores.unload(bag, bag.stock, true, home)?.deposit;
+  expect(stores.unload(bag, bag.stock, true)).toBeUndefined();
+  expect(plan()).toEqual({ item: "arrow", count: 64 });
+  bag.stock.arrow = 64;
+  expect(plan()).toEqual({ item: "bow", count: 1 });
+  bag.stock.bow = 1;
+  expect(plan()).toBeUndefined();
+});

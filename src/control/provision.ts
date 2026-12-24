@@ -1691,7 +1691,7 @@ export class Provisioner {
       !!this.sorting &&
       this.sorting.site === siteKey &&
       this.sorting.until > now;
-    const clearSpace = tight || (sorting && used > 30);
+    const clearSpace = tight || (sorting && used > 20);
     const cargo = (site: NonNullable<RoomState["relay"]>, ctx: Context) =>
       stowCargo(
         site,
