@@ -649,6 +649,7 @@ export class Prospect {
   private branch: Branch | undefined;
   private alternativeLanding = false;
   private faceStops = 0;
+  private galleryStop = false;
   get returningToBase() {
     return this.homebound;
   }
@@ -700,6 +701,7 @@ export class Prospect {
     if (
       this.home.y - here.y < 30 &&
       !this.alternativeLanding &&
+      !this.galleryStop &&
       markedDescent(w, c.position, this.home, reject, this.attempts)?.preferred
     )
       return;
@@ -711,6 +713,7 @@ export class Prospect {
         (d) => d.retry > Date.now() && d.key === passageKey(branch),
       );
     const remember = e.passage;
+    let passage: ReturnType<typeof segment>;
     if (
       remember &&
       !rested(remember) &&
@@ -728,7 +731,10 @@ export class Prospect {
         canIlluminate,
         canBridge,
       );
-      if (again) return again;
+      // Finishing a cut and advancing an active branch keep priority.
+      // Before walking an old passage again, compare the exposed faces.
+      if (again && (!remember.walked || again.kind === "dig")) return again;
+      passage = again;
     }
     for (const [dx, dz] of [
       [1, 0],
@@ -758,15 +764,20 @@ export class Prospect {
             s.key === address("probe", attempt.p) && s.result === "新しい岩面",
         )
       ) {
-        checks?.add("掘進", "前回開いた通路を再検証して続行");
-        return attempt;
+        passage ??= attempt;
       }
+    }
+    if (passage) {
+      checks?.add("掘進", "前回開いた通路を再検証して続行");
+      return passage;
     }
     checks?.reject("掘進", "到着地点の四方に試掘面・再開可能な通路なし");
     if (
       this.faceStops >= 2 ||
-      !this.attempts.at(-1)?.stairSteps ||
-      this.homebound ||
+      // A gallery ends the long-range survey, but is still a work site.
+      // Allow a local move only to a face already seen from this stop.
+      (!this.galleryStop &&
+        (!this.attempts.at(-1)?.stairSteps || this.homebound)) ||
       e.until > Date.now() ||
       reject(here)
     )
@@ -842,7 +853,7 @@ export class Prospect {
             }
           }
         }
-        if (witnessed) inspections.push(p);
+        if (witnessed && !this.galleryStop) inspections.push(p);
       },
       (n) => n === "tuff",
     )();
@@ -986,6 +997,7 @@ export class Prospect {
       if (!arrived || this.faceStops >= 2) this.homebound = true;
     }
     this.branch = undefined;
+    this.galleryStop = arrived && a.gallery === true && !a.returning;
     this.alternativeLanding = arrived && a.alternativeLanding === true;
     this.wallStop =
       arrived && !a.returning && (a.stairSteps !== undefined || a.gallery)

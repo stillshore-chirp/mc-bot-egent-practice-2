@@ -218,6 +218,7 @@ export class MineflayerClient {
   >();
   private readonly disconnectListeners = new Set<(reason: string) => void>();
 
+  public canRecoverOperation?: () => boolean;
   public animalCheck?: AnimalCheck;
   public onBlast?: (event: Blast) => void;
   public excluded?: (
@@ -246,6 +247,7 @@ export class MineflayerClient {
       this.options.ownerUsername,
       () => this.authoritativeOxygen ?? null,
       (point, dimension) => this.animalCheck?.(point, dimension),
+      () => this.canRecoverOperation?.() === true,
     );
     if (this.botInstance !== undefined)
       this.playerBodyInstance.attach(this.botInstance);

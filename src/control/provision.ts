@@ -2696,10 +2696,11 @@ export class Provisioner {
     const stoneSource = sources.some((p) => w.block(p) === "stone");
     if (stoneSource || naturalStone())
       choices.cobblestone = Math.max(1, total("cobblestone"));
-    const useful = drop(
-      ["iron_ingot", "coal", "charcoal", "stick", "cobblestone"],
-      true,
-    );
+    // Handle loose cobblestone together with the other tunnel drops below.
+    const deferStone = this.prospect.undergroundWork && !!exp?.alarm;
+    const usefulItems = ["iron_ingot", "coal", "charcoal", "stick"];
+    if (!deferStone) usefulItems.push("cobblestone");
+    const useful = drop(usefulItems, true);
     if (eligible(useful)) return choose(useful);
     const prepareRepair = () => {
       if (
@@ -3277,24 +3278,6 @@ export class Provisioner {
       }
       const rawDrop = drop(rawTypes, delivering);
       if (eligible(rawDrop)) return iron(rawDrop, "原料を回収");
-      if (exp?.alarm && exp.result === "新しい岩面") {
-        const pickUp = drop(Object.keys(stoneReserve), true);
-        const target =
-          pickUp?.op?.kind === "collect_item"
-            ? v.perception.nearbyDroppedItems?.entities.find(
-                (d) =>
-                  pickUp.op?.kind === "collect_item" &&
-                  d.id === pickUp.op.entityId,
-              )
-            : undefined;
-        if (
-          target &&
-          target.distance <= 2.4 &&
-          target.position.y <= c.position.y + 1.1 &&
-          eligible(pickUp)
-        )
-          return iron(pickUp, "試掘の落下物を足元で回収");
-      }
       const nearby = w.ironSites?.().filter((p) => !restricted(p)) ?? [];
       checks.add("鉄装備", "精錬原料 " + String(smeltable) + " 個", !smeltable);
       const ore = nearby.find(
@@ -3447,6 +3430,36 @@ export class Provisioner {
           if (eligible(ready) && eligible(step))
             return iron(step, "新しい岩肌を観測");
         }
+      }
+      // Walking through a fresh cut collects nearby stone naturally.
+      // A separate pickup can step off the tunnel axis and end the trip.
+      if (
+        !raw &&
+        !ore &&
+        exp?.alarm &&
+        (deferStone || exp.result === "新しい岩面")
+      ) {
+        const pickUp = drop(
+          exp.result === "新しい岩面"
+            ? Object.keys(stoneReserve)
+            : ["cobblestone"],
+          true,
+        );
+        const target =
+          pickUp?.op?.kind === "collect_item"
+            ? v.perception.nearbyDroppedItems?.entities.find(
+                (d) =>
+                  pickUp.op?.kind === "collect_item" &&
+                  d.id === pickUp.op.entityId,
+              )
+            : undefined;
+        if (
+          target &&
+          target.distance <= 2.4 &&
+          target.position.y <= c.position.y + 1.1 &&
+          eligible(pickUp)
+        )
+          return iron(pickUp, "試掘の落下物を足元で回収");
       }
       const base = s.landmarks?.home;
       if (
