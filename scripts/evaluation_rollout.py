@@ -437,7 +437,19 @@ class Normal:
         self.vacant()
 
     def vacant(self):
-        check(not owners(self.db), "another_process")
+        # A transient lsof warning after SIGTERM is not evidence of vacancy.
+        # Retry only the read, never the shutdown or the process launch.
+        for pause in (0, 1, 2):
+            if pause:
+                time.sleep(pause)
+                self.guard()
+            try:
+                active = owners(self.db)
+                break
+            except Hold as exc:
+                if str(exc) != "ownership_unknown" or pause == 2:
+                    raise
+        check(not active, "another_process")
         current = self.guard()
         check(not current.busy, "unfinished_operation")
         same_state(self.before, current)
