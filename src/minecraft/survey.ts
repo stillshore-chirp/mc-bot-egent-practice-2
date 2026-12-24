@@ -119,6 +119,8 @@ interface Landmarks {
 }
 export type ApproachResult = "covered" | "unshielded" | "otherRisk" | "clear";
 type ApproachObserver = (target: Point, result: ApproachResult) => void;
+export const storageRadius = 96;
+
 export class Survey {
   private approachObserver: ApproachObserver | undefined;
 
@@ -503,7 +505,8 @@ export class Survey {
     const bot = this.current();
     const stores = findBlocksByName(bot, {
       matchesName: (name) => name === "chest" || name === "barrel",
-      maxDistance: 64,
+      maxDistance: storageRadius,
+      spherical: true,
       count: 48,
     });
     // Check each storage neighbourhood independently. A dense bedroom at
@@ -568,12 +571,14 @@ export class Survey {
       ? []
       : findBlocksByName(b, {
           matchesName: (n) => n === "furnace" || n === "blast_furnace",
-          maxDistance: 32,
+          maxDistance: 64,
+          spherical: true,
           count: 8,
         });
     const ores = findBlocksByName(b, {
       matchesName: (n) => n === "iron_ore" || n === "deepslate_iron_ore",
-      maxDistance: 24,
+      maxDistance: 48,
+      spherical: true,
       count: 64,
       matchesBlock: (block) =>
         (b.canSeeBlock(block) ||
@@ -590,7 +595,8 @@ export class Survey {
     return findBlocksByName(b, {
       matchesName: (n) => n === "wheat",
       matchesBlock: (block) => b.canSeeBlock(block),
-      maxDistance: 32,
+      maxDistance: 64,
+      spherical: true,
       count: 24,
     }).map(point);
   }
