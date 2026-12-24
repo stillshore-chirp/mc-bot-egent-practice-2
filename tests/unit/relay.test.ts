@@ -402,6 +402,12 @@ it("plans a replacement with no pick and verifies the actual sticks before craft
     take: { item: "stick", count: 2 },
   });
   const after = { ...free, stick: 2 };
+  const stop = (stone_pickaxe: number, torch: number) =>
+    relayStep(w, c, site, { ...after, torch, stone_pickaxe }, undefined, {})
+      ?.op;
+  expect(stop(1, 9)).toMatchObject({ kind: "craft", item: "stone_pickaxe" });
+  expect(stop(2, 9) ?? {}).not.toMatchObject({ item: "stone_pickaxe" });
+  expect(stop(1, 7) ?? {}).not.toMatchObject({ item: "stone_pickaxe" });
   expect(
     relayStep(
       w,

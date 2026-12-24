@@ -1825,6 +1825,12 @@ export class Provisioner {
       };
       if (eligible(stay)) return stay;
     };
+    // Use the same stop for a spare if its ingredients are already in hand.
+    const spareReady =
+      usable === 1 &&
+      (free.stone_pickaxe ?? 0) < 3 &&
+      (free.stick ?? 0) >= 2 &&
+      (free.cobblestone ?? 0) >= 3;
     // A respawn starts a new expedition. The recorded stay may belong
     // to the previous one even though we are already at the workshop.
     if (
@@ -1835,7 +1841,7 @@ export class Provisioner {
       !s.replant &&
       !s.locks.includes("open_window") &&
       ((free.torch ?? 0) < 8 ||
-        (!usable && !tool("pickaxe").some((k) => free[k]))) &&
+        ((!usable || spareReady) && !tool("pickaxe").some((k) => free[k]))) &&
       liveStation.cache &&
       liveStation.stay?.depart !== exp?.depart
     ) {
