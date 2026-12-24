@@ -873,7 +873,7 @@ it("offers light on the way forward without requiring a lit return path", () => 
     );
   expect(step(0)).toMatchObject({
     kind: "walk",
-    evidence: "実在する松明から直線の通路で照度を推定",
+    evidence: "周囲の松明から光が届く経路を確認",
   });
   const original = world.block;
   world.block = (p) => (p.x === 1 && p.y === 17 ? "air" : original(p));
@@ -890,17 +890,13 @@ it("offers light on the way forward without requiring a lit return path", () => 
 it("requires unbroken light from the current torch through a supported corridor", () => {
   const origin = { x: 0, y: 17, z: 0 };
   let obstruction = "air";
+  let opening = false;
   const w = {
-    block: (p: typeof origin) =>
-      p.y === 16
-        ? "stone"
-        : p.y === 18
-          ? "air"
-          : p.x === 1
-            ? "torch"
-            : p.x === 2
-              ? obstruction
-              : "air",
+    block: (p: typeof origin) => {
+      if (p.z !== 0 || p.y < 17 || p.y > 18) return "stone";
+      if (p.x === 2 && !(opening && p.y === 18)) return obstruction;
+      return p.x === 1 && p.y === 17 ? "torch" : "air";
+    },
     safeApproach: () => true,
     visibleFloor: () => true,
     blockLight: (p: typeof origin) => (p.x === 0 ? 6 : null),
@@ -916,6 +912,9 @@ it("requires unbroken light from the current torch through a supported corridor"
   expect(next()?.kind).toBe("walk");
   for (obstruction of ["stone", "water", "gravel", "chest", ""])
     expect(next()?.kind).toBe("light");
+  obstruction = "stone";
+  opening = true;
+  expect(next()?.kind).toBe("walk");
 });
 
 it("rechecks the entire mined corridor after reconnect and separates the landing from home", () => {
@@ -2013,4 +2012,55 @@ it("spaces parallel cuts on both sides of a landing and turns an active branch a
         : side.block(p),
   };
   expect(trip.branchStep(open, active, () => false, saved)?.kind).toBe("walk");
+});
+
+it("uses nearby light off the branch axis and down a newly cut step", () => {
+  const origin = { x: 0, y: 20, z: 0 };
+  const branch = { origin, dx: 1, dz: 0 };
+  const memory = initial("overworld", 1);
+  const c = { position: origin, dimension: "overworld" } as Context;
+  let torch = { x: -1, y: 20, z: 1 };
+  let barrier: string | null = "air";
+  let down = false;
+  const w = {
+    visibleFloor: () => true,
+    blockLight: () => null,
+    block: (p: typeof origin) => {
+      if (p.y < 20)
+        return down && p.y === 19 && p.x === 1 && p.z === 0 ? "air" : "stone";
+      if (p.y > 21) return "stone";
+      if (p.z === 2) return barrier;
+      return address("p", p) === address("p", torch)
+        ? "wall_torch"
+        : "cave_air";
+    },
+  } as unknown as World;
+  const next = () => segment(w, c, branch, () => false, memory);
+  expect(next()?.kind).toBe("walk");
+  torch = { x: 1, y: 20, z: 9 };
+  expect(next()?.kind).toBe("walk");
+  torch.z++;
+  expect(next()?.kind).toBe("light");
+  torch.z = 3;
+  for (barrier of ["stone", null, "water"]) expect(next()?.kind).toBe("light");
+  barrier = "air";
+  down = true;
+  memory.depart = 1;
+  memory.alarm = "停滞";
+  memory.probes = 80;
+  memory.sites.push({
+    key: address("probe", { x: 1, y: 19, z: 0 }),
+    at: 2,
+    result: "新しい岩面",
+    retry: 0,
+    cost: 0,
+    food: 0,
+    wear: 1,
+    gained: 0,
+    visits: 1,
+    dry: 0,
+  });
+  expect(next()).toMatchObject({ kind: "walk", p: { y: 19 } });
+  torch.z = 9;
+  expect(next()?.kind).toBe("light");
 });

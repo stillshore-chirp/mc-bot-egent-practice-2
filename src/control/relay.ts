@@ -1,4 +1,4 @@
-import { cell, galleryFloor } from "./gallery.js";
+import { cell, galleryFloor, torchLightsFloor } from "./gallery.js";
 import { distance, offset, reservedSite } from "./homestead.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { RoomState, Stock } from "./model.js";
@@ -132,7 +132,8 @@ export function inspectRelay(
         return stop("側壁の占有");
     }
   }
-  if (workLight < 8) report?.("作業床の光量不足");
+  if (workLight < 8 && !torchLightsFloor(w, r.work, 8))
+    report?.("作業床の光量不足");
   return true;
 }
 // Add light on the already traversed cell. It must stay walkable; never
@@ -148,7 +149,9 @@ export function lightBehind(w: World, r: Site, free: Stock): Step | undefined {
     (free.torch ?? 0) <= 8 ||
     here(back, r.entry) ||
     !empty.test(w.block(back) ?? "") ||
-    !w.visibleFloor?.(back, true)
+    !w.visibleFloor?.(back, true) ||
+    (w.blockLight?.(r.work) ?? 0) >= 8 ||
+    torchLightsFloor(w, r.work, 8)
   )
     return;
   return {

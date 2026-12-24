@@ -16,6 +16,7 @@ import {
   recordPassageWalk,
   retrace,
   segment,
+  torchLightsFloor,
 } from "../../src/control/gallery.js";
 import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
@@ -2160,6 +2161,14 @@ async function galleryTrial(
             ",distance=..2] if block 34 81 -18 iron_ore if block 34 82 -18 stone run scoreboard players set #gallery fixture 1",
         );
         if ((await readScore(r, "#gallery", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        // Check actual loaded torch blocks without relying on a light packet.
+        // The stair changes height, and the gallery source is ahead of the probe.
+        if (
+          !torchLightsFloor(w, { x: 15, y: 85, z: -18 }, 5) ||
+          !torchLightsFloor(w, { x: 34, y: 83, z: -18 }, 8) ||
+          torchLightsFloor(w, { x: 34, y: 82, z: -18 }, 8)
+        )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         // Re-enter an already open section with a stale return anchor.
         // Neither collecting nor digging may be required to find the exit.
