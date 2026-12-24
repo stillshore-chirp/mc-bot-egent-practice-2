@@ -22,6 +22,7 @@ import {
   reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
+  refillTarget,
   retrace,
   segment,
 } from "../../src/control/gallery.js";
@@ -1895,7 +1896,34 @@ it("changes height on fresh dry cuts and climbs the recorded steps after reload"
   for (let i = 0; i < 3; i++) {
     const back = retrace(w, c, saved, () => false);
     if (!back) throw Error("lost ascent");
+    if (!saved.passage) throw Error("lost route");
+    (saved.passage.refill ??= []).push(c.position);
     c.position = back;
   }
   expect(c.position).toEqual(origin);
+  const trip = experience.parse(saved);
+  const work = { ...origin, z: 2 };
+  const resume = () => refillTarget(w, c, trip, () => false, work);
+  c.position = work;
+  expect(resume()).toEqual({ to: origin, step: "join" });
+  c.position = origin;
+  expect(refillTarget(w, c, trip, () => true, work)).toBeUndefined();
+  expect(
+    refillTarget(
+      w,
+      c,
+      { ...trip, depart: Date.now() + 1000 },
+      () => false,
+      work,
+    ),
+  ).toBeUndefined();
+  for (let i = 0; i < 3; i++) {
+    const leg = resume();
+    if (leg?.step !== "out") throw Error("lost route after refill");
+    c.position = leg.to;
+    trip.passage?.refill?.pop();
+  }
+  expect(c.position.y).toBe(16);
+  expect(resume()).toBeUndefined();
+  expect(next()?.kind).toBe("dig");
 });
