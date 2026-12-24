@@ -749,6 +749,10 @@ it("turns carried logs into replacement handles before leaving the workshop", ()
     relayStep(world, c, site, { ...free, ...stock }, undefined, {})?.op;
   expect(canResupplyPick(world, site, { ...free, birch_log: 1 })).toBe(true);
   expect(canResupplyPick(world, site, free)).toBe(false);
+  expect(next({ torch: 9, stick: 1, birch_planks: 4 })).toMatchObject({
+    kind: "craft",
+    item: "stick",
+  });
   expect(next({ birch_log: 1 })).toMatchObject({
     kind: "craft",
     item: "birch_planks",

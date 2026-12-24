@@ -252,6 +252,12 @@ export function prepareHandles(w: World, free: Stock) {
     if (item === "stick") return { first, stock };
   }
 }
+export function spareMaterials(w: World, free: Stock) {
+  return (
+    (free.cobblestone ?? 0) >= 3 &&
+    ((free.stick ?? 0) >= 2 || !!prepareHandles(w, free))
+  );
+}
 // Cached amounts can justify a trip, not a withdrawal or a craft.
 export function canResupplyPick(w: World, site: Site, free: Stock) {
   const stock = { ...free };
@@ -375,8 +381,7 @@ export function relayStep(
   // cannot be worked until the first usable pick is ready.
   const needPick = usablePicks + metal < 2 && (free.stone_pickaxe ?? 0) < 3;
   const ready =
-    usablePicks + metal === 0 ||
-    ((free.stick ?? 0) >= 2 && (free.cobblestone ?? 0) >= 3);
+    usablePicks + metal === 0 || (needPick && spareMaterials(w, free));
   const wanted =
     kit.light < 20 && !(kit.light >= 8 && needPick && ready)
       ? "torch"

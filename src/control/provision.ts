@@ -11,6 +11,7 @@ import {
   miningShelter,
   residence,
   canResupplyPick,
+  spareMaterials,
   prepareHandles,
   relayDestination,
   fitFurnace,
@@ -1827,10 +1828,10 @@ export class Provisioner {
     };
     // Use the same stop for a spare if its ingredients are already in hand.
     const spareReady =
+      atWork &&
       usable === 1 &&
       (free.stone_pickaxe ?? 0) < 3 &&
-      (free.stick ?? 0) >= 2 &&
-      (free.cobblestone ?? 0) >= 3;
+      spareMaterials(w, free);
     // A respawn starts a new expedition. The recorded stay may belong
     // to the previous one even though we are already at the workshop.
     if (
