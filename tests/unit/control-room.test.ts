@@ -6198,3 +6198,37 @@ it("restocks at a visited workshop after the previous stay expires", () => {
     op: { kind: "open_window", target: { position: state.relay.chest } },
   });
 });
+
+it("uses the relay furnace when only a wooden pick remains on an iron trip", () => {
+  const { store, state, stock, w, agent, v, furnace } = relayWorkshop();
+  if (!state.experience) throw Error();
+  state.landmarks = { home: { ...origin, y: 78, x: 40 } };
+  state.experience.galleries = [
+    { y: 24, line: 1, alongX: true, low: 7, high: 12 },
+  ];
+  store.writeRoom(state);
+  stock.raw_iron = 41;
+  stock.torch = 5;
+  delete stock.coal;
+  stock.birch_planks = 2;
+  const plan = (name: string) =>
+    new ControlRoom(store, w, agent).provision(
+      {
+        ...v,
+        self: {
+          ...v.self,
+          inventory: v.self.inventory.map((item) => ({ ...item, name })),
+        },
+      },
+      () => false,
+    );
+  expect(plan("stone_pickaxe") ?? {}).not.toHaveProperty("furnace");
+  delete stock.stone_pickaxe;
+  stock.wooden_pickaxe = 1;
+  expect(plan("wooden_pickaxe")).toMatchObject({
+    furnace,
+    input: { ore: "raw_iron", count: 3, units: 2, fuel: "birch_planks" },
+  });
+  stock.raw_iron = 23;
+  expect(plan("wooden_pickaxe") ?? {}).not.toHaveProperty("furnace");
+});

@@ -2669,7 +2669,8 @@ export class Provisioner {
       c.food >= 10 &&
       [...v.self.inventory, v.self.equipment.hand].some(
         (i) =>
-          i?.name.endsWith("_pickaxe") &&
+          i &&
+          (harvestPicks[i.name] ?? 0) >= 2 &&
           free[i.name] &&
           (i.durability ?? 0) > 0,
       );
