@@ -140,9 +140,9 @@ def enable(issue):
         db.execute("CREATE TABLE IF NOT EXISTS periods(id INTEGER PRIMARY KEY, pos INTEGER, issue INTEGER)")
         settings = db.execute("SELECT issue FROM cursor").fetchone()
         if settings:
-            if settings[0] != issue:
-                raise ValueError
             if not (folder / "disabled").exists():
+                if settings[0] != issue:
+                    raise ValueError
                 collect(db, stream)
                 return
             pos, signature = db.execute("SELECT pos,signature FROM cursor").fetchone()
@@ -154,11 +154,13 @@ def enable(issue):
             if stream.read(1) != b"\n":
                 raise ValueError
         if settings:
-            db.execute("UPDATE cursor SET pos=?,signature=?", (position, guard(stream, position)))
+            db.execute("UPDATE cursor SET pos=?,signature=?,issue=?", (position, guard(stream, position), issue))
         else:
             db.execute("INSERT INTO cursor VALUES (?,?,?)", (position, guard(stream, position), issue))
-        db.execute("INSERT INTO periods(pos,issue) VALUES (?,?)", (position, issue))
+        period = db.execute("INSERT INTO periods(pos,issue) VALUES (?,?)", (position, issue))
         if settings:
+            db.execute("CREATE TABLE IF NOT EXISTS restarts(period_id INTEGER PRIMARY KEY)")
+            db.execute("INSERT INTO restarts VALUES (?)", (period.lastrowid,))
             db.commit()
             (folder / "disabled").unlink()
 
@@ -270,11 +272,10 @@ def record_activity(**counts):
         print("Activity measurement incomplete.", file=sys.stderr)
 
 
-def independent_costs(periods, receipts, pricing, retention):
+def independent_costs(periods, receipts, pricing, retention, starts):
     """Only an explicit re-enrollment may break the cumulative chain."""
     if pricing["duplicates"] or pricing["sources"] != 1:
         return set()
-    starts = [0] + [i for i in range(1, len(periods)) if periods[i-1][1] == periods[i][1]]
     if len(starts) == 1:
         return {issue for _, issue in periods} if pricing["equivalent_usd"] is not None else set()
 
@@ -306,7 +307,17 @@ def summary(retention=None, *, assignments=False):
             with source().open("rb") as stream:
                 collect(db, stream)
         rows = db.execute("SELECT pos,at,kind,value FROM observations ORDER BY pos")
-        periods = db.execute("SELECT pos,issue FROM periods ORDER BY id").fetchall()
+        restarts = set()
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='restarts'").fetchone():
+            restarts = {key for key, in db.execute("SELECT period_id FROM restarts")}
+        periods = []
+        starts = [0]
+        for key, pos, issue in db.execute("SELECT id,pos,issue FROM periods ORDER BY id"):
+            # Older meters could only resume on the same issue. A normal switch
+            # never repeats the current issue, even at the same stream offset.
+            if periods and (key in restarts or periods[-1][1] == issue):
+                starts.append(len(periods))
+            periods.append((pos, issue))
         groups = [[] for _ in periods]
         receipts = [[] for _ in periods]
         indexed = [[] for _ in periods]
@@ -350,11 +361,10 @@ def summary(retention=None, *, assignments=False):
                       api=price(records, retention))
                  for (_, issue), batch, records in zip(periods, groups, receipts)]
         pricing = price((item for records in receipts for item in records), retention)
-        # Only a re-enrollment can produce adjacent periods for the same issue.
-        pauses = sum(a[1] == b[1] for a, b in zip(periods, periods[1:]))
+        pauses = len(starts) - 1
         if pauses:
             pricing["equivalent_usd"] = None
-        priced = independent_costs(periods, receipts, pricing, retention)
+        priced = independent_costs(periods, receipts, pricing, retention, starts)
         source_matches = all(row is None or row["source"] == folder.name
                              for batch in receipts for row in batch)
         if not source_matches:

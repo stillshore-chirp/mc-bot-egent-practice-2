@@ -314,3 +314,44 @@ def test_delivery_alone_does_not_establish_field_acceptance(log):
     with pytest.raises(ValueError):
         ledger.update("outcome", data)
     assert ledger.update("read")["result"]["groups"]["after"]["values"]["accepted"] == 0
+
+
+def test_restart_on_different_issue_keeps_previous_acceptance(log):
+    meter.monitored("tests", lambda: 0)
+    data = dict(issue=7, accepted=True, revision=REV, quality=True, metrics=SAFE)
+    previous = ledger.update("outcome", data)["issues"][0]
+    assert previous["accepted"] and previous["usd"]
+    (meter.directory() / "disabled").touch()
+    with log.open("a") as f:
+        f.write(receipt(3))
+    meter.enable(8)
+    with log.open("a") as f:
+        f.write(receipt(4))
+    result = meter.summary(assignments=True)
+    assert result["pauses"] == 1 and result["api"]["equivalent_usd"] is None
+    assert result["api"]["responses"] == 2
+    rows = ledger.update("refresh")["issues"]
+    assert rows[0] == previous
+    assert rows[1]["usd"] == previous["usd"]
+    assert ledger.update("refresh")["issues"] == rows
+    meter.switch(7)
+    with log.open("a") as f:
+        f.write(receipt(5))
+    changed = ledger.update("refresh")["issues"][0]
+    assert changed["usd"] is None and changed["stale"] and changed["accepted"] is None
+
+
+def test_legacy_and_explicit_restarts_without_token_gap(log):
+    meter.summary()
+    (meter.directory() / "disabled").touch()
+    # An older meter only stored adjacent periods with equal issue numbers.
+    with closing(meter.connect(meter.directory())) as db, db:
+        db.execute("INSERT INTO periods(pos,issue) SELECT pos,issue FROM cursor")
+    assert meter.summary()["pauses"] == 1
+    meter.enable(8)
+    with log.open("a") as f:
+        f.write(receipt(3))
+    result = meter.summary(assignments=True)
+    assert result["pauses"] == 2 and result["api"]["gaps"] == 0
+    assert result["api"]["equivalent_usd"] is None
+    assert [r["equivalent_usd"] for r in result["assignments"]] == [None, "0.000057200"]
