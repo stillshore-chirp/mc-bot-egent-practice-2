@@ -19,6 +19,7 @@ import {
   beyondBank,
 } from "../../src/control/outcomes.js";
 import {
+  crosscut,
   reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
@@ -1890,6 +1891,18 @@ it("descends from the first fresh cut and climbs the recorded steps after reload
     c.position = step.p;
   }
   expect(c.position.y).toBe(16);
+  // The first horizontal step on this level has not happened yet.
+  const down = { origin: c.position, dx: 1, dz: 0 };
+  expect(
+    crosscut(w, c, down, () => false, { ...e, passage: undefined }),
+  ).toBeUndefined();
+  expect(crosscut(w, c, down, (p) => p.z !== 0, e)).toBeUndefined();
+  const side = crosscut(w, c, down, () => false, e);
+  if (side?.kind !== "dig") throw Error("no side cut at confirmed landing");
+  const turned = experience.parse(e);
+  recordPassageCut(turned, side.branch);
+  expect(turned.passage?.turns).toEqual(e.passage?.turns);
+  expect(retrace(w, c, turned, () => false)).toEqual({ x: 2, y: 17, z: 0 });
   const saved = experience.parse(e);
   expect(retrace(w, c, saved, (p) => p.y === 18)).toBeUndefined();
   for (let i = 0; i < 3; i++) {
