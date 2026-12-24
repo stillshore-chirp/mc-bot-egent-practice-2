@@ -6136,3 +6136,39 @@ it("revisits a recent iron haul outside tracking range before routine work", () 
   loss.failed = true;
   expect(next()?.phase ?? "").not.toContain("失った原石");
 });
+
+it("sources handles instead of pursuing excess stone when the last pick breaks", () => {
+  const { store, agent, stock, w, v, blocks } = relayWorkshop();
+  delete stock.stone_pickaxe;
+  delete stock.coal;
+  stock.raw_iron = 26;
+  stock.cobblestone = 319;
+  const root = { ...origin, x: 12, y: 78 };
+  blocks.set(key({ ...root, y: 77 }), "grass_block");
+  blocks.set(key(root), "birch_log");
+  blocks.set(key({ ...root, y: 79 }), "birch_leaves");
+  const fresh = {
+    ...v,
+    self: { ...v.self, inventory: [] },
+    perception: {
+      ...v.perception,
+      nearbyDroppedItems: {
+        entities: [
+          {
+            id: 8,
+            distance: 1,
+            droppedItem: { name: "cobblestone", count: 1 },
+            position: { ...origin, dimension: "overworld" },
+          },
+        ],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  expect(
+    new ControlRoom(
+      store,
+      { ...w, baseChests: () => [], trees: () => [root] },
+      agent,
+    ).provision(fresh, () => false),
+  ).toMatchObject({ timber: root });
+});

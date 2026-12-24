@@ -992,6 +992,10 @@ export class Provisioner {
       if (
         "repair" in a ||
         "loss" in a ||
+        (a.timber &&
+          !Object.keys(c.stock).some(
+            (k) => k.endsWith("_pickaxe") && c.stock[k],
+          )) ||
         ("furnace" in a && (s.smelting || (!front.furnace && a.input)))
       )
         return true;
@@ -2969,12 +2973,25 @@ export class Provisioner {
         }
         if (w.block(offset(p)) !== "air") return;
       }
-      return { ...approach(c, p, op, phase), expectedBlock: name };
+      return {
+        ...approach(c, p, op, phase),
+        expectedBlock: name,
+        ...(name.endsWith("_log") ? { timber: p } : {}),
+      };
     };
     let timber: Action | undefined;
     let searched = false;
+    const missingHandle =
+      front &&
+      !pickCount &&
+      (free.stick ?? 0) < 2 &&
+      !wood.length &&
+      !Object.keys(free).some(
+        (k) => k.endsWith("_planks") && (free[k] ?? 0) >= 2,
+      ) &&
+      !canResupplyPick(w, front, free);
     const tree = (spare = false) => {
-      if (underground || this.timberTrip?.returning) return;
+      if ((underground && !missingHandle) || this.timberTrip?.returning) return;
       if (searched) return timber;
       searched = true;
       const home = overworld ? surfaceBase(s) : undefined;
@@ -3003,6 +3020,7 @@ export class Provisioner {
             (spare && home && range(p, home) > 32) ||
             (!spare &&
               restock &&
+              !missingHandle &&
               home &&
               (range(p, home) > 14 || this.prospect.resumeAt - now < 60000)) ||
             !eligible(dig(p, name, phase))
@@ -3045,6 +3063,22 @@ export class Provisioner {
       }
       return timber;
     };
+    if (
+      missingHandle &&
+      !s.smelting &&
+      !s.replant &&
+      !hungry &&
+      !tight &&
+      !s.locks.includes("craft") &&
+      !s.locks.includes("dig")
+    ) {
+      if (c.position.y < front.work.y - 6) {
+        const back = move(front.work, "採掘具の木材調達へ前線を経由", 0.45);
+        if (eligible(back)) return choose(back, "採掘具の補給");
+      }
+      const source = drop(fallenLogs, true) ?? tree();
+      if (eligible(source)) return choose(source, "採掘具の木材調達");
+    }
     // A furnace can fall outside the 32-block observation radius en route.
     // Retain the purpose, never a permission to fell a particular tree.
     const tripFuel = this.timberTrip;
@@ -3374,7 +3408,7 @@ export class Provisioner {
       (free.cobblestone ?? 0) > (stoneReserve.cobblestone ?? 32);
     if (!deferStone) {
       usefulItems.push("coal");
-      if (!spareStone || !gathering) usefulItems.push("cobblestone");
+      if (!spareStone) usefulItems.push("cobblestone");
     }
     const useful = drop(usefulItems, true);
     if (eligible(useful)) return choose(useful);
@@ -4210,9 +4244,7 @@ export class Provisioner {
           (exp.result === "新しい岩面"
             ? [...Object.keys(stoneReserve), "coal"]
             : ["cobblestone", "coal"]
-          ).filter(
-            (item) => item !== "cobblestone" || !spareStone || !gathering,
-          ),
+          ).filter((item) => item !== "cobblestone" || !spareStone),
           true,
         );
         const target =
