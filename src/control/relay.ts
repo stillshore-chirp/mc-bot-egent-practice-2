@@ -562,3 +562,21 @@ export function fitFurnace(
       op: { kind: "open_window", target: { kind: "block", position: r.chest } },
     };
 }
+
+// The workshop remains a destination across restarts and unsuccessful trips.
+// An unloaded fixture is unknown. A witnessed removal invalidates the site.
+export function residence(s: RoomState, w: World, c: Context) {
+  const site = s.relay,
+    base = surfaceBase(s);
+  if (
+    !site ||
+    !base ||
+    site.dimension !== c.dimension ||
+    base.y - site.work.y < 8 ||
+    !sides.every(
+      (k) => site.placed.includes(k) && (w.block(site[k]) ?? k) === k,
+    )
+  )
+    return;
+  return site;
+}

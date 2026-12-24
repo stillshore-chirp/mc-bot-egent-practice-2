@@ -5895,3 +5895,51 @@ it.each([
   }
   expect(step(true)?.op).not.toEqual({ kind: "dig", position: target });
 });
+
+it.each([
+  [0, true],
+  [4, true],
+  [4, false],
+] as const)(
+  "returns to the workshop after an exhausted heading with %i raw iron (intact %s)",
+  (n, intact) => {
+    const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+    stock.raw_iron = n;
+    const position = { ...origin, x: 12 };
+    state.prospect = [position];
+    state.landmarks = { home: { ...origin, y: 86, x: 65 } };
+    const e = state.experience;
+    if (!e || !state.relay || !state.landmarks.home) throw Error();
+    e.alarm = "無収穫の調査が継続";
+    state.relay.stay = { depart: 1, probes: e.probes };
+    store.writeRoom(state);
+    if (!intact) blocks.delete(key(state.relay.chest));
+    blocks.delete(key(target));
+    const room = new ControlRoom(
+      store,
+      { ...w, context: () => ({ ...w.context(), position }) },
+      agent,
+    );
+    // Seed the observed return leg without replacing any planning methods.
+    // eslint-disable-next-line @typescript-eslint/dot-notation
+    const trip = room["provisioner"]["prospect"];
+    trip.resumeWorkshop(w.context(), state.landmarks.home, state.relay.entry);
+    trip.recordResult(
+      { survey: position, phase: "return", returning: true, via: true },
+      true,
+    );
+    const plan = room.provision(v, () => false);
+    if (!intact) {
+      expect(plan).toMatchObject({
+        survey: state.landmarks.home,
+        returning: true,
+      });
+      return;
+    }
+    expect(plan).toMatchObject({
+      survey: origin,
+      returning: false,
+      relayEntry: state.relay.entry,
+    });
+  },
+);

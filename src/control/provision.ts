@@ -9,6 +9,7 @@ import {
 import {
   candidate,
   miningShelter,
+  residence,
   canResupplyPick,
   relayDestination,
   fitFurnace,
@@ -45,6 +46,7 @@ import {
   address,
   initial,
   detect,
+  deferPassage,
   rememberBank,
   beyondBank,
 } from "./outcomes.js";
@@ -959,13 +961,50 @@ export class Provisioner {
     if (this.steps >= 40) this.steps = 0;
     this.blockedBanks = this.blockedBanks.filter((b) => b.until > now);
 
-    const { overworld, eligible } = candidatePolicy<Action>(
+    const { overworld, eligible: feasible } = candidatePolicy<Action>(
       s,
       c,
       risk,
       this.failures,
       checks,
     );
+    const distantBase = surfaceBase(s);
+    const front = residence(s, w, c);
+    const eligible = (a: Action | undefined): a is Action => {
+      if (!feasible(a)) return false;
+      if (!front || !distantBase || a.op?.kind !== "move_to") return true;
+      const p = a.op.position;
+      // Route legs inside the mine may climb to the workshop. Explicit
+      // missions are dispatched outside this autonomous supply planner.
+      const homeArea = (q: Point) =>
+        q.y > front.work.y + 5 && range(q, distantBase) <= 24;
+      if (
+        !homeArea(p) ||
+        (homeArea(c.position) && range(c.position, distantBase) <= 4)
+      )
+        return true;
+      if (
+        "repair" in a ||
+        "loss" in a ||
+        ("furnace" in a && (s.smelting || (!front.furnace && a.input)))
+      )
+        return true;
+      if ("storage" in a && a.take) {
+        const item = a.take.item;
+        const local = front.cache?.stock[item] ?? 0;
+        if (
+          local < a.take.count &&
+          (stores.cacheAt(a.storage.position, c.dimension)?.[item] ?? 0) > 0
+        )
+          return true;
+      }
+      if (
+        s.replant?.dimension === c.dimension &&
+        range(p, s.replant.position) < 4
+      )
+        return true;
+      return checks.reject("帰路", "前線で継続・本拠点固有の作業なし");
+    };
     const choose = (a: Action, ...route: string[]): Action => {
       this.after = 0;
       return route.length
@@ -1010,10 +1049,9 @@ export class Provisioner {
       }
     }
     // Limit detours for voluntary sleep, independently of weather.
-    const distantBase = surfaceBase(s);
     const shelter = miningShelter(s, c);
     const localBed = (p: Point) => {
-      if (shelter && p.y > shelter.work.y + 5) return false;
+      if (front && p.y > front.work.y + 5) return false;
       const leg = range(c.position, p);
       if (leg > 24) return false;
       if (!distantBase || leg <= 4) return true;
@@ -1254,7 +1292,7 @@ export class Provisioner {
       if ((!weakened && !stranded) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
       // The next observation must reconfirm every intermediate leg.
-      const base = surfaceBase(s);
+      const base = front?.work ?? surfaceBase(s);
       if (base && range(base, c.position) > 8 && !s.locks.includes("move_to")) {
         const reject = (p: Point) => restricted(p);
         const mouth = retrace(
@@ -1642,7 +1680,10 @@ export class Provisioner {
         delete liveStation.furnace;
     }
     if (liveStation && atWork && !s.smelting && !s.replant) {
-      if (foundFurnace && distantBase && !this.prospect.returningToBase)
+      if (
+        distantBase &&
+        (front || (foundFurnace && !this.prospect.returningToBase))
+      )
         this.prospect.resumeWorkshop(c, distantBase, liveStation.entry);
       const install = () =>
         (tight
@@ -2561,7 +2602,7 @@ export class Provisioner {
     // A return already in progress must not reverse for a distant drop.
     // Carrying ore does not by itself start a return or a furnace batch.
     const delivering =
-      this.prospect.returningToBase && rawTypes.some((n) => free[n]);
+      !front && this.prospect.returningToBase && rawTypes.some((n) => free[n]);
     const canProbe =
       !raw &&
       !hungry &&
@@ -3444,6 +3485,7 @@ export class Provisioner {
     // Only after the ordinary tasks have yielded. A stock of one can
     // unblock placement without covering the other layers of a column.
     if (
+      !front &&
       understocked &&
       upkeep &&
       !atBase &&
@@ -3456,7 +3498,7 @@ export class Provisioner {
       if (eligible(back)) return choose(back, "遠征準備");
     }
     const replan = (iron: boolean) => {
-      const home = surfaceBase(s);
+      const home = front?.work ?? distantBase;
       if (!home || !upkeep || s.smelting || s.replant || this.timberTrip)
         return;
       if (range(c.position, home) > 40) {
@@ -4010,6 +4052,7 @@ export class Provisioner {
       }
       const base = surfaceBase(s);
       if (
+        !front &&
         (raw || delivering) &&
         !ore &&
         base &&
@@ -4101,7 +4144,7 @@ export class Provisioner {
       const leg = this.prospect.plan(
         w,
         c,
-        stores.base() ?? surfaceBase(s),
+        front ? distantBase : (stores.base() ?? distantBase),
         (p) => restricted(p),
         s.prospect,
         checks,
@@ -4111,6 +4154,18 @@ export class Provisioner {
         exp,
         landing,
       );
+      if (front && leg?.returning && !leg.retrace) {
+        if (atWork) return;
+        const stay: Walk = {
+          ...move(front.work, "前線で次の採掘を準備", 0.45),
+          survey: front.work,
+          gallery: true,
+          relayEntry: front.entry,
+          returning: false,
+        };
+        if (eligible(stay)) return stay;
+        return;
+      }
       if (
         !shelter ||
         !leg?.returning ||
@@ -4324,7 +4379,7 @@ export class Provisioner {
     );
     if (alternative) return alternative;
     // A restart or interrupted operation may leave no remembered timber trip.
-    if (distantBase && range(c.position, distantBase) > 80) {
+    if (!front && distantBase && range(c.position, distantBase) > 80) {
       const coast = returnFromCoast(distantBase);
       if (coast) return coast;
     }
@@ -4860,6 +4915,23 @@ export class Provisioner {
             : row,
         );
       }
+      // A return to the relay ends a heading, not the expedition. Remember
+      // a fruitless approach here too, since there is no surface arrival.
+      const e = s.experience;
+      if (
+        ok &&
+        "survey" in a &&
+        s.relay &&
+        e?.depart &&
+        e.passage?.walked &&
+        e.dimension === after.dimension &&
+        e.passage.at >= e.depart &&
+        e.progress < e.passage.at &&
+        (a.retrace || a.relayEntry) &&
+        key(cell(after.position)) === key(s.relay.work)
+      ) {
+        deferPassage(e, e.passage, Date.now());
+      }
       if ("survey" in a) this.prospect.recordResult(a, ok, s.prospect);
       else if (a.inspection) this.prospect.recordInspection(a.inspection, ok);
     }
@@ -4876,7 +4948,7 @@ export class Provisioner {
         (op.kind === "move_to" && !a.expectedBlock))
     )
       this.oreArrival = undefined;
-    const base = surfaceBase(s);
+    const base = residence(s, w, before)?.work ?? surfaceBase(s);
     if (
       a.timber &&
       base &&

@@ -219,6 +219,17 @@ export function assess(
     return "消費・再照合";
   return "目標差分なし";
 }
+export function deferPassage(
+  e: Experience,
+  passage: NonNullable<Experience["passage"]>,
+  now: number,
+) {
+  const key = passageKey(passage);
+  e.dryPassages = [
+    { key, retry: now + 900000 },
+    ...(e.dryPassages ?? []).filter((d) => d.key !== key && d.retry > now),
+  ].slice(0, 8);
+}
 export function record(
   e: Experience,
   id: string,
@@ -341,13 +352,7 @@ export function record(
           e.passage.at <= now
         ) {
           if (!dug) e.method = "既設坑道を再訪したが鉄の取得なし";
-          const key = passageKey(e.passage);
-          e.dryPassages = [
-            { key, retry: now + 900000 },
-            ...(e.dryPassages ?? []).filter(
-              (d) => d.key !== key && d.retry > now,
-            ),
-          ].slice(0, 8);
+          deferPassage(e, e.passage, now);
         }
         if (e.alarm && e.emptyTrips >= 2) {
           e.emptyTrips = 0;
