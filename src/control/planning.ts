@@ -218,9 +218,38 @@ export function estimate(cells: Cell[], world: World, stock: Stock) {
   };
 }
 
+// A material question prevents both the sourcing job and the supply
+// orders waiting on its first cycle from using stock. Keep the requests
+// intact and compute their shares afresh as soon as they can resume.
+function waitingForMaterials(state: RoomState) {
+  const blocked = new Set<number>();
+  const jobs = new Map(state.jobs.map((job) => [job.id, job]));
+  for (const job of state.jobs) {
+    if (
+      job.status !== "waiting" ||
+      job.intent.kind !== "supply" ||
+      !job.phase.endsWith(materialQuestion(""))
+    )
+      continue;
+    let current: Job | undefined = job;
+    while (!blocked.has(current.id)) {
+      blocked.add(current.id);
+      if (current.cycles || current.parent === undefined) break;
+      current = jobs.get(current.parent);
+      if (
+        current?.intent.kind !== "supply" ||
+        (current.status !== "queued" && current.status !== "working")
+      )
+        break;
+    }
+  }
+  return blocked;
+}
+
 export function allocate(state: RoomState, c: Context, world: World) {
   const free = { ...c.stock };
   const terrain = new Map<number, Stock>();
+  const blocked = waitingForMaterials(state);
   return state.jobs
     .filter(
       (j) =>
@@ -245,6 +274,8 @@ export function allocate(state: RoomState, c: Context, world: World) {
       const reserved: Stock = {},
         short: Stock = {},
         ingredients: Stock = {};
+      if (blocked.has(job.id))
+        return { id: job.id, need, reserved, short: { ...need }, ingredients };
       for (const [item, count] of Object.entries(need)) {
         const n = (reserved[item] = Math.min(free[item] ?? 0, count));
         free[item] = (free[item] ?? 0) - n;
