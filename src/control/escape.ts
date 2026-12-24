@@ -220,3 +220,72 @@ export function restoreTread(
       return move(adjacent[0], "階段補修のため欠損の横へ移動", 0.5);
   }
 }
+
+// At a cave waterline with just one air cell, expose a bank one cut at
+// a time. Re-read the waterline, bank and overhead clearance after each cut.
+export function caveBank(
+  s: RoomState,
+  w: World,
+  c: Context,
+  reject: (p: Point) => boolean,
+  hand?: string,
+): Step | undefined {
+  const home = s.landmarks?.home ?? s.landmarks?.bed;
+  const q = cell(c.position);
+  if (
+    !home ||
+    home.y - q.y < 8 ||
+    s.mode !== "auto" ||
+    s.locks.includes("move_to") ||
+    w.block(q) !== "water" ||
+    !air.test(w.block(offset(q)) ?? "")
+  )
+    return;
+  const ceiling = offset(q, 0, 2);
+  const blocked = (p: Point) => reject(p) || reservedSite(s, c.dimension, p);
+  const clear = (p: Point) =>
+    air.test(w.block(p) ?? "") || w.block(p) === "torch";
+  const stone = (p: Point) =>
+    rock.test(w.block(p) ?? "") || w.block(p) === "cobblestone";
+  if (blocked(ceiling)) return;
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const base = offset(q, dx, 0, dz),
+      feet = offset(base),
+      head = offset(feet);
+    if (!stone(base) || [base, feet, head].some(blocked)) continue;
+    const cuts = [ceiling, feet, head].filter((p) => !clear(p));
+    if (!cuts.length)
+      return move(feet, "地下水面から掘り開いた岸へ上がる", 0.6);
+    const target = cuts[0];
+    if (
+      !target ||
+      s.locks.includes("dig") ||
+      !cuts.every(stone) ||
+      !w.visibleFloor?.(offset(target))
+    )
+      continue;
+    const pick = [
+      "stone_pickaxe",
+      "iron_pickaxe",
+      "diamond_pickaxe",
+      "netherite_pickaxe",
+      "wooden_pickaxe",
+    ].find((k) => c.stock[k]);
+    if (!pick) return;
+    if (hand !== pick)
+      return {
+        phase: "地下の岸を開く準備",
+        op: { kind: "equip", item: pick, destination: "hand" },
+      };
+    return {
+      phase: "地下の岸に出口を掘る",
+      expectedBlock: w.block(target) ?? "",
+      op: { kind: "dig", position: target },
+    };
+  }
+}

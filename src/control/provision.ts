@@ -1,6 +1,11 @@
 import { Roadwork, type RoadStep, type RoadTrip } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
-import { escapeStep, supportsPlayer, restoreTread } from "./escape.js";
+import {
+  caveBank,
+  escapeStep,
+  supportsPlayer,
+  restoreTread,
+} from "./escape.js";
 import {
   candidate,
   miningShelter,
@@ -918,6 +923,27 @@ export class Provisioner {
         : a;
     };
 
+    if (overworld && v.self.inWater) {
+      const bank = () =>
+        caveBank(
+          s,
+          w,
+          w.context(),
+          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+          v.self.equipment.hand?.name,
+        );
+      const exit = bank();
+      if (eligible(exit))
+        return choose(
+          {
+            ...exit,
+            exitGuard: () =>
+              JSON.stringify(bank()?.op) === JSON.stringify(exit.op),
+          },
+          "帰路",
+          "地下の岸へ上陸",
+        );
+    }
     if (s.lastSoilRepair && !restricted(s.lastSoilRepair.position)) {
       const step = repairExit(s, w, c);
       if (step?.op) {

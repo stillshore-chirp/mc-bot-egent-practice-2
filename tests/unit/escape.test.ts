@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   supportsPlayer,
   escapeStep,
+  caveBank,
   restoreTread,
 } from "../../src/control/escape.js";
 import { roomSchema } from "../../src/control/model.js";
@@ -142,4 +143,19 @@ it("replaces only a witnessed missing stair on the current trip, from beside the
   fill = "air";
   e.depart = 6;
   expect(step()).toBeUndefined();
+});
+
+it("cuts headroom and a two-block bank before climbing out of a flooded gallery", () => {
+  const { s, c, w, patches } = shaft();
+  s.landmarks = { home: { x: 0, y: 24, z: 0 } };
+  patches.set(key({ x: 6, y: -2, z: 0 }), "water");
+  patches.set(key({ x: 6, y: 0, z: 0 }), "stone");
+  const next = () => caveBank(s, w, c, () => false, "stone_pickaxe")?.op;
+  expect(caveBank(s, w, c, () => true)).toBeUndefined();
+  for (let i = 0; i < 3; i++) {
+    const op = next();
+    if (op?.kind !== "dig") throw Error("missing bank");
+    patches.set(key(op.position), "air");
+  }
+  expect(next()?.kind).toBe("move_to");
 });
