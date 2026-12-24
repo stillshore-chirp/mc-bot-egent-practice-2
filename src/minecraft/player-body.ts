@@ -500,6 +500,7 @@ export interface FieldActionChecks {
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
   readonly stopOnStall?: boolean;
+  readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
@@ -3448,6 +3449,41 @@ export class MineflayerPlayerBody implements PlayerBody {
             ? bot.pathfinder.movements
             : undefined;
         const sprint = policy?.allowSprinting;
+        const ore = active.checks?.onReachableIron;
+        let lastScan: Vec3 | undefined;
+        const ironMonitor =
+          ore && operation.kind === "move_to"
+            ? setInterval(() => {
+                if (
+                  !this.isCurrentTravel(bot, signal, active) ||
+                  (bot.entity as { isInWater?: boolean }).isInWater
+                )
+                  return;
+                const pos = bot.entity.position;
+                if (lastScan && pos.distanceTo(lastScan) < 0.5) return;
+                lastScan = pos.clone();
+                const eye = pos.offset(0, entityEyeHeight(bot.entity), 0);
+                let target;
+                try {
+                  [target] = findBlocksByName(bot, {
+                    maxDistance: 6,
+                    count: 1,
+                    spherical: true,
+                    matchesName: (n) =>
+                      n === "iron_ore" || n === "deepslate_iron_ore",
+                    matchesBlock: (b) =>
+                      eye.distanceTo(oreAim(b.position)) <= interactRange &&
+                      !b.position.equals(pos.floored().offset(0, -1, 0)) &&
+                      (bot.canSeeBlock(b) || !!visibleIronFace(bot, b)),
+                  });
+                } catch {
+                  return;
+                }
+                if (!target) return;
+                clearInterval(ironMonitor);
+                ore({ x: target.x, y: target.y, z: target.z });
+              }, 150)
+            : undefined;
         const interrupt = active.checks?.onTravelThreat;
         const monitor =
           interrupt && operation.kind === "move_to"
@@ -3616,6 +3652,7 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw error;
           }
         } finally {
+          clearInterval(ironMonitor);
           clearInterval(monitor);
           if (policy && sprint !== undefined) policy.allowSprinting = sprint;
           releaseWater?.();

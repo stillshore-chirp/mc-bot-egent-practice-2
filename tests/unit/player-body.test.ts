@@ -6056,3 +6056,47 @@ it("rechecks a moving supply route against a screened, lateral and then head-on 
     vi.useRealTimers();
   }
 });
+
+it("wakes only an opted-in mining trip on reaching visible iron", async () => {
+  vi.useFakeTimers();
+  try {
+    const fake = makeFakeBot(),
+      bot = fake.bot;
+    const p = new Vec3(0, 65, -7);
+    fake.blocks.set("0,65,-7", makeBlock("iron_ore", 15, p));
+    fake.candidates.push(p);
+    const body = new MineflayerPlayerBody(() => bot);
+    const wake = vi.fn();
+    for (const scan of [false, true]) {
+      let finish!: () => void;
+      vi.spyOn(bot.pathfinder, "goto").mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      bot.entity.position.set(0, 64, 0);
+      const move = body.execute(
+        { kind: "move_to", position: { x: 0, y: 64, z: -16 }, range: 1 },
+        undefined,
+        true,
+        scan ? { onReachableIron: wake } : {},
+      );
+      await vi.advanceTimersByTimeAsync(300);
+      fake.hiddenBlockKeys.add("0,65,-7");
+      bot.entity.position.set(0, 64, -3);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(wake).not.toHaveBeenCalled();
+      fake.hiddenBlockKeys.clear();
+      bot.entity.position.set(0, 64, -4);
+      await vi.advanceTimersByTimeAsync(300);
+      finish();
+      await vi.advanceTimersByTimeAsync(3000);
+      await move;
+      expect(wake).toHaveBeenCalledTimes(scan ? 1 : 0);
+    }
+    expect(wake).toHaveBeenCalledWith({ x: 0, y: 65, z: -7 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
