@@ -424,6 +424,39 @@ export function relayStep(
         };
     }
   }
+  // Top up on a stop we already made. A shortfall here must not cause
+  // a visit, a material run, or use the last fuel for a pending smelt.
+  if (here(cell(c.position), r.work)) {
+    const pending = ["raw_iron", "iron_ore", "deepslate_iron_ore"].some(
+      (k) => (free[k] ?? 0) >= processingMinimum,
+    );
+    const spareFuel =
+      (free.coal ?? 0) + (free.charcoal ?? 0) > (pending ? 1 : 0);
+    for (const item of ["torch", "bread"] as const) {
+      if (
+        item === "torch"
+          ? kit.light < 20 ||
+            kit.light >= kit.minLight ||
+            stock.torch ||
+            !spareFuel
+          : kit.meals >= kit.minMeals || stock.bread || (free.wheat ?? 0) < 3
+      )
+        continue;
+      const recipe = w.recipe(item, free);
+      if (
+        !recipe ||
+        recipe.missing ||
+        !Object.keys(recipe.input).length ||
+        Object.entries(recipe.input).some(([k, n]) => (free[k] ?? 0) < n)
+      )
+        continue;
+      return {
+        relay: r,
+        phase: "地下作業場で製作・" + item,
+        op: { kind: "craft", item, count: recipe.count },
+      };
+    }
+  }
   let delivery: RelayWork | undefined;
   for (const [item, amount] of [
     ["bread", 4],

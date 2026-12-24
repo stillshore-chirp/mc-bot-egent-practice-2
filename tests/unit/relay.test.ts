@@ -766,3 +766,54 @@ it("turns carried logs into replacement handles before leaving the workshop", ()
     item: "stone_pickaxe",
   });
 });
+
+it("tops up a departing kit with spare ingredients only at the workshop", () => {
+  const { c, w, site } = tunnel();
+  site.placed.push("chest", "crafting_table");
+  w.recipe = (item) => {
+    if (item === "torch")
+      return {
+        input: { stick: 1, coal: 1 },
+        count: 4,
+        table: false,
+        missing: 0,
+      };
+    if (item === "bread")
+      return { input: { wheat: 3 }, count: 1, table: true, missing: 0 };
+    return undefined;
+  };
+  const free = {
+    stone_pickaxe: 2,
+    torch: 21,
+    stick: 1,
+    coal: 2,
+    wheat: 3,
+    bread: 7,
+  };
+  const next = (
+    values: Record<string, number>,
+    stock: Record<string, number> = {},
+  ) => relayStep(w, c, site, values, undefined, stock, 2);
+  expect(next(free)?.op).toMatchObject({
+    kind: "craft",
+    item: "torch",
+    count: 4,
+  });
+  expect(next({ ...free, torch: 25 })?.op).toMatchObject({
+    kind: "craft",
+    item: "bread",
+    count: 1,
+  });
+  expect(next({ ...free, torch: 25, cooked_beef: 1 })?.op?.kind).not.toBe(
+    "craft",
+  );
+  expect(next({ ...free, wheat: 2, coal: 1, raw_iron: 32 })?.op?.kind).not.toBe(
+    "craft",
+  );
+  expect(next({ ...free, wheat: 2, stick: 0 })?.op?.kind).not.toBe("craft");
+  expect(next({ ...free, wheat: 0 }, { torch: 3 })).toMatchObject({
+    take: { item: "torch", count: 3 },
+  });
+  c.position = site.entry;
+  expect(next(free)?.op?.kind).not.toBe("craft");
+});
