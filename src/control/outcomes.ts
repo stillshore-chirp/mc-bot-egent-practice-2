@@ -240,6 +240,7 @@ export function record(
   ok: boolean,
   start: number,
   now: number,
+  settledIronMiss = false,
 ) {
   if (e.lastId === id || e.recentIds?.includes(id)) return;
   e.recentIds = [id, ...(e.recentIds ?? (e.lastId ? [e.lastId] : []))].slice(
@@ -250,13 +251,24 @@ export function record(
   const previous = e.sites.find((x) => x.key === k);
   const first =
     !previous || (previous.result === "未到達" && previous.dry === 0);
-  const assessed = assess(
-    b,
-    a,
-    op,
-    ok,
-    k.startsWith("probe/") && (!previous || previous.result === "採掘失敗"),
-  );
+  // A failed route does not prove collection of the targeted entity.
+  // Keep the retry delay, but account for the observed stock change.
+  const balance =
+    settledIronMiss &&
+    !ok &&
+    op === "collect_item" &&
+    a !== undefined &&
+    a.health > 0 &&
+    a.raw > b.raw;
+  const assessed = balance
+    ? "鉄の在庫増加"
+    : assess(
+        b,
+        a,
+        op,
+        ok,
+        k.startsWith("probe/") && (!previous || previous.result === "採掘失敗"),
+      );
   const result =
     assessed === "目標差分なし" &&
     op === "move_to" &&
@@ -302,7 +314,7 @@ export function record(
     e.probes = 0;
     e.until = 0;
     e.method =
-      result === "鉄を取得"
+      result === "鉄を取得" || balance
         ? "製錬準備"
         : result === "鉄を製錬"
           ? "装備の製作"
@@ -368,13 +380,11 @@ export function record(
   }
   e.result = result;
   if (!k) return;
-  const missed = [
-    "未到達",
-    "回収失敗",
-    "採掘失敗",
-    "未確認",
-    "死亡・再照合",
-  ].includes(result);
+  const missed =
+    balance ||
+    ["未到達", "回収失敗", "採掘失敗", "未確認", "死亡・再照合"].includes(
+      result,
+    );
   const dry =
     productive || result === "新しい岩面"
       ? 0
@@ -395,7 +405,7 @@ export function record(
           : 0),
       gained:
         (previous?.gained ?? 0) +
-        (result === "鉄を取得" && a ? a.raw - b.raw : 0),
+        ((result === "鉄を取得" || balance) && a ? a.raw - b.raw : 0),
       retry: now + (missed ? 60000 : dry >= 3 ? 900000 : 0),
     },
     ...e.sites.filter((x) => x.key !== k),

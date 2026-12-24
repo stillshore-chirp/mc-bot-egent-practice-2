@@ -6551,3 +6551,87 @@ it.each([
     expect(step?.op?.kind === "collect_item").toBe(pickup);
   },
 );
+
+it.each([
+  "gain",
+  "unchanged",
+  "death",
+  "pending",
+  "interrupted",
+  "coal",
+  "missing",
+  "dimension",
+] as const)(
+  "records iron balance separately from an unsuccessful pickup (%s)",
+  async (variant) => {
+    const { store, stock, w, v, agent } = relayWorkshop();
+    stock.raw_iron = 20;
+    let done = false;
+    const room = new ControlRoom(
+      store,
+      {
+        ...w,
+        context: () => ({
+          ...w.context(),
+          dimension:
+            done && variant === "dimension" ? "the_nether" : "overworld",
+        }),
+      },
+      agent,
+    );
+    const observed = {
+      ...v,
+      perception: {
+        ...v.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 17,
+              distance: 1,
+              position: { ...origin, dimension: "overworld" },
+              droppedItem: {
+                name: variant === "coal" ? "coal" : "raw_iron",
+                count: 1,
+              },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const step = room.provision(observed, () => false);
+    if (step?.op?.kind !== "collect_item") throw Error("expected pickup");
+    const snapshot = store.snapshot.bind(store);
+    vi.spyOn(store, "snapshot").mockImplementation(() => {
+      const live = snapshot();
+      if (!done) return live;
+      return {
+        ...live,
+        lastOutcome: {
+          operationId: "attempt",
+          operation: step.op,
+          status: variant === "interrupted" ? "interrupted" : "failed",
+          bodyEvidence:
+            variant === "missing"
+              ? undefined
+              : {
+                  sameLife: variant !== "death",
+                  recoveryRequired: variant === "pending",
+                },
+        },
+      } as typeof live;
+    });
+    await room.supply(
+      step,
+      async () => {
+        done = true;
+        if (variant !== "unchanged") stock.raw_iron = 21;
+        return null;
+      },
+      () => true,
+    );
+    const exp = roomSchema.parse(store.readRoom()).experience;
+    expect(exp?.result).toBe(variant === "gain" ? "鉄の在庫増加" : "回収失敗");
+    expect(exp?.sites[0]?.gained).toBe(variant === "gain" ? 1 : 0);
+    expect(exp?.sites[0]?.retry).toBeGreaterThan(0);
+  },
+);
