@@ -241,3 +241,41 @@ def test_sources_consume_only_selected_commit(tmp_path):
     assert (tmp_path/"src/index.ts").is_file()
     assert (tmp_path/"package-lock.json").is_file()
     assert not (tmp_path/"tests").exists()
+
+
+@pytest.mark.parametrize("result,expected", [
+    (set(), None),
+    ({42}, "another_process"),
+    (rollout.Hold("ownership_unknown"), "ownership_unknown"),
+    (rollout.Hold("process_changed"), "process_changed"),
+])
+def test_vacancy_after_transient_query_failure(database, monkeypatch, result, expected):
+    bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.before = replace(rollout.read(database), busy=False)
+    bot.guard = Mock(return_value=bot.before)
+    probe = Mock(side_effect=[rollout.Hold("ownership_unknown"), result, result])
+    pause = Mock()
+    monkeypatch.setattr(rollout, "owners", probe)
+    monkeypatch.setattr(rollout.time, "sleep", pause)
+    if expected:
+        with pytest.raises(rollout.Hold, match=expected):
+            bot.vacant()
+    else:
+        assert bot.vacant() == bot.before
+    count = 3 if expected == "ownership_unknown" else 2
+    assert probe.call_count == count
+    assert [c.args[0] for c in pause.call_args_list] == [1, 2][:count-1]
+
+
+def test_stop_during_vacancy_backoff_prevents_launch(database, monkeypatch):
+    bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.before = replace(rollout.read(database), busy=False)
+    bot.guard = Mock(side_effect=rollout.Hold("stop_changed"))
+    probe = Mock(side_effect=[rollout.Hold("ownership_unknown"), set()])
+    monkeypatch.setattr(rollout, "owners", probe)
+    monkeypatch.setattr(rollout.time, "sleep", lambda _: None)
+    with pytest.raises(rollout.Hold, match="stop_changed"):
+        bot.vacant()
+    assert probe.call_count == 1
