@@ -3356,7 +3356,12 @@ export class Provisioner {
     // Handle loose cobblestone together with the other tunnel drops below.
     const deferStone = this.prospect.undergroundWork && !!exp?.alarm;
     const usefulItems = ["iron_ingot", "charcoal", "stick"];
-    if (!deferStone) usefulItems.push("coal", "cobblestone");
+    const spareStone =
+      (free.cobblestone ?? 0) > (stoneReserve.cobblestone ?? 32);
+    if (!deferStone) {
+      usefulItems.push("coal");
+      if (!spareStone || !gathering) usefulItems.push("cobblestone");
+    }
     const useful = drop(usefulItems, true);
     if (eligible(useful)) return choose(useful);
     const prepareRepair = () => {
@@ -4193,9 +4198,12 @@ export class Provisioner {
         (deferStone || exp.result === "新しい岩面")
       ) {
         const pickUp = drop(
-          exp.result === "新しい岩面"
+          (exp.result === "新しい岩面"
             ? [...Object.keys(stoneReserve), "coal"]
-            : ["cobblestone", "coal"],
+            : ["cobblestone", "coal"]
+          ).filter(
+            (item) => item !== "cobblestone" || !spareStone || !gathering,
+          ),
           true,
         );
         const target =
