@@ -2558,7 +2558,10 @@ export class Provisioner {
         if (eligible(task)) return choose(task, "地下中継拠点", "燃料を補給");
       }
     }
-    const delivering = this.prospect.returningToBase && !!raw;
+    // A return already in progress must not reverse for a distant drop.
+    // Carrying ore does not by itself start a return or a furnace batch.
+    const delivering =
+      this.prospect.returningToBase && rawTypes.some((n) => free[n]);
     const canProbe =
       !raw &&
       !hungry &&
