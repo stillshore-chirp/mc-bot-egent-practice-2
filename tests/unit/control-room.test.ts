@@ -1351,6 +1351,56 @@ it("requires container-side stock evidence, closes the window and does not depos
   ]);
   expect(j.field?.deposited).toBe(1);
 });
+it("retries a missed fourth log after walking under a birch", async () => {
+  const { world, blocks, agent, store } = setup();
+  const root = { ...origin, x: 3 };
+  const at = (n: number) => ({ ...root, y: root.y + n });
+  blocks.set(key(at(-1)), "grass_block");
+  for (let i = 0; i < 6; i++) blocks.set(key(at(i)), "birch_log");
+  blocks.set(key(at(6)), "birch_leaves");
+  let position = origin,
+    cut = 0,
+    miss = false;
+  const w = {
+    ...world,
+    trees: () => [root],
+    context: () => ({ ...world.context(), position }),
+    visibleFloor: (p: Point) => p.y === root.y + cut + 1,
+  };
+  const room = new ControlRoom(store, w, agent);
+  const first = timberStep(w, w.context(), "tree", () => true);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    for (let i = 0; i < 8; i++) {
+      const a = i ? room.provision(view, () => false) : first;
+      if (!a?.op) throw Error("tree abandoned");
+      await room.supply(
+        a,
+        async (op) => {
+          if (op.kind === "move_to") {
+            position = op.position;
+            return view;
+          }
+          if (op.kind !== "dig") throw Error("tree abandoned");
+          expect(op.position).toEqual(at(cut));
+          if (cut === 3 && !miss) {
+            miss = true;
+            return null;
+          }
+          if (miss) expect(Math.floor(position.x)).toBe(root.x);
+          blocks.delete(key(op.position));
+          cut++;
+          return view;
+        },
+        () => true,
+      );
+      vi.setSystemTime(Date.now() + 600);
+    }
+    expect(cut).toBe(6);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it.each([5, 7, 9])(
   "finishes a %i-log tree and branch before leaving, without a torch order",
   async (height) => {

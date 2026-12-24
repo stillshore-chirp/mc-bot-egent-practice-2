@@ -552,7 +552,7 @@ export function continueTree(
       }) > 0.55 &&
       !blocked(h.root)
     ) {
-      const a = move(h.root, "移動・原木の下に立つ", 0.55);
+      const a = { ...move(h.root, "移動・原木の下に立つ", 0.55), harvest: h };
       if (accept(a)) return a;
     }
   }

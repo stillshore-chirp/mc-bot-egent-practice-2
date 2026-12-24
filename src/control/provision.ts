@@ -4401,6 +4401,15 @@ export class Provisioner {
       w.context().dimension === before.dimension
     ) {
       afterTreeStep(w, stem, op);
+      // A failed sightline is no longer evidence after a real displacement
+      // or removal of an occluder. Keep all unrelated retry deadlines.
+      if (
+        (op.kind === "move_to" &&
+          range(before.position, w.context().position) > 0.25) ||
+        (op.kind === "dig" && w.block(op.position) === "air")
+      )
+        for (const position of stem.logs)
+          this.failures.delete(JSON.stringify({ kind: "dig", position }));
       if (op.kind === "dig" && w.block(op.position) === "air")
         this.trunk = stem;
     }
