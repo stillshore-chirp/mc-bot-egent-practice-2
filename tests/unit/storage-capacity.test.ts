@@ -370,3 +370,20 @@ it.each([
     });
   },
 );
+
+it("uses a nearby stack that actually frees a mining slot", async () => {
+  const { stores, c, scan } = fixture();
+  await scan({ name: "cobblestone", count: 50 });
+  await scan(null);
+  const bag = { ...c, stock: { cobblestone: 119, gravel: 1 } };
+  const plan = () => stores.unload(bag, bag.stock, true, home);
+  expect(plan()).toMatchObject({
+    storage: { position: other },
+    deposit: { item: "cobblestone", count: 64 },
+  });
+  bag.stock.cobblestone = 55;
+  expect(plan()?.deposit).toEqual({ item: "gravel", count: 1 });
+  expect(
+    stores.unload(bag, bag.stock, true, { ...home, x: 30 }),
+  ).toBeUndefined();
+});
