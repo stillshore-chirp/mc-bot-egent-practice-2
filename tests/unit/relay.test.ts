@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { recordPassageWalk } from "../../src/control/gallery.js";
 import { Prospect } from "../../src/control/prospect.js";
 import {
   candidate,
@@ -575,6 +576,21 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
     branch: { dx, dz },
   });
   expect(trip.branchStep(w, c, () => true, e)).toBeUndefined();
+  const forward = { origin: site.work, dx, dz };
+  const position = { ...site.work, x: site.work.x + dx, z: site.work.z + dz };
+  const next = { ...c, position };
+  expect(recordPassageWalk(e, forward, c, next, position)).toBe(true);
+  trip.rememberBranch(forward, true);
+  for (const y of [32, 33]) {
+    blocks.set(key({ ...position, x: position.x + 1, y }), "chest");
+    blocks.set(key({ ...position, z: 1, y }), "air");
+    blocks.set(key({ ...position, z: -1, y }), "chest");
+  }
+  expect(trip.branchStep(w, next, () => false, e)).toMatchObject({
+    kind: "walk",
+    p: { ...position, z: 1 },
+  });
+  expect(trip.branchStep(w, next, (p) => p.z === 1, e)).toBeUndefined();
 });
 
 it("stores spare cargo in bounded stacks while retaining ore, food, tools and fuel", () => {

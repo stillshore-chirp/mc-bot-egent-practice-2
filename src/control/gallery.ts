@@ -131,12 +131,15 @@ export function crosscut(
   branch: Branch,
   reject: (p: Point) => boolean,
   e: Experience,
+  followOpenSide = false,
+  canIlluminate = true,
 ) {
   const origin = cell(c.position);
   if (e.dimension !== c.dimension || !atTip(e, branch, origin)) return;
   const front = shift(origin, branch.dx, 0, branch.dz);
   if ([-1, 0, 1, 2].some((y) => reject(shift(front, 0, y, 0)))) return;
   const previous = e.passage?.turns?.at(-1);
+  let open: ReturnType<typeof segment>;
   let best: ReturnType<typeof segment>;
   let score = Infinity;
   for (const sign of [1, -1]) {
@@ -154,7 +157,15 @@ export function crosscut(
       )
     )
       continue;
-    const step = segment(w, c, next, reject, e);
+    const step = segment(w, c, next, reject, e, undefined, canIlluminate);
+    // An already open side tunnel can lead past a blocked workshop exit.
+    // Never divert from a usable straight cut just to follow empty space.
+    if (
+      followOpenSide &&
+      (step?.kind === "walk" || step?.kind === "light") &&
+      !e.passage?.turns?.some((p) => same(p, step.p))
+    )
+      open ??= step;
     if (step?.kind === "dig") {
       const value = overlap(e, origin, next);
       if (!value) return step;
@@ -164,7 +175,7 @@ export function crosscut(
       }
     }
   }
-  return best?.kind === "dig" ? best : undefined;
+  return best ?? open;
 }
 
 // A just-placed torch may arrive before the light array. Trace the shortest

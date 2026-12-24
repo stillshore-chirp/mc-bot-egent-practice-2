@@ -746,8 +746,16 @@ export class Prospect {
         }
         return straight;
       }
-      const side = crosscut(w, c, this.branch, reject, e);
-      if (side) checks?.add("掘進", "直進先から見えている横の岩面へ転進");
+      const side = crosscut(
+        w,
+        c,
+        this.branch,
+        reject,
+        e,
+        !!this.relayEntry,
+        canIlluminate,
+      );
+      if (side) checks?.add("掘進", "直進先から見えている横の通路・岩面へ転進");
       else checks?.reject("掘進", stop);
       return side;
     }
