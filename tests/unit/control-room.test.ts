@@ -6321,3 +6321,66 @@ it.each(["unchanged", "late", "materials", "removed", "pending"])(
     }
   },
 );
+
+it("does not re-enter a flooded pit via a second supply or an iron search", async () => {
+  const { world, store, agent, blocks } = setup();
+  const state = roomSchema.parse(store.readRoom());
+  const site = { ...origin, y: origin.y - 10 };
+  const loss = {
+    dimension: "overworld",
+    site,
+    at: Date.now() - 15000,
+    failed: false,
+    carried: ["raw_iron", "iron_sword"],
+  };
+  state.losses = [loss];
+  blocks.set(key(site), "water");
+  store.writeRoom(state);
+  const near = (name: string) =>
+    ({
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: name === "iron_sword" ? 1 : 2,
+              distance: 10,
+              position: { ...site, x: 1, dimension: "overworld" },
+              droppedItem: { name, count: 1 },
+            },
+          ],
+        },
+      },
+    }) as unknown as PlayerBodyObservation;
+  const room = new ControlRoom(store, world, agent);
+  const first = room.provision(near("iron_sword"), () => false);
+  if (!first || first.op?.kind !== "collect_item") throw Error();
+  await room.supply(
+    first,
+    async () => null,
+    () => true,
+  );
+  const next = (v: PlayerBodyObservation, position = origin) =>
+    new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position }),
+      },
+      agent,
+    ).provision(v, () => false);
+  expect(next(near("bread"))?.op?.kind).not.toBe("collect_item");
+  expect(next(view)?.phase ?? "").not.toContain("失った原石");
+  expect(next(near("bread"), site)?.op?.kind).toBe("collect_item");
+  state.losses.push({
+    ...loss,
+    site: { ...site, x: 4, z: 14 },
+    at: Date.now() - 45000,
+  });
+  store.writeRoom(state);
+  expect(next(near("iron_sword"))?.op?.kind).not.toBe("collect_item");
+  expect(next(view)?.phase ?? "").not.toContain("失った原石");
+  blocks.clear();
+  expect(next(near("iron_sword"))?.op?.kind).toBe("collect_item");
+});

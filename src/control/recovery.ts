@@ -28,6 +28,7 @@ export function submergedLoss(
   w: World,
   p: Point,
   dimension: string,
+  from: Point,
 ) {
   if (!nearLoss(s, p, dimension)) return false;
   const wet = (dy: number) =>
@@ -36,7 +37,27 @@ export function submergedLoss(
       y: Math.floor(p.y) + dy,
       z: Math.floor(p.z),
     }) === "water";
-  return (wet(0) && (wet(1) || wet(-1))) || (wet(-1) && wet(-2));
+  if ((wet(0) && (wet(1) || wet(-1))) || (wet(-1) && wet(-2))) return true;
+  // Floating drops can move to a shallow edge of the same flooded pit.
+  // Keep reachable bank pickups, but do not descend again by changing item.
+  if (from.y - p.y <= 1.5 || distance(from, p) <= 2) return false;
+  const recent = s.losses.filter(
+    (l) => l.dimension === dimension && Date.now() - l.at < 300000,
+  );
+  return recent.some((loss) => {
+    const { site, failed } = loss;
+    if (distance(site, p) > 8) return false;
+    const repeated = recent.some(
+      (other) => other !== loss && distance(other.site, site) <= 16,
+    );
+    if (!failed && !repeated) return false;
+    return (
+      wet(0) ||
+      wet(-1) ||
+      w.block(site) === "water" ||
+      w.block({ ...site, y: site.y - 1 }) === "water"
+    );
+  });
 }
 
 // Drops near a death are candidates, not proof of ownership. Compare replacement
@@ -100,7 +121,7 @@ export function recovery(
     if (
       !item ||
       p.dimension !== c.dimension ||
-      submergedLoss(s, w, p, c.dimension) ||
+      submergedLoss(s, w, p, c.dimension, c.position) ||
       !Number.isFinite(e.distance) ||
       e.distance > 64
     )
@@ -160,7 +181,7 @@ export function recovery(
     now - loss.at > 260000 ||
     distance(c.position, loss.site) <= 5 ||
     offLimits(loss.site, zones) ||
-    submergedLoss(s, w, loss.site, c.dimension) ||
+    submergedLoss(s, w, loss.site, c.dimension, c.position) ||
     w.block(loss.site) === "lava"
   )
     return;

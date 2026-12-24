@@ -1370,7 +1370,7 @@ export class Provisioner {
           (!incidental || quickPickup(c.position, d.position)) &&
           d.position.dimension === c.dimension &&
           !restricted(d.position) &&
-          !submergedLoss(s, w, d.position, c.dimension) &&
+          !submergedLoss(s, w, d.position, c.dimension, c.position) &&
           !offLimits(
             {
               x: Math.floor(d.position.x),
