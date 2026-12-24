@@ -18,7 +18,7 @@ import {
   relayStep,
 } from "../../src/control/relay.js";
 import { prepare } from "../../src/control/expedition.js";
-import { initial } from "../../src/control/outcomes.js";
+import { initial, passageKey } from "../../src/control/outcomes.js";
 import { roomSchema } from "../../src/control/model.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import type { World, Context } from "../../src/control/planning.js";
@@ -562,6 +562,19 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
   );
   trip.resumeWorkshop(c, surface, site.entry);
   expect(trip.branchStep(w, c, () => false, e)).toMatchObject({ kind: "walk" });
+  const dx = Math.sign(site.work.x - site.entry.x),
+    dz = Math.sign(site.work.z - site.entry.z);
+  e.dryPassages = [
+    {
+      key: passageKey({ origin: site.work, dx, dz }),
+      retry: Date.now() + 900000,
+    },
+  ];
+  expect(trip.branchStep(w, c, () => false, e)).toMatchObject({
+    kind: "walk",
+    branch: { dx, dz },
+  });
+  expect(trip.branchStep(w, c, () => true, e)).toBeUndefined();
 });
 
 it("stores spare cargo in bounded stacks while retaining ore, food, tools and fuel", () => {
