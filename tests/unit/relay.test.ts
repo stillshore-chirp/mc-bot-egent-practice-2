@@ -686,3 +686,14 @@ it("opens a spaced side face on a dry workshop approach before its dead end", ()
   e.dryPassages = [];
   expect(plan()?.kind).toBe("walk");
 });
+
+it("skips known full and partial stacks without using reserved items", () => {
+  const { site } = tunnel();
+  const free = { andesite: 8, gravel: 1, granite: 3 };
+  const space = { andesite: 7, gravel: 0, granite: 3 };
+  expect(stowCargo(site, free, free, space)?.deposit).toEqual({
+    item: "granite",
+    count: 3,
+  });
+  expect(stowCargo(site, free, { ...free, granite: 4 }, space)).toBeUndefined();
+});

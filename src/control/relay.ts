@@ -160,7 +160,7 @@ export function lightBehind(w: World, r: Site, free: Stock): Step | undefined {
   };
 }
 export const processingMinimum = 24;
-const workshopCargo = [
+export const workshopCargo = [
   "raw_copper",
   "andesite",
   "granite",
@@ -176,16 +176,28 @@ const workshopCargo = [
   "birch_stairs",
 ];
 
-export function stowCargo(r: Site, free: Stock): RelayWork | undefined {
+export function freesSlot(total: number, count: number) {
+  return count > 0 && Math.ceil((total - count) / 64) < Math.ceil(total / 64);
+}
+
+export function stowCargo(
+  r: Site,
+  free: Stock,
+  stock = free,
+  space?: Stock,
+): RelayWork | undefined {
+  const amount = (name: string) =>
+    Math.min(free[name] ?? 0, 64, space?.[name] ?? 64);
   const item = workshopCargo.find(
     (name) =>
-      (free[name] ?? 0) >= (name === "raw_copper" ? processingMinimum : 1),
+      (free[name] ?? 0) >= (name === "raw_copper" ? processingMinimum : 1) &&
+      freesSlot(stock[name] ?? 0, amount(name)),
   );
   if (!item) return;
   return {
     relay: r,
     storage: { position: r.chest },
-    deposit: { item, count: Math.min(free[item] ?? 0, 64) },
+    deposit: { item, count: amount(item) },
     phase: "前線の箱に副産物を預けて採掘枠を確保",
     op: { kind: "open_window", target: { kind: "block", position: r.chest } },
   };
@@ -218,9 +230,7 @@ export function canResupplyPick(w: World, site: Site, free: Stock) {
 export function unloadStone(stock: Stock, free: Stock, space = 64) {
   const total = stock.cobblestone ?? 0;
   const amount = Math.min(64, space, (free.cobblestone ?? 0) - 32);
-  return amount > 0 && Math.ceil((total - amount) / 64) < Math.ceil(total / 64)
-    ? amount
-    : 0;
+  return freesSlot(total, amount) ? amount : 0;
 }
 
 export function relayStep(

@@ -168,6 +168,7 @@ type Action = (
   | LightWork
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
+  sortingAt?: string;
   refillStep?: "out" | "back" | "join";
   relayGuard?: () => boolean;
   exitGuard?: () => boolean;
@@ -350,6 +351,7 @@ export class Provisioner {
   // A recipe can disappear from the local candidate set as a furnace or
   // chest comes into view. Finish the last confirmed approach before
   // ranking optional jobs again. Revalidate using the fresh observation.
+  private sorting: { site: string; until: number } | undefined;
   private arrival:
     | undefined
     | {
@@ -1572,8 +1574,10 @@ export class Provisioner {
         );
     }
     // Only the main inventory and hotbar compete for collected items.
-    const tight =
-      v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length >= 34;
+    const used = v.self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    ).length;
+    const tight = used >= 34;
     // Use current line of sight before spending another cut on plain rock.
     if (
       !tight &&
@@ -1680,6 +1684,50 @@ export class Provisioner {
       else if (liveStation.furnace && w.block(liveStation.furnace))
         delete liveStation.furnace;
     }
+    // Only extend an inventory cleanup already started at the workshop.
+    // A pickup in the mine must not start a trip at the lower threshold.
+    const siteKey = front && c.dimension + "/" + key(front.work);
+    const sorting =
+      !!this.sorting &&
+      this.sorting.site === siteKey &&
+      this.sorting.until > now;
+    const clearSpace = tight || (sorting && used > 30);
+    const cargo = (site: NonNullable<RoomState["relay"]>, ctx: Context) =>
+      stowCargo(
+        site,
+        availableStock(s, ctx, w),
+        ctx.stock,
+        stores.cargoSpace(site.chest, ctx.dimension),
+      );
+    if (
+      front &&
+      siteKey &&
+      (atWork || ((tight || sorting) && range(c.position, front.work) <= 16)) &&
+      !s.smelting &&
+      !s.replant &&
+      !s.locks.includes("open_window")
+    ) {
+      if (clearSpace && (!atWork || !cargo(front, c))) {
+        stores.refresh(s, w, c, restricted);
+        const deposit = stores.unload(c, free, true, front.work);
+        if (eligible(deposit))
+          return choose(
+            { ...deposit, sortingAt: siteKey },
+            "地下中継拠点",
+            "周辺の箱にまとめて収納",
+          );
+      }
+      if (sorting && !atWork) {
+        const back = {
+          ...move(front.work, "整理後に作業場から掘進を再開", 0.45),
+          survey: front.work,
+          gallery: true as const,
+          returning: false,
+          relayEntry: front.entry,
+        };
+        if (eligible(back)) return choose(back, "地下中継拠点");
+      }
+    }
     if (liveStation && atWork && !s.smelting && !s.replant) {
       if (
         distantBase &&
@@ -1687,9 +1735,7 @@ export class Provisioner {
       )
         this.prospect.resumeWorkshop(c, distantBase, liveStation.entry);
       const install = () =>
-        (tight
-          ? stowCargo(liveStation, availableStock(s, w.context(), w))
-          : undefined) ??
+        (clearSpace ? cargo(liveStation, w.context()) : undefined) ??
         fitFurnace(
           w,
           w.context(),
@@ -1703,7 +1749,11 @@ export class Provisioner {
         const guard = () =>
           JSON.stringify(install()?.op) === JSON.stringify(task.op);
         return choose(
-          { ...task, relayGuard: guard },
+          {
+            ...task,
+            relayGuard: guard,
+            ...(task.deposit && siteKey ? { sortingAt: siteKey } : {}),
+          },
           "地下中継拠点",
           task.deposit ? "採掘用の空きを確保" : "製錬設備を整備",
         );
@@ -2647,7 +2697,7 @@ export class Provisioner {
     if (
       liveStation &&
       (!foundFurnace ||
-        (tight && stowCargo(liveStation, free)) ||
+        (tight && cargo(liveStation, c)) ||
         (!this.prospect.undergroundWork &&
           !this.prospect.localWork(now, c.dimension) &&
           !carried)) &&
@@ -4837,6 +4887,10 @@ export class Provisioner {
           Date.now(),
         );
     }
+    if (ok)
+      this.sorting = a.sortingAt
+        ? { site: a.sortingAt, until: Date.now() + 60000 }
+        : undefined;
     if (ok && a.relay && a.deposit?.item === "torch")
       account(
         s,

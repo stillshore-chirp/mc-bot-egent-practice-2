@@ -5984,3 +5984,38 @@ it("resumes the known iron level after unloading and checks the face on arrival"
   );
   expect(plan()?.op).toEqual({ kind: "dig", position: wall });
 });
+
+it("chooses workshop overflow when the relay cannot take a complete stack", () => {
+  const { store, state, stock, w, agent, v } = relayWorkshop();
+  if (!state.relay) throw Error();
+  Object.assign(stock, { raw_iron: 4, gravel: 1, cobblestone: 119 });
+  state.storageMemory = [state.relay.chest, target].map((position, i) => ({
+    dimension: "overworld",
+    position,
+    at: Date.now(),
+    stock: {},
+    space: { gravel: i ? 64 : 0, cobblestone: i ? 64 : 14 },
+  }));
+  store.writeRoom(state);
+  const room = new ControlRoom(store, w, agent);
+  const plan = (n: number) =>
+    room.provision(
+      {
+        ...v,
+        self: {
+          ...v.self,
+          inventory: Array.from({ length: n }, (_, i) => ({
+            ...v.self.inventory[0],
+            slot: i + 9,
+          })),
+        },
+      } as PlayerBodyObservation,
+      () => false,
+    );
+  expect(plan(33)?.deposit).toBeUndefined();
+  expect(plan(34)).toMatchObject({
+    storage: { position: target },
+    deposit: { item: "cobblestone", count: 64 },
+    sortingAt: "overworld/" + key(origin),
+  });
+});

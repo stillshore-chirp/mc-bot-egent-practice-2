@@ -1,4 +1,10 @@
-import { reserve, surfaceBase, processingMinimum } from "./relay.js";
+import {
+  freesSlot,
+  workshopCargo,
+  reserve,
+  surfaceBase,
+  processingMinimum,
+} from "./relay.js";
 import type { Point } from "../minecraft/survey.js";
 import { expansionRadius } from "./storehouse.js";
 import { key, storageRadius } from "../minecraft/survey.js";
@@ -258,6 +264,9 @@ export class Stores {
   cacheAt(p: Point, dimension: string) {
     return dimension === this.dimension ? this.read(p) : undefined;
   }
+  cargoSpace(p: Point, dimension: string) {
+    return this.snapshot(p, dimension)?.space;
+  }
   cobbleSpace(p: Point, dimension: string) {
     return this.cacheAt(p, dimension)
       ? (this.snapshot(p)?.space.cobblestone ?? 0)
@@ -277,7 +286,9 @@ export class Stores {
   private remember(p: Point, dimension: string, win: BodyWindowSnapshot) {
     const stock = contents(win);
     const space = Object.fromEntries(
-      Object.keys(homeReserve).map((name) => [name, capacity(win, name)]),
+      [...new Set([...Object.keys(homeReserve), ...workshopCargo])].map(
+        (name) => [name, capacity(win, name)],
+      ),
     );
     if (this.state) {
       if (dimension === this.dimension) this.checked.add(key(p));
@@ -427,7 +438,7 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
-  unload(c: Context, surplus: Stock, mining = false) {
+  unload(c: Context, surplus: Stock, mining = false, workshop?: Point) {
     // refresh orders logical containers by distance. Preserve it on ties.
     for (const [item, reserve] of Object.entries(homeReserve)) {
       const surplusCount = (surplus[item] ?? 0) - reserve;
@@ -435,10 +446,12 @@ export class Stores {
       let best: { rank: number; storage: Stockroom; count: number } | undefined;
       for (const storage of this.accessible) {
         if (!this.canStow(c, storage.position, mining)) continue;
+        if (workshop && distance(workshop, storage.position) > 16) continue;
         const snapshot = this.snapshot(storage.position);
         if (!snapshot) continue;
         const count = Math.min(64, surplusCount, snapshot.space[item] ?? 0);
-        if (count <= 0) continue;
+        if (count <= 0 || (workshop && !freesSlot(c.stock[item] ?? 0, count)))
+          continue;
         const rank = affinity(snapshot.stock, item);
         if (!best || rank < best.rank) best = { rank, storage, count };
         if (rank === 0) break;
