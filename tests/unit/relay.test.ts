@@ -591,6 +591,25 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
     p: { ...position, z: 1 },
   });
   expect(trip.branchStep(w, next, (p) => p.z === 1, e)).toBeUndefined();
+  const foot = { ...position, x: position.x + 1 },
+    head = { ...foot, y: 33 },
+    floor = { ...foot, y: 31 };
+  blocks.set(key(head), "cobblestone");
+  blocks.set(key(foot), "air");
+  blocks.set(key(floor), "torch");
+  const nextStep = () =>
+    trip.branchStep(w, next, () => false, e, undefined, true, true);
+  expect(nextStep()).toMatchObject({
+    kind: "dig",
+    p: head,
+    rock: "cobblestone",
+  });
+  blocks.set(key(head), "air");
+  expect(nextStep()).toMatchObject({ kind: "dig", p: floor, rock: "torch" });
+  blocks.set(key(floor), "air");
+  expect(nextStep()).toMatchObject({ kind: "bridge", p: foot });
+  blocks.set(key(floor), "cobblestone");
+  expect(nextStep()).toMatchObject({ kind: "walk", p: foot });
 });
 
 it("stores spare cargo in bounded stacks while retaining ore, food, tools and fuel", () => {

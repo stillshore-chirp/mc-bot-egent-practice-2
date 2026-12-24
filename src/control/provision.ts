@@ -4510,7 +4510,8 @@ export class Provisioner {
           exp,
           undefined,
           op.kind === "place",
-          op.kind === "move_to" && canBridge(s, availableStock(s, live, w)),
+          (op.kind === "move_to" || op.kind === "dig") &&
+            canBridge(s, availableStock(s, live, w)),
         );
       return (
         next &&

@@ -732,6 +732,7 @@ export class Prospect {
         },
         canIlluminate,
         canBridge,
+        !!this.relayEntry,
       );
       if (straight) {
         if (straight.kind === "dig" && straight.p.y === here.y + 1) {

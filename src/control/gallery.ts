@@ -262,6 +262,7 @@ export function segment(
   explain?: (reason: string) => void,
   canIlluminate = true,
   canBridge = false,
+  workshop = false,
 ) {
   const stop = (reason: string) => {
     explain?.(reason);
@@ -297,6 +298,16 @@ export function segment(
   if (open(foot) && air.test(block(head))) {
     const lower = shift(foot, 0, -1, 0);
     const floor = block(lower);
+    // Clear only a torch occupying the missing tread of a confirmed route.
+    if (
+      workshop &&
+      n > 0 &&
+      canBridge &&
+      floor === "torch" &&
+      air.test(block(foot)) &&
+      w.visibleFloor?.(foot, true)
+    )
+      return { kind: "dig" as const, p: lower, rock: floor, branch };
     // After a dry run, change elevation only inside a freshly cut column.
     // Never mine the floor of an existing corridor or the player's support.
     const freshCut = (p: Point) =>
@@ -379,7 +390,14 @@ export function segment(
   // The block must actually be reachable and visible.
   if (!w.visibleFloor?.(shift(p, 0, 1, 0)))
     return stop("次の岩面を視認できない");
-  if (!natural.test(block(p))) return stop("試掘対象の岩面なし");
+  const blockedHead =
+    workshop &&
+    n > 0 &&
+    p === head &&
+    open(foot) &&
+    block(head) === "cobblestone";
+  if (!blockedHead && !natural.test(block(p)))
+    return stop("試掘対象の岩面なし");
   if (startsStair(w, p)) return stop("上り階段の踏み面を残す");
   if (
     (exp.sites.find((s) => s.key === address("probe", p))?.retry ?? 0) >
