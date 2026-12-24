@@ -942,12 +942,12 @@ it("keeps iron as the floor for tools and armor; preserves stronger gear and nev
   const next = () =>
     new ControlRoom(store, w, agent).provision(view, () => false)?.op;
   for (const item of [
-    "iron_pickaxe",
     "iron_sword",
     "shield",
     "iron_chestplate",
     "iron_leggings",
     "iron_helmet",
+    "iron_pickaxe",
     "iron_axe",
     "iron_hoe",
   ]) {
