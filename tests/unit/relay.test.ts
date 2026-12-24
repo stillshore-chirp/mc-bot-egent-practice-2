@@ -633,3 +633,35 @@ it("stores spare cargo in bounded stacks while retaining ore, food, tools and fu
   expect(reserve("raw_copper", { raw_copper: 85 })).toBe(0);
   expect(reserve("raw_iron", keep)).toBe(3);
 });
+
+it("opens a spaced side face on a dry workshop approach before its dead end", () => {
+  const { s, c, w, site } = tunnel();
+  const e = s.experience;
+  if (!e) throw Error();
+  e.descended = true;
+  const trip = new Prospect();
+  trip.resumeWorkshop(c, { ...site.work, y: 68 }, site.entry);
+  const forward = { origin: site.work, dx: 1, dz: 0 };
+  const position = { ...site.work, x: site.work.x + 1 };
+  const next = { ...c, position };
+  expect(recordPassageWalk(e, forward, c, next, position)).toBe(true);
+  trip.rememberBranch(forward, true);
+  const plan = (protect = false) =>
+    trip.branchStep(w, next, (p) => protect && p.z !== 0, e);
+  expect(plan()?.kind).toBe("walk");
+  e.dryPassages = [{ key: passageKey(forward), retry: Date.now() + 900000 }];
+  expect(plan(true)?.kind).toBe("walk");
+  e.galleries = [
+    { alongX: false, line: position.x + 1, low: -4, high: 4, y: position.y },
+  ];
+  expect(plan()?.kind).toBe("walk");
+  e.galleries = [
+    { alongX: false, line: position.x + 3, low: -4, high: 4, y: position.y },
+  ];
+  expect(plan()).toMatchObject({
+    kind: "dig",
+    p: { ...position, z: 1, y: 33 },
+  });
+  e.dryPassages = [];
+  expect(plan()?.kind).toBe("walk");
+});
