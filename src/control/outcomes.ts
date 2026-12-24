@@ -48,6 +48,19 @@ export const experience = z.object({
       until: z.number(),
     })
     .optional(),
+  // Recent level runs, independent of the current return route.
+  galleries: z
+    .array(
+      z.object({
+        y: z.int(),
+        alongX: z.boolean(),
+        line: z.int(),
+        low: z.int(),
+        high: z.int(),
+      }),
+    )
+    .max(128)
+    .optional(),
   passage: z
     .object({
       origin: z.object({ x: z.int(), y: z.int(), z: z.int() }),

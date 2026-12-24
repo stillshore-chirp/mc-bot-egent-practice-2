@@ -1927,3 +1927,90 @@ it("changes height on fresh dry cuts and climbs the recorded steps after reload"
   expect(resume()).toBeUndefined();
   expect(next()?.kind).toBe("dig");
 });
+
+it("spaces parallel cuts on both sides of a landing and turns an active branch away from a known run", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const c = {
+    position: home,
+    dimension: "overworld",
+    food: 20,
+    health: 20,
+  } as Context;
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  e.depart = 1;
+  const trip = new Prospect();
+  const stairs = {
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const height = 70 - Math.max(0, Math.min(p.x, 32));
+      if (p.z !== 0 || p.y < height) return "stone";
+      return p.y === height && [17, 30].includes(p.x) ? "torch" : "air";
+    },
+  } as unknown as World;
+  const step = trip.plan(stairs, c, home, () => false, [], undefined, true, e);
+  if (!step) throw Error("no landing");
+  trip.recordResult({ ...step, gallery: true }, true);
+  const origin = step.survey;
+  const low = { ...c, position: origin };
+  const world = {
+    ...stairs,
+    block: (p: typeof home) =>
+      p.x === origin.x && p.z === origin.z && p.y >= origin.y ? "air" : "stone",
+  } as World;
+  const straight = { origin, dx: 1, dz: 0 };
+  const select = () =>
+    trip.branchStep(world, low, () => false, experience.parse(e));
+  const run = {
+    alongX: true,
+    line: origin.z + 1,
+    low: origin.x,
+    high: origin.x + 5,
+    y: origin.y,
+  };
+  expect(select()).toMatchObject({ kind: "dig", branch: { dx: 1 } });
+  for (const gap of [1, -1, 2, -2]) {
+    e.galleries = [{ ...run, line: origin.z + gap }];
+    expect(select()).toMatchObject({ kind: "dig", branch: { dx: -1 } });
+  }
+  for (const other of [
+    { ...run, line: origin.z + 3 },
+    { ...run, y: origin.y + 4 },
+    { ...run, alongX: false },
+  ]) {
+    e.galleries = [other];
+    expect(select()).toMatchObject({ kind: "dig", branch: { dx: 1 } });
+  }
+  e.galleries = [run];
+  expect(
+    trip.branchStep(world, low, (p) => p.z !== origin.z || p.x < origin.x, e),
+  ).toMatchObject({ kind: "dig", branch: { dx: 1 } });
+  const here = { ...origin, x: origin.x + 1 };
+  expect(
+    recordPassageWalk(e, straight, low, { ...c, position: here }, here),
+  ).toBe(true);
+  const saved = experience.parse(e);
+  expect(saved.galleries).toHaveLength(2);
+  trip.rememberBranch(straight, true);
+  const side = {
+    ...world,
+    block: (p: typeof home) =>
+      p.x === here.x && p.z === here.z && p.y >= here.y
+        ? "air"
+        : world.block(p),
+  };
+  const active = { ...c, position: here };
+  expect(trip.branchStep(side, active, () => false, saved)).toMatchObject({
+    kind: "dig",
+    branch: { dz: 1 },
+  });
+  const open = {
+    ...side,
+    block: (p: typeof home) =>
+      p.x === here.x + 1 && p.z === here.z && p.y >= here.y
+        ? "air"
+        : side.block(p),
+  };
+  expect(trip.branchStep(open, active, () => false, saved)?.kind).toBe("walk");
+});
