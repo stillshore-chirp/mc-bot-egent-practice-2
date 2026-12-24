@@ -4,6 +4,7 @@ import { roomSchema as fieldRoom } from "../../src/control/model.js";
 import {
   Prospect,
   climbBack,
+  ironLandings,
   closerLeg,
   rememberedEntry,
 } from "../../src/control/prospect.js";
@@ -2076,4 +2077,35 @@ it("uses nearby light off the branch axis and down a newly cut step", () => {
   expect(next()).toMatchObject({ kind: "walk", p: { y: 19 } });
   torch.z = 9;
   expect(next()?.kind).toBe("light");
+});
+
+it("ranks only walked iron landings and skips failed or unproductive visits", () => {
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  const home = { x: 0, y: 68, z: 0 },
+    c = { dimension: e.dimension, position: { ...home, y: 52 } } as Context;
+  e.galleries = [
+    { y: 52, alongX: true, line: 2, low: 1, high: 2 },
+    { y: 16, alongX: false, line: 3, low: 1, high: 5 },
+  ];
+  const near = { x: 3, y: 16, z: 1 },
+    far = { ...near, z: 5 };
+  expect(ironLandings(c, home, e, 10)).toEqual([near, far]);
+  expect(ironLandings({ ...c, dimension: "the_nether" }, home, e, 10)).toEqual(
+    [],
+  );
+  record(
+    e,
+    "miss",
+    address("gallery", near),
+    "move_to",
+    b,
+    undefined,
+    false,
+    10,
+    20,
+  );
+  expect(ironLandings(c, home, e, 30)).toEqual([far]);
+  record(e, "visit", address("gallery", far), "move_to", b, b, true, 30, 40);
+  expect(ironLandings(c, home, e, 50)).toEqual([]);
 });

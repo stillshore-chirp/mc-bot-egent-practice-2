@@ -32,11 +32,53 @@ export interface Walk extends Step {
   retrace?: true;
   gallery?: true;
   relayEntry?: Point;
+  resumeFace?: true;
   restartFrom?: Point;
   stairStart?: true;
   stairSteps?: number;
   alternativeLanding?: boolean;
   inspectFace?: true;
+}
+// Only confirmed horizontal walks supply destinations. Choose by depth
+// and travel distance, never by querying remote ore or hidden rock.
+export function ironLandings(
+  c: Context,
+  home: Point,
+  e: Experience,
+  now: number,
+) {
+  if (e.dimension !== c.dimension) return [];
+  const target = Math.max(16, home.y - 54);
+  const latestCut = e.sites.find((s) => s.result === "新しい岩面")?.at ?? 0;
+  return (e.galleries ?? [])
+    .flatMap((run) => {
+      if (
+        run.y < home.y - 54 ||
+        run.y > home.y - 14 ||
+        run.y >= c.position.y ||
+        Math.abs(run.y - target) >= Math.abs(c.position.y - target)
+      )
+        return [];
+      return [run.low, run.high].map((n) => ({
+        x: run.alongX ? n : run.line,
+        y: run.y,
+        z: run.alongX ? run.line : n,
+      }));
+    })
+    .filter(
+      (p) =>
+        !e.sites.some(
+          (site) =>
+            site.key === address("gallery", p) &&
+            (site.retry > now ||
+              (site.at > latestCut && site.at >= (e.depart ?? now))),
+        ),
+    )
+    .sort(
+      (a, b) =>
+        Math.abs(a.y - target) - Math.abs(b.y - target) ||
+        distance(c.position, a) - distance(c.position, b),
+    );
 }
 export class Prospect {
   private home: Point | undefined;
@@ -659,6 +701,7 @@ export class Prospect {
   private faceStops = 0;
   private galleryStop = false;
   private relayEntry: Point | undefined;
+  private resumedFace = false;
   resumeWorkshop(c: Context, home: Point, entry: Point) {
     this.dimension = c.dimension;
     this.home = home;
@@ -706,7 +749,9 @@ export class Prospect {
   ) {
     const here = cell(c.position);
     if (
-      (!e.alarm && !this.relayEntry && !(e.depart && this.branch)) ||
+      (!e.alarm &&
+        !this.relayEntry &&
+        !(e.depart && (this.branch || this.resumedFace))) ||
       !this.wallStop ||
       !this.home ||
       this.dimension !== c.dimension ||
@@ -1169,7 +1214,8 @@ export class Prospect {
       this.next = 0;
     }
     this.relayEntry = arrived ? a.relayEntry : undefined;
-    if (this.relayEntry) {
+    this.resumedFace = arrived && !!a.resumeFace;
+    if (this.relayEntry || this.resumedFace) {
       // This is a new underground work site within the same expedition.
       this.homebound = false;
       this.faceStops = 0;
