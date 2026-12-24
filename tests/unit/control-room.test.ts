@@ -5482,7 +5482,7 @@ it.each(sampleCases)(
   },
 );
 
-it.each(["continue", "blocked", "late"] as const)(
+it.each(["continue", "blocked", "late", "expired", "no route"] as const)(
   "rechecks the timber leg when the shovel recipe competes with charcoal (%s)",
   async (condition) => {
     const { world, store, agent, blocks } = setup();
@@ -5518,10 +5518,13 @@ it.each(["continue", "blocked", "late"] as const)(
         baseChests: () => [target],
         trees: () => [trunk],
         safeApproach: (p) => !blocked || p.x < 20,
-        timberRoute: () => ({
-          target: trunk,
-          via: position.x === 0 ? via : { ...via, x: 26 },
-        }),
+        timberRoute: () =>
+          condition === "no route" && position.x > 0
+            ? undefined
+            : {
+                target: trunk,
+                via: position.x === 0 ? via : { ...via, x: 26 },
+              },
       },
       agent,
     );
@@ -5563,6 +5566,21 @@ it.each(["continue", "blocked", "late"] as const)(
     blocked = condition === "blocked";
 
     if (condition === "late") tick = 11300;
+    if (condition === "expired" || condition === "no route") {
+      if (condition === "expired") {
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockReturnValue(Date.now() + 121000);
+        onTestFinished(() => {
+          clock.mockRestore();
+        });
+      }
+      expect(next()?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: 0.5 },
+      });
+      return;
+    }
     expect(next()?.op).toMatchObject({
       kind: "move_to",
       position: { x: 26.5 },
