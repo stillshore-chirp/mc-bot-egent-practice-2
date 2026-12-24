@@ -2692,58 +2692,63 @@ it("uses short safe legs to return to known crops when rest cannot restore healt
   });
 });
 
-it("resumes stalled iron work after recovering a packed kit during a torch order", () => {
-  const { store, world, agent, state } = setup();
-  const observed = {
-    ...view,
-    perception: { ...view.perception, blocks: [], entities: [] },
-    self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
-  } as unknown as PlayerBodyObservation;
-  const s = state();
-  s.landmarks = { home: origin };
-  s.experience = initialExperience("overworld", Date.now());
-  s.experience.alarm = "鉄の工程が15分停滞";
-  prepare(s, { ...world.context(), stock: {} }, Date.now());
-  expect(remaining(s)).toBe(128);
-  store.writeRoom(s);
-  const stock = {
-    bread: 10,
-    stone_pickaxe: 1,
-    iron_sword: 1,
-    stone_axe: 1,
-    stick: 4,
-    torch: 63,
-    charcoal: 2,
-    oak_planks: 2,
-  };
-  const survey = new Survey(
-    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
-    "test",
-  );
-  const w = {
-    ...world,
-    context: () => ({
-      ...world.context(),
-      position: { ...origin, x: 17 },
-      stock,
-    }),
-    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
-    safeApproach: () => true,
-    recipe: survey.recipe.bind(survey),
-  };
-  const next = () =>
-    new ControlRoom(store, w, agent).provision(observed, () => false);
-  for (const charcoal of [2, 0]) {
-    stock.charcoal = charcoal;
-    const leg = next();
-    expect(leg?.op?.kind).toBe("move_to");
-    expect(leg?.trace?.route).toContain("防具の材料を探索");
-  }
-  stock.charcoal = 2;
-  expect(remaining(state())).toBe(128);
-  stock.torch = 3;
-  expect(next()?.op).toMatchObject({ kind: "craft", item: "torch" });
-});
+it.each([0, 2, 3])(
+  "resumes iron work with a packed kit and %i ingots during a torch order",
+  (ingots) => {
+    const { store, world, agent, state } = setup();
+    const observed = {
+      ...view,
+      perception: { ...view.perception, blocks: [], entities: [] },
+      self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+    } as unknown as PlayerBodyObservation;
+    const s = state();
+    s.landmarks = { home: origin };
+    s.experience = initialExperience("overworld", Date.now());
+    if (ingots) s.experience.method = "装備の製作";
+    else s.experience.alarm = "鉄の工程が15分停滞";
+    prepare(s, { ...world.context(), stock: {} }, Date.now());
+    expect(remaining(s)).toBe(128);
+    store.writeRoom(s);
+    const stock = {
+      bread: 10,
+      iron_ingot: ingots,
+      stone_pickaxe: 1,
+      iron_sword: 1,
+      stone_axe: 1,
+      stick: 4,
+      torch: 63,
+      charcoal: 2,
+      oak_planks: 2,
+    };
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const w = {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position: { ...origin, x: 17 },
+        stock,
+      }),
+      block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+      safeApproach: () => true,
+      recipe: survey.recipe.bind(survey),
+    };
+    const next = () =>
+      new ControlRoom(store, w, agent).provision(observed, () => false);
+    for (const charcoal of [2, 0]) {
+      stock.charcoal = charcoal;
+      const leg = next();
+      expect(leg?.op?.kind).toBe("move_to");
+      expect(leg?.trace?.route).toContain("防具の材料を探索");
+    }
+    stock.charcoal = 2;
+    expect(remaining(state())).toBe(128);
+    stock.torch = 3;
+    expect(next()?.op).toMatchObject({ kind: "craft", item: "torch" });
+  },
+);
 
 it("searches beyond completed work for armour before making a spare wooden shovel", () => {
   const { store, world, agent, state } = setup();
