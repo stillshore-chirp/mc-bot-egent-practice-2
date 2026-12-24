@@ -6094,6 +6094,23 @@ it("continues gathering at an established iron mine after the last equipment upg
   expect(
     new ControlRoom(store, w, agent).provision(equipped, () => false),
   ).toMatchObject({ survey: end });
+  const choose = () => {
+    store.writeRoom(state);
+    return new ControlRoom(store, w, agent).provision(equipped, () => false);
+  };
+  stock.torch = 27;
+  stock.coal = 3;
+  expect(choose()).toMatchObject({
+    input: { ore: "raw_iron", fuel: "coal", count: 8, units: 1 },
+  });
+  stock.iron_ingot = 8;
+  expect(choose()).toMatchObject({ survey: end });
+  delete stock.iron_ingot;
+  stock.raw_iron = 23;
+  expect(choose()).toMatchObject({ survey: end });
+  stock.raw_iron = 32;
+  stock.torch = 16;
+  stock.coal = 1;
   if (!state.relay) throw Error();
   state.landmarks = {
     home: state.relay.chest,
@@ -6635,3 +6652,53 @@ it.each([
     expect(exp?.sites[0]?.retry).toBeGreaterThan(0);
   },
 );
+
+it("reserves workshop fuel beside the bed after topping up the travel kit", () => {
+  const { state, store, w, stock, agent, v } = relayWorkshop();
+  state.landmarks = { home: { ...origin, y: 78 } };
+  if (!state.experience) throw Error();
+  state.experience.galleries = [
+    { y: 25, alongX: true, line: 1, low: 4, high: 7 },
+  ];
+  state.expedition = {
+    started: 1,
+    initial: 23,
+    made: 0,
+    withdrawn: 0,
+    used: 0,
+    uncertain: 0,
+    deposited: 0,
+    returned: 0,
+    frequent: true,
+  };
+  Object.assign(stock, {
+    iron_chestplate: 1,
+    iron_boots: 1,
+    iron_leggings: 1,
+    iron_helmet: 1,
+    coal: 4,
+    raw_iron: 32,
+    stick: 8,
+    torch: 23,
+  });
+  const near = {
+    ...w,
+    baseChests: () => [],
+    context: () => ({
+      ...w.context(),
+      position: { ...origin, y: origin.y + 1, x: 3 },
+    }),
+    recipe: (name: string) =>
+      name === "torch"
+        ? { input: { stick: 1, coal: 1 }, count: 4, missing: 0, table: false }
+        : undefined,
+  };
+  const next = () => {
+    store.writeRoom(state);
+    return new ControlRoom(store, near, agent).provision(v, () => false);
+  };
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "torch" });
+  stock.torch = 27;
+  stock.coal = 3;
+  expect(next()?.phase).toBe("前線の炉へ原料を運ぶ");
+});

@@ -1660,7 +1660,21 @@ export class Provisioner {
         if (eligible(action)) return choose(action, "露出鉱物", phase);
       }
     }
-    const batchWork = planning && needsBatch > 0 && !tight;
+    const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
+    const carried = rawTypes.find((n) => (free[n] ?? 0) >= processingMinimum);
+    // A bed or chest stop beside the workshop can trigger the long torch
+    // order. Keep fuel for one local batch once the travel kit is covered.
+    const coalUnits = (free.coal ?? 0) + (free.charcoal ?? 0);
+    const workshopBatch =
+      !!front?.furnace &&
+      !!carried &&
+      range(c.position, front.work) <= 8 &&
+      w.block(front.furnace) === "furnace" &&
+      !restricted(front.furnace) &&
+      (free.iron_ingot ?? 0) < 8 &&
+      coalUnits > 0 &&
+      (kit.light >= 24 || (kit.light >= 20 && coalUnits === 1));
+    const batchWork = planning && needsBatch > 0 && !tight && !workshopBatch;
     if (
       batchWork &&
       (large ||
@@ -2631,7 +2645,6 @@ export class Provisioner {
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
     const hungry = needs.some((n) => n.items === food);
-    const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     // Continue an active face even when a stack fills. A quantity makes
     // processing possible, never mandatory.
     const onLevel =
@@ -2677,6 +2690,7 @@ export class Provisioner {
       missingArmour.reduce((sum, part) => sum + part.n, 0) -
       (free.iron_ingot ?? 0);
     const gathering =
+      !(workshopBatch && foundFurnace) &&
       (!atWork ||
         (remainingIron > 0 &&
           !(foundFurnace && armourShortfall > 0) &&
@@ -2695,7 +2709,6 @@ export class Provisioner {
           free[i.name] &&
           (i.durability ?? 0) > 0,
       );
-    const carried = rawTypes.find((n) => (free[n] ?? 0) >= processingMinimum);
     const raw = gathering ? undefined : carried;
     if (!raw && rawTypes.some((n) => free[n]))
       checks.add("鉄装備", "原石を携行して採集を継続");
@@ -2707,7 +2720,7 @@ export class Provisioner {
 
     const fieldTrip =
       liveStation &&
-      (underground || atWork) &&
+      (underground || !!atWork || workshopBatch) &&
       !s.replant &&
       !s.smelting &&
       c.food >= 10 &&
