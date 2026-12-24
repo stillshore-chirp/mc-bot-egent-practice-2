@@ -1868,3 +1868,47 @@ describe("CompanionRuntime", () => {
     expect(body.executed).toHaveLength(1);
   });
 });
+
+it.each([true, false])(
+  "leaves lava on the first anonymous hit even if physics contact lags (%s)",
+  async (inLava) => {
+    const { store } = freshStore();
+    let hot = false;
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({
+        cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
+          y < 64 || y > 65 || z !== 0 || x < 0 || x > 4
+            ? "stone"
+            : hot && x === 0 && y === 64
+              ? "lava"
+              : "air",
+        targets: () => [],
+      }),
+    });
+    const runtime = createRuntime(
+      store,
+      body,
+      new FakeAgent([emptyDecision()]),
+    );
+    await runtime.start();
+    try {
+      await eventually(() => runtime.status().nextWakeAt !== null);
+      hot = true;
+      const v = makeObservation({ health: 18 });
+      body.observation = { ...v, self: { ...v.self, inLava } };
+      body.emit({
+        type: "bot_damaged",
+        at: new Date().toISOString(),
+        source: null,
+        confidence: "unknown",
+      });
+      await eventually(() => body.executed.length > 0);
+      expect(body.executed[0]).toMatchObject({
+        kind: "move_to",
+        position: { x: 4.5, y: 64, z: 0.5 },
+      });
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);

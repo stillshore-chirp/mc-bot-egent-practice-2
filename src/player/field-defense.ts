@@ -1130,3 +1130,77 @@ function armedHand(v: View) {
     /_(sword|axe)$/.test(v.self.equipment.hand?.name ?? "")
   );
 }
+
+// A wall opening can flood a two-high tunnel between dig and damage
+// packets. Steer directly to a dry floor without waiting for pathfinding
+// to plan a route from a cell it normally excludes.
+export function lavaExit(
+  v: View,
+  map: Worksite,
+  allowed: (p: { x: number; y: number; z: number }) => boolean,
+  avoid: readonly { x: number; z: number }[],
+) {
+  const { x, y, z } = v.self.position;
+  const from = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) };
+  if (
+    !v.self.inLava &&
+    map.cell(from) !== "lava" &&
+    map.cell({ ...from, y: from.y + 1 }) !== "lava"
+  )
+    return;
+  const passable = (p: typeof from, hot: boolean) => {
+    const head = { ...p, y: p.y + 1 };
+    const floor = map.cell({ ...p, y: p.y - 1 });
+    const feet = map.cell(p);
+    return (
+      allowed(p) &&
+      allowed(head) &&
+      clear(map.cell(head)) &&
+      (clear(feet) || (hot && feet === "lava")) &&
+      floor !== "magma_block" &&
+      usableFloor.test(floor ?? "")
+    );
+  };
+  let best = -Infinity;
+  let choice:
+    | {
+        op: Extract<PlayerOperation, { kind: "move_to" }>;
+        guard: () => boolean;
+      }
+    | undefined;
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const cells: (typeof from)[] = [];
+    let hot = 0;
+    for (let i = 1; i <= 5; i++) {
+      const p = { x: from.x + i * dx, y: from.y, z: from.z + i * dz };
+      // Cross only an already flooded stretch. Never enter a new pool.
+      if (!passable(p, hot === cells.length)) break;
+      cells.push(p);
+      if (map.cell(p) === "lava") {
+        hot++;
+        continue;
+      }
+      const position = { x: p.x + 0.5, y: p.y, z: p.z + 0.5 };
+      const score =
+        i -
+        6 * hot -
+        (avoid.some((q) => Math.hypot(q.x - position.x, q.z - position.z) < 1.5)
+          ? 10
+          : 0);
+      if (score <= best) continue;
+      const route = cells.slice(),
+        flooded = hot;
+      best = score;
+      choice = {
+        op: { kind: "move_to", position, range: 0.5 },
+        guard: () => route.every((q, j) => passable(q, j < flooded)),
+      };
+    }
+  }
+  return choice;
+}

@@ -842,6 +842,74 @@ async function recoveryTrial(
 // Reproduce the competing directions of travel. The two stationary threats
 // are visible throughout the first move. They must not drag the second move
 // east as well when a safe southern exit gets closer to home.
+// A two-high sealed lane in the disposable Paper world. Read the live
+// position and server result before removing the fixture.
+async function lavaTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    await r.command("fill 9 87 -17 17 90 -15 stone");
+    await r.command("fill 10 88 -16 16 89 -16 air");
+    await r.command("tp " + bot + " 10.5 88 -15.5");
+    await delay(550);
+    const before = client.survey.context();
+    if (before.health < 14 || Math.floor(before.position.y) !== 88)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await r.command("setblock 10 88 -16 lava");
+    await runtime.start();
+    for (let i = 0; i < 32; i++) {
+      await delay(100);
+      const c = client.survey.context();
+      if (c.health <= 8) break;
+      const moved = store
+        .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 20 })
+        .records.some(
+          (a) =>
+            a.operation.kind === "move_to" &&
+            a.status === "successful" &&
+            a.purpose === "坑道の溶岩から離脱" &&
+            (a.bodyEvidence.after.position?.x ?? 0) > 13,
+        );
+      if (
+        process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+        (moved || i % 5 === 0)
+      )
+        process.stdout.write(
+          "lava status " +
+            [i, c.position.x.toFixed(1), c.health, moved].join(" ") +
+            "\n",
+        );
+      if (!moved || c.position.x < 13 || Math.floor(c.position.y) !== 88)
+        continue;
+      await r.command("scoreboard players set #dry fixture 0");
+      await r.command(
+        "execute as " +
+          bot +
+          " at @s if block ~ ~ ~ air if block ~ ~-1 ~ stone run scoreboard players set #dry fixture 1",
+      );
+      if ((await readScore(r, "#dry", "fixture")) === 1) return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await r.command("fill 10 88 -16 16 88 -16 water");
+    await runtime.shutdown();
+    store.close();
+    await delay(450);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 9 87 -17 17 90 -15 air");
+    await delay(550);
+  }
+}
+
 async function chaseTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -3488,7 +3556,9 @@ export async function verifyOrdeal(
       stored: await storageTrial(client, body, r, bot, owner, create),
     }),
     escape: async () => ({
-      escapeTurn: await chaseTrial(client, body, r, bot, owner, create),
+      escapeTurn:
+        (await chaseTrial(client, body, r, bot, owner, create)) &&
+        (await lavaTrial(client, body, r, bot, owner, create)),
     }),
   };
   const selected = process.env.COMPANION_ORDEAL_SCENE;
