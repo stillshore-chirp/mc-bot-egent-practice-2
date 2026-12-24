@@ -1,3 +1,4 @@
+import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState } from "./model.js";
@@ -58,6 +59,44 @@ export function submergedLoss(
       w.block({ ...site, y: site.y - 1 }) === "water"
     );
   });
+}
+
+// Filter once for autonomous work, including repair materials and furnace
+// readiness. Other callers still see the original observations.
+export function recoveryView(
+  s: RoomState,
+  w: World,
+  c: Context,
+  v: View,
+  checks: DecisionChecks,
+): View {
+  const drops = v.perception.nearbyDroppedItems;
+  if (
+    !drops?.entities.length ||
+    !s.losses.some(
+      (l) => l.dimension === c.dimension && Date.now() - l.at < 300000,
+    )
+  )
+    return v;
+  const entities = drops.entities.filter((d) => {
+    if (
+      !d.droppedItem ||
+      d.position.dimension !== c.dimension ||
+      !submergedLoss(s, w, d.position, c.dimension, c.position)
+    )
+      return true;
+    checks.add("回収", "死亡地点の水没品を見送り");
+    return false;
+  });
+  return entities.length === drops.entities.length
+    ? v
+    : {
+        ...v,
+        perception: {
+          ...v.perception,
+          nearbyDroppedItems: { ...drops, entities },
+        },
+      };
 }
 
 // Drops near a death are candidates, not proof of ownership. Compare replacement
@@ -121,7 +160,6 @@ export function recovery(
     if (
       !item ||
       p.dimension !== c.dimension ||
-      submergedLoss(s, w, p, c.dimension, c.position) ||
       !Number.isFinite(e.distance) ||
       e.distance > 64
     )
