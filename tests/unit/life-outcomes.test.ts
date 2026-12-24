@@ -1651,3 +1651,100 @@ it("continues the latest failed return after a restart away from the last landin
   expect(back(false)).toMatchObject({ returning: true, survey: home });
   expect(back(true)).toBeUndefined();
 });
+
+it("moves from a spent gallery stop to a visible side wall and rechecks the face before cutting", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const low = { x: 17, y: 54, z: 0 };
+  const stop = { ...low, x: 29 };
+  const face = { ...stop, x: 31, y: 55, z: 1 };
+  const e = initial("overworld", 1);
+  e.alarm = "無収穫の調査が継続";
+  let visible = true;
+  const same = (a: typeof home, b: typeof home) =>
+    address("test", a) === address("test", b);
+  const w = {
+    safeApproach: () => true,
+    visibleFloor: (p: typeof home) =>
+      visible && same({ ...p, y: p.y - 1 }, face),
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const floor = 69 - Math.min(16, Math.max(0, p.x - 1));
+      if (p.y <= floor || p.z !== 0) return "stone";
+      return p.y === floor + 1 && [17, 29].includes(p.x) ? "torch" : "air";
+    },
+  } as unknown as World;
+  const trip = new Prospect();
+  const at = (position: typeof home) =>
+    ({
+      position,
+      dimension: "overworld",
+      tick: 100,
+      food: 20,
+      health: 20,
+    }) as Context;
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    ...home,
+    x: -10 - i,
+  }));
+  const plan = (p: typeof home) =>
+    trip.plan(w, at(p), home, () => false, recent, undefined, true, e);
+  const approach = plan(home);
+  if (!approach) throw Error("no approach");
+  expect(approach.survey).toEqual(low);
+  trip.recordResult(approach, true, recent);
+  const gallery = plan(low);
+  if (!gallery?.gallery) throw Error("no gallery");
+  expect(gallery.survey).toEqual(stop);
+  trip.recordResult(gallery, true, recent);
+  const next = (p: typeof home, protectedFace = false) =>
+    trip.branchStep(w, at(p), (q) => protectedFace && same(q, face), e);
+  expect(next(stop, true)).toBeUndefined();
+  visible = false;
+  expect(next(stop)).toBeUndefined();
+  visible = true;
+  const step = next(stop);
+  expect(step).toMatchObject({ kind: "inspect", steps: 2, p: { x: 31, z: 0 } });
+  if (step?.kind !== "inspect") throw Error("no wall");
+  trip.recordResult(
+    {
+      ...approach,
+      survey: step.p,
+      stairSteps: step.steps,
+      inspectFace: true,
+      alternativeLanding: true,
+    },
+    true,
+    recent,
+  );
+  visible = false;
+  expect(next(step.p)).toBeUndefined();
+  visible = true;
+  expect(next(step.p)).toMatchObject({ kind: "dig", p: face });
+  expect(next(step.p, true)).toBeUndefined();
+  // The old straight tunnel may still be walkable, although it led to
+  // no iron. A visible side cut must win before committing to that walk.
+  e.passage = {
+    origin: step.p,
+    dx: 1,
+    dz: 0,
+    walked: true,
+    walkedTo: 6,
+    at: Date.now(),
+  };
+  const reroute = (covered: boolean) =>
+    trip.branchStep(
+      {
+        ...w,
+        visibleFloor: (p) =>
+          (p.x === 32 && p.z === 0) ||
+          (!covered && same({ ...p, y: p.y - 1 }, face)),
+      },
+      at(step.p),
+      () => false,
+      e,
+    );
+  expect(reroute(false)).toMatchObject({ kind: "dig", p: face });
+  expect(reroute(true)).toMatchObject({ kind: "walk", p: { x: 32, z: 0 } });
+  expect(plan(step.p)?.returning).toBe(true);
+  expect(e.probes).toBe(0);
+});
