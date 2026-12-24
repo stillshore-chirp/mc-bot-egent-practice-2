@@ -81,7 +81,16 @@ export class WaterRecovery {
       isInLava?: boolean;
     };
     const wet = entity.isInWater === true;
-    const emergency = oxygen !== null && Number.isFinite(oxygen) && oxygen <= 5;
+    // A flooded shaft can take several seconds to ascend. Start while
+    // there is still air for the climb, without interrupting surface hops.
+    const emergency =
+      wet &&
+      oxygen !== null &&
+      Number.isFinite(oxygen) &&
+      (oxygen <= 5 ||
+        (oxygen <= 14 &&
+          bot.blockAt(entity.position.floored().offset(0, 2, 0), false)
+            ?.name === "water"));
     if (!this.active && (!wet || !emergency)) {
       // Hold buoyancy between surface hops. Do not take over a path or
       // steer toward a bank without the provisioner's route checks.

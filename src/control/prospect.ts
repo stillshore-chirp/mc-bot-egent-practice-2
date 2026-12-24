@@ -1,5 +1,7 @@
 import {
   cell,
+  lateralSample,
+  galleryFloor,
   crosscut,
   overlap,
   retrace,
@@ -80,6 +82,65 @@ export function ironLandings(
         distance(c.position, a) - distance(c.position, b),
     );
 }
+// A flooded heading or a pickup off the axis does not exhaust the level.
+// Only route to connected dry footing; the next decision observes the face again.
+export function nearbyWorkface(
+  w: World,
+  c: Context,
+  e: Experience,
+  reject: (p: Point) => boolean,
+  now: number,
+) {
+  if (c.dimension !== e.dimension) return;
+  const here = cell(c.position);
+  const options: { p: Point; score: number }[] = [];
+  const dry = (p: Point) => /^(air|cave_air|torch)$/u.test(w.block(p) ?? "");
+  surfaceRoutes(
+    w,
+    here,
+    reject,
+    12,
+    (p) => {
+      if (
+        Math.abs(p.y - here.y) > 2 ||
+        !dry(p) ||
+        !dry({ ...p, y: p.y + 1 }) ||
+        e.sites.some(
+          (s) =>
+            s.key === address("gallery", p) &&
+            (s.retry > now || now - s.at < 120000),
+        )
+      )
+        return;
+      for (const [dx, dz] of [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1],
+      ] as const) {
+        const face = { x: p.x + dx, y: p.y + 1, z: p.z + dz };
+        if (
+          reject(face) ||
+          reject({ ...face, y: p.y }) ||
+          !/^(stone|andesite|granite|diorite|tuff|deepslate)$/u.test(
+            w.block(face) ?? "",
+          ) ||
+          !w.visibleFloor?.({ ...face, y: face.y + 1 }) ||
+          e.sites.some((s) => s.key === address("probe", face) && s.retry > now)
+        )
+          continue;
+        const cost = overlap(e, p, { origin: p, dx, dz });
+        options.push({
+          p,
+          score: cost * 10 + distance(here, p) + Math.abs(16 - p.y) * 2,
+        });
+      }
+    },
+    galleryFloor,
+  )();
+  return options.sort((a, b) => a.score - b.score)[0]?.p;
+}
+
 export class Prospect {
   private home: Point | undefined;
   private dimension = "";
@@ -702,6 +763,20 @@ export class Prospect {
   private galleryStop = false;
   private relayEntry: Point | undefined;
   private resumedFace = false;
+  resumeLevel(c: Context, home: Point) {
+    this.dimension = c.dimension;
+    this.home = home;
+    this.recordResult(
+      {
+        phase: "採鉄高度で作業位置を再確認",
+        survey: cell(c.position),
+        gallery: true,
+        resumeFace: true,
+        returning: false,
+      },
+      true,
+    );
+  }
   resumeWorkshop(c: Context, home: Point, entry: Point) {
     this.dimension = c.dimension;
     this.home = home;
@@ -815,6 +890,14 @@ export class Prospect {
             checks?.add("掘進", "既設坑道に沿う重複を避けて転進");
             return other;
           }
+        }
+        if (
+          straight.kind === "dig" &&
+          straight.p.y === here.y + 1 &&
+          !straight.rock.endsWith("_ore")
+        ) {
+          const sample = lateralSample(w, c, this.branch, e, reject);
+          if (sample) return sample;
         }
         return straight;
       }

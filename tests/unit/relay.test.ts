@@ -402,6 +402,22 @@ it("plans a replacement with no pick and verifies the actual sticks before craft
     take: { item: "stick", count: 2 },
   });
   const after = { ...free, stick: 2 };
+  const stop = (stone_pickaxe: number, torch: number) =>
+    relayStep(w, c, site, { ...after, torch, stone_pickaxe }, undefined, {})
+      ?.op;
+  expect(stop(1, 9)).toMatchObject({ kind: "craft", item: "stone_pickaxe" });
+  expect(stop(2, 9) ?? {}).not.toMatchObject({ item: "stone_pickaxe" });
+  expect(stop(1, 7) ?? {}).not.toMatchObject({ item: "stone_pickaxe" });
+  expect(
+    relayStep(
+      w,
+      c,
+      site,
+      { ...after, torch: 16, wooden_pickaxe: 1 },
+      undefined,
+      {},
+    )?.op,
+  ).toMatchObject({ kind: "craft", item: "stone_pickaxe" });
   expect(relayStep(w, c, site, after, undefined, {})?.op).toMatchObject({
     kind: "craft",
     item: "stone_pickaxe",
@@ -550,6 +566,13 @@ it("keeps the surface landmark separate and builds a furnace beside a live works
   e.descended = true;
   c.stock.raw_iron = 2;
   expect(miningShelter(s, c)).toBe(site);
+  const prior = s.landmarks;
+  s.landmarks = { home: site.chest, bed: site.entry, respawn: site.entry };
+  site.visits = 1;
+  expect(
+    relayLanding(s, w, { ...c, position: site.work }, site, () => false),
+  ).toEqual(site.work);
+  s.landmarks = prior;
   const trip = new Prospect();
   trip.recordResult(
     {
@@ -696,4 +719,50 @@ it("skips known full and partial stacks without using reserved items", () => {
     count: 3,
   });
   expect(stowCargo(site, free, { ...free, granite: 4 }, space)).toBeUndefined();
+});
+
+it("turns carried logs into replacement handles before leaving the workshop", () => {
+  const { w, c, site } = tunnel();
+  site.placed.push("chest", "crafting_table");
+  const world: World = {
+    ...w,
+    recipe: (item, stock) => {
+      const input: Record<string, number> =
+        item === "stick"
+          ? { birch_planks: 2 }
+          : item === "birch_planks"
+            ? { birch_log: 1 }
+            : { stick: 2, cobblestone: 3 };
+      return {
+        input,
+        count: item === "stone_pickaxe" ? 1 : 4,
+        table: item === "stone_pickaxe",
+        missing: Object.entries(input).reduce(
+          (n, [k, v]) => n + Math.max(0, v - (stock[k] ?? 0)),
+          0,
+        ),
+      };
+    },
+  };
+  const free = { torch: 28, cobblestone: 64, stone_pickaxe: 1 };
+  const next = (stock: Record<string, number>) =>
+    relayStep(world, c, site, { ...free, ...stock }, undefined, {})?.op;
+  expect(canResupplyPick(world, site, { ...free, birch_log: 1 })).toBe(true);
+  expect(canResupplyPick(world, site, free)).toBe(false);
+  expect(next({ torch: 9, stick: 1, birch_planks: 4 })).toMatchObject({
+    kind: "craft",
+    item: "stick",
+  });
+  expect(next({ birch_log: 1 })).toMatchObject({
+    kind: "craft",
+    item: "birch_planks",
+  });
+  expect(next({ birch_planks: 4 })).toMatchObject({
+    kind: "craft",
+    item: "stick",
+  });
+  expect(next({ stick: 4 })).toMatchObject({
+    kind: "craft",
+    item: "stone_pickaxe",
+  });
 });

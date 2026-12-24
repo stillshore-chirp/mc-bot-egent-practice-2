@@ -5760,6 +5760,27 @@ describe("water recovery inputs", () => {
     expect(bot.listenerCount("physicsTick")).toBe(0);
   });
 
+  it("starts the climb early below a flooded mine shaft", async () => {
+    const { body, controls, cell, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    cell(0, 65, "water");
+    cell(0, 66, "water");
+    tick(15);
+    expect(controls.size).toBe(0);
+    tick(14);
+    expect(controls.get("jump")).toBe(true);
+    expect(
+      (
+        await body.execute({
+          kind: "control",
+          controls: { forward: true },
+          ticks: 1,
+        })
+      ).status,
+    ).toBe("interrupted");
+    await body.stop();
+  });
+
   it("floats on deep open water between legs without steering toward an unchecked bank", async () => {
     const { body, tick, controls, cell } = swimming();
     body.setWaterRecoveryEnabled(true);

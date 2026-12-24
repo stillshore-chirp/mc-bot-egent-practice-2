@@ -159,3 +159,17 @@ it("cuts headroom and a two-block bank before climbing out of a flooded gallery"
   }
   expect(next()?.kind).toBe("move_to");
 });
+
+it("works lower ore from an open ledge without undercutting the route", () => {
+  const { s, c, w, patches } = shaft();
+  c.position = { x: 6.5, y: 0, z: 0.5 };
+  const ore = { x: 5, y: -2, z: 2 };
+  const side = { ...ore, z: 1 };
+  expect(supportsPlayer(w, c, s, ore)).toBe(true);
+  patches.set(key(side), "air");
+  patches.set(key({ ...side, y: -1 }), "cave_air");
+  expect(supportsPlayer(w, c, s, ore)).toBe(false);
+  expect(supportsPlayer(w, c, s, { ...ore, z: 0 })).toBe(true);
+  patches.set(key({ ...side, y: -3 }), "water");
+  expect(supportsPlayer(w, c, s, ore)).toBe(true);
+});

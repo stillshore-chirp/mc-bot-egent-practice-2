@@ -50,6 +50,18 @@ export function candidate(s: RoomState, c: Context): Site | undefined {
   };
 }
 
+// Respawning at the mine changes both bed and spawn height. The
+// workshop is still the same visited site, with the same equipment.
+function settled(s: RoomState, w: World, r: Site) {
+  return !!(
+    r.visits &&
+    r.furnace &&
+    s.landmarks?.home &&
+    here(s.landmarks.home, r.chest) &&
+    sides.every((k) => r.placed.includes(k) && (w.block(r[k]) ?? k) === k) &&
+    (w.block(r.furnace) ?? "furnace") === "furnace"
+  );
+}
 // Only two one-cell recesses on opposite sides of a witnessed corridor.
 // The working tile and every tile back to the stairs must remain open.
 export function inspectRelay(
@@ -72,7 +84,7 @@ export function inspectRelay(
     c.dimension !== r.dimension ||
     (fromEntry !== "approach" &&
       !here(cell(c.position), fromEntry ? r.entry : r.work)) ||
-    home.y - r.work.y < 8
+    (home.y - r.work.y < 8 && !settled(s, w, r))
   )
     return stop("次元・作業位置の不一致");
   if (!exit(r.entry)) report?.("上り経路は未確定");
@@ -211,11 +223,52 @@ export function reserve(item: string, free: Stock) {
   if (item === "charcoal" || item === "coal") return 2;
   return free[item] ?? 0;
 }
+// Simulate only the two personal-grid steps. Re-evaluate actual stock
+// after each craft, including any job reservations.
+export function prepareHandles(w: World, free: Stock) {
+  const stock = { ...free };
+  let first: string | undefined;
+  for (const item of [
+    "stick",
+    ...Object.keys(free)
+      .filter((k) => k.endsWith("_log") && free[k])
+      .map((k) => k.replace(/_log$/u, "_planks")),
+    "stick",
+  ]) {
+    if (first && item !== "stick") continue;
+    const r = w.recipe(item, stock);
+    if (
+      !r ||
+      r.missing ||
+      r.table ||
+      !Object.keys(r.input).length ||
+      Object.entries(r.input).some(([k, n]) => (stock[k] ?? 0) < n)
+    )
+      continue;
+    for (const [k, n] of Object.entries(r.input))
+      stock[k] = (stock[k] ?? 0) - n;
+    stock[item] = (stock[item] ?? 0) + r.count;
+    first ??= item;
+    if (item === "stick") return { first, stock };
+  }
+}
+export function spareMaterials(w: World, free: Stock) {
+  return (
+    (free.cobblestone ?? 0) >= 3 &&
+    ((free.stick ?? 0) >= 2 || !!prepareHandles(w, free))
+  );
+}
 // Cached amounts can justify a trip, not a withdrawal or a craft.
 export function canResupplyPick(w: World, site: Site, free: Stock) {
   const stock = { ...free };
   for (const [item, count] of Object.entries(site.cache?.stock ?? {}))
     stock[item] = (stock[item] ?? 0) + count;
+  if ((stock.stick ?? 0) < 2) {
+    const prep = prepareHandles(w, free);
+    if (prep)
+      stock.stick =
+        (stock.stick ?? 0) + (prep.stock.stick ?? 0) - (free.stick ?? 0);
+  }
   const recipe = w.recipe("stone_pickaxe", stock);
   return (
     !!recipe &&
@@ -324,10 +377,15 @@ export function relayStep(
     (free.iron_pickaxe ?? 0) +
     (free.diamond_pickaxe ?? 0) +
     (free.netherite_pickaxe ?? 0);
+  // A torch top-up can require coal from the very tunnel that
+  // cannot be worked until the first usable pick is ready.
+  const needPick = usablePicks + metal < 2 && (free.stone_pickaxe ?? 0) < 3;
+  const ready =
+    usablePicks + metal === 0 || (needPick && spareMaterials(w, free));
   const wanted =
-    kit.light < 20
+    kit.light < 20 && !(kit.light >= 8 && needPick && ready)
       ? "torch"
-      : usablePicks + metal < 2 && (free.stone_pickaxe ?? 0) < 3
+      : needPick
         ? "stone_pickaxe"
         : undefined;
   if (wanted) {
@@ -342,6 +400,19 @@ export function relayStep(
           phase: "地下作業場で製作・" + wanted,
           op: { kind: "craft", item: wanted, count: recipe.count },
         };
+      if (
+        missing?.[0] === "stick" &&
+        (stock.stick ?? 0) < missing[1] - (free.stick ?? 0) &&
+        (wanted === "torch" || (free.cobblestone ?? 0) >= 3)
+      ) {
+        const prep = prepareHandles(w, free);
+        if (prep)
+          return {
+            relay: r,
+            phase: "地下作業場で棒の材料を準備",
+            op: { kind: "craft", item: prep.first, count: 1 },
+          };
+      }
       if (missing && stock[missing[0]])
         return {
           ...trip,
@@ -421,7 +492,7 @@ export function visitNeeded(
 
 // A remembered workshop is a destination, never a replacement for home.
 // Verify the actual work floor and both fixtures before moving or resuming.
-export function miningShelter(s: RoomState, c: Context) {
+export function miningShelter(s: RoomState, c: Context, atFront = false) {
   const r = s.relay,
     e = s.experience,
     home = surfaceBase(s);
@@ -433,7 +504,7 @@ export function miningShelter(s: RoomState, c: Context) {
     (!e.alarm && !r.furnace) ||
     r.dimension !== c.dimension ||
     e.dimension !== c.dimension ||
-    home.y - c.position.y < 8 ||
+    (!atFront && home.y - c.position.y < 8) ||
     !sides.every((k) => r.placed.includes(k)) ||
     s.smelting ||
     s.replant ||
@@ -457,7 +528,11 @@ export function relayLanding(
   reject: (p: Point) => boolean,
 ) {
   if (
-    miningShelter(s, c) !== site ||
+    miningShelter(
+      s,
+      c,
+      here(cell(c.position), site.work) && settled(s, w, site),
+    ) !== site ||
     !inspectRelay(s, w, c, site, () => true, reject, undefined, "approach")
   )
     return;
@@ -582,7 +657,7 @@ export function residence(s: RoomState, w: World, c: Context) {
     !site ||
     !base ||
     site.dimension !== c.dimension ||
-    base.y - site.work.y < 8 ||
+    (base.y - site.work.y < 8 && !settled(s, w, site)) ||
     !sides.every(
       (k) => site.placed.includes(k) && (w.block(site[k]) ?? k) === k,
     )

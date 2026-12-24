@@ -694,3 +694,81 @@ export function refillTarget(
   )
     return { to: back, step: "join" as const };
 }
+
+// A pickup can move us off the last confirmed step. Resume there even
+// when that position would be too recent for a new exploration target.
+export function nearbyTip(
+  w: World,
+  c: Context,
+  e: Experience,
+  reject: (p: Point) => boolean,
+) {
+  const b = e.passage;
+  if (!b || c.dimension !== e.dimension) return;
+  const n = confirmedLength(e, b);
+  if (!n) return;
+  const p = shift(b.origin, b.dx * n, 0, b.dz * n),
+    here = cell(c.position);
+  if (
+    same(p, here) ||
+    Math.abs(here.y - p.y) > 1 ||
+    Math.hypot(here.x - p.x, here.z - p.z) > 4
+  )
+    return;
+  const head = shift(p, 0, 1, 0),
+    floor = shift(p, 0, -1, 0);
+  if (
+    [p, head, floor].some(reject) ||
+    !galleryFloor(w.block(floor) ?? "") ||
+    !air.test(w.block(head) ?? "") ||
+    !/^(air|cave_air|torch)$/u.test(w.block(p) ?? "") ||
+    !w.visibleFloor?.(p, true)
+  )
+    return;
+  return p;
+}
+
+// Expose four sides per cut without walking into the sampling holes.
+// Stop at the first solid cell and require a fresh ray on every cut.
+export function lateralSample(
+  w: World,
+  c: Context,
+  b: Branch,
+  e: Experience,
+  reject: (p: Point) => boolean,
+) {
+  const here = cell(c.position);
+  if (
+    c.dimension !== e.dimension ||
+    Math.abs(here.y - 16) > 4 ||
+    !atTip(e, b, here) ||
+    confirmedLength(e, b) < 3 ||
+    (b.dx ? here.x : here.z) % 3 !== 0
+  )
+    return;
+  for (const sign of [-1, 1]) {
+    for (let i = 1; i <= 4; i++) {
+      const p = shift(here, sign * i * b.dz, 1, sign * i * b.dx);
+      if (reject(p)) break;
+      const rock = w.block(p) ?? "";
+      if (air.test(rock)) continue;
+      if (
+        natural.test(rock) &&
+        !rock.endsWith("_ore") &&
+        w.visibleFloor?.(shift(p, 0, 1, 0)) &&
+        !startsStair(w, p) &&
+        !e.sites.some(
+          (s) => s.key === address("probe", p) && s.retry > Date.now(),
+        )
+      )
+        return {
+          kind: "dig" as const,
+          p,
+          rock,
+          branch: b,
+          lateral: true as const,
+        };
+      break;
+    }
+  }
+}

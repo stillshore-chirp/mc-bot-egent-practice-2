@@ -47,6 +47,20 @@ export const homeReserve: Readonly<Record<string, number>> = {
   lead: 0,
   ...stoneReserve,
 };
+// Leave a ranged kit and the bridge reserve in hand. Never discard drops.
+const mineReserve: Readonly<Record<string, number>> = {
+  ...homeReserve,
+  arrow: 64,
+  bow: 1,
+  trapped_chest: 0,
+  lapis_lazuli: 0,
+  redstone: 0,
+  dirt: 0,
+  wheat_seeds: 0,
+  amethyst_shard: 0,
+  calcite: 0,
+  moss_block: 0,
+};
 function family(item: string) {
   if (
     Object.hasOwn(stoneReserve, item) ||
@@ -78,7 +92,15 @@ function capacity(w: BodyWindowSnapshot, item: string) {
   return w.slots
     .slice(0, w.inventoryStart)
     .reduce(
-      (n, s) => n + (!s ? 64 : s.name === item ? Math.max(0, 64 - s.count) : 0),
+      (n, s) =>
+        n +
+        (!s
+          ? item === "bow"
+            ? 1
+            : 64
+          : s.name === item && item !== "bow"
+            ? Math.max(0, 64 - s.count)
+            : 0),
       0,
     );
 }
@@ -89,6 +111,7 @@ interface Stockroom {
 export interface Trip extends Step {
   storage: Stockroom;
   take?: Request;
+  mineStore?: Point;
 }
 function contents(w: BodyWindowSnapshot) {
   const stock: Stock = {};
@@ -286,7 +309,7 @@ export class Stores {
   private remember(p: Point, dimension: string, win: BodyWindowSnapshot) {
     const stock = contents(win);
     const space = Object.fromEntries(
-      [...new Set([...Object.keys(homeReserve), ...workshopCargo])].map(
+      [...new Set([...Object.keys(mineReserve), ...workshopCargo])].map(
         (name) => [name, capacity(win, name)],
       ),
     );
@@ -440,7 +463,9 @@ export class Stores {
   }
   unload(c: Context, surplus: Stock, mining = false, workshop?: Point) {
     // refresh orders logical containers by distance. Preserve it on ties.
-    for (const [item, reserve] of Object.entries(homeReserve)) {
+    for (const [item, reserve] of Object.entries(
+      workshop ? mineReserve : homeReserve,
+    )) {
       const surplusCount = (surplus[item] ?? 0) - reserve;
       if (surplusCount <= 0) continue;
       let best: { rank: number; storage: Stockroom; count: number } | undefined;
@@ -449,8 +474,15 @@ export class Stores {
         if (workshop && distance(workshop, storage.position) > 16) continue;
         const snapshot = this.snapshot(storage.position);
         if (!snapshot) continue;
-        const count = Math.min(64, surplusCount, snapshot.space[item] ?? 0);
-        if (count <= 0 || (workshop && !freesSlot(c.stock[item] ?? 0, count)))
+        const count = Math.min(
+          item === "bow" ? 1 : 64,
+          surplusCount,
+          snapshot.space[item] ?? 0,
+        );
+        if (
+          count <= 0 ||
+          (workshop && item !== "bow" && !freesSlot(c.stock[item] ?? 0, count))
+        )
           continue;
         const rank = affinity(snapshot.stock, item);
         if (!best || rank < best.rank) best = { rank, storage, count };
@@ -459,6 +491,7 @@ export class Stores {
       if (best)
         return {
           ...this.trip(c, best.storage),
+          ...(workshop ? { mineStore: workshop } : {}),
           phase:
             (Object.hasOwn(stoneReserve, item)
               ? "余剰石材を収納・"
@@ -543,15 +576,22 @@ export class Stores {
           s.relay?.dimension === after.dimension &&
           key(p) === key(s.relay.chest);
         const ctx = w.context();
+        const limits =
+          t.mineStore &&
+          s.relay?.dimension === ctx.dimension &&
+          key(s.relay.work) === key(t.mineStore) &&
+          distance(p, t.mineStore) <= 16
+            ? mineReserve
+            : homeReserve;
         const reserved = allocate(s, ctx, w).reduce(
           (sum, a) => sum + (a.reserved[item] ?? 0),
           0,
         );
         if (
-          (!relay && !Object.hasOwn(homeReserve, item)) ||
+          (!relay && !Object.hasOwn(limits, item)) ||
           ctx.dimension !== this.dimension ||
           (ctx.stock[item] ?? 0) - reserved - count <
-            (relay ? reserve(item, ctx.stock) : (homeReserve[item] ?? 0))
+            (relay ? reserve(item, ctx.stock) : (limits[item] ?? 0))
         )
           return false;
       }

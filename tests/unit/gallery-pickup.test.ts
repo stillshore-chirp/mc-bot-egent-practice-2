@@ -6,11 +6,17 @@ import { Stores } from "../../src/control/storage.js";
 import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
 import type { Point } from "../../src/minecraft/survey.js";
 
-function choose(material: string, face: string, below = false) {
+function choose(
+  material: string,
+  face: string,
+  below = false,
+  cobblestone = 32,
+  alarm = true,
+) {
   const home = { x: 0, y: 70, z: 0 };
   const state = roomSchema.parse({ landmarks: { home } });
   const e = initial("overworld", Date.now());
-  e.alarm = "無収穫の調査が継続";
+  if (alarm) e.alarm = "無収穫の調査が継続";
   e.depart = Date.now();
   e.result = "新しい岩面";
   state.experience = e;
@@ -23,7 +29,7 @@ function choose(material: string, face: string, below = false) {
     health: 20,
     away: true,
     rain: false,
-    stock: { bread: 12, torch: 48, stone_pickaxe: 1, cobblestone: 32 },
+    stock: { bread: 12, torch: 48, stone_pickaxe: 1, cobblestone },
   };
   const w = {
     context: () => c,
@@ -99,3 +105,15 @@ it.each([
 it("does not chase stone below a broken tread", () => {
   expect(choose("cobblestone", "bedrock", true)?.kind).not.toBe("collect_item");
 });
+
+it.each([true, false])(
+  "leaves surplus stone for automatic pickup after an ore find (alarm %s)",
+  (alarm) => {
+    expect(choose("cobblestone", "stone", false, 144, alarm)?.kind).not.toBe(
+      "collect_item",
+    );
+    expect(choose("raw_iron", "stone", false, 144, alarm)?.kind).toBe(
+      "collect_item",
+    );
+  },
+);
