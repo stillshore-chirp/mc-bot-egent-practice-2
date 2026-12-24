@@ -1748,3 +1748,80 @@ it("moves from a spent gallery stop to a visible side wall and rechecks the face
   expect(plan(step.p)?.returning).toBe(true);
   expect(e.probes).toBe(0);
 });
+it("cuts over 200 blocks through coal and two turns and retraces the actual route after reload", () => {
+  const home = { x: 0, y: 70, z: 0 };
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  e.alarm = "無収穫の調査が継続";
+  const c = {
+    position: home,
+    dimension: e.dimension,
+    food: 20,
+    health: 20,
+  } as Context;
+  const trip = new Prospect();
+  const opened = new Set<string>();
+  const world = {
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      if (p.z === 0) {
+        const height = 70 - Math.max(0, Math.min(p.x, 32));
+        if (p.y < height) return "stone";
+        return p.y === height && [17, 30].includes(p.x) ? "torch" : "air";
+      }
+      if (opened.has(address("open", p))) return "air";
+      if ((p.z === 26 && p.x === 30) || p.x === -11) return "bedrock";
+      if (p.z === 12) return "coal_ore";
+      if (p.z === 13) return "copper_ore";
+      return "stone";
+    },
+  } as unknown as World;
+  const step = trip.plan(world, c, home, () => false, [], undefined, true, e);
+  if (!step) throw Error("missing landing");
+  trip.recordResult(step, true);
+  const origin = step.survey;
+  trip.rememberBranch({ origin, dx: 0, dz: 1 }, true);
+  let position = origin;
+  const path = [position];
+  for (let i = 0; i < 105; i++) {
+    for (let j = 0; j < 2; j++) {
+      const cut = trip.branchStep(world, { ...c, position }, () => false, e);
+      if (cut?.kind !== "dig") throw Error("lost working face at " + String(i));
+      opened.add(address("open", cut.p));
+      recordPassageCut(e, cut.branch);
+      trip.rememberBranch(cut.branch, true);
+    }
+    const move = trip.branchStep(world, { ...c, position }, () => false, e);
+    if (move?.kind !== "walk") throw Error("no advance");
+    expect(
+      recordPassageWalk(
+        e,
+        move.branch,
+        { ...c, position },
+        { ...c, position: move.p },
+        move.p,
+      ),
+    ).toBe(true);
+    position = move.p;
+    path.push(position);
+  }
+  expect(opened.size).toBe(210);
+  const saved = experience.parse(JSON.parse(JSON.stringify(e)));
+  expect(saved.passage?.turns).toHaveLength(2);
+  expect(
+    retrace(world, { ...c, position }, saved, (p) => p.z === position.z - 1),
+  ).toBeUndefined();
+  for (let i = path.length - 1; i > 0;) {
+    const next = retrace(world, { ...c, position }, saved, () => false);
+    if (!next) throw Error("no return step at " + String(i));
+    const back = path.findIndex(
+      (p) => p.x === next.x && p.y === next.y && p.z === next.z,
+    );
+    expect(back).toBeGreaterThanOrEqual(0);
+    expect(back).toBeLessThan(i);
+    i = back;
+    position = next;
+  }
+  expect(position).toEqual(origin);
+});

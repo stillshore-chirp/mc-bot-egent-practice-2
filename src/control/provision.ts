@@ -2698,8 +2698,8 @@ export class Provisioner {
       choices.cobblestone = Math.max(1, total("cobblestone"));
     // Handle loose cobblestone together with the other tunnel drops below.
     const deferStone = this.prospect.undergroundWork && !!exp?.alarm;
-    const usefulItems = ["iron_ingot", "coal", "charcoal", "stick"];
-    if (!deferStone) usefulItems.push("cobblestone");
+    const usefulItems = ["iron_ingot", "charcoal", "stick"];
+    if (!deferStone) usefulItems.push("coal", "cobblestone");
     const useful = drop(usefulItems, true);
     if (eligible(useful)) return choose(useful);
     const prepareRepair = () => {
@@ -3441,8 +3441,8 @@ export class Provisioner {
       ) {
         const pickUp = drop(
           exp.result === "新しい岩面"
-            ? Object.keys(stoneReserve)
-            : ["cobblestone"],
+            ? [...Object.keys(stoneReserve), "coal"]
+            : ["cobblestone", "coal"],
           true,
         );
         const target =

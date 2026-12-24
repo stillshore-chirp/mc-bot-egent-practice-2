@@ -1,4 +1,4 @@
-import { cell, retrace, segment, type Branch } from "./gallery.js";
+import { cell, crosscut, retrace, segment, type Branch } from "./gallery.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { DecisionChecks } from "./decision.js";
 import type { Point } from "../minecraft/survey.js";
@@ -686,17 +686,24 @@ export class Prospect {
     if (checks && !this.branch && !climbBack(w, here, this.home, reject))
       checks.add("掘進", "上り道は未確定・現地の岩面を調査");
     if (this.branch) {
-      // Only report the committed passage, never tentative directions.
-      return segment(
+      let stop = "";
+      const straight = segment(
         w,
         c,
         this.branch,
         reject,
         e,
-        (reason) => checks?.reject("掘進", reason),
+        (reason) => {
+          stop = reason;
+        },
         canIlluminate,
         canBridge,
       );
+      if (straight) return straight;
+      const side = crosscut(w, c, this.branch, reject, e);
+      if (side) checks?.add("掘進", "直進先から見えている横の岩面へ転進");
+      else checks?.reject("掘進", stop);
+      return side;
     }
     // The next marker can be inside a hostile mob's reach. Prefer a
     // deeper safe stop, otherwise work from the last covered landing.
