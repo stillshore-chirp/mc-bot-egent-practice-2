@@ -108,6 +108,7 @@ import { box, type RoomState } from "./model.js";
 import {
   move,
   timberStep,
+  fieldPlanks,
   afterTreeStep,
   continueTree,
   type Harvest,
@@ -1482,7 +1483,8 @@ export class Provisioner {
         (trip.returning && range(c.position, trip.home) <= 12))
     )
       this.timberTrip = undefined;
-    const timberReturn = (home: Point) => {
+    const timberReturn = (journey: NonNullable<typeof trip>) => {
+      const home = front?.work ?? journey.home;
       const pickup = drop(fallenLogs, true);
       if (eligible(pickup)) return choose(pickup, "原木の回収");
 
@@ -1507,13 +1509,30 @@ export class Provisioner {
         if (eligible(approach))
           return choose(approach, "資材の調達", "帰路の再選択");
       }
-      // Avoid restarting the outward leg to a furnace whenever the next
-      // homeward hop is obstructed. Rest and survival retain precedence.
-      checks.reject("帰路", "伐採後の安全な帰路を再確認・炉への移動を保留");
-      return pause("資材を持ち帰れる経路を再確認");
+      // The short surface search cannot see every detour. Let ordinary
+      // navigation try the destination, respecting its failure cooldown.
+      if (!reject(home) && leg !== home) {
+        const direct = move(home, "伐採後の帰路を地形に合わせて開通", 2);
+        if (eligible(direct)) return choose(direct, "資材の調達");
+      }
+      const local = journey.fuel
+        ? undefined
+        : fieldPlanks(w, availableStock(s, c, w));
+      if (commit) {
+        this.failedTimber = {
+          dimension: c.dimension,
+          until: now + 180000,
+          at: journey.target,
+        };
+        this.timberTrip = undefined;
+      }
+      if (eligible(local)) return choose(local, "原木の現地利用");
+      checks.reject("帰路", "伐採の往復を打ち切り現地で再計画");
     };
-    if (this.timberTrip?.returning && !s.locks.includes("move_to"))
-      return timberReturn(this.timberTrip.home);
+    if (this.timberTrip?.returning && !s.locks.includes("move_to")) {
+      const back = timberReturn(this.timberTrip);
+      if (back) return back;
+    }
     const batch = s.smelting;
     if (
       batch?.dimension === c.dimension &&
@@ -3285,8 +3304,10 @@ export class Provisioner {
         };
       tripFuel.returning = true;
       checks.reject("原木", "往路の条件が変化したため採取を中断");
-      if (range(c.position, tripFuel.home) > 12)
-        return timberReturn(tripFuel.home);
+      if (range(c.position, tripFuel.home) > 12) {
+        const back = timberReturn(tripFuel);
+        if (back) return back;
+      }
     }
     if (tripFuel?.spareUntil && !tripFuel.returning) {
       const until = tripFuel.spareUntil;

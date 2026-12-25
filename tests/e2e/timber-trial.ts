@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { timberStep } from "../../src/control/planning.js";
+import { fieldPlanks, timberStep } from "../../src/control/planning.js";
 import type { Survey } from "../../src/minecraft/survey.js";
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
 import type { LocalRcon } from "./local-rcon.js";
@@ -178,6 +178,17 @@ async function harvest(
       (await readInventoryCount(r, bot, log, "#logs", "fixture")) !== 1
     )
       throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+    if (scene === "wide") {
+      const local = fieldPlanks(s, s.context().stock);
+      if (
+        local?.op?.kind !== "craft" ||
+        (await body.execute(local.op)).status !== "successful" ||
+        (await readInventoryCount(r, bot, "oak_planks", "#logs", "fixture")) !==
+          4 ||
+        (await readInventoryCount(r, bot, log, "#logs", "fixture")) !== 0
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
     if (filming)
       await writeFile(
         "test-results/timber-capture.json",
