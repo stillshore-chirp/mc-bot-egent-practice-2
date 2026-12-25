@@ -4964,7 +4964,6 @@ export class Provisioner {
     }
     this.steps++;
     if ("lighting" in a) this.lightCheck = Date.now() + 4000;
-    if (a.visitField) this.fieldCheck = Date.now() + 180000;
     const op = a.op;
     const before = w.context();
     // A delayed inventory update can invalidate the selected recipe.
@@ -5247,6 +5246,16 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    // A failed approach only cools down that destination. Do not defer
+    // all field checks until we have actually reached the observation point.
+    if (a.visitField && op.kind === "move_to") {
+      const live = w.context();
+      ok =
+        ok &&
+        live.dimension === before.dimension &&
+        range(cell(live.position), cell(op.position)) <= op.range;
+      if (ok) this.fieldCheck = Date.now() + 180000;
+    }
     if (trip && op.kind === "move_to") {
       const live = w.context();
       ok =

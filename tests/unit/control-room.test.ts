@@ -7272,3 +7272,70 @@ it("keeps an unchanged supply shortage on one thread and clears it when delivere
   expect(state().jobs[0]?.status).toBe("done");
   expect(state().messages.find((x) => x.id === m.id)?.resolved).toBe(true);
 });
+
+it.each([false, true])(
+  "starts the field visit interval only on arrival (reported success: %s)",
+  async (reported) => {
+    const { store, world, agent, state } = setup();
+    const start = Date.now(),
+      clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const s = state(),
+      anchor = { x: 16, y: 69, z: 0 };
+    s.landmarks = { home: origin };
+    s.garden = {
+      dimension: "overworld",
+      anchor,
+      plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+    };
+    store.writeRoom(s);
+    let x = 0;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position: { ...origin, x },
+          food: 13,
+          health: 17,
+          stock: { wheat: 2 },
+        }),
+        block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+        foodCrops: () => [],
+        safeApproach: () => true,
+      },
+      agent,
+    );
+    const next = () => room.provision(view, () => false);
+    const miss = next();
+    expect(miss?.visitField).toBe(true);
+    if (!miss) throw Error();
+    await room.supply(
+      miss,
+      async () => (reported ? view : null),
+      () => true,
+    );
+    clock.mockReturnValue(start + 1000);
+    expect(next()?.visitField).not.toBe(true);
+    clock.mockReturnValue(start + 61000);
+    const retry = next();
+    expect(retry?.visitField).toBe(true);
+    if (!retry) throw Error();
+    await room.supply(
+      retry,
+      async () => {
+        x = 15;
+        return view;
+      },
+      () => true,
+    );
+    x = 0;
+    clock.mockReturnValue(start + 125000);
+    expect(next()?.visitField).not.toBe(true);
+    clock.mockReturnValue(start + 242000);
+    expect(next()?.visitField).toBe(true);
+  },
+);
