@@ -6517,6 +6517,73 @@ it.each([
   },
 );
 
+it("does not turn back for another visible item after losing a pursuer", () => {
+  const { world, agent, store } = setup();
+  const state = roomSchema.parse(store.readRoom());
+  const site = { ...origin, x: 7 };
+  const loss = {
+    dimension: "overworld",
+    at: Date.now() - 30000,
+    site,
+    failed: false,
+    carried: ["iron_sword"],
+  };
+  state.losses = [loss];
+  store.writeRoom(state);
+  const room = new ControlRoom(store, world, agent);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  const clear = {
+    ...view,
+    self: { ...view.self, health: 16, position: origin },
+    perception: {
+      ...view.perception,
+      nearbyHostiles: { entities: [] },
+      nearbyDroppedItems: {
+        entities: [
+          {
+            id: 5,
+            distance: 7,
+            position: { ...site, dimension: "overworld" },
+            droppedItem: { name: "iron_sword", count: 1 },
+          },
+        ],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  const chase = {
+    ...clear,
+    perception: {
+      ...clear.perception,
+      nearbyHostiles: {
+        entities: [
+          {
+            health: 20,
+            distance: 3,
+            position: { ...site, x: 3, dimension: "overworld" },
+          },
+        ],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  room.noteContestedLoss(chase);
+  clock.mockReturnValue(Date.now() + 1000);
+  room.noteContestedLoss(clear);
+  expect(room.contestedPickup(clear, site)).toBe(true);
+  expect(room.provision(clear, () => false, "preview")?.op?.kind).not.toBe(
+    "collect_item",
+  );
+  expect(room.contestedPickup(clear, origin)).toBe(false);
+  expect(room.contestedPickup(clear, { ...origin, x: -7 })).toBe(false);
+  clock.mockReturnValue(Date.now() + 5501);
+  expect(room.provision(clear, () => false, "preview")?.op).toEqual({
+    kind: "collect_item",
+    entityId: 5,
+  });
+});
+
 it("breaks off contested recovery across sword, supplies and blind iron search", () => {
   const { world, agent, store } = setup();
   const state = roomSchema.parse(store.readRoom());

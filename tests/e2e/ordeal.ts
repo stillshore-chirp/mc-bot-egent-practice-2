@@ -1082,6 +1082,75 @@ async function chaseTrial(
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("pursuit-cleared");
+        // Stop the loop to compare the same drop before and after the
+        // pursuit window, with no other work changing the inventory.
+        await runtime.shutdown();
+        await r.command("kill @e[tag=chase_fixture]");
+        // Inside the eight-block loss radius, on the near side of the wall.
+        await expectRconSuccess(
+          r,
+          'summon item 13.5 70 -10.5 {Tags:["return_sword"],Item:{id:"minecraft:iron_sword",count:1},Motion:[0.0d,0.0d,0.0d]}',
+        );
+        // The dying mob remains tracked briefly after the kill.
+        for (let i = 0; i < 24; i++) {
+          await delay(100);
+          const seen = (await body.observe()).perception;
+          if (
+            seen.nearbyDroppedItems?.entities.some(
+              (e) => e.droppedItem?.name === "iron_sword",
+            ) &&
+            !seen.nearbyHostiles?.entities.some((e) => e.name === "husk")
+          )
+            break;
+        }
+        const clear = await body.observe();
+        const sword = clear.perception.nearbyDroppedItems?.entities.find(
+          (e) => e.droppedItem?.name === "iron_sword",
+        );
+        checkpoint(sword ? "sword-seen" : "sword-missing");
+        if (
+          !sword ||
+          clear.perception.nearbyHostiles?.entities.some(
+            (e) => e.name === "husk",
+          )
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        if (
+          !room.contestedPickup(clear, sword.position) ||
+          room.provision(clear, () => false, "preview")?.op?.kind ===
+            "collect_item"
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-hold");
+        await delay(6600);
+        const next = room.provision(
+          await body.observe(),
+          () => false,
+          "selection",
+        );
+        checkpoint("pursuit-next-" + (next?.op?.kind ?? "idle"));
+        if (next?.op?.kind !== "collect_item" || next.op.entityId !== sword.id)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await room.supply(
+          next,
+          async (op) => {
+            if ((await body.execute(op)).status !== "successful")
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            return body.observe();
+          },
+          () => true,
+        );
+        if (
+          (await readInventoryCount(
+            r,
+            bot,
+            "iron_sword",
+            "#sword",
+            "fixture",
+          )) !== 1
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-recovered");
         return true;
       }
       if (
@@ -1154,6 +1223,10 @@ async function chaseTrial(
       await r.command("fill 7 69 -3 8 69 -3 air");
       await r.command("clear " + bot + " stone_pickaxe 1");
       await r.command("clear " + bot + " raw_iron 1");
+    }
+    if (pursuit) {
+      await r.command("kill @e[tag=return_sword]");
+      await r.command("clear " + bot + " iron_sword 1");
     }
     await r.command("kill @e[tag=chase_fixture]");
     await r.command("kill @e[type=item,x=8,y=68,z=-20,dx=6,dy=5,dz=9]");

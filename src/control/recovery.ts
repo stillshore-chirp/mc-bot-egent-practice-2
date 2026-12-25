@@ -61,17 +61,50 @@ export function submergedLoss(
   });
 }
 
-// A change of item or a switch to routine provisioning must not send the
-// player back through the same fight. Re-evaluate visible danger each turn.
-export function contestedLoss(s: RoomState, v: View, p: Point) {
-  return (
-    nearLoss(s, p, v.dimension) &&
-    !!v.perception.nearbyHostiles?.entities.some(
-      (m) =>
-        m.health !== 0 &&
-        m.position.dimension === v.dimension &&
-        (m.distance <= 12 || distance(m.position, p) <= 8),
+// Keep the last approach direction only during the current escape.
+// A new observation without a hostile must not extend the timer.
+const pursuit = new WeakMap<Loss, number>();
+function threatened(v: View, p: Point) {
+  return !!v.perception.nearbyHostiles?.entities.some(
+    (m) =>
+      m.health !== 0 &&
+      m.position.dimension === v.dimension &&
+      (m.distance <= 12 || distance(m.position, p) <= 8),
+  );
+}
+export function observeLossThreat(s: RoomState, v: View) {
+  const now = Date.now();
+  for (const loss of s.losses) {
+    if (
+      loss.dimension !== v.dimension ||
+      now - loss.at >= 300000 ||
+      distance(v.self.position, loss.site) > 16 ||
+      !threatened(v, loss.site)
     )
+      continue;
+    if ((v.self.health ?? 0) > 0) pursuit.set(loss, now + 6500);
+    if (
+      loss === s.losses[0] &&
+      !loss.contested &&
+      loss.carried?.includes("raw_iron")
+    ) {
+      loss.contested = true;
+    }
+  }
+}
+
+export function contestedLoss(s: RoomState, v: View, p: Point) {
+  if (!nearLoss(s, p, v.dimension)) return false;
+  if (threatened(v, p)) return true;
+  const here = v.self.position;
+  const now = Date.now();
+  return s.losses.some(
+    (loss) =>
+      loss.dimension === v.dimension &&
+      (pursuit.get(loss) ?? 0) > now &&
+      distance(here, p) > 2 &&
+      distance(p, loss.site) <= 16 &&
+      distance(p, loss.site) < distance(here, loss.site),
   );
 }
 

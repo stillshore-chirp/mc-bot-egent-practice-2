@@ -7,7 +7,7 @@ import {
 } from "../decision/animal-conservation.js";
 import { questionHealth } from "./question-health.js";
 import { patrolWaypoint } from "./prospect.js";
-import { contestedLoss, nearLoss } from "./recovery.js";
+import { contestedLoss, nearLoss, observeLossThreat } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
 import { recordBlast } from "./repair.js";
 import {
@@ -1667,20 +1667,9 @@ export class ControlRoom {
     }
   }
   noteContestedLoss(view: PlayerBodyObservation) {
-    const loss = this.data.losses[0];
-    if (
-      !loss ||
-      loss.contested ||
-      loss.dimension !== view.dimension ||
-      !loss.carried?.includes("raw_iron") ||
-      distance(view.self.position, loss.site) > 16 ||
-      !contestedLoss(this.data, view, loss.site)
-    )
-      return;
-    // Losing sight of a pursuer after rounding a corner is not evidence
-    // the old site cleared. Keep live, uncontested drops recoverable.
-    loss.contested = true;
-    this.save();
+    const prior = this.data.losses[0]?.contested;
+    observeLossThreat(this.data, view);
+    if (!prior && this.data.losses[0]?.contested) this.save();
   }
   contestedPickup(view: PlayerBodyObservation, p: Point) {
     return contestedLoss(this.data, view, p);
