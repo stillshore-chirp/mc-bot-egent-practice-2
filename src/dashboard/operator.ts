@@ -931,11 +931,14 @@ function messages() {
       (m.topic === "question" || m.approval || m.proposal) &&
       m.from !== "owner",
   );
+  const waiting = questions.filter((m) => m.recheckedAt).length;
+  const unanswered = questions.length - waiting;
   setText(
     "alerts",
     "通知 " +
       state.messages.filter((m) => !m.read).length +
-      (questions.length ? " ・ 要回答 " + questions.length : ""),
+      (unanswered ? " ・ 要回答 " + unanswered : "") +
+      (waiting ? " ・ 材料待ち " + waiting : ""),
   );
   const visibleMessages = new Set([...items, ...questions]);
   for (const m of visibleMessages) {
@@ -1014,7 +1017,7 @@ function messages() {
         b.disabled = !!historyAt || !canWrite;
       });
       if (questions.includes(m))
-        copy.prepend(elt("strong", "要回答  " + topics[m.topic]));
+        copy.prepend(elt("strong", m.recheckedAt ? "材料待ち" : "要回答  " + topics[m.topic]));
       inbox.append(copy);
     }
   }
