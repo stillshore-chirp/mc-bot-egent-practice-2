@@ -41,10 +41,23 @@ export function isGo(text: string) {
   while (filler.test(t)) t = t.replace(filler, "");
   return proceed.test(t);
 }
+export function questionRoot(s: RoomState, m: Message) {
+  if (m.thread === null || (m.channel ?? "dashboard") !== "dashboard") return;
+  return s.messages.find(
+    (v) =>
+      v.id === m.thread &&
+      v.id < m.id &&
+      v.from === "system" &&
+      (v.channel ?? "dashboard") === "dashboard" &&
+      v.topic === "question" &&
+      v.job !== null,
+  );
+}
 export function consultHistory(s: RoomState, m: Message) {
   const channel = m.channel ?? "dashboard";
   const root = m.thread;
-  return s.messages
+  const question = questionRoot(s, m);
+  const recent = s.messages
     .filter((v) => {
       if (
         v.id >= m.id ||
@@ -59,15 +72,16 @@ export function consultHistory(s: RoomState, m: Message) {
         m.at - v.at <= 45 * 60_000
       );
     })
-    .slice(0, 12)
-    .reverse()
-    .map((v) => ({
-      from: v.from,
-      text: v.text,
-      id: v.id,
-      job: v.job,
-      resolved: v.resolved,
-    }));
+    .slice(0, question ? 11 : 12)
+    .reverse();
+  if (question) recent.unshift(question);
+  return recent.map((v) => ({
+    from: v.from,
+    text: v.text,
+    id: v.id,
+    job: v.job,
+    resolved: v.resolved,
+  }));
 }
 export function taskName(i: Intent) {
   switch (i.kind) {
