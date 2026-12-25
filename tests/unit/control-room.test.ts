@@ -6708,7 +6708,7 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
             ? [
                 {
                   id: 5,
-                  distance: 15,
+                  distance: Math.hypot(15, site.y - origin.y),
                   position: { ...site, dimension: "overworld" },
                   droppedItem: { name, count: 1 },
                 },
@@ -6739,6 +6739,25 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
     kind: "collect_item",
     entityId: 5,
   });
+  // The drop remains tracked from the gallery above the fight.
+  const upper = { ...origin, y: origin.y + 14 };
+  const room = new ControlRoom(store, world, agent);
+  const above = {
+    ...view,
+    self: { ...view.self, position: upper },
+    perception: { ...view.perception, nearbyHostiles: { entities: [] } },
+  } as unknown as PlayerBodyObservation;
+  expect(room.contestedPickup(above, site)).toBe(true);
+  expect(room.contestedPickup(above, { ...site, y: upper.y })).toBe(false);
+  expect(room.contestedPickup(above, { ...site, x: site.x + 20 })).toBe(false);
+  const previousY = site.y;
+  site.y -= 14;
+  state.losses = [{ ...loss, site, contested: true }];
+  for (const name of ["raw_iron", "iron_sword", "bread"])
+    expect(plan(name, null)?.op?.kind).not.toBe("collect_item");
+  state.losses = [loss];
+  expect(plan("iron_sword", null)?.op?.kind).toBe("collect_item");
+  site.y = previousY;
   state.losses = [loss];
   loss.failed = true;
   expect(plan(null, null)?.phase ?? "").not.toContain("失った原石");

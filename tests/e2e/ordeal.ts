@@ -1366,6 +1366,26 @@ async function chaseTrial(
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("pursuit-worn-armor");
         await delay(6600);
+        const back = armored.self.position;
+        await r.command("setblock 17 83 -10 stone");
+        await r.command("tp " + bot + " 17.5 84 -9.5");
+        await delay(450);
+        const ledge = await body.observe();
+        const below = ledge.perception.nearbyDroppedItems?.entities.find(
+          (e) => e.id === sword.id,
+        );
+        if (
+          !below ||
+          ledge.self.position.y - below.position.y < 13 ||
+          !room.contestedPickup(ledge, below.position) ||
+          room.provision(ledge, () => false, "preview")?.op?.kind ===
+            "collect_item"
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-ledge");
+        await r.command(`tp ${bot} ${back.x} ${back.y} ${back.z}`);
+        await r.command("setblock 17 83 -10 air");
+        await delay(450);
         const next = room.provision(
           await body.observe(),
           () => false,
