@@ -4174,6 +4174,76 @@ async function workshopTrial(
             )
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("ore-climb-recovered");
+            // A second ore block is firm footing, not an open drop.
+            for (const cmd of [
+              "fill -84 52 -20 -79 52 -18 stone",
+              "fill -84 53 -20 -79 55 -18 air",
+              "fill -81 51 -19 -81 52 -19 iron_ore",
+              "tp " + bot + " -81.5 53 -18.5",
+            ])
+              await r.command(cmd);
+            await delay(750);
+            await body.execute({
+              kind: "look",
+              target: { x: -80.5, y: 52.95, z: -18.5 },
+            });
+            for (let i = 0; i < 4; i++) {
+              const step = room.provision(
+                await body.observe(),
+                () => false,
+                "selection",
+              );
+              const row = room.decisions[0];
+              checkpoint(
+                "tread-pass-" +
+                  (row?.orePass ?? "none") +
+                  "-" +
+                  Object.keys(row?.ores.iron_ore ?? {}).join("-"),
+              );
+              checkpoint("ore-tread-" + (step?.op?.kind ?? "idle"));
+              if (
+                !step?.op ||
+                !["dig", "equip", "collect_item"].includes(step.op.kind) ||
+                (step.op.kind === "dig" &&
+                  key(step.op.position) !== "-81,52,-19")
+              )
+                throw new SmokeError("WORLD_FIXTURE_FAILED");
+              await room.supply(
+                step,
+                async (op, _phase, _expected, confirmDig) => {
+                  if (
+                    (
+                      await body.execute(
+                        op,
+                        undefined,
+                        false,
+                        confirmDig ? { confirmDig } : undefined,
+                      )
+                    ).status !== "successful"
+                  )
+                    throw new SmokeError("SERVER_READBACK_MISMATCH");
+                  return body.observe();
+                },
+                () => true,
+              );
+              await delay(750);
+              if (client.survey.context().stock.raw_iron === 2) break;
+            }
+            if (
+              client.survey.context().stock.raw_iron !== 2 ||
+              client.survey.block({ x: -81, y: 52, z: -19 }) !== "air" ||
+              client.survey.block({ x: -81, y: 51, z: -19 }) !== "iron_ore" ||
+              (
+                await body.execute({
+                  kind: "move_to",
+                  position: { x: -83.5, y: 53, z: -18.5 },
+                  range: 0.6,
+                })
+              ).status !== "successful" ||
+              client.survey.context().position.x > -83
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("ore-tread-recovered");
             // Inject only the missing acknowledgement. The world, subsequent
             // planning, resupply and successful craft use the Paper fixture.
             for (const command of [

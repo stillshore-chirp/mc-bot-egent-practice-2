@@ -5296,7 +5296,7 @@ export class Provisioner {
       if (op.kind === "dig")
         confirmDig = () => current() && s.mode === "auto" && !!a.exitGuard?.();
     }
-    // The general ore rule reserves the entire projected passage floor.
+    // Recheck the footprint and return floor after approaching the ore.
     // A fresh descending cut uses verifyBranch below, including at dig time.
     if (
       op.kind === "dig" &&

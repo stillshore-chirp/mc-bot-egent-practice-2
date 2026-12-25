@@ -1,5 +1,10 @@
 import { surfaceRoutes } from "./prospect.js";
-import { cell, passageLegLength, startsStair } from "./gallery.js";
+import {
+  cell,
+  galleryFloor,
+  passageLegLength,
+  startsStair,
+} from "./gallery.js";
 import { offset, reservedSite } from "./homestead.js";
 import { move, type Context, type World, type Step } from "./planning.js";
 import type { RoomState } from "./model.js";
@@ -21,16 +26,34 @@ export function supportsPlayer(w: World, c: Context, s: RoomState, p: Point) {
     const x = p.x - a.origin.x,
       z = p.z - a.origin.z;
     const along = x * a.dx + z * a.dz;
+    // Only lower a single new tread immediately ahead of a confirmed
+    // tip. Keep the conservative span for older or incomplete walks.
+    const nextTread =
+      s.experience.depart !== undefined &&
+      a.at >= s.experience.depart &&
+      a.at <= Date.now() &&
+      a.walkedTo !== undefined &&
+      !a.refill?.length &&
+      !a.turns?.some((t) => t.x === p.x && t.z === p.z && t.y === p.y + 1) &&
+      along === a.walkedTo + 1 &&
+      q.x === a.origin.x + a.walkedTo * a.dx &&
+      q.z === a.origin.z + a.walkedTo * a.dz &&
+      q.y === a.origin.y &&
+      p.y === q.y - 1 &&
+      air.test(w.block(offset(p)) ?? "") &&
+      air.test(w.block(offset(p, 0, 2)) ?? "");
     if (
       along >= 0 &&
       along <= Math.max(passageLegLength, a.walkedTo ?? 0) &&
-      x * a.dz === z * a.dx
+      x * a.dz === z * a.dx &&
+      !nextTread
     )
       return true;
   }
   // A vein below a ledge is not supporting the player when there
   // is an open approach beside it. Recheck the adjacent landing at dig time.
-  if (!rock.test(w.block(offset(p, 0, -1)) ?? "")) return true;
+  if (!galleryFloor(w.block(offset(p, 0, -1)) ?? "") || startsStair(w, p))
+    return true;
   if (q.y - p.y <= 1) return false;
   return ![
     [1, 0],
@@ -42,7 +65,7 @@ export function supportsPlayer(w: World, c: Context, s: RoomState, p: Point) {
     return (
       air.test(w.block(side) ?? "") &&
       air.test(w.block(offset(side)) ?? "") &&
-      rock.test(w.block(offset(side, 0, -1)) ?? "")
+      galleryFloor(w.block(offset(side, 0, -1)) ?? "")
     );
   });
 }
