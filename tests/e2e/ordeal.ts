@@ -1086,6 +1086,9 @@ async function chaseTrial(
       if (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture"))
         throw new SmokeError("WORLD_FIXTURE_FAILED");
     }
+    // Only the moving pursuit starts with a reclaimed stack. The stationary
+    // controls must still reach new ore after they escape without cargo.
+    if (pursuit && !counter) await r.command("give " + bot + " raw_iron 1");
     for (const z of single ? [-15.5] : [-16.5, -14.5])
       await expectRconSuccess(
         r,

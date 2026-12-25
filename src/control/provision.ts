@@ -1440,7 +1440,7 @@ export class Provisioner {
       range(c.position, distantBase) > 56 &&
       c.health < 14 &&
       c.food < 18;
-    const breakingOff = leavingContestedLoss(s, v, c.position);
+    const breakingOff = leavingContestedLoss(s, v, c);
     const retreat = () => {
       if ((!weakened && !stranded && !breakingOff) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
