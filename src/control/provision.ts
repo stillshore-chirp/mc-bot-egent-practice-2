@@ -2675,7 +2675,7 @@ export class Provisioner {
       items === food
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
-    const hungry = needs.some((n) => n.items === food);
+    const shortOnFood = needs.some((n) => n.items === food);
     // Continue an active face even when a stack fills. A quantity makes
     // processing possible, never mandatory.
     const onLevel =
@@ -2691,6 +2691,9 @@ export class Provisioner {
       !s.smelting &&
       !s.replant &&
       !tight;
+    // The four-item restock target is for departures. Eating one meal
+    // at the face must not turn every cut into another gallery survey.
+    const hungry = shortOnFood && !(onLevel && c.food >= 16 && kit.meals >= 2);
     if (
       commit &&
       onLevel &&

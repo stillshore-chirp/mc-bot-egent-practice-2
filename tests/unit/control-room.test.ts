@@ -5973,7 +5973,7 @@ it.each([
   },
 );
 
-it("resumes the known iron level after unloading and checks the face on arrival", async () => {
+it.each([8, 3, 0])("rechecks the iron face with %i bread", async (bread) => {
   const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
   const e = state.experience;
   if (!e) throw Error();
@@ -6007,11 +6007,13 @@ it("resumes the known iron level after unloading and checks the face on arrival"
     step,
     async () => {
       position = end;
+      stock.bread = bread;
       return held;
     },
     () => true,
   );
-  expect(plan()?.op).toEqual({ kind: "dig", position: wall });
+  if (!bread) expect(plan()?.op?.kind).not.toBe("dig");
+  else expect(plan()?.op).toEqual({ kind: "dig", position: wall });
 });
 
 it("chooses workshop overflow when the relay cannot take a complete stack", () => {
