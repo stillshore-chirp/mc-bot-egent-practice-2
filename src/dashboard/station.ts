@@ -312,14 +312,14 @@ function makeCamera(panel) {
         hoverTimer = setTimeout(() => {
           const view = historyAt ? currentRecord?.sample?.view : live;
           if (view && cam.pose && world3 && !drag && !cam.base.hidden)
-            overlay.title = inspectAt(
+            overlay.title = viewLabel(inspectAt(
               cam.pose,
               world3,
               view,
               x,
               y,
               Number(val("horizon")),
-            );
+            ));
         }, 160);
       }
       return;

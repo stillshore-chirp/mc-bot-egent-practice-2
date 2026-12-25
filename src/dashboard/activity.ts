@@ -1,3 +1,4 @@
+import {blockLabels} from "./block-labels.js";
 import { goalModel, goalView, goalMarkup, goalStyle } from "./goal-graph.js";
 // Back to front, in a 172 × 124 design grid. No image or animation loop.
 const terraces = [
@@ -166,6 +167,7 @@ function itemLabel(id){
   const key=id?.replace(/^minecraft:/,"");
   return Object.hasOwn(actItems,key)?actItems[key]:id;
 }
+${blockLabels}
 function actVerb(op, name) {
   if (!op) return "";
   const noun = op.kind === "attack" && name ? npcName(name) : itemLabel(name);

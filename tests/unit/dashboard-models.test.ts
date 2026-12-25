@@ -1,3 +1,4 @@
+import { activityModel } from "../../src/dashboard/activity.js";
 import { Script } from "node:vm";
 import minecraftData from "minecraft-data";
 import type { Bot } from "mineflayer";
@@ -184,4 +185,23 @@ it("identifies the nearest visible drop without intercepting selection or disclo
     { part },
   );
   expect(labels).toEqual(["gold_ingot", "stone", "stone", ""]);
+});
+
+it("labels every registered block in Japanese while retaining unknown identifiers", () => {
+  const ids = registry.blocksArray.map((b) => b.name);
+  const result: unknown = new Script(
+    activityModel +
+      `
+ [ids.filter(id=>!/[ぁ-んァ-ン一-龯]/u.test(viewLabel(id))),...["minecraft:stone","deepslate_iron_ore","wall_torch","raw_iron","demo:unknown",""].map(viewLabel)]
+ `,
+  ).runInNewContext({ ids });
+  expect(result).toEqual([
+    [],
+    "石",
+    "深層鉄鉱石",
+    "壁の松明",
+    "鉄の原石",
+    "demo:unknown",
+    "",
+  ]);
 });
