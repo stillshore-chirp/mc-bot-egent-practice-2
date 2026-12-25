@@ -701,6 +701,24 @@ function unoccludedToEntity(bot: Bot, entity: Entity): boolean {
   return blocker === null;
 }
 
+// A stationary miner can be approached from any direction. Avoid a full
+// terrain observation on each physics tick.
+export function visibleBlastContact(bot: Bot, radius: number) {
+  for (const entity of Object.values(bot.entities)) {
+    if (
+      entity.id !== bot.entity.id &&
+      entity.username === undefined &&
+      entity.type !== "player" &&
+      entity.health !== 0 &&
+      entityName(entity) === "creeper" &&
+      entity.position.distanceTo(bot.entity.position) <= radius &&
+      unoccludedToEntity(bot, entity)
+    )
+      return true;
+  }
+  return false;
+}
+
 // Travel needs a much shorter sampling interval than a general observation.
 // Use the actual direction through bends. Exclude contacts behind solid cover
 // with the same line-of-sight check as nearbyHostiles.

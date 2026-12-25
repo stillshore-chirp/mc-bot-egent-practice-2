@@ -36,6 +36,7 @@ import {
   oreAim,
   raycastHitPosition,
   observePlayerBody,
+  visibleBlastContact,
   travelThreat,
   playerBodyLookSweepDirectionCount,
   playerBodyLookSweepSchema,
@@ -504,6 +505,10 @@ export interface FieldActionChecks {
   readonly stopOnStall?: boolean;
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly travelContact?: (id: number, name: string) => boolean;
+  readonly watchBlast?: {
+    readonly radius: number;
+    readonly interrupt: () => void;
+  };
   readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
@@ -3259,7 +3264,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     active.controller.abort(new Error(message));
   }
 
-  private isCurrentTravel(
+  private isCurrentAction(
     bot: Bot,
     signal: AbortSignal,
     active: ActiveOperation,
@@ -3295,7 +3300,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     signal: AbortSignal,
     active: ActiveOperation,
   ): Promise<void> {
-    if (!this.isCurrentTravel(bot, signal, active)) return;
+    if (!this.isCurrentAction(bot, signal, active)) return;
     const controls = controlsTowardHorizontalTarget(bot, target);
     if (controls.length === 0) return;
     try {
@@ -3303,7 +3308,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     } catch {
       return;
     }
-    if (!this.isCurrentTravel(bot, signal, active)) return;
+    if (!this.isCurrentAction(bot, signal, active)) return;
 
     const waitController = new AbortController();
     const abortWait = (): void => waitController.abort(signal.reason);
@@ -3328,7 +3333,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       for (const control of horizontalMovementControls)
         bot.setControlState(control, false);
       for (const control of controls) {
-        if (!this.isCurrentTravel(bot, signal, active)) return;
+        if (!this.isCurrentAction(bot, signal, active)) return;
         bot.setControlState(control, true);
         attempted = true;
         if (active.operation.kind === "move_relative")
@@ -3391,7 +3396,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         );
         if (operation.kind === "move_relative") {
           await this.tryMoveRelativeLeadInput(bot, target, signal, active);
-          if (!this.isCurrentTravel(bot, signal, active)) {
+          if (!this.isCurrentAction(bot, signal, active)) {
             if (signal.aborted) throw abortError(signal);
             throw new Error(
               "The Minecraft life or connection changed before relative pathfinding started.",
@@ -3459,7 +3464,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           ore && operation.kind === "move_to"
             ? setInterval(() => {
                 if (
-                  !this.isCurrentTravel(bot, signal, active) ||
+                  !this.isCurrentAction(bot, signal, active) ||
                   (bot.entity as { isInWater?: boolean }).isInWater
                 )
                   return;
@@ -3492,7 +3497,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         const monitor =
           interrupt && operation.kind === "move_to"
             ? setInterval(() => {
-                if (!this.isCurrentTravel(bot, signal, active)) return;
+                if (!this.isCurrentAction(bot, signal, active)) return;
                 let id;
                 try {
                   id = travelThreat(
@@ -3521,7 +3526,7 @@ export class MineflayerPlayerBody implements PlayerBody {
               throw new Error("Unsafe surface leg");
             try {
               for (let tick = 0; tick < 110; tick++) {
-                if (!this.isCurrentTravel(bot, signal, active))
+                if (!this.isCurrentAction(bot, signal, active))
                   throw abortError(signal);
                 const pos = bot.entity.position;
                 const dx = target.x - pos.x,
@@ -3541,7 +3546,7 @@ export class MineflayerPlayerBody implements PlayerBody {
                   throw new Error("Surface leg interrupted");
                 if (distance > 0.25)
                   await bot.look(Math.atan2(-dx, -dz), 0, true);
-                if (!this.isCurrentTravel(bot, signal, active))
+                if (!this.isCurrentAction(bot, signal, active))
                   throw abortError(signal);
                 // Walk off the lip. Jumping from a dry shoreline makes the
                 // initial plunge too deep to keep surface control.
@@ -3557,7 +3562,7 @@ export class MineflayerPlayerBody implements PlayerBody {
               }
               throw new Error("Surface leg stalled");
             } finally {
-              if (this.isCurrentTravel(bot, signal, active)) {
+              if (this.isCurrentAction(bot, signal, active)) {
                 bot.setControlState("forward", false);
                 bot.setControlState("jump", false);
               }
@@ -3586,7 +3591,7 @@ export class MineflayerPlayerBody implements PlayerBody {
                 goal,
                 signal,
                 () =>
-                  this.isCurrentTravel(bot, signal, active)
+                  this.isCurrentAction(bot, signal, active)
                     ? active.checks?.terrain?.()
                     : undefined,
                 walk,
@@ -3907,8 +3912,24 @@ export class MineflayerPlayerBody implements PlayerBody {
         }
         throwIfAborted(signal);
         const face = visibleOreFace(bot, block);
-        if (face) await bot.dig(block, true, face);
-        else await bot.dig(block);
+        const watch = active.checks?.watchBlast;
+        const checkBlast = () => {
+          if (!watch || !this.isCurrentAction(bot, signal, active)) return;
+          try {
+            if (!visibleBlastContact(bot, watch.radius)) return;
+          } catch {
+            return;
+          } // The entity or its chunk can unload between ticks.
+          bot.off("physicsTick", checkBlast);
+          watch.interrupt();
+        };
+        if (watch) bot.on("physicsTick", checkBlast);
+        try {
+          if (face) await bot.dig(block, true, face);
+          else await bot.dig(block);
+        } finally {
+          if (watch) bot.off("physicsTick", checkBlast);
+        }
         return;
       }
       case "place": {
@@ -4371,7 +4392,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           path.blocked = false;
           const destination = owner.position.floored();
           const same = () =>
-            this.isCurrentTravel(bot, signal, active) &&
+            this.isCurrentAction(bot, signal, active) &&
             findOwnerEntity() === owner &&
             currentOwner.position.floored().equals(destination);
           bot.pathfinder.setGoal(null);
@@ -4393,7 +4414,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           } catch (error) {
             if (same()) throw error;
           }
-          if (!this.isCurrentTravel(bot, signal, active)) break;
+          if (!this.isCurrentAction(bot, signal, active)) break;
           bot.pathfinder.setGoal(new goals.GoalFollow(owner, 3), true);
         }
         await bot.lookAt(
@@ -4707,7 +4728,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           const relevant = () =>
             pathTargetKey === routeKey &&
             !pickupObserved() &&
-            this.isCurrentTravel(bot, signal, active);
+            this.isCurrentAction(bot, signal, active);
           const approach = (leg: GoalTypes.Goal) =>
             this.doors.travel(
               bot,

@@ -1,4 +1,5 @@
 import {
+  blastWatchRadius,
   travelContact,
   visibleThreats,
 } from "../../src/player/field-defense.js";
@@ -1049,6 +1050,66 @@ async function lavaTrial(
   }
 }
 
+async function digBlastTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const position = { x: 17, y: 71, z: -16 };
+  const action = { kind: "dig", position } as const;
+  const stop = new AbortController();
+  await r.command("tp " + bot + " 15.5 70 -15.5");
+  await r.command("setblock 17 71 -16 stone");
+  try {
+    await delay(600);
+    const watchBlast = {
+      radius: blastWatchRadius,
+      interrupt: () => {
+        stop.abort();
+      },
+    };
+    const pending = body.execute(action, stop.signal, false, { watchBlast });
+    try {
+      await delay(350);
+      await expectRconSuccess(
+        r,
+        'summon creeper 10.5 70 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["blast_dig"]}',
+      );
+      const result = await pending;
+      if (
+        !stop.signal.aborted ||
+        result.status !== "interrupted" ||
+        result.recoveryRequired ||
+        client.survey.block(position) !== "stone" ||
+        !visibleThreats(await body.observe(), owner).some(
+          (m) => m.name === "creeper" && m.distance <= blastWatchRadius,
+        )
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("blast-dig-interrupted");
+    } finally {
+      stop.abort();
+      await pending;
+      await r.command("kill @e[tag=blast_dig]");
+    }
+    await delay(1100);
+    if (
+      (await body.execute(action, undefined, false, { watchBlast })).status !==
+        "successful" ||
+      client.survey.block(position) !== "air"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("blast-dig-resumed");
+    return true;
+  } finally {
+    await r.command("setblock 17 71 -16 air");
+    // Keep the mined drop out of the subsequent recovery trial.
+    await r.command("kill @e[type=item,x=17,y=70,z=-16,distance=..4]");
+  }
+}
+
 async function travelBlastTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -1309,6 +1370,10 @@ async function chaseTrial(
         // pursuit window, with no other work changing the inventory.
         await runtime.shutdown();
         await r.command("kill @e[tag=chase_fixture]");
+        // The ledge comparison requires a single drop. Remove incidental
+        // loot from this chase and previous trials before placing the sword.
+        await delay(1200);
+        await r.command("kill @e[type=item,x=17,y=70,z=-10,distance=..22]");
         // Inside the eight-block loss radius, on the near side of the wall.
         await expectRconSuccess(
           r,
@@ -4515,6 +4580,7 @@ export async function verifyOrdeal(
     }),
     escape: async () => ({
       escapeTurn:
+        (await digBlastTrial(client, body, r, bot, owner)) &&
         (await travelBlastTrial(client, body, r, bot, owner)) &&
         (await chaseTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create, true)) &&

@@ -14,6 +14,7 @@ import {
   closingMelee,
   meleeInReach,
   blastThreat,
+  blastWatchRadius,
   damageExit,
   escapeRoute,
   bankExit,
@@ -2516,7 +2517,28 @@ export class CompanionRuntime {
                         }
                       : {}),
                   }
-                : checks,
+                : !job && op.kind === "dig" && this.#body.worksite
+                  ? {
+                      ...checks,
+                      watchBlast: {
+                        radius: blastWatchRadius,
+                        interrupt: () => {
+                          if (
+                            current() &&
+                            room.mode === "auto" &&
+                            !this.#pendingWake &&
+                            !this.#damageReflexPending &&
+                            this.#activeBody &&
+                            sameOperation(this.#activeBody.operation, op)
+                          )
+                            this.#fireWake({
+                              reason:
+                                "Reassess creeper approaching during excavation",
+                            });
+                        },
+                      },
+                    }
+                  : checks,
               origin,
             );
             if (!result.confirmed || !result.observation) {
