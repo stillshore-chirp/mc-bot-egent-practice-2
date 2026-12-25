@@ -3516,6 +3516,49 @@ async function workshopTrial(
             )
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("workshop-supplied-and-crafted");
+            // The real workshop is loaded. Restore a known gallery in the
+            // fixture memory and check departure, without forcing a path.
+            for (const item of [
+              "iron_helmet",
+              "iron_chestplate",
+              "iron_leggings",
+              "iron_boots",
+              "iron_axe",
+              "iron_shovel",
+              "iron_hoe",
+              "shield",
+              "raw_iron 45",
+            ])
+              await r.command("give " + bot + " " + item);
+            await delay(700);
+            const returnToMine = async (visits: number) => {
+              const e = initial("overworld", Date.now());
+              e.galleries = [
+                { y: 16, line: 1, alongX: true, low: 7, high: 12 },
+              ];
+              store.writeRoom(
+                roomSchema.parse({
+                  ...fresh,
+                  locks: [],
+                  experience: e,
+                  relay: { ...fresh.relay, visits, furnace },
+                }),
+              );
+              room = makeRoom(client, store);
+              await plan();
+              return !!roomSchema.parse(store.readRoom()).experience?.depart;
+            };
+            if ((await returnToMine(0)) || !(await returnToMine(1)))
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            checkpoint("workshop-returned");
+            await r.command("give " + bot + " raw_iron 80");
+            await delay(700);
+            if (
+              client.survey.context().stock.raw_iron !== 125 ||
+              (await returnToMine(1))
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("workshop-quota-met");
             return;
           }
         }

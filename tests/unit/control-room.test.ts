@@ -6237,7 +6237,33 @@ it("continues gathering at an established iron mine after the last equipment upg
   expect(
     new ControlRoom(store, w, agent).provision(equipped, () => false),
   ).toMatchObject({ survey: low });
+  const returned = roomSchema.parse(state);
+  if (!returned.experience || !returned.relay) throw Error();
+  delete returned.experience.depart;
+  delete returned.experience.descended;
+  const resume = () => {
+    store.writeRoom(returned);
+    const action = new ControlRoom(store, w, agent).provision(
+      equipped,
+      () => false,
+    );
+    return {
+      action,
+      depart: roomSchema.parse(store.readRoom()).experience?.depart,
+    };
+  };
+  const resumed = resume();
+  expect(resumed.action).toMatchObject({ survey: low });
+  expect(resumed.depart).toBeGreaterThan(1);
+  returned.relay.visits = 0;
+  expect(resume().depart).toBeUndefined();
+  returned.relay.visits = 1;
+  delete stock.iron_pickaxe;
+  expect(resume().depart).toBeUndefined();
+  stock.iron_pickaxe = 1;
   stock.raw_iron = 128;
+  expect(resume().depart).toBeUndefined();
+  store.writeRoom(state);
   expect(
     new ControlRoom(store, w, agent).provision(equipped, () => false),
   ).not.toMatchObject({ survey: low });

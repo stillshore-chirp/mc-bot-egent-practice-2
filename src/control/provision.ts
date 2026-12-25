@@ -447,7 +447,7 @@ export class Provisioner {
       }
     }
     // Finishing equipment must not end an active stockpile trip. Rebuild
-    // a missing departure only at a witnessed mine level, never at spawn.
+    // a missing departure at a witnessed mine level or a stocked workshop.
     const mine = s.experience;
     const front = residence(s, w, c);
     const home = surfaceBase(s);
@@ -461,8 +461,25 @@ export class Provisioner {
     ) {
       const below =
         c.position.y <= front.work.y - 8 && Math.abs(c.position.y - level) <= 6;
-      if (mine.depart || below) {
-        const stock = availableStock(s, c, w);
+      const stock = availableStock(s, c, w);
+      // Surface errands clear the active trip. A bed or spawn alone is
+      // insufficient evidence: require a visited, loaded workshop and
+      // usable supplies from the current life before starting a new trip.
+      const resume =
+        !mine.depart &&
+        !below &&
+        front.visits > 0 &&
+        !!front.stay &&
+        mine.dimension === c.dimension &&
+        range(c.position, front.work) <= 4 &&
+        w.block(front.crafting_table) === "crafting_table" &&
+        w.block(front.chest) === "chest" &&
+        (stock.raw_iron ?? 0) > 0 &&
+        !!stock.iron_pickaxe &&
+        (stock.torch ?? 0) > 4 &&
+        c.food >= 12 &&
+        !shortages(c, v).length;
+      if (mine.depart || below || resume) {
         remainingIron = Math.max(
           0,
           128 -
@@ -474,7 +491,7 @@ export class Provisioner {
         if (
           remainingIron &&
           !mine.depart &&
-          below &&
+          (below || resume) &&
           stage === "selection" &&
           s.mode === "auto" &&
           c.health > 0
