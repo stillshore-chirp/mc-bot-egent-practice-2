@@ -1171,6 +1171,21 @@ export function raycastHitPosition(hit: unknown): Vec3 | null {
   return null;
 }
 
+// Mineflayer aims at the centre but limits its ray to the distance to
+// the block corner. Above a player this can end before the near face.
+export function visibleTimberCenter(
+  bot: Bot,
+  block: { name: string; position: Vec3 },
+) {
+  if (!/_(?:log|leaves)$/u.test(block.name)) return false;
+  const eye = eyePosition(bot);
+  const ray = block.position.offset(0.5, 0.5, 0.5).minus(eye);
+  const length = ray.norm();
+  if (!length) return false;
+  const hit = bot.world.raycast(eye, ray.scaled(1 / length), length + 0.01);
+  return raycastHitPosition(hit)?.equals(block.position) === true;
+}
+
 export function visibleTop(bot: Bot, position: Vec3, x = 0.5, z = 0.5) {
   // A ray to the centre of a distant flush block enters the neighbouring
   // floor first. Aim at the top, and require this exact block as first hit.
@@ -1370,7 +1385,9 @@ function visibleBlockCandidates(
       (isPriority
         ? block.boundingBox !== "block" ||
           ["air", "cave_air", "void_air"].includes(block.name)
-        : !bot.canSeeBlock(block) && !visibleOreFace(bot, block))
+        : !bot.canSeeBlock(block) &&
+          !visibleTimberCenter(bot, block) &&
+          !visibleOreFace(bot, block))
     )
       continue;
     const signText = block.name.endsWith("sign")

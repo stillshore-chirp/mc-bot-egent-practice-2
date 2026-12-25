@@ -4259,6 +4259,21 @@ async function kilnTrial(
       "fill -125 69 -45 -36 69 10 grass_block",
     ])
       await r.command(cmd);
+    // At this angle the corner is nearer than the first hit on the log.
+    // The same sightline must stop at an intervening leaf.
+    const crown = { x: -107, y: 74, z: -18 };
+    await r.command("setblock -107 73 -18 birch_log");
+    await r.command("tp " + bot + " -107.66 70 -17.49");
+    await delay(500);
+    if (!client.survey.visibleFloor(crown))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("setblock -108 72 -18 birch_leaves[persistent=true]");
+    await delay(350);
+    if (client.survey.visibleFloor(crown))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("setblock -108 72 -18 air");
+    await r.command("setblock -107 73 -18 air");
+    checkpoint("crown-sightline");
     await workshopTrial(client, body, r, bot, owner);
     for (const cmd of [
       "fill -109 73 -20 -105 75 -16 birch_leaves[persistent=true]",
