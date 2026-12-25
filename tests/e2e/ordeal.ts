@@ -1066,7 +1066,10 @@ async function chaseTrial(
           site: { x: 8, y: 70, z: -16 },
           at: Date.now() - 30000,
           failed: false,
-          carried: ["raw_iron"],
+          carried:
+            pursuit && !counter
+              ? ["raw_iron", "iron_chestplate"]
+              : ["raw_iron"],
         },
       ],
     }),
@@ -1269,6 +1272,24 @@ async function chaseTrial(
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("pursuit-hold");
+        // Only the worn piece matches the recorded loss after this swap.
+        await r.command("clear " + bot + " raw_iron 1");
+        await r.command(
+          "item replace entity " + bot + " armor.chest with iron_chestplate",
+        );
+        await delay(350);
+        const armored = await body.observe();
+        const holding = room.provision(armored, () => false, "preview");
+        if (
+          client.survey.context().stock.raw_iron ||
+          client.survey.context().stock.iron_chestplate ||
+          !client.survey.wornArmor().includes("iron_chestplate") ||
+          !holding?.retreat ||
+          holding.op?.kind !== "move_to" ||
+          distance(holding.op.position) >= distance(armored.self.position)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-worn-armor");
         await delay(6600);
         const next = room.provision(
           await body.observe(),
@@ -1298,6 +1319,16 @@ async function chaseTrial(
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("pursuit-recovered");
+        // Simulate the loss event only after the original recovery checks.
+        const sampled = makeRoom(client, store);
+        sampled.sample();
+        sampled.life("死亡", true);
+        if (
+          !roomSchema
+            .parse(store.readRoom())
+            .losses[0]?.carried?.includes("iron_chestplate")
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
         return true;
       }
       if (
@@ -1376,6 +1407,7 @@ async function chaseTrial(
       await r.command("clear " + bot + " iron_leggings 1");
     }
     if (pursuit) {
+      if (!counter) await r.command("clear " + bot + " iron_chestplate 1");
       await r.command("kill @e[tag=return_sword]");
       await r.command("clear " + bot + " iron_sword 1");
     }

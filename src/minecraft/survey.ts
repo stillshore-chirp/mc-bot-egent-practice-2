@@ -688,6 +688,15 @@ export class Survey {
     }
     return options.sort((a, b) => a.missing - b.missing)[0];
   }
+  // These slots are excluded by inventory.items(). Keep worn gear out
+  // of stock available to recipes, deposits and supply reservations.
+  wornArmor() {
+    const b = this.current();
+    return ["head", "torso", "legs", "feet"].flatMap((part) => {
+      const item = b.inventory.slots[b.getEquipmentDestSlot(part)];
+      return item ? [item.name] : [];
+    });
+  }
   context() {
     const b = this.current();
     const stock: Record<string, number> = {};

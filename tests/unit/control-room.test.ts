@@ -7196,83 +7196,99 @@ it.each(["ripe", "ready", "short", "reserve", "front"])(
   },
 );
 
-it("takes recovered iron out rather than descending for ore when pursuit breaks sight", () => {
-  const { store, agent, world, blocks } = setup();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
-  onTestFinished(() => {
-    clock.mockRestore();
-  });
-  const home = { ...origin, x: -15 };
-  const ore = { ...origin, x: 8, y: 66 };
-  for (const x of [7, 8]) blocks.set(key({ ...ore, x, y: 65 }), "stone");
-  blocks.set(key(ore), "iron_ore");
-  store.writeRoom(
-    roomSchema.parse({
-      landmarks: { home },
-      losses: [
-        {
-          dimension: "overworld",
-          site: ore,
-          at: Date.now() - 20000,
-          failed: false,
-          carried: ["raw_iron"],
-        },
-      ],
-    }),
-  );
-  const room = new ControlRoom(
-    store,
-    {
-      ...world,
-      context: () => ({
-        ...world.context(),
-        stock: { raw_iron: 17, stone_pickaxe: 1 },
-      }),
-      ironSites: () => [ore],
-    },
-    agent,
-  );
-  const clear = {
-    ...view,
-    self: {
-      ...view.self,
-      health: 20,
-      position: origin,
-      equipment: { hand: { name: "stone_pickaxe", durability: 50 } },
-    },
-    perception: {
-      ...view.perception,
-      nearbyHostiles: { entities: [] },
-      blocks: [
-        { name: "iron_ore", position: { ...ore, dimension: "overworld" } },
-      ],
-    },
-  } as unknown as PlayerBodyObservation;
-  const plan = () => room.provision(clear, () => false, "preview");
-  expect(plan()?.op).toMatchObject({ kind: "move_to", position: { x: 8.5 } });
-  room.noteContestedLoss({
-    ...clear,
-    perception: {
-      ...clear.perception,
-      nearbyHostiles: {
-        entities: [
+it.each(["raw_iron", "iron_chestplate", "unrelated"] as const)(
+  "checks reclaimed %s before descending for ore when pursuit breaks sight",
+  (cargo) => {
+    const { store, agent, world, blocks } = setup();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const home = { ...origin, x: -15 };
+    const ore = { ...origin, x: 8, y: 66 };
+    for (const x of [7, 8]) blocks.set(key({ ...ore, x, y: 65 }), "stone");
+    blocks.set(key(ore), "iron_ore");
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        losses: [
           {
-            distance: 4,
-            health: 20,
-            position: { ...ore, dimension: "overworld" },
+            dimension: "overworld",
+            site: ore,
+            at: Date.now() - 20000,
+            failed: false,
+            carried: [cargo === "raw_iron" ? cargo : "iron_chestplate"],
           },
         ],
+      }),
+    );
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          stock: { raw_iron: cargo === "raw_iron" ? 17 : 0, stone_pickaxe: 1 },
+        }),
+        ironSites: () => [ore],
       },
-    },
-  } as unknown as PlayerBodyObservation);
-  clock.mockReturnValue(Date.now() + 1000);
-  expect(plan()).toMatchObject({
-    retreat: true,
-    op: { kind: "move_to", position: { x: -14.5 } },
-  });
-  clock.mockReturnValue(Date.now() + 5600);
-  expect(plan()?.op).toMatchObject({ kind: "move_to", position: { x: 8.5 } });
-});
+      agent,
+    );
+    const clear = {
+      ...view,
+      self: {
+        ...view.self,
+        health: 20,
+        position: origin,
+        equipment: {
+          hand: { name: "stone_pickaxe", durability: 50 },
+          torso:
+            cargo === "iron_chestplate"
+              ? { name: "iron_chestplate" }
+              : undefined,
+        },
+      },
+      perception: {
+        ...view.perception,
+        nearbyHostiles: { entities: [] },
+        blocks: [
+          { name: "iron_ore", position: { ...ore, dimension: "overworld" } },
+        ],
+      },
+    } as unknown as PlayerBodyObservation;
+    const plan = () => room.provision(clear, () => false, "preview");
+    expect(plan()?.op).toMatchObject({ kind: "move_to", position: { x: 8.5 } });
+    room.noteContestedLoss({
+      ...clear,
+      perception: {
+        ...clear.perception,
+        nearbyHostiles: {
+          entities: [
+            {
+              distance: 4,
+              health: 20,
+              position: { ...ore, dimension: "overworld" },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation);
+    clock.mockReturnValue(Date.now() + 1000);
+    if (cargo === "unrelated") {
+      expect(plan()?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: 8.5 },
+      });
+      return;
+    }
+    expect(plan()).toMatchObject({
+      retreat: true,
+      op: { kind: "move_to", position: { x: -14.5 } },
+    });
+    clock.mockReturnValue(Date.now() + 5600);
+    expect(plan()?.op).toMatchObject({ kind: "move_to", position: { x: 8.5 } });
+  },
+);
 
 it("keeps an unchanged supply shortage on one thread and clears it when delivered", async () => {
   const { add, run, send, state, world } = setup();
