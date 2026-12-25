@@ -10,6 +10,7 @@ import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-o
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   closingMelee,
+  travelContact,
   blastThreat,
   bankExit,
   swimClear,
@@ -353,6 +354,19 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("watches for a creeper on an armored route even when other contacts are ignored", () => {
+    const zombie = enemy("zombie", 7);
+    const geared = travelContact(arm(view([zombie])), "Other");
+    expect(geared(zombie.id, "zombie")).toBe(false);
+    expect(geared(zombie.id + 1, "creeper")).toBe(true);
+    const shield = travelContact(view([zombie], 20, "shield"), "Other");
+    expect(shield(zombie.id, "zombie")).toBe(false);
+    expect(shield(zombie.id + 1, "zombie")).toBe(true);
+    expect(shield(zombie.id, "creeper")).toBe(true);
+    expect(travelContact(view([zombie]), "Other")(zombie.id, "zombie")).toBe(
+      true,
+    );
+  });
   it("keeps a miner with only a spare sword out of reach before the first hit", () => {
     const check = (v: View) => closingMelee(v, visibleThreats(v, "Other"));
     const mob = enemy("zombie", 5.3);

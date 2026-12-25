@@ -10,7 +10,7 @@ import { ReturnTrail } from "./return-trail.js";
 import {
   FieldDefense,
   outmatched,
-  exposedToMelee,
+  travelContact,
   closingMelee,
   meleeInReach,
   blastThreat,
@@ -2493,20 +2493,13 @@ export class CompanionRuntime {
                             !!stock.guardSwim?.(),
                         }
                       : {}),
-                    ...(!job?.urgent &&
-                    this.#body.worksite &&
-                    (unarmed(latest) || exposedToMelee(latest))
+                    ...(!job?.urgent && this.#body.worksite
                       ? {
+                          travelContact: travelContact(
+                            latest,
+                            this.#ownerUsername,
+                          ),
                           onTravelThreat: (entityId: number) => {
-                            // A visible contact outside the initial escape radius
-                            // can enter the travel corridor mid-step.
-                            if (
-                              !exposedToMelee(latest) &&
-                              visibleThreats(latest, this.#ownerUsername).some(
-                                (m) => m.id === entityId,
-                              )
-                            )
-                              return;
                             if (
                               current() &&
                               room.mode === "auto" &&

@@ -1,3 +1,7 @@
+import {
+  travelContact,
+  visibleThreats,
+} from "../../src/player/field-defense.js";
 import { Provisioner } from "../../src/control/provision.js";
 import { Stores } from "../../src/control/storage.js";
 import type { Execute } from "../../src/control/room.js";
@@ -1040,6 +1044,75 @@ async function lavaTrial(
     await r.command("clear " + bot + " bread 4");
     await r.command("fill 9 87 -17 17 90 -15 air");
     await delay(550);
+  }
+}
+
+async function travelBlastTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const stop = new AbortController();
+  try {
+    await r.command("tp " + bot + " 15.5 70 -15.5");
+    await r.command(
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+    );
+    await r.command(
+      "item replace entity " + bot + " armor.legs with iron_leggings",
+    );
+    await r.command("give " + bot + " iron_sword");
+    await delay(650);
+    const watch = travelContact(await body.observe(), owner);
+    if (watch(-1, "zombie")) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let seen: number | undefined;
+    checkpoint("blast-walk");
+    const walking = body.execute(
+      { kind: "move_to", position: { x: 31.5, y: 70, z: -15.5 }, range: 0.6 },
+      stop.signal,
+      false,
+      {
+        travelContact: watch,
+        onTravelThreat: (id) => {
+          seen = id;
+          stop.abort();
+        },
+      },
+    );
+    try {
+      for (let i = 0; i < 60 && client.survey.context().position.x < 17; i++)
+        await delay(50);
+      const x = client.survey.context().position.x;
+      if (x < 17 || x >= 22) throw new SmokeError("MOVE_NOT_CONFIRMED");
+      checkpoint("blast-enter");
+      await expectRconSuccess(
+        r,
+        'summon creeper 25.5 70 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["blast_travel"]}',
+      );
+      const result = await walking;
+      const fresh = await body.observe();
+      if (
+        result.status !== "interrupted" ||
+        !visibleThreats(fresh, owner).some(
+          (m) => m.id === seen && m.name === "creeper" && m.distance <= 10,
+        ) ||
+        fresh.self.position.x >= 25.5
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("blast-interrupted");
+    } finally {
+      stop.abort();
+      await walking;
+    }
+    return true;
+  } finally {
+    await r.command("kill @e[tag=blast_travel]");
+    for (const item of ["iron_sword", "iron_chestplate", "iron_leggings"])
+      await r.command("clear " + bot + " " + item + " 1");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await delay(650);
   }
 }
 
@@ -4401,6 +4474,7 @@ export async function verifyOrdeal(
     }),
     escape: async () => ({
       escapeTurn:
+        (await travelBlastTrial(client, body, r, bot, owner)) &&
         (await chaseTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create, true)) &&
         (await chaseTrial(

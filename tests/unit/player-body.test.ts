@@ -6030,53 +6030,73 @@ it("stops stalled supply travel after 20 seconds without movement, resetting on 
   }
 });
 
-it("rechecks a moving supply route against a screened, lateral and then head-on contact", async () => {
-  vi.useFakeTimers();
-  try {
-    const fake = makeFakeBot(),
-      bot = fake.bot;
-    registerFakeZombie(fake);
-    const mob = addFakeZombieEntity(fake);
-    mob.position.set(0, 64, -12);
-    const body = new MineflayerPlayerBody(() => bot);
-    let finish!: () => void;
-    vi.spyOn(bot.pathfinder, "goto").mockImplementationOnce(
-      () =>
-        new Promise<void>((done) => {
-          finish = done;
-        }),
-    );
-    const interrupt = vi.fn();
-    const move = body.execute(
-      { kind: "move_to", position: { x: 15, y: 64, z: 0 }, range: 1 },
-      undefined,
-      true,
-      { onTravelThreat: interrupt },
-    );
-    await vi.advanceTimersByTimeAsync(200);
-    // The actual path turns north even though the final target is east.
-    bot.entity.velocity.set(0, 0, -0.2);
-    mob.position.set(0, 64, -12);
-    await vi.advanceTimersByTimeAsync(150);
-    mob.position.set(6, 64, 0);
-    await vi.advanceTimersByTimeAsync(150);
-    const ray = vi
-      .spyOn(bot.world, "raycast")
-      .mockReturnValue({} as NonNullable<ReturnType<typeof bot.world.raycast>>);
-    mob.position.set(0, 64, -7);
-    await vi.advanceTimersByTimeAsync(150);
-    expect(interrupt).not.toHaveBeenCalled();
-    ray.mockRestore();
-    await vi.advanceTimersByTimeAsync(200);
-    expect(interrupt).toHaveBeenCalledWith(mob.id);
-    finish();
-    await vi.advanceTimersByTimeAsync(3000);
-    await move;
-    expect(interrupt).toHaveBeenCalledOnce();
-  } finally {
-    vi.useRealTimers();
-  }
-});
+it.each([false, true])(
+  "rechecks screened, lateral and head-on contacts on a supply route (blast only %s)",
+  async (blastOnly) => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeBot(),
+        bot = fake.bot;
+      registerFakeZombie(fake);
+      if (blastOnly) {
+        const ignored = addFakeZombieEntity(fake);
+        ignored.position.set(0, 64, -2);
+        Object.assign(bot.registry.entitiesByName, {
+          creeper: {
+            name: "creeper",
+            type: "hostile",
+            category: "Hostile mobs",
+          },
+        });
+      }
+      const mob = addFakeZombieEntity(fake, 3);
+      if (blastOnly) Object.assign(mob, { name: "creeper" });
+      mob.position.set(0, 64, -12);
+      const body = new MineflayerPlayerBody(() => bot);
+      let finish!: () => void;
+      vi.spyOn(bot.pathfinder, "goto").mockImplementationOnce(
+        () =>
+          new Promise<void>((done) => {
+            finish = done;
+          }),
+      );
+      const interrupt = vi.fn();
+      const move = body.execute(
+        { kind: "move_to", position: { x: 15, y: 64, z: 0 }, range: 1 },
+        undefined,
+        true,
+        {
+          onTravelThreat: interrupt,
+          travelContact: (_id, name) => !blastOnly || name === "creeper",
+        },
+      );
+      await vi.advanceTimersByTimeAsync(200);
+      // The actual path turns north even though the final target is east.
+      bot.entity.velocity.set(0, 0, -0.2);
+      mob.position.set(0, 64, -12);
+      await vi.advanceTimersByTimeAsync(150);
+      mob.position.set(6, 64, 0);
+      await vi.advanceTimersByTimeAsync(150);
+      const ray = vi
+        .spyOn(bot.world, "raycast")
+        .mockReturnValue(
+          {} as NonNullable<ReturnType<typeof bot.world.raycast>>,
+        );
+      mob.position.set(0, 64, -7);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(interrupt).not.toHaveBeenCalled();
+      ray.mockRestore();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(interrupt).toHaveBeenCalledWith(mob.id);
+      finish();
+      await vi.advanceTimersByTimeAsync(3000);
+      await move;
+      expect(interrupt).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("wakes only an opted-in mining trip on reaching visible iron", async () => {
   vi.useFakeTimers();
