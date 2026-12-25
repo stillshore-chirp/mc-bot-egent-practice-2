@@ -185,6 +185,7 @@ export function escapeRoute(
   spawnPursuit = false,
   underFire = false,
   previous?: { x: number; z: number },
+  trail: readonly { x: number; y: number; z: number }[] = [],
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -201,6 +202,14 @@ export function escapeRoute(
   const separation = (x: number, z: number) =>
     Math.min(...hazards.map((m) => Math.hypot(m.x - x, m.z - z)));
   const start = separation(p.x, p.z);
+  // A loop can span several successful legs. Discount the bearing, not
+  // just a particular endpoint, so a shorter step is not a way around it.
+  const recent = trail.flatMap((t) => {
+    const dx = t.x - p.x,
+      dz = t.z - p.z,
+      d = Math.hypot(dx, dz);
+    return d >= 3 && d <= 9 ? [{ x: dx / d, z: dz / d, y: t.y }] : [];
+  });
   const bedLevel = Math.floor(p.y);
   const onBed =
     Math.abs(p.y - bedLevel - 0.5625) < 0.08 &&
@@ -349,8 +358,18 @@ export function escapeRoute(
             0.75 *
               Math.hypot(ux, uz) *
               Math.hypot(previous.x - p.x, previous.z - p.z);
+        const retracing = recent.some(
+          (t) =>
+            Math.abs(t.y - y) < 2 &&
+            ux * t.x + uz * t.z > 0.9 * Math.hypot(ux, uz),
+        );
         const score =
-          gap - risk - 0.08 * n.steps - (repeats ? 4 : 0) - (reversal ? 4 : 0);
+          gap -
+          risk -
+          0.08 * n.steps -
+          (repeats ? 4 : 0) -
+          (reversal ? 4 : 0) -
+          (retracing ? 1.5 : 0);
         if (
           archer &&
           n.steps < 6 &&

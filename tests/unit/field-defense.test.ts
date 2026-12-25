@@ -145,6 +145,29 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it("turns away from an earlier chase leg without discarding a sole exit or another floor", () => {
+    const choose = (y: number, both = true, returning = true) =>
+      escapeRoute(
+        view([], 6),
+        floor,
+        [{ x: -10.5, z: 0.5 }],
+        (p) => p.x === 0 && (both || p.z <= 0),
+        [],
+        returning ? { x: 150, z: 0.5 } : undefined,
+        undefined,
+        undefined,
+        false,
+        true,
+        undefined,
+        [{ x: 0.5, y, z: -5.5 }],
+      );
+    // Both branches gain identical distance. The north branch was just used.
+    expect(choose(70)).toMatchObject({ position: { z: 7.5 } });
+    expect(choose(70, true, false)).toMatchObject({ position: { z: 7.5 } });
+    expect(choose(74)).toMatchObject({ position: { z: -6.5 } });
+    expect(choose(70, false)).toMatchObject({ position: { z: -6.5 } });
+  });
+
   it("retains a single usable corridor after dying on the same bearing", () => {
     const passage = (p: { x: number; z: number }) => p.z === 0 && p.x >= 0;
     const move = escapeRoute(
