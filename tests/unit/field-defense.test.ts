@@ -10,6 +10,7 @@ import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-o
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   closingMelee,
+  digContact,
   travelContact,
   blastThreat,
   bankExit,
@@ -366,6 +367,17 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(travelContact(view([zombie]), "Other")(zombie.id, "zombie")).toBe(
       true,
     );
+  });
+  it("interrupts exposed digs only for reachable melee or blast threats", () => {
+    const check = digContact(view([]));
+    expect(check("zombie", 6, 2)).toBe(true);
+    expect(check("husk", 6.1, 0)).toBe(false);
+    expect(check("zombie", 5, -3)).toBe(false);
+    expect(check("skeleton", 4, 0)).toBe(false);
+    for (const v of [arm(view([])), view([], 20, "shield")]) {
+      expect(digContact(v)("zombie", 5, 0)).toBe(false);
+      expect(digContact(v)("creeper", 8, 0)).toBe(true);
+    }
   });
   it("keeps a miner with only a spare sword out of reach before the first hit", () => {
     const check = (v: View) => closingMelee(v, visibleThreats(v, "Other"));

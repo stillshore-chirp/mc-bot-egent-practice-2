@@ -4412,7 +4412,10 @@ describe("player body", () => {
       const controller = new AbortController();
       const interrupt = vi.fn(() => controller.abort());
       const dig = beginPendingDig(fake, 7500, controller.signal, {
-        watchBlast: { radius: 8, interrupt },
+        watchDig: {
+          accept: (name, distance) => name === "creeper" && distance <= 8,
+          interrupt,
+        },
       });
       await dig.started;
       bot.emit("physicsTick");

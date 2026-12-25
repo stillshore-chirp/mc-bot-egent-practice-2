@@ -774,94 +774,123 @@ it.each(["auto", "manual", "pause"])(
   },
 );
 
-it("interrupts a dig and retreats from a creeper during autonomous supply", async () => {
-  vi.useFakeTimers();
-  const { store } = freshStore(),
-    body = Object.assign(new FakeBody(store), {
-      worksite: () => ({
-        cell: (p: { y: number }) => (p.y < 64 ? "stone" : "air"),
-        targets: () => [],
+it.each([
+  ["creeper", "dig"],
+  ["zombie", "look"],
+  ["zombie", "dig"],
+])(
+  "retreats from a %s approaching during %s in autonomous supply",
+  async (name, stage) => {
+    vi.useFakeTimers();
+    const { store } = freshStore(),
+      body = Object.assign(new FakeBody(store), {
+        worksite: () => ({
+          cell: (p: { y: number }) => (p.y < 64 ? "stone" : "air"),
+          targets: () => [],
+        }),
       }),
-    }),
-    agent = new FakeAgent([emptyDecision()]);
-  const pick = {
-    ...foodItem("stone_pickaxe", 12),
-    durability: 1,
-    maxDurability: 131,
-  };
-  body.observation = makeObservation({
-    inventory: [pick],
-    equipment: { ...makeObservation().self.equipment, hand: pick },
-    blocks: [{ ...equipmentChestBlock(2), name: "coal_ore" }],
-  });
-  let canceled = false;
-  vi.spyOn(body as PlayerBody, "execute").mockImplementation(
-    async (op, signal, _close, checks) => {
-      body.executed.push(op);
-      const before = body.observation;
-      if (op.kind === "dig") {
-        const enemy = { ...hostileEntity(88, 5), name: "creeper" };
-        body.observation = makeObservation({
-          entities: [enemy],
-          nearbyHostiles: makeNearbyHostiles([enemy]),
-        });
-        await Promise.resolve();
-        checks?.watchBlast?.interrupt();
-        await Promise.resolve();
-        canceled = signal?.aborted === true;
-        return body.result(op, "cut", "interrupted", body.observation, before);
-      }
-      return body.result(op, "escape", "successful", body.observation, before);
-    },
-  );
-  const room = new ControlRoom(
-    store,
-    {
-      block: (p) =>
-        p.x === 2 && p.y === 64 && p.z === 0
-          ? "coal_ore"
-          : p.y < 64
-            ? "stone"
-            : "air",
-      recipe: () => undefined,
-      safeApproach: () => true,
-      context: () => ({
-        dimension: "overworld",
-        position: { x: 0, y: 64, z: 0 },
-        stock: { stone_pickaxe: 1, bread: 4, torch: 16, iron_sword: 1 },
-        day: 1,
-        tick: 1000,
-        away: false,
-        health: 20,
-        food: 20,
-        rain: false,
-      }),
-    },
-    {
-      consult: vi.fn(),
-      status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
-    },
-  );
-  const runtime = new CompanionRuntime({
-    ownerUsername: "Builder",
-    store,
-    room,
-    body,
-    agent,
-    say: async () => undefined,
-  });
-  runtimes.push(runtime);
-  await runtime.start();
-  await vi.advanceTimersByTimeAsync(1500);
-  const cut = body.executed.findIndex((op) => op.kind === "dig");
-  expect(cut).toBeGreaterThanOrEqual(0);
-  expect(canceled).toBe(true);
-  expect(
-    body.executed
-      .slice(cut + 1)
-      .some((op) => op.kind === "move_to" && op.position.x < 0),
-  ).toBe(true);
-});
+      agent = new FakeAgent([emptyDecision()]);
+    const pick = {
+      ...foodItem("stone_pickaxe", 12),
+      durability: 1,
+      maxDurability: 131,
+    };
+    body.observation = makeObservation({
+      inventory: [pick],
+      equipment: { ...makeObservation().self.equipment, hand: pick },
+      blocks: [{ ...equipmentChestBlock(2), name: "coal_ore" }],
+    });
+    let canceled = false;
+    vi.spyOn(body as PlayerBody, "execute").mockImplementation(
+      async (op, signal, _close, checks) => {
+        body.executed.push(op);
+        const before = body.observation;
+        if (op.kind === stage) {
+          const enemy = { ...hostileEntity(88, 5), name };
+          body.observation = makeObservation({
+            entities: [enemy],
+            nearbyHostiles: makeNearbyHostiles([enemy]),
+          });
+          if (stage === "look")
+            return body.result(
+              op,
+              "aim",
+              "successful",
+              body.observation,
+              before,
+            );
+          await Promise.resolve();
+          if (checks?.watchDig?.accept(name, 5, 0)) checks.watchDig.interrupt();
+          await Promise.resolve();
+          canceled = signal?.aborted === true;
+          return body.result(
+            op,
+            "cut",
+            "interrupted",
+            body.observation,
+            before,
+          );
+        }
+        return body.result(
+          op,
+          "escape",
+          "successful",
+          body.observation,
+          before,
+        );
+      },
+    );
+    const room = new ControlRoom(
+      store,
+      {
+        block: (p) =>
+          p.x === 2 && p.y === 64 && p.z === 0
+            ? "coal_ore"
+            : p.y < 64
+              ? "stone"
+              : "air",
+        recipe: () => undefined,
+        safeApproach: () => true,
+        context: () => ({
+          dimension: "overworld",
+          position: { x: 0, y: 64, z: 0 },
+          stock: { stone_pickaxe: 1, bread: 4, torch: 16, iron_sword: 1 },
+          day: 1,
+          tick: 1000,
+          away: false,
+          health: 20,
+          food: 20,
+          rain: false,
+        }),
+      },
+      {
+        consult: vi.fn(),
+        status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+      },
+    );
+    const runtime = new CompanionRuntime({
+      ownerUsername: "Builder",
+      store,
+      room,
+      body,
+      agent,
+      say: async () => undefined,
+    });
+    runtimes.push(runtime);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(1500);
+    const cut = body.executed.findIndex((op) => op.kind === stage);
+    expect(cut).toBeGreaterThanOrEqual(0);
+    if (stage === "look")
+      expect(body.executed.some((op) => op.kind === "dig")).toBe(false);
+    else expect(canceled).toBe(true);
+    expect(
+      body.executed
+        .slice(cut + 1)
+        .some((op) => op.kind === "move_to" && op.position.x < 0),
+    ).toBe(true);
+  },
+);
 
 it("shares a failed autonomous supply pickup with the subsequent idle pass", async () => {
   vi.useFakeTimers();

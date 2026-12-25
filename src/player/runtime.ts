@@ -14,7 +14,8 @@ import {
   closingMelee,
   meleeInReach,
   blastThreat,
-  blastWatchRadius,
+  digThreat,
+  digContact,
   damageExit,
   escapeRoute,
   bankExit,
@@ -2383,11 +2384,11 @@ export class CompanionRuntime {
               )
                 return null;
             }
-            // Turning to inspect a face can reveal an imminent blast after planning.
+            // Turning to inspect a face can reveal a new contact after planning.
             if (
               !job &&
               op.kind === "dig" &&
-              blastThreat(visibleThreats(latest, this.#ownerUsername))
+              digThreat(latest, this.#ownerUsername)
             ) {
               await this.#escapeDanger(latest, generation, false);
               return null;
@@ -2420,10 +2421,7 @@ export class CompanionRuntime {
                     : op.kind === "dig" && expected
                       ? {
                           confirmDig: (fresh) =>
-                            (!!job ||
-                              !blastThreat(
-                                visibleThreats(fresh, this.#ownerUsername),
-                              )) &&
+                            (!!job || !digThreat(fresh, this.#ownerUsername)) &&
                             (!probe ||
                               (fresh.self.equipment.hand?.name === probe.pick &&
                                 (fresh.self.equipment.hand.durability ?? 0) >=
@@ -2520,8 +2518,8 @@ export class CompanionRuntime {
                 : !job && op.kind === "dig" && this.#body.worksite
                   ? {
                       ...checks,
-                      watchBlast: {
-                        radius: blastWatchRadius,
+                      watchDig: {
+                        accept: digContact(latest),
                         interrupt: () => {
                           if (
                             current() &&
@@ -2533,7 +2531,7 @@ export class CompanionRuntime {
                           )
                             this.#fireWake({
                               reason:
-                                "Reassess creeper approaching during excavation",
+                                "Reassess hostile approaching during excavation",
                             });
                         },
                       },

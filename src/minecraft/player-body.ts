@@ -36,7 +36,7 @@ import {
   oreAim,
   raycastHitPosition,
   observePlayerBody,
-  visibleBlastContact,
+  visibleDigContact,
   travelThreat,
   playerBodyLookSweepDirectionCount,
   playerBodyLookSweepSchema,
@@ -505,8 +505,8 @@ export interface FieldActionChecks {
   readonly stopOnStall?: boolean;
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly travelContact?: (id: number, name: string) => boolean;
-  readonly watchBlast?: {
-    readonly radius: number;
+  readonly watchDig?: {
+    readonly accept: (name: string, distance: number, dy: number) => boolean;
     readonly interrupt: () => void;
   };
   readonly onTravelThreat?: (entityId: number) => void;
@@ -3912,23 +3912,23 @@ export class MineflayerPlayerBody implements PlayerBody {
         }
         throwIfAborted(signal);
         const face = visibleOreFace(bot, block);
-        const watch = active.checks?.watchBlast;
-        const checkBlast = () => {
+        const watch = active.checks?.watchDig;
+        const checkDigContact = () => {
           if (!watch || !this.isCurrentAction(bot, signal, active)) return;
           try {
-            if (!visibleBlastContact(bot, watch.radius)) return;
+            if (!visibleDigContact(bot, watch.accept)) return;
           } catch {
             return;
           } // The entity or its chunk can unload between ticks.
-          bot.off("physicsTick", checkBlast);
+          bot.off("physicsTick", checkDigContact);
           watch.interrupt();
         };
-        if (watch) bot.on("physicsTick", checkBlast);
+        if (watch) bot.on("physicsTick", checkDigContact);
         try {
           if (face) await bot.dig(block, true, face);
           else await bot.dig(block);
         } finally {
-          if (watch) bot.off("physicsTick", checkBlast);
+          if (watch) bot.off("physicsTick", checkDigContact);
         }
         return;
       }
