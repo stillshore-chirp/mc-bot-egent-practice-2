@@ -183,6 +183,7 @@ function makeCamera(panel) {
     if (saved && [...select.options].some((o) => o.value === saved.mode)) {
       cam.mode = saved.mode;
       cam.hud = saved.hud !== false;
+      cam.caves = saved.caves === true;
       cam.allNames = saved.allNames === true;
       for (const [prop, lo, hi] of [
         ["turn", -7, 7],
@@ -212,6 +213,8 @@ function makeCamera(panel) {
     }
   });
   const cut = panel.querySelector(".cut3");
+  const cavities=panel.querySelector(".caves3");
+  cavities.onclick=()=>{cam.caves=!cam.caves;sync()};
   const hand = panel.querySelector(".hud3");
   const scope = panel.querySelector(".labelScope");
   scope.onclick = () => {
@@ -225,6 +228,9 @@ function makeCamera(panel) {
   function sync() {
     title.textContent = select.selectedOptions[0].textContent;
     cut.classList.toggle("selected", cam.cut !== null);
+    cavities.hidden=cam.mode!=="high";
+    cavities.classList.toggle("selected",!!cam.caves);
+    cavities.setAttribute("aria-pressed",String(!!cam.caves));
     scope.hidden = cam.mode === "eye" || cam.mode === "back";
     scope.setAttribute("aria-pressed", String(cam.allNames));
     scope.textContent = cam.allNames ? "名称・範囲内すべて" : "名称・可視のみ";
@@ -245,6 +251,7 @@ function makeCamera(panel) {
           zoom,
           cut: height,
           hud: cam.hud,
+          caves: !!cam.caves,
           allNames: cam.allNames,
         }),
       );
@@ -486,6 +493,7 @@ function annotate(c, v, r, w, h) {
         (b) =>
           layerModes[b.layer] !== "2" &&
           b.y <= pose.cut &&
+          (!pose.caves || world3.exposed(b,pose.cut)) &&
           b.y >= Math.floor(v.position.y) - 1,
       )
       .slice(0, 22)) {

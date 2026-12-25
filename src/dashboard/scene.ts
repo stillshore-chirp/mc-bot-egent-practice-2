@@ -76,6 +76,13 @@ function resetScene() {
   shown = null;
   viewKey = "";
 }
+const mapCaves=byId("mapCaves");
+mapCaves.onclick=()=>{
+  const on=mapCaves.getAttribute("aria-pressed")!=="true";
+  mapCaves.setAttribute("aria-pressed",String(on));
+  mapCaves.classList.toggle("selected",on);
+  dirty=true;
+};
 function terrainPose(){
   const top=val("camera")==="top", aspect=canvas.width/canvas.height;
   function basis(x,y,z){
@@ -89,7 +96,7 @@ function terrainPose(){
   // Anamorphic scale preserves the map's 2:1 diamonds and existing drag units.
   return {right,above,forward,anchor,eye:anchor.map((v,i)=>v-480*forward[i]),
     aspect:top?aspect:aspect*Math.sqrt(3)/2,
-    ortho:canvas.height/(2*scale*(top?1:Math.sqrt(1.5))),focal:1,cut:Infinity};
+    ortho:canvas.height/(2*scale*(top?1:Math.sqrt(1.5))),focal:1,cut:Infinity,caves:mapCaves.getAttribute("aria-pressed")==="true"};
 }
 function project(p) {
   const [x,y]=projectView(mapPose,p.x,p.y,p.z);

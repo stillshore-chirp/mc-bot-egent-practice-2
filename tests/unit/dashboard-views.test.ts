@@ -392,3 +392,35 @@ it("cuts only underground high views automatically and preserves manual control"
   ).runInNewContext();
   expect(poses).toEqual([-30, Infinity, -29, Infinity, Infinity]);
 });
+
+it("shows only observed cavity floors and walls without picking cut rock or leaking the mode", () => {
+  const ids = new Uint16Array(8 * 8 * 4).fill(1);
+  ids[64 + 3 * 8 + 3] = 0;
+  const parts = [
+    {
+      x: 0,
+      y: 0,
+      z: 0,
+      palette: [null, "stone"],
+      data: Buffer.from(ids.buffer).toString("base64"),
+    },
+  ];
+  const result: unknown = new Script(
+    perspective +
+      `
+ const world=blockScene(parts);
+ const pose={anchor:[3.5,1,3.5],eye:[3.5,9,3.5],forward:[0,-1,0],right:[1,0,0],above:[0,0,1],aspect:1,focal:1,ortho:4,cut:2};
+ const near={...pose,caves:true};
+ const count=(p)=>world.mesh(p.cut,16,p.anchor,p).groups.reduce((n,g)=>n+g.solid.length/32,0);
+ const pick=(p,x)=>pickBlock(p,world,x,0,16)?.y??null;
+ const normal=count(pose);
+ [normal>5,count(near),pick(near,0),pick(near,.25),pick(pose,.25),count(pose)===normal,count({...near,cut:Infinity}),count({...near,cut:0})];
+ `,
+  ).runInNewContext({
+    atob,
+    parts,
+    layerModes: "0000000",
+    tint: () => "#888888",
+  });
+  expect(result).toEqual([true, 5, 0, null, 2, true, 5, 0]);
+});

@@ -241,9 +241,21 @@ function blockScene(parts, cache) {
       JSON.stringify([...t.lights]),
     ].join("/");
   }
-  function build(t, cut) {
+  // Only faces bordering observed free space describe a passage. A cut,
+  // a missing slab or a clipped map edge is not evidence of an opening.
+  function opening(x,y,z,cut){
+    if(y>cut || (bounds&&!inside(x,z)))return false;
+    const tile=cells.get(key(x,z));
+    if(!tile || y<tile.y || y>=tile.y+tile.height)return false;
+    const block=lookup(x,y,z);
+    return !block || !!block.boxes || block.alpha<1;
+  }
+  function exposed(b,cut){
+    return normals.some(([dx,dy,dz])=>dy>=0 && opening(b.x+dx,b.y+dy,b.z+dz,cut));
+  }
+  function build(t, cut, caves) {
     const clipped = bounds && (!inside(t.x,t.z)||!inside(t.x+t.side-1,t.z+t.side-1));
-    const id = [cut, layerModes, t.edges,clipped?bounds:""].join("/");
+    const id = [cut, caves, layerModes, t.edges,clipped||caves?bounds:""].join("/");
     if (t.cache?.id === id) return t.cache;
     const solid = [],
       faded = [],
@@ -287,6 +299,7 @@ function blockScene(parts, cache) {
                 ? C === 16
                 : c === 0;
           if (boundary) {
+            if(caves && !boxes && (ny<0 || !opening(x+nx,y+ny,z+nz,cut)))continue;
             const near = lookup(
               x + nx,
               y + ny,
@@ -394,7 +407,7 @@ function blockScene(parts, cache) {
         )
           continue;
       }
-      const group = build(t, cut);
+      const group = build(t, cut, !!pose?.caves);
       if (group.solid.length || group.faded.length) groups.push(group);
     }
     const join = (k) => {
@@ -458,7 +471,7 @@ function blockScene(parts, cache) {
     }
     return true;
   }
-  return { mesh, at, sight, floor, ceiling, coverage: parts.length, features };
+  return { mesh, at, sight, opening, exposed, floor, ceiling, coverage: parts.length, features };
 }
 const normals = [
   [0, 1, 0, 1],
@@ -998,6 +1011,7 @@ function cameraPose(cam, v, world, aspect) {
   const eye = target.map((v, i) => v - distance * forward[i]);
   return {
     mode,
+    caves: high && !!cam.caves,
     first: first || (follow && distance < 0.7),
     eye,
     anchor: target,
@@ -1331,8 +1345,24 @@ function pickBlock(pose, world, x, y, range, maxDepth = Infinity) {
       cell.y <= pose.cut &&
       layerModes[cell.layer] !== "2" &&
       containsPoint(cell, ...point)
-    )
+    ) {
+      if (pose.caves && !cell.boxes) {
+        // A ray may pass through many omitted rock cells. Pick only the
+        // exposed boundary that it actually crosses, on either side.
+        let visible=false;
+        for(const [dx,dy,dz] of normals){
+          if(dy<0)continue;
+          const axis=dx?0:dy?1:2;
+          const edge=[cell.x,cell.y,cell.z][axis]+Number(dx+dy+dz>0);
+          if(!dir[axis] || Math.abs(point[axis]-edge)>Math.abs(dir[axis])*step+1e-7)continue;
+          if(world.opening(cell.x+dx,cell.y+dy,cell.z+dz,pose.cut)){
+            visible=true; break;
+          }
+        }
+        if(!visible)continue;
+      }
       return cell;
+    }
   }
 }
 `;
