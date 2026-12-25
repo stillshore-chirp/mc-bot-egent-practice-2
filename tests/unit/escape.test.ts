@@ -173,3 +173,49 @@ it("works lower ore from an open ledge without undercutting the route", () => {
   patches.set(key({ ...side, y: -3 }), "water");
   expect(supportsPlayer(w, c, s, ore)).toBe(true);
 });
+
+it("uses solid vein and placed footing below exposed ore without losing the return floor", () => {
+  const { s, c, w, patches } = shaft();
+  c.position = { x: 5.5, y: 0, z: 0.5 };
+  const ore = { x: 5, y: -1, z: 1 };
+  const below = { ...ore, y: -2 };
+  for (const name of [
+    "iron_ore",
+    "deepslate_copper_ore",
+    "cobblestone",
+    "dirt",
+  ]) {
+    patches.set(key(below), name);
+    expect(supportsPlayer(w, c, s, ore)).toBe(false);
+  }
+  for (const name of ["air", "water", "lava", "gravel", "sand", "unknown"]) {
+    patches.set(key(below), name);
+    expect(supportsPlayer(w, c, s, ore)).toBe(true);
+  }
+  patches.set(key(below), "iron_ore");
+  c.position.z = 0.95;
+  expect(supportsPlayer(w, c, s, ore)).toBe(true);
+});
+
+it("distinguishes the next unwalked ore tread from the actual return route", () => {
+  const { s, c, w, patches } = shaft();
+  if (!s.experience?.passage) throw Error();
+  const branch = s.experience.passage;
+  branch.walkedTo = 5;
+  c.position = { x: 5.5, y: 0, z: 0.5 };
+  const next = { x: 6, y: -1, z: 0 };
+  patches.set(key(next), "iron_ore");
+  patches.set(key({ ...next, y: -2 }), "stone");
+  expect(supportsPlayer(w, c, s, next)).toBe(false);
+  branch.refill = [{ x: 6, y: 0, z: 0 }];
+  expect(supportsPlayer(w, c, s, next)).toBe(true);
+  delete branch.refill;
+  branch.at = 1;
+  expect(supportsPlayer(w, c, s, next)).toBe(true);
+  branch.at = 3;
+  branch.walkedTo = 6;
+  expect(supportsPlayer(w, c, s, next)).toBe(true);
+  branch.walkedTo = 5;
+  c.position.x = 5.91;
+  expect(supportsPlayer(w, c, s, next)).toBe(true);
+});
