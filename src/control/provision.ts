@@ -232,6 +232,28 @@ const minerals = [
   ...Object.keys(oreTiers),
 ];
 
+// Local replay of the opportunistic ore pass. Other planners (notably
+// iron supply) may still select a block later in the same decision.
+type OreOutcome =
+  | "repair"
+  | "protected"
+  | "changed"
+  | "support"
+  | "ineligible"
+  | "tool"
+  | "approach"
+  | "selected";
+type OreCounts = Record<string, Partial<Record<OreOutcome | "seen", number>>>;
+class SupplyChecks extends DecisionChecks {
+  orePass = "earlierAction";
+  readonly ores = Object.create(null) as OreCounts;
+
+  count(name: string, outcome: OreOutcome | "seen") {
+    const row = (this.ores[name] ??= {});
+    row[outcome] = (row[outcome] ?? 0) + 1;
+  }
+}
+
 const failureRetryMs = 60000;
 const equipPick = (item: string) =>
   ({ kind: "equip", item, destination: "hand" }) as const;
@@ -265,11 +287,16 @@ export class Provisioner {
     v: View,
     s: RoomState,
     at: number,
-    checks: DecisionChecks,
+    checks: SupplyChecks,
     a: Action | undefined,
     stage: "preview" | "selection",
     approach: ApproachCounts | undefined,
   ) {
+    // Count even the unvisited tail after the first match. Never probe the
+    // world again or feed diagnostics into the checks that drive replanning.
+    for (const b of v.perception.blocks)
+      if (b.position.dimension === c.dimension && oreTier(b.name) > 0)
+        checks.count(b.name, "seen");
     const threats = v.perception.nearbyHostiles;
     const missing = shortages(c, v);
     return {
@@ -310,6 +337,8 @@ export class Provisioner {
             : (n.items.find((i) => i.startsWith("iron_")) ?? n.items[0]),
         count: n.count,
       })),
+      ores: checks.ores,
+      orePass: Object.keys(checks.ores).length ? checks.orePass : undefined,
       checks: checks.rows,
       omitted: checks.omitted,
       route: a?.trace?.route.slice(0, 5),
@@ -434,7 +463,7 @@ export class Provisioner {
     if (!this.due) return;
     delete this.assessment;
     const now = Date.now();
-    const checks = new DecisionChecks();
+    const checks = new SupplyChecks();
     const e = (s.experience ??= initial(c.dimension, now));
     if (c.dimension !== e.dimension) s.experience = initial(c.dimension, now);
     if (stage === "selection") {
@@ -726,7 +755,7 @@ export class Provisioner {
     v: View,
     stores: Stores,
     unsafe: Unsafe,
-    checks: DecisionChecks,
+    checks: SupplyChecks,
     now: number,
     commit: boolean,
     remainingIron: number,
@@ -1798,20 +1827,26 @@ export class Provisioner {
       return via(route.leg);
     };
     // Use current line of sight before spending another cut on plain rock.
-    if (
-      !breakingOff &&
-      !tight &&
-      !s.smelting &&
-      !s.replant &&
-      // A repair at another site must not suppress the current mining face.
-      !s.repairs.some(
+    if (breakingOff) checks.orePass = "retreat";
+    else if (tight) checks.orePass = "capacity";
+    else if (s.smelting) checks.orePass = "smelting";
+    else if (s.replant) checks.orePass = "replant";
+    // A repair at another site must not suppress the current mining face.
+    else if (
+      s.repairs.some(
         (r) =>
           r.dimension === c.dimension && range(c.position, r.position) <= 6,
-      ) &&
-      !v.self.inWater
-    ) {
+      )
+    )
+      checks.orePass = "repair";
+    else if (v.self.inWater) checks.orePass = "water";
+    else {
+      checks.orePass = "evaluated";
       const loose = drop(minerals, true);
-      if (eligible(loose)) return choose(loose, "露出鉱物", "鉱物を回収");
+      if (eligible(loose)) {
+        checks.orePass = "pickup";
+        return choose(loose, "露出鉱物", "鉱物を回収");
+      }
       const hand = v.self.equipment.hand;
       for (const b of v.perception.blocks) {
         const tier = oreTier(b.name);
@@ -1821,15 +1856,17 @@ export class Provisioner {
         const op = { kind: "dig", position: p } as const,
           phase = "露出鉱物を採掘";
         // Collect what is in reach without adding a detour before repairs.
-        if (s.repairs.length && range(c.position, p) > 4) continue;
-        if (
-          restricted(p) ||
-          protectedWall(s, c.dimension, p) ||
-          w.block(p) !== b.name ||
-          supportsPlayer(w, c, s, p) ||
-          !eligible({ op, phase })
-        )
+        let reject: OreOutcome | undefined;
+        if (s.repairs.length && range(c.position, p) > 4) reject = "repair";
+        else if (restricted(p) || protectedWall(s, c.dimension, p))
+          reject = "protected";
+        else if (w.block(p) !== b.name) reject = "changed";
+        else if (supportsPlayer(w, c, s, p)) reject = "support";
+        else if (!eligible({ op, phase })) reject = "ineligible";
+        if (reject) {
+          checks.count(b.name, reject);
           continue;
+        }
         const usable = (name: string) =>
           free[name] && (harvestPicks[name] ?? 0) >= tier;
         const ready = hand && usable(hand.name) && hand.durability !== 0;
@@ -1842,11 +1879,18 @@ export class Provisioner {
                   (i) => i.name === name && i.durability !== 0,
                 ),
             );
-        if (!pick) continue;
+        if (!pick) {
+          checks.count(b.name, "tool");
+          continue;
+        }
         const action = ready
           ? oreStep(p, b.name, phase, true)
           : { op: equipPick(pick), phase: "露出鉱物の採掘準備" };
-        if (eligible(action)) return choose(action, "露出鉱物", phase);
+        if (eligible(action)) {
+          checks.count(b.name, "selected");
+          return choose(action, "露出鉱物", phase);
+        }
+        checks.count(b.name, "approach");
       }
       // Pathfinding can turn the camera away from the vein. A prior
       // sighting only authorizes a look, never a dig.
