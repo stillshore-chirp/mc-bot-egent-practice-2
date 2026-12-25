@@ -7244,3 +7244,31 @@ it("takes recovered iron out rather than descending for ore when pursuit breaks 
   clock.mockReturnValue(Date.now() + 5600);
   expect(plan()?.op).toMatchObject({ kind: "move_to", position: { x: 8.5 } });
 });
+
+it("keeps an unchanged supply shortage on one thread and clears it when delivered", async () => {
+  const { add, run, send, state, world } = setup();
+  await add({ kind: "supply", item: "iron_ore", count: 3 });
+  await run();
+  const m = state().messages.find((m) => m.topic === "question");
+  if (!m) throw Error();
+  const retry = () => send({ op: "message", id: m.id, action: "retry" });
+  const current = world.context();
+  Object.assign(current.stock, { raw_iron: 3 });
+  vi.spyOn(world, "context").mockReturnValue(current);
+  for (let i = 0; i < 2; i++) {
+    await retry();
+    await run();
+    expect(state().jobs[0]?.status).toBe("waiting");
+    expect(state().messages.find((x) => x.id === m.id)?.recheckedAt).toBeTypeOf(
+      "number",
+    );
+    expect(
+      state().messages.filter((x) => x.job === m.job && x.topic === "question"),
+    ).toMatchObject([{ id: m.id, resolved: false }]);
+  }
+  Object.assign(current.stock, { iron_ore: 3 });
+  await retry();
+  await run();
+  expect(state().jobs[0]?.status).toBe("done");
+  expect(state().messages.find((x) => x.id === m.id)?.resolved).toBe(true);
+});

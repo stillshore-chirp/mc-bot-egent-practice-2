@@ -1070,12 +1070,13 @@ function pendingQuestions(){
   return new Map(state.messages.filter(m=>m.job&&m.topic==="question"&&!m.resolved&&m.from!=="owner").reverse().map(m=>[m.job,m]));
 }
 function queueSignature(){
-  return JSON.stringify([state.jobs,state.changes,[...pendingQuestions().values()].map(m=>m.id)]);
+  return JSON.stringify([state.jobs,state.changes,[...pendingQuestions().values()].map(m=>[m.id,m.recheckedAt])]);
 }
 function displayPhase(j){
   if(j.status!=="waiting")return j.phase;
-  const items={beetroot_seeds:"ビートルートの種",wheat_seeds:"小麦の種",wooden_hoe:"木のクワ",carrot:"ニンジン",potato:"ジャガイモ"};
-  return j.phase.replace(/^([a-z_]+) が不足。手渡すか供給元を指定して再開してください$/,(_,item)=>(items[item]||item)+"が足りません。");
+  const missing=/^([a-z_]+) が不足。/.exec(j.phase);
+  if(missing)return itemLabel(missing[1])+"が足りません。";
+  return j.phase;
 }
 function answerJob(row,j,m){
   const section=elt("div",undefined,"answerJob");
@@ -1088,9 +1089,12 @@ function answerJob(row,j,m){
     section.append(elt("p","対応する確認が見つかりません。通知と最新の作業状況をご確認ください。"));
     return;
   }
-  const supply=/手渡すか供給元|供給元に登録/.test(j.phase);
+  const material=/^([a-z_]+) が不足。/.exec(j.phase)?.[1];
+  const supply=/手渡すか供給元|供給元に登録|保管庫・採取範囲/.test(j.phase);
   const caption=elt("strong","確認 #"+m.id);
-  const help=elt("p",m.approval?"承認すると、この変更を許可して作業を再開します。":supply?
+  const help=elt("p",material && j.phase.includes("保管庫・採取範囲")?
+    (material==="iron_ore"?"この工程は鉄鉱石ブロックが対象です。鉄の原石は数に入りません。":"")+
+    "供給保管庫か採取範囲を設定し、再確認してください。":m.approval?"承認すると、この変更を許可して作業を再開します。":supply?
     (j.phase.includes("手渡す")?"品物を渡すか、地図でチェストを選び、供給保管庫に登録してください。":"保管先のチェストを地図で選び、供給保管庫に登録してください。"):
     "条件が整ったら再確認してください。");
   help.id="answerHelp"+j.id;
@@ -1104,7 +1108,13 @@ function answerJob(row,j,m){
   };
   const submit=act(m.approval?"承認して再開":"再確認して再開",async()=>{
     if(historyAt||!roomFresh()||pendingQuestions().get(j.id)?.id!==m.id)return;
+    submit.disabled=true;
+    info.textContent="受付を確認しています…";
     const ok=await send({op:"message",id:m.id,action:m.approval?"accept":"retry"});
+    if(info.isConnected){
+      submit.disabled=false;
+      if(ok)info.textContent="受け付けました。判定結果を待っています。";
+    }
     if(!ok&&info.isConnected)info.textContent="処理を確認できません。接続と最新の作業状況を確認してください。";
   });
   submit.setAttribute("aria-describedby",help.id);
@@ -1115,7 +1125,13 @@ function answerJob(row,j,m){
     byId("zoneType").focus();
     hint("チェストの位置を確認し「地点・範囲登録」を押してください");
   });
-  const info=elt("small","返信は相談のみ。再開には上の操作が必要です。");
+  if(j.phase.includes("保管庫・採取範囲"))act("採取範囲の設定",()=>{
+    put("zoneType","source");
+    reveal("manual");
+    byId("zoneType").focus();
+    hint("採取を許可する範囲を選び「地点・範囲登録」を押してください");
+  });
+  const info=elt("small",m.recheckedAt?time(m.recheckedAt)+" 再確認済み。材料不足が続いています。":"返信は相談のみ。再開には上の操作が必要です。");
   info.setAttribute("role","status");
   section.append(caption,help,actions,info);
 }
@@ -1160,7 +1176,8 @@ function planMap(queue,jobs,statuses){
     });
     jump.id="jump"+j.id;
     jump.className="jump";
-    jump.append(elt("b",statuses[j.status]+"  #"+j.id+"  "+j.title));
+    const stillMissing=j.status==="waiting"&&pendingQuestions().get(j.id)?.recheckedAt;
+    jump.append(elt("b",(stillMissing?"材料待ち":statuses[j.status])+"  #"+j.id+"  "+j.title));
     const edges=elt("span",undefined,"edges");
     if(j.parent)edges.append(elt("span","└ 工程 → #"+j.parent+" に復帰","edge"));
     if(j.schedule.when==="after"){
@@ -1172,7 +1189,7 @@ function planMap(queue,jobs,statuses){
     const children=jobs.filter(x=>x.parent===j.id&&!x.cycles);
     const reason=children.length?"工程 "+children.map(x=>"#"+x.id).join("・")+" の終了待ち":displayPhase(j);
     jump.append(elt("small",reason+(j.schedule.when!=="now"?" ／ "+scheduleText(j.schedule):"")));
-    if(j.status==="waiting")jump.append(elt("span","回答する ↓","answerLink"));
+    if(j.status==="waiting")jump.append(elt("span",stillMissing?"再確認済み ・ 条件を見る ↓":"回答欄へ ↓","answerLink"));
     const up=button("↑",()=>moveJob(j.id,jobs[idx-1].id,j.id));
     const down=button("↓",()=>moveJob(jobs[idx+1].id,j.id,j.id));
     up.disabled=!idx;down.disabled=idx+1===jobs.length;
@@ -1294,7 +1311,7 @@ function refreshState() {
     const row = elt("div", undefined, "record");
     row.id="job"+j.id;row.tabIndex=-1;
     row.append(
-      elt("strong", statuses[j.status] + " #" + j.id),
+      elt("strong", (questions.get(j.id)?.recheckedAt?"材料待ち":statuses[j.status]) + " #" + j.id),
       elt("span", " " + j.title),
       elt(
         "p",
