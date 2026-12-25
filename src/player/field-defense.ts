@@ -685,8 +685,11 @@ export function damageExit(
 // margin beyond the observed 9–10 block exchange before resuming work.
 const potionThreat = (m: Mob) => m.name === "witch" && m.distance <= 12;
 
+export const blastWatchRadius = 8;
 export function blastThreat(mobs: readonly Mob[]) {
-  return mobs.find((m) => m.distance <= 8 && m.name === "creeper");
+  return mobs.find(
+    (m) => m.distance <= blastWatchRadius && m.name === "creeper",
+  );
 }
 
 export function outmatched(v: View, mobs: readonly Mob[]) {

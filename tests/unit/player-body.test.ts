@@ -11,6 +11,7 @@ import {
   playerOperationNames,
   playerOperationDescriptions,
   playerOperationSchema,
+  type FieldActionChecks,
   type PlayerBodyEvent,
   type PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
@@ -598,6 +599,7 @@ function beginPendingDig(
   fake: ReturnType<typeof makeFakeBot>,
   estimateMs: number,
   signal?: AbortSignal,
+  checks?: FieldActionChecks,
 ): {
   started: Promise<void>;
   result: Promise<PlayerOperationResult>;
@@ -636,6 +638,8 @@ function beginPendingDig(
   const result = body.execute(
     { kind: "dig", position: { x: 0, y: 64, z: -2 } },
     signal,
+    false,
+    checks,
   );
   return {
     started,
@@ -4387,6 +4391,50 @@ describe("player body", () => {
       expect(result.status).toBe("unverified");
       expect(result.recoveryRequired).toBe(false);
       expect(fake.bot.stopDigging).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("interrupts a pending dig on an exposed creeper behind the miner only once", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeBot();
+      const bot = fake.bot;
+      registerFakeZombie(fake);
+      addFakeZombieEntity(fake);
+      Object.assign(bot.registry.entitiesByName, {
+        creeper: { name: "creeper", type: "hostile", category: "Hostile mobs" },
+      });
+      const mob = addFakeZombieEntity(fake, 3);
+      Object.assign(mob, { name: "creeper", health: 20 });
+      mob.position.set(0, 64, 9);
+      const controller = new AbortController();
+      const interrupt = vi.fn(() => controller.abort());
+      const dig = beginPendingDig(fake, 7500, controller.signal, {
+        watchBlast: { radius: 8, interrupt },
+      });
+      await dig.started;
+      bot.emit("physicsTick");
+      const ray = vi
+        .spyOn(bot.world, "raycast")
+        .mockReturnValue(
+          {} as NonNullable<ReturnType<typeof bot.world.raycast>>,
+        );
+      mob.position.set(0, 64, 5);
+      bot.emit("physicsTick");
+      ray.mockRestore();
+      mob.health = 0;
+      bot.emit("physicsTick");
+      expect(interrupt).not.toHaveBeenCalled();
+      mob.health = 20;
+      bot.emit("physicsTick");
+      expect(interrupt).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(200);
+      expect((await dig.result).status).toBe("interrupted");
+      expect(bot.stopDigging).toHaveBeenCalledOnce();
+      bot.emit("physicsTick");
+      expect(interrupt).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }
