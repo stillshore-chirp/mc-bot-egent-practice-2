@@ -1257,10 +1257,12 @@ async function chaseTrial(
           )
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const withdrawn = room.provision(clear, () => false, "preview");
         if (
           !room.contestedPickup(clear, sword.position) ||
-          room.provision(clear, () => false, "preview")?.op?.kind ===
-            "collect_item"
+          !withdrawn?.retreat ||
+          withdrawn.op?.kind !== "move_to" ||
+          distance(withdrawn.op.position) >= distance(clear.self.position)
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("pursuit-hold");

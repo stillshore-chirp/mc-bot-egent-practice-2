@@ -93,6 +93,20 @@ export function observeLossThreat(s: RoomState, v: View) {
   }
 }
 
+// Reclaiming a stack does not end a pursuit. A new vein can be outside
+// the pickup radius while the route to it still crosses the same cave.
+export function leavingContestedLoss(s: RoomState, v: View, from: Point) {
+  const now = Date.now();
+  return s.losses.some(
+    (loss) =>
+      loss.dimension === v.dimension &&
+      now - loss.at < 300000 &&
+      distance(from, loss.site) <= 24 &&
+      ((pursuit.get(loss) ?? 0) > now ||
+        (distance(from, loss.site) <= 16 && threatened(v, loss.site))),
+  );
+}
+
 export function contestedLoss(s: RoomState, v: View, p: Point) {
   if (!nearLoss(s, p, v.dimension)) return false;
   if (threatened(v, p)) return true;

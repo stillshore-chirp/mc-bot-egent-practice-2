@@ -100,7 +100,13 @@ import {
   type RepairWork,
 } from "./repair.js";
 import { heat, smelt, type Heat } from "./smelting.js";
-import { nearLoss, recovery, recoveryView, type Recovery } from "./recovery.js";
+import {
+  leavingContestedLoss,
+  nearLoss,
+  recovery,
+  recoveryView,
+  type Recovery,
+} from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
@@ -1434,8 +1440,9 @@ export class Provisioner {
       range(c.position, distantBase) > 56 &&
       c.health < 14 &&
       c.food < 18;
+    const breakingOff = leavingContestedLoss(s, v, c.position);
     const retreat = () => {
-      if ((!weakened && !stranded) || !overworld) return;
+      if ((!weakened && !stranded && !breakingOff) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
       // The next observation must reconfirm every intermediate leg.
       const base = front?.work ?? surfaceBase(s);
@@ -1476,7 +1483,7 @@ export class Provisioner {
         }
       }
     };
-    if (!forage || stranded) {
+    if (!forage || stranded || breakingOff) {
       const back = retreat();
       if (back) return { ...back, retreat: true };
     }
@@ -1741,6 +1748,7 @@ export class Provisioner {
     const tight = used >= 34;
     // Use current line of sight before spending another cut on plain rock.
     if (
+      !breakingOff &&
       !tight &&
       !s.smelting &&
       !s.replant &&
@@ -4319,12 +4327,14 @@ export class Provisioner {
       if (!remoteDrop && eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       const nearby = w.ironSites?.().filter((p) => !restricted(p)) ?? [];
       checks.add("鉄装備", "精錬原料 " + String(smeltable) + " 個", !smeltable);
-      const ore = nearby.find(
-        (p) =>
-          /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
-          !supportsPlayer(w, c, s, p) &&
-          eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
-      );
+      const ore = breakingOff
+        ? undefined
+        : nearby.find(
+            (p) =>
+              /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
+              !supportsPlayer(w, c, s, p) &&
+              eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
+          );
       // A short batch strands a player with a pickaxe and no armour.
       if (!ore) checks.reject("鉄装備", "採掘可能な露出鉱石なし");
       const enough =
