@@ -3545,8 +3545,18 @@ async function workshopTrial(
                 }),
               );
               room = makeRoom(client, store);
-              await plan();
-              return !!roomSchema.parse(store.readRoom()).experience?.depart;
+              const chosen = await plan();
+              const started = !!roomSchema.parse(store.readRoom()).experience
+                ?.depart;
+              checkpoint(
+                "workshop-visit-" +
+                  String(visits) +
+                  "-" +
+                  String(started) +
+                  "-" +
+                  (chosen?.op?.kind ?? "idle"),
+              );
+              return started;
             };
             if ((await returnToMine(0)) || !(await returnToMine(1)))
               throw new SmokeError("WORLD_FIXTURE_FAILED");
