@@ -1661,6 +1661,22 @@ export class ControlRoom {
       this.save();
     }
   }
+  noteContestedLoss(view: PlayerBodyObservation) {
+    const loss = this.data.losses[0];
+    if (
+      !loss ||
+      loss.contested ||
+      loss.dimension !== view.dimension ||
+      !loss.carried?.includes("raw_iron") ||
+      distance(view.self.position, loss.site) > 16 ||
+      !contestedLoss(this.data, view, loss.site)
+    )
+      return;
+    // Losing sight of a pursuer after rounding a corner is not evidence
+    // the old site cleared. Keep live, uncontested drops recoverable.
+    loss.contested = true;
+    this.save();
+  }
   contestedPickup(view: PlayerBodyObservation, p: Point) {
     return contestedLoss(this.data, view, p);
   }

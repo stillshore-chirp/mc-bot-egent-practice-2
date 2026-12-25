@@ -297,6 +297,7 @@ export const roomSchema = z.strictObject({
         at: z.number(),
         site: position,
         carried: z.array(itemName).max(48).optional(),
+        contested: z.boolean().optional(),
         failed: z.boolean(),
       }),
     )

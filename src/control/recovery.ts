@@ -226,6 +226,7 @@ export function recovery(
   if (
     !loss ||
     loss.failed ||
+    loss.contested ||
     c.health <= 10 ||
     contestedLoss(s, v, loss.site) ||
     s.losses.some(

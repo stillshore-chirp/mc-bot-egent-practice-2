@@ -1377,6 +1377,7 @@ export class CompanionRuntime {
   #refreshAutomaticPickupSuppressions(
     observation: PlayerBodyObservation,
   ): void {
+    this.#room?.noteContestedLoss(observation);
     const automaticPickupRange =
       observation.perception.nearbyDroppedItems?.maxDistance ??
       observation.perception.maxDistance;

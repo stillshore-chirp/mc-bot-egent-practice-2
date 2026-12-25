@@ -6477,7 +6477,12 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
     carried: ["raw_iron", "iron_sword"],
   };
   state.losses = [loss];
-  const plan = (name: string | null, enemy: number | null, health = 20) => {
+  const plan = (
+    name: string | null,
+    enemy: number | null,
+    health = 20,
+    remember = false,
+  ) => {
     store.writeRoom(state);
     const room = new ControlRoom(
       store,
@@ -6486,6 +6491,7 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
     );
     const observed = {
       ...view,
+      self: { ...view.self, position: origin },
       perception: {
         ...view.perception,
         nearbyHostiles: {
@@ -6514,6 +6520,10 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
         },
       },
     } as unknown as PlayerBodyObservation;
+    if (remember) {
+      room.noteContestedLoss(observed);
+      state.losses = roomSchema.parse(store.readRoom()).losses;
+    }
     expect(room.contestedPickup(observed, { ...origin, x: -24 })).toBe(false);
     return room.provision(observed, () => false);
   };
@@ -6526,6 +6536,13 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
   expect(plan(null, 7)?.phase ?? "").not.toContain("失った原石");
   expect(plan(null, null, 2)?.phase ?? "").not.toContain("失った原石");
   expect(plan(null, null)?.phase).toContain("失った原石");
+  plan(null, 7, 20, true);
+  expect(plan(null, null)?.phase ?? "").not.toContain("失った原石");
+  expect(plan("iron_sword", null)?.op).toEqual({
+    kind: "collect_item",
+    entityId: 5,
+  });
+  state.losses = [loss];
   loss.failed = true;
   expect(plan(null, null)?.phase ?? "").not.toContain("失った原石");
   loss.failed = false;
