@@ -958,6 +958,10 @@ function figure(view, first, action, step, pose, range = Infinity) {
   }
   return actorsInView(out, view, pose, range);
 }
+function overheadPitch(pitch) {
+  // Keep the viewing plane above the scene, including at maximum zoom.
+  return Math.max(-Math.PI / 2, Math.min(-Math.PI / 12, pitch));
+}
 function cameraPose(cam, v, world, aspect) {
   const p = v.position,
     mode = cam.mode,
@@ -969,7 +973,7 @@ function cameraPose(cam, v, world, aspect) {
   const pitch = first
     ? v.pitch
     : high
-      ? (v.underground && !cam.surface ? -1.34 : -0.91)
+      ? overheadPitch(cam.highPitch ?? (v.underground && !cam.surface ? -1.34 : -0.91))
       : follow
         ? -0.3 + cam.tilt
         : cam.tilt - 0.42;

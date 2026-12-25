@@ -424,3 +424,16 @@ it("shows only observed cavity floors and walls without picking cut rock or leak
   });
   expect(result).toEqual([true, 5, 0, null, 2, true, 5, 0]);
 });
+
+it("uses a continuous overhead angle without crossing the horizon or changing the cut", () => {
+  const result: unknown = new Script(
+    perspective +
+      `
+ const v={position:{x:0,y:30,z:0},underground:true};
+ const high=(highPitch)=>cameraPose({mode:"high",turn:0.4,zoom:1,cut:null,highPitch},v,{ceiling:50},1);
+ const a=high(-.75), b=high(-.74);
+ [high().forward[1]===Math.sin(-1.34),a.forward[1]<b.forward[1],a.cut,b.cut,high(-2).forward[1],high(2).forward[1]<0,high(2).eye[1]>30]
+ `,
+  ).runInNewContext();
+  expect(result).toEqual([true, true, 30, 30, -1, true, true]);
+});

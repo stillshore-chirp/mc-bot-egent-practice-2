@@ -182,6 +182,7 @@ function makeCamera(panel) {
     const saved = JSON.parse(localStorage.getItem(key));
     if (saved && [...select.options].some((o) => o.value === saved.mode)) {
       cam.mode = saved.mode;
+      if (Number.isFinite(saved.highPitch)) cam.highPitch = overheadPitch(saved.highPitch);
       cam.hud = saved.hud !== false;
       cam.caves = saved.caves === true;
       cam.allNames = saved.allNames === true;
@@ -248,6 +249,7 @@ function makeCamera(panel) {
           mode,
           turn,
           tilt,
+          highPitch: cam.highPitch,
           zoom,
           cut: height,
           hud: cam.hud,
@@ -261,11 +263,14 @@ function makeCamera(panel) {
         ? "目線に追従  ·  中央は視線方向"
         : cam.mode === "orbit"
           ? "ドラッグで旋回  ·  Shift＋ドラッグで移動"
-          : "ドラッグで旋回  ·  ホイールで拡大";
+          : cam.mode === "high"
+            ? "左右で旋回・上下で俯角を調整  ·  ホイールで拡大"
+            : "ドラッグで旋回  ·  ホイールで拡大";
   }
   const reset = () => {
     cam.turn = 0;
     cam.tilt = 0;
+    cam.highPitch = undefined;
     cam.zoom = 1;
     cam.target = null;
     sync();
@@ -304,6 +309,7 @@ function makeCamera(panel) {
       y: e.clientY,
       turn: cam.turn,
       tilt: cam.tilt,
+      pitch: cam.mode === "high" ? Math.asin(cam.pose.forward[1]) : 0,
       shift: e.shiftKey,
       target: cam.target?.slice(),
       moved: false,
@@ -343,7 +349,9 @@ function makeCamera(panel) {
       );
     } else {
       cam.turn = (drag.turn + dx * 0.007) % (2 * Math.PI);
-      cam.tilt = clamp(drag.tilt + dy * 0.005, -0.95, 1);
+      if (cam.mode === "high") {
+        if (dy || cam.highPitch !== undefined) cam.highPitch = overheadPitch(drag.pitch + dy * 0.005);
+      } else cam.tilt = clamp(drag.tilt + dy * 0.005, -0.95, 1);
     }
     cam.dirty = true;
   };
