@@ -3727,7 +3727,34 @@ export class Provisioner {
           )
             continue;
           planned.add(r.item);
-          const found = materials(r.item, 1);
+          // Batch only missing, supported cells. Do not wait for more
+          // material, spend reserved stock or multiply a crafted recipe.
+          let count = 1;
+          const ore = furnaceInputs[r.item];
+          if (ore && ["stone", "smooth_stone", "glass"].includes(r.item)) {
+            const fuel = Math.max(
+              total("coal") || total("charcoal") ? 8 : 0,
+              ...Object.keys(choices)
+                .filter((k) => k.endsWith("_planks"))
+                .map((k) => Math.floor(total(k) * 1.5)),
+            );
+            const limit = Math.min(8, total(ore), fuel);
+            if (limit > 1) {
+              const cells = new Set([key(r.position)]);
+              for (const other of s.repairs) {
+                if (
+                  other.item === r.item &&
+                  range(c.position, other.position) <= 48 &&
+                  !restricted(other.position) &&
+                  canPatch(s, w, c, other)
+                )
+                  cells.add(key(other.position));
+                if (cells.size >= limit) break;
+              }
+              count = cells.size;
+            }
+          }
+          const found = materials(r.item, count);
           if (eligible(found)) return choose(found, "拠点の修繕", "資材を用意");
           if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
           const step = bank(40);

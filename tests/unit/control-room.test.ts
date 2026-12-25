@@ -7342,3 +7342,57 @@ it.each([false, true])(
     expect(next()?.visitField).toBe(true);
   },
 );
+
+it.each([
+  [4, 3, 3],
+  [2, 3, 2],
+  [4, 1, 1],
+])(
+  "batches distinct repair sites with %i cobble and %i planks",
+  (cobblestone, planks, count) => {
+    const { world, store, blocks, agent, state } = setup();
+    const stock = {
+      cobblestone,
+      birch_planks: planks,
+      stone_pickaxe: 1,
+      torch: 8,
+      bread: 4,
+      stone_sword: 1,
+    };
+    blocks.set(key(target), "furnace");
+    const s = state();
+    s.landmarks = { home: origin };
+    const denied = { ...origin, x: -4 };
+    s.zones = [
+      { id: 1, kind: "deny", dimension: "overworld", a: denied, b: denied },
+    ];
+    s.repairs = [-1, -1, -2, -3, -4, -5].map((x) => {
+      blocks.set(key({ x, y: 69, z: 0 }), "stone");
+      return {
+        position: { ...origin, x },
+        item: "stone",
+        dimension: "overworld",
+        evidence: "blast" as const,
+        at: Date.now() - 25000,
+      };
+    });
+    blocks.set(key({ ...origin, x: -5 }), "dirt");
+    store.writeRoom(s);
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      safeApproach: () => true,
+      ironSites: () => [target],
+    };
+    const room = new ControlRoom(store, w, agent);
+    const plan = room.provision(view, () => false);
+    expect(plan).toMatchObject({
+      input: {
+        ore: "cobblestone",
+        count,
+        fuel: "birch_planks",
+        units: Math.ceil(count / 1.5),
+      },
+    });
+  },
+);
