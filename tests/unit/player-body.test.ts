@@ -2934,6 +2934,31 @@ describe("player body", () => {
     expect(observation.self.oxygen).toBe(12);
   });
 
+  it.each(["iron_ore", "deepslate_copper_ore", "coal_ore"])(
+    "retains sparse ore %s across a full first pass without exposing the hidden block",
+    (name) => {
+      const fake = makeFakeBot();
+      const hidden = new Vec3(-1, 64, -3);
+      const visible = new Vec3(1, 64, -4);
+      fake.blocks.set("-1,64,-3", makeBlock(name, 10, hidden));
+      fake.hiddenBlockKeys.add("-1,64,-3");
+      fake.candidates.push(hidden);
+      addOffAxisStoneCandidates(fake, 191);
+      fake.blocks.set("1,64,-4", makeBlock(name, 10, visible));
+      fake.candidates.push(visible);
+      const { perception } = observePlayerBody(fake.bot, "owner");
+      expect(
+        perception.blocks.filter((b) => b.name === name).map((b) => b.position),
+      ).toEqual([expect.objectContaining({ x: 1, y: 64, z: -4 })]);
+      expect(perception.blocks.length).toBeLessThanOrEqual(96);
+      expect(fake.findBlockSearches).toEqual([
+        { count: 8, resultCount: 0 },
+        { count: 192, resultCount: 192 },
+        { count: 192, resultCount: 2 },
+      ]);
+    },
+  );
+
   it("searches past a dominant block name and balances the capped visible list", () => {
     const fake = makeFakeBot();
     for (let z = -6; z >= -15 && fake.candidates.length < 192; z -= 1) {
