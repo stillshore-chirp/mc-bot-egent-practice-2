@@ -3567,6 +3567,70 @@ it.each([
   },
 );
 
+it("avoids a timber round trip while recovering near a tended field and resumes after eating", async () => {
+  const { store, world, agent, blocks, state } = setup();
+  const s = state();
+  const anchor = { x: 16, y: 69, z: 0 };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  s.landmarks = { home: origin };
+  store.writeRoom(s);
+  const trunk = { ...origin, x: 13 };
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  blocks.set(key(trunk), "birch_log");
+  blocks.set(key({ ...trunk, y: 69 }), "dirt");
+  blocks.set(key({ ...trunk, y: 71 }), "birch_leaves");
+  let position = origin,
+    health = 8,
+    food = 12;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position,
+        health,
+        food,
+        stock: { cobblestone: 3, wheat: 2, stone_sword: 1 },
+      }),
+      recipe: survey.recipe.bind(survey),
+      trees: () => [trunk],
+      foodCrops: () => [],
+      safeApproach: () => true,
+    },
+    agent,
+  );
+  const next = () => room.provision(view, () => false);
+  const visit = next();
+  expect(visit?.visitField).toBe(true);
+  if (!visit) throw Error();
+  await room.supply(
+    visit,
+    async () => {
+      position = { ...origin, x: 16 };
+      return view;
+    },
+    () => true,
+  );
+  expect(next()?.retreat).toBe(true);
+  position = origin;
+  expect(next()?.timber).toBeUndefined();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6000);
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  health = 18;
+  food = 20;
+  expect(next()?.timber).toEqual(trunk);
+});
+
 it("breaks a long low-health return into observed steps toward the base at night", () => {
   const { store, world, agent, blocks } = setup();
   const state = roomSchema.parse(store.readRoom());

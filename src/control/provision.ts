@@ -1428,12 +1428,15 @@ export class Provisioner {
       c.health < 14 &&
       c.food < 18;
     const breakingOff = leavingContestedLoss(s, v, c);
+    const recoveryBase = front?.work ?? distantBase;
+    const outsideRecovery = (p: Point) =>
+      recoveryBase && range(recoveryBase, p) > 8;
     const retreat = () => {
       if ((!weakened && !stranded && !breakingOff) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
       // The next observation must reconfirm every intermediate leg.
-      const base = front?.work ?? surfaceBase(s);
-      if (base && range(base, c.position) > 8 && !s.locks.includes("move_to")) {
+      const base = recoveryBase;
+      if (base && outsideRecovery(c.position) && !s.locks.includes("move_to")) {
         const reject = (p: Point) => restricted(p);
         const mouth = retrace(
           w,
@@ -3292,6 +3295,9 @@ export class Provisioner {
           if (
             offLimits(p, zones) ||
             restricted(p) ||
+            // While looking for food, avoid starting a trip that retreat()
+            // would immediately reverse on arrival. Local timber stays usable.
+            (weakened && forage && outsideRecovery(p)) ||
             (this.failedTimber?.dimension === c.dimension &&
               this.failedTimber.until > now &&
               range(p, this.failedTimber.at) < 6) ||
