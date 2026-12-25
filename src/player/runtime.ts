@@ -12,6 +12,7 @@ import {
   outmatched,
   exposedToMelee,
   closingMelee,
+  meleeInReach,
   blastThreat,
   damageExit,
   escapeRoute,
@@ -341,6 +342,7 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   #respawnAt = 0;
   #escapeUntil = 0;
+  #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #spawnPursuit = false;
   // Keep only the first escape interrupted by a death, never a destination
   // from a different world or a general blacklist of reachable ground.
@@ -1851,7 +1853,9 @@ export class CompanionRuntime {
       mobs.some((m) => m.id === travelThreat && m.distance <= 10);
     const crisis =
       intercepted ||
-      (!!this.#room && !s.inWater && closingMelee(v, mobs)) ||
+      (!!this.#room &&
+        !s.inWater &&
+        closingMelee(v, mobs, hurt || now - this.#lastWound < 2500)) ||
       ((s.food ?? 20) < 20 &&
         !!this.#room &&
         !!mealThreat(mobs) &&
@@ -1873,6 +1877,7 @@ export class CompanionRuntime {
     )
       return false;
     if (now >= this.#escapeUntil) {
+      this.#lastRetreat = undefined;
       this.#failedExits = [];
       this.#rememberRisk(s.position, v.dimension, now + unsafePickupDuration);
     }
@@ -1959,6 +1964,12 @@ export class CompanionRuntime {
             this.#room
           ? swimClear(v, map, hazards, permitted, this.#failedExits)
           : undefined);
+    const melee =
+      !!this.#room &&
+      !freshLife &&
+      !s.inWater &&
+      !lava &&
+      meleeInReach(v, mobs);
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : lava
@@ -1978,6 +1989,9 @@ export class CompanionRuntime {
               },
               this.#spawnPursuit,
               hurt,
+              melee && this.#lastRetreat?.dimension === v.dimension
+                ? this.#lastRetreat
+                : undefined,
             );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -1997,8 +2011,12 @@ export class CompanionRuntime {
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
       !!(
-        blastThreat(mobs) ??
-        throwing ??
+        !!blastThreat(mobs) ||
+        !!throwing ||
+        (melee &&
+          (chase ||
+            now - this.#lastWound < 2500 ||
+            (near?.distance ?? Infinity) <= 4)) ||
         (near &&
           ((freshLife && near.distance <= 8) ||
             (this.#spawnPursuit &&
@@ -2037,6 +2055,8 @@ export class CompanionRuntime {
             : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
+        if (melee && op.kind === "move_to" && result.confirmed)
+          this.#lastRetreat = { ...s.position };
         if (op.kind === "move_to" && !result.confirmed)
           this.#failedExits = [...this.#failedExits.slice(-2), op.position];
         else this.#failedExits = [];
@@ -5221,6 +5241,8 @@ export class CompanionRuntime {
       this.#freshDigUntil = 0;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
+      this.#lastRetreat = undefined;
+      this.#lastWound = 0;
       this.#spawnPursuit = false;
       this.#failedExits = [];
       if (!this.#pendingWake?.ownerMessage)

@@ -985,6 +985,7 @@ async function chaseTrial(
   create: Create,
   single = false,
   species: "husk" | "creeper" = "husk",
+  pursuit = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
@@ -1020,7 +1021,7 @@ async function chaseTrial(
     for (const z of single ? [-15.5] : [-16.5, -14.5])
       await expectRconSuccess(
         r,
-        `summon ${species} 10.5 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
+        `summon ${species} ${pursuit ? 11.75 : 10.5} 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
       );
     await delay(800);
     if (
@@ -1038,6 +1039,13 @@ async function chaseTrial(
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     const from = new Date().toISOString();
+    if (pursuit) {
+      await expectRconSuccess(
+        r,
+        "data merge entity @e[tag=chase_fixture,limit=1] {NoAI:0b}",
+      );
+      checkpoint("pursuit-enabled");
+    }
     await runtime.start();
     for (let i = 0; i < 80; i++) {
       await delay(250);
@@ -1061,6 +1069,21 @@ async function chaseTrial(
             Math.hypot(p.x - 10.5, p.z - z),
           ),
         );
+      if (pursuit) {
+        const tracked = client.survey
+          .live()
+          .entities.find((e) => e.name === "husk");
+        if (
+          !tracked ||
+          tracked.x <= 11.75 ||
+          a.x < 20 ||
+          client.survey.context().health <= 0 ||
+          Math.hypot(b.x - tracked.x, b.z - tracked.z) < 7
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-cleared");
+        return true;
+      }
       if (
         a.x < 21 ||
         gap(a) < 10 ||
@@ -3968,6 +3991,17 @@ export async function verifyOrdeal(
           create,
           true,
           "creeper",
+        )) &&
+        (await chaseTrial(
+          client,
+          body,
+          r,
+          bot,
+          owner,
+          create,
+          true,
+          "husk",
+          true,
         )) &&
         (await lavaTrial(client, body, r, bot, owner, create)),
     }),
