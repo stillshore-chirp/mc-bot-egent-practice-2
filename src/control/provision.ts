@@ -1777,9 +1777,10 @@ export class Provisioner {
         );
     }
     // Only the main inventory and hotbar compete for collected items.
-    const used = v.self.inventory.filter(
+    const carriedSlots = v.self.inventory.filter(
       (i) => i.slot >= 9 && i.slot < 45,
-    ).length;
+    );
+    const used = carriedSlots.length;
     const tight = used >= 34;
     // A rejection applies to the approach from this spot, not to
     // individual ore blocks. Re-observe the vein after each short leg.
@@ -2026,7 +2027,22 @@ export class Provisioner {
       !!this.sorting &&
       this.sorting.site === siteKey &&
       this.sorting.until > now;
-    const clearSpace = tight || (sorting && used > 20);
+    // At the work cell only, avoid another round trip within eight stone
+    // drops. Count actual partial stacks, not just total stock modulo 64.
+    const nearOverflow =
+      !!front &&
+      !!atWork &&
+      used === 33 &&
+      (free.cobblestone ?? 0) >= 64 &&
+      carriedSlots.some((i) => i.name === "cobblestone") &&
+      carriedSlots.some(
+        (i) => i.name.endsWith("_pickaxe") && i.durability !== 0,
+      ) &&
+      carriedSlots.reduce(
+        (space, i) => (i.name === "cobblestone" ? space + 64 - i.count : space),
+        0,
+      ) < 8;
+    const clearSpace = tight || nearOverflow || (sorting && used > 20);
     const cargo = (site: NonNullable<RoomState["relay"]>, ctx: Context) =>
       stowCargo(
         site,

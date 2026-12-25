@@ -6488,6 +6488,45 @@ it.each([
   },
 );
 
+it("clears a slot before leaving the workshop if a short cut will fill the next stack", () => {
+  const { store, stock, w, agent, v } = relayWorkshop();
+  delete stock.coal;
+  Object.assign(stock, { raw_iron: 38, andesite: 64, cobblestone: 505 });
+  const plan = (n: number, position = origin) =>
+    new ControlRoom(
+      store,
+      { ...w, context: () => ({ ...w.context(), position }) },
+      agent,
+    ).provision(
+      {
+        ...v,
+        self: {
+          ...v.self,
+          inventory: Array.from({ length: n }, (_, i) => ({
+            ...v.self.inventory[0],
+            slot: i + 9,
+            ...(i < 8
+              ? {
+                  name: "cobblestone",
+                  count: i === 7 ? (stock.cobblestone ?? 0) - 448 : 64,
+                }
+              : {}),
+          })),
+        },
+      } as PlayerBodyObservation,
+      () => false,
+    );
+  expect(plan(32)?.deposit).toBeUndefined();
+  expect(plan(33, { ...origin, y: 58 })?.deposit).toBeUndefined();
+  stock.cobblestone = 504;
+  expect(plan(33)?.deposit).toBeUndefined();
+  stock.cobblestone = 505;
+  expect(plan(33)).toMatchObject({
+    deposit: { item: "andesite", count: 64 },
+    sortingAt: "overworld/" + key(origin),
+  });
+});
+
 it("chooses workshop overflow when the relay cannot take a complete stack", () => {
   const { store, state, stock, w, agent, v } = relayWorkshop();
   if (!state.relay) throw Error();

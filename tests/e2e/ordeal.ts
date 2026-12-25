@@ -4643,6 +4643,79 @@ async function workshopTrial(
             )
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("haul-recovered");
+            // A short mining leg would consume the next slot. Use the
+            // workshop chest now and keep the picks and iron for departure.
+            for (const cmd of [
+              "clear " + bot,
+              "tp " + bot + " -84.5 53 -19.5",
+              ...[
+                "stone_pickaxe",
+                "iron_sword",
+                "bread 8",
+                "torch 34",
+                "raw_iron 38",
+                "cobblestone 505",
+                "andesite 64",
+                "dirt 1216",
+              ].map((item) => "give " + bot + " " + item),
+            ])
+              await r.command(cmd);
+            await delay(900);
+            const loaded = roomSchema.parse(beforeHaul);
+            loaded.storageMemory = [];
+            store.writeRoom(loaded);
+            const packing = makeRoom(client, store);
+            const cargoView = await body.observe();
+            const slots = cargoView.self.inventory.filter(
+              (i) => i.slot >= 9 && i.slot < 45,
+            );
+            checkpoint("packing-slots-" + String(slots.length));
+            const unload = packing.provision(
+              cargoView,
+              () => false,
+              "selection",
+            );
+            if (
+              slots.length !== 33 ||
+              unload?.deposit?.item !== "andesite" ||
+              unload.deposit.count !== 64
+            )
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            await packing.supply(
+              unload,
+              async (op) => {
+                if (op.kind === "open_window")
+                  await body.execute({
+                    kind: "look",
+                    target: {
+                      x: chest.x + 0.5,
+                      y: chest.y + 0.5,
+                      z: chest.z + 0.5,
+                    },
+                  });
+                if ((await body.execute(op)).status !== "successful")
+                  throw new SmokeError("SERVER_READBACK_MISMATCH");
+                return body.observe();
+              },
+              () => true,
+            );
+            const packed = client.survey.context().stock;
+            if (
+              packed.andesite ||
+              packed.raw_iron !== 38 ||
+              packed.stone_pickaxe !== 1 ||
+              packed.cobblestone !== 505 ||
+              (
+                await body.execute({
+                  kind: "move_to",
+                  position: { x: entry.x + 0.5, y: entry.y, z: entry.z + 0.5 },
+                  range: 0.45,
+                })
+              ).status !== "successful" ||
+              key(cell(client.survey.context().position)) !== key(entry)
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("packing-departed");
             return;
           }
         }
@@ -4891,12 +4964,46 @@ async function kilnTrial(
     }
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
+    const expectedBlocks = [
+      "-100 70 -13 air",
+      "-100 69 -13 grass_block",
+      "-102 71 -14 grass_block",
+      "-58 70 -11 sand",
+      "-58 69 -12 water",
+      "-107 70 -18 air",
+      "-107 71 -18 air",
+      "-107 72 -18 air",
+      "-107 73 -18 air",
+      "-107 74 -18 air",
+      "-64 70 -17 stone",
+      "-64 70 -16 stone",
+      "-67 70 -18 glass",
+      "-66 70 -16 smooth_stone",
+      "-64 70 -18 stone_bricks",
+      "-65 70 -20 blast_furnace",
+    ];
     await r.command(
-      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -107 71 -18 air if block -107 72 -18 air if block -107 73 -18 air if block -107 74 -18 air if block -64 70 -17 stone if block -64 70 -16 stone if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block " +
+        expectedBlocks.join(" if block ") +
+        " run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     // Block updates and the final slot update arrive independently.
     const confirmed = await readScore(r, "#kiln", "fixture");
+    // Keep the original combined assertion. On failure, identify the
+    // mismatching fixture cells without another full server run.
+    if (confirmed !== 1) {
+      for (const [index, condition] of expectedBlocks.entries()) {
+        await r.command("scoreboard players set #cell fixture 0");
+        await r.command(
+          "execute if block " +
+            condition +
+            " run scoreboard players set #cell fixture 1",
+        );
+        if ((await readScore(r, "#cell", "fixture")) !== 1)
+          checkpoint("kiln-mismatch-" + String(index));
+      }
+    }
     const initialCount = client.survey.context().stock.stone_bricks;
     for (
       let attempt = 0;
