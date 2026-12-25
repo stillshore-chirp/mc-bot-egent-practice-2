@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { Survey } from "../../src/minecraft/survey.js";
 import { npcLabels, npcNames } from "../../src/dashboard/npc.js";
 import { perspective } from "../../src/dashboard/perspective.js";
+import { scene } from "../../src/dashboard/scene.js";
 
 const registry = minecraftData("26.1") as Bot["registry"];
 const position = new Vec3(0, 65, 0);
@@ -423,4 +424,51 @@ it("shows only observed cavity floors and walls without picking cut rock or leak
     tint: () => "#888888",
   });
   expect(result).toEqual([true, 5, 0, null, 2, true, 5, 0]);
+});
+
+it("uses a continuous overhead angle without crossing the horizon or changing the cut", () => {
+  const result: unknown = new Script(
+    perspective +
+      `
+ const v={position:{x:0,y:30,z:0},underground:true};
+ const high=(highPitch)=>cameraPose({mode:"high",turn:0.4,zoom:1,cut:null,highPitch},v,{ceiling:50},1);
+ const a=high(-.75), b=high(-.74);
+ [high().forward[1]===Math.sin(-1.34),a.forward[1]<b.forward[1],a.cut,b.cut,high(-2).forward[1],high(2).forward[1]<0,high(2).eye[1]>30]
+ `,
+  ).runInNewContext();
+  expect(result).toEqual([true, true, 30, 30, -1, true, true]);
+});
+
+it("inverts map drags at intermediate angles, retaining the default diamond and square views", () => {
+  const code = scene.slice(
+    scene.indexOf("function terrainAxes"),
+    scene.indexOf("function tint"),
+  );
+  const result: unknown = new Script(
+    perspective +
+      `
+ const canvas={width:640,height:380},scale=15,focus={x:0,y:0,z:0};
+ const defaultElevation=Math.asin(1/Math.sqrt(3)),mapCaves={getAttribute:()=>null};
+ let mode="follow", rotation=0,elevation=defaultElevation;
+ const val=()=>mode;
+ ${code}
+ function check(){
+   const pose=terrainPose();
+   const [x,y]=projectView(pose,3,0,1);
+   const u=x*canvas.width/2/scale,v=-y*canvas.height/2/scale;
+   const [dx,dz]=terrainDelta(u,v,terrainAxes());
+   return [u,v,dx,dz].map(n=>Math.round(n*1e6)/1e6);
+ }
+ const base=check();
+ rotation=.72;elevation=.44;
+ const angled=check();
+ rotation=0;mode="top";
+ [base,angled.slice(2),check()]
+ `,
+  ).runInNewContext();
+  expect(result).toEqual([
+    [2, 2, 3, 1],
+    [3, 1],
+    [3, 1, 3, 1],
+  ]);
 });

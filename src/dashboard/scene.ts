@@ -6,7 +6,9 @@ const canvas = byId("canvas"),
 const terrain = new Map(),
   trail = [],
   targets = [];
+const defaultElevation = Math.asin(1 / Math.sqrt(3));
 let rotation = 0,
+  elevation = defaultElevation,
   scale = 15,
   focus = null,
   pan = null,
@@ -83,32 +85,31 @@ mapCaves.onclick=()=>{
   mapCaves.classList.toggle("selected",on);
   dirty=true;
 };
+// Preserve the original 2:1 diamonds at rest and blend to square tiles
+// overhead. Drawing, inverse dragging and tile requests use the same basis.
+function terrainAxes(){
+  const top=val("camera")==="top", angle=top?Math.PI/2:elevation;
+  const yaw=rotation+(top?0:Math.PI/4), c=Math.cos(yaw), s=Math.sin(yaw);
+  const up=Math.sin(angle), f=Math.cos(angle);
+  const mix=Math.max(0,(angle-defaultElevation)/(Math.PI/2-defaultElevation));
+  const sx=1+(1-mix)*(Math.SQRT2-1), sy=1+(1-mix)*(Math.sqrt(1.5)-1);
+  return {c,s,up,f,sx,sy};
+}
+function terrainDelta(x,y,{c,s,up,sx,sy}){
+  const u=x/sx,v=y/(sy*up);
+  return [c*u+s*v,-s*u+c*v];
+}
 function terrainPose(){
-  const top=val("camera")==="top", aspect=canvas.width/canvas.height;
-  function basis(x,y,z){
-    const [u,v]=rotate(x,z,-rotation), n=Math.hypot(x,y,z);
-    return [u/n,y/n,v/n];
-  }
-  const right=top?basis(1,0,0):basis(1,0,-1);
-  const above=top?basis(0,0,-1):basis(-1,2,-1);
-  const forward=top?basis(0,-1,0):basis(-1,-1,-1);
+  const {c,s,up,f,sx,sy}=terrainAxes();
+  const right=[c,0,-s],above=[-s*up,f,-c*up],forward=[-s*f,-up,-c*f];
   const anchor=[focus.x,focus.y,focus.z];
-  // Anamorphic scale preserves the map's 2:1 diamonds and existing drag units.
   return {right,above,forward,anchor,eye:anchor.map((v,i)=>v-480*forward[i]),
-    aspect:top?aspect:aspect*Math.sqrt(3)/2,
-    ortho:canvas.height/(2*scale*(top?1:Math.sqrt(1.5))),focal:1,cut:Infinity,caves:mapCaves.getAttribute("aria-pressed")==="true"};
+    aspect:canvas.width/canvas.height*sy/sx,
+    ortho:canvas.height/(2*scale*sy),focal:1,cut:Infinity,caves:mapCaves.getAttribute("aria-pressed")==="true"};
 }
 function project(p) {
   const [x,y]=projectView(mapPose,p.x,p.y,p.z);
   return [(1+x)*canvas.width/2,(1-y)*canvas.height/2];
-}
-function rotate(x, z, q = rotation) {
-  return [
-    [x, z],
-    [-z, x],
-    [-x, -z],
-    [z, -x],
-  ][(q + 4) % 4];
 }
 function tint(name, y) {
   const rules = [
@@ -151,36 +152,24 @@ function drawGhost(p, color) {
     y > canvas.height + d
   )
     return;
-  const top = val("camera") === "top",
-    h = d / 2;
-  const corners = top
-    ? [
-        [x - h, y - h],
-        [x + h, y - h],
-        [x + h, y + h],
-        [x - h, y + h],
-      ]
-    : [
-        [x, y - h],
-        [x + d, y],
-        [x, y + h],
-        [x - d, y],
-      ];
+  const corners = [[0,0],[1,0],[1,1],[0,1]].map(([dx,dz])=>
+    project({x:p.x+dx,y:p.y+1,z:p.z+dz}));
   const g = brush;
   g.globalAlpha = 0.68;
-  if (!top) {
-    const down = ([u, v]) => [u, v + d];
-    for (const side of [1, 2]) {
-      const a = corners[side],
-        b = corners[side + 1],
-        wall = [a, b, down(b), down(a)];
-      poly(g, wall, color);
-      poly(g, wall, side === 1 ? "#04131b88" : "#071a2450");
+  const height=mapPose.above[1]*canvas.height/(2*mapPose.ortho);
+  if(height>0.001){
+    const down = ([u,v]) => [u,v+height];
+    for(let i=0;i<4;i++){
+      const a=corners[i], b=corners[(i+1)%4];
+      if(a[0]<=b[0])continue;
+      const wall=[a,b,down(b),down(a)];
+      poly(g,wall,color);
+      poly(g,wall,i%2?"#04131b88":"#071a2450");
     }
   }
   poly(g, corners, color, "#a9ffed");
   g.globalAlpha = 1;
-  targets.push({ x, y, p, ghost:true, top });
+  targets.push({ x, y, p, ghost:true });
 }
 function rebuild() {
   dirty = false;
@@ -362,8 +351,8 @@ function frame(t) {
   ctx.fillStyle = "#e4f1f4";
   ctx.font = "12px monospace";
   ctx.fillText(
-    (val("camera") === "top" ? ["↑", "→", "↓", "←"] : ["↗", "↘", "↙", "↖"])[
-      rotation
+    ["↑","↗","→","↘","↓","↙","←","↖"][
+      Math.round(Math.atan2(-mapPose.right[2]/mapPose.aspect,-mapPose.above[2]*canvas.width/canvas.height)*4/Math.PI)&7
     ] +
       " N   " +
       (live.dimension || "").toUpperCase(),
@@ -379,10 +368,9 @@ function cellAt(event) {
   const x = event.offsetX,
     y = event.offsetY;
   for (let i = targets.length - 1; i >= 0; i--) {
-    const t = targets[i],
-      dx = Math.abs(t.x - x),
-      dy = Math.abs(t.y - y);
-    if (t.top ? Math.max(dx, dy) <= scale / 2 : dx + 2 * dy <= scale) return t;
+    const t=targets[i];
+    const [dx,dz]=terrainDelta((x-t.x)/scale,(y-t.y)/scale,terrainAxes());
+    if(Math.max(Math.abs(dx),Math.abs(dz))<=0.5)return t;
   }
   if (!mapWorld || !mapPose || dirty) return;
   const hit=pickBlock(mapPose,mapWorld,2*x/canvas.width-1,1-2*y/canvas.height,mapRange);
@@ -393,9 +381,11 @@ function cellAt(event) {
   return {p:{x:hit.x,y:hit.y,z:hit.z,name:hit.name},ghost:false};
 }
 canvas.addEventListener("pointerdown", (e) => {
-  if (!focus) return;
+  if (!focus || e.button!==0) return;
   canvas.setPointerCapture(e.pointerId);
-  pan = { x: e.clientX, y: e.clientY, focus: { ...focus }, moved: false };
+  const top=val("camera")==="top";
+  pan = { x:e.clientX,y:e.clientY,focus:{...focus},moved:false,turn:e.shiftKey,
+    rotation:rotation-(top?Math.PI/4:0),elevation:top?Math.PI/2:elevation };
 });
 canvas.addEventListener("pointermove", (e) => {
   if (!pan) return;
@@ -403,17 +393,21 @@ canvas.addEventListener("pointermove", (e) => {
     y = (e.clientY - pan.y) / scale;
   if (!pan.moved && Math.hypot(x, y) * scale < 4) return;
   pan.moved = true;
-  const [dx, dz] =
-    val("camera") === "top"
-      ? rotate(x, y, -rotation)
-      : rotate(y + x / 2, y - x / 2, -rotation);
+  if(pan.turn){
+    if(val("camera")==="top")byId("camera").value="follow";
+    rotation=(pan.rotation+(e.clientX-pan.x)*0.007)%(Math.PI*2);
+    elevation=-overheadPitch(-pan.elevation+(e.clientY-pan.y)*0.005);
+    dirty=true;
+    return;
+  }
   if (val("camera") === "top") return;
+  const [dx,dz]=terrainDelta(x,y,terrainAxes());
   byId("camera").value = "free";
   focus = { ...pan.focus, x: pan.focus.x - dx, z: pan.focus.z - dz };
   dirty = true;
 });
 canvas.addEventListener("pointerup", (e) => {
-  const click = pan && !pan.moved;
+  const click = pan && !pan.moved && !pan.turn;
   pan = null;
   if (!click) return;
   const t = cellAt(e);
@@ -432,12 +426,14 @@ canvas.addEventListener(
   { passive: false },
 );
 byId("turn").onclick = () => {
-  rotation = (rotation + 1) % 4;
+  rotation = (rotation + Math.PI/2) % (2*Math.PI);
   dirty = true;
 };
 byId("center").onclick = () => {
   focus = null;
   scale = 15;
+  rotation=0;
+  elevation=defaultElevation;
   byId("camera").value = "follow";
   dirty = true;
 };
@@ -464,16 +460,17 @@ async function tileLoop() {
       dirty = true;
       viewKey = tag;
     }
+    const axes=terrainAxes();
     const candidates = [],
       needed = new Set();
     for (let x = Math.floor((pos.x - r) / 16) * 16; x <= pos.x + r; x += 16)
       for (let z = Math.floor((pos.z - r) / 16) * 16; z <= pos.z + r; z += 16) {
         // Restrict tile requests to the viewport. Even the largest radius
         // should not fetch hundreds of tiles while looking at a small area.
-        const [u,v] = rotate(x+8-(focus?.x??pos.x),z+8-(focus?.z??pos.z));
-        const top = val("camera")==="top";
-        if (Math.abs(top?u:u-v)>canvas.width/2/scale+16 ||
-            Math.abs(top?v:(u+v)/2)>canvas.height/2/scale+(top?8:112)) continue;
+        const dx=x+8-(focus?.x??pos.x),dz=z+8-(focus?.z??pos.z);
+        const {c,s,sx,sy,up,f}=axes;
+        if (Math.abs(c*dx-s*dz)*sx>canvas.width/2/scale+16 ||
+            Math.abs(s*dx+c*dz)*up*sy>canvas.height/2/scale+14+108*f*sy) continue;
         const id = x + "," + z;
         needed.add(id);
         candidates.push({

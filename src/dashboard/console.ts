@@ -173,10 +173,10 @@ export const consoleMarkup = `
   <section id="scene" class="widget wide tall" data-label="周辺地形">
    <div class="content">
     <div class="line"><select id="camera" aria-label="カメラ"><option value="follow">追従</option><option value="free">自由</option><option value="top">真上</option></select>
-    <button id="turn">↻ 90°</button><button id="center">中央</button>
+    <button id="turn">↻ 90°</button><span class="muted">Shift＋ドラッグで旋回・俯角調整</span><button id="center">中央</button>
     <label>断面<input id="cut" type="range" min="-48" max="48" value="6"><span id="height"></span></label>
     <button id="roof">屋内</button><button id="mapCaves" aria-pressed="false" title="地形の断面を隠し、空洞の床と壁を表示">空洞のみ</button>${layerButton}<span id="coverage" class="mono muted"></span></div>
-    <div id="editStatus" class="muted" hidden></div><canvas id="canvas" aria-label="周辺の立体図。ドラッグで移動、ホイールで拡大、クリックで選択"></canvas>
+    <div id="editStatus" class="muted" hidden></div><canvas id="canvas" aria-label="周辺の立体図。ドラッグで移動、Shift＋ドラッグで旋回と俯角調整、ホイールで拡大、クリックで選択"></canvas>
     <div class="line"><b id="cursor" class="mono">地形を選択</b><span class="spacer"></span>
     <select aria-label="地図操作" id="pick"><option value="point">地点選択</option><option value="area">範囲 A → B</option><option value="route">巡回点追加</option><option value="add">ブロック追加</option><option value="delete">ブロック削除</option></select>
     <button id="go" class="primary" data-control>割込移動</button></div>
