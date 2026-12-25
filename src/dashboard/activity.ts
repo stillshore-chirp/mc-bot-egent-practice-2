@@ -1,4 +1,4 @@
-import {blockLabels} from "./block-labels.js";
+import { blockLabels } from "./block-labels.js";
 import { goalModel, goalView, goalMarkup, goalStyle } from "./goal-graph.js";
 // Back to front, in a 172 × 124 design grid. No image or animation loop.
 const terraces = [
