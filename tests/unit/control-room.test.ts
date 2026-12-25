@@ -5482,6 +5482,60 @@ it.each(sampleCases)(
   },
 );
 
+it("replans a blocked timber return and processes one log after navigation fails", async () => {
+  const { world, store, agent, blocks } = setup();
+  store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const trunk = { ...origin, x: 46 };
+  blocks.set(key(trunk), "birch_log");
+  const stock = { birch_log: 0, bread: 4, stone_axe: 1 };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        stock,
+        position: { ...origin, x: 45 },
+      }),
+      recipe: survey.recipe.bind(survey),
+    },
+    agent,
+  );
+  await room.supply(
+    {
+      phase: "伐採",
+      timber: trunk,
+      op: { kind: "dig", position: trunk },
+      expectedBlock: "birch_log",
+    },
+    async () => {
+      blocks.delete(key(trunk));
+      stock.birch_log = 2;
+      return view;
+    },
+    () => true,
+  );
+  const next = (stage: "selection" | "preview" = "selection") =>
+    room.provision(view, () => false, stage);
+  const back = next();
+  expect(back?.op).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
+  if (!back) throw Error();
+  await room.supply(
+    back,
+    async () => null,
+    () => true,
+  );
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  const craft = { kind: "craft", item: "birch_planks", count: 4 };
+  expect(next("preview")?.op).toEqual(craft);
+  expect(next()?.op).toEqual(craft);
+});
+
 it.each(["continue", "blocked", "late", "expired", "no route"] as const)(
   "rechecks the timber leg when the shovel recipe competes with charcoal (%s)",
   async (condition) => {

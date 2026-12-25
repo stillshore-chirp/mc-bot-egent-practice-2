@@ -385,6 +385,24 @@ export function approach(
     ? move(p, "移動・" + phase)
     : { phase, op };
 }
+// Only use unreserved wood, and leave the rest of the haul intact.
+export function fieldPlanks(
+  w: Pick<World, "recipe">,
+  free: Stock,
+): Step | undefined {
+  if (Object.keys(free).some((k) => k.endsWith("_planks") && free[k])) return;
+  for (const log of Object.keys(free)) {
+    if (!log.endsWith("_log") || !free[log]) continue;
+    const item = log.replace(/_log$/u, "_planks");
+    const recipe = w.recipe(item, free);
+    if (recipe?.input[log] && !recipe.missing)
+      return {
+        phase: "帰路の確保に備えて現地で板材を加工",
+        op: { kind: "craft", item, count: recipe.count },
+      };
+  }
+}
+
 type TreeWorld = Pick<World, "block" | "visibleFloor">;
 interface TreeContext {
   position: Point;
