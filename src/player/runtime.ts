@@ -3484,7 +3484,7 @@ export class CompanionRuntime {
     if (this.#isBodyDispatchAllowed(generation))
       this.#setWakeTimer(
         150,
-        { reason: "Reassess threats after food retrieval" },
+        { reason: "Reassess threats before eating" },
         true,
       );
     return true;
@@ -3728,6 +3728,29 @@ export class CompanionRuntime {
           return { observation, confirmed: false, handled: false };
         }
         edibleItems = heldRottenFlesh;
+      }
+    }
+
+    if (wasExposed && (!this.#room || this.#room.mode === "auto")) {
+      const contact = this.#defense.mealContact(
+        observation,
+        visibleThreats(observation, this.#ownerUsername),
+        this.#body,
+        Date.now(),
+        (op) => !this.#room || this.#room.permits(op, observation.dimension),
+      );
+      if (contact) {
+        if (contact.operation && this.#isBodyDispatchAllowed(generation)) {
+          await this.#executeLocalAction(
+            contact.operation,
+            "Recheck separation before eating",
+            generation,
+            "食事の前に接触した敵を押し戻す",
+            observation,
+            contact.checks,
+          );
+        }
+        return { observation, confirmed: false, handled: true, exposed: true };
       }
     }
 
