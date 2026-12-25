@@ -32,6 +32,7 @@ import {
   entityEyeHeight,
   visibleIronFace,
   visibleOreFace,
+  visibleTimberCenter,
   oreAim,
   raycastHitPosition,
   observePlayerBody,
@@ -5235,7 +5236,10 @@ function requireReachableBlock(
   if (!checkVisibility) return block;
   if (
     !bot.canSeeBlock(block) &&
-    !(checkVisibility === "dig" && visibleOreFace(bot, block))
+    !(
+      checkVisibility === "dig" &&
+      (visibleOreFace(bot, block) || visibleTimberCenter(bot, block))
+    )
   )
     throw new Error("Target block is occluded");
   const visible = observePlayerBody(bot, undefined).perception.blocks.some(

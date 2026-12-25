@@ -14,6 +14,7 @@ import {
   type PlayerBodyEvent,
   type PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
+import { Survey } from "../../src/minecraft/survey.js";
 import { observePlayerBody } from "../../src/minecraft/player-body-observation.js";
 
 interface FakeBlock {
@@ -3395,6 +3396,43 @@ describe("player body", () => {
         true,
         face === "top" ? new Vec3(0, 1, 0) : new Vec3(0, 0, 1),
       );
+    },
+  );
+
+  it.each(["birch_log", "birch_leaves"])(
+    "checks the full centre ray before cutting elevated %s",
+    async (name) => {
+      const fake = makeFakeBot();
+      const p = new Vec3(1, 67, 0);
+      const block = makeBlock(name, 17, p);
+      fake.bot.entity.position = new Vec3(0.34, 64, 0.51);
+      fake.blocks.set("1,67,0", block);
+      fake.candidates.push(p);
+      Object.assign(fake.bot, { canSeeBlock: () => null, digTime: () => 1000 });
+      const survey = new Survey(() => fake.bot, "test");
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const dig = () =>
+        body.execute({ kind: "dig", position: { x: 1, y: 67, z: 0 } });
+      const cover = makeBlock("stone", 1, new Vec3(1, 66, 0));
+      fake.setCrosshairRaycastResult(cover);
+      expect(survey.visibleFloor(p.offset(0, 1, 0))).toBe(false);
+      expect((await dig()).status).toBe("failed");
+      expect(fake.bot.dig).not.toHaveBeenCalled();
+      const ray = vi.spyOn(fake.bot.world, "raycast");
+      fake.setCrosshairRaycastResult(block);
+      expect(survey.visibleFloor(p.offset(0, 1, 0))).toBe(true);
+      const eye = fake.bot.entity.position.offset(0, 1.62, 0);
+      expect(ray.mock.calls[0]?.[2]).toBeGreaterThanOrEqual(
+        eye.distanceTo(p.offset(0.5, 0.5, 0.5)),
+      );
+      vi.mocked(fake.bot.dig).mockImplementationOnce(async () => {
+        fake.blocks.set("1,67,0", makeBlock("air", 0, p));
+        (fake.bot._client as unknown as EventEmitter).emit("block_change", {
+          location: p,
+          type: 0,
+        });
+      });
+      expect((await dig()).status).toBe("successful");
     },
   );
 

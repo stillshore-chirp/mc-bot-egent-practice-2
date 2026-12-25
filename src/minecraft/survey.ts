@@ -1,5 +1,9 @@
 import { watchFootfalls } from "./footfalls.js";
-import { visibleTop, visibleIronFace } from "./player-body-observation.js";
+import {
+  visibleTimberCenter,
+  visibleTop,
+  visibleIronFace,
+} from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
 import {
@@ -334,7 +338,8 @@ export class Survey {
     const bot = this.current();
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
     if (floor?.boundingBox !== "block") return false;
-    if (!surface) return bot.canSeeBlock(floor);
+    if (!surface)
+      return bot.canSeeBlock(floor) || visibleTimberCenter(bot, floor);
     if (visibleTop(bot, floor.position)) return true;
     // A torch can occlude the centre of its support. Accept only a
     // separate unobstructed ray whose first hit is still the same floor.
