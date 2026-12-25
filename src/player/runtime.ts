@@ -344,6 +344,13 @@ export class CompanionRuntime {
   #respawnAt = 0;
   #escapeUntil = 0;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
+  #retreatTrail: {
+    x: number;
+    y: number;
+    z: number;
+    dimension: string;
+    at: number;
+  }[] = [];
   #spawnPursuit = false;
   // Keep only the first escape interrupted by a death, never a destination
   // from a different world or a general blacklist of reachable ground.
@@ -1926,6 +1933,7 @@ export class CompanionRuntime {
       return false;
     if (now >= this.#escapeUntil) {
       this.#lastRetreat = undefined;
+      this.#retreatTrail = [];
       this.#failedExits = [];
       this.#rememberRisk(s.position, v.dimension, now + unsafePickupDuration);
     }
@@ -2066,6 +2074,11 @@ export class CompanionRuntime {
               melee && this.#lastRetreat?.dimension === v.dimension
                 ? this.#lastRetreat
                 : undefined,
+              now - this.#lastWound < 10000
+                ? this.#retreatTrail.filter(
+                    (t) => t.dimension === v.dimension && now - t.at < 30000,
+                  )
+                : [],
             );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
@@ -2129,6 +2142,14 @@ export class CompanionRuntime {
             : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
+        if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
+          this.#retreatTrail.push({
+            ...s.position,
+            dimension: v.dimension,
+            at: now,
+          });
+          if (this.#retreatTrail.length > 16) this.#retreatTrail.shift();
+        }
         if (melee && op.kind === "move_to" && result.confirmed) {
           this.#lastRetreat = { ...s.position };
           recordRetreat?.();
@@ -5321,6 +5342,7 @@ export class CompanionRuntime {
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#lastRetreat = undefined;
+      this.#retreatTrail = [];
       this.#lastWound = 0;
       this.#spawnPursuit = false;
       this.#failedExits = [];
