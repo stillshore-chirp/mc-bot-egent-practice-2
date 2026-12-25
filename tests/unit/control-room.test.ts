@@ -5864,6 +5864,48 @@ function relayWorkshop() {
   return { store, state, blocks, agent, stock, w, v, furnace };
 }
 
+it("restores workshop lighting locally without pulling a miner back from the gallery", () => {
+  const { store, agent, stock, w, v, furnace, blocks } = relayWorkshop();
+  delete stock.coal;
+  delete stock.raw_iron;
+  Object.assign(stock, { torch: 0, birch_log: 4, birch_planks: 4 });
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const plan = (position = origin) =>
+    new ControlRoom(
+      store,
+      {
+        ...w,
+        recipe: survey.recipe.bind(survey),
+        ironSites: () => [furnace],
+        context: () => ({ ...w.context(), position }),
+      },
+      agent,
+    ).provision(v, () => false);
+  expect(plan({ ...origin, y: 58 }) ?? {}).not.toHaveProperty("furnace");
+  stock.torch = 8;
+  expect(plan() ?? {}).not.toHaveProperty("input");
+  stock.torch = 0;
+  blocks.set(key(furnace), "air");
+  expect(plan() ?? {}).not.toHaveProperty("input");
+  blocks.set(key(furnace), "furnace");
+  expect(plan()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  Object.assign(stock, { stick: 4, birch_planks: 2 });
+  expect(plan()).toMatchObject({
+    furnace,
+    input: { ore: "birch_log", fuel: "birch_planks", count: 2, units: 2 },
+  });
+  Object.assign(stock, {
+    stick: 0,
+    charcoal: 2,
+    birch_log: 0,
+    birch_planks: 2,
+  });
+  expect(plan()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  Object.assign(stock, { stick: 4, birch_planks: 0 });
+  expect(plan()?.op).toMatchObject({ kind: "craft", item: "torch" });
+});
+
 it("rechecks a fresh ore tread as a descent after switching back to a pick", async () => {
   const { store, state, blocks, agent, stock, w, v } = relayWorkshop();
   const e = state.experience;

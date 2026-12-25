@@ -3901,6 +3901,69 @@ async function workshopTrial(
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             afterCoal.repairs.splice(site, 1);
             store.writeRoom(afterCoal);
+            for (const command of [
+              "clear " + bot,
+              "tp " + bot + " -84.5 53 -19.5",
+              ...[
+                "iron_sword",
+                "bread 12",
+                "stone_pickaxe 2",
+                "birch_log 4",
+                "birch_planks 4",
+              ].map((item) => "give " + bot + " " + item),
+            ])
+              await r.command(command);
+            await delay(800);
+            room = makeRoom(client, store);
+            let charcoal = false;
+            for (let index = 0; index < 8; index++) {
+              const step = room.provision(
+                await body.observe(),
+                () => false,
+                "selection",
+              );
+              checkpoint("workshop-light-" + (step?.op?.kind ?? "idle"));
+              if (
+                step?.op?.kind !== "open_window" &&
+                step?.op?.kind !== "craft"
+              )
+                throw new SmokeError("WORLD_FIXTURE_FAILED");
+              await room.supply(
+                step,
+                async (op) => {
+                  if (op.kind === "open_window")
+                    await body.execute({
+                      kind: "look",
+                      target: {
+                        x: furnace.x + 0.5,
+                        y: furnace.y + 0.5,
+                        z: furnace.z + 0.5,
+                      },
+                    });
+                  if ((await body.execute(op)).status !== "successful")
+                    throw new SmokeError("SERVER_READBACK_MISMATCH");
+                  return body.observe();
+                },
+                () => true,
+              );
+              await delay(600);
+              const firing = roomSchema.parse(store.readRoom()).smelting;
+              if (firing) {
+                if (
+                  firing.ore !== "birch_log" ||
+                  key(firing.position) !== key(furnace)
+                )
+                  throw new SmokeError("SERVER_READBACK_MISMATCH");
+                await delay(Math.max(0, firing.check - Date.now()) + 900);
+                room = makeRoom(client, store);
+              }
+              const stock = client.survey.context().stock;
+              if (stock.charcoal) charcoal = true;
+              if ((stock.torch ?? 0) >= 8) break;
+            }
+            if (!charcoal || (client.survey.context().stock.torch ?? 0) < 8)
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("workshop-light-ready");
             // Inject only the missing acknowledgement. The world, subsequent
             // planning, resupply and successful craft use the Paper fixture.
             for (const command of [
