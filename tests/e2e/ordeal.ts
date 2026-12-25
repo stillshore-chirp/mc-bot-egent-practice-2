@@ -963,7 +963,20 @@ async function chaseTrial(
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
-  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      losses: [
+        {
+          dimension: client.survey.context().dimension,
+          site: { x: 8, y: 70, z: -16 },
+          at: Date.now() - 30000,
+          failed: false,
+          carried: ["raw_iron"],
+        },
+      ],
+    }),
+  );
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   try {
@@ -979,6 +992,15 @@ async function chaseTrial(
       client.survey.live().entities.filter((e) => e.name === "husk").length < 2
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // The blind iron return would run straight through the pursuit.
+    const exposed = await body.observe();
+    if (
+      !room.contestedPickup(exposed, { x: 8, y: 70, z: -16 }) ||
+      room
+        .provision(exposed, () => false, "preview")
+        ?.phase.includes("失った原石")
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     const from = new Date().toISOString();
     await runtime.start();
     for (let i = 0; i < 80; i++) {

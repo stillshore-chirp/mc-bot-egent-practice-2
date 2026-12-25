@@ -61,6 +61,20 @@ export function submergedLoss(
   });
 }
 
+// A change of item or a switch to routine provisioning must not send the
+// player back through the same fight. Re-evaluate visible danger each turn.
+export function contestedLoss(s: RoomState, v: View, p: Point) {
+  return (
+    nearLoss(s, p, v.dimension) &&
+    !!v.perception.nearbyHostiles?.entities.some(
+      (m) =>
+        m.health !== 0 &&
+        m.position.dimension === v.dimension &&
+        (m.distance <= 12 || distance(m.position, p) <= 8),
+    )
+  );
+}
+
 // Filter once for autonomous work, including repair materials and furnace
 // readiness. Other callers still see the original observations.
 export function recoveryView(
@@ -79,12 +93,12 @@ export function recoveryView(
   )
     return v;
   const entities = drops.entities.filter((d) => {
-    if (
-      !d.droppedItem ||
-      d.position.dimension !== c.dimension ||
-      !submergedLoss(s, w, d.position, c.dimension, c.position)
-    )
-      return true;
+    if (!d.droppedItem || d.position.dimension !== c.dimension) return true;
+    if (contestedLoss(s, v, d.position)) {
+      checks.add("回収", "敵が残る死亡地点の拾得を見送り");
+      return false;
+    }
+    if (!submergedLoss(s, w, d.position, c.dimension, c.position)) return true;
     checks.add("回収", "死亡地点の水没品を見送り");
     return false;
   });
@@ -211,7 +225,16 @@ export function recovery(
   const loss = s.losses[0];
   if (
     !loss ||
-    (loss.failed && distance(c.position, loss.site) > 32) ||
+    loss.failed ||
+    c.health <= 10 ||
+    contestedLoss(s, v, loss.site) ||
+    s.losses.some(
+      (other) =>
+        other !== loss &&
+        other.dimension === loss.dimension &&
+        now - other.at < 300000 &&
+        distance(other.site, loss.site) <= 16,
+    ) ||
     loss.dimension !== c.dimension ||
     !loss.carried?.includes("raw_iron") ||
     c.stock.raw_iron ||

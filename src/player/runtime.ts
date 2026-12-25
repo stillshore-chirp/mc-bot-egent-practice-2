@@ -2572,6 +2572,7 @@ export class CompanionRuntime {
               entity.droppedItem.name !== "rotten_flesh" &&
               Number.isFinite(entity.distance) &&
               entity.distance <= automaticPickupRange &&
+              !this.#room?.contestedPickup(observation, entity.position) &&
               (!this.#room ||
                 this.#room.quickPickup(
                   observation.self.position,
@@ -3420,6 +3421,7 @@ export class CompanionRuntime {
         observation.perception.nearbyDroppedItems?.maxDistance ??
         observation.perception.maxDistance;
       const eligibleFoodDrop = (entity: BodyVisibleEntity): boolean =>
+        !this.#room?.contestedPickup(observation, entity.position) &&
         entity.droppedItem !== undefined &&
         entity.droppedItem.count > 0 &&
         this.#isRoutineFood(entity.droppedItem.name) &&
@@ -3734,7 +3736,12 @@ export class CompanionRuntime {
           (observation.perception.nearbyDroppedItems?.maxDistance ??
             observation.perception.maxDistance),
     );
-    if (current === undefined) return { observation: null, confirmed: false };
+    if (
+      current === undefined ||
+      (!ownerAuthorized &&
+        this.#room?.contestedPickup(observation, current.position))
+    )
+      return { observation: null, confirmed: false };
     if (foodState === undefined) this.#automaticPickupSuppressed.set(key, true);
     else this.#foodPickupSuppressed.add(key);
     const beforeCount = inventoryCount(observation, item.name);
@@ -4031,6 +4038,11 @@ export class CompanionRuntime {
                 this.#comparePickup(observation.dimension, a, b),
               );
           for (const candidate of ordered) {
+            if (
+              !explicit &&
+              this.#room?.contestedPickup(observation, candidate.position)
+            )
+              continue;
             const item = candidate.droppedItem;
             if (item === undefined) continue;
             const targetKey = automaticPickupFingerprint(
