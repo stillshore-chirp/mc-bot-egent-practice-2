@@ -180,6 +180,7 @@ type Action = (
   relayGuard?: () => boolean;
   exitGuard?: () => boolean;
   visualOre?: true;
+  veinTarget?: Point;
   retreat?: true;
   trace?: SupplyTrace;
   maintenance?: RoadTrip;
@@ -1767,7 +1768,9 @@ export class Provisioner {
           expectedBlock: name,
           ...(visualOre ? { visualOre: true as const } : {}),
         };
-      if (detour) return detour.leg;
+      const via = (leg?: Step): Action | undefined =>
+        leg && { ...leg, veinTarget: p, expectedBlock: name, visualOre: true };
+      if (detour) return via(detour.leg);
       const route: { leg?: Step } = {};
       detour = route;
       let best = range(c.position, p) - 2;
@@ -1784,7 +1787,7 @@ export class Provisioner {
         10,
         (q) => {
           const d = range(q, p);
-          if (d >= best || range(c.position, q) < 3) return;
+          if (d < 2 || d >= best || range(c.position, q) < 3) return;
           const leg = move(q, "露出鉱物に近づく足場へ移動", 0.65);
           if (!eligible(leg)) return;
           best = d;
@@ -1792,7 +1795,7 @@ export class Provisioner {
         },
         (b) => b === "deepslate" || b === "tuff",
       )();
-      return route.leg;
+      return via(route.leg);
     };
     // Use current line of sight before spending another cut on plain rock.
     if (
@@ -5688,7 +5691,13 @@ export class Provisioner {
       oreTier(a.expectedBlock) > 0
     )
       this.oreArrival = {
-        target: op.position,
+        target: a.veinTarget
+          ? {
+              x: a.veinTarget.x + 0.5,
+              y: a.veinTarget.y,
+              z: a.veinTarget.z + 0.5,
+            }
+          : op.position,
         ...(a.visualOre ? { recheck: a.expectedBlock } : {}),
         until: Date.now() + 15000,
         dimension: before.dimension,
@@ -5919,7 +5928,7 @@ export class Provisioner {
         this.missedVein = {
           dimension: before.dimension,
           from: before.position,
-          target: cell(op.position),
+          target: a.veinTarget ?? cell(op.position),
           until: Date.now() + failureRetryMs,
         };
       if (a.bank)

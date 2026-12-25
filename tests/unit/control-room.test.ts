@@ -6136,6 +6136,10 @@ it.each([true, false])(
     try {
       const next = plan();
       if (stairs) {
+        expect(next).toMatchObject({
+          veinTarget: p,
+          expectedBlock: "iron_ore",
+        });
         expect(next?.op).toMatchObject({
           kind: "move_to",
           position: { x: 10.5, y: 73, z: 0.5 },
