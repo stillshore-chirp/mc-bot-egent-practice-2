@@ -4983,6 +4983,7 @@ export class CompanionRuntime {
             )
           : (checks?.escapeGap ||
                 checks?.escapeSprint ||
+                checks?.sameContact ||
                 checks?.closeDoor ||
                 checks?.closeInspection ||
                 this.#room?.active ||
