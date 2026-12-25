@@ -4964,12 +4964,46 @@ async function kilnTrial(
     }
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
+    const expectedBlocks = [
+      "-100 70 -13 air",
+      "-100 69 -13 grass_block",
+      "-102 71 -14 grass_block",
+      "-58 70 -11 sand",
+      "-58 69 -12 water",
+      "-107 70 -18 air",
+      "-107 71 -18 air",
+      "-107 72 -18 air",
+      "-107 73 -18 air",
+      "-107 74 -18 air",
+      "-64 70 -17 stone",
+      "-64 70 -16 stone",
+      "-67 70 -18 glass",
+      "-66 70 -16 smooth_stone",
+      "-64 70 -18 stone_bricks",
+      "-65 70 -20 blast_furnace",
+    ];
     await r.command(
-      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -107 71 -18 air if block -107 72 -18 air if block -107 73 -18 air if block -107 74 -18 air if block -64 70 -17 stone if block -64 70 -16 stone if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block " +
+        expectedBlocks.join(" if block ") +
+        " run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     // Block updates and the final slot update arrive independently.
     const confirmed = await readScore(r, "#kiln", "fixture");
+    // Keep the original combined assertion. On failure, identify the
+    // mismatching fixture cells without another full server run.
+    if (confirmed !== 1) {
+      for (const [index, condition] of expectedBlocks.entries()) {
+        await r.command("scoreboard players set #cell fixture 0");
+        await r.command(
+          "execute if block " +
+            condition +
+            " run scoreboard players set #cell fixture 1",
+        );
+        if ((await readScore(r, "#cell", "fixture")) !== 1)
+          checkpoint("kiln-mismatch-" + String(index));
+      }
+    }
     const initialCount = client.survey.context().stock.stone_bricks;
     for (
       let attempt = 0;
