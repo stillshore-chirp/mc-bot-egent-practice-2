@@ -1702,7 +1702,7 @@ export class Provisioner {
       const i = needs.findIndex((n) => n.items[0] === "torch");
       if (i >= 0) {
         needs.splice(i, 1);
-        checks.add("照明", "地下では退路の予備を維持し、木炭の補充は帰宅後");
+        checks.add("照明", "掘進中は伐採に戻らず、前線で手持ちから補充");
       }
     }
     const large = !!s.expedition?.frequent || (s.provisionUntil ?? 0) > now;
@@ -1921,6 +1921,70 @@ export class Provisioner {
         };
         if (eligible(back)) return choose(back, "地下中継拠点");
       }
+    }
+    // The approach to the furnace can end one block off the work cell.
+    // Only use carried stock here. Never start a fuel trip from the gallery.
+    if (
+      front &&
+      range(c.position, front.work) <= 2 &&
+      !tight &&
+      !s.smelting &&
+      !s.replant &&
+      (free.torch ?? 0) < 8
+    ) {
+      const furnace = front.furnace;
+      const light = (): Step | Heat | undefined => {
+        const fuel = (free.coal ?? 0) + (free.charcoal ?? 0) > 0;
+        if (
+          !fuel &&
+          (!furnace ||
+            w.block(furnace) !== "furnace" ||
+            restricted(furnace) ||
+            s.locks.includes("open_window"))
+        )
+          return;
+        const prep = free.stick ? undefined : prepareHandles(w, free);
+        const stock = prep?.stock ?? free;
+        const log = Object.keys(stock).find(
+          (k) => k.endsWith("_log") && stock[k],
+        );
+        if (!fuel && !log) return;
+        if (!free.stick)
+          return (
+            prep && {
+              phase: "前線で松明の棒を準備",
+              op: { kind: "craft", item: prep.first, count: 1 },
+            }
+          );
+        if (fuel) {
+          const recipe = w.recipe("torch", free);
+          if (recipe && !recipe.missing && !recipe.table)
+            return {
+              phase: "前線で松明を製作",
+              op: { kind: "craft", item: "torch", count: recipe.count },
+            };
+          return;
+        }
+        if (!log || !furnace) return;
+        const planks = Object.keys(free).find(
+          (k) => k.endsWith("_planks") && free[k],
+        );
+        if (!planks)
+          return (free[log] ?? 0) > 1 ? fieldPlanks(w, free) : undefined;
+        const count = Math.min(
+          2,
+          free[log] ?? 0,
+          Math.floor((free[planks] ?? 0) * 1.5),
+        );
+        return heat(c, furnace, {
+          ore: log,
+          count,
+          fuel: planks,
+          units: Math.ceil(count / 1.5),
+        });
+      };
+      const action = light();
+      if (eligible(action)) return choose(action, "地下中継拠点", "照明を補充");
     }
     if (liveStation && atWork && !s.smelting && !s.replant) {
       if (
