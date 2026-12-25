@@ -125,10 +125,14 @@ export function contestedLoss(s: RoomState, v: View, p: Point) {
   return s.losses.some(
     (loss) =>
       loss.dimension === v.dimension &&
-      (pursuit.get(loss) ?? 0) > now &&
-      distance(here, p) > 2 &&
+      now - loss.at < 300000 &&
       distance(p, loss.site) <= 16 &&
-      distance(p, loss.site) < distance(here, loss.site),
+      // A tracked drop below a fought-over ledge does not establish a
+      // walkable descent. Reconsider it once within a non-damaging drop.
+      ((loss.contested === true && Math.floor(here.y) - Math.floor(p.y) > 3) ||
+        ((pursuit.get(loss) ?? 0) > now &&
+          distance(here, p) > 2 &&
+          distance(p, loss.site) < distance(here, loss.site))),
   );
 }
 
@@ -152,7 +156,7 @@ export function recoveryView(
   const entities = drops.entities.filter((d) => {
     if (!d.droppedItem || d.position.dimension !== c.dimension) return true;
     if (contestedLoss(s, v, d.position)) {
-      checks.add("回収", "敵が残る死亡地点の拾得を見送り");
+      checks.add("回収", "死亡地点の敵・追跡・高低差を考慮して拾得を見送り");
       return false;
     }
     if (!submergedLoss(s, w, d.position, c.dimension, c.position)) return true;
