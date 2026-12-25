@@ -760,6 +760,66 @@ export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
 
 // One decision per observation. No saved pursuit or test-only actions.
 export class FieldDefense {
+  private pursuer: Contact | undefined;
+
+  // Bind the entity before moving. Only a confirmed escape arms the response.
+  trackRetreat(mobs: readonly Mob[], body: PlayerBody) {
+    const mob = mobs[0];
+    if (
+      !mob ||
+      mobs.length !== 1 ||
+      !meleeGroup.has(mob.name) ||
+      !body.trackContact
+    )
+      return;
+    const live = body.trackContact(mob.id);
+    return () => {
+      this.pursuer = { id: mob.id, live, expires: Date.now() + 30000 };
+    };
+  }
+
+  counterPursuit(v: View, mobs: readonly Mob[], now: number): Step | undefined {
+    const mob = mobs[0],
+      contact = this.pursuer;
+    if (
+      !contact ||
+      now >= contact.expires ||
+      !mob ||
+      mobs.length !== 1 ||
+      mob.id !== contact.id ||
+      !meleeGroup.has(mob.name) ||
+      !contact.live() ||
+      mob.distance > 2.95 ||
+      Math.abs(mob.position.y - v.self.position.y) > 1.5 ||
+      (v.self.health ?? 0) < 16 ||
+      !protectedForContact(v) ||
+      v.self.inWater ||
+      v.self.onFire ||
+      v.self.inLava ||
+      v.window
+    )
+      return;
+    if (!armedHand(v)) {
+      const weapon = findRetaliationWeaponUpgrade(v);
+      if (!weapon) return;
+      return {
+        operation: {
+          kind: "equip",
+          destination: "hand",
+          item: weapon.item.name,
+        },
+        wait: 150,
+      };
+    }
+    if (now < this.strikeAfter) return;
+    this.strikeAfter = now + 720;
+    return {
+      operation: { kind: "attack", entityId: mob.id },
+      checks: { sameContact: contact.live },
+      wait: 150,
+    };
+  }
+
   private recovery = false;
   private recoverUntil = 0;
   private contact: Contact | undefined;
