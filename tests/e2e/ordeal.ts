@@ -912,6 +912,24 @@ async function lavaTrial(
       for (let j = 0; j < 36; j++) {
         await delay(500);
         const live = client.survey.context();
+        if (
+          process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+          (j % 4 === 0 ||
+            live.health <= 4 ||
+            Math.floor(live.position.y) !== 88)
+        )
+          process.stdout.write(
+            "burn " +
+              [
+                j,
+                live.health,
+                live.food,
+                live.stock.bread,
+                Math.floor(live.position.y) === 88,
+                Math.floor(live.position.x) - 10,
+              ].join(" ") +
+              "\n",
+          );
         if (live.health <= 4 || Math.floor(live.position.y) !== 88)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
       }
@@ -3631,7 +3649,6 @@ export async function verifyOrdeal(
       escapeTurn:
         (await chaseTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create, true)) &&
-        (await lavaTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(
           client,
           body,
@@ -3641,7 +3658,8 @@ export async function verifyOrdeal(
           create,
           true,
           "creeper",
-        )),
+        )) &&
+        (await lavaTrial(client, body, r, bot, owner, create)),
     }),
   };
   const selected = process.env.COMPANION_ORDEAL_SCENE;

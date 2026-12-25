@@ -1205,9 +1205,12 @@ export function lavaExit(
     !inside &&
     !(
       recentSpill &&
-      directions.some(
-        ([dx, dz]) =>
-          map.cell({ x: from.x + dx, y: from.y, z: from.z + dz }) === "lava",
+      directions.some(([dx, dz]) =>
+        [0, 1].some(
+          (dy) =>
+            map.cell({ x: from.x + dx, y: from.y + dy, z: from.z + dz }) ===
+            "lava",
+        ),
       )
     )
   )
@@ -1236,7 +1239,7 @@ export function lavaExit(
   for (const [dx, dz] of directions) {
     const cells: (typeof from)[] = [];
     let hot = 0;
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 6; i++) {
       const p = { x: from.x + i * dx, y: from.y, z: from.z + i * dz };
       // Cross only an already flooded stretch. Never enter a new pool.
       if (!passable(p, inside && hot === cells.length)) break;
@@ -1253,13 +1256,21 @@ export function lavaExit(
           ? 10
           : 0);
       if (score <= best) continue;
-      const route = cells.slice(),
-        flooded = hot;
+      const route = cells.slice();
       best = score;
       choice = {
         contact: inside,
         op: { kind: "move_to", position, range: 0.5 },
-        guard: () => route.every((q, j) => passable(q, j < flooded)),
+        guard: () => {
+          // The spill can advance from behind during the swim. Do not
+          // cancel a good exit for that, or cross a separate pool.
+          let flooded = inside;
+          for (const q of route) {
+            if (!passable(q, flooded)) return false;
+            if (map.cell(q) !== "lava") flooded = false;
+          }
+          return !flooded;
+        },
       };
     }
   }

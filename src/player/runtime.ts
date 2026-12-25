@@ -361,6 +361,7 @@ export class CompanionRuntime {
   #projectileUntil = 0;
   #lastWound = 0;
   #lavaBurnUntil = 0;
+  #freshDigUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1797,7 +1798,10 @@ export class CompanionRuntime {
       map,
       permitted,
       this.#failedExits,
-      now < this.#lavaBurnUntil,
+      now < this.#lavaBurnUntil ||
+        now < this.#freshDigUntil ||
+        hurt ||
+        s.onFire === true,
     );
     if (lava?.contact) this.#lavaBurnUntil = now + 16000;
     // Fire ticks continue after leaving the spill. A damage wake owns
@@ -2430,6 +2434,12 @@ export class CompanionRuntime {
               return null;
             }
             latest = result.observation;
+            if (!job && op.kind === "dig") {
+              this.#freshDigUntil = Date.now() + 4000;
+              // Abort a multi-step probe before it can walk into the opening.
+              if (await this.#escapeDanger(latest, generation, false))
+                return null;
+            }
             return latest;
           };
           if (job) await room.run(job, observation, execute, current);
@@ -5207,6 +5217,7 @@ export class CompanionRuntime {
       (!this.#room || this.#room.mode === "auto")
     ) {
       this.#lavaBurnUntil = 0;
+      this.#freshDigUntil = 0;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#spawnPursuit = false;

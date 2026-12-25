@@ -1235,3 +1235,24 @@ it("continues beyond the spreading edge after contact without crossing it on dry
     op: { position: { x: 3.5, y: 70, z: 0.5 } },
   });
 });
+
+it("continues out of a spreading spill but rejects a separate pool and a flooded landing", () => {
+  let hot = [0];
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) =>
+      z !== 0 || x < 0 || x > 6 || y < 70
+        ? "stone"
+        : y === 70 && hot.includes(x)
+          ? "lava"
+          : "air",
+  };
+  const exit = lavaExit(view([]), map, () => true, []);
+  expect(exit?.op.position.x).toBe(6.5);
+  hot = [0, 1, 2];
+  expect(exit?.guard()).toBe(true);
+  hot = [0, 1, 3];
+  expect(exit?.guard()).toBe(false);
+  hot = [0, 1, 2, 3, 4, 5, 6];
+  expect(exit?.guard()).toBe(false);
+});
