@@ -3650,6 +3650,18 @@ async function workshopTrial(
         client.survey.block(crafting_table) === "crafting_table"
       ) {
         checkpoint("workshop-ingot-and-advance");
+        const pending = roomSchema.parse(store.readRoom());
+        const remote = { ...work, x: -75 };
+        await r.command("setblock -75 53 -20 air");
+        pending.repairs.push({
+          position: remote,
+          item: "stone",
+          dimension: "overworld",
+          at: Date.now() - 15000,
+          evidence: "blast",
+        });
+        store.writeRoom(pending);
+        room = makeRoom(client, store);
         await r.command("setblock -83 54 -20 air");
         await r.command("setblock -83 53 -20 coal_ore");
         await body.execute({
@@ -3688,6 +3700,14 @@ async function workshopTrial(
             client.survey.block({ x: -83, y: 53, z: -20 }) === "air"
           ) {
             checkpoint("mineral-coal-recovered");
+            const afterCoal = roomSchema.parse(store.readRoom());
+            const site = afterCoal.repairs.findIndex(
+              (q) => key(q.position) === key(remote),
+            );
+            if (site < 0 || client.survey.block(remote) !== "air")
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            afterCoal.repairs.splice(site, 1);
+            store.writeRoom(afterCoal);
             // Inject only the missing acknowledgement. The world, subsequent
             // planning, resupply and successful craft use the Paper fixture.
             for (const command of [
@@ -4024,6 +4044,7 @@ async function workshopTrial(
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
+    await r.command("setblock -75 53 -20 stone");
     await r.command("fill -87 52 -22 -82 56 -18 stone");
     await delay(500);
   }

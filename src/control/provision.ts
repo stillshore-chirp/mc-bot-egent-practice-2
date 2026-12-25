@@ -1754,7 +1754,11 @@ export class Provisioner {
       !tight &&
       !s.smelting &&
       !s.replant &&
-      !s.repairs.length &&
+      // A repair at another site must not suppress the current mining face.
+      !s.repairs.some(
+        (r) =>
+          r.dimension === c.dimension && range(c.position, r.position) <= 6,
+      ) &&
       !v.self.inWater
     ) {
       const loose = drop(minerals, true);
@@ -1767,6 +1771,8 @@ export class Provisioner {
           p = { x, y, z };
         const op = { kind: "dig", position: p } as const,
           phase = "露出鉱物を採掘";
+        // Collect what is in reach without adding a detour before repairs.
+        if (s.repairs.length && range(c.position, p) > 4) continue;
         if (
           restricted(p) ||
           protectedWall(s, c.dimension, p) ||
