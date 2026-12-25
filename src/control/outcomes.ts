@@ -277,15 +277,14 @@ export function record(
         ? "初回到達"
         : "再訪・目標差分なし"
       : assessed;
-  // Successful alternating approaches with no interaction between them
-  // are different from carrying goods on the same route. Scope any veto
-  // to the outbound waypoint: never gate shelter, storage access or escape.
+  // An interrupted climb can move the miner away from the timber waypoint
+  // even without a final reading. Keep that leg in the alternation history,
+  // without counting it as an arrival or suppressing the return itself.
+  const missedGallery = !ok && result === "未到達" && k.startsWith("gallery/");
   if (
     op === "move_to" &&
-    ok &&
-    a &&
-    a.health > 0 &&
-    /^(storage|timber|kiln)\//u.test(k)
+    (missedGallery ||
+      (ok && a && a.health > 0 && /^(storage|timber|kiln)\//u.test(k)))
   ) {
     const state = (e.supply ??= { moves: [], last: 0, hold: "", until: 0 });
     if (start < state.last || start - state.last > 30000) state.moves = [];
