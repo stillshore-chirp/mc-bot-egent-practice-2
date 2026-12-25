@@ -339,6 +339,7 @@ function stance(
   unsafe: (q: Point) => boolean,
   eligible: (a: Step) => boolean,
   connected: (q: Point) => boolean,
+  lastMiss: (q: Point) => number,
 ) {
   const p = repair.position;
   const options: Point[] = [];
@@ -367,7 +368,9 @@ function stance(
     }
   let disconnected = false;
   const cost = (q: Point) => distance(q, c.position) + 1.5 * distance(q, p);
-  for (const q of options.sort((a, b) => cost(a) - cost(b))) {
+  for (const q of options.sort(
+    (a, b) => lastMiss(a) - lastMiss(b) || cost(a) - cost(b),
+  )) {
     const step = move(q, "修繕箇所の脇に足場を確保", 0.65);
     if (
       !eligible(step) ||
@@ -394,6 +397,7 @@ export function repairStep(
   eligible: (a: Step) => boolean,
   local: boolean,
   checks?: DecisionChecks,
+  misses?: ReadonlyMap<string, ReadonlyMap<string, number>>,
 ): RepairWork | Trip | Step | undefined {
   if (s.locks.includes("place")) {
     checks?.reject("修繕", "設置の禁止設定");
@@ -498,13 +502,18 @@ export function repairStep(
         String(candidates.length),
       repair: r,
     };
-    if (
+    const failures = misses?.get(c.dimension + ":" + key(p));
+    const lastMiss = (feet: Point) =>
+      Math.max(0, (failures?.get(key(cell(feet))) ?? 0) - now);
+    const here = lastMiss(c.position);
+    const direct =
       !occupies(c.position) &&
       nearSite(w, c.position, p) &&
       keepsExit(w, c.position, p) &&
-      eligible(action)
-    )
-      return action;
+      eligible(action);
+    if (direct && !here) return action;
+    // Prefer a reachable untried cell, but keep the only usable lip.
+    if (direct && !local && s.locks.includes("move_to")) return action;
     if (!walk && !local && !s.locks.includes("move_to")) {
       const { step, disconnected } = stance(
         s,
@@ -514,7 +523,14 @@ export function repairStep(
         unsafe,
         eligible,
         reachable,
+        lastMiss,
       );
+      if (
+        direct &&
+        (!step ||
+          (step.op?.kind === "move_to" && lastMiss(step.op.position) >= here))
+      )
+        return action;
       if (step) walk = { ...step, repair: r };
       else
         checks?.reject(

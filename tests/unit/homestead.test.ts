@@ -1920,8 +1920,20 @@ it.each([false, true])(
         .repairs.some((q) => key(q.position) === key(bottom)),
     ).toBe(true);
     vi.advanceTimersByTime(61500);
-    expect(plan()?.op).toMatchObject({ kind: "move_to", position: lip });
+    const nextLip = alternative ? offset(bottom, 0.5, 3, 1.5) : lip;
+    expect(plan()?.op).toMatchObject({ kind: "move_to", position: nextLip });
     c.position = lip;
+    if (alternative) {
+      expect(plan()?.op).toMatchObject({ kind: "move_to", position: nextLip });
+      c.position = nextLip;
+      expect(plan()?.op).toMatchObject({
+        kind: "place",
+        position: bottom,
+        face: "south",
+      });
+      vi.advanceTimersByTime(300000);
+      c.position = lip;
+    }
     expect(plan()?.op).toMatchObject({
       kind: "place",
       position: bottom,
@@ -2064,4 +2076,51 @@ it.each([
       expect(plan?.guardSwim?.()).toBe(false);
     }
   } else expect(plan).toBeUndefined();
+});
+
+it("changes footing for a faceless stone patch after the retry deadline", async () => {
+  vi.useFakeTimers();
+  const { open, c, state, put, store, stock } = fixture();
+  const p = offset(origin, 6, -1, 2);
+  stock.stone = 3;
+  for (let x = -3; x <= 3; x++)
+    for (let z = -3; z <= 3; z++)
+      put(offset(p, x, x || z ? 0 : -1, z), "stone");
+  state.repairs.push({
+    position: p,
+    dimension: c.dimension,
+    item: "stone",
+    evidence: "blast",
+    at: Date.now() - 25000,
+  });
+  store.writeRoom(state);
+  c.position = offset(p, -0.4, 1, -0.5);
+  const room = open();
+  const plan = () => room.provision(view, () => false);
+  const first = plan();
+  expect(first?.op).toEqual({ kind: "place", position: p, item: "stone" });
+  if (!first) throw Error();
+  await room.supply(
+    first,
+    async () => null,
+    () => true,
+  );
+  vi.advanceTimersByTime(62000);
+  const retry = plan();
+  expect(retry?.op?.kind).toBe("move_to");
+  if (retry?.op?.kind !== "move_to") throw Error();
+  expect(retry.op.position).not.toEqual(offset(p, -0.5, 1, -0.5));
+  c.position = retry.op.position;
+  const second = plan();
+  expect(second?.op).toEqual(first.op);
+  if (!second) throw Error();
+  await room.supply(
+    second,
+    async () => {
+      put(p, "stone");
+      return view;
+    },
+    () => true,
+  );
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(0);
 });
