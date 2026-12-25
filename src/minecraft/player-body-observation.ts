@@ -1382,14 +1382,14 @@ function visibleBlockCandidates(
 
       if (nameCounts.size === 0) break;
       // A dense chunk can fill the first pass before the adjacent diagonal
-      // chunk is visited. Keep sparse containers in the next pass while
-      // excluding the common floor and wall types. Deduplication, the
+      // chunk is visited. Keep sparse containers and ores for the next pass
+      // even if the first occurrence is hidden. Deduplication, the
       // original pass budget, view cone and occlusion checks still apply.
       for (const [name, count] of nameCounts) {
         if (
           pass === 0 &&
           count < 16 &&
-          (name === "chest" || name === "trapped_chest")
+          (name === "chest" || name === "trapped_chest" || oreTier(name) > 0)
         )
           continue;
         excludedNames.add(name);
