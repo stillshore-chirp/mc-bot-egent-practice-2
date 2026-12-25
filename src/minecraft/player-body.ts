@@ -501,6 +501,7 @@ export interface FieldActionChecks {
   readonly allowDoorControls?: boolean;
   readonly stopOnStall?: boolean;
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
+  readonly travelContact?: (id: number, name: string) => boolean;
   readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
@@ -3492,7 +3493,11 @@ export class MineflayerPlayerBody implements PlayerBody {
                 if (!this.isCurrentTravel(bot, signal, active)) return;
                 let id;
                 try {
-                  id = travelThreat(bot, operation.position);
+                  id = travelThreat(
+                    bot,
+                    operation.position,
+                    active.checks?.travelContact,
+                  );
                 } catch {
                   return;
                 } // The chunk or entity may have unloaded mid-step.

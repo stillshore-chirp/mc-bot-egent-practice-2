@@ -706,6 +706,7 @@ function unoccludedToEntity(bot: Bot, entity: Entity): boolean {
 export function travelThreat(
   bot: Bot,
   goal: { x: number; z: number },
+  accept?: (id: number, name: string) => boolean,
 ): number | undefined {
   const { position: p, velocity: v } = bot.entity;
   const moving = Math.hypot(v.x, v.z) > 0.03;
@@ -733,6 +734,7 @@ export function travelThreat(
     )
       continue;
     if (
+      (!accept || accept(entity.id, entityName(entity))) &&
       isHostileEntity(entityName(entity), entity.type, bot.registry) &&
       unoccludedToEntity(bot, entity)
     )

@@ -764,6 +764,18 @@ export function exposedToMelee(v: View) {
   );
 }
 
+// Filter before the one-shot travel interrupt. Ignoring a familiar contact
+// must not consume the monitor or hide another mob on the same route.
+export function travelContact(v: View, owner: string) {
+  const exposed = exposedToMelee(v);
+  const watchNew = !exposed && unarmed(v);
+  const known = watchNew
+    ? new Set(visibleThreats(v, owner).map((m) => m.id))
+    : undefined;
+  return (id: number, name: string) =>
+    name === "creeper" || exposed || (watchNew && !known?.has(id));
+}
+
 export function meleeInReach(v: View, mobs: readonly Mob[]) {
   return mobs.some(
     (m) =>
