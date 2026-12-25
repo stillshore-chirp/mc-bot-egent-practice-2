@@ -181,6 +181,7 @@ type Action = (
   exitGuard?: () => boolean;
   visualOre?: true;
   veinTarget?: Point;
+  deliveryFurnace?: Point;
   retreat?: true;
   trace?: SupplyTrace;
   maintenance?: RoadTrip;
@@ -399,6 +400,12 @@ export class Provisioner {
         fuel?: { until: number; units: number };
       }
     | undefined;
+  private stalledDelivery?: {
+    dimension: string;
+    from: Point;
+    furnace: Point;
+    until: number;
+  };
   private missedVein?: {
     dimension: string;
     from: Point;
@@ -3125,6 +3132,7 @@ export class Provisioner {
           ? localHeat(fuel, foundFurnace, carried)
           : {
               ...move(liveStation.work, "前線の炉へ原料を運ぶ", 0.45),
+              deliveryFurnace: foundFurnace,
               survey: liveStation.work,
               gallery: true as const,
               relayEntry: liveStation.entry,
@@ -3887,6 +3895,32 @@ export class Provisioner {
       }
       if (w.recipe(name, free)?.missing === 0) return craft;
     };
+    // The workshop and furnace share the same long approach. When it
+    // stalled, use available field supplies before targeting the next cell.
+    const stall = this.stalledDelivery;
+    if (
+      stall &&
+      now < stall.until &&
+      stall.dimension === c.dimension &&
+      fieldTrip &&
+      foundFurnace &&
+      key(foundFurnace) === key(stall.furnace) &&
+      range(stall.from, c.position) <= 3 &&
+      carried &&
+      !pickCount &&
+      !tight &&
+      !hungry
+    ) {
+      const local = materials("stone_pickaxe", 1);
+      if (
+        eligible(local) &&
+        (local.op?.kind === "craft" ||
+          (local.op?.kind === "place" && local.op.item === "crafting_table") ||
+          (local.op?.kind === "move_to" &&
+            range(local.op.position, c.position) <= 10))
+      )
+        return choose(local, "採掘の準備", "搬送未到達・現地で採掘具を補充");
+    }
     if (extend) {
       const box = materials("chest", 1);
       if (eligible(box))
@@ -5968,6 +6002,21 @@ export class Provisioner {
       this.prospect.rememberBranch(branch, ok);
     }
     if (!ok) {
+      if (op.kind === "move_to" && a.deliveryFurnace) {
+        const after = w.context();
+        const remaining = range(after.position, op.position);
+        if (
+          before.dimension === after.dimension &&
+          remaining > 10 &&
+          remaining >= range(before.position, op.position) - 1
+        )
+          this.stalledDelivery = {
+            dimension: after.dimension,
+            from: after.position,
+            furnace: a.deliveryFurnace,
+            until: Date.now() + failureRetryMs,
+          };
+      }
       if (op.kind === "move_to" && oreTier(a.expectedBlock ?? "") > 0)
         this.missedVein = {
           dimension: before.dimension,
