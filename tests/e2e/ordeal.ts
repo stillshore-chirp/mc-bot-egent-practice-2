@@ -4716,6 +4716,78 @@ async function workshopTrial(
             )
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("packing-departed");
+            // The copper pickup turns the camera away from another visible ore.
+            for (const cmd of [
+              "clear " + bot,
+              "tp " + bot + " -84.5 53 -19.5",
+              "fill -83 52 -20 -81 52 -20 stone",
+              "fill -83 53 -20 -81 54 -20 air",
+              "setblock -81 53 -20 gold_ore",
+              ...["iron_pickaxe", "bread 8", "torch 24", "iron_sword"].map(
+                (item) => "give " + bot + " " + item,
+              ),
+              'summon item -82.5 53 -19.5 {Item:{id:"minecraft:raw_copper",count:1},Motion:[0.0d,0.0d,0.0d]}',
+            ])
+              await r.command(cmd);
+            await delay(800);
+            await body.execute({
+              kind: "look",
+              target: { x: -80.5, y: 53.5, z: -19.5 },
+            });
+            store.writeRoom(roomSchema.parse(beforeHaul));
+            const revisit = makeRoom(client, store);
+            const pickupSight = { turned: false, checked: false };
+            for (let index = 0; index < 7; index++) {
+              const obs = await body.observe();
+              const action = revisit.provision(obs, () => false, "selection");
+              checkpoint("pickup-vein-" + (action?.op?.kind ?? "idle"));
+              if (
+                !action?.op ||
+                (index === 0 &&
+                  (action.op.kind !== "collect_item" ||
+                    !obs.perception.blocks.some(
+                      (b) => b.name === "gold_ore",
+                    ))) ||
+                (action.op.kind === "dig" && !pickupSight.checked)
+              )
+                throw new SmokeError("WORLD_FIXTURE_FAILED");
+              await revisit.supply(
+                action,
+                async (op, _phase, _expected, confirmDig) => {
+                  if (
+                    (
+                      await body.execute(
+                        op,
+                        undefined,
+                        false,
+                        confirmDig ? { confirmDig } : undefined,
+                      )
+                    ).status !== "successful"
+                  )
+                    throw new SmokeError("SERVER_READBACK_MISMATCH");
+                  if (op.kind === "collect_item" && !pickupSight.turned) {
+                    await body.execute({
+                      kind: "look",
+                      target: { x: -86, y: 54, z: -19.5 },
+                    });
+                    pickupSight.turned = true;
+                  } else if (op.kind === "look" && pickupSight.turned)
+                    pickupSight.checked = true;
+                  return body.observe();
+                },
+                () => true,
+              );
+              await delay(750);
+              if (client.survey.context().stock.raw_gold === 1) break;
+            }
+            if (
+              !pickupSight.checked ||
+              client.survey.context().stock.raw_gold !== 1 ||
+              client.survey.context().stock.raw_copper !== 1 ||
+              client.survey.block({ x: -81, y: 53, z: -20 }) !== "air"
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("pickup-vein-recovered");
             return;
           }
         }
