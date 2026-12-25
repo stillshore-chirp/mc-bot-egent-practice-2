@@ -521,7 +521,7 @@ export class Survey {
     )
       return point(q);
   }
-  baseChests() {
+  baseChests(recoveryHome?: Point) {
     const bot = this.current();
     const stores = findBlocksByName(bot, {
       matchesName: (name) => name === "chest" || name === "barrel",
@@ -534,6 +534,13 @@ export class Survey {
     return stores
       .filter(
         (p) =>
+          (recoveryHome !== undefined &&
+            Math.hypot(
+              p.x - recoveryHome.x,
+              p.y - recoveryHome.y,
+              p.z - recoveryHome.z,
+            ) <= 8 &&
+            Math.abs(p.y - recoveryHome.y) <= 3) ||
           findBlocksByName(bot, {
             point: p,
             matchesName: (n) => n.endsWith("_bed") || n === "crafting_table",
