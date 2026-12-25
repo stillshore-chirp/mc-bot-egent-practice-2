@@ -703,15 +703,21 @@ function unoccludedToEntity(bot: Bot, entity: Entity): boolean {
 
 // A stationary miner can be approached from any direction. Avoid a full
 // terrain observation on each physics tick.
-export function visibleBlastContact(bot: Bot, radius: number) {
+export function visibleDigContact(
+  bot: Bot,
+  accept: (name: string, distance: number, dy: number) => boolean,
+) {
   for (const entity of Object.values(bot.entities)) {
     if (
       entity.id !== bot.entity.id &&
       entity.username === undefined &&
       entity.type !== "player" &&
       entity.health !== 0 &&
-      entityName(entity) === "creeper" &&
-      entity.position.distanceTo(bot.entity.position) <= radius &&
+      accept(
+        entityName(entity),
+        entity.position.distanceTo(bot.entity.position),
+        entity.position.y - bot.entity.position.y,
+      ) &&
       unoccludedToEntity(bot, entity)
     )
       return true;

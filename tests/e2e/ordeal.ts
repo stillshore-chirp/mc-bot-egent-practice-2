@@ -1,5 +1,5 @@
 import {
-  blastWatchRadius,
+  digContact,
   travelContact,
   visibleThreats,
 } from "../../src/player/field-defense.js";
@@ -1050,7 +1050,8 @@ async function lavaTrial(
   }
 }
 
-async function digBlastTrial(
+async function digContactTrial(
+  species: "husk" | "creeper",
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
@@ -1064,18 +1065,18 @@ async function digBlastTrial(
   await r.command("setblock 17 71 -16 stone");
   try {
     await delay(600);
-    const watchBlast = {
-      radius: blastWatchRadius,
+    const watchDig = {
+      accept: digContact(await body.observe()),
       interrupt: () => {
         stop.abort();
       },
     };
-    const pending = body.execute(action, stop.signal, false, { watchBlast });
+    const pending = body.execute(action, stop.signal, false, { watchDig });
     try {
       await delay(350);
       await expectRconSuccess(
         r,
-        'summon creeper 10.5 70 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["blast_dig"]}',
+        `summon ${species} 10.5 70 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["blast_dig"]}`,
       );
       const result = await pending;
       if (
@@ -1084,11 +1085,11 @@ async function digBlastTrial(
         result.recoveryRequired ||
         client.survey.block(position) !== "stone" ||
         !visibleThreats(await body.observe(), owner).some(
-          (m) => m.name === "creeper" && m.distance <= blastWatchRadius,
+          (m) => m.name === species && m.distance <= 6,
         )
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
-      checkpoint("blast-dig-interrupted");
+      checkpoint(species + "-dig-interrupted");
     } finally {
       stop.abort();
       await pending;
@@ -1096,12 +1097,12 @@ async function digBlastTrial(
     }
     await delay(1100);
     if (
-      (await body.execute(action, undefined, false, { watchBlast })).status !==
+      (await body.execute(action, undefined, false, { watchDig })).status !==
         "successful" ||
       client.survey.block(position) !== "air"
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    checkpoint("blast-dig-resumed");
+    checkpoint(species + "-dig-resumed");
     return true;
   } finally {
     await r.command("setblock 17 71 -16 air");
@@ -4580,7 +4581,8 @@ export async function verifyOrdeal(
     }),
     escape: async () => ({
       escapeTurn:
-        (await digBlastTrial(client, body, r, bot, owner)) &&
+        (await digContactTrial("creeper", client, body, r, bot, owner)) &&
+        (await digContactTrial("husk", client, body, r, bot, owner)) &&
         (await travelBlastTrial(client, body, r, bot, owner)) &&
         (await chaseTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create, true)) &&

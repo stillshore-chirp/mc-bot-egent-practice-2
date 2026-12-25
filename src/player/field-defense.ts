@@ -779,12 +779,29 @@ export function travelContact(v: View, owner: string) {
     name === "creeper" || exposed || (watchNew && !known?.has(id));
 }
 
+function closeMeleeContact(name: string, distance: number, dy: number) {
+  return meleeGroup.has(name) && distance <= 6 && Math.abs(dy) <= 2;
+}
+
+// A stationary miner has no direction of travel. Use the same ranges as
+// the escape decision, including threats approaching from behind.
+export function digContact(v: View) {
+  const exposed = !v.self.inWater && exposedToMelee(v);
+  return (name: string, distance: number, dy: number) =>
+    (name === "creeper" && distance <= blastWatchRadius) ||
+    (exposed && closeMeleeContact(name, distance, dy));
+}
+
+export function digThreat(v: View, owner: string) {
+  const accept = digContact(v);
+  return visibleThreats(v, owner).some((m) =>
+    accept(m.name, m.distance, m.position.y - v.self.position.y),
+  );
+}
+
 export function meleeInReach(v: View, mobs: readonly Mob[]) {
-  return mobs.some(
-    (m) =>
-      meleeGroup.has(m.name) &&
-      m.distance <= 6 &&
-      Math.abs(m.position.y - v.self.position.y) <= 2,
+  return mobs.some((m) =>
+    closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y),
   );
 }
 
