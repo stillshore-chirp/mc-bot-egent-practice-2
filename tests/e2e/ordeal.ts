@@ -960,6 +960,7 @@ async function chaseTrial(
   bot: string,
   owner: string,
   create: Create,
+  single = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
@@ -982,14 +983,15 @@ async function chaseTrial(
   try {
     await r.command("time set 12700");
     await r.command("tp " + bot + " 15.5 70 -15.5");
-    for (const z of [-16.5, -14.5])
+    for (const z of single ? [-15.5] : [-16.5, -14.5])
       await expectRconSuccess(
         r,
         `summon husk 10.5 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
       );
     await delay(800);
     if (
-      client.survey.live().entities.filter((e) => e.name === "husk").length < 2
+      client.survey.live().entities.filter((e) => e.name === "husk").length <
+      (single ? 1 : 2)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     // The blind iron return would run straight through the pursuit.
@@ -1020,7 +1022,11 @@ async function chaseTrial(
       if (!a || !b) continue;
       const distance = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
       const gap = (p: Point) =>
-        Math.min(...[-14.5, -16.5].map((z) => Math.hypot(p.x - 10.5, p.z - z)));
+        Math.min(
+          ...(single ? [-15.5] : [-14.5, -16.5]).map((z) =>
+            Math.hypot(p.x - 10.5, p.z - z),
+          ),
+        );
       if (
         a.x < 21 ||
         gap(a) < 10 ||
@@ -3623,6 +3629,7 @@ export async function verifyOrdeal(
     escape: async () => ({
       escapeTurn:
         (await chaseTrial(client, body, r, bot, owner, create)) &&
+        (await chaseTrial(client, body, r, bot, owner, create, true)) &&
         (await lavaTrial(client, body, r, bot, owner, create)),
     }),
   };
