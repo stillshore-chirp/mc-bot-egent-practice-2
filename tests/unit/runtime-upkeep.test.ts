@@ -705,6 +705,38 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(2);
   });
 
+  it("makes space before eating when a pack is already in reach, then resumes the meal", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = Object.assign(new FakeBody(store), {
+      trackContact: () => () => true,
+    });
+    body.foodNames.add("bread");
+    const hungry = {
+      health: 9.3,
+      food: 17,
+      inventory: [foodItem("bread", 9, 2)],
+    };
+    body.observation = makeObservation({
+      ...hungry,
+      nearbyHostiles: makeNearbyHostiles([
+        hostileEntity(4, 2.9),
+        hostileEntity(3, 1.8),
+      ]),
+    });
+    const runtime = createRuntime(
+      store,
+      body,
+      new FakeAgent([emptyDecision()]),
+    );
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(body.executed[0]).toEqual({ kind: "attack", entityId: 3 });
+    expect(body.executed.map((a) => a.kind)).not.toContain("consume");
+    body.observation = makeObservation(hungry);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(body.executed.map((a) => a.kind)).toContain("consume");
+  });
   it.each(["skeleton", "pillager", "witch", "zombie"])(
     "eats even while exposed to %s when defense has no action",
     async (name) => {

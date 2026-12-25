@@ -1407,3 +1407,23 @@ it("seals the inflow only when pinned, never a dry exit or the player's own cell
   hot = false;
   expect(blockedInflow(v, site)).toBeUndefined();
 });
+
+it("keeps the meal response in reach and respects permissions, contact loss and attack timing", () => {
+  const d = new FieldDefense(),
+    z = enemy("zombie", 1.8),
+    v = view([z], 9);
+  const test = (m: Mob, allowed = true, live = true) =>
+    d.mealContact(
+      v,
+      [m],
+      { ...body, trackContact: () => () => live },
+      1000,
+      () => allowed,
+    );
+  expect(test(z, false)).toBeUndefined();
+  expect(test(z, true, false)).toBeUndefined();
+  expect(test(enemy("zombie", 3))).toBeUndefined();
+  expect(test(enemy("creeper", 2))).toBeUndefined();
+  expect(test(z)?.operation?.kind).toBe("attack");
+  expect(test(z)?.operation).toBeUndefined();
+});

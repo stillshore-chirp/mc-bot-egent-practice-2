@@ -781,6 +781,40 @@ export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
 export class FieldDefense {
   private pursuer: Contact | undefined;
 
+  // No approach and no new pursuit. Interrupt a contact before committing
+  // both hands to a meal, then let a fresh observation choose the exit.
+  mealContact(
+    v: View,
+    mobs: readonly Mob[],
+    body: PlayerBody,
+    now: number,
+    permitted: (op: PlayerOperation) => boolean,
+  ): Step | undefined {
+    if (
+      !body.trackContact ||
+      v.self.inLava ||
+      v.self.onFire ||
+      v.self.inWater ||
+      (v.self.food ?? 0) <= 6 ||
+      blastThreat(mobs)
+    )
+      return;
+    const mob = mobs.find(
+      (m) =>
+        meleeGroup.has(m.name) &&
+        m.distance <= 2.95 &&
+        Math.abs(m.position.y - v.self.position.y) <= 1.5,
+    );
+    if (!mob) return;
+    const operation = { kind: "attack", entityId: mob.id } as const;
+    if (!permitted(operation)) return;
+    const sameContact = body.trackContact(mob.id, 2.95);
+    if (!sameContact()) return;
+    if (now < this.strikeAfter) return { wait: 150 };
+    this.strikeAfter = now + 720;
+    return { operation, checks: { sameContact }, wait: 150 };
+  }
+
   // Bind the entity before moving. Only a confirmed escape arms the response.
   trackRetreat(mobs: readonly Mob[], body: PlayerBody) {
     const mob = mobs[0];
