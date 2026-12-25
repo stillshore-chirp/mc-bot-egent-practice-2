@@ -3575,6 +3575,8 @@ async function workshopTrial(
               "give " + bot + " bread 4",
               "give " + bot + " wheat 15",
               "give " + bot + " wheat_seeds 6",
+              "fill -83 53 -21 -83 54 -18 air",
+              "fill -83 55 -21 -83 55 -18 glowstone",
               "fill -83 52 -21 -83 52 -18 farmland[moisture=7]",
               "fill -83 53 -21 -83 53 -18 wheat[age=2]",
             ])
@@ -3595,6 +3597,7 @@ async function workshopTrial(
             room = makeRoom(client, store);
             await delay(800);
             for (let i = 0; i < 4; i++) {
+              checkpoint("field-bake-" + String(i));
               const bake = await plan();
               if (bake?.op?.kind !== "craft" || bake.op.item !== "bread")
                 throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -3610,6 +3613,9 @@ async function workshopTrial(
               await delay(650);
             }
             const bag = client.survey.context().stock;
+            checkpoint(
+              "field-readback-" + String(bag.bread) + "-" + String(bag.wheat),
+            );
             if (
               bag.bread !== 8 ||
               bag.wheat !== 3 ||
