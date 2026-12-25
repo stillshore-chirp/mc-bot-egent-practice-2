@@ -6103,20 +6103,23 @@ it.each([
 );
 
 it.each([
-  [8, 8],
-  [3, 8],
-  [2, 8],
-  [1, 8],
-  [1, 29],
-  [1, 4],
-  [0, 8],
-  [2, 4],
-  [0, 4],
-  [4, 4],
-  [4, 8],
+  [8, 8, 20],
+  [3, 8, 20],
+  [2, 8, 20],
+  [1, 8, 20],
+  [1, 29, 20],
+  [1, 4, 20],
+  [0, 8, 13],
+  [0, 16, 15],
+  [0, 16, 14],
+  [2, 4, 20],
+  [0, 4, 12],
+  [0, 4, 20],
+  [4, 4, 20],
+  [4, 8, 20],
 ])(
-  "rechecks the iron face with %i bread and %i torches",
-  async (bread, torches) => {
+  "rechecks the iron face with %i bread and %i torches at %i food",
+  async (bread, torches, food) => {
     const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
     const e = state.experience;
     if (!e) throw Error();
@@ -6132,7 +6135,14 @@ it.each([
     let position = origin;
     const room = new ControlRoom(
       store,
-      { ...w, context: () => ({ ...w.context(), position }) },
+      {
+        ...w,
+        context: () => ({
+          ...w.context(),
+          position,
+          food: position === origin ? 20 : food,
+        }),
+      },
       agent,
     );
     const held = {
@@ -6180,7 +6190,7 @@ it.each([
         () => true,
       );
     }
-    if (!bread) expect(plan()?.op?.kind).not.toBe("dig");
+    if (food < 14) expect(plan()?.op?.kind).not.toBe("dig");
     else expect(plan()?.op).toEqual({ kind: "dig", position: wall });
   },
 );
