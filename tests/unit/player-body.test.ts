@@ -3351,12 +3351,18 @@ describe("player body", () => {
     expect(result.status).toBe("successful");
   });
 
-  it.each(["top", "side"])(
-    "aims at a visible ore %s and refuses cover or a nearer ray hit",
-    async (face) => {
+  it.each([
+    ["top", "iron_ore", 15],
+    ["side", "iron_ore", 15],
+    ["top", "coal_ore", 16],
+    ["side", "deepslate_copper_ore", 17],
+    ["side", "redstone_ore", 18],
+  ] as const)(
+    "aims at a visible ore %s of %s and refuses cover or a nearer ray hit",
+    async (face, name, type) => {
       const fake = makeFakeBot();
       const target = new Vec3(0, 63, -3);
-      const ore = makeBlock("iron_ore", 15, target);
+      const ore = makeBlock(name, type, target);
       fake.blocks.set("0,63,-3", ore);
       fake.candidates.push(target);
       fake.hiddenBlockKeys.add("0,63,-3");

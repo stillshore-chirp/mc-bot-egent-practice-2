@@ -31,6 +31,7 @@ import {
 import {
   entityEyeHeight,
   visibleIronFace,
+  visibleOreFace,
   oreAim,
   raycastHitPosition,
   observePlayerBody,
@@ -2571,7 +2572,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         const target = requireReachableBlock(bot, operation.position, false);
         await waitForAction(
           bot.lookAt(
-            oreAim(target.position, visibleIronFace(bot, target)),
+            oreAim(target.position, visibleOreFace(bot, target)),
             true,
           ),
           controller.signal,
@@ -3904,7 +3905,7 @@ export class MineflayerPlayerBody implements PlayerBody {
             throw new Error("Return passage changed before digging");
         }
         throwIfAborted(signal);
-        const face = visibleIronFace(bot, block);
+        const face = visibleOreFace(bot, block);
         if (face) await bot.dig(block, true, face);
         else await bot.dig(block);
         return;
@@ -5234,7 +5235,7 @@ function requireReachableBlock(
   if (!checkVisibility) return block;
   if (
     !bot.canSeeBlock(block) &&
-    !(checkVisibility === "dig" && visibleIronFace(bot, block))
+    !(checkVisibility === "dig" && visibleOreFace(bot, block))
   )
     throw new Error("Target block is occluded");
   const visible = observePlayerBody(bot, undefined).perception.blocks.some(
