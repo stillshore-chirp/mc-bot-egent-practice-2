@@ -10,6 +10,7 @@ import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-o
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   closingMelee,
+  blastThreat,
   bankExit,
   swimClear,
   lavaExit,
@@ -310,6 +311,25 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(
       check(view([{ ...mob, position: { ...mob.position, y: 74 } }])),
     ).toBe(false);
+  });
+  it("faces a live creeper with a shield if the tunnel has no exit", () => {
+    const m = enemy("creeper", 4.46);
+    const v = view([m], 20, "shield");
+    expect(blastThreat(visibleThreats(v, "Other"))).toBe(m);
+    expect(
+      blastThreat(visibleThreats(view([{ ...m, health: 0 }]), "Other")),
+    ).toBeUndefined();
+    expect(blastThreat([enemy("creeper", 9)])).toBeUndefined();
+    const blocked = { ...floor, cell: () => "stone" };
+    expect(
+      new FieldDefense().next(v, blocked, body, "Other", false),
+    ).toMatchObject({
+      operation: { kind: "use", target: { offHand: true } },
+      checks: { guardAgainst: m.id },
+    });
+    expect(
+      new FieldDefense().next(v, floor, body, "Other", false)?.operation?.kind,
+    ).toBe("move_to");
   });
   it("commits to both nearby contacts only while they remain identifiable and manageable", () => {
     const first = enemy("zombie", 2),
@@ -1214,4 +1234,25 @@ it("continues beyond the spreading edge after contact without crossing it on dry
     contact: false,
     op: { position: { x: 3.5, y: 70, z: 0.5 } },
   });
+});
+
+it("continues out of a spreading spill but rejects a separate pool and a flooded landing", () => {
+  let hot = [0];
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) =>
+      z !== 0 || x < 0 || x > 6 || y < 70
+        ? "stone"
+        : y === 70 && hot.includes(x)
+          ? "lava"
+          : "air",
+  };
+  const exit = lavaExit(view([]), map, () => true, []);
+  expect(exit?.op.position.x).toBe(6.5);
+  hot = [0, 1, 2];
+  expect(exit?.guard()).toBe(true);
+  hot = [0, 1, 3];
+  expect(exit?.guard()).toBe(false);
+  hot = [0, 1, 2, 3, 4, 5, 6];
+  expect(exit?.guard()).toBe(false);
 });

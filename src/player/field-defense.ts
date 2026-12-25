@@ -637,10 +637,14 @@ export function damageExit(
 // margin beyond the observed 9–10 block exchange before resuming work.
 const potionThreat = (m: Mob) => m.name === "witch" && m.distance <= 12;
 
+export function blastThreat(mobs: readonly Mob[]) {
+  return mobs.find((m) => m.distance <= 8 && m.name === "creeper");
+}
+
 export function outmatched(v: View, mobs: readonly Mob[]) {
   return (
     mobs.some(potionThreat) ||
-    mobs.some((m) => m.distance <= 8 && m.name === "creeper") ||
+    !!blastThreat(mobs) ||
     mobs.filter((m) => m.distance <= 7).length >= 2 ||
     ((v.self.health ?? 0) <= 10 && mobs.some((m) => m.distance <= 12))
   );
@@ -909,7 +913,29 @@ export class FieldDefense {
       const operation =
         (cover && retreat(v, map, mobs, cover, breakContact)) ??
         retreat(v, map, mobs, undefined, breakContact);
-      if (!operation) return { wait: 800 };
+      if (!operation) {
+        const blast = blastThreat(mobs);
+        const shield = self.equipment["off-hand"];
+        if (
+          blast &&
+          shield?.name === "shield" &&
+          shield.durability !== 0 &&
+          body.trackContact
+        ) {
+          return {
+            operation: {
+              kind: "use",
+              target: { kind: "item", offHand: true, holdTicks: 34 },
+            },
+            checks: {
+              guardAgainst: blast.id,
+              sameContact: body.trackContact(blast.id),
+            },
+            wait: 150,
+          };
+        }
+        return { wait: 800 };
+      }
       this.lastExit = self.position;
       this.moves++;
       this.nextRetreat = now + 10000;
@@ -1179,9 +1205,12 @@ export function lavaExit(
     !inside &&
     !(
       recentSpill &&
-      directions.some(
-        ([dx, dz]) =>
-          map.cell({ x: from.x + dx, y: from.y, z: from.z + dz }) === "lava",
+      directions.some(([dx, dz]) =>
+        [0, 1].some(
+          (dy) =>
+            map.cell({ x: from.x + dx, y: from.y + dy, z: from.z + dz }) ===
+            "lava",
+        ),
       )
     )
   )
@@ -1210,7 +1239,7 @@ export function lavaExit(
   for (const [dx, dz] of directions) {
     const cells: (typeof from)[] = [];
     let hot = 0;
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 6; i++) {
       const p = { x: from.x + i * dx, y: from.y, z: from.z + i * dz };
       // Cross only an already flooded stretch. Never enter a new pool.
       if (!passable(p, inside && hot === cells.length)) break;
@@ -1227,13 +1256,21 @@ export function lavaExit(
           ? 10
           : 0);
       if (score <= best) continue;
-      const route = cells.slice(),
-        flooded = hot;
+      const route = cells.slice();
       best = score;
       choice = {
         contact: inside,
         op: { kind: "move_to", position, range: 0.5 },
-        guard: () => route.every((q, j) => passable(q, j < flooded)),
+        guard: () => {
+          // The spill can advance from behind during the swim. Do not
+          // cancel a good exit for that, or cross a separate pool.
+          let flooded = inside;
+          for (const q of route) {
+            if (!passable(q, flooded)) return false;
+            if (map.cell(q) !== "lava") flooded = false;
+          }
+          return !flooded;
+        },
       };
     }
   }

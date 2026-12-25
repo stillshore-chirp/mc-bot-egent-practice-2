@@ -12,6 +12,7 @@ import {
   outmatched,
   exposedToMelee,
   closingMelee,
+  blastThreat,
   damageExit,
   escapeRoute,
   bankExit,
@@ -360,6 +361,7 @@ export class CompanionRuntime {
   #projectileUntil = 0;
   #lastWound = 0;
   #lavaBurnUntil = 0;
+  #freshDigUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
   #waterRecoveryActive = false;
@@ -1796,7 +1798,10 @@ export class CompanionRuntime {
       map,
       permitted,
       this.#failedExits,
-      now < this.#lavaBurnUntil,
+      now < this.#lavaBurnUntil ||
+        now < this.#freshDigUntil ||
+        hurt ||
+        s.onFire === true,
     );
     if (lava?.contact) this.#lavaBurnUntil = now + 16000;
     // Fire ticks continue after leaving the spill. A damage wake owns
@@ -1991,6 +1996,7 @@ export class CompanionRuntime {
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
       !!(
+        blastThreat(mobs) ??
         throwing ??
         (near &&
           ((freshLife && near.distance <= 8) ||
@@ -2258,6 +2264,15 @@ export class CompanionRuntime {
               )
                 return null;
             }
+            // Turning to inspect a face can reveal an imminent blast after planning.
+            if (
+              !job &&
+              op.kind === "dig" &&
+              blastThreat(visibleThreats(latest, this.#ownerUsername))
+            ) {
+              await this.#escapeDanger(latest, generation, false);
+              return null;
+            }
             const probe = stock?.op === op ? stock.probe : undefined;
             const checks: FieldActionChecks | undefined =
               timberWater && op.kind === "move_to"
@@ -2286,6 +2301,10 @@ export class CompanionRuntime {
                     : op.kind === "dig" && expected
                       ? {
                           confirmDig: (fresh) =>
+                            (!!job ||
+                              !blastThreat(
+                                visibleThreats(fresh, this.#ownerUsername),
+                              )) &&
                             (!probe ||
                               (fresh.self.equipment.hand?.name === probe.pick &&
                                 (fresh.self.equipment.hand.durability ?? 0) >=
@@ -2415,6 +2434,12 @@ export class CompanionRuntime {
               return null;
             }
             latest = result.observation;
+            if (!job && op.kind === "dig") {
+              this.#freshDigUntil = Date.now() + 4000;
+              // Abort a multi-step probe before it can walk into the opening.
+              if (await this.#escapeDanger(latest, generation, false))
+                return null;
+            }
             return latest;
           };
           if (job) await room.run(job, observation, execute, current);
@@ -5192,6 +5217,7 @@ export class CompanionRuntime {
       (!this.#room || this.#room.mode === "auto")
     ) {
       this.#lavaBurnUntil = 0;
+      this.#freshDigUntil = 0;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#spawnPursuit = false;

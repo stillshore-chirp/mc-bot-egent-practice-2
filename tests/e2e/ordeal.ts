@@ -912,6 +912,24 @@ async function lavaTrial(
       for (let j = 0; j < 36; j++) {
         await delay(500);
         const live = client.survey.context();
+        if (
+          process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+          (j % 4 === 0 ||
+            live.health <= 4 ||
+            Math.floor(live.position.y) !== 88)
+        )
+          process.stdout.write(
+            "burn " +
+              [
+                j,
+                live.health,
+                live.food,
+                live.stock.bread,
+                Math.floor(live.position.y) === 88,
+                Math.floor(live.position.x) - 10,
+              ].join(" ") +
+              "\n",
+          );
         if (live.health <= 4 || Math.floor(live.position.y) !== 88)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
       }
@@ -961,6 +979,7 @@ async function chaseTrial(
   owner: string,
   create: Create,
   single = false,
+  species: "husk" | "creeper" = "husk",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
@@ -986,11 +1005,11 @@ async function chaseTrial(
     for (const z of single ? [-15.5] : [-16.5, -14.5])
       await expectRconSuccess(
         r,
-        `summon husk 10.5 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
+        `summon ${species} 10.5 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
       );
     await delay(800);
     if (
-      client.survey.live().entities.filter((e) => e.name === "husk").length <
+      client.survey.live().entities.filter((e) => e.name === species).length <
       (single ? 1 : 2)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -3630,6 +3649,16 @@ export async function verifyOrdeal(
       escapeTurn:
         (await chaseTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create, true)) &&
+        (await chaseTrial(
+          client,
+          body,
+          r,
+          bot,
+          owner,
+          create,
+          true,
+          "creeper",
+        )) &&
         (await lavaTrial(client, body, r, bot, owner, create)),
     }),
   };
