@@ -10,6 +10,8 @@ import { ReturnTrail } from "./return-trail.js";
 import {
   FieldDefense,
   outmatched,
+  exposedToMelee,
+  closingMelee,
   damageExit,
   escapeRoute,
   bankExit,
@@ -1843,6 +1845,7 @@ export class CompanionRuntime {
       mobs.some((m) => m.id === travelThreat && m.distance <= 10);
     const crisis =
       intercepted ||
+      (!!this.#room && !s.inWater && closingMelee(v, mobs)) ||
       ((s.food ?? 20) < 20 &&
         !!this.#room &&
         !!mealThreat(mobs) &&
@@ -2353,12 +2356,15 @@ export class CompanionRuntime {
                             !!stock.guardSwim?.(),
                         }
                       : {}),
-                    ...(!job?.urgent && this.#body.worksite && unarmed(latest)
+                    ...(!job?.urgent &&
+                    this.#body.worksite &&
+                    (unarmed(latest) || exposedToMelee(latest))
                       ? {
                           onTravelThreat: (entityId: number) => {
-                            // Already evaluated before this movement. A new
-                            // contact or actual damage still wakes the player.
+                            // A visible contact outside the initial escape radius
+                            // can enter the travel corridor mid-step.
                             if (
+                              !exposedToMelee(latest) &&
                               visibleThreats(latest, this.#ownerUsername).some(
                                 (m) => m.id === entityId,
                               )

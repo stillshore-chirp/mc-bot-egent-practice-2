@@ -9,6 +9,7 @@ import type {
 import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-observation.js";
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
+  closingMelee,
   bankExit,
   swimClear,
   lavaExit,
@@ -297,6 +298,19 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("keeps a miner with only a spare sword out of reach before the first hit", () => {
+    const check = (v: View) => closingMelee(v, visibleThreats(v, "Other"));
+    const mob = enemy("zombie", 5.3);
+    expect(check(view([mob], 20, null, ["stone_sword"]))).toBe(true);
+    expect(check(arm(view([mob])))).toBe(false);
+    expect(check(view([mob], 20, "shield"))).toBe(false);
+    expect(check(view([]))).toBe(false);
+    expect(check(view([enemy("zombie", 9)]))).toBe(false);
+    expect(check(view([enemy("skeleton", 4)]))).toBe(false);
+    expect(
+      check(view([{ ...mob, position: { ...mob.position, y: 74 } }])),
+    ).toBe(false);
+  });
   it("commits to both nearby contacts only while they remain identifiable and manageable", () => {
     const first = enemy("zombie", 2),
       second = enemy("husk", 2.5, { id: 3 });

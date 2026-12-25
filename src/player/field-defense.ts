@@ -703,6 +703,27 @@ function protectedForContact(v: View) {
 }
 const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
 
+// A spare sword alone does not protect a miner walking into melee range.
+export function exposedToMelee(v: View) {
+  const shield = v.self.equipment["off-hand"];
+  return (
+    !protectedForContact(v) &&
+    !(shield?.name === "shield" && shield.durability !== 0)
+  );
+}
+
+export function closingMelee(v: View, mobs: readonly Mob[]) {
+  return (
+    exposedToMelee(v) &&
+    mobs.some(
+      (m) =>
+        meleeGroup.has(m.name) &&
+        m.distance <= 6 &&
+        Math.abs(m.position.y - v.self.position.y) <= 2,
+    )
+  );
+}
+
 // One decision per observation. No saved pursuit or test-only actions.
 export class FieldDefense {
   private recovery = false;
