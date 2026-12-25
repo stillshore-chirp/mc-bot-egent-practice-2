@@ -88,3 +88,20 @@ it.each(["iron_ore", "deepslate_iron_ore"])(
     expect(survey.ironSites()).toEqual([]);
   },
 );
+
+it("recognises an isolated chest only near the specified recovery home", () => {
+  const bot = loadedWorld(0);
+  bot.entity.position = new Vec3(0, 64, 0);
+  const survey = new Survey(() => bot, "test");
+  for (const x of [5, 9]) {
+    const p = new Vec3(x, 64, 0);
+    addEmptyColumn(bot, p);
+    const state = bot.registry.blocksByName.chest?.defaultState;
+    if (state === undefined) throw Error();
+    bot.world.setBlockStateId(p, state);
+  }
+  expect(survey.baseChests()).toEqual([]);
+  expect(survey.baseChests({ x: 0, y: 64, z: 0 })).toEqual([
+    { x: 5, y: 64, z: 0 },
+  ]);
+});

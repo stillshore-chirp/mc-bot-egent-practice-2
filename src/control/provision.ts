@@ -1165,6 +1165,33 @@ export class Provisioner {
         if (eligible(rest)) return choose(rest);
       }
     }
+    // A recently respawned player may only have a shelter and a chest.
+    // Re-check current threats before inspecting it or taking food.
+    if (
+      overworld &&
+      distantBase &&
+      !front &&
+      c.health < 18 &&
+      c.food < 18 &&
+      range(c.position, distantBase) <= 32 &&
+      s.losses.some(
+        (l) => l.dimension === c.dimension && now - l.at < 300000,
+      ) &&
+      !food.some((k) => c.stock[k]) &&
+      !s.locks.includes("open_window")
+    ) {
+      const threats =
+        v.perception.nearbyHostiles?.entities.filter(
+          (m) => m.health !== 0 && m.position.dimension === c.dimension,
+        ) ?? [];
+      const excluded = (p: Point) =>
+        restricted(p) ||
+        range(p, distantBase) > 8 ||
+        threats.some((m) => m.distance <= 12 || range(m.position, p) <= 12);
+      stores.refresh(s, w, c, excluded, distantBase);
+      const meal = stores.fetch(c, food, 4) ?? stores.inspect(c);
+      if (eligible(meal)) return choose(meal, "復活後の食料補給");
+    }
     const rescue = recovery(s, w, c, v, food, risk);
     if (eligible(rescue)) return choose(rescue);
     const upgrade = findInventoryEquipmentUpgrade(v);

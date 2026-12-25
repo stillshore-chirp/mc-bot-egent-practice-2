@@ -163,11 +163,13 @@ export class Stores {
   private accessible: Stockroom[] = [];
   private home: Point | undefined;
   private setup = "";
+  private recoveryAnchor: string | undefined;
   refresh(
     s: RoomState,
     w: World,
     c: Context,
     unsafe: (p: Point) => boolean = () => false,
+    recoveryHome?: Point,
   ) {
     const now = Date.now();
     this.bind(s, w);
@@ -195,6 +197,11 @@ export class Stores {
     }
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
     const setup = JSON.stringify(zones);
+    const anchor = recoveryHome && key(recoveryHome);
+    if (anchor !== this.recoveryAnchor) {
+      this.searchAfter = 0;
+      this.recoveryAnchor = anchor;
+    }
     if (this.dimension !== c.dimension || setup !== this.setup) {
       this.dimension = c.dimension;
       this.setup = setup;
@@ -214,7 +221,9 @@ export class Stores {
         .map((z) => ({ position: z.a, zone: z.id }));
       this.locations = configured.length
         ? configured
-        : (w.baseChests?.() ?? []).map((position) => ({ position }));
+        : (w.baseChests?.(recoveryHome) ?? []).map((position) => ({
+            position,
+          }));
       for (const box of s.extraChests ?? []) {
         if (
           box.dimension !== c.dimension ||

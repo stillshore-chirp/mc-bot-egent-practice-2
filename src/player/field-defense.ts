@@ -257,6 +257,8 @@ export function escapeRoute(
     spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16 ? 16 : 0;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
+  let flank: PlayerOperation | undefined;
+  let flankScore = -Infinity;
   const exit = (x: number, y: number, z: number): PlayerOperation => ({
     kind: "move_to",
     position: { x: x + 0.5, y, z: z + 0.5 },
@@ -412,6 +414,19 @@ export function escapeRoute(
           const screened =
             shooters.length > 0 &&
             shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
+          // A pursuit line can rule out every turn toward the shelter.
+          // Break sideways before spending another full sprint away.
+          if (
+            buffer &&
+            distance >= buffer + 6 &&
+            gain >= -2 &&
+            gap >= 10 &&
+            Math.hypot(ux, uz) >= 5 &&
+            score + gain > flankScore
+          ) {
+            flank = exit(x, y, z);
+            flankScore = score + gain;
+          }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
           if (
             (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
@@ -428,6 +443,7 @@ export function escapeRoute(
   }
   // The body replans with its own movement costs, including diagonal
   // moves. Carry the same constraint to every replan of the chosen exit.
+  returnExit ??= flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
   if (turn) preserveClearance?.(cornerGap);

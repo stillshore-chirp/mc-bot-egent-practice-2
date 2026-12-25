@@ -6893,3 +6893,50 @@ it("reserves workshop fuel beside the bed after topping up the travel kit", () =
   stock.coal = 3;
   expect(next()?.phase).toBe("前線の炉へ原料を運ぶ");
 });
+
+it("reconsiders the shelter chest after pursuit clears without requiring a bed", () => {
+  const { store, world, agent, blocks } = setup();
+  const chest = { ...origin, x: 5 };
+  blocks.set(key(chest), "chest");
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: origin },
+      losses: [
+        {
+          site: origin,
+          dimension: "overworld",
+          at: Date.now() - 35000,
+          failed: false,
+        },
+      ],
+    }),
+  );
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), health: 14.17, food: 17 }),
+      baseChests: (home?: Point) => (home ? [chest] : []),
+    },
+    agent,
+  );
+  const enemy = {
+    health: 20,
+    distance: 5,
+    position: { ...chest, dimension: "overworld" },
+  };
+  const risk = {
+    ...view,
+    perception: { ...view.perception, nearbyHostiles: { entities: [enemy] } },
+  } as unknown as PlayerBodyObservation;
+  expect(room.provision(risk, () => false)).not.toMatchObject({
+    storage: { position: chest },
+  });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6000);
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  expect(room.provision(view, () => false)).toMatchObject({
+    storage: { position: chest },
+  });
+});
