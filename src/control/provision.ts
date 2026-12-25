@@ -180,6 +180,7 @@ type Action = (
   relayGuard?: () => boolean;
   exitGuard?: () => boolean;
   visualOre?: true;
+  veinTarget?: Point;
   retreat?: true;
   trace?: SupplyTrace;
   maintenance?: RoadTrip;
@@ -369,6 +370,12 @@ export class Provisioner {
         fuel?: { until: number; units: number };
       }
     | undefined;
+  private missedVein?: {
+    dimension: string;
+    from: Point;
+    target: Point;
+    until: number;
+  };
   private oreArrival:
     | { target: Point; until: number; dimension: string; recheck?: string }
     | undefined;
@@ -1738,6 +1745,58 @@ export class Provisioner {
       (i) => i.slot >= 9 && i.slot < 45,
     ).length;
     const tight = used >= 34;
+    // A rejection applies to the approach from this spot, not to
+    // individual ore blocks. Re-observe the vein after each short leg.
+    let detour: { leg?: Step } | undefined;
+    const oreStep = (
+      p: Point,
+      name: string,
+      phase: string,
+      visualOre = false,
+    ): Action | undefined => {
+      const direct = approach(c, p, { kind: "dig", position: p }, phase);
+      const miss = this.missedVein;
+      if (
+        direct.op?.kind !== "move_to" ||
+        miss?.dimension !== c.dimension ||
+        now >= miss.until ||
+        range(c.position, miss.from) > 2 ||
+        range(p, miss.target) > 3
+      )
+        return {
+          ...direct,
+          expectedBlock: name,
+          ...(visualOre ? { visualOre: true as const } : {}),
+        };
+      const via = (leg?: Step): Action | undefined =>
+        leg && { ...leg, veinTarget: p, expectedBlock: name, visualOre: true };
+      if (detour) return via(detour.leg);
+      const route: { leg?: Step } = {};
+      detour = route;
+      let best = range(c.position, p) - 2;
+      const walkable = {
+        block: (q: Point) => {
+          const b = w.block(q);
+          return b === "cave_air" ? "air" : b;
+        },
+      };
+      surfaceRoutes(
+        walkable,
+        c.position,
+        restricted,
+        10,
+        (q) => {
+          const d = range(q, p);
+          if (d < 2 || d >= best || range(c.position, q) < 3) return;
+          const leg = move(q, "露出鉱物に近づく足場へ移動", 0.65);
+          if (!eligible(leg)) return;
+          best = d;
+          route.leg = leg;
+        },
+        (b) => b === "deepslate" || b === "tuff",
+      )();
+      return via(route.leg);
+    };
     // Use current line of sight before spending another cut on plain rock.
     if (
       !breakingOff &&
@@ -1784,12 +1843,8 @@ export class Provisioner {
                 ),
             );
         if (!pick) continue;
-        const action: Action = ready
-          ? {
-              ...approach(c, p, op, phase),
-              expectedBlock: b.name,
-              visualOre: true,
-            }
+        const action = ready
+          ? oreStep(p, b.name, phase, true)
           : { op: equipPick(pick), phase: "露出鉱物の採掘準備" };
         if (eligible(action)) return choose(action, "露出鉱物", phase);
       }
@@ -3340,6 +3395,7 @@ export class Provisioner {
     const dig = (p: Point, name: string, phase: string): Step | undefined => {
       const op = { kind: "dig", position: p } as const;
       if (!eligible({ phase, op })) return;
+      if (oreTier(name) > 0) return oreStep(p, name, phase);
       if (name === "stone" && range(c.position, p) > 4) {
         for (const stand of quarryStands(
           w,
@@ -5635,7 +5691,13 @@ export class Provisioner {
       oreTier(a.expectedBlock) > 0
     )
       this.oreArrival = {
-        target: op.position,
+        target: a.veinTarget
+          ? {
+              x: a.veinTarget.x + 0.5,
+              y: a.veinTarget.y,
+              z: a.veinTarget.z + 0.5,
+            }
+          : op.position,
         ...(a.visualOre ? { recheck: a.expectedBlock } : {}),
         until: Date.now() + 15000,
         dimension: before.dimension,
@@ -5862,6 +5924,13 @@ export class Provisioner {
       this.prospect.rememberBranch(branch, ok);
     }
     if (!ok) {
+      if (op.kind === "move_to" && oreTier(a.expectedBlock ?? "") > 0)
+        this.missedVein = {
+          dimension: before.dimension,
+          from: before.position,
+          target: a.veinTarget ?? cell(op.position),
+          until: Date.now() + failureRetryMs,
+        };
       if (a.bank)
         this.blockedBanks.push({
           p: a.bank,

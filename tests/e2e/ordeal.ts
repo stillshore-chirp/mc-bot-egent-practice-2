@@ -4029,6 +4029,79 @@ async function workshopTrial(
             )
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("ore-turn-recovered");
+            // Fail only the direct leg. The stair, alternative movement,
+            // subsequent observations and inventory changes are real.
+            for (const cmd of [
+              "tp " + bot + " -84.5 53 -19.5",
+              "fill -81 53 -20 -77 55 -20 air",
+              "fill -80 53 -20 -77 53 -20 stone",
+              "setblock -77 54 -20 iron_ore",
+            ])
+              await r.command(cmd);
+            await delay(750);
+            await body.execute({
+              kind: "look",
+              target: { x: -76.5, y: 54.5, z: -19.5 },
+            });
+            const direct = room.provision(
+              await body.observe(),
+              () => false,
+              "selection",
+            );
+            if (
+              direct?.op?.kind !== "move_to" ||
+              direct.op.position.x !== -76.5
+            )
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            await room.supply(
+              direct,
+              async () => null,
+              () => true,
+            );
+            await delay(850);
+            for (let index = 0; index < 6; index++) {
+              const leg = room.provision(
+                await body.observe(),
+                () => false,
+                "selection",
+              );
+              checkpoint("ore-climb-" + (leg?.op?.kind ?? "idle"));
+              if (
+                !leg?.op ||
+                (index === 0 &&
+                  (leg.op.kind !== "move_to" ||
+                    leg.op.position.x <= -84 ||
+                    leg.op.position.x >= -76.5 ||
+                    leg.op.position.y !== 54))
+              )
+                throw new SmokeError("WORLD_FIXTURE_FAILED");
+              await room.supply(
+                leg,
+                async (op, _phase, _expected, confirmDig) => {
+                  if (
+                    (
+                      await body.execute(
+                        op,
+                        undefined,
+                        false,
+                        confirmDig ? { confirmDig } : undefined,
+                      )
+                    ).status !== "successful"
+                  )
+                    throw new SmokeError("SERVER_READBACK_MISMATCH");
+                  return body.observe();
+                },
+                () => true,
+              );
+              await delay(750);
+              if (client.survey.context().stock.raw_iron === 1) break;
+            }
+            if (
+              client.survey.context().stock.raw_iron !== 1 ||
+              client.survey.block({ x: -77, y: 54, z: -20 }) !== "air"
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("ore-climb-recovered");
             // Inject only the missing acknowledgement. The world, subsequent
             // planning, resupply and successful craft use the Paper fixture.
             for (const command of [
