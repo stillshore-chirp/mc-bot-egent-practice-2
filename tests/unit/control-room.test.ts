@@ -6089,6 +6089,66 @@ it.each([33, 34, 35, 36])(
 );
 
 it.each([true, false])(
+  "changes route after a failed ore climb without cycling adjacent targets (stairs %s)",
+  async (stairs) => {
+    const { store, world, agent, blocks } = setup();
+    const p = { ...origin, x: 42, y: 81 },
+      q = { ...p, z: 1 };
+    for (const ore of [p, q]) blocks.set(key(ore), "iron_ore");
+    if (stairs)
+      for (let x = 0; x <= 12; x++)
+        blocks.set(key({ x, y: 69 + Math.floor(x / 3), z: 0 }), "stone");
+    const stock = { stone_pickaxe: 1, bread: 4, torch: 16, iron_sword: 1 };
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), stock }) },
+      agent,
+    );
+    const plan = () =>
+      room.provision(
+        {
+          ...view,
+          self: {
+            ...view.self,
+            inventory: [{ name: "stone_pickaxe", slot: 12, durability: 50 }],
+            equipment: { hand: { name: "stone_pickaxe", durability: 50 } },
+          },
+          perception: {
+            ...view.perception,
+            blocks: [p, q].map((position) => ({
+              name: "iron_ore",
+              position: { ...position, dimension: "overworld" },
+              distance: 44,
+            })),
+          },
+        } as unknown as PlayerBodyObservation,
+        () => false,
+      );
+    const first = plan();
+    if (first?.op?.kind !== "move_to") throw Error();
+    expect(first.op.position.x).toBe(42.5);
+    await room.supply(
+      first,
+      async () => null,
+      () => true,
+    );
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    try {
+      const next = plan();
+      if (stairs) {
+        expect(next?.op).toMatchObject({
+          kind: "move_to",
+          position: { x: 10.5, y: 73, z: 0.5 },
+        });
+      } else if (next?.op?.kind === "move_to")
+        expect(next.op.position.x).not.toBe(42.5);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  },
+);
+
+it.each([true, false])(
   "looks back once after an ore approach and requires a fresh sighting (visible %s)",
   async (visible) => {
     const { store, world, agent, blocks } = setup();
