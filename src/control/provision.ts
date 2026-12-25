@@ -389,6 +389,8 @@ export class Provisioner {
   private breachCheck = 0;
   private lightCheck = 0;
   private recentTorches: Point[] = [];
+  // Keep failed footing beyond the operation cooldown, across supply trips.
+  private readonly repairMisses = new Map<string, Map<string, number>>();
   private blockedRepair:
     { p: Point; until: number; dimension: string } | undefined;
   private garden = new Garden();
@@ -2546,6 +2548,7 @@ export class Provisioner {
           eligible,
           local,
           checks,
+          this.repairMisses,
         );
         if (eligible(repair)) {
           if (
@@ -5603,7 +5606,19 @@ export class Provisioner {
     }
     if ("repair" in a && op.kind === "place") {
       ok = ok && w.block(op.position) === a.repair.item;
-      if (ok) {
+      const site = before.dimension + ":" + key(op.position);
+      if (!ok) {
+        const now = Date.now();
+        for (const [id, misses] of this.repairMisses) {
+          for (const [foot, until] of misses)
+            if (until <= now) misses.delete(foot);
+          if (!misses.size) this.repairMisses.delete(id);
+        }
+        const misses = this.repairMisses.get(site) ?? new Map<string, number>();
+        misses.set(key(cell(before.position)), now + 300000);
+        this.repairMisses.set(site, misses);
+      } else {
+        this.repairMisses.delete(site);
         s.repairs = s.repairs.filter((cell) => cell !== a.repair);
         if (a.repair.item === "dirt") rememberSoil(s, before, op.position);
       }
