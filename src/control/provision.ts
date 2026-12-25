@@ -1309,6 +1309,19 @@ export class Provisioner {
     const weakened = c.health < 12;
     const returnForWorkshop = () => {
       if (reroute || !overworld || s.locks.includes("move_to")) return;
+      // A distant bed is only a hint. Revisit a known workshop before
+      // searching elsewhere, without treating memory as a usable furnace.
+      if (
+        front?.furnace &&
+        front.visits > 0 &&
+        range(c.position, front.work) > 4 &&
+        w.block(front.furnace) == null &&
+        !restricted(front.work) &&
+        !restricted(front.furnace)
+      ) {
+        const revisit = move(front.work, "前線で記憶した炉を再確認", 0.45);
+        if (eligible(revisit)) return revisit;
+      }
       const beds = (w.beds?.() ?? [])
         .filter(
           (b) =>

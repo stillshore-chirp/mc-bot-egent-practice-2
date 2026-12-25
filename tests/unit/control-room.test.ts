@@ -5861,6 +5861,55 @@ it("rechecks a fresh ore tread as a descent after switching back to a pick", asy
   expect(execute).toHaveBeenCalledTimes(1);
 });
 
+it("rechecks a remembered unloaded workshop before searching a distant bed for a furnace", async () => {
+  const { store, state, stock, w, agent, v, furnace, blocks } = relayWorkshop();
+  const relay = state.relay;
+  if (!relay) throw Error();
+  state.landmarks = {
+    home: relay.chest,
+    bed: relay.entry,
+    respawn: relay.entry,
+  };
+  store.writeRoom(state);
+  delete stock.stone_pickaxe;
+  stock.stick = 5;
+  stock.cobblestone = 303;
+  stock.birch_planks = 1;
+  delete stock.coal;
+  stock.raw_iron = 42;
+  const head = { x: 64, y: 84, z: 5 };
+  let position = { x: 85, y: 34, z: 0 };
+  let loaded = false;
+  const world = {
+    ...w,
+    context: () => ({ ...w.context(), position }),
+    block: (p: Point) => (!loaded && p.x < 4 ? null : w.block(p)),
+    beds: () => [
+      { head, foot: head, indoor: true, occupied: false, unsafe: false },
+    ],
+  };
+  const room = new ControlRoom(store, world, agent);
+  const plan = () => room.provision(v, () => false);
+  const next = plan();
+  expect(next).toMatchObject({
+    op: { kind: "move_to", position: { x: 0.5, y: 70, z: 0.5 } },
+  });
+  if (!next) throw Error();
+  await room.supply(
+    next,
+    async () => {
+      position = origin;
+      loaded = true;
+      return v;
+    },
+    () => true,
+  );
+  expect(plan()).toMatchObject({ furnace, input: { ore: "raw_iron" } });
+  blocks.set(key(furnace), "air");
+  const after = plan();
+  expect(after).not.toMatchObject({ furnace });
+});
+
 it("smelts at the relay and resumes through the passage without inspecting the surface", () => {
   const { store, agent, stock, w, v, furnace } = relayWorkshop();
   const next = () => new ControlRoom(store, w, agent).provision(v, () => false);
