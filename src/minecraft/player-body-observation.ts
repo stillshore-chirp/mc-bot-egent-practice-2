@@ -1,3 +1,4 @@
+import { oreTier } from "./ore.js";
 import { observedRain } from "./weather.js";
 import type { Bot } from "mineflayer";
 import type { Entity } from "prismarine-entity";
@@ -1195,13 +1196,21 @@ export function oreAim(position: Vec3, face?: Vec3) {
   return face ? centre.plus(face.scaled(0.499)) : centre;
 }
 
-// A flush vein is often visible at a grazing angle only. Never accept
-// an adjacent air cell as proof: the first hit must be the ore itself.
 export function visibleIronFace(
   bot: Bot,
   block: { name: string; position: Vec3 },
 ) {
   if (block.name !== "iron_ore" && block.name !== "deepslate_iron_ore") return;
+  return visibleOreFace(bot, block);
+}
+
+// A flush vein is often visible at a grazing angle only. Never accept
+// an adjacent air cell as proof: the first hit must be the ore itself.
+export function visibleOreFace(
+  bot: Bot,
+  block: { name: string; position: Vec3 },
+) {
+  if (!oreTier(block.name)) return;
   const p = block.position;
   const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
   const delta = eye.minus(oreAim(p));
@@ -1361,7 +1370,7 @@ function visibleBlockCandidates(
       (isPriority
         ? block.boundingBox !== "block" ||
           ["air", "cave_air", "void_air"].includes(block.name)
-        : !bot.canSeeBlock(block) && !visibleIronFace(bot, block))
+        : !bot.canSeeBlock(block) && !visibleOreFace(bot, block))
     )
       continue;
     const signText = block.name.endsWith("sign")

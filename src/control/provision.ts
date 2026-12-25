@@ -1,3 +1,4 @@
+import { oreTier, oreTiers } from "../minecraft/ore.js";
 import { Roadwork, type RoadStep, type RoadTrip } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
@@ -206,22 +207,6 @@ export function quickPickup(from: Point, p: Point) {
   return range(from, p) <= 6 && Math.abs(from.y - p.y) <= 1.5;
 }
 
-const oreTiers: Readonly<Record<string, number>> = {
-  coal_ore: 1,
-  nether_gold_ore: 1,
-  nether_quartz_ore: 1,
-  iron_ore: 2,
-  copper_ore: 2,
-  lapis_ore: 2,
-  redstone_ore: 3,
-  diamond_ore: 3,
-  emerald_ore: 3,
-  gold_ore: 3,
-  ancient_debris: 4,
-};
-function oreTier(name: string) {
-  return oreTiers[name.replace(/^deepslate_/u, "")] ?? 0;
-}
 const harvestPicks: Readonly<Record<string, number>> = {
   wooden_pickaxe: 1,
   golden_pickaxe: 1,
