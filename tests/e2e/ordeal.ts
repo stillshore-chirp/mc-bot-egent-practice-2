@@ -3397,8 +3397,8 @@ async function workshopTrial(
             await delay(900);
             const fresh = roomSchema.parse(store.readRoom());
             if (!fresh.relay) throw new SmokeError("WORLD_FIXTURE_FAILED");
-            // Keep lighting the newly opened coal face out of this craft trial.
-            fresh.locks.push("place");
+            // Isolate the workbench from lighting and travel to the coal face.
+            fresh.locks.push("place", "move_to", "open_window", "dig");
             fresh.relay.cache = { at: Date.now(), stock: {} };
             fresh.relay.stay = { depart: 1, probes: 2 };
             fresh.storageMemory = [
@@ -3445,6 +3445,13 @@ async function workshopTrial(
             await room.supply(
               missed,
               async (operation) => {
+                store.save({
+                  activeOperation: {
+                    operationId: "workshop-miss",
+                    operation,
+                    expectedOutcome: "Craft one iron pickaxe",
+                  },
+                });
                 store.recordOutcome({
                   operation,
                   operationId: "workshop-miss",
@@ -3466,6 +3473,8 @@ async function workshopTrial(
               () => true,
             );
             await delay(2100);
+            if (store.snapshot().lastOutcome?.operationId !== "workshop-miss")
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
             const held = await plan();
             const initialStock = client.survey.context().stock;
             if (
