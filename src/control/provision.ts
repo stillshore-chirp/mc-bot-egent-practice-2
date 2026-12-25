@@ -179,6 +179,7 @@ type Action = (
   refillStep?: "out" | "back" | "join";
   relayGuard?: () => boolean;
   exitGuard?: () => boolean;
+  visualOre?: true;
   retreat?: true;
   trace?: SupplyTrace;
   maintenance?: RoadTrip;
@@ -369,7 +370,8 @@ export class Provisioner {
       }
     | undefined;
   private oreArrival:
-    { target: Point; until: number; dimension: string } | undefined;
+    | { target: Point; until: number; dimension: string; recheck?: string }
+    | undefined;
   private fieldCheck = 0;
   private breachCheck = 0;
   private lightCheck = 0;
@@ -1782,10 +1784,43 @@ export class Provisioner {
                 ),
             );
         if (!pick) continue;
-        const action = ready
-          ? { ...approach(c, p, op, phase), expectedBlock: b.name }
+        const action: Action = ready
+          ? {
+              ...approach(c, p, op, phase),
+              expectedBlock: b.name,
+              visualOre: true,
+            }
           : { op: equipPick(pick), phase: "露出鉱物の採掘準備" };
         if (eligible(action)) return choose(action, "露出鉱物", phase);
+      }
+      // Pathfinding can turn the camera away from the vein. A prior
+      // sighting only authorizes a look, never a dig.
+      const arrival = this.oreArrival;
+      if (
+        arrival?.recheck &&
+        arrival.dimension === c.dimension &&
+        now < arrival.until &&
+        range(c.position, arrival.target) <= 4
+      ) {
+        const p = cell(arrival.target);
+        if (
+          !restricted(p) &&
+          !protectedWall(s, c.dimension, p) &&
+          !supportsPlayer(w, c, s, p) &&
+          w.block(p) === arrival.recheck &&
+          !v.perception.blocks.some(
+            (b) =>
+              b.position.dimension === c.dimension &&
+              key(b.position) === key(p),
+          )
+        ) {
+          const look: Step = {
+            phase: "接近した鉱物を再確認",
+            op: { kind: "look", target: { ...arrival.target, y: p.y + 0.5 } },
+          };
+          if (eligible(look))
+            return choose(look, "露出鉱物", "接近後の視線を戻す");
+        }
       }
     }
     const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
@@ -5593,12 +5628,20 @@ export class Provisioner {
       if ("survey" in a) this.prospect.recordResult(a, ok, s.prospect);
       else if (a.inspection) this.prospect.recordInspection(a.inspection, ok);
     }
-    if (ok && op.kind === "move_to" && oreTier(a.expectedBlock ?? "") > 0)
+    if (
+      ok &&
+      op.kind === "move_to" &&
+      a.expectedBlock &&
+      oreTier(a.expectedBlock) > 0
+    )
       this.oreArrival = {
         target: op.position,
+        ...(a.visualOre ? { recheck: a.expectedBlock } : {}),
         until: Date.now() + 15000,
         dimension: before.dimension,
       };
+    if (this.oreArrival && (op.kind === "look" || op.kind === "dig"))
+      delete this.oreArrival.recheck;
     if (
       this.oreArrival &&
       (!ok ||

@@ -6088,6 +6088,70 @@ it.each([33, 34, 35, 36])(
   },
 );
 
+it.each([true, false])(
+  "looks back once after an ore approach and requires a fresh sighting (visible %s)",
+  async (visible) => {
+    const { store, world, agent, blocks } = setup();
+    const p = { ...origin, x: 6 };
+    blocks.set(key(p), "coal_ore");
+    let position = origin;
+    const stock = { stone_pickaxe: 1, bread: 4, torch: 16, iron_sword: 1 };
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), position, stock }) },
+      agent,
+    );
+    const observation = (seen: boolean) =>
+      ({
+        ...view,
+        self: {
+          ...view.self,
+          inventory: [{ name: "stone_pickaxe", slot: 12, durability: 50 }],
+          equipment: { hand: { name: "stone_pickaxe", durability: 50 } },
+        },
+        perception: {
+          ...view.perception,
+          blocks: seen
+            ? [
+                {
+                  name: "coal_ore",
+                  position: { ...p, dimension: "overworld" },
+                  distance: p.x - position.x,
+                },
+              ]
+            : [],
+        },
+      }) as unknown as PlayerBodyObservation;
+    const plan = (seen: boolean) =>
+      room.provision(observation(seen), () => false);
+    const walk = plan(true);
+    if (walk?.op?.kind !== "move_to") throw Error("expected ore approach");
+    await room.supply(
+      walk,
+      async () => {
+        position = { ...origin, x: 4 };
+        return observation(false);
+      },
+      () => true,
+    );
+    const look = plan(false);
+    expect(look?.op).toEqual({
+      kind: "look",
+      target: { x: 6.5, y: 70.5, z: 0.5 },
+    });
+    if (!look) throw Error();
+    await room.supply(
+      look,
+      async () => observation(visible),
+      () => true,
+    );
+    const next = plan(visible);
+    expect(next?.op?.kind).not.toBe("look");
+    if (visible) expect(next?.op).toEqual({ kind: "dig", position: p });
+    else expect(next?.op).not.toEqual({ kind: "dig", position: p });
+  },
+);
+
 it.each([
   ["coal_ore", "stone_pickaxe", true, 30],
   ["coal_ore", "stone_pickaxe", false, 3],
