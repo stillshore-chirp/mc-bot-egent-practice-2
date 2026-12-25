@@ -1970,6 +1970,32 @@ export class CompanionRuntime {
       !s.inWater &&
       !lava &&
       meleeInReach(v, mobs);
+    const response =
+      melee && !rangedDanger && !throwing && !missiles.length
+        ? this.#defense.counterPursuit(v, mobs, now)
+        : undefined;
+    if (
+      response?.operation &&
+      this.#room?.permits(response.operation, v.dimension)
+    ) {
+      if (!this.#isBodyDispatchAllowed(generation)) return true;
+      const outcome = await this.#executeLocalAction(
+        response.operation,
+        "反撃後の体力と追跡者を再確認",
+        generation,
+        "退避後に再接近した敵に対処",
+        v,
+        response.checks,
+      );
+      if (!this.#isBodyDispatchAllowed(generation)) return true;
+      if (outcome.confirmed) {
+        retry();
+        return true;
+      }
+    }
+    const recordRetreat = melee
+      ? this.#defense.trackRetreat(mobs, this.#body)
+      : undefined;
     const op: PlayerOperation | undefined = v.window
       ? { kind: "window_close" }
       : lava
@@ -2055,8 +2081,10 @@ export class CompanionRuntime {
             : undefined,
       );
       if (this.#isBodyDispatchAllowed(generation)) {
-        if (melee && op.kind === "move_to" && result.confirmed)
+        if (melee && op.kind === "move_to" && result.confirmed) {
           this.#lastRetreat = { ...s.position };
+          recordRetreat?.();
+        }
         if (op.kind === "move_to" && !result.confirmed)
           this.#failedExits = [...this.#failedExits.slice(-2), op.position];
         else this.#failedExits = [];

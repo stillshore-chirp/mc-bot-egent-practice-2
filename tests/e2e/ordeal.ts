@@ -990,6 +990,7 @@ async function chaseTrial(
   single = false,
   species: "husk" | "creeper" = "husk",
   pursuit = false,
+  counter = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
@@ -1044,19 +1045,46 @@ async function chaseTrial(
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     const from = new Date().toISOString();
     if (pursuit) {
-      await expectRconSuccess(
-        r,
-        "data merge entity @e[tag=chase_fixture,limit=1] {NoAI:0b}",
-      );
+      if (!counter)
+        await expectRconSuccess(
+          r,
+          "data merge entity @e[tag=chase_fixture,limit=1] {NoAI:0b}",
+        );
       checkpoint("pursuit-enabled");
+      if (counter) {
+        // Reset health only after the independent lava survival check.
+        await r.command("effect give " + bot + " instant_health 1 4 true");
+        await r.command(
+          "item replace entity " + bot + " armor.chest with iron_chestplate",
+        );
+        await r.command(
+          "item replace entity " + bot + " armor.legs with iron_leggings",
+        );
+        await r.command("give " + bot + " iron_sword");
+        await delay(350);
+      }
     }
     await runtime.start();
-    for (let i = 0; i < 80; i++) {
-      await delay(250);
+    if (counter) {
+      await expectRconSuccess(
+        r,
+        "damage " +
+          bot +
+          " 2 minecraft:mob_attack by @e[tag=chase_fixture,limit=1]",
+      );
+      checkpoint("pursuer-hit");
+    }
+    let returned = false;
+    for (let i = 0; i < (counter ? 400 : 80); i++) {
+      // Reintroduce the same contact before the next escape observation.
+      await delay(counter ? 40 : 250);
       const moves = store
         .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
         .records.filter(
-          (a) => a.operation.kind === "move_to" && a.status === "successful",
+          (a) =>
+            a.operation.kind === "move_to" &&
+            a.status === "successful" &&
+            (!counter || a.purpose === "包囲・復活地点の危険から離脱"),
         )
         .map((a) => a.bodyEvidence.after.position);
       if (
@@ -1064,6 +1092,53 @@ async function chaseTrial(
         (i % 8 === 0 || moves.length >= 2)
       )
         process.stdout.write("chase " + JSON.stringify(moves) + "\n");
+      if (counter) {
+        if (i % 40 === 0 && process.env.COMPANION_SMOKE_PROGRESS === "1") {
+          const obs = await body.observe();
+          const ops = store.readOutcomeHistory({
+            from,
+            to: new Date().toISOString(),
+            limit: 5,
+          }).records;
+          process.stdout.write(
+            "counter-state " +
+              [
+                obs.self.health,
+                obs.self.equipment.hand?.name,
+                obs.perception.nearbyHostiles?.entities.find(
+                  (e) => e.name === "husk",
+                )?.distance,
+                ...ops.map((a) => a.operation.kind + "-" + a.status),
+              ].join(" ") +
+              "\n",
+          );
+        }
+        if (!moves.length) continue;
+        if (!returned) {
+          await r.command(
+            "execute at " +
+              bot +
+              " run tp @e[tag=chase_fixture,limit=1] ~-2 ~ ~",
+          );
+          checkpoint("armored-return");
+          returned = true;
+          continue;
+        }
+        const hit = store
+          .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+          .records.some(
+            (a) => a.operation.kind === "attack" && a.status === "successful",
+          );
+        if (!hit) continue;
+        await r.command(
+          "execute store result score #hurt fixture run data get entity @e[tag=chase_fixture,limit=1] Health",
+        );
+        const hp = await readScore(r, "#hurt", "fixture");
+        if (hp <= 0 || hp >= 20 || client.survey.context().health <= 0)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("armored-counter");
+        return true;
+      }
       const [a, b] = moves;
       if (!a || !b) continue;
       const distance = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
@@ -1227,6 +1302,10 @@ async function chaseTrial(
       await r.command("fill 7 69 -3 8 69 -3 air");
       await r.command("clear " + bot + " stone_pickaxe 1");
       await r.command("clear " + bot + " raw_iron 1");
+    }
+    if (counter) {
+      await r.command("clear " + bot + " iron_chestplate 1");
+      await r.command("clear " + bot + " iron_leggings 1");
     }
     if (pursuit) {
       await r.command("kill @e[tag=return_sword]");
@@ -4220,7 +4299,19 @@ export async function verifyOrdeal(
           "husk",
           true,
         )) &&
-        (await lavaTrial(client, body, r, bot, owner, create)),
+        (await lavaTrial(client, body, r, bot, owner, create)) &&
+        (await chaseTrial(
+          client,
+          body,
+          r,
+          bot,
+          owner,
+          create,
+          true,
+          "husk",
+          true,
+          true,
+        )),
     }),
   };
   const selected = process.env.COMPANION_ORDEAL_SCENE;

@@ -1313,3 +1313,47 @@ it("turns across a pursuit instead of retracing the last leg, retaining a sole e
   if (only?.kind !== "move_to") throw Error();
   expect(only.position.z).toBeLessThan(0);
 });
+
+describe("countering pursuit", () => {
+  it("requires the same live pursuer after a confirmed retreat and never advances", () => {
+    const defense = new FieldDefense(),
+      mob = enemy("zombie", 2);
+    const v = view([mob], 20, null, ["iron_sword"]);
+    for (const item of v.self.inventory)
+      Object.assign(item, { count: 1, metadata: 0 });
+    const now = Date.now();
+    let visible = true;
+    const finish = defense.trackRetreat([mob], {
+      trackContact: () => () => visible,
+    } as unknown as PlayerBody);
+    const decide = (mobs = [mob]) =>
+      defense.counterPursuit(v, mobs, now)?.operation;
+    const armor = {
+      torso: { name: "iron_chestplate" },
+      legs: { name: "iron_leggings" },
+    };
+    Object.assign(v.self.equipment, armor);
+    expect(decide()).toBeUndefined();
+    finish?.();
+    expect(decide()).toMatchObject({ kind: "equip", item: "iron_sword" });
+    Object.assign(v.self.equipment, {
+      hand: { name: "iron_sword" },
+      legs: null,
+    });
+    expect(decide()).toBeUndefined();
+    Object.assign(v.self.equipment, armor);
+    expect(defense.counterPursuit(v, [mob], now + 31000)).toBeUndefined();
+    Object.assign(v.self, { health: 12 });
+    expect(decide()).toBeUndefined();
+    Object.assign(v.self, { health: 20 });
+    expect(decide([enemy("creeper", 2)])).toBeUndefined();
+    expect(decide([mob, enemy("husk", 4)])).toBeUndefined();
+    expect(decide([{ ...mob, id: 4 }])).toBeUndefined();
+    expect(decide([{ ...mob, distance: 4 }])).toBeUndefined();
+    visible = false;
+    expect(decide()).toBeUndefined();
+    visible = true;
+    expect(decide()).toEqual({ kind: "attack", entityId: 2 });
+    expect(decide()).toBeUndefined();
+  });
+});
