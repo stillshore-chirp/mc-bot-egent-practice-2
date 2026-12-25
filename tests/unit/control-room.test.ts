@@ -7760,3 +7760,59 @@ it.each([
     });
   },
 );
+
+it.each([0, 8])(
+  "recovers locally after a stalled ore delivery but preserves an advancing climb (%i)",
+  async (progress) => {
+    const { state, store, blocks, w, agent, stock, furnace, v } =
+      relayWorkshop();
+    delete stock.stone_pickaxe;
+    Object.assign(stock, {
+      stick: 2,
+      cobblestone: 12,
+      raw_iron: 30,
+      torch: 32,
+    });
+    state.landmarks = { home: { ...origin, y: 86 } };
+    store.writeRoom(state);
+    let position = { ...origin, y: 34 };
+    const registry = minecraftData("1.21.11");
+    const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+    const room = new ControlRoom(
+      store,
+      {
+        ...w,
+        context: () => ({ ...w.context(), position }),
+        baseChests: () => [],
+        ironSites: () => [furnace],
+        recipe: survey.recipe.bind(survey),
+      },
+      agent,
+    );
+    const next = () =>
+      room.provision({ ...v, self: { ...v.self, inventory: [] } }, () => false);
+    const trip = next();
+    expect(trip?.phase).toBe("前線の炉へ原料を運ぶ");
+    if (!trip) throw Error();
+    await room.supply(
+      trip,
+      async () => {
+        position = { ...position, y: position.y + progress };
+        return null;
+      },
+      () => true,
+    );
+    blocks.set(key({ ...position, x: 1 }), "crafting_table");
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 750);
+    try {
+      expect(next()?.op).toMatchObject(
+        progress
+          ? { kind: "move_to" }
+          : { kind: "craft", item: "stone_pickaxe" },
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);

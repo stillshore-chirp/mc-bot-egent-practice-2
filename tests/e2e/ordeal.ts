@@ -4244,6 +4244,7 @@ async function workshopTrial(
             )
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("ore-tread-recovered");
+            const beforeHaul = store.readRoom();
             // Inject only the missing acknowledgement. The world, subsequent
             // planning, resupply and successful craft use the Paper fixture.
             for (const command of [
@@ -4573,6 +4574,75 @@ async function workshopTrial(
                   throw new SmokeError("SERVER_READBACK_MISMATCH");
               }
             }
+            // Reproduce an unproductive ascent below the same workshop.
+            // The rejected move is injected, the subsequent craft runs in Paper.
+            for (const cmd of [
+              "clear " + bot,
+              "fill -87 16 -22 -83 20 -18 stone",
+              "fill -86 17 -21 -84 19 -19 air",
+              "setblock -84 17 -20 crafting_table",
+              "tp " + bot + " -84.5 17 -19.5",
+              ...[
+                "iron_sword",
+                "bread 8",
+                "torch 32",
+                "raw_iron 30",
+                "coal",
+                "stick 2",
+                "cobblestone 12",
+              ].map((item) => "give " + bot + " " + item),
+            ])
+              await r.command(cmd);
+            await delay(900);
+            store.writeRoom(roomSchema.parse(beforeHaul));
+            const fieldRoom = makeRoom(client, store);
+            const haul = fieldRoom.provision(
+              await body.observe(),
+              () => false,
+              "selection",
+            );
+            checkpoint("haul-" + (haul?.op?.kind ?? "idle"));
+            if (
+              haul?.op?.kind !== "move_to" ||
+              haul.op.position.y !== work.y ||
+              !haul.deliveryFurnace
+            )
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            await fieldRoom.supply(
+              haul,
+              async () => null,
+              () => true,
+            );
+            await delay(800);
+            const replacement = fieldRoom.provision(
+              await body.observe(),
+              () => false,
+              "selection",
+            );
+            checkpoint("haul-recovery-" + (replacement?.op?.kind ?? "idle"));
+            if (
+              replacement?.op?.kind !== "craft" ||
+              replacement.op.item !== "stone_pickaxe"
+            )
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            await fieldRoom.supply(
+              replacement,
+              async (op) => {
+                if ((await body.execute(op)).status !== "successful")
+                  throw new SmokeError("SERVER_READBACK_MISMATCH");
+                return body.observe();
+              },
+              () => true,
+            );
+            await delay(600);
+            const recovered = client.survey.context();
+            if (
+              recovered.stock.stone_pickaxe !== 1 ||
+              recovered.stock.raw_iron !== 30 ||
+              cell(recovered.position).y !== 17
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("haul-recovered");
             return;
           }
         }
