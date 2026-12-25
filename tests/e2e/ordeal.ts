@@ -864,6 +864,7 @@ async function sealedTrial(
   bot: string,
   owner: string,
   create: Create,
+  level: 88 | 89,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
@@ -880,19 +881,20 @@ async function sealedTrial(
       "#plug",
       "fixture",
     );
-    await r.command("setblock 11 88 -16 lava");
+    if (level === 89) await r.command("setblock 11 88 -16 stone");
+    await r.command(`setblock 11 ${level} -16 lava`);
     await delay(120);
-    checkpoint("blocked-inflow");
+    checkpoint(level === 89 ? "blocked-upper-inflow" : "blocked-inflow");
     await runtime.start();
     for (let i = 0; i < 40; i++) {
       await delay(100);
-      if (client.survey.block({ x: 11, y: 88, z: -16 }) !== "cobblestone")
+      if (client.survey.block({ x: 11, y: level, z: -16 }) !== "cobblestone")
         continue;
       await r.command("scoreboard players set #sealed fixture 0");
       await r.command(
         "execute positioned 10.5 88 -15.5 if entity @a[name=" +
           bot +
-          ",distance=..0.8] if block 10 88 -16 air if block 11 88 -16 cobblestone run scoreboard players set #sealed fixture 1",
+          `,distance=..0.8] if block 10 88 -16 air if block 10 89 -16 air if block 11 ${level} -16 cobblestone run scoreboard players set #sealed fixture 1`,
       );
       if (
         (await readScore(r, "#sealed", "fixture")) !== 1 ||
@@ -907,7 +909,7 @@ async function sealedTrial(
           count - 1
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
-      checkpoint("inflow-sealed");
+      checkpoint(level === 89 ? "upper-inflow-sealed" : "inflow-sealed");
       return true;
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -4499,7 +4501,8 @@ export async function verifyOrdeal(
           true,
         )) &&
         (await lavaTrial(client, body, r, bot, owner, create)) &&
-        (await sealedTrial(client, body, r, bot, owner, create)) &&
+        (await sealedTrial(client, body, r, bot, owner, create, 88)) &&
+        (await sealedTrial(client, body, r, bot, owner, create, 89)) &&
         (await chaseTrial(
           client,
           body,

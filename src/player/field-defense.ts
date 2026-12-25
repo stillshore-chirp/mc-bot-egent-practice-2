@@ -1346,7 +1346,12 @@ export function blockedInflow(v: View, map: Worksite) {
     { x, y, z: z + 1 },
     { x, y, z: z - 1 },
   ];
-  const source = neighbors.find(
+  // A two-high cut can open the upper wall while the floor is still dry.
+  // Keep the existing lower opening first when both layers are flooded.
+  const source = [
+    ...neighbors,
+    ...neighbors.map((q) => ({ ...q, y: y + 1 })),
+  ].find(
     (q) =>
       map.cell(q) === "lava" &&
       Math.max(Math.abs(q.x + 0.5 - p.x), Math.abs(q.z + 0.5 - p.z)) > 0.81,

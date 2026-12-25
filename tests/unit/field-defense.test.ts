@@ -1396,31 +1396,34 @@ describe("countering pursuit", () => {
   });
 });
 
-it("seals the inflow only when pinned, never a dry exit or the player's own cell", () => {
-  const v = view([]);
-  let open = false,
-    hot = true;
-  const site: Worksite = {
-    ...floor,
-    cell: ({ x, y, z }) =>
-      z || y < 70
-        ? "stone"
-        : x === 1 && y === 70 && hot
-          ? "lava"
-          : x === 0 || (x === -1 && open)
-            ? "air"
-            : "stone",
-  };
-  expect(blockedInflow(v, site)).toEqual({ x: 1, y: 70, z: 0 });
-  open = true;
-  expect(blockedInflow(v, site)).toBeUndefined();
-  open = false;
-  Object.assign(v.self.position, { x: 0.9 });
-  expect(blockedInflow(v, site)).toBeUndefined();
-  Object.assign(v.self.position, { x: 0.5 });
-  hot = false;
-  expect(blockedInflow(v, site)).toBeUndefined();
-});
+it.each([70, 71])(
+  "seals the inflow at y=%i only when pinned, never a dry exit or the player's own cell",
+  (level) => {
+    const v = view([]);
+    let open = false,
+      hot = true;
+    const site: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) =>
+        z || y < 70
+          ? "stone"
+          : x === 1 && y === level && hot
+            ? "lava"
+            : x === 0 || (x === -1 && open)
+              ? "air"
+              : "stone",
+    };
+    expect(blockedInflow(v, site)).toEqual({ x: 1, y: level, z: 0 });
+    open = true;
+    expect(blockedInflow(v, site)).toBeUndefined();
+    open = false;
+    Object.assign(v.self.position, { x: 0.9 });
+    expect(blockedInflow(v, site)).toBeUndefined();
+    Object.assign(v.self.position, { x: 0.5 });
+    hot = false;
+    expect(blockedInflow(v, site)).toBeUndefined();
+  },
+);
 
 it("keeps the meal response in reach and respects permissions, contact loss and attack timing", () => {
   const d = new FieldDefense(),
