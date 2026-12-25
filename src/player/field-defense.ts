@@ -813,9 +813,9 @@ export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
 export class FieldDefense {
   private pursuer: Contact | undefined;
 
-  // No approach and no new pursuit. Interrupt a contact before committing
-  // both hands to a meal, then let a fresh observation choose the exit.
-  mealContact(
+  // No approach and no new pursuit. Make space at arm’s length before
+  // eating or when cornered. Choose the next exit from a fresh observation.
+  pushContact(
     v: View,
     mobs: readonly Mob[],
     body: PlayerBody,

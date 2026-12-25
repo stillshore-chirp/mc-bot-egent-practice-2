@@ -1442,7 +1442,7 @@ it("keeps the meal response in reach and respects permissions, contact loss and 
     z = enemy("zombie", 1.8),
     v = view([z], 9);
   const test = (m: Mob, allowed = true, live = true) =>
-    d.mealContact(
+    d.pushContact(
       v,
       [m],
       { ...body, trackContact: () => () => live },

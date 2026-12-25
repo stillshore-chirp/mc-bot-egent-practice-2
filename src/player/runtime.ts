@@ -2084,6 +2084,39 @@ export class CompanionRuntime {
             );
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
+      // Do not restart a supply trip into the same contact when the
+      // tunnel has no exit. A successful hit can open a route.
+      if (
+        !op &&
+        melee &&
+        room &&
+        !throwing &&
+        !rangedDanger &&
+        !missiles.length &&
+        mobs.length === 1
+      ) {
+        const contact = this.#defense.pushContact(
+          v,
+          mobs,
+          this.#body,
+          now,
+          (action) => room.permits(action, v.dimension),
+        );
+        if (contact) {
+          if (contact.operation && this.#isBodyDispatchAllowed(generation)) {
+            await this.#executeLocalAction(
+              contact.operation,
+              "反撃後に敵との距離と退路を再確認",
+              generation,
+              "退路を塞ぐ近接敵を押し戻す",
+              v,
+              contact.checks,
+            );
+          }
+          if (this.#isBodyDispatchAllowed(generation)) retry();
+          return true;
+        }
+      }
       // With no walkable exit, allow the normal contact / damage defence.
       if (
         !hurt &&
@@ -3745,7 +3778,7 @@ export class CompanionRuntime {
     }
 
     if (wasExposed && (!this.#room || this.#room.mode === "auto")) {
-      const contact = this.#defense.mealContact(
+      const contact = this.#defense.pushContact(
         observation,
         visibleThreats(observation, this.#ownerUsername),
         this.#body,
