@@ -22,6 +22,7 @@ import { placedName } from "../minecraft/planting.js";
 import {
   asPlan,
   consultHistory,
+  questionRoot,
   isGo,
   localTask,
   localEdit,
@@ -1001,12 +1002,27 @@ export class ControlRoom {
         c = this.world.context();
       const selected = s.versions.find((v) => v.id === m.version);
       const history = consultHistory(s, m);
+      const root = questionRoot(s, m);
+      const subject = root && s.jobs.find((j) => j.id === root.job);
+      const replyTo = root && {
+        id: root.id,
+        question: root.text,
+        resolved: root.resolved,
+        job: subject && {
+          id: subject.id,
+          intent: subject.intent,
+          status: subject.status,
+          phase: subject.phase,
+        },
+      };
+
       const pending = s.messages.filter(
         (x) =>
           !x.resolved &&
           x.from !== "owner" &&
           (x.proposal ?? x.approval ?? x.draft) &&
-          (history.some((v) => v.id === x.id) || x.approval !== null) &&
+          (history.some((v) => v.id === x.id) ||
+            (m.thread === null && x.approval !== null)) &&
           (x.channel ?? "dashboard") === channel &&
           m.at - x.at <= 45 * 60_000 &&
           x.id < m.id,
@@ -1083,6 +1099,37 @@ export class ControlRoom {
                   : "近くに空きベッドを確認しました。")),
         );
       }
+      // A bare crafting request in a missing-equipment thread refers to
+      // the item, not a structure. Keep the original equip goal dependent on it.
+      if (
+        root &&
+        !root.approval &&
+        !root.resolved &&
+        subject?.status === "waiting" &&
+        subject.dimension === c.dimension &&
+        subject.intent.kind === "equip" &&
+        !c.stock[subject.intent.item] &&
+        /^(?:それを|その装備を)?(?:作って|つくって|クラフトして|製作して|作成して|調達して|用意して|作れ|つくれ|クラフトしろ|製作しろ|作成しろ)(?:ください|ほしい|くれ|ね|よ)?[!。]*$/u.test(
+          m.text.normalize("NFKC").trim(),
+        )
+      ) {
+        const item = subject.intent.item;
+        const result = this.planUpdate(
+          m,
+          { kind: "supply", item, count: 1 },
+          {
+            action: "insert",
+            id: null,
+            other: subject.id,
+            title: null,
+            priority: null,
+            schedule: null,
+          },
+        );
+        this.resolveWait(subject, root, "retry");
+        changed = true;
+        return finish(result + "。入手したら元の装備を再確認します。");
+      }
       const direct = localTask(m.text);
       if (direct) {
         if (direct.kind === "explore")
@@ -1149,6 +1196,7 @@ export class ControlRoom {
       const result = await this.agent.consult(
         {
           request: m.text,
+          replyTo,
           proceed: go,
           pending: unresolved,
           topic: m.topic,
@@ -1192,6 +1240,37 @@ export class ControlRoom {
       if (c.dimension !== this.world.context().dimension)
         return finish("世界が変わったため作業登録を見送りました。");
       assertNoCredentialLikeContent(JSON.stringify(result));
+      if (
+        root &&
+        (root.resolved !== replyTo?.resolved ||
+          subject?.status !== replyTo.job?.status ||
+          subject?.intent !== replyTo.job?.intent ||
+          subject?.phase !== replyTo.job?.phase ||
+          (subject && !this.data.jobs.includes(subject)))
+      )
+        return finish(
+          "対象の作業が変わりました。最新の状態を確認してください。",
+        );
+      if (
+        subject &&
+        subject.intent.kind !== "build" &&
+        result.decision?.action !== "answer" &&
+        (result.design || result.proposal?.kind === "build") &&
+        !/建築|建設|建て|施工|設計/u.test(m.text)
+      )
+        return finish(
+          "#" +
+            String(subject.id) +
+            " " +
+            subject.title +
+            " の続きですね。" +
+            subject.phase +
+            (subject.intent.kind === "equip" &&
+            subject.status === "waiting" &&
+            !root.approval
+              ? "。この装備を調達する場合は、この質問に「調達して」と返信してください。"
+              : "。別の建築は登録していません。"),
+        );
       const design =
         result.design && result.decision?.action !== "answer"
           ? this.register(expand(result.design), c.dimension)

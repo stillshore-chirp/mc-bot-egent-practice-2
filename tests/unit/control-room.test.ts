@@ -539,6 +539,101 @@ const direction = {
   priority: null,
   action: "start" as const,
 };
+it("keeps a targeted mission question across long replies and rejects unrelated construction", async () => {
+  const { store, world, agent, add, state, operator } = setup();
+  await add({ kind: "equip", item: "iron_helmet", slot: "head" });
+  const data = state();
+  const job = data.jobs[0];
+  if (!job) throw Error();
+  job.status = "waiting";
+  job.phase = "指定の防具がありません";
+  const root = ++data.seq;
+  data.messages.unshift({
+    id: root,
+    job: job.id,
+    topic: "question",
+    text: job.phase,
+    at: Date.now(),
+    from: "system",
+    thread: null,
+    important: true,
+    read: false,
+    resolved: false,
+    approval: null,
+    proposal: null,
+    proposalDimension: null,
+    version: null,
+  });
+  const base = data.messages[0];
+  if (!base) throw Error();
+  for (let n = 0; n < 14; n++)
+    data.messages.unshift({
+      ...base,
+      id: ++data.seq,
+      thread: root,
+      job: null,
+      from: "bot",
+      text: "補足" + String(n),
+    });
+  data.messages.unshift({ ...base, id: ++data.seq, text: "対象外" });
+  store.writeRoom(data);
+  const room = new ControlRoom(store, world, agent);
+  agent.consult.mockResolvedValueOnce({
+    ...answer,
+    proposal: null,
+    question: false,
+    decision: direction,
+    design: {
+      title: "試験",
+      parts: [
+        { a: origin, b: origin, item: "stone", stage: "base", hollow: false },
+      ],
+    },
+  });
+  await room.command(
+    {
+      command: postRequest("材料は何が必要", root),
+      request: randomUUID(),
+      dimension: "overworld",
+    },
+    operator,
+  );
+  await vi.waitFor(() => expect(state().messages[0]?.from).toBe("bot"));
+  const input = agent.consult.mock.calls[0]?.[0] as {
+    thread: { id: number }[];
+  };
+  expect(input.thread).toHaveLength(12);
+  expect(input.thread[0]).toMatchObject({
+    id: root,
+    from: "system",
+    job: job.id,
+  });
+  expect(input.thread.some((x) => x.id === data.seq)).toBe(false);
+  expect(input).toMatchObject({
+    replyTo: {
+      id: root,
+      job: { id: job.id, intent: job.intent, status: "waiting" },
+    },
+  });
+  expect(state().versions).toHaveLength(0);
+  expect(state().jobs).toEqual(data.jobs);
+  expect(state().messages.find((m) => m.id === root)?.resolved).toBe(false);
+  await room.command(
+    {
+      command: postRequest("クラフトしてください", root),
+      request: randomUUID(),
+      dimension: "overworld",
+    },
+    operator,
+  );
+  await vi.waitFor(() => expect(state().jobs).toHaveLength(2));
+  expect(room.ready()).toMatchObject({
+    parent: job.id,
+    intent: { kind: "supply", item: "iron_helmet", count: 1 },
+  });
+  expect(state().messages.find((m) => m.id === root)?.resolved).toBe(true);
+  expect(state().jobs.find((x) => x.id === job.id)?.approved).toEqual([]);
+});
 it("preserves dialogue turns, supersedes a clarification and starts once, ignoring notes and private channels", async () => {
   const { send, state, room, agent, operator } = setup();
   await send(postRequest("記録用の覚え書き", null, false));
