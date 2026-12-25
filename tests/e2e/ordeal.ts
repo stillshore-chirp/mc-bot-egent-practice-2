@@ -3648,6 +3648,85 @@ async function workshopTrial(
             )
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("field-departure-meals");
+            // Miss the remembered landing by one block. Only four
+            // torches remain, and the old face has already been cut.
+            for (const command of [
+              "clear " + bot,
+              "fill -90 15 -22 -80 19 -18 stone",
+              "fill -88 16 -20 -82 17 -20 air",
+              "tp " + bot + " -83.5 16 -19.5",
+              "item replace entity " +
+                bot +
+                " weapon.mainhand with stone_pickaxe",
+              ...["torch 4", "iron_sword", "bread 4"].map(
+                (item) => "give " + bot + " " + item,
+              ),
+            ])
+              await r.command(command);
+            await delay(800);
+            const trip = initial("overworld", Date.now());
+            trip.depart = Date.now();
+            trip.descended = true;
+            trip.galleries = [
+              { y: 16, line: -20, alongX: true, low: -88, high: -82 },
+            ];
+            store.writeRoom(
+              roomSchema.parse({
+                ...fresh,
+                locks: [],
+                experience: trip,
+                landmarks: { home: { ...work, y: 70 } },
+                relay: { ...fresh.relay, furnace },
+              }),
+            );
+            room = makeRoom(client, store);
+            for (let attempt = 0; attempt < 5; attempt++) {
+              const next = await plan();
+              const op = next?.op;
+              checkpoint("reserve-" + (op?.kind ?? "idle"));
+              if (
+                !next ||
+                !op ||
+                !["dig", "move_to", "equip", "look"].includes(op.kind) ||
+                (op.kind === "move_to" && op.position.y !== 16)
+              )
+                throw new SmokeError("WORLD_FIXTURE_FAILED");
+              await room.supply(
+                next,
+                async (action, _phase, _expected, confirmDig) => {
+                  if (
+                    (
+                      await body.execute(
+                        action,
+                        undefined,
+                        false,
+                        confirmDig ? { confirmDig } : undefined,
+                      )
+                    ).status !== "successful"
+                  )
+                    throw new SmokeError("SERVER_READBACK_MISMATCH");
+                  return body.observe();
+                },
+                () => true,
+              );
+              if (op.kind === "dig") {
+                await delay(450);
+                const { x, y, z } = op.position;
+                await r.command("scoreboard players set #reserve fixture 0");
+                await r.command(
+                  `execute if block ${x} ${y} ${z} air if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1] run scoreboard players set #reserve fixture 1`,
+                );
+                if (
+                  (await readScore(r, "#reserve", "fixture")) !== 1 ||
+                  client.survey.context().stock.torch !== 4
+                )
+                  throw new SmokeError("SERVER_READBACK_MISMATCH");
+                checkpoint("reserve-mined");
+                break;
+              }
+              if (attempt === 4)
+                throw new SmokeError("SERVER_READBACK_MISMATCH");
+            }
             return;
           }
         }

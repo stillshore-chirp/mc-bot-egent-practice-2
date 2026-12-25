@@ -6027,68 +6027,85 @@ it.each([
   },
 );
 
-it.each([8, 3, 2, 0])("rechecks the iron face with %i bread", async (bread) => {
-  const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
-  const e = state.experience;
-  if (!e) throw Error();
-  stock.raw_iron = 4;
-  // Keep the workshop below the surface, with the lower tunnel in range.
-  state.landmarks = { home: { ...origin, y: 78, x: 40 } };
-  const end = { x: 7, y: 24, z: 1 };
-  e.galleries = [
-    { y: 55, line: 1, alongX: true, low: 1, high: 4 },
-    { y: 24, line: 1, alongX: true, low: 7, high: 12 },
-  ];
-  store.writeRoom(state);
-  let position = origin;
-  const room = new ControlRoom(
-    store,
-    { ...w, context: () => ({ ...w.context(), position }) },
-    agent,
-  );
-  const held = {
-    ...v,
-    self: { ...v.self, equipment: { hand: v.self.inventory[0] } },
-  } as PlayerBodyObservation;
-  const plan = () => room.provision(held, () => false);
-  const step = plan();
-  expect(step).toMatchObject({ survey: end, returning: false });
-  if (!step) throw Error();
-  const wall = { ...end, x: 6, y: 25 };
-  if (bread === 2) {
-    // A spent torch marker has no wall left. Approach a fresh face instead.
-    wall.x = 4;
-    blocks.set(key({ ...end, x: 6, y: 23 }), "stone");
-    blocks.set(key({ ...end, x: 5, y: 23 }), "stone");
-  }
-  blocks.set(key(wall), "stone");
-  blocks.set(key({ ...end, y: 23 }), "stone");
-  await room.supply(
-    step,
-    async () => {
-      position = end;
-      stock.bread = bread;
-      return held;
-    },
-    () => true,
-  );
-  if (bread === 2) {
-    const shift = plan();
-    const side = { ...end, x: 5 };
-    expect(shift).toMatchObject({ survey: side, returning: false });
-    if (!shift) throw Error();
+it.each([
+  [8, 8],
+  [3, 8],
+  [2, 8],
+  [0, 8],
+  [2, 4],
+  [0, 4],
+  [4, 4],
+  [4, 8],
+])(
+  "rechecks the iron face with %i bread and %i torches",
+  async (bread, torches) => {
+    const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+    const e = state.experience;
+    if (!e) throw Error();
+    stock.raw_iron = 4;
+    // Keep the workshop below the surface, with the lower tunnel in range.
+    state.landmarks = { home: { ...origin, y: 78, x: 40 } };
+    const end = { x: 7, y: 24, z: 1 };
+    e.galleries = [
+      { y: 55, line: 1, alongX: true, low: 1, high: 4 },
+      { y: 24, line: 1, alongX: true, low: 7, high: 12 },
+    ];
+    store.writeRoom(state);
+    let position = origin;
+    const room = new ControlRoom(
+      store,
+      { ...w, context: () => ({ ...w.context(), position }) },
+      agent,
+    );
+    const held = {
+      ...v,
+      self: { ...v.self, equipment: { hand: v.self.inventory[0] } },
+    } as PlayerBodyObservation;
+    const plan = () => room.provision(held, () => false);
+    const step = plan();
+    expect(step).toMatchObject({ survey: end, returning: false });
+    if (!step) throw Error();
+    const wall = { ...end, x: 6, y: 25 };
+    if (bread === 2 || bread === 4) {
+      // A spent torch marker has no wall left. Approach a fresh face instead.
+      wall.x = 4;
+      blocks.set(key({ ...end, x: 6, y: 23 }), "stone");
+      blocks.set(key({ ...end, x: 5, y: 23 }), "stone");
+    }
+    blocks.set(key(wall), "stone");
+    blocks.set(key({ ...end, y: 23 }), "stone");
     await room.supply(
-      shift,
+      step,
       async () => {
-        position = side;
+        position = bread === 4 ? { ...end, x: 6 } : end;
+        stock.bread = bread;
+        stock.torch = torches;
         return held;
       },
       () => true,
     );
-  }
-  if (!bread) expect(plan()?.op?.kind).not.toBe("dig");
-  else expect(plan()?.op).toEqual({ kind: "dig", position: wall });
-});
+    if (bread === 2 || bread === 4) {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 501);
+      onTestFinished(() => {
+        clock.mockRestore();
+      });
+      const shift = plan();
+      const side = { ...end, x: 5 };
+      expect(shift).toMatchObject({ survey: side, returning: false });
+      if (!shift) throw Error();
+      await room.supply(
+        shift,
+        async () => {
+          position = side;
+          return held;
+        },
+        () => true,
+      );
+    }
+    if (!bread) expect(plan()?.op?.kind).not.toBe("dig");
+    else expect(plan()?.op).toEqual({ kind: "dig", position: wall });
+  },
+);
 
 it("chooses workshop overflow when the relay cannot take a complete stack", () => {
   const { store, state, stock, w, agent, v } = relayWorkshop();

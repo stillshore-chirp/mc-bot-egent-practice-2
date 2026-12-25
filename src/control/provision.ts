@@ -2782,7 +2782,8 @@ export class Provisioner {
       c.position.y <= front.work.y - 8 &&
       Math.abs(c.position.y - Math.max(16, distantBase.y - 54)) <= 6 &&
       !v.self.inWater &&
-      (free.torch ?? 0) > 4 &&
+      // A departure reserve is still usable at an existing face.
+      (free.torch ?? 0) > 0 &&
       c.food >= 12 &&
       !s.smelting &&
       !s.replant &&
