@@ -2803,9 +2803,18 @@ export class Provisioner {
       !s.smelting &&
       !s.replant &&
       !tight;
-    // At a working face, one remaining meal is enough while well fed.
-    // Re-evaluate after eating; do not lower the departure stock target.
-    const hungry = shortOnFood && !(onLevel && c.food >= 16 && kit.meals >= 1);
+    // Eating the last ration should not turn an active face into a
+    // supply trip. Use the same hunger threshold as surface exploration.
+    const fedForWork = c.food >= 14 && c.health >= 14;
+    // A confirmed stair landing can be above the preferred iron band.
+    const workingFace =
+      !!onLevel ||
+      (front &&
+        c.position.y <= front.work.y - 8 &&
+        this.prospect.undergroundWork &&
+        !v.self.inWater &&
+        (free.torch ?? 0) > 0);
+    const hungry = shortOnFood && !(workingFace && fedForWork);
     if (
       commit &&
       onLevel &&
@@ -3027,6 +3036,7 @@ export class Provisioner {
       (!foundFurnace ||
         (tight && cargo(liveStation, c)) ||
         (!onLevel &&
+          (!shortOnFood || fedForWork) &&
           !this.prospect.undergroundWork &&
           !this.prospect.localWork(now, c.dimension) &&
           !carried)) &&
@@ -4705,6 +4715,7 @@ export class Provisioner {
         s.prospect,
         checks,
         wantIron > 0 &&
+          (!shortOnFood || fedForWork) &&
           !smeltable &&
           [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
         exp,
