@@ -6389,6 +6389,78 @@ it.each(["unchanged", "late", "materials", "removed", "pending"])(
   },
 );
 
+it("breaks off contested recovery across sword, supplies and blind iron search", () => {
+  const { world, agent, store } = setup();
+  const state = roomSchema.parse(store.readRoom());
+  const site = { ...origin, x: 15 };
+  const loss = {
+    dimension: "overworld",
+    at: Date.now() - 30000,
+    site,
+    failed: false,
+    carried: ["raw_iron", "iron_sword"],
+  };
+  state.losses = [loss];
+  const plan = (name: string | null, enemy: number | null, health = 20) => {
+    store.writeRoom(state);
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), health }) },
+      agent,
+    );
+    const observed = {
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyHostiles: {
+          entities:
+            enemy === null
+              ? []
+              : [
+                  {
+                    health: 20,
+                    distance: enemy,
+                    position: { ...origin, x: enemy, dimension: "overworld" },
+                  },
+                ],
+        },
+        nearbyDroppedItems: {
+          entities: name
+            ? [
+                {
+                  id: 5,
+                  distance: 15,
+                  position: { ...site, dimension: "overworld" },
+                  droppedItem: { name, count: 1 },
+                },
+              ]
+            : [],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    expect(room.contestedPickup(observed, { ...origin, x: -24 })).toBe(false);
+    return room.provision(observed, () => false);
+  };
+  for (const name of ["iron_sword", "bread", null]) {
+    const a = plan(name, 9, 2);
+    expect(a?.op?.kind).not.toBe("collect_item");
+    expect(a?.phase ?? "").not.toContain("失った原石");
+  }
+  expect(plan("iron_sword", 16)?.op?.kind).not.toBe("collect_item");
+  expect(plan(null, 7)?.phase ?? "").not.toContain("失った原石");
+  expect(plan(null, null, 2)?.phase ?? "").not.toContain("失った原石");
+  expect(plan(null, null)?.phase).toContain("失った原石");
+  loss.failed = true;
+  expect(plan(null, null)?.phase ?? "").not.toContain("失った原石");
+  loss.failed = false;
+  state.losses.push({ ...loss, at: loss.at - 30000 });
+  expect(plan(null, null)?.phase ?? "").not.toContain("失った原石");
+  expect(plan("iron_sword", null)?.op).toEqual({
+    kind: "collect_item",
+    entityId: 5,
+  });
+});
+
 it("does not re-enter a flooded pit via a second supply or an iron search", async () => {
   const { world, store, agent, blocks } = setup();
   const state = roomSchema.parse(store.readRoom());

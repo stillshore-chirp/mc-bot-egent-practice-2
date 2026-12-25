@@ -7,7 +7,7 @@ import {
 } from "../decision/animal-conservation.js";
 import { questionHealth } from "./question-health.js";
 import { patrolWaypoint } from "./prospect.js";
-import { nearLoss } from "./recovery.js";
+import { contestedLoss, nearLoss } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
 import { recordBlast } from "./repair.js";
 import {
@@ -1660,6 +1660,9 @@ export class ControlRoom {
       this.log(events.join(" ・ "));
       this.save();
     }
+  }
+  contestedPickup(view: PlayerBodyObservation, p: Point) {
+    return contestedLoss(this.data, view, p);
   }
   atLoss(p: Point, dimension: string) {
     return nearLoss(this.data, p, dimension);
