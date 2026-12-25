@@ -1180,6 +1180,78 @@ async function travelBlastTrial(
   }
 }
 
+async function cornerContactTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    await r.command("clear " + bot);
+    await r.command("fill 14 84 -17 19 87 -15 stone");
+    await r.command("fill 15 85 -16 18 86 -16 air");
+    await r.command("tp " + bot + " 15.5 85 -15.5");
+    await expectRconSuccess(
+      r,
+      'summon husk 17.5 85 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["corner_fixture"]}',
+    );
+    await delay(800);
+    if (client.survey.wornArmor().length)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("corner-unarmored");
+    if (
+      !visibleThreats(await body.observe(), owner).some(
+        (m) => m.name === "husk" && m.distance < 2.95,
+      )
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("corner-contact");
+    const from = new Date().toISOString();
+    await runtime.start();
+    for (let i = 0; i < 35; i++) {
+      await delay(150);
+      const actions = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 10,
+      }).records;
+      if (
+        !actions.some(
+          (a) => a.operation.kind === "attack" && a.status === "successful",
+        )
+      )
+        continue;
+      await r.command(
+        "execute store result score #corner fixture run data get entity @e[tag=corner_fixture,limit=1] Health",
+      );
+      const hp = await readScore(r, "#corner", "fixture");
+      if (
+        hp <= 0 ||
+        hp >= 20 ||
+        client.survey.context().health <= 0 ||
+        actions.some(
+          (a) => a.operation.kind === "move_to" || a.operation.kind === "dig",
+        )
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("corner-defended");
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=corner_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 14 84 -17 19 87 -15 air");
+    await delay(600);
+  }
+}
+
 async function chaseTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -4785,6 +4857,7 @@ export async function verifyOrdeal(
         (await digContactTrial("creeper", client, body, r, bot, owner)) &&
         (await digContactTrial("husk", client, body, r, bot, owner)) &&
         (await travelBlastTrial(client, body, r, bot, owner)) &&
+        (await cornerContactTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create, true)) &&
         (await chaseTrial(

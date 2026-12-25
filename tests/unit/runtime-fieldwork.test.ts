@@ -775,17 +775,22 @@ it.each(["auto", "manual", "pause"])(
 );
 
 it.each([
-  ["creeper", "dig"],
-  ["zombie", "look"],
-  ["zombie", "dig"],
-])(
-  "retreats from a %s approaching during %s in autonomous supply",
-  async (name, stage) => {
+  ["creeper", "dig", false],
+  ["zombie", "look", false],
+  ["zombie", "dig", false],
+  ["zombie", "dig", true],
+] as const)(
+  "responds to a %s approaching during %s in autonomous supply (cornered %s)",
+  async (name, stage, cornered) => {
     vi.useFakeTimers();
     const { store } = freshStore(),
       body = Object.assign(new FakeBody(store), {
+        trackContact: () => () => true,
         worksite: () => ({
-          cell: (p: { y: number }) => (p.y < 64 ? "stone" : "air"),
+          cell: (p: { x: number; y: number; z: number }) =>
+            p.y < 64 || (cornered && (p.x < 0 || p.z !== 0 || p.x > 3))
+              ? "stone"
+              : "air",
           targets: () => [],
         }),
       }),
@@ -806,7 +811,7 @@ it.each([
         body.executed.push(op);
         const before = body.observation;
         if (op.kind === stage) {
-          const enemy = { ...hostileEntity(88, 5), name };
+          const enemy = { ...hostileEntity(88, cornered ? 2.8 : 5), name };
           body.observation = makeObservation({
             entities: [enemy],
             nearbyHostiles: makeNearbyHostiles([enemy]),
@@ -820,7 +825,8 @@ it.each([
               before,
             );
           await Promise.resolve();
-          if (checks?.watchDig?.accept(name, 5, 0)) checks.watchDig.interrupt();
+          if (checks?.watchDig?.accept(name, cornered ? 2.8 : 5, 0))
+            checks.watchDig.interrupt();
           await Promise.resolve();
           canceled = signal?.aborted === true;
           return body.result(
@@ -884,6 +890,13 @@ it.each([
     if (stage === "look")
       expect(body.executed.some((op) => op.kind === "dig")).toBe(false);
     else expect(canceled).toBe(true);
+    if (cornered) {
+      expect(body.executed[cut + 1]).toEqual({ kind: "attack", entityId: 88 });
+      expect(
+        body.executed.filter((op) => op.kind === "attack").length,
+      ).toBeLessThanOrEqual(3);
+      return;
+    }
     expect(
       body.executed
         .slice(cut + 1)
