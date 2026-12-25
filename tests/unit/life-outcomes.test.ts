@@ -825,6 +825,47 @@ it("interrupts repeated supply shuttles but not productive deliveries, gaps or m
   }
 });
 
+it.each(["repeat", "progress", "reroute", "delivery", "death"])(
+  "recognizes timber returns after interrupted workshop travel: %s",
+  (mode) => {
+    const e = initial("overworld", 0);
+    for (let i = 0; i < 4; i++) {
+      const start = i * 5000;
+      const back = i % 2 === 1;
+      const reached = !back || mode === "progress";
+      record(
+        e,
+        String(i),
+        back
+          ? "gallery/45/52/-6"
+          : mode === "reroute" && i === 2
+            ? "timber/48/18/-5"
+            : "timber/43/19/-5",
+        "move_to",
+        b,
+        reached ? b : mode === "death" ? { ...b, health: 0 } : undefined,
+        reached,
+        start,
+        start + 1000,
+      );
+      if (i === 1 && mode === "delivery")
+        record(
+          e,
+          "collected",
+          "pickup/43/19/-5",
+          "collect_item",
+          b,
+          b,
+          true,
+          start + 1100,
+          start + 1400,
+        );
+    }
+    expect(e.supply?.hold === "timber/43/19/-5").toBe(mode === "repeat");
+    expect(experience.parse(e)).toEqual(e);
+  },
+);
+
 it("bridges an open gallery without counting a proposal or a drop as walking", () => {
   const origin = { x: 0, y: 17, z: 0 },
     branch = { origin, dx: 1, dz: 0 };
