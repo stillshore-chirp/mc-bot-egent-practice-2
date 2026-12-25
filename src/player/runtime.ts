@@ -12,6 +12,7 @@ import {
   outmatched,
   exposedToMelee,
   closingMelee,
+  blastThreat,
   damageExit,
   escapeRoute,
   bankExit,
@@ -1991,6 +1992,7 @@ export class CompanionRuntime {
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
       !!(
+        blastThreat(mobs) ??
         throwing ??
         (near &&
           ((freshLife && near.distance <= 8) ||
@@ -2258,6 +2260,15 @@ export class CompanionRuntime {
               )
                 return null;
             }
+            // Turning to inspect a face can reveal an imminent blast after planning.
+            if (
+              !job &&
+              op.kind === "dig" &&
+              blastThreat(visibleThreats(latest, this.#ownerUsername))
+            ) {
+              await this.#escapeDanger(latest, generation, false);
+              return null;
+            }
             const probe = stock?.op === op ? stock.probe : undefined;
             const checks: FieldActionChecks | undefined =
               timberWater && op.kind === "move_to"
@@ -2286,6 +2297,10 @@ export class CompanionRuntime {
                     : op.kind === "dig" && expected
                       ? {
                           confirmDig: (fresh) =>
+                            (!!job ||
+                              !blastThreat(
+                                visibleThreats(fresh, this.#ownerUsername),
+                              )) &&
                             (!probe ||
                               (fresh.self.equipment.hand?.name === probe.pick &&
                                 (fresh.self.equipment.hand.durability ?? 0) >=

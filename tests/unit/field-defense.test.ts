@@ -10,6 +10,7 @@ import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-o
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   closingMelee,
+  blastThreat,
   bankExit,
   swimClear,
   lavaExit,
@@ -310,6 +311,25 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(
       check(view([{ ...mob, position: { ...mob.position, y: 74 } }])),
     ).toBe(false);
+  });
+  it("faces a live creeper with a shield if the tunnel has no exit", () => {
+    const m = enemy("creeper", 4.46);
+    const v = view([m], 20, "shield");
+    expect(blastThreat(visibleThreats(v, "Other"))).toBe(m);
+    expect(
+      blastThreat(visibleThreats(view([{ ...m, health: 0 }]), "Other")),
+    ).toBeUndefined();
+    expect(blastThreat([enemy("creeper", 9)])).toBeUndefined();
+    const blocked = { ...floor, cell: () => "stone" };
+    expect(
+      new FieldDefense().next(v, blocked, body, "Other", false),
+    ).toMatchObject({
+      operation: { kind: "use", target: { offHand: true } },
+      checks: { guardAgainst: m.id },
+    });
+    expect(
+      new FieldDefense().next(v, floor, body, "Other", false)?.operation?.kind,
+    ).toBe("move_to");
   });
   it("commits to both nearby contacts only while they remain identifiable and manageable", () => {
     const first = enemy("zombie", 2),
