@@ -624,10 +624,25 @@ export class ControlRoom {
     }
     return m;
   }
+  private readonly retries = new WeakMap<Job, Message>();
   private ask(j: Job, text: string, approval: string | null = null) {
     j.status = "waiting";
     rememberPlan(this.data, j, "確認待ち ・ " + text);
     j.phase = text;
+    const previous = this.retries.get(j);
+    this.retries.delete(j);
+    if (
+      previous &&
+      !approval &&
+      previous.resolved &&
+      previous.text === j.title + " ・ " + text &&
+      this.data.messages.includes(previous)
+    ) {
+      previous.resolved = false;
+      previous.recheckedAt = Date.now();
+      this.log("再確認 ・ 材料不足が継続 #" + String(j.id));
+      return;
+    }
     this.post("question", j.title + " ・ " + text, {
       job: j.id,
       important: true,
@@ -741,6 +756,15 @@ export class ControlRoom {
         "回答",
       );
     } else {
+      // Keep one thread only for an unchanged shortage. Never reuse approval.
+      if (
+        action === "retry" &&
+        !m.approval &&
+        !m.proposal &&
+        m.from === "system" &&
+        /^[a-z_]+ が不足。/.test(j.phase)
+      )
+        this.retries.set(j, m);
       if (action === "accept" && m.approval) j.approved.push(m.approval);
       j.status = "queued";
       j.tries = 0;
@@ -2001,6 +2025,7 @@ export class ControlRoom {
         this.ask(j, action.ask, action.approval);
         return;
       }
+      this.retries.delete(j);
       if (action.done) {
         if (j.intent.kind === "build")
           this.log(

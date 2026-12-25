@@ -208,6 +208,7 @@ const message = z.strictObject({
   important: z.boolean(),
   read: z.boolean(),
   resolved: z.boolean(),
+  recheckedAt: z.number().optional(),
   job: id.nullable(),
   approval: z.string().nullable(),
   proposal: intent.nullable(),
