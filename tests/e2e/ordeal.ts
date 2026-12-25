@@ -853,6 +853,69 @@ async function recoveryTrial(
 // east as well when a safe southern exit gets closer to home.
 // A two-high sealed lane in the disposable Paper world. Read the live
 // position and server result before removing the fixture.
+async function sealedTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    await r.command("fill 9 87 -17 12 90 -15 stone");
+    await r.command("fill 10 88 -16 11 89 -16 air");
+    await r.command("give " + bot + " cobblestone 1");
+    await r.command("tp " + bot + " 10.5 88 -15.5 -90 0");
+    await delay(650);
+    const count = await readInventoryCount(
+      r,
+      bot,
+      "cobblestone",
+      "#plug",
+      "fixture",
+    );
+    await r.command("setblock 11 88 -16 lava");
+    await delay(120);
+    checkpoint("blocked-inflow");
+    await runtime.start();
+    for (let i = 0; i < 40; i++) {
+      await delay(100);
+      if (client.survey.block({ x: 11, y: 88, z: -16 }) !== "cobblestone")
+        continue;
+      await r.command("scoreboard players set #sealed fixture 0");
+      await r.command(
+        "execute positioned 10.5 88 -15.5 if entity @a[name=" +
+          bot +
+          ",distance=..0.8] if block 10 88 -16 air if block 11 88 -16 cobblestone run scoreboard players set #sealed fixture 1",
+      );
+      if (
+        (await readScore(r, "#sealed", "fixture")) !== 1 ||
+        client.survey.context().health <= 0 ||
+        (await readInventoryCount(
+          r,
+          bot,
+          "cobblestone",
+          "#plug",
+          "fixture",
+        )) !==
+          count - 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("inflow-sealed");
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 9 87 -17 12 90 -15 air");
+    await delay(550);
+  }
+}
+
 async function lavaTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -4300,6 +4363,7 @@ export async function verifyOrdeal(
           true,
         )) &&
         (await lavaTrial(client, body, r, bot, owner, create)) &&
+        (await sealedTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(
           client,
           body,

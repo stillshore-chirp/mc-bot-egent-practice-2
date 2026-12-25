@@ -1268,6 +1268,40 @@ function armedHand(v: View) {
   );
 }
 
+// When pinned against a wall, replace only an adjacent inflow. Never
+// spend the first escape tick placing a block across a walkable exit.
+export function blockedInflow(v: View, map: Worksite) {
+  const p = v.self.position;
+  const x = Math.floor(p.x),
+    y = Math.floor(p.y),
+    z = Math.floor(p.z);
+  const neighbors = [
+    { x: x + 1, y, z },
+    { x: x - 1, y, z },
+    { x, y, z: z + 1 },
+    { x, y, z: z - 1 },
+  ];
+  const source = neighbors.find(
+    (q) =>
+      map.cell(q) === "lava" &&
+      Math.max(Math.abs(q.x + 0.5 - p.x), Math.abs(q.z + 0.5 - p.z)) > 0.81,
+  );
+  if (
+    !source ||
+    v.self.inWater ||
+    v.window ||
+    map.cell({ x, y, z }) === "lava" ||
+    neighbors.some(
+      (q) =>
+        clear(map.cell(q)) &&
+        clear(map.cell({ ...q, y: y + 1 })) &&
+        usableFloor.test(map.cell({ ...q, y: y - 1 }) ?? ""),
+    )
+  )
+    return;
+  return source;
+}
+
 // A wall opening can flood a two-high tunnel between dig and damage
 // packets. Steer directly to a dry floor without waiting for pathfinding
 // to plan a route from a cell it normally excludes.

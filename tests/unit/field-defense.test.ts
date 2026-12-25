@@ -14,6 +14,7 @@ import {
   bankExit,
   swimClear,
   lavaExit,
+  blockedInflow,
   escapeRoute,
   FieldDefense,
   retreat,
@@ -1356,4 +1357,30 @@ describe("countering pursuit", () => {
     expect(decide()).toEqual({ kind: "attack", entityId: 2 });
     expect(decide()).toBeUndefined();
   });
+});
+
+it("seals the inflow only when pinned, never a dry exit or the player's own cell", () => {
+  const v = view([]);
+  let open = false,
+    hot = true;
+  const site: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) =>
+      z || y < 70
+        ? "stone"
+        : x === 1 && y === 70 && hot
+          ? "lava"
+          : x === 0 || (x === -1 && open)
+            ? "air"
+            : "stone",
+  };
+  expect(blockedInflow(v, site)).toEqual({ x: 1, y: 70, z: 0 });
+  open = true;
+  expect(blockedInflow(v, site)).toBeUndefined();
+  open = false;
+  Object.assign(v.self.position, { x: 0.9 });
+  expect(blockedInflow(v, site)).toBeUndefined();
+  Object.assign(v.self.position, { x: 0.5 });
+  hot = false;
+  expect(blockedInflow(v, site)).toBeUndefined();
 });

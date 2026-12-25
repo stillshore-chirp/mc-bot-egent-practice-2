@@ -19,6 +19,7 @@ import {
   bankExit,
   swimClear,
   lavaExit,
+  blockedInflow,
   unarmed,
   visibleThreats,
   mealThreat,
@@ -363,6 +364,7 @@ export class CompanionRuntime {
   #projectileUntil = 0;
   #lastWound = 0;
   #lavaBurnUntil = 0;
+  #sealAfter = 0;
   #freshDigUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
@@ -1807,6 +1809,52 @@ export class CompanionRuntime {
         s.onFire === true,
     );
     if (lava?.contact) this.#lavaBurnUntil = now + 16000;
+    const room = this.#room;
+    const inlet =
+      room && !lava && !near && now >= this.#sealAfter && blockedInflow(v, map);
+    if (room && inlet) {
+      const supplies = room.navigation(v.dimension);
+      const item = [
+        "cobblestone",
+        "cobbled_deepslate",
+        "andesite",
+        "diorite",
+        "granite",
+      ].find(
+        (name) =>
+          supplies &&
+          supplies.stock(name) > 0 &&
+          supplies.place(inlet, name) &&
+          supplies.equip(name),
+      );
+      if (item) {
+        const plug = { kind: "place", position: inlet, item } as const;
+        this.#sealAfter = now + 1500;
+        await this.#executeLocalAction(
+          plug,
+          "流入口の置換と足場を確認",
+          generation,
+          "退路のない坑道で溶岩を遮断",
+          v,
+          {
+            replaceLava: true,
+            confirmPlacement: () => {
+              const fresh = room.navigation(v.dimension);
+              return (
+                this.#isBodyDispatchAllowed(generation) &&
+                !!fresh &&
+                fresh.place(inlet, item) &&
+                fresh.equip(item) &&
+                fresh.stock(item) > 0 &&
+                room.matches(inlet, "lava", v.dimension)
+              );
+            },
+          },
+        );
+        if (this.#isBodyDispatchAllowed(generation)) retry();
+        return true;
+      }
+    }
     // Fire ticks continue after leaving the spill. A damage wake owns
     // the meal so the next burn tick cannot cancel it halfway through.
     if (
@@ -4984,6 +5032,7 @@ export class CompanionRuntime {
           : (checks?.escapeGap ||
                 checks?.escapeSprint ||
                 checks?.sameContact ||
+                checks?.replaceLava ||
                 checks?.closeDoor ||
                 checks?.closeInspection ||
                 this.#room?.active ||
@@ -5267,6 +5316,7 @@ export class CompanionRuntime {
       (!this.#room || this.#room.mode === "auto")
     ) {
       this.#lavaBurnUntil = 0;
+      this.#sealAfter = 0;
       this.#freshDigUntil = 0;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
