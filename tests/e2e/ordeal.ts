@@ -3943,7 +3943,7 @@ async function workshopTrial(
               "item replace entity " +
                 bot +
                 " weapon.mainhand with stone_pickaxe",
-              ...["torch 4", "iron_sword", "bread 4"].map(
+              ...["torch 4", "iron_sword", "bread 1"].map(
                 (item) => "give " + bot + " " + item,
               ),
             ])
@@ -4003,7 +4003,8 @@ async function workshopTrial(
                 );
                 if (
                   (await readScore(r, "#reserve", "fixture")) !== 1 ||
-                  client.survey.context().stock.torch !== 4
+                  client.survey.context().stock.torch !== 4 ||
+                  client.survey.context().stock.bread !== 1
                 )
                   throw new SmokeError("SERVER_READBACK_MISMATCH");
                 checkpoint("reserve-mined");

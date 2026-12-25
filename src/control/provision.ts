@@ -2809,9 +2809,9 @@ export class Provisioner {
       !s.smelting &&
       !s.replant &&
       !tight;
-    // The four-item restock target is for departures. Eating one meal
-    // at the face must not turn every cut into another gallery survey.
-    const hungry = shortOnFood && !(onLevel && c.food >= 16 && kit.meals >= 2);
+    // At a working face, one remaining meal is enough while well fed.
+    // Re-evaluate after eating; do not lower the departure stock target.
+    const hungry = shortOnFood && !(onLevel && c.food >= 16 && kit.meals >= 1);
     if (
       commit &&
       onLevel &&
