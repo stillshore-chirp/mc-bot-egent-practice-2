@@ -6975,3 +6975,61 @@ it("reconsiders the shelter chest after pursuit clears without requiring a bed",
     storage: { position: chest },
   });
 });
+
+it.each(["ripe", "ready", "short", "reserve", "front"])(
+  "uses the field yield for departure before waiting on growth (%s)",
+  (variant) => {
+    const { store, state, stock, w, v, agent, blocks } = relayWorkshop();
+    const anchor = { ...origin, x: 2, y: 69 };
+    state.garden = {
+      dimension: "overworld",
+      anchor,
+      plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+    };
+    state.provisionUntil = Date.now() + 60000;
+    delete state.experience;
+    if (variant !== "front") delete state.relay;
+    else {
+      if (!state.relay) throw Error();
+      state.relay.work = { ...origin, y: 52 };
+      for (const part of ["chest", "crafting_table"] as const) {
+        blocks.delete(key(state.relay[part]));
+        state.relay[part] = { ...state.relay[part], y: 52 };
+        blocks.set(key(state.relay[part]), part);
+      }
+      state.landmarks = { home: { ...origin, x: 25 } };
+    }
+    store.writeRoom(state);
+    const crop = { ...anchor, y: 70 };
+    blocks.set(key(anchor), "farmland");
+    blocks.set(key(crop), "wheat");
+    delete stock.raw_iron;
+    Object.assign(stock, {
+      bread: variant === "reserve" ? 8 : 4,
+      wheat: variant === "short" ? 11 : variant === "reserve" ? 9 : 15,
+      wheat_seeds: 6,
+      torch: 32,
+    });
+    const room = new ControlRoom(
+      store,
+      {
+        ...w,
+        foodCrops: () => [crop],
+        cropAge: () => (variant === "ripe" ? 7 : 4),
+        recipe: (item) =>
+          item === "bread"
+            ? { input: { wheat: 3 }, count: 1, missing: 0, table: true }
+            : undefined,
+      },
+      agent,
+    );
+    const op = room.provision(v, () => false)?.op;
+    if (variant === "ripe")
+      expect(op).toMatchObject({ kind: "dig", position: crop });
+    else if (variant === "ready")
+      expect(op).toMatchObject({ kind: "craft", item: "bread" });
+    else if (variant === "front")
+      expect(op).toMatchObject({ kind: "move_to", position: { y: 52 } });
+    else expect(op).not.toMatchObject({ kind: "craft", item: "bread" });
+  },
+);

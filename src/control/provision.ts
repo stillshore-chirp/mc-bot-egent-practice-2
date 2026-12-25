@@ -1826,6 +1826,11 @@ export class Provisioner {
       (planning || (field && upkeep && !underground && !this.timberTrip)) &&
       kit.meals < 12 &&
       !local;
+    const fieldMeals =
+      field &&
+      provisionMeals &&
+      kit.meals < kit.minMeals &&
+      (free.wheat ?? 0) >= Math.ceil(kit.minMeals - kit.meals) * 3;
     const understocked =
       large && !underground && !kit.ready && !this.prospect.returningToBase;
     if (understocked)
@@ -2662,6 +2667,7 @@ export class Provisioner {
     }
     if (
       !needs.length &&
+      !fieldMeals &&
       !remainingIron &&
       !(upkeep && s.repairs.length) &&
       !surplus &&
@@ -3821,6 +3827,29 @@ export class Provisioner {
           return seedDemand
             ? choose(harvest, "農地の拡張", "植え直しと採種")
             : choose(harvest, "食料の補充", "パンの材料");
+      }
+      // Once no more ripe plants are available, the departure supply
+      // takes precedence over waiting to fill the larger reserve.
+      if (fieldMeals && !s.replant && !seedDemand) {
+        const bread = materials("bread", 1);
+        if (eligible(bread) && bread.op?.kind === "craft")
+          return choose(bread, "食料の補充", "生育待ちの間に遠征分を加工");
+        if (
+          front &&
+          w.block(front.crafting_table) === "crafting_table" &&
+          range(c.position, front.work) > 3 &&
+          !restricted(front.work)
+        ) {
+          const back = move(
+            front.work,
+            "前線の作業台で遠征用のパンを補充",
+            0.45,
+          );
+          if (eligible(back))
+            return choose(back, "食料の補充", "収穫済みの小麦を前線へ");
+        }
+        if (eligible(bread))
+          return choose(bread, "食料の補充", "生育待ちの間に遠征分を加工");
       }
       const plot = plots.find((p) => (w.cropAge?.(p) ?? 7) < 7);
       if (plot) {
