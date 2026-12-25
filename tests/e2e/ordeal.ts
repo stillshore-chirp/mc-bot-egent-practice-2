@@ -215,8 +215,12 @@ async function savedLight(serverDirectory: string, p: Point) {
   return b == null ? 0 : (b >> ((i & 1) * 4)) & 15;
 }
 
-function makeRoom(client: MineflayerClient, store: CompanionStore) {
-  return new ControlRoom(store, client.survey, {
+function makeRoom(
+  client: MineflayerClient,
+  store: CompanionStore,
+  world = client.survey,
+) {
+  return new ControlRoom(store, world, {
     consult: () => {
       throw Error("Unexpected consultation");
     },
@@ -3413,6 +3417,67 @@ async function workshopTrial(
         },
         () => true,
       );
+      if (step.op.kind === "place" && step.op.item === "furnace") {
+        // Simulate an unloaded station only for the first planning step.
+        // Movement, arrival and the subsequent furnace cycle use Paper.
+        for (const command of [
+          "fill -100 52 -21 -87 55 -19 stone",
+          "fill -99 53 -20 -87 54 -20 air",
+          "fill -99 55 -20 -87 55 -20 glowstone",
+          "tp " + bot + " -97.5 53 -19.5",
+          "clear " + bot + " stone_pickaxe",
+          "give " + bot + " stick 5",
+          "give " + bot + " cobblestone 3",
+        ])
+          await r.command(command);
+        await delay(650);
+        const saved = roomSchema.parse(store.readRoom());
+        if (!saved.relay || client.survey.block(furnace) !== "furnace")
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        saved.relay.furnace = furnace;
+        // Isolate workshop navigation from opportunistic lighting.
+        saved.locks.push("place");
+        store.writeRoom(saved);
+        const unseen = new Proxy(client.survey, {
+          get(target, prop): unknown {
+            if (prop === "block")
+              return (p: Point) =>
+                p.x >= -86 && p.x <= -83 ? null : target.block(p);
+            const real: unknown = Reflect.get(target, prop, target);
+            return typeof real === "function" ? real.bind(target) : real;
+          },
+        });
+        const recheck = makeRoom(client, store, unseen);
+        const back = recheck.provision(
+          await body.observe(),
+          () => false,
+          "selection",
+        );
+        checkpoint(
+          "workshop-recheck-" +
+            (back?.op?.kind ?? "idle") +
+            (back?.op?.kind === "place" ? "-" + back.op.item : ""),
+        );
+        if (
+          back?.op?.kind !== "move_to" ||
+          key(cell(back.op.position)) !== key(work) ||
+          !back.phase.includes("記憶した炉")
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        if (
+          (await body.execute(back.op)).status !== "successful" ||
+          key(cell(client.survey.context().position)) !== key(work)
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        await r.command("clear " + bot + " stick");
+        await r.command("clear " + bot + " cobblestone");
+        await r.command("give " + bot + " stone_pickaxe 2");
+        await delay(500);
+        saved.locks.pop();
+        store.writeRoom(saved);
+        room = makeRoom(client, store);
+        checkpoint("workshop-rechecked");
+      }
       const current = client.survey.context();
       if (cell(current.position).y !== work.y)
         throw new SmokeError("SERVER_READBACK_MISMATCH");
