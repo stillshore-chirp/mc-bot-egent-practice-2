@@ -5973,7 +5973,7 @@ it.each([
   },
 );
 
-it.each([8, 3, 0])("rechecks the iron face with %i bread", async (bread) => {
+it.each([8, 3, 2, 0])("rechecks the iron face with %i bread", async (bread) => {
   const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
   const e = state.experience;
   if (!e) throw Error();
@@ -6001,6 +6001,12 @@ it.each([8, 3, 0])("rechecks the iron face with %i bread", async (bread) => {
   expect(step).toMatchObject({ survey: end, returning: false });
   if (!step) throw Error();
   const wall = { ...end, x: 6, y: 25 };
+  if (bread === 2) {
+    // A spent torch marker has no wall left. Approach a fresh face instead.
+    wall.x = 4;
+    blocks.set(key({ ...end, x: 6, y: 23 }), "stone");
+    blocks.set(key({ ...end, x: 5, y: 23 }), "stone");
+  }
   blocks.set(key(wall), "stone");
   blocks.set(key({ ...end, y: 23 }), "stone");
   await room.supply(
@@ -6012,6 +6018,20 @@ it.each([8, 3, 0])("rechecks the iron face with %i bread", async (bread) => {
     },
     () => true,
   );
+  if (bread === 2) {
+    const shift = plan();
+    const side = { ...end, x: 5 };
+    expect(shift).toMatchObject({ survey: side, returning: false });
+    if (!shift) throw Error();
+    await room.supply(
+      shift,
+      async () => {
+        position = side;
+        return held;
+      },
+      () => true,
+    );
+  }
   if (!bread) expect(plan()?.op?.kind).not.toBe("dig");
   else expect(plan()?.op).toEqual({ kind: "dig", position: wall });
 });
