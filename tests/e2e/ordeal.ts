@@ -4041,6 +4041,8 @@ async function kilnTrial(
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -66, y: 70, z: -18 };
   const sites = [
+    { item: "stone", position: { ...home, x: -64, z: -17 } },
+    { item: "stone", position: { ...home, x: -64, z: -16 } },
     { item: "glass", position: { ...home, x: -67 } },
     { item: "smooth_stone", position: { ...home, z: -16 } },
     { item: "stone_bricks", position: { ...home, x: -64 } },
@@ -4117,8 +4119,8 @@ async function kilnTrial(
       "setblock -102 71 -14 grass_block",
       "setblock -58 70 -11 sand",
       "setblock -58 69 -12 water",
-      "give " + bot + " cobblestone 5",
-      "give " + bot + " birch_planks 2",
+      "give " + bot + " cobblestone 7",
+      "give " + bot + " birch_planks 4",
     ])
       await r.command(cmd);
     await delay(1500);
@@ -4244,7 +4246,7 @@ async function kilnTrial(
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
     await r.command(
-      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -107 71 -18 air if block -107 72 -18 air if block -107 73 -18 air if block -107 74 -18 air if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -107 71 -18 air if block -107 72 -18 air if block -107 73 -18 air if block -107 74 -18 air if block -64 70 -17 stone if block -64 70 -16 stone if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     // Block updates and the final slot update arrive independently.
@@ -4281,7 +4283,8 @@ async function kilnTrial(
             site.position.z === q.position.z,
         ),
       ) ||
-      fired.sort().join(",") !== "cobblestone-1,cobblestone-4,sand-1,stone-1" ||
+      fired.sort().join(",") !==
+        "cobblestone-1,cobblestone-2,cobblestone-4,sand-1,stone-1" ||
       client.survey.context().stock.stone_bricks !== 3
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
