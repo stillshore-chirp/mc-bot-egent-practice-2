@@ -3964,6 +3964,71 @@ async function workshopTrial(
             if (!charcoal || (client.survey.context().stock.torch ?? 0) < 8)
               throw new SmokeError("SERVER_READBACK_MISMATCH");
             checkpoint("workshop-light-ready");
+            // Simulate a camera turn at the end of a real ore approach.
+            for (const cmd of [
+              "fill -83 52 -20 -79 52 -20 stone",
+              "fill -83 53 -20 -79 54 -20 air",
+              "setblock -79 53 -20 coal_ore",
+            ])
+              await r.command(cmd);
+            await delay(600);
+            await body.execute({
+              kind: "look",
+              target: { x: -78.5, y: 53.5, z: -19.5 },
+            });
+            const sight = { turned: false, checked: false };
+            for (let i = 0; i < 7; i++) {
+              const action = room.provision(
+                await body.observe(),
+                () => false,
+                "selection",
+              );
+              checkpoint("ore-turn-" + (action?.op?.kind ?? "idle"));
+              if (
+                !action?.op ||
+                !["equip", "move_to", "look", "dig", "collect_item"].includes(
+                  action.op.kind,
+                )
+              )
+                break;
+              if (action.op.kind === "dig" && !sight.checked)
+                throw new SmokeError("WORLD_FIXTURE_FAILED");
+              await room.supply(
+                action,
+                async (op, _phase, _expected, confirmDig) => {
+                  if (
+                    (
+                      await body.execute(
+                        op,
+                        undefined,
+                        false,
+                        confirmDig ? { confirmDig } : undefined,
+                      )
+                    ).status !== "successful"
+                  )
+                    throw new SmokeError("SERVER_READBACK_MISMATCH");
+                  if (op.kind === "move_to" && !sight.turned) {
+                    await body.execute({
+                      kind: "look",
+                      target: { x: -85, y: 54, z: -19.5 },
+                    });
+                    sight.turned = true;
+                  } else if (op.kind === "look" && sight.turned)
+                    sight.checked = true;
+                  return body.observe();
+                },
+                () => true,
+              );
+              await delay(750);
+              if (client.survey.context().stock.coal === 1) break;
+            }
+            if (
+              !sight.checked ||
+              client.survey.context().stock.coal !== 1 ||
+              client.survey.block({ x: -79, y: 53, z: -20 }) !== "air"
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("ore-turn-recovered");
             // Inject only the missing acknowledgement. The world, subsequent
             // planning, resupply and successful craft use the Paper fixture.
             for (const command of [
