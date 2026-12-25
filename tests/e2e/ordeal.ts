@@ -40,7 +40,12 @@ import { InferenceBlocked } from "../../src/player/inference-budget.js";
 import { CompanionRuntime } from "../../src/player/runtime.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { LocalRcon } from "./local-rcon.js";
-import { expectRconSuccess, readScore, SmokeError } from "./server-checks.js";
+import {
+  expectRconSuccess,
+  readInventoryCount,
+  readScore,
+  SmokeError,
+} from "./server-checks.js";
 
 export interface OrdealResult {
   kilnRepair: boolean;
@@ -1000,8 +1005,18 @@ async function chaseTrial(
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   try {
-    await r.command("time set 12700");
+    await r.command(single ? "time set 4000" : "time set 12700");
     await r.command("tp " + bot + " 15.5 70 -15.5");
+    if (single) {
+      // Isolate the ore choice from the separate yard repair fixtures.
+      await r.command("fill 4 69 1 6 69 3 grass_block");
+      await r.command("fill 7 69 -3 8 69 -3 grass_block");
+      await r.command("fill 8 70 -12 18 72 -12 stone");
+      await r.command("setblock 18 70 -6 iron_ore");
+      await r.command("give " + bot + " stone_pickaxe");
+      if (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture"))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     for (const z of single ? [-15.5] : [-16.5, -14.5])
       await expectRconSuccess(
         r,
@@ -1061,12 +1076,62 @@ async function chaseTrial(
       );
       if ((await readScore(r, "#turn", "fixture")) !== 1)
         throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (single) {
+        checkpoint("chase-resume-" + species);
+        for (let j = 0; j < 84; j++) {
+          await delay(250);
+          if (!client.survey.context().stock.raw_iron) continue;
+          const history = store.readOutcomeHistory({
+            from,
+            to: new Date().toISOString(),
+            limit: 40,
+          }).records;
+          const cut = history.findIndex(
+            ({ operation, status }) =>
+              operation.kind === "dig" &&
+              operation.position.x === 18 &&
+              operation.position.z === -6 &&
+              operation.position.y === 70 &&
+              status === "successful",
+          );
+          if (
+            cut < 0 ||
+            history
+              .slice(0, cut)
+              .filter(
+                (x) =>
+                  x.operation.kind === "move_to" && x.status === "successful",
+              ).length < 2 ||
+            client.survey.context().health <= 0 ||
+            client.survey.block({ x: 18, y: 70, z: -6 }) !== "air" ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "raw_iron",
+              "#ore",
+              "fixture",
+            )) !== 1
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("chase-ore-" + species);
+          return true;
+        }
+        throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+      }
       return true;
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     await runtime.shutdown();
     store.close();
+    if (single) {
+      await r.command("fill 8 70 -12 18 72 -12 air");
+      await r.command("setblock 18 70 -6 air");
+      await r.command("fill 4 69 1 6 69 3 air");
+      await r.command("fill 7 69 -3 8 69 -3 air");
+      await r.command("clear " + bot + " stone_pickaxe 1");
+      await r.command("clear " + bot + " raw_iron 1");
+    }
     await r.command("kill @e[tag=chase_fixture]");
     await r.command("kill @e[type=item,x=8,y=68,z=-20,dx=6,dy=5,dz=9]");
     await r.command("tp " + bot + " 0.5 70 0.5");
