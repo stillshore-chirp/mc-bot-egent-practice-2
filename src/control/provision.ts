@@ -401,6 +401,14 @@ export class Provisioner {
   private retryRest = 0;
   private beds = new Map<string, number>();
   private failures = new Map<string, number>();
+  private readonly craftMisses = new Map<
+    string,
+    {
+      dimension: string;
+      cell: string;
+      counts: Record<string, number>;
+    }
+  >();
   // Evidence only. Keep a miss past the retry deadline while the drop
   // remains in view, without persisting an entity ID or extending the ban.
   private missedPickups = new Set<number>();
@@ -777,6 +785,25 @@ export class Provisioner {
     )
       checks.add("掘進", "直前に掘ったマスへの前進を現在地で確認");
     for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
+    for (const [stamp, miss] of this.craftMisses) {
+      if (!this.failures.has(stamp)) {
+        this.craftMisses.delete(stamp);
+        continue;
+      }
+      // Unrelated pickups do not make a failed recipe viable. Release the
+      // cooldown early when the next plan can use new workshop evidence.
+      if (
+        miss.dimension !== c.dimension ||
+        miss.cell !== key(cell(c.position)) ||
+        Object.entries(miss.counts).some(
+          ([item, n]) => (c.stock[item] ?? 0) > n,
+        ) ||
+        supportTable(c, w, zones)
+      ) {
+        this.failures.delete(stamp);
+        this.craftMisses.delete(stamp);
+      }
+    }
     if (this.failures.size)
       checks.add(
         "再試行",
@@ -5606,27 +5633,19 @@ export class Provisioner {
           until: Date.now() + 60000,
         });
       if (op.kind === "collect_item") this.missedPickups.add(op.entityId);
-      // Replan once at the table after giving late inventory packets time
-      // to arrive. Never replay a command or assume it produced an item.
-      if (op.kind === "craft" && !this.repeats && settledCraftMiss()) {
-        const live = w.context();
-        const recipe = w.recipe(op.item, live.stock);
-        if (
-          live.dimension === before.dimension &&
-          key(cell(live.position)) === key(cell(before.position)) &&
-          recipe?.table &&
-          !recipe.missing &&
-          [op.item, ...Object.keys(recipe.input)].every(
-            (k) => (before.stock[k] ?? 0) === (live.stock[k] ?? 0),
-          ) &&
-          !supportTable(
-            live,
-            w,
-            s.zones.filter((z) => z.dimension === live.dimension),
-          )
-        ) {
-          this.after = Date.now() + 2000;
-          return false;
+      if (op.kind === "craft" && settledCraftMiss()) {
+        const recipe = w.recipe(op.item, before.stock);
+        if (recipe?.table) {
+          this.craftMisses.set(JSON.stringify(op), {
+            dimension: before.dimension,
+            cell: key(cell(before.position)),
+            counts: Object.fromEntries(
+              Object.keys(recipe.input).map((item) => [
+                item,
+                before.stock[item] ?? 0,
+              ]),
+            ),
+          });
         }
       }
       const until =

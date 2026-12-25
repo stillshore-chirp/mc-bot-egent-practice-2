@@ -3380,6 +3380,142 @@ async function workshopTrial(
             client.survey.block({ x: -83, y: 53, z: -20 }) === "air"
           ) {
             checkpoint("mineral-coal-recovered");
+            // Inject only the missing acknowledgement. The world, subsequent
+            // planning, resupply and successful craft use the Paper fixture.
+            for (const command of [
+              "clear " + bot,
+              "tp " + bot + " -84.5 53 -19.5",
+              ...[
+                "iron_sword",
+                "bread 12",
+                "torch 24",
+                "stick 2",
+                "iron_ingot 6",
+              ].map((item) => "give " + bot + " " + item),
+            ])
+              await r.command(command);
+            await delay(900);
+            const fresh = roomSchema.parse(store.readRoom());
+            if (!fresh.relay) throw new SmokeError("WORLD_FIXTURE_FAILED");
+            // Isolate the workbench from lighting and travel to the coal face.
+            fresh.locks.push("place", "move_to", "open_window", "dig");
+            fresh.relay.cache = { at: Date.now(), stock: {} };
+            fresh.relay.stay = { depart: 1, probes: 2 };
+            fresh.storageMemory = [
+              {
+                position: chest,
+                dimension: "overworld",
+                at: Date.now(),
+                stock: {},
+                space: {},
+              },
+            ];
+            store.writeRoom(fresh);
+            room = makeRoom(client, store);
+            const plan = async () =>
+              room.provision(await body.observe(), () => false, "selection");
+            const missed = await plan();
+            checkpoint(
+              "workshop-first-" +
+                (missed?.op?.kind === "craft"
+                  ? missed.op.item
+                  : (missed?.op?.kind ?? "idle")),
+            );
+            if (
+              missed?.op?.kind !== "craft" ||
+              missed.op.item !== "iron_pickaxe"
+            )
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            const unknown = {
+              source: "unknown" as const,
+              observedAt: null,
+              dimension: null,
+              position: null,
+              yaw: null,
+              pitch: null,
+              health: null,
+              food: null,
+              oxygen: null,
+              inWater: null,
+              inLava: null,
+              onFire: null,
+              suffocating: null,
+              sleeping: null,
+            };
+            await room.supply(
+              missed,
+              async (operation) => {
+                store.save({
+                  activeOperation: {
+                    operationId: "workshop-miss",
+                    operation,
+                    expectedOutcome: "Craft one iron pickaxe",
+                  },
+                });
+                store.recordOutcome({
+                  operation,
+                  operationId: "workshop-miss",
+                  status: "unverified",
+                  summary: "Fixture craft miss",
+                  bodyEvidence: {
+                    source: "unknown",
+                    startedAt: null,
+                    completedAt: null,
+                    sameLife: true,
+                    recoveryRequired: false,
+                    reasonCode: null,
+                    before: unknown,
+                    after: unknown,
+                  },
+                });
+                return null;
+              },
+              () => true,
+            );
+            await delay(2100);
+            if (store.snapshot().lastOutcome?.operationId !== "workshop-miss")
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            const held = await plan();
+            const initialStock = client.survey.context().stock;
+            if (
+              (held?.op?.kind === "craft" && held.op.item === "iron_pickaxe") ||
+              initialStock.stick !== 2 ||
+              initialStock.iron_ingot !== 6 ||
+              initialStock.iron_pickaxe
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("workshop-miss-held");
+            await r.command("give " + bot + " stick 2");
+            await delay(650);
+            const renewed = await plan();
+            checkpoint(
+              "workshop-next-" +
+                (renewed?.op?.kind === "craft"
+                  ? renewed.op.item
+                  : (renewed?.op?.kind ?? "idle")),
+            );
+            if (
+              renewed?.op?.kind !== "craft" ||
+              renewed.op.item !== "iron_pickaxe"
+            )
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            await room.supply(
+              renewed,
+              async (op) => {
+                if ((await body.execute(op)).status !== "successful")
+                  throw new SmokeError("SERVER_READBACK_MISMATCH");
+                return body.observe();
+              },
+              () => true,
+            );
+            const made = client.survey.context().stock;
+            if (
+              made.iron_pickaxe !== 1 ||
+              made.stick !== 2 ||
+              made.iron_ingot !== 3
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("workshop-supplied-and-crafted");
             return;
           }
         }

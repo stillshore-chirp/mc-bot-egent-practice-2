@@ -6376,7 +6376,15 @@ it("uses the relay furnace when only a wooden pick remains on an iron trip", () 
   expect(plan("wooden_pickaxe") ?? {}).not.toHaveProperty("furnace");
 });
 
-it.each(["unchanged", "late", "materials", "removed", "pending"])(
+it.each([
+  "unchanged",
+  "late",
+  "materials",
+  "removed",
+  "pending",
+  "restocked",
+  "unrelated",
+])(
   "replans a missed table craft using the live inventory and table (%s)",
   async (variant) => {
     vi.useFakeTimers();
@@ -6446,17 +6454,18 @@ it.each(["unchanged", "late", "materials", "removed", "pending"])(
       };
       await room.supply(first, execute, () => true);
       vi.advanceTimersByTime(2100);
-      const second = plan();
-      if (variant === "unchanged" || variant === "late") {
-        expect(second?.op).toEqual(first.op);
-        if (!second) throw Error();
-        if (variant === "late") stock.stone_pickaxe = 1;
-        await room.supply(second, execute, () => true);
-        expect(calls).toBe(variant === "late" ? 1 : 2);
-        vi.advanceTimersByTime(2100);
-        if (variant === "unchanged") expect(plan()?.op).not.toEqual(first.op);
-      } else {
-        expect(second?.op).not.toEqual(first.op);
+      if (variant === "unrelated") stock.dirt = 1;
+      if (variant === "late") stock.stone_pickaxe = 1;
+      expect(plan()?.op).not.toEqual(first.op);
+      expect(calls).toBe(1);
+      if (variant === "restocked" || variant === "unchanged") {
+        if (variant === "restocked") stock.stick = 4;
+        else vi.advanceTimersByTime(60000);
+        const renewed = plan();
+        expect(renewed?.op).toEqual(first.op);
+        if (!renewed) throw Error();
+        stock.stone_pickaxe = 1;
+        await room.supply(renewed, execute, () => true);
         expect(calls).toBe(1);
       }
     } finally {
