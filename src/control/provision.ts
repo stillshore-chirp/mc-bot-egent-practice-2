@@ -412,6 +412,10 @@ export class Provisioner {
     target: Point;
     until: number;
   };
+  private readonly deferredOres = new Map<
+    string,
+    { p: Point; name: string; dimension: string; until: number }
+  >();
   private oreArrival:
     | { target: Point; until: number; dimension: string; recheck?: string }
     | undefined;
@@ -1850,9 +1854,29 @@ export class Provisioner {
     else if (v.self.inWater) checks.orePass = "water";
     else {
       checks.orePass = "evaluated";
+      // Hold only witnessed blocks. A later visit can trigger one camera
+      // turn in reach, never a trip or a dig from remembered coordinates.
+      const remember = (name: string, p: Point) => {
+        if (!commit || range(c.position, p) > 6) return;
+        const id = c.dimension + "/" + key(p);
+        this.deferredOres.delete(id);
+        this.deferredOres.set(id, {
+          name,
+          p,
+          dimension: c.dimension,
+          until: now + 30 * 60_000,
+        });
+        if (this.deferredOres.size > 24) {
+          const oldest = this.deferredOres.keys().next();
+          if (!oldest.done) this.deferredOres.delete(oldest.value);
+        }
+      };
       const loose = drop(minerals, true);
       if (eligible(loose)) {
         checks.orePass = "pickup";
+        for (const b of v.perception.blocks)
+          if (b.position.dimension === c.dimension && oreTier(b.name) > 0)
+            remember(b.name, b.position);
         return choose(loose, "露出鉱物", "鉱物を回収");
       }
       const hand = v.self.equipment.hand;
@@ -1888,6 +1912,7 @@ export class Provisioner {
                 ),
             );
         if (!pick) {
+          remember(b.name, p);
           checks.count(b.name, "tool");
           continue;
         }
@@ -1927,6 +1952,47 @@ export class Provisioner {
           };
           if (eligible(look))
             return choose(look, "露出鉱物", "接近後の視線を戻す");
+        }
+      }
+      for (const [id, entry] of this.deferredOres) {
+        const { p, name } = entry;
+        if (now >= entry.until) {
+          if (commit) this.deferredOres.delete(id);
+          continue;
+        }
+        if (entry.dimension !== c.dimension || range(c.position, p) > 4)
+          continue;
+        if (w.block(p) !== name) {
+          if (commit) this.deferredOres.delete(id);
+          continue;
+        }
+        if (
+          !v.self.inventory.some(
+            (i) =>
+              free[i.name] &&
+              i.durability !== 0 &&
+              (harvestPicks[i.name] ?? 0) >= oreTier(name),
+          ) ||
+          restricted(p) ||
+          protectedWall(s, c.dimension, p) ||
+          supportsPlayer(w, c, s, p) ||
+          v.perception.blocks.some(
+            (b) =>
+              b.position.dimension === c.dimension &&
+              key(b.position) === key(p),
+          )
+        )
+          continue;
+        const look: Step = {
+          phase: "見送った鉱物を再確認",
+          op: {
+            kind: "look",
+            target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+          },
+        };
+        if (eligible(look)) {
+          if (commit) this.deferredOres.delete(id);
+          return choose(look, "露出鉱物", "回収後に視線を戻す");
         }
       }
     }

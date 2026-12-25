@@ -6217,6 +6217,105 @@ it.each([true, false])(
   },
 );
 
+it.each(["visible", "hidden", "gone", "tool", "preview"])(
+  "remembers a vein seen during pickup for one local look (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks } = setup();
+    const p = { ...origin, x: 2 };
+    blocks.set(key(p), "gold_ore");
+    const stock = {
+      stone_pickaxe: 1,
+      iron_pickaxe: mode === "tool" ? 0 : 1,
+      bread: 4,
+      torch: 16,
+      iron_sword: 1,
+    };
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), stock }) },
+      agent,
+    );
+    const observe = (seen: boolean, pickup = false) => {
+      const hand = {
+        name: stock.iron_pickaxe ? "iron_pickaxe" : "stone_pickaxe",
+        slot: 12,
+        durability: 50,
+      };
+      return {
+        ...view,
+        self: { ...view.self, inventory: [hand], equipment: { hand } },
+        perception: {
+          ...view.perception,
+          blocks: seen
+            ? [
+                {
+                  name: "gold_ore",
+                  position: { ...p, dimension: "overworld" },
+                  distance: 2,
+                },
+              ]
+            : [],
+          nearbyDroppedItems: {
+            entities: pickup
+              ? [
+                  {
+                    id: 17,
+                    position: { ...origin, dimension: "overworld" },
+                    distance: 1,
+                    droppedItem: { name: "raw_copper", count: 1 },
+                  },
+                ]
+              : [],
+          },
+        },
+      } as unknown as PlayerBodyObservation;
+    };
+    const pickup = room.provision(
+      observe(true, true),
+      () => false,
+      mode === "preview" ? "preview" : "selection",
+    );
+    expect(pickup?.op?.kind).toBe("collect_item");
+    if (!pickup) throw Error();
+    if (mode !== "preview")
+      await room.supply(
+        pickup,
+        async () => observe(false),
+        () => true,
+      );
+    const plan = (seen = false) => room.provision(observe(seen), () => false);
+    if (mode === "gone") blocks.set(key(p), "stone");
+    if (mode === "tool") {
+      expect(plan()?.op?.kind).not.toBe("look");
+      stock.iron_pickaxe = 1;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 65000);
+      onTestFinished(() => {
+        clock.mockRestore();
+      });
+    }
+    const look = plan();
+    if (mode === "gone" || mode === "preview") {
+      expect(look?.op?.kind).not.toBe("look");
+      return;
+    }
+    expect(look?.op).toEqual({
+      kind: "look",
+      target: { x: 2.5, y: 70.5, z: 0.5 },
+    });
+    if (!look) throw Error();
+    await room.supply(
+      look,
+      async () => observe(mode !== "hidden"),
+      () => true,
+    );
+    const next = plan(mode !== "hidden");
+    expect(next?.op?.kind).not.toBe("look");
+    if (mode !== "hidden")
+      expect(next?.op).toEqual({ kind: "dig", position: p });
+    else expect(next?.op).not.toEqual({ kind: "dig", position: p });
+  },
+);
+
 it("counts the unexamined ore tail without probing it or recording positions", () => {
   const { store, world, agent, blocks } = setup();
   const tail = { ...target, x: 37 };
