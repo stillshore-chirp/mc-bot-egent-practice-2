@@ -6080,6 +6080,9 @@ it.each([
   [8, 8],
   [3, 8],
   [2, 8],
+  [1, 8],
+  [1, 29],
+  [1, 4],
   [0, 8],
   [2, 4],
   [0, 4],
@@ -6115,7 +6118,7 @@ it.each([
     expect(step).toMatchObject({ survey: end, returning: false });
     if (!step) throw Error();
     const wall = { ...end, x: 6, y: 25 };
-    if (bread === 2 || bread === 4) {
+    if (bread === 1 || bread === 2 || bread === 4) {
       // A spent torch marker has no wall left. Approach a fresh face instead.
       wall.x = 4;
       blocks.set(key({ ...end, x: 6, y: 23 }), "stone");
@@ -6133,7 +6136,7 @@ it.each([
       },
       () => true,
     );
-    if (bread === 2 || bread === 4) {
+    if (bread === 1 || bread === 2 || bread === 4) {
       const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 501);
       onTestFinished(() => {
         clock.mockRestore();
