@@ -1650,9 +1650,12 @@ export class ControlRoom {
       this.lastLivingStock = {
         at: this.lastSample,
         dimension: c.dimension,
-        names: Object.keys(c.stock)
-          .filter((name) => c.stock[name])
-          .slice(0, 48),
+        names: [
+          ...new Set([
+            ...Object.keys(c.stock).filter((name) => c.stock[name]),
+            ...(this.world.wornArmor?.() ?? []),
+          ]),
+        ].slice(0, 48),
       };
     const tile =
       c.dimension +

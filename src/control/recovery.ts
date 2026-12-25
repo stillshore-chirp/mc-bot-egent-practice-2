@@ -103,7 +103,10 @@ export function leavingContestedLoss(s: RoomState, v: View, c: Context) {
       now - loss.at < 300000 &&
       loss.carried?.some(
         (name) =>
-          (c.stock[name] ?? 0) > 0 &&
+          ((c.stock[name] ?? 0) > 0 ||
+            Object.values(v.self.equipment).some(
+              (item) => item?.name === name,
+            )) &&
           /^(?:raw_iron|iron_ingot|(?:iron|diamond|netherite)_(?:sword|pickaxe|axe|helmet|chestplate|leggings|boots))$/.test(
             name,
           ),
