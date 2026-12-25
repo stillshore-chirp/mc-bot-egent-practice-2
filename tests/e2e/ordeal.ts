@@ -1191,16 +1191,19 @@ async function cornerContactTrial(
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
   try {
+    await r.command("clear " + bot);
     await r.command("fill 14 84 -17 19 87 -15 stone");
     await r.command("fill 15 85 -16 18 86 -16 air");
     await r.command("tp " + bot + " 15.5 85 -15.5");
     await expectRconSuccess(
       r,
-      'summon husk 18 85 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["corner_fixture"]}',
+      'summon husk 17.5 85 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["corner_fixture"]}',
     );
     await delay(800);
+    if (client.survey.wornArmor().length)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("corner-unarmored");
     if (
-      client.survey.wornArmor().length ||
       !visibleThreats(await body.observe(), owner).some(
         (m) => m.name === "husk" && m.distance < 2.95,
       )
