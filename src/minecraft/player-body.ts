@@ -508,6 +508,7 @@ export interface FieldActionChecks {
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
   readonly confirmPlacement?: () => boolean;
+  readonly replaceLava?: true;
   readonly confirmTilling?: () => boolean;
 }
 
@@ -3975,7 +3976,8 @@ export class MineflayerPlayerBody implements PlayerBody {
             ? () =>
                 active.checks?.confirmPlacement?.() === true &&
                 bot.heldItem?.name === operation.item &&
-                bot.blockAt(destination)?.name === "air" &&
+                bot.blockAt(destination)?.name ===
+                  (active.checks.replaceLava ? "lava" : "air") &&
                 bot.blockAt(reference.position)?.stateId ===
                   reference.stateId &&
                 (!shaft || visibleShaftFace(bot, reference, selectedFace))
