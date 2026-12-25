@@ -5983,50 +5983,76 @@ it.each([33, 34, 35, 36])(
 );
 
 it.each([
-  ["coal_ore", "wooden_pickaxe", true],
-  ["deepslate_copper_ore", "stone_pickaxe", true],
-  ["diamond_ore", "stone_pickaxe", false],
-  ["diamond_ore", "iron_pickaxe", true],
-  ["ancient_debris", "iron_pickaxe", false],
-  ["nether_quartz_ore", "golden_pickaxe", true],
-] as const)("harvests visible %s only with a suitable %s", (name, pick, ok) => {
-  const { store, world, agent, blocks } = setup();
-  blocks.set(key(target), name);
-  const stock = { [pick]: 1, bread: 4, torch: 16, iron_sword: 1 };
-  const room = new ControlRoom(
-    store,
-    { ...world, context: () => ({ ...world.context(), stock }) },
-    agent,
-  );
-  const step = (held: boolean) =>
-    room.provision(
-      {
-        ...view,
-        self: {
-          ...view.self,
-          inventory: [{ name: pick, slot: 12, durability: 1 }],
-          equipment: { hand: held ? { name: pick, durability: 1 } : undefined },
-        },
-        perception: {
-          ...view.perception,
-          blocks: [
+  ["coal_ore", "stone_pickaxe", true, 30],
+  ["coal_ore", "stone_pickaxe", false, 3],
+  ["diamond_ore", "stone_pickaxe", false, 30],
+  ["coal_ore", "wooden_pickaxe", true, undefined],
+  ["deepslate_copper_ore", "stone_pickaxe", true, undefined],
+  ["diamond_ore", "stone_pickaxe", false, undefined],
+  ["diamond_ore", "iron_pickaxe", true, undefined],
+  ["ancient_debris", "iron_pickaxe", false, undefined],
+  ["nether_quartz_ore", "golden_pickaxe", true, undefined],
+] as const)(
+  "harvests visible %s only with a suitable %s (expected %s, repair distance %s)",
+  (name, pick, ok, repairDistance) => {
+    const { store, world, agent, blocks } = setup();
+    blocks.set(key(target), name);
+    if (repairDistance) {
+      const position = { ...origin, x: repairDistance };
+      blocks.set(key({ ...position, y: 69 }), "stone");
+      store.writeRoom(
+        roomSchema.parse({
+          landmarks: { home: origin },
+          repairs: [
             {
-              name,
-              position: { ...target, dimension: "overworld" },
-              distance: 2,
+              position,
+              item: "stone",
+              dimension: "overworld",
+              at: Date.now() - 15000,
+              evidence: "blast",
             },
           ],
-        },
-      } as unknown as PlayerBodyObservation,
-      () => false,
+        }),
+      );
+    }
+    const stock = { [pick]: 1, bread: 4, torch: 16, iron_sword: 1 };
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), stock }) },
+      agent,
     );
-  if (ok) {
-    expect(step(false)?.op).toMatchObject({ kind: "equip", item: pick });
-    expect(step(true)?.op).toEqual({ kind: "dig", position: target });
-    blocks.set(key(target), "air");
-  }
-  expect(step(true)?.op).not.toEqual({ kind: "dig", position: target });
-});
+    const step = (held: boolean) =>
+      room.provision(
+        {
+          ...view,
+          self: {
+            ...view.self,
+            inventory: [{ name: pick, slot: 12, durability: 1 }],
+            equipment: {
+              hand: held ? { name: pick, durability: 1 } : undefined,
+            },
+          },
+          perception: {
+            ...view.perception,
+            blocks: [
+              {
+                name,
+                position: { ...target, dimension: "overworld" },
+                distance: 2,
+              },
+            ],
+          },
+        } as unknown as PlayerBodyObservation,
+        () => false,
+      );
+    if (ok) {
+      expect(step(false)?.op).toMatchObject({ kind: "equip", item: pick });
+      expect(step(true)?.op).toEqual({ kind: "dig", position: target });
+      blocks.set(key(target), "air");
+    }
+    expect(step(true)?.op).not.toEqual({ kind: "dig", position: target });
+  },
+);
 
 it.each([
   [0, true],
