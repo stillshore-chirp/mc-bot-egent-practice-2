@@ -334,6 +334,9 @@ describe("defense decisions during ordinary fieldwork", () => {
     const mob = enemy("zombie", 5.3);
     expect(check(view([mob], 20, null, ["stone_sword"]))).toBe(true);
     expect(check(arm(view([mob])))).toBe(false);
+    expect(closingMelee(arm(view([mob])), [mob], true)).toBe(true);
+    expect(closingMelee(view([mob], 19, "shield"), [mob], true)).toBe(true);
+    expect(closingMelee(arm(view([])), [], true)).toBe(false);
     expect(check(view([mob], 20, "shield"))).toBe(false);
     expect(check(view([]))).toBe(false);
     expect(check(view([enemy("zombie", 9)]))).toBe(false);
@@ -1285,4 +1288,28 @@ it("continues out of a spreading spill but rejects a separate pool and a flooded
   expect(exit?.guard()).toBe(false);
   hot = [0, 1, 2, 3, 4, 5, 6];
   expect(exit?.guard()).toBe(false);
+});
+
+it("turns across a pursuit instead of retracing the last leg, retaining a sole exit", () => {
+  const enemyAt = enemy("zombie", 3);
+  const escape = (allowed: (p: { x: number; z: number }) => boolean) =>
+    escapeRoute(
+      view([enemyAt], 9),
+      floor,
+      [enemyAt.position],
+      allowed,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      false,
+      true,
+      { x: 0.5, z: -5.5 },
+    );
+  const across = escape(() => true);
+  if (across?.kind !== "move_to") throw Error();
+  expect(Math.abs(across.position.x - 0.5)).toBeGreaterThan(3);
+  const only = escape((p) => p.x === 0);
+  if (only?.kind !== "move_to") throw Error();
+  expect(only.position.z).toBeLessThan(0);
 });

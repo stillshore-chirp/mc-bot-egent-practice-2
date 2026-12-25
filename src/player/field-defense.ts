@@ -184,6 +184,7 @@ export function escapeRoute(
   preserveClearance?: (gap: number) => void,
   spawnPursuit = false,
   underFire = false,
+  previous?: { x: number; z: number },
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -338,7 +339,18 @@ export function escapeRoute(
             0.75 *
               Math.hypot(ux, uz) *
               Math.hypot(fatal.x - p.x, fatal.z - p.z);
-        const score = gap - risk - 0.08 * n.steps - (repeats ? 4 : 0);
+        // A pursuer can disappear behind a corner for one observation.
+        // Prefer a lateral escape to retracing the last leg, but retain
+        // the reverse route if it is the only one that increases distance.
+        const reversal =
+          previous &&
+          Math.hypot(ux, uz) > 0 &&
+          ux * (previous.x - p.x) + uz * (previous.z - p.z) >
+            0.75 *
+              Math.hypot(ux, uz) *
+              Math.hypot(previous.x - p.x, previous.z - p.z);
+        const score =
+          gap - risk - 0.08 * n.steps - (repeats ? 4 : 0) - (reversal ? 4 : 0);
         if (
           archer &&
           n.steps < 6 &&
@@ -401,6 +413,7 @@ export function escapeRoute(
         }
         if (
           home &&
+          !reversal &&
           // An arc around a pursuer can briefly increase the distance
           // home. A retreat that always widens both gaps cannot turn back.
           distance > Math.max(6, buffer - 3) &&
@@ -732,16 +745,17 @@ export function exposedToMelee(v: View) {
   );
 }
 
-export function closingMelee(v: View, mobs: readonly Mob[]) {
-  return (
-    exposedToMelee(v) &&
-    mobs.some(
-      (m) =>
-        meleeGroup.has(m.name) &&
-        m.distance <= 6 &&
-        Math.abs(m.position.y - v.self.position.y) <= 2,
-    )
+export function meleeInReach(v: View, mobs: readonly Mob[]) {
+  return mobs.some(
+    (m) =>
+      meleeGroup.has(m.name) &&
+      m.distance <= 6 &&
+      Math.abs(m.position.y - v.self.position.y) <= 2,
   );
+}
+
+export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
+  return (hit || exposedToMelee(v)) && meleeInReach(v, mobs);
 }
 
 // One decision per observation. No saved pursuit or test-only actions.
