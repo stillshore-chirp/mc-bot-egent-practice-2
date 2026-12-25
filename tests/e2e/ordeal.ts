@@ -4041,8 +4041,8 @@ async function kilnTrial(
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -66, y: 70, z: -18 };
   const sites = [
-    { item: "stone", position: { ...home, x: -67, z: -19 } },
-    { item: "stone", position: { ...home, x: -67, z: -20 } },
+    { item: "stone", position: { ...home, x: -64, z: -17 } },
+    { item: "stone", position: { ...home, x: -64, z: -16 } },
     { item: "glass", position: { ...home, x: -67 } },
     { item: "smooth_stone", position: { ...home, z: -16 } },
     { item: "stone_bricks", position: { ...home, x: -64 } },
@@ -4246,7 +4246,7 @@ async function kilnTrial(
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
     await r.command(
-      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -107 71 -18 air if block -107 72 -18 air if block -107 73 -18 air if block -107 74 -18 air if block -67 70 -19 stone if block -67 70 -20 stone if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
+      "execute if block -100 70 -13 air if block -100 69 -13 grass_block if block -102 71 -14 grass_block if block -58 70 -11 sand if block -58 69 -12 water if block -107 70 -18 air if block -107 71 -18 air if block -107 72 -18 air if block -107 73 -18 air if block -107 74 -18 air if block -64 70 -17 stone if block -64 70 -16 stone if block -67 70 -18 glass if block -66 70 -16 smooth_stone if block -64 70 -18 stone_bricks if block -65 70 -20 blast_furnace run scoreboard players set #kiln fixture 1",
     );
     const saved = state();
     // Block updates and the final slot update arrive independently.
