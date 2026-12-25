@@ -114,6 +114,36 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it.each([-1, 1])(
+    "arcs around a pursuit line rather than fleeing farther from the shelter (%i)",
+    (side) => {
+      const v = view([], 14);
+      const home = { x: 0.5, z: 0.5 };
+      Object.assign(v.self.position, { x: 0.5 + side * 23, z: 0.5 });
+      const line = [-4, 0, 4].map((z) => ({ x: 0.5 + side * 12, z: z + 0.5 }));
+      const op = escapeRoute(
+        v,
+        floor,
+        line,
+        allowed,
+        [],
+        home,
+        undefined,
+        undefined,
+        true,
+      );
+      if (op?.kind !== "move_to") throw Error();
+      expect(
+        Math.hypot(op.position.x - home.x, op.position.z - home.z),
+      ).toBeLessThan(25);
+      expect(Math.abs(op.position.z - home.z)).toBeGreaterThanOrEqual(5);
+      for (const enemy of line)
+        expect(
+          Math.hypot(op.position.x - enemy.x, op.position.z - enemy.z),
+        ).toBeGreaterThanOrEqual(10);
+    },
+  );
+
   it("retains a single usable corridor after dying on the same bearing", () => {
     const passage = (p: { x: number; z: number }) => p.z === 0 && p.x >= 0;
     const move = escapeRoute(
