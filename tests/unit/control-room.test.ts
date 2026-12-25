@@ -6199,6 +6199,7 @@ it.each([true, false])(
       () => true,
     );
     const look = plan(false);
+    expect(room.decisions[0]?.ores).toEqual({});
     expect(look?.op).toEqual({
       kind: "look",
       target: { x: 6.5, y: 70.5, z: 0.5 },
@@ -6215,6 +6216,57 @@ it.each([true, false])(
     else expect(next?.op).not.toEqual({ kind: "dig", position: p });
   },
 );
+
+it("counts the unexamined ore tail without probing it or recording positions", () => {
+  const { store, world, agent, blocks } = setup();
+  const tail = { ...target, x: 37 };
+  blocks.set(key(target), "coal_ore");
+  const stock = { stone_pickaxe: 1, bread: 4, torch: 16, iron_sword: 1 };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      block: (p) => {
+        expect(p).not.toEqual(tail);
+        return world.block(p);
+      },
+    },
+    agent,
+  );
+  const pick = { name: "stone_pickaxe", durability: 50, slot: 12 };
+  const step = room.provision(
+    {
+      ...view,
+      self: { ...view.self, inventory: [pick], equipment: { hand: pick } },
+      perception: {
+        ...view.perception,
+        blocks: [
+          {
+            name: "coal_ore",
+            position: { ...target, dimension: "overworld" },
+            distance: 2,
+          },
+          {
+            name: "coal_ore",
+            position: { ...tail, dimension: "overworld" },
+            distance: 37,
+          },
+          {
+            name: "iron_ore",
+            position: { ...tail, dimension: "other" },
+            distance: 37,
+          },
+        ],
+      },
+    } as unknown as PlayerBodyObservation,
+    () => false,
+  );
+  expect(step?.op).toEqual({ kind: "dig", position: target });
+  expect(room.decisions[0]?.ores).toEqual({
+    coal_ore: { seen: 2, selected: 1 },
+  });
+});
 
 it.each([
   ["coal_ore", "stone_pickaxe", true, 30],
@@ -6285,6 +6337,13 @@ it.each([
       blocks.set(key(target), "air");
     }
     expect(step(true)?.op).not.toEqual({ kind: "dig", position: target });
+    expect(room.decisions[0]?.ores).toEqual({
+      [name]: {
+        seen: 1,
+        ...(ok ? { changed: 1 } : repairDistance === 3 ? {} : { tool: 1 }),
+      },
+    });
+    if (repairDistance === 3) expect(room.decisions[0]?.orePass).toBe("repair");
   },
 );
 
