@@ -32,7 +32,7 @@ import { DecisionChecks } from "../../src/control/decision.js";
 import { step as missionStep } from "../../src/control/planning.js";
 import { Prospect, surfaceRoutes } from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
-import { timberTrial, edgeTrial } from "./timber-trial.js";
+import { timberTrial, edgeTrial, treePostsTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7816,6 +7816,7 @@ export async function verifyOrdeal(
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
+      "tree-posts": () => treePostsTrial(body, r, bot, checkpoint),
       "twin-doors": () => twinDoorsTrial(client, body, r, bot),
       "patrol-visit": () => visitTrial(client, body, r, bot),
       chase: () => chaseTrial(client, body, r, bot, owner, create),

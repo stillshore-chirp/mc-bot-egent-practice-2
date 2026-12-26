@@ -1,3 +1,4 @@
+import { naturalRoot } from "./timber.js";
 import { indoors } from "./indoor-doors.js";
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
@@ -24,6 +25,12 @@ export interface Worksite {
 
 export function observeWorksite(bot: Bot): Worksite {
   const origin = bot.entity.position.clone();
+  const treeBlock = ({ x, y, z }: Point) => {
+    const p = new Vec3(x, y, z);
+    return p.distanceTo(origin) <= 18
+      ? (bot.blockAt(p, false)?.name ?? null)
+      : null;
+  };
   return {
     sheltered: (p) => indoors(bot, p && new Vec3(p.x, p.y, p.z).floored()),
     rangedHazards() {
@@ -73,12 +80,7 @@ export function observeWorksite(bot: Bot): Worksite {
       const p = new Vec3(x, y, z);
       return p.distanceTo(origin) <= 8 ? (bot.blockAt(p)?.name ?? null) : null;
     },
-    treeBlock({ x, y, z }) {
-      const p = new Vec3(x, y, z);
-      return p.distanceTo(origin) <= 18
-        ? (bot.blockAt(p, false)?.name ?? null)
-        : null;
-    },
+    treeBlock,
     treeVisible({ x, y, z }) {
       const b = bot.blockAt(new Vec3(x, y, z), false);
       return !!b && bot.canSeeBlock(b);
@@ -111,23 +113,7 @@ export function observeWorksite(bot: Bot): Worksite {
         if (p.y > origin.y + 5 || p.y < origin.y - 2) continue;
         const b = bot.blockAt(p);
         if (!b || !bot.canSeeBlock(b)) continue;
-        if (kind === "log") {
-          // Don't harvest isolated logs in buildings. Require a leafy crown
-          // or the base of a trunk on natural soil.
-          const crown = [1, 2, 3, 4, 5, 6].some((d) =>
-            bot.blockAt(p.offset(0, d, 0))?.name.endsWith("_leaves"),
-          );
-          if (
-            !crown &&
-            !(
-              bot.blockAt(p.offset(0, 1, 0))?.name === b.name &&
-              ["dirt", "grass_block", "podzol"].includes(
-                bot.blockAt(p.offset(0, -1, 0))?.name ?? "",
-              )
-            )
-          )
-            continue;
-        }
+        if (kind === "log" && !naturalRoot(treeBlock, p, b.name)) continue;
         result.push({ name: b.name, position: { x: p.x, y: p.y, z: p.z } });
         if (result.length >= 16) break;
       }

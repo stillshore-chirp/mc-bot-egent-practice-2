@@ -1,5 +1,5 @@
 import { startTree, continueTree, afterTreeStep } from "../control/planning.js";
-import { naturalTrunk } from "../minecraft/timber.js";
+import { naturalRoot } from "../minecraft/timber.js";
 import { z } from "zod";
 import type {
   PlayerBodyObservation as View,
@@ -389,13 +389,16 @@ function harvest(
   if (w.activity === "timber") w.timberReturn = floor(self);
   if (kind === "log") {
     const block = treeReader(map);
-    let root = p;
-    while (block(offset(root, 0, -1, 0)) === target.name)
-      root = offset(root, 0, -1, 0);
-    if (naturalTrunk(block, root) === target.name) {
-      w.harvest = startTree({ block }, root, target.name, v.dimension);
-      return { kind: "dig", position: w.harvest.logs[0] ?? p };
+    const root = naturalRoot(block, p, target.name);
+    if (!root) {
+      // A visible log is not enough to establish that this is a tree.
+      delete w.timberReturn;
+      w.method = "search";
+      w.phase = "木を探す";
+      return walk(w, v);
     }
+    w.harvest = startTree({ block }, root, target.name, v.dimension);
+    return { kind: "dig", position: w.harvest.logs[0] ?? root };
   }
   return { kind: "dig", position: p };
 }

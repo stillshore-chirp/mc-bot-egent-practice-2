@@ -36,6 +36,18 @@ import {
   FakeBody,
   createRuntime,
 } from "./runtime-fixture.js";
+function treeAt(y: number, z: number, ...columns: number[]) {
+  return ({ x, y: level, z: at }: { x: number; y: number; z: number }) =>
+    at !== z || !columns.includes(x)
+      ? "air"
+      : level === y - 1
+        ? "dirt"
+        : level === y
+          ? "oak_log"
+          : level === y + 1
+            ? "oak_leaves"
+            : "air";
+}
 describe("persistent fieldwork", () => {
   const ground = () => ({ cell: () => null, targets: () => [] });
   it("continues work under a sustained threat when no defense can run, and honors stop", async () => {
@@ -325,7 +337,7 @@ describe("persistent fieldwork", () => {
     const { store } = freshStore();
     const body = Object.assign(new FakeBody(store), {
       worksite: () => ({
-        cell: () => null,
+        cell: treeAt(64, 1, 1, 2),
         targets: () =>
           [1, 2].map((x) => ({
             name: "oak_log",
@@ -371,6 +383,7 @@ describe("exploration across terrain", () => {
     });
     const tree = {
       ...unknown,
+      cell: treeAt(70, 0, 1),
       targets: () => [{ position: { x: 1, y: 70, z: 0 }, name: "oak_log" }],
     };
     nextWork(stored, empty, tree);
@@ -427,9 +440,27 @@ describe("exploration across terrain", () => {
       expect(saved.harvest).toBeUndefined();
     },
   );
+  it.each(["camp", "timber"] as const)(
+    "does not dig an unverified column during %s",
+    (activity) => {
+      const v = at(0.5);
+      const bare = { ...v, self: { ...v.self, inventory: [] } };
+      const work = startWork(activity, bare, true);
+      const post = {
+        cell: ({ y }: { y: number }) =>
+          y === 69 ? "dirt" : y === 70 || y === 71 ? "oak_log" : "air",
+        targets: () => [{ position: { x: 2, y: 70, z: 0 }, name: "oak_log" }],
+      };
+      expect(nextWork(work, bare, post)?.kind).toBe("move_to");
+      expect(work.method).toBe("search");
+      expect(work.harvest).toBeUndefined();
+      expect(work.timberReturn).toBeUndefined();
+    },
+  );
   it("returns to interrupted timber work once without digging a stale block", () => {
     const tree = {
       ...unknown,
+      cell: treeAt(70, 0, 6),
       targets: () => [{ position: { x: 6, y: 70, z: 0 }, name: "oak_log" }],
     };
     const w = startWork("timber", at(0.5), true);
