@@ -1051,7 +1051,7 @@ function pendingByRequest(fragment, groups, current, origins) {
       "p",
       "依頼・会話 " +
         requests.size +
-        "件　／　再開待ちの作業 " +
+        "件\u3000／\u3000再開待ちの作業 " +
         groups.work.length +
         "件",
       "waitGroup",
@@ -1068,12 +1068,12 @@ function pendingByRequest(fragment, groups, current, origins) {
     };
     const summary = elt("summary");
     const title = jobId
-      ? "作業 #" + jobId + "　" + (job?.title || "作業記録なし")
+      ? "作業 #" + jobId + "\u3000" + (job?.title || "作業記録なし")
       : root?.from === "owner"
-        ? "相談　" + root.text
+        ? "相談\u3000" + root.text
         : root
-          ? "会話 #" + root.id + "　" + root.text
-          : "元の会話なし　#" + (items[0].thread || items[0].id);
+          ? "会話 #" + root.id + "\u3000" + root.text
+          : "元の会話なし\u3000#" + (items[0].thread || items[0].id);
     const heading = elt("strong", title);
     heading.title = title;
     const counts = new Map();
@@ -1100,7 +1100,7 @@ function pendingByRequest(fragment, groups, current, origins) {
         );
         if (prompt && (jobId || prompt.id !== origin.id)) {
           row.insertBefore(
-            elt("p", "相談　" + prompt.text, "promptContext"),
+            elt("p", "相談\u3000" + prompt.text, "promptContext"),
             row.querySelector(".bubble"),
           );
         }
@@ -1215,7 +1215,7 @@ function messages() {
             speaker(target) +
             " #" +
             target.id +
-            " に返信　" +
+            " に返信\u3000" +
             target.text
         : "返信先の記録なし #" + thread,
     );
@@ -1510,7 +1510,8 @@ function answerJob(row,j,m){
   }
   const material=/^([a-z_]+) が不足。/.exec(j.phase)?.[1];
   const supply=/手渡すか供給元|供給元に登録|保管庫・採取範囲/.test(j.phase);
-  const caption=elt("strong","確認 #"+m.id);
+  const caption=elt("strong",(m.approval?"承認が必要":"再開の条件")+" ・ 確認 #"+m.id);
+  section.append(elt("b","#"+j.id+" "+j.title),caption,elt("p",displayPhase(j)));
   const help=elt("p",material && j.phase.includes("保管庫・採取範囲")?
     (material==="iron_ore"?"この工程は鉄鉱石ブロックが対象です。鉄の原石は数に入りません。":"")+
     "供給保管庫か採取範囲を設定し、再確認してください。":m.approval?"承認すると、この変更を許可して作業を再開します。":supply?
@@ -1552,12 +1553,12 @@ function answerJob(row,j,m){
   });
   const info=elt("small",m.recheckedAt?time(m.recheckedAt)+" 再確認済み。材料不足が続いています。":"返信は相談のみ。再開には上の操作が必要です。");
   info.setAttribute("role","status");
-  section.append(caption,help,actions,info);
+  section.append(help,actions,info);
 }
 let movingJob, drawnQueue;
-function planMap(queue,jobs,statuses){
+function planMap(queue,jobs,statuses,questions){
   if(!jobs.length)return;
-  queue.append(elt("strong","実行の優先順"),elt("small"," つまみをドラッグ、または矢印で移動"));
+  queue.append(elt("strong","作業一覧 ・ "+jobs.length+"件"),elt("small","優先順を矢印かドラッグで変更","orderHelp"));
   const list=elt("ol",undefined,"planMap");
   function moveJob(id,other,focusId){
     return send({op:"arrange",action:"before",id,other}).then(ok=>{
@@ -1565,7 +1566,9 @@ function planMap(queue,jobs,statuses){
     });
   }
   for(const [idx,j] of jobs.entries()){
-    const node=elt("li",undefined,"planNode");
+    const task=elt("li",undefined,"missionTask");
+    task.id="job"+j.id;
+    const node=elt("div",undefined,"planNode");
     node.dataset.status=j.status;
     const handle=elt("span","⠿","grip");
     handle.draggable=true;
@@ -1576,7 +1579,7 @@ function planMap(queue,jobs,statuses){
       e.dataTransfer.effectAllowed="move";
       e.stopPropagation();
     };
-    handle.ondragend=()=>{movingJob=null;for(const n of list.children)n.classList.remove("over");if(drawnQueue!==queueSignature())refreshState()};
+    handle.ondragend=()=>{movingJob=null;for(const n of list.querySelectorAll(".over"))n.classList.remove("over");if(drawnQueue!==queueSignature())refreshState()};
     node.ondragover=e=>{
       if(!movingJob||movingJob===j.id)return;
       e.preventDefault();e.stopPropagation();node.classList.add("over");
@@ -1588,15 +1591,26 @@ function planMap(queue,jobs,statuses){
       if(j.id!==movingJob)void moveJob(movingJob,j.id,movingJob);
       handle.ondragend();
     };
+    const waiting=j.status==="waiting";
+    const question=questions.get(j.id);
     const jump=button("",()=>{
-      const target=byId("answer"+j.id)||byId("job"+j.id);
-      target?.focus({preventScroll:true});
-      target?.scrollIntoView({block:"center"});
+      const answer=byId("answer"+j.id);
+      const edit=byId("editJob"+j.id);
+      if(answer){
+        answer.hidden=!answer.hidden;
+        jump.setAttribute("aria-expanded", String(!answer.hidden));
+        if(answer.hidden)return;
+      }else edit.open=true;
+      const target=answer||edit.querySelector("summary");
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:"nearest"});
     });
     jump.id="jump"+j.id;
     jump.className="jump";
-    const stillMissing=j.status==="waiting"&&pendingQuestions().get(j.id)?.recheckedAt;
-    jump.append(elt("b",(stillMissing?"材料待ち":statuses[j.status])+"  #"+j.id+"  "+j.title));
+    jump.setAttribute("aria-controls",(waiting?"answer":"editJob")+j.id);
+    jump.append(elt("b","#"+j.id+"\u3000"+j.title));
+    const status=question?.recheckedAt?"材料待ち":statuses[j.status];
+    jump.append(elt("span",status+" ・ 優先度 "+j.priority,"taskState"));
     const edges=elt("span",undefined,"edges");
     if(j.parent)edges.append(elt("span","└ 工程 → #"+j.parent+" に復帰","edge"));
     if(j.schedule.when==="after"){
@@ -1607,14 +1621,16 @@ function planMap(queue,jobs,statuses){
     if(edges.childElementCount)jump.append(edges);
     const children=jobs.filter(x=>x.parent===j.id&&!x.cycles);
     const reason=children.length?"工程 "+children.map(x=>"#"+x.id).join("・")+" の終了待ち":displayPhase(j);
-    jump.append(elt("small",reason+(j.schedule.when!=="now"?" ／ "+scheduleText(j.schedule):"")));
-    if(j.status==="waiting")jump.append(elt("span",stillMissing?"再確認済み ・ 条件を見る ↓":"回答欄へ ↓","answerLink"));
+    if(!waiting || children.length || question?.recheckedAt)jump.append(elt("small",reason+(j.schedule.when!=="now"?" ／ "+scheduleText(j.schedule):"")));
+    if(waiting){
+      jump.append(elt("span",question?.approval?"変更の承認を確認":question?.recheckedAt?"不足の詳細を確認":"再開の条件を確認","answerLink"));
+    }
     const up=button("↑",()=>moveJob(j.id,jobs[idx-1].id,j.id));
     const down=button("↓",()=>moveJob(jobs[idx+1].id,j.id,j.id));
     up.disabled=!idx;down.disabled=idx+1===jobs.length;
     up.setAttribute("aria-label","#"+j.id+" を上へ");
     down.setAttribute("aria-label","#"+j.id+" を下へ");
-    node.append(handle,jump,up,down);list.append(node);
+    node.append(handle,jump,up,down);task.append(node);list.append(task);
   }
   queue.append(list);
 }
@@ -1697,13 +1713,14 @@ function refreshState() {
   const questions=pendingQuestions();
   if(!movingJob&&signature!==drawnQueue){
   const open=new Set([...queue.querySelectorAll("details[open]")].map(d=>d.id));
+  const shown=new Set([...queue.querySelectorAll(".answerJob:not([hidden])")].map(el=>el.id));
   const activeId=document.activeElement?.closest("#queue [id]")?.id;
   const savedInputs=new Map([...queue.querySelectorAll("details[open] input,details[open] select")].map(el=>[el.id,el.value]));
   clear("queue");
   const statuses = {
     queued: "待機",
     working: "実行中",
-    waiting: "要回答",
+    waiting: "中断中",
     paused: "保留",
     done: "完了",
     cancelled: "取消",
@@ -1718,7 +1735,7 @@ function refreshState() {
     );
   const activeJobs=state.jobs.filter(j=>!["done","cancelled"].includes(j.status)).sort((a,b)=>
     Number(b.urgent)-Number(a.urgent)||b.priority-a.priority||(a.rank??Infinity)-(b.rank??Infinity)||(a.deadline??Infinity)-(b.deadline??Infinity)||a.id-b.id);
-  planMap(queue,activeJobs,statuses);
+  planMap(queue,activeJobs,statuses,questions);
   if(state.changes?.length){
     const changes=elt("details",undefined,"planHistory");
     changes.id="planChanges";
@@ -1728,6 +1745,8 @@ function refreshState() {
   }
   for (const j of [...activeJobs,...state.jobs.filter(j=>["done","cancelled"].includes(j.status))]) {
     const row = elt("div", undefined, "record");
+    const task=byId("job"+j.id);
+    if(!task){
     row.id="job"+j.id;row.tabIndex=-1;
     row.append(
       elt("strong", (questions.get(j.id)?.recheckedAt?"材料待ち":statuses[j.status]) + " #" + j.id),
@@ -1742,7 +1761,17 @@ function refreshState() {
         "muted",
       ),
     );
-    if(j.status==="waiting")answerJob(row,j,questions.get(j.id));
+    }else{
+      task.append(row);
+      row.classList.add("taskBody");
+      if(j.status==="waiting"){
+        answerJob(row,j,questions.get(j.id));
+        const answer=byId("answer"+j.id);
+        answer.hidden=!shown.has(answer.id);
+        byId("jump"+j.id).setAttribute("aria-expanded",String(!answer.hidden));
+      }
+      if(j.cycles || j.intent.kind==="build")row.append(elt("small",(j.cycles?j.cycles+" 回 ":"")+(j.intent.kind==="build"?"一致 "+j.matched:"")));
+    }
     if(j.field)row.append(elt("p",actionText(j.intent)+" ／ 播種 "+j.field.sown.length+" ・ 収穫 "+j.field.harvested.length,"edge"));
     if (j.goal) row.append(elt("p", j.goal));
     if (j.deadline) row.append(elt("p", "期限 " + time(j.deadline), "warn"));
@@ -1757,7 +1786,9 @@ function refreshState() {
     );
     spec.id="jobSpec"+j.id;
     if(j.reason)spec.append(elt("p",j.reason));
-    row.append(spec);
+    const tools=elt("div",undefined,"jobTools");
+    row.append(tools);
+    tools.append(spec);
     if (!["done", "cancelled"].includes(j.status)) {
       const priority = elt("input"),
         end = elt("input"),
@@ -1778,18 +1809,21 @@ function refreshState() {
       a.append(priority);
       b.append(end);
       edit.id="editJob"+j.id;
-      edit.append(elt("summary", "優先度・期限・工程を変更"), a, b);
-      row.append(edit);
+      edit.append(elt("summary","作業を操作"),elt("p","優先度・期限を変更"),a,b);
+      tools.prepend(edit);
+      const controls=elt("div",undefined,"taskControls");
+      edit.insertBefore(controls,edit.children[1]);
       const act = (name, action) =>
-        (action === "edit" ? edit : row).append(
-          button(name, () =>
-            send({
+        (action === "edit" ? edit : controls).append(
+          button(name, () => {
+            if(action==="cancel"&&!confirm("作業 #"+j.id+"「"+j.title+"」を取り消しますか？"))return;
+            return send({
               op: "job",
               id: j.id,
               action,
               priority: Number(priority.value),
               deadline: end.value ? Date.parse(end.value) : null,
-            }),
+            });},
           ),
         );
       if (j.status !== "waiting") {
@@ -1801,7 +1835,7 @@ function refreshState() {
       planEditor(edit,j,activeJobs);
       act(j.status==="waiting"?"作業を取り消す":"取消", "cancel");
     }
-    queue.append(row);
+    if(!task)queue.append(row);
   }
   for(const el of queue.querySelectorAll("details"))el.open=open.has(el.id);
   queue.querySelectorAll("details").forEach(el=>el.querySelectorAll("input,select").forEach((input,n)=>{

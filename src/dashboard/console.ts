@@ -182,11 +182,31 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #queue .answerLink{display:inline-block;color:#ffcb92;text-decoration:underline;text-underline-offset:3px;margin-top:4px}
 #queue .answerJob{margin:7px 0;padding:8px 10px;background:#342940;border-left:3px solid #ffbc7b;font-size:13px;scroll-margin:8px}
 #queue .answerJob:focus{outline:2px solid #ffcb92;outline-offset:1px}
-#queue .answerJob strong{color:#ffcb92}
+#queue .answerJob strong{display:block;color:#ffcb92;font-size:12px}
 #queue .answerActions{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 5px}
 #console #queue .answerActions button{margin:0;min-height:34px;padding:4px 9px;font-size:13px}
 #console #queue .answerActions button:first-child{background:#ffd09c;color:#291b30;border-color:#ffe7c9;text-shadow:none;font-weight:700}
 #console #queue .answerActions button:first-child:hover{background:#ffe3bf}
+#queue .orderHelp{display:block;color:var(--muted);margin-top:4px}
+#queue .missionTask{background:var(--surface-raised);border:1px solid var(--line);border-radius:9px;padding:7px 8px;margin-bottom:10px}
+#queue .missionTask .planNode{border:0;padding:0;margin:0;gap:3px}
+#queue .missionTask .planNode:before{content:none}
+#queue .missionTask .jump b{color:var(--ink);font-size:14px}
+#queue .missionTask .jump small{font-size:12px;color:var(--muted)}
+#queue .taskState{display:block;font-size:12px;color:var(--nodeColor,var(--accent));margin:4px 0}
+#queue .jump[aria-expanded] .answerLink:after{content:" ▾"}
+#queue .jump[aria-expanded=true] .answerLink:after{content:" ▴"}
+#console #queue .taskBody{border:none;padding:0}
+#queue .jobTools{display:flex;gap:4px 12px;flex-wrap:wrap;margin:4px 0 0 22px}
+#queue .jobTools details{max-width:100%;margin:0}
+#queue .jobTools details[open]{flex-basis:100%}
+#queue .jobTools summary{cursor:pointer;color:var(--accent);padding:4px 0;font-size:13px}
+#queue .taskControls{display:flex;gap:4px;flex-wrap:wrap}
+#queue .taskControls button:last-child{color:var(--danger)}
+#queue .missionTask .answerJob{margin:6px 0;border-radius:5px}
+#queue .missionTask .answerJob small{display:block;color:var(--muted);line-height:1.5}
+#queue .missionTask :is(button,summary):focus-visible{outline:2px solid var(--warning);outline-offset:1px}
+@media(pointer:coarse){#console #queue .missionTask :is(button,summary){min-height:44px;min-width:44px}}
 #queue .planHistory{border-bottom:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
 #queue .planHistory p{margin:6px 0 10px;line-height:1.6}
 #queue .edges{display:block;margin:0;padding:0 0 0 11px;border-left:2px solid #786598}

@@ -77,6 +77,18 @@ try {
         schedule: { when: "now" },
       },
     ];
+    if (tag.startsWith("mission")) {
+      const job = jobs[0];
+      assert.ok(job);
+      jobs.push({
+        ...job,
+        id: 13,
+        title: "畑の柵を作る",
+        status: "queued",
+        phase: "建築場所の確認待ち",
+        priority: 60,
+      });
+    }
     const state = {
       messages,
       jobs,
@@ -164,6 +176,59 @@ try {
       }
     });
     await page.goto("http://localhost/");
+    if (tag.startsWith("mission")) {
+      await page.getByRole("button", { name: "指令", exact: true }).click();
+      await page.locator("#jump12").waitFor();
+      const mission = page.locator("#mission");
+      await mission.screenshot({
+        path: "/tmp/chat-" + tag + "-" + String(width) + ".png",
+      });
+      console.log(
+        "check mission",
+        width,
+        await mission.evaluate((e) => [e.clientWidth, e.scrollWidth]),
+      );
+      if (tag !== "missionbefore") {
+        assert.equal(await mission.locator("#job12").count(), 1);
+        assert.equal(await mission.locator(".planNode").count(), 2);
+        assert.equal(await mission.locator("#answer12").isVisible(), false);
+        await page.locator("#jump12").press("Enter");
+        assert.ok(
+          await page
+            .locator("#answer12")
+            .evaluate((e) => e === document.activeElement),
+        );
+        await mission.screenshot({
+          path: "/tmp/chat-" + tag + "-" + String(width) + "-answer.png",
+        });
+        await page.locator("#answer12").getByText("返信する").click();
+        assert.match(await page.innerText("#replyTo"), /作業 #12/);
+        assert.deepEqual(commands, []);
+        await page.click("#closeChat");
+        await page
+          .getByRole("button", { name: "#12 を上へ", exact: true })
+          .press("Enter");
+        await page.waitForFunction(() =>
+          document.querySelector("#hint")?.textContent.includes("受け付け"),
+        );
+        assert.deepEqual(commands.at(-1), {
+          op: "arrange",
+          action: "before",
+          id: 12,
+          other: 13,
+        });
+        await page.locator("#editJob13 summary").click();
+        assert.ok(
+          await page
+            .locator("#editJob13")
+            .getByText("保留", { exact: true })
+            .isVisible(),
+        );
+        assert.deepEqual(errors, []);
+      }
+      await page.close();
+      continue;
+    }
     await page.click("#chatToggle");
     await page.waitForFunction(
       () => document.querySelector("#inbox")?.childElementCount,

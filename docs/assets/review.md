@@ -513,3 +513,13 @@ ea1a252 と同条件の合成例で会話と確認待ちを切り替えた。作
 968c040 で区分別に並ぶ確認を、作業番号と返信元でグループ化。合成12件を6作業に分け、各組に作業確認と追加質問を表示した。4画面幅で類似する名称の別作業に回答が混ざらず、折り畳みを維持することを確認。
 
 確認した台帳 `d1594522e3d7172729426b71841ccfd98451f983f62eed8f0a575f9f7a2ee209`
+
+## 2026-12-26　#805、#810
+
+合成会話を d0376ec と変更版に、同一の作業を ebebd1f と変更版に渡し、Chrome のヘッドレス画面を比較した。1366×900、820×650、375×740、320×568、表示倍率1。操作は隔離したページ内で実施。利用者の会話、実ワールド、外部画像、音源、個人設定は使用していない。公開する7枚はチャットとミッションの領域だけ。目視で対象、表示した文字、背景、配色を照合した。
+
+- チャットの[旧表示](../observation-examples/chat-before.png)と[変更後](../observation-examples/chat-after.png)。[返信元と推論強度](../observation-examples/chat-reply.png)、[12件の確認](../observation-examples/chat-grouped.png)で同名に近い2作業の返信先を識別した。横幅320でも返信欄の右端と操作を確認。
+- ミッションの[旧表示](../observation-examples/task-list-before.png)と[作業一覧](../observation-examples/task-list-after.png)。[条件の展開](../observation-examples/task-list-answer.png)で作業名と確認元を維持する。重複した一覧と詳細を統合し、作業の編集と回答を分けた。キーボードによる移動とチャットの返信先を照合した。
+- 再現は node --import tsx tests/e2e/chat-panel.ts と末尾に missionfinal を付けた実行。変更前の比較は同じ試験を比較元に置き before と missionbefore を指定する。3D描画・カメラに変更なし。GPU・メモリや実機でのタッチ操作は未計測。
+
+確認した台帳 `cc668002a1949f83ff5fa532d9987618baa00f0b960ea0ce924b49cf7bf98d37`
