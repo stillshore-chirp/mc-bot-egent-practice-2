@@ -2,7 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Bot } from "mineflayer";
 import type { Block } from "prismarine-block";
 import type { Vec3 } from "vec3";
-import { isHandOperableDoor } from "./navigation-movements.js";
+import pathfinder from "mineflayer-pathfinder";
+import { isHandOperableDoor, isWoodenDoor } from "./navigation-movements.js";
 import {
   entityEyeHeight,
   type BodyBlockCoordinates,
@@ -52,9 +53,9 @@ export function indoors(bot: Bot, p = bot.entity.position.floored()) {
   return walls >= 3;
 }
 
-function parts(bot: Bot, block: Block) {
+function parts(bot: Bot, block: Block, open = true) {
   const state = block.getProperties();
-  if (state.open !== true || state.powered !== false) return;
+  if (state.open !== open || state.powered !== false) return;
   const p = block.position;
   // Using an axe or honeycomb on copper can change the surface instead.
   if (
@@ -71,7 +72,7 @@ function parts(bot: Bot, block: Block) {
       other.half !== "upper" ||
       other.facing !== state.facing ||
       other.hinge !== state.hinge ||
-      other.open !== true ||
+      other.open !== open ||
       other.powered !== false
     )
       return;
@@ -213,6 +214,44 @@ function indoorApproach(
       queue.push({ p: q, route: [...route, q], bed: nextBed });
     }
   }
+}
+
+// Pathfinder only interacts with a door when entering its cell. If it
+// closes around us, a new route starts inside the collision plane's cell.
+function blockedExit(
+  bot: Bot,
+  goal: Parameters<Bot["pathfinder"]["goto"]>[0],
+  permit: Permit,
+) {
+  if (
+    !bot.entity.onGround ||
+    bot.currentWindow ||
+    !(
+      goal instanceof pathfinder.goals.GoalNear ||
+      goal instanceof pathfinder.goals.GoalBlock
+    )
+  )
+    return;
+  const p = bot.entity.position.floored();
+  const lower = bot.blockAt(p, false);
+  if (!lower || !isWoodenDoor(lower.name)) return;
+  const dx = goal.x - p.x,
+    dz = goal.z - p.z;
+  if (
+    goal instanceof pathfinder.goals.GoalNear &&
+    dx * dx + dz * dz + (goal.y - p.y) ** 2 <= goal.rangeSq
+  )
+    return;
+  const { facing } = lower.getProperties();
+  if (!(
+    (facing === "east" && dx < 0) ||
+    (facing === "west" && dx > 0) ||
+    (facing === "north" && dz > 0) ||
+    (facing === "south" && dz < 0)
+  ))
+    return;
+  const halves = parts(bot, lower, false);
+  if (halves?.every((b) => permit(b.position))) return halves;
 }
 
 export class IndoorDoors {
@@ -360,12 +399,50 @@ export class IndoorDoors {
       current() &&
       bot.game.dimension === dimension &&
       bot.health > 0;
+    signal.throwIfAborted();
+    const initial = stillCurrent() && blockedExit(bot, goal, permit);
+    let opened: Block | undefined;
+    if (initial && initial[0]) {
+      const door = initial[0];
+      await activate(door, () => {
+        if (!stillCurrent()) return false;
+        const live = blockedExit(bot, goal, permit);
+        return (
+          !!live &&
+          initial.every((b, i) => {
+            const half = live[i];
+            return (
+              half?.stateId === b.stateId && b.position.equals(half.position)
+            );
+          })
+        );
+      });
+      // Wait for both server updates, including on a slow tick.
+      // A second click here could close the door again.
+      const deadline = Date.now() + 1500;
+      for (;;) {
+        if (!stillCurrent()) throw Error("route superseded");
+        const live = bot.blockAt(door.position, false);
+        if (
+          live?.name !== door.name ||
+          !initial.every((b) => permit(b.position))
+        )
+          throw Error("door changed");
+        if (parts(bot, live)) {
+          opened = live;
+          break;
+        }
+        if (Date.now() >= deadline) throw Error("door did not open");
+        await delay(50, undefined, { signal });
+      }
+    }
     const seen = new Set<string>();
     for (;;) {
       signal.throwIfAborted();
       if (!current()) throw Error("route superseded");
-      let crossed: Block | undefined;
-      let leftRoom = false;
+      let crossed = opened;
+      opened = undefined;
+      let leftRoom = !!crossed && indoors(bot);
       const transit = { pause: false };
       let previous = bot.entity.position.floored();
       const track = () => {

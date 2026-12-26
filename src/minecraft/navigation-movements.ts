@@ -33,6 +33,10 @@ const supportedNativeWoodDoorLeaves = new Set([
   "0,0,0.8125,1,1,1",
 ]);
 
+export function isWoodenDoor(name: string) {
+  return woodenDoorNames.has(name);
+}
+
 export function isHandOperableDoor(name: unknown): boolean {
   return (
     typeof name === "string" && name.endsWith("_door") && name !== "iron_door"
