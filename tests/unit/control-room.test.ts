@@ -8103,3 +8103,64 @@ it.each([0, 8])(
     }
   },
 );
+
+it("keeps the requested material instead of crafting it back into its own input", async () => {
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  for (const [item, block, held, count] of [
+    ["iron_ingot", "iron_block", 26, 30],
+    ["diamond", "diamond_block", 9, 10],
+    ["gold_ingot", "gold_block", 12, 14],
+  ] as const) {
+    const { world, blocks, add, state, room, run } = setup();
+    blocks.set(key(target), "crafting_table");
+    const ctx = world.context();
+    const stock: Record<string, number> = { [item]: held };
+    Object.assign(world, {
+      recipe: survey.recipe.bind(survey),
+      context: () => ({ ...ctx, stock }),
+    });
+    await add({ kind: "supply", item, count });
+    const job = room.ready();
+    if (!job) throw Error();
+    const decide = () =>
+      missionStep(state(), job, view, world, world.context());
+    expect(decide().ask).toBe(materialQuestion(item));
+    stock[block] = 1;
+    expect(decide().op).toMatchObject({ kind: "craft", item });
+    stock[block] = 0;
+    await add({ kind: "supply", item: "dirt", count: 1 });
+    await run();
+    expect(state().jobs.find((j) => j.id === job.id)?.status).toBe("waiting");
+    expect(room.ready()?.intent).toMatchObject({ item: "dirt" });
+  }
+});
+
+it("breaks a longer recipe cycle but still allows an explicit compression job", async () => {
+  const { world, add, room, state } = setup();
+  const ctx = world.context();
+  const stock: Record<string, number> = { a: 9 };
+  Object.assign(world, {
+    context: () => ({ ...ctx, stock }),
+    recipe: (name: string) => {
+      const part = ({ a: "b", b: "c", c: "a" } as Record<string, string>)[name];
+      if (!part) return;
+      return {
+        input: { [part]: 1 },
+        count: 1,
+        missing: stock[part] ? 0 : 1,
+        table: false,
+      };
+    },
+  });
+  await add({ kind: "supply", item: "a", count: 10 });
+  const job = room.ready();
+  if (!job) throw Error();
+  expect(missionStep(state(), job, view, world, world.context()).ask).toBe(
+    materialQuestion("a"),
+  );
+  job.intent = { kind: "supply", item: "c", count: 1 };
+  expect(
+    missionStep(state(), job, view, world, world.context()).op,
+  ).toMatchObject({ kind: "craft", item: "c" });
+});

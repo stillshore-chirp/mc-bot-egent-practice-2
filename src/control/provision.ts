@@ -121,6 +121,7 @@ import {
   type Harvest,
   allocate,
   furnaceInputs,
+  consumedGoal,
   allowed,
   approach,
   offLimits,
@@ -3933,7 +3934,7 @@ export class Provisioner {
         return drop(fallenLogs, true) ?? tree();
       }
       const recipe = w.recipe(name, choices);
-      if (!recipe) return;
+      if (!recipe || consumedGoal(recipe.input, path)) return;
       const craft: Step = {
         phase: "必需品を加工・" + name,
         op: { kind: "craft", item: name, count: recipe.count },
