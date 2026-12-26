@@ -1993,6 +1993,7 @@ export class Provisioner {
         free,
         stores,
         (p) => restricted(p) || protectedWall(s, c.dimension, p),
+        (p) => restricted(p) || reservedSite(s, c.dimension, p),
         eligible,
         drop,
         commit,

@@ -114,6 +114,7 @@ export class DiamondSearch {
     free: Stock,
     stores: Stores,
     blocked: (p: Point) => boolean,
+    noWalk: (p: Point) => boolean,
     eligible: (step: Work | undefined) => boolean,
     drop: (items: string[]) => Step | undefined,
     commit: boolean,
@@ -472,12 +473,22 @@ export class DiamondSearch {
       const foot = shift(floor, x, 0, z),
         head = above(foot),
         tread = below(foot);
-      if ([head, foot, tread].some(blocked)) continue;
+      // The margin around a repair prevents excavation. An intact level
+      // passage needs no digging or placement. Still respect reserved sites.
+      const protectedColumn = [head, foot, tread].some(blocked);
+      if (
+        protectedColumn &&
+        (!open(head) ||
+          !open(foot) ||
+          !galleryFloor(w.block(tread) ?? "") ||
+          [head, foot, tread].some(noWalk))
+      )
+        continue;
       const fresh = opening && key(opening) === key(foot);
       const face = !open(head) ? head : !open(foot) ? foot : undefined;
       // If a step would flood the tunnel, keep the level approach
       // available and try the next column.
-      const down = fresh && !face && canLower(tread);
+      const down = fresh && !face && !protectedColumn && canLower(tread);
       const p = face ?? (down && !open(tread) ? tread : undefined);
       let next: Step | undefined;
       if (p) {
@@ -578,15 +589,28 @@ export class DiamondSearch {
     }
     const towardWall = approachWall();
     if (towardWall) return towardWall;
-    // A cut on the workshop level is not a descent route. If there is no
-    // local wall to work, prefer a walked lower gallery to exploring every
-    // tile of the workshop. Never renew a spent or active return attempt.
-    const gallery =
-      (!work ||
-        (!work.route &&
-          work.remaining === undefined &&
-          floor.y - work.stance.y < 4)) &&
-      knownGallery(s, c);
+    // After a failed deep return the far end of the gallery may already
+    // have failed as a waypoint. Try the separately walked entrance once.
+    // Remembering it as the new stance makes the strict height test false
+    // after a failed leg, even if the planner is restarted.
+    const end = knownGallery(s, c);
+    const passage = s.experience?.passage;
+    let gallery: Point | undefined;
+    if (
+      !work ||
+      (!work.route &&
+        work.remaining === undefined &&
+        floor.y - work.stance.y < 4)
+    ) {
+      gallery = end;
+    } else if (
+      work.route === "spent" &&
+      end &&
+      passage?.walkedTo &&
+      end.y > work.stance.y
+    ) {
+      gallery = passage.origin;
+    }
     if (gallery && floor.y - gallery.y >= 4) {
       const back = returnTo(gallery, "歩いた坑道から採掘を再開");
       if (back) {
