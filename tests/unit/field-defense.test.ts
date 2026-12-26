@@ -87,6 +87,49 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it("breaks sideways when the creeper is between the retreat and home", () => {
+    const mob = enemy("creeper", 8);
+    const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {
+      x: 0.5,
+      z: 27.5,
+    });
+    if (op?.kind !== "move_to") throw Error();
+    expect(Math.abs(op.position.x - 0.5)).toBeGreaterThanOrEqual(5);
+    expect(
+      Math.hypot(op.position.x - 0.5, op.position.z - 8.5),
+    ).toBeGreaterThanOrEqual(10);
+  });
+  it.each([-1, 1])(
+    "gives a pursuing creeper room to move during the next turn home (%i)",
+    (side) => {
+      const threat = enemy("creeper", 8);
+      const home = { x: side * 20 + 0.5, z: 0.5 };
+      const step = (
+        mob: Mob,
+        permit: (p: { x: number; y: number; z: number }) => boolean = allowed,
+      ) => {
+        const op = escapeRoute(
+          view([mob]),
+          floor,
+          [mob.position],
+          permit,
+          [],
+          home,
+        );
+        if (op?.kind !== "move_to") throw Error("No exit");
+        expect((op.position.x - 0.5) * side).toBeGreaterThan(0);
+        return Math.hypot(
+          op.position.x - mob.position.x,
+          op.position.z - mob.position.z,
+        );
+      };
+      expect(step(threat)).toBeGreaterThanOrEqual(13);
+      expect(step(enemy("zombie", 8))).toBeLessThan(13);
+      expect(step(threat, (p) => p.z === 0 && p.x * side >= 0)).toBeLessThan(
+        13,
+      );
+    },
+  );
   it.each([-1, 1])(
     "keeps a wounded runner out of the spawn enclosure during pursuit (%i)",
     (side) => {

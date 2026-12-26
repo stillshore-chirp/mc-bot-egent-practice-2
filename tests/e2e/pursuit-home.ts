@@ -48,8 +48,9 @@ export async function pursuitHome(
   runtime: CompanionRuntime,
   e: PursuitEvidence,
   record: () => Promise<void>,
-  supply = false,
+  supply: boolean | "armored" = false,
 ) {
+  const armored = supply === "armored";
   const home = { x: -32, y: 70, z: 0 };
   await r.command("forceload add -48 -32 44 32");
   await delay(600);
@@ -90,7 +91,7 @@ export async function pursuitHome(
   );
   await record();
   if (supply) {
-    // A dropped resource, no weapon, a screened hostile beside the route
+    // A dropped resource, a screened hostile beside the route
     // and an active pursuer initially outside the collision horizon.
     await r.command("fill -8 70 2 3 73 2 stone");
     await expectRconSuccess(
@@ -104,10 +105,25 @@ export async function pursuitHome(
     await delay(600);
     if ((await readInventoryCount(r, bot, "dirt", "#dirt", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    await expectRconSuccess(
-      r,
-      'summon husk -19.5 70 0.5 {PersistenceRequired:1b,IsBaby:0b,Tags:["pursuing"]}',
-    );
+    if (armored) {
+      await r.command(
+        "item replace entity " + bot + " armor.chest with iron_chestplate",
+      );
+      await r.command(
+        "item replace entity " + bot + " armor.legs with iron_leggings",
+      );
+      await r.command("give " + bot + " iron_sword");
+      // Another visible contact on the approach must not consume the
+      // one-shot interrupt intended for the approaching creeper.
+      await expectRconSuccess(
+        r,
+        "summon husk -6.5 70 -2.5 {NoAI:1b,PersistenceRequired:1b,IsBaby:0b}",
+      );
+    } else
+      await expectRconSuccess(
+        r,
+        'summon husk -19.5 70 0.5 {PersistenceRequired:1b,IsBaby:0b,Tags:["pursuing"]}',
+      );
     await r.command(
       "scoreboard objectives add wounds minecraft.custom:minecraft.damage_taken",
     );
@@ -124,6 +140,8 @@ export async function pursuitHome(
   const start = Date.now(),
     from = new Date(start).toISOString();
   await runtime.start();
+  let separated = false;
+  let deployed = false;
   while (Date.now() - start < 60000) {
     await delay(supply ? 100 : 300);
     const p = await readServerPosition(r, bot);
@@ -156,8 +174,44 @@ export async function pursuitHome(
         a.bodyEvidence.after.health,
       );
     if (supply) {
+      if (armored && !deployed) {
+        if (e.deaths) break;
+        if (p.x >= -6) continue;
+        if (
+          p.x < -10 ||
+          store.snapshot().activeOperation?.operation.kind !== "move_to" ||
+          moves.some((a) => a.status === "interrupted") ||
+          escapes.length
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        await r.command("scoreboard players set #kit fixture 0");
+        await r.command(
+          "execute if items entity " +
+            bot +
+            " armor.chest iron_chestplate if items entity " +
+            bot +
+            " armor.legs iron_leggings run scoreboard players set #kit fixture 1",
+        );
+        if (
+          (await readScore(r, "#kit", "fixture")) !== 1 ||
+          (await readInventoryCount(
+            r,
+            bot,
+            "iron_sword",
+            "#sword",
+            "fixture",
+          )) !== 1
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        await expectRconSuccess(
+          r,
+          'summon creeper -19.5 70 0.5 {PersistenceRequired:1b,Tags:["pursuing"]}',
+        );
+        deployed = true;
+      }
       const mob = await readServerPosition(r, "@e[tag=pursuing,limit=1]");
       const gap = Math.hypot(p.x - mob.x, p.z - mob.z);
+      if (e.interruptedBeforeHit && e.escapeMoves && gap > 8) separated = true;
       e.nearestContact = Math.min(
         e.nearestContact ?? Infinity,
         Math.floor(gap * 10) / 10,
@@ -186,6 +240,7 @@ export async function pursuitHome(
         e.dirtRetained =
           (await readInventoryCount(r, bot, "dirt", "#dirt", "fixture")) === 1;
         if (
+          (!armored || (separated && gap > 3)) &&
           e.passedScreen &&
           e.interruptedBeforeHit &&
           e.enemyAdvanced &&

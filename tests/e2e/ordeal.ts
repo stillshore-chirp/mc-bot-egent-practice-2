@@ -1,3 +1,4 @@
+import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import { diamondMismatch, runProbe } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -2694,6 +2695,70 @@ async function cornerContactTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 14 84 -17 19 87 -15 air");
     await delay(600);
+  }
+}
+
+async function armoredReturnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  const e: PursuitEvidence = {
+    enemyAdvanced: false,
+    escapeMoves: 0,
+    escapeHomeDistance: null,
+    peakDistance: 0,
+    atHome: false,
+    returnedMs: null,
+    patrolFinished: false,
+    deaths: 0,
+    minHealth: null,
+  };
+  try {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await pursuitHome(
+      r,
+      bot,
+      room,
+      store,
+      runtime,
+      e,
+      async () => undefined,
+      "armored",
+    );
+    const view = await body.observe();
+    if (
+      travelContact(view, owner)(-1, "zombie") ||
+      !e.patrolFinished ||
+      !e.dirtRetained ||
+      !e.interruptedBeforeHit
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return true;
+  } finally {
+    checkpoint(
+      "armored-return-" +
+        [
+          Number(e.passedScreen),
+          Number(e.interruptedBeforeHit),
+          e.nearestContact == null ? 0 : Math.round(e.nearestContact * 10),
+          e.escapeMoves,
+          e.peakDistance,
+          e.returnedMs,
+          Number(e.patrolFinished),
+          Number(e.dirtRetained),
+          e.minHealth,
+          e.deaths,
+        ].join("-"),
+    );
+    await runtime.shutdown();
+    store.close();
   }
 }
 
@@ -7613,6 +7678,8 @@ export async function verifyOrdeal(
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
+      "armored-return": () =>
+        armoredReturnTrial(client, body, r, bot, owner, create),
       "patrol-visit": () => visitTrial(client, body, r, bot),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),

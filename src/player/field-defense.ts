@@ -228,6 +228,20 @@ export function escapeRoute(
       ranged.has(m.name) &&
       hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
   );
+  // A pursuer can cover about four blocks during one seven-step
+  // sprint. Leave that margin before cutting across it toward home.
+  // If no such turn exists the ordinary escape candidates still apply.
+  const blastPursuit =
+    home &&
+    view.perception.nearbyHostiles?.entities.some(
+      (m) =>
+        !m.isPlayer &&
+        m.kind !== "player" &&
+        m.health !== 0 &&
+        m.name === "creeper" &&
+        m.position.dimension === view.dimension &&
+        hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
+    );
   const minimumGap = Math.min(8, start - 0.25);
   // In a concave bank even the first sideways step can cost one block.
   // Only consider that trade after a hit with a visible ranged threat.
@@ -449,7 +463,7 @@ export function escapeRoute(
           // A pursuit line can rule out every turn toward the shelter.
           // Break sideways before spending another full sprint away.
           if (
-            buffer &&
+            (buffer || (blastPursuit && distance > 13)) &&
             distance >= buffer + 6 &&
             gain >= -2 &&
             gap >= 10 &&
@@ -461,6 +475,7 @@ export function escapeRoute(
           }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
           if (
+            (!blastPursuit || gap >= 13) &&
             (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
             (gain >= 2.5 || gap > start + 0.4) &&
             value > returnScore
