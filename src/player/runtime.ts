@@ -2193,6 +2193,7 @@ export class CompanionRuntime {
       op.kind === "move_to" &&
       !!(
         !!blastThreat(mobs) ||
+        (chase && mobs.some((m) => m.name === "creeper")) ||
         !!throwing ||
         (melee &&
           (chase ||
