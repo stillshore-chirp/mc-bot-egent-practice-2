@@ -1530,6 +1530,92 @@ async function oreClimbTrial(
   }
 }
 
+async function ironDetourTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    for (const cmd of [
+      "fill 6 207 -21 14 207 -12 stone",
+      "fill 26 201 -17 28 201 -13 stone",
+      "fill 10 208 -17 10 209 -17 iron_ore",
+      "tp " + bot + " 10.5 208 -14.5 180 5",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+      ...["iron_sword", "bread 4", "torch 5", "raw_iron"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+      'summon item 27.5 202 -14.5 {Tags:["detour"],Item:{id:"minecraft:stick",count:2},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const room = makeRoom(client, store);
+    const raw = () => readInventoryCount(r, bot, "raw_iron", "#ore", "fixture");
+    for (let i = 0; i < 6; i++) {
+      const v = await body.observe();
+      const spare = v.perception.nearbyDroppedItems?.entities.find(
+        (d) => d.droppedItem?.name === "stick" && d.droppedItem.count === 2,
+      );
+      if (
+        !spare ||
+        Math.floor(spare.position.y) !== 202 ||
+        Math.floor(spare.position.x) !== 27 ||
+        v.self.position.y < 208 ||
+        (i === 0 && (await raw()) !== 1)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const step = room.provision(v, () => false, "selection");
+      const op = step?.op;
+      checkpoint("detour-observed-" + (op?.kind ?? "none"));
+      if (
+        !step ||
+        !op ||
+        (op.kind === "collect_item" && op.entityId === spare.id)
+      )
+        return false;
+      if (
+        i === 0 &&
+        (op.kind !== "dig" || client.survey.block(op.position) !== "iron_ore")
+      )
+        return false;
+      await room.supply(
+        step,
+        async (action, _phase, _expected, confirmDig) => {
+          const result = await body.execute(
+            action,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          checkpoint("detour-" + result.status);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(650);
+      const count = await raw();
+      if (count > 1) {
+        const after = await body.observe();
+        checkpoint("detour-raw-" + String(count));
+        return (
+          client.survey.context().stock.raw_iron === count &&
+          after.self.position.y >= 208 &&
+          after.perception.nearbyDroppedItems?.entities.some(
+            (d) => d.id === spare.id && d.droppedItem?.count === 2,
+          ) === true &&
+          (await readInventoryCount(r, bot, "stick", "#spare", "fixture")) === 0
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 async function ironStackTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -7418,6 +7504,7 @@ export async function verifyOrdeal(
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       climb: () => oreClimbTrial(client, body, r, bot),
+      detour: () => ironDetourTrial(client, body, r, bot),
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
       gear: () => gearTrial(client, body, r, bot, owner, create),
