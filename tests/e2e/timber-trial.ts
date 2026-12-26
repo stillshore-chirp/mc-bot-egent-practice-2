@@ -365,11 +365,29 @@ async function pickupAtEdge(
       process.stdout.write("stump " + result.status + "\n");
     if (
       result.status !== "successful" ||
+      result.itemCollectionOutcome !== "collected" ||
+      s.context().stock.birch_log !== 1 ||
       (await readInventoryCount(r, bot, "birch_log", "#edge", "fixture")) !==
         1 ||
       s.block({ x: -18, y: 71, z: -19 }) !== "birch_log"
     )
       throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+    // Use the same log without any resupply or reset between operations.
+    const next = fieldPlanks(s, s.context().stock);
+    if (
+      next?.op?.kind !== "craft" ||
+      next.op.item !== "birch_planks" ||
+      (await body.execute(next.op)).status !== "successful" ||
+      (await readInventoryCount(r, bot, "birch_log", "#edge", "fixture")) !==
+        0 ||
+      (await readInventoryCount(r, bot, "birch_planks", "#edge", "fixture")) !==
+        4 ||
+      s.block({ x: -18, y: 71, z: -19 }) !== "birch_log"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    process.stdout.write(
+      `ordeal-stage stump-${secured ? "guarded" : "ordinary"}-planks-4\n`,
+    );
     return true;
   } finally {
     await r.command("clear " + bot);
