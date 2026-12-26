@@ -1110,19 +1110,24 @@ function startMineTrip(store: CompanionStore) {
 // A solid obsidian band can be walked on by the player, but the surface
 // survey cannot certify a continuous repair stance across it. Only one
 // repair is pending, so a successful walk cannot stand in for construction.
-async function uphillRepairTrial(
+async function repairSupplyTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  scenario: "upslope" | "workshop",
 ) {
   const store = CompanionStore.open(":memory:");
-  const position = { x: 37, y: 214, z: -15 };
+  const uphill = scenario === "upslope";
+  const position = uphill
+    ? { x: 37, y: 214, z: -15 }
+    : { x: 25, y: 208, z: -15 };
+  const home = uphill ? { x: 34, y: 214, z: -15 } : { x: 22, y: 208, z: -15 };
   const dimension = client.survey.context().dimension;
   const item = "cobblestone_wall";
   store.writeRoom(
     roomSchema.parse({
-      landmarks: { home: { x: 34, y: 214, z: -15 } },
+      landmarks: { home },
       repairs: [
         {
           position,
@@ -1137,17 +1142,30 @@ async function uphillRepairTrial(
   try {
     for (const cmd of [
       "fill 7 207 -17 45 207 -13 stone",
-      ...Array.from(
-        { length: 6 },
-        (_, i) => `fill ${13 + 3 * i} 208 -17 45 ${208 + i} -13 stone`,
-      ),
-      "fill 17 209 -17 17 209 -13 obsidian",
-      'summon husk 43.5 214 -14.5 {NoAI:1b,PersistenceRequired:1b,Tags:["uphill_repair"]}',
+      ...(uphill
+        ? [
+            ...Array.from(
+              { length: 6 },
+              (_, i) => `fill ${13 + 3 * i} 208 -17 45 ${208 + i} -13 stone`,
+            ),
+            "fill 17 209 -17 17 209 -13 obsidian",
+            'summon husk 43.5 214 -14.5 {NoAI:1b,PersistenceRequired:1b,Tags:["uphill_repair"]}',
+          ]
+        : [
+            "setblock 22 208 -15 crafting_table",
+            "setblock 8 207 -15 dirt",
+            "fill 8 208 -15 8 211 -15 oak_log",
+            "fill 7 212 -16 9 213 -14 oak_leaves[persistent=true]",
+          ]),
       "tp " + bot + " 10.5 208 -14.5 -90 -10",
       "clear " + bot,
-      ...[item, "iron_pickaxe", "iron_sword", "bread 4", "torch 8"].map(
-        (i) => "give " + bot + " " + i,
-      ),
+      ...[
+        uphill ? item : "cobblestone 6",
+        "iron_pickaxe",
+        "iron_sword",
+        "bread 4",
+        "torch 8",
+      ].map((i) => "give " + bot + " " + i),
     ])
       await r.command(cmd);
     await delay(1500);
@@ -1158,25 +1176,31 @@ async function uphillRepairTrial(
         .repairs.some((repair) => key(repair.position) === key(position));
     const placed = async () => {
       await r.command(
-        "execute store success score #wall fixture run execute if block 37 214 -15 cobblestone_wall",
+        `execute store success score #wall fixture run execute if block ${position.x} ${position.y} ${position.z} cobblestone_wall`,
       );
       return (await readScore(r, "#wall", "fixture")) === 1;
     };
     if (
-      client.survey.safeApproach(position, "supply") ||
+      (uphill
+        ? client.survey.safeApproach(position, "supply")
+        : client.survey.block(home) !== "crafting_table" ||
+          client.survey.context().stock.cobblestone !== 6 ||
+          client.survey.context().stock[item]) ||
       (await placed()) ||
       !pending()
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let crafted = false;
     for (let i = 0; i < 5; i++) {
       const step = room.provision(await body.observe(), () => false);
       const act = step?.op;
       const here = client.survey.context().position;
       checkpoint(
-        `upslope-${act?.kind ?? "none"}-x${Math.floor(here.x)}-y${Math.floor(here.y)}`,
+        `${scenario}-${act?.kind ?? "none"}-x${Math.floor(here.x)}-y${Math.floor(here.y)}`,
       );
       if (!step || !act || !pending()) return false;
       if (
+        uphill &&
         i === 0 &&
         (act.kind !== "move_to" ||
           step.phase !== "修繕箇所の手前まで移動" ||
@@ -1185,16 +1209,41 @@ async function uphillRepairTrial(
           !client.survey.safeApproach(act.position))
       )
         return false;
+      if (
+        !uphill &&
+        i === 0 &&
+        (act.kind !== "move_to" ||
+          act.position.x !== home.x + 0.5 ||
+          act.position.z !== home.z + 0.5)
+      )
+        return false;
+      const crafting =
+        !uphill &&
+        !crafted &&
+        i > 0 &&
+        act.kind === "craft" &&
+        act.item === item;
+      const equipping =
+        crafted && act.kind === "equip" && act.destination === "hand";
+      if (equipping) checkpoint("workshop-equip-" + act.item);
       const lighting = act.kind === "place" && act.item === "torch";
-      if (act.kind === "place") checkpoint("upslope-place-" + act.item);
+      if (act.kind === "place") checkpoint(scenario + "-place-" + act.item);
       if (
         i > 0 &&
+        !crafting &&
+        !equipping &&
         !lighting &&
         (!("repair" in step) ||
           key((step as RepairWork).repair.position) !== key(position))
       )
         return false;
-      if (act.kind !== "move_to" && act.kind !== "place") return false;
+      if (
+        !crafting &&
+        !equipping &&
+        act.kind !== "move_to" &&
+        act.kind !== "place"
+      )
+        return false;
       await room.supply(
         step,
         async (op, _phase, expected) => {
@@ -1221,22 +1270,45 @@ async function uphillRepairTrial(
               : undefined,
           );
           if (result.detail?.includes("No visible supporting"))
-            checkpoint("upslope-hidden");
-          checkpoint("upslope-" + result.status);
+            checkpoint(scenario + "-hidden");
+          checkpoint(scenario + "-" + result.status);
           return result.status === "successful" ? body.observe() : null;
         },
         () => true,
       );
-      if (act.kind === "move_to" || lighting) {
+      if (crafting) {
+        if (
+          (await readInventoryCount(r, bot, item, "#crafted", "fixture")) !==
+            6 ||
+          client.survey.context().stock.cobblestone ||
+          !pending()
+        )
+          return false;
+        crafted = true;
+        checkpoint("workshop-crafted-six");
+      } else if (equipping) {
         if (
           !pending() ||
           (await placed()) ||
-          client.survey.context().position.y <= 208
+          (await body.observe()).self.equipment.hand?.name !== act.item
+        )
+          return false;
+      } else if (act.kind === "move_to" || lighting) {
+        if (
+          !pending() ||
+          (await placed()) ||
+          (uphill && client.survey.context().position.y <= 208)
         )
           return false;
       } else
         return (
-          (await placed()) && !pending() && !client.survey.context().stock[item]
+          (await placed()) &&
+          !pending() &&
+          (uphill
+            ? !client.survey.context().stock[item]
+            : crafted &&
+              (await readInventoryCount(r, bot, item, "#rest", "fixture")) ===
+                5)
         );
     }
     return false;
@@ -7231,7 +7303,8 @@ export async function verifyOrdeal(
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
-      upslope: () => uphillRepairTrial(client, body, r, bot),
+      upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
+      workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       climb: () => oreClimbTrial(client, body, r, bot),
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),

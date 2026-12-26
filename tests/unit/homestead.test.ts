@@ -791,9 +791,13 @@ it("returns to a base workbench after quarrying instead of leaving for another t
   blocked = true;
   expect(next()).toMatchObject(toBench);
   blocked = false;
+  store.writeRoom({ ...state, locks: ["move_to"] });
+  expect(next()).not.toMatchObject(toBench);
+  store.writeRoom(state);
   put(bench, "air");
   expect(next()).not.toMatchObject(toBench);
   c.position = offset(bench, 2, 0);
+  expect(next()).not.toMatchObject({ kind: "craft", item: "cobblestone_wall" });
   put(bench, "crafting_table");
   expect(next()).toMatchObject({ kind: "craft", item: "cobblestone_wall" });
 });
