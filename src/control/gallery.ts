@@ -15,6 +15,16 @@ export const cell = (p: Point) => ({
   y: Math.floor(p.y),
   z: Math.floor(p.z),
 });
+// The player stands 1/16 below an adjacent full block on tilled soil
+// and paths. Keep voxel coordinates exact for blocks, drops and falls.
+export function standingCell(w: World, position: Point) {
+  const feet = cell(position);
+  if (position.y - feet.y === 15 / 16) {
+    const surface = w.block(feet);
+    if (surface === "farmland" || surface === "dirt_path") feet.y++;
+  }
+  return feet;
+}
 const shift = (p: Point, x: number, y: number, z: number) => ({
   x: p.x + x,
   y: p.y + y,

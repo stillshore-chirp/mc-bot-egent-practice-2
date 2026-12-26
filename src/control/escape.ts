@@ -1,6 +1,7 @@
 import { surfaceRoutes } from "./prospect.js";
 import {
   cell,
+  standingCell,
   galleryFloor,
   passageLegLength,
   startsStair,
@@ -13,7 +14,7 @@ import type { Point } from "../minecraft/survey.js";
 const rock = /^(stone|diorite|andesite|granite|tuff|deepslate)$/u;
 const air = /^(air|cave_air)$/u;
 export function supportsPlayer(w: World, c: Context, s: RoomState, p: Point) {
-  const q = cell(c.position);
+  const q = standingCell(w, c.position);
   if (p.y >= q.y) return false;
   // Protect the whole footprint, including the two cells while straddling an edge.
   if (

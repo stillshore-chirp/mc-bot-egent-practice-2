@@ -2,7 +2,7 @@ import { footingMaterials } from "../minecraft/footing.js";
 import { oreTier } from "../minecraft/ore.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { isAir, key, type Point } from "../minecraft/survey.js";
-import { cell, galleryFloor, tunnelCrown } from "./gallery.js";
+import { cell, galleryFloor, standingCell, tunnelCrown } from "./gallery.js";
 import { supportsPlayer } from "./escape.js";
 import { diamondShortage } from "./materials.js";
 import { position, type Job, type RoomState, type Stock } from "./model.js";
@@ -270,7 +270,7 @@ export class DiamondSearch {
     }
     if (!held) return;
     const target = iron ? "diamond_ore" : "iron_ore";
-    const floor = cell(c.position);
+    const floor = standingCell(w, c.position);
     const seen = v.perception.blocks
       .filter(
         (b) => b.position.dimension === c.dimension && b.name.endsWith(target),

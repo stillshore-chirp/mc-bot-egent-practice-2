@@ -1,3 +1,4 @@
+import { standingCell } from "../../src/control/gallery.js";
 import { initial as initialExperience } from "../../src/control/outcomes.js";
 import { prepare, remaining } from "../../src/control/expedition.js";
 import { EventEmitter } from "node:events";
@@ -8653,6 +8654,65 @@ it.each([
     if (!next) throw Error("no table selected");
     await resumed.run(next, view, exec, () => true);
     expect(exec.mock.calls.at(-1)?.[0]).toMatchObject(travel);
+  },
+);
+
+it("keeps falls, water and partial steps distinct from a field surface", () => {
+  const { world, blocks } = setup();
+  const foot = { x: -2, y: -20, z: 5 };
+  const at = { x: -1.3, y: -19.0625, z: 5.5 };
+  for (const support of ["air", "water", "stone_slab"]) {
+    blocks.set(key(foot), support);
+    expect(standingCell(world, at)).toEqual(foot);
+  }
+  blocks.set(key(foot), "farmland");
+  expect(standingCell(world, { ...at, y: -19.5 })).toEqual(foot);
+  expect(standingCell(world, at)).toEqual({ ...foot, y: -19 });
+});
+
+it.each([
+  ["farmland", 69.9375],
+  ["dirt_path", 69.9375],
+  ["stone", 70],
+] as const)(
+  "resumes the mining order across the path beside %s after eating",
+  async (ground, y) => {
+    const { stock, world, room, blocks } = await swordOrder();
+    const c = world.context();
+    const position = { x: 0.5, y, z: 0.5 };
+    blocks.delete(key(target));
+    blocks.set(key({ x: 1, y: 70, z: 1 }), "crafting_table");
+    blocks.set(key({ x: 0, y: 69, z: 0 }), ground);
+    for (const x of [1, 2, 3]) blocks.set(key({ x, y: 69, z: 0 }), "stone");
+    blocks.set(key({ x: 3, y: 70, z: 0 }), "stone");
+    Object.assign(world, {
+      visibleFloor: () => true,
+      context: () => ({
+        ...c,
+        position,
+        health: 11,
+        food: 20,
+        stock: { ...stock },
+      }),
+    });
+    Object.assign(stock, { stick: 3, iron_ingot: 3 });
+    room.sample();
+    expect(room.provision(view, () => false)?.op).toMatchObject({
+      kind: "craft",
+      item: "iron_pickaxe",
+    });
+    Object.assign(stock, { iron_ingot: 0, stick: 1, iron_pickaxe: 1 });
+    const hand = { name: "iron_pickaxe", durability: 250 };
+    const equipped = {
+      ...view,
+      self: { ...view.self, position, equipment: { hand } },
+    } as unknown as PlayerBodyObservation;
+    const next = room.provision(equipped, () => false);
+    expect(next?.miningJob).toBeDefined();
+    expect(next?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 2.5, y: 70, z: 0.5 },
+    });
   },
 );
 
