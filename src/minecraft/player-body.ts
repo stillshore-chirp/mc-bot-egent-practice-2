@@ -1,3 +1,13 @@
+import {
+  category,
+  chestDisplay,
+  displayNames,
+  frameAt,
+  frameItem,
+  isFrame,
+  isSign,
+  wallSign,
+} from "./chest-display.js";
 import { workTool, workToolCopy } from "./work-tool.js";
 import { navigate, type Access, type Edit } from "./terrain-route.js";
 import { consumeHeld, edible, routineFood } from "./food.js";
@@ -1679,6 +1689,31 @@ function operationEvidence(
       );
     }
     case "place": {
+      if ("chestSample" in operation) {
+        const sample = operation.chestSample;
+        const p = blockPosition(operation.position);
+        if (
+          countNamedItem(before, operation.item) -
+            countNamedItem(after, operation.item) !==
+          1
+        )
+          return false;
+        if (isFrame(operation.item))
+          return (
+            frameAt(bot, p)?.name === operation.item &&
+            frameItem(bot, p) === sample &&
+            countNamedItem(before, sample) - countNamedItem(after, sample) === 1
+          );
+        const group = category(sample);
+        const sign = bot.blockAt(p);
+        return (
+          !!group &&
+          serverBlockUpdates.get(blockKey(p))?.name ===
+            wallSign(operation.item) &&
+          sign?.name === wallSign(operation.item) &&
+          sign.getSignText()[0].trim() === displayNames[group]
+        );
+      }
       const update = serverBlockUpdates.get(blockKey(operation.position));
       const observed = bot.blockAt(blockPosition(operation.position));
       const bucketBlock = placedName(operation.item);
@@ -2623,8 +2658,15 @@ export class MineflayerPlayerBody implements PlayerBody {
             controller.signal,
             digServerUpdateGraceMs,
           );
-        if (operation.kind === "place" && blockEvidence !== undefined) {
-          const expectedBlockName = placedName(operation.item);
+        if (
+          operation.kind === "place" &&
+          blockEvidence !== undefined &&
+          !isFrame(operation.item)
+        ) {
+          const expectedBlockName =
+            "chestSample" in operation
+              ? wallSign(operation.item)
+              : placedName(operation.item);
           await blockEvidence.waitForTargetNamedUpdate(
             controller.signal,
             placeServerUpdateGraceMs,
@@ -3933,6 +3975,15 @@ export class MineflayerPlayerBody implements PlayerBody {
         return;
       }
       case "place": {
+        if ("chestSample" in operation) {
+          await attachDisplay(
+            bot,
+            operation,
+            signal,
+            active.checks?.confirmPlacement,
+          );
+          return;
+        }
         const item = findInventoryItem(bot, operation.item);
         const destination = blockPosition(operation.position);
         const current = bot.blockAt(destination);
@@ -5668,6 +5719,106 @@ export async function performRouteEdit(
   } finally {
     evidence.dispose();
   }
+}
+
+async function attachDisplay(
+  bot: Bot,
+  op: Extract<PlayerOperation, { chestSample: string }>,
+  signal: AbortSignal,
+  confirm?: () => boolean,
+) {
+  const pos = blockPosition(op.position),
+    normal = faceVector(op.face);
+  const support = pos.minus(normal);
+  const chest = bot.blockAt(support);
+  const group = category(op.chestSample);
+  const frame = isFrame(op.item);
+  const clear = () => {
+    const site = chestDisplay(bot, support);
+    return (
+      site?.face === op.face &&
+      support.equals(blockPosition(site.support)) &&
+      (!confirm || confirm())
+    );
+  };
+  if (!group || !(frame || isSign(op.item)) || !chest || !clear())
+    throw Error("Chest display unavailable");
+  if (frame) findInventoryItem(bot, op.chestSample);
+  await waitForAction(
+    bot.equip(findInventoryItem(bot, op.item), "hand"),
+    signal,
+  );
+  const sneaking = bot.getControlState("sneak");
+  let editor = false;
+  const onOpen = (sign: Block | null) => {
+    if (sign?.position.equals(pos)) editor = true;
+  };
+  if (!frame) bot.on("signOpen", onOpen);
+  const until = async (test: () => boolean) => {
+    for (let i = 0; i < 35; i++) {
+      throwIfAborted(signal);
+      if (test()) return;
+      await waitTicks(1, signal);
+    }
+    throw Error("Chest display not confirmed");
+  };
+  try {
+    bot.setControlState("sneak", true);
+    await waitTicks(2, signal);
+    await placeBlockCancellable(
+      bot,
+      chest,
+      normal,
+      signal,
+      () => bot.heldItem?.name === op.item && clear(),
+    );
+    if (!frame) {
+      await until(() => editor && bot.blockAt(pos)?.name === wallSign(op.item));
+      const sign = bot.blockAt(pos);
+      if (
+        !sign ||
+        sign.getSignText()[0].trim() ||
+        sign.getProperties().facing !== op.face
+      )
+        throw Error("Sign changed");
+      bot.updateSign(sign, "\n" + displayNames[group], false);
+      await until(
+        () => bot.blockAt(pos)?.getSignText()[0].trim() === displayNames[group],
+      );
+      return;
+    }
+  } finally {
+    if (!frame) bot.off("signOpen", onOpen);
+    bot.setControlState("sneak", sneaking);
+  }
+  await until(() => frameAt(bot, pos)?.name === op.item);
+  const entity = frameAt(bot, pos);
+  if (!entity) throw Error("Frame missing");
+  await waitForAction(
+    bot.equip(findInventoryItem(bot, op.chestSample), "hand"),
+    signal,
+  );
+  await waitForAction(bot.lookAt(entity.position, true), signal);
+  throwIfAborted(signal);
+  if (
+    frameAt(bot, pos) !== entity ||
+    frameItem(bot, pos) ||
+    bot.heldItem?.name !== op.chestSample ||
+    bot.blockAt(support)?.name !== "chest" ||
+    (confirm && !confirm())
+  )
+    throw Error("Frame changed");
+  // Use a normal main-hand interaction. activateEntityAt sends only
+  // the hit-location interaction on older servers, and mutates its point.
+  const client = bot._client as unknown as PacketClient;
+  client.write("use_entity", {
+    target: entity.id,
+    mouse: 0,
+    hand: 0,
+    location: new Vec3(0, 0, 0),
+    sneaking: false,
+  });
+  await until(() => frameItem(bot, pos) === op.chestSample);
 }
 
 async function placeBlockCancellable(

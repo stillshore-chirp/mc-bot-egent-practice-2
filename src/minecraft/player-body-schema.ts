@@ -365,6 +365,15 @@ export const playerDecisionOperationSchema =
 export const playerOperationSchema = z.union([
   playerDecisionOperationSchema,
   followOwnerOperationSchema,
+  // Only the storage planner may combine placement with a fixed category
+  // or a sample. This variant is not exposed to model decisions.
+  z.strictObject({
+    kind: z.literal("place"),
+    item: itemNameSchema,
+    position: vectorSchema,
+    face: z.enum(["north", "south", "east", "west"]),
+    chestSample: itemNameSchema,
+  }),
 ]);
 
 export type PlayerOperation = z.output<typeof playerOperationSchema>;
