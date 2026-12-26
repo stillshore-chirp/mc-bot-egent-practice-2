@@ -465,6 +465,67 @@ describe("deterministic equipment upkeep", () => {
     }
   });
 
+  it.each([
+    ["head", "netherite_helmet", 5],
+    ["torso", "netherite_chestplate", 6],
+    ["legs", "netherite_leggings", 7],
+    ["feet", "netherite_boots", 8],
+    ["hand", "netherite_sword", 36],
+  ] as const)(
+    "keeps a usable %s item instead of taking a fresher copy",
+    (destination, name, slot) => {
+      const worn = item(name, slot, { durability: 1 });
+      const equipment = { [destination]: worn };
+      const spare = item(name, 0);
+      const view = observation({
+        inventory: [worn],
+        equipment,
+        window: chestWindow([spare]),
+      });
+      expect(findChestEquipmentWithdrawal(view)).toBeNull();
+      expect(
+        findInventoryEquipmentUpgrade(
+          observation({ inventory: [worn, item(name, 9)], equipment }),
+        ),
+      ).toBeNull();
+      expect(
+        findChestEquipmentWithdrawal(
+          observation({ window: chestWindow([spare]) }),
+        ),
+      ).toEqual({ item: spare, destination, count: 1 });
+    },
+  );
+
+  it("keeps the held sword on damage unless a stronger weapon is available", () => {
+    const held = item("iron_sword", 36, { durability: 1 });
+    const response = (name: string) =>
+      findRetaliationWeaponUpgrade(
+        observation({
+          inventory: [item(name, 9), held],
+          equipment: { hand: held },
+        }),
+      );
+    expect(response("iron_sword")).toBeNull();
+    expect(response("diamond_sword")?.item.name).toBe("diamond_sword");
+  });
+
+  it("skips a fresher helmet and continues to missing boots and stronger armor", () => {
+    const head = item("netherite_helmet", 5, { durability: 98 });
+    const torso = item("diamond_chestplate", 6);
+    const better = item("netherite_chestplate", 1, { durability: 90 });
+    const boots = item("iron_boots", 2);
+    const next = (chest: BodyItemStack[]) =>
+      findChestEquipmentWithdrawal(
+        observation({
+          equipment: { head, torso },
+          inventory: [head, torso],
+          window: chestWindow([item("netherite_helmet", 0), ...chest]),
+        }),
+      );
+    expect(next([better, boots])?.item).toBe(better);
+    expect(next([boots])?.item).toBe(boots);
+  });
+
   it("does not withdraw an equal or already-owned upgrade", () => {
     const current = item("iron_sword", 36);
     const equalChestItem = item("iron_sword", 0);

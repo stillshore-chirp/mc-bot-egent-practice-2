@@ -198,6 +198,15 @@ function compareRanks(left: Rank, right: Rank): number {
   return 0;
 }
 
+// Durability breaks ties between candidates for a vacant slot. It does
+// not improve protection or attack while we still have usable gear.
+function improves(candidate: Rank, current: Rank) {
+  return (
+    candidate[0] > current[0] ||
+    (candidate[0] === current[0] && candidate[1] > current[1])
+  );
+}
+
 function bestItem(
   items: readonly (BodyItemStack | null)[],
   destination: EquipmentDestination,
@@ -315,7 +324,7 @@ export function findInventoryEquipmentUpgrade(
     const best = bestItem(playerInventory, destination, excludedSlots);
     if (
       best !== undefined &&
-      (before === null || compareRanks(best.rank, before) > 0)
+      (before === null || improves(best.rank, before))
     ) {
       return { item: best.item, destination };
     }
@@ -353,8 +362,7 @@ export function findRetaliationWeaponUpgrade(
     equippedArmorSlots(observation.self.equipment),
   );
   if (best !== undefined) {
-    if (currentRank !== null && compareRanks(best.rank, currentRank) <= 0)
-      return null;
+    if (currentRank !== null && !improves(best.rank, currentRank)) return null;
     return { item: best.item, destination: "hand" };
   }
 
@@ -397,15 +405,8 @@ export function findChestEquipmentWithdrawal(
     // name. Do not withdraw a duplicate that the later equip operation cannot
     // target deterministically.
     if (chest === undefined || ownedNames.has(chest.item.name)) continue;
-    const bestOwnedRank =
-      before === null
-        ? (owned?.rank ?? null)
-        : owned === undefined || compareRanks(owned.rank, before) <= 0
-          ? before
-          : owned.rank;
-    if (bestOwnedRank !== null && compareRanks(chest.rank, bestOwnedRank) <= 0)
-      continue;
-    if (before !== null && compareRanks(chest.rank, before) <= 0) continue;
+    if (before !== null && !improves(chest.rank, before)) continue;
+    if (owned && !improves(chest.rank, owned.rank)) continue;
     return { item: chest.item, destination, count: 1 };
   }
   return null;

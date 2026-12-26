@@ -18,6 +18,7 @@ export const cases = [
   "ration",
   "ration-walk",
   "doorway",
+  "gear",
   "bench",
   "last-slot",
   "packed",
