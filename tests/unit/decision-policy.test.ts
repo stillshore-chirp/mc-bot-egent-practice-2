@@ -233,3 +233,16 @@ it("does not start work from a replan if a second contact appeared", async () =>
   s.request.resolve(choice);
   expect(s.body.executed).toHaveLength(1);
 });
+
+it("keeps the guard armed after a false alarm", async () => {
+  const s = setup("C");
+  const task = s.run();
+  s.body.emit(contact);
+  await eventually(() => s.body.observeCalls === 1);
+  s.summon();
+  await eventually(() => s.body.executed.length === 1);
+  s.exit.resolve(undefined);
+  s.request.resolve(choice);
+  expect(await task).toBe(choice);
+  expect(s.marks).toContain("reuse");
+});

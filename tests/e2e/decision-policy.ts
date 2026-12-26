@@ -66,23 +66,35 @@ export async function compareDecision(
   signal.addEventListener("abort", cancel, { once: true });
   const request = new AbortController();
 
-  let notify!: () => void;
-  const contact = new Promise<void>((resolve) => {
-    notify = resolve;
-  });
+  let notify: (() => void) | undefined;
+  let notifications = 0;
+  let checked = 0;
   const detach = body.onEvent((e) => {
-    if (e.type === "state_changed" && e.visibleHostile) notify();
+    if (e.type === "state_changed" && e.visibleHostile) {
+      notifications++;
+      notify?.();
+    }
   });
   try {
     const pending = Promise.race([
       ask(AbortSignal.any([signal, request.signal])),
       stopped,
     ]);
-    const result = await Promise.race([pending, contact]);
-    signal.throwIfAborted();
-    let view = await body.observe();
-    signal.throwIfAborted();
-    if (!shouldInterruptWork(view, owner)) return result ?? (await pending);
+    let view: View;
+    for (;;) {
+      const contact = new Promise<void>((resolve) => {
+        notify = resolve;
+        if (notifications !== checked) resolve();
+      });
+      const result = await Promise.race([pending, contact]);
+      signal.throwIfAborted();
+      checked = notifications;
+      view = await body.observe();
+      signal.throwIfAborted();
+      if (shouldInterruptWork(view, owner)) break;
+      if (result && checked === notifications) return result;
+      // A stale notification must not disarm the next real interruption.
+    }
     mark("interrupt");
     if (mode === "B") request.abort();
     const deadline = performance.now() + 10000;
