@@ -62,6 +62,38 @@ jobs:
             python3 scripts/classify_verification_inputs.py --full --github-output
           fi
 
+  static_checks:
+    name: Static checks (Node 24)
+    needs: verification_scope
+    if: needs.verification_scope.outputs.product == 'true' && needs.verification_scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          check-latest: true
+          cache: npm
+
+      - name: Audit moderate and higher vulnerabilities
+        run: npm run audit:moderate
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check
+        run: npm run typecheck
+
   product:
     name: Product quality (Node 24)
     needs: verification_scope
@@ -90,14 +122,6 @@ jobs:
 
       - name: Check formatting
         run: npm run format:check
-
-      - name: Lint
-        if: needs.verification_scope.outputs.code == 'true'
-        run: npm run lint
-
-      - name: Type-check
-        if: needs.verification_scope.outputs.code == 'true'
-        run: npm run typecheck
 
       - name: Verify research records offline
         run: |
@@ -200,6 +224,7 @@ jobs:
     needs:
       - verification_scope
       - product
+      - static_checks
       - governance
       - workflow_contract
     runs-on: ubuntu-latest
@@ -210,6 +235,8 @@ jobs:
           SCOPE_RESULT: ${{ needs.verification_scope.result }}
           CLASSIFICATION_OK: ${{ needs.verification_scope.outputs.classification_ok }}
           PRODUCT_SELECTED: ${{ needs.verification_scope.outputs.product }}
+          STATIC_SELECTED: ${{ needs.verification_scope.outputs.product == 'true' && needs.verification_scope.outputs.code == 'true' }}
+          STATIC_RESULT: ${{ needs.static_checks.result }}
           PRODUCT_RESULT: ${{ needs.product.result }}
           GOVERNANCE_SELECTED: ${{ needs.verification_scope.outputs.governance }}
           GOVERNANCE_RESULT: ${{ needs.governance.result }}
@@ -232,6 +259,7 @@ jobs:
 
           [ "$SCOPE_RESULT" = "success" ]
           [ "$CLASSIFICATION_OK" = "true" ]
+          require_selected "$STATIC_SELECTED" "$STATIC_RESULT" static_checks
           require_selected "$PRODUCT_SELECTED" "$PRODUCT_RESULT" product
           require_selected "$GOVERNANCE_SELECTED" "$GOVERNANCE_RESULT" governance
           require_selected "$WORKFLOW_SELECTED" "$WORKFLOW_RESULT" workflow_contract
