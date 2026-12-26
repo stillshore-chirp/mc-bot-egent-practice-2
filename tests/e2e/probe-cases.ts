@@ -1,6 +1,7 @@
 export const cases = [
   "diamond",
   "junction",
+  "refill",
   "traffic",
   "gallery",
   "cover",

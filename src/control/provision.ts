@@ -5825,6 +5825,15 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (
+      a.miningJob &&
+      ok &&
+      op.kind === "dig" &&
+      w.context().dimension === before.dimension &&
+      ["air", "cave_air"].includes(w.block(op.position) ?? "")
+    ) {
+      this.diamondSearch.rememberCut(a.miningJob, before);
+    }
     // A failed approach only cools down that destination. Do not defer
     // all field checks until we have actually reached the observation point.
     if (a.visitField && op.kind === "move_to") {

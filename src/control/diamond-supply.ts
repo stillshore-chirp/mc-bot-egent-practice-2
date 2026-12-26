@@ -46,6 +46,17 @@ function equip(item: string): Step {
 // Navigation hints only. Never use a past cut as evidence of inventory or
 // an ore location. Confirm the face and footing again on each decision.
 export class DiamondSearch {
+  private face:
+    { job: number; dimension: Context["dimension"]; stance: Point } | undefined;
+
+  rememberCut(job: number, before: Context) {
+    this.face = {
+      job,
+      dimension: before.dimension,
+      stance: cell(before.position),
+    };
+  }
+
   private heading = 0;
   private cut: Point | undefined;
   private dimension: string | undefined;
@@ -294,6 +305,36 @@ export class DiamondSearch {
       );
       if (eligible(action)) return action;
     }
+
+    // A trip upstairs for tools or food is not a new mining expedition.
+    // Use the last proven stance once, after nearby ore and supply needs.
+    // A missed or interrupted walk must not pin the order to an old route.
+    const work = this.face;
+    if (work?.job === j.id && work.dimension === c.dimension) {
+      const p = work.stance;
+      if (floor.y - p.y >= 4) {
+        const clear = (q: Point) => {
+          const name = w.block(q);
+          return (
+            name === null ||
+            isAir(name) ||
+            name === "torch" ||
+            name === "wall_torch"
+          );
+        };
+        const support = w.block(below(p));
+        if (commit) this.face = undefined;
+        if (
+          ![p, above(p), below(p)].some(blocked) &&
+          clear(p) &&
+          clear(above(p)) &&
+          (support === null || galleryFloor(support))
+        ) {
+          const back = move(p, "補給前の採掘位置へ戻る", 0.8);
+          if (eligible(back)) return back;
+        }
+      }
+    } else if (commit) this.face = undefined;
 
     // Start a staircase from an exposed wall. Lower only the column we
     // opened, not the floor of a room, a bridge or an existing mine.

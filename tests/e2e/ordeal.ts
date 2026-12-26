@@ -3162,8 +3162,10 @@ async function diamondSupplyTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  junction = false,
+  layout: "straight" | "junction" | "refill" = "straight",
 ) {
+  const junction = layout === "junction";
+  const refill = layout === "refill";
   checkpoint(junction ? "diamond-junction" : "diamond-order");
   const store = CompanionStore.open(":memory:");
   try {
@@ -3178,6 +3180,15 @@ async function diamondSupplyTrial(
       "setblock 4 78 -26 crafting_table",
       "give " + bot + " iron_ingot 3",
       "give " + bot + " stick 3",
+      ...(refill
+        ? [
+            "setblock 4 78 -27 stone",
+            "setblock 3 79 -27 stone",
+            "setblock 2 80 -27 stone",
+            "fill -1 81 -28 1 81 -26 stone",
+            "setblock -1 82 -27 crafting_table",
+          ]
+        : []),
       ...(junction
         ? [
             // T junction: one fresh cut, a blind end and an offset passage
@@ -3235,6 +3246,7 @@ async function diamondSupplyTrial(
     );
     const job = room.ready();
     if (!job) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const detour = { cut: false, upstairs: false, resumed: false };
     const visited: string[] = [];
     const dispatch: Execute = async (op, _phase, _expected, guard) => {
       const result = await body.execute(
@@ -3243,6 +3255,21 @@ async function diamondSupplyTrial(
         true,
         guard ? { confirmDig: guard } : undefined,
       );
+      if (refill && result.status === "successful") {
+        const { x, y, z } = world.context().position;
+        if (op.kind === "dig" && !detour.upstairs) detour.cut = true;
+        if (
+          detour.upstairs &&
+          op.kind === "move_to" &&
+          op.position.x === 5.5 &&
+          op.position.y === 78 &&
+          op.position.z === -26.5 &&
+          Math.floor(x) === 5 &&
+          Math.floor(y) === 78 &&
+          Math.floor(z) === -27
+        )
+          detour.resumed = true;
+      }
       if (junction && op.kind === "move_to" && result.status === "successful") {
         const { x, z } = world.context().position;
         visited.push(String(Math.floor(x)) + "," + String(Math.floor(z)));
@@ -3255,6 +3282,23 @@ async function diamondSupplyTrial(
       room.sample();
       const v = await body.observe(),
         ready = room.ready();
+      // Model only the interruption. Travel back must come from the order;
+      // no teleport, inventory change or route correction after dispatch.
+      if (refill && detour.cut && !detour.upstairs) {
+        checkpoint("refill-ascent");
+        const trip = await body.execute({
+          kind: "move_to",
+          position: { x: 0.5, y: 82, z: -26.5 },
+          range: 0.65,
+        });
+        if (
+          trip.status !== "successful" ||
+          Math.floor(world.context().position.y) !== 82
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        detour.upstairs = true;
+        continue;
+      }
       if (stock().diamond === 2) collected = true;
       if (ready) await room.run(ready, v, dispatch, () => true);
       else {
@@ -3268,6 +3312,10 @@ async function diamondSupplyTrial(
       )
         break;
       await delay(200);
+    }
+    if (refill && !detour.resumed) {
+      checkpoint("refill-return");
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
     checkpoint("diamond-readback");
     await r.command("scoreboard players set #diamond fixture 0");
@@ -3301,6 +3349,7 @@ async function diamondSupplyTrial(
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 2 77 -30 9 80 -24 air");
+    if (refill) await r.command("fill -1 81 -28 2 82 -26 air");
     await r.command("kill @e[type=item,x=2,y=77,z=-30,dx=8,dy=5,dz=7]");
     await delay(400);
   }
@@ -3315,7 +3364,7 @@ async function rockTrial(
   bot: string,
 ) {
   await diamondSupplyTrial(client, body, r, bot);
-  await diamondSupplyTrial(client, body, r, bot, true);
+  await diamondSupplyTrial(client, body, r, bot, "junction");
   await trafficTrial(client, body, r, bot);
   await galleryTrial(client, body, r, bot);
   // Keep the daylight controls independent of night spawns. The long
@@ -5375,7 +5424,8 @@ export async function verifyOrdeal(
   if (selected?.startsWith("probe/")) {
     const actions = {
       diamond: () => diamondSupplyTrial(client, body, r, bot),
-      junction: () => diamondSupplyTrial(client, body, r, bot, true),
+      refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
+      junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
       cover: () => coverTrial(client, body, r, bot),

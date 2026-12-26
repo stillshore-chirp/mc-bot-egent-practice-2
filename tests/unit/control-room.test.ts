@@ -8766,8 +8766,83 @@ async function junction() {
   const walk = (p: Point) => {
     position = p;
   };
-  return { blocks, wall, point, plan, walk };
+  return { blocks, wall, point, plan, walk, room, equipped, world };
 }
+
+async function mineBeforeRefill(removed = true) {
+  const env = await junction();
+  const { point, blocks, plan, walk, room, equipped } = env;
+  const face = point(0, 0, 17);
+  blocks.set(key(face), "stone");
+  const dig = plan();
+  if (dig?.op?.kind !== "dig") throw Error("missing cut");
+  await room.supply(
+    dig,
+    async () => {
+      if (removed) blocks.delete(key(face));
+      return equipped;
+    },
+    () => true,
+  );
+  // A workshop one storey above, with a tempting fresh rock wall.
+  walk(point(20, 0, 42));
+  blocks.set(key(point(20, 0, 41)), "stone");
+  blocks.set(key(point(21, 0, 43)), "stone");
+  return env;
+}
+
+it("returns from a workshop to the last confirmed diamond work face, but not twice after a failed walk", async () => {
+  const { point, plan, room } = await mineBeforeRefill();
+  const target = { kind: "move_to", position: point(-0.5, 0.5) };
+  expect(plan("preview")?.op).toMatchObject(target);
+  const trip = plan();
+  expect(trip?.op).toMatchObject(target);
+  if (!trip) throw Error();
+  await room.supply(
+    trip,
+    async () => null,
+    () => true,
+  );
+  const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+  try {
+    expect(plan()?.op).toEqual({ kind: "dig", position: point(21, 0, 43) });
+  } finally {
+    time.mockRestore();
+  }
+});
+
+it("resumes cutting after returning from the workshop", async () => {
+  const { point, plan, room, blocks, walk, equipped } =
+    await mineBeforeRefill();
+  const trip = plan();
+  if (trip?.op?.kind !== "move_to") throw Error("lost work face");
+  const dest = trip.op.position;
+  await room.supply(
+    trip,
+    async () => {
+      walk(dest);
+      return equipped;
+    },
+    () => true,
+  );
+  blocks.set(key(point(0, 0)), "stone");
+  expect(plan()?.op).toEqual({ kind: "dig", position: point(0, 0) });
+});
+
+it.each(["blocked", "unconfirmed", "visible ore"])(
+  "rechecks a diamond return hint: %s",
+  async (mode) => {
+    const { point, plan, blocks, world } = await mineBeforeRefill(
+      mode !== "unconfirmed",
+    );
+    if (mode === "blocked") blocks.set(key(point(-1, 0)), "lava");
+    if (mode === "visible ore") {
+      blocks.set(key(point(21, 0, 43)), "iron_ore");
+      Object.assign(world, { ironSites: () => [point(21, 0, 43)] });
+    }
+    expect(plan()?.op).toEqual({ kind: "dig", position: point(21, 0, 43) });
+  },
+);
 
 it("leaves a spent diamond passage through the side branch after a successful retreat", async () => {
   const { blocks, wall, point, plan, walk } = await junction();
