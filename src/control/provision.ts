@@ -56,7 +56,12 @@ import {
 } from "./outcomes.js";
 import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
 import { food, shortages, tool } from "./provision-needs.js";
-import { candidatePolicy, range } from "./provision-policy.js";
+import {
+  candidatePolicy,
+  range,
+  recordWork,
+  workRetry,
+} from "./provision-policy.js";
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
 import {
@@ -1106,8 +1111,15 @@ export class Provisioner {
     const distantBase = surfaceBase(s);
     const front = residence(s, w, c);
     const eligible = (a: Action | undefined): a is Action => {
-      if (!feasible(a)) return false;
-      if (!front || !distantBase || a.op?.kind !== "move_to") return true;
+      if (!feasible(a) || !a.op) return false;
+      const retryAt = workRetry(s, w, c, a.op, now);
+      if (retryAt)
+        return checks.reject(
+          "再試行",
+          a.op.kind + " ・ 同じ条件で繰り返し失敗",
+          retryAt,
+        );
+      if (!front || !distantBase || a.op.kind !== "move_to") return true;
       const p = a.op.position;
       // Route legs inside the mine may climb to the workshop. Explicit
       // missions are dispatched outside this autonomous supply planner.
@@ -1170,7 +1182,7 @@ export class Provisioner {
           v.self.equipment.hand?.name,
         );
       const exit = bank();
-      if (eligible(exit))
+      if (feasible(exit))
         return choose(
           {
             ...exit,
@@ -6084,6 +6096,16 @@ export class Provisioner {
           : a.branch;
       this.prospect.rememberBranch(branch, ok);
     }
+    if (
+      !a.retreat &&
+      !a.exitGuard &&
+      !a.swim &&
+      !a.passage &&
+      !("loss" in a) &&
+      !("exitStep" in a && a.exitStep) &&
+      before.dimension === w.context().dimension
+    )
+      recordWork(s, w, before, op, ok, Date.now());
     if (!ok) {
       if (op.kind === "move_to" && a.deliveryFurnace) {
         const after = w.context();

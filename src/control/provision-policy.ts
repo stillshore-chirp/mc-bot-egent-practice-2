@@ -1,7 +1,7 @@
 import type { Point } from "../minecraft/survey.js";
 import type { DecisionChecks } from "./decision.js";
 import type { RoomState } from "./model.js";
-import { allowed, type Context, type Step } from "./planning.js";
+import { allowed, type Context, type Step, type World } from "./planning.js";
 
 export const range = (p: Point, q: Point) =>
   Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
@@ -32,4 +32,98 @@ export function candidatePolicy<Action extends Pick<Step, "op">>(
   };
 
   return { overworld, eligible };
+}
+
+// Keep independent setbacks across interleaved tasks and short restarts.
+// Observe only facts relevant to this operation, never the entire inventory.
+type Work = Pick<RoomState, "workMisses">;
+type Operation = NonNullable<Step["op"]>;
+function observation(
+  w: World,
+  c: Context,
+  op: Operation,
+  match?: Work["workMisses"],
+) {
+  if (op.kind === "craft") {
+    const target = JSON.stringify([c.dimension, op.kind, op.item]);
+    if (match && !match.some((m) => m.target === target)) return;
+    const recipe = w.recipe(op.item, c.stock);
+    if (!recipe) return;
+    return {
+      target,
+      context: JSON.stringify([
+        Math.floor(c.position.x),
+        Math.floor(c.position.y),
+        Math.floor(c.position.z),
+        Object.keys(recipe.input)
+          .sort()
+          .map((k) => [k, c.stock[k] ?? 0]),
+      ]),
+    };
+  }
+  if (op.kind !== "place" && op.kind !== "dig" && op.kind !== "move_to") return;
+  const x = Math.floor(op.position.x),
+    y = Math.floor(op.position.y),
+    z = Math.floor(op.position.z);
+  const target = JSON.stringify([
+    c.dimension,
+    op.kind,
+    x,
+    y,
+    z,
+    ...(op.kind === "place" ? [op.item, op.face] : []),
+  ]);
+  if (match && !match.some((m) => m.target === target)) return;
+  const context = JSON.stringify([
+    w.block({ x, y, z }),
+    w.block({ x: x + 1, y, z }),
+    w.block({ x: x - 1, y, z }),
+    w.block({ x, y: y + 1, z }),
+    w.block({ x, y: y - 1, z }),
+    w.block({ x, y, z: z + 1 }),
+    w.block({ x, y, z: z - 1 }),
+  ]);
+  return { target, context };
+}
+const lifetime = 3600000;
+export function workRetry(
+  s: Work,
+  w: World,
+  c: Context,
+  op: Operation,
+  now: number,
+) {
+  if (!s.workMisses?.length) return;
+  const mark = observation(w, c, op, s.workMisses);
+  if (!mark) return;
+  const miss = s.workMisses.find(
+    (m) => m.target === mark.target && m.context === mark.context,
+  );
+  if (!miss || miss.count < 2) return;
+  const until = miss.at + Math.min(1800000, 300000 * 2 ** (miss.count - 2));
+  if (until > now) return until;
+}
+export function recordWork(
+  s: Work,
+  w: World,
+  c: Context,
+  op: Operation,
+  ok: boolean,
+  now: number,
+) {
+  if (ok && !s.workMisses?.length) return;
+  const mark = observation(w, c, op, ok ? s.workMisses : undefined);
+  if (!mark || mark.context.length > 1024 || mark.target.length > 256) return;
+  const recent = (s.workMisses ?? []).filter((m) => now - m.at < lifetime);
+  const previous = recent.find(
+    (m) => m.target === mark.target && m.context === mark.context,
+  );
+  const others = recent.filter((m) => m.target !== mark.target);
+  if (!ok)
+    others.unshift({
+      ...mark,
+      count: Math.min(5, (previous?.count ?? 0) + 1),
+      at: now,
+    });
+  s.workMisses = others.slice(0, 128);
 }

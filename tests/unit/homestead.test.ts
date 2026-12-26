@@ -2124,3 +2124,70 @@ it("changes footing for a faceless stone patch after the retry deadline", async 
   );
   expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(0);
 });
+
+it("yields after alternating failed repairs across restarts and retries when support changes", async () => {
+  vi.useFakeTimers();
+  const { open, c, state, put, store, stock } = fixture();
+  stock.stone = 5;
+  c.position = { x: 0.5, y: 64, z: 0.5 };
+  const sites = [offset(origin, 1, -1), offset(origin, -1, -1)];
+  for (const p of sites) {
+    put(offset(p, 0, -1), "stone");
+    state.repairs.push({
+      position: p,
+      dimension: c.dimension,
+      item: "stone",
+      evidence: "blast",
+      at: Date.now(),
+    });
+  }
+  store.writeRoom(state);
+  for (let pass = 0; pass < 2; pass++) {
+    const room = open();
+    for (const position of sites) {
+      const a = room.provision(view, () => false);
+      expect(a?.op).toMatchObject({ kind: "place", position });
+      if (!a) throw Error();
+      await room.supply(
+        a,
+        async () => null,
+        () => true,
+      );
+      vi.advanceTimersByTime(1000);
+    }
+    vi.advanceTimersByTime(62000);
+  }
+  const room = open();
+  const other = room.provision(view, () => false);
+  expect(other && "repair" in other).toBeFalsy();
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(2);
+  put(offset(origin, 2, -1), "stone");
+  vi.advanceTimersByTime(15000);
+  expect(room.provision(view, () => false)?.op).toMatchObject({
+    kind: "place",
+    position: sites[0],
+  });
+});
+
+it("rejects a support hidden behind the tunnel wall before walking to the stance", () => {
+  const support = new Vec3(2, 65, 0);
+  let first = new Vec3(1, 65, 0);
+  const survey = new Survey(
+    () =>
+      ({
+        blockAt: (p: Vec3) => ({
+          boundingBox: p.equals(support) ? "block" : "empty",
+        }),
+        world: { raycast: () => ({ position: first }) },
+      }) as unknown as Bot,
+    "test",
+  );
+  const feet = { x: 0.5, y: 64, z: 0.5 },
+    target = { x: 2, y: 66, z: 0 };
+  expect(survey.repairFace(feet, target)).toBe(false);
+  first = support;
+  expect(survey.repairFace(feet, target)).toBe(false);
+  expect(survey.repairFace({ ...feet, y: 66 }, target)).toBe(true);
+  first = new Vec3(1, 66, 0);
+  expect(survey.repairFace({ ...feet, y: 66 }, target)).toBe(false);
+});
