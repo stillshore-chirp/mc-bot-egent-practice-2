@@ -20,6 +20,10 @@ evidenceはHEAD / base、対象path、関連config、生成artifact、実行条�
 
 input closureは、evidenceの妥当性に関係するpath、config、artifact、conditionsの集合です。task-stateに保存されたclosureと現在の条件が一致する場合に限り、対応するcompleted evidenceを参照できます。
 
+### 行動の受入と継続評価
+
+[個別の受入契約](ai-governance/14-issue-quality-gate.md)で実証環境を先に指定し、単体試験と隔離Paperの証拠を版に結び付ける。完了済みの修正と、通常運転での観測機会・再発・別原因を分けて保持する。製品全体は採掘量と実掘削時間、往復・停止、死亡後の復旧、人の介入なしの達成を比較する。欠測を成功として扱わない。[発見と着手](ai-governance/15-behavior-evidence.md#発見と着手)に従い、同因の反証があれば該当する証拠と依存する判定を見直す。
+
 ## task-state/v1
 
 cross-sessionのfield sourceは[task-state/v1 template](ai-governance/templates/task-state.json)です。status、snapshot、lane、completed evidence、input closure、measurement、publication、invalidated gates、remaining work、risks、blockersのshapeはこのtemplateとvalidatorが定義します。complete状態には未完了作業、invalidated gate、blockerがなく、evidenceがpassであることを要します。static validatorはこのdata contractを確認します。

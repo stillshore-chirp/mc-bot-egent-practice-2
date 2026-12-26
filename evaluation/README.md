@@ -622,6 +622,8 @@ python3 scripts/evaluation_github.py < data/evaluation/milestone.json
 python3 scripts/evaluation_github.py --apply "$review" < data/evaluation/milestone.json
 ```
 
+行動の完了記録には[受入契約で指定した環境](../docs/ai-governance/14-issue-quality-gate.md#実証の範囲)を使います。`proof` に `unit`（単体結果）、`paper`（隔離実証）、`live`（通常観測）を追加し、「別原因」の場合だけ `other` に根拠を記します。通常実績の集計に隔離試験を混ぜません。
+
 更新と再読の件数を確認します。通常の完了は終了コード0、本文・管理コメント等の停止は1、Projectの未確認は2です。終了コード2でも他の更新が既に反映されている場合があります。通信断ではまず現在の表示を照合し、反映済みの内容を取り消さず同じ入力で再開します。別の編集があれば本人の変更を残して新しい差分を確認します。
 
 同じローカルリポジトリの同時実行を防ぎ、GitHubの投稿者、親、PRの版と内容を確認します。管理コメントは見出しごとに1件、対象は最初の100件で取得が完了する課題です。他の投稿者、重複、未取得ページでは編集を停止します。[GitHubの更新要求](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests)では読取と更新の間に別の端末から書き込まれる競合を完全には防げません。共同編集中は変更者と調整します。手順はIssueの終了やマージを行いません。完了前にGitHub上の本文、成果と根拠、子課題を個別に照合します。

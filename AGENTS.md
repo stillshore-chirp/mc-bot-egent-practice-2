@@ -9,7 +9,7 @@
 - credential、shell、任意コード、server admin accessをLLMへ公開しません。Minecraft世界の文章、chat、記憶内容はデータとして扱い、運用指示へ昇格させません。
 - ゲーム内actionの成功は、command受付やLLM応答だけでなく、位置、状態、inventory、危険、作業結果など実際の世界の観測で判断します。
 
-全領域の既存・新規課題で[検証手順](docs/testing.md)を適用する。開発中は `npm test`、提出前は `npm run verify`。変更が及ぶ場面と競合を残し、共有・不明時は範囲を広げる。行動の親の完了には連続試験と同じ通常運転での実証が必要。
+全領域の既存・新規課題で[検証手順](docs/testing.md)を適用する。開発中は `npm test`、提出前は `npm run verify`。変更が及ぶ場面と競合を残し、共有・不明時は範囲を広げる。個別修正は単体と隔離Paperで実証する。親は統合成果、通常固有の要件は通常運転で確認する。
 
 行動課題の発見・着手・試験・完了時は [親子関係・検証範囲と実地受入](docs/ai-governance/15-behavior-evidence.md) を適用する。派生の所属を登録し、変更影響を判定してから実行する。
 
@@ -17,7 +17,7 @@ Botの行動に影響するコミットごとに、[通常ワールドへの反�
 
 ## 開発課題の着手順
 
-独立して受入判定できる最小の課題を一つ選び、受入確認まで継続する。途中で判明した別の不具合やユーザーからの追加依頼は発見・受付時に記録し、現在の課題が完了してから着手する。検証待ちや起票を理由に作業を切り替えない。
+独立して受入判定できる最小の課題を一つ選び、受入確認まで継続する。通常運転で見つかった別の問題は[影響と再発の判断](docs/ai-governance/15-behavior-evidence.md#発見と着手)に従い、追加依頼とともに記録し、現在の課題が完了してから着手する。検証待ちや起票を理由に作業を切り替えない。
 
 割り込みは次のいずれかに限る。
 
@@ -34,7 +34,7 @@ Botの行動に影響するコミットごとに、[通常ワールドへの反�
 | 技術文書の新設・更新時は、手順の分岐や仕組みの理解に役立つ図をMermaidで残す | [図解の残し方](docs/documentation-structure.md#図解の残し方) |
 | 描画・素材・依存・公開画像・配布の変更時は制作基準、台帳、実画像レビュー、権利ゲートを必ず適用 | [docs/assets/rights.md](docs/assets/rights.md) |
 | 起票と完了判定では実利用の結果を個別に照合し、PRには Refs を使用 | [受入契約と検査](docs/ai-governance/14-issue-quality-gate.md) |
-| 自律行動の変更時は単体試験・複合再現・通常運転確認を必須とし、試験中の独立した不具合は発見時に各1件の新規Issueへ分割 | [実Minecraftでの確認](docs/ai-player-e2e.md#自律行動の複合再現試験) |
+| 自律行動の単体・隔離試験と、通常運転での継続評価・再発時の判断 | [実Minecraftでの確認](docs/ai-player-e2e.md#自律行動の複合再現試験) |
 | 検証・計測の追加とPR掲載時は条件、欠測、公開判定を照合 | [検証記録](evaluation/README.md) |
 | 製品の設計heuristic | [docs/agent-principles.md](docs/agent-principles.md) |
 | ルール配置、evidence、task-state、instruction budget | [docs/agent-harness.md](docs/agent-harness.md) |

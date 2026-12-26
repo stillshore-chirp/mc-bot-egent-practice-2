@@ -115,16 +115,24 @@ def acceptance(number, body, proof):
     count = sum(flag != " " for flag, _ in checked)
     if proof:
         need(len(checked) == len(proof["rows"]) and count == len(checked))
-        category = gate.field(gate.section(body, "受入契約"), "区分")
+        contract = gate.section(body, "受入契約")
+        category = gate.field(contract, "区分")
+        env = gate.environment(contract, category)
+        extra = ""
+        if category != "運用":
+            for key, label in (("unit", "単体試験"), ("paper", "隔離試験"), ("live", "通常観測")):
+                extra += "\n" + label + "　" + cell(proof.get(key))
+            if proof["live"] == "別原因":
+                extra += "\n別因根拠　" + cell(proof.get("other"))
         rows = []
         for (_, name), (before, after, when, link) in zip(checked, proof["rows"]):
             observed = instant(when).astimezone(timezone.utc).date()
             need(observed <= datetime.now(timezone.utc).date())
-            rows.append([name, "運用" if category == "運用" else "通常ワールド",
+            rows.append([name, env,
                          before, after, observed.isoformat(), link, "合格"])
         body += (f"\n\n## 受入照合\n\n表の確認日はUTC。\n\n対象　#{number}\n版　"
                  +cell(proof["revision"])+"\n残件　0\n反証確認　"+cell(proof["counter"])
-                 +"\n継続結果　"+cell(proof["continued"])+"\n\n"
+                 +"\n継続結果　"+cell(proof["continued"])+extra+"\n\n"
                  +table(["条件", "環境", "変更前", "変更後", "確認日", "根拠", "判定"], rows))
     need(bool(proof) == (count == len(checked)))
     # Parent completion additionally needs the live child set. Do not synthesize it.
