@@ -46,6 +46,15 @@ export function naturalTrunk(
 }
 
 type BlockAt = (p: Point) => string | null | undefined;
+// Worksite observations may be of a visible segment above the ground.
+export function naturalRoot(block: BlockAt, p: Point, name: string) {
+  if (block(p) !== name) return;
+  let root = p;
+  while (block({ ...root, y: root.y - 1 }) === name)
+    root = { ...root, y: root.y - 1 };
+  if (naturalTrunk(block, root) === name) return root;
+}
+
 function construction(block: BlockAt, p: Point) {
   // Logs on grass can be corner posts. Check for adjoining construction
   // before accepting even an intact canopy.

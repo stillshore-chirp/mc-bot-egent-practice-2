@@ -36,6 +36,7 @@ export const cases = [
   "burial",
   "lava",
   "armored-return",
+  "tree-posts",
   "twin-doors",
   "patrol-visit",
   "chase",

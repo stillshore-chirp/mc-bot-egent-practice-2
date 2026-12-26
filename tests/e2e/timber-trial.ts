@@ -1,3 +1,4 @@
+import { startWork, nextWork, recordWork } from "../../src/player/fieldwork.js";
 import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fieldPlanks, timberStep } from "../../src/control/planning.js";
@@ -5,6 +6,100 @@ import type { Survey } from "../../src/minecraft/survey.js";
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
 import type { LocalRcon } from "./local-rcon.js";
 import { SmokeError, readInventoryCount, readScore } from "./server-checks.js";
+
+export async function treePostsTrial(
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  checkpoint: (stage: string) => void,
+) {
+  if (!body.worksite) throw new SmokeError("WORLD_FIXTURE_FAILED");
+  try {
+    for (const cmd of [
+      "clear " + bot,
+      "fill -16 207 -26 0 207 -14 grass_block",
+      "fill -10 208 -19 -10 209 -19 birch_log",
+      "fill -10 208 -22 -10 211 -22 birch_log",
+      "fill -11 208 -22 -11 210 -22 birch_planks",
+      "setblock -10 212 -22 birch_leaves[persistent=true]",
+      "fill -6 211 -22 -2 212 -18 birch_leaves[persistent=true]",
+      "fill -4 208 -20 -4 211 -20 birch_log",
+      "setblock -4 212 -20 air",
+      "give " + bot + " stone_axe",
+      "tp " + bot + " -12.5 208 -19.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(500);
+    const start = await body.observe();
+    const work = startWork("timber", start, true);
+    const map = body.worksite();
+    const candidates = map.targets("log");
+    checkpoint(
+      `posts-candidates-${candidates.length}-posts-${candidates.filter((t) => t.position.x === -10).length}`,
+    );
+    const first = nextWork(work, start, map);
+    if (
+      first?.kind !== "move_to" ||
+      first.position.x !== -3.5 ||
+      !candidates.length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 18; i++) {
+      const before = await body.observe();
+      const op = i === 0 ? first : nextWork(work, before, body.worksite());
+      if (!op) break;
+      if (op.kind === "dig" && op.position.x !== -4)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const result = await body.execute(op);
+      checkpoint("posts-" + op.kind + "-" + result.status);
+      await delay(350);
+      recordWork(
+        work,
+        op,
+        result.status === "successful",
+        before,
+        await body.observe(),
+        body.worksite(),
+      );
+    }
+    const logs = await readInventoryCount(
+      r,
+      bot,
+      "birch_log",
+      "#logs",
+      "fixture",
+    );
+    const expected = [
+      "-10 208 -19 birch_log",
+      "-10 209 -19 birch_log",
+      ...Array.from({ length: 4 }, (_, i) => `-10 ${208 + i} -22 birch_log`),
+      ...Array.from({ length: 3 }, (_, i) => `-11 ${208 + i} -22 birch_planks`),
+      ...Array.from({ length: 4 }, (_, i) => `-4 ${208 + i} -20 air`),
+    ];
+    await r.command("scoreboard players set #posts fixture 0");
+    await r.command(
+      "execute " +
+        expected.map((check) => "if block " + check).join(" ") +
+        " run scoreboard players set #posts fixture 1",
+    );
+    const kept = await readScore(r, "#posts", "fixture");
+    const remaining = body.worksite().targets("log");
+    checkpoint(
+      `posts-${work.status}-logs-${logs}-structure-${kept}-remaining-${remaining.length}`,
+    );
+    if (
+      work.status !== "complete" ||
+      logs !== 4 ||
+      kept !== 1 ||
+      remaining.length > 0 ||
+      candidates.some((t) => t.position.x !== -4)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -16 207 -26 0 213 -14 air");
+  }
+}
 
 // The nearer oak requires a swim. The birch on the same bank has no
 // leaves directly above its trunk. Use normal navigation, digging and
