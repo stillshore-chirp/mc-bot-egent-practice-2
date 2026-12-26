@@ -25,7 +25,49 @@ DONE = START.replace("[ ]", "[x]") + """## 受入照合
 """
 
 
+ISOLATED = DONE.replace("区分　行動", "区分　行動\n実証　隔離ワールド").replace(
+    "|通常ワールド|", "|隔離ワールド|").replace("残件　0", """残件　0
+単体試験　装備を外す反例を含む3件合格
+隔離試験　Paperで装備なしから装着後の帰宅まで確認
+通常観測　機会なし""")
+
+
 class Gate(unittest.TestCase):
+    def test_isolated_evidence_and_live_counterexamples(self):
+        check_issue(2, ISOLATED, True)
+        check_issue(2, ISOLATED.replace("機会なし", "別原因\n別因根拠　帰宅後の作物不足"), True)
+        with self.assertRaises(ValueError):
+            check_issue(2, DONE, True, legacy=False)
+        live = ISOLATED.replace("隔離ワールド", "通常ワールド")
+        with self.assertRaises(ValueError):
+            check_issue(2, live, True)
+        check_issue(2, live.replace("機会なし", "改善確認"), True)
+        for wrong in ["単体試験", "隔離試験", "通常観測", "継続結果", "実証"]:
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                check_issue(2, ISOLATED.replace(wrong, "欠落"), True)
+        for old, new in [("機会なし", "別原因"), ("機会なし", "同因再発"), ("機会なし", "原因不明"),
+                         ("実証　隔離ワールド", "実証　通常ワールド"),
+                         ("|隔離ワールド|", "|通常ワールド|"), ("|空|","|未観測|"),
+                         ("装備を外す反例を含む3件合格", "未実施"), ("区分　行動","区分　運用")]:
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                check_issue(2, ISOLATED.replace(old,new), True)
+
+    def test_render_uses_contract_and_does_not_guess_the_environment(self):
+        from scripts.evaluation_delivery import acceptance
+        body = ISOLATED.split("## 受入照合")[0]
+        proof = dict(revision="a"*40, counter="無断装備なし", continued="装着を維持",
+                     unit="装備条件を検査", paper="Paper 26.3で再現後に回復", live="機会なし",
+                     rows=[["空", "着用", "2025-01-03T09:00:00+09:00",
+                            "https://github.com/example/test/pull/9"]])
+        rendered, count = acceptance(2, body, proof)
+        self.assertEqual(count, "1/1")
+        self.assertIn("|防具着用|隔離ワールド|", rendered)
+        self.assertNotIn("通常ワールド", rendered)
+        with self.assertRaises(ValueError):
+            acceptance(2, body.replace("実証　隔離ワールド", ""), proof)
+        with self.assertRaises(ValueError):
+            acceptance(2, body, dict(proof, live="同因再発"))
+
     def test_contract(self):
         check_issue(2, START)
         check_issue(2, DONE, True)
@@ -126,6 +168,29 @@ class Graph(unittest.TestCase):
             self.items[2]["body"] = bad
             with self.assertRaises(ValueError):
                 self.check(1)
+
+    def test_independent_follow_up_requires_a_reason_and_no_blocker(self):
+        self.items[3].update(state="open", state_reason=None,
+                             body=START + "## 行動関係" + self.items[3]["body"].split("## 行動関係")[1])
+        def independent(n, child):
+            self.items[n]["body"] = self.items[n]["body"].replace(
+                "残件　0", f"残件　0\n独立追跡　#{child}\n分離理由　装備後の採取を別に評価")
+        independent(2, 3)
+        with self.assertRaises(ValueError):
+            self.check(1)
+        self.items[3]["body"] = self.items[3]["body"].replace("直接阻害　#1 #2", "直接阻害　#1")
+        with self.assertRaises(ValueError):
+            self.check(1)
+        self.items[3]["body"] = self.items[3]["body"].replace("直接阻害　#1", "直接阻害　該当なし")
+        self.items[2]["body"] = self.items[2]["body"].replace("総合試験入力", "単独行動")
+        self.check(1)
+        action = self.items[2]["body"]
+        self.items[2]["body"] = action.replace("区分　行動", "区分　親")
+        with self.assertRaises(ValueError):
+            self.check(1)
+        self.items[2]["body"] = action.replace("分離理由", "未記入")
+        with self.assertRaises(ValueError):
+            self.check(1)
 
     def test_missing_page_and_api_error(self):
         from unittest.mock import patch

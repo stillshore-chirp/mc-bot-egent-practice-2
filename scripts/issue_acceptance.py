@@ -36,11 +36,36 @@ def field(text, name):
     return values[0].strip()
 
 
-def check_issue(number, body, complete=False, children=()):
+def environment(contract, kind, *, legacy=False):
+    # Historical records without a scope were always verified in the live world.
+    declared = re.search(r"^実証(?:[ 　]|$)", contract, re.M)
+    if kind == "運用":
+        require(not declared, "運用の成果と行動の実証は分けてください")
+        return "運用"
+    if legacy and not declared:
+        return "通常ワールド"
+    value = field(contract, "実証")
+    require(value in ("通常ワールド", "隔離ワールド"), "実証環境を選んでください")
+    return value
+
+
+def independent_children(result):
+    if not re.search(r"^独立追跡(?:[ 　]|$)", result, re.M):
+        return set()
+    ids = field(result, "独立追跡")
+    require(re.fullmatch(r"#[1-9]\d*(?: +#[1-9]\d*)*", ids), "独立追跡の番号が不正")
+    require(not BLOCKED.search(field(result, "分離理由")), "分離理由が未確認")
+    numbers = {int(x[1:]) for x in ids.split()}
+    require(len(numbers) == len(ids.split()), "独立追跡の重複")
+    return numbers
+
+
+def check_issue(number, body, complete=False, children=(), *, legacy=True):
     body = re.sub(r"<!--.*?-->", "", body.replace("\r", ""), flags=re.S)
     contract = section(body, "受入契約")
     kind = field(contract, "区分")
     require(kind in ("親", "行動", "運用"), "区分を選んでください")
+    expected = environment(contract, kind, legacy=legacy)
     for key in ("成果", "条件", "観測", "失敗", "継続"):
         field(contract, key)
     criteria = re.findall(r"^- \[([ xX])\] +(.+)$", section(body, "受入条件"), re.M)
@@ -51,9 +76,28 @@ def check_issue(number, body, complete=False, children=()):
         return
     require(all(mark.lower() == "x" for mark, _ in criteria), "未達の受入条件")
     require(kind != "親" or children, "子課題の情報なし")
-    require(all(c["state"] == "closed" and c.get("state_reason") == "completed"
-                for c in children), "子課題が未受入")
     result = section(body, "受入照合")
+    independent = independent_children(result)
+    require(not independent or kind != "運用" and independent <= {c["number"] for c in children},
+            "独立追跡は直下の行動関係に限定")
+    for child in children:
+        if child.get("number") in independent:
+            rel = relation(child["body"], True)
+            require(rel["parent"] == number and number not in rel["blocks"],
+                    "直接阻害を独立追跡にできません")
+        else:
+            require(child["state"] == "closed" and child.get("state_reason") == "completed",
+                    "子課題が未受入")
+    if expected == "隔離ワールド" or re.search(r"^実証[ 　]", contract, re.M):
+        for key in ("単体試験", "隔離試験"):
+            value = field(result, key)
+            require(not BLOCKED.search(value) and not re.search(r"不合格|省略|対象外|失敗のみ|^失敗$", value),
+                    key + " の実証が不足")
+        live = field(result, "通常観測")
+        if live == "別原因":
+            require(not BLOCKED.search(field(result, "別因根拠")), "別原因の根拠が不足")
+        require(live == "改善確認" or expected == "隔離ワールド" and live in ("機会なし", "別原因"),
+                "通常運転での反証または通常固有の成果が未確認")
     require(field(result, "対象") == f"#{number}", "別課題の判定")
     require(re.fullmatch("[0-9a-f]{40}", field(result, "版")), "検証版が必要です")
     require(field(result, "残件") == "0", "残件あり")
@@ -66,7 +110,9 @@ def check_issue(number, body, complete=False, children=()):
         require(len(row) == 7, "照合行の列数が不正")
         label, env, before, after, observed, link, passed = map(str.strip, row)
         require(label == goal and passed == "合格", "条件名または判定が不一致")
-        require(env == ("運用" if kind == "運用" else "通常ワールド"), "検証環境が不一致")
+        require(env == expected, "検証環境が不一致")
+        if expected == "隔離ワールド":
+            require(not MISSING.fullmatch(before) and not BLOCKED.search(before), "変更前の再現が不足")
         require(before and after and before != after and not MISSING.fullmatch(after)
                 and not BLOCKED.search(after), "前後の実測が不足")
         require(date.fromisoformat(observed) <= date.today(), "未来の確認日")
@@ -251,17 +297,32 @@ def verify_remote(repo, number, complete, start=False):
         if expected is not None:
             require(parent(n) == expected, "子からの所属が不一致")
         children = child_list(root + str(n), issue) if done else []
-        check_issue(n, text, done, children)
+        # Preserve old, closed live evidence. Reopened or newly accepted
+        # actions declare their scope before completion.
+        check_issue(n, text, done, children, legacy=n < 850 and (
+            not done or issue["state"] == "closed"))
         if done:
-            if children and kind != "運用":
-                evidence = section(text, "受入照合")
+            evidence = section(re.sub(r"<!--.*?-->", "", text, flags=re.S), "受入照合")
+            independent = independent_children(evidence)
+            if kind == "親" or (kind == "行動" and len(children) > len(independent)):
                 for label in ("連続試行", "中断後の再開"):
                     require(not BLOCKED.search(field(evidence, label)), "連続運転の証拠不足")
                 check_integration(repo, evidence)
             for child in children:
                 require(child["url"] == "https://api.github.com/" + root + str(child["number"]),
                         "別リポジトリの子")
-                visit(child["number"], True, chain | {n}, n)
+                child_id = child["number"]
+                if child_id in independent:
+                    # Only a leaf can be set aside. Never hide a dependency
+                    # further down the tree or a direct block on any ancestor.
+                    current = read(child_id)
+                    rel = relation(current["body"], True)
+                    require(not set(rel["blocks"]).intersection(chain | {n})
+                            and not child_list(root + str(child_id), current),
+                            "独立追跡に目標の阻害または子課題あり")
+                    require(parent(child_id) == n and rel["parent"] == n, "独立追跡の所属が不一致")
+                    continue
+                visit(child_id, True, chain | {n}, n)
 
     visit(number, complete, set())
     # On reopen re-evaluate closed ancestors, even through open intermediates.

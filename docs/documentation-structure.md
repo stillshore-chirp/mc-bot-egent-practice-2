@@ -12,7 +12,7 @@ READMEは起動手順と現在の製品構成への入口です。コードと�
 | [dashboard](dashboard.md) | 統合制御室と認証 |
 | [operations](operations.md) | 設定、起動、停止、DB保全 |
 | [testing](testing.md) | 現行テストと証拠の境界 |
-| [行動課題の開発フロー](ai-governance/15-behavior-evidence.md) | Issueの親子関係、試験範囲の選定、通常ワールドでの受入 |
+| [行動課題の開発フロー](ai-governance/15-behavior-evidence.md) | Issueの親子関係、試験範囲の選定、隔離実証と通常運転の継続評価 |
 | [ai-player-e2e](ai-player-e2e.md) | 実ゲーム確認の条件と限界 |
 | [agent principles](agent-principles.md) | 製品設計の考え方 |
 | [agent harness](agent-harness.md) | 正本配置とevidence契約 |
