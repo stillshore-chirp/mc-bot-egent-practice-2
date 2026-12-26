@@ -1,28 +1,18 @@
 import { runResult } from "./behavior-proof.js";
 import { spawnSync } from "node:child_process";
 import { z } from "zod";
-const cases = [
-  "diamond",
-  "traffic",
-  "gallery",
-  "cover",
-  "stairs",
-  "timber",
-  "stump",
-  "hollow",
-  "rain",
-  "lava",
-  "chase",
-  "creeper",
-  "husk",
-];
+import { parseProbe, cases } from "../tests/e2e/probe-cases.js";
 const args = process.argv.slice(2);
-const id = args[0];
-if (!id || args.length !== 1 || !cases.includes(id)) {
-  console.error("Choose one action: " + cases.join(", "));
+const probe = parseProbe(args);
+if (!probe) {
+  console.error(
+    "Choose one action: " +
+      cases.join(", ") +
+      " (diamond supports --repeat 2..8)",
+  );
   process.exitCode = 2;
 } else {
-  const selected = "probe/" + id;
+  const { id, selected, repeat } = probe;
   const start = performance.now();
   const run = spawnSync(
     process.execPath,
@@ -51,14 +41,12 @@ if (!id || args.length !== 1 || !cases.includes(id)) {
     if (failure.success) code = failure.data.code;
     const result = runResult
       .extend({
-        evidence: runResult.shape.evidence
-          .omit({ ordeal: true })
-          .extend({
-            localOrdeal: z.object({
-              selected: z.literal(selected),
-              observed: z.object({ [id]: z.literal(true) }),
-            }),
+        evidence: runResult.shape.evidence.omit({ ordeal: true }).extend({
+          localOrdeal: z.object({
+            selected: z.literal(selected),
+            observed: z.object({ [id]: z.literal(true) }),
           }),
+        }),
       })
       .safeParse(raw);
     passed = run.status === 0 && result.success;
@@ -70,6 +58,7 @@ if (!id || args.length !== 1 || !cases.includes(id)) {
     JSON.stringify({
       kind: "diagnostic",
       id,
+      repeat,
       passed,
       code,
       elapsedMs: Math.round(performance.now() - start),

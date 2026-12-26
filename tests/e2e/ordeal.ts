@@ -1,3 +1,4 @@
+import { runProbe } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import {
   digContact,
@@ -3184,6 +3185,8 @@ async function diamondSupplyTrial(
     const stock = () => world.context().stock;
     if (
       stock().diamond ||
+      stock().diamond_sword ||
+      stock().stick !== 3 ||
       stock().iron_pickaxe ||
       stock().iron_ingot !== 3 ||
       (await body.observe()).perception.blocks.some(
@@ -5363,13 +5366,23 @@ export async function verifyOrdeal(
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
       husk: () => digContactTrial("husk", client, body, r, bot, owner),
     };
-    const id = selected.slice(6);
-    if (!Object.hasOwn(actions, id))
-      throw new SmokeError("WORLD_FIXTURE_FAILED");
-    checkpoint(id);
-    const result = await actions[id as keyof typeof actions]();
-    if (result === false) throw new SmokeError("SERVER_READBACK_MISMATCH");
-    return { selected, observed: { [id]: true } };
+    return runProbe(selected, actions, async () => {
+      // Only the diamond trial rebuilds its world and opens a fresh store per run.
+      for (const cmd of [
+        "time set 3000",
+        "weather clear",
+        "effect clear " + bot,
+        "effect give " + bot + " instant_health 1 4 true",
+        "effect give " + bot + " saturation 1 4 true",
+        "experience set " + bot + " 0 levels",
+        "experience set " + bot + " 0 points",
+        "kill @e[type=experience_orb,x=2,y=77,z=-30,dx=8,dy=5,dz=7]",
+        "kill @e[type=item,x=2,y=77,z=-30,dx=8,dy=5,dz=7]",
+        "fill 2 77 -30 9 80 -24 air",
+        "scoreboard players reset #diamond fixture",
+      ])
+        await r.command(cmd);
+    });
   }
   if (selected !== undefined) {
     if (!Object.hasOwn(scenes, selected))
