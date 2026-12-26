@@ -95,6 +95,9 @@ function initial(
   const dir = entry === "source" ? "src" : "dist";
   const e = process.env;
   const smoke = environment === "isolated";
+  const respawn =
+    e.COMPANION_SMOKE_SCENARIO === "respawn" ||
+    e.COMPANION_SMOKE_SCENARIO === "respawn-mirror";
   const flags = {
     via: smoke && !!e.COMPANION_SMOKE_VIAVERSION_JAR,
     record: smoke && e.COMPANION_SMOKE_RECORD === "1",
@@ -120,7 +123,7 @@ function initial(
     checksum: null,
     context: {
       environment,
-      protocol: smoke ? 2 : 1,
+      protocol: smoke ? (respawn ? 3 : 2) : 1,
       revision: git("rev-parse", "HEAD"),
       dirty: status === null ? null : status !== "",
       entry,

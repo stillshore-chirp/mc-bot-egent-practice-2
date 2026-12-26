@@ -19,6 +19,8 @@ export interface RespawnEvidence {
   firstDispatchMs: number | null;
   threatsAtSpawn: number | null;
   meals: number;
+  storedBread: number | null;
+  carriedBread: number | null;
   health: number | null;
   foodAfter: number | null;
   recoveredLogs: number | null;
@@ -69,6 +71,8 @@ export async function respawnTrial(
     firstDispatchMs: null,
     threatsAtSpawn: null,
     meals: 0,
+    storedBread: null,
+    carriedBread: null,
     health: null,
     foodAfter: null,
     recoveredLogs: null,
@@ -319,11 +323,38 @@ export async function respawnTrial(
       )
         break;
     }
+    // Read both stocks before accepting a meal. A missing chest must not
+    // look like an empty chest, and a later life cannot supply either count.
+    await confirmFirstLife(
+      firstLife,
+      async () => {
+        await r.command("scoreboard players set #pantry fixture -1");
+        await r.command(
+          "execute if block 0 70 5 chest store result score #pantry fixture if items block 0 70 5 container.* minecraft:bread",
+        );
+        const stored = await readScore(r, "#pantry", "fixture");
+        const carried = await readInventoryCount(
+          r,
+          bot,
+          "bread",
+          "#held",
+          "fixture",
+        );
+        return { stored, carried };
+      },
+      ({ stored, carried }) => {
+        if (stored < 0 || stored + carried + e.meals !== 8)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        e.storedBread = stored;
+        e.carriedBread = carried;
+      },
+    );
     const deaths = await readScore(r, bot, "lives");
     if (firstLife() && deaths === 1) e.survivedMs = Date.now() - born;
     e.serverDeaths = deaths;
     if (
       deaths !== 1 ||
+      e.storedBread === null ||
       !client.isConnected ||
       e.firstDispatchMs === null ||
       (e.threatsAtSpawn ?? 0) < 2 ||
