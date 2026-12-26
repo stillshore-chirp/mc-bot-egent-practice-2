@@ -1083,6 +1083,86 @@ async function sealedTrial(
   }
 }
 
+async function burialTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    await r.command("fill 9 87 -17 13 91 -15 stone");
+    await r.command("fill 10 88 -16 11 90 -16 air");
+    await r.command("setblock 11 88 -16 gravel");
+    await r.command("setblock 11 89 -16 gravel");
+    await r.command("tp " + bot + " 10.7 88 -15.5");
+    await delay(550);
+    checkpoint("burial-wall");
+    const wall = await body.observe();
+    if (wall.self.suffocating !== false || wall.self.health !== 20)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("setblock 11 89 -16 air");
+    await r.command("tp " + bot + " 10.96 88 -15.5");
+    await r.command("setblock 11 90 -16 gravel");
+    await delay(950);
+    const trapped = await body.observe();
+    checkpoint("burial-fall");
+    if (
+      (trapped.self.health ?? 20) >= 20 ||
+      Math.floor(trapped.self.position.x) !== 10
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("burial-damaged");
+    if (!trapped.self.suffocating)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const from = new Date().toISOString();
+    await runtime.start();
+    checkpoint("burial-start");
+    for (let i = 0; i < 36; i++) {
+      await delay(100);
+      const c = client.survey.context();
+      if (c.health <= 9) break;
+      if (
+        !store
+          .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 20 })
+          .records.some(
+            (a) =>
+              a.operation.kind === "dig" &&
+              a.status === "successful" &&
+              a.purpose === "頭に重なった落下ブロックを除去",
+          )
+      )
+        continue;
+      checkpoint("burial-cleared");
+      await delay(1250);
+      await r.command("scoreboard players set #clearHead fixture 0");
+      await r.command(
+        "execute if block 11 89 -16 air if block 11 88 -16 gravel run scoreboard players set #clearHead fixture 1",
+      );
+      const after = await body.observe();
+      return (
+        (await readScore(r, "#clearHead", "fixture")) === 1 &&
+        after.self.suffocating === false &&
+        (after.self.health ?? 0) >= c.health &&
+        store
+          .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 20 })
+          .records.filter((a) => a.purpose === "頭に重なった落下ブロックを除去")
+          .length === 1
+      );
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 9 87 -17 13 91 -15 air");
+    await delay(500);
+  }
+}
+
 async function lavaTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -5711,6 +5791,7 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      burial: () => burialTrial(client, body, r, bot, owner, create),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),

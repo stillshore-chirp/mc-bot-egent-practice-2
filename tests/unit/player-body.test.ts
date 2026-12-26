@@ -3465,6 +3465,35 @@ describe("player body", () => {
     },
   );
 
+  it.each(["moved", "replaced", "denied"] as const)(
+    "revalidates burial after aiming when %s",
+    async (reason) => {
+      const fake = makeFakeBot();
+      const p = new Vec3(1, 65, 0);
+      fake.bot.entity.position = new Vec3(0.96, 64, 0.5);
+      addHomeBlock(fake, "gravel", p);
+      fake.hiddenBlockKeys.add("1,65,0");
+      Object.assign(fake.bot, { digTime: () => 900 });
+      vi.mocked(fake.bot.lookAt).mockImplementationOnce(async () => {
+        if (reason === "moved")
+          fake.bot.entity.position = new Vec3(0.7, 64, 0.5);
+        if (reason === "replaced") addHomeBlock(fake, "stone", p);
+      });
+      const result = await new MineflayerPlayerBody(() => fake.bot).execute(
+        { kind: "dig", position: { x: 1, y: 65, z: 0 } },
+        undefined,
+        false,
+        { clearBurial: true, confirmDig: () => reason !== "denied" },
+      );
+      expect(fake.bot.lookAt).toHaveBeenCalledTimes(1);
+      expect(fake.bot.dig).not.toHaveBeenCalled();
+      expect(result.status).toBe("failed");
+      expect(result.detail).toContain(
+        reason === "denied" ? "Return passage changed" : "Burial changed",
+      );
+    },
+  );
+
   it("does not dig after aiming if the block stays occluded or the Bot changes", async () => {
     const fake = makeFakeBot();
     const target = new Vec3(0, 64, 2);
@@ -6104,6 +6133,25 @@ it("rechecks the actual hand after equipping food, before the use packet", async
     "successful",
   );
   expect(consume).not.toHaveBeenCalled();
+});
+
+it("distinguishes falling blocks at the eye from touching a wall, including corners", async () => {
+  const fake = makeFakeBot(),
+    body = new MineflayerPlayerBody(() => fake.bot);
+  for (const [x, y, z, name, expected] of [
+    [0.7, 64, 0.5, "gravel", false],
+    [0.77, 64, 0.5, "gravel", true],
+    [0.99, 64, 0.5, "sand", true],
+    [0.99, 64, 0.5, "stone", false],
+    [0.99, 64.6, 0.5, "gravel", false],
+    [0.9, 64, -0.1, "red_sand", true],
+    [0.9, 64, -0.3, "red_sand", false],
+    [1.5, 64, 0.5, "gravel", true],
+  ] as const) {
+    fake.bot.entity.position = new Vec3(x, y, z);
+    addHomeBlock(fake, name, new Vec3(1, 65, 0));
+    expect((await body.observe()).self.suffocating).toBe(expected);
+  }
 });
 
 it("does not treat a door at eye level as a suffocating full block", async () => {
