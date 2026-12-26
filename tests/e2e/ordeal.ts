@@ -3703,13 +3703,15 @@ async function diamondSupplyTrial(
     | "refill"
     | "waypoint"
     | "shallow"
+    | "entrance"
     | "packed-mine" = "straight",
 ) {
   const junction = layout === "junction";
   const waypoint = layout === "waypoint";
   const packed = layout === "packed-mine";
+  const entrance = layout === "entrance";
   const shallow = layout === "shallow";
-  const refill = layout === "refill" || waypoint || shallow;
+  const refill = layout === "refill" || waypoint || shallow || entrance;
   checkpoint(junction ? "diamond-junction" : "diamond-order");
   const store = CompanionStore.open(":memory:");
   try {
@@ -3901,6 +3903,25 @@ async function diamondSupplyTrial(
       // no teleport, inventory change or route correction after dispatch.
       if (refill && detour.cut && !detour.upstairs) {
         checkpoint("refill-ascent");
+        if (entrance) {
+          // Walk both ends before going up. The saved remote route and
+          // its intermediate destination are exhausted, not the entrance.
+          for (const z of [-25.5, -26.5]) {
+            const leg = await body.execute({
+              kind: "move_to",
+              position: { x: 5.5, y: 78, z },
+              range: 0.4,
+            });
+            const here = cell(world.context().position);
+            if (
+              leg.status !== "successful" ||
+              here.x !== 5 ||
+              here.y !== 78 ||
+              here.z !== Math.floor(z)
+            )
+              throw new SmokeError("MOVE_NOT_CONFIRMED");
+          }
+        }
         if (waypoint) {
           const climbed = await body.execute({
             kind: "move_to",
@@ -3939,7 +3960,7 @@ async function diamondSupplyTrial(
           Math.floor(world.context().position.y) !== 82
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
-        if (shallow) {
+        if (shallow || entrance) {
           // Preserve the gallery actually reached before the interruption.
           // A more recent cut on the upper landing must not hide it.
           const saved = roomSchema.parse(store.readRoom());
@@ -3951,14 +3972,17 @@ async function diamondSupplyTrial(
           ));
           e.passage = {
             origin: order.miningFace.stance,
-            dx: 1,
-            dz: 0,
+            dx: entrance ? 0 : 1,
+            dz: entrance ? 1 : 0,
+            ...(entrance ? { walkedTo: 1 } : {}),
             walked: true,
             at: Date.now(),
           };
-          order.miningFace = { stance: cell(landing) };
+          order.miningFace = entrance
+            ? { stance: { x: 65, y: 16, z: -27 }, route: "spent" }
+            : { stance: cell(landing) };
           store.writeRoom(saved);
-          checkpoint("refill-shallow-cut");
+          checkpoint(entrance ? "refill-spent" : "refill-shallow-cut");
         }
         // Drop all planner memory. Only the saved order and fresh
         // observations may determine the return from the workshop.
@@ -6110,6 +6134,7 @@ export async function verifyOrdeal(
       refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
       labels: () => labelTrial(client, body, r, bot),
       waypoint: () => diamondSupplyTrial(client, body, r, bot, "waypoint"),
+      entrance: () => diamondSupplyTrial(client, body, r, bot, "entrance"),
       shallow: () => diamondSupplyTrial(client, body, r, bot, "shallow"),
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),

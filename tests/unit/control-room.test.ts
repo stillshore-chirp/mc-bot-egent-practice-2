@@ -9182,6 +9182,107 @@ it("uses a visited gallery once when an old save has no work face and the worksh
   });
 });
 
+it.each(["pass", "wall", "zone", "gap"])(
+  "walks past repairs without changing the site or crossing exclusions (%s)",
+  async (mode) => {
+    const { point, walk, blocks, store, state, reload } = await junction();
+    const s = state();
+    walk(point(20, 0, 42));
+    const next = point(21, 0, 42);
+    const tread = point(21, 0, 41);
+    if (mode !== "gap") blocks.set(key(tread), "stone");
+    if (mode === "wall") blocks.set(key(next), "stone");
+    s.repairs = [
+      {
+        dimension: "overworld",
+        item: "stone",
+        position: point(22, 0, 41),
+        evidence: "blast",
+        at: Date.now(),
+      },
+    ];
+    if (mode === "zone")
+      s.zones = [
+        { id: 1, kind: "deny", dimension: "overworld", a: next, b: next },
+      ];
+    store.writeRoom(s);
+    const step = reload().next();
+    if (mode === "pass") {
+      expect(step?.op).toMatchObject({
+        kind: "move_to",
+        position: point(21.5, 0.5, 42),
+      });
+      expect(step?.miningJob).toBe(s.jobs[0]?.id);
+    } else expect(step?.miningJob).toBeUndefined();
+  },
+);
+
+it.each(["lost", "blocked", "local", "unwalked", "same", "arrive"])(
+  "uses a distinct gallery entrance once after exhausting a deeper return (%s)",
+  async (mode) => {
+    const { point, walk, blocks, store, state, reload, equipped } =
+      await junction();
+    const s = state();
+    const job = s.jobs[0];
+    if (!job) throw Error();
+    const entrance = point(-1, 0);
+    job.miningFace = {
+      stance: mode === "same" ? entrance : point(214, 0, -54),
+      route: "spent",
+    };
+    s.experience = initialExperience("overworld", 1);
+    s.experience.passage = {
+      origin: entrance,
+      dx: 1,
+      dz: 0,
+      walked: true,
+      ...(mode === "unwalked" ? {} : { walkedTo: 1 }),
+      at: 2,
+    };
+    store.writeRoom(s);
+    walk(point(20, 0, 42));
+    for (const x of [20, 21]) blocks.set(key(point(x, 0, 41)), "stone");
+    const local = point(21, 0, 43);
+    if (mode === "blocked") blocks.set(key(entrance), "lava");
+    if (mode === "local") blocks.set(key(local), "stone");
+    const { other, next } = reload();
+    const trip = next();
+    const corridor = { kind: "move_to", position: point(21.5, 0.5, 42) };
+    if (mode === "local") {
+      expect(trip?.op).toEqual({ kind: "dig", position: local });
+      return;
+    }
+    if (!["lost", "arrive"].includes(mode)) {
+      expect(trip?.op).toMatchObject(corridor);
+      return;
+    }
+    expect(trip?.op).toMatchObject({
+      kind: "move_to",
+      position: point(-0.5, 0.5),
+    });
+    if (!trip) throw Error();
+    await other.supply(
+      trip,
+      async () => {
+        if (mode === "lost") return null;
+        walk(point(-0.5, 0.5));
+        return equipped;
+      },
+      () => true,
+    );
+    if (mode === "lost") {
+      expect(reload().next()?.op).toMatchObject(corridor);
+    } else {
+      const face = point(0, 0, 17);
+      blocks.set(key(face), "stone");
+      expect(reload().next()?.op).toMatchObject({
+        kind: "dig",
+        position: face,
+      });
+    }
+  },
+);
+
 it.each(["near", "level", "above", "fresh", "spent", "blocked"])(
   "resumes from the deeper walked gallery with a workshop cut (%s)",
   async (mode) => {

@@ -4,6 +4,7 @@ export const cases = [
   "refill",
   "waypoint",
   "shallow",
+  "entrance",
   "labels",
   "traffic",
   "gallery",
