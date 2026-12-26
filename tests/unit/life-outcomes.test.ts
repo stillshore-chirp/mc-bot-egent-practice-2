@@ -1942,12 +1942,22 @@ it("descends from the first fresh cut and climbs the recorded steps after reload
                 ? gap
                 : w.block(p),
           };
+          const crown = { ...cut.p, y: c.position.y + 2 };
+          expect(segment(broken, c, cut.branch, () => false, e)).toMatchObject({
+            kind: "dig",
+            p: crown,
+          });
+          holes.add(address("air", crown));
           expect(segment(broken, c, cut.branch, () => false, e)?.kind).toBe(
             "walk",
           );
+          holes.delete(address("air", crown));
         }
         e.probes = 0;
-        expect(next()?.kind).toBe("walk");
+        expect(next()).toMatchObject({
+          kind: "dig",
+          p: { ...cut.p, y: c.position.y + 2 },
+        });
         e.probes = 1;
       }
       holes.add(address("air", cut.p));
@@ -2245,4 +2255,41 @@ it("samples visible stone at spaced intervals and resumes the walked tip after a
   e.passage.walkedTo = 4;
   depth = 0;
   expect(sample()).toBeUndefined();
+});
+
+it("cuts three levels in a new gallery without raising existing passages or cutting fixtures", () => {
+  const origin = { x: 0, y: 16, z: 0 },
+    branch = { origin, dx: 1, dz: 0 };
+  const c = { dimension: "overworld", position: origin } as Context;
+  const e = initial("overworld", 1);
+  e.depart = 2;
+  const face = new Map([
+    [16, "stone"],
+    [17, "stone"],
+    [18, "stone"],
+  ]);
+  const w = {
+    block: (p: typeof origin) =>
+      p.y < 16 ? "stone" : p.x === 1 && !p.z ? (face.get(p.y) ?? "air") : "air",
+    visibleFloor: () => true,
+    blockLight: () => 12,
+  } as unknown as World;
+  const next = (protect = false) =>
+    segment(w, c, branch, (p) => protect && p.y === 18, e);
+  for (const y of [17, 16]) {
+    const p = { x: 1, y, z: 0 };
+    expect(next()).toMatchObject({ kind: "dig", p });
+    face.delete(y);
+    record(e, "cut" + String(y), address("probe", p), "dig", b, b, true, 5, 6);
+  }
+  expect(next(true)).toBeUndefined();
+  face.set(18, "crafting_table");
+  expect(next()?.kind).toBe("walk");
+  face.set(18, "stone");
+  expect(next()).toMatchObject({ kind: "dig", p: { x: 1, y: 18, z: 0 } });
+  face.delete(18);
+  expect(next()?.kind).toBe("walk");
+  face.set(18, "stone");
+  e.sites = [];
+  expect(next()?.kind).toBe("walk");
 });

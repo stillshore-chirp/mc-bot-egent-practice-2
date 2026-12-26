@@ -9073,3 +9073,35 @@ it("uses a torch beside a blocked furnace as standing space without breaking it"
   expect(ops[1]).toMatchObject({ position: { x: 3.5, y: 70, z: 1.5 } });
   expect(blocks.get(key(stand))).toBe("torch");
 });
+
+it.each(["stone", "air", "chest", "descent", "existing"])(
+  "counts the three open cells above the actual diamond tunnel floor (%s)",
+  async (mode) => {
+    const { walk, plan, blocks, point } = await junction();
+    const y = mode === "descent" ? 24 : 16;
+    walk(point(-1, 0, y));
+    for (const h of [y - 1, y - 2]) blocks.set(key(point(0, 0, h)), "stone");
+    const high = point(0, 0, y + 2);
+    blocks.set(
+      key(high),
+      mode === "chest" ? "chest" : mode === "air" ? "air" : "stone",
+    );
+    if (mode !== "existing") {
+      for (const h of [y + 1, y]) blocks.set(key(point(0, 0, h)), "stone");
+      for (const h of [y + 1, y]) {
+        const p = point(0, 0, h);
+        expect(plan()?.op).toEqual({ kind: "dig", position: p });
+        blocks.delete(key(p));
+      }
+    }
+    if (mode === "stone" || mode === "descent") {
+      const p = mode === "stone" ? high : point(0, 0, y - 1);
+      expect(plan()?.op).toEqual({ kind: "dig", position: p });
+      blocks.delete(key(p));
+    }
+    expect(plan()?.op).toMatchObject({
+      kind: "move_to",
+      position: point(0.5, 0.5, mode === "descent" ? y - 1 : y),
+    });
+  },
+);

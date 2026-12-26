@@ -1,3 +1,4 @@
+import { oreTier } from "../minecraft/ore.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import type { Point } from "../minecraft/survey.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
@@ -282,6 +283,33 @@ export function startsStair(w: World, p: Point) {
   );
 }
 
+// Only consider this after opening a new level column. A different
+// passage or a lowered tread must not cause a ceiling to be raised.
+export function tunnelCrown(
+  w: World,
+  foot: Point,
+  reject: (p: Point) => boolean,
+  tier = 1,
+) {
+  const p = shift(foot, 0, 2, 0);
+  const rock = w.block(p) ?? "";
+  const required = oreTier(rock);
+  if (
+    reject(p) ||
+    required > tier ||
+    !(natural.test(rock) || rock === "gravel" || required > 0) ||
+    !w.visibleFloor?.(shift(p, 0, 1, 0)) ||
+    startsStair(w, p) ||
+    faces.some(
+      ([x, y, z]) =>
+        y >= 0 &&
+        /^(water|lava|magma_block)$/u.test(w.block(shift(p, x, y, z)) ?? ""),
+    )
+  )
+    return;
+  return { p, rock };
+}
+
 export function segment(
   w: World,
   c: Context,
@@ -340,7 +368,7 @@ export function segment(
     // After a dry run, change elevation only inside a freshly cut column.
     // Never mine the floor of an existing corridor or the player's support.
     const freshCut = (p: Point) =>
-      exp.depart &&
+      !!exp.depart &&
       exp.dimension === c.dimension &&
       exp.sites.some(
         (s) =>
@@ -395,6 +423,19 @@ export function segment(
         };
       }
     }
+    // A lowered tread already gives three cells of clearance. On the
+    // level, raise only the column we opened, never an existing passage.
+    const crown =
+      galleryFloor(floor) &&
+      (freshCut(foot) || freshCut(head)) &&
+      tunnelCrown(w, foot, reject);
+    if (
+      crown &&
+      !exp.sites.some(
+        (s) => s.key === address("probe", crown.p) && s.retry > Date.now(),
+      )
+    )
+      return { kind: "dig" as const, ...crown, branch };
     // Request the next cell, never credit a placement as a step. The
     // movement planner checks reachable faces and confirms the actual edit.
     if (air.test(floor) && air.test(block(foot)) && canBridge)
