@@ -1084,6 +1084,80 @@ async function sealedTrial(
   }
 }
 
+async function stowGearTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const p = { x: 10, y: 208, z: -18 };
+  try {
+    for (const cmd of [
+      "fill 7 207 -21 13 207 -12 stone",
+      "setblock 10 208 -18 chest",
+      "setblock 12 208 -18 crafting_table",
+      "tp " + bot + " 10.5 208 -15.5 180 30",
+      "clear " + bot,
+      "item replace entity " + bot + " armor.legs with netherite_leggings",
+      "give " + bot + " netherite_leggings 3",
+      "give " + bot + " saddle 32",
+    ])
+      await r.command(cmd);
+    await delay(650);
+    const room = makeRoom(client, store);
+    const dispatch: Execute = async (op) => {
+      const result = await body.execute(op);
+      if (result.status !== "successful")
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      return body.observe();
+    };
+    const open = await dispatch(
+      { kind: "open_window", target: { kind: "block", position: p } },
+      "inspect",
+    );
+    if (!open?.window) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    room.noteInspection(p, open);
+    await dispatch({ kind: "window_close" }, "close");
+    const before = await body.observe();
+    const used = (v: typeof before) =>
+      v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
+    if (
+      used(before) !== 35 ||
+      before.self.food !== 20 ||
+      before.self.health !== 20
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const plan = room.provision(before, () => false);
+    checkpoint("stow-" + (plan?.op?.kind ?? "none"));
+    if (
+      plan?.op?.kind !== "open_window" ||
+      plan.deposit?.item !== "netherite_leggings" ||
+      plan.deposit.count !== 2
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await room.supply(plan, dispatch, () => true);
+    await r.command(
+      "execute store result score #kit fixture run execute if items block 10 208 -18 container.* netherite_leggings",
+    );
+    const after = await body.observe();
+    if (
+      (await readScore(r, "#kit", "fixture")) !== 2 ||
+      used(after) !== 33 ||
+      after.self.equipment.legs?.name !== "netherite_leggings" ||
+      client.survey.context().stock.netherite_leggings !== 1 ||
+      room.provision(after, () => false)?.deposit
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("stow-kept");
+    return true;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 207 -21 13 210 -12 air");
+  }
+}
+
 async function gearTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -6655,6 +6729,7 @@ export async function verifyOrdeal(
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
+      stow: () => stowGearTrial(client, body, r, bot),
       gear: () => gearTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),
