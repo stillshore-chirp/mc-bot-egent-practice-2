@@ -8739,7 +8739,8 @@ it("crosses open ground to a visible diamond search face, then cuts instead of c
 });
 
 async function junction() {
-  const { world, room, blocks, stock } = await swordOrder();
+  const { world, room, blocks, stock, store, agent, send, state } =
+    await swordOrder();
   const c = world.context();
   stock.stone_pickaxe = 1;
   const equipped = {
@@ -8766,7 +8767,25 @@ async function junction() {
   const walk = (p: Point) => {
     position = p;
   };
-  return { blocks, wall, point, plan, walk, room, equipped, world };
+  const reload = () => {
+    const other = new ControlRoom(store, world, agent);
+    other.sample();
+    return { other, next: () => other.provision(equipped, () => false) };
+  };
+  return {
+    blocks,
+    wall,
+    point,
+    plan,
+    walk,
+    room,
+    equipped,
+    world,
+    reload,
+    store,
+    state,
+    send,
+  };
 }
 
 async function mineBeforeRefill(removed = true) {
@@ -8790,6 +8809,97 @@ async function mineBeforeRefill(removed = true) {
   blocks.set(key(point(21, 0, 43)), "stone");
   return env;
 }
+
+it("rechecks a reloaded mine and remembers partial progress across restarts", async () => {
+  const { point, walk, reload, blocks } = await mineBeforeRefill();
+  const target = { kind: "move_to", position: point(-0.5, 0.5) };
+  for (let i = 0; i < 2; i++) {
+    walk(point(20, 0, 42));
+    const { other, next } = reload();
+    const trip = next();
+    expect(trip?.op).toMatchObject(target);
+    if (!trip) throw Error();
+    await other.supply(
+      trip,
+      async () => {
+        walk(point(1, 0, 18));
+        return null;
+      },
+      () => true,
+    );
+  }
+  blocks.set(key(point(2, 0, 19)), "stone");
+  expect(reload().next()?.op).toEqual({
+    kind: "dig",
+    position: point(2, 0, 19),
+  });
+});
+
+it.each(["cancel", "replace", "stopped", "lava"])(
+  "does not reuse a stored mine after %s",
+  async (mode) => {
+    const { point, blocks, reload, send, store, state } =
+      await mineBeforeRefill();
+    const id = state().jobs[0]?.id;
+    if (mode === "cancel")
+      await send({
+        op: "job",
+        action: "cancel",
+        id,
+        priority: 50,
+        deadline: null,
+      });
+    if (mode === "replace")
+      await send({
+        op: "arrange",
+        action: "replace",
+        id,
+        intent: { kind: "supply", item: "diamond", count: 2 },
+      });
+    if (mode === "stopped") store.stop();
+    if (mode === "lava") blocks.set(key(point(-1, 0)), "lava");
+    const step = reload().next();
+    expect(step?.op ?? {}).not.toMatchObject({
+      kind: "move_to",
+      position: point(-0.5, 0.5),
+    });
+    if (mode === "cancel" || mode === "replace")
+      expect(state().jobs[0]).not.toHaveProperty("miningFace");
+  },
+);
+
+it("uses a visited gallery once when an old save has no work face and the workshop has no exposed rock", async () => {
+  const { point, blocks, walk, reload, store, state } = await junction();
+  const s = state();
+  s.experience = initialExperience("overworld", 1);
+  s.experience.passage = {
+    origin: point(-1, 0),
+    dx: 1,
+    dz: 0,
+    walked: true,
+    walkedTo: 1,
+    at: 2,
+  };
+  store.writeRoom(s);
+  walk(point(20, 0, 42));
+  for (const x of [20, 21]) blocks.set(key(point(x, 0, 41)), "stone");
+  const { other, next } = reload();
+  const trip = next();
+  expect(trip?.op).toMatchObject({
+    kind: "move_to",
+    position: point(0.5, 0.5),
+  });
+  if (!trip) throw Error();
+  await other.supply(
+    trip,
+    async () => null,
+    () => true,
+  );
+  expect(reload().next()?.op).toMatchObject({
+    kind: "move_to",
+    position: point(21.5, 0.5, 42),
+  });
+});
 
 it("returns from a workshop to the last confirmed diamond work face, but not twice after a failed walk", async () => {
   const { point, plan, room } = await mineBeforeRefill();

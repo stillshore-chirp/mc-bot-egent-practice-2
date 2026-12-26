@@ -2130,6 +2130,7 @@ export class ControlRoom {
       )
         rememberPlan(s, j, "作業を再開 ・ 進捗と現地を照合");
       delete j.sourcingDiamond;
+      delete j.miningFace;
       j.status = "working";
       j.triggered = true;
       const tree = this.harvests.get(j);

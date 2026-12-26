@@ -142,6 +142,8 @@ export function revise(
       j.status = cancel ? "cancelled" : "paused";
       reason = cancel ? "取消" : "保留";
       if (cancel) {
+        delete j.sourcingDiamond;
+        delete j.miningFace;
         dismiss.add(j.id);
         while (dismiss.size < jobs.length) {
           const children = jobs.filter(
@@ -150,6 +152,8 @@ export function revise(
           if (!children.length) break;
           for (const x of children) {
             x.status = "cancelled";
+            delete x.sourcingDiamond;
+            delete x.miningFace;
             dismiss.add(x.id);
           }
         }
@@ -251,6 +255,7 @@ export function revise(
         delete j.field;
         delete j.stall;
         delete j.sourcingDiamond;
+        delete j.miningFace;
         j.intent = i;
         j.title = cmd.title ?? i.kind;
         j.goal = "";
@@ -273,6 +278,8 @@ export function revise(
     if (x.rank === undefined) delete current.rank;
     if (!x.field) delete current.field;
     if (!x.stall) delete current.stall;
+    if (!x.sourcingDiamond) delete current.sourcingDiamond;
+    if (x.miningFace === undefined) delete current.miningFace;
     Object.assign(current, x);
   });
   for (const m of s.messages)
