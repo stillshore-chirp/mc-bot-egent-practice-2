@@ -7971,10 +7971,16 @@ async function distributionTrial(
   bot: string,
   owner: string,
   parallel: boolean,
+  construction = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 70, z: 0 };
-  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      locks: construction && !parallel ? ["place"] : [],
+    }),
+  );
   let room = makeRoom(client, store);
   const state = () => roomSchema.parse(store.readRoom());
   const inventory = (item: string) =>
@@ -7986,11 +7992,12 @@ async function distributionTrial(
       "fill -9 69 -9 9 69 9 stone",
       "fill -9 70 -9 9 83 9 air",
       "setblock 0 70 2 crafting_table",
-      "setblock -2 70 -2 furnace",
-      "item replace block -2 70 -2 container.0 with sand 3",
-      "setblock 2 70 -2 smoker",
+      ...(construction ? ["fill -3 70 -3 3 71 -3 stone"] : []),
+      "setblock -3 70 -2 furnace",
+      "item replace block -3 70 -2 container.0 with sand 3",
+      "setblock 4 70 -2 smoker",
       "setblock 0 70 -2 blast_furnace",
-      ...(parallel
+      ...(parallel && !construction
         ? ["setblock -1 70 -2 blast_furnace", "setblock 1 70 -2 blast_furnace"]
         : []),
       "kill @e[type=item,x=-12,y=66,z=-12,dx=24,dy=16,dz=24]",
@@ -8007,11 +8014,13 @@ async function distributionTrial(
         "iron_ingot",
         "raw_iron 24",
         "coal 3",
+        ...(construction ? ["cobblestone 24"] : []),
       ].map((i) => "give " + bot + " " + i),
     ])
       await r.command(cmd);
     await delay(700);
     const started = Date.now();
+    let sites: Point[] = [];
     let resumed = false,
       overlap = false,
       finished = 0;
@@ -8034,7 +8043,11 @@ async function distributionTrial(
       );
       if (!step?.op) throw new SmokeError("WORLD_FIXTURE_FAILED");
       log(step.op.kind, i);
-      if (step.op.kind === "craft" && !finished)
+      if (
+        step.op.kind === "craft" &&
+        !finished &&
+        !(construction && parallel && step.op.item === "furnace" && !resumed)
+      )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       await executeRepairStep(room, body, "overworld", step, "line");
       const { firing, smelting } = state();
@@ -8053,7 +8066,10 @@ async function distributionTrial(
         continue;
       }
       if (!resumed && smelting) {
-        log("first", smelting.count);
+        sites = firing?.sites ?? [];
+        if (sites.length !== (parallel ? (construction ? 4 : 3) : 1))
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        log("first", smelting.count, sites.length);
         await client.disconnect("furnace restart");
         await delay(700);
         await client.connect(AbortSignal.timeout(30000));
@@ -8076,14 +8092,17 @@ async function distributionTrial(
         finished = Date.now() - started;
         if (
           overlap !== parallel ||
+          (construction &&
+            (await inventory("cobblestone")) !== (parallel ? 0 : 24)) ||
           (await inventory("raw_iron")) !== 1 ||
           (await inventory("coal")) !== 0 ||
           (await inventory("iron_ingot")) !== 24 ||
           !(await read(
-            "if items block -2 70 -2 container.0 minecraft:sand unless data block 2 70 -2 Items[0] " +
-              (parallel ? [-1, 0, 1] : [0])
+            "if items block -3 70 -2 container.0 minecraft:sand unless data block 4 70 -2 Items[0] " +
+              sites
                 .map(
-                  (x) => "unless data block " + String(x) + " 70 -2 Items[0]",
+                  ({ x }) =>
+                    "unless data block " + String(x) + " 70 -2 Items[0]",
                 )
                 .join(" "),
           ))
@@ -8094,12 +8113,15 @@ async function distributionTrial(
       }
       if (parallel && active.length === 3 && !overlap) {
         overlap = await read(
-          [-1, 0, 1]
+          active
+            .map((b) => b.position)
             .map(
-              (x) =>
+              ({ x }) =>
                 "if block " +
                 String(x) +
-                " 70 -2 blast_furnace[lit=true] if items block " +
+                (construction && x !== 0
+                  ? " 70 -2 furnace[lit=true] if items block "
+                  : " 70 -2 blast_furnace[lit=true] if items block ") +
                 String(x) +
                 " 70 -2 container.0 minecraft:raw_iron",
             )
@@ -8710,6 +8732,10 @@ export async function verifyOrdeal(
       detour: () => ironDetourTrial(client, body, r, bot),
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
+      "expand-line": () =>
+        distributionTrial(client, body, r, bot, owner, true, true),
+      "single-line": () =>
+        distributionTrial(client, body, r, bot, owner, false, true),
       parallel: () => distributionTrial(client, body, r, bot, owner, true),
       serial: () => distributionTrial(client, body, r, bot, owner, false),
       capacity: () => capacityTrial(client, body, r, bot, owner),
