@@ -714,6 +714,12 @@ export function placeStation(
     ask: station + "を置ける平らな場所が必要です",
   };
 }
+// Check the selected recipe even when all its ingredients are in hand.
+// Depth limits alone cannot stop a reversible craft across separate turns.
+export function consumedGoal(input: Stock, ancestors: readonly string[]) {
+  return ancestors.find((name) => (input[name] ?? 0) > 0);
+}
+
 function gather(
   item: string,
   count: number,
@@ -722,7 +728,7 @@ function gather(
   world: World,
   zones: Zone[],
   view: PlayerBodyObservation,
-  depth = 0,
+  ancestors: string[] = [],
 ): Step {
   const phase = "調達・" + item;
   const drop = view.perception.nearbyDroppedItems?.entities.find(
@@ -745,7 +751,8 @@ function gather(
     };
   }
   const recipe = world.recipe(item, c.stock);
-  if (recipe?.missing === 0) {
+  const cycle = recipe && consumedGoal(recipe.input, ancestors);
+  if (!cycle && recipe?.missing === 0) {
     const table = zones.find(
       (z) => z.kind === "facility" && world.block(z.a) === "crafting_table",
     );
@@ -756,19 +763,13 @@ function gather(
       if (
         prep?.ask &&
         !c.stock.crafting_table &&
-        depth < 4 &&
+        ancestors.length < 4 &&
         item !== "crafting_table"
       )
-        return gather(
-          "crafting_table",
-          1,
-          job,
-          c,
-          world,
-          zones,
-          view,
-          depth + 1,
-        );
+        return gather("crafting_table", 1, job, c, world, zones, view, [
+          ...ancestors,
+          item,
+        ]);
       if (prep) return prep;
     }
     return {
@@ -853,7 +854,9 @@ function gather(
     );
     if (tree) return tree;
   }
-  if (recipe && depth < 4) {
+  // A drop, chest or independent source can still supply this intermediate.
+  if (cycle) return { phase: "調達・" + cycle, ask: materialQuestion(cycle) };
+  if (recipe && ancestors.length < 4) {
     const entry = Object.entries(recipe.input).find(
       ([name, n]) => (c.stock[name] ?? 0) < n,
     );
@@ -866,7 +869,7 @@ function gather(
         world,
         zones,
         view,
-        depth + 1,
+        [...ancestors, item],
       );
   }
   return { phase, ask: materialQuestion(item) };
