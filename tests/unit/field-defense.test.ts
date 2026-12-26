@@ -18,6 +18,7 @@ import {
   lavaExit,
   blockedInflow,
   escapeRoute,
+  behindCover,
   FieldDefense,
   retreat,
   shouldInterruptWork,
@@ -236,6 +237,152 @@ describe("escape direction under sustained pursuit", () => {
       expect(houseDistance()).toBeLessThanOrEqual(8);
     },
   );
+
+  it.each([-1, 1])(
+    "widens the gap before turning for home under potion pursuit (%i)",
+    (side) => {
+      const mob = enemy("witch", 9 * side, { distance: 9 });
+      const home = { x: 10.5, z: 0.5 };
+      const run = (
+        v: View,
+        allowed: (p: { x: number; y: number; z: number }) => boolean,
+      ) => escapeRoute(v, floor, [mob.position], allowed, [], home);
+      expect(run(view([mob]), allowed)).toMatchObject({
+        kind: "move_to",
+        position: { z: 0.5 - 7 * side },
+      });
+      expect(run(view([]), allowed)).toMatchObject({
+        kind: "move_to",
+        position: { x: 7.5 },
+      });
+      expect(run(view([mob]), (p) => p.z === 0 && p.x >= 0)).toMatchObject({
+        kind: "move_to",
+        position: { x: 7.5 },
+      });
+    },
+  );
+  it.each([-1, 1])(
+    "moves around the other end of a wall after a flanking throw (%i)",
+    (side) => {
+      const witch = enemy("witch", 4.25, {
+        position: { x: side + 0.5, y: 70, z: -3.5, dimension: "overworld" },
+      });
+      const wall: Worksite = {
+        ...floor,
+        cell: (p) =>
+          p.x === 2 * side && p.z >= -4 && p.z < 2 && p.y >= 70 && p.y <= 72
+            ? "oak_planks"
+            : floor.cell(p),
+      };
+      const op = escapeRoute(view([witch]), wall, [witch.position], allowed);
+      if (op?.kind !== "move_to") throw Error("No exit");
+      expect((op.position.x - 0.5) * side).toBeGreaterThan(2);
+      expect(behindCover(wall, witch, op.position.x, 70, op.position.z)).toBe(
+        true,
+      );
+      const repeat = escapeRoute(
+        view([witch]),
+        wall,
+        [witch.position],
+        allowed,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        false,
+        false,
+        undefined,
+        [op.position, op.position],
+      );
+      if (repeat?.kind !== "move_to") throw Error("No exit away from wall");
+      expect(
+        Math.hypot(
+          repeat.position.x - op.position.x,
+          repeat.position.z - op.position.z,
+        ),
+      ).toBeGreaterThanOrEqual(3);
+      const locked = escapeRoute(
+        view([witch]),
+        wall,
+        [witch.position],
+        (p) => p.x * side < 2,
+      );
+      if (locked?.kind !== "move_to") throw Error("No alternative");
+      expect((locked.position.x - 0.5) * side).toBeLessThan(2);
+    },
+  );
+  it.each([-1, 1])(
+    "rounds the long side of a close wall without using unknown terrain (%i)",
+    (side) => {
+      const witch = enemy("witch", 2.25, {
+        position: { x: side + 0.5, y: 70, z: 2.5, dimension: "overworld" },
+      });
+      const wall: Worksite = {
+        ...floor,
+        cell: (p) =>
+          Math.hypot(p.x - 0.5, p.z - 0.5, p.y - 70) > 8
+            ? null
+            : p.x === 2 * side && p.z >= -4 && p.z < 2 && p.y >= 70 && p.y <= 72
+              ? "oak_planks"
+              : floor.cell(p),
+      };
+      const op = escapeRoute(view([witch]), wall, [witch.position], allowed);
+      if (op?.kind !== "move_to") throw Error("No exit");
+      expect((op.position.x - 0.5) * side).toBeGreaterThan(2);
+      expect(behindCover(wall, witch, op.position.x, 70, op.position.z)).toBe(
+        true,
+      );
+    },
+  );
+  it("keeps a route around the wall from a more distant turn without cutting through another mob", () => {
+    const witch = enemy("witch", 7, {
+      position: { x: 6.5, y: 70, z: 4.5, dimension: "overworld" },
+    });
+    const wall: Worksite = {
+      ...floor,
+      cell: (p) =>
+        p.x === 6 && p.z >= -3 && p.z < 3 && p.y >= 70 && p.y <= 72
+          ? "oak_planks"
+          : floor.cell(p),
+    };
+    let gap = 0;
+    const op = escapeRoute(
+      view([witch]),
+      wall,
+      [witch.position],
+      allowed,
+      [],
+      undefined,
+      undefined,
+      (n) => {
+        gap = n;
+      },
+    );
+    if (op?.kind !== "move_to") throw Error("No screen");
+    expect(gap).toBe(3.5);
+    expect(behindCover(wall, witch, op.position.x, 70, op.position.z)).toBe(
+      true,
+    );
+    const crowded = escapeRoute(
+      view([witch]),
+      wall,
+      [witch.position, { x: 7.5, z: 0.5 }],
+      allowed,
+    );
+    expect(crowded).not.toEqual(op);
+  });
+  it("only treats known full height cover toward the last sighting as shelter", () => {
+    const threat = enemy("witch", 10);
+    for (const gap of [null, "air", "stone"]) {
+      const wall: Worksite = {
+        ...floor,
+        cell: (p) =>
+          p.z === 2 && p.x === 0 ? (p.y === 70 ? "stone" : gap) : floor.cell(p),
+      };
+      expect(behindCover(wall, threat, 0.5, 70, 0.5)).toBe(gap === "stone");
+      expect(behindCover(wall, threat, 0.5, 70, 3.5)).toBe(false);
+    }
+  });
 
   it("uses a screened landing near home during a pursuit rather than restarting a flight", () => {
     const v = view([enemy("skeleton", 11)], 12);

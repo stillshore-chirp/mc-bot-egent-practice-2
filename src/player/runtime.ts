@@ -26,6 +26,7 @@ import {
   blockedInflow,
   unarmed,
   visibleThreats,
+  behindCover,
   mealThreat,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -349,7 +350,14 @@ export class CompanionRuntime {
   #escapeUntil = 0;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #pursuit:
-    undefined | { nearby: () => boolean; dimension: string; until: number };
+    | undefined
+    | {
+        nearby: () => boolean;
+        dimension: string;
+        until: number;
+        lastSeen: PlayerBodyObservation["self"]["position"];
+        id: number;
+      };
   #retreatTrail: {
     x: number;
     y: number;
@@ -1608,7 +1616,36 @@ export class CompanionRuntime {
     )
       return;
     const site = this.#body.worksite?.();
-    return site?.sheltered?.() ? site.sheltered.bind(site) : undefined;
+    if (!site) return;
+    if (site.sheltered?.()) return site.sheltered.bind(site);
+    const screened = (p: BodyBlockCoordinates) =>
+      behindCover(
+        site,
+        { position: pursuit.lastSeen },
+        p.x,
+        Math.floor(p.y),
+        p.z,
+      );
+    // A pursuer changes position while rounding the end of a wall. The
+    // old ray can clear the corner even when the fresh view is occluded.
+    const visible = observation.perception.nearbyHostiles;
+    // Once the chase breaks, avoid immediately provisioning back
+    // towards the same visible thrower. Other work may continue.
+    const distant = visible?.entities.find(
+      (m) => m.id === pursuit.id && m.distance > 16,
+    );
+    if (distant && pursuit.until - Date.now() > 50000)
+      return (p: BodyBlockCoordinates) =>
+        Math.hypot(distant.position.x - p.x, distant.position.z - p.z) >= 16;
+    const lostBehindCover =
+      visible?.source === "client_received_unoccluded_nearby_hostiles" &&
+      visible.maxDistance >= 23 &&
+      !visible.omittedEntityCandidates &&
+      !visible.candidateSearchMayBeTruncated &&
+      !visible.entities.some((m) => m.id === pursuit.id);
+    return lostBehindCover || screened(observation.self.position)
+      ? screened
+      : undefined;
   }
 
   #dailySupplies(
@@ -1822,7 +1859,7 @@ export class CompanionRuntime {
     const chase =
       now < this.#escapeUntil &&
       !!near &&
-      near.distance < (s.inWater ? 16 : 15);
+      near.distance < (s.inWater ? 16 : near.name === "witch" ? 16 : 15);
     // Loss of contact ends the spawn-specific tactics even when this
     // observation needs no action. Keep the ordinary escape timer intact.
     if (!chase) this.#spawnPursuit = false;
@@ -1944,6 +1981,24 @@ export class CompanionRuntime {
       // Do not flee back through the tunnel from a fictitious shooter.
       if (this.#isBodyDispatchAllowed(generation)) retry();
       return true;
+    }
+    // Ongoing poison can produce repeated unattributed damage while the
+    // thrower is behind a wall. Recheck cover instead of inferring a new
+    // projectile and running back out. A visible threat still wins.
+    if (
+      !lava &&
+      !near &&
+      !freshLife &&
+      (hurt || now < this.#projectileUntil) &&
+      this.#body.poisoned?.() &&
+      this.#indoorSupplies(v) &&
+      (map.rangedHazards?.().length ?? 0) <= 1
+    ) {
+      if (hurt) {
+        retry();
+        return true;
+      }
+      return false;
     }
     const repeated = hurt && !lava && now - this.#lastWound < 6000;
     if (hurt && !lava) this.#lastWound = now;
@@ -2135,9 +2190,11 @@ export class CompanionRuntime {
               melee && this.#lastRetreat?.dimension === v.dimension
                 ? this.#lastRetreat
                 : undefined,
-              now - this.#lastWound < 10000
+              throwing || now - this.#lastWound < 10000
                 ? this.#retreatTrail.filter(
-                    (t) => t.dimension === v.dimension && now - t.at < 30000,
+                    (t) =>
+                      t.dimension === v.dimension &&
+                      now - t.at < (throwing ? 12000 : 30000),
                   )
                 : [],
             );
@@ -2194,6 +2251,7 @@ export class CompanionRuntime {
       !!(
         !!blastThreat(mobs) ||
         !!throwing ||
+        (chase && mobs.some((m) => m.name === "witch")) ||
         (melee &&
           (chase ||
             now - this.#lastWound < 2500 ||
@@ -2206,7 +2264,9 @@ export class CompanionRuntime {
               (s.health ?? 20) < 16 &&
               (s.food ?? 0) >= 12)))
       );
-    const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
+    // Leave space for one seven-step outbound leg before losing the
+    // contact. Otherwise the next walk can immediately re-enter range.
+    const nearby = throwing && this.#body.trackContact?.(throwing.id, 23);
     this.#escapingSince = now;
     if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
       this.#spawnMove = { from: { ...s.position }, to: op.position };
@@ -2239,9 +2299,11 @@ export class CompanionRuntime {
       if (this.#isBodyDispatchAllowed(generation)) {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
           // A witnessed pursuit can outlast line of sight at a closed door.
-          // Keep no target coordinates and never renew it from a hidden mob.
+          // Keep only the last sighting. Never renew it from behind a wall.
           if (nearby) {
             this.#pursuit = {
+              lastSeen: throwing.position,
+              id: throwing.id,
               nearby,
               dimension: v.dimension,
               until: now + 60000,
@@ -2547,6 +2609,26 @@ export class CompanionRuntime {
                       : probe && op.kind === "equip"
                         ? { minimumDurability: probe.minimumDurability }
                         : undefined;
+            // Resume a patrol around the pursuer rather than walking
+            // straight back into it after the first successful sprint.
+            const pursuer =
+              job?.intent.kind === "patrol" &&
+              !job.urgent &&
+              this.#pursuit &&
+              this.#pursuit.dimension === latest.dimension &&
+              this.#pursuit.until > Date.now() &&
+              this.#pursuit.nearby() &&
+              op.kind === "move_to"
+                ? latest.perception.nearbyHostiles?.entities.find(
+                    (m) =>
+                      m.id === this.#pursuit?.id &&
+                      m.distance >= 12 &&
+                      Math.hypot(
+                        m.position.x - op.position.x,
+                        m.position.z - op.position.z,
+                      ) >= 12,
+                  )
+                : undefined;
             const result = await this.#executeLocalAction(
               op,
               phase,
@@ -2557,6 +2639,14 @@ export class CompanionRuntime {
                 ? {
                     ...checks,
                     stopOnStall: true,
+                    ...(pursuer
+                      ? {
+                          escapeGap: {
+                            hazards: [pursuer.position],
+                            minimum: 11.5,
+                          },
+                        }
+                      : {}),
                     ...(stock?.op === op &&
                     "resumeFace" in stock &&
                     stock.resumeFace
@@ -2927,7 +3017,7 @@ export class CompanionRuntime {
         this.#indoorSupplies(observation)
       ) {
         this.#setWakeTimer(
-          2500,
+          this.#body.worksite?.().sheltered?.() ? 2500 : 500,
           { reason: "reassess local tasks after retreat" },
           true,
         );

@@ -535,6 +535,7 @@ export interface FieldActionChecks {
 
 export interface PlayerBody {
   isUsingItem?(): boolean;
+  poisoned?(): boolean;
   trackContact?(entityId: number, within?: number): () => boolean;
   recentDamageFrom?(entityId: number): boolean;
   worksite?(): Worksite;
@@ -2513,6 +2514,12 @@ export class MineflayerPlayerBody implements PlayerBody {
       this.lastBotDamage?.contact?.repeated === true &&
       this.recentDamageFrom(entityId)
     );
+  }
+
+  public poisoned(): boolean {
+    const bot = this.boundBot;
+    const effect = bot?.registry.effectsByName.Poison;
+    return !!bot && !!effect && !!bot.entity.effects[effect.id];
   }
 
   public recentDamageFrom(entityId: number): boolean {

@@ -39,7 +39,13 @@ const usableFloor =
 
 // Estimate cover using two solid blocks between the candidate and the threat.
 // Only the next observation determines whether visibility actually changed.
-function behindCover(map: Worksite, mob: Mob, x: number, y: number, z: number) {
+export function behindCover(
+  map: Worksite,
+  mob: Pick<Mob, "position">,
+  x: number,
+  y: number,
+  z: number,
+) {
   if (Math.abs(mob.position.y - y) > 1) return false;
   const dx = mob.position.x - x,
     dz = mob.position.z - z,
@@ -228,7 +234,30 @@ export function escapeRoute(
       ranged.has(m.name) &&
       hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
   );
+  let screen: PlayerOperation | undefined;
+  let screenScore = -Infinity;
+  let flankedScreen = false;
+  const pursuedByWitch = view.perception.nearbyHostiles?.entities.find(
+    (m) =>
+      !m.isPlayer &&
+      m.kind !== "player" &&
+      m.name === "witch" &&
+      m.health !== 0 &&
+      m.position.dimension === view.dimension &&
+      hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
+  );
   const minimumGap = Math.min(8, start - 0.25);
+  // Only a lone, close thrower can justify trading distance for an
+  // actual wall. Carry this gap through the body's diagonal replans.
+  const screenGap =
+    pursuedByWitch &&
+    start < 9 &&
+    hazards.every(
+      (h) =>
+        h.x === pursuedByWitch.position.x && h.z === pursuedByWitch.position.z,
+    )
+      ? Math.min(minimumGap, 3.5)
+      : minimumGap;
   // In a concave bank even the first sideways step can cost one block.
   // Only consider that trade after a hit with a visible ranged threat.
   const archer =
@@ -275,7 +304,9 @@ export function escapeRoute(
     range: 0.5,
   });
   for (const n of nodes) {
-    if (n.steps >= 7) continue;
+    // A six-block wall can take more than seven steps to round even
+    // when both corners are inside the same observed neighbourhood.
+    if (n.steps >= (pursuedByWitch ? 13 : 7)) continue;
     for (const [dx, dz] of [
       [-1, 0],
       [1, 0],
@@ -322,6 +353,7 @@ export function escapeRoute(
           z,
           (!!home || shooters.length > 0) && closest >= minimumGap,
           !!archer && closest >= cornerGap,
+          !!pursuedByWitch && closest >= screenGap,
         ].join(",");
         const risk =
           n.risk +
@@ -409,6 +441,62 @@ export function escapeRoute(
           offBed = exit(x, y, z);
           offScore = score;
         }
+        // A pursuer moves while the runner turns. Prefer the middle of a
+        // continuous wall to a distant spot screened only by its end.
+        if (
+          pursuedByWitch &&
+          closest >= screenGap &&
+          gap >= Math.max(3, screenGap) &&
+          risk <= 0.6
+        ) {
+          const towardX = Math.sign(pursuedByWitch.position.x - x - 0.5);
+          const towardZ = Math.sign(pursuedByWitch.position.z - z - 0.5);
+          const span = (a: number, b: number) => {
+            if (!a && !b) return 0;
+            const solid = (k: number) =>
+              [y, y + 1].every((h) =>
+                usableFloor.test(
+                  map.cell({ x: x + a + k * b, y: h, z: z + b - k * a }) ?? "",
+                ),
+              );
+            if (!solid(0) || !solid(-1) || !solid(1)) return 0;
+            return solid(-2) && solid(2) ? 2 : 1;
+          };
+          const protectedLanding = behindCover(
+            map,
+            pursuedByWitch,
+            x + 0.5,
+            y,
+            z + 0.5,
+          );
+          // At the exact end of a wall the attacker can be aligned with
+          // both faces. Keep moving along the wall until it can screen us.
+          const depth = protectedLanding
+            ? Math.max(span(towardX, 0), span(0, towardZ))
+            : start < 6 && gap > start + 1.5 && n.steps < 6
+              ? Math.max(span(1, 0), span(-1, 0), span(0, 1), span(0, -1))
+              : 0;
+          const value =
+            (protectedLanding ? 10 : 0) +
+            depth * 3 -
+            0.4 * n.steps -
+            risk +
+            Math.min(gap, 8) * 0.15;
+          // A spot we just fled has already been flanked. Switching
+          // between the two faces repeatedly keeps us in splash range.
+          const flanked =
+            trail.filter(
+              (t) =>
+                Math.abs(t.y - y) < 2 &&
+                Math.hypot(t.x - x - 0.5, t.z - z - 0.5) < 3,
+            ).length >= 2;
+          if (depth && value - (flanked ? 12 : 0) > screenScore) {
+            flankedScreen = flanked;
+            screen = exit(x, y, z);
+            screenScore = value - (flanked ? 12 : 0);
+          }
+        }
+        if (n.steps >= 7) break;
         if (gap <= start + 0.4) {
           // A bank can block every retreat that strictly increases distance.
           // Accept a lateral move only if the entire route preserves the
@@ -436,7 +524,12 @@ export function escapeRoute(
           // An arc around a pursuer can briefly increase the distance
           // home. A retreat that always widens both gaps cannot turn back.
           distance > Math.max(6, buffer - 3) &&
-          gap >= Math.max(9, start - 1) &&
+          // A thrower keeps pace with a walk. A short turn toward home
+          // inside its pursuit range can lead straight into another splash.
+          gap >=
+            (pursuedByWitch && distance < 32
+              ? Math.max(16, start + 4)
+              : Math.max(9, start - 1)) &&
           closest >= minimumGap &&
           risk <= 0.6
         ) {
@@ -475,6 +568,10 @@ export function escapeRoute(
   }
   // The body replans with its own movement costs, including diagonal
   // moves. Carry the same constraint to every replan of the chosen exit.
+  if (screen && !(flankedScreen && result)) {
+    preserveClearance?.(screenGap);
+    return screen;
+  }
   returnExit ??= flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;

@@ -22,6 +22,9 @@ export interface PotionEvidence {
   guardMs: number;
   deaths: number;
   minHealth: number | null;
+  approachedMs?: number;
+  turnMs?: number;
+  returnedMs?: number;
 }
 
 // Do not release the runtime until a real thrown potion has landed.
@@ -34,58 +37,78 @@ export async function potionTrial(
   runtime: CompanionRuntime,
   e: PotionEvidence,
   record: () => Promise<void>,
+  wall?: "east" | "west",
 ) {
-  const home = { x: -13, y: 70, z: 0 };
+  const sign = wall === "east" ? -1 : 1;
+  const home = { x: -13 * sign, y: 70, z: 0 };
   await r.command("forceload add -32 -24 32 24");
   await delay(600);
   await r.command("fill -32 70 -24 32 74 24 air");
   await r.command("fill -32 69 -24 32 69 24 stone");
-  await r.command("fill -11 70 -4 -11 72 1 oak_planks");
-  await r.command("fill -16 73 -4 -11 73 3 oak_planks");
-  for (const cmd of [
-    "fill -8 70 -2 -8 73 -2 oak_log",
-    "fill -9 74 -3 -7 74 -1 oak_leaves[persistent=true]",
-    "fill -16 70 -4 -11 72 -4 oak_planks",
-    "fill -16 70 -4 -16 72 3 oak_planks",
-    "fill -16 70 3 -11 72 3 oak_planks",
-    "fill -11 70 2 -11 72 2 oak_planks",
-    "setblock -11 70 2 oak_door[half=lower,facing=east,hinge=left,open=false]",
-    "setblock -11 71 2 oak_door[half=upper,facing=east,hinge=left,open=false]",
-  ])
-    await expectRconSuccess(r, cmd);
+  if (wall) {
+    await r.command("fill -32 75 -24 32 80 24 air");
+    // Remove drops produced while replacing the ordeal fixture, before play.
+    await r.command("kill @e[type=item,x=-32,y=68,z=-24,dx=64,dy=12,dz=48]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+  }
+  await r.command(`fill ${-11 * sign} 70 -4 ${-11 * sign} 72 1 oak_planks`);
+  await r.command(`fill ${-16 * sign} 73 -4 ${-11 * sign} 73 3 oak_planks`);
+  if (!wall)
+    for (const cmd of [
+      "fill -8 70 -2 -8 73 -2 oak_log",
+      "fill -9 74 -3 -7 74 -1 oak_leaves[persistent=true]",
+      "fill -16 70 -4 -11 72 -4 oak_planks",
+      "fill -16 70 -4 -16 72 3 oak_planks",
+      "fill -16 70 3 -11 72 3 oak_planks",
+      "fill -11 70 2 -11 72 2 oak_planks",
+      "setblock -11 70 2 oak_door[half=lower,facing=east,hinge=left,open=false]",
+      "setblock -11 71 2 oak_door[half=upper,facing=east,hinge=left,open=false]",
+    ])
+      await expectRconSuccess(r, cmd);
   await r.command("clear " + bot);
   await expectRconSuccess(r, "time set 6000");
   await r.command("scoreboard objectives add splashDeath deathCount");
   await r.command("scoreboard players set " + bot + " splashDeath 0");
   room.rememberLandmarks({ home });
-  await room.command(
-    {
-      request: randomUUID(),
-      dimension: "overworld",
-      command: {
-        op: "add",
-        urgent: false,
-        plan: {
-          title: "薬を受けた後の巡回",
-          priority: 45,
-          goal: "",
-          schedule: { when: "now" },
-          deadline: null,
-          intent: { kind: "patrol", route: [home, { ...home, x: -15 }] },
+  const turn = { ...home, x: -17 * sign, z: -1 };
+  for (const followup of wall ? [false, true] : [false])
+    await room.command(
+      {
+        request: randomUUID(),
+        dimension: "overworld",
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: followup ? "再接近後の巡回" : "薬を受けた後の巡回",
+            priority: 45,
+            goal: "",
+            schedule: followup
+              ? { when: "at", time: Date.now() + 15000 }
+              : { when: "now" },
+            deadline: null,
+            intent: {
+              kind: "patrol",
+              route: followup
+                ? [turn, home]
+                : [home, { ...home, x: -15 * sign }],
+            },
+          },
         },
       },
-    },
-    {
-      interrupted: () => undefined,
-      stopped: () => store.snapshot().stopped,
-      stop: async () => store.stop().stopped,
-      resume: async () => false,
-    },
-  );
+      {
+        interrupted: () => undefined,
+        stopped: () => store.snapshot().stopped,
+        stop: async () => store.stop().stopped,
+        resume: async () => false,
+      },
+    );
   await record();
   await expectRconSuccess(
     r,
-    'summon witch 9.5 70 0.5 {PersistenceRequired:1b,Tags:["thrower"]}',
+    "summon witch " +
+      String(0.5 + 9 * sign) +
+      ' 70 0.5 {PersistenceRequired:1b,Tags:["thrower"]}',
   );
   const setup = Date.now();
   while (Date.now() - setup < 9500) {
@@ -100,6 +123,11 @@ export async function potionTrial(
   }
   if (!e.potionEffect) throw new SmokeError("SERVER_READBACK_MISMATCH");
   let stable = 0;
+  let covered = false;
+  let approachedAt = 0;
+  let turned = false;
+  let returned = 0;
+  let farthest = 0;
   const start = Date.now(),
     from = new Date(start).toISOString();
   await runtime.start();
@@ -135,6 +163,105 @@ export async function potionTrial(
         e.withdrewMs ??= Date.now() - start;
     }
     const w = await readServerPosition(r, "@e[tag=thrower,limit=1]");
+    const jobs = roomSchema.parse(store.readRoom()).jobs;
+    const job = jobs[0];
+    e.patrolFinished = job?.status === "done" && job.cycles === 1;
+    if (wall) {
+      await r.command(
+        "execute store result score #potion fixture run data get entity " +
+          bot +
+          " Health",
+      );
+      e.minHealth = Math.min(
+        e.minHealth ?? 20,
+        await readScore(r, "#potion", "fixture"),
+      );
+      const elapsed = Date.now() - start;
+      const distance = Math.hypot(p.x - w.x, p.z - w.z);
+      const homeDistance = Math.hypot(p.x - home.x - 0.5, p.z - 0.5);
+      farthest = Math.max(farthest, homeDistance);
+      if (
+        e.withdrewMs !== null &&
+        sign * (p.x - 0.5) < -11 &&
+        p.z >= -4 &&
+        p.z < 2 &&
+        sign * (w.x - 0.5) > -11 &&
+        distance >= 10
+      )
+        covered = true;
+      if (covered && distance < 10) {
+        e.exitThreat = true;
+        approachedAt ||= Date.now();
+        e.approachedMs ??= elapsed;
+      }
+      // A turn can lie between two RCON samples. Require the confirmed
+      // Minecraft position of the actual follow-up patrol, not its target.
+      const followup = jobs.find((j) => j.schedule.when === "at");
+      if (
+        approachedAt &&
+        followup &&
+        outcomes.some((a) => {
+          const pos = a.bodyEvidence.after.position;
+          return (
+            a.status === "successful" &&
+            a.operation.kind === "move_to" &&
+            a.purpose === "Dashboard mission " + String(followup.id) &&
+            Date.parse(a.observedAt) >= approachedAt &&
+            pos &&
+            Math.hypot(
+              pos.x - turn.x - 0.5,
+              pos.y - turn.y,
+              pos.z - turn.z - 0.5,
+            ) <= 1.5
+          );
+        })
+      ) {
+        turned = true;
+        e.turnMs ??= elapsed;
+      }
+      const revisit =
+        turned &&
+        homeDistance <= 1.5 &&
+        jobs.length === 2 &&
+        jobs.every((j) => j.status === "done" && j.cycles === 1);
+      const wx = sign * (w.x - 0.5),
+        px = sign * (p.x - 0.5);
+      const crossing = p.z + ((w.z - p.z) * (-11 - px)) / (wx - px);
+      e.clearOfWitch =
+        distance > 12 ||
+        ((px + 11) * (wx + 11) < 0 && crossing >= -4 && crossing < 2);
+      if (revisit) {
+        returned ||= Date.now();
+        e.returnedMs ??= elapsed;
+      }
+      if (e.exitThreat && returned && e.clearOfWitch) {
+        stable ||= Date.now();
+        e.guardMs = Date.now() - stable;
+      } else {
+        stable = 0;
+        e.guardMs = 0;
+      }
+      if (
+        elapsed >= 34000 &&
+        e.withdrewMs !== null &&
+        e.withdrewMs < 8000 &&
+        e.minHealth >= 10 &&
+        stable &&
+        e.guardMs >= 5000 &&
+        farthest <= 48 &&
+        (homeDistance <= 24 ||
+          outcomes.some(
+            (a) =>
+              Date.parse(a.observedAt) > returned &&
+              a.status === "successful" &&
+              ["dig", "craft", "place", "collect_item"].includes(
+                a.operation.kind,
+              ),
+          ))
+      )
+        return;
+      continue;
+    }
     await r.command("scoreboard players set #door fixture 0");
     await r.command(
       "execute if block -11 70 2 oak_door[open=false] run scoreboard players set #door fixture 1",
@@ -147,8 +274,6 @@ export async function potionTrial(
       p.x > -16 &&
       p.z < 3 &&
       p.z > -3;
-    const job = roomSchema.parse(store.readRoom()).jobs[0];
-    e.patrolFinished = job?.status === "done" && job.cycles === 1;
     if (
       e.patrolFinished &&
       e.clearOfWitch &&

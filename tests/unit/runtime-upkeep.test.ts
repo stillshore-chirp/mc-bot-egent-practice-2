@@ -1395,7 +1395,15 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
-  it.each(["contact lost", "time elapsed", "owner request"])(
+  const releases = [
+    "contact lost",
+    "time elapsed",
+    "owner request",
+    "occlusion",
+    "distant",
+    "poison",
+  ];
+  it.each(releases)(
     "resumes after a sheltered escape on %s",
     async (reason) => {
       vi.useFakeTimers();
@@ -1405,9 +1413,11 @@ describe("CompanionRuntime", () => {
         worksite: () => ({
           cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
           targets: () => [],
-          sheltered: () => true,
+          sheltered: () => reason !== "occlusion" && reason !== "distant",
+          rangedHazards: () => [{ x: 8, y: 64, z: 0 }],
         }),
         trackContact: vi.fn(() => () => live),
+        poisoned: () => reason === "poison",
       });
       body.observation = makeObservation({
         nearbyHostiles: makeNearbyHostiles([
@@ -1441,7 +1451,17 @@ describe("CompanionRuntime", () => {
       const supply = vi.spyOn(room, "provision").mockReturnValue(undefined);
       body.executeHandler = async (op) => {
         const before = body.observation;
-        body.observation = makeObservation();
+        body.observation = makeObservation({
+          nearbyHostiles: {
+            ...makeNearbyHostiles(
+              reason === "distant"
+                ? [{ ...hostileEntity(55, 20), name: "witch" }]
+                : [],
+              1,
+            ),
+            maxDistance: 64,
+          },
+        });
         return body.result(
           op,
           "escape",
@@ -1461,17 +1481,50 @@ describe("CompanionRuntime", () => {
       runtimes.push(runtime);
       await runtime.start();
       await vi.advanceTimersByTimeAsync(6000);
-      expect(body.trackContact).toHaveBeenCalledWith(55, 16);
+      expect(body.trackContact).toHaveBeenCalledWith(55, 23);
       expect(body.executed.map((op) => op.kind)).toEqual(["move_to"]);
       expect(supply.mock.calls.some((call) => call[3])).toBe(true);
       expect(agent.inputs).toHaveLength(0);
-      if (reason === "owner request") {
+      if (reason === "distant") {
+        const route = supply.mock.calls.find((call) => call[3])?.[3];
+        expect(route?.({ x: 12, y: 64, z: 0 })).toBe(false);
+        expect(route?.({ x: -5, y: 64, z: 0 })).toBe(true);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(agent.inputs.length).toBeGreaterThan(0);
+      } else if (reason === "poison") {
+        const hit = () =>
+          body.emit({
+            type: "bot_damaged",
+            at: new Date().toISOString(),
+            source: null,
+            confidence: "unknown",
+          });
+        hit();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(body.executed).toHaveLength(1);
+        body.observation = makeObservation({
+          nearbyHostiles: makeNearbyHostiles([
+            { ...hostileEntity(55, 7), name: "witch" },
+          ]),
+        });
+        hit();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(body.executed[1]?.kind).toBe("move_to");
+      } else if (reason === "owner request") {
         await runtime.receiveChat("Builder", "木材を集めて");
         expect(store.work()?.owner).toBe(true);
       } else {
+        if (reason === "occlusion")
+          body.observation = makeObservation({
+            nearbyHostiles: {
+              ...makeNearbyHostiles([], 1),
+              maxDistance: 64,
+              candidateSearchMayBeTruncated: true,
+            },
+          });
         if (reason === "contact lost") live = false;
         await vi.advanceTimersByTimeAsync(
-          reason === "contact lost" ? 3000 : 56000,
+          reason === "time elapsed" ? 56000 : 3000,
         );
         expect(agent.inputs.length).toBeGreaterThan(0);
       }
