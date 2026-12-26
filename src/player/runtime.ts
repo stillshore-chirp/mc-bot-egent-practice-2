@@ -1,3 +1,4 @@
+import { canReceive } from "../minecraft/pickup-space.js";
 import { fallingAtEye } from "../minecraft/player-body-observation.js";
 import { routineFood } from "../minecraft/food.js";
 import type { Recorder } from "../dashboard/recorder.js";
@@ -2796,6 +2797,7 @@ export class CompanionRuntime {
             (entity) =>
               entity.droppedItem !== undefined &&
               entity.droppedItem.name !== "rotten_flesh" &&
+              canReceive(observation.self.inventory, entity.droppedItem.name) &&
               Number.isFinite(entity.distance) &&
               entity.distance <= automaticPickupRange &&
               !this.#room?.contestedPickup(observation, entity.position) &&
@@ -3650,6 +3652,7 @@ export class CompanionRuntime {
         !this.#room?.contestedPickup(observation, entity.position) &&
         entity.droppedItem !== undefined &&
         entity.droppedItem.count > 0 &&
+        canReceive(observation.self.inventory, entity.droppedItem.name) &&
         this.#isRoutineFood(entity.droppedItem.name) &&
         Number.isFinite(entity.distance) &&
         entity.distance <= maxDistance;
@@ -3988,7 +3991,8 @@ export class CompanionRuntime {
     if (
       current === undefined ||
       (!ownerAuthorized &&
-        this.#room?.contestedPickup(observation, current.position))
+        (!canReceive(observation.self.inventory, item.name) ||
+          this.#room?.contestedPickup(observation, current.position)))
     )
       return { observation: null, confirmed: false };
     if (foodState === undefined) this.#automaticPickupSuppressed.set(key, true);
@@ -4293,7 +4297,11 @@ export class CompanionRuntime {
             )
               continue;
             const item = candidate.droppedItem;
-            if (item === undefined) continue;
+            if (
+              item === undefined ||
+              (!explicit && !canReceive(observation.self.inventory, item.name))
+            )
+              continue;
             const targetKey = automaticPickupFingerprint(
               observation.dimension,
               candidate.id,

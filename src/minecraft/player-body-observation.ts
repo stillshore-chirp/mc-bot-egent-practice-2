@@ -154,6 +154,7 @@ export const playerHomePoiScanSchema = z
   .strict();
 
 export interface BodyItemStack {
+  readonly stackSize?: number;
   readonly slot: number;
   readonly itemId: number;
   readonly name: string;
@@ -812,6 +813,7 @@ function itemStack(
   return {
     slot,
     itemId: item.type,
+    stackSize: item.stackSize,
     name: item.name,
     count: item.count,
     metadata: item.metadata,

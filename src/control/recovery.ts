@@ -1,3 +1,4 @@
+import { canReceive } from "../minecraft/pickup-space.js";
 import type { DecisionChecks } from "./decision.js";
 import { cell, galleryFloor } from "./gallery.js";
 import { isAir, key, type Point } from "../minecraft/survey.js";
@@ -154,15 +155,17 @@ export function recoveryView(
   checks: DecisionChecks,
 ): View {
   const drops = v.perception.nearbyDroppedItems;
-  if (
-    !drops?.entities.length ||
-    !s.losses.some(
-      (l) => l.dimension === c.dimension && Date.now() - l.at < 300000,
-    )
-  )
-    return v;
+  if (!drops?.entities.length) return v;
+  const recent = s.losses.some(
+    (l) => l.dimension === c.dimension && Date.now() - l.at < 300000,
+  );
   const entities = drops.entities.filter((d) => {
     if (!d.droppedItem || d.position.dimension !== c.dimension) return true;
+    if (!canReceive(v.self.inventory, d.droppedItem.name)) {
+      checks.add("収納", "拾得に必要な空き枠なし");
+      return false;
+    }
+    if (!recent) return true;
     if (submergedLoss(s, w, d.position, c.dimension, c.position)) {
       checks.add("回収", "死亡地点の水没品を見送り");
       return false;

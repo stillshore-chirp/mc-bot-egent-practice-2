@@ -2086,6 +2086,99 @@ it("leaves the safety reserve and job materials in place even without any other 
   expect(next()?.deposit).toBeUndefined();
 });
 
+it("makes room before gathering food only when the yield cannot fit", async () => {
+  const { store, world, blocks, agent } = setup();
+  blocks.set(key(target), "chest");
+  const state = roomSchema.parse(store.readRoom());
+  state.garden = {
+    dimension: "overworld",
+    anchor: origin,
+    plots: [0, 1, 2, 3].map((z) => ({ ...origin, z })),
+  };
+  state.storageMemory = [
+    {
+      dimension: "overworld",
+      position: target,
+      at: Date.now(),
+      stock: {},
+      space: { bow: 2 },
+    },
+  ];
+  store.writeRoom(state);
+  const stock: Record<string, number> = { netherite_leggings: 5, saddle: 31 };
+  const w = {
+    ...world,
+    baseChests: () => [target],
+    context: () => ({ ...world.context(), stock, health: 5, food: 16 }),
+  };
+  const plan = (size: number, wheat: number) => {
+    stock.saddle = size - 5 - (wheat ? 1 : 0);
+    stock.wheat = wheat;
+    const room = new ControlRoom(store, w, agent);
+    const next = room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          position: origin,
+          inventory: Array.from({ length: size }, (_, i) => ({
+            slot: i + 9,
+            name:
+              i < 5
+                ? "netherite_leggings"
+                : i === 5 && wheat
+                  ? "wheat"
+                  : "saddle",
+            count: i === 5 && wheat ? wheat : 1,
+            stackSize: i === 5 && wheat ? 64 : 1,
+          })),
+        },
+        perception: {
+          ...view.perception,
+          nearbyDroppedItems: {
+            entities: [
+              {
+                id: 17,
+                position: { ...origin, x: 1, dimension: "overworld" },
+                distance: 1,
+                droppedItem: { name: "wheat", count: 3 },
+              },
+            ],
+          },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+    return { room, next };
+  };
+  expect(plan(35, 0).next?.op).toEqual({ kind: "collect_item", entityId: 17 });
+  expect(plan(36, 1).next?.op).toEqual({ kind: "collect_item", entityId: 17 });
+  const { room, next } = plan(36, 0);
+  expect(next?.deposit).toEqual({ item: "netherite_leggings", count: 2 });
+  if (!next) throw Error();
+  stock.netherite_leggings = 1;
+  const ops: string[] = [];
+  await room.supply(
+    next,
+    async (op) => {
+      ops.push(op.kind);
+      return {
+        ...view,
+        window: {
+          id: 1,
+          type: "minecraft:generic_9x3",
+          slots: Array.from({ length: 63 }, () => null),
+          selectedItem: null,
+          inventoryStart: 27,
+          inventoryEnd: 63,
+        },
+      } as unknown as PlayerBodyObservation;
+    },
+    () => true,
+  );
+  expect(ops).not.toContain("window_transfer");
+});
+
 it("prefers mature wheat, replants after harvest across restarts and skips protected crops", async () => {
   const { blocks, store, world, agent, send } = setup();
   blocks.set(key(target), "wheat");
