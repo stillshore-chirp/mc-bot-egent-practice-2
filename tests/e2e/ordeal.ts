@@ -4790,6 +4790,104 @@ async function galleryTrial(
   }
 }
 
+async function bedExitTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    // Two closer beds across a gap. A third is on the same bank, one step up.
+    for (const cmd of [
+      "clear " + bot,
+      "time set 14000",
+      "fill -10 208 -21 -6 208 -18 stone",
+      "fill 1 208 -21 15 208 -18 stone",
+      "setblock 0 207 -20 stone",
+      ...[-7, -9, 12].flatMap((x) => [
+        `setblock ${x} 209 -19 red_bed[facing=north,part=foot] strict`,
+        `setblock ${x} 209 -20 red_bed[facing=north,part=head] strict`,
+      ]),
+      "tp " + bot + " 0.5 208 -19.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(1250);
+    const room = makeRoom(client, store);
+    const s = client.survey;
+    const start = s.context();
+    checkpoint(`beds-found-${s.beds().length}`);
+    if (s.beds().length !== 3 || start.tick < 12541 || start.health !== 20)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (const [i, x] of [-7, -9, 1, 12, 12].entries()) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint(`beds-${i}-${op?.kind ?? "none"}`);
+      if (
+        !step ||
+        op?.kind !== (i === 4 ? "sleep" : "move_to") ||
+        Math.floor(op.position.x) !== x
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      const results: boolean[] = [];
+      await room.supply(
+        step,
+        async (action) => {
+          // Match the normal dispatcher's facing check before using a bed.
+          if (action.kind === "sleep") {
+            const p = action.position;
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+          }
+          const res = await body.execute(action);
+          checkpoint("beds-" + res.status);
+          results.push(res.status === "successful");
+          return res.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      const success = i >= 2;
+      if (
+        results.length !== 1 ||
+        results[0] !== success ||
+        s.context().health !== 20
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      if (i < 4) {
+        // Normal supply pauses for 500 ms after a failed move.
+        // Read the landing after the jump rather than its apex.
+        await delay(room.provisionDue ? 450 : 550);
+        const pos = await readServerPosition(r, bot);
+        checkpoint(`beds-pos-${Math.floor(pos.x)}-${Math.round(pos.y * 100)}`);
+        if (
+          i < 2
+            ? Math.floor(pos.x) !== 0 || pos.y !== 208
+            : i === 2
+              ? pos.y !== 209 || Math.floor(pos.x) !== 1
+              : pos.x < 10 || pos.y < 209 || pos.y > 209.6
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+    }
+    await r.command(
+      "execute store success score #rest fixture run execute if block 12 209 -20 red_bed[occupied=true]",
+    );
+    if (
+      (await readScore(r, "#rest", "fixture")) !== 1 ||
+      !(await body.observe()).self.sleeping
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("beds-slept");
+  } finally {
+    store.close();
+    await r.command("time set 3000");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -10 207 -21 15 210 -18 air");
+  }
+}
+
 async function twinDoorsTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -7816,6 +7914,7 @@ export async function verifyOrdeal(
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
+      "bed-exit": () => bedExitTrial(client, body, r, bot),
       "tree-posts": () => treePostsTrial(body, r, bot, checkpoint),
       "twin-doors": () => twinDoorsTrial(client, body, r, bot),
       "patrol-visit": () => visitTrial(client, body, r, bot),
