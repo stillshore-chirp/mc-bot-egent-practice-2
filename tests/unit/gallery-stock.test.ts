@@ -41,8 +41,11 @@ function gallery(mode = "working") {
     self: {
       equipment: { hand: pick },
       inventory:
-        mode === "full"
-          ? Array.from({ length: 34 }, (_, i) => ({ ...pick, slot: i + 9 }))
+        mode === "full" || mode === "tight"
+          ? Array.from({ length: mode === "full" ? 36 : 34 }, (_, i) => ({
+              ...pick,
+              slot: i + 9,
+            }))
           : [pick],
     },
   } as unknown as PlayerBodyObservation;
@@ -163,6 +166,9 @@ it.each([1, 23, 24, 64, 85])(
     expect(next()?.op?.kind).toBe("dig");
   },
 );
+it("keeps digging with two free slots despite a pending stock visit", () => {
+  expect(gallery("tight").next()?.op?.kind).toBe("dig");
+});
 it.each(["near", "food", "broken", "full", "returning", "hidden"])(
   "does not defer a stock visit for %s",
   (mode) => {

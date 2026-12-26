@@ -1973,6 +1973,11 @@ export class Provisioner {
       if (space) return choose(space, "収納", "近くの収納に余分な装備を預ける");
     }
     const tight = used >= 34;
+    // The sorting threshold is not an inventory limit. When space is
+    // scarce, reserve it for iron rather than incidental minerals.
+    const canCarryIron = canReceive(carriedSlots, "raw_iron");
+    const fitsOre = (name: string) =>
+      !tight || (canCarryIron && /^(?:deepslate_)?iron_ore$/u.test(name));
     if (
       !needMeal &&
       !s.smelting &&
@@ -2163,7 +2168,7 @@ export class Provisioner {
     };
     // Use current line of sight before spending another cut on plain rock.
     if (breakingOff) checks.orePass = "retreat";
-    else if (tight) checks.orePass = "capacity";
+    else if (!canCarryIron) checks.orePass = "capacity";
     else if (s.smelting) checks.orePass = "smelting";
     else if (s.replant) checks.orePass = "replant";
     // A repair at another site must not suppress the current mining face.
@@ -2194,7 +2199,7 @@ export class Provisioner {
           if (!oldest.done) this.deferredOres.delete(oldest.value);
         }
       };
-      const loose = drop(minerals, true);
+      const loose = drop(tight ? ["raw_iron"] : minerals, true);
       if (eligible(loose)) {
         checks.orePass = "pickup";
         for (const b of v.perception.blocks)
@@ -2205,7 +2210,8 @@ export class Provisioner {
       const hand = v.self.equipment.hand;
       for (const b of v.perception.blocks) {
         const tier = oreTier(b.name);
-        if (!tier || b.position.dimension !== c.dimension) continue;
+        if (!tier || !fitsOre(b.name) || b.position.dimension !== c.dimension)
+          continue;
         const { x, y, z } = b.position,
           p = { x, y, z };
         const op = { kind: "dig", position: p } as const,
@@ -2253,6 +2259,7 @@ export class Provisioner {
       const arrival = this.oreArrival;
       if (
         arrival?.recheck &&
+        fitsOre(arrival.recheck) &&
         arrival.dimension === c.dimension &&
         now < arrival.until &&
         range(c.position, arrival.target) <= 4
@@ -2283,7 +2290,11 @@ export class Provisioner {
           if (commit) this.deferredOres.delete(id);
           continue;
         }
-        if (entry.dimension !== c.dimension || range(c.position, p) > 4)
+        if (
+          !fitsOre(name) ||
+          entry.dimension !== c.dimension ||
+          range(c.position, p) > 4
+        )
           continue;
         if (w.block(p) !== name) {
           if (commit) this.deferredOres.delete(id);
@@ -3394,7 +3405,7 @@ export class Provisioner {
       c.food >= 12 &&
       !s.smelting &&
       !s.replant &&
-      !tight;
+      canCarryIron;
     // Eating the last ration should not turn an active face into a
     // supply trip. Use the same hunger threshold as surface exploration.
     const fedForWork = c.food >= 14 && c.health >= 14;
@@ -3444,7 +3455,7 @@ export class Provisioner {
           !!exp &&
           !!distantBase &&
           ironLandings(c, distantBase, exp, now).length > 0)) &&
-      !tight &&
+      canCarryIron &&
       (!!onLevel ||
         (!this.prospect.returningToBase && this.prospect.undergroundWork)) &&
       (free.torch ?? 0) > 4 &&
@@ -3596,7 +3607,7 @@ export class Provisioner {
       !s.locks.includes("dig") &&
       !s.locks.includes("move_to") &&
       !s.locks.includes("open_window") &&
-      !tight;
+      canCarryIron;
     const planProbe = () => {
       const hand = v.self.equipment.hand;
       const minimumDurability = 1;
@@ -4969,7 +4980,10 @@ export class Provisioner {
             );
         }
       }
-      const rawDrop = drop(rawTypes, delivering);
+      const rawDrop = drop(
+        rawTypes.filter((name) => canReceive(carriedSlots, name)),
+        delivering,
+      );
       // A distant drop below the gallery can lead into a flooded shaft.
       // Prefer a productive face when already carrying ore. Keep the
       // pickup as a fallback if there is no more work at this level.
@@ -4987,14 +5001,15 @@ export class Provisioner {
       if (!remoteDrop && eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       const nearby = w.ironSites?.().filter((p) => !restricted(p)) ?? [];
       checks.add("鉄装備", "精錬原料 " + String(smeltable) + " 個", !smeltable);
-      const ore = breakingOff
-        ? undefined
-        : nearby.find(
-            (p) =>
-              /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
-              !supportsPlayer(w, c, s, p) &&
-              eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
-          );
+      const ore =
+        breakingOff || !canCarryIron
+          ? undefined
+          : nearby.find(
+              (p) =>
+                /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
+                !supportsPlayer(w, c, s, p) &&
+                eligible(dig(p, w.block(p) ?? "", "鉄鉱石を採掘")),
+            );
       // A short batch strands a player with a pickaxe and no armour.
       if (!ore) checks.reject("鉄装備", "採掘可能な露出鉱石なし");
       const enough =

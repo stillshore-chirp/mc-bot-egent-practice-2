@@ -1084,6 +1084,107 @@ async function sealedTrial(
   }
 }
 
+async function ironStackTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const experience = initial("overworld", Date.now());
+  experience.depart = Date.now();
+  experience.descended = true;
+  const work = { x: 10, y: 250, z: -15 };
+  store.writeRoom(
+    roomSchema.parse({
+      experience,
+      landmarks: { home: { ...work, y: 262, x: 30 } },
+      relay: {
+        dimension: "overworld",
+        work,
+        entry: { ...work, x: 9 },
+        chest: { ...work, z: -16 },
+        crafting_table: { ...work, z: -14 },
+        furnace: { ...work, x: 11 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+    }),
+  );
+  try {
+    for (const cmd of [
+      "fill 7 207 -21 13 211 -12 stone",
+      "fill 8 209 -17 12 209 -13 iron_ore",
+      "fill 9 209 -16 11 209 -14 stone",
+      "fill 10 208 -15 10 210 -15 air",
+      "setblock 10 210 -15 glowstone",
+      "setblock 10 250 -16 chest",
+      "setblock 10 250 -14 crafting_table",
+      "setblock 11 250 -15 furnace",
+      "tp " + bot + " 10.5 208 -14.5 180 0",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["iron_sword", "bread 8", "torch 12", "raw_iron 6", "saddle 29"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const room = makeRoom(client, store);
+    const start = await body.observe();
+    const raw = () => readInventoryCount(r, bot, "raw_iron", "#ore", "fixture");
+    if (
+      start.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length !==
+        34 ||
+      (await raw()) !== 6
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const mined = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      checkpoint("stacks-" + (step?.op?.kind ?? "none"));
+      if (!step?.op) break;
+      await room.supply(
+        step,
+        async (op, _phase, expected, confirmDig) => {
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          // A drop may only come within reach after clearing the next rock.
+          // Report a failed action to the planner as in ordinary play.
+          if (result.status !== "successful") return null;
+          if (op.kind === "dig" && expected) mined.add(expected);
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(550);
+      if (
+        mined.has("stone") &&
+        mined.has("iron_ore") &&
+        (client.survey.context().stock.raw_iron ?? 0) > 6 &&
+        (await raw()) > 6
+      ) {
+        checkpoint("stacks-collected-" + String(await raw()));
+        return true;
+      }
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 207 -21 13 211 -12 air");
+    await r.command("fill 9 250 -16 11 250 -14 air");
+  }
+}
+
 async function stowGearTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -6729,6 +6830,7 @@ export async function verifyOrdeal(
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
+      stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
       gear: () => gearTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
