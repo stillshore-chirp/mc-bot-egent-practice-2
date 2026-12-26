@@ -719,7 +719,7 @@ function insideViewCone(bot: Bot, point: Vec3): boolean {
   );
 }
 
-function unoccludedToEntity(bot: Bot, entity: Entity): boolean {
+export function unoccludedToEntity(bot: Bot, entity: Entity): boolean {
   const eye = eyePosition(bot);
   const target = entity.position.offset(
     0,

@@ -7964,6 +7964,147 @@ async function workshopTrial(
   }
 }
 
+async function herdTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const log = (...args: (string | number)[]) => {
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log("herd", ...args);
+  };
+  try {
+    const chest = { x: -1, y: 70, z: 0 };
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "clear " + bot,
+      "fill -8 68 -8 9 69 8 grass_block",
+      "fill -8 70 -8 9 80 8 air",
+      "fill -2 70 -3 5 70 3 oak_fence outline",
+      "fill -1 70 -2 4 70 2 air",
+      "setblock -2 70 0 crafting_table",
+      "setblock -1 70 0 chest",
+      "item replace block -1 70 0 container.0 with wheat 16",
+      "tp " + bot + " 0.5 70 0.5 -90 5",
+      "give " + bot + " bread 16",
+      "summon cow 2.5 70 -0.25",
+      "summon cow 2.5 70 1.25",
+      "summon cow 3.5 70 2.25 {Age:-24000}",
+    ])
+      await r.command(cmd);
+    await delay(550);
+    let room = makeRoom(client, store),
+      active = true;
+    const fed: number[] = [];
+    let resumed = false;
+    const dispatch: Execute = async (op, _phase, _expected, confirmFeed) => {
+      if (op.kind === "open_window")
+        await body.execute({
+          kind: "look",
+          target: { x: -0.5, y: 70.5, z: 0.5 },
+        });
+      const res = await body.execute(
+        op,
+        undefined,
+        false,
+        confirmFeed ? { confirmFeed } : undefined,
+      );
+      log(op.kind, res.status, client.survey.context().stock.wheat ?? 0);
+      if (fed.length === 2 && res.status === "successful") resumed = true;
+      if (
+        op.kind === "use" &&
+        op.target.kind === "entity" &&
+        res.status === "successful"
+      ) {
+        fed.push(op.target.entityId);
+        if (fed.length === 1) active = false;
+      }
+      return res.status === "successful" ? body.observe() : null;
+    };
+    const opened = await dispatch(
+      { kind: "open_window", target: { kind: "block", position: chest } },
+      "",
+    );
+    if (!opened?.window) return false;
+    room.noteInspection(chest, opened);
+    await dispatch({ kind: "window_close" }, "");
+    await dispatch({ kind: "look", target: { x: 2.5, y: 70.8, z: 0.5 } }, "");
+    const view = await body.observe();
+    const localCows = () =>
+      client.survey
+        .herd()
+        .animals.filter(
+          (e) =>
+            e.name === "cow" &&
+            e.position.x >= -2 &&
+            e.position.x <= 5 &&
+            e.position.z >= -3 &&
+            e.position.z <= 3,
+        );
+    const calves = () => localCows().filter((e) => e.age === "young").length;
+    if (localCows().length !== 3 || calves() !== 1) return false;
+    const task = room.provision(view, () => false, "selection");
+    log(
+      "task",
+      task?.op?.kind ?? "none",
+      Number(!!task?.pair),
+      Number(room.provisionDue),
+      Number(!!task),
+    );
+    if (!task?.pair) return false;
+    await room.supply(task, dispatch, () => active);
+    const first = roomSchema.parse(store.readRoom()).breeding;
+    log("first", first?.fed ?? 0, client.survey.context().stock.wheat ?? 0);
+    if (first?.fed !== 1 || client.survey.context().stock.wheat !== 1)
+      return false;
+    await client.disconnect("feeding restart");
+    await delay(500);
+    await client.connect(AbortSignal.timeout(25000));
+    await delay(700);
+    active = true;
+    room = makeRoom(client, store);
+    const next = room.provision(await body.observe(), () => false, "selection");
+    log("resume", Number(!!next?.pair));
+    if (!next?.pair) return false;
+    await room.supply(next, dispatch, () => active);
+    const record = roomSchema.parse(store.readRoom()).breeding;
+    log("outcome", record?.result ?? "none", record?.fed ?? 0, calves());
+    const count = async () => {
+      await r.command(
+        "execute store result score #herd fixture run execute if entity @e[type=minecraft:cow,x=-2,y=69,z=-3,dx=7,dy=4,dz=6]",
+      );
+      await r.command(
+        "execute store result score #grain fixture run execute if items block -1 70 0 container.* wheat",
+      );
+      return [
+        await readScore(r, "#herd", "fixture"),
+        await readScore(r, "#grain", "fixture"),
+      ];
+    };
+    const [total, grain] = await count();
+    log("counts", total ?? 0, grain ?? 0);
+    if (
+      total !== 4 ||
+      grain !== 14 ||
+      record?.result !== "born" ||
+      calves() !== 2 ||
+      fed.length !== 2 ||
+      client.survey.context().stock.bread !== 16
+    )
+      return false;
+    const more = room.provision(await body.observe(), () => false, "selection");
+    if (more?.pair || !more?.op) return false;
+    log("continue", more.op.kind);
+    await room.supply(more, dispatch, () => true);
+    return resumed;
+  } finally {
+    store.close();
+  }
+}
 async function riverTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -8931,6 +9072,7 @@ export async function verifyOrdeal(
         distributionTrial(client, body, r, bot, owner, true, true),
       "single-line": () =>
         distributionTrial(client, body, r, bot, owner, false, true),
+      herd: () => herdTrial(client, body, r, bot, owner),
       river: () => riverTrial(client, body, r, bot, owner),
       parallel: () => distributionTrial(client, body, r, bot, owner, true),
       serial: () => distributionTrial(client, body, r, bot, owner, false),

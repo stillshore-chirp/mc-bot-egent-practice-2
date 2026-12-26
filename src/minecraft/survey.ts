@@ -1,6 +1,8 @@
+import { animalInfo } from "../decision/animal-conservation.js";
 import { chestDisplay, chestMate } from "./chest-display.js";
 import { watchFootfalls } from "./footfalls.js";
 import {
+  unoccludedToEntity,
   raycastHitPosition,
   visibleTimberCenter,
   visibleTop,
@@ -625,6 +627,35 @@ export class Survey {
       matchesBlock: (block) =>
         b.canSeeBlock(block) || !!visibleOreFace(b, block),
     }).map(point);
+  }
+  herd() {
+    const bot = this.current();
+    let danger = false;
+    const animals = Object.values(bot.entities).flatMap((e) => {
+      if (!e.isValid || e.health === 0 || !e.name || !e.uuid) return [];
+      const range = e.position.distanceTo(bot.entity.position);
+      if (
+        range <= 12 &&
+        isHostileEntity(e.name, e.type, bot.registry) &&
+        unoccludedToEntity(bot, e)
+      )
+        danger = true;
+      if (!["cow", "sheep", "chicken", "pig"].includes(e.name)) return [];
+      const info = animalInfo(bot, e);
+      if (!info) return [];
+      return [
+        {
+          ...info,
+          id: e.id,
+          uuid: e.uuid,
+          name: e.name,
+          position: point(e.position),
+          height: e.height,
+          close: range <= 3.1 && unoccludedToEntity(bot, e),
+        },
+      ];
+    });
+    return { animals, danger };
   }
   riverCell(p: Point) {
     const b = this.current(),

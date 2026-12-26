@@ -503,6 +503,7 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly confirmFeed?: (held: string) => boolean;
   readonly boatCourse?: BodyBlockCoordinates;
   readonly terrain?: Access;
   readonly homeSurface?: number;
@@ -4033,6 +4034,20 @@ export class MineflayerPlayerBody implements PlayerBody {
         );
         const heldItem = heldItemOrNull(bot);
         if (heldItem !== null) active.effectItemName = heldItem.name;
+        if (active.checks?.confirmFeed) {
+          const info = animalInfo(bot, entity);
+          if (
+            info?.age !== "adult" ||
+            info.kept ||
+            !heldItem ||
+            !active.checks.confirmFeed(heldItem.name)
+          )
+            throw Error("Herd changed");
+          const hit = entity.position.offset(0, entity.height * 0.55, 0);
+          await waitForAction(bot.activateEntityAt(entity, hit), signal);
+          await waitTicks(5, signal);
+          return;
+        }
         await activateEntityCancellable(bot, entity, signal);
         return;
       }

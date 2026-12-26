@@ -1,3 +1,4 @@
+import { breed, selectPair, type Pair } from "./breeding.js";
 import { FurnaceBank } from "./furnace-bank.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
@@ -195,6 +196,7 @@ type Action = (
   | LightWork
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
+  pair?: Pair;
   workshop?: Point;
   sortingAt?: string;
   refillStep?: "out" | "back" | "join";
@@ -539,6 +541,8 @@ export class Provisioner {
     const e = (s.experience ??= initial(c.dimension, now));
     if (c.dimension !== e.dimension) s.experience = initial(c.dimension, now);
     if (stage === "selection") {
+      if (s.breeding?.result === "attempt" && now - s.breeding.at >= 20000)
+        s.breeding.result = "unknown";
       prepare(s, c, now);
       for (const id of this.missedPickups) {
         if (
@@ -2210,6 +2214,11 @@ export class Provisioner {
           "ダイヤモンド",
         );
       }
+    }
+    if (overworld && !threatened && !s.smelting && !miningJob && !indoors) {
+      const herd = selectPair(s, w, c, v, free, stores, now);
+      if (herd && !risk(herd.pair.site) && eligible(herd))
+        return choose(herd, "群れの維持");
     }
     const upkeep = overworld;
     if (!upkeep) checks.reject("拠点作業", "地上世界の外");
@@ -5840,6 +5849,10 @@ export class Provisioner {
     )
       return;
     if (w.context().health <= 0) return;
+    if (a.pair)
+      return breed(s, w, stores, a.pair, execute, current, () =>
+        availableStock(s, w.context(), w),
+      );
     if (a.alternativeDimension) {
       const live = w.context();
       if (
