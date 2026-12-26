@@ -2725,6 +2725,65 @@ it("harvests a ripe neighbour, yields to a different mission, then resumes the u
     roomSchema.parse(store.readRoom()).jobs.every((j) => j.status === "done"),
   ).toBe(true);
 });
+it("makes room for the whole furnace output only if it cannot stack", () => {
+  const { world, store, blocks, agent, state } = setup(),
+    chest = { ...origin, x: -2 };
+  blocks.set(key(chest), "chest");
+  blocks.set(key(target), "furnace");
+  const s = state();
+  s.smelting = {
+    dimension: "overworld",
+    position: target,
+    ore: "cobblestone",
+    count: 4,
+    check: 0,
+  };
+  s.storageMemory = [
+    {
+      dimension: "overworld",
+      position: chest,
+      at: Date.now(),
+      stock: {},
+      space: { bow: 1 },
+    },
+  ];
+  store.writeRoom(s);
+  const plan = (count: number) => {
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        baseChests: () => [chest],
+        context: () => ({
+          ...world.context(),
+          stock: { stone: count, mace: 2, saddle: 33 },
+        }),
+      },
+      agent,
+    );
+    return room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inventory: Array.from({ length: 36 }, (_, i) => ({
+            slot: i + 9,
+            name: i === 0 ? "stone" : i < 3 ? "mace" : "saddle",
+            count: i === 0 ? count : 1,
+            stackSize: i === 0 ? 64 : 1,
+          })),
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  };
+  expect(plan(60)?.op).toMatchObject({
+    kind: "open_window",
+    target: { position: target },
+  });
+  expect(plan(61)?.deposit).toEqual({ item: "mace", count: 1 });
+});
+
 it("uses furnace time to prepare torch handles but never consumes reserved boards or misses a ready batch", async () => {
   const { store, agent, world, blocks, add } = setup();
   const registry = minecraftData("1.21.11");
@@ -8531,6 +8590,70 @@ it("does not turn a delivered item into approval or bypass pause", async () => {
       false,
     );
   }
+});
+
+it("reserves working slots for a supplied mining order even after eating", async () => {
+  const { world, stock, state, room, store, agent, blocks, question, add } =
+    await swordOrder();
+  const chest = { ...origin, x: -2 };
+  blocks.set(key(chest), "chest");
+  const ore = { x: 1, y: 71, z: 0 };
+  blocks.set(key(ore), "diamond_ore");
+  Object.assign(world, { baseChests: () => [chest], visibleFloor: () => true });
+  Object.assign(stock, { bread: 8, iron_pickaxe: 1, netherite_boots: 5 });
+  room.sample();
+  const s = state();
+  s.storageMemory = [
+    {
+      dimension: "overworld",
+      position: chest,
+      at: Date.now(),
+      stock: {},
+      space: { bow: 4 },
+    },
+  ];
+  store.writeRoom(s);
+  const plan = (size: number) => {
+    const v = {
+      ...view,
+      self: {
+        ...view.self,
+        position: origin,
+        equipment: { hand: { name: "iron_pickaxe", durability: 120 } },
+        inventory: Array.from({ length: size }, (_, i) => ({
+          slot: i + 9,
+          name:
+            i < 5
+              ? "netherite_boots"
+              : i === 5
+                ? "iron_pickaxe"
+                : i === 6
+                  ? "bread"
+                  : i === 7
+                    ? "stick"
+                    : "saddle",
+          count: i === 6 ? 8 : 1,
+        })),
+      },
+      perception: {
+        ...view.perception,
+        blocks: [
+          { name: "diamond_ore", position: { ...ore, dimension: "overworld" } },
+        ],
+      },
+    } as unknown as PlayerBodyObservation;
+    return new ControlRoom(store, world, agent).provision(v, () => false);
+  };
+  expect(plan(34)?.miningJob).toBe(question.job);
+  expect(plan(36)?.deposit).toEqual({ item: "netherite_boots", count: 4 });
+  expect(plan(35)?.deposit).toEqual({ item: "netherite_boots", count: 3 });
+  await add(
+    { kind: "supply", item: "netherite_boots", count: 2 },
+    { when: "after", id: question.job },
+    1,
+  );
+  store.writeRoom({ ...state(), storageMemory: s.storageMemory });
+  expect(plan(36)?.deposit).toEqual({ item: "netherite_boots", count: 2 });
 });
 
 it("adopts an existing diamond shortage, preserves partial gains and resumes the same sword", async () => {

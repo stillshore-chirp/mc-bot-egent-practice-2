@@ -108,7 +108,13 @@ import {
   repairStep,
   type RepairWork,
 } from "./repair.js";
-import { heat, smelt, settleBatch, type Heat } from "./smelting.js";
+import {
+  heat,
+  smelt,
+  settleBatch,
+  product as smeltedItem,
+  type Heat,
+} from "./smelting.js";
 import {
   leavingContestedLoss,
   nearLoss,
@@ -1317,14 +1323,15 @@ export class Provisioner {
       c.food < 18 &&
       !food.some((item) => c.stock[item]) &&
       !canReceive(v.self.inventory, "wheat");
-    if (
-      packedForFood &&
-      !s.locks.includes("open_window") &&
-      !leavingContestedLoss(s, v, c) &&
-      !v.self.inLava &&
-      !v.self.onFire &&
-      !v.self.suffocating
-    ) {
+    const prepareSlots = (slots: number) => {
+      if (
+        s.locks.includes("open_window") ||
+        leavingContestedLoss(s, v, c) ||
+        v.self.inLava ||
+        v.self.onFire ||
+        v.self.suffocating
+      )
+        return;
       stores.refresh(
         s,
         w,
@@ -1338,9 +1345,12 @@ export class Provisioner {
               range(m.position, p) <= 8,
           ) === true,
       );
-      const space = stores.makeRoom(c, availableStock(s, c, w));
-      if (eligible(space))
-        return choose(space, "食料の補充", "受け取り枠の確保");
+      const space = stores.makeRoom(c, availableStock(s, c, w), slots);
+      if (eligible(space)) return space;
+    };
+    if (packedForFood) {
+      const space = prepareSlots(2);
+      if (space) return choose(space, "食料の補充", "受け取り枠の確保");
     }
     // A recently respawned player may only have a shelter and a chest.
     // Re-check current threats before inspecting it or taking food.
@@ -1864,8 +1874,19 @@ export class Provisioner {
       const back = timberReturn(this.timberTrip);
       if (back) return back;
     }
+    // Only the main inventory and hotbar compete for collected items.
+    const carriedSlots = v.self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    );
+    const used = carriedSlots.length;
     const miningJob = miningOrder(s, w, c, now);
     const batch = s.smelting;
+    // Mining needs two free slots to start. Leave room for both rock and
+    // ore as well, so the first pickup does not trigger a second trip.
+    if (miningJob && used >= 35 && !s.replant) {
+      const space = prepareSlots(used - 32);
+      if (space) return choose(space, "採掘の準備", "受け取り枠の確保");
+    }
     if (
       batch?.dimension === c.dimension &&
       !restricted(batch.position) &&
@@ -1884,7 +1905,14 @@ export class Provisioner {
           miningJob &&
           a.op?.kind === "move_to" &&
           ["cobblestone", "sand", "stone"].includes(batch.ore);
-        if (!remoteMasonry && eligible(a)) return choose(a);
+        if (!remoteMasonry && eligible(a)) {
+          if (
+            !canReceive(v.self.inventory, smeltedItem(batch.ore), batch.count)
+          ) {
+            const space = prepareSlots(1);
+            if (space) return choose(space, "加工品の回収", "受け取り枠の確保");
+          } else return choose(a);
+        }
       }
     }
     const needs = shortages(c, v);
@@ -1919,11 +1947,6 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
-    // Only the main inventory and hotbar compete for collected items.
-    const carriedSlots = v.self.inventory.filter(
-      (i) => i.slot >= 9 && i.slot < 45,
-    );
-    const used = carriedSlots.length;
     const tight = used >= 34;
     if (
       !needMeal &&
@@ -1958,7 +1981,7 @@ export class Provisioner {
       !v.self.inLava &&
       !v.self.onFire &&
       !v.self.suffocating &&
-      v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length < 35
+      used < 35
     ) {
       stores.refresh(s, w, c, restricted);
       const step = this.diamondSearch.next(
