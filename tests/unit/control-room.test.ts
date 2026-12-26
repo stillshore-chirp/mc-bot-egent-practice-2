@@ -6997,6 +6997,90 @@ it.each([
   },
 );
 
+it.each([
+  [34, 6, true],
+  [35, 0, true],
+  [36, 6, true],
+  [36, 0, false],
+  [36, 64, false],
+] as const)(
+  "checks iron pickup space with %i occupied slots and %i raw iron",
+  async (used, count, fits) => {
+    const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+    if (!state.experience) throw Error();
+    stock.raw_iron = 6;
+    state.landmarks = { home: { ...origin, y: 78, x: 40 } };
+    const end = { x: 7, y: 24, z: 1 };
+    state.experience.galleries = [
+      { y: 55, line: 1, alongX: true, low: 1, high: 4 },
+      { y: 24, line: 1, alongX: true, low: 7, high: 12 },
+    ];
+    store.writeRoom(state);
+    let position = origin;
+    const wall = { ...end, x: 6, y: 25 };
+    const room = new ControlRoom(
+      store,
+      {
+        ...w,
+        context: () => ({ ...w.context(), position }),
+        ironSites: () => [wall],
+      },
+      agent,
+    );
+    const held = {
+      ...v,
+      self: { ...v.self, equipment: { hand: v.self.inventory[0] } },
+    } as PlayerBodyObservation;
+    const step = room.provision(held, () => false);
+    if (!step) throw Error();
+    blocks.set(key(wall), "stone");
+    blocks.set(key({ ...end, y: 23 }), "stone");
+    await room.supply(
+      step,
+      async () => {
+        position = end;
+        return held;
+      },
+      () => true,
+    );
+    stock.raw_iron = count;
+    const packed = {
+      ...held,
+      self: {
+        ...held.self,
+        inventory: Array.from({ length: used }, (_, i) => ({
+          ...(i === 0
+            ? v.self.inventory[0]
+            : i === 1 && count
+              ? { name: "raw_iron", count, stackSize: 64 }
+              : { name: "saddle", count: 1 }),
+          slot: i + 9,
+        })),
+      },
+    } as PlayerBodyObservation;
+    const plan = () => room.provision(packed, () => false)?.op;
+    expect.soft(plan()?.kind === "dig").toBe(fits);
+    blocks.set(key(wall), "iron_ore");
+    expect.soft(plan()?.kind === "dig").toBe(fits);
+    const visible = {
+      ...packed,
+      perception: {
+        ...packed.perception,
+        blocks: [
+          {
+            name: "iron_ore",
+            stateId: 1,
+            distance: 1.5,
+            properties: {},
+            position: { ...wall, dimension: "overworld" },
+          },
+        ],
+      },
+    } as PlayerBodyObservation;
+    expect(room.provision(visible, () => false)?.op?.kind === "dig").toBe(fits);
+  },
+);
+
 it("clears a slot before leaving the workshop if a short cut will fill the next stack", () => {
   const { store, stock, w, agent, v } = relayWorkshop();
   delete stock.coal;
