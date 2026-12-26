@@ -11,4 +11,4 @@
 
 ## 公開できる証跡
 
-実環境の結果をIssue、PR、文書へ載せる場合は、username、UUID、server address、座標、world seed、会話全文、記憶内容、log原文、追跡IDを含めず、公開可能な要約にします。[公開安全性checklist](../security-publication-checklist.md)に詳細例があります。
+Issue・PRには[検証の種類に応じた証跡](../../.agents/skills/github-delivery/SKILL.md)を選びます。単独の文書や添付にも[公開基準](../security-publication-checklist.md)を適用します。

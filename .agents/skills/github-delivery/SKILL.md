@@ -1,22 +1,17 @@
 ---
 name: github-delivery
-description: "GitHubのIssue・PR・reviewを扱う時、リポジトリ固有のIssue根拠、Minecraft観測境界、公開安全性を参照する。共通の配送運用は実行環境の指示に従う。"
+description: "Issue・PR・レビューに載せる製品根拠を選び、運用改善、隔離試験、通常ワールドの結果を区別する。"
 ---
 
-# GitHub成果物のrepository固有基準
+# 製品根拠の選択
 
-## 発動条件
+[受入基準と検査](../../../docs/ai-governance/14-issue-quality-gate.md)に沿って、報告、仮説、観測と未確認範囲を分ける。PR は Refs で関連付ける。
 
-GitHubのIssue、PR、review内容を作成・更新・調査する作業で、製品固有の根拠や公開安全性を確認する時に使います。共通のbranch、commit、CI、review、merge、closeの運用は実行環境の指示を正本とします。
+| 対象 | 読者が検証できる根拠 |
+|---|---|
+| 調査・開発ツール | 同じ入力の変更前後と、誤判定を防ぐ反例。保存の確認からゲーム内の成功を推定しない。 |
+| 隔離試験 | 初期条件、競合、観測した世界の変化。通常運転の成果とは別に示す。 |
+| 通常ワールドの行動 | [実環境の観測](../production-investigation/SKILL.md)に基づく目標の前後差と再開後の結果。未達は条件ごとに残す。 |
 
-## Issueに記す製品根拠
-
-[Issue品質基準](../../../docs/ai-governance/14-issue-quality-gate.md)に沿って、Minecraft製品の観測事実、ユーザー報告、code上の仮説、未確認事項を区別します。Issue本文へ載せる情報は[公開安全性checklist](../../../docs/security-publication-checklist.md)に沿って一般化します。
-
-## PR・reviewの製品証跡
-
-ゲーム内actionの結果を説明する場合は、command受付やLLM応答だけを根拠にしません。実際に観測したMinecraft状態と、観測できていない範囲を分けて記します。[実環境調査Skill](../production-investigation/SKILL.md)と[evidence境界](../../../docs/ai-governance/03-evidence-and-completion-gates.md)を参照します。
-
-Botのゲーム内動作を検証した場合は、[観戦録画の掲載手順](../../../docs/ai-player-e2e.md#issueとprへの掲載)に沿って、関連するIssueとPRの両方に代表場面と照合結果を掲載します。
-
-Issue、PR、comment、artifactでの識別子・実データの扱いは[security-publication Skill](../security-publication/SKILL.md)を参照します。
+Botのゲーム内動作を検証した場合は、[掲載手順](../../../docs/ai-player-e2e.md#issueとprへの掲載)に沿い、関連IssueとPRの両方に代表場面と照合結果を載せる。
+いずれも[公開判断](../security-publication/SKILL.md)を通す。共通の配送運用は実行環境の指示に従う。

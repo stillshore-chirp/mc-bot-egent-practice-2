@@ -7,13 +7,13 @@
 - API key、token、Cookie、認証header、private key、credential file
 - 氏名、mail address、連絡先などの個人情報
 - Minecraft username、UUID、IP address、server address、world seed、私的な座標
-- 会話全文、LLMへの入力・出力、永続記憶の実内容
+- 会話の原文・断片、表現や複数の情報の組合せから個人や発言を復元できる記述、LLMへの入力・出力、永続記憶の実内容
 - 実環境log原文、完全なquery、正確なhost・process情報
 - request、trace、job、session、playerなどを追跡できるID
 - 攻撃に直接使える未修正脆弱性の詳細な再現情報
 - local absolute path、credential store、認証状態の詳細
 
-必要な事実は、識別子や私的内容を含めずに一般化します。再現用sampleやfixtureは架空の最小データを使います。
+必要な事実は、識別子や私的内容を含めずに一般化します。再現用sampleやfixtureは実記録の一部を置換して作らず、架空の最小データを使います。
 
 ## Minecraft実環境evidence
 
