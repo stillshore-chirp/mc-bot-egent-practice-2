@@ -48,7 +48,13 @@ function equip(item: string): Step {
 export class DiamondSearch {
   private heading = 0;
   private cut: Point | undefined;
-  private last: Point | undefined;
+  private dimension: string | undefined;
+  // First arrival records the way back through the junction. Backtracking
+  // must not turn the child we just left into a new parent.
+  private readonly reached = new Map<string, string | undefined>();
+  private previous: Point | undefined;
+  private level: number | undefined;
+  private material: string | undefined;
   private order: number | undefined;
   next(
     j: Job,
@@ -229,7 +235,37 @@ export class DiamondSearch {
     seen.sort((a, b) => distance(a) - distance(b));
     // A vein behind the upper half of a wall can already be visible.
     // Finish the opening so drops on the far side are reachable.
-    const opening = this.order === j.id ? this.cut : undefined;
+    const same =
+      this.order === j.id &&
+      this.dimension === c.dimension &&
+      this.material === target &&
+      this.level === floor.y;
+    const here = key(floor);
+    const opening = same ? this.cut : undefined;
+    // A freshly opened column is a one-way continuation from its cutter.
+    // Once occupied it is ordinary floor, not a standing invitation to return.
+    const arrived = !!opening && key(opening) === here;
+    const visited = (p: Point) => same && this.reached.has(key(p));
+    const parent = visited(floor)
+      ? this.reached.get(here)
+      : same && this.previous
+        ? key(this.previous)
+        : undefined;
+    if (commit) {
+      if (!same) {
+        this.reached.clear();
+        this.previous = undefined;
+        this.heading = 0;
+        this.cut = undefined;
+      }
+      this.order = j.id;
+      this.dimension = c.dimension;
+      this.level = floor.y;
+      this.material = target;
+      if (arrived) this.cut = undefined;
+      if (!this.reached.has(here)) this.reached.set(here, parent);
+      this.previous = floor;
+    }
     const finishOpening =
       opening?.y === floor.y &&
       Math.abs(opening.x - floor.x) + Math.abs(opening.z - floor.z) === 1 &&
@@ -260,7 +296,6 @@ export class DiamondSearch {
 
     // Start a staircase from an exposed wall. Lower only the column we
     // opened, not the floor of a room, a bridge or an existing mine.
-    const same = this.order === j.id;
     const heading = same ? this.heading : 0;
     const depth = iron ? -54 : 16;
     const digging = stone ?? held;
@@ -288,6 +323,7 @@ export class DiamondSearch {
             const face = open(head) ? p : head;
             if (
               !landing ||
+              visited(landing) ||
               !rock.test(w.block(face) ?? "") ||
               !w.visibleFloor?.(above(face)) ||
               !w.visibleFloor(landing, true) ||
@@ -298,9 +334,7 @@ export class DiamondSearch {
             const walk = move(landing, "空洞の対岸に見える岩面へ", 0.4);
             if (!eligible(walk)) break;
             if (commit) {
-              this.order = j.id;
               this.heading = index;
-              this.last = floor;
               this.cut = undefined;
             }
             return walk;
@@ -322,7 +356,7 @@ export class DiamondSearch {
         head = above(foot),
         tread = below(foot);
       if ([head, foot, tread].some(blocked)) continue;
-      const fresh = same && this.cut && key(this.cut) === key(foot);
+      const fresh = opening && key(opening) === key(foot);
       const face = !open(head) ? head : !open(foot) ? foot : undefined;
       // If a step would flood the tunnel, keep the level approach
       // available and try the next column.
@@ -405,8 +439,9 @@ export class DiamondSearch {
           continue;
         if (!fresh) {
           const walk = advance(foot);
-          if (same && this.last && key(foot) === key(this.last)) {
-            if (eligible(walk)) retreat = walk;
+          if (visited(foot)) {
+            if (key(foot) === parent && eligible(walk))
+              retreat = { ...walk, phase: "未調査の分岐へ戻る" };
             continue;
           }
           if (!corridor && eligible(walk)) corridor = walk;
@@ -416,31 +451,25 @@ export class DiamondSearch {
       }
       if (!eligible(next)) continue;
       if (commit) {
-        this.order = j.id;
         this.heading = index;
         if (next.op?.kind === "dig") this.cut = foot;
-        if (next.op?.kind === "move_to") this.last = floor;
       }
       return next;
     }
     if (crossing) {
       if (commit && crossing.op?.kind === "place") {
-        this.order = j.id;
         const destination = above(crossing.op.position);
         this.heading = sides.findIndex(
           ([x, z]) => key(shift(floor, x, 0, z)) === key(destination),
         );
-        this.last = undefined;
+        this.cut = undefined;
       }
       return crossing;
     }
     const towardWall = approachWall();
     if (towardWall) return towardWall;
     corridor ??= retreat;
-    if (corridor && commit) {
-      this.order = j.id;
-      this.last = floor;
-    }
+    if (corridor && commit) this.cut = undefined;
     return corridor;
   }
 }

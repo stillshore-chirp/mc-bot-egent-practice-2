@@ -3162,8 +3162,9 @@ async function diamondSupplyTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  junction = false,
 ) {
-  checkpoint("diamond-order");
+  checkpoint(junction ? "diamond-junction" : "diamond-order");
   const store = CompanionStore.open(":memory:");
   try {
     // Independent starting kit: no pick or diamonds. Only the approach
@@ -3177,7 +3178,20 @@ async function diamondSupplyTrial(
       "setblock 4 78 -26 crafting_table",
       "give " + bot + " iron_ingot 3",
       "give " + bot + " stick 3",
-      "tp " + bot + " 5.5 78 -26.5 -90 0",
+      ...(junction
+        ? [
+            // T junction: one fresh cut, a blind end and an offset passage
+            // to the original wall. No artificial movement after setup.
+            "fill 2 78 -30 5 79 -24 polished_andesite",
+            "fill 2 78 -29 4 79 -29 air",
+            "setblock 3 79 -29 stone",
+            "fill 3 78 -28 3 79 -27 air",
+            "fill 4 78 -27 5 79 -27 air",
+            "setblock 2 78 -28 crafting_table",
+            "setblock 4 78 -26 crafting_table",
+            "tp " + bot + " 2.5 78 -28.5 -90 0",
+          ]
+        : ["tp " + bot + " 5.5 78 -26.5 -90 0"]),
     ])
       await r.command(cmd);
     await delay(650);
@@ -3221,6 +3235,7 @@ async function diamondSupplyTrial(
     );
     const job = room.ready();
     if (!job) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const visited: string[] = [];
     const dispatch: Execute = async (op, _phase, _expected, guard) => {
       const result = await body.execute(
         op,
@@ -3228,6 +3243,10 @@ async function diamondSupplyTrial(
         true,
         guard ? { confirmDig: guard } : undefined,
       );
+      if (junction && op.kind === "move_to" && result.status === "successful") {
+        const { x, z } = world.context().position;
+        visited.push(String(Math.floor(x)) + "," + String(Math.floor(z)));
+      }
       return result.status === "successful" ? body.observe() : null;
     };
     let collected = false;
@@ -3264,6 +3283,7 @@ async function diamondSupplyTrial(
     );
     const state = roomSchema.parse(store.readRoom());
     if (
+      (junction && !visited.join("/").includes("3,-29/4,-29/3,-29/3,-28")) ||
       !collected ||
       stock().diamond_sword !== 1 ||
       stock().diamond ||
@@ -3292,6 +3312,7 @@ async function rockTrial(
   bot: string,
 ) {
   await diamondSupplyTrial(client, body, r, bot);
+  await diamondSupplyTrial(client, body, r, bot, true);
   await trafficTrial(client, body, r, bot);
   await galleryTrial(client, body, r, bot);
   // Keep the daylight controls independent of night spawns. The long
@@ -5351,6 +5372,7 @@ export async function verifyOrdeal(
   if (selected?.startsWith("probe/")) {
     const actions = {
       diamond: () => diamondSupplyTrial(client, body, r, bot),
+      junction: () => diamondSupplyTrial(client, body, r, bot, true),
       traffic: () => trafficTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
       cover: () => coverTrial(client, body, r, bot),

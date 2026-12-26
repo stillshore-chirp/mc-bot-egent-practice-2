@@ -8737,3 +8737,82 @@ it("crosses open ground to a visible diamond search face, then cuts instead of c
   x = 7.5;
   expect(plan()).toEqual({ kind: "dig", position: rock });
 });
+
+async function junction() {
+  const { world, room, blocks, stock } = await swordOrder();
+  const c = world.context();
+  stock.stone_pickaxe = 1;
+  const equipped = {
+    ...view,
+    self: {
+      ...view.self,
+      equipment: { hand: { name: "stone_pickaxe", durability: 74 } },
+    },
+  } as unknown as PlayerBodyObservation;
+  let position = { x: -0.5, y: 16, z: 0.5 };
+  const point = (x: number, z: number, y = 16) => ({ x, y, z });
+  blocks.clear();
+  for (const x of [-1, 0, 1]) blocks.set(key(point(x, 0, 15)), "stone");
+  blocks.set(key(point(0, 1, 15)), "stone");
+  const wall = point(0, 2, 17);
+  blocks.set(key(wall), "stone");
+  Object.assign(world, {
+    visibleFloor: (p: Point) => p.z < 2 || position.z > 1,
+    context: () => ({ ...c, stock: { ...stock }, position }),
+  });
+  room.sample();
+  const plan = (stage: "selection" | "preview" = "selection") =>
+    room.provision(equipped, () => false, stage);
+  const walk = (p: Point) => {
+    position = p;
+  };
+  return { blocks, wall, point, plan, walk };
+}
+
+it("leaves a spent diamond passage through the side branch after a successful retreat", async () => {
+  const { blocks, wall, point, plan, walk } = await junction();
+  const first = point(0, 0, 17);
+  blocks.set(key(first), "stone");
+  expect(plan()?.op).toEqual({ kind: "dig", position: first });
+  blocks.delete(key(first));
+  const steps: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    const next = plan();
+    if (next?.op?.kind === "dig") {
+      expect(next.op.position).toEqual(wall);
+      expect(steps).toContain("0,16,1");
+      return;
+    }
+    if (next?.op?.kind !== "move_to") throw Error("lost order");
+    const p = next.op.position;
+    steps.push(key({ x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) }));
+    walk(p);
+  }
+  throw Error("cyclic walk " + steps.join(" / "));
+});
+
+it("does not renew an exhausted diamond search by moving between the same three tiles", async () => {
+  const { blocks, point, plan, walk } = await junction();
+  blocks.delete(key(point(0, 1, 15)));
+  for (let i = 0; i < 7; i++) {
+    const action = plan();
+    if (!action?.miningJob) return;
+    if (action.op?.kind !== "move_to") throw Error("unexpected action");
+    walk(action.op.position);
+  }
+  throw Error("no remaining branch");
+});
+
+it("does not consume a diamond search branch on preview or a move without arrival", async () => {
+  const { plan, walk, point, blocks } = await junction();
+  walk(point(0, 0));
+  plan("preview");
+  walk(point(-1, 0));
+  const expected = { kind: "move_to", position: { x: 0.5, y: 16, z: 0.5 } };
+  expect(plan()?.op).toMatchObject(expected);
+  expect(plan()?.op).toMatchObject(expected);
+  walk(expected.position);
+  const opened = point(-1, 0, 17);
+  blocks.set(key(opened), "stone");
+  expect(plan()?.op).toEqual({ kind: "dig", position: opened });
+});
