@@ -323,6 +323,8 @@ export class MineflayerClient {
     let connectionOpen = true;
     let connectSettled = false;
     let spawnGeneration = 0;
+    let afterDeath = false;
+    let cancelTerrainWait: (() => void) | undefined;
     let invalidatePendingSpawn: (() => void) | undefined;
     let rejectPendingConnect: ((reason: string) => void) | undefined;
 
@@ -345,7 +347,13 @@ export class MineflayerClient {
     bot.prependListener("path_update", onPathUpdate);
     const invalidateSpawnWork = (): void => {
       spawnGeneration += 1;
+      cancelTerrainWait?.();
     };
+    bot.on("death", () => {
+      if (!connectSettled || !isCurrentConnection()) return;
+      invalidateSpawnWork();
+      afterDeath = true;
+    });
     const onPhysicsTick = (): void => {
       if (
         !sendsClientTickEndPacket ||
@@ -467,11 +475,61 @@ export class MineflayerClient {
         bot.end("identity conflict");
       };
 
+      const waitForEscapeTerrain = () => {
+        // The first escape step is at most seven blocks. At +/-8 the
+        // square touches at most two columns per axis, so checking its
+        // corners covers all columns the first retreat needs. Hostiles
+        // can already hit us while the outer 5x5 is still streaming.
+        const world = bot.world;
+        const ready = () => {
+          const { position, height } = bot.entity;
+          return (
+            height > 0 &&
+            Number.isFinite(position.x) &&
+            Number.isFinite(position.z) &&
+            [-8, 8].every((dx) =>
+              [-8, 8].every((dz) =>
+                Boolean(world.getColumnAt(position.offset(dx, 0, dz))),
+              ),
+            )
+          );
+        };
+        if (ready()) return;
+        return new Promise<void>((resolve, reject) => {
+          const finish = () => {
+            clearTimeout(timer);
+            world.off("chunkColumnLoad", loaded);
+            cancelTerrainWait = undefined;
+          };
+          const loaded = () => {
+            if (ready()) {
+              finish();
+              resolve();
+            }
+          };
+          const timer = setTimeout(() => {
+            finish();
+            reject(new Error("Respawn terrain unavailable"));
+          }, 10000);
+          cancelTerrainWait = () => {
+            finish();
+            resolve();
+          };
+          world.on("chunkColumnLoad", loaded);
+        });
+      };
+
       const onSpawn = (): void => {
         if (!isCurrentConnection() || this.intentionalDisconnect) return;
+        cancelTerrainWait?.();
         const generation = ++spawnGeneration;
+        const respawning = afterDeath;
+        afterDeath = false;
         void (async () => {
-          if (sendsPlayerLoadedPacket) await bot.waitForChunksToLoad();
+          if (sendsPlayerLoadedPacket) {
+            if (respawning) await waitForEscapeTerrain();
+            else await bot.waitForChunksToLoad();
+          }
           if (!isCurrentSpawn(generation)) return;
           // On Paper 1.21.11, touching a full block with the default double
           // half-width causes repeated position corrections at a water edge.
