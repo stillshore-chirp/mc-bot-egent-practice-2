@@ -3841,9 +3841,12 @@ async function diamondSupplyTrial(
     | "waypoint"
     | "shallow"
     | "entrance"
+    | "ration"
+    | "ration-walk"
     | "last-slot"
     | "packed-mine" = "straight",
 ) {
+  const ration = layout === "ration" || layout === "ration-walk";
   const junction = layout === "junction";
   const waypoint = layout === "waypoint";
   const packed = layout === "packed-mine";
@@ -3862,7 +3865,9 @@ async function diamondSupplyTrial(
       "fill 6 78 -29 8 80 -25 stone",
       "setblock 7 79 -27 diamond_ore",
       "setblock 7 78 -27 diamond_ore",
-      "setblock 4 78 -26 crafting_table",
+      layout === "ration"
+        ? "setblock 4 78 -26 air"
+        : "setblock 4 78 -26 crafting_table",
       "give " + bot + " iron_ingot 3",
       "give " + bot + " stick 3",
       ...(last
@@ -3932,6 +3937,57 @@ async function diamondSupplyTrial(
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       checkpoint(last ? "last-slot-start" : "packed-mine-full");
     }
+    if (ration) {
+      checkpoint("ration-setup");
+      const plots = [-29, -28, -27, -26, -25, -24].map((z) => ({
+        x: 0,
+        y: 77,
+        z,
+      }));
+      store.writeRoom(
+        roomSchema.parse({
+          garden: {
+            anchor: plots[0],
+            plots,
+            dimension: world.context().dimension,
+          },
+        }),
+      );
+      for (const command of [
+        "fill -4 77 -34 1 77 -20 stone",
+        ...(layout === "ration" ? ["setblock 1 78 -25 crafting_table"] : []),
+        "fill 0 77 -29 0 77 -24 farmland[moisture=7]",
+        "fill 0 78 -29 0 78 -24 wheat[age=7]",
+        "setblock 1 78 -29 torch",
+        "tp " + bot + " 1.5 78 -26.5 90 0",
+        "give " + bot + " wheat_seeds 6",
+        "effect give " + bot + " minecraft:hunger 2 170 true",
+      ])
+        await r.command(command);
+      await delay(2550);
+      await r.command("damage " + bot + " 10 minecraft:generic");
+      await delay(400);
+      const { food, health } = world.context();
+      if (
+        food >= 18 ||
+        food < 13 ||
+        health < 1 ||
+        health >= 12 ||
+        stock().bread ||
+        stock().wheat
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("ration-hungry");
+    }
+    const initialHealth = world.context().health;
+    let ate = false,
+      harvested = false,
+      baked = false;
+    const meal = {
+      tool: false,
+      walked: false,
+      cut: undefined as number | undefined,
+    };
     let room = makeRoom(client, store);
     await room.command(
       {
@@ -4006,6 +4062,41 @@ async function diamondSupplyTrial(
         true,
         guard ? { confirmDig: guard } : undefined,
       );
+      if (ration) {
+        if (
+          op.kind === "open_window" ||
+          (op.kind === "move_to" && op.position.y < 77)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (result.status === "successful") {
+          if (
+            !baked &&
+            op.kind === "move_to" &&
+            world.context().position.x >= 2
+          )
+            meal.walked = true;
+          if (
+            ate &&
+            op.kind === "craft" &&
+            op.item === "iron_pickaxe" &&
+            stock().iron_pickaxe === 1
+          ) {
+            meal.tool = true;
+            checkpoint("ration-tool");
+          }
+          if (ate && op.kind === "dig") {
+            const { x, y, z } = op.position;
+            if (y < 78) {
+              checkpoint("ration-floor");
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            }
+            if (meal.tool && x === 6 && y === 80 && z >= -29 && z <= -25) {
+              meal.cut ??= z;
+              checkpoint("ration-cut");
+            }
+          }
+        }
+      }
       if (refill && result.status === "successful") {
         const { x, y, z } = world.context().position;
         if (op.kind === "dig" && !detour.upstairs) detour.cut = true;
@@ -4144,11 +4235,44 @@ async function diamondSupplyTrial(
         v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length === 36
       )
         fullWithOre = true;
-      if (ready) await room.run(ready, v, dispatch, () => true);
+      // This diagnostic drives the body directly for eating. The planner
+      // owns the crop, crafting and return to the interrupted order.
+      if (ration && world.context().food < 20 && stock().bread) {
+        const beforeMeal = world.context().food;
+        if (
+          !harvested ||
+          !baked ||
+          (await body.execute({ kind: "consume", item: "bread" })).status !==
+            "successful"
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await delay(250);
+        if (world.context().food <= beforeMeal || world.context().food < 18)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        ate = true;
+        checkpoint("ration-eaten");
+      } else if (ready) await room.run(ready, v, dispatch, () => true);
       else {
         const task = room.provision(v, () => false);
-        if (task && (packed || last || task.miningJob === job.id))
+        if (ration && !ate && task?.miningJob)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (task && (packed || last || ration || task.miningJob === job.id)) {
           await room.supply(task, dispatch, () => true);
+          if (
+            ration &&
+            task.op?.kind === "dig" &&
+            task.expectedBlock === "wheat" &&
+            world.block(task.op.position) !== "wheat"
+          )
+            harvested = true;
+          if (
+            ration &&
+            task.op?.kind === "craft" &&
+            task.op.item === "bread" &&
+            stock().bread
+          )
+            baked = true;
+        }
       }
       if (
         roomSchema.parse(store.readRoom()).jobs.find((j) => j.id === job.id)
@@ -4188,15 +4312,50 @@ async function diamondSupplyTrial(
       }
       checkpoint("last-slot-received");
     }
+    if (
+      ration &&
+      (!ate ||
+        world.context().health <= initialHealth ||
+        stock().iron_pickaxe !== 1 ||
+        !meal.tool ||
+        meal.cut === undefined ||
+        (layout === "ration-walk" && !meal.walked) ||
+        (await readInventoryCount(
+          r,
+          bot,
+          "iron_pickaxe",
+          "#pick",
+          "fixture",
+        )) !== 1)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // The crop drops affect which lane the miner enters. Verify the
+    // actual three-block cut, its intact floor and the same buried ore.
+    const passage = ration
+      ? [77, 78, 79, 80]
+          .map(
+            (y) =>
+              "if block 6 " +
+              String(y) +
+              " " +
+              String(meal.cut) +
+              (y === 77 ? " stone " : " air "),
+          )
+          .join("")
+      : "if block 6 80 -27 air ";
     checkpoint("diamond-readback");
     await r.command("scoreboard players set #diamond fixture 0");
     await r.command(
-      "execute if block 6 80 -27 air if block 7 78 -27 air if block 7 79 -27 air if items entity " +
+      "execute " +
+        passage +
+        "if block 7 78 -27 air if block 7 79 -27 air if items entity " +
         bot +
         " inventory.* diamond_sword run scoreboard players set #diamond fixture 1",
     );
     await r.command(
-      "execute if block 6 80 -27 air if block 7 78 -27 air if block 7 79 -27 air if items entity " +
+      "execute " +
+        passage +
+        "if block 7 78 -27 air if block 7 79 -27 air if items entity " +
         bot +
         " hotbar.* diamond_sword run scoreboard players set #diamond fixture 1",
     );
@@ -4220,6 +4379,10 @@ async function diamondSupplyTrial(
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 2 77 -30 9 80 -24 air");
+    if (ration) {
+      await r.command("fill -4 77 -34 1 80 -20 air");
+      await r.command("kill @e[type=item,x=0,y=77,z=-30,dx=1,dy=5,dz=7]");
+    }
     if (refill) await r.command("fill -1 81 -28 2 82 -26 air");
     await r.command("kill @e[type=item,x=2,y=77,z=-30,dx=8,dy=5,dz=7]");
     await delay(400);
@@ -6311,6 +6474,9 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      ration: () => diamondSupplyTrial(client, body, r, bot, "ration"),
+      "ration-walk": () =>
+        diamondSupplyTrial(client, body, r, bot, "ration-walk"),
       bench: () => workbenchTrial(client, body, r, bot),
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>

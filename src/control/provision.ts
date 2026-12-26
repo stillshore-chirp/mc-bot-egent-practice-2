@@ -40,6 +40,7 @@ import {
 } from "./expedition.js";
 import {
   cell,
+  standingCell,
   galleryFloor,
   nearbyTip,
   reconcilePassageStep,
@@ -5927,7 +5928,7 @@ export class Provisioner {
       w.context().dimension === before.dimension &&
       ["air", "cave_air"].includes(w.block(op.position) ?? "")
     ) {
-      order.miningFace = { stance: cell(before.position) };
+      order.miningFace = { stance: standingCell(w, before.position) };
     }
     if (order && a.resumeCut && op.kind === "move_to") {
       const live = w.context();
