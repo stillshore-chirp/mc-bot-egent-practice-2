@@ -35,6 +35,7 @@ export const cases = [
   "salvage",
   "burial",
   "lava",
+  "patrol-visit",
   "chase",
   "creeper",
   "husk",

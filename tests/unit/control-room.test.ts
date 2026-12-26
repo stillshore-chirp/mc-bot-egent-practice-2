@@ -3879,6 +3879,51 @@ it.each([12541, 14000])(
   },
 );
 
+it.each(["arrival", "short", "elsewhere", "interrupted"] as const)(
+  "saves a witnessed patrol visit before retreat (%s)",
+  async (condition) => {
+    const { room, add, state } = setup();
+    const end = { ...origin, x: 12 };
+    await add({ kind: "patrol", route: [end, { ...origin, x: 5 }] });
+    const job = room.ready();
+    if (!job) throw Error();
+    const captured: Point[] = [];
+    const run = () =>
+      room.run(
+        job,
+        view,
+        async (op) => {
+          if (op.kind !== "move_to") throw Error();
+          captured.push(op.position);
+          const dimension =
+            condition === "elsewhere" ? "the_nether" : "overworld";
+          return condition === "interrupted"
+            ? null
+            : {
+                ...view,
+                dimension,
+                self: {
+                  ...view.self,
+                  position: {
+                    ...op.position,
+                    dimension,
+                    x: condition === "short" ? 10 : op.position.x,
+                  },
+                },
+              };
+        },
+        () => true,
+      );
+    await run();
+    expect(state().jobs[0]?.cursor).toBe(condition === "arrival" ? 1 : 0);
+    // The next observation already puts the player back at the origin.
+    if (condition === "arrival") {
+      await run();
+      expect(captured.map((p) => p.x)).toEqual([12.5, 5.5]);
+      expect(state().jobs[0]?.cursor).toBe(2);
+    }
+  },
+);
 it("pauses at the exact unvisited patrol point when a fence cuts off the route", async () => {
   const { room, add, state, blocks } = setup();
   for (let x = 0; x <= 46; x++)

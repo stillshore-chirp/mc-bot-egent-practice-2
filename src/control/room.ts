@@ -87,6 +87,7 @@ import {
   version,
   type World,
   type Harvest,
+  atWaypoint,
   afterTreeStep,
   continueTree,
 } from "./planning.js";
@@ -2478,6 +2479,23 @@ export class ControlRoom {
           return;
         }
         ok = false;
+      }
+      // A defensive move may already have taken us away by the next wake.
+      // Only a confirmed visit to this waypoint advances the patrol.
+      if (
+        patrol &&
+        !rerouting &&
+        j.intent.kind === "patrol" &&
+        ok &&
+        after?.dimension === j.dimension
+      ) {
+        const point = j.intent.route[j.cursor];
+        if (point && atWaypoint(after.self.position, point)) {
+          j.tries = 0;
+          delete j.stall;
+          j.cursor++;
+          return;
+        }
       }
       // Direct attempt, one observed intermediate leg, then the original
       // destination once. Persist the phase through scheduler interruptions.
