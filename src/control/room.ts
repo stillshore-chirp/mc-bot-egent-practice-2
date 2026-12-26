@@ -1,3 +1,4 @@
+import { RiverTravel } from "./river.js";
 import { distance, reservedSite } from "./homestead.js";
 import { address, observe, record } from "./outcomes.js";
 import { isDeepStrictEqual } from "node:util";
@@ -105,6 +106,7 @@ export type Execute = (
   expected?: string,
   confirmDig?: () => boolean,
   timberWater?: Point[],
+  boatCourse?: Point,
 ) => Promise<PlayerBodyObservation | null>;
 
 function expand(d: NonNullable<Suggestion["design"]>): Design {
@@ -300,10 +302,27 @@ export class ControlRoom {
       this.save();
     }
   }
+  private readonly river = new RiverTravel();
   private observeTravel(dispatch: Execute, current: () => boolean): Execute {
     return async (...args) => {
-      if (args[0].kind !== "move_to" || !this.world.watchFootfalls)
-        return dispatch(...args);
+      if (args[0].kind !== "move_to") return dispatch(...args);
+      if (
+        this.world.riverCell &&
+        !args[4] &&
+        !(await this.river.prepare(
+          this.data,
+          this.world,
+          this.stores,
+          args[0],
+          dispatch,
+          current,
+          () => this.save(),
+          () => availableStock(this.data, this.world.context(), this.world),
+        ))
+      )
+        return null;
+      if (!current()) return null;
+      if (!this.world.watchFootfalls) return dispatch(...args);
       let finish;
       try {
         finish = this.world.watchFootfalls();

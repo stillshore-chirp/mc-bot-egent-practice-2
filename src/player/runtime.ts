@@ -2443,6 +2443,7 @@ export class CompanionRuntime {
             expected,
             confirmDig,
             timberWater,
+            boatCourse,
           ) => {
             if (!current()) return null;
             const till =
@@ -2503,53 +2504,57 @@ export class CompanionRuntime {
             }
             const probe = stock?.op === op ? stock.probe : undefined;
             const checks: FieldActionChecks | undefined =
-              timberWater && op.kind === "move_to"
-                ? { timberWater }
-                : till && aim
-                  ? {
-                      confirmTilling: () =>
-                        current() &&
-                        room.mode === "auto" &&
-                        room.permits(op, observation.dimension) &&
-                        room.matches(aim, expected, observation.dimension),
-                    }
-                  : op.kind === "place" && expected === "air"
+              boatCourse && op.kind === "move_vehicle"
+                ? { boatCourse }
+                : timberWater && op.kind === "move_to"
+                  ? { timberWater }
+                  : till && aim
                     ? {
-                        confirmPlacement: () =>
+                        confirmTilling: () =>
                           current() &&
-                          (!confirmDig || confirmDig()) &&
                           room.mode === "auto" &&
                           room.permits(op, observation.dimension) &&
-                          room.matches(
-                            op.position,
-                            "air",
-                            observation.dimension,
-                          ),
+                          room.matches(aim, expected, observation.dimension),
                       }
-                    : op.kind === "dig" && expected
+                    : op.kind === "place" && expected === "air"
                       ? {
-                          confirmDig: (fresh) =>
-                            (!!job || !digThreat(fresh, this.#ownerUsername)) &&
-                            (!probe ||
-                              (fresh.self.equipment.hand?.name === probe.pick &&
-                                (fresh.self.equipment.hand.durability ?? 0) >=
-                                  probe.minimumDurability)) &&
-                            (!confirmDig ||
-                              (current() &&
-                                room.mode === "auto" &&
-                                room.permits(op, observation.dimension) &&
-                                confirmDig())) &&
+                          confirmPlacement: () =>
+                            current() &&
+                            (!confirmDig || confirmDig()) &&
+                            room.mode === "auto" &&
+                            room.permits(op, observation.dimension) &&
                             room.matches(
                               op.position,
-                              expected,
+                              "air",
                               observation.dimension,
-                            ) &&
-                            (expected !== "wheat" ||
-                              room.matureWheat(op.position)),
+                            ),
                         }
-                      : probe && op.kind === "equip"
-                        ? { minimumDurability: probe.minimumDurability }
-                        : undefined;
+                      : op.kind === "dig" && expected
+                        ? {
+                            confirmDig: (fresh) =>
+                              (!!job ||
+                                !digThreat(fresh, this.#ownerUsername)) &&
+                              (!probe ||
+                                (fresh.self.equipment.hand?.name ===
+                                  probe.pick &&
+                                  (fresh.self.equipment.hand.durability ?? 0) >=
+                                    probe.minimumDurability)) &&
+                              (!confirmDig ||
+                                (current() &&
+                                  room.mode === "auto" &&
+                                  room.permits(op, observation.dimension) &&
+                                  confirmDig())) &&
+                              room.matches(
+                                op.position,
+                                expected,
+                                observation.dimension,
+                              ) &&
+                              (expected !== "wheat" ||
+                                room.matureWheat(op.position)),
+                          }
+                        : probe && op.kind === "equip"
+                          ? { minimumDurability: probe.minimumDurability }
+                          : undefined;
             const result = await this.#executeLocalAction(
               op,
               phase,

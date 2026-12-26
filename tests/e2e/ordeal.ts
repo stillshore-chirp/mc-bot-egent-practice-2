@@ -7964,6 +7964,201 @@ async function workshopTrial(
   }
 }
 
+async function riverTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  try {
+    const report = (...data: (string | number)[]) => {
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log("river", ...data);
+    };
+    let room = makeRoom(client, store);
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -6 66 -24 30 69 24 stone",
+      "fill -6 70 -24 30 81 24 air",
+      "fill 1 67 -24 20 69 24 water",
+      "setblock 0 70 -2 crafting_table",
+      "setblock 23 70 0 dirt",
+      "tp " + bot + " 0.5 70 0.5 -90 10",
+      "give " + bot + " oak_planks 5",
+    ])
+      await r.command(cmd);
+    await delay(550);
+    let mounted = 0;
+    const rides = () => mounted;
+    const execute: Execute = async (
+      op,
+      _phase,
+      _expected,
+      _guard,
+      _timber,
+      boatCourse,
+    ) => {
+      if (op.kind === "dig")
+        await body.execute({
+          kind: "look",
+          target: {
+            x: op.position.x + 0.5,
+            y: op.position.y + 0.5,
+            z: op.position.z + 0.5,
+          },
+        });
+      const result = await body.execute(
+        op,
+        undefined,
+        false,
+        boatCourse ? { boatCourse } : undefined,
+      );
+      const p = await readServerPosition(r, bot);
+      const v = await body.observe();
+      if (
+        op.kind === "mount" ||
+        op.kind === "move_vehicle" ||
+        op.kind === "dismount"
+      ) {
+        await r.command("scoreboard players set #ride fixture 0");
+        await r.command(
+          "execute as " +
+            bot +
+            " on vehicle if entity @s[type=minecraft:oak_boat] run scoreboard players set #ride fixture 1",
+        );
+        const riding = await readScore(r, "#ride", "fixture");
+        if (op.kind === "mount" && riding === 1) mounted++;
+        if (
+          riding !== Number(op.kind !== "dismount") ||
+          riding !== Number(v.self.mountedEntityId !== null)
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        report("ride", riding, Number(v.self.mountedEntityId !== null));
+      }
+      const e = client.survey.boats().nearby[0];
+      report(
+        op.kind,
+        result.status,
+        Math.round(p.x * 100) / 100,
+        p.y,
+        Math.round(p.z * 100) / 100,
+        e?.position.x ?? 0,
+        Number(!!e?.uuid),
+        client.survey.context().stock.oak_boat ?? 0,
+      );
+      return result.status === "successful" ? v : null;
+    };
+    const trip = async (x: number) => {
+      const start = Date.now();
+      await room.supply(
+        {
+          phase: "対岸の作業場所へ",
+          op: { kind: "move_to", position: { x, y: 70, z: 0.5 }, range: 1 },
+        },
+        execute,
+        () => true,
+      );
+      const p = await readServerPosition(r, bot);
+      report("trip", Date.now() - start, p.x, p.y);
+      return p;
+    };
+    report(
+      "water",
+      client.survey.riverCell({ x: 1, y: 70, z: 0 }) ?? "unknown",
+    );
+    // Submit only the work. Travel, obtaining a boat and the next
+    // excavation step must all be chosen by the same persisted job.
+    const plot = { x: 23, y: 70, z: 0 };
+    await room.command(
+      {
+        request: randomUUID(),
+        dimension: "overworld",
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "対岸の整地",
+            goal: "",
+            priority: 50,
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "clear", a: plot, b: plot },
+          },
+        },
+      },
+      {
+        interrupted: () => undefined,
+        stop: async () => false,
+        resume: async () => false,
+        stopped: () => false,
+      },
+    );
+    const started = Date.now();
+    for (let turn = 0; turn < 4; turn++) {
+      const job = room.ready();
+      if (!job) break;
+      await room.run(job, await body.observe(), execute, () => true);
+      if (turn === 0) {
+        const arrived = await readServerPosition(r, bot);
+        report("mission", Date.now() - started, arrived.x, arrived.y);
+        if (arrived.x < 21 || arrived.y !== 70 || rides() !== 1) return false;
+      }
+    }
+    if (
+      client.survey.block(plot) !== "air" ||
+      roomSchema.parse(store.readRoom()).jobs[0]?.status !== "done"
+    )
+      return false;
+    await client.disconnect("river return");
+    await delay(700);
+    await client.connect(AbortSignal.timeout(30000));
+    await delay(700);
+    room = makeRoom(client, store);
+    const back = await trip(-1.5);
+    if (back.x >= 1 || back.y !== 70 || rides() !== 2) return false;
+    for (const cmd of [
+      "kill @e[type=minecraft:oak_boat]",
+      "fill 13 67 -24 20 69 24 stone",
+      "tp " + bot + " 0.5 70 0.5 -90 10",
+    ])
+      await r.command(cmd);
+    await delay(550);
+    if ((await trip(14.5)).x > 1) return false;
+    await r.command("give " + bot + " oak_planks 5");
+    await r.command("fill 13 70 -24 13 73 24 stone");
+    await delay(350);
+    if (
+      (await trip(14.5)).x > 1 ||
+      client.survey.context().stock.oak_planks !== 5
+    )
+      return false;
+    await r.command("fill 13 70 -24 13 73 24 air");
+    await r.command("summon minecraft:oak_boat 2.5 70 0.5");
+    await delay(600);
+    if (
+      (await trip(14.5)).x > 1 ||
+      client.survey.context().stock.oak_planks !== 5
+    )
+      return false;
+    await r.command("kill @e[type=minecraft:oak_boat]");
+    await r.command("fill 1 69 3 12 69 3 oak_planks");
+    await delay(500);
+    if ((await trip(14.5)).x < 13 || rides() !== 2) return false;
+    await r.command("fill 1 69 3 12 69 3 water");
+    await r.command("tp " + bot + " 0.5 70 0.5 -90 10");
+    await delay(550);
+    // Independent baseline. The displacement above is fixture setup,
+    // not a fourth attempt to reach an identical site with the same bag.
+    room = makeRoom(client, store);
+    const last = await trip(14.5);
+    return last.x >= 13 && last.y === 70 && rides() === 3;
+  } finally {
+    store.close();
+  }
+}
 async function distributionTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -8736,6 +8931,7 @@ export async function verifyOrdeal(
         distributionTrial(client, body, r, bot, owner, true, true),
       "single-line": () =>
         distributionTrial(client, body, r, bot, owner, false, true),
+      river: () => riverTrial(client, body, r, bot, owner),
       parallel: () => distributionTrial(client, body, r, bot, owner, true),
       serial: () => distributionTrial(client, body, r, bot, owner, false),
       capacity: () => capacityTrial(client, body, r, bot, owner),

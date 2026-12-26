@@ -626,6 +626,49 @@ export class Survey {
         b.canSeeBlock(block) || !!visibleOreFace(b, block),
     }).map(point);
   }
+  riverCell(p: Point) {
+    const b = this.current(),
+      v = new Vec3(p.x, p.y - 1, p.z);
+    const floor = b.blockAt(v, false);
+    if (!floor) return;
+    const space = [1, 2].every((d) =>
+      isAir(b.blockAt(v.offset(0, d, 0), false)?.name ?? ""),
+    );
+    if (floor.name === "water")
+      return space && Number(floor.getProperties().level) === 0
+        ? "water"
+        : "rough";
+    if (
+      space &&
+      floor.boundingBox === "block" &&
+      !danger.test(floor.name) &&
+      !facility.test(floor.name) &&
+      floor.shapes.some((a) => a[4] === 1)
+    )
+      return "bank";
+    return "blocked";
+  }
+  boats() {
+    const bot = this.current();
+    return {
+      riding: (bot.entity.vehicle as Bot["entity"] | null)?.id,
+      nearby: Object.values(bot.entities).flatMap((e) =>
+        e.isValid &&
+        e.name?.endsWith("_boat") &&
+        e.position.distanceTo(bot.entity.position) < 7
+          ? [
+              {
+                id: e.id,
+                uuid: e.uuid,
+                name: e.name,
+                position: point(e.position),
+                occupied: e.passengers.length > 0,
+              },
+            ]
+          : [],
+      ),
+    };
+  }
   craftingTables() {
     return findBlocksByName(this.current(), {
       matchesName: (name) => name === "crafting_table",
