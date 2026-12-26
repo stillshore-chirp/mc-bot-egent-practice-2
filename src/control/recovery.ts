@@ -1,5 +1,6 @@
 import type { DecisionChecks } from "./decision.js";
-import type { Point } from "../minecraft/survey.js";
+import { cell, galleryFloor } from "./gallery.js";
+import { isAir, key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState } from "./model.js";
 import {
@@ -117,10 +118,14 @@ export function leavingContestedLoss(s: RoomState, v: View, c: Context) {
   );
 }
 
-export function contestedLoss(s: RoomState, v: View, p: Point) {
+export function contestedLoss(
+  s: RoomState,
+  v: View,
+  p: Point,
+  here: Point = v.self.position,
+) {
   if (!nearLoss(s, p, v.dimension)) return false;
   if (threatened(v, p)) return true;
-  const here = v.self.position;
   const now = Date.now();
   return s.losses.some(
     (loss) =>
@@ -129,7 +134,10 @@ export function contestedLoss(s: RoomState, v: View, p: Point) {
       distance(p, loss.site) <= 16 &&
       // A tracked drop below a fought-over ledge does not establish a
       // walkable descent. Reconsider it once within a non-damaging drop.
-      ((loss.contested === true && Math.floor(here.y) - Math.floor(p.y) > 3) ||
+      // A failed descent applies to the pile, even when another planner
+      // wants a different item. Allow recovery once on the lower level.
+      ((loss.failed && distance(p, loss.site) <= 8 && here.y - p.y > 1.5) ||
+        (loss.contested === true && Math.floor(here.y) - Math.floor(p.y) > 3) ||
         ((pursuit.get(loss) ?? 0) > now &&
           distance(here, p) > 2 &&
           distance(p, loss.site) < distance(here, loss.site))),
@@ -155,13 +163,18 @@ export function recoveryView(
     return v;
   const entities = drops.entities.filter((d) => {
     if (!d.droppedItem || d.position.dimension !== c.dimension) return true;
-    if (contestedLoss(s, v, d.position)) {
-      checks.add("回収", "死亡地点の敵・追跡・高低差を考慮して拾得を見送り");
+    if (submergedLoss(s, w, d.position, c.dimension, c.position)) {
+      checks.add("回収", "死亡地点の水没品を見送り");
       return false;
     }
-    if (!submergedLoss(s, w, d.position, c.dimension, c.position)) return true;
-    checks.add("回収", "死亡地点の水没品を見送り");
-    return false;
+    if (contestedLoss(s, v, d.position, c.position)) {
+      checks.add(
+        "回収",
+        "死亡地点の敵・追跡・接近失敗・高低差を考慮して拾得を見送り",
+      );
+      return false;
+    }
+    return true;
   });
   return entities.length === drops.entities.length
     ? v
@@ -209,6 +222,56 @@ function value(
   if (name.endsWith("_log") && !stock[name]) return Math.min(8, count * 2);
   return 0;
 }
+// Use a short run of connected treads, not a projection through the floor.
+// The body still decides the actual route. Reobserve after every leg.
+function descent(
+  w: World,
+  from: Point,
+  target: Point,
+  zones: RoomState["zones"],
+) {
+  const start = cell(from);
+  if (start.y - Math.floor(target.y) < 2 || distance(from, target) > 16) return;
+  const open = (p: Point) => isAir(w.block(p) ?? "") && !offLimits(p, zones);
+  let frontier = [start],
+    best: Point | undefined,
+    remaining = distance(start, target);
+  for (
+    let depth = 1;
+    depth <= 3 && frontier.length && start.y - depth >= Math.floor(target.y);
+    depth++
+  ) {
+    const next = new Map<string, Point>();
+    for (const at of frontier) {
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const tread = { x: at.x + dx, y: at.y - 1, z: at.z + dz };
+        const support = w.block({ ...tread, y: tread.y - 1 });
+        if (
+          !support ||
+          !(galleryFloor(support) || support === "bedrock") ||
+          !open(tread) ||
+          !open({ ...tread, y: at.y }) ||
+          !open({ ...tread, y: at.y + 1 })
+        )
+          continue;
+        next.set(key(tread), tread);
+        const left = distance(tread, target);
+        if (left < remaining) {
+          remaining = left;
+          best = tread;
+        }
+      }
+    }
+    frontier = [...next.values()];
+  }
+  return best;
+}
+
 export interface Recovery extends Step {
   loss: Loss;
 }
@@ -274,11 +337,15 @@ export function recovery(
     )
       continue;
     high = score;
-    best = {
-      loss,
-      phase: "死亡地点から回収・" + item.name,
-      op: { kind: "collect_item", entityId: e.id },
-    };
+    const landing = descent(w, c.position, p, zones);
+    const phase = "死亡地点から回収・" + item.name;
+    best = landing
+      ? { ...move(landing, phase, 0.65), loss }
+      : {
+          loss,
+          phase,
+          op: { kind: "collect_item", entityId: e.id },
+        };
   }
   if (best) return best;
   // Revisit a recent iron haul even when respawn is outside entity

@@ -1083,6 +1083,164 @@ async function sealedTrial(
   }
 }
 
+// Independent fixtures begin after the long return, with the lower drops
+// already tracked. All movement and pickups are performed by the player.
+async function salvageTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const dispatch: Execute = async (op, _p, _expected, guard) => {
+    const result = await body.execute(
+      op,
+      undefined,
+      true,
+      guard ? { confirmDig: guard } : undefined,
+    );
+    return result.status === "successful" ? body.observe() : null;
+  };
+  const count = async (item: string) => {
+    await r.command(
+      "execute store result score #salvage fixture run clear " +
+        bot +
+        " " +
+        item +
+        " 0",
+    );
+    return readScore(r, "#salvage", "fixture");
+  };
+  // Keep unrelated storage and crops from the common fixture outside survey range.
+  for (const blocked of [true, false]) {
+    const store = CompanionStore.open(":memory:");
+    try {
+      const site = { x: 16, y: 202, z: -16 };
+      await r.command("clear " + bot);
+      await r.command("kill @e[type=item,tag=salvage]");
+      await r.command("fill 6 201 -18 18 211 -14 air");
+      await r.command(
+        "fill 6 201 -18 18 207 -14 " + (blocked ? "bedrock" : "stone"),
+      );
+      if (blocked) await r.command("fill 15 202 -16 16 204 -16 air");
+      else
+        for (let i = 1; i <= 6; i++)
+          await r.command(`fill ${10 + i} ${208 - i} -17 17 207 -15 air`);
+      await r.command("tp " + bot + " 10.5 208 -15.5 -90 45");
+      const drop = (coords: string, item: string, n: number) =>
+        r.command(
+          `summon item ${coords} {Tags:["salvage"],Item:{id:"minecraft:${item}",count:${n}},Motion:[0.0d,0.0d,0.0d]}`,
+        );
+      await drop("16.5 202 -15.5", "raw_iron", 9);
+      await drop(
+        blocked ? "15.5 202 -15.5" : "17.5 202 -15.5",
+        "iron_pickaxe",
+        1,
+      );
+      if (blocked) await drop("7.5 208 -15.5", "torch", 3);
+      await delay(700);
+      const start = await body.observe();
+      if (
+        !["raw_iron", "iron_pickaxe"].every((name) =>
+          start.perception.nearbyDroppedItems?.entities.some(
+            (d) => d.droppedItem?.name === name,
+          ),
+        ) ||
+        client.survey.context().stock.raw_iron ||
+        start.self.health !== 20
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      store.writeRoom(
+        roomSchema.parse({
+          losses: [
+            {
+              site,
+              dimension: start.dimension,
+              at: Date.now() - 60000,
+              failed: false,
+              carried: ["raw_iron", "iron_pickaxe"],
+            },
+          ],
+        }),
+      );
+      const room = makeRoom(client, store);
+      const first = room.provision(start, () => false);
+      if (!first?.op || !("loss" in first))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (
+        blocked &&
+        (first.op.kind !== "collect_item" ||
+          first.op.entityId !==
+            start.perception.nearbyDroppedItems?.entities.find(
+              (d) => d.droppedItem?.name === "raw_iron",
+            )?.id)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint(blocked ? "salvage-closed" : "salvage-stairs");
+      await room.supply(first, dispatch, () => true);
+      await delay(700);
+      const current = await body.observe();
+      if (blocked) {
+        if (
+          !roomSchema.parse(store.readRoom()).losses[0]?.failed ||
+          client.survey.context().stock.raw_iron ||
+          Math.floor(current.self.position.y) !== 208
+        )
+          return false;
+        checkpoint("salvage-failed-once");
+        const other = current.perception.nearbyDroppedItems?.entities.find(
+          (d) => d.droppedItem?.name === "iron_pickaxe",
+        );
+        const torch = current.perception.nearbyDroppedItems?.entities.find(
+          (d) => d.droppedItem?.name === "torch",
+        );
+        const next = room.provision(current, () => false);
+        if (!other || !torch) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        // A missing pick normally outranks torches. Keep both visible.
+        if (next?.op?.kind === "collect_item" && next.op.entityId === other.id)
+          checkpoint("salvage-repeat");
+        if (
+          next?.op?.kind !== "collect_item" ||
+          next.op.entityId !== torch.id ||
+          !room.contestedPickup(current, other.position)
+        )
+          return false;
+        checkpoint("salvage-replanned");
+        await room.supply(next, dispatch, () => true);
+        await delay(700);
+        if (
+          (await count("torch")) !== 3 ||
+          (await count("raw_iron")) !== 0 ||
+          client.survey.context().stock.torch !== 3
+        )
+          return false;
+        checkpoint("salvage-upper-torches");
+      } else {
+        if (first.op.kind !== "move_to" || current.self.position.y >= 208)
+          return false;
+        checkpoint("salvage-descended");
+        for (let i = 0; i < 4 && !client.survey.context().stock.raw_iron; i++) {
+          const next = room.provision(await body.observe(), () => false);
+          if (!next?.op || !("loss" in next)) return false;
+          await room.supply(next, dispatch, () => true);
+          await delay(700);
+        }
+        const end = client.survey.context();
+        if (
+          end.stock.raw_iron !== 9 ||
+          end.health !== 20 ||
+          Math.floor(end.position.y) !== 202 ||
+          (await count("raw_iron")) !== 9
+        )
+          return false;
+        checkpoint("salvage-lower-iron");
+      }
+    } finally {
+      store.close();
+    }
+  }
+  return true;
+}
+
 async function burialTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -5791,6 +5949,7 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       chase: () => chaseTrial(client, body, r, bot, owner, create),

@@ -7438,6 +7438,71 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
   });
 });
 
+it("descends toward a loss and shares a failed ledge across pickup sources", async () => {
+  const { world, store, agent, blocks } = setup();
+  const site = { x: 5, y: 64, z: 0 };
+  const state = roomSchema.parse(store.readRoom());
+  state.losses = [
+    {
+      site,
+      dimension: "overworld",
+      at: Date.now() - 60000,
+      failed: false,
+      carried: ["raw_iron", "iron_helmet"],
+    },
+  ];
+  store.writeRoom(state);
+  const drop = (id: number, name: string, position: Point) => ({
+    id,
+    position: { ...position, dimension: "overworld" },
+    distance: Math.hypot(position.x, position.y - origin.y),
+    droppedItem: { name, count: 1 },
+  });
+  const helmet = drop(1, "iron_helmet", site);
+  const food = drop(2, "bread", { ...site, x: 4 });
+  const observe = (...entities: (typeof food)[]) =>
+    ({
+      ...view,
+      self: { ...view.self, position: origin, health: 20 },
+      perception: {
+        ...view.perception,
+        nearbyHostiles: { entities: [] },
+        nearbyDroppedItems: { entities },
+      },
+    }) as unknown as PlayerBodyObservation;
+  const open = () => new ControlRoom(store, world, agent);
+  const room = open();
+  for (let x = 1; x <= 3; x++) blocks.set(key({ x, y: 69 - x, z: 0 }), "stone");
+  const first = room.provision(observe(helmet, food), () => false);
+  expect(first?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 3.5, y: 67, z: 0.5 },
+  });
+  if (!first) throw Error();
+  await room.supply(
+    first,
+    async () => null,
+    () => true,
+  );
+  const again = open();
+  expect(again.contestedPickup(observe(food), food.position)).toBe(true);
+  expect(again.provision(observe(food), () => false)?.op?.kind).not.toBe(
+    "collect_item",
+  );
+  const bank = drop(3, "bread", { ...origin, x: 2 });
+  expect(again.contestedPickup(observe(bank), bank.position)).toBe(false);
+  expect(open().provision(observe(food, bank), () => false)?.op).toEqual({
+    kind: "collect_item",
+    entityId: 3,
+  });
+  expect(again.contestedPickup(observe(food), { ...site, x: 15 })).toBe(false);
+  const expired = roomSchema.parse(store.readRoom());
+  if (!expired.losses[0]) throw Error();
+  expired.losses[0].at -= 300000;
+  store.writeRoom(expired);
+  expect(open().contestedPickup(observe(food), food.position)).toBe(false);
+});
+
 it("does not re-enter a flooded pit via a second supply or an iron search", async () => {
   const { world, store, agent, blocks } = setup();
   const state = roomSchema.parse(store.readRoom());
