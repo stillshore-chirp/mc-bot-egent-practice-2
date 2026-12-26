@@ -4790,6 +4790,106 @@ async function galleryTrial(
   }
 }
 
+async function repairOrderTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const home = { x: 10, y: 208, z: -16 };
+  const repairs = [9, 11].map((x) => ({
+    position: { ...home, x },
+    dimension,
+    item: "dirt",
+    evidence: "yard",
+    at: Date.now(),
+  }));
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill 4 207 -21 16 207 -11 dirt",
+      "fill 9 208 -17 11 208 -15 dirt",
+      "fill 9 208 -16 11 208 -16 air",
+      "setblock 10 210 -16 cobblestone_wall",
+      "tp " + bot + " 10.5 208 -15.5 -90 0",
+      "clear " + bot,
+      "give " + bot + " dirt 2",
+    ])
+      await r.command(cmd);
+    await delay(800);
+    const room = makeRoom(client, store);
+    const expectBlock = async (x: number, y: number, name: string) => {
+      await r.command(
+        `execute store success score #block fixture run execute if block ${x} ${y} -16 ${name}`,
+      );
+      if ((await readScore(r, "#block", "fixture")) !== 1)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    };
+    let first = 0;
+    for (const [i, kind] of ["place", "move_to", "place"].entries()) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      const op = step?.op;
+      checkpoint(
+        `patch-${i}-${op?.kind ?? "none"}-${op && "position" in op ? Math.floor(op.position.x) : 0}`,
+      );
+      if (i === 0 && op?.kind === "place") first = op.position.x;
+      const last = 20 - first;
+      if (
+        ![9, 11].includes(first) ||
+        !step ||
+        !("repair" in step) ||
+        op?.kind !== kind ||
+        (op.kind === "place" && op.position.x !== (i === 0 ? first : last))
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await executeRepairStep(room, body, dimension, step, "patch-" + kind);
+      await delay(500);
+      const pos = await readServerPosition(r, bot);
+      const queued = roomSchema.parse(store.readRoom()).repairs;
+      checkpoint(
+        `patch-after-${Math.floor(pos.x)}-${Math.floor(pos.y)}-${Math.floor(pos.z)}-queue-${queued.length}`,
+      );
+      const outside = Math.floor(pos.z) !== home.z || pos.x < 9 || pos.x >= 12;
+      if (
+        (i === 0 ? outside || Math.floor(pos.x) !== 10 : !outside) ||
+        (i === 2
+          ? queued.length !== 0
+          : queued.length !== 1 || queued[0]?.position.x !== last)
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await expectBlock(first, 208, "dirt");
+      await expectBlock(last, 208, i === 2 ? "dirt" : "air");
+      await expectBlock(10, 210, "cobblestone_wall");
+    }
+    // After construction, verify movement on the remaining outside path.
+    const from = await readServerPosition(r, bot);
+    const moved = await body.execute({
+      kind: "move_to",
+      position: { x: from.x, y: 208, z: from.z < -15.5 ? -20.5 : -10.5 },
+      range: 0.6,
+    });
+    const end = await readServerPosition(r, bot);
+    if (
+      moved.status !== "successful" ||
+      Math.abs(end.z - from.z) < 2 ||
+      (await readInventoryCount(r, bot, "dirt", "#dirt", "fixture")) !== 0
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("patch-exit-preserved");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 4 207 -21 16 211 -11 air");
+  }
+}
+
 async function wadingStoreTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -8127,6 +8227,7 @@ export async function verifyOrdeal(
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
+      "repair-order": () => repairOrderTrial(client, body, r, bot),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
       "bed-exit": () => bedExitTrial(client, body, r, bot),
