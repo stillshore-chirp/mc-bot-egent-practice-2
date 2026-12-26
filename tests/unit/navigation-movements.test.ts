@@ -677,6 +677,77 @@ describe("indoor door upkeep", () => {
     return { bot, raw, entities, pair, put, roof, next };
   }
   it.each([
+    "across",
+    "away",
+    "protected",
+    "abort",
+    "manual",
+    "upper",
+    "open",
+    "iron",
+    "powered",
+    "changed",
+    "late",
+    "here",
+  ])(
+    "checks the door in the starting cell before pathfinding: %s",
+    async (scenario) => {
+      const { bot, raw, pair, put } = room();
+      const events = new EventEmitter();
+      Object.assign(bot, {
+        on: events.on.bind(events),
+        removeListener: events.removeListener.bind(events),
+      });
+      raw.entity.position = p.offset(0.5, 0, 0.51);
+      pair(
+        scenario === "iron" ? "iron_door" : "oak_door",
+        scenario === "open",
+        scenario === "powered",
+      );
+      if (scenario === "upper") put(p.offset(0, 1, 0), "air");
+      const stop = new AbortController();
+      if (scenario === "abort") stop.abort();
+      const record: string[] = [];
+      Object.assign(raw.pathfinder, {
+        goto: async () => {
+          record.push("walk");
+        },
+      });
+      const route = new IndoorDoors().travel(
+        bot,
+        new pathfinder.goals.GoalNear(
+          0,
+          64,
+          scenario === "away" ? -5 : 1,
+          scenario === "here" ? 5 : 0.5,
+        ),
+        stop.signal,
+        scenario === "manual"
+          ? undefined
+          : (pos) => scenario !== "protected" || pos.y !== 65,
+        async (block, valid) => {
+          if (scenario === "changed") pair();
+          if (!valid()) throw Error("changed");
+          expect(block.position).toEqual(p);
+          record.push("open");
+          if (scenario === "late") setTimeout(() => pair(), 350);
+          else pair();
+        },
+      );
+      if (["abort", "changed"].includes(scenario)) {
+        await expect(route).rejects.toThrow();
+        expect(record).toEqual([]);
+      } else {
+        await route;
+        expect(record).toEqual(
+          scenario === "across" || scenario === "late"
+            ? ["open", "walk"]
+            : ["walk"],
+        );
+      }
+    },
+  );
+  it.each([
     "clear",
     "occupied",
     "protected",

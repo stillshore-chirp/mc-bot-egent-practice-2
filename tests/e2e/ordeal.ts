@@ -51,6 +51,7 @@ import {
   expectRconSuccess,
   readInventoryCount,
   readScore,
+  readServerPosition,
   SmokeError,
 } from "./server-checks.js";
 
@@ -3692,6 +3693,69 @@ async function galleryTrial(
   }
 }
 
+async function doorwayTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    const room = makeRoom(client, store);
+    for (const cmd of [
+      "clear " + bot,
+      "fill -7 207 -22 7 207 -18 stone_bricks",
+      "fill 0 208 -22 0 210 -18 stone_bricks",
+      "setblock 0 208 -20 oak_door[half=lower,facing=east,hinge=right,open=false,powered=false] strict",
+      "setblock 0 209 -20 oak_door[half=upper,facing=east,hinge=right,open=false,powered=false] strict",
+      "tp " + bot + " 0.4875 208 -19.5967 90 0",
+    ])
+      await r.command(cmd);
+    await delay(500);
+    const initial = await readServerPosition(r, bot);
+    const dimension = client.survey.context().dimension;
+    if (
+      Math.abs(initial.x - 0.4875) > 0.02 ||
+      initial.y !== 208 ||
+      client.survey.block({ x: 0, y: 208, z: -20 }) !== "oak_door" ||
+      !room.navigation(dimension)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("doorway-start");
+    const walk = async (x: number) => {
+      const result = await body.execute(
+        { kind: "move_to", position: { x, y: 208, z: -19.5 }, range: 0.6 },
+        undefined,
+        false,
+        {
+          securePassage: (position) =>
+            room.permits(
+              { kind: "use", target: { kind: "block", position } },
+              dimension,
+            ),
+          terrain: () => room.navigation(dimension),
+        },
+      );
+      const here = await readServerPosition(r, bot);
+      checkpoint("doorway-" + result.status);
+      if (
+        result.status !== "successful" ||
+        Math.abs(here.x - x) > 0.7 ||
+        here.y !== 208
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    };
+    await walk(-3.5);
+    await walk(-5.5);
+    await walk(3.5);
+    checkpoint("doorway-return");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -7 207 -22 7 210 -18 air");
+  }
+}
+
 async function workbenchTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -6477,6 +6541,7 @@ export async function verifyOrdeal(
       ration: () => diamondSupplyTrial(client, body, r, bot, "ration"),
       "ration-walk": () =>
         diamondSupplyTrial(client, body, r, bot, "ration-walk"),
+      doorway: () => doorwayTrial(client, body, r, bot),
       bench: () => workbenchTrial(client, body, r, bot),
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
