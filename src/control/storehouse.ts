@@ -18,11 +18,19 @@ const sides = [
 export function canStore(s: RoomState, w: World, c: Context, p: Point) {
   return !!storageFront(s, w, c, p);
 }
-export function storageFront(s: RoomState, w: World, c: Context, p: Point) {
-  const home = s.landmarks?.home ?? s.landmarks?.bed;
+export function storageFront(
+  s: RoomState,
+  w: World,
+  c: Context,
+  p: Point,
+  workshop?: Point,
+) {
+  const home = workshop ?? s.landmarks?.home ?? s.landmarks?.bed;
+  const empty = (name: string | null) =>
+    name === "air" || (!!workshop && name === "cave_air");
   const free = (q: Point) =>
-    w.block(q) === "air" &&
-    w.block(offset(q)) === "air" &&
+    empty(w.block(q)) &&
+    empty(w.block(offset(q))) &&
     solid.test(w.block(offset(q, 0, -1)) ?? "") &&
     ![q, offset(q), offset(q, 0, -1)].some((t) =>
       reservedSite(s, c.dimension, t),
@@ -50,7 +58,8 @@ export function storageFront(s: RoomState, w: World, c: Context, p: Point) {
       const name = w.block(q);
       if (
         !name ||
-        fixture.test(name) ||
+        (fixture.test(name) &&
+          !(workshop && /^(blast_)?furnace$/u.test(name))) ||
         fixture.test(w.block(offset(q)) ?? "") ||
         /^(?:farmland|dirt_path|water|lava)$/u.test(
           w.block(offset(q, 0, -1)) ?? "",
@@ -62,6 +71,17 @@ export function storageFront(s: RoomState, w: World, c: Context, p: Point) {
     const back = offset(p, -x, 0, -z);
     const front = offset(p, x, 0, z);
     return (
+      // Furnaces may line the same wall, never cover an adjacent work face.
+      (!workshop ||
+        sides.every(([dx, dz]) => {
+          const near = offset(p, dx, 0, dz);
+          return (
+            !/^(blast_)?furnace$/u.test(w.block(near) ?? "") ||
+            (dx * x + dz * z === 0 &&
+              solid.test(w.block(offset(near, -x, 0, -z)) ?? "") &&
+              free(offset(near, x, 0, z)))
+          );
+        })) &&
       solid.test(w.block(back) ?? "") &&
       solid.test(w.block(offset(back)) ?? "") &&
       free(front) &&

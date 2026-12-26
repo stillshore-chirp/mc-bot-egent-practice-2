@@ -1,3 +1,4 @@
+import { FurnaceBank } from "./furnace-bank.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
 import { miningOrder } from "./materials.js";
@@ -192,6 +193,7 @@ type Action = (
   | LightWork
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
+  workshop?: Point;
   sortingAt?: string;
   refillStep?: "out" | "back" | "join";
   relayGuard?: () => boolean;
@@ -306,6 +308,7 @@ export interface ApproachCounts {
 // Rebuild the next prerequisite from fresh inventory on every wake. Nothing
 // is dequeued or marked complete on the strength of an attempted input.
 export class Provisioner {
+  private readonly bank = new FurnaceBank();
   readonly roads = new Roadwork();
   private readonly observed = new WeakMap<Action, ApproachCounts>();
   private history: ReturnType<Provisioner["record"]>[] = [];
@@ -3574,6 +3577,42 @@ export class Provisioner {
       ...Object.keys(free).filter((n) => n.endsWith("_planks")),
     ].find((n) => free[n]);
 
+    const capacity = (input: NonNullable<Heat["input"]>, quantity: number) => {
+      const anchor = front?.work ?? surfaceBase(s);
+      return this.bank.plan(
+        s,
+        w,
+        c,
+        anchor,
+        free,
+        input,
+        quantity,
+        checks,
+        eligible,
+        () => {
+          // Optional expansion never starts a separate mining or timber trip.
+          const stored =
+            take(["furnace"], 1) ??
+            take(["cobblestone"], 8 - (free.cobblestone ?? 0));
+          if (stored && anchor && range(anchor, stored.storage.position) <= 6)
+            return stored;
+          const recipe = w.recipe("furnace", free);
+          const table = w
+            .craftingTables?.()
+            .find((p) => anchor && range(anchor, p) <= 6 && !restricted(p));
+          if (recipe && !recipe.missing && table) {
+            if (range(c.position, offset(table, 0.5, 0, 0.5)) > 3.1)
+              return move(table, "増設用の作業台に近づく", 1.5);
+            return {
+              phase: "増設用のかまどを製作",
+              op: { kind: "craft", item: "furnace", count: 1 },
+            };
+          }
+          return;
+        },
+        now,
+      );
+    };
     const fieldTrip =
       liveStation &&
       (underground || !!atWork || workshopBatch) &&
@@ -3613,12 +3652,13 @@ export class Provisioner {
           plank ? Math.floor((free[kind] ?? 0) * 1.5) : 8,
           8,
         );
-        return heat(c, furnace, {
+        const input = {
           ore,
           count,
           fuel: kind,
           units: plank ? Math.ceil(count / 1.5) : 1,
-        });
+        };
+        return capacity(input, free[ore] ?? 0) ?? heat(c, furnace, input);
       };
       const action =
         atWork && fuel
@@ -4306,7 +4346,11 @@ export class Provisioner {
         }
         const need = units(fuel) - (free[fuel] ?? 0);
         if (need > 0) return take([fuel], need);
-        return heat(c, furnace, { ore, count, fuel, units: units(fuel) });
+        const input = { ore, count, fuel, units: units(fuel) };
+        return (
+          capacity(input, Math.min(n, free[ore] ?? 0)) ??
+          heat(c, furnace, input)
+        );
       }
       const designated = sources.find(
         (p) =>
@@ -5439,6 +5483,13 @@ export class Provisioner {
               ["furnace", "blast_furnace"].includes(w.block(p) ?? "") &&
               eligible(heat(c, p)),
           );
+          if ((free[raw] ?? 0) >= n && missing <= 0) {
+            const next = capacity(
+              { ore: raw, count: n, fuel, units },
+              Math.min(wantIron, smeltable),
+            );
+            if (next) return iron(next, "製錬", "加工能力を確保");
+          }
           if (furnace && (free[raw] ?? 0) >= n && missing <= 0)
             return iron(
               heat(c, furnace, { ore: raw, count: n, fuel, units }),
@@ -5800,6 +5851,15 @@ export class Provisioner {
       )
         return;
     }
+    if (
+      a.workshop &&
+      op.kind === "place" &&
+      (!availableStock(s, before, w).furnace ||
+        !storageFront(s, w, before, op.position, a.workshop) ||
+        !keepsExit(w, before.position, op.position) ||
+        range(before.position, offset(op.position, 0.5, 0, 0.5)) < 0.81)
+    )
+      return;
     if (a.extension && op.kind === "place") {
       const free = { ...before.stock };
       for (const j of allocate(s, before, w))
@@ -6043,6 +6103,7 @@ export class Provisioner {
         w.block(op.position) === a.expectedBlock;
       if (!confirmDig()) return;
     }
+    if ("furnace" in a && !a.inspect) this.bank.forget(before, a.furnace);
     let ok =
       this.repeats < 3 &&
       ("furnace" in a
@@ -6414,6 +6475,8 @@ export class Provisioner {
         if (!ok || op.kind === "dig") this.timberTrip.returning = true;
       }
     }
+    if (a.workshop && op.kind === "place")
+      ok = ok && w.block(op.position) === "furnace";
     if (a.extension && op.kind === "place") {
       const present = w.block(op.position) === "chest";
       stores.placed(s, before, a.extension, op.position, ok && present);
