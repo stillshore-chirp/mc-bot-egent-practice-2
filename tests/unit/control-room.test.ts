@@ -3924,6 +3924,36 @@ it.each(["arrival", "short", "elsewhere", "interrupted"] as const)(
     }
   },
 );
+it("preserves a patrol through repeated defensive interruptions without hiding a real stall", async () => {
+  const { room, add, state } = setup();
+  await add({ kind: "patrol", route: [{ ...origin, x: 12 }, target] });
+  const j = room.ready();
+  if (!j) throw Error();
+  for (let i = 0; i < 6; i++) {
+    let current = true;
+    await room.run(
+      j,
+      view,
+      async () => {
+        current = false;
+        return null;
+      },
+      () => current,
+    );
+  }
+  expect(state().jobs[0]).toMatchObject({
+    cursor: 0,
+    tries: 0,
+    status: "working",
+  });
+  // A move that completes without making any progress still counts.
+  const stationary = vi.fn(async () => view);
+  for (let i = 0; i < 4; i++) await room.run(j, view, stationary, () => true);
+  expect(state().jobs[0]?.status).toBe("working");
+  await room.run(j, view, stationary, () => true);
+  expect(stationary).toHaveBeenCalledTimes(4);
+  expect(state().jobs[0]).toMatchObject({ cursor: 0, status: "waiting" });
+});
 it("pauses at the exact unvisited patrol point when a fence cuts off the route", async () => {
   const { room, add, state, blocks } = setup();
   for (let x = 0; x <= 46; x++)
