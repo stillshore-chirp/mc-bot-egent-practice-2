@@ -7964,6 +7964,159 @@ async function workshopTrial(
   }
 }
 
+async function distributionTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  parallel: boolean,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 0, y: 70, z: 0 };
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  let room = makeRoom(client, store);
+  const state = () => roomSchema.parse(store.readRoom());
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -9 69 -9 9 69 9 stone",
+      "fill -9 70 -9 9 83 9 air",
+      "setblock 0 70 2 crafting_table",
+      "setblock -2 70 -2 furnace",
+      "item replace block -2 70 -2 container.0 with sand 3",
+      "setblock 2 70 -2 smoker",
+      "setblock 0 70 -2 blast_furnace",
+      ...(parallel
+        ? ["setblock -1 70 -2 blast_furnace", "setblock 1 70 -2 blast_furnace"]
+        : []),
+      "kill @e[type=item,x=-12,y=66,z=-12,dx=24,dy=16,dz=24]",
+      "tp " + bot + " 0.5 70 0.5",
+      ...[
+        "bread 8",
+        "torch 32",
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "iron_ingot",
+        "raw_iron 24",
+        "coal 3",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const started = Date.now();
+    let resumed = false,
+      overlap = false,
+      finished = 0;
+    const log = (event: string, ...values: number[]) => {
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log("kiln-bank", event, Date.now() - started, ...values);
+    };
+    const read = async (condition: string) => {
+      await r.command("scoreboard players set #line fixture 0");
+      await r.command(
+        "execute " + condition + " run scoreboard players set #line fixture 1",
+      );
+      return (await readScore(r, "#line", "fixture")) === 1;
+    };
+    for (let i = 0; i < 36; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      if (!step?.op) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      log(step.op.kind, i);
+      if (step.op.kind === "craft" && !finished)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await executeRepairStep(room, body, "overworld", step, "line");
+      const { firing, smelting } = state();
+      const active = smelting ? [smelting, ...(firing?.others ?? [])] : [];
+      const held = client.survey.context().stock;
+      if (finished) {
+        if (step.op.kind === "craft") {
+          if (
+            !/^iron_(helmet|chestplate|leggings|boots)$/u.test(step.op.item) ||
+            (await inventory(step.op.item)) !== 1
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          log("next", finished);
+          return true;
+        }
+        continue;
+      }
+      if (!resumed && smelting) {
+        log("first", smelting.count);
+        await client.disconnect("furnace restart");
+        await delay(700);
+        await client.connect(AbortSignal.timeout(30000));
+        await delay(700);
+        room = makeRoom(client, store);
+        resumed = true;
+        if (!parallel)
+          await delay(Math.max(0, smelting.check - Date.now()) + 400);
+        continue;
+      }
+      if (!resumed) continue;
+      log(
+        "stocks",
+        active.length,
+        firing?.outstanding ?? 0,
+        held.raw_iron ?? 0,
+        held.iron_ingot ?? 0,
+      );
+      if (!smelting && !firing) {
+        finished = Date.now() - started;
+        if (
+          overlap !== parallel ||
+          (await inventory("raw_iron")) !== 1 ||
+          (await inventory("coal")) !== 0 ||
+          (await inventory("iron_ingot")) !== 24 ||
+          !(await read(
+            "if items block -2 70 -2 container.0 minecraft:sand unless data block 2 70 -2 Items[0] " +
+              (parallel ? [-1, 0, 1] : [0])
+                .map(
+                  (x) => "unless data block " + String(x) + " 70 -2 Items[0]",
+                )
+                .join(" "),
+          ))
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        log("finish", finished);
+        continue;
+      }
+      if (parallel && active.length === 3 && !overlap) {
+        overlap = await read(
+          [-1, 0, 1]
+            .map(
+              (x) =>
+                "if block " +
+                String(x) +
+                " 70 -2 blast_furnace[lit=true] if items block " +
+                String(x) +
+                " 70 -2 container.0 minecraft:raw_iron",
+            )
+            .join(" "),
+        );
+        log("concurrent", Number(overlap), ...active.map((b) => b.count));
+        if (!overlap) throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      if (smelting && (!parallel || !firing?.outstanding))
+        await delay(Math.max(0, smelting.check - Date.now()) + 400);
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 async function capacityTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -8557,6 +8710,8 @@ export async function verifyOrdeal(
       detour: () => ironDetourTrial(client, body, r, bot),
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
+      parallel: () => distributionTrial(client, body, r, bot, owner, true),
+      serial: () => distributionTrial(client, body, r, bot, owner, false),
       capacity: () => capacityTrial(client, body, r, bot, owner),
       gear: () => gearTrial(client, body, r, bot, owner, create),
       "gear-pair": () => gearTrial(client, body, r, bot, owner, create, true),
