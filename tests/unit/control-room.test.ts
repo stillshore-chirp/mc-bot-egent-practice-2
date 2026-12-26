@@ -8613,13 +8613,13 @@ it("reserves working slots for a supplied mining order even after eating", async
     },
   ];
   store.writeRoom(s);
-  const plan = (size: number) => {
+  const plan = (size: number, diamond = false, durability = 120) => {
     const v = {
       ...view,
       self: {
         ...view.self,
         position: origin,
-        equipment: { hand: { name: "iron_pickaxe", durability: 120 } },
+        equipment: { hand: { name: "iron_pickaxe", durability } },
         inventory: Array.from({ length: size }, (_, i) => ({
           slot: i + 9,
           name:
@@ -8631,8 +8631,11 @@ it("reserves working slots for a supplied mining order even after eating", async
                   ? "bread"
                   : i === 7
                     ? "stick"
-                    : "saddle",
+                    : i === 8 && diamond
+                      ? "diamond"
+                      : "saddle",
           count: i === 6 ? 8 : 1,
+          ...(i === 5 ? { durability } : {}),
         })),
       },
       perception: {
@@ -8647,6 +8650,18 @@ it("reserves working slots for a supplied mining order even after eating", async
   expect(plan(34)?.miningJob).toBe(question.job);
   expect(plan(36)?.deposit).toEqual({ item: "netherite_boots", count: 4 });
   expect(plan(35)?.deposit).toEqual({ item: "netherite_boots", count: 3 });
+  // Away from storage, the last slot and the rest of a diamond stack
+  // remain useful. Filling the same slot with a saddle must stop the cut.
+  blocks.delete(key(chest));
+  Object.assign(world, { baseChests: () => [] });
+  expect(plan(35)?.op).toEqual({ kind: "dig", position: ore });
+  expect(plan(36)?.miningJob).toBeUndefined();
+  stock.diamond = 1;
+  expect(plan(36, true)?.op).toEqual({ kind: "dig", position: ore });
+  expect(plan(36, true, 0)?.miningJob).toBeUndefined();
+  delete stock.diamond;
+  blocks.set(key(chest), "chest");
+  Object.assign(world, { baseChests: () => [chest] });
   await add(
     { kind: "supply", item: "netherite_boots", count: 2 },
     { when: "after", id: question.job },

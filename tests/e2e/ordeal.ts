@@ -3704,11 +3704,13 @@ async function diamondSupplyTrial(
     | "waypoint"
     | "shallow"
     | "entrance"
+    | "last-slot"
     | "packed-mine" = "straight",
 ) {
   const junction = layout === "junction";
   const waypoint = layout === "waypoint";
   const packed = layout === "packed-mine";
+  const last = layout === "last-slot";
   const entrance = layout === "entrance";
   const shallow = layout === "shallow";
   const refill = layout === "refill" || waypoint || shallow || entrance;
@@ -3726,6 +3728,13 @@ async function diamondSupplyTrial(
       "setblock 4 78 -26 crafting_table",
       "give " + bot + " iron_ingot 3",
       "give " + bot + " stick 3",
+      ...(last
+        ? [
+            "give " + bot + " cooked_beef 4",
+            "give " + bot + " cobblestone 16",
+            "give " + bot + " saddle 31",
+          ]
+        : []),
       ...(packed
         ? [
             "setblock 4 78 -28 chest",
@@ -3776,15 +3785,15 @@ async function diamondSupplyTrial(
       )
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    if (packed) {
+    if (packed || last) {
       if (
         (await body.observe()).self.inventory.filter(
           (i) => i.slot >= 9 && i.slot < 45,
-        ).length !== 36 ||
+        ).length !== (last ? 35 : 36) ||
         world.context().food !== 20
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
-      checkpoint("packed-mine-full");
+      checkpoint(last ? "last-slot-start" : "packed-mine-full");
     }
     let room = makeRoom(client, store);
     await room.command(
@@ -3894,6 +3903,7 @@ async function diamondSupplyTrial(
       return result.status === "successful" ? body.observe() : null;
     };
     let collected = false;
+    let fullWithOre = false;
     const stop = Date.now() + 45000;
     while (Date.now() < stop) {
       room.sample();
@@ -3991,10 +4001,16 @@ async function diamondSupplyTrial(
         continue;
       }
       if (stock().diamond === 2) collected = true;
+      if (
+        last &&
+        stock().diamond &&
+        v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length === 36
+      )
+        fullWithOre = true;
       if (ready) await room.run(ready, v, dispatch, () => true);
       else {
         const task = room.provision(v, () => false);
-        if (task && (packed || task.miningJob === job.id))
+        if (task && (packed || last || task.miningJob === job.id))
           await room.supply(task, dispatch, () => true);
       }
       if (
@@ -4023,6 +4039,17 @@ async function diamondSupplyTrial(
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       checkpoint("packed-mine-preserved");
+    }
+    if (last) {
+      if (
+        !fullWithOre ||
+        stock().saddle !== 31 ||
+        (stock().cobblestone ?? 0) <= 16
+      ) {
+        checkpoint("last-slot-missing");
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      checkpoint("last-slot-received");
     }
     checkpoint("diamond-readback");
     await r.command("scoreboard players set #diamond fixture 0");
@@ -6147,6 +6174,7 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       packed: () => packedTrial(client, body, r, bot, owner, create),
