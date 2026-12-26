@@ -1881,8 +1881,8 @@ export class Provisioner {
     const used = carriedSlots.length;
     const miningJob = miningOrder(s, w, c, now);
     const batch = s.smelting;
-    // Mining needs two free slots to start. Leave room for both rock and
-    // ore as well, so the first pickup does not trigger a second trip.
+    // Use local storage when available. Leave room for both rock and
+    // ore so the first pickup does not trigger a second trip.
     if (miningJob && used >= 35 && !s.replant) {
       const space = prepareSlots(used - 32);
       if (space) return choose(space, "採掘の準備", "受け取り枠の確保");
@@ -1981,7 +1981,17 @@ export class Provisioner {
       !v.self.inLava &&
       !v.self.onFire &&
       !v.self.suffocating &&
-      used < 35
+      // Away from a chest one slot can start a stack. A full pack can
+      // still accept the target ore with a suitable tool already on hand.
+      // Tool preparation can require an additional slot.
+      (used < 36 ||
+        (canReceive(carriedSlots, "diamond") &&
+          carriedSlots.some(
+            (i) =>
+              free[i.name] &&
+              (harvestPicks[i.name] ?? 0) >= 3 &&
+              i.durability !== 0,
+          )))
     ) {
       stores.refresh(s, w, c, restricted);
       const step = this.diamondSearch.next(
