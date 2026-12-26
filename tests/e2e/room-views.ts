@@ -216,7 +216,9 @@ export async function verifyRoomViews(
       if (mode === "high") {
         await canvas.click();
         assert.ok(await page.inputValue("#a"));
+        await page.click("#manualPoint summary");
         await page.fill("#a", "");
+        await page.click("#manualPoint summary");
       }
       await panel.locator(".center3").click();
       await panel

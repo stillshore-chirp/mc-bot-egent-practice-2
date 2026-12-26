@@ -133,6 +133,8 @@ PRODUCT_PATTERNS = (
     "docs/observation-examples/mission-before.png",
     "docs/observation-examples/answer-before.png",
     "docs/observation-examples/answer-after.png",
+    "docs/observation-examples/orders-before.png",
+    "docs/observation-examples/orders-after.png",
     "docs/observation-examples/chat-before.png",
     "docs/observation-examples/chat-after.png",
     "docs/observation-examples/chat-grouped.png",

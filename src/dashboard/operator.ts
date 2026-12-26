@@ -349,6 +349,177 @@ function syncDestination() {
     "個 ・ " +
     [val("a"), val("b")].filter(Boolean).join(" → ");
 }
+let placeName = "",
+  mapOrder = false;
+const stops = [];
+function orderMode(kind = val("action")) {
+  if (["dig", "clear", "timber"].includes(kind)) return "area";
+  if (kind === "patrol") return "route";
+  if (["move", "look", "explore", "farm"].includes(kind)) return "point";
+  return "";
+}
+function nearbyPlace(p) {
+  if (!live) return fmt(p);
+  const x = p.x - Math.floor(live.position.x),
+    z = p.z - Math.floor(live.position.z),
+    y = p.y - Math.floor(live.position.y);
+  const direction = ["東", "南東", "南", "南西", "西", "北西", "北", "北東"][
+    (Math.round((Math.atan2(z, x) * 4) / Math.PI) + 8) % 8
+  ];
+  return (
+    (x || z
+      ? direction + "へ" + Math.round(Math.hypot(x, z)) + "ブロック"
+      : "足元") + (y ? "・" + Math.abs(y) + "段" + (y > 0 ? "上" : "下") : "")
+  );
+}
+function placeChoices() {
+  const mode = orderMode();
+  const choices = new Map();
+  if (!live || !mode || val("action") === "farm") return choices;
+  if (mode !== "area") {
+    const p = live.position;
+    choices.set("here", {
+      name: "Botの現在地",
+      a: { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },
+    });
+    for (const [id, name] of Object.entries({
+      home: "本拠点",
+      bed: "ベッド",
+      spawn: "初期スポーン",
+      respawn: "前回の復帰位置",
+    })) {
+      const a = live.landmarks?.[id];
+      if (a) choices.set(id, { name, a });
+    }
+  }
+  for (const z of state.zones) {
+    if (z.dimension !== live.dimension) continue;
+    const type =
+      mode === "area"
+        ? z.kind === "source"
+          ? "採取範囲"
+          : null
+        : { supply: "供給保管庫", facility: "作業台", retreat: "退避地点" }[
+            z.kind
+          ];
+    if (type)
+      choices.set("zone" + z.id, {
+        name: type + " #" + z.id,
+        a: z.a,
+        b: mode === "area" ? z.b : null,
+      });
+  }
+  return choices;
+}
+function updatePlaces() {
+  const select = byId("place"),
+    choices = placeChoices();
+  select.hidden = !choices.size;
+  const keys = JSON.stringify([...choices].map(([id, p]) => [id, p.name]));
+  if (select.dataset.keys === keys) return;
+  select.dataset.keys = keys;
+  select.replaceChildren(
+    new Option(orderMode() === "area" ? "登録した範囲" : "目印を選ぶ", ""),
+  );
+  for (const [id, p] of choices) select.add(new Option(p.name, id));
+}
+function setOrderMode(mode) {
+  put("pick", mode);
+  put("aimMode", mode);
+  byId("pick").onchange();
+}
+byId("place").onchange = () => {
+  const choice = placeChoices().get(val("place"));
+  put("place", "");
+  if (!choice) return;
+  if (!freshPosition() || historyAt)
+    return hint("最新の位置情報をお待ちください");
+  setOrderMode(orderMode());
+  placeName = choice.name + "（選択時）";
+  put("a", fmt(choice.a));
+  if (choice.b) put("b", fmt(choice.b));
+  if (orderMode() === "route") {
+    route.push(choice.a);
+    stops.push(placeName);
+  }
+  refreshOrder();
+};
+byId("resetPlace").onclick = () => setOrderMode(orderMode());
+byId("undoPoint").onclick = () => {
+  route.pop();
+  stops.pop();
+  setOrderMode("route");
+};
+byId("chooseMap").onclick = () => {
+  if (val("pick") !== orderMode()) setOrderMode(orderMode());
+  mapOrder = true;
+  refreshOrder();
+  reveal("scene");
+  byId("canvas").focus();
+  byId("canvas").scrollIntoView({ block: "center" });
+};
+byId("backToOrder").onclick = () => {
+  mapOrder = false;
+  refreshOrder();
+  reveal("orders");
+  byId("chooseMap").focus();
+};
+function showPlace(i) {
+  updatePlaces();
+  const mode = orderMode(),
+    patrol = mode === "route",
+    area = mode === "area";
+  byId("where").hidden = !mode && val("pick") !== "area";
+  byId("manualPoint").hidden = patrol;
+  byId("chooseMap").hidden = !mode;
+  byId("routeTools").hidden = !patrol || !route.length;
+  byId("resetPlace").hidden = !mode || patrol || (!val("a") && !val("b"));
+  setText(
+    "route",
+    patrol
+      ? stops.map((name, index) => index + 1 + ". " + name).join(" → ")
+      : "",
+  );
+  const p = area ? i.a : i.target;
+  const guidance =
+    i.kind === "look"
+      ? "見る場所を選んでください"
+      : patrol
+        ? "巡回する順に2か所以上選択"
+        : area
+          ? "対象を1つ、または範囲の両端を選択"
+          : i.kind === "farm"
+            ? "近くの土を自動で探します"
+            : "行き先を選んでください";
+  const detail = patrol
+    ? route.length
+      ? "巡回点 " + route.length + "か所"
+      : ""
+    : p
+      ? (placeName || "指定地点") + " ・ " + nearbyPlace(p)
+      : "";
+  const size =
+    area && p
+      ? ["x", "z", "y"]
+          .map((axis) => Math.abs(p[axis] - i.b[axis]) + 1)
+          .join(" × ") + " ブロック"
+      : "";
+  const text = detail ? detail + (size ? " ・ " + size : "") : guidance;
+  setText("placeText", mode ? text : "登録・設計の範囲");
+  byId("mapOrder").hidden = !mapOrder || !mode;
+  if (mapOrder)
+    setText(
+      "mapHelp",
+      label("action") +
+        " ・ " +
+        (area && val("a") && !val("b")
+          ? "1つ選択済み。範囲を広げるには反対側を選択"
+          : i.kind === "farm" && !p
+            ? "土を選択"
+            : text),
+    );
+  return detail;
+}
 function selectCell(c, ghost) {
   const { x, y, z } = c,
     base = { x, y, z };
@@ -362,25 +533,40 @@ function selectCell(c, ghost) {
     const p = {
       x,
       z,
-      y: val("layer") === "" ? y + (action === "delete" ? 0 : 1) : Number(val("layer")),
+      y:
+        val("layer") === ""
+          ? y + (action === "delete" ? 0 : 1)
+          : Number(val("layer")),
     };
     mutate(() => paint(p, action === "delete"));
     syncDestination();
-    hint("設計のみ ・ " + fmt(p) + " " + label("pick") + " ／ " + draft.size + "個");
+    hint(
+      "設計のみ ・ " +
+        fmt(p) +
+        " " +
+        label("pick") +
+        " ／ " +
+        draft.size +
+        "個",
+    );
     return;
   }
+  placeName = viewLabel(c.name || c.item) || "地図の地点";
   if (action === "area") {
     if (val("b") || !val("a")) {
       put("a", fmt(base));
       put("b", "");
-    } else put("b", fmt(base));
+    } else {
+      put("b", fmt(base));
+      placeName = "選択範囲";
+    }
   } else {
     const dest = { x, z, y: y + 1 };
     put("a", fmt(dest));
     put("b", "");
     if (action === "route") {
       route.push(dest);
-      setText("route", route.map(fmt).join(" → "));
+      stops.push(placeName + " ・ " + nearbyPlace(dest));
       put("action", "patrol");
     }
   }
@@ -388,6 +574,8 @@ function selectCell(c, ghost) {
   dirty = true;
 }
 byId("pick").onchange = () => {
+  mapOrder = false;
+  placeName = "";
   selected = null;
   setText("cursor", "地形を選択");
   put("a", "");
@@ -396,6 +584,7 @@ byId("pick").onchange = () => {
   dirty = true;
 };
 byId("clearRoute").onclick = () => {
+  stops.length = 0;
   route.length = 0;
   byId("route").textContent = "";
   refreshOrder();
@@ -438,7 +627,16 @@ function intent() {
     item = val("item");
   switch (kind) {
     case "farm":
-      return {kind, crop:val("crop"), target:a && selected && val("pick")==="point" ? selected : a, count:Number(val("plants")), finish:val("finishCrop"), store:["harvest","replant"].includes(val("finishCrop")) && byId("storeCrop").checked};
+      return {
+        kind,
+        crop: val("crop"),
+        target: a && selected && val("pick") === "point" ? selected : a,
+        count: Number(val("plants")),
+        finish: val("finishCrop"),
+        store:
+          ["harvest", "replant"].includes(val("finishCrop")) &&
+          byId("storeCrop").checked,
+      };
     case "build":
       return { kind, version: Number(val("version")) };
     case "supply":
@@ -449,8 +647,10 @@ function intent() {
       return { kind, route };
     case "clear":
     case "dig":
-    case "timber":
-      return { kind, a, b: b || a };
+    case "timber": {
+      const start = selected && val("pick") === "point" ? selected : a;
+      return { kind, a: start, b: b || start };
+    }
     default:
       return { kind, target: destination(kind) };
   }
@@ -473,13 +673,14 @@ function refreshOrder() {
   };
   for (const [id, shown] of Object.entries(fields)) byId(id).hidden = !shown;
 
-  byId("storeCrop").disabled = !["harvest","replant"].includes(i.finish);
+  byId("storeCrop").disabled = !["harvest", "replant"].includes(i.finish);
   const pending =
     (k !== "farm" && "target" in i && !i.target) ||
     (area && !i.a) ||
     ("item" in i && !i.item) ||
     (k === "build" && !i.version) ||
     (k === "patrol" && route.length < 2);
+  const detail = showPlace(i);
   const summary = pending
     ? {
         build: "建築で版を保存",
@@ -487,7 +688,13 @@ function refreshOrder() {
         supply: "品目・個数を指定",
         equip: "装備を指定",
       }[k] || "地点を指定"
-    : actionText(i);
+    : detail
+      ? k === "farm"
+        ? actionText(i).replace(fmt(i.target), placeName || "指定地点")
+        : label("action") +
+          " ・ " +
+          (k === "patrol" ? detail : placeName || "指定地点")
+      : actionText(i);
   setText(
     "previewOrder",
     [
@@ -504,7 +711,11 @@ function refreshOrder() {
   syncDestination();
 }
 for (const id of [
-  "action", "plants", "finishCrop", "crop", "storeCrop",
+  "action",
+  "plants",
+  "finishCrop",
+  "crop",
+  "storeCrop",
   "when",
   "condition",
   "event",
@@ -520,12 +731,32 @@ for (const id of [
   "b",
 ])
   byId(id).addEventListener("input", () => {
-    if (id === "a") selected = null;
+    if (id === "a" || id === "b") {
+      if (id === "a") selected = null;
+      placeName = "";
+    }
+    if (id === "action") {
+      mapOrder = false;
+      const mode = orderMode();
+      if (
+        mode &&
+        mode !== val("pick") &&
+        !["add", "delete"].includes(val("pick"))
+      ) {
+        const cell = selected;
+        setOrderMode(mode);
+        if (cell && mode !== "route") selectCell(cell, false);
+      }
+    }
+    setText("orderError", "");
     refreshOrder();
   });
 function invalidOrder(id, msg) {
   setText("orderError", msg);
   hint(msg);
+  if (id === "a" && !val("a")) return byId("chooseMap").focus();
+  const details = byId(id).closest("details");
+  if (details) details.open = true;
   if (!byId(id).hidden) byId(id).focus();
 }
 async function add(i, urgent = false, quick = false) {
@@ -554,7 +785,7 @@ async function add(i, urgent = false, quick = false) {
   if(i.kind==="farm" && (!i.count || !byId("plants").checkValidity())) return invalidOrder("plants","株数は1〜64の整数です");
   if(i.kind==="farm" && val("a").trim() && !i.target) return invalidOrder("a","土の位置は整数3つで指定してください");
   if (i.kind!=="farm" && "target" in i && !i.target)
-    return invalidOrder("a", "地図か数値で地点を指定してください");
+    return invalidOrder("a", "地図か目印から場所を選んでください");
   if (["dig", "clear", "timber"].includes(i.kind) && !i.a)
     return invalidOrder("a", "対象範囲を選択してください");
   const plan = {
