@@ -626,6 +626,30 @@ python3 scripts/evaluation_github.py --apply "$review" < data/evaluation/milesto
 
 同じローカルリポジトリの同時実行を防ぎ、GitHubの投稿者、親、PRの版と内容を確認します。管理コメントは見出しごとに1件、対象は最初の100件で取得が完了する課題です。他の投稿者、重複、未取得ページでは編集を停止します。[GitHubの更新要求](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests)では読取と更新の間に別の端末から書き込まれる競合を完全には防げません。共同編集中は変更者と調整します。手順はIssueの終了やマージを行いません。完了前にGitHub上の本文、成果と根拠、子課題を個別に照合します。
 
+### 同一PRの複数課題をまとめて照合する
+
+進捗・担当・週次残量の管理コメントが各1件そろった後は、`python3 scripts/evaluation_github.py --inspect < data/evaluation/inspection.json` で1〜10件を読み取り専用で取得できます。入力例の番号と版は実際の対象に置き換えます。
+
+```json
+{
+  "issues": [1, 2],
+  "pr": { "number": 3, "head": "0123456789abcdef0123456789abcdef01234567" }
+}
+```
+
+PRの版、投稿者、参照行（1行に1件の `Refs #番号`）、コメントの重複、進捗表と週次表の最新進捗を照合します。出力は `issues` 内の番号別の本文・コメントのハッシュと `pr` の本文ハッシュです。再照合時には前回の出力全体を入力の `expected` に指定すると、別編集で停止します。書き込みには上記の課題別手順を使い、更新直後に毎回再読します。受入判定・クローズ・マージは行いません。
+
+```mermaid
+flowchart LR
+    A[一括読取] --> B{版・参照・進捗・前回値が一致}
+    B -->|いいえ| C[競合や不足を確認]
+    B -->|はい| D[課題別に公開内容を確認]
+    D --> E[変更箇所のみ更新]
+    E --> F{再読と照合}
+    F -->|不一致| C
+    F -->|次の変更あり| E
+```
+
 ## 実地受入にかかった開発費を比較する
 
 この集計は開発中のCodexが対象です。単位はトークンと、[固定した標準料金](https://developers.openai.com/api/docs/pricing)に換算した米ドルです。アカウント残高やBotの運転費用は混ぜません。次の図で比較に含める記録と、判定を保留する条件を示します。
