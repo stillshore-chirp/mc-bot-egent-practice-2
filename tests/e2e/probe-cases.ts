@@ -30,6 +30,7 @@ export const cases = [
   "climb",
   "bench",
   "last-slot",
+  "reconnect-loss",
   "recover",
   "packed",
   "salvage",

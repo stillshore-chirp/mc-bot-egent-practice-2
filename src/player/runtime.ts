@@ -434,6 +434,11 @@ export class CompanionRuntime {
         Math.trunc(options.memoryContextLimit ?? defaultMemoryContextLimit),
       ),
     );
+    // The server may kill the player while connect() is still waiting for
+    // chunks. Observe life immediately; only start() admits autonomous work.
+    this.#unsubscribeBody = this.#body.onEvent((event) =>
+      this.#onBodyEvent(event),
+    );
   }
 
   /** Returns a local, read-only status projection without observing or waking Body. */
@@ -1287,9 +1292,6 @@ export class CompanionRuntime {
   #activate(maintain = true): boolean {
     if (this.#disposed || this.#started) return false;
     this.#started = true;
-    this.#unsubscribeBody = this.#body.onEvent((event) =>
-      this.#onBodyEvent(event),
-    );
     if (maintain && !this.#isStopped()) {
       this.#body.setWaterRecoveryEnabled?.(true);
       this.#armMaintenanceTimer();
@@ -5499,6 +5501,10 @@ export class CompanionRuntime {
         return;
       }
     }
+    if (!this.#started) {
+      if (event.type === "bot_respawn") this.#respawnAt = Date.now();
+      return;
+    }
     if (this.#expedition || this.#awaitingLife || this.#awaitingConnection) {
       // Record deaths even while the expedition owns the body. A respawn
       // can precede its async cleanup, or arrive after it has settled.
@@ -5514,7 +5520,7 @@ export class CompanionRuntime {
       else if (!this.#expedition) this.#startDailyLife();
       return;
     }
-    if (!this.#started || this.#isStopped()) return;
+    if (this.#isStopped()) return;
     if (
       (event.type === "bot_death" ||
         event.type === "bot_death_cause_updated") &&

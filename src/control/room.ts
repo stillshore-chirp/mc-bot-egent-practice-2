@@ -1935,17 +1935,24 @@ export class ControlRoom {
         delete e.side;
         e.result = "死亡・再照合";
       }
-      const { position: p, dimension } = this.world.context();
+      const observed = this.world.deathContext?.();
+      const { position: p, dimension } = observed ?? this.world.context();
       const at = Date.now();
       this.data.losses = this.data.losses
         .filter((x) => at - x.at < 300000)
         .slice(0, 7);
-      const last = this.lastLivingStock;
+      const first = observed?.initial;
+      const last =
+        first && (!this.lastLivingStock || this.lastLivingStock.at <= first.at)
+          ? first
+          : this.lastLivingStock;
       delete this.lastLivingStock;
       this.data.losses.unshift({
-        ...(last?.dimension === dimension && at - last.at <= 5000
-          ? { carried: last.names }
-          : {}),
+        ...(observed?.carried.length
+          ? { carried: observed.carried }
+          : last?.dimension === dimension && at - last.at <= 5000
+            ? { carried: last.names }
+            : {}),
         at,
         dimension,
         site: { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },

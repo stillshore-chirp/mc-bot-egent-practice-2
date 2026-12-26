@@ -5084,7 +5084,12 @@ export class MineflayerPlayerBody implements PlayerBody {
       },
     );
     listen("death", () => {
-      if (this.boundBot !== bot) return;
+      if (
+        this.boundBot !== bot ||
+        this.boundBotEnded ||
+        this.deathAwaitingRespawn?.bot === bot
+      )
+        return;
       this.markBotLifeDead(bot);
       const now = Date.now();
       const notice = this.pendingDeathNotice;

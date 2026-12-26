@@ -350,7 +350,8 @@ export class MineflayerClient {
       cancelTerrainWait?.();
     };
     bot.on("death", () => {
-      if (!connectSettled || !isCurrentConnection()) return;
+      if (!isCurrentConnection() || this.intentionalDisconnect) return;
+      // The initial chunk wait belongs to this life too.
       invalidateSpawnWork();
       afterDeath = true;
     });
