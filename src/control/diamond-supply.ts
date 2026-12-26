@@ -69,8 +69,7 @@ export class DiamondSearch {
     const face = this.face;
     this.face = undefined;
     if (
-      !face ||
-      face.job !== job ||
+      face?.job !== job ||
       face.dimension !== before.dimension ||
       face.dimension !== after.dimension
     )
