@@ -157,7 +157,6 @@ jobs:
       - name: Validate governance contracts
         run: |
           python scripts/validate_governance.py
-          python scripts/verify_task_skills.py
           python -m pytest -q tests/governance \
             --ignore=tests/governance/test_assets.py \
             --ignore=tests/governance/test_issue_acceptance.py \

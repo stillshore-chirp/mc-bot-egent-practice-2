@@ -2,8 +2,8 @@
 """Validate discovered task Skills and their Claude Code adapters.
 
 Repository-wide governance checks are owned by ``validate_governance.py``.
-This entrypoint remains for the CI task-Skill step and performs only the
-Skill-specific subset.
+This optional local shortcut only checks the Skill-specific subset.
+CI runs the superset and the executable examples in tests/governance.
 """
 
 from __future__ import annotations
@@ -25,8 +25,7 @@ from scripts.validate_governance import (  # noqa: E402
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    # Kept as a compatibility flag for the workflow; the static repository
-    # check below is the self-test as well as the normal validation.
+    # Compatibility with older callers.
     parser.add_argument("--self-test", action="store_true")
     parser.parse_args()
     try:

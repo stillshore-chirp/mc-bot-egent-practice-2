@@ -39,6 +39,8 @@ GOVERNANCE_PATTERNS = (
     ".github/ISSUE_TEMPLATE/**",
     ".github/pull_request_template.md",
     "docs/agent-harness.md",
+    "docs/operations.md",
+    "docs/ai-player-e2e.md",
     "docs/agent-principles.md",
     "docs/documentation-structure.md",
     "docs/security-publication-checklist.md",

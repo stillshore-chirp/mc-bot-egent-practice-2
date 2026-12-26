@@ -345,10 +345,25 @@ def test_decide_pr_monitor_run_rejects_non_boolean_reassessment_decision(
     with pytest.raises(GovernanceError, match="monitoring_still_needed must be a boolean"):
         decide_pr_monitor_run("OPEN", False, True, monitoring_still_needed)  # type: ignore[arg-type]
 
-from scripts.validate_governance import validate_repository
+def test_skill_section_must_be_a_heading_not_a_code_example(tmp_path: Path) -> None:
+    source = _write_skill(tmp_path, ".agents/skills", "sample",
+                          body="[route](../../../guide.md#issueの掲載)")
+    doc = tmp_path / "guide.md"
+    doc.write_text("## Issueの掲載\n")
+    validate_links([source], tmp_path)
+    doc.write_text("```md\n## Issueの掲載\n```\n")
+    with pytest.raises(GovernanceError, match="broken section"):
+        validate_links([source], tmp_path)
 
 
-def test_repository_governance_surface_is_valid() -> None:
-    canonical, adapters, routers = validate_repository(ROOT)
-    assert canonical == adapters == 4
-    assert routers >= 1
+def test_evidence_and_diagnostic_routes_reach_their_authorities() -> None:
+    def routes(name):
+        return set(markdown_targets(ROOT / ".agents/skills" / name / "SKILL.md", ROOT,
+                                    include_images=False))
+
+    publication = ROOT / ".agents/skills/security-publication/SKILL.md"
+    assert {publication, ROOT / "docs/ai-player-e2e.md",
+            ROOT / "docs/ai-governance/14-issue-quality-gate.md"} <= routes("github-delivery")
+    assert ROOT / "docs/security-publication-checklist.md" in routes("security-publication")
+    assert ROOT / "docs/operations.md" in routes("production-investigation")
+    assert ROOT / "scripts/conversation_monitor.py" in routes("companion-conversation-inspection")

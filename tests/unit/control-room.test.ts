@@ -563,7 +563,16 @@ it("inspects the actual room and journal writers without combining channels", as
     ],
     { encoding: "utf8" },
   );
-  expect(JSON.parse(output)).toMatchObject({
+  const report = JSON.parse(output) as {
+    room: { counts: Record<string, unknown> };
+  };
+  // Every channel the product can write must have a round-trip example.
+  const channels = roomSchema.shape.messages
+    .unwrap()
+    .element.shape.channel.unwrap().options;
+  for (const channel of channels)
+    expect(report.room.counts).toHaveProperty(channel);
+  expect(report).toMatchObject({
     room: {
       status: "ok",
       counts: {
