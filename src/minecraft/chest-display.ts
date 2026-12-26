@@ -100,16 +100,20 @@ export function frameItem(bot: Bot, p: Vec3) {
   if (index === undefined || index < 0) return;
   const slot = e.metadata[index] as
     { itemCount?: number; itemId?: number } | undefined;
-  if (slot?.itemId !== undefined && slot.itemCount)
-    return bot.registry.items[slot.itemId]?.name;
+  if (slot?.itemCount)
+    return slot.itemId === undefined
+      ? undefined
+      : bot.registry.items[slot.itemId]?.name;
+  return slot === undefined || slot.itemCount === 0 ? null : undefined;
 }
 
-// Check the entire pair before picking a face. Never rotate, replace, or
-// write to an existing marker, even when it appears to be empty.
+// Only a sole, blank frame flush with this chest is eligible for a
+// sample. A sign, another frame or an unknown item prevents any edits.
 export function chestDisplay(bot: Bot, p: Point) {
   const mate = chestMate(bot, p);
   const points = (mate ? [p, mate] : [p]).map((b) => new Vec3(b.x, b.y, b.z));
   const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
+  let blank: { id: number; item: string; pos: Vec3 } | undefined;
   for (const q of points) {
     const chest = bot.blockAt(q, false);
     if (
@@ -120,7 +124,18 @@ export function chestDisplay(bot: Bot, p: Point) {
     for (const offset of Object.values(sides)) {
       const pos = q.plus(offset);
       const b = bot.blockAt(pos, false);
-      if (!b || b.name.endsWith("_sign") || frameAt(bot, pos)) return;
+      if (!b || b.name.endsWith("_sign")) return;
+      const e = frameAt(bot, pos);
+      if (!e) continue;
+      const center = q.offset(0.5, 0.5, 0.5).plus(offset.scaled(0.53125));
+      if (
+        blank ||
+        !e.name ||
+        frameItem(bot, pos) !== null ||
+        e.position.distanceTo(center) > 0.01
+      )
+        return;
+      blank = { id: e.id, item: e.name, pos };
     }
   }
   for (const q of points) {
@@ -133,6 +148,7 @@ export function chestDisplay(bot: Bot, p: Point) {
         pos = q.plus(normal);
       const center = q.offset(0.5, 0.5, 0.5);
       if (
+        (blank && !blank.pos.equals(pos)) ||
         eye.minus(center).dot(normal) <= 0.5 ||
         bot.blockAt(pos, false)?.name !== "air"
       )
@@ -146,6 +162,7 @@ export function chestDisplay(bot: Bot, p: Point) {
       )
         return {
           face,
+          ...(blank ? { emptyFrame: { id: blank.id, item: blank.item } } : {}),
           position: { x: pos.x, y: pos.y, z: pos.z },
           support: { x: q.x, y: q.y, z: q.z },
         };

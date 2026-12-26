@@ -121,6 +121,21 @@ describe("chest displays", () => {
       scene({ andesite: 40 }, { birch_sign: 1 }).plan(false, true)?.op,
     ).toMatchObject({ kind: "place", item: "birch_sign" });
   });
+  it("fills a single empty frame without spending a second frame or placing a sign", () => {
+    const { w, plan } = scene({ andesite: 44 }, { andesite: 5, birch_sign: 1 });
+    w.chestDisplay = () => ({
+      ...site,
+      emptyFrame: { id: 42, item: "item_frame" },
+    });
+    expect(plan()?.op).toMatchObject({
+      item: "item_frame",
+      chestSample: "andesite",
+      emptyFrameId: 42,
+    });
+    const noSample = scene({ iron_helmet: 4 }, { birch_sign: 1 });
+    noSample.w.chestDisplay = w.chestDisplay;
+    expect(noSample.plan()).toBeUndefined();
+  });
   it.each([
     "remote",
     "marked",

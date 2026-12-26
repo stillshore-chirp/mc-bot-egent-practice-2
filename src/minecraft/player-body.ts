@@ -1695,7 +1695,7 @@ function operationEvidence(
         if (
           countNamedItem(before, operation.item) -
             countNamedItem(after, operation.item) !==
-          1
+          (operation.emptyFrameId === undefined ? 1 : 0)
         )
           return false;
         if (isFrame(operation.item))
@@ -5737,6 +5737,8 @@ async function attachDisplay(
     const site = chestDisplay(bot, support);
     return (
       site?.face === op.face &&
+      site.emptyFrame?.id === op.emptyFrameId &&
+      (!site.emptyFrame || site.emptyFrame.item === op.item) &&
       support.equals(blockPosition(site.support)) &&
       (!confirm || confirm())
     );
@@ -5744,16 +5746,6 @@ async function attachDisplay(
   if (!group || !(frame || isSign(op.item)) || !chest || !clear())
     throw Error("Chest display unavailable");
   if (frame) findInventoryItem(bot, op.chestSample);
-  await waitForAction(
-    bot.equip(findInventoryItem(bot, op.item), "hand"),
-    signal,
-  );
-  const sneaking = bot.getControlState("sneak");
-  let editor = false;
-  const onOpen = (sign: Block | null) => {
-    if (sign?.position.equals(pos)) editor = true;
-  };
-  if (!frame) bot.on("signOpen", onOpen);
   const until = async (test: () => boolean) => {
     for (let i = 0; i < 35; i++) {
       throwIfAborted(signal);
@@ -5762,62 +5754,96 @@ async function attachDisplay(
     }
     throw Error("Chest display not confirmed");
   };
-  try {
-    bot.setControlState("sneak", true);
-    await waitTicks(2, signal);
-    await placeBlockCancellable(
-      bot,
-      chest,
-      normal,
+  if (op.emptyFrameId === undefined) {
+    await waitForAction(
+      bot.equip(findInventoryItem(bot, op.item), "hand"),
       signal,
-      () => bot.heldItem?.name === op.item && clear(),
     );
-    if (!frame) {
-      await until(() => editor && bot.blockAt(pos)?.name === wallSign(op.item));
-      const sign = bot.blockAt(pos);
-      if (
-        !sign ||
-        sign.getSignText()[0].trim() ||
-        sign.getProperties().facing !== op.face
-      )
-        throw Error("Sign changed");
-      bot.updateSign(sign, "\n" + displayNames[group], false);
-      await until(
-        () => bot.blockAt(pos)?.getSignText()[0].trim() === displayNames[group],
+    const sneaking = bot.getControlState("sneak");
+    let editor = false;
+    const onOpen = (sign: Block | null) => {
+      if (sign?.position.equals(pos)) editor = true;
+    };
+    if (!frame) bot.on("signOpen", onOpen);
+    try {
+      bot.setControlState("sneak", true);
+      await waitTicks(2, signal);
+      await placeBlockCancellable(
+        bot,
+        chest,
+        normal,
+        signal,
+        () => bot.heldItem?.name === op.item && clear(),
       );
-      return;
+      if (!frame) {
+        await until(
+          () => editor && bot.blockAt(pos)?.name === wallSign(op.item),
+        );
+        const sign = bot.blockAt(pos);
+        if (
+          !sign ||
+          sign.getSignText()[0].trim() ||
+          sign.getProperties().facing !== op.face
+        )
+          throw Error("Sign changed");
+        bot.updateSign(sign, "\n" + displayNames[group], false);
+        await until(
+          () =>
+            bot.blockAt(pos)?.getSignText()[0].trim() === displayNames[group],
+        );
+        return;
+      }
+    } finally {
+      if (!frame) bot.off("signOpen", onOpen);
+      bot.setControlState("sneak", sneaking);
     }
-  } finally {
-    if (!frame) bot.off("signOpen", onOpen);
-    bot.setControlState("sneak", sneaking);
-  }
-  await until(() => frameAt(bot, pos)?.name === op.item);
+    await until(() => frameAt(bot, pos)?.name === op.item);
+  } else if (!frame) throw Error("Unexpected frame target");
   const entity = frameAt(bot, pos);
-  if (!entity) throw Error("Frame missing");
+  if (
+    !entity ||
+    (op.emptyFrameId !== undefined && entity.id !== op.emptyFrameId)
+  )
+    throw Error("Frame missing");
   await waitForAction(
     bot.equip(findInventoryItem(bot, op.chestSample), "hand"),
     signal,
   );
   await waitForAction(bot.lookAt(entity.position, true), signal);
   throwIfAborted(signal);
-  if (
-    frameAt(bot, pos) !== entity ||
-    frameItem(bot, pos) ||
-    bot.heldItem?.name !== op.chestSample ||
-    bot.blockAt(support)?.name !== "chest" ||
-    (confirm && !confirm())
-  )
-    throw Error("Frame changed");
-  // Use a normal main-hand interaction. activateEntityAt sends only
-  // the hit-location interaction on older servers, and mutates its point.
+  const ready = () =>
+    frameAt(bot, pos) === entity &&
+    frameItem(bot, pos) === null &&
+    bot.heldItem?.name === op.chestSample &&
+    bot.blockAt(support)?.name === "chest" &&
+    (!confirm || confirm());
+  if (!ready()) throw Error("Frame changed");
+  const count = bot.heldItem?.count;
+  // The compatibility bridge maps interact-at to the modern packet and
+  // can drop a plain interaction. Native older servers accept the latter.
   const client = bot._client as unknown as PacketClient;
   client.write("use_entity", {
     target: entity.id,
-    mouse: 0,
+    mouse: 2,
+    x: 0,
+    y: 0,
+    z: 0,
     hand: 0,
     location: new Vec3(0, 0, 0),
     sneaking: false,
   });
+  for (let i = 0; i < 6 && !frameItem(bot, pos); i++)
+    await waitTicks(1, signal);
+  throwIfAborted(signal);
+  if (frameItem(bot, pos) === op.chestSample) return;
+  if (ready() && count === bot.heldItem?.count)
+    client.write("use_entity", {
+      target: entity.id,
+      mouse: 0,
+      hand: 0,
+      location: new Vec3(0, 0, 0),
+      sneaking: false,
+    });
   await until(() => frameItem(bot, pos) === op.chestSample);
 }
 

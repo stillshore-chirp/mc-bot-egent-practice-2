@@ -373,6 +373,7 @@ export const playerOperationSchema = z.union([
     position: vectorSchema,
     face: z.enum(["north", "south", "east", "west"]),
     chestSample: itemNameSchema,
+    emptyFrameId: z.int().positive().optional(),
   }),
 ]);
 
