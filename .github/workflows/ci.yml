@@ -15,6 +15,7 @@ concurrency:
 permissions:
   contents: read
   issues: read
+  actions: read
 
 jobs:
   verification_scope:
@@ -22,10 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      reuse: ${{ steps.previous.outputs.reuse }}
       classification_ok: ${{ steps.classify.outputs.classification_ok }}
       product: ${{ steps.classify.outputs.product }}
-      code: ${{ steps.classify.outputs.code }}
-      distribution: ${{ steps.classify.outputs.distribution }}
+      code: ${{ steps.classify.outputs.code == 'true' && steps.previous.outputs.reuse != 'true' }}
+      distribution: ${{ steps.classify.outputs.distribution == 'true' && steps.previous.outputs.reuse != 'true' }}
       governance: ${{ steps.classify.outputs.governance }}
       workflow_contract: ${{ steps.classify.outputs.workflow_contract }}
     steps:
@@ -61,6 +63,16 @@ jobs:
           else
             python3 scripts/classify_verification_inputs.py --full --github-output
           fi
+
+      - name: Inputs ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        run: git rev-parse HEAD
+
+      - name: Check prior full run on evidence updates
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/evaluation_ci_reuse.py
 
   static_checks:
     name: Static checks (Node 24)
@@ -128,6 +140,12 @@ jobs:
           npm run eval:validate
           npm run eval:reports:check
           python3 -m unittest discover -s tests/governance -p test_evaluation_import.py
+
+      - name: Validate updated scene records
+        env:
+          BEHAVIOR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          REUSE: ${{ needs.verification_scope.outputs.reuse }}
+        run: node --import tsx scripts/ci-evidence.ts
 
       - name: Verify scoped Paper evidence and report pending continuous runs
         env:

@@ -6,6 +6,7 @@ on:
 permissions:
   contents: read
   issues: read
+  actions: read
 jobs:
   description:
     if: ${{ !github.event.changes.base }}
