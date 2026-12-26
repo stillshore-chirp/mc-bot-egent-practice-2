@@ -1553,7 +1553,46 @@ export class Provisioner {
         }
       }
     };
-    if (!forage || stranded || breakingOff) {
+    // Reaching an intermediate retreat waypoint does not satisfy hunger.
+    // Keep food ahead of the material order on both sides of the retreat
+    // threshold, including the harvest and crafting steps on arrival.
+    const needMeal =
+      overworld &&
+      weakened &&
+      c.food < 18 &&
+      !food.some((item) => c.stock[item]);
+    if (needMeal && !breakingOff && !s.locks.includes("open_window")) {
+      stores.refresh(s, w, c, restricted);
+      const meal = stores.fetch(c, food, 4);
+      if (eligible(meal))
+        return choose(meal, "食料の補充", "回復用の食事を確保");
+    }
+    const recoveryField =
+      forage && needMeal && s.garden?.dimension === c.dimension
+        ? s.garden.anchor
+        : undefined;
+    if (
+      recoveryField &&
+      !breakingOff &&
+      !s.replant &&
+      now >= this.fieldCheck &&
+      !c.stock.hay_block &&
+      (c.stock.wheat ?? 0) < 3 &&
+      recoveryField.y - c.position.y >= 8 &&
+      !offLimits(recoveryField, zones) &&
+      !restricted(recoveryField)
+    ) {
+      // Surface-only waypoints cannot lead up a buried staircase. Let
+      // navigation find the ascent to the actual field, not its projection.
+      const plant = offset(recoveryField);
+      const visit = {
+        ...move(plant, "地下から食料のある畑へ戻る", 2),
+        visitField: true,
+      };
+      if (!restricted(plant) && !offLimits(plant, zones) && eligible(visit))
+        return choose(visit, "食料の補充", "畑へ復帰");
+    }
+    if (!forage || (stranded && !recoveryField) || breakingOff) {
       const back = retreat();
       if (back) return { ...back, retreat: true };
     }
@@ -1753,6 +1792,7 @@ export class Provisioner {
     // recovery or a ready local furnace. Distant masonry can wait.
     if (
       miningJob &&
+      !needMeal &&
       s.smelting?.ore !== "raw_iron" &&
       !s.replant &&
       // A reachable bank already won above. Shallow water does not

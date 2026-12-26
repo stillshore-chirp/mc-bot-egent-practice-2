@@ -8816,3 +8816,65 @@ it("does not consume a diamond search branch on preview or a move without arriva
   blocks.set(key(opened), "stone");
   expect(plan()?.op).toEqual({ kind: "dig", position: opened });
 });
+
+it("keeps a hungry miner on the food route after a retreat leg and restores the order after recovery", async () => {
+  const { store, state, world, agent, stock, blocks } = await swordOrder();
+  const s = state();
+  const anchor = { x: 0, y: 69, z: 0 };
+  s.landmarks = { home: origin };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((x) => ({ ...anchor, x })),
+  };
+  store.writeRoom(s);
+  stock.stone_pickaxe = 1;
+  const context = world.context();
+  let position = { x: 0.5, y: 16, z: 46.5 },
+    health = 1,
+    food = 0;
+  const crop = { ...origin };
+  const rock = { x: 1, y: 71, z: 1 };
+  const w = {
+    ...world,
+    context: () => ({ ...context, stock, position, health, food }),
+    cropAge: () => 7,
+    foodCrops: () => (position.y === 70 && blocks.has(key(crop)) ? [crop] : []),
+    visibleFloor: () => true,
+  };
+  for (let z = 0; z <= 47; z++) blocks.set(key({ x: 0, y: 15, z }), "stone");
+  blocks.set(key({ x: 0, y: 17, z: 47 }), "stone");
+  const room = new ControlRoom(store, w, agent);
+  const plan = () =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          equipment: { hand: { name: "stone_pickaxe", durability: 55 } },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  room.sample();
+  for (const z of [46.5, 22.5]) {
+    position.z = z;
+    const step = plan();
+    expect(step?.miningJob).toBeUndefined();
+    expect(step?.op?.kind).toBe("move_to");
+    if (step?.op?.kind === "move_to")
+      expect(step.op.position.z).toBeLessThan(z);
+  }
+  position = { x: 0.5, y: 70, z: 1.5 };
+  blocks.set(key(crop), "wheat");
+  blocks.set(key(anchor), "farmland");
+  blocks.set(key(rock), "stone");
+  expect(plan()?.op).toMatchObject({ kind: "dig", position: crop });
+  blocks.delete(key(crop));
+  stock.wheat = 3;
+  expect(plan()?.op).toMatchObject({ kind: "craft", item: "bread" });
+  delete stock.wheat;
+  health = 17;
+  food = 20;
+  expect(plan()?.miningJob).toBeDefined();
+});
