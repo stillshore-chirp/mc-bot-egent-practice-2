@@ -155,6 +155,7 @@ export function observe(c: Context, v?: PlayerBodyObservation) {
       0,
     ),
     ingots: c.stock.iron_ingot ?? 0,
+    diamond: c.stock.diamond ?? 0,
     armor: entries.reduce(
       (n, [k, x]) =>
         n + (/^iron_(helmet|chestplate|leggings|boots)$/u.test(k) ? x : 0),
