@@ -1084,6 +1084,115 @@ async function sealedTrial(
   }
 }
 
+async function gearTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    for (const cmd of [
+      "fill 7 207 -21 13 207 -12 stone",
+      "setblock 10 208 -18 chest",
+      "clear " + bot,
+      "tp " + bot + " 10.5 208 -15.5 180 30",
+      "item replace entity " +
+        bot +
+        " armor.head with netherite_helmet[damage=10]",
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+      "item replace entity " +
+        bot +
+        " armor.legs with netherite_leggings[damage=12]",
+      "item replace entity " +
+        bot +
+        " weapon.mainhand with netherite_sword[damage=10]",
+      ...[
+        "netherite_helmet",
+        "netherite_chestplate",
+        "netherite_leggings",
+        "netherite_boots",
+        "netherite_sword",
+      ].map(
+        (name, i) =>
+          "item replace block 10 208 -18 container." +
+          String(i) +
+          " with " +
+          name,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(800);
+    const initial = (await body.observe()).self.equipment;
+    if (
+      initial.head?.durability !== 397 ||
+      initial.legs?.durability !== 543 ||
+      initial.hand?.durability !== 2021 ||
+      initial.feet !== null ||
+      initial.torso?.name !== "iron_chestplate"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    for (let round = 1; round <= 2; round++) {
+      await body.execute({
+        kind: "look",
+        target: { x: 10.5, y: 208.5, z: -17.5 },
+      });
+      await runtime.receiveChat(owner, "gear up");
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      const closes = ops.filter(
+        (e) => e.operation.kind === "window_close" && e.status === "successful",
+      ).length;
+      const transfers = ops.filter(
+        (e) =>
+          e.operation.kind === "window_transfer" && e.status === "successful",
+      ).length;
+      checkpoint(
+        "gear-closed-" + String(closes) + "-moved-" + String(transfers),
+      );
+      await r.command("scoreboard players set #kit fixture 0");
+      await r.command(
+        "execute if items block 10 208 -18 container.0 netherite_helmet if items block 10 208 -18 container.2 netherite_leggings if items block 10 208 -18 container.4 netherite_sword if items entity " +
+          bot +
+          " armor.chest netherite_chestplate if items entity " +
+          bot +
+          " armor.feet netherite_boots run scoreboard players set #kit fixture 1",
+      );
+      const after = await body.observe();
+      if (
+        closes !== round ||
+        transfers !== 2 ||
+        after.window ||
+        after.self.equipment.head?.durability !== 397 ||
+        after.self.equipment.legs?.durability !== 543 ||
+        (await readScore(r, "#kit", "fixture")) !== 1 ||
+        (await readInventoryCount(
+          r,
+          bot,
+          "iron_chestplate",
+          "#old",
+          "fixture",
+        )) !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    checkpoint("gear-reserves");
+    return true;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 207 -21 13 210 -12 air");
+  }
+}
+
 async function packedTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -6546,6 +6655,7 @@ export async function verifyOrdeal(
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
+      gear: () => gearTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
