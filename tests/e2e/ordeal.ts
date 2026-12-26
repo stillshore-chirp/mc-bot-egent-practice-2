@@ -1474,6 +1474,118 @@ async function gearTrial(
   }
 }
 
+async function mealReturnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 16, y: 208, z: -16 },
+    anchor = { x: 18, y: 207, z: -16 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      garden: {
+        dimension: client.survey.context().dimension,
+        anchor,
+        plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+      },
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill -18 207 -20 22 207 -12 cobblestone",
+      "setblock -12 208 -16 chest",
+      "setblock -13 208 -16 crafting_table",
+      "tp " + bot + " 10.5 208 -15.5 -90 10",
+      "clear " + bot,
+    ])
+      await r.command(cmd);
+    await delay(2500);
+    await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
+    await delay(2250);
+    await r.command("damage " + bot + " 13 minecraft:generic");
+    await r.command(
+      'summon item 16.5 208 -15.5 {Item:{id:"minecraft:bread",count:5},Motion:[0.0d,0.0d,0.0d]}',
+    );
+    await delay(600);
+    const start = await body.observe();
+    if (
+      (start.self.health ?? 20) >= 12 ||
+      (start.self.food ?? 20) >= 18 ||
+      !start.perception.nearbyDroppedItems?.entities.some(
+        (d) => d.droppedItem?.name === "bread",
+      ) ||
+      !client.survey.baseChests().some((p) => p.x === -12)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const first = room.provision(start, () => false);
+    checkpoint(
+      "recover-first-" +
+        (first && "storage" in first ? "inspect" : (first?.op?.kind ?? "none")),
+    );
+    if (first?.op?.kind !== "collect_item") return false;
+    const from = new Date().toISOString();
+    await runtime.start();
+    let fed = false;
+    for (let i = 0; i < 120; i++) {
+      await delay(250);
+      const c = client.survey.context();
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      if (!fed) {
+        if (c.position.x < 9 || c.health <= 0) return false;
+        if (
+          !ops.some(
+            (e) => e.operation.kind === "consume" && e.status === "successful",
+          )
+        )
+          continue;
+        if (
+          !ops.some(
+            (e) =>
+              e.operation.kind === "collect_item" && e.status === "successful",
+          ) ||
+          c.food <= (start.self.food ?? 20)
+        )
+          return false;
+        await r.command(
+          "execute store result score #meal fixture run data get entity " +
+            bot +
+            " foodLevel",
+        );
+        if ((await readScore(r, "#meal", "fixture")) <= (start.self.food ?? 20))
+          return false;
+        fed = true;
+        checkpoint("recover-fed");
+      }
+      if (
+        c.health > (start.self.health ?? 20) &&
+        c.position.x < -8 &&
+        ops.some(
+          (e) =>
+            e.operation.kind === "open_window" && e.status === "successful",
+        )
+      ) {
+        checkpoint("recover-resumed");
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 async function packedTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -6961,6 +7073,7 @@ export async function verifyOrdeal(
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
       gear: () => gearTrial(client, body, r, bot, owner, create),
+      recover: () => mealReturnTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
