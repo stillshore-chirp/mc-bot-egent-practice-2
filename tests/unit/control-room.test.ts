@@ -8374,3 +8374,199 @@ it("does not turn a delivered item into approval or bypass pause", async () => {
     );
   }
 });
+
+it("adopts an existing diamond shortage, preserves partial gains and resumes the same sword", async () => {
+  const { world, stock, question, state, room, store, agent, blocks } =
+    await swordOrder();
+  const c = world.context();
+  Object.assign(world, {
+    visibleFloor: () => true,
+    context: () => ({
+      ...c,
+      stock: { ...stock },
+      position: { x: 0.5, y: 70, z: 0.5 },
+    }),
+  });
+  stock.iron_pickaxe = 1;
+  const ore = { x: 1, y: 71, z: 0 };
+  blocks.set(key(ore), "deepslate_diamond_ore");
+  const seen = {
+    ...view,
+    self: {
+      ...view.self,
+      equipment: { hand: { name: "iron_pickaxe", durability: 30 } },
+    },
+    perception: {
+      ...view.perception,
+      blocks: [
+        {
+          name: "deepslate_diamond_ore",
+          position: { ...ore, dimension: "overworld" },
+        },
+      ],
+    },
+  } as unknown as PlayerBodyObservation;
+  room.sample();
+  expect(state().messages.find((m) => m.id === question.id)?.resolved).toBe(
+    true,
+  );
+  expect(state().jobs[0]).toMatchObject({
+    status: "queued",
+    sourcingDiamond: true,
+  });
+  const active = new ControlRoom(store, world, agent);
+  const choice = active.provision(seen, () => false);
+  expect(choice?.miningJob).toBe(question.job);
+  expect(choice?.op).toEqual({ kind: "dig", position: ore });
+  if (!choice) throw Error();
+  await active.supply(
+    choice,
+    async () => {
+      blocks.delete(key(ore));
+      return seen;
+    },
+    () => true,
+  );
+  expect(active.ready()).toBeUndefined();
+  stock.diamond = 1;
+  expect(active.ready()).toBeUndefined();
+  stock.diamond = 2;
+  const resumed = active.ready();
+  expect(resumed?.id).toBe(question.job);
+  if (!resumed) throw Error();
+  expect(
+    missionStep(state(), resumed, seen, world, world.context()).op?.kind,
+  ).toBe("craft");
+  await active.run(
+    resumed,
+    seen,
+    async (op) => {
+      expect(op).toMatchObject({ kind: "craft", item: "diamond_sword" });
+      stock.diamond = 0;
+      stock.diamond_sword = 1;
+      return seen;
+    },
+    () => true,
+  );
+  expect(resumed.status).toBe("working");
+  const verify = active.ready();
+  expect(verify?.id).toBe(question.job);
+  if (verify)
+    await active.run(
+      verify,
+      seen,
+      async () => seen,
+      () => true,
+    );
+  expect(state().jobs).toHaveLength(1);
+  expect(state().jobs[0]?.status).toBe("done");
+});
+it("supplies a new diamond order without a prompt and drops a stale dig after cancellation", async () => {
+  const { add, run, world, blocks, state, room, send } = setup();
+  const c = world.context();
+  Object.assign(world, {
+    visibleFloor: () => true,
+    context: () => ({
+      ...c,
+      stock: { iron_pickaxe: 1 },
+      position: { x: 0.5, y: 70, z: 0.5 },
+    }),
+  });
+  const hand = { name: "iron_pickaxe", durability: 20 };
+  const equipped = {
+    ...view,
+    self: { ...view.self, equipment: { hand } },
+  } as unknown as PlayerBodyObservation;
+  const face = { x: 1, y: 71, z: 0 };
+  blocks.set(key(face), "stone");
+  await add({ kind: "supply", item: "diamond", count: 5 });
+  await run();
+  const job = state().jobs[0];
+  if (!job) throw Error();
+  expect(job.sourcingDiamond).toBe(true);
+  expect(state().messages.some((m) => m.topic === "question")).toBe(false);
+  const action = room.provision(equipped, () => false);
+  expect(action?.op).toEqual({ kind: "dig", position: face });
+  if (!action) throw Error();
+  await send({
+    op: "job",
+    id: job.id,
+    action: "cancel",
+    priority: 50,
+    deadline: null,
+  });
+  const execute = vi.fn(async () => equipped);
+  await room.supply(action, execute, () => true);
+  expect(execute).not.toHaveBeenCalled();
+});
+it("keeps locked diamond mining out of automatic dispatch", async () => {
+  const { world, room, send, state } = await swordOrder();
+  Object.assign(world, { visibleFloor: () => true });
+  await send({ op: "mode", mode: "auto", locks: ["dig"] });
+  room.sample();
+  expect(state().jobs[0]?.status).toBe("waiting");
+  expect(
+    state().messages.filter((m) => !m.resolved && m.topic === "question"),
+  ).toHaveLength(1);
+});
+
+it("builds the first tools for a diamond order from local wood, then uses iron", async () => {
+  const { stock, world, room, blocks } = await swordOrder();
+  const c = world.context();
+  Object.assign(world, {
+    visibleFloor: () => true,
+    context: () => ({ ...c, stock: { ...stock } }),
+  });
+  Object.assign(stock, { stick: 0, birch_log: 5, birch_planks: 4 });
+  room.sample();
+  const action = () => room.provision(view, () => false)?.op;
+  expect(action()).toMatchObject({ kind: "craft", item: "stick" });
+  Object.assign(stock, { stick: 4, birch_planks: 2 });
+  expect(action()).toMatchObject({ kind: "craft", item: "birch_planks" });
+  Object.assign(stock, { birch_log: 4, birch_planks: 6 });
+  expect(action()).toMatchObject({ kind: "craft", item: "wooden_pickaxe" });
+  stock.cobblestone = 3;
+  expect(action()).toMatchObject({ kind: "craft", item: "stone_pickaxe" });
+  stock.iron_ingot = 3;
+  expect(action()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
+  blocks.delete(key(target));
+  stock.birch_planks = 1;
+  expect(action()).toMatchObject({ kind: "craft", item: "birch_planks" });
+});
+it("finishes a passage to a diamond vein and descends only on an observed landing", async () => {
+  const { stock, world, room, blocks } = await swordOrder();
+  const c = world.context();
+  Object.assign(world, {
+    visibleFloor: () => true,
+    context: () => ({
+      ...c,
+      stock: { ...stock },
+      position: { x: 0.5, y: 70, z: 0.5 },
+    }),
+  });
+  stock.iron_pickaxe = 1;
+  const hand = { name: "iron_pickaxe", durability: 20 };
+  const equipped = {
+    ...view,
+    self: { ...view.self, equipment: { hand } },
+  } as unknown as PlayerBodyObservation;
+  const point = (y: number) => ({ x: 1, y, z: 0 });
+  for (const y of [71, 70, 69, 68]) blocks.set(key(point(y)), "stone");
+  room.sample();
+  const action = () => room.provision(equipped, () => false)?.op;
+  expect(action()).toEqual({ kind: "dig", position: point(71) });
+  blocks.delete(key(point(71)));
+  const ore = { x: 2, y: 71, z: 0 };
+  blocks.set(key(ore), "diamond_ore");
+  Object.assign(world, { diamondSites: () => [ore] });
+  expect(action()).toEqual({ kind: "dig", position: point(70) });
+  blocks.delete(key(point(70)));
+  expect(action()).toEqual({ kind: "dig", position: ore });
+  blocks.delete(key(ore));
+  expect(action()).toEqual({ kind: "dig", position: point(69) });
+  blocks.delete(key(point(69)));
+  expect(action()).toMatchObject({
+    kind: "move_to",
+    position: { x: 1.5, y: 69, z: 0.5 },
+  });
+});

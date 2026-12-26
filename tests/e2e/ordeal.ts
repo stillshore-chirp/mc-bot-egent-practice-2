@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   digContact,
   travelContact,
@@ -3155,6 +3156,130 @@ async function galleryTrial(
   }
 }
 
+async function diamondSupplyTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  checkpoint("diamond-order");
+  const store = CompanionStore.open(":memory:");
+  try {
+    // Independent starting kit: no pick or diamonds. Only the approach
+    // wall is visible. No fixture edits between dispatch and readback.
+    for (const cmd of [
+      "clear " + bot,
+      "fill 2 77 -30 9 77 -24 stone",
+      "fill 6 78 -29 8 80 -25 stone",
+      "setblock 7 79 -27 diamond_ore",
+      "setblock 7 78 -27 diamond_ore",
+      "setblock 4 78 -26 crafting_table",
+      "give " + bot + " iron_ingot 3",
+      "give " + bot + " stick 3",
+      "tp " + bot + " 5.5 78 -26.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(650);
+    const world = client.survey;
+    const stock = () => world.context().stock;
+    if (
+      stock().diamond ||
+      stock().iron_pickaxe ||
+      stock().iron_ingot !== 3 ||
+      (await body.observe()).perception.blocks.some(
+        (b) => b.name === "diamond_ore",
+      )
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const room = makeRoom(client, store);
+    await room.command(
+      {
+        request: randomUUID(),
+        dimension: world.context().dimension,
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "採掘から製作",
+            goal: "",
+            priority: 50,
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "supply", item: "diamond_sword", count: 1 },
+          },
+        },
+      },
+      {
+        interrupted: () => undefined,
+        stop: async () => false,
+        resume: async () => false,
+        stopped: () => false,
+      },
+    );
+    const job = room.ready();
+    if (!job) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const dispatch: Execute = async (op, _phase, _expected, guard) => {
+      const result = await body.execute(
+        op,
+        undefined,
+        true,
+        guard ? { confirmDig: guard } : undefined,
+      );
+      return result.status === "successful" ? body.observe() : null;
+    };
+    let collected = false;
+    const stop = Date.now() + 45000;
+    while (Date.now() < stop) {
+      room.sample();
+      const v = await body.observe(),
+        ready = room.ready();
+      if (stock().diamond === 2) collected = true;
+      if (ready) await room.run(ready, v, dispatch, () => true);
+      else {
+        const task = room.provision(v, () => false);
+        if (task?.miningJob === job.id)
+          await room.supply(task, dispatch, () => true);
+      }
+      if (
+        roomSchema.parse(store.readRoom()).jobs.find((j) => j.id === job.id)
+          ?.status === "done"
+      )
+        break;
+      await delay(200);
+    }
+    checkpoint("diamond-readback");
+    await r.command("scoreboard players set #diamond fixture 0");
+    await r.command(
+      "execute if block 7 78 -27 air if block 7 79 -27 air if items entity " +
+        bot +
+        " inventory.* diamond_sword run scoreboard players set #diamond fixture 1",
+    );
+    await r.command(
+      "execute if block 7 78 -27 air if block 7 79 -27 air if items entity " +
+        bot +
+        " hotbar.* diamond_sword run scoreboard players set #diamond fixture 1",
+    );
+    const state = roomSchema.parse(store.readRoom());
+    if (
+      !collected ||
+      stock().diamond_sword !== 1 ||
+      stock().diamond ||
+      state.jobs.length !== 1 ||
+      state.jobs[0]?.status !== "done" ||
+      state.messages.some((m) => m.topic === "question" && !m.resolved) ||
+      (await readScore(r, "#diamond", "fixture")) !== 1
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 2 77 -30 9 80 -24 air");
+    await r.command("kill @e[type=item,x=2,y=77,z=-30,dx=8,dy=5,dz=7]");
+    await delay(400);
+  }
+}
+
 // A level flush rock floor, an ore hidden below it and exposed ore beyond
 // the initial sight range. Only the walking surface may direct the first leg.
 async function rockTrial(
@@ -3163,6 +3288,7 @@ async function rockTrial(
   r: LocalRcon,
   bot: string,
 ) {
+  await diamondSupplyTrial(client, body, r, bot);
   await trafficTrial(client, body, r, bot);
   await galleryTrial(client, body, r, bot);
   // Keep the daylight controls independent of night spawns. The long

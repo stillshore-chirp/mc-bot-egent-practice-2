@@ -130,6 +130,7 @@ export const rearrange = z.strictObject({
   title: title.optional(),
 });
 const job = plan.extend({
+  sourcingDiamond: z.literal(true).optional(),
   field: z
     .strictObject({
       plots: z.array(position).max(64),

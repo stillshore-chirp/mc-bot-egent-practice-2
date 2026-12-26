@@ -1,0 +1,319 @@
+import { oreTier } from "../minecraft/ore.js";
+import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
+import { isAir, key, type Point } from "../minecraft/survey.js";
+import { cell, galleryFloor } from "./gallery.js";
+import { supportsPlayer } from "./escape.js";
+import { diamondShortage } from "./materials.js";
+import type { Job, RoomState, Stock } from "./model.js";
+import {
+  approach,
+  fieldPlanks,
+  move,
+  placeStation,
+  supportTable,
+  type World,
+  type Context,
+  type Step,
+} from "./planning.js";
+import { prepareHandles } from "./relay.js";
+import { heat, type Heat } from "./smelting.js";
+import type { Stores, Trip } from "./storage.js";
+
+type Work = Step | Heat | Trip;
+const sides = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+] as const;
+const rock =
+  /^(?:stone|andesite|diorite|granite|tuff|deepslate|dirt|gravel|grass_block)$/u;
+function shift(p: Point, x: number, y: number, z: number) {
+  return { x: p.x + x, y: p.y + y, z: p.z + z };
+}
+const above = (p: Point) => shift(p, 0, 1, 0);
+const below = (p: Point) => shift(p, 0, -1, 0);
+const strong = ["iron_pickaxe", "diamond_pickaxe", "netherite_pickaxe"];
+const ordinary = ["stone_pickaxe", "copper_pickaxe"];
+function equip(item: string): Step {
+  return {
+    phase: "採掘具を持ち替える",
+    op: { kind: "equip", item, destination: "hand" },
+  };
+}
+
+// Navigation hints only. Never use a past cut as evidence of inventory or
+// an ore location. Confirm the face and footing again on each decision.
+export class DiamondSearch {
+  private heading = 0;
+  private cut: Point | undefined;
+  private last: Point | undefined;
+  private order: number | undefined;
+  next(
+    j: Job,
+    s: RoomState,
+    w: World,
+    c: Context,
+    v: View,
+    free: Stock,
+    stores: Stores,
+    blocked: (p: Point) => boolean,
+    eligible: (step: Work | undefined) => boolean,
+    drop: (items: string[]) => Step | undefined,
+    commit: boolean,
+  ): Work | undefined {
+    const need = diamondShortage(j, w, c);
+    if (!need) return;
+    const hand = v.self.equipment.hand;
+    const pick = (items: string[]) =>
+      items.find(
+        (n) =>
+          free[n] &&
+          [hand, ...v.self.inventory].some(
+            (i) => i?.name === n && i.durability !== 0,
+          ),
+      );
+    const iron = pick(strong);
+    const stone = pick(ordinary);
+    const weak = pick(["wooden_pickaxe"]);
+    const take = (names: string[], n: number) =>
+      n > 0 ? stores.fetch(c, names, n) : undefined;
+    const ready = (a: Work | undefined) => (a && eligible(a) ? a : undefined);
+    const product = j.intent.kind === "supply" ? j.intent.item : "diamond";
+    const items = product === "diamond" ? ["diamond"] : [product, "diamond"];
+    const stock =
+      ready(drop(items)) ??
+      ready(take([product], product === "diamond" ? need : 1)) ??
+      (product !== "diamond" ? ready(take(["diamond"], need)) : undefined);
+    if (stock) return stock;
+    const zones = s.zones.filter((z) => z.dimension === c.dimension);
+    const craft = (name: string): Step | undefined => {
+      const r = w.recipe(name, free);
+      if (!r || r.missing || !Object.keys(r.input).length) return;
+      if (r.table) {
+        if (name === "crafting_table") return;
+        const table = supportTable({ ...c, stock: free }, w, zones);
+        if (table?.ask && free.crafting_table) return;
+        if (table?.ask)
+          return (
+            ready(take(["crafting_table"], 1)) ??
+            craft("crafting_table") ??
+            fieldPlanks(w, free, 4)
+          );
+        if (table) return table;
+      }
+      return {
+        phase: "加工・" + name,
+        op: { kind: "craft", item: name, count: r.count },
+      };
+    };
+    const handles = () => {
+      const prep = prepareHandles(w, free);
+      return (prep && craft(prep.first)) ?? take(["stick"], 2);
+    };
+    const ingots = free.iron_ingot ?? 0;
+    const raw = free.raw_iron ?? 0;
+    const cobble = free.cobblestone ?? 0;
+    const canForge = ingots >= 3;
+    const missing = Math.max(0, 3 - ingots);
+    const held = iron ?? stone ?? weak;
+    const tier = iron ? 3 : stone ? 2 : 1;
+    const use = (p: Point, name: string, tool: string, phase: string): Step => {
+      if (hand?.name !== tool) return equip(tool);
+      return {
+        ...approach(c, p, { kind: "dig", position: p }, phase),
+        expectedBlock: name,
+      };
+    };
+    if (!iron) {
+      const gear =
+        ready(drop([...strong, "iron_ingot", "raw_iron"])) ??
+        ready(take(strong, 1)) ??
+        ready(take(["iron_ingot"], missing));
+      if (gear) return gear;
+      if (!stone && !canForge && raw < missing) {
+        const supplies =
+          ready(take(ordinary, 1)) ??
+          (cobble < 3
+            ? (ready(drop(["cobblestone"])) ??
+              ready(take(["cobblestone"], 3 - cobble)))
+            : undefined);
+        if (supplies) return supplies;
+      }
+      if (canForge || (!stone && (cobble >= 3 || !weak) && raw < missing)) {
+        if ((free.stick ?? 0) < 2) return handles();
+        const tool = canForge
+          ? "iron_pickaxe"
+          : cobble >= 3
+            ? "stone_pickaxe"
+            : "wooden_pickaxe";
+        return (
+          craft(tool) ??
+          (tool === "wooden_pickaxe" ? fieldPlanks(w, free, 3) : undefined)
+        );
+      }
+      if (raw < missing) {
+        const stored = ready(take(["raw_iron"], missing - raw));
+        if (stored) return stored;
+      } else {
+        const furnace = w
+          .ironSites?.()
+          .find(
+            (p) => /^(blast_)?furnace$/u.test(w.block(p) ?? "") && !blocked(p),
+          );
+        if (!furnace) {
+          if (free.furnace)
+            return placeStation({ ...c, stock: free }, w, zones, "furnace");
+          const station =
+            ready(take(["furnace"], 1)) ??
+            craft("furnace") ??
+            (cobble < 8 ? ready(take(["cobblestone"], 8 - cobble)) : undefined);
+          if (station) return station;
+        } else {
+          const fuel = [
+            "coal",
+            "charcoal",
+            ...Object.keys(free).filter((k) => k.endsWith("_planks")),
+          ].find(
+            (k) =>
+              (free[k] ?? 0) >=
+              (k.endsWith("_planks") ? Math.ceil(missing / 1.5) : 1),
+          );
+          if (!fuel)
+            return (
+              ready(take(["coal", "charcoal"], 1)) ??
+              fieldPlanks(w, free, Math.ceil(missing / 1.5))
+            );
+          return heat(c, furnace, {
+            ore: "raw_iron",
+            count: missing,
+            fuel,
+            units: fuel.endsWith("_planks") ? Math.ceil(missing / 1.5) : 1,
+          });
+        }
+      }
+    }
+    if (!held) return;
+    const target = iron ? "diamond_ore" : "iron_ore";
+    const floor = cell(c.position);
+    const seen = v.perception.blocks
+      .filter(
+        (b) => b.position.dimension === c.dimension && b.name.endsWith(target),
+      )
+      .map((b) => cell(b.position));
+    if (iron && !seen.length) seen.push(...(w.diamondSites?.() ?? []));
+    if (!iron && stone && !seen.length)
+      seen.push(...(w.ironSites?.((_p, n) => n.endsWith("iron_ore")) ?? []));
+    // Prefer the lower ore in a column: a drop on the upper surface
+    // can otherwise be unreachable under a low ceiling.
+    const distance = (p: Point) =>
+      Math.hypot(p.x - floor.x, p.y - floor.y, p.z - floor.z);
+    seen.sort((a, b) => distance(a) - distance(b));
+    // A vein behind the upper half of a wall can already be visible.
+    // Finish the opening so drops on the far side are reachable.
+    const opening = this.order === j.id ? this.cut : undefined;
+    const finishOpening =
+      opening?.y === floor.y &&
+      Math.abs(opening.x - floor.x) + Math.abs(opening.z - floor.z) === 1 &&
+      isAir(w.block(above(opening)) ?? "") &&
+      rock.test(w.block(opening) ?? "");
+    for (const p of seen) {
+      if (
+        finishOpening &&
+        Math.abs(p.x - floor.x) + Math.abs(p.z - floor.z) > 1
+      )
+        continue;
+      const name = w.block(p);
+      if (
+        !name?.endsWith(target) ||
+        oreTier(name) > tier ||
+        blocked(p) ||
+        supportsPlayer(w, c, s, p)
+      )
+        continue;
+      const action = use(
+        p,
+        name,
+        held,
+        iron ? "露出したダイヤ鉱石を採掘" : "ツルハシ用の鉄を採掘",
+      );
+      if (eligible(action)) return action;
+    }
+
+    // Start a staircase from an exposed wall. Lower only the column we
+    // opened, not the floor of a room, a bridge or an existing mine.
+    const same = this.order === j.id;
+    const heading = same ? this.heading : 0;
+    const depth = iron ? -54 : 16;
+    const digging = stone ?? held;
+    const open = (p: Point) =>
+      isAir(w.block(p) ?? "") || w.block(p) === "torch";
+    const liquid = (p: Point) =>
+      /^(lava|water|magma_block)$/u.test(w.block(p) ?? "");
+    const advance = (p: Point) =>
+      move(p, p.y < floor.y ? "坑道を一段下る" : "未調査の岩面へ前進", 0.55);
+    let corridor: Step | undefined;
+    for (const turn of [0, 1, 3, 2]) {
+      const index = (heading + turn) % 4;
+      const dir = sides[index];
+      if (!dir) continue;
+      const [x, z] = dir;
+      const foot = shift(floor, x, 0, z),
+        head = above(foot),
+        tread = below(foot);
+      if ([head, foot, tread].some(blocked)) continue;
+      const fresh = same && this.cut && key(this.cut) === key(foot);
+      const face = !open(head) ? head : !open(foot) ? foot : undefined;
+      const down = floor.y > depth && fresh && open(foot) && open(head);
+      const p = face ?? (down && !open(tread) ? tread : undefined);
+      let next: Step | undefined;
+      if (p) {
+        const name = w.block(p) ?? "";
+        const required = oreTier(name);
+        if (
+          !(rock.test(name) || required > 0) ||
+          required > tier ||
+          !w.visibleFloor?.(above(p)) ||
+          supportsPlayer(w, c, s, p) ||
+          liquid(above(p)) ||
+          sides.some(([dx, dz]) => liquid(shift(p, dx, 0, dz)))
+        )
+          continue;
+        if (p === tread && !galleryFloor(w.block(below(tread)) ?? "")) continue;
+        next = use(
+          p,
+          name,
+          required === 3 ? held : digging,
+          face ? "未調査の岩面を掘進" : "下り階段を掘る",
+        );
+      } else {
+        const step = down ? tread : foot;
+        if (
+          !galleryFloor(w.block(below(step)) ?? "") ||
+          !w.visibleFloor?.(step, true)
+        )
+          continue;
+        if (!fresh) {
+          if (same && this.last && key(foot) === key(this.last)) continue;
+          const walk = advance(foot);
+          if (!corridor && eligible(walk)) corridor = walk;
+          continue;
+        }
+        next = advance(step);
+      }
+      if (!eligible(next)) continue;
+      if (commit) {
+        this.order = j.id;
+        this.heading = index;
+        if (next.op?.kind === "dig") this.cut = foot;
+        if (next.op?.kind === "move_to") this.last = floor;
+      }
+      return next;
+    }
+    if (corridor && commit) {
+      this.order = j.id;
+      this.last = floor;
+    }
+    return corridor;
+  }
+}

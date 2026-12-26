@@ -250,6 +250,7 @@ export function revise(
         if ("a" in i && volume(i) > 4096) throw Error();
         delete j.field;
         delete j.stall;
+        delete j.sourcingDiamond;
         j.intent = i;
         j.title = cmd.title ?? i.kind;
         j.goal = "";

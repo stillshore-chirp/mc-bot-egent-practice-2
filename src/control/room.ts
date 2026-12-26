@@ -6,6 +6,7 @@ import {
   type AnimalContext,
 } from "../decision/animal-conservation.js";
 import {
+  canSource,
   materialGap,
   materialStatus,
   openMaterial,
@@ -218,6 +219,13 @@ export class ControlRoom {
       unsafe,
       stage,
     );
+    if (stage === "selection" && action?.miningJob) {
+      const target = this.data.jobs.find((j) => j.id === action.miningJob);
+      if (target && target.phase !== action.phase) {
+        target.phase = action.phase;
+        this.save();
+      }
+    }
     const row = this.provisioner.decisions[0];
     if (row) {
       const before = observe(this.world.context(), view);
@@ -1844,6 +1852,16 @@ export class ControlRoom {
         const q = openMaterial(s, j);
         if (!q || !due({ ...j, status: "queued" }, s, c, this.lastSample))
           continue;
+        if (
+          j.phase === materialQuestion("diamond") &&
+          canSource(s, j, this.world, c, this.lastSample)
+        ) {
+          this.resolveWait(j, q, "retry");
+          this.retries.delete(j);
+          this.startMining(j);
+          events.push("不足素材の自動調達を開始");
+          continue;
+        }
         const product = j.intent.item;
         if ((c.stock[product] ?? 0) < j.intent.count) {
           // Missing stations, tools and individual material shortfalls are
@@ -1913,11 +1931,26 @@ export class ControlRoom {
     this.log(type);
     this.save();
   }
+  private startMining(j: Job) {
+    j.sourcingDiamond = true;
+    j.status = "queued";
+    j.tries = 0;
+    delete j.stall;
+    j.phase = "ダイヤモンドを自動調達 ・ 道具と採掘先を確認";
+    rememberPlan(this.data, j, j.phase);
+  }
   ready() {
     if (this.store.snapshot().stopped) return;
     const c = this.world.context();
     return this.data.jobs
-      .filter((j) => due(j, this.data, c, Date.now()))
+      .filter(
+        (j) =>
+          due(j, this.data, c, Date.now()) &&
+          !(
+            j.sourcingDiamond &&
+            canSource(this.data, j, this.world, c, Date.now())
+          ),
+      )
       .sort(order)[0];
   }
   private complete(j: Job) {
@@ -2096,6 +2129,7 @@ export class ControlRoom {
         j.intent.kind !== "sleep"
       )
         rememberPlan(s, j, "作業を再開 ・ 進捗と現地を照合");
+      delete j.sourcingDiamond;
       j.status = "working";
       j.triggered = true;
       const tree = this.harvests.get(j);
@@ -2201,6 +2235,15 @@ export class ControlRoom {
       }
       j.next = 0;
       if (action.ask) {
+        if (
+          !action.approval &&
+          action.ask.endsWith(materialQuestion("")) &&
+          canSource(s, j, this.world, c, Date.now())
+        ) {
+          this.retries.delete(j);
+          this.startMining(j);
+          return;
+        }
         this.ask(j, action.ask, action.approval);
         return;
       }
