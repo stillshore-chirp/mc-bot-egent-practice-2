@@ -353,8 +353,13 @@ export class Survey {
       if (bot.blockAt(support, false)?.boundingBox !== "block") continue;
       const face = target.offset(0.5, 0.5, 0.5).plus(delta.scaled(0.5));
       const ray = face.minus(eye);
-      if (ray.dot(delta) <= 0 || ray.norm() > 4.5) continue;
-      const hit = bot.world.raycast(eye, ray.normalize(), ray.norm() + 0.02);
+      const distance = ray.norm();
+      if (ray.dot(delta) <= 0 || distance > 4.5) continue;
+      const hit = bot.world.raycast(
+        eye,
+        ray.scaled(1 / distance),
+        distance + 0.02,
+      );
       if (raycastHitPosition(hit)?.equals(support)) return true;
     }
     return false;

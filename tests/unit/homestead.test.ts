@@ -2178,7 +2178,13 @@ it("rejects a support hidden behind the tunnel wall before walking to the stance
         blockAt: (p: Vec3) => ({
           boundingBox: p.equals(support) ? "block" : "empty",
         }),
-        world: { raycast: () => ({ position: first }) },
+        world: {
+          raycast: (_eye: Vec3, direction: Vec3, reach: number) => {
+            expect(direction.norm()).toBeCloseTo(1);
+            expect(reach).toBeCloseTo(Math.hypot(2, 1.62) + 0.02);
+            return { position: first };
+          },
+        },
       }) as unknown as Bot,
     "test",
   );
