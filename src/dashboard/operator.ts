@@ -1217,7 +1217,7 @@ function conversationRow(m, j) {
   if (m.important && !m.job) who.append(elt("span", "重要", "warn"));
   if (!m.read) who.append(elt("span", "未読", "warn"));
   if (m.resolved) who.append(elt("span", "対応済み"));
-  row.append(who, elt("p", m.text, "bubble"));
+  row.append(who, elt("p", questionText(m), "bubble"));
   if (j)
     row.insertBefore(
       elt("p", "作業 #" + j.id + " " + j.title, "contextLabel"),
@@ -1447,7 +1447,7 @@ function messages() {
             " #" +
             target.id +
             " に返信\u3000" +
-            target.text
+            questionText(target)
         : "返信先の記録なし #" + thread,
     );
     label.title = label.textContent;
@@ -1532,6 +1532,68 @@ function messages() {
   chatSignature = signature;
   lastView = view;
 }
+// Stored questions are also used to match retries. Translate at the display boundary.
+function materialHelp(j) {
+  if (j?.status !== "waiting") return;
+  const item = /^([a-z_]+) が不足。保管庫・採取範囲/.exec(j.phase)?.[1];
+  if (!item) return;
+  const name = itemLabel(item);
+  const supply = j.intent?.kind === "supply";
+  const goal = supply
+    ? itemLabel(j.intent.item) + " × " + j.intent.count + " の調達に"
+    : "";
+  // Only suggest areas for known block sources. A drop is not a block ID.
+  const area =
+    /_(?:log|stem|planks)$/.test(item) ||
+    [
+      "cobblestone",
+      "stone",
+      "dirt",
+      "sand",
+      "gravel",
+      "netherrack",
+      "obsidian",
+      "iron_ore",
+      "deepslate_iron_ore",
+    ].includes(item);
+  const note =
+    item === "diamond"
+      ? "鉱石の場所だけでは調達できません。"
+      : item.endsWith("iron_ore")
+        ? "必要なのは鉱石ブロックです。鉄の原石は数に入りません。"
+        : "";
+  return {
+    supply,
+    area,
+    title:
+      supply && j.intent.item === item
+        ? name + "が目標の" + j.intent.count + "個に届いていません。"
+        : goal + name + "が足りません。",
+    steps:
+      "今は用意できない場合、返信は不要です。" +
+      note +
+      "\n" +
+      (area
+        ? "品物を渡すか、供給保管庫か採取範囲を登録したら再確認してください。"
+        : "Botに渡すか、品物が入ったチェストを供給保管庫に登録したら再確認してください。"),
+  };
+}
+function questionText(m) {
+  if (m.from === "system" && m.topic === "question" && m.job) {
+    const item = /(?:^| ・ )([a-z_]+) が不足。保管庫・採取範囲/.exec(
+      m.text,
+    )?.[1];
+    if (item) return itemLabel(item) + "の不足についての確認";
+  }
+  return m.text;
+}
+function askAmount(m) {
+  replyToMessage(m);
+  if (val("text")) return;
+  byId("consult").checked = true;
+  put("text", "材料はあと何個必要ですか？");
+  byId("text").oninput();
+}
 function messageEntry(m, chat, current) {
   const j = state.jobs.find((j) => j.id === m.job);
   const { row, actions: e } = conversationRow(m, j);
@@ -1557,20 +1619,22 @@ function messageEntry(m, chat, current) {
       .querySelector(".who")
       .prepend(elt("strong", kind + " #" + m.id, "contextLabel"));
     if (work) {
-      const material = /^([a-z_]+) が不足。/.exec(j.phase)?.[1];
-      row.querySelector(".bubble").textContent = material
-        ? itemLabel(material) +
-          "が足りません。" +
-          j.phase.slice((material + " が不足。").length)
-        : j.phase;
+      const gap = m.approval ? null : materialHelp(j);
+      row.querySelector(".bubble").textContent = gap ? gap.title : j.phase;
+      if (gap?.supply && m.channel !== "game" && m.channel !== "note")
+        e.append(button("不足数を聞く", () => askAmount(m)));
       row.insertBefore(
         elt(
           "p",
           m.approval
             ? "承認すると変更を許可し、作業を再開します。"
-            : m.recheckedAt
-              ? time(m.recheckedAt) + " 再確認済み。材料不足が続いています。"
-              : "条件が整ったら再確認してください。返信だけでは再開しません。",
+            : (m.recheckedAt
+                ? time(m.recheckedAt) +
+                  " 再確認済み。材料不足が続いています。\n"
+                : "") +
+                (gap
+                  ? gap.steps
+                  : "条件が整ったら再確認してください。返信だけでは再開しません。"),
           "waitHint",
         ),
         e,
@@ -1728,63 +1792,107 @@ function displayPhase(j){
   if(missing)return itemLabel(missing[1])+"が足りません。";
   return j.phase;
 }
-function answerJob(row,j,m){
-  const section=elt("div",undefined,"answerJob");
-  section.id="answer"+j.id;
-  section.tabIndex=-1;
-  section.setAttribute("role","group");
-  section.setAttribute("aria-label","作業 #"+j.id+" の回答");
+function answerJob(row, j, m) {
+  const section = elt("div", undefined, "answerJob");
+  section.id = "answer" + j.id;
+  section.tabIndex = -1;
+  section.setAttribute("role", "group");
+  section.setAttribute("aria-label", "作業 #" + j.id + " の回答");
   row.append(section);
-  if(!m){
-    section.append(elt("p","対応する確認が見つかりません。通知と最新の作業状況をご確認ください。"));
+  if (!m) {
+    section.append(
+      elt(
+        "p",
+        "対応する確認が見つかりません。通知と最新の作業状況をご確認ください。",
+      ),
+    );
     return;
   }
-  const material=/^([a-z_]+) が不足。/.exec(j.phase)?.[1];
-  const supply=/手渡すか供給元|供給元に登録|保管庫・採取範囲/.test(j.phase);
-  const caption=elt("strong",(m.approval?"承認が必要":"再開の条件")+" ・ 確認 #"+m.id);
-  section.append(elt("b","#"+j.id+" "+j.title),caption,elt("p",displayPhase(j)));
-  const help=elt("p",material && j.phase.includes("保管庫・採取範囲")?
-    (material==="iron_ore"?"この工程は鉄鉱石ブロックが対象です。鉄の原石は数に入りません。":"")+
-    "供給保管庫か採取範囲を設定し、再確認してください。":m.approval?"承認すると、この変更を許可して作業を再開します。":supply?
-    (j.phase.includes("手渡す")?"品物を渡すか、地図でチェストを選び、供給保管庫に登録してください。":"保管先のチェストを地図で選び、供給保管庫に登録してください。"):
-    "条件が整ったら再確認してください。");
-  help.id="answerHelp"+j.id;
-  const actions=elt("div",undefined,"answerActions");
-  const act=(label,fn)=>{
-    const b=button(label,fn);
-    b.dataset.control="";
-    b.id="answerButton"+m.id+"n"+actions.childElementCount;
+  const gap = m.approval ? null : materialHelp(j);
+  const supply = /手渡すか供給元|供給元に登録|保管庫・採取範囲/.test(j.phase);
+  const caption = elt(
+    "strong",
+    (m.approval ? "承認が必要" : "再開の条件") + " ・ 確認 #" + m.id,
+  );
+  section.append(
+    elt("b", "#" + j.id + " " + j.title),
+    caption,
+    elt("p", gap ? gap.title : displayPhase(j)),
+  );
+  const help = elt(
+    "p",
+    gap
+      ? gap.steps
+      : m.approval
+        ? "承認すると、この変更を許可して作業を再開します。"
+        : supply
+          ? j.phase.includes("手渡す")
+            ? "品物を渡すか、地図でチェストを選び、供給保管庫に登録してください。"
+            : "保管先のチェストを地図で選び、供給保管庫に登録してください。"
+          : "条件が整ったら再確認してください。",
+  );
+  help.id = "answerHelp" + j.id;
+  const actions = elt("div", undefined, "answerActions");
+  const act = (label, fn) => {
+    const b = button(label, fn);
+    b.dataset.control = "";
+    b.id = "answerButton" + m.id + "n" + actions.childElementCount;
     actions.append(b);
     return b;
   };
-  const submit=act(m.approval?"承認して再開":"再確認して再開",async()=>{
-    if(historyAt||!roomFresh()||pendingQuestions().get(j.id)?.id!==m.id)return;
-    submit.disabled=true;
-    info.textContent="受付を確認しています…";
-    const ok=await send({op:"message",id:m.id,action:m.approval?"accept":"retry"});
-    if(info.isConnected){
-      submit.disabled=false;
-      if(ok)info.textContent="受け付けました。判定結果を待っています。";
-    }
-    if(!ok&&info.isConnected)info.textContent="処理を確認できません。接続と最新の作業状況を確認してください。";
-  });
-  submit.setAttribute("aria-describedby",help.id);
-  act("返信する",()=>replyToMessage(m));
-  if(supply)act("供給保管庫の設定",()=>{
-    put("zoneType","supply");
-    reveal("manual");
-    byId("zoneType").focus();
-    hint("チェストの位置を確認し「地点・範囲登録」を押してください");
-  });
-  if(j.phase.includes("保管庫・採取範囲"))act("採取範囲の設定",()=>{
-    put("zoneType","source");
-    reveal("manual");
-    byId("zoneType").focus();
-    hint("採取を許可する範囲を選び「地点・範囲登録」を押してください");
-  });
-  const info=elt("small",m.recheckedAt?time(m.recheckedAt)+" 再確認済み。材料不足が続いています。":"返信は相談のみ。再開には上の操作が必要です。");
-  info.setAttribute("role","status");
-  section.append(help,actions,info);
+  const submit = act(
+    m.approval ? "承認して再開" : "再確認して再開",
+    async () => {
+      if (
+        historyAt ||
+        !roomFresh() ||
+        pendingQuestions().get(j.id)?.id !== m.id
+      )
+        return;
+      submit.disabled = true;
+      info.textContent = "受付を確認しています…";
+      const ok = await send({
+        op: "message",
+        id: m.id,
+        action: m.approval ? "accept" : "retry",
+      });
+      if (info.isConnected) {
+        submit.disabled = false;
+        if (ok) info.textContent = "受け付けました。判定結果を待っています。";
+      }
+      if (!ok && info.isConnected)
+        info.textContent =
+          "処理を確認できません。接続と最新の作業状況を確認してください。";
+    },
+  );
+  submit.setAttribute("aria-describedby", help.id);
+  if (gap?.supply && m.channel !== "game" && m.channel !== "note")
+    act("不足数を聞く", () => askAmount(m));
+  act("返信する", () => replyToMessage(m));
+  if (supply)
+    act("供給保管庫の設定", () => {
+      put("zoneType", "supply");
+      reveal("manual");
+      byId("zoneType").focus();
+      hint("チェストの位置を確認し「地点・範囲登録」を押してください");
+    });
+  if (gap?.area)
+    act("採取範囲の設定", () => {
+      put("zoneType", "source");
+      reveal("manual");
+      byId("zoneType").focus();
+      hint("採取を許可する範囲を選び「地点・範囲登録」を押してください");
+    });
+  const info = elt(
+    "small",
+    m.recheckedAt
+      ? time(m.recheckedAt) + " 再確認済み。材料不足が続いています。"
+      : gap
+        ? "チャットでも「#" + m.id + " 再試行」で確認できます。"
+        : "返信は相談のみ。再開には上の操作が必要です。",
+  );
+  info.setAttribute("role", "status");
+  section.append(help, actions, info);
 }
 let movingJob, drawnQueue;
 function planMap(queue,jobs,statuses,questions){
@@ -2091,7 +2199,7 @@ function refreshState() {
     const receipt = clear("receipt");
     receipt.append(
       button(
-        "受付 #" + last.id + " → " + statuses[last.status] + " ・ " + last.phase,
+        "受付 #" + last.id + " → " + statuses[last.status] + " ・ " + displayPhase(last),
         () => reveal("mission"),
       ),
     );

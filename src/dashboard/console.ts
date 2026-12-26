@@ -89,6 +89,7 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 .pendingCard .bubble{padding:0;background:none;border:0;border-radius:0}
 .pendingCard .chatActions{margin-top:10px}
 .chatLine .contextLabel{color:var(--warning);font-size:13px;font-weight:700;margin:4px 0}
+.chatLine .waitHint,#queue .answerJob p{white-space:pre-line}
 .chatLine .waitHint{color:var(--muted);margin:4px 0;line-height:1.55}
 #composer .chatActions button{min-height:36px}
 #inbox .pendingCard.system .bubble{border:0;padding:0}

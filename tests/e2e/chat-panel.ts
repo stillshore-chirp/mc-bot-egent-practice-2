@@ -1,4 +1,5 @@
 // Synthetic room only. Intercept every request, including writes.
+import { materialQuestion } from "../../src/control/planning.js";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import process from "node:process";
@@ -88,6 +89,15 @@ try {
         phase: "建築場所の確認待ち",
         priority: 60,
       });
+    }
+    if (tag.startsWith("material")) {
+      const j = jobs[0];
+      const m = messages.find((q) => q.id === 3);
+      assert.ok(j && m);
+      j.title = "遠征用の斧を用意";
+      j.intent = { kind: "supply", item: "diamond_axe", count: 1 };
+      j.phase = materialQuestion("diamond");
+      m.text = j.title + " ・ " + j.phase;
     }
     const state = {
       messages,
@@ -344,6 +354,10 @@ try {
         await mission.screenshot({
           path: "/tmp/chat-" + tag + "-" + String(width) + "-answer.png",
         });
+        assert.equal(
+          await page.locator("#answer12").getByText("採取範囲の設定").count(),
+          1,
+        );
         await page.locator("#answer12").getByText("返信する").click();
         assert.match(await page.innerText("#replyTo"), /作業 #12/);
         assert.deepEqual(commands, []);
@@ -384,6 +398,48 @@ try {
       panel.screenshot({
         path: "/tmp/chat-" + tag + "-" + String(width) + name + ".png",
       });
+    if (tag.startsWith("material")) {
+      await page.click("#pendingView");
+      const question = page.locator('#inbox [data-message="3"]');
+      await question.waitFor();
+      await shot("");
+      console.log(
+        "check shortage",
+        width,
+        await question.evaluate((e) => [e.clientWidth, e.scrollWidth]),
+      );
+      const description = await question.innerText();
+      assert.match(description, /ダイヤモンドの斧/);
+      assert.match(description, /返信は不要/);
+      assert.doesNotMatch(description, /代替材|採取範囲|diamond/);
+      assert.ok(await question.evaluate((e) => e.scrollWidth <= e.clientWidth));
+      await question.getByText("不足数を聞く").click();
+      assert.equal(
+        await page.inputValue("#text"),
+        "材料はあと何個必要ですか？",
+      );
+      assert.ok(await page.isChecked("#consult"));
+      assert.match(await page.innerText("#replyTo"), /作業 #12/);
+      assert.doesNotMatch(await page.innerText("#replyTo"), /代替材/);
+      assert.equal(commands.length, 0);
+      await page.fill("#text", "下書き");
+      await page.click("#pendingView");
+      await question.getByText("不足数を聞く").click();
+      assert.equal(await page.inputValue("#text"), "下書き");
+      await page.click("#closeChat");
+      await page.getByRole("button", { name: "指令", exact: true }).click();
+      await page.click("#jump12");
+      const answer = page.locator("#answer12");
+      assert.equal(await answer.getByText("採取範囲の設定").count(), 0);
+      assert.equal(await answer.getByText("供給保管庫の設定").count(), 1);
+      assert.match(await answer.innerText(), /#3 再試行/);
+      await answer.getByText("再確認して再開").click();
+      await answer.getByText(/再確認済み/).waitFor();
+      assert.deepEqual(commands, [{ op: "message", id: 3, action: "retry" }]);
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
     await shot("");
     console.log(
       "check",

@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "0d122a48ffd11fa96f8cf031171ec7d6509fb896e49b3e229bb8a00c3bc30b36",
-  "reviewSha256": "006acecd389cb7084a5304ef104f490ee31ef484559465d4d78b61a5be7f71ac",
-  "reviewedSet": "fc40e661f202e8e763d577cd38ef20c8ae9545e9cb851d231208998a7c053608",
+  "reviewSha256": "d48e7cd0397bfcb42ef53d3fb465eb7a1d3d4e0883a6a0f1616b86aa65a74372",
+  "reviewedSet": "fc643fa95fca81a90c2759dbd070584afb92cdbd9f019fb7eef1035ff4264280",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -509,14 +509,14 @@
       "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "d4ad380335aa4eb084b579b15fd47f76206a4999d9c8812563fce01ddcf20681",
+      "sha256": "f507e3cce3e62c27d71ed1ccb61799413b7b1c7d232e347496dc82e88a97078e",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/orders-after.png"
+      "evidence": "docs/observation-examples/shortage-after.png"
     },
     "src/dashboard/creatures.ts": {
       "sha256": "73f3b098047982bd3c012b4727fb214a03cf16a7de92a6e216b0b2d1e070f3b7",
@@ -622,14 +622,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "4c16e630dd7133bf90e36b5635dfec6f0befcec45ad59f0e73ebbb2574d36e53",
+      "sha256": "4470c4c91a994731138ed90139275c94d68edf073f75ba4fdcc78c27648c5653",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/orders-after.png"
+      "evidence": "docs/observation-examples/shortage-after.png"
     },
     "src/dashboard/page.ts": {
       "sha256": "b17bdbb60d5d9c57703f6211231835a9ed4f1db956466f0711e98ae353180fcf",
@@ -1304,6 +1304,26 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/orders-after.png"
+    },
+    "docs/observation-examples/shortage-before.png": {
+      "sha256": "6127c31b17712780b3eb650081a3f7061d330cda3dbd57893dd59471a1a7bcf7",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成の材料確認、変更前",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/shortage-before.png"
+    },
+    "docs/observation-examples/shortage-after.png": {
+      "sha256": "89b3a2af4e9fda3120831006b70ccb60d3b46007c00ee9170f194cee200861fc",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成の材料確認、変更後",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/shortage-after.png"
     }
   },
   "excludedDependencyAssets": {
