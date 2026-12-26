@@ -989,7 +989,12 @@ export class ControlRoom {
     this.conversation ??= controller;
     return (await this.reply(msg, controller.signal, operator)) ?? "";
   }
-  private async reply(m: Message, signal: AbortSignal, operator: Operator) {
+  private async reply(
+    m: Message,
+    signal: AbortSignal,
+    operator: Operator,
+    effort?: Parameters<CompanionAgent["consult"]>[2],
+  ) {
     const channel = m.channel ?? "dashboard",
       game = channel === "game";
     let changed = false;
@@ -1266,6 +1271,7 @@ export class ControlRoom {
           relationship: game ? "" : this.store.snapshot().relationshipSummary,
         },
         signal,
+        effort,
       );
       if (signal.aborted || operator.stopped()) return;
       if (c.dimension !== this.world.context().dimension)
@@ -1614,13 +1620,16 @@ export class ControlRoom {
           (cmd.action === "replace" || cmd.action === "schedule")))
     )
       operator.interrupted();
-    if (consult) {
+    if (consult && cmd.op === "post") {
       this.conversation = new AbortController();
       if (requestEvent)
         this.recorder?.link(this.conversation.signal, requestEvent);
-      void this.reply(consult, this.conversation.signal, operator).catch(() =>
-        this.cancel(),
-      );
+      void this.reply(
+        consult,
+        this.conversation.signal,
+        operator,
+        cmd.effort,
+      ).catch(() => this.cancel());
     }
     if (jobId !== undefined) return { jobId };
   }

@@ -128,6 +128,14 @@ function syncCommands() {
             ? "相談中…"
             : "";
   const consult = byId("consult").checked;
+  const effortChoice = byId("chatEffort");
+  effortChoice.disabled = !consult || posting;
+  const configured = lastRuntime?.usage?.requestedReasoningEffort;
+  const level =
+    configured && [...effortChoice.options].find((o) => o.value === configured);
+  const caption = level ? "既定（" + level.textContent + "）" : "既定";
+  if (effortChoice.options[0].textContent !== caption)
+    effortChoice.options[0].textContent = caption;
   const status =
     (pendingView && writable ? "" : reason) ||
     (posting ? "送信中…" : chatReceipt);
@@ -273,7 +281,7 @@ async function send(command) {
       receiptId = result.jobId;
       setText("receipt", "受付済み ・ 現地結果は未確認");
     }
-    hint("受け付けました");
+    if (byId("composer").hidden || !["post","message"].includes(command.op)) hint("受け付けました");
     await update();
     return true;
   } catch {
@@ -281,7 +289,7 @@ async function send(command) {
       receiptId = null;
       setText("receipt", "受付を確認できません。再送前にミッションを確認してください");
     }
-    hint(command.op==="arrange"?"変更できません。入力、循環する指定、作業の状態を確認してください":"操作を確認できません。入力・接続・停止状態を確認してください");
+    if (byId("composer").hidden || !["post","message"].includes(command.op)) hint(command.op==="arrange"?"変更できません。入力、循環する指定、作業の状態を確認してください":"操作を確認できません。入力・接続・停止状態を確認してください");
     return false;
   }
 }
@@ -1075,7 +1083,12 @@ function messages() {
     topic,
     replyId,
     state.messages,
-    state.jobs.map((j) => [j.id, j.status, j.phase, j.title]),
+    state.jobs.map((j) => [
+      j.id,
+      j.status,
+      j.status === "waiting" ? j.phase : "",
+      j.title,
+    ]),
     state.versions.map((v) => v.id),
   ]);
   if (chatSignature === signature) return;
@@ -1258,9 +1271,12 @@ function messageEntry(m, chat, current) {
     }
   };
   if (!m.read) {
-    const read = button("既読にする", () =>
-      send({ op: "message", id: m.id, action: "read" }),
-    );
+    const read = button("既読にする", async () => {
+      if (!(await send({ op: "message", id: m.id, action: "read" }))) {
+        chatReceipt = "既読にできません。接続を確認してください。";
+        syncCommands();
+      }
+    });
     read.className = "quietAction";
     row.querySelector(".who").append(read);
   }
@@ -1322,6 +1338,7 @@ byId("send").onclick = async () => {
     text,
     important: byId("important").checked || topic === "urgent",
     consult,
+    ...(consult && val("chatEffort") ? { effort: val("chatEffort") } : {}),
     version: Number(val("version")) || null,
   });
   if (key === draftKey()) {
@@ -1331,7 +1348,7 @@ byId("send").onclick = async () => {
         ? "送信しました"
         : "メモを保存しました"
       : "送信を確認できません。履歴を確認してから再送してください。";
-    if (ok) toLatest();
+    if (ok && !pendingView) toLatest();
   } else if (ok && chatDrafts.get(key)?.text.trim() === text)
     chatDrafts.delete(key);
   posting = false;

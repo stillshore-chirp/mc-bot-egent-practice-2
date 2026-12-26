@@ -97,6 +97,7 @@ try {
       id?: number;
       thread?: number;
       consult?: boolean;
+      effort?: string;
     }
     const commands: Command[] = [];
     await page.route("**/*", async (route) => {
@@ -111,7 +112,11 @@ try {
           });
         case "/api/snapshot":
           return json({
-            runtime: { running: true, currentOperation: null },
+            runtime: {
+              running: true,
+              currentOperation: null,
+              usage: { requestedReasoningEffort: "medium" },
+            },
             memories: [],
           });
         case "/api/live":
@@ -183,6 +188,12 @@ try {
       ]),
       errors,
     );
+    assert.ok(
+      await panel.evaluate(
+        (e) =>
+          e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight,
+      ),
+    );
     assert.deepEqual(errors, []);
     if (tag !== "before") {
       const ids = () =>
@@ -220,6 +231,13 @@ try {
       assert.match(await page.innerText("#replyTo"), /対岸/);
       await page.click("#replyTo button");
       await page.selectOption("#toTopic", "general");
+      const effort = page.getByLabel("推論強度", { exact: true });
+      assert.equal(await effort.inputValue(), "");
+      assert.equal(
+        await effort.locator("option").first().innerText(),
+        "既定（中）",
+      );
+      await effort.selectOption("high");
       const write = page.locator("#text");
       await write.fill("下書き");
       await page.click("#closeChat");
@@ -232,6 +250,30 @@ try {
       assert.match(await page.innerText("#replyTo"), /シラカバ/);
       assert.deepEqual(await ids(), [7, 8]);
       await write.fill("林までの距離を教えて");
+      await shot("-reply");
+      console.log(
+        "check reply",
+        width,
+        await panel.evaluate((e) => [
+          e.clientWidth,
+          e.scrollWidth,
+          e.clientHeight,
+          e.scrollHeight,
+        ]),
+      );
+      assert.ok(
+        await panel.evaluate(
+          (e) =>
+            e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight,
+        ),
+      );
+      assert.ok(
+        await page
+          .locator("#send")
+          .evaluate(
+            (e) => e.getBoundingClientRect().right <= window.innerWidth,
+          ),
+      );
       fail = true;
       await page.click("#send");
       await page.waitForSelector("#postStatus:not(:empty)");
@@ -246,22 +288,33 @@ try {
       );
       assert.equal(commands.at(-1)?.thread, 7);
       assert.equal(commands.at(-1)?.consult, true);
+      assert.equal(commands.at(-1)?.effort, "high");
       await page.click("#replyTo button");
       assert.equal(await write.inputValue(), "下書き");
       await page.uncheck("#consult");
+      assert.ok(await effort.isDisabled());
       await page.click("#send");
       await page.waitForFunction(() =>
         document.querySelector("#postStatus")?.textContent.includes("保存"),
       );
       assert.equal(commands.at(-1)?.consult, false);
+      assert.equal(commands.at(-1)?.effort, undefined);
       await page.check("#consult");
+      await effort.selectOption("");
+      await write.fill("畑の広さを教えて");
+      await page.click("#send");
+      await page.waitForFunction(
+        () => !document.querySelector<HTMLTextAreaElement>("#text")?.value,
+      );
+      assert.equal(commands.at(-1)?.consult, true);
+      assert.equal(commands.at(-1)?.effort, undefined);
       const job = jobs[0],
         question = messages.find((m) => m.id === 3);
       assert.ok(job && question);
       job.status = "queued";
       question.resolved = true;
       messages.unshift({
-        id: 11,
+        id: 21,
         from: "bot",
         text: "畑を広げますか？",
         topic: "general",
@@ -273,12 +326,12 @@ try {
       await page.click("#pendingView");
       await page
         .locator("#inbox")
-        .getByText(/提案 #11/)
+        .getByText(/提案 #21/)
         .waitFor();
-      assert.deepEqual(await ids(), [11, 6]);
+      assert.deepEqual(await ids(), [21, 6]);
       await page.locator("#inbox").getByText("承認", { exact: true }).click();
       await page.locator("#pendingView").getByText("確認待ち 1").waitFor();
-      assert.equal(commands.at(-1)?.id, 11);
+      assert.equal(commands.at(-1)?.id, 21);
       await page.locator("#inbox").getByText("質問を閉じる").click();
       await page
         .locator("#inbox")
@@ -286,7 +339,7 @@ try {
         .waitFor();
       job.status = "waiting";
       messages.unshift({
-        id: 12,
+        id: 22,
         from: "system",
         topic: "question",
         text: "入口を広げますか？",
@@ -298,7 +351,7 @@ try {
       revision++;
       await page.locator("#inbox").getByText("承認して再開").click();
       assert.equal(commands.at(-1)?.action, "accept");
-      assert.equal(commands.at(-1)?.id, 12);
+      assert.equal(commands.at(-1)?.id, 22);
       await page
         .locator("#inbox")
         .getByText("確認待ちはありません。")

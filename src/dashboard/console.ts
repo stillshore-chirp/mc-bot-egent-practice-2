@@ -41,7 +41,7 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #composer textarea::placeholder{color:var(--muted)}
 #composer .line{margin:0}
 #composer .chatHead strong{font-size:17px;color:var(--ink)}
-#composer #inbox{flex:1;max-height:none;min-height:104px;margin:0;overflow:auto;overscroll-behavior:contain;scroll-padding:6px;padding:0 5px 0 1px}
+#composer #inbox{flex:1;max-height:none;min-height:72px;margin:0;overflow:auto;overscroll-behavior:contain;scroll-padding:6px;padding:0 5px 0 1px}
 .chatLine{width:fit-content;max-width:92%;margin:0 0 14px;overflow-wrap:anywhere}
 .chatLine:last-child{margin-bottom:2px}
 .chatLine.self{margin-left:auto}
@@ -62,7 +62,11 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #composer #send{min-width:80px;min-height:38px}
 #composer .composeActions label{min-height:36px;cursor:pointer}
 #composer #latestChat{align-self:center}
-#chatInput{display:grid;gap:6px}
+#chatInput{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0}
+#chatInput #chatEffort{color:var(--ink);font-size:13px;max-width:38vw}
+#chatEffort:disabled{opacity:.55}
+#chatInput .effortChoice{gap:8px}
+@media(min-width:460px){#chatInput{grid-template-columns:minmax(0,1fr) auto;column-gap:10px}#chatInput :is(#replyTo,.line:has(textarea)){grid-column:1/-1}}
 #chatViews{display:flex;border-bottom:1px solid var(--line)}
 #chatViews button{flex:1;background:none;color:var(--muted);font-size:14px;box-shadow:none;border:none;border-radius:0;border-bottom:3px solid transparent;padding:6px}
 #chatViews button[aria-pressed=true]{color:var(--ink);border-color:var(--accent);font-weight:700}
@@ -77,6 +81,8 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 .chatLine .contextLabel{color:var(--warning);font-size:13px;font-weight:700;margin:4px 0}
 .chatLine .waitHint{color:var(--muted);margin:4px 0;line-height:1.55}
 #composer .chatActions button{min-height:36px}
+#inbox .pendingCard.system .bubble{border:0;padding:0}
+#composer .chatLine .who strong{color:var(--warning)}
 @media(max-width:500px){#composer .chatActions button,#composer #closeChat,#composer #chatViews button{min-height:44px}}
 #composer .chatActions .cancelJob{color:var(--danger);background:none;box-shadow:none;border-color:transparent}
 #composer .chatActions .primary{background:var(--accent);color:var(--body)}
@@ -86,8 +92,10 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 @media(pointer:coarse){#composer :is(.chatActions,#chatViews) button{min-height:44px}}
 
 #composer .chatHead #closeChat{min-width:36px;min-height:36px}
+@media(max-height:610px){#composer textarea{height:54px}#composer #replyTo:not(:empty){padding-block:0}}
 @media(max-width:500px){
  #composer{padding:10px;gap:6px}
+ #composer #send{flex-shrink:0}
  #composer textarea{font-size:16px}
  #composer :is(button,select),#composer #send,#composer .composeActions label{min-height:44px}
  #composer .composeActions{gap:3px}
@@ -315,7 +323,8 @@ export const consoleMarkup = `
  <div id="postStatus" role="status" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
  <div id="chatInput"><div class="line" id="replyTo"></div>
     <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="相談や依頼を入力"></textarea></div>
-    <div class="line composeActions"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信</button></div></div>
+    <div class="line composeActions"><label class="effortChoice">推論強度<select id="chatEffort" aria-label="推論強度" title="この画面の相談に適用。強くすると応答時間や消費量が増える場合があります。"><option value="">既定</option><option value="none">なし</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">非常に高い</option><option value="max">最大</option></select></label><span class="spacer"></span><label><input id="important" type="checkbox">重要</label></div>
+    <div class="line composeActions"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><span class="spacer"></span><button id="send" data-control class="primary">送信</button></div></div>
  </section>
  <dialog id="bag" aria-labelledby="bagTitle">
  <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>

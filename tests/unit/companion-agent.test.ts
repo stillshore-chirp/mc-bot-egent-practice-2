@@ -184,6 +184,50 @@ function response(output: unknown, usage?: unknown): Response {
   } as unknown as Response;
 }
 
+it("isolates a consultation effort from subsequent calls and the autonomous default", async () => {
+  const create = vi
+    .fn()
+    .mockResolvedValueOnce(
+      response({ text: "test", proposal: null, design: null, question: false }),
+    )
+    .mockResolvedValueOnce(
+      response({ text: "test", proposal: null, design: null, question: false }),
+    )
+    .mockResolvedValueOnce(
+      response({
+        speech: null,
+        ownerMessageDisposition: null,
+        goal: null,
+        plan: null,
+        memoryUpdates: [],
+        relationshipSummary: null,
+        waitMs: 10000,
+        knowledgeQuery: null,
+      }),
+    );
+  const recorder = new Recorder();
+  const agent = new CompanionAgent({
+    client: { responses: { create } } as unknown as CompanionResponsesClient,
+    model: "gpt-6-luna",
+    persona,
+    reasoningEffort: "medium",
+    recorder,
+  });
+  const signal = new AbortController().signal;
+  await agent.consult({}, signal, "max");
+  expect(recorder.read("?event=" + String(recorder.id(signal)))).toMatchObject({
+    chain: [{}, { data: { effort: "max" } }],
+  });
+  await agent.consult({}, new AbortController().signal);
+  await agent.decide(createInput());
+  for (const [index, effort] of ["max", "medium", "medium"].entries()) {
+    expect(create.mock.calls[index]?.[0]).toMatchObject({
+      reasoning: { effort },
+    });
+  }
+  expect(agent.status().requestedReasoningEffort).toBe("medium");
+});
+
 it("uses the conversation budget and strict structured suggestions for private planning", async () => {
   const store = CompanionStore.open(":memory:");
   try {

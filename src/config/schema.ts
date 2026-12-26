@@ -19,7 +19,7 @@ const optionalTrimmedEnvironment = z.preprocess(
   z.string().trim().optional(),
 );
 
-const openAIReasoningEfforts = [
+export const openAIReasoningEfforts = [
   "none",
   "low",
   "medium",

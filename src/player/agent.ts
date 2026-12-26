@@ -231,9 +231,18 @@ export class CompanionAgent {
   public async consult(
     context: unknown,
     signal: AbortSignal,
+    effort?: ReasoningEffort,
   ): Promise<Suggestion> {
     return suggestionSchema.parse(
-      await this.request(JSON.stringify(context), true, false, signal, true),
+      await this.request(
+        JSON.stringify(context),
+        true,
+        false,
+        signal,
+        true,
+        undefined,
+        effort,
+      ),
     );
   }
 
@@ -244,6 +253,7 @@ export class CompanionAgent {
     signal: AbortSignal | undefined,
     consult: boolean,
     sourceCounts?: Record<string, number>,
+    effort: ReasoningEffort = this.options.reasoningEffort ?? "none",
   ): Promise<unknown> {
     signal?.throwIfAborted();
     this.options.budget?.reserve(
@@ -283,7 +293,7 @@ export class CompanionAgent {
         input: JSON.parse(payload) as unknown,
         sourceCounts,
         model: this.options.model,
-        effort: this.options.reasoningEffort ?? "none",
+        effort,
         maxOutput: consult ? 4096 : chat ? 2048 : 1200,
       },
       signal ? recorder.id(signal) : undefined,
@@ -318,7 +328,7 @@ export class CompanionAgent {
       response = await this.options.client.responses.create(
         {
           model: this.options.model,
-          reasoning: { effort: this.options.reasoningEffort ?? "none" },
+          reasoning: { effort },
           instructions,
           input: payload,
           max_output_tokens: consult ? 4096 : chat ? 2048 : 1200,
