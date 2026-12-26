@@ -8,6 +8,16 @@ from scripts.evaluation_rules import authorities, guide, BEHAVIOR, TARGETS
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_diagnostic_and_writer_changes_surface_their_instructions():
+    for path in ("scripts/conversation_monitor.py", "src/player/store.ts", "src/control/room.ts"):
+        selected = guide(ROOT, [path])
+        assert not selected["broad"]
+        assert {TARGETS["ユーザーやBot"], TARGETS["実環境"]} <= set(selected["authorities"])
+    for path in ("scripts/question-monitor.ts", "src/control/question-health.ts"):
+        assert TARGETS["実環境"] in guide(ROOT, [path])["authorities"]
+    assert TARGETS["ユーザーやBot"] not in guide(ROOT, ["scripts/repair_monitor.py"])["authorities"]
+
+
 def test_scope_grows_on_ambiguity_and_activity():
     entire = set(authorities(ROOT))
     for paths in ([], ["new.unknown"], ["AGENTS.md"], ["src/AGENTS.md"]):

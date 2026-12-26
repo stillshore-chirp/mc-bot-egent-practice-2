@@ -7,6 +7,10 @@ import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
 import { Survey } from "../../src/minecraft/survey.js";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { it, expect, afterEach, vi, onTestFinished } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
@@ -41,8 +45,8 @@ const stores: CompanionStore[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) store.close();
 });
-function setup() {
-  const store = CompanionStore.open(":memory:");
+function setup(path = ":memory:") {
+  const store = CompanionStore.open(path);
   stores.push(store);
   const blocks = new Map<string, string>();
   const world = {
@@ -531,6 +535,56 @@ const answer = {
   proposal: fieldRequest,
   design: null,
 };
+it("inspects the actual room and journal writers without combining channels", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "conversation-test-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "history.sqlite");
+  const { send, state, room, agent, operator, store } = setup(path);
+  const start = new Date().toISOString();
+  agent.consult.mockResolvedValue({
+    ...answer,
+    question: false,
+    proposal: null,
+  });
+  await send(postRequest("記録用", null, false));
+  await send(postRequest("畑の条件を教えて"));
+  await vi.waitFor(() => expect(state().messages[0]?.from).toBe("bot"));
+  expect(store.recentMessages()).toHaveLength(0);
+  await room.gameRequest("畑の条件を教えて", operator);
+  store.recordMessage("owner", "畑の条件を教えて");
+  store.recordMessage("companion", answer.text);
+  const output = execFileSync(
+    "python3",
+    [
+      "scripts/conversation_monitor.py",
+      path,
+      start,
+      new Date(Date.now() + 1000).toISOString(),
+    ],
+    { encoding: "utf8" },
+  );
+  const report = JSON.parse(output) as {
+    room: { counts: Record<string, unknown> };
+  };
+  // Every channel the product can write must have a round-trip example.
+  const channels = roomSchema.shape.messages
+    .unwrap()
+    .element.shape.channel.unwrap().options;
+  for (const channel of channels)
+    expect(report.room.counts).toHaveProperty(channel);
+  expect(report).toMatchObject({
+    room: {
+      status: "ok",
+      counts: {
+        dashboard: { owner: 1, bot: 1 },
+        note: { owner: 1 },
+        game: { owner: 1, bot: 1 },
+      },
+    },
+    journal: { status: "ok", counts: { message: { owner: 1, companion: 1 } } },
+  });
+  expect(output).not.toContain(answer.text);
+});
 const direction = {
   id: null,
   other: null,

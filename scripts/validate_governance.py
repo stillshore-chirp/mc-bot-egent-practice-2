@@ -452,6 +452,7 @@ def validate_frontmatter(path: Path, root: Path) -> dict[str, Any]:
 def markdown_targets(
     path: Path, root: Path, *, include_images: bool = True
 ) -> Iterable[Path]:
+    sections: dict[Path, set[str]] = {}
     for token in MarkdownIt("commonmark").parse(text(path)):
         if token.type != "inline":
             continue
@@ -472,6 +473,18 @@ def markdown_targets(
                 candidate.relative_to(root.resolve())
             except ValueError:
                 fail(f"{rel(path, root)} link escapes repository: {parsed.path}")
+            # Skill routes use plain heading fragments. A file can survive
+            # while the section containing the actual procedure disappears.
+            if (path.name == "SKILL.md" and parsed.fragment and
+                    candidate.suffix == ".md" and candidate.is_file()):
+                if candidate not in sections:
+                    tokens = MarkdownIt("commonmark").parse(text(candidate))
+                    sections[candidate] = {
+                        tokens[i + 1].content.lower().replace(" ", "-")
+                        for i, part in enumerate(tokens) if part.type == "heading_open"
+                    }
+                if parsed.fragment not in sections[candidate]:
+                    fail(f"{rel(path, root)} has a broken section link: {parsed.path}#{parsed.fragment}")
             yield candidate
 
 

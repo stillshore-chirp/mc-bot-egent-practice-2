@@ -11,7 +11,29 @@ function inspect(path: string) {
       .prepare("SELECT payload FROM companion_room WHERE id=1")
       .get();
     if (typeof row?.payload !== "string") throw Error();
-    const state = roomSchema.parse(JSON.parse(row.payload));
+    // Startup defaults would turn a missing collection into a clean bill of health.
+    const raw: unknown = JSON.parse(row.payload);
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      !("jobs" in raw && "messages" in raw)
+    )
+      throw Error();
+    const state = roomSchema.parse(raw);
+    const messages = new Map(state.messages.map((m) => [m.id, m]));
+    let missingRoots = 0,
+      conflictingRoots = 0,
+      crossChannel = 0;
+    for (const m of state.messages) {
+      if (m.from !== "owner" || m.thread === null || m.channel === "note")
+        continue;
+      const root = messages.get(m.thread);
+      // Retention can remove an older root. Absence alone is not a broken reply.
+      if (m.thread >= m.id) conflictingRoots++;
+      else if (!root) missingRoots++;
+      else if ((root.channel ?? "dashboard") !== (m.channel ?? "dashboard"))
+        crossChannel++;
+    }
     const now = Date.now();
     const { oldestAt, ...counts } = questionHealth(state, now);
     // The notifications tab also counts conversations with no mission.
@@ -29,6 +51,9 @@ function inspect(path: string) {
     console.log(
       JSON.stringify({
         ...counts,
+        missingRoots,
+        conflictingRoots,
+        crossChannel,
         consultations: consultations.length,
         overdueConsultations,
         oldestMinutes:
@@ -36,6 +61,7 @@ function inspect(path: string) {
       }),
     );
     if (
+      conflictingRoots ||
       counts.broken ||
       counts.repeated ||
       counts.stale ||

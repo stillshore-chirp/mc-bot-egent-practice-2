@@ -93,7 +93,7 @@ def test_workflow_preserves_product_and_governance_commands() -> None:
         "npm run build",
         "npm run audit:moderate",
         "python scripts/validate_governance.py",
-        "python scripts/verify_task_skills.py",
+        "python -m pytest -q tests/governance",
     ):
         assert command in source
     assert "if: always()" in source

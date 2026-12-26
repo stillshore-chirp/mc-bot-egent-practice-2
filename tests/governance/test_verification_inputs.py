@@ -99,7 +99,6 @@ def test_behavior_memory_e2e_guide_selects_product_gate() -> None:
         "docs/mc-bot-skills.md",
         "docs/player-body.md",
         "docs/autonomous-player.md",
-        "docs/ai-player-e2e.md",
         "docs/observation-examples/ascent.webp",
         "docs/observation-examples/circuit.webp",
         "docs/observation-examples/control-activity.png",
@@ -272,7 +271,14 @@ def test_research_publication_selects_offline_verification(path):
     assert MODULE.classify_paths([path])["product"] is True
 
 
-@pytest.mark.parametrize("monitor", ["movement", "repair"])
+@pytest.mark.parametrize("path", ["docs/operations.md", "docs/ai-player-e2e.md"])
+def test_skill_destinations_keep_product_checks_and_validate_section_links(path):
+    result = MODULE.classify_paths([path])
+    assert result["classification_ok"] and result["governance"] and result["product"]
+    assert not result["code"] and not result["workflow_contract"]
+
+
+@pytest.mark.parametrize("monitor", ["movement", "repair", "conversation"])
 def test_monitor_selects_its_python_checks(monitor) -> None:
     result = MODULE.classify_paths([f"scripts/{monitor}_monitor.py"])
     assert result["classification_ok"] and result["governance"]

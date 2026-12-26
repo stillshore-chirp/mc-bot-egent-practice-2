@@ -79,6 +79,11 @@ def guide(root, paths, actions=()):
     if classification["governance"]:
         tasks.add("governance")
     for name in paths:
+        if name in {"src/control/room.ts", "src/control/dialogue.ts", "src/control/model.ts",
+                    "src/player/store.ts", "scripts/conversation_monitor.py"}:
+            tasks.add("conversation")
+        if name in {"scripts/question-monitor.ts", "src/control/question-health.ts"}:
+            tasks.add("live")
         if name.endswith((".md", ".mdc")):
             tasks.add("documentation")
         if name.startswith(("src/", "tests/e2e/", "scripts/behavior", "tests/unit/")):
