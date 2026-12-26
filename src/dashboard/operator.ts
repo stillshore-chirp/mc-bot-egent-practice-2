@@ -1013,7 +1013,109 @@ function pendingGroups(current = pendingQuestions()) {
   }
   return groups;
 }
+// Link only by persisted job or conversation id, never by similar wording.
+function conversationOrigin(m, origins) {
+  const root = origins.get(m.thread || m.id);
+  if (!root || (root.channel ?? "dashboard") !== (m.channel ?? "dashboard"))
+    return;
+  return root;
+}
+const expandedRequests = new Map();
+function pendingByRequest(fragment, groups, current, origins) {
+  const jobs = new Map(state.jobs.map((j) => [j.id, j]));
+  const labels = {
+    waiting: "停止中",
+    queued: "実行待ち",
+    working: "実行中",
+    paused: "保留中",
+    done: "完了済み",
+    cancelled: "取消済み",
+  };
+  const requests = new Map();
+  for (const m of [...groups.work, ...groups.proposal, ...groups.question]) {
+    const root = conversationOrigin(m, origins);
+    const jobId = m.job || root?.job;
+    const job = jobs.get(jobId);
+    const key = jobId
+      ? "job-" + jobId
+      : "thread-" + (m.channel ?? "dashboard") + "-" + (m.thread || m.id);
+    if (!requests.has(key)) requests.set(key, { job, jobId, root, items: [] });
+    requests.get(key).items.push(m);
+  }
+  if (!requests.size) {
+    fragment.append(elt("p", "確認待ちはありません。", "muted"));
+    return;
+  }
+  fragment.append(
+    elt(
+      "p",
+      "依頼・会話 " +
+        requests.size +
+        "件　／　再開待ちの作業 " +
+        groups.work.length +
+        "件",
+      "waitGroup",
+    ),
+  );
+  let first = true;
+  for (const [key, { job, jobId, root, items }] of requests) {
+    const box = elt("details", undefined, "requestGroup");
+    box.dataset.request = key;
+    box.open = expandedRequests.get(key) ?? (requests.size <= 3 || first);
+    first = false;
+    box.ontoggle = () => {
+      if (box.isConnected) expandedRequests.set(key, box.open);
+    };
+    const summary = elt("summary");
+    const title = jobId
+      ? "作業 #" + jobId + "　" + (job?.title || "作業記録なし")
+      : root?.from === "owner"
+        ? "相談　" + root.text
+        : root
+          ? "会話 #" + root.id + "　" + root.text
+          : "元の会話なし　#" + (items[0].thread || items[0].id);
+    const heading = elt("strong", title);
+    heading.title = title;
+    const counts = new Map();
+    for (const m of items) {
+      const type = m.job ? "作業確認" : m.proposal ? "提案" : "質問";
+      counts.set(type, (counts.get(type) || 0) + 1);
+    }
+    const info = [...counts].map(([type, n]) => type + " " + n);
+    if (job) info.unshift(labels[job.status]);
+    else if (root?.from === "owner") info.unshift("#" + root.id);
+    summary.append(heading, elt("span", info.join(" ・ ")));
+    box.append(summary);
+    for (const m of items) {
+      const row = messageEntry(m, true, current);
+      const origin = conversationOrigin(m, origins);
+      if (m.job) row.querySelector("p.contextLabel")?.remove();
+      if (origin && m.thread) {
+        const prompt = state.messages.find(
+          (x) =>
+            x.from === "owner" &&
+            x.id < m.id &&
+            (x.channel ?? "dashboard") === (m.channel ?? "dashboard") &&
+            (x.id === origin.id || x.thread === origin.id),
+        );
+        if (prompt && (jobId || prompt.id !== origin.id)) {
+          row.insertBefore(
+            elt("p", "相談　" + prompt.text, "promptContext"),
+            row.querySelector(".bubble"),
+          );
+        }
+        if (origin.job && origin.resolved)
+          row
+            .querySelector(".who")
+            .append(elt("span", "元の確認 #" + origin.id + " は対応済み"));
+      }
+      box.append(row);
+    }
+    fragment.append(box);
+  }
+}
 function showPending(on) {
+  if(pendingView!==on)chatReceipt="";
   pendingView = on;
   byId("talkView").setAttribute("aria-pressed", String(!on));
   byId("pendingView").setAttribute("aria-pressed", String(on));
@@ -1098,14 +1200,23 @@ function messages() {
     follow = !sameView || byId("latestChat").hidden;
   const focused = document.activeElement;
   const focusRow = focused.closest("[data-message]")?.dataset.message;
+  const focusGroup = focused.closest("[data-request]")?.dataset.request;
+  const origins = new Map(state.messages.map((m) => [m.id, m]));
   put("toTopic", topic);
   const reply = clear("replyTo");
   if (thread) {
     const target = state.messages.find((m) => m.id === replyId);
+    const origin = target && conversationOrigin(target, origins);
+    const job = state.jobs.find((j) => j.id === origin?.job);
     const label = elt(
       "span",
       target
-        ? speaker(target) + " #" + target.id + " に返信　" + target.text
+        ? (job ? "作業 #" + job.id + " " + job.title + " ・ " : "") +
+            speaker(target) +
+            " #" +
+            target.id +
+            " に返信　" +
+            target.text
         : "返信先の記録なし #" + thread,
     );
     label.title = label.textContent;
@@ -1134,7 +1245,6 @@ function messages() {
     t.append(
       button("← 一覧 スレッド #" + thread, () => changeConversation(topic)),
     );
-  const origins = new Map(state.messages.map((m) => [m.id, m]));
   const items = state.messages.filter((m) =>
     thread
       ? m.id === thread || m.thread === thread
@@ -1154,19 +1264,7 @@ function messages() {
   const fragment = document.createDocumentFragment();
   for (const m of items) root.append(messageEntry(m, false, current));
   if (pendingView) {
-    for (const [id, title] of [
-      ["work", "作業の再開"],
-      ["proposal", "提案の承認"],
-      ["question", "追加の質問"],
-    ]) {
-      const list = groups[id];
-      if (!list.length) continue;
-      fragment.append(
-        elt("div", title + " ・ " + list.length + "件", "waitGroup"),
-      );
-      for (const m of list) fragment.append(messageEntry(m, true, current));
-    }
-    if (!total) fragment.append(elt("p", "確認待ちはありません。", "muted"));
+    pendingByRequest(fragment, groups, current, origins);
   } else {
     for (const m of items.toReversed())
       fragment.append(messageEntry(m, true, current));
@@ -1185,12 +1283,19 @@ function messages() {
     inbox.scrollTop = sameView ? top : 0;
   } else if (follow) toLatest();
   else inbox.scrollTop = top;
-  if (focusRow && sameView) {
-    const row = [...inbox.children].find((r) => r.dataset.message === focusRow);
+  if ((focusRow || focusGroup) && sameView) {
+    const summary = [...inbox.querySelectorAll("details")]
+      .find((r) => r.dataset.request === focusGroup)
+      ?.querySelector("summary");
+    const row = [...inbox.querySelectorAll("[data-message]")].find(
+      (r) => r.dataset.message === focusRow,
+    );
     (
       [...(row?.querySelectorAll("button") || [])].find(
         (b) => b.textContent === focused.textContent,
-      ) || inbox
+      ) ||
+      summary ||
+      inbox
     ).focus({ preventScroll: true });
   }
   chatSignature = signature;

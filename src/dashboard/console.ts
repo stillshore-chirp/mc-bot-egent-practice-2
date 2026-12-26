@@ -74,7 +74,17 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #chatViews #pendingView.hasPending{color:var(--warning)}
 #chatViews #pendingView[aria-pressed=true]{border-color:var(--warning)}
 #composer .waitGroup{font-weight:700;color:var(--warning);margin:14px 0 8px}
-#composer .waitGroup:first-child{margin-top:2px}
+#composer .waitGroup:first-child{margin:0 0 8px;color:var(--muted);font-weight:400}
+.requestGroup{background:var(--surface-raised);border:1px solid var(--key-edge);border-radius:10px;margin:0 0 10px;overflow-wrap:anywhere}
+#inbox .requestGroup summary{cursor:pointer;padding:10px 12px;color:var(--accent);border-radius:9px}
+.requestGroup summary:hover{background:#ffffff0a}
+.requestGroup summary:focus-visible{outline:2px solid var(--warning);outline-offset:-2px}
+.requestGroup summary strong{color:var(--ink);font-size:14px;line-height:1.55;vertical-align:top;display:inline-block;width:calc(100% - 22px)}
+.requestGroup:not([open]) summary strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.requestGroup summary span{display:block;margin:3px 0 0 16px;color:var(--muted);font-size:12px}
+#inbox .requestGroup .pendingCard{background:none;padding:9px 12px;border:0;border-top:1px solid var(--key-edge);border-radius:0;margin:0}
+.promptContext{font-size:13px;color:var(--muted);padding-left:8px;border-left:2px solid var(--accent);line-height:1.45;white-space:pre-wrap;margin:4px 0}
+
 #inbox .pendingCard{width:100%;max-width:100%;background:var(--surface-raised);padding:12px;border:1px solid var(--key-edge);border-radius:10px;margin:0 0 10px}
 .pendingCard .bubble{padding:0;background:none;border:0;border-radius:0}
 .pendingCard .chatActions{margin-top:10px}

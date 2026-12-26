@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "0d122a48ffd11fa96f8cf031171ec7d6509fb896e49b3e229bb8a00c3bc30b36",
-  "reviewSha256": "79c6b4f1d9434b9a57969bd4d95b0921fab43a585257c7a4475d32674d2f52f4",
-  "reviewedSet": "12ceaa150f0dc4be6506fedd02eb4d80ea8956468bc1c5c2c4b4b5f645056c34",
+  "reviewSha256": "dee0681b2e603240f9381fba0ce71c95f26ed80ca092f8ab2f18d3d07b7e369e",
+  "reviewedSet": "d1594522e3d7172729426b71841ccfd98451f983f62eed8f0a575f9f7a2ee209",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -509,7 +509,7 @@
       "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "cc40622cb230cdd799eca0a6198c1c20f7f3dff172ab6dd8fba2c5dfdb62cffd",
+      "sha256": "3a491f86b46a0929695de2c635c4e5fb912b965d326cae46b093ec70ebae5d96",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -622,7 +622,7 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "d926cb1ffcb30b36bdcbe6eb23f4b7e99c3bbce804a44a1b520ec99752101eed",
+      "sha256": "343871295c8ee9e0f2f91036ad9bb99f23f50cac9047bb47292e813c8d0e7957",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",

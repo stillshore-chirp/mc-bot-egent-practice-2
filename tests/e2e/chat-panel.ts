@@ -356,6 +356,98 @@ try {
         .locator("#inbox")
         .getByText("確認待ちはありません。")
         .waitFor();
+      const titles = [
+        "小屋を建てる",
+        "東の橋を直す",
+        "畑を広げる",
+        "西の橋を直す",
+        "倉庫を建てる",
+        "牧場を囲う",
+      ];
+      for (const [i, title] of titles.entries()) {
+        const id = 30 + i,
+          root = 100 + i;
+        jobs.push({
+          ...job,
+          id,
+          title,
+          status: "waiting",
+          phase: "oak_log が不足。供給元を指定してください。",
+        });
+        messages.unshift({
+          id: root,
+          from: "system",
+          topic: "question",
+          text: title + "の資材確認",
+          read: true,
+          job: id,
+          at: now + 900000,
+        });
+      }
+      for (const i of [0, 4, 3, 2, 1, 5]) {
+        messages.unshift({
+          id: 120 + i,
+          from: "owner",
+          topic: "question",
+          text: "別の木材も使えますか？",
+          thread: 100 + i,
+          read: true,
+          at: now + 920000,
+        });
+        messages.unshift({
+          id: 140 + i,
+          from: "bot",
+          topic: "question",
+          text: "シラカバの原木で進めますか？",
+          thread: 100 + i,
+          read: true,
+          draft: true,
+          at: now + 960000,
+        });
+      }
+      revision++;
+      await page.getByText("確認待ち 12", { exact: true }).waitFor();
+      const groups = page.locator("#inbox .requestGroup");
+      assert.equal(await groups.count(), 6);
+      for (const [i, title] of titles.entries()) {
+        const group = groups.filter({ hasText: title });
+        assert.equal(await group.count(), 1);
+        assert.deepEqual(
+          await group
+            .locator("article")
+            .evaluateAll((rows) =>
+              rows.map((row) => Number(row.getAttribute("data-message"))),
+            ),
+          [100 + i, 140 + i],
+        );
+      }
+      await page.click("#talkView");
+      await page.click("#pendingView");
+      await shot("-many");
+      const bridge = groups.filter({ hasText: "東の橋を直す" });
+      await bridge.locator("summary").press("Enter");
+      await bridge.getByText("回答する").click();
+      assert.deepEqual(await ids(), [101, 121, 141]);
+      assert.match(await page.innerText("#replyTo"), /東の橋を直す/);
+      await write.fill("別の候補を教えて");
+      await page.click("#send");
+      await page.waitForFunction(
+        () => !document.querySelector<HTMLTextAreaElement>("#text")?.value,
+      );
+      assert.equal(commands.at(-1)?.thread, 101);
+      await page.click("#pendingView");
+      assert.ok(await bridge.getByText("回答する").isVisible());
+      await bridge.getByText("質問を閉じる").click();
+      await page.getByText("確認待ち 11", { exact: true }).waitFor();
+      assert.equal(commands.at(-1)?.id, 141);
+      assert.equal(await bridge.locator("article").count(), 1);
+      assert.equal(
+        await groups
+          .filter({ hasText: "西の橋を直す" })
+          .locator("article")
+          .count(),
+        2,
+      );
       assert.deepEqual(errors, []);
     }
     await page.close();
