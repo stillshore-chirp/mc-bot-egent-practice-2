@@ -20,7 +20,7 @@ import { prepareHandles } from "./relay.js";
 import { canLoadIron, heat, type Heat } from "./smelting.js";
 import type { Stores, Trip } from "./storage.js";
 
-type Work = Step | Heat | Trip;
+type Work = (Step | Heat | Trip) & { resumeCut?: true };
 const sides = [
   [1, 0],
   [0, 1],
@@ -47,7 +47,13 @@ function equip(item: string): Step {
 // an ore location. Confirm the face and footing again on each decision.
 export class DiamondSearch {
   private face:
-    { job: number; dimension: Context["dimension"]; stance: Point } | undefined;
+    | {
+        job: number;
+        dimension: Context["dimension"];
+        stance: Point;
+        remaining?: number;
+      }
+    | undefined;
 
   rememberCut(job: number, before: Context) {
     this.face = {
@@ -55,6 +61,32 @@ export class DiamondSearch {
       dimension: before.dimension,
       stance: cell(before.position),
     };
+  }
+
+  // Partial arrival is not success. Give the route another leg only if
+  // the best remaining distance improved since the last observation.
+  continueDescent(job: number, before: Context, after: Context) {
+    const face = this.face;
+    this.face = undefined;
+    if (
+      !face ||
+      face.job !== job ||
+      face.dimension !== before.dimension ||
+      face.dimension !== after.dimension
+    )
+      return false;
+    const distance = (p: Point) =>
+      Math.hypot(p.x - face.stance.x, p.y - face.stance.y, p.z - face.stance.z);
+    const remaining = distance(cell(after.position));
+    if (
+      remaining === 0 ||
+      remaining >
+        Math.min(face.remaining ?? Infinity, distance(cell(before.position))) -
+          1
+    )
+      return false;
+    this.face = { ...face, remaining };
+    return true;
   }
 
   private heading = 0;
@@ -307,12 +339,12 @@ export class DiamondSearch {
     }
 
     // A trip upstairs for tools or food is not a new mining expedition.
-    // Use the last proven stance once, after nearby ore and supply needs.
+    // Try the last proven stance after nearby ore and supply needs.
     // A missed or interrupted walk must not pin the order to an old route.
     const work = this.face;
     if (work?.job === j.id && work.dimension === c.dimension) {
       const p = work.stance;
-      if (floor.y - p.y >= 4) {
+      if (floor.y - p.y >= 4 || work.remaining !== undefined) {
         const clear = (q: Point) => {
           const name = w.block(q);
           return (
@@ -323,7 +355,6 @@ export class DiamondSearch {
           );
         };
         const support = w.block(below(p));
-        if (commit) this.face = undefined;
         if (
           ![p, above(p), below(p)].some(blocked) &&
           clear(p) &&
@@ -331,8 +362,9 @@ export class DiamondSearch {
           (support === null || galleryFloor(support))
         ) {
           const back = move(p, "補給前の採掘位置へ戻る", 0.8);
-          if (eligible(back)) return back;
+          if (eligible(back)) return { ...back, resumeCut: true };
         }
+        if (commit) this.face = undefined;
       }
     } else if (commit) this.face = undefined;
 

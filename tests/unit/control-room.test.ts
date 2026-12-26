@@ -8811,6 +8811,41 @@ it("returns from a workshop to the last confirmed diamond work face, but not twi
   }
 });
 
+it("continues a partial descent only while it closes the remaining distance", async () => {
+  const { point, plan, room, walk, blocks } = await mineBeforeRefill();
+  const trip = plan();
+  if (trip?.op?.kind !== "move_to") throw Error("missing first leg");
+  await room.supply(
+    trip,
+    async () => {
+      walk(point(1, 0, 18));
+      return null;
+    },
+    () => true,
+  );
+  const second = plan();
+  expect(second?.op).toEqual(trip.op);
+  if (!second) throw Error();
+  // Another interruption takes us back upstairs. Descending to the
+  // same intermediate landing must not renew the route forever.
+  walk(point(20, 0, 42));
+  await room.supply(
+    second,
+    async () => {
+      walk(point(1, 0, 18));
+      return null;
+    },
+    () => true,
+  );
+  blocks.set(key(point(2, 0, 19)), "stone");
+  const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+  try {
+    expect(plan()?.op).toEqual({ kind: "dig", position: point(2, 0, 19) });
+  } finally {
+    time.mockRestore();
+  }
+});
+
 it("resumes cutting after returning from the workshop", async () => {
   const { point, plan, room, blocks, walk, equipped } =
     await mineBeforeRefill();
