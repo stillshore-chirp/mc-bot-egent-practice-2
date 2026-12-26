@@ -279,3 +279,89 @@ def test_stop_during_vacancy_backoff_prevents_launch(database, monkeypatch):
     with pytest.raises(rollout.Hold, match="stop_changed"):
         bot.vacant()
     assert probe.call_count == 1
+
+
+def test_backup_snapshot_ignores_wal_restarts(database, monkeypatch):
+    real = sqlite3.connect
+    with real(database) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE ballast AS SELECT zeroblob(10000000) AS value")
+        writer.commit()
+        events = []
+
+        class BusySource(sqlite3.Connection):
+            def backup(self, target, *, progress, **kwargs):
+                def inject(status, remaining, pages):
+                    if remaining and not events:
+                        writer.execute("INSERT INTO companion_memories VALUES('new')")
+                        writer.commit()
+                        events.append(remaining)
+                    progress(status, remaining, pages)
+                super().backup(target, progress=inject, **kwargs)
+
+        def open_db(name, **kwargs):
+            if kwargs.get("uri"):
+                kwargs["factory"] = BusySource
+            return real(name, **kwargs)
+
+        monkeypatch.setattr(sqlite3, "connect", open_db)
+        out = database.with_suffix(".copy")
+        rollout.backup(database, out)
+        assert events
+        assert rollout.read(out).memories == {"first"}
+        assert rollout.read(database).memories == {"first", "new"}
+
+
+def test_handoff_checks_overlap_and_refuse_changed_process(database, monkeypatch):
+    from threading import Barrier
+    barrier = Barrier(5, timeout=3)
+    bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.root = database.parent
+    bot.node = database
+    bot.old = rollout.Process(42, b"start", database)
+    bot.game = bot.port = 1
+    bot.previous = {"build": True}
+    bot.before = replace(rollout.read(database), at=int(rollout.time.time()*1000))
+    def sync(value):
+        def run(*args):
+            barrier.wait()
+            return value
+        return run
+    for name, value in (("dashboard", False), ("owners", {42}), ("identify", bot.old),
+                        ("executable", bot.previous)):
+        monkeypatch.setattr(rollout, name, sync(value))
+    bot.guard = sync(bot.before)
+    assert bot.verify_old() == bot.before
+    monkeypatch.setattr(rollout, "owners", sync({43}))
+    with pytest.raises(rollout.Hold, match="process_changed"):
+        bot.verify_old()
+
+
+@pytest.mark.parametrize("restore", [True, False])
+def test_startup_requires_reconnection_new_boot_and_state(database, monkeypatch, restore):
+    bot = object.__new__(rollout.Normal)
+    bot.db = bot.node = database
+    bot.game, bot.port = 1, 2
+    bot.root = database.parent
+    bot.before = rollout.read(database)
+    bot.old = rollout.Process(42, b"start", database.parent/"old")
+    bot.new = database.parent/"new"
+    bot.previous = bot.candidate = {"index.js": True}
+    child = Mock(pid=43)
+    child.poll.return_value = None
+    entry = bot.old.entry if restore else bot.new
+    online = replace(bot.before, boot=13, at=int(rollout.time.time()*1000))
+    bot.guard = Mock(side_effect=[bot.before, bot.before, online, online])
+    monkeypatch.setattr(rollout, "executable", lambda _: bot.previous)
+    monkeypatch.setattr(rollout, "owners", Mock(side_effect=[set(), {43}, {43}]))
+    monkeypatch.setattr(rollout, "identify", lambda *_: rollout.Process(43, b"new", entry))
+    dashboard = Mock(return_value=False)
+    monkeypatch.setattr(rollout, "dashboard", dashboard)
+    spawn = Mock(return_value=child)
+    monkeypatch.setattr(rollout.subprocess, "Popen", spawn)
+    monkeypatch.setattr(rollout.time, "sleep", lambda _: None)
+    assert bot.launch(restore=restore)
+    assert spawn.call_args.args[0][1] == entry
+    assert child.poll.call_count == 2
+    dashboard.assert_called_once_with(rollout.Process(43, b"new", entry), 1, 2)

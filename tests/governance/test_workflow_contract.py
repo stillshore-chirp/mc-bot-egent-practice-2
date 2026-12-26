@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import subprocess
+import pytest
 
 import yaml
 
@@ -52,6 +54,7 @@ def test_workflow_uses_classifier_selected_jobs_and_aggregate_gate() -> None:
     assert set(jobs) == {
         "verification_scope",
         "product",
+        "static_checks",
         "governance",
         "workflow_contract",
         "quality_gate",
@@ -61,6 +64,7 @@ def test_workflow_uses_classifier_selected_jobs_and_aggregate_gate() -> None:
     assert set(jobs["quality_gate"]["needs"]) == {
         "verification_scope",
         "product",
+        "static_checks",
         "governance",
         "workflow_contract",
     }
@@ -100,33 +104,46 @@ def test_workflow_preserves_product_and_governance_commands() -> None:
     assert "classification_ok" in source
 
 
-def test_single_node_lane_runs_static_checks_once() -> None:
-    document = load_workflow()
-    product_steps = document["jobs"]["product"]["steps"]
-    guarded = {
-        step["name"]: step.get("if")
-        for step in product_steps
-        if step["name"] in {
-            "Check formatting",
-            "Lint",
-            "Type-check",
-            "Audit moderate and higher vulnerabilities",
-        }
-    }
-
-    assert len(guarded) == 4
-    assert guarded["Check formatting"] is guarded["Audit moderate and higher vulnerabilities"] is None
-    assert guarded["Lint"] == guarded["Type-check"] == "needs.verification_scope.outputs.code == 'true'"
-    commands = [step.get("run") for step in product_steps]
+def test_parallel_steps_preserve_coverage_and_prerequisites():
+    jobs = load_workflow()["jobs"]
+    workflow = jobs["quality_gate"]["steps"][0]
+    static = jobs["static_checks"]
+    assert static["needs"] == jobs["product"]["needs"] == "verification_scope"
+    code = "needs.verification_scope.outputs.code == 'true'"
+    assert static["if"] == jobs["product"]["if"] + " && " + code
+    assert workflow["env"]["STATIC_SELECTED"] == "${{ " + static["if"] + " }}"
+    assert workflow["env"]["STATIC_RESULT"] == "${{ needs.static_checks.result }}"
+    product = jobs["product"]["steps"]
+    commands = [step.get("run") for step in product]
     assert commands.index("python3 scripts/behavior_ci.py") < commands.index("npm test")
-    assert not any("--acceptance" in (cmd or "") or "test:behavior" in (cmd or "")
-                   for cmd in commands)
-    assert product_steps[commands.index("npm test")]["if"] == guarded["Lint"]
-    assert "strategy" not in document["jobs"]["product"]
+    assert product[commands.index("npm test")]["if"] == code
+    assert "if" not in product[commands.index("npm run format:check")]
+    for command in ("npm run lint", "npm run typecheck"):
+        assert command not in commands
+        assert [s.get("if") for s in static["steps"] if s.get("run") == command] == [None]
+    for lane in ("product","static_checks"):
+        assert "strategy" not in jobs[lane]
+        assert not any("--acceptance" in step.get("run","") or "test:behavior" in step.get("run","")
+                       for step in jobs[lane]["steps"])
 
 
-def test_product_audits_before_install_and_enforces_script_policy() -> None:
-    steps = load_workflow()["jobs"]["product"]["steps"]
+def test_aggregate_rejects_any_missing_or_failed_lane():
+    step = load_workflow()["jobs"]["quality_gate"]["steps"][0]
+    env = {k: "success" if k.endswith("_RESULT") else "true" for k in step["env"]}
+    def passed(**changes):
+        return subprocess.run(["bash","-e","-c",step["run"]],env={**env,**changes},capture_output=True).returncode == 0
+    assert passed()
+    for key in env:
+        if key.endswith("_RESULT"):
+            for result in ("failure","skipped","cancelled"):
+                assert not passed(**{key:result})
+    assert passed(STATIC_SELECTED="false", STATIC_RESULT="skipped")
+    assert not passed(STATIC_SELECTED="false")
+
+
+@pytest.mark.parametrize("lane", ["product", "static_checks"])
+def test_product_audits_before_install_and_enforces_script_policy(lane) -> None:
+    steps = load_workflow()["jobs"][lane]["steps"]
     setup = next(
         step for step in steps if step.get("uses", "").startswith("actions/setup-node@")
     )

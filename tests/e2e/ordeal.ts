@@ -1,3 +1,4 @@
+import { runProbe } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import {
   digContact,
@@ -3184,6 +3185,8 @@ async function diamondSupplyTrial(
     const stock = () => world.context().stock;
     if (
       stock().diamond ||
+      stock().diamond_sword ||
+      stock().stick !== 3 ||
       stock().iron_pickaxe ||
       stock().iron_ingot !== 3 ||
       (await body.observe()).perception.blocks.some(
@@ -5344,6 +5347,43 @@ export async function verifyOrdeal(
     }),
   };
   const selected = process.env.COMPANION_ORDEAL_SCENE;
+  // Diagnostic selectors cannot be represented by the acceptance scene enum.
+  if (selected?.startsWith("probe/")) {
+    const actions = {
+      diamond: () => diamondSupplyTrial(client, body, r, bot),
+      traffic: () => trafficTrial(client, body, r, bot),
+      gallery: () => galleryTrial(client, body, r, bot),
+      cover: () => coverTrial(client, body, r, bot),
+      stairs: () => longStairTrial(client, body, r, bot),
+      timber: () => timberTrial(client.survey, body, r, bot),
+      stump: () => edgeTrial(client.survey, body, r, bot),
+      hollow: () =>
+        withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
+      rain: () =>
+        withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      lava: () => lavaTrial(client, body, r, bot, owner, create),
+      chase: () => chaseTrial(client, body, r, bot, owner, create),
+      creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
+      husk: () => digContactTrial("husk", client, body, r, bot, owner),
+    };
+    return runProbe(selected, actions, async () => {
+      // Only the diamond trial rebuilds its world and opens a fresh store per run.
+      for (const cmd of [
+        "time set 3000",
+        "weather clear",
+        "effect clear " + bot,
+        "effect give " + bot + " instant_health 1 4 true",
+        "effect give " + bot + " saturation 1 4 true",
+        "experience set " + bot + " 0 levels",
+        "experience set " + bot + " 0 points",
+        "kill @e[type=experience_orb,x=2,y=77,z=-30,dx=8,dy=5,dz=7]",
+        "kill @e[type=item,x=2,y=77,z=-30,dx=8,dy=5,dz=7]",
+        "fill 2 77 -30 9 80 -24 air",
+        "scoreboard players reset #diamond fixture",
+      ])
+        await r.command(cmd);
+    });
+  }
   if (selected !== undefined) {
     if (!Object.hasOwn(scenes, selected))
       throw new SmokeError("WORLD_FIXTURE_FAILED");

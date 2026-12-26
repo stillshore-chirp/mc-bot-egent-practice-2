@@ -14,6 +14,7 @@ import { format } from "prettier";
 import { writeFileSync, renameSync, unlinkSync } from "node:fs";
 import {
   fingerprint,
+  freezeInputs,
   runResult,
   reportPath,
   verifyProof,
@@ -29,13 +30,17 @@ if (name !== "full" && !sceneNames.includes(name as Scene))
   throw Error("Unknown scene");
 const scene = name === "full" ? undefined : (name as Scene);
 const destination = scene ? localPath(scene) : reportPath;
-const inputs = fingerprint(name);
+const envKey = environmentKey();
+const revision = git("rev-parse", "HEAD");
+const snapshot = freezeInputs();
+process.once("exit", snapshot.dispose);
+const inputs = fingerprint(name, snapshot.root);
 const meta = {
   started: new Date().toISOString(),
   elapsedMs: 0,
-  revision: git("rev-parse", "HEAD"),
-  environment: environmentKey(),
-  ...componentHashes(),
+  revision,
+  environment: envKey,
+  ...componentHashes(snapshot.root),
 };
 const environment = {
   ...process.env,
@@ -56,6 +61,7 @@ const run = spawn(
   {
     stdio: ["ignore", "pipe", "ignore"],
     env: environment,
+    cwd: snapshot.root,
   },
 );
 const done = new Promise<number | null>((resolve) => {
@@ -115,15 +121,37 @@ try {
     { parser: "json" },
   );
   phase = "proof";
-  if (scene) verifyLocal(JSON.parse(json), scene, meta.environment);
-  else verifyProof(JSON.parse(json), fingerprint());
-  if (meta.environment !== environmentKey() || fingerprint(name) !== inputs)
+  if (scene) verifyLocal(JSON.parse(json), scene, meta.environment, inputs);
+  else verifyProof(JSON.parse(json), inputs);
+  if (
+    meta.environment !== environmentKey() ||
+    fingerprint("full", snapshot.root) !== snapshot.initial
+  )
     throw Error("Inputs changed");
-  phase = "write";
-  writeFileSync(destination + ".tmp", json);
-  renameSync(destination + ".tmp", destination);
-  phase = "complete";
-  console.log(JSON.stringify({ name, elapsedMs: meta.elapsedMs, inputs }));
+  // Always bind evidence to the executed input. Never replace the working
+  // result when the current tree is different or temporarily unreadable.
+  let matches = false;
+  try {
+    matches = fingerprint(name) === inputs;
+  } catch {
+    /* editor replacing a file */
+  }
+  if (!matches) {
+    const held = "data/evaluation/held-" + name + "-" + inputs + ".json";
+    writeFileSync(held + ".tmp", json, { mode: 0o600 });
+    renameSync(held + ".tmp", held);
+    phase = "held";
+    console.error(
+      "Snapshot passed for earlier inputs only. Re-run the scene command on the matching tree.",
+    );
+    process.exitCode = 1;
+  } else {
+    phase = "write";
+    writeFileSync(destination + ".tmp", json);
+    renameSync(destination + ".tmp", destination);
+    phase = "complete";
+    console.log(JSON.stringify({ name, elapsedMs: meta.elapsedMs, inputs }));
+  }
 } catch {
   if (process.env.COMPANION_SMOKE_PROGRESS !== "1") {
     for (const line of output.split("\n")) {
@@ -160,9 +188,11 @@ try {
       elapsedMs: Math.round(performance.now() - started),
       phase,
       stage: Array.from(stages).at(-1)?.[1] ?? "startup",
-      passed: process.exitCode !== 1,
+      passed: phase === "held" || phase === "complete",
     }) + "\n",
     { mode: 0o600 },
   );
+  snapshot.dispose();
+  process.off("exit", snapshot.dispose);
   unlinkSync(pending);
 }

@@ -229,6 +229,7 @@ PRODUCT_PATTERNS = (
     "docs/simplification.md",
     "docs/operations.md",
     "docs/testing.md",
+    "docs/development-cycle.md",
     "package.json",
     "package-lock.json",
     "dashboard/**",

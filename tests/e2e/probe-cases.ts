@@ -1,0 +1,52 @@
+export const cases = [
+  "diamond",
+  "traffic",
+  "gallery",
+  "cover",
+  "stairs",
+  "timber",
+  "stump",
+  "hollow",
+  "rain",
+  "lava",
+  "chase",
+  "creeper",
+  "husk",
+] as const;
+
+export function parseProbe(args: string[]) {
+  const id = cases.find((name) => name === args[0]);
+  if (!id) return;
+  if (args.length === 1) return { id, selected: "probe/" + id, repeat: 1 };
+  const count = args[2];
+  if (
+    id === "diamond" &&
+    args.length === 3 &&
+    args[1] === "--repeat" &&
+    count &&
+    /^[2-8]$/u.test(count)
+  )
+    return { id, selected: "probe/" + id + "/" + count, repeat: Number(count) };
+}
+
+export async function runProbe(
+  selected: string,
+  actions: Record<
+    (typeof cases)[number],
+    () => Promise<boolean> | Promise<void>
+  >,
+  reset: () => Promise<void>,
+) {
+  const parts = selected.split("/");
+  const probe = parseProbe(
+    parts.length === 2
+      ? parts.slice(1)
+      : [parts[1] ?? "", "--repeat", parts[2] ?? ""],
+  );
+  if (selected !== probe?.selected) throw Error("Invalid diagnostic");
+  for (let i = 0; i < probe.repeat; i++) {
+    if (probe.repeat > 1) await reset();
+    if ((await actions[probe.id]()) === false) throw Error("Diagnostic failed");
+  }
+  return { selected, observed: { [probe.id]: true as const } };
+}

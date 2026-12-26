@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import fcntl
 from datetime import datetime
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,9 @@ else:
     from evaluation_state import REPO
 
 OWNER, NAME = REPO.split("/")
+LEGACY = {"progress": "## 進捗判定　", "staff": "|区分・名称|LLM名・推論努力|実際の担当範囲|分担理由|",
+          "usage": "週次枠 codex（"}
+
 TARGET = """issue(number:$n){id number body state viewerDidAuthor
  parent {number repository{nameWithOwner}}
  comments(first:100){pageInfo{hasNextPage} nodes{id body viewerDidAuthor}}}"""
@@ -65,6 +69,9 @@ class Remote:
         query = 'query(%s){repository(owner:"%s",name:"%s"){%s}}' % (declaration, OWNER, NAME, fields)
         self.reads += 1
         repo = graph(query, **variables)["repository"]
+        return self.decode(repo, variables)
+
+    def decode(self, repo, variables):
         issue = repo["issue"]
         need(issue["number"] == self.issue and issue["viewerDidAuthor"])
         self.closed = issue["state"] == "CLOSED"
@@ -73,7 +80,7 @@ class Remote:
         comments = issue["comments"]
         need(not comments["pageInfo"]["hasNextPage"])
         for role, heading in ROLES.items():
-            matches = [c for c in comments["nodes"] if c["body"].startswith(heading)]
+            matches = [c for c in comments["nodes"] if c["body"].startswith((heading, LEGACY[role]))]
             need(len(matches) <= 1)
             if matches:
                 item, = matches
@@ -145,10 +152,39 @@ class Remote:
         return self.board(desired, False)
 
 
+def inspect_batch(request):
+    """One read only. Never reuse the snapshot as a post-mutation readback."""
+    numbers, pr = request["issues"], request["pr"]
+    need(isinstance(numbers, list) and 1 <= len(numbers) <= 10)
+    need(all(type(n) is int and n > 0 for n in numbers) and len(set(numbers)) == len(numbers))
+    need(type(pr["number"]) is int and pr["number"] > 0 and pr["number"] not in numbers)
+    need(re.fullmatch("[0-9a-f]{40}", pr["head"]))
+    fields = " ".join(f"item{n}:"+TARGET.replace("$n", str(n)) for n in numbers)
+    query = 'query($pr:Int!){repository(owner:"%s",name:"%s"){%s %s}}' % (OWNER, NAME, fields, PULL)
+    repo = graph(query, pr=pr["number"])["repository"]
+    snapshots = {}
+    for n in numbers:
+        reader = Remote(dict(issue=n, pr=pr))
+        bodies = reader.decode(dict(issue=repo[f"item{n}"], pullRequest=repo["pullRequest"]),
+                               dict(pr=pr["number"]))
+        text = bodies.pop("pr")
+        need(re.search(fr"(?im)^Refs +#{n}[ \t]*\r?$", text))
+        need(set(bodies) == {"issue", *ROLES})
+        progress, = re.findall(r"^\|合計\|.*?\|([0-9.]+%)\|[ \t]*\r?$", bodies["progress"], re.M)
+        need(re.fullmatch(r"(?:100|[0-9]{1,2}(?:[.][0-9]{1,2})?)%", progress))
+        history = observations(bodies["usage"])
+        need(history and len(history[-1][1]) == 4 and history[-1][1][1] == progress)
+        snapshots[str(n)] = {key: fingerprint(value) for key, value in bodies.items()}
+    result = dict(issues=snapshots, pr=fingerprint(repo["pullRequest"]["body"]))
+    if "expected" in request:
+        need(result == request["expected"])
+    return result
+
+
 def observations(text):
     rows = []
     for line in text.splitlines():
-        if not line.startswith("|") or " JST|" not in line:
+        if not re.match(r"^\|(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}/[0-9]{2}) [0-9]{2}:[0-9]{2}(?: JST)?\|", line):
             continue
         stamp, *cells = line.strip("|").split("|")
         stamp = stamp.removesuffix(" JST")
@@ -163,6 +199,8 @@ def observations(text):
 def preserve(key, old, new):
     if key == "staff":
         for row in old.splitlines():
+            if old.startswith(LEGACY[key]) and row.startswith("- "):
+                need("|"+row.split()[1]+"|" in new or row in new.splitlines())
             if not row.startswith("|") or row.startswith("|---"):
                 continue
             cells = row.strip("|").split("|")
@@ -171,7 +209,8 @@ def preserve(key, old, new):
             elif len(cells) == 3:
                 need("|"+cells[0]+"|" in new)
     elif key == "progress":
-        stamp = old.splitlines()[0][len(ROLES["progress"]):]
+        heading = LEGACY[key] if old.startswith(LEGACY[key]) else ROLES[key]
+        stamp = old.splitlines()[0][len(heading):]
         need(stamp in new)
         need(all(line in new for line in old.splitlines() if line.startswith("### ")))
     elif key == "usage":
@@ -244,6 +283,11 @@ def locked():
 def main():
     try:
         record = json.load(sys.stdin)
+        if sys.argv[1:] == ["--inspect"]:
+            with locked():
+                snapshot = inspect_batch(record)
+            print(json.dumps(snapshot, sort_keys=True))
+            return 0
         if sys.argv[1:] == ["--baseline"]:
             desired = render(record)
             with locked():

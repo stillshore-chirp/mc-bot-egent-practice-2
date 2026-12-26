@@ -100,7 +100,7 @@ def prepare_evidence():
     # or a later failure. Recheck through the same locked workflow on a miss.
     if not status.returncode:
         required = json.loads(status.stdout)["required"]
-        if all(subprocess.run(["node", "--import", "tsx", "scripts/behavior-reuse.ts", scene],
+        if all(subprocess.run(["node", "--import", "tsx", "scripts/behavior-reuse.ts", scene, "--read-only"],
                               capture_output=True).returncode == 0 for scene in required):
             return 0
         if required == ["full"]:

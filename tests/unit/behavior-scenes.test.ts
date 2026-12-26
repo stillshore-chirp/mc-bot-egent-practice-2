@@ -91,6 +91,11 @@ it("rejects insufficient predecessor evidence, failure, teardown, stale conditio
   expect(
     verifyLocal(local(), "timber", meta.environment, inputs).inputs,
   ).toEqual(inputs);
+  result.evidence.localOrdeal.selected = "probe/timber";
+  expect(() =>
+    verifyLocal(local(), "timber", meta.environment, inputs),
+  ).toThrow();
+  result.evidence.localOrdeal.selected = "timber";
   expect(() =>
     verifyLocal(local(), "kiln", meta.environment, inputs),
   ).toThrow();

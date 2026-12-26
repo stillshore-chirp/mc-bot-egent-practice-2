@@ -204,3 +204,53 @@ def test_existing_pr_is_bound_to_the_reviewed_head(monkeypatch, record):
     pr["headRefOid"] = "a"*40
     with pytest.raises(ValueError):
         remote.read()
+
+
+def test_batch_read_matches_individual_and_rejects_conflicts(record, monkeypatch):
+    rendered = view.render(record)
+    previous = dict(progress=rendered["progress"].replace("## WBS ", "## 進捗判定　"),
+                    staff=rendered["staff"].split("\n\n", 1)[1],
+                    usage="週次枠 codex（共有）\n|01/02 01:00|96%|20%|0|着手|")
+    issue = dict(id="id", number=7, parent=None, viewerDidAuthor=True, body="a", state="OPEN",
+                 comments=dict(pageInfo=dict(hasNextPage=False), nodes=[
+                     dict(id=k, body=v, viewerDidAuthor=True) for k,v in previous.items()]))
+    second = dict(deepcopy(issue), number=9, id="second")
+    pr = dict(id="pr", number=8, viewerDidAuthor=True, body="Refs #7\nRefs #9", state="OPEN",
+              baseRefName="main", headRepository=dict(nameWithOwner=hub.REPO), headRefOid="b"*40)
+    graph = Mock(return_value=dict(repository=dict(item7=issue,item9=second,pullRequest=pr)))
+    monkeypatch.setattr(hub,"graph",graph)
+    request = dict(pr=record["pr"],issues=[7,9])
+    result = hub.inspect_batch(request)
+    graph.assert_called_once()
+    assert result["issues"]["7"] == {k:view.fingerprint(v) for k,v in dict(previous,issue="a").items()}
+    request["expected"] = result
+    assert hub.inspect_batch(request) == result
+    with pytest.raises(ValueError):
+        hub.inspect_batch(dict(request,issues=[7,7]))
+    second["body"] = "another editor"
+    with pytest.raises(ValueError):
+        hub.inspect_batch(request)
+    request.pop("expected")
+    pr["body"] = "Refs #7\nRefs #90"
+    with pytest.raises(ValueError):
+        hub.inspect_batch(request)
+    pr["body"] = "Refs #7\nRefs #9"
+    comment = issue["comments"]["nodes"][-1]
+    comment["body"] = previous["usage"].replace("20%", "30%")
+    with pytest.raises(ValueError):
+        hub.inspect_batch(request)
+    comment["body"] = previous["usage"]
+    issue["comments"]["nodes"].append(dict(id="copy",body=rendered["usage"],viewerDidAuthor=True))
+    with pytest.raises(ValueError):
+        hub.inspect_batch(request)
+
+
+def test_migration_keeps_legacy_progress_and_usage():
+    old = "## 進捗判定　2026-12-23（水）09:30 JST"
+    hub.preserve("progress",old, "## WBS new\n### 2026-12-23（水）09:30 JST")
+    with pytest.raises(ValueError):
+        hub.preserve("progress",old,"## WBS new")
+    legacy = "|12/23 09:30|93%|0%|0|着手|"
+    hub.preserve("usage",legacy,"|2026-12-23 09:30 JST|93%|0%|0|着手|")
+    with pytest.raises(ValueError):
+        hub.preserve("usage",legacy,"|2026-12-23 09:30 JST|99%|0%|0|別|")

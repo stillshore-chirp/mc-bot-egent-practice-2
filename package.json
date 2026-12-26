@@ -28,6 +28,7 @@
     "behavior": "python3 scripts/behavior_workflow.py",
     "behavior:plan": "tsx scripts/behavior-gate.ts plan",
     "behavior:verify": "tsx scripts/behavior-gate.ts verify",
+    "behavior:probe": "tsx scripts/behavior-probe.ts",
     "behavior:scene": "python3 scripts/behavior_workflow.py --scene",
     "test:behavior": "python3 scripts/behavior_workflow.py --integration && npm run test:all",
     "test:e2e": "tsx tests/e2e/companion-smoke.ts",
