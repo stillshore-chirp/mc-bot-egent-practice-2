@@ -1,4 +1,11 @@
 import {
+  category,
+  displayNames,
+  isSign,
+  isFrame,
+  type Category,
+} from "../minecraft/chest-display.js";
+import {
   freesSlot,
   workshopCargo,
   reserve,
@@ -62,25 +69,34 @@ const mineReserve: Readonly<Record<string, number>> = {
   moss_block: 0,
 };
 function family(item: string) {
-  if (
-    Object.hasOwn(stoneReserve, item) ||
-    /^(stone|deepslate|dirt|sand|calcite|stone_bricks|flint)$/u.test(item)
-  )
-    return "rock";
-  if (
-    /_seeds$|^(wheat|carrot|potato|beetroot|hay_block|sugar_cane|pumpkin|melon_slice)$/u.test(
-      item,
-    )
-  )
-    return "crop";
-  if (
-    /^(rotten_flesh|bone|string|spider_eye|gunpowder|slime_ball|ender_pearl|feather|leather)$/u.test(
-      item,
-    )
-  )
-    return "drop";
-  if (/^(lead|saddle|name_tag|shears)$/u.test(item)) return "animal";
-  return item;
+  return category(item) ?? item;
+}
+
+// Sum the contents of the whole container, not just the first stack.
+// Ties use a stable order so slot shuffling cannot change a label.
+export function representative(stock: Stock) {
+  const totals = new Map<Category, number>();
+  for (const [name, n] of Object.entries(stock)) {
+    const group = category(name);
+    if (group && n > 0) totals.set(group, (totals.get(group) ?? 0) + n);
+  }
+  const group = [...totals.keys()].sort(
+    (a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0) || a.localeCompare(b),
+  )[0];
+  if (!group) return;
+  const names = Object.keys(stock)
+    .filter((k) => category(k) === group && stock[k])
+    .sort((a, b) => (stock[b] ?? 0) - (stock[a] ?? 0) || a.localeCompare(b));
+  return { group, names };
+}
+
+function canSpare(stock: Stock, item: string, group: Category) {
+  const count = stock[item] ?? 0;
+  return (
+    count > 2 &&
+    representative(stock)?.group === group &&
+    representative({ ...stock, [item]: count - 1 })?.group === group
+  );
 }
 function affinity(stock: Stock, item: string) {
   if (stock[item]) return 0;
@@ -111,6 +127,7 @@ interface Stockroom {
 export interface Trip extends Step {
   storage: Stockroom;
   take?: Request;
+  displayUse?: "marker" | Category;
   mineStore?: Point;
 }
 function contents(w: BodyWindowSnapshot) {
@@ -275,6 +292,149 @@ export class Stores {
             return true;
           })
           .slice(0, 20);
+  }
+  private sampleAfter = 0;
+  private markerAfter = 0;
+  display(
+    s: RoomState,
+    w: World,
+    c: Context,
+    free: Stock,
+    commit: boolean,
+    tight = false,
+  ): Step | Trip | undefined {
+    if (
+      !w.chestDisplay ||
+      s.locks.some((k) => k === "place" || k === "equip" || k === "use")
+    )
+      return;
+    const frame = free.item_frame
+      ? "item_frame"
+      : free.glow_item_frame
+        ? "glow_item_frame"
+        : undefined;
+    const sign = Object.keys(free).find((n) => free[n] && isSign(n));
+    const zones = s.zones.filter((z) => z.dimension === c.dimension);
+    const nearby = (s.storageMemory ?? []).filter((m) => {
+      if (
+        m.dimension !== c.dimension ||
+        distance(c.position, m.position) > 5 ||
+        w.block(m.position) !== "chest" ||
+        offLimits(m.position, zones)
+      )
+        return false;
+      const peer = w.chestMate?.(m.position);
+      return (
+        !(peer && offLimits(peer, zones)) &&
+        (peer && key(peer)) === (m.mate && key(m.mate))
+      );
+    });
+    const supply = (test: (n: string) => boolean) => {
+      if (
+        tight ||
+        s.locks.includes("open_window") ||
+        Date.now() < this.markerAfter
+      )
+        return;
+      for (const box of nearby) {
+        const item = Object.keys(box.stock).find(
+          (n) => box.stock[n] && test(n) && !c.stock[n],
+        );
+        if (!item) continue;
+        const p = [box.position, box.mate].find(
+          (q) =>
+            q &&
+            distance(c.position, q) <= 3.7 &&
+            (this.blocked.get(key(q)) ?? 0) <= Date.now(),
+        );
+        if (p) return { position: p, item };
+      }
+    };
+    const spareFrame = !frame && !sign && supply(isFrame);
+    const spareSign = !sign && supply(isSign);
+    if (!frame && !sign && !spareFrame && !spareSign) return;
+    for (const m of nearby) {
+      const rep = representative(m.stock);
+      if (!rep) continue;
+      const site = w.chestDisplay(m.position);
+      if (!site || offLimits(site.position, zones)) continue;
+      const { group, names } = rep;
+      const phase = displayNames[group] + "の収納に目印を付ける";
+      // Reserve mission supplies and never sacrifice tools or armour.
+      const samples =
+        group === "tool" || group === "gear"
+          ? []
+          : names.filter(
+              (n) =>
+                ![
+                  "diamond",
+                  "emerald",
+                  "netherite_ingot",
+                  "ancient_debris",
+                  "raw_iron",
+                  "iron_ingot",
+                  "gold_ingot",
+                ].includes(n),
+            );
+      const carried = samples.find(
+        (n) =>
+          (free[n] ?? 0) >
+          (homeReserve[n] ??
+            (group === "food" ? 8 : group === "light" ? 24 : 0)),
+      );
+      const sample =
+        !tight &&
+        (this.blocked.get(key(site.support)) ?? 0) <= Date.now() &&
+        !s.locks.includes("open_window") &&
+        distance(c.position, site.support) <= 3.7 &&
+        samples.find(
+          (n) =>
+            !c.stock[n] &&
+            !(homeReserve[n] ?? 0) &&
+            group !== "food" &&
+            group !== "light" &&
+            canSpare(m.stock, n, group),
+        );
+      const item = frame && carried ? frame : sign;
+      const chestSample = carried ?? names[0];
+      if (item && chestSample)
+        return {
+          phase,
+          expectedBlock: "air",
+          op: {
+            kind: "place",
+            item,
+            position: site.position,
+            face: site.face,
+            chestSample,
+          },
+        };
+      const source =
+        spareFrame && (carried || sample)
+          ? spareFrame
+          : !frame || !sample
+            ? spareSign
+            : undefined;
+      if (source) {
+        if (commit) this.markerAfter = Date.now() + 15000;
+        return {
+          ...this.trip(
+            c,
+            { position: source.position },
+            { item: source.item, count: 1 },
+          ),
+          displayUse: "marker",
+          phase: "近くの収納から目印を1個取り出す",
+        };
+      }
+      if (!frame || !sample || Date.now() < this.sampleAfter) continue;
+      if (commit) this.sampleAfter = Date.now() + 60000;
+      return {
+        ...this.trip(c, { position: site.support }, { item: sample, count: 1 }),
+        displayUse: group,
+        phase: "額縁用に" + displayNames[group] + "の見本を取り出す",
+      };
+    }
   }
   private trip(c: Context, storage: Stockroom, take?: Request): Trip {
     const p = storage.position;
@@ -538,7 +698,10 @@ export class Stores {
     const k = key(p);
     if (!op || !current() || (deposit && s.locks.includes("open_window")))
       return false;
-    const after = await openContainer(s, w, p, t, execute, current);
+    // A marker never justifies a detour after an unsuccessful local open.
+    const after = t.displayUse
+      ? await execute(op, t.phase)
+      : await openContainer(s, w, p, t, execute, current);
     if (!current()) return false;
     if (!after) {
       this.blocked.set(k, Date.now() + 60000);
@@ -566,6 +729,14 @@ export class Stores {
       };
       const before = contents(window);
       update(window);
+      if (
+        t.displayUse &&
+        (!take ||
+          !before[take.item] ||
+          (t.displayUse !== "marker" &&
+            !canSpare(before, take.item, t.displayUse)))
+      )
+        return false;
       if (deposit && take) return false;
       if (!deposit && (!take || !before[take.item])) return true;
       if ("relay" in t && t.relayGuard && !t.relayGuard()) return false;

@@ -1885,6 +1885,30 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
+    // Only the main inventory and hotbar compete for collected items.
+    const carriedSlots = v.self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    );
+    const used = carriedSlots.length;
+    const tight = used >= 34;
+    if (
+      !needMeal &&
+      !s.smelting &&
+      !s.replant &&
+      !v.self.inWater &&
+      !v.self.onFire &&
+      !v.self.inLava &&
+      s.storageMemory?.some(
+        (m) =>
+          m.dimension === c.dimension && range(c.position, m.position) <= 5,
+      )
+    ) {
+      const display = stores.display(s, w, c, free, commit, tight);
+      if (eligible(display)) {
+        if ("storage" in display) stores.refresh(s, w, c, restricted);
+        return choose(display, "収納", "確認した中身の分類を表示");
+      }
+    }
     // A queued material request owns its field work, but never interrupts
     // recovery or a ready local furnace. Distant masonry can wait.
     if (
@@ -1992,12 +2016,6 @@ export class Provisioner {
             " 件",
         );
     }
-    // Only the main inventory and hotbar compete for collected items.
-    const carriedSlots = v.self.inventory.filter(
-      (i) => i.slot >= 9 && i.slot < 45,
-    );
-    const used = carriedSlots.length;
-    const tight = used >= 34;
     // A rejection applies to the approach from this spot, not to
     // individual ore blocks. Re-observe the vein after each short leg.
     let detour: { leg?: Step } | undefined;
