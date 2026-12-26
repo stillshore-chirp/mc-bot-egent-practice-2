@@ -1,4 +1,5 @@
 // Synthetic room only. Intercept every request, including writes.
+import { materialQuestion } from "../../src/control/planning.js";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import process from "node:process";
@@ -89,6 +90,15 @@ try {
         priority: 60,
       });
     }
+    if (tag.startsWith("material")) {
+      const j = jobs[0];
+      const m = messages.find((q) => q.id === 3);
+      assert.ok(j && m);
+      j.title = "遠征用の斧を用意";
+      j.intent = { kind: "supply", item: "diamond_axe", count: 1 };
+      j.phase = materialQuestion("diamond");
+      m.text = j.title + " ・ " + j.phase;
+    }
     const state = {
       messages,
       jobs,
@@ -105,6 +115,7 @@ try {
     const busy = false;
     interface Command {
       op: string;
+      plan?: { intent: unknown };
       action?: string;
       id?: number;
       thread?: number;
@@ -131,11 +142,35 @@ try {
             },
             memories: [],
           });
+        case "/api/terrain":
+          if (url.searchParams.get("rev")) return json({});
+          return json({
+            rev: "test",
+            columns: [],
+            features: [],
+            slab: {
+              x: Number(url.searchParams.get("x")),
+              z: Number(url.searchParams.get("z")),
+              y: 63,
+              height: 1,
+              side: 16,
+              stride: 1,
+              rle: true,
+              palette: [null, "stone"],
+              models: {},
+              data: "AAEBAA==",
+            },
+          });
         case "/api/live":
           return json({
             position: { x: 0, y: 64, z: 0 },
             dimension: "overworld",
+            landmarks: { home: { x: 4, y: 64, z: 0 } },
             entities: [],
+            path: [],
+            yaw: 0,
+            pitch: 0,
+            tick: 0,
             equipment: [],
             stock: {},
             at: now,
@@ -176,6 +211,124 @@ try {
       }
     });
     await page.goto("http://localhost/");
+    if (tag.startsWith("order")) {
+      await page.getByRole("button", { name: "指令", exact: true }).click();
+      await page.locator("#jump12").waitFor();
+      const orders = page.locator("#orders");
+      await page.locator("#enqueue:enabled").waitFor();
+      await orders.screenshot({
+        path: "/tmp/chat-" + tag + "-" + String(width) + ".png",
+      });
+      console.log(
+        "check orders",
+        width,
+        await orders.evaluate((e) => [e.clientWidth, e.scrollWidth]),
+      );
+      await page.selectOption("#place", "home");
+      assert.match(await page.innerText("#placeText"), /本拠点.*東へ4/);
+      assert.equal(await page.isVisible("#a"), false);
+      assert.equal(commands.length, 0);
+      await orders.screenshot({
+        path: "/tmp/chat-" + tag + "-" + String(width) + "-home.png",
+      });
+      await page.click("#enqueue");
+      assert.deepEqual(commands.at(-1)?.plan?.intent, {
+        kind: "move",
+        target: { x: 4, y: 64, z: 0 },
+      });
+      await page.selectOption("#action", "patrol");
+      await page.selectOption("#place", "here");
+      await page.selectOption("#place", "home");
+      await page.click("#undoPoint");
+      await page.selectOption("#place", "home");
+      await page.click("#enqueue");
+      assert.deepEqual(commands.at(-1)?.plan?.intent, {
+        kind: "patrol",
+        route: [
+          { x: 0, y: 64, z: 0 },
+          { x: 4, y: 64, z: 0 },
+        ],
+      });
+      await page.selectOption("#action", "dig");
+      await page.click("#chooseMap");
+      assert.equal(await page.inputValue("#aimMode"), "area");
+      await page.selectOption("#camera", "top");
+
+      const canvas = page.locator("#canvas");
+
+      const pick = async (offset: number) => {
+        await page.waitForFunction(
+          () =>
+            Number(
+              document.querySelector("#coverage")?.textContent.split("/")[0],
+            ) >= 4,
+        );
+        const box = await canvas.boundingBox();
+        assert.ok(box && box.height > 100);
+        const previous =
+          (await page.inputValue("#a")) + (await page.inputValue("#b"));
+        for (let attempt = 0; attempt < 6; attempt++) {
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => resolve()),
+                ),
+              ),
+          );
+          await canvas.click({
+            position: { x: box.width / 2 + offset, y: box.height / 2 + 10 },
+          });
+          if (
+            previous !==
+            (await page.inputValue("#a")) + (await page.inputValue("#b"))
+          )
+            return;
+        }
+        assert.fail("map selection");
+      };
+      await pick(15);
+
+      assert.match(await page.inputValue("#a"), /,63,/);
+      await pick(45);
+      assert.match(await page.inputValue("#b"), /,63,/);
+      await page.click("#backToOrder");
+      await page.click("#enqueue");
+      const point = async (id: string) => {
+        const [x, y, z] = (await page.inputValue(id)).split(",").map(Number);
+        return { x, y, z };
+      };
+      assert.deepEqual(commands.at(-1)?.plan?.intent, {
+        kind: "dig",
+        a: await point("#a"),
+        b: await point("#b"),
+      });
+      await page.selectOption("#action", "move");
+      await page.click("#resetPlace");
+      await page.click("#chooseMap");
+      await pick(15);
+      await page.click("#backToOrder");
+      assert.match(await page.inputValue("#a"), /,64,/);
+      await page.click("#manualPoint summary");
+      await page.fill("#a", "1,67,-3");
+      await page.click("#enqueue");
+      assert.deepEqual(commands.at(-1)?.plan?.intent, {
+        kind: "move",
+        target: { x: 1, y: 67, z: -3 },
+      });
+      await page.selectOption("#action", "farm");
+      await page.click("#resetPlace");
+      assert.match(await page.innerText("#placeText"), /自動/);
+      await page.click("#enqueue");
+      assert.equal(
+        (commands.at(-1)?.plan?.intent as { target: unknown }).target,
+        null,
+      );
+      assert.equal(commands.length, 5);
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
     if (tag.startsWith("mission")) {
       await page.getByRole("button", { name: "指令", exact: true }).click();
       await page.locator("#jump12").waitFor();
@@ -201,6 +354,10 @@ try {
         await mission.screenshot({
           path: "/tmp/chat-" + tag + "-" + String(width) + "-answer.png",
         });
+        assert.equal(
+          await page.locator("#answer12").getByText("採取範囲の設定").count(),
+          1,
+        );
         await page.locator("#answer12").getByText("返信する").click();
         assert.match(await page.innerText("#replyTo"), /作業 #12/);
         assert.deepEqual(commands, []);
@@ -241,6 +398,48 @@ try {
       panel.screenshot({
         path: "/tmp/chat-" + tag + "-" + String(width) + name + ".png",
       });
+    if (tag.startsWith("material")) {
+      await page.click("#pendingView");
+      const question = page.locator('#inbox [data-message="3"]');
+      await question.waitFor();
+      await shot("");
+      console.log(
+        "check shortage",
+        width,
+        await question.evaluate((e) => [e.clientWidth, e.scrollWidth]),
+      );
+      const description = await question.innerText();
+      assert.match(description, /ダイヤモンドの斧/);
+      assert.match(description, /返信は不要/);
+      assert.doesNotMatch(description, /代替材|採取範囲|diamond/);
+      assert.ok(await question.evaluate((e) => e.scrollWidth <= e.clientWidth));
+      await question.getByText("不足数を聞く").click();
+      assert.equal(
+        await page.inputValue("#text"),
+        "材料はあと何個必要ですか？",
+      );
+      assert.ok(await page.isChecked("#consult"));
+      assert.match(await page.innerText("#replyTo"), /作業 #12/);
+      assert.doesNotMatch(await page.innerText("#replyTo"), /代替材/);
+      assert.equal(commands.length, 0);
+      await page.fill("#text", "下書き");
+      await page.click("#pendingView");
+      await question.getByText("不足数を聞く").click();
+      assert.equal(await page.inputValue("#text"), "下書き");
+      await page.click("#closeChat");
+      await page.getByRole("button", { name: "指令", exact: true }).click();
+      await page.click("#jump12");
+      const answer = page.locator("#answer12");
+      assert.equal(await answer.getByText("採取範囲の設定").count(), 0);
+      assert.equal(await answer.getByText("供給保管庫の設定").count(), 1);
+      assert.match(await answer.innerText(), /#3 再試行/);
+      await answer.getByText("再確認して再開").click();
+      await answer.getByText(/再確認済み/).waitFor();
+      assert.deepEqual(commands, [{ op: "message", id: 3, action: "retry" }]);
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
     await shot("");
     console.log(
       "check",

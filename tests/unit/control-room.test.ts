@@ -8274,6 +8274,7 @@ it("answers material questions against the recipe without creating a packing job
     decision: { ...direction, action: "insert", other: question.job },
   });
   for (const text of [
+    "材料はあと何個必要ですか？",
     "原料の必要数を確認したい",
     "続けて",
     "調達の手順を見直して",

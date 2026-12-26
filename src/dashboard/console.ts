@@ -89,6 +89,7 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 .pendingCard .bubble{padding:0;background:none;border:0;border-radius:0}
 .pendingCard .chatActions{margin-top:10px}
 .chatLine .contextLabel{color:var(--warning);font-size:13px;font-weight:700;margin:4px 0}
+.chatLine .waitHint,#queue .answerJob p{white-space:pre-line}
 .chatLine .waitHint{color:var(--muted);margin:4px 0;line-height:1.55}
 #composer .chatActions button{min-height:36px}
 #inbox .pendingCard.system .bubble{border:0;padding:0}
@@ -156,6 +157,19 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #console .line{margin-bottom:7px}
 #console .line:last-child{margin-bottom:0}
 #console .line label{color:var(--quiet);display:flex;align-items:center;gap:4px}
+#orders .line:has(#item[hidden] + #amount[hidden] + #slot[hidden]){display:none}
+#orders #previewOrder{margin:4px 0;padding:6px 9px}
+#orders summary{color:var(--accent);cursor:pointer;min-height:32px;line-height:32px}
+#orders :is(button,select){min-height:36px}
+#orders #place{min-width:126px;flex:1}
+#orders #resetPlace{background:none;border:0;box-shadow:none;color:var(--accent);padding:4px}
+#orders .where{background:var(--surface-raised);padding:9px;border-radius:8px;margin:8px 0}
+#orders #placeText,#scene #mapHelp{line-height:1.55;overflow-wrap:anywhere}
+#orders #route{overflow-wrap:anywhere}
+#orders .where .line{margin:6px 0 0}
+#orders #orderAction{display:flex;align-items:center;gap:10px}
+#orders #action{flex:1}
+#orders #title{width:100%}
 #console .stretch{flex:1;min-width:75px}
 #console .scroll{overflow:auto;min-height:0;flex:1}
 #console .stack{display:flex;flex-direction:column;gap:7px;min-height:0}
@@ -219,6 +233,10 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #scene{background:#101022}
 #scene .content{padding:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
 #scene .line{padding:6px 9px;margin:0;background:#211d3b}
+#scene .content:has(#mapOrder:not([hidden])) :is(#editStatus,#canvas+.line){display:none}
+#scene .content:has(#mapOrder:not([hidden]))>.line:first-child{max-height:30%;overflow:auto;flex-shrink:0}
+#scene #mapOrder:not([hidden]){min-height:62px;align-items:center}
+#scene #backToOrder{min-height:36px}
 #canvas{width:100%;min-height:60px;flex:1;touch-action:none;display:block;cursor:crosshair}
 #hint{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:10;background:#342959;border:1px solid #836ac5;border-radius:9px;padding:10px 16px;box-shadow:0 6px 18px #0006}
 #hint:empty{display:none}
@@ -270,7 +288,8 @@ export const consoleMarkup = `
     <button id="turn">↻ 90°</button><span class="muted">Shift＋ドラッグで旋回・俯角調整</span><button id="center">中央</button>
     <label>断面<input id="cut" type="range" min="-48" max="48" value="6"><span id="height"></span></label>
     <button id="roof">屋内</button><button id="mapCaves" aria-pressed="false" title="地形の断面を隠し、空洞の床と壁を表示">空洞のみ</button>${layerButton}<span id="coverage" class="mono muted"></span></div>
-    <div id="editStatus" class="muted" hidden></div><canvas id="canvas" aria-label="周辺の立体図。ドラッグで移動、Shift＋ドラッグで旋回と俯角調整、ホイールで拡大、クリックで選択"></canvas>
+    <div class="line" id="mapOrder" hidden><span id="mapHelp" class="stretch" role="status"></span><button id="backToOrder">作業指示に戻る</button></div>
+    <div id="editStatus" class="muted" hidden></div><canvas id="canvas" tabindex="0" aria-describedby="mapHelp" aria-label="周辺の立体図。ドラッグで移動、Shift＋ドラッグで旋回と俯角調整、ホイールで拡大、クリックで選択"></canvas>
     <div class="line"><b id="cursor" class="mono">地形を選択</b><span class="spacer"></span>
     <select aria-label="地図操作" id="pick"><option value="point">地点選択</option><option value="area">範囲 A → B</option><option value="route">巡回点追加</option><option value="add">ブロック追加</option><option value="delete">ブロック削除</option></select>
     <button id="go" class="primary" data-control>割込移動</button></div>
@@ -292,26 +311,34 @@ export const consoleMarkup = `
   </section>
   <section id="orders" class="widget" data-label="作業指示">
    <div class="content">
-    <div class="line"><input id="title" aria-label="作業名" class="stretch" placeholder="作業名・テーマ" maxlength="96">
-    <select id="action" aria-label="作業種別"><option value="move">移動</option><option value="explore">探索</option><option value="patrol">巡回</option><option value="timber">伐採</option><option value="dig">掘削</option><option value="clear">整地</option><option value="farm">栽培</option><option value="supply">調達</option><option value="equip">装備</option><option value="build">建築・修復</option><option value="look">注視</option></select></div>
-    <div class="line"><input id="a" aria-label="地点 A" class="stretch" placeholder="地点 A x,y,z"><input id="b" aria-label="終点 B" class="stretch" placeholder="終点 B"></div>
+    <label id="orderAction">作業<select id="action" aria-label="作業種別"><option value="move">移動</option><option value="explore">探索</option><option value="patrol">巡回</option><option value="timber">伐採</option><option value="dig">掘削</option><option value="clear">整地</option><option value="farm">栽培</option><option value="supply">調達</option><option value="equip">装備</option><option value="build">建築・修復</option><option value="look">注視</option></select></label>
+    <div class="where" id="where">
+     <div id="placeText" role="status"></div>
+     <div id="route" class="muted"></div>
+     <div class="line"><button id="chooseMap">地図で選ぶ</button><select id="place" aria-label="場所を選ぶ"></select><button id="resetPlace" aria-label="場所の選択を解除">解除</button></div>
+     <div class="line" id="routeTools"><button id="undoPoint">最後の点を戻す</button><button id="clearRoute">経路消去</button></div>
+     <details id="manualPoint"><summary>座標を確認・手入力</summary>
+     <div class="line"><input id="a" aria-label="地点 A" class="stretch" placeholder="地点 A x,y,z"><input id="b" aria-label="終点 B" class="stretch" placeholder="終点 B x,y,z"></div></details>
+    </div>
     <div id="farmOptions" hidden>
      <div class="line"><select id="crop" aria-label="作物"><option value="wheat">小麦</option><option value="carrots">ニンジン</option><option value="potatoes">ジャガイモ</option><option value="beetroots">ビートルート</option></select>
      <label>株数<input id="plants" type="number" min="1" max="64" value="1"></label>
      <select id="finishCrop" aria-label="栽培の完了条件"><option value="mature">成熟まで</option><option value="sow">播種まで</option><option value="harvest">収穫まで</option><option value="replant">収穫して植え直す</option></select>
      <label><input type="checkbox" id="storeCrop">収穫物を保管</label></div>
-     <p class="muted">地点 A は土の位置。空欄なら近くで選びます。保管には供給元の登録が必要です。</p>
+     <p class="muted">土を選ぶか、自動で探せます。保管には供給元の登録が必要です。</p>
     </div>
-    <div id="route" class="muted"></div>
     <div class="line"><input id="item" aria-label="アイテム ID" class="stretch" placeholder="アイテム ID"><input type="number" id="amount" min="1" max="1024" value="1" aria-label="個数">
     <select id="slot" aria-label="装備先"><option>hand</option><option>off-hand</option><option>head</option><option>torso</option><option>legs</option><option>feet</option></select></div>
+    <details id="orderOptions"><summary>作業名・実行条件・優先度</summary>
+    <input id="title" aria-label="作業名" placeholder="作業名・テーマ（任意）" maxlength="96">
     <div class="line"><select id="when" aria-label="実行条件"><option value="now">即時</option><option value="after">先行作業完了</option><option value="at">日時</option><option value="game">ゲーム時刻</option><option value="stock">所持数以上</option><option value="event">状況</option><option value="repeat">定期</option><option value="theme">継続テーマ</option></select>
     <input id="condition" aria-label="条件値" class="stretch" hidden><select id="event" aria-label="状況" hidden><option value="away">所有者が不在</option><option value="return">所有者が在席</option><option value="rain">降雨</option><option value="lowHealth">HP 10 以下</option></select>
     <label>優先度<input type="number" id="priority" min="0" max="100" value="50"></label></div>
     <div class="line"><label>期限<input type="datetime-local" id="deadline"></label></div>
     <div class="line"><input id="goal" aria-label="完了条件" class="stretch" placeholder="完了条件メモ" maxlength="180"></div>
+    </details>
     <div id="previewOrder" class="record"></div><div id="orderError" role="alert" class="warn"></div>
-    <div class="line"><button id="enqueue" data-control class="primary">予約に追加</button><button id="urgent" data-control>即時割込・優先100</button><button id="clearRoute">経路消去</button></div><div id="receipt" role="status"></div>
+    <div class="line"><button id="enqueue" data-control class="primary">予約に追加</button><button id="urgent" data-control>即時割込・優先100</button></div><div id="receipt" role="status"></div>
    </div>
   </section>
   <section id="design" class="widget" data-label="建築スタジオ">

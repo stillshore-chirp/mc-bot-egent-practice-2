@@ -361,6 +361,8 @@ function telemetry(v) {
       version: val("version"),
     });
     resetScene();
+    placeName="";
+    mapOrder=false;
     selected = null;
     put("a", "");
     put("b", "");
@@ -387,6 +389,7 @@ function telemetry(v) {
   }
   if (Date.now() - lastStats < 400) return;
   lastStats = Date.now();
+  updatePlaces();
   setText("signal", "● 接続中");
   const minutes = Math.floor(((v.tick + 6000) % 24000) * 0.06);
   setText(

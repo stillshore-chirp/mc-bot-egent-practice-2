@@ -666,6 +666,7 @@ export async function verifyRoom(
     });
     e.clicked3D = (await page.inputValue("#a")).length > 0;
     if (!e.clicked3D) throw Error();
+    await page.click("#manualPoint summary");
     await page.fill("#a", "");
     await page.click("#mainCam .cut3");
     await page.waitForFunction(() =>
@@ -898,6 +899,7 @@ export async function verifyRoom(
       .waitFor();
     e.proposalHeld = state().jobs.length === 2;
     if (!e.proposalHeld) throw Error();
+    await page.click("#orderOptions summary");
     await page.selectOption("#when", "stock");
     await page.fill("#item", "dirt");
     await page.fill("#amount", "1");
@@ -1343,7 +1345,9 @@ export async function verifyRoom(
     e.stage = "mission-order";
     // Future jobs exercise editing without sending another body action.
     await second.selectOption("#action", "farm");
+    await second.click("#manualPoint summary");
     await second.fill("#a", "");
+    await second.click("#orderOptions summary");
     await second.selectOption("#when", "event");
     await second.selectOption("#event", "rain");
     await second.selectOption("#finishCrop", "replant");
