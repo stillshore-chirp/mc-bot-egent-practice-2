@@ -24,6 +24,7 @@ export const cases = [
   "stow",
   "stacks",
   "upslope",
+  "yard",
   "workshop",
   "climb",
   "bench",
