@@ -5344,6 +5344,33 @@ export async function verifyOrdeal(
     }),
   };
   const selected = process.env.COMPANION_ORDEAL_SCENE;
+  // Diagnostic selectors cannot be represented by the acceptance scene enum.
+  if (selected?.startsWith("probe/")) {
+    const actions = {
+      diamond: () => diamondSupplyTrial(client, body, r, bot),
+      traffic: () => trafficTrial(client, body, r, bot),
+      gallery: () => galleryTrial(client, body, r, bot),
+      cover: () => coverTrial(client, body, r, bot),
+      stairs: () => longStairTrial(client, body, r, bot),
+      timber: () => timberTrial(client.survey, body, r, bot),
+      stump: () => edgeTrial(client.survey, body, r, bot),
+      hollow: () =>
+        withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
+      rain: () =>
+        withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      lava: () => lavaTrial(client, body, r, bot, owner, create),
+      chase: () => chaseTrial(client, body, r, bot, owner, create),
+      creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
+      husk: () => digContactTrial("husk", client, body, r, bot, owner),
+    };
+    const id = selected.slice(6);
+    if (!Object.hasOwn(actions, id))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint(id);
+    const result = await actions[id as keyof typeof actions]();
+    if (result === false) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return { selected, observed: { [id]: true } };
+  }
   if (selected !== undefined) {
     if (!Object.hasOwn(scenes, selected))
       throw new SmokeError("WORLD_FIXTURE_FAILED");
