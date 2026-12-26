@@ -295,3 +295,21 @@ def test_product_subsets_expand_for_unknown_changes_and_new_tests():
         assert selected["code"] and selected["distribution"]
     docs = MODULE.classify_paths(["README.md"])
     assert docs["product"] and not docs["code"] and not docs["distribution"]
+
+
+@pytest.mark.parametrize(("path", "governance"), (
+    ("docs/research/decision-interruption.md", False),
+    ("scripts/decision_trials.py", True),
+))
+def test_decision_comparison_inputs(path: str, governance: bool) -> None:
+    result = MODULE.classify_paths([path])
+    assert result["classification_ok"] is True
+    assert result["product"] is True
+    assert result["governance"] is governance
+    assert result["workflow_contract"] is False
+
+
+def test_unregistered_research_still_requires_classification() -> None:
+    result = MODULE.classify_paths(["docs/research/unregistered.md"])
+    assert result["classification_ok"] is False
+    assert result["unknown_paths"] == ["docs/research/unregistered.md"]
