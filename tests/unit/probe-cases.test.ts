@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { parseProbe, runProbe, cases } from "../e2e/probe-cases.js";
+import {
+  diamondMismatch,
+  parseProbe,
+  runProbe,
+  cases,
+} from "../e2e/probe-cases.js";
 it("only repeats resettable diagnostics within a bounded server lifetime", async () => {
   for (const args of [
     ["lava", "--repeat", "2"],
@@ -28,4 +33,29 @@ it("only repeats resettable diagnostics within a bounded server lifetime", async
     runProbe("probe/diamond/2", actions, () => Promise.reject(Error("dirty"))),
   ).rejects.toThrow();
   expect(steps).toEqual([]);
+});
+
+it("distinguishes readback failures without imposing the detour on a straight tunnel", () => {
+  const ok = {
+    route: true,
+    collected: true,
+    sword: true,
+    job: true,
+    answers: true,
+    server: true,
+  };
+  for (const junction of [true, false]) {
+    expect(diamondMismatch(junction, ok)).toBeUndefined();
+    for (const key of Object.keys(ok)) {
+      const stage = diamondMismatch(junction, { ...ok, [key]: false });
+      if (!junction && key === "route") expect(stage).toBeUndefined();
+      else {
+        expect(stage).toBe((junction ? "junction-" : "diamond-") + key);
+        expect(stage).toMatch(/^[a-zA-Z-]{1,24}$/u);
+      }
+    }
+  }
+  expect(diamondMismatch(true, { ...ok, job: false, server: false })).toBe(
+    "junction-job",
+  );
 });

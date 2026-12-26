@@ -8737,3 +8737,229 @@ it("crosses open ground to a visible diamond search face, then cuts instead of c
   x = 7.5;
   expect(plan()).toEqual({ kind: "dig", position: rock });
 });
+
+async function junction() {
+  const { world, room, blocks, stock } = await swordOrder();
+  const c = world.context();
+  stock.stone_pickaxe = 1;
+  const equipped = {
+    ...view,
+    self: {
+      ...view.self,
+      equipment: { hand: { name: "stone_pickaxe", durability: 74 } },
+    },
+  } as unknown as PlayerBodyObservation;
+  let position = { x: -0.5, y: 16, z: 0.5 };
+  const point = (x: number, z: number, y = 16) => ({ x, y, z });
+  blocks.clear();
+  for (const x of [-1, 0, 1]) blocks.set(key(point(x, 0, 15)), "stone");
+  blocks.set(key(point(0, 1, 15)), "stone");
+  const wall = point(0, 2, 17);
+  blocks.set(key(wall), "stone");
+  Object.assign(world, {
+    visibleFloor: (p: Point) => p.z < 2 || position.z > 1,
+    context: () => ({ ...c, stock: { ...stock }, position }),
+  });
+  room.sample();
+  const plan = (stage: "selection" | "preview" = "selection") =>
+    room.provision(equipped, () => false, stage);
+  const walk = (p: Point) => {
+    position = p;
+  };
+  return { blocks, wall, point, plan, walk };
+}
+
+it("leaves a spent diamond passage through the side branch after a successful retreat", async () => {
+  const { blocks, wall, point, plan, walk } = await junction();
+  const first = point(0, 0, 17);
+  blocks.set(key(first), "stone");
+  expect(plan()?.op).toEqual({ kind: "dig", position: first });
+  blocks.delete(key(first));
+  const steps: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    const next = plan();
+    if (next?.op?.kind === "dig") {
+      expect(next.op.position).toEqual(wall);
+      expect(steps).toContain("0,16,1");
+      return;
+    }
+    if (next?.op?.kind !== "move_to") throw Error("lost order");
+    const p = next.op.position;
+    steps.push(key({ x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) }));
+    walk(p);
+  }
+  throw Error("cyclic walk " + steps.join(" / "));
+});
+
+it("does not renew an exhausted diamond search by moving between the same three tiles", async () => {
+  const { blocks, point, plan, walk } = await junction();
+  blocks.delete(key(point(0, 1, 15)));
+  for (let i = 0; i < 7; i++) {
+    const action = plan();
+    if (!action?.miningJob) return;
+    if (action.op?.kind !== "move_to") throw Error("unexpected action");
+    walk(action.op.position);
+  }
+  throw Error("no remaining branch");
+});
+
+it("does not consume a diamond search branch on preview or a move without arrival", async () => {
+  const { plan, walk, point, blocks } = await junction();
+  walk(point(0, 0));
+  plan("preview");
+  walk(point(-1, 0));
+  const expected = { kind: "move_to", position: { x: 0.5, y: 16, z: 0.5 } };
+  expect(plan()?.op).toMatchObject(expected);
+  expect(plan()?.op).toMatchObject(expected);
+  walk(expected.position);
+  const opened = point(-1, 0, 17);
+  blocks.set(key(opened), "stone");
+  expect(plan()?.op).toEqual({ kind: "dig", position: opened });
+});
+
+it("keeps a hungry miner on the food route after a retreat leg and restores the order after recovery", async () => {
+  const { store, state, world, agent, stock, blocks } = await swordOrder();
+  const s = state();
+  const anchor = { x: 0, y: 69, z: 0 };
+  s.landmarks = { home: origin };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((x) => ({ ...anchor, x })),
+  };
+  store.writeRoom(s);
+  stock.stone_pickaxe = 1;
+  const context = world.context();
+  let position = { x: 0.5, y: 16, z: 46.5 },
+    health = 1,
+    food = 0;
+  const crop = { ...origin };
+  const rock = { x: 1, y: 71, z: 1 };
+  const w = {
+    ...world,
+    context: () => ({
+      ...context,
+      stock,
+      position,
+      health,
+      food,
+      tick: health < 12 ? 15000 : 100,
+    }),
+    beds: () => [
+      {
+        head: target,
+        foot: { ...target, x: 3 },
+        indoor: true,
+        occupied: false,
+        unsafe: false,
+      },
+    ],
+    cropAge: () => 7,
+    foodCrops: () => (position.y === 70 && blocks.has(key(crop)) ? [crop] : []),
+    visibleFloor: () => true,
+  };
+  for (let z = 0; z <= 47; z++) blocks.set(key({ x: 0, y: 15, z }), "stone");
+  blocks.set(key({ x: 0, y: 17, z: 47 }), "stone");
+  const room = new ControlRoom(store, w, agent);
+  const plan = () =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          equipment: { hand: { name: "stone_pickaxe", durability: 55 } },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  room.sample();
+  for (const z of [46.5, 22.5]) {
+    position.z = z;
+    const step = plan();
+    expect(step?.miningJob).toBeUndefined();
+    expect(step?.op?.kind).toBe("move_to");
+    if (step?.op?.kind === "move_to")
+      expect(step.op.position.z).toBeLessThan(z);
+  }
+  position = { x: 0.5, y: 70, z: 1.5 };
+  blocks.set(key(crop), "wheat");
+  blocks.set(key(anchor), "farmland");
+  blocks.set(key(rock), "stone");
+  expect(plan()?.op).toMatchObject({ kind: "dig", position: crop });
+  blocks.delete(key(crop));
+  stock.wheat = 3;
+  expect(plan()?.op).toMatchObject({ kind: "craft", item: "bread" });
+  delete stock.wheat;
+  health = 17;
+  food = 20;
+  expect(plan()?.miningJob).toBeDefined();
+});
+
+it("does not travel back to a furnace that failed to open and selects the next available furnace", async () => {
+  const { world, stock, blocks, room } = await swordOrder();
+  const first = { x: 2, y: 70, z: 1 },
+    other = { x: 2, y: 70, z: -1 };
+  const c = world.context();
+  let position = origin;
+  for (const p of [first, other]) blocks.set(key(p), "furnace");
+  Object.assign(stock, { raw_iron: 3, birch_planks: 3, stone_pickaxe: 1 });
+  Object.assign(world, {
+    visibleFloor: () => true,
+    ironSites: () => [first, other],
+    context: () => ({ ...c, position, stock }),
+  });
+  room.sample();
+  const next = () => room.provision(view, () => false);
+  const attempt = next();
+  expect(attempt).toMatchObject({
+    furnace: first,
+    op: { kind: "open_window" },
+  });
+  if (!attempt) throw Error();
+  await room.supply(
+    attempt,
+    async () => null,
+    () => true,
+  );
+  position = { x: 9, y: 70, z: 0 };
+  const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+  onTestFinished(() => {
+    time.mockRestore();
+  });
+  expect(next()).toMatchObject({ furnace: other, op: { kind: "move_to" } });
+  position = origin;
+  expect(next()).toMatchObject({ furnace: other, op: { kind: "open_window" } });
+});
+
+it("uses a torch beside a blocked furnace as standing space without breaking it", async () => {
+  const { world, stock, blocks, room } = await swordOrder();
+  const furnace = { x: 2, y: 70, z: 1 },
+    stand = { ...furnace, x: 3 };
+  blocks.set(key(furnace), "furnace");
+  blocks.set(key(stand), "torch");
+  blocks.set(key({ ...stand, y: 69 }), "stone");
+  Object.assign(stock, { raw_iron: 3, birch_planks: 3, stone_pickaxe: 1 });
+  Object.assign(world, {
+    visibleFloor: () => true,
+    ironSites: () => [furnace],
+  });
+  room.sample();
+  const step = room.provision(view, () => false);
+  if (!step) throw Error();
+  const ops: PlayerOperation[] = [];
+  await room.supply(
+    step,
+    async (op) => {
+      ops.push(op);
+      return op.kind === "move_to" ? view : null;
+    },
+    () => true,
+  );
+  expect(ops.map((v) => v.kind)).toEqual([
+    "open_window",
+    "move_to",
+    "open_window",
+  ]);
+  expect(ops[1]).toMatchObject({ position: { x: 3.5, y: 70, z: 1.5 } });
+  expect(blocks.get(key(stand))).toBe("torch");
+});

@@ -1130,6 +1130,24 @@ export class Provisioner {
     const front = residence(s, w, c);
     const eligible = (a: Action | undefined): a is Action => {
       if (!feasible(a) || !a.op) return false;
+      // A walk is useful only if we can still interact at its destination.
+      // Keep a failed open on cooldown even after leaving the workshop.
+      if (a.op.kind === "move_to") {
+        const position =
+          "furnace" in a
+            ? a.furnace
+            : "storage" in a
+              ? a.storage.position
+              : undefined;
+        if (
+          position &&
+          !feasible({
+            phase: a.phase,
+            op: { kind: "open_window", target: { kind: "block", position } },
+          })
+        )
+          return false;
+      }
       const retryAt = workRetry(s, w, c, a.op, now);
       if (retryAt)
         return checks.reject(
@@ -1223,6 +1241,15 @@ export class Provisioner {
         if (eligible(action)) return choose(action, "修繕箇所から退避");
       }
     }
+    const weakened = c.health < 12;
+    const needMeal =
+      overworld &&
+      weakened &&
+      c.food < 18 &&
+      !food.some((item) => c.stock[item]);
+    // Voluntary sleep cannot restore health on an empty stomach. Keep
+    // the trip to the field intact through harvest and baking.
+    const urgentField = needMeal && s.garden?.dimension === c.dimension;
     // Limit detours for voluntary sleep, independently of weather.
     const shelter = miningShelter(
       s,
@@ -1256,6 +1283,7 @@ export class Provisioner {
     const exit = this.blockedExit;
     const reroute = exit && exit.failures >= 2;
     if (
+      !urgentField &&
       now >= this.retryRest &&
       (c.tick >= 120 || now >= this.dawnUntil) &&
       s.rested !== c.day &&
@@ -1379,7 +1407,7 @@ export class Provisioner {
         if (eligible(step)) return choose(step, "安全な足場に移る");
       }
     }
-    const weakened = c.health < 12;
+
     const returnForWorkshop = () => {
       if (reroute || !overworld || s.locks.includes("move_to")) return;
       // A distant bed is only a hint. Revisit a known workshop before
@@ -1553,10 +1581,9 @@ export class Provisioner {
         }
       }
     };
-    if (!forage || stranded || breakingOff) {
-      const back = retreat();
-      if (back) return { ...back, retreat: true };
-    }
+    // Reaching an intermediate retreat waypoint does not satisfy hunger.
+    // Keep food ahead of the material order on both sides of the retreat
+    // threshold, including the harvest and crafting steps on arrival.
     const drop = (items: string[], incidental = false): Step | undefined => {
       const itemsInReach = v.perception.nearbyDroppedItems?.entities.filter(
         (d) =>
@@ -1590,6 +1617,114 @@ export class Provisioner {
           op: { kind: "collect_item", entityId: e.id },
         };
     };
+    const replantWheat = (free: Context["stock"]) => {
+      const replant = s.replant;
+      if (replant?.dimension === c.dimension) {
+        const p = replant.position;
+        const cell = w.block(p),
+          soil = w.block({ ...p, y: p.y - 1 });
+        if ((cell && cell !== "air") || (soil && soil !== "farmland")) {
+          s.replant = s.seedPlot;
+          delete s.seedPlot;
+        } else if (
+          cell === "air" &&
+          soil === "farmland" &&
+          free.wheat_seeds &&
+          !restricted(p)
+        ) {
+          const plant = approach(
+            c,
+            p,
+            { kind: "place", position: p, item: "wheat_seeds", face: "up" },
+            "収穫した小麦を植え直す",
+          );
+          if (eligible(plant))
+            return choose({ ...plant, expectedBlock: "air" }, "畑を維持");
+        }
+      }
+    };
+    if (needMeal && !breakingOff && !s.locks.includes("open_window")) {
+      stores.refresh(s, w, c, restricted);
+      const meal = stores.fetch(c, food, 4);
+      if (eligible(meal))
+        return choose(meal, "食料の補充", "回復用の食事を確保");
+    }
+    const recoveryField =
+      forage && needMeal && s.garden?.dimension === c.dimension
+        ? s.garden.anchor
+        : undefined;
+    if (
+      recoveryField &&
+      !breakingOff &&
+      !s.jobs.some(
+        (j) =>
+          j.intent.kind === "farm" &&
+          j.dimension === c.dimension &&
+          !["cancelled", "done"].includes(j.status),
+      )
+    ) {
+      const bag = availableStock(s, c, w);
+      const sow = replantWheat(bag);
+      if (sow) return sow;
+      const fallen = drop(["wheat", "wheat_seeds", "hay_block"], true);
+      if (eligible(fallen))
+        return choose(fallen, "食料の補充", "足元の収穫物を回収");
+      if ((bag.wheat ?? 0) >= 3 || bag.hay_block) {
+        const item = (bag.wheat ?? 0) >= 3 ? "bread" : "wheat";
+        const recipe = w.recipe(item, bag);
+        if (recipe && !recipe.missing) {
+          const craft: Step = {
+            phase: "食料の補充・" + item,
+            op: { kind: "craft", item, count: recipe.count },
+          };
+          const task =
+            (recipe.table
+              ? supportTable({ ...c, stock: bag }, w, zones)
+              : undefined) ?? craft;
+          if (eligible(craft) && eligible(task))
+            return choose(task, "食料の補充", "手持ちの材料を加工");
+        }
+      } else if (!s.replant || (!bag.wheat_seeds && !s.seedPlot)) {
+        for (const p of w.foodCrops?.() ?? []) {
+          const soil = offset(p, 0, -1);
+          if (
+            restricted(p) ||
+            restricted(soil) ||
+            w.block(p) !== "wheat" ||
+            w.block(soil) !== "farmland" ||
+            w.cropAge?.(p) !== 7
+          )
+            continue;
+          const op = { kind: "dig", position: p } as const;
+          const phase = "食料用に成熟した小麦を収穫";
+          const harvest = {
+            ...approach(c, p, op, phase),
+            expectedBlock: "wheat",
+          };
+          if (eligible({ phase, op }) && eligible(harvest))
+            return choose(harvest, "食料の補充", "成熟した小麦");
+        }
+        // Surface-only waypoints cannot lead up a buried staircase. Let
+        // navigation find the ascent to the actual field, not its projection.
+        if (
+          now >= this.fieldCheck &&
+          recoveryField.y - c.position.y >= 8 &&
+          !restricted(recoveryField)
+        ) {
+          const plant = offset(recoveryField);
+          const visit = {
+            ...move(plant, "地下から食料のある畑へ戻る", 2),
+            visitField: true,
+          };
+          if (!restricted(plant) && eligible(visit))
+            return choose(visit, "食料の補充", "畑へ復帰");
+        }
+      }
+    }
+    if (!forage || (stranded && !recoveryField) || breakingOff) {
+      const back = retreat();
+      if (back) return { ...back, retreat: true };
+    }
     const fallenLogs =
       v.perception.nearbyDroppedItems?.entities.flatMap((e) =>
         e.droppedItem?.name.endsWith("_log") ? [e.droppedItem.name] : [],
@@ -1753,6 +1888,7 @@ export class Provisioner {
     // recovery or a ready local furnace. Distant masonry can wait.
     if (
       miningJob &&
+      !needMeal &&
       s.smelting?.ore !== "raw_iron" &&
       !s.replant &&
       // A reachable bank already won above. Shallow water does not
@@ -3087,30 +3223,8 @@ export class Provisioner {
         return choose(transfer, "調達の続き");
       }
     }
-    const replant = s.replant;
-    if (replant?.dimension === c.dimension) {
-      const p = replant.position;
-      const cell = w.block(p),
-        soil = w.block({ ...p, y: p.y - 1 });
-      if ((cell && cell !== "air") || (soil && soil !== "farmland")) {
-        s.replant = s.seedPlot;
-        delete s.seedPlot;
-      } else if (
-        cell === "air" &&
-        soil === "farmland" &&
-        free.wheat_seeds &&
-        !restricted(p)
-      ) {
-        const plant = approach(
-          c,
-          p,
-          { kind: "place", position: p, item: "wheat_seeds", face: "up" },
-          "収穫した小麦を植え直す",
-        );
-        if (eligible(plant))
-          return choose({ ...plant, expectedBlock: "air" }, "畑を維持");
-      }
-    }
+    const sow = replantWheat(free);
+    if (sow) return sow;
     // Finish local seed work before a stale chest index sends us back
     // across the base. Only select visible, mature plants in this patch.
     if (seedDemand && free.wheat_seeds && s.garden) {

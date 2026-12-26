@@ -655,6 +655,8 @@ export async function openContainer(
     if (op.kind === "open_window") {
       const ctx = w.context();
       const zones = s.zones.filter((x) => x.dimension === ctx.dimension);
+      const clear = (q: Point) =>
+        /^(air|cave_air|torch|wall_torch)$/u.test(w.block(q) ?? "");
       const candidates = [
         { ...p, x: p.x + 1 },
         { ...p, x: p.x - 1 },
@@ -663,8 +665,8 @@ export async function openContainer(
       ].filter(
         (q) =>
           !offLimits(q, zones) &&
-          ["air", "cave_air"].includes(w.block(q) ?? "") &&
-          ["air", "cave_air"].includes(w.block({ ...q, y: q.y + 1 }) ?? "") &&
+          clear(q) &&
+          clear({ ...q, y: q.y + 1 }) &&
           /^(?:grass_block|dirt|stone|cobblestone|stone_bricks|[a-z_]+_planks)$/u.test(
             w.block({ ...q, y: q.y - 1 }) ?? "",
           ) &&
