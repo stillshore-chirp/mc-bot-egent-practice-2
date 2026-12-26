@@ -215,7 +215,15 @@ def backup(path, out):
         deadline = time.monotonic()+90
         def budget(*_):
             check(time.monotonic() < deadline, "backup_timeout")
-        db.backup(copy, pages=2048, progress=budget)
+        # Pin a consistent WAL view. Otherwise every intervening commit can
+        # restart sqlite3_backup from page one. Release before integrity scan.
+        if db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal":
+            db.execute("BEGIN")
+            db.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        try:
+            db.backup(copy, pages=2048, progress=budget)
+        finally:
+            db.rollback()
         check(copy.execute("PRAGMA quick_check").fetchone() == ("ok",), "backup_invalid")
 
 
@@ -361,12 +369,14 @@ class Normal:
     def verify_old(self):
         # The connection and local identity checks are read-only and can
         # overlap. Require both, then read the latest operation before stop.
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=5) as pool:
             status = pool.submit(dashboard, self.old, self.game, self.port)
             guarding = pool.submit(self.guard)
-            check(owners(self.db) == {self.old.pid} and
-                  identify(self.old.pid, self.root, self.node) == self.old, "process_changed")
-            check(executable(self.old.entry.parent) == self.previous, "build_changed")
+            holder = pool.submit(owners, self.db)
+            identity = pool.submit(identify, self.old.pid, self.root, self.node)
+            binary = pool.submit(executable, self.old.entry.parent)
+            check(holder.result() == {self.old.pid} and identity.result() == self.old, "process_changed")
+            check(binary.result() == self.previous, "build_changed")
             current = guarding.result()
             busy = status.result()
         same_state(self.before, current)
