@@ -8592,6 +8592,70 @@ it("does not turn a delivered item into approval or bypass pause", async () => {
   }
 });
 
+it.each([
+  "ready",
+  "legacy",
+  "absent",
+  "denied",
+  "locked",
+  "stopped",
+  "unrelated",
+])(
+  "uses an existing distant table for a supplied recipe (%s)",
+  async (mode) => {
+    const { store, world, agent, state, stock, blocks } = await swordOrder();
+    const table = { ...origin, x: 18 };
+    blocks.delete(key(target));
+    Object.assign(stock, { diamond: 5, stick: 2 });
+    Object.assign(world, { craftingTables: () => [table] });
+    if (mode === "ready") blocks.set(key(table), "crafting_table");
+    const initialRoom = new ControlRoom(store, world, agent);
+    initialRoom.sample();
+    const job = initialRoom.ready();
+    if (!job) throw Error("recipe not ready");
+    const exec = vi.fn(async (_op: unknown) => view);
+    await initialRoom.run(job, view, exec, () => true);
+    const travel = {
+      kind: "move_to",
+      position: { x: 18.5, y: origin.y, z: origin.z + 0.5 },
+    };
+    if (mode === "ready") {
+      expect(exec.mock.calls[0]?.[0]).toMatchObject(travel);
+      return;
+    }
+    const saved = state();
+    const order = saved.jobs[0],
+      q = saved.messages.find((m) => !m.resolved && m.topic === "question");
+    if (!order || !q) throw Error("expected a material question");
+    expect(order.phase).toMatch(/_(log|planks) が不足/u);
+    if (mode !== "absent") blocks.set(key(table), "crafting_table");
+    if (mode === "denied")
+      saved.zones = [
+        { id: 1, dimension: "overworld", kind: "deny", a: table, b: table },
+      ];
+    if (mode === "locked") saved.locks = ["move_to"];
+    if (mode === "stopped") store.stop();
+    if (mode === "unrelated") {
+      order.phase = materialQuestion("coal");
+      q.text = order.title + " ・ " + order.phase;
+    }
+    store.writeRoom(saved);
+    const resumed = new ControlRoom(store, world, agent);
+    resumed.sample();
+    expect(state().messages.find((m) => m.id === q.id)?.resolved).toBe(
+      mode === "legacy",
+    );
+    const next = resumed.ready();
+    if (mode !== "legacy") {
+      expect(next).toBeUndefined();
+      return;
+    }
+    if (!next) throw Error("no table selected");
+    await resumed.run(next, view, exec, () => true);
+    expect(exec.mock.calls.at(-1)?.[0]).toMatchObject(travel);
+  },
+);
+
 it("reserves working slots for a supplied mining order even after eating", async () => {
   const { world, stock, state, room, store, agent, blocks, question, add } =
     await swordOrder();

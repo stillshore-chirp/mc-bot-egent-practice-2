@@ -626,6 +626,14 @@ export class Survey {
         b.canSeeBlock(block) || !!visibleOreFace(b, block),
     }).map(point);
   }
+  craftingTables() {
+    return findBlocksByName(this.current(), {
+      matchesName: (name) => name === "crafting_table",
+      maxDistance: 128,
+      spherical: true,
+      count: 16,
+    }).map(point);
+  }
   ironSites(acceptOre?: (p: Point, name: string) => boolean) {
     const b = this.current();
     const furnaces = acceptOre
