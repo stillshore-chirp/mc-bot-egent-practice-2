@@ -333,6 +333,13 @@ def test_handoff_checks_overlap_and_refuse_changed_process(database, monkeypatch
         monkeypatch.setattr(rollout, name, sync(value))
     bot.guard = sync(bot.before)
     assert bot.verify_old() == bot.before
+    def timed_out(*args):
+        barrier.wait()
+        raise TimeoutError("private input")
+    monkeypatch.setattr(rollout, "dashboard", timed_out)
+    with pytest.raises(rollout.Hold, match="^handoff_dashboard_timeout$"):
+        bot.verify_old()
+    monkeypatch.setattr(rollout, "dashboard", sync(False))
     monkeypatch.setattr(rollout, "owners", sync({43}))
     with pytest.raises(rollout.Hold, match="process_changed"):
         bot.verify_old()
@@ -402,3 +409,74 @@ def test_final_memory_snapshot_requires_unchanged_database(database, monkeypatch
         assert reads == [True, False]
     else:
         assert bot.shutdown_candidate() is None
+
+
+@pytest.mark.parametrize("job,accepted", [
+    (dict(id=1, status="done", schedule="once"), True),
+    (dict(id=2, status="done", schedule="once"), False),
+    (dict(id=1, status="done", schedule="later"), False),
+    (dict(id=1, status="cancelled", schedule="once"), False),
+    (None, False),
+])
+def test_handoff_retains_completed_job_identity(database, job, accepted):
+    before = rollout.read(database)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE companion_room SET payload=?", (json.dumps(dict(jobs=[job] if job else [])),))
+    after = rollout.read(database)
+    assert not after.jobs
+    if accepted:
+        rollout.same_state(before, after)
+        with pytest.raises(rollout.Hold, match="continuity"):
+            rollout.same_state(replace(before, completed=after.completed), after)
+        with pytest.raises(rollout.Hold, match="continuity"):
+            rollout.same_state(before, replace(after, memories=frozenset()))
+    else:
+        with pytest.raises(rollout.Hold, match="continuity"):
+            rollout.same_state(before, after)
+
+
+@pytest.mark.parametrize("phase", ["prepare", "stage", "stop", "launch"])
+def test_failure_reports_only_stage_and_category(phase):
+    bot = fake()
+    getattr(bot, phase).side_effect = TimeoutError("private input")
+    with pytest.raises(rollout.Hold) as failure:
+        rollout.deliver(bot, True)
+    assert str(failure.value) == phase + "_timeout"
+    assert bot.launch.call_count == int(phase == "launch")
+
+
+@pytest.mark.parametrize("failure", ["transient", "timeout", "stop", "changed", "malformed"])
+def test_startup_rechecks_read_only_and_never_spawns_again(database, monkeypatch, failure):
+    bot = object.__new__(rollout.Normal)
+    bot.db = bot.node = database
+    bot.game, bot.port = 1, 2
+    bot.root = database.parent
+    bot.before = rollout.read(database)
+    bot.old = rollout.Process(42, b"start", database.parent/"old")
+    bot.new = database.parent/"new"
+    bot.previous = bot.candidate = {"index.js": True}
+    online = replace(bot.before, boot=13, at=int(rollout.time.time()*1000))
+    bot.guard = Mock(side_effect=[bot.before, online,
+                      rollout.Hold("stopped") if failure == "stop" else online, online])
+    child = Mock(pid=43)
+    child.poll.return_value = None
+    spawn = Mock(return_value=child)
+    monkeypatch.setattr(rollout.subprocess, "Popen", spawn)
+    monkeypatch.setattr(rollout, "executable", lambda _: bot.candidate)
+    monkeypatch.setattr(rollout, "owners", Mock(side_effect=[
+        set(), {43}, {44} if failure == "changed" else {43}]))
+    monkeypatch.setattr(rollout, "identify", lambda *_: rollout.Process(43, b"new", bot.new))
+    first = ValueError("private input") if failure == "malformed" else TimeoutError("private input")
+    status = Mock(side_effect=[first, TimeoutError() if failure == "timeout" else False])
+    monkeypatch.setattr(rollout, "dashboard", status)
+    monkeypatch.setattr(rollout.time, "sleep", lambda _: None)
+    if failure == "transient":
+        assert bot.launch()
+    else:
+        expected = {"stop": "stopped", "changed": "another_process",
+                    "timeout": "online_dashboard_timeout", "malformed": "online_dashboard_invalid"}
+        with pytest.raises(rollout.Hold) as result:
+            bot.launch()
+        assert str(result.value) == expected[failure]
+    assert status.call_count == (2 if failure in ("timeout", "transient") else 1)
+    spawn.assert_called_once()
