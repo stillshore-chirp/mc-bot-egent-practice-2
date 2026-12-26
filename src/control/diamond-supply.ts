@@ -2,7 +2,7 @@ import { footingMaterials } from "../minecraft/footing.js";
 import { oreTier } from "../minecraft/ore.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { isAir, key, type Point } from "../minecraft/survey.js";
-import { cell, galleryFloor } from "./gallery.js";
+import { cell, galleryFloor, tunnelCrown } from "./gallery.js";
 import { supportsPlayer } from "./escape.js";
 import { diamondShortage } from "./materials.js";
 import type { Job, RoomState, Stock } from "./model.js";
@@ -309,9 +309,43 @@ export class DiamondSearch {
       if (!this.reached.has(here)) this.reached.set(here, parent);
       this.previous = floor;
     }
-    const finishOpening =
+    const depth = iron ? -54 : 16;
+    const digging = stone ?? held;
+    const open = (p: Point) =>
+      isAir(w.block(p) ?? "") || w.block(p) === "torch";
+    const liquid = (p: Point) =>
+      /^(lava|water|magma_block)$/u.test(w.block(p) ?? "");
+    const canLower = (tread: Point) =>
+      floor.y > depth &&
+      galleryFloor(w.block(below(tread)) ?? "") &&
+      !sides.some(([dx, dz]) => liquid(shift(tread, dx, 0, dz))) &&
+      !supportsPlayer(w, c, s, tread);
+    const adjacent =
       opening?.y === floor.y &&
-      Math.abs(opening.x - floor.x) + Math.abs(opening.z - floor.z) === 1 &&
+      Math.abs(opening.x - floor.x) + Math.abs(opening.z - floor.z) === 1;
+    // The exposed vein can be one column farther away. Finish this
+    // cut before an approach to that vein takes us past the ceiling.
+    if (
+      adjacent &&
+      open(opening) &&
+      open(above(opening)) &&
+      ![opening, above(opening), below(opening)].some(blocked) &&
+      galleryFloor(w.block(below(opening)) ?? "") &&
+      !canLower(below(opening))
+    ) {
+      const crown = tunnelCrown(w, opening, blocked, tier);
+      if (crown && !supportsPlayer(w, c, s, crown.p)) {
+        const step = use(
+          crown.p,
+          crown.rock,
+          oreTier(crown.rock) === 3 ? held : digging,
+          "坑道の高さを3段に広げる",
+        );
+        if (eligible(step)) return step;
+      }
+    }
+    const finishOpening =
+      adjacent &&
       isAir(w.block(above(opening)) ?? "") &&
       rock.test(w.block(opening) ?? "");
     for (const p of seen) {
@@ -370,12 +404,6 @@ export class DiamondSearch {
     // Start a staircase from an exposed wall. Lower only the column we
     // opened, not the floor of a room, a bridge or an existing mine.
     const heading = same ? this.heading : 0;
-    const depth = iron ? -54 : 16;
-    const digging = stone ?? held;
-    const open = (p: Point) =>
-      isAir(w.block(p) ?? "") || w.block(p) === "torch";
-    const liquid = (p: Point) =>
-      /^(lava|water|magma_block)$/u.test(w.block(p) ?? "");
     const advance = (p: Point) =>
       move(p, p.y < floor.y ? "坑道を一段下る" : "未調査の岩面へ前進", 0.4);
     // In an open room, walk to an observed wall instead of repeatedly
@@ -433,14 +461,7 @@ export class DiamondSearch {
       const face = !open(head) ? head : !open(foot) ? foot : undefined;
       // If a step would flood the tunnel, keep the level approach
       // available and try the next column.
-      const down =
-        floor.y > depth &&
-        fresh &&
-        open(foot) &&
-        open(head) &&
-        galleryFloor(w.block(below(tread)) ?? "") &&
-        !sides.some(([dx, dz]) => liquid(shift(tread, dx, 0, dz))) &&
-        !supportsPlayer(w, c, s, tread);
+      const down = fresh && !face && canLower(tread);
       const p = face ?? (down && !open(tread) ? tread : undefined);
       let next: Step | undefined;
       if (p) {

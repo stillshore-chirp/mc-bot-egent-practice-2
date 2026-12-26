@@ -3085,6 +3085,32 @@ async function galleryTrial(
             started,
             Date.now(),
           );
+          checkpoint("gallery-ceiling");
+          const high = segment(w, w.context(), route, () => false, exp);
+          if (
+            high?.kind !== "dig" ||
+            high.p.x !== x ||
+            high.p.y !== 85 ||
+            high.p.z !== -18
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const beforeHigh = observe(w.context());
+          const highStart = Date.now();
+          const raised = await body.execute({ kind: "dig", position: high.p });
+          if (raised.status !== "successful" || w.block(high.p) !== "air")
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          recordPassageCut(exp, route);
+          record(
+            exp,
+            "ceiling-" + String(distance),
+            address("probe", high.p),
+            "dig",
+            beforeHigh,
+            observe(w.context()),
+            true,
+            highStart,
+            Date.now(),
+          );
           const arrived = await body.execute({
             kind: "move_to",
             position: { x: x + 0.5, y: 83, z: -17.5 },
@@ -3098,7 +3124,7 @@ async function galleryTrial(
             throw new SmokeError("MOVE_NOT_CONFIRMED");
           await r.command("scoreboard players set #continued fixture 0");
           await r.command(
-            `execute positioned ${x + 0.5} 83 -17.5 if entity @a[name=${bot},distance=..1] if block ${x} 83 -18 air if block ${x} 84 -18 air run scoreboard players set #continued fixture 1`,
+            `execute positioned ${x + 0.5} 83 -17.5 if entity @a[name=${bot},distance=..1] if block ${x} 83 -18 air if block ${x} 84 -18 air if block ${x} 85 -18 air run scoreboard players set #continued fixture 1`,
           );
           if ((await readScore(r, "#continued", "fixture")) !== 1)
             throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -3320,12 +3346,12 @@ async function diamondSupplyTrial(
     checkpoint("diamond-readback");
     await r.command("scoreboard players set #diamond fixture 0");
     await r.command(
-      "execute if block 7 78 -27 air if block 7 79 -27 air if items entity " +
+      "execute if block 6 80 -27 air if block 7 78 -27 air if block 7 79 -27 air if items entity " +
         bot +
         " inventory.* diamond_sword run scoreboard players set #diamond fixture 1",
     );
     await r.command(
-      "execute if block 7 78 -27 air if block 7 79 -27 air if items entity " +
+      "execute if block 6 80 -27 air if block 7 78 -27 air if block 7 79 -27 air if items entity " +
         bot +
         " hotbar.* diamond_sword run scoreboard players set #diamond fixture 1",
     );
