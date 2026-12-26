@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "0d122a48ffd11fa96f8cf031171ec7d6509fb896e49b3e229bb8a00c3bc30b36",
-  "reviewSha256": "a61a95da5455473387dd28ffc0786544056e46189d18e9fa2087a74ed8058b53",
-  "reviewedSet": "8889b85ec7958b50c2d5b288c7a95d9fce8c83672760fb917a6593faeb75df72",
+  "reviewSha256": "ec6c9b57b19f016a621f07761bb39e3228a00ba1c64738dfc9043768f1aab313",
+  "reviewedSet": "eefc93002760fb812e5d0df896a4864920bb98d55e06cc2feaf902de69897e2a",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -509,7 +509,7 @@
       "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "11174ac4a2cb39e2b3986db69ca2280f60b9857f8b0d7c613d0a2521477dabd1",
+      "sha256": "12f505c36f18ea491b5b5e20c6d82f455aa8febc9cf080b95b49d939bf0cd327",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
@@ -529,7 +529,7 @@
       "evidence": "docs/observation-examples/view-sentries.png"
     },
     "src/dashboard/deck.ts": {
-      "sha256": "20ad0c6dfb9f03ce718c32e5b21a77b2b5fe720cb278be26851c2f609c2c19e6",
+      "sha256": "cfc7dc19953ba10bcb6cfe3186dc12c7b4a0f0c2e5a3e12b100166d01f57714d",
       "source": "src/dashboard/deck.ts",
       "kind": "ai-assisted",
       "method": "独自の観戦画面の構成、操作と状態表示をCSSで作図",
@@ -622,7 +622,7 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "e47c32e6b1bf1b225aec954e50065b365348a2d33e6f1f72d0bf13e03d71d5e1",
+      "sha256": "af5c9c69302452c5743860e364a242a2086d677510717c2c2eccfd70740359a3",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",

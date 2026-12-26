@@ -36,8 +36,41 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #dock #chatToggle{background:linear-gradient(#ff92b2,#f76190);border-color:#ffb3ca;color:#250d23}
 #dock button:hover,#dock button[aria-expanded=true]{filter:brightness(1.13);box-shadow:0 0 0 2px #f2eaff}
 #composer,#bag{background:#201c38;color:var(--ink);border:1px solid #645786;box-shadow:0 10px 44px #01081099;border-radius:14px;padding:16px}
-#composer{position:fixed;bottom:62px;right:14px;z-index:41;width:min(390px,94vw);max-height:calc(100dvh - 78px);overflow:auto}
-#composer textarea{min-height:88px}
+#composer{position:fixed;bottom:62px;right:14px;z-index:41;width:min(450px,94vw);height:min(680px,100dvh - 84px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px}
+#composer textarea{min-height:52px;max-height:18dvh;line-height:1.55;padding:9px 11px;resize:vertical;font-size:14px}
+#composer textarea::placeholder{color:var(--muted)}
+#composer .line{margin:0}
+#composer .chatHead strong{font-size:17px;color:var(--ink)}
+#composer #inbox{flex:1;max-height:none;min-height:104px;margin:0;overflow:auto;overscroll-behavior:contain;scroll-padding:6px;padding:0 5px 0 1px}
+.chatLine{width:fit-content;max-width:92%;margin:0 0 14px;overflow-wrap:anywhere}
+.chatLine:last-child{margin-bottom:2px}
+.chatLine.self{margin-left:auto}
+.chatLine .who{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.chatLine.self .who{justify-content:flex-end}
+.chatLine .who b{color:var(--accent);font-size:13px}
+.chatLine .bubble{background:var(--surface-raised);padding:9px 12px;border-radius:3px 13px 13px;margin:4px 0;font-size:14px;line-height:1.65;white-space:pre-wrap}
+.chatLine.self .bubble{background:#513590;border-radius:13px 3px 13px 13px}
+.chatLine.system .bubble{border-left:3px solid var(--warning)}
+.chatLine .chatActions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chatLine.self .chatActions{justify-content:flex-end}
+#composer .quietAction{background:none;box-shadow:none;color:var(--accent);border-color:transparent;font-size:12px;padding:2px 5px}
+#composer .quietAction:hover{background:var(--key-face);color:white}
+#composer #replyTo:not(:empty){border-left:3px solid var(--accent);padding:4px 8px;background:var(--surface-raised);border-radius:4px}
+#replyTo span{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#composer #postStatus:empty,#composer #replyTo:empty{display:none}
+#composer #postStatus{font-size:13px;line-height:1.5}
+#composer #send{min-width:80px;min-height:38px}
+#composer .composeActions label{min-height:36px;cursor:pointer}
+#composer #latestChat{align-self:center}
+#composer .chatHead #closeChat{min-width:36px;min-height:36px}
+@media(max-width:500px){
+ #composer{padding:10px;gap:6px}
+ #composer textarea{font-size:16px}
+ #composer :is(button,select),#composer #send,#composer .composeActions label{min-height:44px}
+ #composer .composeActions{gap:3px}
+ #composer #send{min-width:62px}
+}
+
 #bag{width:min(570px,98vw);max-width:98vw;padding:clamp(8px,2vw,18px)}
 #bag::backdrop{background:#010a10aa}
 #bag .slots{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px;margin:5px 0 12px}
@@ -249,11 +282,13 @@ export const consoleMarkup = `
  </div>
  <div id="dock"><button id="bagToggle" aria-haspopup="dialog">バッグ</button><button id="chatToggle" aria-controls="composer" aria-expanded="false">チャット ▴</button></div>
  <section id="composer" aria-label="チャット送信" hidden>
- <div class="line"><strong>メッセージ</strong><select id="toTopic" aria-label="送信先"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
- <div id="inbox"></div><div id="postStatus" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
+ <div class="line chatHead"><strong>チャット</strong><select id="toTopic" aria-label="会話の話題"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
+ <div id="inbox" role="region" aria-label="会話の履歴" tabindex="0"></div>
+ <button id="latestChat" hidden>最新の発言へ ↓</button>
+ <div id="postStatus" role="status" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
  <div class="line" id="replyTo"></div>
-    <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="例 小麦を2株育てて ／ #3を保留"></textarea></div>
-    <div class="line"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
+    <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="相談や依頼を入力"></textarea></div>
+    <div class="line composeActions"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信</button></div>
  </section>
  <dialog id="bag" aria-labelledby="bagTitle">
  <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>

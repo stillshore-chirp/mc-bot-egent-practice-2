@@ -127,7 +127,11 @@ function syncCommands() {
           : roomBusy
             ? "相談中…"
             : "";
-  byId("postStatus").textContent = reason;
+  const consult = byId("consult").checked;
+  const status=reason || (posting ? "送信中…" : chatReceipt);
+  if (byId("postStatus").textContent !== status) byId("postStatus").textContent = status;
+  byId("send").textContent = consult ? (thread ? "返信" : "送信") : "保存";
+  byId("text").placeholder = consult ? (thread ? "返信を入力" : "相談や依頼を入力") : "自分用のメモ。Botには送信しません";
   byId("resumeLive").hidden = !historyAt;
   byId("send").disabled = !!reason || posting;
   byId("consultLabel").textContent = byId("consult").checked ? "相談・依頼" : "記録のみ";
@@ -136,7 +140,10 @@ function syncCommands() {
     byId(id).disabled = !writable || !freshPosition();
 }
 byId("resumeLive").onclick = () => seek(0);
-byId("consult").onchange = syncCommands;
+byId("consult").onchange = byId("text").oninput = () => {
+  if (chatReceipt) chatReceipt = "";
+  syncCommands();
+};
 let fetching = false,
   refreshPending = [];
 async function update() {
@@ -814,7 +821,7 @@ const topics = {
   explore: "探索",
   supply: "資材",
   mission: "作業",
-  question: "要回答",
+  question: "質問履歴",
   urgent: "緊急",
 };
 function actionText(i) {
@@ -868,96 +875,127 @@ function scheduleText(s) {
       return "即時";
   }
 }
+let replyId = null, chatReceipt = "", lastView = "", chatSignature;
+const inbox = byId("inbox");
+const chatDrafts = new Map();
+function draftKey(){
+  return thread ? "reply:" + thread : topic;
+}
+function changeConversation(nextTopic, target = null) {
+  const key = draftKey();
+  if (val("text")) chatDrafts.set(key, {text:val("text"),consult:byId("consult").checked,important:byId("important").checked});
+  else chatDrafts.delete(key);
+  topic = nextTopic;
+  thread = target ? target.thread || target.id : null;
+  replyId = target?.id ?? null;
+  const saved = chatDrafts.get(draftKey());
+  put("text", saved?.text || "");
+  byId("consult").checked = saved?.consult ?? true;
+  byId("important").checked = saved?.important ?? false;
+  chatReceipt = "";
+  messages();
+  syncCommands();
+}
+function toLatest() {
+  inbox.scrollTop = inbox.scrollHeight;
+  byId("latestChat").hidden = true;
+}
+inbox.onscroll = () => {
+  byId("latestChat").hidden = inbox.scrollHeight-inbox.clientHeight-inbox.scrollTop < 24;
+};
+byId("latestChat").onclick = () => { toLatest(); inbox.focus(); };
 function compose(open) {
-  byId("composer").hidden = !open;
-  const tab = byId("chatToggle");
+  const panel = byId("composer"), tab = byId("chatToggle");
+  panel.hidden = !open;
   tab.setAttribute("aria-expanded", String(open));
   tab.textContent = open ? "チャット ▾" : "チャット ▴";
+  if (open && byId("latestChat").hidden) toLatest();
   (open ? byId("text") : tab).focus({ preventScroll: true });
 }
 byId("chatToggle").onclick = () => compose(byId("composer").hidden);
 byId("compose").onclick = () => compose(true);
 byId("closeChat").onclick = () => compose(false);
 byId("composer").onkeydown = (e) => {
-  if (e.key === "Escape" && !e.isComposing) compose(false);
+  if (e.isComposing) return;
+  if (e.key === "Escape") compose(false);
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target === byId("text")) {
+    e.preventDefault();
+    byId("send").click();
+  }
 };
 for (const [id, n] of Object.entries(topics)) byId("toTopic").add(new Option(n, id));
-byId("toTopic").onchange = () => {
-  topic = val("toTopic");
-  thread = null;
-  messages();
-};
+byId("toTopic").onchange = () => changeConversation(val("toTopic"));
+function speaker(m) {
+  if (m.channel === "note") return "自分のメモ";
+  return (m.channel === "game" ? "ゲーム内 " : "") +
+    ({owner:"自分",bot:"Companion",system:"システム"}[m.from]);
+}
+function conversationRow(m,j) {
+  const row = elt("article",undefined,"chatLine " + (m.from==="owner"?"self":m.from));
+  row.dataset.message = m.id;
+  const who = elt("div",undefined,"who");
+  who.append(elt("b",speaker(m)),elt("span",time(m.at).slice(0,-3)));
+  if (m.important) who.append(elt("span","重要","warn"));
+  if (!m.read) who.append(elt("span","未読","warn"));
+  if (m.resolved) who.append(elt("span","対応済み"));
+  row.append(who,elt("p",m.text,"bubble"));
+  if (j) row.append(elt("p","作業 #"+j.id+" "+j.title));
+  if (m.proposal) row.append(elt("p",m.proposalDimension+" / "+actionText(m.proposal)));
+  const actions = elt("div",undefined,"chatActions");
+  row.append(actions);
+  return {row,actions};
+}
 function messages() {
+  const signature = JSON.stringify([topic,replyId,state.messages,state.jobs.map(j=>[j.id,j.status,j.phase,j.title]),state.versions.map(v=>v.id)]);
+  if (chatSignature === signature) return;
+  const view = draftKey(), sameView = lastView === view;
+  const top = inbox.scrollTop, follow = !sameView || byId("latestChat").hidden;
+  const focused = document.activeElement;
+  const focusRow = focused.closest("[data-message]")?.dataset.message;
   put("toTopic", topic);
   const reply = clear("replyTo");
-  if (thread)
-    reply.append(
-      button("返信先 #" + thread + "  ×", () => {
-        thread = null;
-        messages();
-      }),
-    );
-  const inbox = byId("inbox"),
-    top = inbox.scrollTop;
-  inbox.replaceChildren();
-  const nav = clear("topics"),
-    root = clear("messages");
+  if (thread) {
+    const target = state.messages.find(m=>m.id===replyId);
+    const label = elt("span",target ? speaker(target)+" #"+target.id+" に返信　"+target.text : "返信先の記録なし #"+thread);
+    label.title = label.textContent;
+    reply.append(label,button("解除",()=>{changeConversation(topic);byId("text").focus();}));
+  }
+  const nav = clear("topics"), root = clear("messages");
   for (const [id, n] of Object.entries(topics)) {
     const count = state.messages.filter((m) => m.topic === id && !m.read).length;
-    const b = button(n + (count ? " " + count : ""), () => {
-      topic = id;
-      thread = null;
-      messages();
-    });
+    const b = button(n + (count ? " " + count : ""), () => changeConversation(id));
     if (id === topic) b.className = "selected";
     nav.append(b);
   }
   const t = clear("thread");
-  if (thread)
-    t.append(
-      button("← 一覧 スレッド #" + thread, () => {
-        thread = null;
-        messages();
-      }),
-    );
+  if (thread) t.append(button("← 一覧 スレッド #" + thread, () => changeConversation(topic)));
+  const origins = new Map(state.messages.map(m=>[m.id,m]));
   const items = state.messages.filter((m) =>
-    thread ? m.id === thread || m.thread === thread : m.topic === topic,
+    thread ? m.id === thread || m.thread === thread :
+      m.topic === topic || (m.thread && origins.get(m.thread)?.topic === topic),
   );
   if (!items.length) root.append(elt("p", "ここに相談と回答が届きます。", "muted"));
-  const recent = items.slice(0, 3);
-  const questions = state.messages.filter(
-    (m) =>
-      !m.resolved &&
-      (m.topic === "question" || m.approval || m.proposal) &&
-      m.from !== "owner",
-  );
-  const waiting = questions.filter((m) => m.recheckedAt).length;
-  const unanswered = questions.length - waiting;
-  setText(
-    "alerts",
-    "通知 " +
-      state.messages.filter((m) => !m.read).length +
-      (unanswered ? " ・ 要回答 " + unanswered : "") +
-      (waiting ? " ・ 材料待ち " + waiting : ""),
-  );
-  const visibleMessages = new Set([...items, ...questions]);
-  for (const m of visibleMessages) {
-    const e = elt("div", undefined, "record" + (m.read ? "" : " unread"));
-    e.append(
-      elt(
-        "small",
-        (m.important ? "◆ " : "") + (m.channel==="game"?"ゲーム ":"") + ((m.proposal||m.topic==="question")?"#"+m.id+" ":"") +
-          { owner: "自分", bot: "Companion", system: "システム" }[m.from] +
-          " " +
-          time(m.at) +
-          (m.resolved ? " 解決済" : ""),
-      ),
-      elt("p", m.text),
-    );
-    if (m.proposal)
-      e.append(elt("p", m.proposalDimension + " / " + actionText(m.proposal), "mono"));
+  const questions = state.messages.filter(m=>!m.resolved && (m.topic==="question" || m.approval || m.proposal) && m.from!=="owner");
+  setText("alerts","未読 "+state.messages.filter(m=>!m.read).length+" ・ 要回答 "+questions.length);
+  const displayed = (thread ? items.slice() : [...new Set([...items,...questions])]).sort((a,b)=>a.id-b.id);
+  const fragment=document.createDocumentFragment();
+  for(const m of items) root.append(messageEntry(m,false));
+  for(const m of displayed) fragment.append(messageEntry(m,true));
+  if (!displayed.length) fragment.append(elt("p","まだ会話はありません。気になることを聞いてみましょう。","muted"));
+  inbox.replaceChildren(fragment);
+  if (follow) toLatest();
+  else inbox.scrollTop=top;
+  if (focusRow && sameView) {
+    const row = [...inbox.children].find(r=>r.dataset.message===focusRow);
+    ([...(row?.querySelectorAll("button")||[])].find(b=>b.textContent===focused.textContent) || inbox).focus({preventScroll:true});
+  }
+  chatSignature = signature;
+  lastView = view;
+}
+function messageEntry(m,chat) {
     const j = state.jobs.find((j) => j.id === m.job);
-    if (j) e.append(elt("p", "#" + j.id + " " + actionText(j.intent), "mono"));
+    const {row,actions:e}=conversationRow(m,j);
+    if(!chat) row.classList.add("record");
     if (m.version && state.versions.some((v) => v.id === m.version))
       e.append(
         button("v" + m.version + " を見る", () => {
@@ -966,13 +1004,19 @@ function messages() {
           reveal("design");
         }),
       );
-    e.append(
-      button("返信", () => replyToMessage(m)),
-    );
+    if (m.channel !== "game" && m.channel !== "note") {
+      const reply = button("返信", () => replyToMessage(m));
+      reply.className="quietAction";
+      row.querySelector(".who").append(reply);
+    }
     const act = (name, action) =>
       e.append(button(name, () => send({ op: "message", id: m.id, action })));
-    if (!m.read) act("既読", "read");
-    if (!m.resolved) {
+    if (!m.read) {
+      const read = button("既読にする", () => send({op:"message",id:m.id,action:"read"}));
+      read.className="quietAction";
+      row.querySelector(".who").append(read);
+    }
+    if (!m.resolved && (m.draft || m.approval || m.proposal || (j && m.topic==="question"))) {
       if (m.approval || m.proposal) act("承認", "accept");
       if (m.proposal)
         e.append(
@@ -1008,48 +1052,31 @@ function messages() {
       else if (m.proposal) act("却下", "reject");
       else act("解決", "resolve");
     }
-    if (items.includes(m)) root.append(e);
-    if (questions.includes(m) || recent.includes(m)) {
-      const copy = e.cloneNode(true),
-        actions = e.querySelectorAll("button");
-      copy.querySelectorAll("button").forEach((b, i) => {
-        b.onclick = actions[i].onclick;
-        b.disabled = !!historyAt || !canWrite;
-      });
-      if (questions.includes(m))
-        copy.prepend(elt("strong", m.recheckedAt ? "材料待ち" : "要回答  " + topics[m.topic]));
-      inbox.append(copy);
-    }
-  }
-  inbox.scrollTop = top;
+    return row;
 }
 byId("send").onclick = async () => {
   const text = val("text").trim();
   if (!text || posting || historyAt) return;
   posting = true;
+  const key = draftKey(), consult = byId("consult").checked;
+  chatReceipt = "";
   syncCommands();
-  if (
-    await send({
-      op: "post",
-      topic,
-      thread,
-      text,
-      important: byId("important").checked || topic === "urgent",
-      consult: byId("consult").checked,
-      version: Number(val("version")) || null,
-    })
-  )
-    if (val("text").trim() === text) put("text", "");
+  const ok = await send({
+    op: "post", topic, thread, text,
+    important: byId("important").checked || topic === "urgent", consult,
+    version: Number(val("version")) || null,
+  });
+  if (key === draftKey()) {
+    if (ok && val("text").trim() === text) put("text", "");
+    chatReceipt = ok ? (consult ? "送信しました" : "メモを保存しました") :
+      "送信を確認できません。履歴を確認してから再送してください。";
+    if (ok) toLatest();
+  } else if(ok && chatDrafts.get(key)?.text.trim()===text) chatDrafts.delete(key);
   posting = false;
   syncCommands();
 };
 byId("alerts").onclick = () => {
-  topic =
-    state.messages.find((m) => m.topic === "question" && !m.resolved)?.topic ||
-    state.messages.find((m) => !m.read)?.topic ||
-    "question";
-  thread = null;
-  messages();
+  changeConversation(state.messages.find(m=>!m.read)?.topic || "question");
   if (byId("chat").hidden) compose(true);
   else reveal("chat");
 };
@@ -1064,9 +1091,7 @@ byId("sound").onclick = async () => {
   byId("sound").textContent = audio ? "通知音 オン" : "通知音 オフ";
 };
 function replyToMessage(m){
-  thread=m.thread||m.id;
-  topic=m.topic;
-  messages();
+  changeConversation(m.topic,m);
   compose(true);
 }
 function pendingQuestions(){
@@ -1234,7 +1259,7 @@ function refreshState() {
     osc.stop(audio.currentTime + 0.12);
   }
   if (first) alarm = Math.max(alarm, first.id);
-  setText("alerts", "通知 " + count);
+
   byId("alerts").className = count ? "selected" : "";
   const v = val("version");
   clear("version").append(new Option("編集中", ""));
