@@ -329,13 +329,18 @@ async function rainyTrial(
     // Do not start the clock until the complete fixture is visible.
     // Run in the actual player's dimension, not the command sender's.
     // A missing entity, predicate error or unreadable score fails closed.
+    // The smoke launcher only enables the protocol bridge for Paper 26.3.
+    // Its loot conditions use "type"; native 1.21.11 uses "condition".
+    const key = process.env.COMPANION_SMOKE_VIAVERSION_JAR
+      ? "type"
+      : "condition";
     const verifyWeather = async () => {
       const matches = async (test: string) => {
         await r.command("scoreboard players set #weather fixture 0");
         const reply = await r.command(
           "execute as " +
             bot +
-            ' at @s if predicate {condition:"minecraft:weather_check",' +
+            ` at @s if predicate {${key}:"minecraft:weather_check",` +
             test +
             "} run scoreboard players set #weather fixture 1",
         );
@@ -8167,7 +8172,10 @@ export async function verifyOrdeal(
       );
       for (let i = 0; i < 60 && client.survey.context().rain; i++)
         await delay(200);
-      if (client.survey.context().rain)
+      if (
+        client.survey.context().rain ||
+        (await body.observe()).time.raining !== false
+      )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       return { repairEscape, rainyRepair };
     },
