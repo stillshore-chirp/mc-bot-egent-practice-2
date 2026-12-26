@@ -437,6 +437,73 @@ describe("Minecraft companion connection", () => {
     },
   );
 
+  it("admits a new life once its escape terrain arrives, but keeps the full wait on login and world changes", async () => {
+    let loginDone!: () => void;
+    let corner = true;
+    const waitForChunks = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            loginDone = resolve;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    const { bot, client } = createFakeBot({
+      playerLoaded: true,
+      waitForChunks,
+    });
+    const world = Object.assign(new EventEmitter(), {
+      getColumnAt: (p: Vec3) => (p.x < 0 && p.z < 0 && !corner ? null : {}),
+    });
+    Object.assign(bot.entity, { position: new Vec3(0.5, 70, 1.5) });
+    Object.assign(bot, { world, game: { dimension: "overworld" } });
+    const createBot = mockCreateBots(bot);
+    const minecraft = clientFor();
+    try {
+      const connecting = minecraft.connect();
+      await vi.waitFor(() => expect(createBot).toHaveBeenCalledOnce());
+      bot.emit("spawn");
+      expect(minecraft.isConnected).toBe(false);
+      loginDone();
+      await connecting;
+      bot.emit("death");
+      client.emit("respawn");
+      corner = false;
+      bot.emit("spawn");
+      await Promise.resolve();
+      expect(minecraft.isConnected).toBe(false);
+      expect(waitForChunks).toHaveBeenCalledOnce();
+      corner = true;
+      world.emit("chunkColumnLoad", new Vec3(-16, 0, -16));
+      await vi.waitFor(() => expect(minecraft.isConnected).toBe(true));
+      expect(bot.pathfinder.setMovements).toHaveBeenCalledTimes(2);
+      expect(world.listenerCount("chunkColumnLoad")).toBe(0);
+      // A second death while waiting must invalidate the first life.
+      bot.emit("death");
+      client.emit("respawn");
+      corner = false;
+      bot.emit("spawn");
+      expect(world.listenerCount("chunkColumnLoad")).toBe(1);
+      bot.emit("death");
+      expect(world.listenerCount("chunkColumnLoad")).toBe(0);
+      corner = true;
+      world.emit("chunkColumnLoad", new Vec3(-16, 0, -16));
+      await Promise.resolve();
+      expect(minecraft.isConnected).toBe(false);
+      client.emit("respawn");
+      bot.emit("spawn");
+      await vi.waitFor(() => expect(minecraft.isConnected).toBe(true));
+      expect(waitForChunks).toHaveBeenCalledOnce();
+      client.emit("respawn");
+      bot.emit("spawn");
+      await vi.waitFor(() => expect(minecraft.isConnected).toBe(true));
+      expect(waitForChunks).toHaveBeenCalledTimes(2);
+    } finally {
+      createBot.mockRestore();
+    }
+  });
+
   it("applies walk-only door-aware movements before each spawn is admitted", async () => {
     const { bot, client: protocolClient } = createFakeBot();
     const createBot = mockCreateBots(bot);
