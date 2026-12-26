@@ -1107,6 +1107,148 @@ function startMineTrip(store: CompanionStore) {
   );
 }
 
+async function executeRepairStep(
+  room: ControlRoom,
+  body: PlayerBody,
+  dimension: string,
+  step: Parameters<ControlRoom["supply"]>[0],
+  scenario: string,
+) {
+  await room.supply(
+    step,
+    async (op, _phase, expected) => {
+      // Match the production supply dispatcher: turn toward the
+      // support before checking visibility and the placement guard.
+      if (op.kind === "place") {
+        const p = op.position;
+        const looked = await body.execute({
+          kind: "look",
+          target: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+        });
+        if (looked.status !== "successful") return null;
+      }
+      const result = await body.execute(
+        op,
+        undefined,
+        false,
+        op.kind === "place" && expected === "air"
+          ? {
+              confirmPlacement: () =>
+                room.permits(op, dimension) &&
+                room.matches(op.position, "air", dimension),
+            }
+          : undefined,
+      );
+      if (result.detail?.includes("No visible supporting"))
+        checkpoint(scenario + "-hidden");
+      checkpoint(scenario + "-" + result.status);
+      return result.status === "successful" ? body.observe() : null;
+    },
+    () => true,
+  );
+}
+
+async function yardTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const home = { x: 22, y: 208, z: -15 };
+  const repairs = Array.from({ length: 128 }, (_, i) => ({
+    dimension,
+    item: "dirt",
+    evidence: "yard",
+    at: Date.now(),
+    position: { x: 14 + (i % 16), y: 207, z: -23 + 2 * Math.floor(i / 16) },
+  }));
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
+  try {
+    for (const cmd of [
+      "time set 1000",
+      "weather rain",
+      "fill 10 206 -27 34 207 -3 dirt",
+      ...Array.from(
+        { length: 8 },
+        (_, i) => `fill 14 207 ${-23 + 2 * i} 29 207 ${-23 + 2 * i} air`,
+      ),
+      "setblock 22 208 -8 crafting_table",
+      "clear " + bot,
+      "tp " + bot + " 22.5 208 -13.5 180 30",
+      ...[
+        "iron_sword",
+        "iron_pickaxe",
+        "wooden_shovel",
+        "wooden_axe",
+        "wooden_hoe",
+        "dirt 64",
+        "torch 4",
+        "stick",
+        "charcoal",
+        "bread 4",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1500);
+    const room = makeRoom(client, store);
+    const remaining = () =>
+      roomSchema
+        .parse(store.readRoom())
+        .repairs.filter((q) => q.evidence === "yard").length;
+    if (
+      remaining() !== 128 ||
+      repairs.some((q) => client.survey.block(q.position) !== "air") ||
+      client.survey.context().stock.torch !== 4
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let made = false,
+      placed = 0;
+    for (let i = 1; i <= 32; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      const before = remaining();
+      checkpoint(`yard-${i}-${op?.kind ?? "none"}-${before}`);
+      if (!step || !op || before < 16) return false;
+      await executeRepairStep(room, body, dimension, step, "yard");
+      if (op.kind === "craft" && op.item === "torch") {
+        if (
+          !placed ||
+          made ||
+          (await readInventoryCount(r, bot, "torch", "#lit", "fixture")) !==
+            8 ||
+          remaining() !== before
+        )
+          return false;
+        made = true;
+        checkpoint("yard-stock-eight");
+      }
+      if (op.kind === "place" && op.item === "dirt") {
+        const p = op.position;
+        await r.command(
+          `execute store success score #patch fixture run execute if block ${p.x} ${p.y} ${p.z} dirt`,
+        );
+        if (
+          !repairs.some((q) => key(q.position) === key(p)) ||
+          (await readScore(r, "#patch", "fixture")) !== 1 ||
+          remaining() !== before - 1
+        )
+          return false;
+        placed++;
+        if (made)
+          return (
+            (await readInventoryCount(r, bot, "dirt", "#dirt", "fixture")) ===
+            64 - placed
+          );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 // A solid obsidian band can be walked on by the player, but the surface
 // survey cannot certify a continuous repair stance across it. Only one
 // repair is pending, so a successful walk cannot stand in for construction.
@@ -1244,38 +1386,7 @@ async function repairSupplyTrial(
         act.kind !== "place"
       )
         return false;
-      await room.supply(
-        step,
-        async (op, _phase, expected) => {
-          // Match the production supply dispatcher: turn toward the
-          // support before checking visibility and the placement guard.
-          if (op.kind === "place") {
-            const p = op.position;
-            const looked = await body.execute({
-              kind: "look",
-              target: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
-            });
-            if (looked.status !== "successful") return null;
-          }
-          const result = await body.execute(
-            op,
-            undefined,
-            false,
-            op.kind === "place" && expected === "air"
-              ? {
-                  confirmPlacement: () =>
-                    room.permits(op, dimension) &&
-                    room.matches(op.position, "air", dimension),
-                }
-              : undefined,
-          );
-          if (result.detail?.includes("No visible supporting"))
-            checkpoint(scenario + "-hidden");
-          checkpoint(scenario + "-" + result.status);
-          return result.status === "successful" ? body.observe() : null;
-        },
-        () => true,
-      );
+      await executeRepairStep(room, body, dimension, step, scenario);
       if (crafting) {
         if (
           (await readInventoryCount(r, bot, item, "#crafted", "fixture")) !==
@@ -7303,6 +7414,7 @@ export async function verifyOrdeal(
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
+      yard: () => yardTrial(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       climb: () => oreClimbTrial(client, body, r, bot),
