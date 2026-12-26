@@ -411,14 +411,23 @@ class Normal:
             self.check_capacity(False)
             self.refresh_capacity = time.monotonic() + 8
         check(command("git", "rev-parse", "HEAD").decode().strip() == self.target, "target_moved")
-        checked = self.verify_old()
-        if not checked:
-            return None
-        latest = self.read()
-        check(latest.generation == checked.generation, "stop_changed")
-        check(latest.boot == checked.boot, "process_changed")
-        same_state(checked, latest)
-        return None if latest.busy or near_wake(latest.ended) else latest
+        # data_version is connection-local. Observe the entire identity
+        # scan and the final live check on one read-only connection, without
+        # pinning a transaction. Any intervening commit requires a fresh scan.
+        with closing(sqlite3.connect(self.db.as_uri()+"?mode=ro", uri=True, timeout=1)) as observer:
+            version = observer.execute("PRAGMA data_version").fetchone()
+            checked = self.verify_old()
+            if not checked:
+                return None
+            latest = self.read(identities=False)
+            check(latest.generation == checked.generation, "stop_changed")
+            check(latest.boot == checked.boot, "process_changed")
+            if not version or observer.execute("PRAGMA data_version").fetchone() != version:
+                return None
+            check(latest.jobs == checked.jobs, "continuity")
+            if latest.busy or near_wake(latest.ended):
+                return None
+            return checked
 
     def stop(self):
         self.refresh_capacity = time.monotonic() + 8
