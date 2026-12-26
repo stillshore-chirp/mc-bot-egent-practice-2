@@ -496,6 +496,7 @@ export class Provisioner {
     stores: Stores,
     unsafe: Unsafe,
     stage: "preview" | "selection" = "selection",
+    indoors?: (point: Point) => boolean,
   ): Action | undefined {
     if (!this.due) return;
     delete this.assessment;
@@ -590,6 +591,7 @@ export class Provisioner {
         now,
         stage === "selection",
         remainingIron,
+        indoors,
       );
     // Count checks, not enemies. A different candidate may be rejected
     // after a covered approach was accepted. Match the exact survey point.
@@ -804,6 +806,7 @@ export class Provisioner {
     now: number,
     commit: boolean,
     remainingIron: number,
+    indoors?: (point: Point) => boolean,
   ): Action | undefined {
     const pause = (reason: string, delay = 5000) => {
       const needs: string[] = [];
@@ -1141,6 +1144,18 @@ export class Provisioner {
       // A walk is useful only if we can still interact at its destination.
       // Keep a failed open on cooldown even after leaving the workshop.
       if (a.op.kind === "move_to") {
+        // Keep looking for work inside instead of reopening the exit for a
+        // supply run. Recovery, urgent food and requested work take priority.
+        if (
+          indoors &&
+          !a.retreat &&
+          !a.exitGuard &&
+          !a.swim &&
+          !a.miningJob &&
+          c.food >= 12 &&
+          !indoors(a.op.position)
+        )
+          return checks.reject("調達", "投擲から退避直後・屋内の作業を優先");
         const position =
           "furnace" in a
             ? a.furnace

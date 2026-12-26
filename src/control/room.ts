@@ -203,6 +203,7 @@ export class ControlRoom {
     view: PlayerBodyObservation,
     unsafe: (p: Point) => boolean,
     stage: "preview" | "selection" = "selection",
+    indoors?: (point: Point) => boolean,
   ) {
     if (
       !this.provisionDue ||
@@ -224,6 +225,7 @@ export class ControlRoom {
       this.stores,
       unsafe,
       stage,
+      indoors,
     );
     if (stage === "selection" && action?.miningJob) {
       const target = this.data.jobs.find((j) => j.id === action.miningJob);
