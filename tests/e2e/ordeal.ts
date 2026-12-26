@@ -1084,13 +1084,7 @@ async function sealedTrial(
   }
 }
 
-async function ironStackTrial(
-  client: MineflayerClient,
-  body: PlayerBody,
-  r: LocalRcon,
-  bot: string,
-) {
-  const store = CompanionStore.open(":memory:");
+function startMineTrip(store: CompanionStore) {
   const experience = initial("overworld", Date.now());
   experience.depart = Date.now();
   experience.descended = true;
@@ -1111,6 +1105,118 @@ async function ironStackTrial(
       },
     }),
   );
+}
+
+async function oreClimbTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  startMineTrip(store);
+  try {
+    for (const cmd of [
+      "fill 7 207 -17 55 207 -13 stone",
+      ...Array.from(
+        { length: 11 },
+        (_, i) =>
+          `fill ${10 + 4 * i} 207 -17 ${13 + 4 * i} ${207 + i} -13 stone`,
+      ),
+      "fill 52 218 -17 55 218 -13 stone",
+      "fill 52 219 -15 53 219 -15 iron_ore",
+      "tp " + bot + " 10.5 208 -14.5 -90 -12",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["iron_sword", "bread 8", "torch 12"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(1300);
+    const room = makeRoom(client, store);
+    const raw = () => readInventoryCount(r, bot, "raw_iron", "#ore", "fixture");
+    const seen = client.survey
+      .ironSites()
+      .filter((v) => v.x === 52 && v.y === 219);
+    checkpoint("climb-visible-" + String(seen.length));
+    if (!seen.length || (await raw()))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 14; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      const act = step?.op;
+      const pos = client.survey.context().position;
+      checkpoint(
+        `climb-${act?.kind ?? "none"}-x${Math.floor(pos.x)}-y${Math.floor(pos.y)}`,
+      );
+      if (
+        i === 2 &&
+        (pos.x <= 11 ||
+          pos.y <= 208 ||
+          act?.kind !== "move_to" ||
+          act.position.x !== 52.5)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (
+        !step ||
+        !act ||
+        (i === 0 && (act.kind !== "move_to" || act.position.x !== 52.5)) ||
+        (i === 1 &&
+          (act.kind !== "move_to" ||
+            act.position.x >= 52 ||
+            act.position.x <= 11 ||
+            act.position.y <= 208))
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await room.supply(
+        step,
+        async (op, _phase, _expected, confirmDig) => {
+          // Only the initial direct walk fails by injection. The next
+          // observation must still be too far away for a direct dig.
+          if (i === 0) return null;
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          checkpoint("climb-" + result.status);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(850);
+      if (
+        (await raw()) === 2 &&
+        client.survey.context().stock.raw_iron === 2 &&
+        [52, 53].every(
+          (x) => client.survey.block({ x, y: 219, z: -15 }) === "air",
+        )
+      ) {
+        checkpoint("climb-both-mined");
+        return true;
+      }
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 207 -17 55 219 -13 air");
+  }
+}
+
+async function ironStackTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  startMineTrip(store);
   try {
     for (const cmd of [
       "fill 7 207 -21 13 211 -12 stone",
@@ -6851,6 +6957,7 @@ export async function verifyOrdeal(
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
+      climb: () => oreClimbTrial(client, body, r, bot),
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
       gear: () => gearTrial(client, body, r, bot, owner, create),
