@@ -3139,6 +3139,88 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
 
+it("does not commute to a locked, protected or cooling plot and resumes after the retry interval", async () => {
+  const { store, world, blocks, agent, state } = setup();
+  const plot = { x: 18, y: 72, z: 0 };
+  const soil = { ...plot, y: 71 };
+  const bank = { ...plot, x: 17 };
+  blocks.set(key(soil), "farmland");
+  blocks.set(key({ ...bank, y: 71 }), "dirt");
+  const dimension = "overworld";
+  let position = origin;
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position,
+      stock: { wheat_seeds: 1, iron_pickaxe: 1 },
+    }),
+  };
+  const plan = () => new ControlRoom(store, w, agent);
+  const ore = { x: 1, y: 70, z: 1 };
+  blocks.set(key(ore), "iron_ore");
+  const sight = {
+    ...view,
+    self: {
+      ...view.self,
+      equipment: { hand: { name: "iron_pickaxe", durability: 100 } },
+    },
+    perception: {
+      ...view.perception,
+      blocks: [{ name: "iron_ore", position: { ...ore, dimension } }],
+    },
+  } as unknown as PlayerBodyObservation;
+  const next = (room = plan()) =>
+    room.provision(position === origin ? sight : view, () => false);
+  const s = state();
+  s.replant = { position: plot, dimension };
+  s.locks = ["place"];
+  store.writeRoom(s);
+  expect(next()?.op).toMatchObject({ kind: "dig", position: ore });
+  s.locks = [];
+  for (const a of [plot, soil]) {
+    s.zones = [{ id: 1, dimension, kind: "protect", a, b: a }];
+    store.writeRoom(s);
+    expect(next()?.op).toMatchObject({ kind: "dig", position: ore });
+  }
+  s.zones = [];
+  store.writeRoom(s);
+  const leg = {
+    kind: "move_to",
+    position: { x: 17.5, y: 72, z: 0.5 },
+    range: 0.65,
+  };
+  expect(next()?.op).toMatchObject(leg);
+  position = { ...bank, y: 70 };
+  expect(next()?.op).toMatchObject(leg);
+  position = bank;
+  for (let i = 0; i < 2; i++) {
+    const room = plan();
+    const sow = next(room);
+    expect(sow?.op).toMatchObject({
+      kind: "place",
+      item: "wheat_seeds",
+      position: plot,
+    });
+    if (!sow) throw Error();
+    await room.supply(
+      sow,
+      async () => null,
+      () => true,
+    );
+  }
+  position = origin;
+  for (let i = 0; i < 3; i++)
+    expect(next()?.op).toMatchObject({ kind: "dig", position: ore });
+  const saved = state();
+  expect(saved.replant?.position).toEqual(plot);
+  const miss = saved.workMisses?.find((m) => m.count === 2);
+  if (!miss) throw Error();
+  miss.at -= 301000;
+  store.writeRoom(saved);
+  expect(next()?.op).toMatchObject(leg);
+});
+
 it("resumes food work after losing seeds without losing either unplanted cell on restart", async () => {
   const { store, world, agent, state } = setup();
   const empty = { ...origin, x: 48 };

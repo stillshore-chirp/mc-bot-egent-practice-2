@@ -4790,6 +4790,110 @@ async function galleryTrial(
   }
 }
 
+async function sowLedgeTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const position = { x: 10, y: 210, z: -15 };
+  const dimension = client.survey.context().dimension;
+  store.writeRoom(roomSchema.parse({ replant: { position, dimension } }));
+  try {
+    // The usual 2.8-block approach finishes below the field. A stair on
+    // the right leads to its edge without jumping on the tilled block.
+    for (const cmd of [
+      "time set 3000",
+      "fill 6 207 -21 16 207 -12 stone",
+      "fill 6 208 -21 10 209 -12 dirt",
+      "fill 11 208 -14 11 208 -12 dirt",
+      "fill 9 209 -15 10 209 -15 farmland[moisture=7]",
+      "setblock 8 209 -15 water",
+      "setblock 9 210 -15 wheat[age=1]",
+      "fill 9 210 -17 9 211 -17 iron_ore",
+      "tp " + bot + " 11.5 208 -15.5 90 0",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+      ...["iron_sword", "bread 4", "torch 5", "raw_iron", "wheat_seeds"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const room = makeRoom(client, store);
+    const seeds = () =>
+      readInventoryCount(r, bot, "wheat_seeds", "#seed", "fixture");
+    if (
+      (await seeds()) !== 1 ||
+      (await readServerPosition(r, bot)).y !== 208 ||
+      client.survey.block({ ...position, y: 209 }) !== "farmland"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Allow a hand change after sowing and then the pickaxe, but
+    // require the ore to be removed before any further trip.
+    for (let i = 0; i < 5; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      const op = step?.op;
+      checkpoint("sow-plan-" + (op?.kind ?? "none"));
+      if (op?.kind === "equip") checkpoint("sow-equipped-" + op.item);
+      if (
+        !step ||
+        !op ||
+        (i === 0
+          ? op.kind !== "move_to"
+          : i === 1
+            ? op.kind !== "place"
+            : op.kind !== "dig" && op.kind !== "equip") ||
+        (op.kind === "place" && op.item !== "wheat_seeds") ||
+        (op.kind === "dig" && client.survey.block(op.position) !== "iron_ore")
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await executeRepairStep(room, body, dimension, step, "sow-" + op.kind);
+      await delay(550);
+      const feet = await readServerPosition(r, bot);
+      checkpoint(`sow-height-${Math.round(feet.y * 100)}`);
+      if (feet.y < 209.9) throw new SmokeError("MOVE_NOT_CONFIRMED");
+      if (op.kind === "place") {
+        await r.command(
+          "execute store success score #sown fixture run execute if block 10 210 -15 wheat",
+        );
+        const crop = await readScore(r, "#sown", "fixture");
+        const count = await seeds();
+        const pending = !!roomSchema.parse(store.readRoom()).replant;
+        checkpoint(
+          `sow-crop-${crop}-seeds-${count}-pending-${Number(pending)}`,
+        );
+        if (crop !== 1 || count !== 0 || pending)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("sow-wheat");
+      }
+      if (op.kind === "dig") {
+        const { x, y, z } = op.position;
+        await r.command(
+          `execute store success score #mined fixture run execute if block ${x} ${y} ${z} air`,
+        );
+        if (
+          (await readScore(r, "#mined", "fixture")) !== 1 ||
+          client.survey.block(position) !== "wheat"
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("sow-mined");
+        return;
+      }
+    }
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 6 207 -21 16 211 -12 air");
+  }
+}
+
 async function bedExitTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -7914,6 +8018,7 @@ export async function verifyOrdeal(
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
+      "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
       "bed-exit": () => bedExitTrial(client, body, r, bot),
       "tree-posts": () => treePostsTrial(body, r, bot, checkpoint),
       "twin-doors": () => twinDoorsTrial(client, body, r, bot),
