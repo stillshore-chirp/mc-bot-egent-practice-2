@@ -104,7 +104,7 @@ export type Execute = (
   op: PlayerOperation,
   phase: string,
   expected?: string,
-  confirmDig?: () => boolean,
+  confirmTarget?: () => boolean,
   timberWater?: Point[],
   boatCourse?: Point,
 ) => Promise<PlayerBodyObservation | null>;

@@ -238,6 +238,19 @@ const batch = z.strictObject({
     .optional(),
 });
 export const roomSchema = z.strictObject({
+  breeding: z
+    .strictObject({
+      dimension: z.string(),
+      site: position,
+      kind: z.string(),
+      item: itemName,
+      parents: z.tuple([z.uuid(), z.uuid()]),
+      keep: z.int().min(0).max(8),
+      fed: z.int().min(0).max(2),
+      at: z.number(),
+      result: z.enum(["attempt", "unknown", "born"]),
+    })
+    .optional(),
   launchedBoats: z.array(z.uuid()).max(8).optional(),
   relay: z
     .strictObject({

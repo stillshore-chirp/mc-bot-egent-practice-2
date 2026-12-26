@@ -31,6 +31,7 @@ import { isChestEquipmentWindow } from "../player/equipment-upkeep.js";
 export const storageReach = 3.7;
 
 interface Request {
+  leave?: number;
   item: string;
   count: number;
 }
@@ -823,6 +824,11 @@ export class Stores {
       if (!request || window.selectedItem || s.locks.includes("open_window"))
         return false;
       const { item } = request;
+      if (
+        take?.leave !== undefined &&
+        (before[item] ?? 0) < take.count + take.leave
+      )
+        return false;
       const count = Math.min(
         request.count,
         64,
