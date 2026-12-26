@@ -4755,7 +4755,7 @@ it.each([
 );
 
 it("scouts a connected beach, rechecks the exposed edge beyond kiln range and carries sand back", async () => {
-  const { world, store, agent } = setup();
+  const { world, store, agent, operator } = setup();
   const stock: Record<string, number> = {
     torch: 8,
     bread: 4,
@@ -4768,9 +4768,9 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
     river = true,
     retreat = true,
     intact = true,
-    unsafe = false,
+    approachBlocked = false,
     filled = false;
-  const site = { ...origin, x: -1 },
+  const site = { ...origin, x: -1, y: 73 },
     sand = { ...origin, x: 34, y: 69 };
   const s = roomSchema.parse({});
   s.landmarks = { home: origin };
@@ -4790,10 +4790,12 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
     safeApproach: (p: Point) =>
       position.x < 30 ||
       !retreat ||
-      (key(p) !== key(site) && !(unsafe && key(p) === key(sand))),
+      (key(p) !== key(site) && !(approachBlocked && key(p) === key(sand))),
     visibleFloor: () => visible,
     ironSites: () => (position.x < 30 ? [target] : []),
     block: (p: Point) => {
+      if (p.x === site.x && p.z === site.z && p.y < site.y && p.y >= origin.y)
+        return "stone";
       if (filled && key(p) === key(site)) return "glass";
       if (key(p) === key(target)) return intact ? "furnace" : "air";
       if (p.y < 69) return "stone";
@@ -4836,13 +4838,40 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
     },
     () => true,
   );
-  expect(next(room)?.op?.kind).not.toBe("dig");
+  // The repair is three blocks higher and the direct route is blocked.
+  // A detour competes with the local job even without any glass in hand.
+  const detour = { phase: "修繕箇所の手前まで移動", op: { kind: "move_to" } };
+  expect(next(room)).toMatchObject(detour);
   visible = true;
-  unsafe = true;
+  expect(next(new ControlRoom(store, w, agent))).toMatchObject(detour);
+  // No approach to the sand itself is needed from this adjacent cell.
+  approachBlocked = true;
   expect(next(room)?.op?.kind).toBe("dig");
-  unsafe = false;
+  approachBlocked = false;
   expect(next(room)).toMatchObject({ op: { kind: "dig", position: sand } });
 
+  // A new reservation after the walk takes precedence over the arrival.
+  await room.command(
+    {
+      command: { op: "zone", zone: { kind: "source", a: sand, b: sand } },
+      request: randomUUID(),
+      dimension: "overworld",
+    },
+    operator,
+  );
+  const reserved = roomSchema.parse(store.readRoom()).zones[0];
+  if (!reserved) throw Error("missing reservation");
+  expect(reserved).toMatchObject({ kind: "source", a: sand, b: sand });
+  expect(next(room)).toMatchObject(detour);
+  await room.command(
+    {
+      command: { op: "remove", id: reserved.id },
+      request: randomUUID(),
+      dimension: "overworld",
+    },
+    operator,
+  );
+  expect(next(room)?.op).toEqual({ kind: "dig", position: sand });
   stock.sand = 1;
   retreat = false;
   expect(next(room)).toMatchObject({
