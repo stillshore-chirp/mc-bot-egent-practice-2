@@ -40,6 +40,25 @@ def check(condition, reason):
         raise Hold(reason)
 
 
+@contextmanager
+def checking(phase):
+    # Only literals supplied here may reach the private journal and CLI.
+    try:
+        yield
+    except Hold:
+        raise
+    except (TimeoutError, subprocess.TimeoutExpired):
+        raise Hold(phase + "_timeout") from None
+    except (OSError, http.client.HTTPException):
+        raise Hold(phase + "_io") from None
+    except sqlite3.Error:
+        raise Hold(phase + "_database") from None
+    except (ValueError, KeyError, TypeError):
+        raise Hold(phase + "_invalid") from None
+    except Exception:
+        raise Hold(phase + "_failed") from None
+
+
 def command(*args, cwd=None, timeout=10):
     return subprocess.check_output(args, cwd=cwd, stderr=subprocess.DEVNULL, timeout=timeout)
 
@@ -176,6 +195,7 @@ class Reading:
     boot: int
     at: int
     ended: int | None = None
+    completed: frozenset = frozenset()
 
 
 def latest_decision(db):
@@ -197,14 +217,17 @@ def read(path, *, identities=True):
             "json_type(payload_json,'$.activeOperation') FROM companion_runtime_state WHERE singleton_id=1"
         ).fetchone()
         check(stopped == 0 and type(generation) is int and busy in ("null", "object"), "stopped")
-        jobs = frozenset(db.execute(
-            "SELECT json_extract(value,'$.id'),json_extract(value,'$.schedule') "
-            "FROM companion_room, json_each(payload,'$.jobs') WHERE companion_room.id=1 "
-            "AND json_extract(value,'$.status') IN ('queued','working','waiting')"))
+        rows = db.execute(
+            "SELECT json_extract(value,'$.id'),json_extract(value,'$.schedule'),"
+            "json_extract(value,'$.status') FROM companion_room, json_each(payload,'$.jobs') "
+            "WHERE companion_room.id=1").fetchall()
+        jobs = frozenset((i, plan) for i, plan, status in rows
+                         if status in ("queued", "working", "waiting"))
+        completed = frozenset((i, plan) for i, plan, status in rows if status == "done")
         memories = (frozenset(row[0] for row in db.execute("SELECT memory_id FROM companion_memories"))
                     if identities else frozenset())
         boot, at, pending, ended = latest_decision(db)
-        return Reading(generation, busy == "object" or bool(pending), jobs, memories, boot, at, ended)
+        return Reading(generation, busy == "object" or bool(pending), jobs, memories, boot, at, ended, completed)
 
 
 def backup(path, out):
@@ -251,7 +274,10 @@ def record(path, data):
 
 def same_state(before, after):
     check(before.generation == after.generation, "stop_changed")
-    check(before.memories <= after.memories and before.jobs <= after.jobs, "continuity")
+    # Work can finish between snapshots. Require the same ID and schedule
+    # and a new completion. Never count a cancellation or an old receipt.
+    finished = after.completed - before.completed
+    check(before.memories <= after.memories and before.jobs <= (after.jobs | finished), "continuity")
 
 
 def wait(checkpoint, seconds):
@@ -378,7 +404,8 @@ class Normal:
             check(holder.result() == {self.old.pid} and identity.result() == self.old, "process_changed")
             check(binary.result() == self.previous, "build_changed")
             current = guarding.result()
-            busy = status.result()
+            with checking("handoff_dashboard"):
+                busy = status.result()
         same_state(self.before, current)
         check(current.boot == self.before.boot and 0 <= time.time()-current.at/1000 <= 120,
               "observation_stale")
@@ -488,7 +515,10 @@ class Normal:
             return False
         self.started = True
 
+        retry_dashboard = True
+
         def online():
+            nonlocal retry_dashboard
             status = child.poll()
             check(status is None, "startup_exited")
             current = self.guard(False)
@@ -498,7 +528,16 @@ class Normal:
                 return False
             process = identify(child.pid, self.root, self.node)
             check(process.entry == entry, "process_changed")
-            dashboard(process, self.game, self.port)
+            with checking("online_dashboard"):
+                try:
+                    dashboard(process, self.game, self.port)
+                except (TimeoutError, ConnectionError):
+                    # Re-enter online() through wait so the same child's
+                    # identity and stop generation are checked again first.
+                    if not retry_dashboard:
+                        raise
+                    retry_dashboard = False
+                    return False
             current = self.guard()
             same_state(self.before, current)
             check(0 <= time.time()-current.at/1000 <= 120, "observation_stale")
@@ -509,20 +548,28 @@ class Normal:
 
 
 def deliver(bot, apply):
-    if not bot.prepare():
+    with checking("prepare"):
+        changed = bot.prepare()
+    if not changed:
         bot.verified = bot.running
         return "unchanged"
     if not apply:
         bot.verified = bot.running
         return "prepared"
-    bot.stage()
-    bot.stop()
-    if bot.launch():
+    with checking("stage"):
+        bot.stage()
+    with checking("stop"):
+        bot.stop()
+    with checking("launch"):
+        launched = bot.launch()
+    if launched:
         bot.verified = bot.target
         return "applied"
     # Only an OS failure to create a process is safe for automatic fallback.
     # A process that was launched and later disappeared might have been stopped.
-    if bot.launch(restore=True):
+    with checking("restore"):
+        restored = bot.launch(restore=True)
+    if restored:
         bot.verified = bot.running
         return "restored"
     raise Hold("launch_failed")
