@@ -1,5 +1,6 @@
 import { watchFootfalls } from "./footfalls.js";
 import {
+  raycastHitPosition,
   visibleTimberCenter,
   visibleTop,
   visibleIronFace,
@@ -333,6 +334,35 @@ export class Survey {
       this.current().world.getColumnAt(new Vec3(p.x, p.y, p.z)),
       p,
     );
+  }
+  // Project a standing player's view before committing to a repair route.
+  // The body independently validates reach and support from the actual eye.
+  repairFace(feet: Point, p: Point) {
+    const bot = this.current();
+    const eye = new Vec3(feet.x, feet.y + 1.62, feet.z);
+    const target = new Vec3(p.x, p.y, p.z);
+    for (const delta of [
+      new Vec3(0, -1, 0),
+      new Vec3(1, 0, 0),
+      new Vec3(-1, 0, 0),
+      new Vec3(0, 0, 1),
+      new Vec3(0, 0, -1),
+      new Vec3(0, 1, 0),
+    ]) {
+      const support = target.plus(delta);
+      if (bot.blockAt(support, false)?.boundingBox !== "block") continue;
+      const face = target.offset(0.5, 0.5, 0.5).plus(delta.scaled(0.5));
+      const ray = face.minus(eye);
+      const distance = ray.norm();
+      if (ray.dot(delta) <= 0 || distance > 4.5) continue;
+      const hit = bot.world.raycast(
+        eye,
+        ray.scaled(1 / distance),
+        distance + 0.02,
+      );
+      if (raycastHitPosition(hit)?.equals(support)) return true;
+    }
+    return false;
   }
   visibleFloor(p: Point, surface = false) {
     const bot = this.current();

@@ -122,3 +122,35 @@ it("keeps candidate selection independent of dispatch and result recording", () 
     );
   }
 });
+
+import { recordWork, workRetry } from "../../src/control/provision-policy.js";
+import { roomSchema } from "../../src/control/model.js";
+import type { Context, World } from "../../src/control/planning.js";
+
+it("tracks failures per goal until a relevant change, confirmed progress or expiry", () => {
+  const s = roomSchema.parse({});
+  const c = { ...now, stock: { oak_log: 1, stone: 0 } } as unknown as Context;
+  const w: World = {
+    context: () => c,
+    block: () => "stone",
+    recipe: () => ({
+      count: 4,
+      input: { oak_log: 1 },
+      table: false,
+      missing: 0,
+    }),
+  };
+  const dig = { kind: "dig", position: { x: 1, y: 64, z: 1 } } as const;
+  const craft = { kind: "craft", item: "oak_planks", count: 4 } as const;
+  if (!step.op) throw Error();
+  const targets = [dig, craft, step.op];
+  for (const t of [0, 62000])
+    for (const op of targets) recordWork(s, w, c, op, false, t);
+  c.stock.stone = 20;
+  for (const op of targets) expect(workRetry(s, w, c, op, 125000)).toBe(362000);
+  c.stock.oak_log = 2;
+  expect(workRetry(s, w, c, craft, 125000)).toBeUndefined();
+  recordWork(s, w, c, dig, true, 130000);
+  expect(workRetry(s, w, c, dig, 130100)).toBeUndefined();
+  expect(workRetry(s, w, c, step.op, 362001)).toBeUndefined();
+});

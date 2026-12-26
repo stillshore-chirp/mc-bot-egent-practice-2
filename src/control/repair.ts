@@ -311,7 +311,8 @@ function nearSite(w: World, feet: Point, p: Point) {
   const center = offset(p, 0.5, 0.5, 0.5);
   return (
     distance(offset(feet, 0, 1.62), center) <= 4 &&
-    (p.y >= Math.floor(feet.y) || distance(feet, center) <= 2.9)
+    (p.y >= Math.floor(feet.y) || distance(feet, center) <= 2.9) &&
+    w.repairFace?.(feet, p) !== false
   );
 }
 // Construct exactly the same operation at planning and dispatch time.
