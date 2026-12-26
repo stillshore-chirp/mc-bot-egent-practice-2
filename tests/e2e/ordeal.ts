@@ -1,3 +1,4 @@
+import { potionTrial, type PotionEvidence } from "./potion-trial.js";
 import { diamondMismatch, runProbe } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -7571,7 +7572,55 @@ export async function verifyOrdeal(
   const selected = process.env.COMPANION_ORDEAL_SCENE;
   // Diagnostic selectors cannot be represented by the acceptance scene enum.
   if (selected?.startsWith("probe/")) {
+    const openWall = async (mirror: boolean) => {
+      const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+      const room = makeRoom(client, store);
+      const runtime = create(body, owner, store, room);
+      const e: PotionEvidence = {
+        exitThreat: false,
+        earlyExit: false,
+        guardMs: 0,
+        potionEffect: false,
+        withdrewMs: null,
+        clearOfWitch: false,
+        patrolFinished: false,
+        deaths: 0,
+        minHealth: null,
+      };
+      try {
+        await potionTrial(
+          r,
+          bot,
+          room,
+          store,
+          runtime,
+          e,
+          async () => undefined,
+          mirror ? "east" : "west",
+        );
+      } finally {
+        checkpoint(
+          "potion-summary-" +
+            [
+              Number(e.potionEffect),
+              e.withdrewMs,
+              Number(e.patrolFinished),
+              Number(e.exitThreat),
+              e.approachedMs,
+              e.turnMs,
+              e.returnedMs,
+              e.guardMs,
+              e.deaths,
+              e.minHealth,
+            ].join("-"),
+        );
+        await runtime.shutdown();
+        store.close();
+      }
+    };
     const actions = {
+      "potion-wall": () => openWall(false),
+      "potion-turn": () => openWall(true),
       diamond: () => diamondSupplyTrial(client, body, r, bot),
       refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
       labels: () => labelTrial(client, body, r, bot),

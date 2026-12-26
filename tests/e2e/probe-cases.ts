@@ -37,6 +37,8 @@ export const cases = [
   "lava",
   "patrol-visit",
   "chase",
+  "potion-wall",
+  "potion-turn",
   "creeper",
   "husk",
 ] as const;
