@@ -642,7 +642,7 @@ export class Stores {
   }
   // A partial seed deposit never creates a new slot for the crop.
   // Keep a spare beyond equipped items and all material reservations.
-  makeRoom(c: Context, free: Stock) {
+  makeRoom(c: Context, free: Stock, slots: number) {
     const local = this.accessible.filter((x) =>
       this.canStow(c, x.position, false),
     );
@@ -667,7 +667,10 @@ export class Stores {
           ...this.trip(c, best),
           spareGear: true as const,
           phase: "受け取り枠を空ける・" + gear,
-          deposit: { item: gear, count: Math.min(2, (free[gear] ?? 0) - 1) },
+          deposit: {
+            item: gear,
+            count: Math.min(slots, (free[gear] ?? 0) - 1),
+          },
         };
     }
     const ordinary = this.unload(c, free, false, undefined, true);

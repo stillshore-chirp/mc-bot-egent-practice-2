@@ -3698,10 +3698,16 @@ async function diamondSupplyTrial(
   r: LocalRcon,
   bot: string,
   layout:
-    "straight" | "junction" | "refill" | "waypoint" | "shallow" = "straight",
+    | "straight"
+    | "junction"
+    | "refill"
+    | "waypoint"
+    | "shallow"
+    | "packed-mine" = "straight",
 ) {
   const junction = layout === "junction";
   const waypoint = layout === "waypoint";
+  const packed = layout === "packed-mine";
   const shallow = layout === "shallow";
   const refill = layout === "refill" || waypoint || shallow;
   checkpoint(junction ? "diamond-junction" : "diamond-order");
@@ -3718,6 +3724,17 @@ async function diamondSupplyTrial(
       "setblock 4 78 -26 crafting_table",
       "give " + bot + " iron_ingot 3",
       "give " + bot + " stick 3",
+      ...(packed
+        ? [
+            "setblock 4 78 -28 chest",
+            "item replace entity " +
+              bot +
+              " armor.legs with netherite_leggings",
+            "give " + bot + " cooked_beef 4",
+            "give " + bot + " netherite_leggings 5",
+            "give " + bot + " saddle 28",
+          ]
+        : []),
       ...(refill
         ? [
             "setblock 4 78 -27 stone",
@@ -3757,6 +3774,16 @@ async function diamondSupplyTrial(
       )
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (packed) {
+      if (
+        (await body.observe()).self.inventory.filter(
+          (i) => i.slot >= 9 && i.slot < 45,
+        ).length !== 36 ||
+        world.context().food !== 20
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("packed-mine-full");
+    }
     let room = makeRoom(client, store);
     await room.command(
       {
@@ -3793,7 +3820,24 @@ async function diamondSupplyTrial(
     };
     const landing = { x: 3.5, y: 80, z: -26.5 };
     const visited: string[] = [];
+    let stored = 0;
     const dispatch: Execute = async (op, _phase, _expected, guard) => {
+      if (
+        packed &&
+        op.kind === "window_transfer" &&
+        op.direction === "inventory_to_window" &&
+        op.item === "netherite_leggings"
+      )
+        stored++;
+
+      if (packed && op.kind === "open_window" && op.target.kind === "block") {
+        const p = op.target.position;
+        // Match the runtime: face the box before the visibility check.
+        await body.execute({
+          kind: "look",
+          target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+        });
+      }
       // Simulate one failed direct approach. Both subsequent legs
       // must be selected by the planner and traversed by the real body.
       if (
@@ -3926,7 +3970,7 @@ async function diamondSupplyTrial(
       if (ready) await room.run(ready, v, dispatch, () => true);
       else {
         const task = room.provision(v, () => false);
-        if (task?.miningJob === job.id)
+        if (task && (packed || task.miningJob === job.id))
           await room.supply(task, dispatch, () => true);
       }
       if (
@@ -3939,6 +3983,22 @@ async function diamondSupplyTrial(
     if (refill && (!detour.resumed || (waypoint && !detour.via))) {
       checkpoint("refill-return");
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    if (packed) {
+      await r.command(
+        "execute store result score #spares fixture run execute if items block 4 78 -28 container.* netherite_leggings",
+      );
+      const inBox = await readScore(r, "#spares", "fixture");
+      checkpoint("packed-mine-stored-" + String(inBox));
+      if (
+        stored !== 1 ||
+        inBox !== 4 ||
+        stock().netherite_leggings !== 1 ||
+        !world.wornArmor().includes("netherite_leggings") ||
+        stock().saddle !== 28
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("packed-mine-preserved");
     }
     checkpoint("diamond-readback");
     await r.command("scoreboard players set #diamond fixture 0");
@@ -6062,6 +6122,8 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      "packed-mine": () =>
+        diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),

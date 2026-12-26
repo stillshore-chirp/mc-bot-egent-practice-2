@@ -19,7 +19,7 @@ const building = new Map([
   ["cobblestone", "stone"],
   ["stone", "smooth_stone"],
 ]);
-function product(ore: string) {
+export function product(ore: string) {
   const material = building.get(ore);
   if (material) return material;
   return ore.endsWith("_log") ? "charcoal" : "iron_ingot";
