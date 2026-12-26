@@ -4190,11 +4190,13 @@ async function diamondSupplyTrial(
     | "shallow"
     | "entrance"
     | "ration"
+    | "ration-edge"
     | "ration-walk"
     | "last-slot"
     | "packed-mine" = "straight",
 ) {
-  const ration = layout === "ration" || layout === "ration-walk";
+  const edge = layout === "ration-edge";
+  const ration = layout === "ration" || layout === "ration-walk" || edge;
   const junction = layout === "junction";
   const waypoint = layout === "waypoint";
   const packed = layout === "packed-mine";
@@ -4213,7 +4215,7 @@ async function diamondSupplyTrial(
       "fill 6 78 -29 8 80 -25 stone",
       "setblock 7 79 -27 diamond_ore",
       "setblock 7 78 -27 diamond_ore",
-      layout === "ration"
+      layout === "ration" || edge
         ? "setblock 4 78 -26 air"
         : "setblock 4 78 -26 crafting_table",
       "give " + bot + " iron_ingot 3",
@@ -4302,8 +4304,10 @@ async function diamondSupplyTrial(
         }),
       );
       for (const command of [
-        "fill -4 77 -34 1 77 -20 stone",
-        ...(layout === "ration" ? ["setblock 1 78 -25 crafting_table"] : []),
+        edge ? "fill 0 77 -30 1 77 -24 stone" : "fill -4 77 -34 1 77 -20 stone",
+        ...(layout === "ration" || edge
+          ? ["setblock 1 78 -25 crafting_table"]
+          : []),
         "fill 0 77 -29 0 77 -24 farmland[moisture=7]",
         "fill 0 78 -29 0 78 -24 wheat[age=7]",
         "setblock 1 78 -29 torch",
@@ -4332,6 +4336,7 @@ async function diamondSupplyTrial(
       harvested = false,
       baked = false;
     const meal = {
+      replanted: false,
       tool: false,
       walked: false,
       cut: undefined as number | undefined,
@@ -4410,6 +4415,19 @@ async function diamondSupplyTrial(
         true,
         guard ? { confirmDig: guard } : undefined,
       );
+      if (edge && !ate) {
+        if (world.context().position.y < 77 + 15 / 16) {
+          checkpoint("ration-left-field");
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        if (
+          op.kind === "place" &&
+          op.item === "wheat_seeds" &&
+          result.status === "successful" &&
+          world.block(op.position) === "wheat"
+        )
+          meal.replanted = true;
+      }
       if (ration) {
         if (
           op.kind === "open_window" ||
@@ -4590,6 +4608,7 @@ async function diamondSupplyTrial(
         if (
           !harvested ||
           !baked ||
+          (edge && !meal.replanted) ||
           (await body.execute({ kind: "consume", item: "bread" })).status !==
             "successful"
         )
@@ -6822,6 +6841,8 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      "ration-edge": () =>
+        diamondSupplyTrial(client, body, r, bot, "ration-edge"),
       ration: () => diamondSupplyTrial(client, body, r, bot, "ration"),
       "ration-walk": () =>
         diamondSupplyTrial(client, body, r, bot, "ration-walk"),

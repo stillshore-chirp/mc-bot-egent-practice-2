@@ -1,3 +1,4 @@
+import { walkingHeight } from "./footing.js";
 import {
   category,
   chestDisplay,
@@ -678,6 +679,14 @@ function blockPosition(position: {
   readonly z: number;
 }): Vec3 {
   return positionVector(position).floored();
+}
+
+// GoalNear floors its arguments. A pickup on a partial floor must
+// target the cell above the supporting block, even on an exact retry.
+function pickupCell(bot: Bot, position: BodyBlockCoordinates) {
+  const cell = blockPosition(position);
+  cell.y = walkingHeight(position.y, () => bot.blockAt(cell)?.name);
+  return cell;
 }
 
 function blockKey(position: {
@@ -1576,6 +1585,14 @@ function captureItemCollectionEvidence(
   const onPlayerCollect = (collector: Entity, collected: Entity): void => {
     if (collector.id !== bot.entity.id || collected.id !== targetId) return;
     active.itemCollectionOutcome = "collected";
+    // Waiting for the next visibility poll can leave five physics ticks
+    // of forward input after pickup. Cancel here, before inventory sync.
+    try {
+      bot.pathfinder.setGoal(null);
+      bot.clearControlStates();
+    } catch {
+      // The connection can close while the pickup is being acknowledged.
+    }
     try {
       const item = collected.getDroppedItem();
       if (item !== null && item.name.length > 0)
@@ -4706,7 +4723,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         ).distanceTo(
           new Vec3(targetPosition.x, targetPosition.y, targetPosition.z),
         );
-        const targetKey = blockKey(targetPosition);
+        const goal = pickupCell(bot, targetPosition);
+        const targetKey = blockKey(goal);
         // Euclidean proximity does not guarantee that the pickup boxes overlap.
         // Allow the server pickup delay, then try the actual cell exactly once.
         if (distance <= itemCollectionPickupDistance) {
@@ -4749,7 +4767,10 @@ export class MineflayerPlayerBody implements PlayerBody {
             throwIfAborted(signal);
             if (pickupObserved()) break;
             const current = bot.entities[entityId];
-            if (current && blockKey(current.position) === targetKey) {
+            if (
+              current &&
+              blockKey(pickupCell(bot, current.position)) === targetKey
+            ) {
               const fresh = trunkEdge(
                 bot,
                 current.position,
@@ -4765,7 +4786,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           // pickup box. Tighten the goal once, without assuming arrival is pickup.
           if (
             !exactPickup &&
-            Math.floor(playerPosition.y) === Math.floor(targetPosition.y) &&
+            pickupCell(bot, playerPosition).y === goal.y &&
             Math.hypot(
               playerPosition.x - targetPosition.x,
               playerPosition.z - targetPosition.z,
@@ -4789,9 +4810,9 @@ export class MineflayerPlayerBody implements PlayerBody {
           void pathFailurePromise.catch(() => undefined);
           const routeKey = targetKey;
           const pickupGoal = new goals.GoalNear(
-            targetPosition.x,
-            targetPosition.y,
-            targetPosition.z,
+            goal.x,
+            goal.y,
+            goal.z,
             exactPickup ? 0 : itemCollectionGoalRange,
           );
           const relevant = () =>
@@ -4832,6 +4853,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         const pathResult = pendingPath.then(
           () => "goal_reached" as const,
           (error: unknown) => {
+            if (pickupObserved()) return "collected" as const;
             throw new ItemCollectionError(
               "path_failed",
               "Normal pathfinding to the observed item target failed.",
