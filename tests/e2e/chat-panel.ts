@@ -138,6 +138,11 @@ try {
           commands.push(command);
           if (fail) return route.fulfill({ status: 503 });
           revision++;
+          const target = messages.find((m) => m.id === command.id);
+          if (target && command.action === "retry")
+            target.recheckedAt = now + 600000;
+          if (target && command.action === "accept") target.resolved = true;
+          if (target && command.action === "resolve") target.resolved = true;
           if (command.op === "post")
             messages.unshift({
               ...command,
@@ -192,6 +197,29 @@ try {
         original,
         original.toSorted((a, b) => a - b),
       );
+      assert.equal(await page.innerText("#pendingView"), "確認待ち 2");
+      await page.click("#pendingView");
+      assert.deepEqual(await ids(), [3, 6]);
+      assert.equal(await page.isVisible("#text"), false);
+      await shot("-wait");
+      await page
+        .getByRole("button", { name: "再確認する", exact: true })
+        .click();
+      await page
+        .locator("#inbox")
+        .getByText(/材料待ち #3/)
+        .waitFor();
+      assert.equal(commands.at(-1)?.id, 3);
+      assert.equal(commands.at(-1)?.action, "retry");
+      assert.equal(await page.innerText("#pendingView"), "確認待ち 2");
+      await page
+        .locator("#inbox")
+        .getByText("回答する", { exact: true })
+        .click();
+      assert.deepEqual(await ids(), [5, 6]);
+      assert.match(await page.innerText("#replyTo"), /対岸/);
+      await page.click("#replyTo button");
+      await page.selectOption("#toTopic", "general");
       const write = page.locator("#text");
       await write.fill("下書き");
       await page.click("#closeChat");
@@ -227,6 +255,55 @@ try {
       );
       assert.equal(commands.at(-1)?.consult, false);
       await page.check("#consult");
+      const job = jobs[0],
+        question = messages.find((m) => m.id === 3);
+      assert.ok(job && question);
+      job.status = "queued";
+      question.resolved = true;
+      messages.unshift({
+        id: 11,
+        from: "bot",
+        text: "畑を広げますか？",
+        topic: "general",
+        proposal: { kind: "supply", item: "wheat", count: 4 },
+        proposalDimension: "overworld",
+        at: now + 700000,
+      });
+      revision++;
+      await page.click("#pendingView");
+      await page
+        .locator("#inbox")
+        .getByText(/提案 #11/)
+        .waitFor();
+      assert.deepEqual(await ids(), [11, 6]);
+      await page.locator("#inbox").getByText("承認", { exact: true }).click();
+      await page.locator("#pendingView").getByText("確認待ち 1").waitFor();
+      assert.equal(commands.at(-1)?.id, 11);
+      await page.locator("#inbox").getByText("質問を閉じる").click();
+      await page
+        .locator("#inbox")
+        .getByText("確認待ちはありません。")
+        .waitFor();
+      job.status = "waiting";
+      messages.unshift({
+        id: 12,
+        from: "system",
+        topic: "question",
+        text: "入口を広げますか？",
+        approval: "passage",
+        job: 12,
+        at: now + 800000,
+      });
+      job.phase = "入口を広げますか？";
+      revision++;
+      await page.locator("#inbox").getByText("承認して再開").click();
+      assert.equal(commands.at(-1)?.action, "accept");
+      assert.equal(commands.at(-1)?.id, 12);
+      await page
+        .locator("#inbox")
+        .getByText("確認待ちはありません。")
+        .waitFor();
+      assert.deepEqual(errors, []);
     }
     await page.close();
   }

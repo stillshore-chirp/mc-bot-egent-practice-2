@@ -47,7 +47,7 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 .chatLine.self{margin-left:auto}
 .chatLine .who{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .chatLine.self .who{justify-content:flex-end}
-.chatLine .who b{color:var(--accent);font-size:13px}
+.chatLine .who b:not(.contextLabel){color:var(--accent);font-size:13px}
 .chatLine .bubble{background:var(--surface-raised);padding:9px 12px;border-radius:3px 13px 13px;margin:4px 0;font-size:14px;line-height:1.65;white-space:pre-wrap}
 .chatLine.self .bubble{background:#513590;border-radius:13px 3px 13px 13px}
 .chatLine.system .bubble{border-left:3px solid var(--warning)}
@@ -62,6 +62,29 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #composer #send{min-width:80px;min-height:38px}
 #composer .composeActions label{min-height:36px;cursor:pointer}
 #composer #latestChat{align-self:center}
+#chatInput{display:grid;gap:6px}
+#chatViews{display:flex;border-bottom:1px solid var(--line)}
+#chatViews button{flex:1;background:none;color:var(--muted);font-size:14px;box-shadow:none;border:none;border-radius:0;border-bottom:3px solid transparent;padding:6px}
+#chatViews button[aria-pressed=true]{color:var(--ink);border-color:var(--accent);font-weight:700}
+#chatViews button:hover{background:var(--surface-raised)}
+#chatViews #pendingView.hasPending{color:var(--warning)}
+#chatViews #pendingView[aria-pressed=true]{border-color:var(--warning)}
+#composer .waitGroup{font-weight:700;color:var(--warning);margin:14px 0 8px}
+#composer .waitGroup:first-child{margin-top:2px}
+#inbox .pendingCard{width:100%;max-width:100%;background:var(--surface-raised);padding:12px;border:1px solid var(--key-edge);border-radius:10px;margin:0 0 10px}
+.pendingCard .bubble{padding:0;background:none;border:0;border-radius:0}
+.pendingCard .chatActions{margin-top:10px}
+.chatLine .contextLabel{color:var(--warning);font-size:13px;font-weight:700;margin:4px 0}
+.chatLine .waitHint{color:var(--muted);margin:4px 0;line-height:1.55}
+#composer .chatActions button{min-height:36px}
+@media(max-width:500px){#composer .chatActions button,#composer #closeChat,#composer #chatViews button{min-height:44px}}
+#composer .chatActions .cancelJob{color:var(--danger);background:none;box-shadow:none;border-color:transparent}
+#composer .chatActions .primary{background:var(--accent);color:var(--body)}
+#composer .chatActions .primary:hover{filter:brightness(1.1)}
+#composer :is(button,select,textarea):focus-visible{outline:2px solid var(--warning);outline-offset:1px}
+#composer #inbox:focus-visible{outline:1px solid var(--accent)}
+@media(pointer:coarse){#composer :is(.chatActions,#chatViews) button{min-height:44px}}
+
 #composer .chatHead #closeChat{min-width:36px;min-height:36px}
 @media(max-width:500px){
  #composer{padding:10px;gap:6px}
@@ -283,12 +306,16 @@ export const consoleMarkup = `
  <div id="dock"><button id="bagToggle" aria-haspopup="dialog">バッグ</button><button id="chatToggle" aria-controls="composer" aria-expanded="false">チャット ▴</button></div>
  <section id="composer" aria-label="チャット送信" hidden>
  <div class="line chatHead"><strong>チャット</strong><select id="toTopic" aria-label="会話の話題"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
+ <div id="chatViews" role="group" aria-label="チャットの表示">
+  <button id="talkView" aria-pressed="true" aria-controls="inbox">会話</button>
+  <button id="pendingView" aria-pressed="false" aria-controls="inbox">確認待ち 0</button>
+ </div>
  <div id="inbox" role="region" aria-label="会話の履歴" tabindex="0"></div>
  <button id="latestChat" hidden>最新の発言へ ↓</button>
  <div id="postStatus" role="status" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
- <div class="line" id="replyTo"></div>
+ <div id="chatInput"><div class="line" id="replyTo"></div>
     <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="相談や依頼を入力"></textarea></div>
-    <div class="line composeActions"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信</button></div>
+    <div class="line composeActions"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信</button></div></div>
  </section>
  <dialog id="bag" aria-labelledby="bagTitle">
  <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>
