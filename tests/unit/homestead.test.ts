@@ -1,3 +1,5 @@
+import { FurnaceBank, furnaceDemand } from "../../src/control/furnace-bank.js";
+import { DecisionChecks } from "../../src/control/decision.js";
 import { supportedLip } from "../../src/control/yard.js";
 import { surfaceRoutes } from "../../src/control/prospect.js";
 import { EventEmitter } from "node:events";
@@ -2202,4 +2204,96 @@ it("rejects a support hidden behind the tunnel wall before walking to the stance
   expect(survey.repairFace({ ...feet, y: 66 }, target)).toBe(true);
   first = new Vec3(1, 66, 0);
   expect(survey.repairFace({ ...feet, y: 66 }, target)).toBe(false);
+});
+
+it("sizes spare capacity from funded full loads and leaves small orders alone", () => {
+  expect(furnaceDemand(64, "coal", { coal: 1 })).toBeUndefined();
+  expect(furnaceDemand(8, "coal", { coal: 64 })).toBeUndefined();
+  expect(furnaceDemand(24, "birch_planks", { birch_planks: 11 })).toEqual({
+    active: 2,
+    spare: 1,
+  });
+  expect(furnaceDemand(128, "coal", { coal: 16 })).toEqual({
+    active: 3,
+    spare: 1,
+  });
+});
+
+it("will not occupy a lane or remove a furnace to expand an obstructed workshop", () => {
+  const { w, c, state, stock, put } = fixture();
+  const a = offset(origin, 0, 0, 2);
+  const b = offset(a, 1, 0);
+  put(a, "furnace");
+  put(b, "blast_furnace");
+  const bank = new FurnaceBank();
+  const supply = vi.fn(() => undefined);
+  const checks = new DecisionChecks();
+  const next = (now = 1) =>
+    bank.plan(
+      state,
+      { ...w, ironSites: () => [a, b] },
+      c,
+      origin,
+      stock,
+      { ore: "sand", count: 8, fuel: "coal", units: 1 },
+      24,
+      checks,
+      () => true,
+      supply,
+      now,
+    );
+  stock.coal = 3;
+  const first = next();
+  if (!first || !("inspect" in first)) throw Error();
+  expect(first.furnace).toEqual(a);
+  first.inspect(undefined);
+  expect(next()).toMatchObject({ furnace: a, input: { ore: "sand" } });
+  expect(supply).not.toHaveBeenCalled();
+  expect(
+    checks.rows.some((x) => x.blocked && x.detail.includes("増設場所なし")),
+  ).toBe(true);
+  expect(next(60001)).toHaveProperty("inspect");
+});
+
+it("respects a full row of busy sites, fuel conflicts and a separate reservation", () => {
+  const { w, c, state, stock, put } = fixture();
+  const row = Array.from({ length: 6 }, (_, i) => offset(origin, i - 3, 0, -2));
+  for (const p of row) put(p, "furnace");
+  const busy = offset(origin, -3, 0, -2);
+  state.zones.push({
+    id: 1,
+    dimension: c.dimension,
+    a: busy,
+    b: busy,
+    kind: "deny",
+  });
+  const bank = new FurnaceBank();
+  const supply = vi.fn(() => undefined);
+  const checks = new DecisionChecks();
+  stock.coal = 3;
+  const next = () =>
+    bank.plan(
+      state,
+      { ...w, ironSites: () => row },
+      c,
+      origin,
+      stock,
+      { ore: "raw_iron", count: 8, fuel: "coal", units: 1 },
+      24,
+      checks,
+      () => true,
+      supply,
+      1,
+    );
+  const seen = new Set<string>();
+  for (let i = 0; i < 5; i++) {
+    const a = next();
+    if (!a || !("inspect" in a)) throw Error();
+    expect(a.furnace).not.toEqual(busy);
+    seen.add(key(a.furnace));
+    a.inspect(i === 0 ? "charcoal" : null);
+  }
+  expect(seen.size).toBe(5);
+  expect(next()).toBeUndefined();
+  expect(supply).not.toHaveBeenCalled();
 });

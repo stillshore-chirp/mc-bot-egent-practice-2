@@ -12,6 +12,7 @@ import {
 
 export interface Heat extends Step {
   furnace: Point;
+  inspect?: (fuel: string | null | undefined) => void;
   input?: { ore: string; count: number; fuel: string; units: number };
 }
 const building = new Map([
@@ -103,6 +104,11 @@ export async function smelt(
       !["furnace", "blast_furnace"].includes(w.block(p) ?? "")
     )
       return false;
+    if (a.inspect) {
+      const [raw, fuel, output] = win.slots;
+      a.inspect(raw || output ? null : fuel?.name);
+      return true;
+    }
     if (input) {
       const [raw, existing, output] = win.slots;
       if (

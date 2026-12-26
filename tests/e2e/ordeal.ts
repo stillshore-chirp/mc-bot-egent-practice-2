@@ -1251,17 +1251,27 @@ async function executeRepairStep(
   dimension: string,
   step: Parameters<ControlRoom["supply"]>[0],
   scenario: string,
+  opened?: (p: Point) => void,
 ) {
   await room.supply(
     step,
     async (op, _phase, expected) => {
       // Match the production supply dispatcher: turn toward the
       // support before checking visibility and the placement guard.
-      if (op.kind === "place") {
-        const p = op.position;
+      const p =
+        op.kind === "place"
+          ? op.position
+          : op.kind === "open_window" && op.target.kind === "block"
+            ? op.target.position
+            : undefined;
+      if (p) {
         const looked = await body.execute({
           kind: "look",
-          target: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+          target: {
+            x: p.x + 0.5,
+            y: p.y + (op.kind === "place" ? 0 : 0.5),
+            z: p.z + 0.5,
+          },
         });
         if (looked.status !== "successful") return null;
       }
@@ -1280,7 +1290,16 @@ async function executeRepairStep(
       if (result.detail?.includes("No visible supporting"))
         checkpoint(scenario + "-hidden");
       checkpoint(scenario + "-" + result.status);
-      return result.status === "successful" ? body.observe() : null;
+      if (result.status !== "successful") return null;
+      const after = await body.observe();
+      if (
+        p &&
+        op.kind === "open_window" &&
+        after.window?.inventoryStart === 3 &&
+        !after.window.slots.slice(0, 3).some(Boolean)
+      )
+        opened?.(p);
+      return after;
     },
     () => true,
   );
@@ -7945,6 +7964,146 @@ async function workshopTrial(
   }
 }
 
+async function capacityTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 0, y: 70, z: 0 };
+  const reserved = { ...home, x: -3, z: -2 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      zones: [
+        {
+          id: 1,
+          kind: "deny",
+          dimension: "overworld",
+          a: reserved,
+          b: reserved,
+        },
+      ],
+    }),
+  );
+  let room = makeRoom(client, store);
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -9 69 -9 9 69 9 stone",
+      "fill -9 70 -9 9 83 9 air",
+      "fill -3 70 -3 3 71 -3 stone",
+      "setblock 0 70 2 crafting_table",
+      "setblock 0 70 -2 furnace",
+      "item replace block 0 70 -2 container.0 with sand 3",
+      "setblock -3 70 -2 furnace",
+      "tp " + bot + " 0.5 70 0.5",
+      ...[
+        "bread 8",
+        "torch 32",
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "raw_iron 24",
+        "coal 3",
+        "cobblestone 32",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    let resumed = false;
+    const checked = new Set<string>();
+    const placed = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log(
+          "kiln-bank",
+          i,
+          step?.op?.kind ?? "idle",
+          step?.op?.kind === "place" ? step.op.item : "other",
+          step?.op?.kind === "place" || step?.op?.kind === "move_to"
+            ? step.op.position.x
+            : 0,
+          step?.op?.kind === "place" || step?.op?.kind === "move_to"
+            ? step.op.position.z
+            : 0,
+          placed.size,
+          checked.size,
+          client.survey.context().stock.cobblestone ?? 0,
+        );
+      if (!step?.op) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if ("input" in step && step.input && !resumed) {
+        if (placed.size !== 4 || checked.size !== 4)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        await client.disconnect("workshop restart");
+        await delay(700);
+        await client.connect(AbortSignal.timeout(30000));
+        await delay(700);
+        room = makeRoom(client, store);
+        resumed = true;
+        checked.clear();
+        continue;
+      }
+      if (step.op.kind === "place" && step.op.item === "furnace") {
+        if (
+          resumed ||
+          step.op.position.z !== -2 ||
+          placed.has(key(step.op.position))
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        placed.add(key(step.op.position));
+      }
+      await executeRepairStep(room, body, "overworld", step, "bank", (p) => {
+        if (placed.has(key(p))) checked.add(key(p));
+      });
+      const batch = roomSchema.parse(store.readRoom()).smelting;
+      if (!batch) continue;
+      const count = (name: string) =>
+        readInventoryCount(r, bot, name, "#stock", "fixture");
+      await r.command("scoreboard players set #bank fixture 0");
+      await r.command(
+        "execute if items block 0 70 -2 container.0 minecraft:sand if block -3 70 -2 furnace unless data block -3 70 -2 Items[0] " +
+          Array.from(
+            { length: 5 },
+            (_, i) =>
+              "if block " +
+              String(i - 2) +
+              " 70 -1 air if block " +
+              String(i - 2) +
+              " 70 -2 furnace",
+          ).join(" ") +
+          " run scoreboard players set #bank fixture 1",
+      );
+      if (
+        !resumed ||
+        checked.size !== 4 ||
+        !placed.has(key(batch.position)) ||
+        batch.count !== 8 ||
+        (await count("cobblestone")) !== 0 ||
+        (await count("raw_iron")) !== 16 ||
+        (await count("coal")) !== 2 ||
+        (await readScore(r, "#bank", "fixture")) !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      return true;
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 // Only the controller chooses the next operation. Reload it from the
 // recorded batch on each firing, without advancing the server clock.
 async function kilnTrial(
@@ -8398,6 +8557,7 @@ export async function verifyOrdeal(
       detour: () => ironDetourTrial(client, body, r, bot),
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
+      capacity: () => capacityTrial(client, body, r, bot, owner),
       gear: () => gearTrial(client, body, r, bot, owner, create),
       "gear-pair": () => gearTrial(client, body, r, bot, owner, create, true),
       "reconnect-loss": () =>
