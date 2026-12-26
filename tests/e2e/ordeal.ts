@@ -2697,6 +2697,105 @@ async function cornerContactTrial(
   }
 }
 
+async function visitTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    await r.command("fill -20 70 -16 -6 75 -4 air");
+    await r.command("fill -20 69 -16 -6 69 -4 stone");
+    await r.command("tp " + bot + " -14.5 70 -5.5");
+    await delay(600);
+    const room = makeRoom(client, store);
+    const first = { x: -15, y: 70, z: -14 },
+      second = { x: -8, y: 70, z: -14 };
+    await room.command(
+      {
+        request: randomUUID(),
+        dimension: "overworld",
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "退避を挟んだ巡回",
+            priority: 50,
+            goal: "",
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "patrol", route: [first, second] },
+          },
+        },
+      },
+      {
+        interrupted: () => undefined,
+        stopped: () => store.snapshot().stopped,
+        stop: async () => store.stop().stopped,
+        resume: async () => false,
+      },
+    );
+    const read = () => roomSchema.parse(store.readRoom()).jobs[0];
+    // The server position can briefly lag the client action result.
+    const at = async (p: Point) => {
+      for (let tick = 0; tick < 10; tick++) {
+        const q = await readServerPosition(r, bot);
+        if (Math.hypot(q.x - p.x - 0.5, q.y - p.y, q.z - p.z - 0.5) <= 1.45)
+          return true;
+        await delay(100);
+      }
+      return false;
+    };
+    const visits: number[] = [];
+    const run = async () => {
+      const j = room.ready();
+      if (!j) throw new SmokeError("JOURNEY_INCOMPLETE");
+      await room.run(
+        j,
+        await body.observe(),
+        async (op) => {
+          if (op.kind !== "move_to") throw new SmokeError("MOVE_NOT_CONFIRMED");
+          visits.push(Math.floor(op.position.x));
+          const result = await body.execute(op);
+          return result.status === "successful" ? await body.observe() : null;
+        },
+        () => true,
+      );
+    };
+
+    await run();
+    if (!(await at(first))) throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("visit-arrival-" + String(read()?.cursor));
+    // Only the timing of the interruption is scripted. Walk away with the
+    // same body, then let the actual scheduler choose the next waypoint.
+    const away = { x: -15, y: 70, z: -8 };
+    const step = await body.execute({
+      kind: "move_to",
+      position: { x: -14.5, y: 70, z: -7.5 },
+      range: 0.5,
+    });
+    if (step.status !== "successful" || !(await at(away)))
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await run();
+    checkpoint("visit-route-" + visits.join("-"));
+    if (
+      visits.length !== 2 ||
+      visits[0] !== first.x ||
+      visits[1] !== second.x ||
+      !(await at(second)) ||
+      read()?.cursor !== 2
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await run();
+    if (read()?.status !== "done" || read()?.cycles !== 1)
+      throw new SmokeError("JOURNEY_INCOMPLETE");
+    checkpoint("visit-done");
+  } finally {
+    store.close();
+  }
+}
+
 async function chaseTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -7514,6 +7613,7 @@ export async function verifyOrdeal(
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
+      "patrol-visit": () => visitTrial(client, body, r, bot),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
       husk: () => digContactTrial("husk", client, body, r, bot, owner),

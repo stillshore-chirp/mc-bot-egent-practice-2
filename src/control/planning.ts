@@ -46,6 +46,12 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
 export type Context = ReturnType<World["context"]>;
 const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+export function atWaypoint(position: Point | undefined, p: Point) {
+  return (
+    !!position &&
+    distance(position, { ...p, x: p.x + 0.5, z: p.z + 0.5 }) <= 1.45
+  );
+}
 export function due(job: Job, state: RoomState, c: Context, now: number) {
   if (
     job.dimension !== c.dimension ||
@@ -1027,8 +1033,7 @@ export function step(
   if (i.kind === "move" || i.kind === "patrol" || i.kind === "explore") {
     const p = i.kind === "patrol" ? i.route[job.cursor] : i.target;
     if (!p) return { phase, done: true };
-    if (distance(c.position, { ...p, x: p.x + 0.5, z: p.z + 0.5 }) > 1.45)
-      return move(p, phase, 1);
+    if (!atWaypoint(c.position, p)) return move(p, phase, 1);
     if (i.kind === "patrol") return { phase, advance: true };
     if (i.kind === "explore") return { phase, op: { kind: "look_sweep" } };
     return { phase, done: true };
