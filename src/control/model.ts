@@ -131,10 +131,12 @@ export const rearrange = z.strictObject({
 });
 const job = plan.extend({
   sourcingDiamond: z.literal(true).optional(),
-  // Missing on older orders; null means an attempted return was consumed.
+  // Older orders may have no stance or a null after a missed direct walk.
   miningFace: z
     .strictObject({
       stance: position,
+      waypoint: position.optional(),
+      route: z.enum(["via", "spent"]).optional(),
       remaining: z.number().nonnegative().optional(),
     })
     .nullish(),

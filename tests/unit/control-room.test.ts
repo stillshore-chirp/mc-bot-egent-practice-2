@@ -8901,6 +8901,80 @@ it("uses a visited gallery once when an old save has no work face and the worksh
   });
 });
 
+it.each(["arrive", "blocked", "lost"])(
+  "uses an intermediate mine after a failed direct return (%s)",
+  async (mode) => {
+    const { point, walk, reload, blocks, state, store, equipped } =
+      await mineBeforeRefill();
+    const s = state();
+    const landing = point(6, 0, 27);
+    blocks.set(key(point(6, 0, 26)), "stone");
+    s.experience = initialExperience("overworld", 1);
+    s.experience.passage = {
+      origin: landing,
+      dx: 1,
+      dz: 0,
+      walked: true,
+      at: 2,
+    };
+    store.writeRoom(s);
+    const { other, next } = reload();
+    const trip = next();
+    if (trip?.op?.kind !== "move_to") throw Error("expected return");
+    expect(trip.op.position.y).toBe(16);
+    await other.supply(
+      trip,
+      async () => null,
+      () => true,
+    );
+    if (mode === "blocked") blocks.set(key(landing), "lava");
+    const again = reload();
+    const via = again.next();
+    if (mode === "blocked") {
+      expect(via?.op).toMatchObject({
+        kind: "dig",
+        position: point(21, 0, 43),
+      });
+      return;
+    }
+    expect(via?.op).toMatchObject({
+      kind: "move_to",
+      position: point(6.5, 0.5, 27),
+    });
+    if (!via) throw Error();
+    await again.other.supply(
+      via,
+      async () => {
+        if (mode === "lost") return null;
+        walk(landing);
+        return equipped;
+      },
+      () => true,
+    );
+    if (mode === "lost") {
+      expect(reload().next()?.op).toMatchObject({
+        kind: "dig",
+        position: point(21, 0, 43),
+      });
+      return;
+    }
+    const last = reload();
+    const finish = last.next();
+    expect(finish?.op).toEqual(trip.op);
+    if (!finish) throw Error();
+    await last.other.supply(
+      finish,
+      async () => {
+        walk(point(-0.5, 0.5));
+        return equipped;
+      },
+      () => true,
+    );
+    blocks.set(key(point(0, 0)), "stone");
+    expect(last.next()?.op).toEqual({ kind: "dig", position: point(0, 0) });
+  },
+);
+
 it("returns from a workshop to the last confirmed diamond work face, but not twice after a failed walk", async () => {
   const { point, plan, room } = await mineBeforeRefill();
   const target = { kind: "move_to", position: point(-0.5, 0.5) };
