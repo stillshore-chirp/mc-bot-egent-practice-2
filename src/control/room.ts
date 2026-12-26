@@ -2347,9 +2347,14 @@ export class ControlRoom {
         Math.floor(c.position.y),
         Math.floor(c.position.z),
       ]);
-      if (j.stall?.key === fingerprint) j.stall.count++;
-      else j.stall = { key: fingerprint, count: 1 };
-      if (j.stall.count > 4) {
+      // Patrol movement may be preempted repeatedly by the same contact.
+      // Only count a dispatched leg once it returns in the current generation.
+      const stall = {
+        key: fingerprint,
+        count: j.stall?.key === fingerprint ? j.stall.count + 1 : 1,
+      };
+      if (!patrol) j.stall = stall;
+      if (stall.count > 4) {
         this.ask(
           j,
           action.phase +
@@ -2390,6 +2395,7 @@ export class ControlRoom {
         : await execute(op, action.phase, action.expectedBlock);
       this.selected = undefined;
       if (!current()) return;
+      if (patrol) j.stall = stall;
       let ok = !!after;
       const container =
         op.kind === "open_window" && op.target.kind === "block"
