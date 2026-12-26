@@ -5,7 +5,7 @@ import { isAir, key, type Point } from "../minecraft/survey.js";
 import { cell, galleryFloor, tunnelCrown } from "./gallery.js";
 import { supportsPlayer } from "./escape.js";
 import { diamondShortage } from "./materials.js";
-import type { Job, RoomState, Stock } from "./model.js";
+import { position, type Job, type RoomState, type Stock } from "./model.js";
 import {
   approach,
   fieldPlanks,
@@ -46,32 +46,15 @@ function equip(item: string): Step {
 // Navigation hints only. Never use a past cut as evidence of inventory or
 // an ore location. Confirm the face and footing again on each decision.
 export class DiamondSearch {
-  private face:
-    | {
-        job: number;
-        dimension: Context["dimension"];
-        stance: Point;
-        remaining?: number;
-      }
-    | undefined;
-
-  rememberCut(job: number, before: Context) {
-    this.face = {
-      job,
-      dimension: before.dimension,
-      stance: cell(before.position),
-    };
-  }
-
   // Partial arrival is not success. Give the route another leg only if
   // the best remaining distance improved since the last observation.
-  continueDescent(job: number, before: Context, after: Context) {
-    const face = this.face;
-    this.face = undefined;
+  continueDescent(job: Job, before: Context, after: Context) {
+    const face = job.miningFace;
+    job.miningFace = null;
     if (
-      face?.job !== job ||
-      face.dimension !== before.dimension ||
-      face.dimension !== after.dimension
+      !face ||
+      job.dimension !== before.dimension ||
+      job.dimension !== after.dimension
     )
       return false;
     const distance = (p: Point) =>
@@ -84,7 +67,7 @@ export class DiamondSearch {
           1
     )
       return false;
-    this.face = { ...face, remaining };
+    job.miningFace = { ...face, remaining };
     return true;
   }
 
@@ -374,32 +357,36 @@ export class DiamondSearch {
     // A trip upstairs for tools or food is not a new mining expedition.
     // Try the last proven stance after nearby ore and supply needs.
     // A missed or interrupted walk must not pin the order to an old route.
-    const work = this.face;
-    if (work?.job === j.id && work.dimension === c.dimension) {
-      const p = work.stance;
-      if (floor.y - p.y >= 4 || work.remaining !== undefined) {
-        const clear = (q: Point) => {
-          const name = w.block(q);
-          return (
-            name === null ||
-            isAir(name) ||
-            name === "torch" ||
-            name === "wall_torch"
-          );
-        };
-        const support = w.block(below(p));
-        if (
-          ![p, above(p), below(p)].some(blocked) &&
-          clear(p) &&
-          clear(above(p)) &&
-          (support === null || galleryFloor(support))
-        ) {
-          const back = move(p, "補給前の採掘位置へ戻る", 0.8);
-          if (eligible(back)) return { ...back, resumeCut: true };
-        }
-        if (commit) this.face = undefined;
-      }
-    } else if (commit) this.face = undefined;
+    const returnTo = (p: Point, phase: string): Work | undefined => {
+      const clear = (q: Point) => {
+        const name = w.block(q);
+        return (
+          name === null ||
+          isAir(name) ||
+          name === "torch" ||
+          name === "wall_torch"
+        );
+      };
+      const support = w.block(below(p));
+      if (
+        [p, above(p), below(p)].some(blocked) ||
+        !clear(p) ||
+        !clear(above(p)) ||
+        !(support === null || galleryFloor(support))
+      )
+        return;
+      const back = move(p, phase, 0.8);
+      if (eligible(back)) return { ...back, resumeCut: true };
+    };
+    const work = j.miningFace;
+    if (
+      work &&
+      (floor.y - work.stance.y >= 4 || work.remaining !== undefined)
+    ) {
+      const back = returnTo(work.stance, "補給前の採掘位置へ戻る");
+      if (back) return back;
+      if (commit) j.miningFace = null;
+    }
 
     // Start a staircase from an exposed wall. Lower only the column we
     // opened, not the floor of a room, a bridge or an existing mine.
@@ -562,6 +549,33 @@ export class DiamondSearch {
     }
     const towardWall = approachWall();
     if (towardWall) return towardWall;
+    // Older orders have no personal work face. Prefer a known mine
+    // to wandering around a workshop with no visible rock. Never infer
+    // another order's target, or renew the hint after a failed attempt.
+    const gallery = s.experience?.passage;
+    if (
+      j.miningFace === undefined &&
+      gallery?.walked &&
+      s.experience?.dimension === c.dimension &&
+      gallery.at <= Date.now() &&
+      floor.y - gallery.origin.y >= 4 &&
+      Math.abs(gallery.dx) + Math.abs(gallery.dz) === 1
+    ) {
+      const length = gallery.walkedTo ?? 0;
+      const p = shift(
+        gallery.origin,
+        length * gallery.dx,
+        0,
+        length * gallery.dz,
+      );
+      if (position.safeParse(p).success) {
+        const back = returnTo(p, "歩いた坑道から採掘を再開");
+        if (back) {
+          if (commit) j.miningFace = { stance: p };
+          return back;
+        }
+      }
+    }
     corridor ??= retreat;
     if (corridor && commit) this.cut = undefined;
     return corridor;

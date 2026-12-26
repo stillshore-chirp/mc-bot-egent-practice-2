@@ -5826,19 +5826,26 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
-    if (
+    const order =
       a.miningJob &&
+      s.jobs.find(
+        (j) =>
+          j.id === a.miningJob && j.sourcingDiamond && j.status !== "cancelled",
+      );
+    if (
+      order &&
+      order.dimension === before.dimension &&
       ok &&
       op.kind === "dig" &&
       w.context().dimension === before.dimension &&
       ["air", "cave_air"].includes(w.block(op.position) ?? "")
     ) {
-      this.diamondSearch.rememberCut(a.miningJob, before);
+      order.miningFace = { stance: cell(before.position) };
     }
-    if (a.miningJob && a.resumeCut && op.kind === "move_to") {
+    if (order && a.resumeCut && op.kind === "move_to") {
       const live = w.context();
-      if (this.diamondSearch.continueDescent(a.miningJob, before, live))
-        return false; // Still travelling. Do not cool down this destination.
+      // Still travelling. Do not cool down this destination.
+      if (this.diamondSearch.continueDescent(order, before, live)) return false;
       ok =
         ok &&
         live.dimension === before.dimension &&

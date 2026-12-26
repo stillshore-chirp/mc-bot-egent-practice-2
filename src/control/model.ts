@@ -131,6 +131,13 @@ export const rearrange = z.strictObject({
 });
 const job = plan.extend({
   sourcingDiamond: z.literal(true).optional(),
+  // Missing on older orders; null means an attempted return was consumed.
+  miningFace: z
+    .strictObject({
+      stance: position,
+      remaining: z.number().nonnegative().optional(),
+    })
+    .nullish(),
   field: z
     .strictObject({
       plots: z.array(position).max(64),

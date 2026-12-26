@@ -3245,7 +3245,7 @@ async function diamondSupplyTrial(
       )
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const room = makeRoom(client, store);
+    let room = makeRoom(client, store);
     await room.command(
       {
         request: randomUUID(),
@@ -3322,6 +3322,9 @@ async function diamondSupplyTrial(
           Math.floor(world.context().position.y) !== 82
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        // Drop all planner memory. Only the saved order and fresh
+        // observations may determine the return from the workshop.
+        room = makeRoom(client, store);
         detour.upstairs = true;
         continue;
       }
