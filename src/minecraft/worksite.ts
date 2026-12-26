@@ -15,7 +15,7 @@ export interface Worksite {
   bankCell?(point: Point): string | null;
   // For defensive movement only. A received mob behind terrain is neither
   // a confirmed shooter nor a target for an attack.
-  sheltered?(): boolean;
+  sheltered?(point?: Point): boolean;
   rangedHazards?(): Point[];
   trackFootsteps?(remember: (point: Point) => void): () => void;
   // Unoccluded targets in a bounded radius, independent of head direction.
@@ -25,7 +25,7 @@ export interface Worksite {
 export function observeWorksite(bot: Bot): Worksite {
   const origin = bot.entity.position.clone();
   return {
-    sheltered: () => indoors(bot),
+    sheltered: (p) => indoors(bot, p && new Vec3(p.x, p.y, p.z).floored()),
     rangedHazards() {
       return Object.values(bot.entities)
         .filter(

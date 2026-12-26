@@ -1304,6 +1304,41 @@ it("requires a connected alternative after a miss and caps even an empty trip", 
   }
 });
 
+it.each(["preview", "selection"] as const)(
+  "chooses indoor supplies during a pursuit and releases the same trip afterwards (%s)",
+  (stage) => {
+    const { world, store, agent } = setup();
+    const outside = { ...origin, x: 14 };
+    let food = 20;
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), food }),
+      ripeBerries: () => [outside, target],
+    };
+    const next = (indoors?: (p: Point) => boolean) =>
+      new ControlRoom(store, w, agent).provision(
+        view,
+        () => false,
+        stage,
+        indoors,
+      )?.op;
+    expect(next(() => false)).toMatchObject({
+      kind: "use",
+      target: { position: target },
+    });
+    expect(next(() => true)).toMatchObject({
+      kind: "move_to",
+      position: { x: 14.5 },
+    });
+    expect(next()).toMatchObject({ kind: "move_to", position: { x: 14.5 } });
+    food = 8;
+    expect(next(() => false)).toMatchObject({
+      kind: "move_to",
+      position: { x: 14.5 },
+    });
+  },
+);
+
 it("uses ripe food without destroying its source despite recent danger", () => {
   const { world, store, agent } = setup();
   const w = { ...world, ripeBerries: () => [target] };

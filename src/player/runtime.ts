@@ -348,6 +348,8 @@ export class CompanionRuntime {
   #respawnAt = 0;
   #escapeUntil = 0;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
+  #pursuit:
+    undefined | { nearby: () => boolean; dimension: string; until: number };
   #retreatTrail: {
     x: number;
     y: number;
@@ -1585,6 +1587,30 @@ export class CompanionRuntime {
     return true;
   }
 
+  #indoorSupplies(observation: PlayerBodyObservation) {
+    const pursuit = this.#pursuit;
+    if (!pursuit) return;
+    if (
+      pursuit.dimension !== observation.dimension ||
+      pursuit.until <= Date.now()
+    ) {
+      this.#pursuit = undefined;
+      return;
+    }
+    if (
+      !pursuit.nearby() ||
+      (observation.self.food ?? 0) < 12 ||
+      observation.self.inWater ||
+      observation.self.onFire ||
+      observation.self.inLava ||
+      observation.self.suffocating ||
+      visibleThreats(observation, this.#ownerUsername).length
+    )
+      return;
+    const site = this.#body.worksite?.();
+    return site?.sheltered?.() ? site.sheltered.bind(site) : undefined;
+  }
+
   #dailySupplies(
     room: ControlRoom,
     observation: PlayerBodyObservation,
@@ -1617,6 +1643,7 @@ export class CompanionRuntime {
             Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z) < 16,
         ),
       stage,
+      this.#indoorSupplies(observation),
     );
   }
 
@@ -2179,6 +2206,7 @@ export class CompanionRuntime {
               (s.health ?? 20) < 16 &&
               (s.food ?? 0) >= 12)))
       );
+    const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
     this.#escapingSince = now;
     if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
       this.#spawnMove = { from: { ...s.position }, to: op.position };
@@ -2210,6 +2238,18 @@ export class CompanionRuntime {
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
+          // A witnessed pursuit can outlast line of sight at a closed door.
+          // Keep no target coordinates and never renew it from a hidden mob.
+          if (nearby) {
+            this.#pursuit = {
+              nearby,
+              dimension: v.dimension,
+              until: now + 60000,
+            };
+            if (result.observation)
+              await this.#closeIndoorDoor(result.observation, generation);
+            if (!this.#isBodyDispatchAllowed(generation)) return true;
+          }
           this.#retreatTrail.push({
             ...s.position,
             dimension: v.dimension,
@@ -2872,6 +2912,26 @@ export class CompanionRuntime {
           );
           return;
         }
+      }
+      // With no indoor supply, meal, equipment or pickup left, an empty
+      // decision otherwise starts a fresh outdoor exploration immediately.
+      if (
+        wake.mode === undefined &&
+        !wake.ownerMessage &&
+        !this.#runnablePendingOwnerRequest() &&
+        !snapshot.goal &&
+        !snapshot.plan &&
+        !snapshot.activeOperation &&
+        !observation.window &&
+        this.#room?.mode === "auto" &&
+        this.#indoorSupplies(observation)
+      ) {
+        this.#setWakeTimer(
+          2500,
+          { reason: "reassess local tasks after retreat" },
+          true,
+        );
+        return;
       }
       let repeatedKnowledgeRequest = false;
       let decision: CompanionDecision;
@@ -5468,6 +5528,7 @@ export class CompanionRuntime {
       this.#lavaBurnUntil = 0;
       this.#sealAfter = 0;
       this.#freshDigUntil = 0;
+      this.#pursuit = undefined;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#lastRetreat = undefined;

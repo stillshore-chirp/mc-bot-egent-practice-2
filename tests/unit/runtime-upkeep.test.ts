@@ -1395,6 +1395,90 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
+  it.each(["contact lost", "time elapsed", "owner request"])(
+    "resumes after a sheltered escape on %s",
+    async (reason) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      let live = true;
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({
+          cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+          targets: () => [],
+          sheltered: () => true,
+        }),
+        trackContact: vi.fn(() => () => live),
+      });
+      body.observation = makeObservation({
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(55, 9), name: "witch" },
+        ]),
+      });
+      const agent = new FakeAgent([emptyDecision()]);
+      const room = new ControlRoom(
+        store,
+        {
+          block: () => "air",
+          recipe: () => undefined,
+          context: () => ({
+            dimension: "overworld",
+            position: { x: 0, y: 64, z: 0 },
+            stock: {},
+            day: 1,
+            tick: 1,
+            away: true,
+            health: 20,
+            food: 20,
+            rain: false,
+          }),
+        },
+        {
+          consult: vi.fn<CompanionAgent["consult"]>(),
+          status: () =>
+            ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+        },
+      );
+      const supply = vi.spyOn(room, "provision").mockReturnValue(undefined);
+      body.executeHandler = async (op) => {
+        const before = body.observation;
+        body.observation = makeObservation();
+        return body.result(
+          op,
+          "escape",
+          "successful",
+          body.observation,
+          before,
+        );
+      };
+      const runtime = new CompanionRuntime({
+        ownerUsername: "Builder",
+        store,
+        room,
+        body,
+        agent,
+        say: async () => undefined,
+      });
+      runtimes.push(runtime);
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(body.trackContact).toHaveBeenCalledWith(55, 16);
+      expect(body.executed.map((op) => op.kind)).toEqual(["move_to"]);
+      expect(supply.mock.calls.some((call) => call[3])).toBe(true);
+      expect(agent.inputs).toHaveLength(0);
+      if (reason === "owner request") {
+        await runtime.receiveChat("Builder", "木材を集めて");
+        expect(store.work()?.owner).toBe(true);
+      } else {
+        if (reason === "contact lost") live = false;
+        await vi.advanceTimersByTimeAsync(
+          reason === "contact lost" ? 3000 : 56000,
+        );
+        expect(agent.inputs.length).toBeGreaterThan(0);
+      }
+      await runtime.stop("Builder");
+    },
+  );
+
   it.each([
     { mode: "manual", locks: [], uses: 0 },
     { mode: "pause", locks: [], uses: 0 },
