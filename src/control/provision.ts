@@ -261,6 +261,12 @@ class SupplyChecks extends DecisionChecks {
   }
 }
 
+// Route memory survives the loss of workshop furniture. Never use this
+// position as proof that a particular chest or furnace can still be used.
+function mineAnchor(s: RoomState, c: Context) {
+  const r = s.relay;
+  if (r?.dimension === c.dimension && r.visits > 0 && r.stay) return r;
+}
 const failureRetryMs = 60000;
 const equipPick = (item: string) =>
   ({ kind: "equip", item, destination: "hand" }) as const;
@@ -498,30 +504,38 @@ export class Provisioner {
     // a missing departure at a witnessed mine level or a stocked workshop.
     const mine = s.experience;
     const front = residence(s, w, c);
+    const anchor = front ?? mineAnchor(s, c);
     const home = surfaceBase(s);
     const level = home && Math.max(16, home.y - 54);
     let remainingIron = 0;
     if (
-      front &&
+      anchor &&
       level !== undefined &&
-      c.position.y <= front.work.y + 3 &&
+      c.position.y <= anchor.work.y + 3 &&
       mine.galleries?.some((g) => Math.abs(g.y - level) <= 6)
     ) {
       const below =
-        c.position.y <= front.work.y - 8 && Math.abs(c.position.y - level) <= 6;
+        c.position.y <= anchor.work.y - 8 &&
+        Math.abs(c.position.y - level) <= 6;
       const stock = availableStock(s, c, w);
       // Surface errands clear the active trip. A bed or spawn alone is
-      // insufficient evidence: require a visited, loaded workshop and
-      // usable supplies from the current life before starting a new trip.
+      // insufficient evidence: require a visited staging area, loaded
+      // workbench, local storage and current supplies. Include the same
+      // nearby area in which replan() does not walk back to the workshop.
       const resume =
         !mine.depart &&
         !below &&
-        front.visits > 0 &&
-        !!front.stay &&
+        anchor.visits > 0 &&
+        !!anchor.stay &&
         mine.dimension === c.dimension &&
-        range(c.position, front.work) <= 4 &&
-        w.block(front.crafting_table) === "crafting_table" &&
-        w.block(front.chest) === "chest" &&
+        range(c.position, anchor.work) <= 16 &&
+        w.block(anchor.crafting_table) === "crafting_table" &&
+        (w.block(anchor.chest) === "chest" ||
+          (home &&
+            range(home, anchor.work) <= 16 &&
+            w.block(home) === "chest")) &&
+        !s.locks.includes("move_to") &&
+        !s.locks.includes("dig") &&
         (stock.raw_iron ?? 0) > 0 &&
         !!stock.iron_pickaxe &&
         (stock.torch ?? 0) > 4 &&
@@ -3092,12 +3106,13 @@ export class Provisioner {
     const shortOnFood = needs.some((n) => n.items === food);
     // Continue an active face even when a stack fills. A quantity makes
     // processing possible, never mandatory.
+    const anchor = front ?? mineAnchor(s, c);
     const onLevel =
-      front &&
+      anchor &&
       distantBase &&
       exp?.depart &&
       exp.dimension === c.dimension &&
-      c.position.y <= front.work.y - 8 &&
+      c.position.y <= anchor.work.y - 8 &&
       Math.abs(c.position.y - Math.max(16, distantBase.y - 54)) <= 6 &&
       !v.self.inWater &&
       // A departure reserve is still usable at an existing face.
@@ -3295,8 +3310,13 @@ export class Provisioner {
             items[k] && /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
         ),
       );
+    const resumeFromCamp =
+      remainingIron > 0 &&
+      anchor &&
+      range(c.position, anchor.work) <= 16 &&
+      !shortages(c, v).length;
     const canProbe =
-      (!raw || missingFuel) &&
+      (!raw || !!missingFuel || (resumeFromCamp && !front && !foundFurnace)) &&
       !hungry &&
       !s.replant &&
       !s.locks.includes("dig") &&
@@ -4742,7 +4762,12 @@ export class Provisioner {
       // an actual marked stop. One cut only needs one remaining use.
       if (!ore && canProbe) {
         const { pick, readyPick, probe, branch } = continuation ?? planProbe();
-        if (atWork && front && exp && distantBase && probe) {
+        if (
+          ((atWork && front) || resumeFromCamp) &&
+          exp &&
+          distantBase &&
+          probe
+        ) {
           // A usable refill leg already won above. An unreachable or
           // stale leg must not veto every other confirmed landing.
           for (const p of ironLandings(c, distantBase, exp, now)) {
