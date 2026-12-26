@@ -3977,6 +3977,116 @@ it.each([
   },
 );
 
+it("chooses food and a tended field before a distant blind inspection and resumes checking after recovery", () => {
+  const { store, world, agent, blocks, state } = setup();
+  const chest = { ...origin, x: -28 };
+  const s = state();
+  const anchor = { x: 10, y: 69, z: 0 };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+  };
+  s.landmarks = { home: origin };
+  store.writeRoom(s);
+  blocks.set(key(chest), "chest");
+  let health = 0.7,
+    food = 17;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), health, food }),
+      baseChests: () => [chest],
+      foodCrops: () => [],
+      safeApproach: () => true,
+    },
+    agent,
+  );
+  const next = (threat = false) =>
+    room.provision(
+      threat
+        ? ({
+            ...view,
+            perception: {
+              ...view.perception,
+              nearbyHostiles: {
+                entities: [
+                  {
+                    health: 20,
+                    distance: 9.8,
+                    position: { ...origin, x: -10, dimension: "overworld" },
+                  },
+                ],
+              },
+            },
+          } as unknown as PlayerBodyObservation)
+        : view,
+      () => threat,
+    );
+  expect(next(true)).toMatchObject({ visitField: true });
+  expect(next()).toMatchObject({ visitField: true });
+  health = food = 20;
+  expect(next(true)).not.toHaveProperty("storage");
+  expect(next()).toMatchObject({ storage: { position: chest } });
+});
+
+it.each(["in reach", "known food", "only lead", "alternate"])(
+  "keeps recovery options when an inspection competes with a meal (%s)",
+  (mode) => {
+    const { store, world, agent, blocks, state } = setup();
+    const chest = { ...origin, x: mode === "in reach" ? 2 : 7 };
+    const s = state();
+    const anchor = { x: -10, y: 69, z: 0 };
+    if (mode !== "only lead")
+      s.garden = {
+        dimension: "overworld",
+        anchor,
+        plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+      };
+    s.landmarks = { home: origin };
+    s.losses = [
+      {
+        site: { ...origin, x: 30 },
+        dimension: "overworld",
+        at: Date.now() - 35000,
+        failed: false,
+      },
+    ];
+    if (mode === "known food")
+      s.storageMemory = [
+        {
+          position: chest,
+          dimension: "overworld",
+          at: Date.now(),
+          stock: { bread: 4 },
+          space: {},
+        },
+      ];
+    store.writeRoom(s);
+    blocks.set(key(chest), "chest");
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), health: 7, food: 17 }),
+        baseChests: () => [chest],
+        foodCrops: () => [],
+      },
+      agent,
+    );
+    const next = room.provision(view, () => false);
+    if (mode === "alternate") expect(next).toMatchObject({ visitField: true });
+    else if (mode === "known food")
+      expect(next).toMatchObject({ take: { item: "bread" } });
+    else
+      expect(next).toMatchObject({
+        storage: { position: chest },
+        op: { kind: mode === "in reach" ? "open_window" : "move_to" },
+      });
+  },
+);
+
 it("avoids a timber round trip while recovering near a tended field and resumes after eating", async () => {
   const { store, world, agent, blocks, state } = setup();
   const s = state();

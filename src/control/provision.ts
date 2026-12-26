@@ -856,12 +856,10 @@ export class Provisioner {
     }
     if (v.self.inLava || v.self.onFire || v.self.suffocating)
       checks.add("安全", "被害あり・脱出操作を優先");
-    if (
-      v.perception.nearbyHostiles?.entities.some(
-        (e) => e.distance < 12 && e.health !== 0,
-      )
-    )
-      checks.add("安全", "近くに敵・作業と防御を再評価");
+    const threatened = v.perception.nearbyHostiles?.entities.some(
+      (e) => e.distance < 12 && e.health !== 0,
+    );
+    if (threatened) checks.add("安全", "近くに敵・作業と防御を再評価");
     if (c.health < 14 || c.food < 12 || w.thunderstorm?.())
       checks.add("安全", "体調や天候を考慮しつつ行動を選択");
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
@@ -1260,6 +1258,13 @@ export class Provisioner {
     // Voluntary sleep cannot restore health on an empty stomach. Keep
     // the trip to the field intact through harvest and baking.
     const urgentField = needMeal && s.garden?.dimension === c.dimension;
+    // A blind stock check is not a withdrawal. Opening a box in reach
+    // remains useful, but don't walk back into a recent hazard to inspect it.
+    const exposedInspection = (trip: Trip) =>
+      trip.op?.kind === "move_to" &&
+      threatened &&
+      (risk(trip.op.position) ||
+        w.safeApproach?.(trip.op.position, "supply") === false);
     // Limit detours for voluntary sleep, independently of weather.
     const shelter = miningShelter(
       s,
@@ -1382,7 +1387,13 @@ export class Provisioner {
         threats.some((m) => m.distance <= 12 || range(m.position, p) <= 12);
       stores.refresh(s, w, c, excluded, distantBase);
       const meal = stores.fetch(c, food, 4) ?? stores.inspect(c);
-      if (eligible(meal)) return choose(meal, "復活後の食料補給");
+      // Known food still has priority. Leave distant unknown boxes to the
+      // ordinary scan below when we can get back to a tended field.
+      if (
+        eligible(meal) &&
+        (meal.take || !urgentField || meal.op?.kind !== "move_to")
+      )
+        return choose(meal, "復活後の食料補給");
     }
     const rescue = recovery(s, w, c, v, food, risk);
     if (eligible(rescue)) return choose(rescue);
@@ -2837,6 +2848,8 @@ export class Provisioner {
       const inspect = stores.inspect(c, !mining);
       if (
         eligible(inspect) &&
+        !exposedInspection(inspect) &&
+        !(needMeal && inspect.op?.kind === "move_to") &&
         stores.canStow(c, inspect.storage.position, mining)
       )
         return choose(inspect, "収納の空きを確認");
@@ -3753,8 +3766,10 @@ export class Provisioner {
       }
     }
     let continuation: ReturnType<typeof planProbe> | undefined;
+    let afterMealSearch: Trip | undefined;
     if (
       eligible(scan) &&
+      !exposedInspection(scan) &&
       !(
         fieldTrip &&
         foundFurnace &&
@@ -3784,9 +3799,12 @@ export class Provisioner {
         !distantDeliveryScan &&
         !continuation?.branch &&
         !(continuation?.pick && (this.prospect.onDescent || shelter))
-      )
-        return choose(scan, "不足品の在庫確認");
-      checks.add("収納", "坑道作業を継続・遠い収納の点検は帰宅後");
+      ) {
+        if (!needMeal || scan.op?.kind !== "move_to")
+          return choose(scan, "不足品の在庫確認");
+        afterMealSearch = scan;
+        checks.add("収納", "食料の確保と帰路を調べてから収納を点検");
+      } else checks.add("収納", "坑道作業を継続・遠い収納の点検は帰宅後");
     }
     if (expanding) {
       const fetch = seedDemand
@@ -4623,6 +4641,7 @@ export class Provisioner {
       const back = retreat();
       if (back) return { ...back, retreat: true };
     }
+    if (afterMealSearch) return choose(afterMealSearch, "不足品の在庫確認");
     // Only after the ordinary tasks have yielded. A stock of one can
     // unblock placement without covering the other layers of a column.
     if (

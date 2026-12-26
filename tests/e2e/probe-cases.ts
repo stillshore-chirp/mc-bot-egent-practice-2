@@ -25,6 +25,7 @@ export const cases = [
   "climb",
   "bench",
   "last-slot",
+  "recover",
   "packed",
   "salvage",
   "burial",
