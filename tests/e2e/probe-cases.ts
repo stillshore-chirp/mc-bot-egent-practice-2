@@ -51,3 +51,22 @@ export async function runProbe(
   }
   return { selected, observed: { [probe.id]: true as const } };
 }
+
+// Emit only fixed labels that survive the smoke runner's stage filter.
+const diamondChecks = [
+  "route",
+  "collected",
+  "sword",
+  "job",
+  "answers",
+  "server",
+] as const;
+export function diamondMismatch(
+  junction: boolean,
+  checks: Record<(typeof diamondChecks)[number], boolean>,
+) {
+  const failed = diamondChecks.find(
+    (k) => (junction || k !== "route") && !checks[k],
+  );
+  return failed && (junction ? "junction-" : "diamond-") + failed;
+}

@@ -1,4 +1,4 @@
-import { runProbe } from "./probe-cases.js";
+import { diamondMismatch, runProbe } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import {
   digContact,
@@ -3282,17 +3282,20 @@ async function diamondSupplyTrial(
         " hotbar.* diamond_sword run scoreboard players set #diamond fixture 1",
     );
     const state = roomSchema.parse(store.readRoom());
-    if (
-      (junction && !visited.join("/").includes("3,-29/4,-29/3,-29/3,-28")) ||
-      !collected ||
-      stock().diamond_sword !== 1 ||
-      stock().diamond ||
-      state.jobs.length !== 1 ||
-      state.jobs[0]?.status !== "done" ||
-      state.messages.some((m) => m.topic === "question" && !m.resolved) ||
-      (await readScore(r, "#diamond", "fixture")) !== 1
-    )
+    const mismatch = diamondMismatch(junction, {
+      route: visited.join("/").includes("3,-29/4,-29/3,-29/3,-28"),
+      collected,
+      sword: stock().diamond_sword === 1 && !stock().diamond,
+      job: state.jobs.length === 1 && state.jobs[0]?.status === "done",
+      answers: !state.messages.some(
+        (m) => m.topic === "question" && !m.resolved,
+      ),
+      server: (await readScore(r, "#diamond", "fixture")) === 1,
+    });
+    if (mismatch) {
+      checkpoint(mismatch);
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
   } finally {
     store.close();
     await r.command("clear " + bot);
