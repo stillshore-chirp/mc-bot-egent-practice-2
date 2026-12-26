@@ -183,6 +183,7 @@ export class DiamondSearch {
               /^(blast_)?furnace$/u.test(w.block(p) ?? "") &&
               !blocked(p) &&
               canLoadIron(s, c, p) &&
+              eligible(heat(c, p)) &&
               (!s.smelting || Math.abs(p.y - c.position.y) <= 4),
           );
         if (!furnace) {

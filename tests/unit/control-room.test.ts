@@ -8894,3 +8894,72 @@ it("keeps a hungry miner on the food route after a retreat leg and restores the 
   food = 20;
   expect(plan()?.miningJob).toBeDefined();
 });
+
+it("does not travel back to a furnace that failed to open and selects the next available furnace", async () => {
+  const { world, stock, blocks, room } = await swordOrder();
+  const first = { x: 2, y: 70, z: 1 },
+    other = { x: 2, y: 70, z: -1 };
+  const c = world.context();
+  let position = origin;
+  for (const p of [first, other]) blocks.set(key(p), "furnace");
+  Object.assign(stock, { raw_iron: 3, birch_planks: 3, stone_pickaxe: 1 });
+  Object.assign(world, {
+    visibleFloor: () => true,
+    ironSites: () => [first, other],
+    context: () => ({ ...c, position, stock }),
+  });
+  room.sample();
+  const next = () => room.provision(view, () => false);
+  const attempt = next();
+  expect(attempt).toMatchObject({
+    furnace: first,
+    op: { kind: "open_window" },
+  });
+  if (!attempt) throw Error();
+  await room.supply(
+    attempt,
+    async () => null,
+    () => true,
+  );
+  position = { x: 9, y: 70, z: 0 };
+  const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+  onTestFinished(() => {
+    time.mockRestore();
+  });
+  expect(next()).toMatchObject({ furnace: other, op: { kind: "move_to" } });
+  position = origin;
+  expect(next()).toMatchObject({ furnace: other, op: { kind: "open_window" } });
+});
+
+it("uses a torch beside a blocked furnace as standing space without breaking it", async () => {
+  const { world, stock, blocks, room } = await swordOrder();
+  const furnace = { x: 2, y: 70, z: 1 },
+    stand = { ...furnace, x: 3 };
+  blocks.set(key(furnace), "furnace");
+  blocks.set(key(stand), "torch");
+  blocks.set(key({ ...stand, y: 69 }), "stone");
+  Object.assign(stock, { raw_iron: 3, birch_planks: 3, stone_pickaxe: 1 });
+  Object.assign(world, {
+    visibleFloor: () => true,
+    ironSites: () => [furnace],
+  });
+  room.sample();
+  const step = room.provision(view, () => false);
+  if (!step) throw Error();
+  const ops: PlayerOperation[] = [];
+  await room.supply(
+    step,
+    async (op) => {
+      ops.push(op);
+      return op.kind === "move_to" ? view : null;
+    },
+    () => true,
+  );
+  expect(ops.map((v) => v.kind)).toEqual([
+    "open_window",
+    "move_to",
+    "open_window",
+  ]);
+  expect(ops[1]).toMatchObject({ position: { x: 3.5, y: 70, z: 1.5 } });
+  expect(blocks.get(key(stand))).toBe("torch");
+});

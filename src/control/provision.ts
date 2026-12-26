@@ -1130,6 +1130,24 @@ export class Provisioner {
     const front = residence(s, w, c);
     const eligible = (a: Action | undefined): a is Action => {
       if (!feasible(a) || !a.op) return false;
+      // A walk is useful only if we can still interact at its destination.
+      // Keep a failed open on cooldown even after leaving the workshop.
+      if (a.op.kind === "move_to") {
+        const position =
+          "furnace" in a
+            ? a.furnace
+            : "storage" in a
+              ? a.storage.position
+              : undefined;
+        if (
+          position &&
+          !feasible({
+            phase: a.phase,
+            op: { kind: "open_window", target: { kind: "block", position } },
+          })
+        )
+          return false;
+      }
       const retryAt = workRetry(s, w, c, a.op, now);
       if (retryAt)
         return checks.reject(
