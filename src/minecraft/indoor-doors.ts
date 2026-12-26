@@ -2,7 +2,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Bot } from "mineflayer";
 import type { Block } from "prismarine-block";
 import type { Vec3 } from "vec3";
-import pathfinder from "mineflayer-pathfinder";
+import pathfinder, {
+  type Move,
+  type PartiallyComputedPath,
+} from "mineflayer-pathfinder";
 import { isHandOperableDoor, isWoodenDoor } from "./navigation-movements.js";
 import {
   entityEyeHeight,
@@ -254,6 +257,59 @@ function blockedExit(
   if (halves?.every((b) => permit(b.position))) return halves;
 }
 
+// Pathfinder only invalidates blocks near its *current* path. Once a
+// blockage sends it out through another exit, reopening the original
+// passage can otherwise go unnoticed until the far door. Give the same
+// goal one fresh search, never steer back to an assumed safe waypoint.
+function watchReopenedPath(
+  bot: Bot,
+  goal: Parameters<Bot["pathfinder"]["goto"]>[0],
+  current: () => boolean,
+) {
+  let remaining: readonly Move[] = [];
+  let obstruction: Block | undefined;
+  const plan = (result: PartiallyComputedPath) => {
+    // The follower consumes this array as it passes each node.
+    remaining = result.path;
+  };
+  const changed = (before: Block | null, after: Block | null) => {
+    if (!before || !after || bot.pathfinder.goal !== goal) return;
+    if (obstruction) {
+      if (
+        !after.position.equals(obstruction.position) ||
+        after.stateId !== obstruction.stateId
+      )
+        return;
+      release();
+      if (
+        current() &&
+        !bot.pathfinder.isMining() &&
+        !bot.pathfinder.isBuilding()
+      )
+        bot.pathfinder.setGoal(goal);
+      return;
+    }
+    if (before.boundingBox !== "empty" || after.boundingBox !== "block") return;
+    const p = after.position;
+    if (
+      remaining.some(
+        (node) =>
+          Math.floor(node.x) === p.x &&
+          Math.floor(node.z) === p.z &&
+          (Math.floor(node.y) === p.y || Math.floor(node.y) === p.y - 1),
+      )
+    )
+      obstruction = before;
+  };
+  const release = () => {
+    bot.removeListener("path_update", plan);
+    bot.removeListener("blockUpdate", changed);
+  };
+  bot.on("path_update", plan);
+  bot.on("blockUpdate", changed);
+  return release;
+}
+
 export class IndoorDoors {
   private nextScan = 0;
   private nextWalk = 0;
@@ -490,6 +546,7 @@ export class IndoorDoors {
         transit.pause = true;
         bot.pathfinder.setGoal(null);
       };
+      const stopWatching = watchReopenedPath(bot, goal, stillCurrent);
       bot.on("move", track);
       try {
         await bot.pathfinder.goto(goal);
@@ -501,6 +558,7 @@ export class IndoorDoors {
         )
           throw error;
       } finally {
+        stopWatching();
         bot.removeListener("move", track);
       }
       if (!transit.pause || !crossed) return;

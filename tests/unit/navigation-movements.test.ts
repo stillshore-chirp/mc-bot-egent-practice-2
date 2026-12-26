@@ -677,6 +677,78 @@ describe("indoor door upkeep", () => {
     return { bot, raw, entities, pair, put, roof, next };
   }
   it.each([
+    "feet",
+    "head",
+    "beside",
+    "behind",
+    "still-blocked",
+    "changed",
+    "cancelled",
+    "busy",
+    "superseded",
+  ])(
+    "reconsiders an abandoned passage once when it reopens: %s",
+    async (scenario) => {
+      const { bot, raw } = room();
+      const events = new EventEmitter();
+      Object.assign(bot, {
+        on: events.on.bind(events),
+        removeListener: events.removeListener.bind(events),
+      });
+      const goal = new pathfinder.goals.GoalBlock(0, 64, -8);
+      const stop = new AbortController();
+      const at = p.offset(
+        scenario === "beside" ? 1 : 0,
+        scenario === "head" ? 1 : 0,
+        0,
+      );
+      const block = (name: string) => {
+        const b = blockFactory.fromProperties(name, {}, 0);
+        b.position = at;
+        return b;
+      };
+      const requests: unknown[] = [];
+      Object.assign(raw.pathfinder, {
+        goal,
+        isMining: () => false,
+        isBuilding: () => scenario === "busy",
+        setGoal: (value: unknown) => requests.push(value),
+        goto: async () => {
+          const path = [p.offset(0.5, 0, 0.5)];
+          events.emit("path_update", { path });
+          if (scenario === "behind") path.shift();
+          events.emit("blockUpdate", block("air"), block("stone"));
+          events.emit("path_update", { path: [p.offset(0, 0, 5)] });
+          if (scenario === "cancelled") stop.abort();
+          if (scenario === "superseded")
+            Object.assign(raw.pathfinder, { goal: null });
+          if (scenario === "still-blocked") return;
+          events.emit(
+            "blockUpdate",
+            block("stone"),
+            block(scenario === "changed" ? "lava" : "air"),
+          );
+          if (scenario === "changed") return;
+          events.emit("blockUpdate", block("air"), block("stone"));
+          events.emit("blockUpdate", block("stone"), block("air"));
+        },
+      });
+      await new IndoorDoors().travel(
+        bot,
+        goal,
+        stop.signal,
+        allow,
+        async () => {
+          throw Error("unexpected use");
+        },
+      );
+      expect(requests).toEqual(
+        ["feet", "head"].includes(scenario) ? [goal] : [],
+      );
+      expect(events.eventNames()).toEqual([]);
+    },
+  );
+  it.each([
     "across",
     "away",
     "protected",
