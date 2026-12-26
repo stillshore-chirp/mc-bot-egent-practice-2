@@ -5,6 +5,12 @@ import {
   hasMeal,
   type AnimalContext,
 } from "../decision/animal-conservation.js";
+import {
+  materialGap,
+  materialStatus,
+  openMaterial,
+  revisitPacking,
+} from "./materials.js";
 import { questionHealth } from "./question-health.js";
 import { patrolWaypoint } from "./prospect.js";
 import { contestedLoss, nearLoss, observeLossThreat } from "./recovery.js";
@@ -66,6 +72,7 @@ import {
 } from "./model.js";
 import {
   estimate,
+  materialQuestion,
   offLimits,
   move,
   allowed,
@@ -1130,6 +1137,23 @@ export class ControlRoom {
         changed = true;
         return finish(result + "。入手したら元の装備を再確認します。");
       }
+      const gap =
+        subject?.intent.kind === "supply" &&
+        unfinished(subject) &&
+        !root?.approval
+          ? materialGap(subject, this.world, c)
+          : undefined;
+      if (
+        subject &&
+        gap &&
+        ((isGo(m.text) && !pending.length) ||
+          (/^(?:材料|原料|素材|不足|必要|何個|いくつ|どうやって|なぜ|どうして)/u.test(
+            m.text.trim(),
+          ) &&
+            /[?？]|確認|教え|必要|不足/u.test(m.text)))
+      ) {
+        return finish(materialStatus(subject, gap));
+      }
       const direct = localTask(m.text);
       if (direct) {
         if (direct.kind === "explore")
@@ -1163,6 +1187,13 @@ export class ControlRoom {
         last.proposalDimension === c.dimension &&
         (last.draft || last.draft === false)
       ) {
+        if (
+          subject &&
+          gap &&
+          last.proposal.kind === "supply" &&
+          last.proposal.item === gap.packing
+        )
+          return finish(materialStatus(subject, gap));
         const result = this.planUpdate(m, last.proposal);
         last.resolved = true;
         changed = true;
@@ -1271,6 +1302,26 @@ export class ControlRoom {
               ? "。この装備を調達する場合は、この質問に「調達して」と返信してください。"
               : "。別の建築は登録していません。"),
         );
+      // A follow-up can refer to an older question on the same job.
+      // Validate the proposed dependency again against current inventory.
+      if (
+        subject?.intent.kind === "supply" &&
+        gap &&
+        result.proposal?.kind === "supply" &&
+        ((result.proposal.item === gap.packing &&
+          (result.decision?.action === "insert" ||
+            !/(?:ブロック|_block)/u.test(m.text))) ||
+          (result.decision?.action === "insert" &&
+            result.decision.other === subject.id &&
+            result.proposal.item === subject.intent.item))
+      ) {
+        const live = materialGap(subject, this.world, this.world.context());
+        return finish(
+          live
+            ? materialStatus(subject, live)
+            : "手持ちが変わりました。元の作業を再確認します。",
+        );
+      }
       const design =
         result.design && result.decision?.action !== "answer"
           ? this.register(expand(result.design), c.dimension)
@@ -1765,6 +1816,43 @@ export class ControlRoom {
           .map(([k, n]) => k + (n > 0 ? " +" : " ") + String(n))
           .join(" / "),
       );
+    if (
+      (s.mode === "auto" || s.mode === "queue") &&
+      c.health > 0 &&
+      !this.store.snapshot().stopped &&
+      !this.running &&
+      !this.supplying
+    ) {
+      for (const j of s.jobs) {
+        if (
+          j.intent.kind !== "supply" ||
+          j.status !== "waiting" ||
+          j.dimension !== c.dimension
+        )
+          continue;
+        if (revisitPacking(s, j, this.world, c))
+          events.push("材料工程を再評価");
+        const q = openMaterial(s, j);
+        if (!q || !due({ ...j, status: "queued" }, s, c, this.lastSample))
+          continue;
+        const product = j.intent.item;
+        if ((c.stock[product] ?? 0) < j.intent.count) {
+          // Missing stations, tools and individual material shortfalls are
+          // distinct. Do not wake a question on the same unchanged stock.
+          const recipe = this.world.recipe(product, c.stock);
+          if (
+            recipe?.missing !== 0 ||
+            s.locks.includes("craft") ||
+            !Object.keys(recipe.input).some(
+              (k) => j.phase === materialQuestion(k),
+            )
+          )
+            continue;
+        }
+        this.resolveWait(j, q, "retry");
+        events.push("材料を確認 ・ #" + String(j.id) + " を再評価");
+      }
+    }
     s.stock = c.stock;
     s.health = c.health;
     if (events.length) {

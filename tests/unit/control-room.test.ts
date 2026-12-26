@@ -8164,3 +8164,134 @@ it("breaks a longer recipe cycle but still allows an explicit compression job", 
     missionStep(state(), job, view, world, world.context()).op,
   ).toMatchObject({ kind: "craft", item: "c" });
 });
+
+async function swordOrder() {
+  const env = setup(),
+    registry = minecraftData("26.1");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const stock: Record<string, number> = { stick: 1 };
+  const c = env.world.context();
+  Object.assign(env.world, {
+    recipe: survey.recipe.bind(survey),
+    context: () => ({ ...c, stock }),
+  });
+  env.blocks.set(key(target), "crafting_table");
+  env.agent.status.mockReturnValue({ requests: 0 } as ReturnType<
+    CompanionAgent["status"]
+  >);
+  await env.add({ kind: "supply", item: "diamond_sword", count: 1 });
+  await env.run();
+  const question = env.state().messages[0];
+  if (!question?.job) throw Error();
+  return { ...env, stock, question };
+}
+
+it("answers material questions against the recipe without creating a packing job, wakes after delivery", async () => {
+  const { question, state, agent, send, stock, room } = await swordOrder();
+  expect(question.text).toContain(materialQuestion("diamond"));
+  agent.consult.mockResolvedValue({
+    ...answer,
+    question: false,
+    proposal: { kind: "supply", item: "diamond_block", count: 1 },
+    decision: { ...direction, action: "insert", other: question.job },
+  });
+  for (const text of [
+    "原料の必要数を確認したい",
+    "続けて",
+    "調達の手順を見直して",
+  ]) {
+    await send(postRequest(text, question.id));
+    await vi.waitFor(() => expect(state().messages[0]?.from).toBe("bot"));
+    expect(state().messages[0]?.text).toContain("ダイヤモンドがあと2個");
+    expect(state().jobs).toHaveLength(1);
+  }
+  stock.diamond = 1;
+  room.sample();
+  expect(room.ready()).toBeUndefined();
+  stock.diamond = 2;
+  const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2000);
+  try {
+    room.sample();
+  } finally {
+    time.mockRestore();
+  }
+  expect(room.ready()?.id).toBe(question.job);
+  expect(state().messages.find((x) => x.id === question.id)?.resolved).toBe(
+    true,
+  );
+});
+
+it.each([true, false])(
+  "only releases a proven circular chat dependency when the product can proceed (chat=%s)",
+  async (chat) => {
+    const { store, state, world, agent, stock, question, send, add, run } =
+      await swordOrder();
+    await send({ op: "message", id: question.id, action: "retry" });
+    await add({ kind: "supply", item: "diamond_block", count: 1 });
+    const child = state().jobs[0];
+    if (!child) throw Error();
+    await send({
+      op: "arrange",
+      action: "insert",
+      id: child.id,
+      other: question.job,
+    });
+    await run();
+    const s = state();
+    const old = s.messages.find((x) => x.id === question.id);
+    if (!old) throw Error();
+    old.text = "test ・ " + materialQuestion("diamond_block");
+    if (chat)
+      s.changes.unshift({
+        at: Date.now(),
+        text:
+          "#" +
+          String(child.id) +
+          " 会話・#" +
+          String(question.job) +
+          "へ工程を挿入 ",
+      });
+    store.writeRoom(s);
+    const reboot = new ControlRoom(store, world, agent);
+    reboot.sample();
+    expect(reboot.ready()).toBeUndefined();
+    if (chat)
+      expect(state().jobs.find((j) => j.id === question.job)?.phase).toContain(
+        "ダイヤモンドがあと2個",
+      );
+    stock.diamond = 2;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2000);
+    try {
+      reboot.sample();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(reboot.ready()?.id).toBe(chat ? question.job : undefined);
+    expect(state().jobs.find((j) => j.id === child.id)).toMatchObject({
+      status: "waiting",
+      intent: child.intent,
+    });
+    expect(state().messages.find((m) => m.job === child.id)?.resolved).toBe(
+      false,
+    );
+  },
+);
+
+it("does not turn a delivered item into approval or bypass pause", async () => {
+  const { state, store, world, agent, stock, question } = await swordOrder();
+  for (const approval of [null, "review"]) {
+    const s = state();
+    const q = s.messages.find((m) => m.id === question.id);
+    if (!q) throw Error();
+    q.approval = approval;
+    s.mode = approval ? "auto" : "pause";
+    store.writeRoom(s);
+    stock.diamond_sword = 1;
+    const room = new ControlRoom(store, world, agent);
+    room.sample();
+    expect(room.ready()).toBeUndefined();
+    expect(state().messages.find((m) => m.id === question.id)?.resolved).toBe(
+      false,
+    );
+  }
+});
