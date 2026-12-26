@@ -22,6 +22,7 @@ export const cases = [
   "gear",
   "stow",
   "stacks",
+  "upslope",
   "climb",
   "bench",
   "last-slot",

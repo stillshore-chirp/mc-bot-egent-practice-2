@@ -828,10 +828,12 @@ it("can regain higher ground without walking straight to a rejected repair site"
   expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
   safe = false;
   expect(observe()?.op?.kind).toBe("move_to");
+  expect(roomSchema.parse(store.readRoom()).repairs).toEqual(state.repairs);
   safe = true;
   state.locks = ["move_to"];
   store.writeRoom(state);
   expect(observe()?.op?.kind).not.toBe("move_to");
+  expect(roomSchema.parse(store.readRoom()).repairs).toEqual(state.repairs);
 });
 
 it.each(["torch", "iron_boots", "none", "ongoing", "blast"])(
