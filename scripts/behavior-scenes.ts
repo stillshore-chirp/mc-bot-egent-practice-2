@@ -74,11 +74,11 @@ export function verifyLocal(
   return doc;
 }
 
-export function componentHashes() {
+export function componentHashes(root = ".") {
   return {
-    core: fingerprint("core"),
+    core: fingerprint("core", root),
     byScene: Object.fromEntries(
-      sceneNames.map((name) => [name, fingerprint(name)]),
+      sceneNames.map((name) => [name, fingerprint(name, root)]),
     ),
   };
 }

@@ -1,11 +1,19 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { z } from "zod";
 
 export const reportPath = "tests/e2e/behavior-result.json";
 import { intact, metadata, project } from "./behavior-inputs.js";
-export function fingerprint(scope = "full") {
-  const hash = createHash("sha256");
+function sourceFiles(root: string, runtime = false) {
   const files = [
     "package-lock.json",
     "package.json",
@@ -23,21 +31,50 @@ export function fingerprint(scope = "full") {
     "scripts/patch-mineflayer-respawn-position-delay.ts",
   ];
   for (const dir of ["src", "tests/e2e", "config"]) {
-    for (const file of readdirSync(dir, {
+    for (const file of readdirSync(join(root, dir), {
       recursive: true,
       encoding: "utf8",
     })) {
       const name = dir + "/" + file.replaceAll("\\", "/");
       if (
-        !name.startsWith("src/dashboard/") &&
+        (runtime || !name.startsWith("src/dashboard/")) &&
         /\.(?:[cm]?[jt]s|json|yaml|yml|toml)$/u.test(name) &&
         !/^tests\/e2e\/behavior-[a-z]+\.json$/u.test(name)
       )
         files.push(name);
     }
   }
-  for (const file of files.sort()) {
-    const data = Buffer.from(project(file, readFileSync(file, "utf8"), scope));
+  return files.sort();
+}
+
+export function freezeInputs(parent = "data/evaluation") {
+  mkdirSync(parent, { recursive: true });
+  const root = mkdtempSync(join(parent, "paper-input-"));
+  const dispose = () => rmSync(root, { recursive: true, force: true });
+  try {
+    const initial = fingerprint();
+    for (const file of sourceFiles(".", true)) {
+      if (realpathSync(file) !== resolve(file))
+        throw Error("Non-regular trial input");
+      const dest = join(root, file);
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(file, dest);
+    }
+    if (initial !== fingerprint("full", root))
+      throw Error("Inputs changed during snapshot");
+    return { root, initial, dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+export function fingerprint(scope = "full", root = ".") {
+  const hash = createHash("sha256");
+  for (const file of sourceFiles(root)) {
+    const data = Buffer.from(
+      project(file, readFileSync(join(root, file), "utf8"), scope),
+    );
     hash.update(JSON.stringify([file, data.length])).update(data);
   }
   return hash.digest("hex");
