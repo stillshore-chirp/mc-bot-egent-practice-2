@@ -21,6 +21,7 @@ export const cases = [
   "doorway",
   "expand-line",
   "single-line",
+  "river",
   "parallel",
   "serial",
   "capacity",

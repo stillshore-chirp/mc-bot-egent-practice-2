@@ -503,6 +503,7 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly boatCourse?: BodyBlockCoordinates;
   readonly terrain?: Access;
   readonly homeSurface?: number;
   /** Local equip constraint, including after closing a container. */
@@ -1191,6 +1192,103 @@ function waitForAction<T>(action: Promise<T>, signal: AbortSignal): Promise<T> {
         ),
     );
   });
+}
+
+// Mineflayer suspends pedestrian physics while mounted. The controlling
+// passenger supplies the boat's water motion; player input alone does not
+// integrate a boat on a Java server. Stop at the first non-water footprint.
+async function paddle(
+  bot: Bot,
+  boat: Entity,
+  ticks: number,
+  signal: AbortSignal,
+  course?: BodyBlockCoordinates,
+) {
+  const client = bot._client as unknown as PacketClient;
+  const heading = course ? Math.atan2(-course.x, -course.z) : boat.yaw;
+  let yaw = boat.yaw;
+  const dx = -Math.sin(heading),
+    dz = -Math.cos(heading);
+  let speed = 0;
+  const wet = (p: Vec3) => {
+    for (const x of [-0.688, 0.688])
+      for (const z of [-0.688, 0.688]) {
+        const water = p.offset(x, 0, z).floored();
+        if (
+          bot.blockAt(water)?.name !== "water" ||
+          bot.blockAt(water.offset(0, 1, 0))?.boundingBox !== "empty" ||
+          bot.blockAt(water.offset(0, 2, 0))?.boundingBox !== "empty"
+        )
+          return false;
+      }
+    return true;
+  };
+  const corrected = () => {
+    state.stop = true;
+  };
+  const state = { stop: false };
+  client.on("vehicle_move", corrected);
+  try {
+    for (let i = 0; i < ticks; i++) {
+      throwIfAborted(signal);
+      if (
+        state.stop ||
+        bot.entity.vehicle !== boat ||
+        boat.passengers[0] !== bot.entity ||
+        !boat.isValid
+      )
+        break;
+      const turn = Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw));
+      const turning = Math.abs(turn) > 0.001;
+      yaw += Math.max(-0.15, Math.min(0.15, turn));
+      speed = turning ? 0 : 0.9 * speed + 0.04;
+      let next = boat.position.offset(dx * speed, 0, dz * speed);
+      // Complete the fractional final stroke close enough to step ashore.
+      if (!wet(next)) {
+        if (!wet(boat.position)) break;
+        let low = 0,
+          high = speed;
+        for (let n = 0; n < 7; n++) {
+          const half = (low + high) / 2;
+          if (wet(boat.position.offset(dx * half, 0, dz * half))) low = half;
+          else high = half;
+        }
+        if (low < 0.005) break;
+        next = boat.position.offset(dx * low, 0, dz * low);
+      }
+      bot.moveVehicle(turning ? Math.sign(turn) : 0, turning ? 0 : 1);
+      client.write("steer_boat", {
+        leftPaddle: !turning || turn < 0,
+        rightPaddle: !turning || turn > 0,
+      });
+      // The server uses the rider's heading, not the hull, to choose
+      // a dismount point. Keep the driver facing the new bank on return.
+      if (course && (turning || i === 0 || i % 10 === 0)) {
+        await bot.look(yaw, 0, true);
+        client.write("look", {
+          yaw: ((Math.PI - yaw) * 180) / Math.PI,
+          pitch: 0,
+          onGround: false,
+          flags: { onGround: false, hasHorizontalCollision: false },
+        });
+      }
+      client.write("vehicle_move", {
+        x: next.x,
+        y: next.y,
+        z: next.z,
+        yaw: ((Math.PI - yaw) * 180) / Math.PI,
+        pitch: 0,
+        onGround: false,
+      });
+      boat.yaw = yaw;
+      boat.position.set(next.x, next.y, next.z);
+      await waitTicks(1, signal);
+    }
+  } finally {
+    client.removeListener("vehicle_move", corrected);
+    client.write("steer_boat", { leftPaddle: false, rightPaddle: false });
+    bot.moveVehicle(0, 0);
+  }
 }
 
 function waitTicks(ticks: number, signal: AbortSignal): Promise<void> {
@@ -4349,15 +4447,63 @@ export class MineflayerPlayerBody implements PlayerBody {
           operation.entityId,
           interactRange,
         );
+        if (entity.name?.endsWith("_boat")) {
+          if (entity.passengers.length) throw Error("Boat occupied");
+          await waitForAction(
+            bot.activateEntityAt(entity, entity.position.offset(0, 0.25, 0)),
+            signal,
+          );
+          await waitTicks(5, signal);
+          if (bot.entity.vehicle === entity) return;
+        }
         bot.mount(entity);
         await waitTicks(4, signal);
         return;
       }
       case "dismount":
+        if ((bot.entity.vehicle as Entity | null)?.name?.endsWith("_boat")) {
+          const client = bot._client as unknown as PacketClient;
+          const boat = bot.entity.vehicle;
+          const leave = (packet: unknown) => {
+            const data = packet as { entityId: number; passengers: number[] };
+            if (
+              data.entityId !== boat.id ||
+              data.passengers.includes(bot.entity.id) ||
+              bot.entity.vehicle !== boat
+            )
+              return;
+            Reflect.deleteProperty(bot.entity, "vehicle");
+            Reflect.set(bot, "vehicle", null);
+            boat.passengers = boat.passengers.filter((e) => e !== bot.entity);
+            bot.emit("dismount", boat);
+          };
+          client.on("set_passengers", leave);
+          try {
+            client.write("player_input", { inputs: { shift: true } });
+            await waitTicks(5, signal);
+          } finally {
+            client.write("player_input", { inputs: {} });
+            client.removeListener("set_passengers", leave);
+          }
+          return;
+        }
         bot.dismount();
         await waitTicks(2, signal);
         return;
       case "move_vehicle":
+        if (
+          (bot.entity.vehicle as Entity | null)?.name?.endsWith("_boat") &&
+          operation.left === 0 &&
+          operation.forward === 1
+        ) {
+          return paddle(
+            bot,
+            bot.entity.vehicle,
+            operation.ticks,
+            signal,
+            active.checks?.boatCourse,
+          );
+        }
         for (let tick = 0; tick < operation.ticks; tick += 1) {
           if (signal.aborted) throw abortError(signal);
           bot.moveVehicle(operation.left, operation.forward);

@@ -238,6 +238,7 @@ const batch = z.strictObject({
     .optional(),
 });
 export const roomSchema = z.strictObject({
+  launchedBoats: z.array(z.uuid()).max(8).optional(),
   relay: z
     .strictObject({
       dimension: z.string(),
