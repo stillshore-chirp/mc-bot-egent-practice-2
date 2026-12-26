@@ -352,7 +352,7 @@ export class Stores {
     };
     const spareFrame = !frame && !sign && supply(isFrame);
     const spareSign = !sign && supply(isSign);
-    if (!frame && !sign && !spareFrame && !spareSign) return;
+
     for (const m of nearby) {
       const rep = representative(m.stock);
       if (!rep) continue;
@@ -395,7 +395,9 @@ export class Stores {
             group !== "light" &&
             canSpare(m.stock, n, group),
         );
-      const item = frame && carried ? frame : sign;
+      const holder = site.emptyFrame?.item ?? frame;
+      const item =
+        holder && carried ? holder : site.emptyFrame ? undefined : sign;
       const chestSample = carried ?? names[0];
       if (item && chestSample)
         return {
@@ -407,10 +409,12 @@ export class Stores {
             position: site.position,
             face: site.face,
             chestSample,
+            ...(site.emptyFrame ? { emptyFrameId: site.emptyFrame.id } : {}),
           },
         };
-      const source =
-        spareFrame && (carried || sample)
+      const source = site.emptyFrame
+        ? undefined
+        : spareFrame && (carried || sample)
           ? spareFrame
           : !frame || !sample
             ? spareSign
@@ -427,7 +431,7 @@ export class Stores {
           phase: "近くの収納から目印を1個取り出す",
         };
       }
-      if (!frame || !sample || Date.now() < this.sampleAfter) continue;
+      if (!holder || !sample || Date.now() < this.sampleAfter) continue;
       if (commit) this.sampleAfter = Date.now() + 60000;
       return {
         ...this.trip(c, { position: site.support }, { item: sample, count: 1 }),
