@@ -6229,7 +6229,22 @@ export class Provisioner {
       op.kind === "move_to" &&
       a.expectedBlock &&
       oreTier(a.expectedBlock) > 0
-    )
+    ) {
+      // The first failed walk was from a different approach. Retry only
+      // that destination after a real gain, and only on a fresh sighting.
+      const miss = this.missedVein;
+      if (a.veinTarget && miss?.dimension === before.dimension) {
+        const after = w.context();
+        if (
+          after.dimension === miss.dimension &&
+          range(a.veinTarget, miss.target) <= 3 &&
+          range(after.position, miss.target) <
+            range(before.position, miss.target) - 2
+        ) {
+          this.failures.delete(JSON.stringify(move(miss.target, a.phase).op));
+          delete this.missedVein;
+        }
+      }
       this.oreArrival = {
         target: a.veinTarget
           ? {
@@ -6242,6 +6257,7 @@ export class Provisioner {
         until: Date.now() + 15000,
         dimension: before.dimension,
       };
+    }
     if (this.oreArrival && (op.kind === "look" || op.kind === "dig"))
       delete this.oreArrival.recheck;
     if (

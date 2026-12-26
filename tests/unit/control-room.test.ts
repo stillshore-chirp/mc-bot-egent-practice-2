@@ -6498,9 +6498,10 @@ it.each([33, 34, 35, 36])(
   },
 );
 
-it.each([true, false])(
-  "changes route after a failed ore climb without cycling adjacent targets (stairs %s)",
-  async (stairs) => {
+it.each(["progress", "obscured", "stationary", "no path"])(
+  "changes route after a failed ore climb without cycling adjacent targets (%s)",
+  async (scenario) => {
+    const stairs = scenario !== "no path";
     const { store, world, agent, blocks } = setup();
     const p = { ...origin, x: 42, y: 81 },
       q = { ...p, z: 1 };
@@ -6509,12 +6510,13 @@ it.each([true, false])(
       for (let x = 0; x <= 12; x++)
         blocks.set(key({ x, y: 69 + Math.floor(x / 3), z: 0 }), "stone");
     const stock = { stone_pickaxe: 1, bread: 4, torch: 16, iron_sword: 1 };
+    let position = origin;
     const room = new ControlRoom(
       store,
-      { ...world, context: () => ({ ...world.context(), stock }) },
+      { ...world, context: () => ({ ...world.context(), stock, position }) },
       agent,
     );
-    const plan = () =>
+    const plan = (visible = [p, q]) =>
       room.provision(
         {
           ...view,
@@ -6525,7 +6527,7 @@ it.each([true, false])(
           },
           perception: {
             ...view.perception,
-            blocks: [p, q].map((position) => ({
+            blocks: visible.map((position) => ({
               name: "iron_ore",
               position: { ...position, dimension: "overworld" },
               distance: 44,
@@ -6554,6 +6556,19 @@ it.each([true, false])(
           kind: "move_to",
           position: { x: 10.5, y: 73, z: 0.5 },
         });
+        if (next?.op?.kind !== "move_to") throw Error();
+        const foothold = next.op.position;
+        await room.supply(
+          next,
+          async () => {
+            if (scenario !== "stationary") position = foothold;
+            return view;
+          },
+          () => true,
+        );
+        const retry = plan(scenario === "obscured" ? [] : [p]);
+        if (scenario === "progress") expect(retry?.op).toEqual(first.op);
+        else expect(retry?.op).not.toEqual(first.op);
       } else if (next?.op?.kind === "move_to")
         expect(next.op.position.x).not.toBe(42.5);
     } finally {
