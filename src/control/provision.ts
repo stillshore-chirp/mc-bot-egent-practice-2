@@ -114,6 +114,8 @@ import {
   heat,
   smelt,
   settleBatch,
+  nextLoad,
+  earliestReceipt,
   product as smeltedItem,
   type Heat,
 } from "./smelting.js";
@@ -1997,6 +1999,57 @@ export class Provisioner {
     );
     const used = carriedSlots.length;
     const miningJob = miningOrder(s, w, c, now);
+    const free = availableStock(s, c, w);
+    if (
+      s.firing?.dimension === c.dimension &&
+      !s.locks.includes("open_window")
+    ) {
+      earliestReceipt(
+        s,
+        (b) =>
+          !restricted(b.position) &&
+          !!w.block(b.position) &&
+          eligible(heat(c, b.position, undefined, b.ore)),
+      );
+      const order = s.firing;
+      const load = nextLoad(s, w, c, free, eligible);
+      if (load && (!s.smelting || now < s.smelting.check))
+        return choose(load, "製錬", "未投入の原料を配分");
+      const stopped = [s.smelting, ...order.others].find(
+        (b) => b?.stalled && now - b.stalled.since >= 12000,
+      );
+      const need = stopped?.stalled?.count ?? Math.min(8, order.outstanding);
+      const short =
+        (order.fuel.endsWith("_planks")
+          ? Math.ceil(need / 1.5)
+          : Math.ceil(need / 8)) - (free[order.fuel] ?? 0);
+      if (short > 0 && (!s.smelting || now < s.smelting.check)) {
+        stores.refresh(s, w, c, restricted);
+        const refill = stores.fetch(c, [order.fuel], short);
+        if (
+          eligible(refill) &&
+          order.sites.some((p) => range(p, refill.storage.position) <= 8)
+        )
+          return choose(refill, "製錬", "不足した燃料を補給");
+      }
+      // No confirmed inputs remain if every receipt has been settled.
+      // Discard an impossible allocation so that a new workshop or a new
+      // supply of ore can be considered. Do not discard a loaded receipt.
+      if (
+        !s.smelting &&
+        !load &&
+        commit &&
+        ((free[order.ore] ?? 0) < Math.min(8, order.outstanding) ||
+          order.sites.every(
+            (p) =>
+              !["furnace", "blast_furnace"].includes(w.block(p) ?? "") ||
+              reservedSite(s, c.dimension, p),
+          ))
+      ) {
+        checks.add("加工能力", "未投入分を現在の設備と所持品から再計画");
+        delete s.firing;
+      }
+    }
     const batch = s.smelting;
     // Use local storage when available. Leave room for both rock and
     // ore so the first pickup does not trigger a second trip.
@@ -2033,7 +2086,6 @@ export class Provisioner {
       }
     }
     const needs = shortages(c, v);
-    const free = availableStock(s, c, w);
     if (overworld && !s.smelting && !s.repairs.length && !s.replant) {
       const road = this.roads.next(s, w, v, free, now);
       if (road?.op.kind === "craft" && eligible(road))
@@ -6107,7 +6159,9 @@ export class Provisioner {
     let ok =
       this.repeats < 3 &&
       ("furnace" in a
-        ? await smelt(s, w, a, execute, current)
+        ? await smelt(s, w, a, execute, current, () =>
+            availableStock(s, w.context(), w),
+          )
         : "storage" in a
           ? await stores.run(s, w, a, execute, current)
           : await execute(

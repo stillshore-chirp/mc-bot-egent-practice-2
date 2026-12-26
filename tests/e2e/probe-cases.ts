@@ -19,6 +19,8 @@ export const cases = [
   "ration-edge",
   "ration-walk",
   "doorway",
+  "parallel",
+  "serial",
   "capacity",
   "gear",
   "gear-pair",

@@ -1,5 +1,6 @@
 import { key, type Point } from "../minecraft/survey.js";
-import type { RoomState } from "./model.js";
+import { reservedSite } from "./homestead.js";
+import type { RoomState, Stock } from "./model.js";
 import type { Execute } from "./room.js";
 import { openContainer } from "./storage.js";
 import {
@@ -12,6 +13,8 @@ import {
 
 export interface Heat extends Step {
   furnace: Point;
+  order?: Firing;
+  continuation?: true;
   inspect?: (fuel: string | null | undefined) => void;
   input?: { ore: string; count: number; fuel: string; units: number };
 }
@@ -61,15 +64,92 @@ export function heat(
   };
 }
 
+type Firing = NonNullable<RoomState["firing"]>;
+function units(fuel: string, count: number) {
+  return fuel.endsWith("_planks")
+    ? Math.ceil(count / 1.5)
+    : Math.ceil(count / 8);
+}
+function freeSite(s: RoomState, order: Firing, p: Point) {
+  return (
+    order.sites.some((q) => key(q) === key(p)) &&
+    ![s.smelting, ...order.others].some((b) => b && key(b.position) === key(p))
+  );
+}
+
+// Pending quantity counts only untransferred material. A furnace is never
+// reassigned on a timer: its receipt survives sleep, logout and other loads.
+export function nextLoad(
+  s: RoomState,
+  w: World,
+  c: Context,
+  free: Stock,
+  eligible: (h: Heat) => boolean,
+) {
+  const order = s.firing;
+  if (
+    order?.dimension !== c.dimension ||
+    !order.outstanding ||
+    order.others.length >= 2
+  )
+    return;
+  const { ore, fuel } = order;
+  const count = Math.min(order.outstanding, 8);
+  const required = units(fuel, count);
+  if ((free[ore] ?? 0) < count || (free[fuel] ?? 0) < required) return;
+  for (const p of order.sites) {
+    const kind = w.block(p);
+    if (
+      !freeSite(s, order, p) ||
+      reservedSite(s, c.dimension, p) ||
+      (kind !== "furnace" &&
+        !(kind === "blast_furnace" && product(ore) === "iron_ingot"))
+    )
+      continue;
+    const action: Heat = {
+      ...heat(c, p, { ore, count, fuel, units: required }),
+      continuation: true,
+    };
+    if (eligible(action)) return action;
+  }
+  return;
+}
+
+export function earliestReceipt(
+  s: RoomState,
+  allowed: (b: NonNullable<RoomState["smelting"]>) => boolean,
+) {
+  const order = s.firing;
+  const active = s.smelting;
+  if (!order || !active || !order.others.length) return;
+  const receipts = [active, ...order.others]
+    .map((batch) => ({ batch, available: allowed(batch) }))
+    .sort(
+      (a, b) =>
+        Number(b.available) - Number(a.available) ||
+        a.batch.check - b.batch.check,
+    )
+    .map((entry) => entry.batch);
+  s.smelting = receipts[0];
+  order.others = receipts.slice(1);
+}
+
 // A distant building-material batch does not own every furnace.
 // Keep its exact receipt until the temporary iron batch is settled.
 export function settleBatch(s: RoomState) {
+  const next = s.firing?.others.shift();
+  if (next) {
+    s.smelting = next;
+    return;
+  }
+  if (!s.firing?.outstanding) delete s.firing;
   if (s.deferredBatch) {
     s.smelting = s.deferredBatch;
     delete s.deferredBatch;
   } else delete s.smelting;
 }
 export function canLoadIron(s: RoomState, c: Context, p: Point) {
+  if (s.firing) return false;
   const b = s.smelting;
   return (
     !b ||
@@ -87,6 +167,7 @@ export async function smelt(
   a: Heat,
   execute: Execute,
   current: () => boolean,
+  available: () => Stock = () => w.context().stock,
 ) {
   const { op, furnace: p, input } = a;
   if (!op || !current()) return false;
@@ -110,12 +191,35 @@ export async function smelt(
       return true;
     }
     if (input) {
+      // Supersede an unfunded remainder only after confirming a new load.
+      const allocated = s.firing && (s.smelting ?? s.firing.others.length);
       const [raw, existing, output] = win.slots;
+      const order = a.continuation ? s.firing : a.order;
+      if (a.continuation && !order) return false;
+      if (order) {
+        const free = available();
+        if (
+          (a.order && (s.smelting || allocated)) ||
+          order.ore !== input.ore ||
+          order.fuel !== input.fuel ||
+          order.dimension !== c.dimension ||
+          order.outstanding < input.count ||
+          !freeSite(s, order, p) ||
+          order.others.length >= 2 ||
+          reservedSite(s, c.dimension, p) ||
+          (free[input.ore] ?? 0) < input.count ||
+          (free[input.fuel] ?? 0) < input.units
+        )
+          return false;
+      }
       if (
         raw ||
         output ||
         (existing && existing.name !== input.fuel) ||
-        (s.smelting && (input.ore !== "raw_iron" || !canLoadIron(s, c, p))) ||
+        (!order &&
+          (allocated ||
+            (s.smelting &&
+              (input.ore !== "raw_iron" || !canLoadIron(s, c, p))))) ||
         (product(input.ore) !== "iron_ingot" && w.block(p) !== "furnace")
       )
         return false;
@@ -161,8 +265,7 @@ export async function smelt(
         ore.window.slots[0].count !== input.count
       )
         return false;
-      if (s.smelting) s.deferredBatch = s.smelting;
-      s.smelting = {
+      const receipt = {
         position: p,
         dimension: c.dimension,
         ore: input.ore,
@@ -171,6 +274,17 @@ export async function smelt(
           Date.now() +
           input.count * (w.block(p) === "blast_furnace" ? 5100 : 10100),
       };
+      if (order) {
+        s.firing = order;
+        order.outstanding -= input.count;
+        if (s.smelting) order.others.push(receipt);
+        else s.smelting = receipt;
+        earliestReceipt(s, () => true);
+      } else {
+        delete s.firing;
+        if (s.smelting) s.deferredBatch = s.smelting;
+        s.smelting = receipt;
+      }
       return true;
     }
     const batch = s.smelting;
@@ -187,7 +301,31 @@ export async function smelt(
       return false;
     }
     if (remaining) {
-      batch.check = Date.now() + 8000;
+      const now = Date.now();
+      batch.check = now + 8000;
+      // Empty fuel slot alone does not mean the furnace is cold. Require
+      // unchanged input for longer than a full ordinary smelt first.
+      if (s.firing && !win.slots[1]) {
+        if (batch.stalled?.count !== remaining.count)
+          batch.stalled = { count: remaining.count, since: now };
+        else if (now - batch.stalled.since >= 12000) {
+          const fuel = s.firing.fuel;
+          const count = units(fuel, remaining.count);
+          if ((available()[fuel] ?? 0) >= count) {
+            const filled = await execute(
+              {
+                kind: "window_transfer",
+                direction: "inventory_to_window",
+                item: fuel,
+                count,
+              },
+              "止まった炉の燃料を補給",
+            );
+            if (filled?.window?.id !== win.id) return false;
+            delete batch.stalled;
+          }
+        }
+      } else delete batch.stalled;
       return true;
     }
     // Mineflayer updates the open window before synchronising bot.inventory

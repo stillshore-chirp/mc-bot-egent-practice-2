@@ -12,13 +12,19 @@ type Installation = Step & { workshop: Point };
 
 // The supply planner normally issues at most one fuel unit at a time.
 // Size a local line from the complete funded order, not that first unit.
+// Each receipt fits one coal or six planks. Rounding plank units happens
+// at each furnace, so eleven planks cover 8 + 7, not two full batches.
+function fundedOrder(quantity: number, fuel: string, stock: Stock) {
+  const n = stock[fuel] ?? 0;
+  const capacity = fuel.endsWith("_planks")
+    ? 8 * Math.floor(n / 6) + Math.floor((n % 6) * 1.5)
+    : 8 * n;
+  return Math.min(24, quantity, capacity);
+}
 export function furnaceDemand(quantity: number, fuel: string, stock: Stock) {
-  const funded = Math.min(
-    quantity,
-    (stock[fuel] ?? 0) * (fuel.endsWith("_planks") ? 1.5 : 8),
-  );
-  const active = Math.min(3, Math.floor(funded / 8));
-  return active < 2 ? undefined : { active, spare: 1 };
+  const count = fundedOrder(quantity, fuel, stock);
+  if (count < 16) return;
+  return { active: Math.ceil(count / 8), spare: 1 };
 }
 
 export class FurnaceBank {
@@ -44,8 +50,11 @@ export class FurnaceBank {
     now: number,
   ): Heat | Installation | Step | undefined {
     const demand = furnaceDemand(quantity, input.fuel, free);
+    if (!demand) {
+      checks.add("加工能力", "2台分の原料または燃料に満たないため1台を使用");
+      return;
+    }
     if (
-      !demand ||
       !workshop ||
       distance(c.position, workshop) > 8 ||
       s.smelting ||
@@ -145,7 +154,26 @@ export class FurnaceBank {
           checks.reject("加工能力", "通路を保てる増設場所なし");
       }
     }
+    // Use the fastest local stations first. Preserve the spare for a
+    // conflict, rather than spending another unit of fuel on a short tail.
+    ready.sort(
+      (a, b) =>
+        Number(w.block(b) === "blast_furnace") -
+        Number(w.block(a) === "blast_furnace"),
+    );
     const first = ready[0];
-    return first ? heat(c, first, input) : undefined;
+    if (!first) return;
+    const outstanding = fundedOrder(quantity, input.fuel, free);
+    return {
+      ...heat(c, first, input),
+      order: {
+        ore: input.ore,
+        fuel: input.fuel,
+        dimension: c.dimension,
+        sites: ready.slice(0, target),
+        outstanding,
+        others: [],
+      },
+    };
   }
 }

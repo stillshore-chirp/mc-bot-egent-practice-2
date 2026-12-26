@@ -1,3 +1,10 @@
+import {
+  earliestReceipt,
+  heat,
+  nextLoad,
+  settleBatch,
+  smelt,
+} from "../../src/control/smelting.js";
 import { FurnaceBank, furnaceDemand } from "../../src/control/furnace-bank.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { supportedLip } from "../../src/control/yard.js";
@@ -2207,9 +2214,16 @@ it("rejects a support hidden behind the tunnel wall before walking to the stance
 });
 
 it("sizes spare capacity from funded full loads and leaves small orders alone", () => {
+  expect(
+    furnaceDemand(24, "birch_planks", { birch_planks: 11 }),
+  ).toBeUndefined();
+  expect(furnaceDemand(17, "coal", { coal: 3 })).toEqual({
+    active: 3,
+    spare: 1,
+  });
   expect(furnaceDemand(64, "coal", { coal: 1 })).toBeUndefined();
   expect(furnaceDemand(8, "coal", { coal: 64 })).toBeUndefined();
-  expect(furnaceDemand(24, "birch_planks", { birch_planks: 11 })).toEqual({
+  expect(furnaceDemand(24, "birch_planks", { birch_planks: 12 })).toEqual({
     active: 2,
     spare: 1,
   });
@@ -2296,4 +2310,164 @@ it("respects a full row of busy sites, fuel conflicts and a separate reservation
   expect(seen.size).toBe(5);
   expect(next()).toBeUndefined();
   expect(supply).not.toHaveBeenCalled();
+});
+
+it("keeps the other furnace receipts across removal, restart and a supply interruption", () => {
+  const { w, c, state, stock, put } = fixture();
+  const a = offset(origin, 0, 0, 2),
+    b = offset(a, 1, 0),
+    spare = offset(a, -1, 0);
+  const batch = {
+    dimension: c.dimension,
+    position: a,
+    count: 8,
+    ore: "raw_iron",
+    check: 100,
+  };
+  state.smelting = batch;
+  state.firing = {
+    dimension: c.dimension,
+    ore: batch.ore,
+    fuel: "coal",
+    sites: [a, b, spare],
+    outstanding: 7,
+    others: [{ ...batch, position: b, check: 50 }],
+  };
+  put(a, "blast_furnace");
+  put(b, "furnace");
+  put(spare, "smoker");
+  stock.raw_iron = 8;
+  stock.coal = 1;
+  const active = roomSchema.parse(state);
+  earliestReceipt(active, () => true);
+  expect(active.smelting?.position).toEqual(b);
+  const load = () => nextLoad(active, w, c, stock, () => true);
+  expect(load()).toBeUndefined();
+  put(spare, "furnace");
+  stock.coal = 0;
+  expect(load()).toBeUndefined();
+  expect(active.firing?.outstanding).toBe(7);
+  stock.coal = 1;
+  expect(load()).toMatchObject({
+    furnace: spare,
+    input: { count: 7, units: 1 },
+  });
+  put(b, "air");
+  settleBatch(active);
+  expect(active.smelting?.position).toEqual(a);
+  expect(active.firing?.outstanding).toBe(7);
+  expect(load()?.furnace).toEqual(spare);
+});
+
+it("waits for confirmed lack of progress before replenishing a stalled furnace", async () => {
+  vi.useFakeTimers();
+  const { w, c, state, stock, put } = fixture();
+  const p = offset(origin, 0, 0, 2);
+  put(p, "furnace");
+  stock.coal = 1;
+  state.smelting = {
+    dimension: c.dimension,
+    position: p,
+    count: 8,
+    ore: "raw_iron",
+    check: 0,
+  };
+  state.firing = {
+    dimension: c.dimension,
+    ore: "raw_iron",
+    fuel: "coal",
+    sites: [p],
+    outstanding: 0,
+    others: [],
+  };
+  const moved: string[] = [];
+  let count = 8;
+  const run = () =>
+    smelt(
+      state,
+      w,
+      heat(c, p),
+      async (op) => {
+        if (op.kind === "window_transfer") moved.push(op.item);
+        return {
+          ...view,
+          window: {
+            id: 9,
+            type: "minecraft:furnace",
+            inventoryStart: 3,
+            slots: [
+              { name: "raw_iron", count },
+              op.kind === "window_transfer" ? { name: "coal", count: 1 } : null,
+              count === 8 ? null : { name: "iron_ingot", count: 8 - count },
+            ],
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+  await run();
+  vi.advanceTimersByTime(16000);
+  count--;
+  await run();
+  expect(moved).toEqual([]);
+  vi.advanceTimersByTime(16000);
+  stock.coal = 0;
+  await run();
+  expect(moved).toEqual([]);
+  stock.coal = 1;
+  vi.advanceTimersByTime(8000);
+  await run();
+  expect(moved).toEqual(["coal"]);
+  expect(state.smelting.count).toBe(8);
+});
+
+it("does not debit a planned load if another player fills the chosen slot during the approach", async () => {
+  const { c, w, stock, put, state } = fixture();
+  const a = offset(origin, 0, 0, 2),
+    b = offset(a, 1, 0);
+  put(a, "furnace");
+  put(b, "blast_furnace");
+  state.smelting = {
+    dimension: c.dimension,
+    position: a,
+    count: 8,
+    ore: "raw_iron",
+    check: 1000,
+  };
+  state.firing = {
+    dimension: c.dimension,
+    ore: "raw_iron",
+    fuel: "coal",
+    sites: [a, b],
+    outstanding: 8,
+    others: [],
+  };
+  stock.raw_iron = 8;
+  stock.coal = 1;
+  const next = nextLoad(state, w, c, stock, () => true);
+  if (!next) throw Error();
+  const before = roomSchema.parse(state);
+  const ops: string[] = [];
+  expect(
+    await smelt(
+      state,
+      w,
+      next,
+      async (op) => {
+        ops.push(op.kind);
+        return {
+          ...view,
+          window: {
+            id: 2,
+            type: "minecraft:blast_furnace",
+            inventoryStart: 3,
+            slots: [{ name: "raw_gold", count: 5 }, null, null],
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    ),
+  ).toBe(false);
+  expect(ops).toEqual(["open_window", "window_close"]);
+  expect(state).toEqual(before);
 });

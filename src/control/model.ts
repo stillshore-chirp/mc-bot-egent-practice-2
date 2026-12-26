@@ -233,6 +233,9 @@ const batch = z.strictObject({
   ore: itemName,
   count: z.int().min(1).max(8),
   check: z.number(),
+  stalled: z
+    .strictObject({ count: z.int().min(1).max(8), since: z.number() })
+    .optional(),
 });
 export const roomSchema = z.strictObject({
   relay: z
@@ -339,6 +342,16 @@ export const roomSchema = z.strictObject({
   seedPlot: z.strictObject({ position, dimension: z.string() }).optional(),
   smelting: batch.optional(),
   deferredBatch: batch.optional(),
+  firing: z
+    .strictObject({
+      dimension: z.string(),
+      ore: itemName,
+      fuel: itemName,
+      sites: z.array(position).min(1).max(4),
+      outstanding: z.int().min(0).max(24),
+      others: z.array(batch).max(2),
+    })
+    .optional(),
   stock: numbers.default({}),
   health: z.number().nullable().default(null),
   seen: z.number().default(0),
