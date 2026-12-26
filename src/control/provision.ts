@@ -1705,14 +1705,50 @@ export class Provisioner {
           free.wheat_seeds &&
           !restricted(p)
         ) {
-          const plant = approach(
-            c,
-            p,
-            { kind: "place", position: p, item: "wheat_seeds", face: "up" },
-            "収穫した小麦を植え直す",
-          );
-          if (eligible(plant))
-            return choose({ ...plant, expectedBlock: "air" }, "畑を維持");
+          const phase = "収穫した小麦を植え直す";
+          const plant = {
+            phase,
+            op: { kind: "place", position: p, item: "wheat_seeds", face: "up" },
+            expectedBlock: "air",
+          } as const;
+          // Check the interaction even when the first action will be a walk.
+          // Leaving the field must not bypass a failed sow or a placement lock.
+          if (restricted(offset(p, 0, -1)) || !eligible(plant)) return;
+          const here = standingCell(w, c.position);
+          if (
+            range(c.position, offset(p, 0.5, 0, 0.5)) <= 3.2 &&
+            here.y >= p.y - 1 &&
+            w.visibleFloor?.(p) !== false
+          )
+            return plant;
+          // A broad radius can end two blocks below the tilled surface.
+          // Prefer walking onto the bank, not jumping onto the crop.
+          const bank = [
+            offset(p, 1, 0),
+            offset(p, -1, 0),
+            offset(p, 0, 0, 1),
+            offset(p, 0, 0, -1),
+          ]
+            .filter((q) => {
+              const floor = w.block(offset(q, 0, -1));
+              return (
+                (floor === "grass_block" ||
+                  floor === "dirt_path" ||
+                  galleryFloor(floor ?? "")) &&
+                w.block(q) === "air" &&
+                w.block(offset(q)) === "air" &&
+                !restricted(q)
+              );
+            })
+            .sort((a, b) => range(c.position, a) - range(c.position, b));
+          // If the bank still has no sight line, finish on the plot.
+          // Never alternate between banks that hide the same soil.
+          if (key(here) === key(p)) return;
+          const onBank = bank.some((q) => key(here) === key(q));
+          for (const q of onBank ? [p] : [...bank, p]) {
+            const leg = move(q, "移動・" + phase, 0.65);
+            if (eligible(leg)) return leg;
+          }
         }
       }
     };
@@ -1738,7 +1774,7 @@ export class Provisioner {
     ) {
       const bag = availableStock(s, c, w);
       const sow = replantWheat(bag);
-      if (sow) return sow;
+      if (sow) return choose(sow, "畑を維持");
       const fallen = drop(["wheat", "wheat_seeds", "hay_block"], true);
       if (eligible(fallen))
         return choose(fallen, "食料の補充", "足元の収穫物を回収");
@@ -2192,11 +2228,14 @@ export class Provisioner {
       )();
       return via(route.leg);
     };
+    // An unavailable plot must not hide ore during the retry interval.
+    const sow = replantWheat(free);
     // Use current line of sight before spending another cut on plain rock.
     if (breakingOff) checks.orePass = "retreat";
     else if (!canCarryIron) checks.orePass = "capacity";
     else if (s.smelting) checks.orePass = "smelting";
-    else if (s.replant) checks.orePass = "replant";
+    else if (sow || (s.replant && !free.wheat_seeds))
+      checks.orePass = "replant";
     // A repair at another site must not suppress the current mining face.
     else if (
       s.repairs.some(
@@ -3374,8 +3413,7 @@ export class Provisioner {
         return choose(transfer, "調達の続き");
       }
     }
-    const sow = replantWheat(free);
-    if (sow) return sow;
+    if (sow) return choose(sow, "畑を維持");
     // Finish local seed work before a stale chest index sends us back
     // across the base. Only select visible, mature plants in this patch.
     if (seedDemand && free.wheat_seeds && s.garden) {
