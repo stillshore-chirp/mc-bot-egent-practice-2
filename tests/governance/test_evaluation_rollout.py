@@ -365,3 +365,40 @@ def test_startup_requires_reconnection_new_boot_and_state(database, monkeypatch,
     assert spawn.call_args.args[0][1] == entry
     assert child.poll.call_count == 2
     dashboard.assert_called_once_with(rollout.Process(43, b"new", entry), 1, 2)
+
+
+@pytest.mark.parametrize("change", ["none", "add", "remove", "stop", "operation"])
+def test_final_memory_snapshot_requires_unchanged_database(database, monkeypatch, change):
+    bot = object.__new__(rollout.Normal)
+    bot.db = database
+    bot.identity = database.stat()
+    bot.target = "candidate"
+    bot.refresh_capacity = float("inf")
+    bot.before = rollout.read(database)
+    monkeypatch.setattr(rollout, "command", lambda *args: b"candidate")
+    reads = []
+    def verify():
+        state = bot.read()
+        if change == "operation":
+            set_operation(database, busy=True)
+        elif change == "stop":
+            set_operation(database, stopped=True)
+        elif change != "none":
+            with sqlite3.connect(database) as db:
+                db.execute("INSERT INTO companion_memories VALUES('extra')" if change == "add"
+                           else "DELETE FROM companion_memories")
+        return state
+    bot.verify_old = verify
+    read = rollout.read
+    def counted(path, *, identities=True):
+        reads.append(identities)
+        return read(path, identities=identities)
+    monkeypatch.setattr(rollout, "read", counted)
+    if change == "stop":
+        with pytest.raises(rollout.Hold, match="stopped"):
+            bot.shutdown_candidate()
+    elif change == "none":
+        assert bot.shutdown_candidate() == bot.before
+        assert reads == [True, False]
+    else:
+        assert bot.shutdown_candidate() is None
