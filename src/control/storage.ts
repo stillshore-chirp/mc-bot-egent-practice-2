@@ -28,6 +28,8 @@ import type { Execute } from "./room.js";
 import type { BodyWindowSnapshot } from "../minecraft/player-body-observation.js";
 import { isChestEquipmentWindow } from "../player/equipment-upkeep.js";
 
+export const storageReach = 3.7;
+
 interface Request {
   item: string;
   count: number;
@@ -134,7 +136,7 @@ export interface Trip extends Step {
   take?: Request;
   displayUse?: "marker" | Category;
   mineStore?: Point;
-  spareGear?: true;
+  spareGear?: "passing" | "local" | "output";
 }
 function contents(w: BodyWindowSnapshot) {
   const stock: Stock = {};
@@ -452,7 +454,7 @@ export class Stores {
     return {
       storage,
       ...(take ? { take } : {}),
-      ...(distance(c.position, p) > 3.7
+      ...(distance(c.position, p) > storageReach
         ? move(p, phase + "へ")
         : {
             phase,
@@ -642,9 +644,16 @@ export class Stores {
   }
   // A partial seed deposit never creates a new slot for the crop.
   // Keep a spare beyond equipped items and all material reservations.
-  makeRoom(c: Context, free: Stock, slots: number, forOutput = false) {
+  makeRoom(
+    c: Context,
+    free: Stock,
+    slots: number,
+    purpose: NonNullable<Trip["spareGear"]> = "local",
+  ) {
     const local = this.accessible.filter((x) =>
-      this.canStow(c, x.position, false),
+      purpose === "passing"
+        ? distance(c.position, x.position) <= storageReach
+        : this.canStow(c, x.position, false),
     );
     const gear = Object.keys(free)
       .filter((k) => spareGear(k) && (free[k] ?? 0) > 1)
@@ -654,7 +663,9 @@ export class Stores {
         rank = Infinity;
       // A completed recipe can need a new slot even after consuming
       // ingredients. Allow a known box on that trip, never a blind search.
-      for (const box of forOutput && !local.length ? this.accessible : local) {
+      for (const box of purpose === "output" && !local.length
+        ? this.accessible
+        : local) {
         const snapshot = this.snapshot(box.position);
         // The existing bow capacity equals the number of empty slots.
         if (!snapshot || !(snapshot.space.bow ?? 0)) continue;
@@ -667,7 +678,7 @@ export class Stores {
       if (best)
         return {
           ...this.trip(c, best),
-          spareGear: true as const,
+          spareGear: purpose,
           phase: "受け取り枠を空ける・" + gear,
           deposit: {
             item: gear,
@@ -675,6 +686,7 @@ export class Stores {
           },
         };
     }
+    if (purpose === "passing") return;
     const ordinary = this.unload(c, free, false, undefined, true);
     if (ordinary) return ordinary;
     const unknown = local.find(
@@ -758,10 +770,11 @@ export class Stores {
     const k = key(p);
     if (!op || !current() || (deposit && s.locks.includes("open_window")))
       return false;
-    // A marker never justifies a detour after an unsuccessful local open.
-    const after = t.displayUse
-      ? await execute(op, t.phase)
-      : await openContainer(s, w, p, t, execute, current);
+    // A marker or incidental deposit never justifies a detour.
+    const after =
+      t.displayUse || t.spareGear === "passing"
+        ? await execute(op, t.phase)
+        : await openContainer(s, w, p, t, execute, current);
     if (!current()) return false;
     if (!after) {
       this.blocked.set(k, Date.now() + 60000);

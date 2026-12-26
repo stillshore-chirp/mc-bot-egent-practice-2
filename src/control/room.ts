@@ -2314,7 +2314,7 @@ export class ControlRoom {
             c,
             availableStock(s, c, this.world),
             1,
-            true,
+            "output",
           );
           if (space?.op && this.permits(space.op, c.dimension)) {
             packing = space;

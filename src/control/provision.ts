@@ -150,6 +150,7 @@ import {
 } from "./planning.js";
 import {
   homeReserve,
+  storageReach,
   stoneReserve,
   type Stores,
   type Trip,
@@ -1324,7 +1325,10 @@ export class Provisioner {
       c.food < 18 &&
       !food.some((item) => c.stock[item]) &&
       !canReceive(v.self.inventory, "wheat");
-    const prepareSlots = (slots: number) => {
+    const prepareSlots = (
+      slots: number,
+      purpose: "local" | "passing" = "local",
+    ) => {
       if (
         s.locks.includes("open_window") ||
         leavingContestedLoss(s, v, c) ||
@@ -1346,7 +1350,7 @@ export class Provisioner {
               range(m.position, p) <= 8,
           ) === true,
       );
-      const space = stores.makeRoom(c, availableStock(s, c, w), slots);
+      const space = stores.makeRoom(c, availableStock(s, c, w), slots, purpose);
       if (eligible(space)) return space;
     };
     if (packedForFood) {
@@ -1948,6 +1952,26 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
+    // After a job ends we can still be carrying several spare kits.
+    // Use a known box in reach, never start a search or a return trip.
+    if (
+      !miningJob &&
+      used >= 35 &&
+      !needMeal &&
+      !s.replant &&
+      !s.smelting &&
+      !v.self.inWater &&
+      s.storageMemory?.some(
+        (m) =>
+          m.dimension === c.dimension &&
+          (m.space.bow ?? 0) > 0 &&
+          (range(c.position, m.position) <= storageReach ||
+            (m.mate && range(c.position, m.mate) <= storageReach)),
+      )
+    ) {
+      const space = prepareSlots(used - 32, "passing");
+      if (space) return choose(space, "収納", "近くの収納に余分な装備を預ける");
+    }
     const tight = used >= 34;
     if (
       !needMeal &&

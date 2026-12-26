@@ -2087,6 +2087,84 @@ it("leaves the safety reserve and job materials in place even without any other 
   expect(next()?.deposit).toBeUndefined();
 });
 
+it.each([
+  "near",
+  "roomy",
+  "distant",
+  "unknown",
+  "full",
+  "locked",
+  "reserved",
+  "last",
+])(
+  "stows duplicate armor during ordinary life only within reach (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks, add } = setup();
+    const p = mode === "distant" ? { ...target, x: 12 } : target;
+    blocks.set(key(p), "chest");
+    if (mode === "reserved")
+      await add(
+        { kind: "supply", item: "netherite_leggings", count: 2 },
+        { when: "at", time: Date.now() + 60000 },
+      );
+    const state = roomSchema.parse(store.readRoom());
+    if (mode !== "unknown")
+      state.storageMemory = [
+        {
+          dimension: "overworld",
+          position: p,
+          at: Date.now(),
+          stock: {},
+          space: { bow: mode === "full" ? 0 : 10 },
+        },
+      ];
+    if (mode === "locked") state.locks.push("open_window");
+    store.writeRoom(state);
+    const n = mode === "last" ? 1 : 3;
+    const size = mode === "roomy" ? 34 : 35;
+    const stock = { netherite_leggings: n, saddle: size - n };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        baseChests: () => [p],
+        context: () => ({ ...world.context(), stock }),
+      },
+      agent,
+    );
+    const step = room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inventory: Array.from({ length: size }, (_, i) => ({
+            slot: i + 9,
+            name: i < n ? "netherite_leggings" : "saddle",
+            count: 1,
+          })),
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+    if (mode === "near") {
+      expect(step?.op?.kind).toBe("open_window");
+      expect(step?.deposit).toEqual({ item: "netherite_leggings", count: 2 });
+      if (!step) throw Error();
+      blocks.set(key({ ...p, x: p.x + 1, y: p.y - 1 }), "stone");
+      const attempts: string[] = [];
+      await room.supply(
+        step,
+        async (op) => {
+          attempts.push(op.kind);
+          return null;
+        },
+        () => true,
+      );
+      expect(attempts).toEqual(["open_window"]);
+    } else expect(step?.deposit).toBeUndefined();
+  },
+);
+
 it("makes room before gathering food only when the yield cannot fit", async () => {
   const { store, world, blocks, agent } = setup();
   blocks.set(key(target), "chest");
