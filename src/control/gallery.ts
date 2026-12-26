@@ -1,5 +1,5 @@
 import { oreTier } from "../minecraft/ore.js";
-import { footingMaterials } from "../minecraft/footing.js";
+import { footingMaterials, walkingHeight } from "../minecraft/footing.js";
 import type { Point } from "../minecraft/survey.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { World, Context } from "./planning.js";
@@ -19,10 +19,7 @@ export const cell = (p: Point) => ({
 // and paths. Keep voxel coordinates exact for blocks, drops and falls.
 export function standingCell(w: World, position: Point) {
   const feet = cell(position);
-  if (position.y - feet.y === 15 / 16) {
-    const surface = w.block(feet);
-    if (surface === "farmland" || surface === "dirt_path") feet.y++;
-  }
+  feet.y = walkingHeight(position.y, () => w.block(feet));
   return feet;
 }
 const shift = (p: Point, x: number, y: number, z: number) => ({

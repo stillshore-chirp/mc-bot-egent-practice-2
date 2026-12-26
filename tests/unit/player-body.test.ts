@@ -1236,6 +1236,63 @@ describe("player body", () => {
     }
   });
 
+  it.each([
+    ["farmland", 63.9375, 64],
+    ["dirt_path", 63.9375, 64],
+    ["air", 63.9375, 63],
+    ["air", 62, 62],
+  ] as const)(
+    "routes a grounded pickup on %s at %f to the walkable cell",
+    async (name, y, expected) => {
+      const fake = makeFakeBot();
+      const item = addItemEntity(fake.bot, 2, new Vec3(0.4, y, -3.5), {
+        name: "wheat",
+        count: 1,
+      });
+      addHomeBlock(fake, name, item.position);
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const go = vi
+        .spyOn(fake.bot.pathfinder, "goto")
+        .mockImplementation(async () => {
+          emitItemPickup(fake, item);
+          removeItemEntity(fake.bot, item.id);
+        });
+      const result = await body.execute({ kind: "collect_item", entityId: 2 });
+      expect(go.mock.calls[0]?.[0]).toMatchObject({ x: 0, y: expected, z: -4 });
+      expect(result.itemCollectionOutcome).toBe("collected");
+    },
+  );
+
+  it("brakes a pickup before the next physics step only for the selected item", async () => {
+    const fake = makeFakeBot();
+    const item = addItemEntity(fake.bot, 2, new Vec3(0.5, 64, -3.5));
+    const other = addItemEntity(fake.bot, 3, new Vec3(1, 64, -3.5), {
+      name: "wheat",
+      count: 1,
+    });
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    const stop = vi.spyOn(fake.bot.pathfinder, "setGoal");
+    const brake = vi.spyOn(fake.bot, "clearControlStates");
+    const stopped: boolean[] = [];
+    vi.spyOn(fake.bot.pathfinder, "goto").mockImplementation(async () => {
+      stop.mockClear();
+      brake.mockClear();
+      emitItemPickup(fake, other);
+      stopped.push(!!(stop.mock.calls.length || brake.mock.calls.length));
+      emitItemPickup(fake, item);
+      stopped.push(
+        stop.mock.calls.some(([goal]) => goal === null) &&
+          brake.mock.calls.length > 0,
+      );
+      removeItemEntity(fake.bot, item.id);
+      throw Error("Goal was changed");
+    });
+    const result = await body.execute({ kind: "collect_item", entityId: 2 });
+    expect(stopped).toEqual([false, true]);
+    expect(result.status).toBe("successful");
+    expect(result.itemCollectionOutcome).toBe("collected");
+  });
+
   it("follows a currently visible item entity and confirms pickup by entity ID", async () => {
     const fake = makeFakeBot();
     const item = addItemEntity(fake.bot, 2, new Vec3(0.25, 65.5, -5.5));
