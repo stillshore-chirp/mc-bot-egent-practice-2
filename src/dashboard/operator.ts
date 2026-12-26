@@ -127,16 +127,41 @@ function syncCommands() {
           : roomBusy
             ? "相談中…"
             : "";
-  byId("postStatus").textContent = reason;
+  const consult = byId("consult").checked;
+  const effortChoice = byId("chatEffort");
+  effortChoice.disabled = !consult || posting;
+  const configured = lastRuntime?.usage?.requestedReasoningEffort;
+  const level =
+    configured && [...effortChoice.options].find((o) => o.value === configured);
+  const caption = level ? "既定（" + level.textContent + "）" : "既定";
+  if (effortChoice.options[0].textContent !== caption)
+    effortChoice.options[0].textContent = caption;
+  const status =
+    (pendingView && writable ? "" : reason) ||
+    (posting ? "送信中…" : chatReceipt);
+  if (byId("postStatus").textContent !== status)
+    byId("postStatus").textContent = status;
+  byId("send").textContent = consult ? (thread ? "返信" : "送信") : "保存";
+  byId("text").placeholder = consult
+    ? thread
+      ? "返信を入力"
+      : "相談や依頼を入力"
+    : "自分用のメモ。Botには送信しません";
   byId("resumeLive").hidden = !historyAt;
   byId("send").disabled = !!reason || posting;
-  byId("consultLabel").textContent = byId("consult").checked ? "相談・依頼" : "記録のみ";
-  for (const b of byId("inbox").querySelectorAll("button")) b.disabled = !writable;
+  byId("consultLabel").textContent = byId("consult").checked
+    ? "相談・依頼"
+    : "記録のみ";
+  for (const b of document.querySelectorAll("[data-answer-id]"))
+    b.disabled = !writable || activeAnswers.has(Number(b.dataset.answerId));
   for (const id of ["mark", "save", "retreat", "enqueue", "urgent"])
     byId(id).disabled = !writable || !freshPosition();
 }
 byId("resumeLive").onclick = () => seek(0);
-byId("consult").onchange = syncCommands;
+byId("consult").onchange = byId("text").oninput = () => {
+  if (chatReceipt) chatReceipt = "";
+  syncCommands();
+};
 let fetching = false,
   refreshPending = [];
 async function update() {
@@ -256,7 +281,7 @@ async function send(command) {
       receiptId = result.jobId;
       setText("receipt", "受付済み ・ 現地結果は未確認");
     }
-    hint("受け付けました");
+    if (byId("composer").hidden || !["post","message"].includes(command.op)) hint("受け付けました");
     await update();
     return true;
   } catch {
@@ -264,7 +289,7 @@ async function send(command) {
       receiptId = null;
       setText("receipt", "受付を確認できません。再送前にミッションを確認してください");
     }
-    hint(command.op==="arrange"?"変更できません。入力、循環する指定、作業の状態を確認してください":"操作を確認できません。入力・接続・停止状態を確認してください");
+    if (byId("composer").hidden || !["post","message"].includes(command.op)) hint(command.op==="arrange"?"変更できません。入力、循環する指定、作業の状態を確認してください":"操作を確認できません。入力・接続・停止状態を確認してください");
     return false;
   }
 }
@@ -814,7 +839,7 @@ const topics = {
   explore: "探索",
   supply: "資材",
   mission: "作業",
-  question: "要回答",
+  question: "質問履歴",
   urgent: "緊急",
 };
 function actionText(i) {
@@ -868,190 +893,583 @@ function scheduleText(s) {
       return "即時";
   }
 }
+let pendingView = false,
+  replyId = null,
+  chatReceipt = "",
+  lastView = "",
+  chatSignature;
+const inbox = byId("inbox");
+const chatDrafts = new Map();
+function draftKey() {
+  return thread ? "reply:" + thread : topic;
+}
+function changeConversation(nextTopic, target = null) {
+  const key = draftKey();
+  if (val("text"))
+    chatDrafts.set(key, {
+      text: val("text"),
+      consult: byId("consult").checked,
+      important: byId("important").checked,
+    });
+  else chatDrafts.delete(key);
+  topic = nextTopic;
+  thread = target ? target.thread || target.id : null;
+  replyId = target?.id ?? null;
+  const saved = chatDrafts.get(draftKey());
+  put("text", saved?.text || "");
+  byId("consult").checked = saved?.consult ?? true;
+  byId("important").checked = saved?.important ?? false;
+  chatReceipt = "";
+  showPending(false);
+}
+function toLatest() {
+  inbox.scrollTop = inbox.scrollHeight;
+  byId("latestChat").hidden = true;
+}
+inbox.onscroll = () => {
+  byId("latestChat").hidden =
+    pendingView ||
+    inbox.scrollHeight - inbox.clientHeight - inbox.scrollTop < 24;
+};
+byId("latestChat").onclick = () => {
+  toLatest();
+  inbox.focus();
+};
 function compose(open) {
-  byId("composer").hidden = !open;
-  const tab = byId("chatToggle");
+  const panel = byId("composer"),
+    tab = byId("chatToggle");
+  panel.hidden = !open;
   tab.setAttribute("aria-expanded", String(open));
   tab.textContent = open ? "チャット ▾" : "チャット ▴";
-  (open ? byId("text") : tab).focus({ preventScroll: true });
+  if (open && !pendingView && byId("latestChat").hidden) toLatest();
+  (open ? byId(pendingView ? "pendingView" : "text") : tab).focus({
+    preventScroll: true,
+  });
 }
 byId("chatToggle").onclick = () => compose(byId("composer").hidden);
-byId("compose").onclick = () => compose(true);
+byId("compose").onclick = () => {
+  showPending(false);
+  compose(true);
+};
 byId("closeChat").onclick = () => compose(false);
 byId("composer").onkeydown = (e) => {
-  if (e.key === "Escape" && !e.isComposing) compose(false);
+  if (e.isComposing) return;
+  if (e.key === "Escape") compose(false);
+  if (
+    e.key === "Enter" &&
+    (e.metaKey || e.ctrlKey) &&
+    e.target === byId("text")
+  ) {
+    e.preventDefault();
+    byId("send").click();
+  }
 };
-for (const [id, n] of Object.entries(topics)) byId("toTopic").add(new Option(n, id));
-byId("toTopic").onchange = () => {
-  topic = val("toTopic");
-  thread = null;
+for (const [id, n] of Object.entries(topics))
+  byId("toTopic").add(new Option(n, id));
+byId("toTopic").onchange = () => changeConversation(val("toTopic"));
+function speaker(m) {
+  if (m.channel === "note") return "自分のメモ";
+  return (
+    (m.channel === "game" ? "ゲーム内 " : "") +
+    { owner: "自分", bot: "Companion", system: "システム" }[m.from]
+  );
+}
+function conversationRow(m, j) {
+  const row = elt(
+    "article",
+    undefined,
+    "chatLine " + (m.from === "owner" ? "self" : m.from),
+  );
+  row.dataset.message = m.id;
+  const who = elt("div", undefined, "who");
+  who.append(elt("b", speaker(m)), elt("span", time(m.at).slice(0, -3)));
+  if (m.important && !m.job) who.append(elt("span", "重要", "warn"));
+  if (!m.read) who.append(elt("span", "未読", "warn"));
+  if (m.resolved) who.append(elt("span", "対応済み"));
+  row.append(who, elt("p", m.text, "bubble"));
+  if (j)
+    row.insertBefore(
+      elt("p", "作業 #" + j.id + " " + j.title, "contextLabel"),
+      row.lastChild,
+    );
+  if (m.proposal)
+    row.append(elt("p", m.proposalDimension + " / " + actionText(m.proposal)));
+  const actions = elt("div", undefined, "chatActions");
+  row.append(actions);
+  return { row, actions };
+}
+// Topic is an archive filter. Only an outstanding decision belongs in the inbox.
+function pendingGroups(current = pendingQuestions()) {
+  const jobs = new Set(
+    state.jobs.filter((j) => j.status === "waiting").map((j) => j.id),
+  );
+  const groups = { work: [], proposal: [], question: [] };
+  for (const m of state.messages) {
+    if (m.resolved || m.from === "owner" || m.channel === "note") continue;
+    if (m.job && m.topic === "question") {
+      if (jobs.has(m.job) && current.get(m.job) === m) groups.work.push(m);
+    } else if (m.proposal) groups.proposal.push(m);
+    else if (m.draft && m.channel !== "game") groups.question.push(m);
+  }
+  return groups;
+}
+// Link only by persisted job or conversation id, never by similar wording.
+function conversationOrigin(m, origins) {
+  const root = origins.get(m.thread || m.id);
+  if (!root || (root.channel ?? "dashboard") !== (m.channel ?? "dashboard"))
+    return;
+  return root;
+}
+const expandedRequests = new Map();
+function pendingByRequest(fragment, groups, current, origins) {
+  const jobs = new Map(state.jobs.map((j) => [j.id, j]));
+  const labels = {
+    waiting: "停止中",
+    queued: "実行待ち",
+    working: "実行中",
+    paused: "保留中",
+    done: "完了済み",
+    cancelled: "取消済み",
+  };
+  const requests = new Map();
+  for (const m of [...groups.work, ...groups.proposal, ...groups.question]) {
+    const root = conversationOrigin(m, origins);
+    const jobId = m.job || root?.job;
+    const job = jobs.get(jobId);
+    const key = jobId
+      ? "job-" + jobId
+      : "thread-" + (m.channel ?? "dashboard") + "-" + (m.thread || m.id);
+    if (!requests.has(key)) requests.set(key, { job, jobId, root, items: [] });
+    requests.get(key).items.push(m);
+  }
+  if (!requests.size) {
+    fragment.append(elt("p", "確認待ちはありません。", "muted"));
+    return;
+  }
+  fragment.append(
+    elt(
+      "p",
+      "依頼・会話 " +
+        requests.size +
+        "件\u3000／\u3000再開待ちの作業 " +
+        groups.work.length +
+        "件",
+      "waitGroup",
+    ),
+  );
+  let first = true;
+  for (const [key, { job, jobId, root, items }] of requests) {
+    const box = elt("details", undefined, "requestGroup");
+    box.dataset.request = key;
+    box.open = expandedRequests.get(key) ?? (requests.size <= 3 || first);
+    first = false;
+    box.ontoggle = () => {
+      if (box.isConnected) expandedRequests.set(key, box.open);
+    };
+    const summary = elt("summary");
+    const title = jobId
+      ? "作業 #" + jobId + "\u3000" + (job?.title || "作業記録なし")
+      : root?.from === "owner"
+        ? "相談\u3000" + root.text
+        : root
+          ? "会話 #" + root.id + "\u3000" + root.text
+          : "元の会話なし\u3000#" + (items[0].thread || items[0].id);
+    const heading = elt("strong", title);
+    heading.title = title;
+    const counts = new Map();
+    for (const m of items) {
+      const type = m.job ? "作業確認" : m.proposal ? "提案" : "質問";
+      counts.set(type, (counts.get(type) || 0) + 1);
+    }
+    const info = [...counts].map(([type, n]) => type + " " + n);
+    if (job) info.unshift(labels[job.status]);
+    else if (root?.from === "owner") info.unshift("#" + root.id);
+    summary.append(heading, elt("span", info.join(" ・ ")));
+    box.append(summary);
+    for (const m of items) {
+      const row = messageEntry(m, true, current);
+      const origin = conversationOrigin(m, origins);
+      if (m.job) row.querySelector("p.contextLabel")?.remove();
+      if (origin && m.thread) {
+        const prompt = state.messages.find(
+          (x) =>
+            x.from === "owner" &&
+            x.id < m.id &&
+            (x.channel ?? "dashboard") === (m.channel ?? "dashboard") &&
+            (x.id === origin.id || x.thread === origin.id),
+        );
+        if (prompt && (jobId || prompt.id !== origin.id)) {
+          row.insertBefore(
+            elt("p", "相談\u3000" + prompt.text, "promptContext"),
+            row.querySelector(".bubble"),
+          );
+        }
+        if (origin.job && origin.resolved)
+          row
+            .querySelector(".who")
+            .append(elt("span", "元の確認 #" + origin.id + " は対応済み"));
+      }
+      box.append(row);
+    }
+    fragment.append(box);
+  }
+}
+function showPending(on) {
+  if(pendingView!==on)chatReceipt="";
+  pendingView = on;
+  byId("talkView").setAttribute("aria-pressed", String(!on));
+  byId("pendingView").setAttribute("aria-pressed", String(on));
+  byId("chatInput").hidden = on;
+  byId("toTopic").hidden = on;
+  inbox.setAttribute("aria-label", on ? "確認待ちの一覧" : "会話の履歴");
   messages();
-};
+  syncCommands();
+}
+byId("pendingView").onclick = () => showPending(true);
+byId("talkView").onclick = () => showPending(false);
+const activeAnswers = new Set();
+async function answerMessage(m, j, action) {
+  if (activeAnswers.has(m.id) || historyAt || !roomFresh() || !canWrite) return;
+  const item = state.messages.find((x) => x.id === m.id);
+  if (!item || item.resolved) return;
+  if (
+    j &&
+    (pendingQuestions().get(j.id) !== item ||
+      !state.jobs.some((x) => x.id === j.id && x.status === "waiting"))
+  )
+    return;
+  if (
+    j &&
+    action === "reject" &&
+    !confirm("作業 #" + j.id + "「" + j.title + "」を取り消しますか？")
+  )
+    return;
+  const target = j ? "作業 #" + j.id : "確認 #" + m.id;
+  activeAnswers.add(m.id);
+  chatReceipt = target + " の受付を確認中…";
+  syncCommands();
+  try {
+    const ok = await send({ op: "message", id: m.id, action });
+    const updated = state.messages.find((x) => x.id === m.id);
+    const job = j && state.jobs.find((x) => x.id === j.id);
+    const status = {
+      queued: "再開を受け付けました",
+      working: "再開を受け付けました",
+      waiting: "新しい確認があります",
+      done: "完了",
+      cancelled: "取り消しました",
+      paused: "保留",
+    };
+    chatReceipt =
+      target +
+      " ・ " +
+      (!ok
+        ? "受付を確認できません。最新の状態を確認してください。"
+        : !updated?.resolved
+          ? updated?.recheckedAt && updated.recheckedAt !== m.recheckedAt
+            ? "材料不足が続いています"
+            : "受付済み。判定を確認中です"
+          : job
+            ? status[job.status]
+            : action === "accept"
+              ? "提案を承認しました"
+              : "確認を閉じました");
+  } finally {
+    activeAnswers.delete(m.id);
+    syncCommands();
+  }
+}
 function messages() {
+  const signature = JSON.stringify([
+    pendingView,
+    topic,
+    replyId,
+    state.messages,
+    state.jobs.map((j) => [
+      j.id,
+      j.status,
+      j.status === "waiting" ? j.phase : "",
+      j.title,
+    ]),
+    state.versions.map((v) => v.id),
+  ]);
+  if (chatSignature === signature) return;
+  const view = pendingView ? "pending" : draftKey(),
+    sameView = lastView === view;
+  const top = inbox.scrollTop,
+    follow = !sameView || byId("latestChat").hidden;
+  const focused = document.activeElement;
+  const focusRow = focused.closest("[data-message]")?.dataset.message;
+  const focusGroup = focused.closest("[data-request]")?.dataset.request;
+  const origins = new Map(state.messages.map((m) => [m.id, m]));
   put("toTopic", topic);
   const reply = clear("replyTo");
-  if (thread)
+  if (thread) {
+    const target = state.messages.find((m) => m.id === replyId);
+    const origin = target && conversationOrigin(target, origins);
+    const job = state.jobs.find((j) => j.id === origin?.job);
+    const label = elt(
+      "span",
+      target
+        ? (job ? "作業 #" + job.id + " " + job.title + " ・ " : "") +
+            speaker(target) +
+            " #" +
+            target.id +
+            " に返信\u3000" +
+            target.text
+        : "返信先の記録なし #" + thread,
+    );
+    label.title = label.textContent;
     reply.append(
-      button("返信先 #" + thread + "  ×", () => {
-        thread = null;
-        messages();
+      label,
+      button("解除", () => {
+        changeConversation(topic);
+        byId("text").focus();
       }),
     );
-  const inbox = byId("inbox"),
-    top = inbox.scrollTop;
-  inbox.replaceChildren();
+  }
   const nav = clear("topics"),
     root = clear("messages");
   for (const [id, n] of Object.entries(topics)) {
-    const count = state.messages.filter((m) => m.topic === id && !m.read).length;
-    const b = button(n + (count ? " " + count : ""), () => {
-      topic = id;
-      thread = null;
-      messages();
-    });
+    const count = state.messages.filter(
+      (m) => m.topic === id && !m.read,
+    ).length;
+    const b = button(n + (count ? " " + count : ""), () =>
+      changeConversation(id),
+    );
     if (id === topic) b.className = "selected";
     nav.append(b);
   }
   const t = clear("thread");
   if (thread)
     t.append(
-      button("← 一覧 スレッド #" + thread, () => {
-        thread = null;
-        messages();
-      }),
+      button("← 一覧 スレッド #" + thread, () => changeConversation(topic)),
     );
   const items = state.messages.filter((m) =>
-    thread ? m.id === thread || m.thread === thread : m.topic === topic,
+    thread
+      ? m.id === thread || m.thread === thread
+      : m.topic === topic ||
+        (m.thread && origins.get(m.thread)?.topic === topic),
   );
-  if (!items.length) root.append(elt("p", "ここに相談と回答が届きます。", "muted"));
-  const recent = items.slice(0, 3);
-  const questions = state.messages.filter(
-    (m) =>
-      !m.resolved &&
-      (m.topic === "question" || m.approval || m.proposal) &&
-      m.from !== "owner",
-  );
-  const waiting = questions.filter((m) => m.recheckedAt).length;
-  const unanswered = questions.length - waiting;
-  setText(
-    "alerts",
-    "通知 " +
-      state.messages.filter((m) => !m.read).length +
-      (unanswered ? " ・ 要回答 " + unanswered : "") +
-      (waiting ? " ・ 材料待ち " + waiting : ""),
-  );
-  const visibleMessages = new Set([...items, ...questions]);
-  for (const m of visibleMessages) {
-    const e = elt("div", undefined, "record" + (m.read ? "" : " unread"));
-    e.append(
-      elt(
-        "small",
-        (m.important ? "◆ " : "") + (m.channel==="game"?"ゲーム ":"") + ((m.proposal||m.topic==="question")?"#"+m.id+" ":"") +
-          { owner: "自分", bot: "Companion", system: "システム" }[m.from] +
-          " " +
-          time(m.at) +
-          (m.resolved ? " 解決済" : ""),
-      ),
-      elt("p", m.text),
-    );
-    if (m.proposal)
-      e.append(elt("p", m.proposalDimension + " / " + actionText(m.proposal), "mono"));
-    const j = state.jobs.find((j) => j.id === m.job);
-    if (j) e.append(elt("p", "#" + j.id + " " + actionText(j.intent), "mono"));
-    if (m.version && state.versions.some((v) => v.id === m.version))
-      e.append(
-        button("v" + m.version + " を見る", () => {
-          put("version", m.version);
-          byId("version").onchange();
-          reveal("design");
-        }),
+  if (!items.length)
+    root.append(elt("p", "ここに相談と回答が届きます。", "muted"));
+  const current = pendingQuestions();
+  const groups = pendingGroups(current);
+  const total =
+    groups.work.length + groups.proposal.length + groups.question.length;
+  const unread = state.messages.filter((m) => !m.read).length;
+  setText("alerts", "未読 " + unread + (total ? " ・ 確認 " + total : ""));
+  setText("pendingView", "確認待ち " + total);
+  byId("pendingView").classList.toggle("hasPending", total > 0);
+  const fragment = document.createDocumentFragment();
+  for (const m of items) root.append(messageEntry(m, false, current));
+  if (pendingView) {
+    pendingByRequest(fragment, groups, current, origins);
+  } else {
+    for (const m of items.toReversed())
+      fragment.append(messageEntry(m, true, current));
+    if (!items.length)
+      fragment.append(
+        elt(
+          "p",
+          "まだ会話はありません。気になることを聞いてみましょう。",
+          "muted",
+        ),
       );
-    e.append(
-      button("返信", () => replyToMessage(m)),
+  }
+  inbox.replaceChildren(fragment);
+  if (pendingView) {
+    byId("latestChat").hidden = true;
+    inbox.scrollTop = sameView ? top : 0;
+  } else if (follow) toLatest();
+  else inbox.scrollTop = top;
+  if ((focusRow || focusGroup) && sameView) {
+    const summary = [...inbox.querySelectorAll("details")]
+      .find((r) => r.dataset.request === focusGroup)
+      ?.querySelector("summary");
+    const row = [...inbox.querySelectorAll("[data-message]")].find(
+      (r) => r.dataset.message === focusRow,
     );
-    const act = (name, action) =>
-      e.append(button(name, () => send({ op: "message", id: m.id, action })));
-    if (!m.read) act("既読", "read");
-    if (!m.resolved) {
-      if (m.approval || m.proposal) act("承認", "accept");
-      if (m.proposal)
-        e.append(
-          button("条件を付けて予約", () => {
-            const rule = schedule(),
-              priority = Number(val("priority")),
-              end = deadline();
-            if (
-              !confirm(
-                "作業指示欄の条件で提案 #" +
-                  m.id +
-                  " を承認しますか？\n" +
-                  actionText(m.proposal) +
-                  "\n" +
-                  scheduleText(rule) +
-                  " ・ 優先 " +
-                  priority +
-                  (end ? " ・ 期限 " + time(end) : ""),
-              )
-            )
-              return;
-            void send({
-              op: "reserve",
-              id: m.id,
-              schedule: rule,
-              priority,
-              deadline: end,
-            });
-          }),
-        );
-      if (m.job && j?.status === "waiting") act("再確認", "retry");
-      if (j?.status === "waiting") act("作業を取り消す", "reject");
-      else if (m.proposal) act("却下", "reject");
-      else act("解決", "resolve");
-    }
-    if (items.includes(m)) root.append(e);
-    if (questions.includes(m) || recent.includes(m)) {
-      const copy = e.cloneNode(true),
-        actions = e.querySelectorAll("button");
-      copy.querySelectorAll("button").forEach((b, i) => {
-        b.onclick = actions[i].onclick;
-        b.disabled = !!historyAt || !canWrite;
-      });
-      if (questions.includes(m))
-        copy.prepend(elt("strong", m.recheckedAt ? "材料待ち" : "要回答  " + topics[m.topic]));
-      inbox.append(copy);
+    (
+      [...(row?.querySelectorAll("button") || [])].find(
+        (b) => b.textContent === focused.textContent,
+      ) ||
+      summary ||
+      inbox
+    ).focus({ preventScroll: true });
+  }
+  chatSignature = signature;
+  lastView = view;
+}
+function messageEntry(m, chat, current) {
+  const j = state.jobs.find((j) => j.id === m.job);
+  const { row, actions: e } = conversationRow(m, j);
+  if (!chat) row.classList.add("record");
+  if (chat && pendingView) row.classList.add("pendingCard");
+  const work =
+    j?.status === "waiting" &&
+    m.topic === "question" &&
+    current.get(j.id) === m;
+  const decision =
+    !m.resolved && m.from !== "owner" && (work || m.proposal || m.draft);
+  if (decision) {
+    const kind = work
+      ? m.approval
+        ? "承認待ち"
+        : m.recheckedAt
+          ? "材料待ち"
+          : "再確認待ち"
+      : m.proposal
+        ? "提案"
+        : "追加の質問";
+    row
+      .querySelector(".who")
+      .prepend(elt("strong", kind + " #" + m.id, "contextLabel"));
+    if (work) {
+      const material = /^([a-z_]+) が不足。/.exec(j.phase)?.[1];
+      row.querySelector(".bubble").textContent = material
+        ? itemLabel(material) +
+          "が足りません。" +
+          j.phase.slice((material + " が不足。").length)
+        : j.phase;
+      row.insertBefore(
+        elt(
+          "p",
+          m.approval
+            ? "承認すると変更を許可し、作業を再開します。"
+            : m.recheckedAt
+              ? time(m.recheckedAt) + " 再確認済み。材料不足が続いています。"
+              : "条件が整ったら再確認してください。返信だけでは再開しません。",
+          "waitHint",
+        ),
+        e,
+      );
     }
   }
-  inbox.scrollTop = top;
+  if (m.version && state.versions.some((v) => v.id === m.version))
+    e.append(
+      button("v" + m.version + " を見る", () => {
+        put("version", m.version);
+        byId("version").onchange();
+        reveal("design");
+      }),
+    );
+  if (m.channel !== "game" && m.channel !== "note") {
+    const reply = button(
+      work ? "相談する" : decision && m.draft ? "回答する" : "返信",
+      () => replyToMessage(m),
+    );
+    reply.className =
+      decision && m.draft && !m.proposal ? "primary" : "quietAction";
+    (decision ? e : row.querySelector(".who")).append(reply);
+  }
+  const act = (name, action) => {
+    const b = button(name, () => answerMessage(m, work ? j : null, action));
+    b.dataset.answerId = m.id;
+    b.dataset.control = "";
+    if (action === "accept" || action === "retry") {
+      b.className = "primary";
+      e.prepend(b);
+    } else {
+      b.className = work ? "cancelJob" : "quietAction";
+      e.append(b);
+    }
+  };
+  if (!m.read) {
+    const read = button("既読にする", async () => {
+      if (!(await send({ op: "message", id: m.id, action: "read" }))) {
+        chatReceipt = "既読にできません。接続を確認してください。";
+        syncCommands();
+      }
+    });
+    read.className = "quietAction";
+    row.querySelector(".who").append(read);
+  }
+  if (decision) {
+    if (work)
+      act(
+        m.approval ? "承認して再開" : "再確認する",
+        m.approval ? "accept" : "retry",
+      );
+    else if (m.proposal) act("承認", "accept");
+    if (m.proposal) {
+      const reserve = button("条件を付けて予約", () => {
+        const rule = schedule(),
+          priority = Number(val("priority")),
+          end = deadline();
+        if (
+          !confirm(
+            "作業指示欄の条件で提案 #" +
+              m.id +
+              " を承認しますか？\n" +
+              actionText(m.proposal) +
+              "\n" +
+              scheduleText(rule) +
+              " ・ 優先 " +
+              priority +
+              (end ? " ・ 期限 " + time(end) : ""),
+          )
+        )
+          return;
+        void send({
+          op: "reserve",
+          id: m.id,
+          schedule: rule,
+          priority,
+          deadline: end,
+        });
+      });
+      reserve.dataset.control = "";
+      e.append(reserve);
+    }
+    if (work) act("作業を取り消す", "reject");
+    else if (m.proposal) act("却下", "reject");
+    else act("質問を閉じる", "resolve");
+  }
+  return row;
 }
 byId("send").onclick = async () => {
   const text = val("text").trim();
   if (!text || posting || historyAt) return;
   posting = true;
+  const key = draftKey(),
+    consult = byId("consult").checked;
+  chatReceipt = "";
   syncCommands();
-  if (
-    await send({
-      op: "post",
-      topic,
-      thread,
-      text,
-      important: byId("important").checked || topic === "urgent",
-      consult: byId("consult").checked,
-      version: Number(val("version")) || null,
-    })
-  )
-    if (val("text").trim() === text) put("text", "");
+  const ok = await send({
+    op: "post",
+    topic,
+    thread,
+    text,
+    important: byId("important").checked || topic === "urgent",
+    consult,
+    ...(consult && val("chatEffort") ? { effort: val("chatEffort") } : {}),
+    version: Number(val("version")) || null,
+  });
+  if (key === draftKey()) {
+    if (ok && val("text").trim() === text) put("text", "");
+    chatReceipt = ok
+      ? consult
+        ? "送信しました"
+        : "メモを保存しました"
+      : "送信を確認できません。履歴を確認してから再送してください。";
+    if (ok && !pendingView) toLatest();
+  } else if (ok && chatDrafts.get(key)?.text.trim() === text)
+    chatDrafts.delete(key);
   posting = false;
   syncCommands();
 };
 byId("alerts").onclick = () => {
-  topic =
-    state.messages.find((m) => m.topic === "question" && !m.resolved)?.topic ||
-    state.messages.find((m) => !m.read)?.topic ||
-    "question";
-  thread = null;
-  messages();
-  if (byId("chat").hidden) compose(true);
-  else reveal("chat");
+  const pending = Object.values(pendingGroups()).flat();
+  const next = pending[0] || state.messages.find((m) => !m.read);
+  if (byId("chat").hidden || !byId("composer").hidden) {
+    if (pending.length) showPending(true);
+    else changeConversation(next?.topic || "general");
+    compose(true);
+  } else {
+    changeConversation(next?.topic || "general");
+    reveal("chat");
+  }
 };
 byId("sound").onclick = async () => {
   if (audio) {
@@ -1064,9 +1482,7 @@ byId("sound").onclick = async () => {
   byId("sound").textContent = audio ? "通知音 オン" : "通知音 オフ";
 };
 function replyToMessage(m){
-  thread=m.thread||m.id;
-  topic=m.topic;
-  messages();
+  changeConversation(m.topic,m);
   compose(true);
 }
 function pendingQuestions(){
@@ -1094,7 +1510,8 @@ function answerJob(row,j,m){
   }
   const material=/^([a-z_]+) が不足。/.exec(j.phase)?.[1];
   const supply=/手渡すか供給元|供給元に登録|保管庫・採取範囲/.test(j.phase);
-  const caption=elt("strong","確認 #"+m.id);
+  const caption=elt("strong",(m.approval?"承認が必要":"再開の条件")+" ・ 確認 #"+m.id);
+  section.append(elt("b","#"+j.id+" "+j.title),caption,elt("p",displayPhase(j)));
   const help=elt("p",material && j.phase.includes("保管庫・採取範囲")?
     (material==="iron_ore"?"この工程は鉄鉱石ブロックが対象です。鉄の原石は数に入りません。":"")+
     "供給保管庫か採取範囲を設定し、再確認してください。":m.approval?"承認すると、この変更を許可して作業を再開します。":supply?
@@ -1136,12 +1553,12 @@ function answerJob(row,j,m){
   });
   const info=elt("small",m.recheckedAt?time(m.recheckedAt)+" 再確認済み。材料不足が続いています。":"返信は相談のみ。再開には上の操作が必要です。");
   info.setAttribute("role","status");
-  section.append(caption,help,actions,info);
+  section.append(help,actions,info);
 }
 let movingJob, drawnQueue;
-function planMap(queue,jobs,statuses){
+function planMap(queue,jobs,statuses,questions){
   if(!jobs.length)return;
-  queue.append(elt("strong","実行の優先順"),elt("small"," つまみをドラッグ、または矢印で移動"));
+  queue.append(elt("strong","作業一覧 ・ "+jobs.length+"件"),elt("small","優先順を矢印かドラッグで変更","orderHelp"));
   const list=elt("ol",undefined,"planMap");
   function moveJob(id,other,focusId){
     return send({op:"arrange",action:"before",id,other}).then(ok=>{
@@ -1149,7 +1566,9 @@ function planMap(queue,jobs,statuses){
     });
   }
   for(const [idx,j] of jobs.entries()){
-    const node=elt("li",undefined,"planNode");
+    const task=elt("li",undefined,"missionTask");
+    task.id="job"+j.id;
+    const node=elt("div",undefined,"planNode");
     node.dataset.status=j.status;
     const handle=elt("span","⠿","grip");
     handle.draggable=true;
@@ -1160,7 +1579,7 @@ function planMap(queue,jobs,statuses){
       e.dataTransfer.effectAllowed="move";
       e.stopPropagation();
     };
-    handle.ondragend=()=>{movingJob=null;for(const n of list.children)n.classList.remove("over");if(drawnQueue!==queueSignature())refreshState()};
+    handle.ondragend=()=>{movingJob=null;for(const n of list.querySelectorAll(".over"))n.classList.remove("over");if(drawnQueue!==queueSignature())refreshState()};
     node.ondragover=e=>{
       if(!movingJob||movingJob===j.id)return;
       e.preventDefault();e.stopPropagation();node.classList.add("over");
@@ -1172,15 +1591,26 @@ function planMap(queue,jobs,statuses){
       if(j.id!==movingJob)void moveJob(movingJob,j.id,movingJob);
       handle.ondragend();
     };
+    const waiting=j.status==="waiting";
+    const question=questions.get(j.id);
     const jump=button("",()=>{
-      const target=byId("answer"+j.id)||byId("job"+j.id);
-      target?.focus({preventScroll:true});
-      target?.scrollIntoView({block:"center"});
+      const answer=byId("answer"+j.id);
+      const edit=byId("editJob"+j.id);
+      if(answer){
+        answer.hidden=!answer.hidden;
+        jump.setAttribute("aria-expanded", String(!answer.hidden));
+        if(answer.hidden)return;
+      }else edit.open=true;
+      const target=answer||edit.querySelector("summary");
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:"nearest"});
     });
     jump.id="jump"+j.id;
     jump.className="jump";
-    const stillMissing=j.status==="waiting"&&pendingQuestions().get(j.id)?.recheckedAt;
-    jump.append(elt("b",(stillMissing?"材料待ち":statuses[j.status])+"  #"+j.id+"  "+j.title));
+    jump.setAttribute("aria-controls",(waiting?"answer":"editJob")+j.id);
+    jump.append(elt("b","#"+j.id+"\u3000"+j.title));
+    const status=question?.recheckedAt?"材料待ち":statuses[j.status];
+    jump.append(elt("span",status+" ・ 優先度 "+j.priority,"taskState"));
     const edges=elt("span",undefined,"edges");
     if(j.parent)edges.append(elt("span","└ 工程 → #"+j.parent+" に復帰","edge"));
     if(j.schedule.when==="after"){
@@ -1191,14 +1621,16 @@ function planMap(queue,jobs,statuses){
     if(edges.childElementCount)jump.append(edges);
     const children=jobs.filter(x=>x.parent===j.id&&!x.cycles);
     const reason=children.length?"工程 "+children.map(x=>"#"+x.id).join("・")+" の終了待ち":displayPhase(j);
-    jump.append(elt("small",reason+(j.schedule.when!=="now"?" ／ "+scheduleText(j.schedule):"")));
-    if(j.status==="waiting")jump.append(elt("span",stillMissing?"再確認済み ・ 条件を見る ↓":"回答欄へ ↓","answerLink"));
+    if(!waiting || children.length || question?.recheckedAt)jump.append(elt("small",reason+(j.schedule.when!=="now"?" ／ "+scheduleText(j.schedule):"")));
+    if(waiting){
+      jump.append(elt("span",question?.approval?"変更の承認を確認":question?.recheckedAt?"不足の詳細を確認":"再開の条件を確認","answerLink"));
+    }
     const up=button("↑",()=>moveJob(j.id,jobs[idx-1].id,j.id));
     const down=button("↓",()=>moveJob(jobs[idx+1].id,j.id,j.id));
     up.disabled=!idx;down.disabled=idx+1===jobs.length;
     up.setAttribute("aria-label","#"+j.id+" を上へ");
     down.setAttribute("aria-label","#"+j.id+" を下へ");
-    node.append(handle,jump,up,down);list.append(node);
+    node.append(handle,jump,up,down);task.append(node);list.append(task);
   }
   queue.append(list);
 }
@@ -1234,7 +1666,7 @@ function refreshState() {
     osc.stop(audio.currentTime + 0.12);
   }
   if (first) alarm = Math.max(alarm, first.id);
-  setText("alerts", "通知 " + count);
+
   byId("alerts").className = count ? "selected" : "";
   const v = val("version");
   clear("version").append(new Option("編集中", ""));
@@ -1281,13 +1713,14 @@ function refreshState() {
   const questions=pendingQuestions();
   if(!movingJob&&signature!==drawnQueue){
   const open=new Set([...queue.querySelectorAll("details[open]")].map(d=>d.id));
+  const shown=new Set([...queue.querySelectorAll(".answerJob:not([hidden])")].map(el=>el.id));
   const activeId=document.activeElement?.closest("#queue [id]")?.id;
   const savedInputs=new Map([...queue.querySelectorAll("details[open] input,details[open] select")].map(el=>[el.id,el.value]));
   clear("queue");
   const statuses = {
     queued: "待機",
     working: "実行中",
-    waiting: "要回答",
+    waiting: "中断中",
     paused: "保留",
     done: "完了",
     cancelled: "取消",
@@ -1302,7 +1735,7 @@ function refreshState() {
     );
   const activeJobs=state.jobs.filter(j=>!["done","cancelled"].includes(j.status)).sort((a,b)=>
     Number(b.urgent)-Number(a.urgent)||b.priority-a.priority||(a.rank??Infinity)-(b.rank??Infinity)||(a.deadline??Infinity)-(b.deadline??Infinity)||a.id-b.id);
-  planMap(queue,activeJobs,statuses);
+  planMap(queue,activeJobs,statuses,questions);
   if(state.changes?.length){
     const changes=elt("details",undefined,"planHistory");
     changes.id="planChanges";
@@ -1312,6 +1745,8 @@ function refreshState() {
   }
   for (const j of [...activeJobs,...state.jobs.filter(j=>["done","cancelled"].includes(j.status))]) {
     const row = elt("div", undefined, "record");
+    const task=byId("job"+j.id);
+    if(!task){
     row.id="job"+j.id;row.tabIndex=-1;
     row.append(
       elt("strong", (questions.get(j.id)?.recheckedAt?"材料待ち":statuses[j.status]) + " #" + j.id),
@@ -1326,7 +1761,17 @@ function refreshState() {
         "muted",
       ),
     );
-    if(j.status==="waiting")answerJob(row,j,questions.get(j.id));
+    }else{
+      task.append(row);
+      row.classList.add("taskBody");
+      if(j.status==="waiting"){
+        answerJob(row,j,questions.get(j.id));
+        const answer=byId("answer"+j.id);
+        answer.hidden=!shown.has(answer.id);
+        byId("jump"+j.id).setAttribute("aria-expanded",String(!answer.hidden));
+      }
+      if(j.cycles || j.intent.kind==="build")row.append(elt("small",(j.cycles?j.cycles+" 回 ":"")+(j.intent.kind==="build"?"一致 "+j.matched:"")));
+    }
     if(j.field)row.append(elt("p",actionText(j.intent)+" ／ 播種 "+j.field.sown.length+" ・ 収穫 "+j.field.harvested.length,"edge"));
     if (j.goal) row.append(elt("p", j.goal));
     if (j.deadline) row.append(elt("p", "期限 " + time(j.deadline), "warn"));
@@ -1341,7 +1786,9 @@ function refreshState() {
     );
     spec.id="jobSpec"+j.id;
     if(j.reason)spec.append(elt("p",j.reason));
-    row.append(spec);
+    const tools=elt("div",undefined,"jobTools");
+    row.append(tools);
+    tools.append(spec);
     if (!["done", "cancelled"].includes(j.status)) {
       const priority = elt("input"),
         end = elt("input"),
@@ -1362,18 +1809,21 @@ function refreshState() {
       a.append(priority);
       b.append(end);
       edit.id="editJob"+j.id;
-      edit.append(elt("summary", "優先度・期限・工程を変更"), a, b);
-      row.append(edit);
+      edit.append(elt("summary","作業を操作"),elt("p","優先度・期限を変更"),a,b);
+      tools.prepend(edit);
+      const controls=elt("div",undefined,"taskControls");
+      edit.insertBefore(controls,edit.children[1]);
       const act = (name, action) =>
-        (action === "edit" ? edit : row).append(
-          button(name, () =>
-            send({
+        (action === "edit" ? edit : controls).append(
+          button(name, () => {
+            if(action==="cancel"&&!confirm("作業 #"+j.id+"「"+j.title+"」を取り消しますか？"))return;
+            return send({
               op: "job",
               id: j.id,
               action,
               priority: Number(priority.value),
               deadline: end.value ? Date.parse(end.value) : null,
-            }),
+            });},
           ),
         );
       if (j.status !== "waiting") {
@@ -1385,7 +1835,7 @@ function refreshState() {
       planEditor(edit,j,activeJobs);
       act(j.status==="waiting"?"作業を取り消す":"取消", "cancel");
     }
-    queue.append(row);
+    if(!task)queue.append(row);
   }
   for(const el of queue.querySelectorAll("details"))el.open=open.has(el.id);
   queue.querySelectorAll("details").forEach(el=>el.querySelectorAll("input,select").forEach((input,n)=>{

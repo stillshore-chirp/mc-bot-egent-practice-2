@@ -417,6 +417,36 @@ it("requires opt-in, exact origin, bearer and JSON and rejects extra authority f
     }),
   ).toThrow(/control requires dashboard authentication/u);
 });
+it("validates dashboard effort before writing and forwards it only for consultations", async () => {
+  const { send, agent, store, state } = setup();
+  try {
+    const post = {
+      op: "post",
+      topic: "general",
+      text: "試験相談",
+      thread: null,
+      important: false,
+      consult: true,
+      version: null,
+    };
+    await expect(send({ ...post, effort: "invalid" })).rejects.toThrow();
+    expect(state().messages).toHaveLength(0);
+    await send({ ...post, consult: false, effort: "high" });
+    expect(agent.consult).not.toHaveBeenCalled();
+    agent.consult.mockResolvedValue({
+      text: "試験結果",
+      proposal: null,
+      design: null,
+      question: false,
+    });
+    await send({ ...post, effort: "xhigh" });
+    expect(agent.consult.mock.calls[0]?.[2]).toBe("xhigh");
+    await vi.waitFor(() => expect(state().messages[0]?.from).toBe("bot"));
+  } finally {
+    store.close();
+  }
+});
+
 it("keeps proposals private and requires explicit approval before activating a version", async () => {
   const { send, agent, state, room, store } = setup();
   agent.consult.mockResolvedValue({

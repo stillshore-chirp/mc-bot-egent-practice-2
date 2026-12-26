@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { openAIReasoningEfforts } from "../config/schema.js";
 import { expedition } from "./expedition.js";
 import { experience } from "./outcomes.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -362,6 +363,7 @@ export const command = z.discriminatedUnion("op", [
     text: z.string().trim().min(1).max(1600),
     important: z.boolean(),
     consult: z.boolean(),
+    effort: z.enum(openAIReasoningEfforts).optional(),
     version: id.nullable(),
   }),
   z.strictObject({

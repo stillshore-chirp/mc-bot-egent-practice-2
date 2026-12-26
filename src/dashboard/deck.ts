@@ -133,7 +133,6 @@ body:has(#dashboard.detached)>header:after{content:"閲覧専用";margin-left:au
 #guide :is(#go3,#look3):disabled{display:none}
 #dashboard:not([data-workspace="観戦"]) #guide{padding-right:0}
 #hint{bottom:86px;max-width:min(580px,90vw);width:max-content;overflow-wrap:anywhere;background:#302751;z-index:42}
-#inbox{max-height:29dvh;overflow:auto;overscroll-behavior:contain;margin-bottom:8px}
 #composer{max-height:calc(100dvh - 90px)}
 .heldNotice{position:absolute;left:50%;bottom:20%;max-width:88%;transform:translateX(-50%);color:white;font-size:14px;overflow-wrap:anywhere;padding:4px 8px;background:#151024e6;pointer-events:none}
 #bag .slots .dim:not(:focus,:hover){opacity:.35}

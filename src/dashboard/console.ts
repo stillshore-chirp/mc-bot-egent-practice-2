@@ -36,8 +36,82 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #dock #chatToggle{background:linear-gradient(#ff92b2,#f76190);border-color:#ffb3ca;color:#250d23}
 #dock button:hover,#dock button[aria-expanded=true]{filter:brightness(1.13);box-shadow:0 0 0 2px #f2eaff}
 #composer,#bag{background:#201c38;color:var(--ink);border:1px solid #645786;box-shadow:0 10px 44px #01081099;border-radius:14px;padding:16px}
-#composer{position:fixed;bottom:62px;right:14px;z-index:41;width:min(390px,94vw);max-height:calc(100dvh - 78px);overflow:auto}
-#composer textarea{min-height:88px}
+#composer{position:fixed;bottom:62px;right:14px;z-index:41;width:min(450px,94vw);height:min(680px,100dvh - 84px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px}
+#composer textarea{min-height:52px;max-height:18dvh;line-height:1.55;padding:9px 11px;resize:vertical;font-size:14px}
+#composer textarea::placeholder{color:var(--muted)}
+#composer .line{margin:0}
+#composer .chatHead strong{font-size:17px;color:var(--ink)}
+#composer #inbox{flex:1;max-height:none;min-height:72px;margin:0;overflow:auto;overscroll-behavior:contain;scroll-padding:6px;padding:0 5px 0 1px}
+.chatLine{width:fit-content;max-width:92%;margin:0 0 14px;overflow-wrap:anywhere}
+.chatLine:last-child{margin-bottom:2px}
+.chatLine.self{margin-left:auto}
+.chatLine .who{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.chatLine.self .who{justify-content:flex-end}
+.chatLine .who b:not(.contextLabel){color:var(--accent);font-size:13px}
+.chatLine .bubble{background:var(--surface-raised);padding:9px 12px;border-radius:3px 13px 13px;margin:4px 0;font-size:14px;line-height:1.65;white-space:pre-wrap}
+.chatLine.self .bubble{background:#513590;border-radius:13px 3px 13px 13px}
+.chatLine.system .bubble{border-left:3px solid var(--warning)}
+.chatLine .chatActions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chatLine.self .chatActions{justify-content:flex-end}
+#composer .quietAction{background:none;box-shadow:none;color:var(--accent);border-color:transparent;font-size:12px;padding:2px 5px}
+#composer .quietAction:hover{background:var(--key-face);color:white}
+#composer #replyTo:not(:empty){border-left:3px solid var(--accent);padding:4px 8px;background:var(--surface-raised);border-radius:4px}
+#replyTo span{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#composer #postStatus:empty,#composer #replyTo:empty{display:none}
+#composer #postStatus{font-size:13px;line-height:1.5}
+#composer #send{min-width:80px;min-height:38px}
+#composer .composeActions label{min-height:36px;cursor:pointer}
+#composer #latestChat{align-self:center}
+#chatInput{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0}
+#chatInput #chatEffort{color:var(--ink);font-size:13px;max-width:38vw}
+#chatEffort:disabled{opacity:.55}
+#chatInput .effortChoice{gap:8px}
+@media(min-width:460px){#chatInput{grid-template-columns:minmax(0,1fr) auto;column-gap:10px}#chatInput :is(#replyTo,.line:has(textarea)){grid-column:1/-1}}
+#chatViews{display:flex;border-bottom:1px solid var(--line)}
+#chatViews button{flex:1;background:none;color:var(--muted);font-size:14px;box-shadow:none;border:none;border-radius:0;border-bottom:3px solid transparent;padding:6px}
+#chatViews button[aria-pressed=true]{color:var(--ink);border-color:var(--accent);font-weight:700}
+#chatViews button:hover{background:var(--surface-raised)}
+#chatViews #pendingView.hasPending{color:var(--warning)}
+#chatViews #pendingView[aria-pressed=true]{border-color:var(--warning)}
+#composer .waitGroup{font-weight:700;color:var(--warning);margin:14px 0 8px}
+#composer .waitGroup:first-child{margin:0 0 8px;color:var(--muted);font-weight:400}
+.requestGroup{background:var(--surface-raised);border:1px solid var(--key-edge);border-radius:10px;margin:0 0 10px;overflow-wrap:anywhere}
+#inbox .requestGroup summary{cursor:pointer;padding:10px 12px;color:var(--accent);border-radius:9px}
+.requestGroup summary:hover{background:#ffffff0a}
+.requestGroup summary:focus-visible{outline:2px solid var(--warning);outline-offset:-2px}
+.requestGroup summary strong{color:var(--ink);font-size:14px;line-height:1.55;vertical-align:top;display:inline-block;width:calc(100% - 22px)}
+.requestGroup:not([open]) summary strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.requestGroup summary span{display:block;margin:3px 0 0 16px;color:var(--muted);font-size:12px}
+#inbox .requestGroup .pendingCard{background:none;padding:9px 12px;border:0;border-top:1px solid var(--key-edge);border-radius:0;margin:0}
+.promptContext{font-size:13px;color:var(--muted);padding-left:8px;border-left:2px solid var(--accent);line-height:1.45;white-space:pre-wrap;margin:4px 0}
+
+#inbox .pendingCard{width:100%;max-width:100%;background:var(--surface-raised);padding:12px;border:1px solid var(--key-edge);border-radius:10px;margin:0 0 10px}
+.pendingCard .bubble{padding:0;background:none;border:0;border-radius:0}
+.pendingCard .chatActions{margin-top:10px}
+.chatLine .contextLabel{color:var(--warning);font-size:13px;font-weight:700;margin:4px 0}
+.chatLine .waitHint{color:var(--muted);margin:4px 0;line-height:1.55}
+#composer .chatActions button{min-height:36px}
+#inbox .pendingCard.system .bubble{border:0;padding:0}
+#composer .chatLine .who strong{color:var(--warning)}
+@media(max-width:500px){#composer .chatActions button,#composer #closeChat,#composer #chatViews button{min-height:44px}}
+#composer .chatActions .cancelJob{color:var(--danger);background:none;box-shadow:none;border-color:transparent}
+#composer .chatActions .primary{background:var(--accent);color:var(--body)}
+#composer .chatActions .primary:hover{filter:brightness(1.1)}
+#composer :is(button,select,textarea):focus-visible{outline:2px solid var(--warning);outline-offset:1px}
+#composer #inbox:focus-visible{outline:1px solid var(--accent)}
+@media(pointer:coarse){#composer :is(.chatActions,#chatViews) button{min-height:44px}}
+
+#composer .chatHead #closeChat{min-width:36px;min-height:36px}
+@media(max-height:610px){#composer textarea{height:54px}#composer #replyTo:not(:empty){padding-block:0}}
+@media(max-width:500px){
+ #composer{padding:10px;gap:6px}
+ #composer #send{flex-shrink:0}
+ #composer textarea{font-size:16px}
+ #composer :is(button,select),#composer #send,#composer .composeActions label{min-height:44px}
+ #composer .composeActions{gap:3px}
+ #composer #send{min-width:62px}
+}
+
 #bag{width:min(570px,98vw);max-width:98vw;padding:clamp(8px,2vw,18px)}
 #bag::backdrop{background:#010a10aa}
 #bag .slots{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px;margin:5px 0 12px}
@@ -108,11 +182,31 @@ button.emergency:hover:enabled{background:#ff9bab;color:#260b1b;border-color:#ff
 #queue .answerLink{display:inline-block;color:#ffcb92;text-decoration:underline;text-underline-offset:3px;margin-top:4px}
 #queue .answerJob{margin:7px 0;padding:8px 10px;background:#342940;border-left:3px solid #ffbc7b;font-size:13px;scroll-margin:8px}
 #queue .answerJob:focus{outline:2px solid #ffcb92;outline-offset:1px}
-#queue .answerJob strong{color:#ffcb92}
+#queue .answerJob strong{display:block;color:#ffcb92;font-size:12px}
 #queue .answerActions{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 5px}
 #console #queue .answerActions button{margin:0;min-height:34px;padding:4px 9px;font-size:13px}
 #console #queue .answerActions button:first-child{background:#ffd09c;color:#291b30;border-color:#ffe7c9;text-shadow:none;font-weight:700}
 #console #queue .answerActions button:first-child:hover{background:#ffe3bf}
+#queue .orderHelp{display:block;color:var(--muted);margin-top:4px}
+#queue .missionTask{background:var(--surface-raised);border:1px solid var(--line);border-radius:9px;padding:7px 8px;margin-bottom:10px}
+#queue .missionTask .planNode{border:0;padding:0;margin:0;gap:3px}
+#queue .missionTask .planNode:before{content:none}
+#queue .missionTask .jump b{color:var(--ink);font-size:14px}
+#queue .missionTask .jump small{font-size:12px;color:var(--muted)}
+#queue .taskState{display:block;font-size:12px;color:var(--nodeColor,var(--accent));margin:4px 0}
+#queue .jump[aria-expanded] .answerLink:after{content:" ▾"}
+#queue .jump[aria-expanded=true] .answerLink:after{content:" ▴"}
+#console #queue .taskBody{border:none;padding:0}
+#queue .jobTools{display:flex;gap:4px 12px;flex-wrap:wrap;margin:4px 0 0 22px}
+#queue .jobTools details{max-width:100%;margin:0}
+#queue .jobTools details[open]{flex-basis:100%}
+#queue .jobTools summary{cursor:pointer;color:var(--accent);padding:4px 0;font-size:13px}
+#queue .taskControls{display:flex;gap:4px;flex-wrap:wrap}
+#queue .taskControls button:last-child{color:var(--danger)}
+#queue .missionTask .answerJob{margin:6px 0;border-radius:5px}
+#queue .missionTask .answerJob small{display:block;color:var(--muted);line-height:1.5}
+#queue .missionTask :is(button,summary):focus-visible{outline:2px solid var(--warning);outline-offset:1px}
+@media(pointer:coarse){#console #queue .missionTask :is(button,summary){min-height:44px;min-width:44px}}
 #queue .planHistory{border-bottom:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
 #queue .planHistory p{margin:6px 0 10px;line-height:1.6}
 #queue .edges{display:block;margin:0;padding:0 0 0 11px;border-left:2px solid #786598}
@@ -249,11 +343,18 @@ export const consoleMarkup = `
  </div>
  <div id="dock"><button id="bagToggle" aria-haspopup="dialog">バッグ</button><button id="chatToggle" aria-controls="composer" aria-expanded="false">チャット ▴</button></div>
  <section id="composer" aria-label="チャット送信" hidden>
- <div class="line"><strong>メッセージ</strong><select id="toTopic" aria-label="送信先"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
- <div id="inbox"></div><div id="postStatus" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
- <div class="line" id="replyTo"></div>
-    <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="例 小麦を2株育てて ／ #3を保留"></textarea></div>
-    <div class="line"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><label><input id="important" type="checkbox">重要</label><span class="spacer"></span><button id="send" data-control class="primary">送信 ↗</button></div>
+ <div class="line chatHead"><strong>チャット</strong><select id="toTopic" aria-label="会話の話題"></select><span class="spacer"></span><button id="closeChat" aria-label="閉じる">×</button></div>
+ <div id="chatViews" role="group" aria-label="チャットの表示">
+  <button id="talkView" aria-pressed="true" aria-controls="inbox">会話</button>
+  <button id="pendingView" aria-pressed="false" aria-controls="inbox">確認待ち 0</button>
+ </div>
+ <div id="inbox" role="region" aria-label="会話の履歴" tabindex="0"></div>
+ <button id="latestChat" hidden>最新の発言へ ↓</button>
+ <div id="postStatus" role="status" class="warn"></div><button id="resumeLive" hidden>LIVEに戻る</button>
+ <div id="chatInput"><div class="line" id="replyTo"></div>
+    <div class="line"><textarea id="text" aria-label="メッセージ" maxlength="1600" rows="2" placeholder="相談や依頼を入力"></textarea></div>
+    <div class="line composeActions"><label class="effortChoice">推論強度<select id="chatEffort" aria-label="推論強度" title="この画面の相談に適用。強くすると応答時間や消費量が増える場合があります。"><option value="">既定</option><option value="none">なし</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">非常に高い</option><option value="max">最大</option></select></label><span class="spacer"></span><label><input id="important" type="checkbox">重要</label></div>
+    <div class="line composeActions"><label><input id="consult" type="checkbox" checked><span id="consultLabel">相談・依頼</span></label><span class="spacer"></span><button id="send" data-control class="primary">送信</button></div></div>
  </section>
  <dialog id="bag" aria-labelledby="bagTitle">
  <div class="line"><h2 id="bagTitle">バッグ</h2><strong id="bagTime"></strong><span class="spacer"></span><button id="closeBag">閉じる ×</button></div>

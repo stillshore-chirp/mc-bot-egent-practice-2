@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "0d122a48ffd11fa96f8cf031171ec7d6509fb896e49b3e229bb8a00c3bc30b36",
-  "reviewSha256": "a61a95da5455473387dd28ffc0786544056e46189d18e9fa2087a74ed8058b53",
-  "reviewedSet": "8889b85ec7958b50c2d5b288c7a95d9fce8c83672760fb917a6593faeb75df72",
+  "reviewSha256": "683ba335bdc82c1c9a171e4711de5e4e578b9c5d9d8b654ff2a9e720956f446e",
+  "reviewedSet": "cc668002a1949f83ff5fa532d9987618baa00f0b960ea0ce924b49cf7bf98d37",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -509,14 +509,14 @@
       "evidence": "docs/observation-examples/idle-activity.png"
     },
     "src/dashboard/console.ts": {
-      "sha256": "11174ac4a2cb39e2b3986db69ca2280f60b9857f8b0d7c613d0a2521477dabd1",
+      "sha256": "3b36e36dad7b305b10686da7138ce9e0f52335261d5f58b861cb67284b14e7b3",
       "source": "src/dashboard/console.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/mission-after.png"
+      "evidence": "docs/observation-examples/chat-after.png"
     },
     "src/dashboard/creatures.ts": {
       "sha256": "73f3b098047982bd3c012b4727fb214a03cf16a7de92a6e216b0b2d1e070f3b7",
@@ -529,14 +529,14 @@
       "evidence": "docs/observation-examples/view-sentries.png"
     },
     "src/dashboard/deck.ts": {
-      "sha256": "20ad0c6dfb9f03ce718c32e5b21a77b2b5fe720cb278be26851c2f609c2c19e6",
+      "sha256": "cfc7dc19953ba10bcb6cfe3186dc12c7b4a0f0c2e5a3e12b100166d01f57714d",
       "source": "src/dashboard/deck.ts",
       "kind": "ai-assisted",
       "method": "独自の観戦画面の構成、操作と状態表示をCSSで作図",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/route-after.png",
+      "evidence": "docs/observation-examples/chat-after.png",
       "inputsReviewed": "独自に作図した立方体と配色。外部画像や公式素材を入力・転用していない。"
     },
     "src/dashboard/furniture.ts": {
@@ -622,14 +622,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/operator.ts": {
-      "sha256": "e47c32e6b1bf1b225aec954e50065b365348a2d33e6f1f72d0bf13e03d71d5e1",
+      "sha256": "123a853c89a9cecdfebac35cb7ac763f1499b725f06271a0cb869381a4414b3d",
       "source": "src/dashboard/operator.ts",
       "kind": "original",
       "method": "HTML、CSS、Canvas と観測UI",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/mission-after.png"
+      "evidence": "docs/observation-examples/chat-after.png"
     },
     "src/dashboard/page.ts": {
       "sha256": "b17bdbb60d5d9c57703f6211231835a9ed4f1db956466f0711e98ae353180fcf",
@@ -1214,6 +1214,76 @@
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/material-question-after.png",
       "inputsReviewed": "既存の表示名と識別子を参照。ゲームの言語ファイルや外部素材を使用していない。"
+    },
+    "docs/observation-examples/chat-before.png": {
+      "sha256": "03fe9871c624755cf2df27847a541af4fa46e3c01dafa3c18ee7aefe05004e20",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成8発言、変更前のチャット",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/chat-before.png"
+    },
+    "docs/observation-examples/chat-after.png": {
+      "sha256": "21d6fa3b290595d20ce53c461e3f02798c60fae2bda9e5c60b341bc7efa0efd3",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成8発言、変更後のチャット",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/chat-after.png"
+    },
+    "docs/observation-examples/chat-grouped.png": {
+      "sha256": "50b407b7cd2ef917769a30129c058bdae35230963487a41a5f66e4897ef20de1",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成6作業と6質問、作業別の関連付け",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/chat-grouped.png"
+    },
+    "docs/observation-examples/chat-reply.png": {
+      "sha256": "1f3c445268155414ae260b58d767846511ed99417d8520f4e008a89f8e3432b3",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成会話への返信、強度の選択",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/chat-reply.png"
+    },
+    "docs/observation-examples/task-list-before.png": {
+      "sha256": "8afc795f05844c01b802c136e468d274148d2cba3572bcba8644fabe38184df2",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成2作業のミッション、変更前",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/task-list-before.png"
+    },
+    "docs/observation-examples/task-list-after.png": {
+      "sha256": "110714ce7cfe3dee1bc06c23ad5bb21d7d5e38da3712ce86deb5911a1d5b5d69",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成2作業のミッション、変更後",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/task-list-after.png"
+    },
+    "docs/observation-examples/task-list-answer.png": {
+      "sha256": "427c42c358b6a78d13fb0696626a1c06cef43958a4a49b4f619eb82c14529256",
+      "source": "tests/e2e/chat-panel.ts",
+      "kind": "test-capture",
+      "method": "合成2作業のミッション、中断した作業の再開条件",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/task-list-answer.png"
     }
   },
   "excludedDependencyAssets": {
