@@ -6940,6 +6940,54 @@ it("continues gathering at an established iron mine after the last equipment upg
   const resumed = resume();
   expect(resumed.action).toMatchObject({ survey: low });
   expect(resumed.depart).toBeGreaterThan(1);
+  // The bed and replacement chest are away from the old bench. The
+  // original chest and furnace were lost, but the gallery still exists.
+  const displaced = roomSchema.parse(returned);
+  stock.raw_iron = 19;
+  if (!displaced.relay) throw Error();
+  const bed = { ...origin, x: -10, y: origin.y - 1 };
+  const chest = { ...origin, x: -5, y: origin.y - 1 };
+  displaced.landmarks = { home: chest, bed, respawn: bed };
+  const old = displaced.relay;
+  const world = {
+    ...w,
+    block: (p: Point) =>
+      key(p) === key(chest)
+        ? "chest"
+        : key(p) === key(old.crafting_table)
+          ? "crafting_table"
+          : "air",
+    context: () => ({ ...w.context(), position: bed }),
+  };
+  const wake = () => {
+    store.writeRoom(displaced);
+    const room = new ControlRoom(store, world, agent);
+    expect(room.provision(equipped, () => false, "preview")).toMatchObject({
+      survey: low,
+    });
+    expect(
+      roomSchema.parse(store.readRoom()).experience?.depart,
+    ).toBeUndefined();
+    return room.provision(equipped, () => false);
+  };
+  expect(wake()).toMatchObject({ survey: low, op: { kind: "move_to" } });
+  expect(roomSchema.parse(store.readRoom()).experience?.depart).toBeGreaterThan(
+    1,
+  );
+  stock.raw_iron = 32;
+  expect(wake()).toMatchObject({ survey: low });
+  displaced.locks = ["move_to"];
+  store.writeRoom(displaced);
+  expect(
+    new ControlRoom(store, world, agent).provision(equipped, () => false)?.op
+      ?.kind,
+  ).not.toBe("move_to");
+  displaced.locks = [];
+  old.visits = 0;
+  store.writeRoom(displaced);
+  new ControlRoom(store, world, agent).provision(equipped, () => false);
+  expect(roomSchema.parse(store.readRoom()).experience?.depart).toBeUndefined();
+  stock.raw_iron = 32;
   returned.relay.visits = 0;
   expect(resume().depart).toBeUndefined();
   returned.relay.visits = 1;
