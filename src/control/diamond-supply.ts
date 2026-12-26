@@ -1,3 +1,4 @@
+import { footingMaterials } from "../minecraft/footing.js";
 import { oreTier } from "../minecraft/ore.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { isAir, key, type Point } from "../minecraft/survey.js";
@@ -270,6 +271,8 @@ export class DiamondSearch {
     const advance = (p: Point) =>
       move(p, p.y < floor.y ? "坑道を一段下る" : "未調査の岩面へ前進", 0.55);
     let corridor: Step | undefined;
+    let crossing: Step | undefined;
+    let retreat: Step | undefined;
     for (const turn of [0, 1, 3, 2]) {
       const index = (heading + turn) % 4;
       const dir = sides[index];
@@ -281,7 +284,16 @@ export class DiamondSearch {
       if ([head, foot, tread].some(blocked)) continue;
       const fresh = same && this.cut && key(this.cut) === key(foot);
       const face = !open(head) ? head : !open(foot) ? foot : undefined;
-      const down = floor.y > depth && fresh && open(foot) && open(head);
+      // If a step would flood the tunnel, keep the level approach
+      // available and try the next column.
+      const down =
+        floor.y > depth &&
+        fresh &&
+        open(foot) &&
+        open(head) &&
+        galleryFloor(w.block(below(tread)) ?? "") &&
+        !sides.some(([dx, dz]) => liquid(shift(tread, dx, 0, dz))) &&
+        !supportsPlayer(w, c, s, tread);
       const p = face ?? (down && !open(tread) ? tread : undefined);
       let next: Step | undefined;
       if (p) {
@@ -302,7 +314,7 @@ export class DiamondSearch {
           })
         )
           continue;
-        if (p === tread && !galleryFloor(w.block(below(tread)) ?? "")) continue;
+
         next = use(
           p,
           name,
@@ -310,6 +322,41 @@ export class DiamondSearch {
           face ? "未調査の岩面を掘進" : "下り階段を掘る",
         );
       } else {
+        // A bank across a narrow channel is still a work face. Require
+        // a visible destination, and observe the new footing before moving.
+        if (!down && w.block(tread) === "water" && !crossing) {
+          const bank = shift(foot, x, 0, z);
+          const face = [above(bank), bank].find(
+            (q) => rock.test(w.block(q) ?? "") && w.visibleFloor?.(above(q)),
+          );
+          const item = footingMaterials.find((n) => free[n]);
+          if (
+            face &&
+            item &&
+            ![bank, above(bank), below(bank)].some(blocked) &&
+            galleryFloor(w.block(below(bank)) ?? "")
+          ) {
+            const bridge: Step = {
+              phase: "浅瀬に足場を置いて岩面へ渡る",
+              op: { kind: "place", item, position: tread },
+              expectedBlock: "water",
+            };
+            if (eligible(bridge)) crossing = bridge;
+            else if (
+              galleryFloor(w.block(below(tread)) ?? "") &&
+              !liquid(above(face))
+            ) {
+              const reach = use(
+                face,
+                w.block(face) ?? "",
+                digging,
+                "対岸の岩面を開く",
+              );
+              if (eligible(reach)) crossing = reach;
+            }
+          }
+          continue;
+        }
         const step = down ? tread : foot;
         if (
           !galleryFloor(w.block(below(step)) ?? "") ||
@@ -317,8 +364,11 @@ export class DiamondSearch {
         )
           continue;
         if (!fresh) {
-          if (same && this.last && key(foot) === key(this.last)) continue;
           const walk = advance(foot);
+          if (same && this.last && key(foot) === key(this.last)) {
+            if (eligible(walk)) retreat = walk;
+            continue;
+          }
           if (!corridor && eligible(walk)) corridor = walk;
           continue;
         }
@@ -333,6 +383,18 @@ export class DiamondSearch {
       }
       return next;
     }
+    if (crossing) {
+      if (commit && crossing.op?.kind === "place") {
+        this.order = j.id;
+        const destination = above(crossing.op.position);
+        this.heading = sides.findIndex(
+          ([x, z]) => key(shift(floor, x, 0, z)) === key(destination),
+        );
+        this.last = undefined;
+      }
+      return crossing;
+    }
+    corridor ??= retreat;
     if (corridor && commit) {
       this.order = j.id;
       this.last = floor;

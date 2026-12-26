@@ -8655,3 +8655,48 @@ it("keeps a remote masonry receipt while a diamond request makes tools and smelt
     item: "iron_pickaxe",
   });
 });
+
+it("bridges to an exposed diamond search face without trusting an unconfirmed placement", async () => {
+  const { world, room, blocks, stock, store, agent } = await swordOrder();
+  const c = world.context();
+  Object.assign(world, {
+    visibleFloor: () => true,
+    context: () => ({
+      ...c,
+      stock: { ...stock },
+      position: { x: 0.98, y: 70, z: 0.4 },
+    }),
+  });
+  Object.assign(stock, { cobblestone: 9, stone_pickaxe: 1 });
+  const hand = { name: "stone_pickaxe", durability: 80 };
+  const equipped = {
+    ...view,
+    self: { ...view.self, equipment: { hand } },
+  } as unknown as PlayerBodyObservation;
+  const water = { x: 1, y: 69, z: 0 };
+  blocks.set(key(water), "water");
+  blocks.set(key({ ...water, x: 2 }), "stone");
+  blocks.set(key(target), "stone");
+  blocks.set(key({ ...target, y: 71 }), "stone");
+  room.sample();
+  const plan = () => room.provision(equipped, () => false);
+  const first = plan();
+  expect(first?.op).toMatchObject({
+    kind: "place",
+    position: water,
+    item: "cobblestone",
+  });
+  if (!first) throw Error();
+  expect(plan()?.op?.kind).toBe("place");
+  blocks.set(key(water), "lava");
+  const execute = vi.fn(async () => equipped);
+  await room.supply(first, execute, () => true);
+  expect(execute).not.toHaveBeenCalled();
+  expect(plan()?.miningJob).toBeUndefined();
+  blocks.set(key(water), "cobblestone");
+  const resumed = new ControlRoom(store, world, agent);
+  expect(resumed.provision(equipped, () => false)?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 1.5, y: 70, z: 0.5 },
+  });
+});

@@ -5674,6 +5674,17 @@ export class Provisioner {
         )))
     )
       return;
+    if (
+      a.miningJob &&
+      op.kind === "place" &&
+      a.expectedBlock === "water" &&
+      (!current() ||
+        !stillNeeded() ||
+        w.block(op.position) !== "water" ||
+        !allowed(op, s, before.dimension) ||
+        protectedWall(s, before.dimension, op.position))
+    )
+      return;
     if (a.miningJob && op.kind === "dig") {
       const guard = confirmDig;
       confirmDig = () =>
@@ -5718,7 +5729,7 @@ export class Provisioner {
         range(cell(live.position), cell(trip.goal.position)) <= trip.goal.range;
       trip.report.result = ok ? "arrived" : "missed";
     }
-    if (a.exitGuard && op.kind === "place")
+    if ((a.exitGuard || a.miningJob) && op.kind === "place")
       ok = ok && w.block(op.position) === op.item;
     if (a.relay && ok) {
       const r = a.relay;
