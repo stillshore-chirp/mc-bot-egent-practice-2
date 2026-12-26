@@ -8700,3 +8700,40 @@ it("bridges to an exposed diamond search face without trusting an unconfirmed pl
     position: { x: 1.5, y: 70, z: 0.5 },
   });
 });
+
+it("crosses open ground to a visible diamond search face, then cuts instead of circling", async () => {
+  const { world, room, blocks, stock } = await swordOrder();
+  const c = world.context();
+  let x = 0.98;
+  Object.assign(world, {
+    visibleFloor: () => true,
+    context: () => ({
+      ...c,
+      stock: { ...stock },
+      position: { x, y: 70, z: 0.5 },
+    }),
+  });
+  stock.stone_pickaxe = 1;
+  const hand = { name: "stone_pickaxe", durability: 74 };
+  const equipped = {
+    ...view,
+    self: { ...view.self, equipment: { hand } },
+  } as unknown as PlayerBodyObservation;
+  blocks.delete(key(target));
+  for (let i = -1; i <= 8; i++)
+    blocks.set(key({ x: i, y: 69, z: 0 }), "granite");
+  const rock = { x: 8, y: 71, z: 0 };
+  blocks.set(key(rock), "stone");
+  blocks.set(key({ ...rock, y: 70 }), "stone");
+  room.sample();
+  const plan = () => room.provision(equipped, () => false)?.op;
+  blocks.set(key({ x: 4, y: 69, z: 0 }), "lava");
+  expect(plan()).not.toMatchObject({ kind: "move_to", position: { x: 7.5 } });
+  blocks.set(key({ x: 4, y: 69, z: 0 }), "granite");
+  expect(plan()).toMatchObject({
+    kind: "move_to",
+    position: { x: 7.5, y: 70, z: 0.5 },
+  });
+  x = 7.5;
+  expect(plan()).toEqual({ kind: "dig", position: rock });
+});

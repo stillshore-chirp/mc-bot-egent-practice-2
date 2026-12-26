@@ -269,7 +269,47 @@ export class DiamondSearch {
     const liquid = (p: Point) =>
       /^(lava|water|magma_block)$/u.test(w.block(p) ?? "");
     const advance = (p: Point) =>
-      move(p, p.y < floor.y ? "坑道を一段下る" : "未調査の岩面へ前進", 0.55);
+      move(p, p.y < floor.y ? "坑道を一段下る" : "未調査の岩面へ前進", 0.4);
+    // In an open room, walk to an observed wall instead of repeatedly
+    // choosing a neighbouring tile. Verify the whole level approach,
+    // including the last landing, and stop short of the actual cut.
+    const approachWall = (): Step | undefined => {
+      for (const turn of [0, 1, 3, 2]) {
+        const index = (heading + turn) % 4;
+        const dir = sides[index];
+        if (!dir) continue;
+        const [x, z] = dir;
+        let landing: Point | undefined;
+        for (let n = 1; n <= 48; n++) {
+          const p = shift(floor, n * x, 0, n * z),
+            head = above(p);
+          if ([p, head, below(p)].some(blocked)) break;
+          if (!open(p) || !open(head)) {
+            const face = open(head) ? p : head;
+            if (
+              !landing ||
+              !rock.test(w.block(face) ?? "") ||
+              !w.visibleFloor?.(above(face)) ||
+              !w.visibleFloor(landing, true) ||
+              liquid(above(face)) ||
+              sides.some(([dx, dz]) => liquid(shift(face, dx, 0, dz)))
+            )
+              break;
+            const walk = move(landing, "空洞の対岸に見える岩面へ", 0.4);
+            if (!eligible(walk)) break;
+            if (commit) {
+              this.order = j.id;
+              this.heading = index;
+              this.last = floor;
+              this.cut = undefined;
+            }
+            return walk;
+          }
+          if (!galleryFloor(w.block(below(p)) ?? "")) break;
+          landing = p;
+        }
+      }
+    };
     let corridor: Step | undefined;
     let crossing: Step | undefined;
     let retreat: Step | undefined;
@@ -394,6 +434,8 @@ export class DiamondSearch {
       }
       return crossing;
     }
+    const towardWall = approachWall();
+    if (towardWall) return towardWall;
     corridor ??= retreat;
     if (corridor && commit) {
       this.order = j.id;
