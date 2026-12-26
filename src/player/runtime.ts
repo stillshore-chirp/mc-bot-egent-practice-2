@@ -5495,6 +5495,9 @@ export class CompanionRuntime {
           this.#room?.life(
             event.type === "bot_respawn" ? "再出現" : "死亡",
             event.type === "bot_death",
+            event.type === "bot_death"
+              ? this.#body.deathContext?.(event.at)
+              : undefined,
           );
       } catch (error) {
         this.#logError(error, "Observed life event could not be persisted");

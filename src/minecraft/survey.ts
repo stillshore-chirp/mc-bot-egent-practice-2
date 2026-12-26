@@ -231,14 +231,12 @@ export class Survey {
     }
   }
   private watched?: Bot;
-  private firstStock?: { at: number; dimension: string; names: string[] };
   private tiles = new Map<
     string,
     { column: object; slab: Slab; dimension: string }
   >();
   watch(bot: Bot) {
     this.watched = bot;
-    delete this.firstStock;
     this.nextBase = 0;
     this.sleptAt = 0;
     this.spawnPoint = undefined;
@@ -247,15 +245,7 @@ export class Survey {
       died = true;
     });
     bot.on("spawn", () => {
-      if (this.watched !== bot) return;
-      // Paper can clear every slot before delivering the fatal health packet.
-      // At login we may not yet have a normal living sample for this life.
-      this.firstStock = {
-        at: Date.now(),
-        dimension: (bot as Partial<Bot>).game?.dimension ?? "",
-        names: this.carried(bot),
-      };
-      if (!died) return;
+      if (this.watched !== bot || !died) return;
       died = false;
       if (bot.game.dimension === "overworld")
         this.remember({ respawn: point(bot.entity.position.floored()) });
@@ -289,29 +279,6 @@ export class Survey {
     bot.on("blockUpdate", (_before, after) => invalidate(after.position));
     bot.on("chunkColumnLoad", invalidate);
     bot.on("chunkColumnUnload", invalidate);
-  }
-  private carried(bot: { inventory?: Partial<Bot["inventory"]> }) {
-    // Skip crafting output and grid. Include armor and the off hand.
-    return [
-      ...new Set(
-        (bot.inventory?.slots ?? [])
-          .slice(5, 46)
-          .flatMap((item) => (item ? [item.name] : [])),
-      ),
-    ];
-  }
-  // Read synchronously on death. Ordinary operations still require terrain.
-  deathContext() {
-    const b: Partial<Bot> | undefined = this.watched;
-    if (!b?.entity || !b.game) return;
-    const initial = this.firstStock;
-    delete this.firstStock;
-    return {
-      position: point(b.entity.position),
-      dimension: b.game.dimension,
-      initial,
-      carried: this.carried(b),
-    };
   }
   private path: Point[] = [];
   constructor(

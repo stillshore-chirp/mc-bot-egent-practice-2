@@ -55,6 +55,7 @@ import {
 } from "../player/store.js";
 import { key, type Point, isAir } from "../minecraft/survey.js";
 import type {
+  DeathContext,
   PlayerOperation,
   PlayerBodyObservation,
 } from "../minecraft/player-body.js";
@@ -1922,7 +1923,7 @@ export class ControlRoom {
   atLoss(p: Point, dimension: string) {
     return nearLoss(this.data, p, dimension);
   }
-  life(type: string, death = false) {
+  life(type: string, death = false, observed?: DeathContext) {
     if (death) {
       // End only the failed trip. Keep the observations, job queue and
       // reservations, but never attribute its probes to a future return.
@@ -1935,7 +1936,6 @@ export class ControlRoom {
         delete e.side;
         e.result = "死亡・再照合";
       }
-      const observed = this.world.deathContext?.();
       const { position: p, dimension } = observed ?? this.world.context();
       const at = Date.now();
       this.data.losses = this.data.losses

@@ -19,7 +19,6 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
   Partial<
     Pick<
       Survey,
-      | "deathContext"
       | "wornArmor"
       | "roadSite"
       | "watchFootfalls"
