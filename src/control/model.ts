@@ -130,6 +130,7 @@ export const rearrange = z.strictObject({
   title: title.optional(),
 });
 const job = plan.extend({
+  sourcingDiamond: z.literal(true).optional(),
   field: z
     .strictObject({
       plots: z.array(position).max(64),
@@ -217,6 +218,13 @@ const message = z.strictObject({
   version: id.nullable(),
 });
 const event = z.strictObject({ at: z.number(), text: z.string() });
+const batch = z.strictObject({
+  position,
+  dimension: z.string(),
+  ore: itemName,
+  count: z.int().min(1).max(8),
+  check: z.number(),
+});
 export const roomSchema = z.strictObject({
   relay: z
     .strictObject({
@@ -320,15 +328,8 @@ export const roomSchema = z.strictObject({
   replant: z.strictObject({ position, dimension: z.string() }).optional(),
   // Harvesting seed for an interrupted sowing can leave a second hole.
   seedPlot: z.strictObject({ position, dimension: z.string() }).optional(),
-  smelting: z
-    .strictObject({
-      position,
-      dimension: z.string(),
-      ore: itemName,
-      count: z.int().min(1).max(8),
-      check: z.number(),
-    })
-    .optional(),
+  smelting: batch.optional(),
+  deferredBatch: batch.optional(),
   stock: numbers.default({}),
   health: z.number().nullable().default(null),
   seen: z.number().default(0),

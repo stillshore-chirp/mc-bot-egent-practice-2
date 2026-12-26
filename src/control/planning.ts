@@ -34,6 +34,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "safeApproach"
       | "observeApproaches"
       | "ironSites"
+      | "diamondSites"
       | "exposedStone"
       | "blockLight"
       | "repairFace"
@@ -391,15 +392,24 @@ export function approach(
 export function fieldPlanks(
   w: Pick<World, "recipe">,
   free: Stock,
+  minimum = 1,
 ): Step | undefined {
-  if (Object.keys(free).some((k) => k.endsWith("_planks") && free[k])) return;
+  if (
+    Object.keys(free).some(
+      (k) => k.endsWith("_planks") && (free[k] ?? 0) >= minimum,
+    )
+  )
+    return;
   for (const log of Object.keys(free)) {
     if (!log.endsWith("_log") || !free[log]) continue;
     const item = log.replace(/_log$/u, "_planks");
     const recipe = w.recipe(item, free);
     if (recipe?.input[log] && !recipe.missing)
       return {
-        phase: "帰路の確保に備えて現地で板材を加工",
+        phase:
+          minimum === 1
+            ? "帰路の確保に備えて現地で板材を加工"
+            : "現地の原木を板材に加工",
         op: { kind: "craft", item, count: recipe.count },
       };
   }
@@ -699,7 +709,19 @@ export function placeStation(
     const below = world.block({ ...p, y: p.y - 1 });
     if (
       !below ||
-      !["dirt", "grass_block", "stone", "gravel"].includes(below) ||
+      ![
+        "dirt",
+        "grass_block",
+        "stone",
+        "gravel",
+        "cobblestone",
+        "deepslate",
+        "cobbled_deepslate",
+        "tuff",
+        "andesite",
+        "granite",
+        "diorite",
+      ].includes(below) ||
       offLimits(p, zones) ||
       distance(c.position, p) < 1.3 ||
       !isAir(world.block(p) ?? "")
@@ -854,6 +876,14 @@ function gather(
       nearby(c, 12),
     );
     if (tree) return tree;
+  }
+  if (
+    job.intent.kind === "supply" &&
+    (item === "stick" || item === "crafting_table") &&
+    world.recipe(job.intent.item, c.stock)?.input.diamond
+  ) {
+    const planks = fieldPlanks(world, c.stock, item === "stick" ? 2 : 4);
+    if (planks) return planks;
   }
   // A drop, chest or independent source can still supply this intermediate.
   if (cycle) return { phase: "調達・" + cycle, ask: materialQuestion(cycle) };

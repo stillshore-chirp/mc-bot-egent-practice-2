@@ -1,3 +1,5 @@
+import { DiamondSearch } from "./diamond-supply.js";
+import { miningOrder } from "./materials.js";
 import { oreTier, oreTiers } from "../minecraft/ore.js";
 import { Roadwork, type RoadStep, type RoadTrip } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
@@ -105,7 +107,7 @@ import {
   repairStep,
   type RepairWork,
 } from "./repair.js";
-import { heat, smelt, type Heat } from "./smelting.js";
+import { heat, smelt, settleBatch, type Heat } from "./smelting.js";
 import {
   leavingContestedLoss,
   nearLoss,
@@ -185,6 +187,7 @@ type Action = (
   refillStep?: "out" | "back" | "join";
   relayGuard?: () => boolean;
   exitGuard?: () => boolean;
+  miningJob?: number;
   visualOre?: true;
   veinTarget?: Point;
   deliveryFurnace?: Point;
@@ -441,6 +444,7 @@ export class Provisioner {
     { p: Point; until: number; dimension: string } | undefined;
   private garden = new Garden();
   private prospect = new Prospect();
+  private diamondSearch = new DiamondSearch();
   private restDay = -1;
   private dawnUntil = 0;
   // A blocked exit affects every bed, even before the first sleep attempt.
@@ -1690,6 +1694,7 @@ export class Provisioner {
       const back = timberReturn(this.timberTrip);
       if (back) return back;
     }
+    const miningJob = miningOrder(s, w, c, now);
     const batch = s.smelting;
     if (
       batch?.dimension === c.dimension &&
@@ -1698,14 +1703,18 @@ export class Provisioner {
     ) {
       const furnace = w.block(batch.position);
       if (furnace && !["furnace", "blast_furnace"].includes(furnace))
-        delete s.smelting;
+        settleBatch(s);
       else if (
         now >= batch.check &&
         furnace &&
         range(c.position, batch.position) < 48
       ) {
         const a = heat(c, batch.position, undefined, batch.ore);
-        if (eligible(a)) return choose(a);
+        const remoteMasonry =
+          miningJob &&
+          a.op?.kind === "move_to" &&
+          ["cobblestone", "sand", "stone"].includes(batch.ore);
+        if (!remoteMasonry && eligible(a)) return choose(a);
       }
     }
     const needs = shortages(c, v);
@@ -1740,6 +1749,45 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
+    // A queued material request owns its field work, but never interrupts
+    // recovery or a ready local furnace. Distant masonry can wait.
+    if (
+      miningJob &&
+      s.smelting?.ore !== "raw_iron" &&
+      !s.replant &&
+      // A reachable bank already won above. Shallow water does not
+      // prevent crafting or cutting the bank from solid footing.
+      (!v.self.inWater ||
+        (/^(air|cave_air)$/u.test(w.block(offset(feet, 0, 1)) ?? "") &&
+          galleryFloor(w.block(offset(feet, 0, -1)) ?? ""))) &&
+      !v.self.inLava &&
+      !v.self.onFire &&
+      !v.self.suffocating &&
+      v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length < 35
+    ) {
+      stores.refresh(s, w, c, restricted);
+      const step = this.diamondSearch.next(
+        miningJob,
+        s,
+        w,
+        c,
+        v,
+        free,
+        stores,
+        (p) => restricted(p) || protectedWall(s, c.dimension, p),
+        eligible,
+        drop,
+        commit,
+      );
+      if (eligible(step)) {
+        const phase = "ダイヤ自動調達 ・ " + step.phase;
+        return choose(
+          { ...step, phase, miningJob: miningJob.id },
+          "依頼の不足素材",
+          "ダイヤモンド",
+        );
+      }
+    }
     const upkeep = overworld;
     if (!upkeep) checks.reject("拠点作業", "地上世界の外");
     if (Number.isFinite(wait))
@@ -5357,6 +5405,9 @@ export class Provisioner {
     if ("lighting" in a) this.lightCheck = Date.now() + 4000;
     const op = a.op;
     const before = w.context();
+    const stillNeeded = () =>
+      miningOrder(s, w, w.context(), Date.now())?.id === a.miningJob;
+    if (a.miningJob && !stillNeeded()) return;
     // A delayed inventory update can invalidate the selected recipe.
     if (
       op.kind === "craft" &&
@@ -5623,6 +5674,29 @@ export class Provisioner {
         )))
     )
       return;
+    if (
+      a.miningJob &&
+      op.kind === "place" &&
+      a.expectedBlock === "water" &&
+      (!current() ||
+        !stillNeeded() ||
+        w.block(op.position) !== "water" ||
+        !allowed(op, s, before.dimension) ||
+        protectedWall(s, before.dimension, op.position))
+    )
+      return;
+    if (a.miningJob && op.kind === "dig") {
+      const guard = confirmDig;
+      confirmDig = () =>
+        current() &&
+        stillNeeded() &&
+        (!guard || guard()) &&
+        allowed(op, s, before.dimension) &&
+        !supportsPlayer(w, w.context(), s, op.position) &&
+        !protectedWall(s, before.dimension, op.position) &&
+        w.block(op.position) === a.expectedBlock;
+      if (!confirmDig()) return;
+    }
     let ok =
       this.repeats < 3 &&
       ("furnace" in a
@@ -5655,7 +5729,7 @@ export class Provisioner {
         range(cell(live.position), cell(trip.goal.position)) <= trip.goal.range;
       trip.report.result = ok ? "arrived" : "missed";
     }
-    if (a.exitGuard && op.kind === "place")
+    if ((a.exitGuard || a.miningJob) && op.kind === "place")
       ok = ok && w.block(op.position) === op.item;
     if (a.relay && ok) {
       const r = a.relay;

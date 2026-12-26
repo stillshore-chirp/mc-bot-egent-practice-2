@@ -1,4 +1,4 @@
-import type { Point } from "../minecraft/survey.js";
+import { key, type Point } from "../minecraft/survey.js";
 import type { RoomState } from "./model.js";
 import type { Execute } from "./room.js";
 import { openContainer } from "./storage.js";
@@ -60,6 +60,24 @@ export function heat(
   };
 }
 
+// A distant building-material batch does not own every furnace.
+// Keep its exact receipt until the temporary iron batch is settled.
+export function settleBatch(s: RoomState) {
+  if (s.deferredBatch) {
+    s.smelting = s.deferredBatch;
+    delete s.deferredBatch;
+  } else delete s.smelting;
+}
+export function canLoadIron(s: RoomState, c: Context, p: Point) {
+  const b = s.smelting;
+  return (
+    !b ||
+    (!s.deferredBatch &&
+      building.has(b.ore) &&
+      (b.dimension !== c.dimension || key(b.position) !== key(p)))
+  );
+}
+
 // Leave a working furnace alone. Only withdraw our own batch after rechecking
 // the same container, the input, and the exact number of completed ingots.
 export async function smelt(
@@ -91,7 +109,7 @@ export async function smelt(
         raw ||
         output ||
         (existing && existing.name !== input.fuel) ||
-        s.smelting ||
+        (s.smelting && (input.ore !== "raw_iron" || !canLoadIron(s, c, p))) ||
         (product(input.ore) !== "iron_ingot" && w.block(p) !== "furnace")
       )
         return false;
@@ -137,6 +155,7 @@ export async function smelt(
         ore.window.slots[0].count !== input.count
       )
         return false;
+      if (s.smelting) s.deferredBatch = s.smelting;
       s.smelting = {
         position: p,
         dimension: c.dimension,
@@ -149,7 +168,8 @@ export async function smelt(
       return true;
     }
     const batch = s.smelting;
-    if (batch?.dimension !== c.dimension) return false;
+    if (batch?.dimension !== c.dimension || key(batch.position) !== key(p))
+      return false;
     const item = product(batch.ore);
     const [remaining, , output] = win.slots;
     if (
@@ -157,7 +177,7 @@ export async function smelt(
       (output && output.name !== item) ||
       (remaining?.count ?? 0) + (output?.count ?? 0) !== batch.count
     ) {
-      delete s.smelting;
+      settleBatch(s);
       return false;
     }
     if (remaining) {
@@ -190,7 +210,7 @@ export async function smelt(
       inventory(taken.window.slots) - before !== batch.count
     )
       return false;
-    delete s.smelting;
+    settleBatch(s);
     return true;
   } finally {
     if (current()) await execute({ kind: "window_close" }, "炉を閉じる");

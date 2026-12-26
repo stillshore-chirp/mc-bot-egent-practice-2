@@ -1,5 +1,11 @@
 import type { Job, RoomState } from "./model.js";
-import { materialQuestion, type Context, type World } from "./planning.js";
+import {
+  due,
+  order,
+  materialQuestion,
+  type Context,
+  type World,
+} from "./planning.js";
 import { revise } from "./queue.js";
 
 // Follow the same first missing ingredient as gather(). A reversible
@@ -155,4 +161,52 @@ export function revisitPacking(s: RoomState, child: Job, w: World, c: Context) {
   );
   parent.phase = "材料を確認 ・ 製作を再評価";
   return true;
+}
+
+// One craft at a time. A diamond block can be unpacked, but a recipe
+// which packs nine diamonds is not a source of fresh diamonds.
+export function diamondShortage(j: Job, w: World, c: Context) {
+  const i = j.intent;
+  if (
+    i.kind !== "supply" ||
+    j.dimension !== c.dimension ||
+    !w.visibleFloor ||
+    !["overworld", "minecraft:overworld"].includes(c.dimension) ||
+    (c.stock[i.item] ?? 0) >= i.count
+  )
+    return 0;
+  const needed =
+    i.item === "diamond" ? i.count : w.recipe(i.item, c.stock)?.input.diamond;
+  if (!needed) return 0;
+  const missing = needed - (c.stock.diamond ?? 0);
+  if (
+    missing <= 0 ||
+    (c.stock.diamond_block && w.recipe("diamond", c.stock)?.missing === 0)
+  )
+    return 0;
+  return missing;
+}
+
+export function canSource(
+  s: RoomState,
+  j: Job,
+  w: World,
+  c: Context,
+  now: number,
+) {
+  return (
+    s.mode === "auto" &&
+    (!j.deadline || now <= j.deadline) &&
+    !s.locks.some((k) => k === "move_to" || k === "dig" || k === "equip") &&
+    diamondShortage(j, w, c) > 0
+  );
+}
+
+export function miningOrder(s: RoomState, w: World, c: Context, now: number) {
+  return s.jobs
+    .filter(
+      (j) =>
+        j.sourcingDiamond && due(j, s, c, now) && canSource(s, j, w, c, now),
+    )
+    .sort(order)[0];
 }

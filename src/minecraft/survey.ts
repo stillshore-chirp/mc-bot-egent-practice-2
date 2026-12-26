@@ -4,6 +4,7 @@ import {
   visibleTimberCenter,
   visibleTop,
   visibleIronFace,
+  visibleOreFace,
 } from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
 import { displayBoxes, displayForm, layerOf, layers } from "./display-block.js";
@@ -625,6 +626,17 @@ export class Survey {
           b.canSeeBlock(block)
         );
       },
+    }).map(point);
+  }
+  diamondSites() {
+    const b = this.current();
+    return findBlocksByName(b, {
+      matchesName: (n) => n === "diamond_ore" || n === "deepslate_diamond_ore",
+      maxDistance: 48,
+      spherical: true,
+      count: 16,
+      matchesBlock: (block) =>
+        b.canSeeBlock(block) || !!visibleOreFace(b, block),
     }).map(point);
   }
   ironSites(acceptOre?: (p: Point, name: string) => boolean) {
