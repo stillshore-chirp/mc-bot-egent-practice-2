@@ -4790,6 +4790,142 @@ async function galleryTrial(
   }
 }
 
+async function twinDoorsTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const s = client.survey;
+  try {
+    const room = makeRoom(client, store);
+    const dimension = s.context().dimension;
+    const wall = (block: string) =>
+      r.command("fill 1 208 -20 1 209 -20 " + block);
+    for (const scene of ["clear", "brief", "blocked", "clear-again"]) {
+      checkpoint("twin-" + scene);
+      for (const cmd of [
+        "clear " + bot,
+        "fill -25 207 -26 9 207 -14 bedrock",
+        "fill -20 207 -23 0 211 -17 bedrock hollow",
+        ...[0, -20].flatMap((x) =>
+          ["lower", "upper"].map(
+            (half, i) =>
+              `setblock ${x} ${208 + i} -20 oak_door[half=${half},facing=${x === 0 ? "east" : "west"},hinge=right,open=false,powered=false] strict`,
+          ),
+        ),
+        "setblock 6 208 -20 oak_log",
+        "give " + bot + " stone_axe",
+        "tp " + bot + " -4.5 208 -19.5 -90 0",
+      ])
+        await r.command(cmd);
+      await wall(scene === "blocked" ? "bedrock" : "air");
+      await delay(550);
+      const start = await readServerPosition(r, bot);
+      if (
+        Math.abs(start.x + 4.5) > 0.05 ||
+        start.y !== 208 ||
+        s.block({ x: -1, y: 208, z: -20 }) !== "air" ||
+        s.context().health !== 20 ||
+        ![0, -20].every((x) => s.block({ x, y: 208, z: -20 }) === "oak_door")
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const trail = s.watchFootfalls();
+      const t = Date.now();
+      const route = { detour: false };
+      const stop = body.onEvent((e) => {
+        if (e.type !== "operation_path_updated") return;
+        if (e.pathLength >= 30) route.detour = true;
+        checkpoint(`twin-${e.status.toLowerCase()}-${e.pathLength}`);
+      });
+      let done = false;
+      const interrupt = async () => {
+        if (scene !== "brief") return;
+        while (!done && s.context().position.x < -2.3) await delay(25);
+        if (done) return;
+        await wall("bedrock");
+        checkpoint("twin-closed");
+        await delay(450);
+        await wall("air");
+        checkpoint("twin-open");
+      };
+      const [result] = await Promise.all([
+        body
+          .execute(
+            {
+              kind: "move_to",
+              position: { x: 5.5, y: 208, z: -19.5 },
+              range: 0.6,
+            },
+            undefined,
+            false,
+            {
+              securePassage: (p) =>
+                room.permits(
+                  { kind: "use", target: { kind: "block", position: p } },
+                  dimension,
+                ),
+              terrain: () => room.navigation(dimension),
+            },
+          )
+          .finally(() => {
+            done = true;
+            stop();
+          }),
+        interrupt(),
+      ]);
+      const steps = trail()?.steps ?? [];
+      const west = Math.min(0, ...steps.map((p) => p[0]));
+      checkpoint(
+        `twin-${scene}-${result.status}-west${Math.abs(west)}-steps${steps.length}-ms${Date.now() - t}`,
+      );
+      const end = await readServerPosition(r, bot);
+      if (
+        (scene === "brief" && !route.detour) ||
+        (scene !== "blocked" && (west < -5 || steps.length > 18)) ||
+        result.status !== "successful" ||
+        Math.abs(end.x - 5.5) > 0.7 ||
+        end.y !== 208 ||
+        !steps.some(
+          ([x, , z]) => x === (scene === "blocked" ? -20 : 0) && z === -20,
+        ) ||
+        s.context().health !== 20
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      if (
+        (
+          await body.execute({
+            kind: "dig",
+            position: { x: 6, y: 208, z: -20 },
+          })
+        ).status !== "successful"
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await delay(600);
+      if (!s.context().stock.oak_log) {
+        const drop = (
+          await body.observe()
+        ).perception.nearbyDroppedItems?.entities.find(
+          (d) => d.droppedItem?.name === "oak_log",
+        );
+        if (drop)
+          await body.execute({ kind: "collect_item", entityId: drop.id });
+      }
+      await delay(300);
+      if (
+        (await readInventoryCount(r, bot, "oak_log", "#wood", "fixture")) !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("twin-wood");
+    }
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -25 207 -26 9 211 -14 air");
+  }
+}
+
 async function doorwayTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -7680,6 +7816,7 @@ export async function verifyOrdeal(
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
+      "twin-doors": () => twinDoorsTrial(client, body, r, bot),
       "patrol-visit": () => visitTrial(client, body, r, bot),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
