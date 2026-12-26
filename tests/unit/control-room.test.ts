@@ -3139,6 +3139,81 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
 
+it.each(["shallow", "deep", "oxygen", "protected", "locked", "enemy"])(
+  "finishes a storage approach only on a usable shelf (%s)",
+  async (mode) => {
+    const { world, blocks, send, room } = setup();
+    const chest = { x: 5, y: 70, z: 0 };
+    const landing = { x: 3, y: 70, z: 0 };
+    const wet = {
+      ...view,
+      self: { ...view.self, inWater: true, oxygen: mode === "oxygen" ? 4 : 20 },
+      perception: {
+        ...view.perception,
+        nearbyHostiles: {
+          entities: mode === "enemy" ? [{ health: 20, distance: 4 }] : [],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    let position = origin;
+    for (let x = 0; x <= 5; x++) blocks.set(key({ x, y: 69, z: 0 }), "stone");
+    for (const x of [2, 3, 4]) blocks.set(key({ x, y: 70, z: 0 }), "water");
+    if (mode === "deep") {
+      blocks.set(key({ ...landing, y: 69 }), "water");
+      blocks.set(key({ ...landing, x: 1 }), "stone");
+    }
+    blocks.set(key(chest), "chest");
+    const ctx = world.context();
+    Object.assign(world, {
+      baseChests: () => [chest],
+      context: () => ({ ...ctx, position, stock: {} }),
+    });
+    const start = room.provision(view, () => false);
+    if (!start || !("storage" in start) || start.op?.kind !== "move_to")
+      throw Error("storage trip");
+    await room.supply(
+      start,
+      async () => {
+        position = landing;
+        return wet;
+      },
+      () => true,
+    );
+    if (mode === "locked")
+      await send({ op: "mode", mode: "auto", locks: ["open_window"] });
+    if (mode === "protected")
+      await send({ op: "zone", zone: { kind: "protect", a: chest, b: chest } });
+    const decision = room.provision(wet, () => false);
+    if (mode === "shallow") {
+      expect(decision?.op).toMatchObject({
+        kind: "open_window",
+        target: { position: chest },
+      });
+      return;
+    }
+    expect(decision?.op?.kind).toBe("move_to");
+    if (!decision) throw Error();
+    await room.supply(
+      decision,
+      async () => {
+        position = origin;
+        return view;
+      },
+      () => true,
+    );
+    expect(room.provision(view, () => false)?.op).not.toEqual(start.op);
+    if (mode === "oxygen") {
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61000);
+      try {
+        expect(room.provision(view, () => false)?.op).toEqual(start.op);
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  },
+);
+
 it("does not commute to a locked, protected or cooling plot and resumes after the retry interval", async () => {
   const { store, world, blocks, agent, state } = setup();
   const plot = { x: 18, y: 72, z: 0 };
