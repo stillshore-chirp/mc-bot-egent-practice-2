@@ -578,10 +578,15 @@ export class DiamondSearch {
     }
     const towardWall = approachWall();
     if (towardWall) return towardWall;
-    // Older orders have no personal work face. Prefer a known mine
-    // to wandering around a workshop with no visible rock. Never infer
-    // another order's target, or renew the hint after a failed attempt.
-    const gallery = !j.miningFace && knownGallery(s, c);
+    // A cut on the workshop level is not a descent route. If there is no
+    // local wall to work, prefer a walked lower gallery to exploring every
+    // tile of the workshop. Never renew a spent or active return attempt.
+    const gallery =
+      (!work ||
+        (!work.route &&
+          work.remaining === undefined &&
+          floor.y - work.stance.y < 4)) &&
+      knownGallery(s, c);
     if (gallery && floor.y - gallery.y >= 4) {
       const back = returnTo(gallery, "歩いた坑道から採掘を再開");
       if (back) {

@@ -3346,11 +3346,13 @@ async function diamondSupplyTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  layout: "straight" | "junction" | "refill" | "waypoint" = "straight",
+  layout:
+    "straight" | "junction" | "refill" | "waypoint" | "shallow" = "straight",
 ) {
   const junction = layout === "junction";
   const waypoint = layout === "waypoint";
-  const refill = layout === "refill" || waypoint;
+  const shallow = layout === "shallow";
+  const refill = layout === "refill" || waypoint || shallow;
   checkpoint(junction ? "diamond-junction" : "diamond-order");
   const store = CompanionStore.open(":memory:");
   try {
@@ -3542,6 +3544,27 @@ async function diamondSupplyTrial(
           Math.floor(world.context().position.y) !== 82
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (shallow) {
+          // Preserve the gallery actually reached before the interruption.
+          // A more recent cut on the upper landing must not hide it.
+          const saved = roomSchema.parse(store.readRoom());
+          const order = saved.jobs.find((j) => j.id === job.id);
+          if (!order?.miningFace) throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const e = (saved.experience ??= initial(
+            world.context().dimension,
+            Date.now(),
+          ));
+          e.passage = {
+            origin: order.miningFace.stance,
+            dx: 1,
+            dz: 0,
+            walked: true,
+            at: Date.now(),
+          };
+          order.miningFace = { stance: cell(landing) };
+          store.writeRoom(saved);
+          checkpoint("refill-shallow-cut");
+        }
         // Drop all planner memory. Only the saved order and fresh
         // observations may determine the return from the workshop.
         room = makeRoom(client, store);
@@ -5676,6 +5699,7 @@ export async function verifyOrdeal(
       refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
       labels: () => labelTrial(client, body, r, bot),
       waypoint: () => diamondSupplyTrial(client, body, r, bot, "waypoint"),
+      shallow: () => diamondSupplyTrial(client, body, r, bot, "shallow"),
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),

@@ -8901,6 +8901,56 @@ it("uses a visited gallery once when an old save has no work face and the worksh
   });
 });
 
+it.each(["near", "level", "above", "fresh", "spent", "blocked"])(
+  "resumes from the deeper walked gallery with a workshop cut (%s)",
+  async (mode) => {
+    const { point, walk, blocks, store, state, reload } = await junction();
+    const s = state();
+    const job = s.jobs[0];
+    if (!job) throw Error();
+    job.miningFace = {
+      stance: point(15, 0, mode === "level" ? 42 : mode === "above" ? 43 : 40),
+      ...(mode === "spent" ? { route: "spent" as const } : {}),
+    };
+    s.experience = initialExperience("overworld", 1);
+    s.experience.passage = {
+      origin: point(-1, 0),
+      dx: 1,
+      dz: 0,
+      walked: true,
+      walkedTo: 1,
+      at: 2,
+    };
+    store.writeRoom(s);
+    walk(point(20, 0, 42));
+    for (const x of [20, 21]) blocks.set(key(point(x, 0, 41)), "stone");
+    if (mode === "fresh") blocks.set(key(point(21, 0, 43)), "stone");
+    if (mode === "blocked") blocks.set(key(point(0, 0)), "lava");
+    const { other, next } = reload();
+    const action = next();
+    if (mode === "fresh") {
+      expect(action?.op).toEqual({ kind: "dig", position: point(21, 0, 43) });
+      return;
+    }
+    const corridor = { kind: "move_to", position: point(21.5, 0.5, 42) };
+    if (mode === "blocked" || mode === "spent") {
+      expect(action?.op).toMatchObject(corridor);
+      return;
+    }
+    expect(action?.op).toMatchObject({
+      kind: "move_to",
+      position: point(0.5, 0.5),
+    });
+    if (!action) throw Error();
+    await other.supply(
+      action,
+      async () => null,
+      () => true,
+    );
+    expect(reload().next()?.op).toMatchObject(corridor);
+  },
+);
+
 it.each(["arrive", "blocked", "lost"])(
   "uses an intermediate mine after a failed direct return (%s)",
   async (mode) => {
