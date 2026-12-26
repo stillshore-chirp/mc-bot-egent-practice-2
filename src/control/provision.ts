@@ -5845,7 +5845,8 @@ export class Provisioner {
     if (order && a.resumeCut && op.kind === "move_to") {
       const live = w.context();
       // Still travelling. Do not cool down this destination.
-      if (this.diamondSearch.continueDescent(order, before, live)) return false;
+      if (this.diamondSearch.continueDescent(order, s, before, live))
+        return false;
       ok =
         ok &&
         live.dimension === before.dimension &&

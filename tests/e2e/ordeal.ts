@@ -3188,10 +3188,11 @@ async function diamondSupplyTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  layout: "straight" | "junction" | "refill" = "straight",
+  layout: "straight" | "junction" | "refill" | "waypoint" = "straight",
 ) {
   const junction = layout === "junction";
-  const refill = layout === "refill";
+  const waypoint = layout === "waypoint";
+  const refill = layout === "refill" || waypoint;
   checkpoint(junction ? "diamond-junction" : "diamond-order");
   const store = CompanionStore.open(":memory:");
   try {
@@ -3272,9 +3273,30 @@ async function diamondSupplyTrial(
     );
     const job = room.ready();
     if (!job) throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const detour = { cut: false, upstairs: false, resumed: false };
+    const detour = {
+      cut: false,
+      upstairs: false,
+      resumed: false,
+      missed: false,
+      via: false,
+    };
+    const landing = { x: 3.5, y: 80, z: -26.5 };
     const visited: string[] = [];
     const dispatch: Execute = async (op, _phase, _expected, guard) => {
+      // Simulate one failed direct approach. Both subsequent legs
+      // must be selected by the planner and traversed by the real body.
+      if (
+        waypoint &&
+        detour.upstairs &&
+        !detour.missed &&
+        op.kind === "move_to" &&
+        op.position.x === 5.5 &&
+        op.position.y === 78 &&
+        op.position.z === -26.5
+      ) {
+        detour.missed = true;
+        return null;
+      }
       const result = await body.execute(
         op,
         undefined,
@@ -3284,6 +3306,18 @@ async function diamondSupplyTrial(
       if (refill && result.status === "successful") {
         const { x, y, z } = world.context().position;
         if (op.kind === "dig" && !detour.upstairs) detour.cut = true;
+        if (
+          detour.missed &&
+          !detour.resumed &&
+          op.kind === "move_to" &&
+          op.position.x === landing.x &&
+          op.position.y === landing.y &&
+          op.position.z === landing.z &&
+          Math.floor(x) === 3 &&
+          Math.floor(y) === 80 &&
+          Math.floor(z) === -27
+        )
+          detour.via = true;
         if (
           detour.upstairs &&
           op.kind === "move_to" &&
@@ -3312,6 +3346,34 @@ async function diamondSupplyTrial(
       // no teleport, inventory change or route correction after dispatch.
       if (refill && detour.cut && !detour.upstairs) {
         checkpoint("refill-ascent");
+        if (waypoint) {
+          const climbed = await body.execute({
+            kind: "move_to",
+            position: landing,
+            range: 0.5,
+          });
+          const arrived = cell(world.context().position);
+          if (
+            climbed.status !== "successful" ||
+            arrived.x !== 3 ||
+            arrived.y !== 80 ||
+            arrived.z !== -27
+          )
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          const saved = roomSchema.parse(store.readRoom());
+          const e = (saved.experience ??= initial(
+            world.context().dimension,
+            Date.now(),
+          ));
+          e.passage = {
+            origin: arrived,
+            dx: 1,
+            dz: 0,
+            walked: true,
+            at: Date.now(),
+          };
+          store.writeRoom(saved);
+        }
         const trip = await body.execute({
           kind: "move_to",
           position: { x: 0.5, y: 82, z: -26.5 },
@@ -3342,7 +3404,7 @@ async function diamondSupplyTrial(
         break;
       await delay(200);
     }
-    if (refill && !detour.resumed) {
+    if (refill && (!detour.resumed || (waypoint && !detour.via))) {
       checkpoint("refill-return");
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
@@ -5454,6 +5516,7 @@ export async function verifyOrdeal(
     const actions = {
       diamond: () => diamondSupplyTrial(client, body, r, bot),
       refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
+      waypoint: () => diamondSupplyTrial(client, body, r, bot, "waypoint"),
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),

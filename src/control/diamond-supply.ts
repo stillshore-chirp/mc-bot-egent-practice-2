@@ -43,32 +43,56 @@ function equip(item: string): Step {
   };
 }
 
+function knownGallery(s: RoomState, c: Context) {
+  const gallery = s.experience?.passage;
+  if (
+    !gallery?.walked ||
+    s.experience?.dimension !== c.dimension ||
+    gallery.at > Date.now() ||
+    cell(c.position).y <= gallery.origin.y ||
+    Math.abs(gallery.dx) + Math.abs(gallery.dz) !== 1
+  )
+    return;
+  const length = gallery.walkedTo ?? 0;
+  const p = shift(gallery.origin, length * gallery.dx, 0, length * gallery.dz);
+  if (position.safeParse(p).success) return p;
+}
+
 // Navigation hints only. Never use a past cut as evidence of inventory or
 // an ore location. Confirm the face and footing again on each decision.
 export class DiamondSearch {
   // Partial arrival is not success. Give the route another leg only if
   // the best remaining distance improved since the last observation.
-  continueDescent(job: Job, before: Context, after: Context) {
+  continueDescent(job: Job, s: RoomState, before: Context, after: Context) {
     const face = job.miningFace;
-    job.miningFace = null;
-    if (
-      !face ||
-      job.dimension !== before.dimension ||
-      job.dimension !== after.dimension
-    )
+    if (!face || face.route === "spent") return false;
+    const { stance, waypoint } = face;
+    job.miningFace = { stance, route: "spent" };
+    if (job.dimension !== before.dimension || job.dimension !== after.dimension)
       return false;
+    const target = waypoint ?? stance;
     const distance = (p: Point) =>
-      Math.hypot(p.x - face.stance.x, p.y - face.stance.y, p.z - face.stance.z);
+      Math.hypot(p.x - target.x, p.y - target.y, p.z - target.z);
     const remaining = distance(cell(after.position));
-    if (
-      remaining === 0 ||
-      remaining >
-        Math.min(face.remaining ?? Infinity, distance(cell(before.position))) -
-          1
-    )
+    if (remaining === 0) {
+      if (waypoint) job.miningFace = { stance, route: "via" };
       return false;
-    job.miningFace = { ...face, remaining };
-    return true;
+    }
+    if (
+      remaining <=
+      Math.min(face.remaining ?? Infinity, distance(cell(before.position))) - 1
+    ) {
+      job.miningFace = { ...face, remaining };
+      return true;
+    }
+    // The direct walk stalled. Use a different, verified landing between
+    // the two elevations once. Recheck both legs against live terrain.
+    const via = !face.route && knownGallery(s, after);
+    if (via && via.y > stance.y && via.y < cell(before.position).y) {
+      job.miningFace = { stance, waypoint: via, route: "via" };
+      return true;
+    }
+    return false;
   }
 
   private heading = 0;
@@ -381,11 +405,16 @@ export class DiamondSearch {
     const work = j.miningFace;
     if (
       work &&
-      (floor.y - work.stance.y >= 4 || work.remaining !== undefined)
+      work.route !== "spent" &&
+      (floor.y - work.stance.y >= 4 ||
+        work.remaining !== undefined ||
+        work.route === "via")
     ) {
-      const back = returnTo(work.stance, "補給前の採掘位置へ戻る");
+      const back = work.waypoint
+        ? returnTo(work.waypoint, "補給前の採掘位置へ坑道を経由")
+        : returnTo(work.stance, "補給前の採掘位置へ戻る");
       if (back) return back;
-      if (commit) j.miningFace = null;
+      if (commit) j.miningFace = { stance: work.stance, route: "spent" };
     }
 
     // Start a staircase from an exposed wall. Lower only the column we
@@ -552,28 +581,12 @@ export class DiamondSearch {
     // Older orders have no personal work face. Prefer a known mine
     // to wandering around a workshop with no visible rock. Never infer
     // another order's target, or renew the hint after a failed attempt.
-    const gallery = s.experience?.passage;
-    if (
-      j.miningFace === undefined &&
-      gallery?.walked &&
-      s.experience?.dimension === c.dimension &&
-      gallery.at <= Date.now() &&
-      floor.y - gallery.origin.y >= 4 &&
-      Math.abs(gallery.dx) + Math.abs(gallery.dz) === 1
-    ) {
-      const length = gallery.walkedTo ?? 0;
-      const p = shift(
-        gallery.origin,
-        length * gallery.dx,
-        0,
-        length * gallery.dz,
-      );
-      if (position.safeParse(p).success) {
-        const back = returnTo(p, "歩いた坑道から採掘を再開");
-        if (back) {
-          if (commit) j.miningFace = { stance: p };
-          return back;
-        }
+    const gallery = !j.miningFace && knownGallery(s, c);
+    if (gallery && floor.y - gallery.y >= 4) {
+      const back = returnTo(gallery, "歩いた坑道から採掘を再開");
+      if (back) {
+        if (commit) j.miningFace = { stance: gallery };
+        return back;
       }
     }
     corridor ??= retreat;
