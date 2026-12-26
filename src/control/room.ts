@@ -185,8 +185,12 @@ export class ControlRoom {
     if (
       view.window &&
       this.stores.noteInspection(p, view.dimension, view.window)
-    )
+    ) {
+      const mate = this.data.storageMemory?.[0]?.mate;
       this.save();
+      return mate;
+    }
+    return undefined;
   }
   observedMissing(
     p: Point,

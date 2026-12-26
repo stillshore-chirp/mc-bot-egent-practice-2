@@ -3744,6 +3744,13 @@ export class CompanionRuntime {
               inventoryCount(after, candidate.item.name) >
               inventoryCount(before, candidate.item.name),
           );
+          if (
+            chest.peerKey &&
+            this.#foodChestSuppressed.size < equipmentChestSuppressionLimit
+          )
+            this.#foodChestSuppressed.add(
+              JSON.stringify([food, chest.peerKey]),
+            );
           observation = chest.observation;
           if (newExposure()) return exposed();
           if (!chest.cleanupConfirmed || observation.window !== null) {
@@ -4028,6 +4035,7 @@ export class CompanionRuntime {
     ) => boolean,
   ): Promise<{
     readonly observation: PlayerBodyObservation;
+    readonly peerKey?: string;
     readonly withdrawn: readonly T[];
     readonly confirmed: boolean;
     readonly cleanupConfirmed: boolean;
@@ -4179,7 +4187,14 @@ export class CompanionRuntime {
       this.#isCurrent(generation) &&
       observation.dimension === inspection.dimension
     ) {
-      this.#room?.noteInspection(block.position, inspection);
+      const mate = this.#room?.noteInspection(block.position, inspection);
+      if (mate) {
+        const dimension = inspection.dimension;
+        const peerKey = equipmentChestFingerprint(dimension, {
+          position: { ...mate, dimension },
+        });
+        return { observation, withdrawn, confirmed, cleanupConfirmed, peerKey };
+      }
     }
     return { observation, withdrawn, confirmed, cleanupConfirmed };
   }
@@ -4517,6 +4532,12 @@ export class CompanionRuntime {
               (_before, after, candidate) =>
                 hasMatchingInventoryItem(after, candidate.item),
             );
+            if (
+              chest.peerKey &&
+              this.#equipmentChestSuppressed.size <
+                equipmentChestSuppressionLimit
+            )
+              this.#equipmentChestSuppressed.add(chest.peerKey);
             observation = chest.observation;
             const withdrawn = chest.withdrawn;
             if (!chest.cleanupConfirmed) cleanupConfirmed = false;

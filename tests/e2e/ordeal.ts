@@ -1510,13 +1510,20 @@ async function gearTrial(
   bot: string,
   owner: string,
   create: Create,
+  double = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
   try {
     for (const cmd of [
       "fill 7 207 -21 13 207 -12 stone",
-      "setblock 10 208 -18 chest",
+      ...(double
+        ? [
+            "setblock 10 208 -18 chest[facing=north,type=left]",
+            "setblock 11 208 -18 chest[facing=north,type=right]",
+            "setblock 10 208 -18 chest[facing=north,type=left]",
+          ]
+        : ["setblock 10 208 -18 chest"]),
       "clear " + bot,
       "tp " + bot + " 10.5 208 -15.5 180 30",
       "item replace entity " +
@@ -1558,8 +1565,25 @@ async function gearTrial(
     for (let round = 1; round <= 2; round++) {
       await body.execute({
         kind: "look",
-        target: { x: 10.5, y: 208.5, z: -17.5 },
+        target: { x: double ? 11 : 10.5, y: 208.5, z: -17.5 },
       });
+      if (double) {
+        const { blocks } = (await body.observe()).perception;
+        if (
+          ![10, 11].every(
+            (x) =>
+              client.survey.chestMate({ x, y: 208, z: -18 })?.x === 21 - x &&
+              blocks.some(
+                (b) =>
+                  b.position.x === x &&
+                  b.position.y === 208 &&
+                  b.position.z === -18,
+              ),
+          )
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("gear-pair-visible");
+      }
       await runtime.receiveChat(owner, "gear up");
       const ops = store.readOutcomeHistory({
         from,
@@ -7212,6 +7236,7 @@ export async function verifyOrdeal(
       stacks: () => ironStackTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
       gear: () => gearTrial(client, body, r, bot, owner, create),
+      "gear-pair": () => gearTrial(client, body, r, bot, owner, create, true),
       recover: () => mealReturnTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),

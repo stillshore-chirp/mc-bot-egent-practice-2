@@ -2106,6 +2106,86 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(0);
   });
 
+  it.each([
+    { slots: 54, linked: true, opens: 1 },
+    { slots: 27, linked: true, opens: 2 },
+    { slots: 54, linked: false, opens: 2 },
+    { slots: 27, linked: false, opens: 2 },
+  ])(
+    "inspects each physical chest once per gear request ($slots slots, linked=$linked)",
+    async ({ slots, linked, opens }) => {
+      const { store } = freshStore();
+      const body = new FakeBody(store);
+      const agent = new FakeAgent([]);
+      const room = new ControlRoom(
+        store,
+        {
+          block: () => "chest",
+          recipe: () => undefined,
+          chestMate: (p) =>
+            linked ? { x: 3 - p.x, y: p.y, z: p.z } : undefined,
+          context: () => ({
+            dimension: "overworld",
+            position: { x: 0, y: 64, z: 0 },
+            stock: {},
+            day: 1,
+            tick: 1,
+            away: true,
+            health: 20,
+            food: 20,
+            rain: false,
+          }),
+        },
+        {
+          consult: vi.fn<CompanionAgent["consult"]>(),
+          status: () =>
+            ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+        },
+      );
+      const runtime = new CompanionRuntime({
+        ownerUsername: "Builder",
+        store,
+        body,
+        room,
+        agent,
+        say: async () => undefined,
+      });
+      runtimes.push(runtime);
+      body.observation = makeObservation({
+        blocks: [equipmentChestBlock(1), equipmentChestBlock(2)],
+      });
+      const win = {
+        ...chestWindow(null),
+        type: slots === 54 ? "minecraft:generic_9x6" : "minecraft:generic_9x3",
+        inventoryStart: slots,
+        inventoryEnd: slots + 36,
+        slots: Array<null>(slots + 36).fill(null),
+      };
+      body.executeHandler = async (op, _signal, fake) => {
+        const before = fake.observation;
+        const after = {
+          ...before,
+          window: op.kind === "open_window" ? win : null,
+        };
+        fake.observation = after;
+        return fake.result(
+          op,
+          "inspect-" + String(fake.executed.length),
+          "successful",
+          after,
+          before,
+        );
+      };
+      for (let request = 1; request <= 2; request++) {
+        await runtime.receiveChat("Builder", "gear up");
+        expect(
+          body.executed.filter((op) => op.kind === "open_window"),
+        ).toHaveLength(request * opens);
+        expect(body.observation.window).toBeNull();
+      }
+    },
+  );
+
   it("does not reopen an inspected empty chest after it leaves and re-enters view", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
