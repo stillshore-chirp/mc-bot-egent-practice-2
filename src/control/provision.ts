@@ -107,7 +107,7 @@ import {
   repairStep,
   type RepairWork,
 } from "./repair.js";
-import { heat, smelt, type Heat } from "./smelting.js";
+import { heat, smelt, settleBatch, type Heat } from "./smelting.js";
 import {
   leavingContestedLoss,
   nearLoss,
@@ -1694,6 +1694,7 @@ export class Provisioner {
       const back = timberReturn(this.timberTrip);
       if (back) return back;
     }
+    const miningJob = miningOrder(s, w, c, now);
     const batch = s.smelting;
     if (
       batch?.dimension === c.dimension &&
@@ -1702,14 +1703,18 @@ export class Provisioner {
     ) {
       const furnace = w.block(batch.position);
       if (furnace && !["furnace", "blast_furnace"].includes(furnace))
-        delete s.smelting;
+        settleBatch(s);
       else if (
         now >= batch.check &&
         furnace &&
         range(c.position, batch.position) < 48
       ) {
         const a = heat(c, batch.position, undefined, batch.ore);
-        if (eligible(a)) return choose(a);
+        const remoteMasonry =
+          miningJob &&
+          a.op?.kind === "move_to" &&
+          ["cobblestone", "sand", "stone"].includes(batch.ore);
+        if (!remoteMasonry && eligible(a)) return choose(a);
       }
     }
     const needs = shortages(c, v);
@@ -1745,13 +1750,16 @@ export class Provisioner {
         .map((j) => j.next),
     );
     // A queued material request owns its field work, but never interrupts
-    // recovery or a running furnace transaction.
-    const miningJob = miningOrder(s, w, c, now);
+    // recovery or a ready local furnace. Distant masonry can wait.
     if (
       miningJob &&
-      !s.smelting &&
+      s.smelting?.ore !== "raw_iron" &&
       !s.replant &&
-      !v.self.inWater &&
+      // A reachable bank already won above. Shallow water does not
+      // prevent crafting or cutting the bank from solid footing.
+      (!v.self.inWater ||
+        (/^(air|cave_air)$/u.test(w.block(offset(feet, 0, 1)) ?? "") &&
+          galleryFloor(w.block(offset(feet, 0, -1)) ?? ""))) &&
       !v.self.inLava &&
       !v.self.onFire &&
       !v.self.suffocating &&

@@ -16,7 +16,7 @@ import {
   type Step,
 } from "./planning.js";
 import { prepareHandles } from "./relay.js";
-import { heat, type Heat } from "./smelting.js";
+import { canLoadIron, heat, type Heat } from "./smelting.js";
 import type { Stores, Trip } from "./storage.js";
 
 type Work = Step | Heat | Trip;
@@ -76,8 +76,21 @@ export class DiamondSearch {
     const iron = pick(strong);
     const stone = pick(ordinary);
     const weak = pick(["wooden_pickaxe"]);
-    const take = (names: string[], n: number) =>
-      n > 0 ? stores.fetch(c, names, n) : undefined;
+    const take = (names: string[], n: number) => {
+      const trip = n > 0 ? stores.fetch(c, names, n) : undefined;
+      if (!trip) return;
+
+      // A remote stone cache is not a reason to abandon a local work face.
+      if (
+        names.includes("cobblestone") &&
+        trip.op?.kind === "move_to" &&
+        (weak ||
+          stone ||
+          Object.keys(free).some((k) => k.endsWith("_log") && free[k]))
+      )
+        return;
+      return trip;
+    };
     const ready = (a: Work | undefined) => (a && eligible(a) ? a : undefined);
     const product = j.intent.kind === "supply" ? j.intent.item : "diamond";
     const items = product === "diamond" ? ["diamond"] : [product, "diamond"];
@@ -96,9 +109,9 @@ export class DiamondSearch {
         if (table?.ask && free.crafting_table) return;
         if (table?.ask)
           return (
-            ready(take(["crafting_table"], 1)) ??
             craft("crafting_table") ??
-            fieldPlanks(w, free, 4)
+            fieldPlanks(w, free, 4) ??
+            ready(take(["crafting_table"], 1))
           );
         if (table) return table;
       }
@@ -159,14 +172,18 @@ export class DiamondSearch {
         const furnace = w
           .ironSites?.()
           .find(
-            (p) => /^(blast_)?furnace$/u.test(w.block(p) ?? "") && !blocked(p),
+            (p) =>
+              /^(blast_)?furnace$/u.test(w.block(p) ?? "") &&
+              !blocked(p) &&
+              canLoadIron(s, c, p) &&
+              (!s.smelting || Math.abs(p.y - c.position.y) <= 4),
           );
         if (!furnace) {
           if (free.furnace)
             return placeStation({ ...c, stock: free }, w, zones, "furnace");
           const station =
-            ready(take(["furnace"], 1)) ??
             craft("furnace") ??
+            ready(take(["furnace"], 1)) ??
             (cobble < 8 ? ready(take(["cobblestone"], 8 - cobble)) : undefined);
           if (station) return station;
         } else {
@@ -276,7 +293,13 @@ export class DiamondSearch {
           !w.visibleFloor?.(above(p)) ||
           supportsPlayer(w, c, s, p) ||
           liquid(above(p)) ||
-          sides.some(([dx, dz]) => liquid(shift(p, dx, 0, dz)))
+          sides.some(([dx, dz]) => {
+            const neighbor = shift(p, dx, 0, dz);
+            return (
+              liquid(neighbor) &&
+              !(v.self.inWater && key(neighbor) === key(floor))
+            );
+          })
         )
           continue;
         if (p === tread && !galleryFloor(w.block(below(tread)) ?? "")) continue;

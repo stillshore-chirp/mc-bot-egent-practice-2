@@ -8570,3 +8570,88 @@ it("finishes a passage to a diamond vein and descends only on an observed landin
     position: { x: 1.5, y: 69, z: 0.5 },
   });
 });
+
+it("keeps a remote masonry receipt while a diamond request makes tools and smelts locally", async () => {
+  const { stock, world, store, blocks, agent, room, state } =
+    await swordOrder();
+  const remote = { x: 12, y: 105, z: 0 },
+    local = { x: 1, y: 70, z: 1 };
+  blocks.set(key(remote), "furnace");
+  blocks.set(key(local), "furnace");
+  const prior = {
+    ore: "cobblestone",
+    position: remote,
+    count: 6,
+    check: 0,
+    dimension: "overworld",
+  };
+  const c = world.context();
+  Object.assign(world, {
+    visibleFloor: () => true,
+    ironSites: () => [remote, local],
+    context: () => ({ ...c, stock: { ...stock } }),
+  });
+  Object.assign(stock, { stick: 0, birch_log: 5, birch_planks: 4 });
+  room.sample();
+  store.writeRoom({ ...state(), smelting: prior });
+  const active = new ControlRoom(store, world, agent);
+  blocks.set(key(origin), "water");
+  blocks.set(key({ ...origin, y: 69 }), "stone");
+  const wading = { ...view, self: { ...view.self, inWater: true } };
+  expect(active.provision(wading, () => false)?.op).toMatchObject({
+    kind: "craft",
+    item: "stick",
+  });
+  Object.assign(stock, { raw_iron: 3, stick: 4, birch_planks: 2 });
+  const fire = active.provision(view, () => false);
+  expect(fire).toMatchObject({
+    furnace: local,
+    input: { ore: "raw_iron", count: 3 },
+  });
+  if (!fire) throw Error();
+  const slots: ({ name: string; count: number } | null)[] = [null, null, null];
+  const execute = async (op: PlayerOperation) => {
+    if (op.kind === "window_transfer") {
+      if (op.direction === "inventory_to_window") {
+        slots[op.item === "raw_iron" ? 0 : 1] = {
+          name: op.item,
+          count: op.count,
+        };
+        stock[op.item] = 0;
+      } else {
+        stock[op.item] = op.count;
+        slots[3] = slots[2] ?? null;
+        slots[2] = null;
+      }
+    }
+    return {
+      ...view,
+      window: {
+        type: "minecraft:furnace",
+        id: 3,
+        inventoryStart: 3,
+        selectedItem: null,
+        slots: [...slots],
+      },
+    } as unknown as PlayerBodyObservation;
+  };
+  await active.supply(fire, execute, () => true);
+  const saved = state();
+  expect(saved.deferredBatch).toEqual(prior);
+  expect(saved.smelting?.ore).toBe("raw_iron");
+  if (!saved.smelting) throw Error();
+  saved.smelting.check = 0;
+  store.writeRoom(saved);
+  slots.splice(0, 3, null, null, { name: "iron_ingot", count: 3 });
+  const resumed = new ControlRoom(store, world, agent);
+  const take = resumed.provision(view, () => false);
+  if (!take) throw Error();
+  await resumed.supply(take, execute, () => true);
+  expect(stock.iron_ingot).toBe(3);
+  expect(state().smelting).toEqual(prior);
+  expect(state().deferredBatch).toBeUndefined();
+  expect(resumed.provision(view, () => false)?.op).toMatchObject({
+    kind: "craft",
+    item: "iron_pickaxe",
+  });
+});
