@@ -57,6 +57,10 @@ it("requires matching foliage at the top and excludes built corners even under l
     expect(inspect()).toEqual(type === "oak" ? undefined : "birch_log");
   }
   cells.set("0,3,0", "birch_leaves");
+  cells.set("0,-1,0", "stone");
+  expect(inspect()).toBeUndefined();
+  cells.set("0,-1,0", "dirt");
+  expect(inspect()).toBe("birch_log");
   cells.set("0,1,1", "oak_planks");
   expect(inspect()).toBeUndefined();
 });
