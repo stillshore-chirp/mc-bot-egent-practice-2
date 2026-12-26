@@ -7,7 +7,7 @@ import {
   visibleThreats,
 } from "../../src/player/field-defense.js";
 import { Provisioner } from "../../src/control/provision.js";
-import { Stores } from "../../src/control/storage.js";
+import { Stores, type Trip } from "../../src/control/storage.js";
 import type { Execute } from "../../src/control/room.js";
 import { compareRoad } from "../../src/control/road-review.js";
 import {
@@ -4790,6 +4790,115 @@ async function galleryTrial(
   }
 }
 
+async function wadingStoreTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const position = { x: 10, y: 207, z: -17 };
+  const dimension = client.survey.context().dimension;
+  store.writeRoom(
+    roomSchema.parse({
+      zones: [{ id: 1, kind: "supply", dimension, a: position, b: position }],
+    }),
+  );
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill 5 206 -20 15 206 -10 stone",
+      "fill 5 207 -13 15 207 -10 stone",
+      "fill 5 207 -20 15 207 -14 water",
+      "setblock 10 207 -17 chest[facing=south]",
+      "item replace block 10 207 -17 container.0 with iron_ingot 7",
+      "tp " + bot + " 10.5 208 -11.5 180 0",
+      "clear " + bot,
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const room = makeRoom(client, store);
+    const sequence: string[] = [];
+    const count = () =>
+      readInventoryCount(r, bot, "iron_ingot", "#held", "fixture");
+    const remembered = () =>
+      roomSchema
+        .parse(store.readRoom())
+        .storageMemory?.find((m) => key(m.position) === key(position))?.stock
+        .iron_ingot ?? 0;
+    if ((await count()) !== 0) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const isTrip = (
+      action: Parameters<ControlRoom["supply"]>[0],
+    ): action is Trip => "storage" in action;
+    let requested = 0;
+    for (let i = 0; i < 6; i++) {
+      const v = await body.observe();
+      const step = room.provision(v, () => false, "selection");
+      const op = step?.op;
+      checkpoint(
+        `wade-${i}-${op?.kind ?? "none"}-wet-${Number(v.self.inWater)}`,
+      );
+      if (
+        !step ||
+        !op ||
+        (i % 3 === 0 && (v.self.inWater || !("storage" in step))) ||
+        (i % 3 === 1 && (!v.self.inWater || op.kind !== "open_window")) ||
+        (i % 3 !== 1 && op.kind !== "move_to")
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      if (i === 3 || i === 4) {
+        if (
+          !isTrip(step) ||
+          step.take?.item !== "iron_ingot" ||
+          step.take.count <= 0
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        if (i === 3) requested = step.take.count;
+        if (step.take.count !== requested)
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+      }
+      await room.supply(
+        step,
+        async (action) => {
+          const result = await body.execute(action);
+          sequence.push(action.kind);
+          checkpoint("wade-" + action.kind + "-" + result.status);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(550);
+      if (i % 3 === 2) {
+        const pos = await readServerPosition(r, bot);
+        const held = await count();
+        await r.command(
+          "execute store result score #left fixture run data get block 10 207 -17 Items[0].count",
+        );
+        const left = await readScore(r, "#left", "fixture");
+        checkpoint(`wade-count-${held}-memory-${remembered()}-left-${left}`);
+        if (
+          (await body.observe()).self.inWater ||
+          pos.z < -13 ||
+          held !== (i === 2 ? 0 : Math.min(7, requested)) ||
+          remembered() !== 7 - held ||
+          left !== 7 - held
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+    }
+    if (
+      sequence.join(",") !==
+      "move_to,open_window,window_close,move_to,move_to,open_window,window_transfer,window_close,move_to"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("wade-checked-supplied-ashore");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 5 206 -20 15 210 -10 air");
+  }
+}
+
 async function sowLedgeTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -8018,6 +8127,7 @@ export async function verifyOrdeal(
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
+      "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
       "bed-exit": () => bedExitTrial(client, body, r, bot),
       "tree-posts": () => treePostsTrial(body, r, bot, checkpoint),

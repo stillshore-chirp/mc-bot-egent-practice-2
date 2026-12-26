@@ -281,6 +281,10 @@ function mineAnchor(s: RoomState, c: Context) {
   if (r?.dimension === c.dimension && r.visits > 0 && r.stay) return r;
 }
 const failureRetryMs = 60000;
+const wading = (w: World, p: Point) =>
+  ["water", "seagrass", "tall_seagrass", "kelp", "kelp_plant"].includes(
+    w.block(p) ?? "",
+  );
 const equipPick = (item: string) =>
   ({ kind: "equip", item, destination: "hand" }) as const;
 
@@ -405,11 +409,36 @@ export class Provisioner {
     | {
         dimension: string;
         until: number;
-        item: string;
-        count: number;
-        held: number;
         at: Point;
+        move: string;
+        take?: { item: string; count: number; held: number };
       };
+  private resumeWithdrawal(
+    s: RoomState,
+    c: Context,
+    stores: Stores,
+    now: number,
+  ) {
+    const arrival = this.arrival,
+      request = arrival?.take;
+    if (
+      !arrival ||
+      !request ||
+      arrival.until <= now ||
+      arrival.dimension !== c.dimension ||
+      s.smelting ||
+      s.replant ||
+      (c.stock[request.item] ?? 0) !== request.held ||
+      s.locks.includes("open_window")
+    )
+      return;
+    const transfer = stores.fetch(c, [request.item], request.count);
+    if (
+      transfer?.op?.kind === "open_window" &&
+      key(transfer.storage.position) === key(arrival.at)
+    )
+      return transfer;
+  }
   private trunk: Harvest | undefined;
   private failedTimber?: { dimension: string; until: number; at: Point };
   private timberTrip:
@@ -965,12 +994,30 @@ export class Provisioner {
         range(this.swimming.p, c.position) < 1.6;
       // A shelf can be wider than the local five-cell wading search.
       // Continue along it only with uninterrupted, verified footing.
-      const wading = (p: Point) =>
-        ["water", "seagrass", "tall_seagrass", "kelp", "kelp_plant"].includes(
-          w.block(p) ?? "",
-        );
       const shelf = solid(below);
-      if (shelf && !continuation && wading(p) && dry(offset(p, 0, 1))) {
+      if (shelf && !continuation && wading(w, p) && dry(offset(p, 0, 1))) {
+        // Finish an in-reach stock check before walking straight back
+        // to shore. Revalidate any requested withdrawal as on dry land.
+        const trip = this.arrival;
+        if (
+          trip?.dimension === c.dimension &&
+          trip.until > now &&
+          !threatened &&
+          !v.self.suffocating &&
+          !v.self.onFire &&
+          (v.self.oxygen ?? 20) > 14
+        ) {
+          stores.refresh(s, w, c, restricted);
+          const check =
+            this.resumeWithdrawal(s, c, stores, now) ??
+            stores.inspectAt(c, trip.at);
+          if (
+            check?.op?.kind === "open_window" &&
+            allowed(check.op, s, c.dimension) &&
+            !this.failures.has(JSON.stringify(check.op))
+          )
+            return check;
+        }
         const exits: Point[] = [];
         for (const [x, z] of [
           [1, 0],
@@ -987,7 +1034,7 @@ export class Provisioner {
               !dry({ ...q, y: q.y + 1 })
             )
               break;
-            if (wading(q) && solid({ ...q, y: q.y - 1 })) continue;
+            if (wading(w, q) && solid({ ...q, y: q.y - 1 })) continue;
             const land = solid(q) ? { ...q, y: q.y + 1 } : q;
             if (
               dry(land) &&
@@ -3393,25 +3440,10 @@ export class Provisioner {
     const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
     const take = (items: string[], n: number) =>
       n > 0 ? stores.fetch(c, items, n) : undefined;
-    const delivery = this.arrival;
-    if (
-      delivery &&
-      delivery.until > now &&
-      delivery.dimension === c.dimension &&
-      !s.smelting &&
-      !s.replant &&
-      (c.stock[delivery.item] ?? 0) === delivery.held &&
-      !s.locks.includes("open_window")
-    ) {
-      const transfer = take([delivery.item], delivery.count);
-      if (
-        transfer?.op?.kind === "open_window" &&
-        key(transfer.storage.position) === key(delivery.at) &&
-        eligible(transfer)
-      ) {
-        checks.add("収納", "到着した収納で材料の取り出しを再確認");
-        return choose(transfer, "調達の続き");
-      }
+    const transfer = this.resumeWithdrawal(s, c, stores, now);
+    if (eligible(transfer)) {
+      checks.add("収納", "到着した収納で材料の取り出しを再確認");
+      return choose(transfer, "調達の続き");
     }
     if (sow) return choose(sow, "畑を維持");
     // Finish local seed work before a stale chest index sends us back
@@ -6185,14 +6217,28 @@ export class Provisioner {
         a.deposit.count,
         Date.now(),
       );
+    // An immediate retreat means the trip did not reach its purpose.
+    // Defer only that walk. Opening from within reach remains possible.
+    const approach = this.arrival;
+    if (
+      approach?.dimension === before.dimension &&
+      approach.until > Date.now() &&
+      op.kind === "move_to" &&
+      wading(w, cell(before.position)) &&
+      range(before.position, approach.at) <= storageReach &&
+      range(w.context().position, approach.at) > storageReach
+    )
+      this.failures.set(approach.move, Date.now() + failureRetryMs);
     this.arrival =
-      ok && op.kind === "move_to" && "storage" in a && a.take
+      ok && op.kind === "move_to" && "storage" in a
         ? {
-            ...a.take,
             at: a.storage.position,
-            held: before.stock[a.take.item] ?? 0,
             dimension: before.dimension,
             until: Date.now() + 15000,
+            move: JSON.stringify(op),
+            ...(a.take
+              ? { take: { ...a.take, held: before.stock[a.take.item] ?? 0 } }
+              : {}),
           }
         : undefined;
     if (a.probe && op.kind === "dig") {

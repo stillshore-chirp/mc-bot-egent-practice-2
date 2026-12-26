@@ -531,6 +531,12 @@ export class Stores {
   base() {
     return this.accessible.find((x) => this.read(x.position))?.position;
   }
+  inspectAt(c: Context, at: Point) {
+    if (distance(c.position, at) > storageReach) return;
+    const box = this.accessible.find((q) => key(q.position) === key(at));
+    if (box && !this.read(box.position) && !this.checked.has(key(box.position)))
+      return this.trip(c, box);
+  }
   inspect(c: Context, forExpansion = false) {
     const full = this.state?.storageMemory?.length === 20;
     const next = this.accessible.find(
