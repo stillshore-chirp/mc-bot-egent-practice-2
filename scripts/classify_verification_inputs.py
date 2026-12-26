@@ -53,6 +53,7 @@ GOVERNANCE_PATTERNS = (
     "scripts/behavior_ci.py",
     "scripts/behavior_workflow.py",
     "scripts/movement_monitor.py",
+    "scripts/quality_monitor.py",
     "scripts/conversation_monitor.py",
     "scripts/repair_monitor.py",
     "scripts/prospect_monitor.py",

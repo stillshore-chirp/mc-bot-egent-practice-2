@@ -11,6 +11,7 @@ import {
 } from "../../src/control/prospect.js";
 import { it, expect, vi } from "vitest";
 import {
+  observe,
   experience,
   address,
   initial,
@@ -40,6 +41,7 @@ const b = {
   food: 19,
   ingots: 4,
   raw: 0,
+  diamond: 0,
   armor: 0,
   worn: 0,
   torches: 8,
@@ -224,8 +226,11 @@ it("links to a single decision even at identical times and keeps operation ids p
     stage: "selection",
     reason: "調査",
   } as Provisioner["decisions"][number];
+  const stock = { diamond: 2, diamond_sword: 1 };
+  const before = observe({ stock, health: 20, food: 19 } as unknown as Context);
+  expect(before.diamond).toBe(2);
   store.life.add(row, b);
-  const next = store.life.add(row, b);
+  const next = store.life.add(row, before);
   if (!next) throw Error("no record");
   store.life.finish(next, {
     result: "確認",
@@ -234,6 +239,8 @@ it("links to a single decision even at identical times and keeps operation ids p
     operations: [{ kind: "dig", status: "successful", id: "private" }],
   });
   const rows = store.life.read(100).entries;
+  expect(rows[1]?.before.diamond).toBe(2);
+  expect(rows[1]?.after?.diamond).toBe(0);
   expect(rows.map((r) => r.result)).toEqual([undefined, "確認"]);
   expect(JSON.stringify(rows)).not.toContain("private");
   store.close();
