@@ -3473,6 +3473,46 @@ async function hollowTrial(
             q.position.z === p.z,
         ),
     );
+    // The opening is itself a repair. Finish it after stepping clear,
+    // without moving the player or supplying extra dirt after the escape.
+    const visited = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      const a = room.provision(await body.observe(), () => false);
+      const op = a?.op;
+      checkpoint(
+        `escape-next-${op?.kind ?? "none"}-dirt-${client.survey.context().stock.dirt ?? 0}`,
+      );
+      if (
+        !a ||
+        !("repair" in a) ||
+        (op?.kind !== "move_to" && op?.kind !== "place") ||
+        (op.kind === "place" && (!visited.size || key(op.position) !== key(p)))
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await run(a);
+      const pos = await readServerPosition(r, bot);
+      checkpoint(
+        `escape-outside-${Math.floor(pos.x)}-${Math.floor(pos.y)}-${Math.floor(pos.z)}`,
+      );
+      const at = key(cell(pos));
+      if (at === key(p) || at === key(here))
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      if (op.kind === "place") break;
+      if (visited.has(at) || client.survey.block(p) !== "air")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      visited.add(at);
+    }
+    await r.command(
+      "execute store success score #closed fixture run execute if block -17 70 -19 dirt if block -18 72 -19 cobblestone_wall if block -18 70 -18 dirt if block -18 70 -20 grass_block",
+    );
+    if (
+      (await readScore(r, "#closed", "fixture")) !== 1 ||
+      roomSchema
+        .parse(store.readRoom())
+        .repairs.some((q) => key(q.position) === key(p))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("escape-repaired");
     return true;
   } finally {
     store.close();
