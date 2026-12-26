@@ -104,17 +104,22 @@ function affinity(stock: Stock, item: string) {
   if (names.some((name) => family(name) === family(item))) return 1;
   return names.length ? 3 : 2;
 }
+const spareGear = (item: string) =>
+  /^(?:(?:netherite|diamond|iron|golden|chainmail|leather|copper)_(?:helmet|chestplate|leggings|boots|sword|axe|pickaxe|hoe|shovel)|mace|shield|bow|crossbow)$/u.test(
+    item,
+  );
 function capacity(w: BodyWindowSnapshot, item: string) {
+  const single = spareGear(item);
   return w.slots
     .slice(0, w.inventoryStart)
     .reduce(
       (n, s) =>
         n +
         (!s
-          ? item === "bow"
+          ? single
             ? 1
             : 64
-          : s.name === item && item !== "bow"
+          : s.name === item && !single
             ? Math.max(0, 64 - s.count)
             : 0),
       0,
@@ -129,6 +134,7 @@ export interface Trip extends Step {
   take?: Request;
   displayUse?: "marker" | Category;
   mineStore?: Point;
+  spareGear?: true;
 }
 function contents(w: BodyWindowSnapshot) {
   const stock: Stock = {};
@@ -634,7 +640,50 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
-  unload(c: Context, surplus: Stock, mining = false, workshop?: Point) {
+  // A partial seed deposit never creates a new slot for the crop.
+  // Keep a spare beyond equipped items and all material reservations.
+  makeRoom(c: Context, free: Stock) {
+    const local = this.accessible.filter((x) =>
+      this.canStow(c, x.position, false),
+    );
+    const gear = Object.keys(free)
+      .filter((k) => spareGear(k) && (free[k] ?? 0) > 1)
+      .sort((a, b) => (free[b] ?? 0) - (free[a] ?? 0))[0];
+    if (gear) {
+      let best: Stockroom | undefined,
+        rank = Infinity;
+      for (const box of local) {
+        const snapshot = this.snapshot(box.position);
+        // The existing bow capacity equals the number of empty slots.
+        if (!snapshot || !(snapshot.space.bow ?? 0)) continue;
+        const affinityRank = affinity(snapshot.stock, gear);
+        if (affinityRank < rank) {
+          best = box;
+          rank = affinityRank;
+        }
+      }
+      if (best)
+        return {
+          ...this.trip(c, best),
+          spareGear: true as const,
+          phase: "受け取り枠を空ける・" + gear,
+          deposit: { item: gear, count: Math.min(2, (free[gear] ?? 0) - 1) },
+        };
+    }
+    const ordinary = this.unload(c, free, false, undefined, true);
+    if (ordinary) return ordinary;
+    const unknown = local.find(
+      (x) => !this.snapshot(x.position) && !this.checked.has(key(x.position)),
+    );
+    if (unknown) return this.trip(c, unknown);
+  }
+  unload(
+    c: Context,
+    surplus: Stock,
+    mining = false,
+    workshop?: Point,
+    requireSlot = false,
+  ) {
     // refresh orders logical containers by distance. Preserve it on ties.
     for (const [item, reserve] of Object.entries(
       workshop ? mineReserve : homeReserve,
@@ -654,7 +703,9 @@ export class Stores {
         );
         if (
           count <= 0 ||
-          (workshop && item !== "bow" && !freesSlot(c.stock[item] ?? 0, count))
+          ((workshop || requireSlot) &&
+            item !== "bow" &&
+            !freesSlot(c.stock[item] ?? 0, count))
         )
           continue;
         const rank = affinity(snapshot.stock, item);
@@ -772,10 +823,16 @@ export class Stores {
           0,
         );
         if (
-          (!relay && !Object.hasOwn(limits, item)) ||
+          (t.spareGear
+            ? !spareGear(item)
+            : !relay && !Object.hasOwn(limits, item)) ||
           ctx.dimension !== this.dimension ||
           (ctx.stock[item] ?? 0) - reserved - count <
-            (relay ? reserve(item, ctx.stock) : (limits[item] ?? 0))
+            (t.spareGear
+              ? 1
+              : relay
+                ? reserve(item, ctx.stock)
+                : (limits[item] ?? 0))
         )
           return false;
       }

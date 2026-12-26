@@ -1,3 +1,4 @@
+import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
 import { miningOrder } from "./materials.js";
 import { oreTier, oreTiers } from "../minecraft/ore.js";
@@ -1311,6 +1312,36 @@ export class Provisioner {
         if (eligible(rest)) return choose(rest);
       }
     }
+    const packedForFood =
+      overworld &&
+      c.food < 18 &&
+      !food.some((item) => c.stock[item]) &&
+      !canReceive(v.self.inventory, "wheat");
+    if (
+      packedForFood &&
+      !s.locks.includes("open_window") &&
+      !leavingContestedLoss(s, v, c) &&
+      !v.self.inLava &&
+      !v.self.onFire &&
+      !v.self.suffocating
+    ) {
+      stores.refresh(
+        s,
+        w,
+        c,
+        (p) =>
+          restricted(p) ||
+          v.perception.nearbyHostiles?.entities.some(
+            (m) =>
+              m.health !== 0 &&
+              m.position.dimension === c.dimension &&
+              range(m.position, p) <= 8,
+          ) === true,
+      );
+      const space = stores.makeRoom(c, availableStock(s, c, w));
+      if (eligible(space))
+        return choose(space, "食料の補充", "受け取り枠の確保");
+    }
     // A recently respawned player may only have a shelter and a chest.
     // Re-check current threats before inspecting it or taking food.
     if (
@@ -1685,7 +1716,10 @@ export class Provisioner {
           if (eligible(craft) && eligible(task))
             return choose(task, "食料の補充", "手持ちの材料を加工");
         }
-      } else if (!s.replant || (!bag.wheat_seeds && !s.seedPlot)) {
+      } else if (
+        !packedForFood &&
+        (!s.replant || (!bag.wheat_seeds && !s.seedPlot))
+      ) {
         for (const p of w.foodCrops?.() ?? []) {
           const soil = offset(p, 0, -1);
           if (
@@ -4379,6 +4413,7 @@ export class Provisioner {
       !s.locks.includes("dig") &&
       !s.locks.includes("place");
     if (
+      (!packedForFood || seedDemand || recoverSeed) &&
       (hungry || provisionMeals || seedDemand || recoverSeed) &&
       (!s.replant || recoverSeed) &&
       !growing.length

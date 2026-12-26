@@ -1083,6 +1083,119 @@ async function sealedTrial(
   }
 }
 
+async function packedTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 10, y: 208, z: -16 },
+    anchor = { x: 12, y: 207, z: -16 };
+  const dimension = client.survey.context().dimension;
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      garden: {
+        dimension,
+        anchor,
+        plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+      },
+    }),
+  );
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    for (const cmd of [
+      "fill 5 207 -22 16 207 -10 stone",
+      "setblock 10 208 -18 chest",
+      "setblock 10 208 -14 crafting_table",
+      "fill 12 207 -16 12 207 -13 farmland[moisture=7]",
+      "fill 12 208 -16 12 208 -13 wheat[age=7]",
+      "tp " + bot + " 10.5 208 -15.5 -90 30",
+      "clear " + bot,
+      "item replace entity " + bot + " armor.legs with netherite_leggings",
+      "give " + bot + " wheat_seeds 30",
+      "give " + bot + " netherite_leggings 5",
+      "give " + bot + " saddle 30",
+    ])
+      await r.command(cmd);
+    await delay(2500);
+    await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
+    await delay(2250);
+    await r.command("damage " + bot + " 15 minecraft:generic");
+    await r.command(
+      'summon item 12.5 208 -15.5 {Item:{id:"minecraft:wheat",count:3},Motion:[0.0d,0.0d,0.0d]}',
+    );
+    await delay(600);
+    const start = await body.observe();
+    if (
+      start.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length !==
+        36 ||
+      (start.self.health ?? 20) >= 12 ||
+      (start.self.food ?? 20) >= 18 ||
+      !start.perception.nearbyDroppedItems?.entities.some(
+        (d) => d.droppedItem?.name === "wheat",
+      )
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("packed-full");
+    const from = new Date().toISOString();
+    await runtime.start();
+    const seen = new Set<string>();
+    for (let i = 0; i < 120; i++) {
+      await delay(250);
+      const c = client.survey.context();
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      for (const entry of ops) {
+        const tag = entry.operation.kind + "-" + entry.status;
+        if (!seen.has(tag)) {
+          seen.add(tag);
+          checkpoint("packed-" + tag);
+        }
+      }
+      if (
+        ops.some(
+          (e) => e.operation.kind === "collect_item" && e.status === "failed",
+        ) &&
+        !seen.has("window_transfer-successful")
+      )
+        return false;
+      if (c.food <= (start.self.food ?? 20) || !seen.has("consume-successful"))
+        continue;
+      await r.command(
+        "execute store result score #packed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#packed", "fixture");
+      await r.command(
+        "execute store result score #packed fixture run execute if items block 10 208 -18 container.* netherite_leggings",
+      );
+      const deposited = await readScore(r, "#packed", "fixture");
+      checkpoint("packed-fed");
+      return (
+        seen.has("window_transfer-successful") &&
+        seen.has("craft-successful") &&
+        fed > (start.self.food ?? 20) &&
+        deposited > 0 &&
+        deposited + (c.stock.netherite_leggings ?? 0) === 5 &&
+        client.survey.wornArmor().includes("netherite_leggings") &&
+        c.stock.saddle === 30
+      );
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 // Independent fixtures begin after the long return, with the lower drops
 // already tracked. All movement and pickups are performed by the player.
 async function salvageTrial(
@@ -5949,6 +6062,7 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
