@@ -8837,7 +8837,23 @@ it("keeps a hungry miner on the food route after a retreat leg and restores the 
   const rock = { x: 1, y: 71, z: 1 };
   const w = {
     ...world,
-    context: () => ({ ...context, stock, position, health, food }),
+    context: () => ({
+      ...context,
+      stock,
+      position,
+      health,
+      food,
+      tick: health < 12 ? 15000 : 100,
+    }),
+    beds: () => [
+      {
+        head: target,
+        foot: { ...target, x: 3 },
+        indoor: true,
+        occupied: false,
+        unsafe: false,
+      },
+    ],
     cropAge: () => 7,
     foodCrops: () => (position.y === 70 && blocks.has(key(crop)) ? [crop] : []),
     visibleFloor: () => true,
