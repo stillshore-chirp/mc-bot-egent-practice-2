@@ -533,7 +533,16 @@ export interface FieldActionChecks {
   readonly confirmTilling?: () => boolean;
 }
 
+// Keep transient loss details out of the general event stream and memory.
+export interface DeathContext {
+  position: BodyBlockCoordinates;
+  dimension: string;
+  carried: string[];
+  initial: { at: number; dimension: string; names: string[] } | undefined;
+}
+
 export interface PlayerBody {
+  deathContext?(at: string): DeathContext | undefined;
   isUsingItem?(): boolean;
   trackContact?(entityId: number, within?: number): () => boolean;
   recentDamageFrom?(entityId: number): boolean;
@@ -2168,6 +2177,17 @@ function captureServerBlockUpdates(
   };
 }
 
+// Exclude crafting slots, retain armor and the off hand.
+function carriedNames(bot: { inventory?: Partial<Bot["inventory"]> }) {
+  return [
+    ...new Set(
+      (bot.inventory?.slots ?? [])
+        .slice(5, 46)
+        .flatMap((item) => (item ? [item.name] : [])),
+    ),
+  ];
+}
+
 export class MineflayerPlayerBody implements PlayerBody {
   private readonly water = new WaterRecovery();
   private doors = new IndoorDoors();
@@ -2219,6 +2239,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     | undefined;
   private deathAwaitingRespawn:
     | {
+        readonly context: DeathContext | undefined;
         readonly bot: Bot;
         readonly at: string;
       }
@@ -2237,6 +2258,11 @@ export class MineflayerPlayerBody implements PlayerBody {
   /** @internal MineflayerClient uses this to keep lifecycle events across reconnects. */
   public attach(bot: Bot): void {
     this.bindBot(bot);
+  }
+
+  public deathContext(at: string) {
+    const death = this.deathAwaitingRespawn;
+    return death?.at === at ? death.context : undefined;
   }
 
   public indoorDoor(
@@ -5083,8 +5109,14 @@ export class MineflayerPlayerBody implements PlayerBody {
         this.pendingDeathNotice = { bot, observedAtMs: now, cause };
       },
     );
+    let initial: DeathContext["initial"];
     listen("death", () => {
-      if (this.boundBot !== bot) return;
+      if (
+        this.boundBot !== bot ||
+        this.boundBotEnded ||
+        this.deathAwaitingRespawn?.bot === bot
+      )
+        return;
       this.markBotLifeDead(bot);
       const now = Date.now();
       const notice = this.pendingDeathNotice;
@@ -5121,7 +5153,20 @@ export class MineflayerPlayerBody implements PlayerBody {
         }, deathEvidenceCorrelationMs),
       };
       this.pendingBotDeath = pendingBotDeath;
-      this.deathAwaitingRespawn = { bot, at };
+      // During a connection the survey is unavailable until the terrain
+      // loads. Capture the dying player's position before respawn replaces it.
+      const dying: Partial<Bot> = bot;
+      const context =
+        dying.entity && dying.game
+          ? {
+              position: blockCoordinates(dying.entity.position),
+              dimension: dying.game.dimension,
+              carried: carriedNames(bot),
+              initial,
+            }
+          : undefined;
+      this.deathAwaitingRespawn = { bot, at, context };
+      initial = undefined;
       this.lastBotDamage = undefined;
       this.pendingDeathNotice = undefined;
       this.emit({
@@ -5159,6 +5204,16 @@ export class MineflayerPlayerBody implements PlayerBody {
       });
     });
     listen("spawn", () => {
+      // Paper may clear the inventory before sending the lethal health
+      // update. On login there may not yet be a regular living sample.
+      const fresh: Partial<Bot> = bot;
+      initial = fresh.game
+        ? {
+            at: Date.now(),
+            dimension: fresh.game.dimension,
+            names: carriedNames(bot),
+          }
+        : undefined;
       this.water.release(bot);
       const confirmedDeath = this.deathAwaitingRespawn;
       this.lastBotDamage = undefined;

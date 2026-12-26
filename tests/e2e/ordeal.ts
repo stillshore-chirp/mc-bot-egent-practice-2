@@ -893,8 +893,140 @@ async function storageTrial(
   }
 }
 
-// Only the isolated storage scene may interrupt its connection. A chest
-// with a solid lid receives the activation but never opens a window.
+// Disposable probe only. Keep gameplay inactive until the restart has
+// delivered its first death, terrain and inventory, as on process startup.
+async function reconnectLossTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  const losses = () => roomSchema.parse(store.readRoom()).losses;
+  let joined = 0,
+    deaths = 0,
+    respawns = 0,
+    beforeReady = false;
+  let kill: Promise<boolean> | undefined;
+  const off = body.onEvent((event) => {
+    if (event.type === "reconnected" && ++joined === 2)
+      kill = r.command("kill " + bot).then(
+        () => true,
+        () => false,
+      );
+    if (event.type === "bot_death") {
+      deaths++;
+      beforeReady = !client.isConnected;
+    }
+    if (event.type === "bot_respawn") respawns++;
+  });
+  const observed = () => ({ joined, deaths, respawns, beforeReady });
+  const login = async () => {
+    await client.disconnect("reconnect trial");
+    await delay(700);
+    await client.connect(AbortSignal.timeout(30000));
+  };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -5 69 -9 30 69 10 grass_block",
+      "fill -5 70 -9 30 80 10 air",
+      "fill 24 74 4 28 75 8 birch_leaves[persistent=true]",
+      "fill 26 70 6 26 74 6 birch_log",
+      "scoreboard objectives add lives deathCount",
+      "scoreboard players set " + bot + " lives 0",
+      "spawnpoint " + bot + " 0 70 0",
+      "tp " + bot + " 18.5 70 0.5",
+      "give " + bot + " raw_iron 12",
+      "item replace entity " + bot + " armor.head with iron_helmet",
+    ])
+      await r.command(cmd);
+    await delay(600);
+    await login();
+    if (
+      joined !== 1 ||
+      losses().length ||
+      client.survey.context().stock.raw_iron !== 12
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("login-alive");
+    await login();
+    if (!(await kill)) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 100 && (!respawns || !client.isConnected); i++)
+      await delay(100);
+    const loss = losses()[0];
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log(
+        "loss checks",
+        joined,
+        deaths,
+        respawns,
+        beforeReady,
+        losses().length,
+        loss?.site.x,
+        loss?.site.y,
+        loss?.carried?.includes("raw_iron"),
+        loss?.carried?.includes("iron_helmet"),
+      );
+    if (
+      observed().joined !== 2 ||
+      !observed().beforeReady ||
+      !loss ||
+      losses().length !== 1 ||
+      observed().deaths !== 1 ||
+      respawns !== 1 ||
+      key(loss.site) !== "18,70,0" ||
+      !loss.carried?.includes("raw_iron") ||
+      !loss.carried.includes("iron_helmet") ||
+      client.survey.context().stock.raw_iron ||
+      Math.abs(client.survey.context().position.x) > 3
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("login-loss");
+    await delay(Math.max(0, loss.at + 8100 - Date.now()));
+    const live = await body.observe();
+    if (room.contestedPickup(live, loss.site))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const next = room.provision(live, () => false, "preview");
+    if (!next || !("loss" in next))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("login-rescue");
+    await runtime.start();
+    for (let i = 0; i < 450 && observed().deaths === 1; i++) {
+      await delay(100);
+      const stock = client.survey.context().stock;
+      if (
+        stock.raw_iron === 12 &&
+        (stock.birch_log || stock.birch_planks || stock.stick)
+      )
+        break;
+    }
+    const raw = await readInventoryCount(r, bot, "raw_iron", "#raw", "fixture");
+    let timber = 0;
+    for (const name of ["birch_log", "birch_planks", "stick"])
+      timber += await readInventoryCount(r, bot, name, "#timber", "fixture");
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log("loss result", raw, timber, deaths);
+    if (
+      raw !== 12 ||
+      !timber ||
+      observed().deaths !== 1 ||
+      (await readScore(r, bot, "lives")) !== 1
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("login-resumed");
+  } finally {
+    off();
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
+// A chest with a solid lid receives activation but never opens a window.
 async function recoveryTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -8268,6 +8400,8 @@ export async function verifyOrdeal(
       stow: () => stowGearTrial(client, body, r, bot),
       gear: () => gearTrial(client, body, r, bot, owner, create),
       "gear-pair": () => gearTrial(client, body, r, bot, owner, create, true),
+      "reconnect-loss": () =>
+        reconnectLossTrial(client, body, r, bot, owner, create),
       recover: () => mealReturnTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),
