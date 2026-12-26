@@ -645,6 +645,42 @@ const positionOf = (position: Vec3, dimension: string): BodyPosition => ({
   dimension,
 });
 
+// The suffocation slice spans 80% of a standing player's 0.6-block width.
+// A normal wall contact leaves the eye 0.3 blocks from the wall. Only
+// material that can fall into the player warrants digging across a boundary.
+export function fallingAtEye(
+  position: BodyBlockCoordinates,
+  eyeHeight: number,
+  cell: (p: BodyBlockCoordinates) => string | null,
+): BodyBlockCoordinates | undefined {
+  const radius = 0.24;
+  const y = Math.floor(position.y + eyeHeight);
+  for (let x = Math.floor(position.x - radius); x < position.x + radius; x++) {
+    for (
+      let z = Math.floor(position.z - radius);
+      z < position.z + radius;
+      z++
+    ) {
+      const name = cell({ x, y, z });
+      if (
+        name === "sand" ||
+        name === "red_sand" ||
+        name === "gravel" ||
+        name?.endsWith("_concrete_powder")
+      )
+        return { x, y, z };
+    }
+  }
+}
+
+export function observedBurial(bot: Bot) {
+  return fallingAtEye(
+    bot.entity.position,
+    entityEyeHeight(bot.entity),
+    ({ x, y, z }) => bot.blockAt(new Vec3(x, y, z), false)?.name ?? null,
+  );
+}
+
 export function entityEyeHeight(entity: Entity): number {
   const eyeHeight = (entity as EntityWithEyeHeight).eyeHeight;
   return typeof eyeHeight === "number" && Number.isFinite(eyeHeight)
@@ -1737,7 +1773,8 @@ export function observePlayerBody(
     }),
   );
   const feet = bot.blockAt(origin);
-  const head = bot.blockAt(origin.offset(0, 1, 0));
+  const head = bot.blockAt(eyePosition(bot));
+  const buried = observedBurial(bot);
   const physics = bot.entity as typeof bot.entity & {
     readonly isInWater?: boolean;
     readonly isInLava?: boolean;
@@ -1804,8 +1841,9 @@ export function observePlayerBody(
       inWater,
       inLava: physics.isInLava ?? (feet === null ? null : feet.name === "lava"),
       onFire: physics.onFire ?? null,
-      suffocating:
-        head === null
+      suffocating: buried
+        ? true
+        : head === null
           ? null
           : !["air", "cave_air", "void_air", "water", "lava"].includes(
               head.name,

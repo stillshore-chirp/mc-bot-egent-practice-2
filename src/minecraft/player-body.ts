@@ -40,6 +40,7 @@ import {
 } from "./player-body-schema.js";
 import {
   entityEyeHeight,
+  observedBurial,
   visibleIronFace,
   visibleOreFace,
   visibleTimberCenter,
@@ -527,6 +528,7 @@ export interface FieldActionChecks {
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
   readonly confirmPlacement?: () => boolean;
   readonly replaceLava?: true;
+  readonly clearBurial?: true;
   readonly confirmTilling?: () => boolean;
 }
 
@@ -3944,7 +3946,23 @@ export class MineflayerPlayerBody implements PlayerBody {
         return;
       }
       case "dig": {
-        const block = requireReachableBlock(bot, operation.position, "dig");
+        // A block intersecting the eye can occlude its own face. Recheck
+        // actual contact after aiming, before relaxing only the view test.
+        const burial = active.checks?.clearBurial;
+        if (burial) {
+          const obstruction = observedBurial(bot);
+          if (
+            !active.checks?.confirmDig ||
+            !obstruction ||
+            blockKey(obstruction) !== blockKey(operation.position)
+          )
+            throw new Error("Burial changed before digging");
+        }
+        const block = requireReachableBlock(
+          bot,
+          operation.position,
+          burial ? false : "dig",
+        );
         if (this.getBot() !== bot)
           throw new Error("Minecraft bot changed before digging");
         if (active.checks?.confirmDig) {

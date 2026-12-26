@@ -13,6 +13,7 @@ export const cases = [
   "stump",
   "hollow",
   "rain",
+  "burial",
   "lava",
   "chase",
   "creeper",

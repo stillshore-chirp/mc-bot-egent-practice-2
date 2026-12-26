@@ -1,3 +1,4 @@
+import { fallingAtEye } from "../minecraft/player-body-observation.js";
 import { routineFood } from "../minecraft/food.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom, Execute } from "../control/room.js";
@@ -1806,6 +1807,36 @@ export class CompanionRuntime {
         { kind: "move_to", position, range: 0.5 },
         v.dimension,
       );
+    const blockage =
+      s.suffocating &&
+      fallingAtEye(s.position, s.eyeHeight, (p) => map.cell(p));
+    if (blockage) {
+      const dig = { kind: "dig", position: blockage } as const;
+      const allowed = () =>
+        this.#isBodyDispatchAllowed(generation) &&
+        (!this.#room || this.#room.permits(dig, v.dimension));
+      if (allowed()) {
+        this.#escapingSince = now;
+        try {
+          await this.#executeLocalAction(
+            dig,
+            "頭部の空間と体力を再確認",
+            generation,
+            "頭に重なった落下ブロックを除去",
+            v,
+            {
+              clearBurial: true,
+              confirmDig: (fresh) =>
+                fresh.dimension === v.dimension && allowed(),
+            },
+          );
+          if (this.#isBodyDispatchAllowed(generation)) retry();
+        } finally {
+          this.#escapingSince = 0;
+        }
+        return true;
+      }
+    }
     if (s.inWater || s.onFire === false) this.#lavaBurnUntil = 0;
     const lava = lavaExit(
       v,
