@@ -15,6 +15,7 @@ export const cases = [
   "hollow",
   "rain",
   "packed-mine",
+  "bench",
   "last-slot",
   "packed",
   "salvage",

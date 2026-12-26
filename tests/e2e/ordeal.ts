@@ -3692,6 +3692,143 @@ async function galleryTrial(
   }
 }
 
+async function workbenchTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    for (const cmd of [
+      "clear " + bot,
+      "fill 1 207 -22 22 207 -17 stone",
+      "tp " + bot + " 2.5 208 -19.5 -90 0",
+      "give " + bot + " diamond 5",
+      "give " + bot + " stick 2",
+      "give " + bot + " netherite_boots 5",
+      "give " + bot + " saddle 29",
+    ])
+      await r.command(cmd);
+    await delay(800);
+    // Reproduce an existing indirect question before the remote workshop
+    // becomes available. The second room only gets the saved order.
+    const first = makeRoom(client, store);
+    await first.command(
+      {
+        request: randomUUID(),
+        dimension: client.survey.context().dimension,
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "剣の製作",
+            goal: "",
+            priority: 50,
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "supply", item: "diamond_sword", count: 1 },
+          },
+        },
+      },
+      {
+        interrupted: () => undefined,
+        stop: async () => false,
+        resume: async () => false,
+        stopped: () => false,
+      },
+    );
+    const job = first.ready(),
+      initialView = await body.observe();
+    if (
+      !job ||
+      initialView.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
+        .length !== 36
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await first.run(
+      job,
+      initialView,
+      async () => null,
+      () => true,
+    );
+    const saved = roomSchema.parse(store.readRoom());
+    const question = saved.messages.find(
+      (m) => m.job === job.id && m.topic === "question" && !m.resolved,
+    );
+    if (!question || !/_(log|planks) が不足/u.test(job.phase))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("setblock 19 208 -20 crafting_table");
+    await r.command("setblock 13 208 -18 chest");
+    const survey = client.survey;
+    const setupUntil = Date.now() + 4000;
+    while (
+      survey.block({ x: 19, y: 208, z: -20 }) !== "crafting_table" ||
+      survey.block({ x: 13, y: 208, z: -18 }) !== "chest"
+    ) {
+      if (Date.now() >= setupUntil)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await delay(100);
+    }
+    checkpoint("bench-waiting");
+    const room = makeRoom(client, store);
+    const stop = Date.now() + 30000;
+    while (Date.now() < stop) {
+      room.sample();
+      const next = room.ready();
+      if (!next) break;
+      await room.run(
+        next,
+        await body.observe(),
+        async (op) => {
+          if (op.kind === "open_window" && op.target.kind === "block") {
+            const p = op.target.position;
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+          }
+          const result = await body.execute(op);
+          checkpoint("bench-" + op.kind + "-" + result.status);
+          if (result.status !== "successful") return null;
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(250);
+    }
+    const final = roomSchema.parse(store.readRoom());
+    await r.command(
+      "execute store result score #boots fixture run execute if items block 13 208 -18 container.* netherite_boots",
+    );
+    if (
+      client.survey.context().position.x < 16 ||
+      !final.messages.find((m) => m.id === question.id)?.resolved ||
+      !final.jobs.some((j) => j.id === job.id && j.status === "done") ||
+      (await readScore(r, "#boots", "fixture")) !== 1 ||
+      (await readInventoryCount(
+        r,
+        bot,
+        "diamond_sword",
+        "#sword",
+        "fixture",
+      )) !== 1 ||
+      (await readInventoryCount(r, bot, "diamond", "#gems", "fixture")) !== 3 ||
+      (await readInventoryCount(r, bot, "stick", "#handle", "fixture")) !== 1 ||
+      client.survey.context().stock.netherite_boots !== 4 ||
+      client.survey.context().stock.saddle !== 29
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("bench-done");
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 1 207 -22 22 208 -17 air");
+    await r.command("kill @e[type=item,x=1,y=207,z=-22,dx=22,dy=4,dz=6]");
+  }
+}
+
 async function diamondSupplyTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -6174,6 +6311,7 @@ export async function verifyOrdeal(
         withFixedGround(r, () => hollowTrial(client, body, r, bot, owner)),
       rain: () =>
         withFixedGround(r, () => rainyTrial(client, body, r, bot, owner)),
+      bench: () => workbenchTrial(client, body, r, bot),
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),

@@ -23,7 +23,8 @@ import {
   quickPickup,
   type SupplyTrace,
 } from "./provision.js";
-import { Stores } from "./storage.js";
+import { canReceive } from "../minecraft/pickup-space.js";
+import { Stores, type Trip } from "./storage.js";
 import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
 import {
@@ -74,6 +75,7 @@ import {
 import {
   estimate,
   materialQuestion,
+  supportTable,
   offLimits,
   move,
   allowed,
@@ -1867,14 +1869,29 @@ export class ControlRoom {
           // Missing stations, tools and individual material shortfalls are
           // distinct. Do not wake a question on the same unchanged stock.
           const recipe = this.world.recipe(product, c.stock);
+          if (recipe?.missing !== 0 || s.locks.includes("craft")) continue;
           if (
-            recipe?.missing !== 0 ||
-            s.locks.includes("craft") ||
             !Object.keys(recipe.input).some(
               (k) => j.phase === materialQuestion(k),
             )
-          )
-            continue;
+          ) {
+            // A previous attempt to make a missing workbench may have
+            // asked for lumber. Only retry a verified system question
+            // when the recipe and a usable station are both available.
+            if (
+              !recipe.table ||
+              !/^[a-z_]+_(log|planks|stem) が不足/u.test(j.phase)
+            )
+              continue;
+            const table = supportTable(
+              c,
+              this.world,
+              s.zones.filter((z) => z.dimension === c.dimension),
+              true,
+            );
+            if (table && (!table.op || !this.permits(table.op, c.dimension)))
+              continue;
+          }
         }
         this.resolveWait(j, q, "retry");
         events.push("材料を確認 ・ #" + String(j.id) + " を再評価");
@@ -2270,10 +2287,48 @@ export class ControlRoom {
         j.cursor++;
         return;
       }
-      const op = action.op;
+      let op = action.op;
       if (!op || !this.permits(op, c.dimension)) {
         this.ask(j, "操作制限または保護範囲を確認してください");
         return;
+      }
+      // Decide about output capacity both on the way to the table and
+      // at the table. Otherwise walking to a box can undo the approach.
+      let packing: Trip | undefined;
+      if (
+        j.intent.kind === "supply" &&
+        (action.workbench ||
+          (op.kind === "craft" && op.item === j.intent.item)) &&
+        !s.locks.includes("craft")
+      ) {
+        const recipe = this.world.recipe(j.intent.item, c.stock);
+        if (
+          recipe?.missing === 0 &&
+          !canReceive(view.self.inventory, j.intent.item, recipe.count) &&
+          !Object.entries(recipe.input).some(
+            ([name, count]) => c.stock[name] === count,
+          )
+        ) {
+          this.stores.refresh(s, this.world, c);
+          const space = this.stores.makeRoom(
+            c,
+            availableStock(s, c, this.world),
+            1,
+            true,
+          );
+          if (space?.op && this.permits(space.op, c.dimension)) {
+            packing = space;
+            action = space;
+            op = space.op;
+            j.phase = space.phase;
+          } else if (op.kind === "craft") {
+            this.ask(
+              j,
+              "完成品の受け取りに空きが1枠必要です。収納を確認してください",
+            );
+            return;
+          }
+        }
       }
       const fingerprint = JSON.stringify([
         op,
@@ -2298,6 +2353,25 @@ export class ControlRoom {
       this.save();
       // The runtime may first look at the site before attempting this interaction.
       this.selected = op;
+      if (packing) {
+        const ok = await this.stores.run(
+          s,
+          this.world,
+          packing,
+          execute,
+          current,
+        );
+        if (current()) {
+          j.tries = ok ? 0 : j.tries + 1;
+          j.next = Date.now() + 250;
+          if (j.tries >= 3)
+            this.ask(
+              j,
+              "完成品の受け取り枠を確保できません。収納を確認してください",
+            );
+        }
+        return;
+      }
       const after = action.timberWater
         ? await execute(
             op,

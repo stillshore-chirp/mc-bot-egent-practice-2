@@ -34,6 +34,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "ripeBerries"
       | "safeApproach"
       | "observeApproaches"
+      | "craftingTables"
       | "ironSites"
       | "diamondSites"
       | "exposedStone"
@@ -355,6 +356,7 @@ export interface Harvest {
 }
 
 export interface Step {
+  workbench?: true;
   harvest?: Harvest;
   timber?: Point;
   timberWater?: Point[];
@@ -688,6 +690,7 @@ export function supportTable(
   c: Context,
   world: World,
   zones: Zone[],
+  supply = false,
 ): Step | undefined {
   for (const p of nearby(c, 10)) {
     if (world.block(p) !== "crafting_table" || offLimits(p, zones)) continue;
@@ -695,8 +698,19 @@ export function supportTable(
       return move(p, "観測した作業台へ", 1.5);
     return;
   }
-  if (!c.stock.crafting_table)
+  if (!c.stock.crafting_table) {
+    // A supply order can return to a surveyed workshop. Do not send
+    // incidental field crafts away from the work site.
+    if (supply) {
+      const table = world
+        .craftingTables?.()
+        .find(
+          (p) => !offLimits(p, zones) && world.block(p) === "crafting_table",
+        );
+      if (table) return move(table, "観測した作業台へ", 1.5);
+    }
     return { phase: "作業台を準備", ask: "作業台がありません" };
+  }
   return placeStation(c, world, zones, "crafting_table");
 }
 export function placeStation(
@@ -781,9 +795,9 @@ function gather(
       (z) => z.kind === "facility" && world.block(z.a) === "crafting_table",
     );
     if (recipe.table && table && distance(table.a, c.position) > 4)
-      return move(table.a, "作業台へ");
+      return { ...move(table.a, "作業台へ"), workbench: true };
     if (recipe.table && !table) {
-      const prep = supportTable(c, world, zones);
+      const prep = supportTable(c, world, zones, job.intent.kind === "supply");
       if (
         prep?.ask &&
         !c.stock.crafting_table &&
@@ -794,7 +808,10 @@ function gather(
           ...ancestors,
           item,
         ]);
-      if (prep) return prep;
+      if (prep)
+        return prep.op?.kind === "move_to" && ancestors.length === 0
+          ? { ...prep, workbench: true }
+          : prep;
     }
     return {
       phase: "加工・" + item,

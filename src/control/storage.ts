@@ -642,7 +642,7 @@ export class Stores {
   }
   // A partial seed deposit never creates a new slot for the crop.
   // Keep a spare beyond equipped items and all material reservations.
-  makeRoom(c: Context, free: Stock, slots: number) {
+  makeRoom(c: Context, free: Stock, slots: number, forOutput = false) {
     const local = this.accessible.filter((x) =>
       this.canStow(c, x.position, false),
     );
@@ -652,7 +652,9 @@ export class Stores {
     if (gear) {
       let best: Stockroom | undefined,
         rank = Infinity;
-      for (const box of local) {
+      // A completed recipe can need a new slot even after consuming
+      // ingredients. Allow a known box on that trip, never a blind search.
+      for (const box of forOutput && !local.length ? this.accessible : local) {
         const snapshot = this.snapshot(box.position);
         // The existing bow capacity equals the number of empty slots.
         if (!snapshot || !(snapshot.space.bow ?? 0)) continue;
