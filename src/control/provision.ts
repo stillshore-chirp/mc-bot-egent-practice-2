@@ -129,6 +129,7 @@ import {
   type Recovery,
 } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
+import type { BodyVisibleEntity } from "../minecraft/player-body-observation.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
 import { box, type RoomState } from "./model.js";
@@ -1716,7 +1717,11 @@ export class Provisioner {
     // Reaching an intermediate retreat waypoint does not satisfy hunger.
     // Keep food ahead of the material order on both sides of the retreat
     // threshold, including the harvest and crafting steps on arrival.
-    const drop = (items: string[], incidental = false): Step | undefined => {
+    const drop = (
+      items: string[],
+      incidental = false,
+      accept?: (entity: BodyVisibleEntity) => boolean,
+    ): Step | undefined => {
       const itemsInReach = v.perception.nearbyDroppedItems?.entities.filter(
         (d) =>
           d.droppedItem &&
@@ -1725,6 +1730,7 @@ export class Provisioner {
             JSON.stringify({ kind: "collect_item", entityId: d.id }),
           ) &&
           d.distance <= 24 &&
+          (!accept || accept(d)) &&
           (!incidental || quickPickup(c.position, d.position)) &&
           d.position.dimension === c.dimension &&
           !restricted(d.position) &&
@@ -3715,9 +3721,9 @@ export class Provisioner {
             ),
           ))) &&
       foundFurnace &&
-      !v.perception.nearbyDroppedItems?.entities.some(
-        (d) => rawTypes.includes(d.droppedItem?.name ?? "") && d.distance <= 4,
-      ) &&
+      // Only interrupt delivery for a pickup we can actually attempt
+      // on this level. A short distance can include the floor below.
+      !eligible(drop(rawTypes, true, (d) => d.distance <= 4)) &&
       !w
         .ironSites?.()
         .some(
@@ -5222,9 +5228,14 @@ export class Provisioner {
             );
         }
       }
+      // The last burn can leave fewer than a batch. Keep the remaining
+      // ore on the workshop floor until departure instead of immediately
+      // pursuing the same drop through the floor. Do not limit a new trip.
+      const unloading = atWork && foundFurnace && rawTypes.some((n) => free[n]);
       const rawDrop = drop(
         rawTypes.filter((name) => canReceive(carriedSlots, name)),
         delivering,
+        (d) => !unloading || d.position.y >= c.position.y - 1.5,
       );
       // A distant drop below the gallery can lead into a flooded shaft.
       // Prefer a productive face when already carrying ore. Keep the

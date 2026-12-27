@@ -8796,6 +8796,56 @@ it("does not re-enter a flooded pit via a second supply or an iron search", asyn
   expect(next(near("iron_sword"))?.op?.kind).toBe("collect_item");
 });
 
+it("keeps the relay furnace ahead of a drop three blocks below its floor", () => {
+  const { store, state, stock, w, agent, v, furnace } = relayWorkshop();
+  state.landmarks = { home: { ...origin, y: 86, x: 40 } };
+  store.writeRoom(state);
+  stock.torch = 32;
+  const room = new ControlRoom(store, w, agent);
+  const plan = (dy: number) =>
+    room.provision(
+      {
+        ...v,
+        perception: {
+          ...v.perception,
+          nearbyDroppedItems: {
+            entities: [
+              {
+                id: 23,
+                position: {
+                  ...origin,
+                  x: 2,
+                  y: origin.y + dy,
+                  dimension: "overworld",
+                },
+                distance: Math.hypot(2, dy),
+                droppedItem: { name: "raw_iron", count: 1 },
+              },
+            ],
+          },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  expect(plan(-10)).toMatchObject({ furnace });
+  expect(plan(0)?.op).toEqual({ kind: "collect_item", entityId: 23 });
+  expect(plan(-1.5)?.op?.kind).toBe("collect_item");
+  expect(plan(-1.6)).toMatchObject({ furnace });
+  expect(plan(-3)).toMatchObject({
+    furnace,
+    input: { ore: "raw_iron", count: 8 },
+  });
+  // A short burn leaves less than another batch at the same furnace.
+  stock.raw_iron = 23;
+  stock.iron_ingot = 1;
+  delete stock.coal;
+  expect(plan(-3)?.op?.kind).not.toBe("collect_item");
+  expect(plan(0)?.op?.kind).toBe("collect_item");
+  stock.raw_iron = 0;
+  stock.iron_ingot = 0;
+  expect(plan(-3)?.op?.kind).toBe("collect_item");
+});
+
 it("uses an existing stop to process iron for missing armour before descending", () => {
   const { store, state, stock, w, agent, v, furnace } = relayWorkshop();
   if (!state.experience) throw Error();
