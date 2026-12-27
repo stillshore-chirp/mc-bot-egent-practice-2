@@ -1,6 +1,8 @@
 import {
   cell,
   lateralSample,
+  nearbyTip,
+  localPassageEnd,
   galleryFloor,
   crosscut,
   overlap,
@@ -948,20 +950,34 @@ export class Prospect {
         !!this.relayEntry,
         canIlluminate,
       );
-      if (side) checks?.add("掘進", "直進先から見えている横の通路・岩面へ転進");
-      else checks?.reject("掘進", stop);
-      return side;
+      if (side) {
+        checks?.add("掘進", "直進先から見えている横の通路・岩面へ転進");
+        return side;
+      }
+      checks?.reject("掘進", stop);
+      // A dry bank one step above the flooded heading can itself be the
+      // next work site. Keep a reachable tip ahead of starting a new cut.
+      if (
+        !localPassageEnd(c, e) ||
+        here.y !== this.branch.origin.y + 1 ||
+        Math.abs(here.y - Math.max(16, this.home.y - 54)) > 6 ||
+        c.food < 12 ||
+        !galleryFloor(w.block({ ...here, y: here.y - 1 }) ?? "") ||
+        nearbyTip(w, c, e, reject)
+      )
+        return;
     }
     // The next marker can be inside a hostile mob's reach. Prefer a
     // deeper safe stop, otherwise work from the last covered landing.
     if (
+      !this.branch &&
       this.home.y - here.y < 30 &&
       !this.alternativeLanding &&
       !this.galleryStop &&
       markedDescent(w, c.position, this.home, reject, this.attempts)?.preferred
     )
       return;
-    if (distance(here, this.wallStop) > 2) return;
+    if (!this.branch && distance(here, this.wallStop) > 2) return;
     // Resume only from the witnessed landing and recheck each block,
     // support, sight line, hazard and light before advancing.
     const remember = e.passage;
@@ -971,6 +987,7 @@ export class Prospect {
     let fallback: ReturnType<typeof segment>;
     let score = Infinity;
     if (
+      !this.branch &&
       remember &&
       !rested(remember) &&
       Date.now() >= remember.at &&
@@ -1038,6 +1055,7 @@ export class Prospect {
         }
         continue;
       }
+      if (this.branch) continue;
       // The exit beyond the workshop may predate the retained probe history.
       // Only credit a step after walking it, never from the relay geometry.
       if (
@@ -1062,6 +1080,7 @@ export class Prospect {
       checks?.add("掘進", "別の岩面がないため前回の方向を再調査");
       return lastCut;
     }
+    if (this.branch) return;
     if (onward) {
       checks?.add("掘進", "中継拠点の先の通路を再確認して続行");
       return onward;

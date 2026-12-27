@@ -4677,6 +4677,162 @@ async function trafficTrial(
 
 // A gallery with a covered deposit and fixed lights. Route choices must
 // depend on the staircase and the measured light, never on the deposit.
+async function bankTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const home = { x: 65, y: 70, z: -18 };
+  const work = { x: 0, y: 52, z: -18 };
+  const tip = { x: 11, y: 16, z: -18 };
+  const axis = { origin: { ...tip, x: 7 }, dx: 1, dz: 0 };
+  const landing = { x: 12, y: 17, z: -18 };
+  const store = CompanionStore.open(":memory:");
+  try {
+    for (const cmd of [
+      "fill 9 15 -20 14 20 -16 cobblestone",
+      "fill 11 16 -18 11 19 -18 air",
+      "setblock 11 16 -18 water",
+      "fill 12 16 -18 13 19 -18 stone",
+      "fill 12 17 -18 12 19 -18 air",
+      "fill -1 51 -19 1 51 -17 stone",
+      "fill -1 52 -19 1 54 -17 air",
+      "setblock 0 52 -19 chest",
+      "item replace block 0 52 -19 container.0 with stick 2",
+      "item replace block 0 52 -19 container.1 with cobblestone 3",
+      "setblock 0 52 -17 crafting_table",
+      "setblock 1 52 -19 furnace",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["iron_sword", "bread 8", "torch 16", "raw_iron 4", "coal"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+      "tp " + bot + " 11.5 16 -17.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const c = client.survey.context();
+    const dimension = c.dimension;
+    const experience = initial(dimension, Date.now());
+    experience.depart = Date.now();
+    experience.descended = true;
+    experience.alarm = "無収穫の調査が継続";
+    experience.passage = { ...axis, walked: true, walkedTo: 4, at: Date.now() };
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience,
+        prospect: [tip],
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest: { ...work, z: -19 },
+          crafting_table: { ...work, z: -17 },
+          furnace: { ...work, x: 1, z: -19 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          cache: { at: Date.now(), stock: { stick: 2, cobblestone: 3 } },
+          stay: { depart: experience.depart, probes: experience.probes },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    // eslint-disable-next-line @typescript-eslint/dot-notation
+    const trip = room["provisioner"]["prospect"];
+    trip.resumeLevel(c, home);
+    trip.rememberBranch(axis, true);
+    for (const wet of [true, false]) {
+      const v = await body.observe();
+      const next = room.provision(v, () => false);
+      const op = next?.op;
+      checkpoint("bank-" + (wet ? "exit-" : "resume-") + (op?.kind ?? "none"));
+      if (
+        !next ||
+        v.self.inWater !== wet ||
+        (wet
+          ? op?.kind !== "move_to" || key(cell(op.position)) !== key(landing)
+          : op?.kind !== "dig" ||
+            key(op.position) !== key({ ...landing, x: 13, y: 18 }))
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await room.supply(
+        next,
+        async (action, _phase, _expected, guard) => {
+          // The isolated dispatcher uses the real body without the runtime.
+          // Link its result so the return planner can see a completed cut.
+          const operationId = randomUUID();
+          store.save({
+            activeOperation: {
+              operationId,
+              operation: action,
+              expectedOutcome: next.phase,
+            },
+          });
+          const result = await body.execute(
+            action,
+            undefined,
+            true,
+            guard ? { confirmDig: guard } : {},
+          );
+          checkpoint("bank-" + action.kind + "-" + result.status);
+          if (result.status !== "successful")
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          store.recordOutcome(
+            {
+              operationId,
+              operation: result.operation,
+              status: result.status,
+              summary: next.phase,
+            },
+            result,
+          );
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(400);
+      if (key(cell(await readServerPosition(r, bot))) !== key(landing))
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
+    await r.command("scoreboard players set #bank fixture 0");
+    await r.command(
+      "execute if block 11 16 -18 water if block 13 18 -18 air if block 13 17 -18 stone if items entity " +
+        bot +
+        " weapon.mainhand stone_pickaxe[damage=1] run scoreboard players set #bank fixture 1",
+    );
+    if ((await readScore(r, "#bank", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("clear " + bot + " stone_pickaxe");
+    await delay(450);
+    if (roomSchema.parse(store.readRoom()).experience?.probes !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const plan = async () =>
+      room.provision(await body.observe(), () => false)?.op;
+    let returnOp = await plan();
+    if (returnOp?.kind === "equip") {
+      if ((await body.execute(returnOp)).status !== "successful")
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      returnOp = await plan();
+    }
+    checkpoint("bank-refill-" + (returnOp?.kind ?? "none"));
+    if (
+      returnOp?.kind !== "move_to" ||
+      key(cell(returnOp.position)) !== key(work)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 9 15 -20 14 20 -16 stone");
+    await r.command("item replace block 0 52 -19 container.0 with air");
+    await r.command("item replace block 0 52 -19 container.1 with air");
+    await r.command("fill -1 51 -19 1 54 -17 stone");
+  }
+}
+
 async function galleryTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -4695,6 +4851,7 @@ async function galleryTrial(
   const plan = () =>
     trip.plan(w, w.context(), home, () => false, recent, checks, true);
   try {
+    await bankTrial(client, body, r, bot);
     checkpoint("gallery-build");
     await r.command("time set 2200");
     await r.command("tp " + bot + " 0.5 99 -17.5 -90 0");

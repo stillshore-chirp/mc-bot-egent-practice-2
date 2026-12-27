@@ -46,6 +46,7 @@ export const boundaries: Record<string, Record<string, string[]>> = {
     kilnTrial: ["kiln"],
     lowerTrial: ["lower"],
     rockTrial: ["rock"],
+    bankTrial: ["rock"],
     galleryTrial: ["rock"],
     longStairTrial: ["rock"],
     restedDescent: ["rock"],

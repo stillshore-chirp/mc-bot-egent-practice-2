@@ -743,14 +743,7 @@ export function refillTarget(
     return { to: back, step: "join" as const };
 }
 
-// A pickup can move us off the last confirmed step. Resume there even
-// when that position would be too recent for a new exploration target.
-export function nearbyTip(
-  w: World,
-  c: Context,
-  e: Experience,
-  reject: (p: Point) => boolean,
-) {
+export function localPassageEnd(c: Context, e: Experience) {
   const b = e.passage;
   if (!b || c.dimension !== e.dimension) return;
   const n = confirmedLength(e, b);
@@ -763,6 +756,19 @@ export function nearbyTip(
     Math.hypot(here.x - p.x, here.z - p.z) > 4
   )
     return;
+  return p;
+}
+
+// A pickup can move us off the last confirmed step. Resume there even
+// when that position would be too recent for a new exploration target.
+export function nearbyTip(
+  w: World,
+  c: Context,
+  e: Experience,
+  reject: (p: Point) => boolean,
+) {
+  const p = localPassageEnd(c, e);
+  if (!p) return;
   const head = shift(p, 0, 1, 0),
     floor = shift(p, 0, -1, 0);
   if (
