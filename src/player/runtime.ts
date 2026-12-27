@@ -15,6 +15,7 @@ import {
   travelContact,
   closingMelee,
   meleeInReach,
+  blastCover,
   blastThreat,
   digThreat,
   digContact,
@@ -379,7 +380,7 @@ export class CompanionRuntime {
   #lastWound = 0;
   #lavaBurnUntil = 0;
   #sealAfter = 0;
-  #mealCoverAfter = 0;
+  #coverAfter = 0;
   #freshDigUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
@@ -2174,6 +2175,9 @@ export class CompanionRuntime {
                   )
                 : [],
             );
+    const blast = blastThreat(mobs);
+    const creeper =
+      blast ?? (chase ? mobs.find((m) => m.name === "creeper") : undefined);
     // Reaching the centre of the same block does not break a line of fire.
     // Prefer a real exit. If placement fails, let other responses run.
     if (
@@ -2181,32 +2185,38 @@ export class CompanionRuntime {
       !lava &&
       !s.inWater &&
       !v.window &&
-      now >= this.#mealCoverAfter &&
+      now >= this.#coverAfter &&
       (!op ||
         (op.kind === "move_to" &&
           Math.hypot(
             op.position.x - s.position.x,
             op.position.z - s.position.z,
           ) < 1)) &&
-      (hurt || chase || (s.health ?? 20) < 16) &&
-      (s.food ?? 20) < 20 &&
-      s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))
+      (blast ||
+        ((hurt || chase || (s.health ?? 20) < 16) &&
+          (s.food ?? 20) < 20 &&
+          s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))))
     ) {
       const supplies = room.navigation(v.dimension);
-      const screen = supplies && mealCover(v, map, mobs, supplies);
+      const cover = blast ? blastCover : mealCover;
+      const screen = supplies && cover(v, map, mobs, supplies);
       if (screen) {
-        this.#mealCoverAfter = now + 3000;
+        this.#coverAfter = now + 3000;
         const p = screen.position;
         const look = {
           kind: "look",
-          target: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+          target: {
+            x: p.x + (screen.face === "west" ? 1 : 0.5),
+            y: p.y + (screen.face === "up" ? 0 : 0.5),
+            z: p.z + (screen.face === "north" ? 1 : 0.5),
+          },
         } as const;
         if (!room.permits(look, v.dimension)) return false;
         const aimed = await this.#executeLocalAction(
           look,
           "設置面の視認を確認",
           generation,
-          "射線を遮る足場に向き直る",
+          blast ? "クリーパーの進路に向き直る" : "射線を遮る足場に向き直る",
           v,
         );
         if (!this.#isBodyDispatchAllowed(generation)) return true;
@@ -2217,16 +2227,20 @@ export class CompanionRuntime {
         }
         const placed = await this.#executeLocalAction(
           screen,
-          "遮蔽の設置と射手の視認状況を再確認",
+          "遮蔽の設置と敵の視認状況を再確認",
           generation,
-          "退路のない場所で食事の前に射線を遮る",
+          blast
+            ? "坑道でクリーパーとの間に遮蔽を設ける（視認時 " +
+                blast.distance.toFixed(1) +
+                " ブロック）"
+            : "退路のない場所で食事の前に射線を遮る",
           after,
           {
             confirmPlacement: () => {
               const fresh = room.navigation(v.dimension);
               if (!fresh || !this.#isBodyDispatchAllowed(generation))
                 return false;
-              const current = mealCover(
+              const current = cover(
                 after,
                 map,
                 visibleThreats(after, this.#ownerUsername),
@@ -2234,6 +2248,7 @@ export class CompanionRuntime {
               );
               return (
                 current?.item === screen.item &&
+                current.face === screen.face &&
                 current.position.x === p.x &&
                 current.position.y === p.y &&
                 current.position.z === p.z
@@ -2243,11 +2258,12 @@ export class CompanionRuntime {
         );
         if (this.#isBodyDispatchAllowed(generation)) {
           if (placed.confirmed) {
-            this.#mealCoverAfter = 0;
+            this.#coverAfter = 0;
             // A new supply walk can otherwise win every wake, even while
             // it leads straight back through the cover just constructed.
             const sheltered = placed.observation;
             if (
+              !blast &&
               sheltered?.dimension === v.dimension &&
               screen.position.y === Math.floor(s.position.y) + 1 &&
               !this.#mealExposed(sheltered) &&
@@ -2338,7 +2354,13 @@ export class CompanionRuntime {
           ? "溶岩を離れた位置と体力を再確認"
           : "退避後の位置と敵との距離を再確認",
         generation,
-        lava ? "坑道の溶岩から離脱" : "包囲・復活地点の危険から離脱",
+        lava
+          ? "坑道の溶岩から離脱"
+          : creeper && op.kind === "move_to"
+            ? "クリーパーを視認して退避（視認時 " +
+              creeper.distance.toFixed(1) +
+              " ブロック）"
+            : "包囲・復活地点の危険から離脱",
         v,
         swim
           ? {
@@ -5678,7 +5700,7 @@ export class CompanionRuntime {
     ) {
       this.#lavaBurnUntil = 0;
       this.#sealAfter = 0;
-      this.#mealCoverAfter = 0;
+      this.#coverAfter = 0;
       this.#freshDigUntil = 0;
       this.#pursuit = undefined;
       this.#respawnAt = Date.now();

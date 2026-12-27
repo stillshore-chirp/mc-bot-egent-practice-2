@@ -928,6 +928,18 @@ it.each([
       ).toBeLessThanOrEqual(3);
       return;
     }
+    const retreats = store
+      .readOutcomeHistory({
+        from: new Date(Date.now() - 5000).toISOString(),
+        to: new Date(Date.now() + 1).toISOString(),
+        limit: 30,
+      })
+      .records.filter((o) => o.operation.kind === "move_to");
+    expect(
+      retreats.some((o) =>
+        o.purpose?.includes("クリーパーを視認して退避（視認時 5.0 ブロック）"),
+      ),
+    ).toBe(name === "creeper");
     expect(
       body.executed
         .slice(cut + 1)
