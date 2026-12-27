@@ -615,6 +615,7 @@ export function timberStep(
   home?: Point,
   fallback: Iterable<Point> = [],
   report?: TimberReport,
+  allowMove?: (p: Point) => boolean,
 ) {
   const logs = new Map<string, string>();
   const include = (p: Point) => {
@@ -640,7 +641,21 @@ export function timberStep(
       ? w.timberRoute(options, home, report)
       : { target: first, via: undefined };
   };
-  const route = routeTo(preferred) ?? routeTo(exposed);
+  // A failed intermediate stop is not a depleted forest. Reuse the
+  // filtered trunks and make one more path query, never one per tree.
+  const choose = (options: Point[]) => {
+    const route = routeTo(options);
+    if (!route || !allowMove) return route;
+    const usable = (r: typeof route) =>
+      (!r.via && distance(c.position, r.target) <= 4) ||
+      allowMove(r.via ?? r.target);
+    if (usable(route)) return route;
+    const alternative = routeTo(
+      options.filter((p) => key(p) !== key(route.target)),
+    );
+    return alternative && usable(alternative) ? alternative : undefined;
+  };
+  const route = choose(preferred) ?? choose(exposed);
   if (!route) return;
   const { target, via } = route;
   const log = logs.get(key(target));
