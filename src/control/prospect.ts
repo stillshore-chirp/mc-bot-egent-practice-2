@@ -1528,6 +1528,7 @@ export function closerLeg(
   from: Point,
   home: Point,
   reject: (p: Point) => boolean,
+  fromField = false,
 ) {
   const initial = distance(from, home);
   const options: Point[] = [];
@@ -1540,7 +1541,7 @@ export function closerLeg(
       if (distance(q, home) <= initial - 4 && !w.block(q)?.endsWith("_door"))
         options.push(q);
     },
-    (n) => n.endsWith("_stairs"),
+    (n) => n.endsWith("_stairs") || (fromField && n === "farmland"),
   )();
   return (
     options
@@ -1606,7 +1607,9 @@ export function surfaceRoutes(
           const support = w.block(ground) ?? "";
           if (
             (!floor.test(support) && !additionalFloor?.(support)) ||
-            !open(p) ||
+            // Only routes that explicitly admit tilled soil can cross a
+            // wheat row. The crop occupies the feet, never the head.
+            (!open(p) && !(support === "farmland" && w.block(p) === "wheat")) ||
             !open({ x, y: y + 1, z })
           )
             continue;
