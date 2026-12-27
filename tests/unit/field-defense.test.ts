@@ -1480,6 +1480,50 @@ it("uses a dry landing through an existing spill and rechecks the entire exit", 
   expect(next()).toBeUndefined();
 });
 
+it("climbs a dry lip out of a lava pocket and rechecks headroom and permissions", () => {
+  const cells = new Map<string, string | null>();
+  let blocked = "";
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) => {
+      const id = [x, y, z].join(",");
+      if (cells.has(id)) return cells.get(id) ?? null;
+      if (z !== 0 || x < 0 || x > 5) return "stone";
+      if (x === 0 && y === 70) return "lava";
+      return y === 71 || y === 72 ? "air" : "stone";
+    },
+  };
+  const v = view([]);
+  const exit = () =>
+    lavaExit(v, map, (p) => [p.x, p.y, p.z].join(",") !== blocked, []);
+  const plan = exit();
+  expect(plan?.op.position).toEqual({ x: 5.5, y: 71, z: 0.5 });
+  expect(plan?.guard()).toBe(true);
+  for (const p of ["0,72,0", "1,71,0", "1,72,0"]) {
+    blocked = p;
+    expect(exit()).toBeUndefined();
+    expect(plan?.guard()).toBe(false);
+  }
+  blocked = "";
+  for (const [k, b] of [
+    ["0,72,0", "stone"],
+    ["1,72,0", null],
+    ["1,70,0", "magma_block"],
+    ["1,71,0", "lava"],
+    ["1,70,0", null],
+  ] as const) {
+    cells.set(k, b);
+    expect(exit()).toBeUndefined();
+    expect(plan?.guard()).toBe(false);
+    cells.clear();
+  }
+  cells.set("3,71,0", "lava");
+  expect(plan?.guard()).toBe(false);
+  expect(exit()?.op.position.x).toBe(2.5);
+  cells.set("0,70,0", "air");
+  expect(exit()).toBeUndefined();
+});
+
 it("continues beyond the spreading edge after contact without crossing it on dry ground", () => {
   const map: Worksite = {
     ...floor,

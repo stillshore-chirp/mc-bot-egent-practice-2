@@ -44,6 +44,8 @@ export const cases = [
   "salvage",
   "burial",
   "lava",
+  "lava-step",
+  "lava-resume",
   "armored-return",
   "repair-order",
   "timber-break",
