@@ -6781,6 +6781,91 @@ function relayWorkshop() {
   return { store, state, blocks, agent, stock, w, v, furnace };
 }
 
+it.each([
+  "stocked",
+  "empty",
+  "blocked",
+  "dry tip",
+  "distant",
+  "previous trip",
+  "unsupported",
+])("reassesses the bank after leaving a flooded heading (%s)", (mode) => {
+  const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+  const base = { x: 65, y: 70, z: 0 };
+  const position = { x: 12, y: 17, z: 0 };
+  const face = { x: 13, y: 18, z: 0 };
+  const tip = { x: 11, y: 16, z: 0 };
+  const axis = {
+    origin: { ...tip, x: mode === "distant" ? 1 : 7 },
+    dx: 1,
+    dz: 0,
+  };
+  const e = state.experience;
+  if (!e || !state.relay) throw Error();
+  state.landmarks = { home: base };
+  state.prospect = [tip];
+  e.alarm = "無収穫の調査が継続";
+  e.passage = { ...axis, at: Date.now(), walked: true, walkedTo: 4 };
+  if (mode === "previous trip") e.depart = e.passage.at + 1;
+  for (const k of [
+    "work",
+    "entry",
+    "chest",
+    "crafting_table",
+    "furnace",
+  ] as const) {
+    const p = state.relay[k];
+    if (!p) throw Error();
+    const q = { ...p, y: 52 };
+    state.relay[k] = q;
+    if (k !== "work" && k !== "entry") blocks.set(key(q), k);
+  }
+  state.relay.stay = { depart: 1, probes: e.probes };
+  store.writeRoom(state);
+  blocks.delete(key(target));
+  stock.raw_iron = 4;
+  if (mode === "empty") delete stock.stone_pickaxe;
+  const world = {
+    ...w,
+    context: () => ({ ...w.context(), position }),
+    block: (p: Point) => {
+      if (p.y >= 20) return w.block(p);
+      if (mode === "unsupported" && p.x === 12 && p.z === 0 && p.y === 16)
+        return "air";
+      if (p.x === 11 && p.z === 0 && p.y >= 16)
+        return p.y === 16 && mode !== "dry tip" ? "water" : "air";
+      if (p.x === 12 && p.z === 0 && p.y >= 17) return "air";
+      if (p.x === 13 && p.z === 0 && mode !== "blocked") return "stone";
+      return "cobblestone";
+    },
+  };
+  const room = new ControlRoom(store, world, agent);
+  // eslint-disable-next-line @typescript-eslint/dot-notation
+  const trip = room["provisioner"]["prospect"];
+  trip.resumeLevel({ ...world.context(), position: tip }, base);
+  trip.rememberBranch(axis, true);
+  const held =
+    mode === "empty"
+      ? view
+      : ({
+          ...v,
+          self: { ...v.self, equipment: { hand: v.self.inventory[0] } },
+        } as PlayerBodyObservation);
+  const next = room.provision(held, () => false);
+  if (mode === "stocked") {
+    expect(next).toMatchObject({
+      op: { kind: "dig", position: face },
+      branch: { origin: position },
+    });
+  } else if (mode === "dry tip") {
+    expect(next).toMatchObject({ survey: tip, returning: false });
+  } else {
+    expect(next).toMatchObject({
+      op: { kind: "move_to", position: { x: 0.5, y: 52, z: 0.5 } },
+    });
+  }
+});
+
 it("restores workshop lighting locally without pulling a miner back from the gallery", () => {
   const { store, agent, stock, w, v, furnace, blocks } = relayWorkshop();
   delete stock.coal;
