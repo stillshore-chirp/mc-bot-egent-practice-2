@@ -230,7 +230,7 @@ it("links to a single decision even at identical times and keeps operation ids p
     reason: "調査",
   } as Provisioner["decisions"][number];
   const stock = { diamond: 2, diamond_sword: 1 };
-  const before = observe({ stock, health: 20, food: 19 } as unknown as Context);
+  const before = observe({ stock, health: 20, food: 19 });
   expect(before.diamond).toBe(2);
   store.life.add(row, b);
   const next = store.life.add(row, before);
