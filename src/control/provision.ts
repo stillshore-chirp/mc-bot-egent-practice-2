@@ -2951,7 +2951,7 @@ export class Provisioner {
         } else checks.reject("探索", "地下作業場を保留・" + reason);
       }
     }
-    const restock =
+    const workshopBreak =
       exp?.alarm &&
       this.prospect.localWork(now, c.dimension) &&
       upkeep &&
@@ -2960,8 +2960,9 @@ export class Provisioner {
       !s.smelting &&
       distantBase &&
       range(c.position, distantBase) < 18 &&
-      (!exp.side || (exp.side.steps < 10 && now < exp.side.until)) &&
-      this.prospect.resumeAt - now > 12000;
+      (!exp.side || (exp.side.steps < 10 && now < exp.side.until));
+    const breakLeft = this.prospect.resumeAt - now;
+    const restock = workshopBreak && breakLeft > 12000;
     if (
       restock &&
       (free.torch ?? 0) < 24 &&
@@ -4083,6 +4084,10 @@ export class Provisioner {
       ) &&
       !canResupplyPick(w, front, free);
     const needWood = !!missingHandle || !!missingFuel;
+    // Budget the approach and return at one second per block, plus
+    // cutting, collecting and reorienting. Only screen new optional trips.
+    const fitsBreak = (p: Point, home: Point) =>
+      35000 + 1000 * (range(p, c.position) + range(p, home)) <= breakLeft;
     const tree = (spare = false) => {
       if ((underground && !needWood) || this.timberTrip?.returning) return;
       if (searched) return timber;
@@ -4115,11 +4120,11 @@ export class Provisioner {
               this.failedTimber.until > now &&
               range(p, this.failedTimber.at) < 6) ||
             (spare && home && range(p, home) > 32) ||
-            (!spare &&
-              restock &&
+            (workshopBreak &&
+              !this.timberTrip &&
               !needWood &&
               home &&
-              (range(p, home) > 14 || this.prospect.resumeAt - now < 60000)) ||
+              !fitsBreak(p, home)) ||
             !eligible(dig(p, name, phase))
           )
             return false;
