@@ -8682,22 +8682,68 @@ async function workshopTrial(
               renewed.op.item !== "iron_pickaxe"
             )
               throw new SmokeError("WORLD_FIXTURE_FAILED");
+            const materials = () => {
+              const stock = client.survey.context().stock;
+              return [
+                stock.iron_ingot ?? 0,
+                stock.stick ?? 0,
+                stock.iron_pickaxe ?? 0,
+              ].join("-");
+            };
+            const serverMaterials = async () => {
+              const counts = [];
+              for (const item of ["iron_ingot", "stick", "iron_pickaxe"]) {
+                counts.push(
+                  await readInventoryCount(r, bot, item, "#craft", "fixture"),
+                );
+              }
+              return counts.join("-");
+            };
+            const supplied = await serverMaterials();
+            checkpoint("workshop-begin-" + supplied);
+            if (supplied !== "6-4-0" || materials() !== supplied)
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            let attempted = false;
             await room.supply(
               renewed,
               async (op) => {
-                if ((await body.execute(op)).status !== "successful")
+                if (
+                  attempted ||
+                  op.kind !== "craft" ||
+                  op.item !== "iron_pickaxe" ||
+                  op.count !== 1
+                )
+                  throw new SmokeError("WORLD_FIXTURE_FAILED");
+                attempted = true;
+                const result = await body.execute(op);
+                const immediate = materials();
+                const actual = await serverMaterials();
+                checkpoint(
+                  "workshop-craft-" +
+                    result.status +
+                    "-client-" +
+                    immediate +
+                    "-server-" +
+                    actual,
+                );
+                if (result.status !== "successful" || actual !== "3-2-1")
                   throw new SmokeError("SERVER_READBACK_MISMATCH");
+                // The recipe result and remaining ingredients can arrive in
+                // different slot updates. Only wait after server confirmation.
+                for (let poll = 0; poll < 20 && materials() !== actual; poll++)
+                  await delay(50);
+                if (materials() !== actual) {
+                  checkpoint("workshop-unsynced-" + materials());
+                  throw new SmokeError("SERVER_READBACK_MISMATCH");
+                }
                 return body.observe();
               },
               () => true,
             );
-            const made = client.survey.context().stock;
-            if (
-              made.iron_pickaxe !== 1 ||
-              made.stick !== 2 ||
-              made.iron_ingot !== 3
-            )
+            if (materials() !== "3-2-1") {
+              checkpoint("workshop-after-supply-" + materials());
               throw new SmokeError("SERVER_READBACK_MISMATCH");
+            }
             checkpoint("workshop-supplied-and-crafted");
             // The real workshop is loaded. Restore a known gallery in the
             // fixture memory and check departure, without forcing a path.
@@ -9827,6 +9873,8 @@ async function kilnTrial(
   let fetched = false,
     shore = false;
   const fired: string[] = [];
+  const cuts = new Set<number>();
+  let verifiedLogs = 0;
   try {
     for (const cmd of [
       "time set 2500",
@@ -9864,6 +9912,20 @@ async function kilnTrial(
     await delay(350);
     if (client.survey.visibleFloor(crown))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // Test the body as well as planning. The temporary log is separate
+    // from the fuel tree and cannot contribute inventory to the trial.
+    const above = {
+      kind: "dig" as const,
+      position: { ...crown, y: crown.y - 1 },
+    };
+    const covered = await body.execute(above);
+    if (
+      covered.status !== "failed" ||
+      client.survey.block(above.position) !== "birch_log"
+    ) {
+      checkpoint("kiln-covered-log");
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
     await r.command("setblock -108 72 -18 air");
     await r.command("setblock -107 73 -18 air");
     checkpoint("crown-sightline");
@@ -9967,17 +10029,56 @@ async function kilnTrial(
               },
             });
           }
-          if (
-            (
-              await body.execute(
-                op,
-                undefined,
-                false,
-                confirmDig ? { confirmDig } : undefined,
-              )
-            ).status !== "successful"
-          )
+          const log =
+            op.kind === "dig" &&
+            op.position.x === crown.x &&
+            op.position.z === crown.z &&
+            op.position.y >= 70 &&
+            op.position.y <= 74
+              ? op.position
+              : undefined;
+          const visible =
+            log && client.survey.visibleFloor({ ...log, y: log.y + 1 });
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          if (result.status !== "successful") {
+            // Fixed labels and fixture-relative numbers only. Keep the
+            // exact failed action even when it was a compound supply step.
+            checkpoint("kiln-failed-" + op.kind + "-" + result.status);
+            if (log) {
+              const eye = result.before?.self;
+              const distance = eye
+                ? Math.hypot(
+                    log.x + 0.5 - eye.position.x,
+                    log.y + 0.5 - eye.position.y - eye.eyeHeight,
+                    log.z + 0.5 - eye.position.z,
+                  )
+                : null;
+              checkpoint(
+                "kiln-log-" +
+                  String(log.y - 70) +
+                  "-" +
+                  (visible ? "visible" : "hidden") +
+                  "-range-cm-" +
+                  (distance === null
+                    ? "missing"
+                    : String(Math.round(distance * 100))) +
+                  "-" +
+                  (client.survey.block(log) === "birch_log"
+                    ? "remaining"
+                    : "changed"),
+              );
+            }
             throw new SmokeError("SERVER_READBACK_MISMATCH");
+          }
+          if (log) {
+            cuts.add(log.y);
+            checkpoint("kiln-log-cut-" + String(log.y - 70));
+          }
           return body.observe();
         },
         () => true,
@@ -9988,13 +10089,32 @@ async function kilnTrial(
         if (
           (live.stock.birch_log ?? 0) > 0 &&
           Math.abs(live.position.x - home.x) > 32
-        )
+        ) {
           fetched = true;
+          const count = live.stock.birch_log ?? 0;
+          if (count > verifiedLogs) {
+            const held = await readInventoryCount(
+              r,
+              bot,
+              "birch_log",
+              "#logs",
+              "fixture",
+            );
+            if (held < count) {
+              checkpoint("kiln-log-stock-mismatch");
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            }
+            verifiedLogs = held;
+            checkpoint("kiln-log-held-" + String(held));
+          }
+        }
       }
       const batch = state().smelting;
       if (batch) {
-        if (batch.position.x !== -66 || batch.position.z !== -20)
+        if (batch.position.x !== -66 || batch.position.z !== -20) {
+          checkpoint("kiln-wrong-furnace");
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
         if ("input" in step && step.input)
           fired.push(batch.ore + "-" + String(batch.count));
         checkpoint("kiln-wait");
@@ -10002,6 +10122,10 @@ async function kilnTrial(
         await delay(Math.max(0, batch.check - Date.now()) + 600);
       }
       if (sites.every((q) => client.survey.block(q.position) === q.item)) break;
+    }
+    if (cuts.size !== 5 || !verifiedLogs) {
+      checkpoint("kiln-incomplete-timber");
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
@@ -10270,7 +10394,11 @@ export async function verifyOrdeal(
 ) {
   const scenes = {
     kiln: async () => ({
-      kilnRepair: await kilnTrial(client, body, r, bot, owner),
+      // Sand covers the grass until collection. Keep the original floor
+      // assertion independent of random grass decay during the firings.
+      kilnRepair: await withFixedGround(r, () =>
+        kilnTrial(client, body, r, bot, owner),
+      ),
     }),
     lower: async () => ({
       lowerRepair: await withFixedGround(r, () =>
