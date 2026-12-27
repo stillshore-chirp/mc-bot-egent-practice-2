@@ -2715,6 +2715,7 @@ export class CompanionRuntime {
                     "resumeFace" in stock &&
                     stock.resumeFace
                       ? {
+                          stopOnStall: "resumeFace" as const,
                           onReachableIron: (position: {
                             x: number;
                             y: number;

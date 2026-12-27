@@ -6320,6 +6320,57 @@ it("does not treat a door at eye level as a suffocating full block", async () =>
   }
 });
 
+it.each([
+  ["adjacent", 1, 65, "resumeFace", false, true],
+  ["water", 1, 65, "resumeFace", false, false],
+  ["abort", 1, 65, "resumeFace", false, false],
+  ["far", 8, 65, "resumeFace", false, false],
+  ["level", 1, 64, "resumeFace", false, false],
+  ["supply", 1, 65, true, false, false],
+  ["progress", 1, 65, "resumeFace", true, false],
+] as const)(
+  "reassesses a stalled mining step on the first check only for a nearby rise (%s)",
+  async (scenario, x, y, stopOnStall, progress, early) => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeBot();
+      if (scenario === "water")
+        Object.assign(fake.bot.entity, { isInWater: true });
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const events: PlayerBodyEvent[] = [];
+      body.onEvent((event) => events.push(event));
+      let finish!: () => void;
+      vi.spyOn(fake.bot.pathfinder, "goto").mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const controller = new AbortController();
+      const result = body.execute(
+        { kind: "move_to", position: { x, y, z: 1 }, range: 0.45 },
+        controller.signal,
+        false,
+        { stopOnStall },
+      );
+      await vi.advanceTimersByTimeAsync(4000);
+      if (scenario === "abort") controller.abort();
+      if (progress) fake.bot.entity.position.x += 0.8;
+      expect(events.some((e) => e.type === "operation_stalled")).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      const stopped = events.some((e) => e.type === "operation_stalled");
+      if (!stopped) controller.abort();
+      finish();
+      await vi.advanceTimersByTimeAsync(3000);
+      const completed = await result;
+      expect(stopped).toBe(early);
+      expect(completed.status).toBe(early ? "unverified" : "interrupted");
+      expect(pathUpdateListenerCount(fake.bot)).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 it("stops stalled supply travel after 20 seconds without movement, resetting on progress", async () => {
   vi.useFakeTimers();
   try {
