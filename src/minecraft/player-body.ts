@@ -406,7 +406,17 @@ export interface PlayerOperationResult {
   readonly detail?: string;
 }
 
+export interface PassivePickup {
+  readonly type: "passive_pickup";
+  readonly at: string;
+  readonly dimension: string;
+  readonly item: string;
+  readonly before: number;
+  readonly after: number;
+}
+
 export type PlayerBodyEvent =
+  | PassivePickup
   | {
       readonly type: "state_changed";
       readonly visibleHostile?: boolean;
@@ -2280,6 +2290,22 @@ function captureServerBlockUpdates(
   };
 }
 
+// Commands that can change inventory account for their own gains.
+function passiveDuring(op: PlayerOperation) {
+  return (
+    op.kind === "look" ||
+    op.kind === "look_sweep" ||
+    op.kind === "move_to" ||
+    op.kind === "move_relative"
+  );
+}
+
+function carriedCount(bot: Bot, name: string) {
+  return initializedInventory(bot)
+    ?.slots.slice(9, 45)
+    .reduce((n, item) => n + (item?.name === name ? item.count : 0), 0);
+}
+
 // Exclude crafting slots, retain armor and the off hand.
 function carriedNames(bot: { inventory?: Partial<Bot["inventory"]> }) {
   return [
@@ -2296,6 +2322,10 @@ export class MineflayerPlayerBody implements PlayerBody {
   private doors = new IndoorDoors();
   private waterEnabled = false;
   private active: ActiveOperation | undefined;
+  private readonly pendingPickups = new Map<
+    string,
+    { before: number; at: number; life: number; dimension: string }
+  >();
   private lifeGeneration = 0;
   private botLifeDead = false;
   private admission: Promise<void> = Promise.resolve();
@@ -2675,6 +2705,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     externalAbort?: () => void,
   ): ActiveOperation {
     const startedAt = new Date().toISOString();
+    if (!passiveDuring(operation)) this.pendingPickups.clear();
     const targetBlockStateIdBefore =
       operation.kind === "use" && operation.target.kind === "block"
         ? safeBlockStateId(bot, operation.target.position)
@@ -5153,6 +5184,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       clearTimeout(this.pendingBotDeath.timer);
     this.pendingBotDeath = undefined;
     this.deathAwaitingRespawn = undefined;
+    this.pendingPickups.clear();
     this.boundBot = bot;
     this.doors = new IndoorDoors();
     this.boundBotEnded = false;
@@ -5183,8 +5215,26 @@ export class MineflayerPlayerBody implements PlayerBody {
     listen("breath", state("vitals"));
     listen("experience", state("vitals"));
     listen("heldItemChanged", state("inventory"));
-    listen("playerCollect", state("inventory"));
+    listen("playerCollect", (collector: Entity, entity: Entity) => {
+      this.scheduleStateEvent("inventory");
+      if (collector.id !== bot.entity.id || !this.canObservePickup(bot)) return;
+      try {
+        const item = entity.getDroppedItem();
+        if (!item) return;
+        const before = carriedCount(bot, item.name);
+        if (before === undefined) return;
+        this.pendingPickups.set(item.name, {
+          before,
+          at: Date.now(),
+          life: this.lifeGeneration,
+          dimension: bot.game.dimension,
+        });
+      } catch {
+        // Invalid metadata cannot establish an inventory change.
+      }
+    });
     listen("windowOpen", (window: Window) => {
+      this.pendingPickups.clear();
       this.scheduleStateEvent("window");
       this.windowUpdateHandlers.get(window)?.();
       const onWindowUpdate = (): void => this.scheduleStateEvent("window");
@@ -5426,12 +5476,56 @@ export class MineflayerPlayerBody implements PlayerBody {
     );
   }
 
+  private canObservePickup(bot: Bot) {
+    return (
+      bot === this.boundBot &&
+      !this.boundBotEnded &&
+      !this.botLifeDead &&
+      bot.health > 0 &&
+      !bot.currentWindow &&
+      (!this.active || passiveDuring(this.active.operation))
+    );
+  }
+
+  private confirmPassivePickup(bot: Bot) {
+    if (!this.pendingPickups.size) return;
+    if (!this.canObservePickup(bot)) {
+      this.pendingPickups.clear();
+      return;
+    }
+    for (const [item, pending] of this.pendingPickups) {
+      const age = Date.now() - pending.at;
+      if (
+        this.lifeGeneration !== pending.life ||
+        bot.game.dimension !== pending.dimension ||
+        age < 0 ||
+        age > itemCollectionInventoryObservationGraceMs
+      ) {
+        this.pendingPickups.delete(item);
+        continue;
+      }
+      const after = carriedCount(bot, item);
+      if (after === pending.before) continue;
+      this.pendingPickups.delete(item);
+      if (after === undefined || after < pending.before) continue;
+      this.emit({
+        type: "passive_pickup",
+        at: new Date().toISOString(),
+        dimension: pending.dimension,
+        item,
+        before: pending.before,
+        after,
+      });
+    }
+  }
+
   private bindInventoryEventsWhenReady(bot: Bot): void {
     if (this.boundBot !== bot || this.inventoryBoundBot === bot) return;
     const inventory = initializedInventory(bot);
     if (inventory !== undefined) {
       this.inventoryBoundBot = bot;
       const onInventoryUpdate = (): void => {
+        this.confirmPassivePickup(bot);
         this.scheduleStateEvent("inventory");
       };
       inventory.on("updateSlot", onInventoryUpdate);

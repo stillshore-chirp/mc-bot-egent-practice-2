@@ -20,6 +20,7 @@ import {
   initial,
   assess,
   record,
+  recordPassiveIron,
   detect,
   rememberBank,
   beyondBank,
@@ -220,6 +221,56 @@ it("checks visibility and retry without a lighting or hidden support veto", () =
 
     "同じ岩面の再調査待ち",
   ]);
+});
+
+it("records a later passive increase without assigning ore to a failed collection", () => {
+  const e = initial("overworld", 1);
+  const view = { ...b, raw: 17 };
+  record(
+    e,
+    "failed",
+    "pickup/1/2/3",
+    "collect_item",
+    view,
+    view,
+    false,
+    1,
+    2,
+    true,
+  );
+  e.probes = 22;
+  e.alarm = "無収穫の調査が継続";
+  const retry = e.sites[0]?.retry;
+  const evidence = {
+    type: "passive_pickup" as const,
+    item: "raw_iron",
+    before: 17,
+    after: 19,
+    dimension: "overworld",
+    at: new Date(3).toISOString(),
+  };
+  for (const changes of [
+    { dimension: "nether" },
+    { after: 17 },
+    { item: "bread" },
+    { at: "invalid" },
+  ]) {
+    expect(recordPassiveIron(e, { ...evidence, ...changes })).toBe(false);
+    expect(e.progress).toBe(1);
+  }
+  expect(recordPassiveIron(e, evidence)).toBe(true);
+  expect(e).toMatchObject({
+    lastId: "failed",
+    result: "回収失敗",
+    progress: 3,
+    probes: 0,
+    alarm: "",
+    incidental: { before: 17, after: 19 },
+    sites: [{ gained: 0, retry }],
+  });
+  const restored = experience.parse(e);
+  expect(recordPassiveIron(restored, evidence)).toBe(false);
+  expect(restored).toEqual(e);
 });
 
 it("links to a single decision even at identical times and keeps operation ids private", () => {
