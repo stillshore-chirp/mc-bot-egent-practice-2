@@ -62,6 +62,28 @@ function settled(s: RoomState, w: World, r: Site) {
     (w.block(r.furnace) ?? "furnace") === "furnace"
   );
 }
+// Keep a remote camp in memory. Only a witnessed change invalidates a
+// return; the next observation can restore it without a new expedition.
+export function relayDisrupted(w: World, site: Site) {
+  if (
+    sides.some((k) => site.placed.includes(k) && (w.block(site[k]) ?? k) !== k)
+  )
+    return true;
+  const hazard =
+    /^(?:lava|water|fire|soul_fire|magma_block|campfire|soul_campfire|powder_snow|bubble_column)$/u;
+  const { work, entry } = site;
+  const dx = Math.sign(entry.x - work.x),
+    dz = Math.sign(entry.z - work.z);
+  // Sites occupy at most eight steps along a straight tunnel.
+  for (let i = 0; i <= Math.min(8, distance(entry, work)); i++) {
+    for (const dy of [-1, 0, 1]) {
+      if (hazard.test(w.block(offset(work, i * dx, dy, i * dz)) ?? ""))
+        return true;
+    }
+  }
+  return false;
+}
+
 // Only two one-cell recesses on opposite sides of a witnessed corridor.
 // The working tile and every tile back to the stairs must remain open.
 export function inspectRelay(
@@ -87,6 +109,7 @@ export function inspectRelay(
     (home.y - r.work.y < 8 && !settled(s, w, r))
   )
     return stop("次元・作業位置の不一致");
+  if (relayDisrupted(w, r)) return stop("中継設備の撤去・足場の変化");
   if (!exit(r.entry)) report?.("上り経路は未確定");
   const dx = Math.sign(r.work.x - r.entry.x),
     dz = Math.sign(r.work.z - r.entry.z);
@@ -514,6 +537,7 @@ export function visitNeeded(
     (free.torch ?? 0) <= 4
   )
     return;
+  if (relayDisrupted(w, r)) return;
   const cache = r.cache;
   const fresh =
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
@@ -691,9 +715,8 @@ export function residence(s: RoomState, w: World, c: Context) {
     !base ||
     site.dimension !== c.dimension ||
     (base.y - site.work.y < 8 && !settled(s, w, site)) ||
-    !sides.every(
-      (k) => site.placed.includes(k) && (w.block(site[k]) ?? k) === k,
-    )
+    !sides.every((k) => site.placed.includes(k)) ||
+    relayDisrupted(w, site)
   )
     return;
   return site;

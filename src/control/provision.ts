@@ -20,6 +20,7 @@ import {
   spareMaterials,
   prepareHandles,
   relayDestination,
+  relayDisrupted,
   fitFurnace,
   stowCargo,
   processingMinimum,
@@ -1337,12 +1338,14 @@ export class Provisioner {
       threatened &&
       (risk(trip.op.position) ||
         w.safeApproach?.(trip.op.position, "supply") === false);
-    // Limit detours for voluntary sleep, independently of weather.
-    const shelter = miningShelter(
+    const remembered = miningShelter(
       s,
       c,
       !!front && range(c.position, front.work) <= 2,
     );
+    const shelter =
+      remembered && !relayDisrupted(w, remembered) ? remembered : undefined;
+    // Limit detours for voluntary sleep, independently of weather.
     const localBed = (p: Point) => {
       if (front && p.y > front.work.y + 5) return false;
       const leg = range(c.position, p);
@@ -6008,6 +6011,7 @@ export class Provisioner {
         w.block(op.position) === a.expectedBlock;
       if (!confirmDig()) return;
     }
+    if ("relayEntry" in a && s.relay && relayDisrupted(w, s.relay)) return;
     if (a.relay) {
       if (!a.relayGuard?.() || (s.relay && s.relay !== a.relay)) return;
       const free = { ...before.stock };
