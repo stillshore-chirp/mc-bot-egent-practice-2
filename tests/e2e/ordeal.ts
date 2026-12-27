@@ -6320,6 +6320,77 @@ async function rockTrial(
   r: LocalRcon,
   bot: string,
 ) {
+  // A straight return is on cooldown. The first stair is outside the
+  // initial scan, and retrying the destination cannot count as a leg.
+  checkpoint("mine-return-setup");
+  try {
+    const w = client.survey;
+    const home = { x: 42, y: 212, z: 0 };
+    await r.command("fill 0 199 -1 30 199 1 stone");
+    for (let i = 1; i <= 12; i++)
+      await r.command(
+        `fill ${30 + i} ${199 + i} -1 ${30 + i} ${199 + i} 1 stone`,
+      );
+    await r.command("tp " + bot + " 0.5 200 0.5 -90 0");
+    await delay(700);
+    const trip = new Prospect();
+    const c = w.context();
+    if (c.position.y !== 200 || w.block({ x: 28, y: 199, z: 0 }) !== "stone")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const available = (a: { survey: Point }) => a.survey.x !== home.x;
+    const first = trip.plan(
+      w,
+      c,
+      home,
+      () => false,
+      [c.position],
+      new DecisionChecks(),
+      true,
+      undefined,
+      undefined,
+      available,
+    );
+    checkpoint("mine-return-gallery");
+    if (
+      !first?.via ||
+      !first.returning ||
+      first.survey.y !== 200 ||
+      first.op?.kind !== "move_to" ||
+      (await body.execute(first.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordResult(first, true);
+    const landing = w.context();
+    if (
+      landing.position.x < 24 ||
+      landing.position.y !== 200 ||
+      !trip.returningToBase
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("mine-return-ascent");
+    const next = trip.returnLeg(w, landing, home, () => false, available);
+    if (
+      !next?.via ||
+      next.survey.y <= 200 ||
+      next.op?.kind !== "move_to" ||
+      (await body.execute(next.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("scoreboard players set #ascent fixture 0");
+    await r.command(
+      "execute if entity @a[name=" +
+        bot +
+        ",x=31,y=201,z=-2,dx=12,dy=12,dz=4] if block 28 199 0 stone run scoreboard players set #ascent fixture 1",
+    );
+    if (
+      (await readScore(r, "#ascent", "fixture")) !== 1 ||
+      w.context().position.y <= 200
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 0 199 -1 42 212 1 air");
+  }
   await diamondSupplyTrial(client, body, r, bot);
   await diamondSupplyTrial(client, body, r, bot, "junction");
   await trafficTrial(client, body, r, bot);

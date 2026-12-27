@@ -1,3 +1,4 @@
+import { recordWork, workRetry } from "../../src/control/provision-policy.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { fieldExit } from "../../src/control/garden.js";
 import { roomSchema as fieldRoom } from "../../src/control/model.js";
@@ -2299,4 +2300,90 @@ it("cuts three levels in a new gallery without raising existing passages or cutt
   face.set(18, "stone");
   e.sites = [];
   expect(next()?.kind).toBe("walk");
+});
+
+it("uses connected mine legs during the failed home retry window and keeps the destination", () => {
+  const home = { x: 54, y: 54, z: 0 };
+  const c = {
+    position: { x: 0.5, y: 20, z: 0.5 },
+    dimension: "overworld",
+    health: 20,
+    food: 20,
+  } as Context;
+  const trip = new Prospect();
+  const w = {
+    block: (p: typeof home) =>
+      p.z === 0 && p.x >= 0 && p.x <= 40 && p.y === 19 ? "deepslate" : "air",
+    safeApproach: () => true,
+  } as unknown as World;
+  const retry = (deny: (p: typeof home) => boolean, until: number) =>
+    trip.returnLeg(w, c, home, deny, (a) => a.survey.x < until);
+  expect(retry(() => false, 55)).toMatchObject({
+    survey: home,
+    returning: true,
+  });
+  const step = retry(() => false, 54);
+  expect(step).toMatchObject({
+    returning: true,
+    via: true,
+    op: { kind: "move_to" },
+  });
+  if (!step) throw Error();
+  expect(step.survey.x).toBeGreaterThan(6);
+  expect(step.survey.x).toBeLessThanOrEqual(28);
+  expect(retry(() => false, step.survey.x)?.survey.x).toBeLessThan(
+    step.survey.x,
+  );
+  expect(retry((p) => p.x === 4, 54)).toBeUndefined();
+  expect(retry(() => false, 1)).toBeUndefined();
+  expect(retry((p) => p.x === 54, 54)).toBeUndefined();
+  trip.recordResult(step, true);
+  expect(trip.returningToBase).toBe(true);
+  expect(retry(() => false, 55)?.survey).toEqual(home);
+});
+
+it("respects persisted travel misses after restarting and unlocks the original return on terrain change or expiry", () => {
+  const home = { x: 40, y: 54, z: 0 };
+  const c = {
+    dimension: "overworld",
+    position: { x: 0.5, y: 20, z: 0.5 },
+    food: 20,
+    health: 20,
+  } as Context;
+  let floor = "stone";
+  const w = {
+    block: (p: typeof home) =>
+      p.x === 40 && p.y === 53
+        ? floor
+        : p.y === 19 && p.z === 0
+          ? "stone"
+          : "air",
+  } as unknown as World;
+  const state = fieldRoom.parse({});
+  const action = new Prospect().returnLeg(w, c, home, () => false);
+  if (!action?.op) throw Error();
+  for (const now of [10, 20]) recordWork(state, w, c, action.op, false, now);
+  const back = (now: number) =>
+    new Prospect().plan(
+      w,
+      c,
+      home,
+      () => false,
+      [c.position],
+      undefined,
+      true,
+      undefined,
+      undefined,
+      (step) => !!step.op && !workRetry(state, w, c, step.op, now),
+    );
+  const via = back(21);
+  expect(via?.via).toBe(true);
+  if (!via?.op) throw Error();
+  for (const now of [30, 40]) recordWork(state, w, c, via.op, false, now);
+  expect(back(41)?.survey.x).toBeLessThan(via.survey.x);
+  floor = "andesite";
+  expect(back(42)?.survey).toEqual(home);
+  floor = "stone";
+  expect(back(300019)?.via).toBe(true);
+  expect(back(300020)?.survey).toEqual(home);
 });

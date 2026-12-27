@@ -5500,10 +5500,14 @@ export class Provisioner {
           if (eligible(via)) return iron(via, "取得した鉄を持ち帰る");
         }
         if (range(base, c.position) > 32) {
-          const back = this.prospect.returnLeg(w, c, base, (p) =>
-            restricted(p),
+          const back = this.prospect.returnLeg(
+            w,
+            c,
+            base,
+            restricted,
+            eligible,
           );
-          if (eligible(back)) return iron(back, "取得した鉄を持ち帰る");
+          if (back) return iron(back, "取得した鉄を持ち帰る");
           return pause("製錬の帰路が制限対象または直近に失敗");
         }
       }
@@ -5585,6 +5589,7 @@ export class Provisioner {
           [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
         exp,
         landing,
+        front ? undefined : eligible,
       );
       if (front && leg?.returning && !leg.retrace) {
         if (atWork) return;
