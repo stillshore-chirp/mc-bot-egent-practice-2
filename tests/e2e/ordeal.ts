@@ -9009,6 +9009,131 @@ async function kilnTrial(
   }
 }
 
+// Cross the workshop recheck boundary while the main expedition is paused.
+// Seed the completed return only. Movement, the next choice and the cut
+// use the same controller and player throughout.
+async function localTimberTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: -26, y: 208, z: -20 };
+  const stock = [
+    "stone_axe",
+    "stone_pickaxe",
+    "stone_shovel",
+    "stone_sword",
+    "stone_hoe",
+    "bread 10",
+    "torch 59",
+    "stick 10",
+    "raw_iron 22",
+  ];
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -29 207 -24 -2 207 -16 grass_block",
+      "tp " + bot + " -25.5 208 -19.5 -90 0",
+      "setblock -6 208 -20 birch_log",
+      "setblock -6 209 -20 birch_leaves[persistent=true]",
+      ...stock.map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const now = Date.now();
+    const c = client.survey.context();
+    const experience = initial(c.dimension, now);
+    experience.alarm = "鉄の工程が15分停滞";
+    experience.side = {
+      since: now - 200000,
+      until: now - 10000,
+      reason: "照明",
+      steps: 10,
+    };
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience,
+        expedition: {
+          started: now - 200000,
+          initial: 0,
+          made: 68,
+          used: 9,
+          frequent: true,
+          withdrawn: 0,
+          deposited: 0,
+          returned: 0,
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    // eslint-disable-next-line @typescript-eslint/dot-notation
+    const trip = room["provisioner"]["prospect"];
+    trip.resumeWorkshop(c, home, home);
+    trip.recordResult({ survey: home, phase: "return", returning: true }, true);
+    let crossed = false;
+    for (let i = 0; i < 6; i++) {
+      const a = room.provision(await body.observe(), () => false);
+      const op = a?.op;
+      checkpoint(
+        "local-timber-" +
+          (op?.kind ?? "none") +
+          (a?.timber ? "-tree" : "") +
+          "-" +
+          String(Math.floor(client.survey.context().position.x - home.x)),
+      );
+      if (
+        !a ||
+        !op ||
+        (op.kind !== "move_to" &&
+          op.kind !== "equip" &&
+          op.kind !== "dig" &&
+          op.kind !== "collect_item") ||
+        (op.kind === "move_to" && (!a.timber || op.position.x < home.x + 1)) ||
+        (op.kind === "dig" && (!crossed || a.expectedBlock !== "birch_log"))
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await room.supply(
+        a,
+        async (operation, _phase, _expected, guard, water) => {
+          const result = await body.execute(operation, undefined, true, {
+            ...(guard ? { confirmDig: guard } : {}),
+            ...(water ? { timberWater: water } : {}),
+          });
+          if (result.status !== "successful")
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(450);
+      crossed ||= client.survey.context().position.x - home.x > 16;
+      if (client.survey.context().stock.birch_log) break;
+    }
+    await r.command("scoreboard players set #localTree fixture 0");
+    await r.command(
+      "execute if block -6 208 -20 air run scoreboard players set #localTree fixture 1",
+    );
+    if (
+      !crossed ||
+      (await readScore(r, "#localTree", "fixture")) !== 1 ||
+      (await readInventoryCount(r, bot, "birch_log", "#logs", "fixture")) !==
+        1 ||
+      (await readInventoryCount(r, bot, "torch", "#lit", "fixture")) !== 59
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -29 207 -24 -2 209 -16 air");
+    await delay(500);
+  }
+}
+
 export async function verifyOrdeal(
   client: MineflayerClient,
   body: PlayerBody,
@@ -9030,6 +9155,7 @@ export async function verifyOrdeal(
     }),
     rock: async () => ({ rockSurvey: await rockTrial(client, body, r, bot) }),
     timber: async () => {
+      await localTimberTrial(client, body, r, bot);
       const dryTimber = await timberTrial(client.survey, body, r, bot);
       checkpoint("stumpPickup");
       const stumpPickup = await edgeTrial(client.survey, body, r, bot);
