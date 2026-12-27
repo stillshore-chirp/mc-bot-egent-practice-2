@@ -170,6 +170,68 @@ export function mealThreat(mobs: readonly Mob[]) {
   );
 }
 
+// If the next meal would be exposed in a dead end, screen the observed
+// line of fire. Build from the floor up and reconsider after each block.
+export function mealCover(
+  v: View,
+  map: Worksite,
+  mobs: readonly Mob[],
+  supplies: {
+    stock(item: string): number;
+    equip(item: string): boolean;
+    place(point: { x: number; y: number; z: number }, item: string): boolean;
+  },
+) {
+  const p = v.self.position;
+  const shooter = mealThreat(mobs);
+  if (
+    !shooter ||
+    !canShoot(shooter) ||
+    mobs.some((m) => m.distance < 4 || (m !== shooter && canShoot(m))) ||
+    blastThreat(mobs) ||
+    Math.abs(shooter.position.y - p.y) > 1
+  )
+    return;
+  const dx = shooter.position.x - p.x,
+    dz = shooter.position.z - p.z;
+  const distance = Math.hypot(dx, dz);
+  if (distance < 4) return;
+  const base = {
+    x: Math.floor(p.x + (2 * dx) / distance),
+    y: Math.floor(p.y),
+    z: Math.floor(p.z + (2 * dz) / distance),
+  };
+  const top = { ...base, y: base.y + 1 };
+  const bottom = map.cell(base);
+  if (
+    map.cell(top) !== "air" ||
+    !usableFloor.test(map.cell({ ...base, y: base.y - 1 }) ?? "")
+  )
+    return;
+  const needBase = bottom === "air";
+  if (!needBase && !usableFloor.test(bottom ?? "")) return;
+  const item = [
+    "cobblestone",
+    "cobbled_deepslate",
+    "andesite",
+    "diorite",
+    "granite",
+  ].find(
+    (name) =>
+      supplies.stock(name) >= (needBase ? 2 : 1) &&
+      supplies.equip(name) &&
+      supplies.place(top, name) &&
+      (!needBase || supplies.place(base, name)),
+  );
+  if (item)
+    return {
+      kind: "place",
+      item,
+      position: needBase ? base : top,
+      face: "up",
+    } as const;
+}
+
 // Search a small, loaded neighbourhood. A bed against a wall often requires
 // a lateral step or a turn before separation improves. Never extrapolate
 // from a missing floor, or accept a drop larger than one block.
