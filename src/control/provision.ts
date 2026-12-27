@@ -4089,6 +4089,7 @@ export class Provisioner {
       const home = overworld ? surfaceBase(s) : undefined;
       const phase = "生活用の原木を採取";
       let skipped = 0;
+      const repeated = exp?.supply;
       const step = timberStep(
         w,
         c,
@@ -4131,26 +4132,21 @@ export class Provisioner {
           checks.add("原木", detail, blocked);
           if (bank && exp && commit) rememberBank(exp, bank, now);
         },
+        repeated && repeated.until > now
+          ? (p) =>
+              repeated.hold !== address("timber", p) ||
+              checks.reject(
+                "原木",
+                "資材を得ずに往復した中継点を見送り",
+                repeated.until,
+              )
+          : undefined,
       );
       if (skipped)
         checks.add(
           "原木",
           "対岸未確認の経路を一時回避 ・ " + String(skipped) + " 本",
         );
-      const repeated = exp?.supply;
-      if (
-        step?.op?.kind === "move_to" &&
-        repeated &&
-        repeated.until > now &&
-        repeated.hold === address("timber", step.op.position)
-      ) {
-        checks.reject(
-          "原木",
-          "資材を得ずに往復した中継点を見送り",
-          repeated.until,
-        );
-        return;
-      }
       if (eligible(step)) timber = step;
       else {
         checks.reject("原木", "採取条件を通る木なし");

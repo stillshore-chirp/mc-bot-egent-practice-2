@@ -110,7 +110,14 @@ export async function timberTrial(
   r: LocalRcon,
   bot: string,
 ) {
-  for (const scene of ["same", "bridge", "detour", "river", "wide"] as const)
+  for (const scene of [
+    "same",
+    "bridge",
+    "retry",
+    "detour",
+    "river",
+    "wide",
+  ] as const)
     await harvest(s, body, r, bot, scene);
   return true;
 }
@@ -120,9 +127,9 @@ async function harvest(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  scene: "same" | "bridge" | "detour" | "river" | "wide",
+  scene: "same" | "bridge" | "retry" | "detour" | "river" | "wide",
 ) {
-  const log = scene === "same" ? "birch_log" : "oak_log";
+  const log = scene === "same" || scene === "retry" ? "birch_log" : "oak_log";
   const filming =
     scene === "same" && process.env.COMPANION_SMOKE_TIMBER_CAPTURE === "1";
   const frames: unknown[] = [];
@@ -148,7 +155,9 @@ async function harvest(
       "fill -25 69 -15 -3 69 -13 water",
       ...(scene === "wide" ? ["fill -36 69 -17 0 69 -17 seagrass"] : []),
       ...(scene === "river" ? ["fill -36 69 -15 0 69 -13 water"] : []),
-      ...(scene === "bridge" ? ["fill -18 69 -15 -18 69 -13 oak_planks"] : []),
+      ...(scene === "bridge" || scene === "retry"
+        ? ["fill -18 69 -15 -18 69 -13 oak_planks"]
+        : []),
       ...(scene === "detour" ? ["fill -21 69 -15 -21 69 -13 grass_block"] : []),
       "fill -20 74 -12 -16 75 -8 oak_leaves[persistent=true]",
       "fill -18 70 -10 -18 74 -10 oak_log",
@@ -174,13 +183,28 @@ async function harvest(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     sample();
     timer = setInterval(sample, 80);
+    let held: { x: number; y: number; z: number } | undefined;
     const plan = () =>
       timberStep(
         s,
         s.context(),
         "原木の採取",
         (p) => p.x >= -24 && p.x <= -4 && p.z <= -8 && p.z >= -23,
+        undefined,
+        [],
+        undefined,
+        (p) => p.x !== held?.x || p.y !== held.y || p.z !== held.z,
       );
+    if (scene === "retry") {
+      const original = plan();
+      if (
+        original?.op?.kind !== "move_to" ||
+        original.expectedBlock !== "oak_log"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const { x, y, z } = original.op.position;
+      held = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) };
+    }
     const walk = plan();
     if (process.env.COMPANION_SMOKE_PROGRESS === "1")
       console.log(
@@ -260,7 +284,7 @@ async function harvest(
     clearInterval(timer);
     await r.command("scoreboard players set #trunks fixture 0");
     await r.command(
-      scene === "same"
+      scene === "same" || scene === "retry"
         ? "execute if block -18 70 -10 oak_log if block -6 70 -19 air run scoreboard players set #trunks fixture 1"
         : "execute if block -18 70 -10 air if block -6 70 -19 " +
             (scene === "bridge" ? "birch_log" : "air") +
@@ -273,13 +297,18 @@ async function harvest(
       (await readInventoryCount(r, bot, log, "#logs", "fixture")) !== 1
     )
       throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
-    if (scene === "wide") {
+    if (scene === "wide" || scene === "retry") {
       const local = fieldPlanks(s, s.context().stock);
       if (
         local?.op?.kind !== "craft" ||
         (await body.execute(local.op)).status !== "successful" ||
-        (await readInventoryCount(r, bot, "oak_planks", "#logs", "fixture")) !==
-          4 ||
+        (await readInventoryCount(
+          r,
+          bot,
+          scene === "retry" ? "birch_planks" : "oak_planks",
+          "#logs",
+          "fixture",
+        )) !== 4 ||
         (await readInventoryCount(r, bot, log, "#logs", "fixture")) !== 0
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");

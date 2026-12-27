@@ -431,3 +431,51 @@ it("compares a broad lake beyond the first relay before trimming the tree list",
     bot.world.setBlockStateId(new Vec3(x, 63, 7), plank);
   expect(choose()?.target.x).toBe(42);
 });
+
+it("replans around a held timber waypoint without repeating a blocked approach or scanning the forest twice", () => {
+  const { bot } = banks();
+  const w = new Survey(() => bot, "test");
+  const trunks = [12, 16, 20].map((x) => ({ x, y: 64, z: 5 }));
+  const first = { x: 6, y: 64, z: 5 },
+    second = { ...first, z: 9 };
+  const trees = vi.spyOn(w, "trees").mockReturnValue(trunks);
+  vi.spyOn(w, "block").mockImplementation((p) =>
+    p.y === 63
+      ? "dirt"
+      : p.y === 65
+        ? "oak_leaves"
+        : p.z === 5
+          ? "oak_log"
+          : "air",
+  );
+  vi.spyOn(w, "safeApproach").mockReturnValue(true);
+  let shared = false;
+  const score = vi.spyOn(w, "timberRoute").mockImplementation((options) => {
+    const target = options[0];
+    if (!target) return;
+    return { target, via: target.x === 12 || shared ? first : second };
+  });
+  const plan = (held: boolean) =>
+    timberStep(
+      w,
+      w.context(),
+      "test",
+      (p) => p.x !== 16,
+      undefined,
+      [],
+      undefined,
+      (p) => !held || key(p) !== key(first),
+    );
+  expect(plan(true)).toMatchObject({
+    timber: trunks[2],
+    op: { kind: "move_to", position: { z: 9.5 } },
+  });
+  expect(trees).toHaveBeenCalledTimes(1);
+  expect(score.mock.calls.map(([o]) => o.map((p) => p.x))).toEqual([
+    [12, 20],
+    [20],
+  ]);
+  shared = true;
+  expect(plan(true)).toBeUndefined();
+  expect(plan(false)?.timber).toEqual(trunks[0]);
+});
