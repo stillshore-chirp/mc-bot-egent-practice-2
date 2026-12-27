@@ -35,8 +35,9 @@ export async function safeMeal(
   runtime: CompanionRuntime,
   e: MealEvidence,
   record: () => Promise<void>,
-  pinned = false,
+  scenario: "safe-meal" | "pinned-meal" | "fork-meal",
 ) {
+  const pinned = scenario === "pinned-meal";
   const home = { x: pinned ? 0 : 5, y: 70, z: 0 };
   await r.command("weather clear");
   // Do not remove the block under the player, even for a server tick.
@@ -53,6 +54,10 @@ export async function safeMeal(
     "scoreboard players set " + bot + " mealDeath 0",
   ])
     await expectRconSuccess(r, cmd);
+  // The longer open run increases the distance but leaves the entire
+  // escape in view. The side wall and the meal criteria stay unchanged.
+  if (scenario === "fork-meal")
+    await expectRconSuccess(r, "fill 0 69 -7 0 69 -2 grass_block");
   // Straight dead end. There is floor toward the shooter, but no exit
   // behind or beside the player. Only the bot can close the line of fire.
   if (pinned) {

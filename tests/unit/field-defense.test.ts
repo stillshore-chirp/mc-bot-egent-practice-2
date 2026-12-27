@@ -281,6 +281,69 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it("breaks line of fire before a meal even when the open corridor is longer", () => {
+    const archer = enemy("skeleton", 6);
+    const v = view([archer], 13, null, ["bread"]);
+    const wall: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (y === 69)
+          return (x === 0 && z >= -7 && z <= 0) ||
+            (x >= 0 && x <= 5 && (z === 0 || z === -1))
+            ? "stone"
+            : "air";
+        return x >= 2 && x <= 5 && z === 1 && (y === 70 || y === 71)
+          ? "stone_bricks"
+          : "air";
+      },
+    };
+    const flee = (map: Worksite) =>
+      escapeRoute(v, map, [archer.position], allowed);
+    const step = flee(wall);
+    if (step?.kind !== "move_to") throw Error("no retreat");
+    expect(step.position.x).toBeGreaterThanOrEqual(3.5);
+    const outside = { position: { z: -6.5 } };
+    for (const idle of [
+      view([archer], 20, null, ["bread"]),
+      view([archer], 13),
+      { ...v, self: { ...v.self, food: 20 } },
+      view([{ ...archer, equipment: { mainHand: "iron_sword" } }], 13, null, [
+        "bread",
+      ]),
+    ])
+      expect(escapeRoute(idle, wall, [archer.position], allowed)).toMatchObject(
+        outside,
+      );
+    expect(
+      escapeRoute(v, wall, [archer.position, { x: 5.5, z: 6.5 }], allowed),
+    ).toMatchObject(outside);
+    const second = enemy("skeleton", 6, {
+      id: 17,
+      position: { ...archer.position, x: 6.5, z: 0.5 },
+    });
+    expect(
+      escapeRoute(
+        view([archer, second], 13, null, ["bread"]),
+        wall,
+        [archer.position, second.position],
+        allowed,
+      ),
+    ).toMatchObject(outside);
+    // Missing cover, a single low block and an excluded side route
+    // cannot justify stopping in the shooter's line of fire.
+    for (const head of [null, "air"]) {
+      expect(
+        flee({
+          ...wall,
+          cell: (p) => (p.z === 1 && p.y === 71 ? head : wall.cell(p)),
+        }),
+      ).toMatchObject(outside);
+    }
+    expect(
+      escapeRoute(v, wall, [archer.position], (p) => p.x === 0),
+    ).toMatchObject(outside);
+  });
+
   it("uses a screened landing near home during a pursuit rather than restarting a flight", () => {
     const v = view([enemy("skeleton", 11)], 12);
     const house = { x: 10.5, z: 0.5 };
