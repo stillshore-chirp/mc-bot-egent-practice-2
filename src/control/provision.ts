@@ -2839,7 +2839,18 @@ export class Provisioner {
     const crowded = tight && unloadStone(c.stock, free) > 0;
     const scheduled =
       s.relay && !s.smelting && !s.replant && (crowded || !tight)
-        ? visitNeeded(s, w, c, free, usable, true, crowded)
+        ? visitNeeded(
+            s,
+            w,
+            c,
+            free,
+            usable,
+            true,
+            crowded,
+            crowded
+              ? stores.recentSpace(s.relay.chest, c.dimension)
+              : undefined,
+          )
         : undefined;
     const landing =
       scheduled && c.position.y > scheduled.entry.y
@@ -2921,15 +2932,20 @@ export class Provisioner {
               );
           } else {
             stores.refresh(s, w, c, restricted);
+            const space = crowded
+              ? stores.recentSpace(site.chest, c.dimension)
+              : undefined;
             const task = relayStep(
               w,
               c,
               site,
               free,
               v.self.equipment.hand?.name,
-              stores.cacheAt(site.chest, c.dimension),
+              crowded && !space
+                ? undefined
+                : stores.cacheAt(site.chest, c.dimension),
               usable,
-              crowded ? stores.cobbleSpace(site.chest, c.dimension) : 0,
+              space,
             );
             if (eligible(task) && (!task.deposit || tight))
               return choose(

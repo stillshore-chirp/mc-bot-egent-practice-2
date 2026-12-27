@@ -505,7 +505,7 @@ it("uses actual relay capacity for excess stone before replacing a pick", () => 
       undefined,
       stock,
       2,
-      space,
+      { cobblestone: space },
     )?.deposit;
   expect(next(90)).toEqual({ item: "cobblestone", count: 64 });
   expect(next(3)?.count).toBe(3);
@@ -514,6 +514,41 @@ it("uses actual relay capacity for excess stone before replacing a pick", () => 
   expect(next(0)).toBeUndefined();
   site.detour = s.experience?.depart;
   expect(visitNeeded(s, w, c, free, 2, true, true)).toBeUndefined();
+});
+
+it("skips a full relay, tops up compatible stacks and still allows withdrawals", () => {
+  const { site, w, s, c, blocks } = tunnel();
+  blocks.set(key(site.chest), "chest");
+  blocks.set(key(site.crafting_table), "crafting_table");
+  site.placed.push("chest", "crafting_table");
+  s.relay = site;
+  const free = { stone_pickaxe: 2, bread: 10, torch: 28, cobblestone: 129 };
+  const full = { bread: 0, torch: 0, cobblestone: 0 };
+  const next = (bread: number, torch: number, room = full) =>
+    relayStep(w, c, site, { ...free, bread }, undefined, { torch }, 2, room);
+  expect(next(10, 0)).toBeUndefined();
+  expect(next(10, 14, { ...full, torch: 50 })?.deposit).toEqual({
+    item: "torch",
+    count: 2,
+  });
+  expect(
+    relayStep(
+      w,
+      c,
+      site,
+      { ...free, bread: 6 },
+      undefined,
+      { bread: 3 },
+      2,
+      full,
+    ),
+  ).toMatchObject({ take: { item: "bread", count: 2 } });
+  site.cache = { at: Date.now(), stock: {} };
+  const ctx = { ...c, stock: free };
+  expect(visitNeeded(s, w, ctx, free, 2, true, true, full)).toBeUndefined();
+  expect(
+    visitNeeded(s, w, ctx, free, 2, true, true, { ...full, cobblestone: 64 }),
+  ).toBe(site);
 });
 
 it("does not relight a workshop when a side passage already lights the floor", () => {

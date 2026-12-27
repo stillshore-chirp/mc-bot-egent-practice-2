@@ -1573,8 +1573,14 @@ it("requires container-side stock evidence, closes the window and does not depos
     "window_close",
   ]);
   expect(j.field?.deposited).toBe(1);
-  expect(roomSchema.parse(store.readRoom()).storageMemory?.[0]?.stock).toEqual({
-    wheat: 1,
+  const snapshot = roomSchema.parse(store.readRoom()).storageMemory?.[0];
+  expect(snapshot?.stock).toEqual({ wheat: 1 });
+  expect(snapshot?.space).toMatchObject({
+    bread: 26 * 64,
+    torch: 26 * 64,
+    stick: 26 * 64,
+    charcoal: 26 * 64,
+    coal: 26 * 64,
   });
 });
 it("retries a missed fourth log after walking under a birch", async () => {
