@@ -403,7 +403,9 @@ describe("defense decisions during ordinary fieldwork", () => {
     const geared = travelContact(arm(view([zombie])), "Other");
     expect(geared(zombie.id, "zombie")).toBe(false);
     expect(geared(zombie.id + 1, "creeper")).toBe(true);
-    const shield = travelContact(view([zombie], 20, "shield"), "Other");
+    const protectedView = arm(view([zombie], 20, "shield"));
+    Object.assign(protectedView.self.equipment, { hand: null });
+    const shield = travelContact(protectedView, "Other");
     expect(shield(zombie.id, "zombie")).toBe(false);
     expect(shield(zombie.id + 1, "zombie")).toBe(true);
     expect(shield(zombie.id, "creeper")).toBe(true);
@@ -411,13 +413,25 @@ describe("defense decisions during ordinary fieldwork", () => {
       true,
     );
   });
+  it("does not count an idle shield as armor while walking to ore or cutting it", () => {
+    const mob = enemy("zombie", 5.3);
+    const v = view([mob], 20, "shield", ["iron_sword", "iron_pickaxe"]);
+    Object.assign(v.self.equipment, { hand: v.self.inventory[1] });
+    const watch = travelContact(v, "Other");
+    expect(watch(mob.id, "zombie")).toBe(true);
+    expect(watch(mob.id + 1, "zombie")).toBe(true);
+    expect(digContact(v)("zombie", 5.3, 0)).toBe(true);
+    expect(closingMelee(v, visibleThreats(v, "Other"))).toBe(true);
+    expect(digContact(v)("zombie", 5.3, 3)).toBe(false);
+    expect(closingMelee(v, [])).toBe(false);
+  });
   it("interrupts exposed digs only for reachable melee or blast threats", () => {
     const check = digContact(view([]));
     expect(check("zombie", 6, 2)).toBe(true);
     expect(check("husk", 6.1, 0)).toBe(false);
     expect(check("zombie", 5, -3)).toBe(false);
     expect(check("skeleton", 4, 0)).toBe(false);
-    for (const v of [arm(view([])), view([], 20, "shield")]) {
+    for (const v of [arm(view([])), arm(view([], 20, "shield"))]) {
       expect(digContact(v)("zombie", 5, 0)).toBe(false);
       expect(digContact(v)("creeper", 8, 0)).toBe(true);
     }
@@ -430,7 +444,7 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(closingMelee(arm(view([mob])), [mob], true)).toBe(true);
     expect(closingMelee(view([mob], 19, "shield"), [mob], true)).toBe(true);
     expect(closingMelee(arm(view([])), [], true)).toBe(false);
-    expect(check(view([mob], 20, "shield"))).toBe(false);
+    expect(check(view([mob], 20, "shield"))).toBe(true);
     expect(check(view([]))).toBe(false);
     expect(check(view([enemy("zombie", 9)]))).toBe(false);
     expect(check(view([enemy("skeleton", 4)]))).toBe(false);

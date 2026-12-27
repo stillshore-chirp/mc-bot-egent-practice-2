@@ -773,13 +773,10 @@ function protectedForContact(v: View) {
 }
 const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
 
-// A spare sword alone does not protect a miner walking into melee range.
+// Travel and excavation cannot maintain an active block. A shield in the
+// off hand is available for a later guard, not passive protection now.
 export function exposedToMelee(v: View) {
-  const shield = v.self.equipment["off-hand"];
-  return (
-    !protectedForContact(v) &&
-    !(shield?.name === "shield" && shield.durability !== 0)
-  );
+  return !protectedForContact(v);
 }
 
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact

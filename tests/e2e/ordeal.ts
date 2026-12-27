@@ -3024,11 +3024,12 @@ async function chaseTrial(
   bot: string,
   owner: string,
   create: Create,
-  single = false,
+  single: boolean | "shield" = false,
   species: "husk" | "creeper" = "husk",
   pursuit = false,
   counter = false,
 ) {
+  const shieldOnly = single === "shield";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
   store.writeRoom(
@@ -3063,6 +3064,12 @@ async function chaseTrial(
       if (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture"))
         throw new SmokeError("WORLD_FIXTURE_FAILED");
     }
+    if (shieldOnly) {
+      await r.command(
+        "item replace entity " + bot + " weapon.offhand with shield",
+      );
+      await r.command("give " + bot + " iron_sword");
+    }
     // Only the moving pursuit starts with a reclaimed stack. The stationary
     // controls must still reach new ore after they escape without cargo.
     if (pursuit && !counter) await r.command("give " + bot + " raw_iron 1");
@@ -3079,6 +3086,16 @@ async function chaseTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     // The blind iron return would run straight through the pursuit.
     const exposed = await body.observe();
+    if (
+      shieldOnly &&
+      (exposed.self.equipment["off-hand"]?.name !== "shield" ||
+        client.survey.wornArmor().length ||
+        !client.survey.context().stock.iron_sword ||
+        !exposed.perception.nearbyHostiles?.entities.some(
+          (e) => e.name === "husk" && e.distance <= 6,
+        ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     if (
       !room.contestedPickup(exposed, { x: 8, y: 70, z: -16 }) ||
       room
@@ -3381,7 +3398,12 @@ async function chaseTrial(
             )) !== 1
           )
             throw new SmokeError("SERVER_READBACK_MISMATCH");
-          checkpoint("chase-ore-" + species);
+          if (
+            shieldOnly &&
+            client.survey.context().health < (exposed.self.health ?? 20)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint(shieldOnly ? "shield-miner-ore" : "chase-ore-" + species);
           return true;
         }
         throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
@@ -3399,6 +3421,10 @@ async function chaseTrial(
       await r.command("fill 7 69 -3 8 69 -3 air");
       await r.command("clear " + bot + " stone_pickaxe 1");
       await r.command("clear " + bot + " raw_iron 1");
+    }
+    if (shieldOnly) {
+      await r.command("clear " + bot + " shield 1");
+      await r.command("clear " + bot + " iron_sword 1");
     }
     if (counter) {
       await r.command("clear " + bot + " iron_chestplate 1");
@@ -9189,6 +9215,7 @@ export async function verifyOrdeal(
         (await cornerContactTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create)) &&
         (await chaseTrial(client, body, r, bot, owner, create, true)) &&
+        (await chaseTrial(client, body, r, bot, owner, create, "shield")) &&
         (await chaseTrial(
           client,
           body,
