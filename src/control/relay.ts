@@ -309,6 +309,15 @@ export function unloadStone(stock: Stock, free: Stock, space = 64) {
   return freesSlot(total, amount) ? amount : 0;
 }
 
+export const relaySupplies = [
+  ["bread", 4],
+  ["torch", 16],
+  ["stick", 4],
+  ["cobblestone", 6],
+  ["charcoal", 4],
+  ["coal", 4],
+] as const;
+
 export function relayStep(
   w: World,
   c: Context,
@@ -317,7 +326,7 @@ export function relayStep(
   hand: string | undefined,
   stock: Stock | undefined,
   usablePicks = free.stone_pickaxe ?? 0,
-  unloadSpace = 0,
+  space?: Stock,
 ): RelayWork | undefined {
   for (const name of sides) {
     if (r.placed.includes(name)) continue;
@@ -388,7 +397,7 @@ export function relayStep(
   };
   if (!stock) return trip;
   // Keep a bridge and tool reserve. Stock alone never proves free slots.
-  const surplus = unloadStone(c.stock, free, unloadSpace);
+  const surplus = unloadStone(c.stock, free, space?.cobblestone ?? 0);
   if (surplus > 0)
     return {
       ...trip,
@@ -481,14 +490,7 @@ export function relayStep(
     }
   }
   let delivery: RelayWork | undefined;
-  for (const [item, amount] of [
-    ["bread", 4],
-    ["torch", 16],
-    ["stick", 4],
-    ["cobblestone", 6],
-    ["charcoal", 4],
-    ["coal", 4],
-  ] as const) {
+  for (const [item, amount] of relaySupplies) {
     const held = free[item] ?? 0,
       stored = stock[item] ?? 0,
       keep = reserve(item, free);
@@ -498,11 +500,14 @@ export function relayStep(
         phase: "地下備蓄から補給・" + item,
         take: { item, count: Math.min(keep - held, stored) },
       };
-    if (held > keep && stored < amount)
+    // Legacy snapshots lack supply capacities. The transfer still checks
+    // the live window and reservations before moving a single item.
+    const count = Math.min(held - keep, amount - stored, space?.[item] ?? 64);
+    if (count > 0)
       delivery ??= {
         ...trip,
         phase: "地下備蓄へ搬入・" + item,
-        deposit: { item, count: Math.min(held - keep, amount - stored) },
+        deposit: { item, count },
       };
   }
   return delivery;
@@ -518,6 +523,7 @@ export function visitNeeded(
   usable: number,
   passing = false,
   crowded = false,
+  space?: Stock,
 ) {
   const r = s.relay,
     e = s.experience;
@@ -541,9 +547,18 @@ export function visitNeeded(
   const cache = r.cache;
   const fresh =
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
-  if (crowded && unloadStone(c.stock, free)) return r;
+  if (crowded && unloadStone(c.stock, free, space?.cobblestone)) return r;
   if (!fresh) return r;
-  const step = relayStep(w, c, r, free, undefined, cache.stock, usable);
+  const step = relayStep(
+    w,
+    c,
+    r,
+    free,
+    undefined,
+    cache.stock,
+    usable,
+    crowded ? space : undefined,
+  );
   if (step && (crowded || !step.deposit)) return r;
 }
 

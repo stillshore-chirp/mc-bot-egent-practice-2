@@ -8,6 +8,7 @@ import {
 import {
   freesSlot,
   workshopCargo,
+  relaySupplies,
   reserve,
   surfaceBase,
   processingMinimum,
@@ -478,10 +479,9 @@ export class Stores {
   cargoSpace(p: Point, dimension: string) {
     return this.snapshot(p, dimension)?.space;
   }
-  cobbleSpace(p: Point, dimension: string) {
-    return this.cacheAt(p, dimension)
-      ? (this.snapshot(p)?.space.cobblestone ?? 0)
-      : 0;
+  recentSpace(p: Point, dimension: string) {
+    if (dimension === this.dimension && this.fresh(p))
+      return this.cargoSpace(p, dimension);
   }
   observedEmpty(p: Point, dimension: string) {
     return this.observedMissing(p, dimension, () => true);
@@ -497,9 +497,13 @@ export class Stores {
   private remember(p: Point, dimension: string, win: BodyWindowSnapshot) {
     const stock = contents(win);
     const space = Object.fromEntries(
-      [...new Set([...Object.keys(mineReserve), ...workshopCargo])].map(
-        (name) => [name, capacity(win, name)],
-      ),
+      [
+        ...new Set([
+          ...Object.keys(mineReserve),
+          ...workshopCargo,
+          ...relaySupplies.map(([item]) => item),
+        ]),
+      ].map((name) => [name, capacity(win, name)]),
     );
     if (this.state) {
       if (dimension === this.dimension) this.checked.add(key(p));

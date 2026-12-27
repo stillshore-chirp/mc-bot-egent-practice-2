@@ -7,6 +7,7 @@ import {
   visibleThreats,
 } from "../../src/player/field-defense.js";
 import { Provisioner } from "../../src/control/provision.js";
+import { relayStep } from "../../src/control/relay.js";
 import { Stores, type Trip } from "../../src/control/storage.js";
 import type { Execute } from "../../src/control/room.js";
 import { compareRoad } from "../../src/control/road-review.js";
@@ -5709,6 +5710,93 @@ async function stockFloorTrial(
     if ((await readScore(r, "#cut", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("floor-pick-and-cut");
+    // No empty slot: bread must be skipped, but the torch stack can grow.
+    const table = { ...local, x: 9, z: -13 };
+    const state = roomSchema.parse({
+      relay: {
+        dimension,
+        work: { ...local, z: -13 },
+        entry: { ...local, z: -12 },
+        chest: local,
+        crafting_table: table,
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+    });
+    await r.command("setblock 9 207 -13 crafting_table");
+    for (let i = 0; i < 27; i++)
+      await r.command(
+        "item replace block 10 207 -15 container." +
+          String(i) +
+          " with " +
+          (i === 0 ? "torch 14" : "stone 64"),
+      );
+    await r.command("give " + bot + " bread 5");
+    await r.command("give " + bot + " torch 10");
+    await delay(500);
+    const boxes = new Stores();
+    boxes.refresh(state, client.survey, client.survey.context());
+    const step = () => {
+      const c = client.survey.context();
+      if (!state.relay) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      return relayStep(
+        client.survey,
+        c,
+        state.relay,
+        c.stock,
+        undefined,
+        boxes.cacheAt(local, dimension),
+        0,
+        boxes.recentSpace(local, dimension),
+      );
+    };
+    if (
+      !(await dispatch(
+        {
+          kind: "look",
+          target: { x: local.x + 0.5, y: local.y + 0.5, z: local.z + 0.5 },
+        },
+        "",
+      ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const inspect = step();
+    if (
+      !inspect ||
+      !("storage" in inspect) ||
+      !(await boxes.run(state, client.survey, inspect, dispatch, () => true)) ||
+      boxes.recentSpace(local, dimension)?.bread !== 0 ||
+      boxes.recentSpace(local, dimension)?.torch !== 50
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (const withdrawing of [false, true]) {
+      if (withdrawing) {
+        await r.command("clear " + bot + " torch 6");
+        await delay(400);
+      }
+      const trip = step();
+      if (!trip || !("storage" in trip))
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const request = withdrawing ? trip.take : trip.deposit;
+      if (
+        request?.item !== "torch" ||
+        request.count !== (withdrawing ? 4 : 2) ||
+        !(await boxes.run(state, client.survey, trip, dispatch, () => true))
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await r.command(
+        'execute store result score #stored fixture run data get block 10 207 -15 Items[{id:"minecraft:torch"}].count',
+      );
+      if (
+        (await readScore(r, "#stored", "fixture")) !==
+          (withdrawing ? 12 : 16) ||
+        (await readInventoryCount(r, bot, "torch", "#held", "fixture")) !==
+          (withdrawing ? 24 : 26) ||
+        (await readInventoryCount(r, bot, "bread", "#held", "fixture")) !== 10
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    checkpoint("relay-full-stack-roundtrip");
   } finally {
     store.close();
     await r.command("clear " + bot);
