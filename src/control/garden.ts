@@ -1,3 +1,4 @@
+import { standingCell } from "./gallery.js";
 import { closerLeg } from "./prospect.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
@@ -277,5 +278,15 @@ export function fieldExit(
     s.locks.includes("move_to")
   )
     return;
-  return closerLeg(w, c.position, home, reject);
+  return closerLeg(
+    w,
+    standingCell(w, c.position),
+    home,
+    (p) =>
+      reject(p) ||
+      /^(?:magma_block|fire|soul_fire|sweet_berry_bush|wither_rose)$/u.test(
+        w.block(p) ?? "",
+      ),
+    true,
+  );
 }

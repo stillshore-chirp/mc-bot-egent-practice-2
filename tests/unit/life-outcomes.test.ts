@@ -1399,6 +1399,44 @@ it("returns from a distant field during an exploration pause, respecting unfinis
   expect(next()).toBeUndefined();
 });
 
+it("leaves the middle of planted rows on foot without extending ordinary searches", () => {
+  const home = { x: 0, y: 63, z: 0 };
+  const anchor = { x: 44, y: 62, z: 0 };
+  const dimension = "overworld";
+  const s = fieldRoom.parse({
+    garden: {
+      anchor,
+      plots: [0, 1, 2, 3].map((n) => ({ ...anchor, x: 44 - n })),
+      dimension,
+    },
+  });
+  s.experience = initial(dimension, 1);
+  s.experience.side = { since: 1, until: 180001, steps: 9, reason: "探索休止" };
+  const c = {
+    position: { ...anchor, y: 62.9375 },
+    dimension,
+    tick: 13000,
+  } as Context;
+  let support = "farmland";
+  const w = {
+    block: (p: typeof home) => {
+      if (p.z || p.x > anchor.x) return null;
+      if (p.x < 41) return p.y === 62 ? "stone" : "air";
+      if (p.y === 62) return p.x === 42 ? support : "farmland";
+      return p.y === 63 && (p.x !== 42 || support === "farmland")
+        ? "wheat"
+        : "air";
+    },
+    safeApproach: () => true,
+  } as unknown as World;
+  const next = () => fieldExit(s, w, c, home, () => false);
+  expect(next()?.x).toBeLessThanOrEqual(40);
+  expect(fieldExit(s, w, c, home, (p) => p.x === 43)).toBeUndefined();
+  expect(fieldExit(s, w, c, { ...home, x: 5 }, () => false)).toBeUndefined();
+  for (support of ["water", "magma_block", "air"])
+    expect(next()).toBeUndefined();
+});
+
 it("inspects only witnessed adjacent rock on lit stairs and stops after two changes of footing", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);

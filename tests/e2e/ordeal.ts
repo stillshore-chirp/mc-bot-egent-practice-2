@@ -7,6 +7,7 @@ import {
   visibleThreats,
 } from "../../src/player/field-defense.js";
 import { Provisioner } from "../../src/control/provision.js";
+import { fieldExit } from "../../src/control/garden.js";
 import { relayStep } from "../../src/control/relay.js";
 import { Stores, type Trip } from "../../src/control/storage.js";
 import type { Execute } from "../../src/control/room.js";
@@ -5914,6 +5915,83 @@ async function wadingStoreTrial(
   }
 }
 
+async function fieldExitTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const home = { x: -34, y: 210, z: -15 };
+  const plots = [10, 9, 8, 7].map((x) => ({ x, y: 209, z: -15 }));
+  const dimension = client.survey.context().dimension;
+  const experience = initial(dimension, Date.now());
+  experience.side = {
+    since: Date.now(),
+    until: Date.now() + 180000,
+    steps: 9,
+    reason: "探索休止",
+  };
+  const state = roomSchema.parse({
+    experience,
+    garden: { dimension, anchor: plots[0], plots },
+    landmarks: { home },
+  });
+  try {
+    for (const cmd of [
+      "fill -10 209 -15 10 209 -15 stone",
+      "fill 7 209 -15 10 209 -15 farmland[moisture=7]",
+      "fill 7 210 -15 10 210 -15 wheat[age=1]",
+      "tp " + bot + " 10.5 210 -14.5 90 0",
+    ])
+      await r.command(cmd);
+    await delay(750);
+    const start = await readServerPosition(r, bot);
+    if (Math.abs(start.y - 209.9375) > 0.01)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const next = () =>
+      fieldExit(
+        state,
+        client.survey,
+        client.survey.context(),
+        home,
+        () => false,
+      );
+    state.replant = { position: { x: 9, y: 210, z: -15 }, dimension };
+    if (next()) throw new SmokeError("MOVE_NOT_CONFIRMED");
+    delete state.replant;
+    const leg = next();
+    checkpoint(leg ? "field-exit-leg" : "field-exit-stalled");
+    if (
+      !leg ||
+      (await body.execute({ kind: "move_to", position: leg, range: 1 }))
+        .status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const end = await readServerPosition(r, bot);
+    if (end.x - home.x > 40 || end.y !== 210)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command(
+      "execute store success score #rows fixture run execute " +
+        plots
+          .map(
+            (p) =>
+              "if block " +
+              String(p.x) +
+              " 209 -15 farmland if block " +
+              String(p.x) +
+              " 210 -15 wheat",
+          )
+          .join(" "),
+    );
+    if ((await readScore(r, "#rows", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("field-exit-intact-" + String(Math.round(end.x - home.x)));
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -10 209 -15 10 210 -15 air");
+  }
+}
+
 async function sowLedgeTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -10081,6 +10159,7 @@ export async function verifyOrdeal(
       "lit-approach": () => litApproachTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
+      "field-exit": () => fieldExitTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
       "bed-exit": () => bedExitTrial(client, body, r, bot),
       "tree-posts": () => treePostsTrial(body, r, bot, checkpoint),
