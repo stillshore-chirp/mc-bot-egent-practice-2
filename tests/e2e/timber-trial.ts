@@ -193,7 +193,7 @@ async function harvest(
         undefined,
         [],
         undefined,
-        (p) => !held || p.x !== held.x || p.y !== held.y || p.z !== held.z,
+        (p) => p.x !== held?.x || p.y !== held.y || p.z !== held.z,
       );
     if (scene === "retry") {
       const original = plan();
