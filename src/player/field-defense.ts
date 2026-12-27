@@ -1,3 +1,4 @@
+import { routineFood } from "../minecraft/food.js";
 import type {
   FieldActionChecks,
   PlayerBody,
@@ -304,6 +305,19 @@ export function escapeRoute(
         m.position.dimension === view.dimension &&
         hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
     );
+  // An exposed exit can increase distance for several legs without
+  // creating time to eat. Trade that extra distance only against observed
+  // shooters, never against another pursuer or an unknown source of damage.
+  const seekMealCover =
+    (view.self.health ?? 20) < 20 &&
+    (view.self.food ?? 20) < 20 &&
+    view.perception.nearbyHostiles?.source ===
+      "client_received_unoccluded_nearby_hostiles" &&
+    shooters.some(canShoot) &&
+    hazards.every((h) =>
+      shooters.some((m) => m.position.x === h.x && m.position.z === h.z),
+    ) &&
+    view.self.inventory.some((i) => i.count > 0 && routineFood(i.name));
   const minimumGap = Math.min(8, start - 0.25);
   // In a concave bank even the first sideways step can cost one block.
   // Only consider that trade after a hit with a visible ranged threat.
@@ -485,24 +499,23 @@ export function escapeRoute(
           offBed = exit(x, y, z);
           offScore = score;
         }
-        if (gap <= start + 0.4) {
-          // A bank can block every retreat that strictly increases distance.
-          // Accept a lateral move only if the entire route preserves the
-          // safety margin and two solid blocks screen every visible shooter.
-          if (
-            shooters.length &&
-            start >= 5 &&
-            closest >= minimumGap &&
-            gap >= start - 0.25 &&
-            risk <= 0.6 &&
-            Math.hypot(p.x - x - 0.5, p.z - z - 0.5) >= 1.5 &&
-            score > shelterScore &&
-            shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5))
-          ) {
-            shelter = exit(x, y, z);
-            shelterScore = score;
-          }
-        } else if (score > best) {
+        // Keep a covered exit even if a longer, exposed route is open.
+        // Without a meal to protect, retain the ordinary lateral fallback.
+        if (
+          (seekMealCover || gap <= start + 0.4) &&
+          shooters.length &&
+          start >= 5 &&
+          closest >= minimumGap &&
+          gap >= start - 0.25 &&
+          risk <= 0.6 &&
+          Math.hypot(ux, uz) >= 1.5 &&
+          score > shelterScore &&
+          shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5))
+        ) {
+          shelter = exit(x, y, z);
+          shelterScore = score;
+        }
+        if (gap > start + 0.4 && score > best) {
           best = score;
           result = exit(x, y, z);
         }
@@ -552,6 +565,10 @@ export function escapeRoute(
   }
   // The body replans with its own movement costs, including diagonal
   // moves. Carry the same constraint to every replan of the chosen exit.
+  if (seekMealCover && shelter) {
+    preserveClearance?.(minimumGap);
+    return shelter;
+  }
   returnExit ??= flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;

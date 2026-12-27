@@ -401,6 +401,10 @@ bash scripts/render-observation.sh --follow test-results/observation-XXXXXX/sess
 
 観戦用カメラを壁の反対側に移した開発試験。8.6秒、10.3秒、12.3秒、14.6秒。体力16、13.5、13.5、15.5、所持数は最後に2から1へ変化。射手は画面外。先に巡回を設定した版で、[系列27〜30](../evaluation/README.md)の録画なしの計測とは別。
 
+#### 直線の退路と遮蔽が競合する食事
+
+`COMPANION_SMOKE_SCENARIO=fork-meal npm run test:e2e` は横の壁を残し、射手の正面から後方へ7ブロック離れられる直線の床を加える。射手との距離だけを優先すると、離れても射線が切れない。食事中の遮蔽、体力回復、巡回完了は上の試験と同じ基準で判定する。複数の射手からの遮蔽と見えない障害は単体試験で区別する。
+
 #### 行き止まりでの食事
 
 `COMPANION_SMOKE_SCENARIO=pinned-meal npm run test:e2e` は、同じ射撃と空腹の条件で横と後ろの通路を塞ぎ、丸石を2個渡す。射手は別の足場にいる。射撃で体力が低下するまでは自律行動を開始しない。食事中はサーバーの壁の上下2段とBotの立ち位置を照合し、巡回完了後に手元の丸石の残数を確認する。食後に試験側が背後を開いて短い巡回を指示する。壁の撤去や坑道からの自力脱出はこの試験の判定に含めない。
@@ -409,6 +413,8 @@ bash scripts/render-observation.sh --follow test-results/observation-XXXXXX/sess
 flowchart LR
     A[射撃で体力低下] --> B{退路}
     B -->|safe-meal| C[既存の壁の陰へ移動]
+    B -->|fork-meal| G[直線の退路と横の遮蔽を比較]
+    G --> C
     B -->|pinned-meal| D[丸石を積んで射線を遮る]
     C --> E[遮蔽内で食事]
     D --> E
