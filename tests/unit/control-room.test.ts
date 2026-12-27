@@ -5493,8 +5493,18 @@ it.each([true, false])(
       w.safeApproach = () => false;
       expect(fresh()?.op?.kind).toBe("move_to");
       w.safeApproach = () => true;
+      const blocked = fresh();
+      if (!blocked) throw Error();
+      trip.recordInspection(blocked.survey, false, w, undefined);
       const step = fresh();
+      expect(step).toBeDefined();
       if (!step) throw Error();
+      expect(
+        Math.hypot(
+          step.survey.x - blocked.survey.x,
+          step.survey.z - blocked.survey.z,
+        ),
+      ).toBeGreaterThanOrEqual(10);
       expect(step.survey).not.toEqual(start.survey);
       expect(fresh()).toEqual(step);
       trip.recordResult(step, arrived, recent);
@@ -5921,9 +5931,14 @@ it("filters by requested material, source and protection before limiting visible
   });
 });
 
-it.each(["arrived", "failed"])(
-  "starts a rested iron trip along the lit stair with the original leg budget (%s)",
-  (outcome) => {
+it.each([
+  ["arrived", false],
+  ["failed", false],
+  ["arrived", true],
+  ["failed", true],
+] as const)(
+  "starts a rested iron trip along the lit stair with the original leg budget (%s, missed inspection %s)",
+  (outcome, missed) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const { world } = setup();
@@ -5981,6 +5996,8 @@ it.each(["arrived", "failed"])(
           () => allowed,
           iron,
         );
+      if (missed)
+        trip.recordInspection({ ...origin, z: 12 }, false, w, undefined);
       expect(fresh()).toBeUndefined();
       vi.advanceTimersByTime(20000);
       const step = fresh();

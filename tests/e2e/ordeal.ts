@@ -4179,8 +4179,51 @@ async function restedDescent(
       );
     if (fresh()) throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("rested-wait");
-    await delay(20100);
+    const resume = Date.now() + 20100;
+    // A side approach closes after it has been selected. Its failure must
+    // not hold the independent, lit stair until the full rest expires.
+    await r.command("fill -42 98 -28 -42 98 -20 cobblestone");
+    await r.command("setblock -42 98 -28 andesite");
+    await delay(400);
+    const inspect = () =>
+      trip.inspect(
+        w,
+        w.context(),
+        home,
+        (p) => p.x > -40,
+        recent,
+        true,
+        false,
+        () => true,
+        undefined,
+      );
+    const side = inspect();
+    if (side?.op?.kind !== "move_to" || side.inspection.z !== -28)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("fill -44 99 -30 -40 102 -26 bedrock");
+    await delay(400);
+    if ((await body.execute(side.op)).status !== "failed")
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordInspection(side.inspection, false, w, undefined);
+    checkpoint("rested-side-missed");
+    // Return from a partial approach without restarting the rest timer.
+    // Reopen the side so it is the recorded miss that excludes it.
+    if (
+      back.op?.kind !== "move_to" ||
+      (await body.execute(back.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("fill -44 99 -30 -40 102 -26 air");
+    await delay(400);
+    const alternative = inspect();
+    if (
+      alternative?.inspection.z === -28 ||
+      recent.some((p) => key(p) === key(side.inspection))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await delay(Math.max(1, resume - Date.now()));
     const first = fresh();
+    if (!first) checkpoint("rested-stalled");
     if (!first?.restartFrom || first.survey.x <= -20 || first.survey.x >= 0)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("rested-approach");
@@ -4205,6 +4248,7 @@ async function restedDescent(
       throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -44 98 -30 -40 102 -20 air");
     await r.command("fill -44 98 -19 -1 98 -17 air");
   }
 }
