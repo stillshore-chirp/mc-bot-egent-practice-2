@@ -3008,7 +3008,7 @@ export class CompanionRuntime {
               knowledgeQuery: null,
             },
             generation,
-            undefined,
+            (_view, result, id) => this.#room?.noteAutomaticPickup(id, result),
             false,
             undefined,
             observation,
@@ -5182,6 +5182,7 @@ export class CompanionRuntime {
     onPlanConfirmed?: (
       observation: PlayerBodyObservation,
       result: PlayerOperationResult,
+      operationId: string,
     ) => void | Promise<void>,
     damageReflex = false,
     onPlanNotConfirmed?: () => void | Promise<void>,
@@ -5546,14 +5547,14 @@ export class CompanionRuntime {
         if (damageReflex && onPlanConfirmed) {
           // A plan-complete timer during a guarded contact would cancel
           // the next observation and restart work while danger persists.
-          await onPlanConfirmed(freshObservation, result);
+          await onPlanConfirmed(freshObservation, result, operationId);
           return;
         }
         if (!this.#maintenanceActionInFlight && !checks?.closeInspection)
           this.#setWakeTimer(this.#waitFromSnapshot(updated), {
             reason: "current companion plan completed with observed outcomes",
           });
-        await onPlanConfirmed?.(freshObservation, result);
+        await onPlanConfirmed?.(freshObservation, result, operationId);
         return;
       }
       beforeObservation = freshObservation;

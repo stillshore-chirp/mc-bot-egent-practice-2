@@ -1,6 +1,12 @@
 import { RiverTravel } from "./river.js";
 import { distance, reservedSite } from "./homestead.js";
-import { address, observe, record } from "./outcomes.js";
+import {
+  address,
+  observe,
+  record,
+  isIronDrop,
+  recordAutomaticPickup,
+} from "./outcomes.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   hasMeal,
@@ -62,6 +68,7 @@ import {
 import { key, type Point, isAir } from "../minecraft/survey.js";
 import type {
   DeathContext,
+  PlayerOperationResult,
   PlayerOperation,
   PlayerBodyObservation,
 } from "../minecraft/player-body.js";
@@ -187,6 +194,12 @@ export class ControlRoom {
   quickPickup(from: Point, p: Point) {
     return quickPickup(from, p);
   }
+  noteAutomaticPickup(id: string, result: PlayerOperationResult) {
+    const updated = recordAutomaticPickup(this.data.experience, id, result);
+    if (!updated) return;
+    this.data.experience = updated;
+    this.save();
+  }
   observedEmpty(p: Point, dimension: string) {
     return this.stores.observedEmpty(p, dimension);
   }
@@ -254,10 +267,7 @@ export class ControlRoom {
           op?.kind === "collect_item" &&
           view.perception.nearbyDroppedItems?.entities.some(
             (d) =>
-              d.id === op.entityId &&
-              /^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(
-                d.droppedItem?.name ?? "",
-              ),
+              d.id === op.entityId && isIronDrop(d.droppedItem?.name ?? ""),
           );
         this.choices.set(action, {
           id,

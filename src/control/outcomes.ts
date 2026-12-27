@@ -1,5 +1,8 @@
 import { z } from "zod";
-import type { PlayerBodyObservation } from "../minecraft/player-body.js";
+import type {
+  PlayerBodyObservation,
+  PlayerOperationResult,
+} from "../minecraft/player-body.js";
 import type { Context } from "./planning.js";
 import type { Point } from "../minecraft/survey.js";
 
@@ -147,7 +150,14 @@ export function passageKey({
 }) {
   return address("branch", origin) + "/" + String(dx) + "/" + String(dz);
 }
-export function observe(c: Context, v?: PlayerBodyObservation) {
+export function isIronDrop(name: string) {
+  return /^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(name);
+}
+
+export function observe(
+  c: Pick<Context, "stock" | "health" | "food">,
+  v?: PlayerBodyObservation,
+) {
   const entries = Object.entries(c.stock);
   const worn = v
     ? Object.entries(v.self.equipment).filter(
@@ -161,11 +171,7 @@ export function observe(c: Context, v?: PlayerBodyObservation) {
   return {
     health: c.health,
     food: c.food,
-    raw: entries.reduce(
-      (n, [k, x]) =>
-        n + (/^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(k) ? x : 0),
-      0,
-    ),
+    raw: entries.reduce((n, [k, x]) => n + (isIronDrop(k) ? x : 0), 0),
     ingots: c.stock.iron_ingot ?? 0,
     diamond: c.stock.diamond ?? 0,
     armor: entries.reduce(
@@ -179,6 +185,76 @@ export function observe(c: Context, v?: PlayerBodyObservation) {
     tool: v?.self.equipment.hand?.durability ?? null,
   };
 }
+function pickupReading(view: PlayerBodyObservation) {
+  const { health, food, inventory } = view.self;
+  if (health === null || health <= 0 || food === null) return;
+  const stock: Record<string, number> = {};
+  for (const item of inventory) {
+    if (item.slot >= 9 && item.slot < 45)
+      stock[item.name] = (stock[item.name] ?? 0) + item.count;
+  }
+  return { stock, reading: observe({ health, food, stock }, view) };
+}
+
+// Automatic pickup has no provision choice. Only the body's own observation
+// pair can attribute a gain to this operation, not the next planning tick.
+export function recordAutomaticPickup(
+  previous: Experience | undefined,
+  id: string,
+  result: PlayerOperationResult,
+) {
+  const { operation, observedEffect, before, after } = result;
+  if (
+    operation.kind !== "collect_item" ||
+    result.status !== "successful" ||
+    result.sameLife !== true ||
+    result.recoveryRequired ||
+    result.itemCollectionOutcome !== "collected" ||
+    observedEffect?.type !== "item_collected" ||
+    observedEffect.entityId !== operation.entityId ||
+    !before ||
+    after?.dimension !== before.dimension ||
+    (previous && previous.dimension !== before.dimension) ||
+    (previous && recorded(previous, id))
+  )
+    return;
+  const target = before.perception.nearbyDroppedItems?.entities.find(
+    (d) => d.id === operation.entityId,
+  )?.droppedItem;
+  if (!target || !isIronDrop(target.name)) return;
+  const b = pickupReading(before),
+    a = pickupReading(after);
+  if (
+    !b ||
+    !a ||
+    a.reading.raw <= b.reading.raw ||
+    (a.stock[target.name] ?? 0) <= (b.stock[target.name] ?? 0)
+  )
+    return;
+  const start = Date.parse(result.startedAt),
+    end = Date.parse(result.completedAt);
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    end < start ||
+    (previous && end < Math.max(previous.last, previous.progress))
+  )
+    return;
+  const e = previous ?? initial(before.dimension, start);
+  record(
+    e,
+    id,
+    address("pickup", after.self.position),
+    "collect_item",
+    b.reading,
+    a.reading,
+    true,
+    start,
+    end,
+  );
+  return e;
+}
+
 export type Reading = ReturnType<typeof observe>;
 export function assess(
   before: Reading,
@@ -243,6 +319,9 @@ export function deferPassage(
     ...(e.dryPassages ?? []).filter((d) => d.key !== key && d.retry > now),
   ].slice(0, 8);
 }
+function recorded(e: Experience, id: string) {
+  return e.lastId === id || e.recentIds?.includes(id);
+}
 export function record(
   e: Experience,
   id: string,
@@ -255,7 +334,7 @@ export function record(
   now: number,
   settledIronMiss = false,
 ) {
-  if (e.lastId === id || e.recentIds?.includes(id)) return;
+  if (recorded(e, id)) return;
   e.recentIds = [id, ...(e.recentIds ?? (e.lastId ? [e.lastId] : []))].slice(
     0,
     128,
