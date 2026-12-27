@@ -5563,6 +5563,17 @@ export class CompanionRuntime {
 
   #onBodyEvent(event: PlayerBodyEvent): void {
     if (this.#disposed) return;
+    if (event.type === "passive_pickup") {
+      if (
+        this.#started &&
+        this.#room &&
+        !this.#isStopped() &&
+        !this.#awaitingLife &&
+        !this.#awaitingConnection
+      )
+        this.#room.notePassivePickup(event);
+      return;
+    }
     if (
       event.type === "bot_death" &&
       this.#spawnMove &&

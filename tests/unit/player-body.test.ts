@@ -1276,6 +1276,10 @@ describe("player body", () => {
     const body = new MineflayerPlayerBody(() => fake.bot);
     const stop = vi.spyOn(fake.bot.pathfinder, "setGoal");
     const brake = vi.spyOn(fake.bot, "clearControlStates");
+    const pickups: PlayerBodyEvent[] = [];
+    body.onEvent((event) => {
+      if (event.type === "passive_pickup") pickups.push(event);
+    });
     const stopped: boolean[] = [];
     vi.spyOn(fake.bot.pathfinder, "goto").mockImplementation(async () => {
       stop.mockClear();
@@ -1292,6 +1296,7 @@ describe("player body", () => {
     });
     const result = await body.execute({ kind: "collect_item", entityId: 2 });
     expect(stopped).toEqual([false, true]);
+    expect(pickups).toHaveLength(0);
     expect(result.status).toBe("successful");
     expect(result.itemCollectionOutcome).toBe("collected");
   });
@@ -2319,6 +2324,69 @@ describe("player body", () => {
     expect(result.lookSweep?.directions).toHaveLength(0);
     expect(result.lookSweep?.worldAbsenceEstablished).toBe(false);
   });
+
+  it.each([
+    "matched",
+    "missing",
+    "other",
+    "collector",
+    "death",
+    "reconnect",
+    "window",
+    "expired",
+  ] as const)(
+    "correlates server pickup with a passive inventory increase (%s)",
+    (variant) => {
+      const fake = makeFakeBot();
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const events: PlayerBodyEvent[] = [];
+      body.onEvent((event) => events.push(event));
+      body.attach(fake.bot);
+      const stream = fake.bot as unknown as EventEmitter;
+      addItemToInventory(fake, "raw_iron", 17);
+      const item = addItemEntity(fake.bot, 44, undefined, {
+        name: "raw_iron",
+        count: 2,
+      });
+      if (variant === "collector")
+        stream.emit("playerCollect", { id: 122 }, item);
+      else if (variant !== "missing") emitItemPickup(fake, item, false);
+      if (variant === "matched")
+        emitItemPickup(
+          fake,
+          addItemEntity(fake.bot, 45, undefined, {
+            name: "cobblestone",
+            count: 1,
+          }),
+          false,
+        );
+      if (variant === "death") {
+        stream.emit("death");
+        stream.emit("spawn");
+      }
+      if (variant === "reconnect") {
+        stream.emit("end");
+        stream.emit("spawn");
+      }
+      if (variant === "window") stream.emit("windowOpen", fake.inventory);
+      const now = Date.now();
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(variant === "expired" ? now + 2000 : now);
+      try {
+        addItemToInventory(fake, variant === "other" ? "bread" : "raw_iron", 2);
+        addItemToInventory(fake, "bread", 1);
+      } finally {
+        clock.mockRestore();
+      }
+      const pickups = events.filter((event) => event.type === "passive_pickup");
+      if (variant === "matched")
+        expect(pickups).toMatchObject([
+          { item: "raw_iron", before: 17, after: 19 },
+        ]);
+      else expect(pickups).toHaveLength(0);
+    },
+  );
 
   it("waits for Mineflayer plugin injection and retains lifecycle events across reconnects", async () => {
     let currentBot: Bot | undefined;

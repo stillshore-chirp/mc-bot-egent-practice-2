@@ -2126,6 +2126,7 @@ async function automaticIronTrial(
         checkpoint("auto-picked-9");
         if (
           saved?.lastId !== outcome.operationId ||
+          saved.incidental !== undefined ||
           saved.progress <= experience.progress ||
           saved.probes !== 0 ||
           saved.sites[0]?.gained !== 2 ||
@@ -2148,7 +2149,46 @@ async function automaticIronTrial(
         )
           return false;
         checkpoint("auto-next-bread-3");
-        return true;
+        // Drop ore within server pickup range while no collection is pending.
+        await r.command(
+          "execute at " +
+            bot +
+            ' run summon item ~ ~ ~ {Item:{id:"minecraft:raw_iron",count:2},Motion:[0.0d,0.0d,0.0d]}',
+        );
+        await delay(600);
+        if (
+          (await count("raw_iron")) !== 11 ||
+          store.snapshot().lastOutcome?.operationId !== outcome.operationId
+        )
+          return false;
+        checkpoint("passive-iron-11");
+        const next = roomSchema.parse(store.readRoom()).experience;
+        if (
+          !next ||
+          next.incidental?.before !== 9 ||
+          next.incidental.after !== 11 ||
+          next.progress <= saved.progress ||
+          next.lastId !== saved.lastId ||
+          next.sites[0]?.gained !== 2
+        )
+          return false;
+        checkpoint("passive-progress");
+        await r.command(
+          'summon item 19.5 208 -15.5 {Item:{id:"minecraft:bread",count:2},Motion:[0.0d,0.0d,0.0d]}',
+        );
+        for (let j = 0; j < 50; j++) {
+          await delay(250);
+          if ((await count("bread")) !== 5) continue;
+          const last = roomSchema.parse(store.readRoom()).experience;
+          if (
+            last?.progress !== next.progress ||
+            (await count("raw_iron")) !== 11
+          )
+            return false;
+          checkpoint("passive-next-bread-5");
+          return true;
+        }
+        return false;
       }
     }
     return false;

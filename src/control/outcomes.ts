@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type {
+  PassivePickup,
   PlayerBodyObservation,
   PlayerOperationResult,
 } from "../minecraft/player-body.js";
@@ -22,6 +23,14 @@ export const experience = z.object({
   dimension: z.string(),
   since: z.number(),
   progress: z.number(),
+  incidental: z
+    .object({
+      at: z.number(),
+      item: z.string().max(64),
+      before: z.int(),
+      after: z.int(),
+    })
+    .optional(),
   last: z.number(),
   sites: z.array(site).max(128),
   inspections: z
@@ -319,6 +328,41 @@ export function deferPassage(
     ...(e.dryPassages ?? []).filter((d) => d.key !== key && d.retry > now),
   ].slice(0, 8);
 }
+function creditIron(e: Experience, now: number, acquired: boolean) {
+  e.progress = now;
+  e.alarm = "";
+  e.misses = 0;
+  // Processing carried ore advances equipment, not the yield of a mine.
+  if (acquired) {
+    e.emptyTrips = 0;
+    delete e.dryPassages;
+  }
+  delete e.surfacePending;
+  e.loop = [];
+  e.probes = 0;
+  e.until = 0;
+}
+
+// No collection command was issued. Preserve the last operation, its
+// retry delay and its yield, even when a later stock increase is certain.
+export function recordPassiveIron(e: Experience, pickup: PassivePickup) {
+  const { item, dimension, before, after } = pickup;
+  const at = Date.parse(pickup.at);
+  if (
+    !isIronDrop(item) ||
+    e.dimension !== dimension ||
+    after <= before ||
+    !Number.isFinite(at) ||
+    at < e.progress ||
+    (e.incidental && at <= e.incidental.at)
+  )
+    return false;
+  e.incidental = { at, item, before, after };
+  creditIron(e, at, true);
+  e.method = "製錬準備";
+  return true;
+}
+
 function recorded(e: Experience, id: string) {
   return e.lastId === id || e.recentIds?.includes(id);
 }
@@ -395,18 +439,7 @@ export function record(
   const productive = result.startsWith("鉄");
   const moved = op === "move_to";
   if (productive) {
-    e.progress = now;
-    e.alarm = "";
-    e.misses = 0;
-    // Processing carried ore advances equipment, not the yield of a mine.
-    if (result === "鉄を取得" || balance) {
-      e.emptyTrips = 0;
-      delete e.dryPassages;
-    }
-    delete e.surfacePending;
-    e.loop = [];
-    e.probes = 0;
-    e.until = 0;
+    creditIron(e, now, result === "鉄を取得" || balance);
     e.method =
       result === "鉄を取得" || balance
         ? "製錬準備"

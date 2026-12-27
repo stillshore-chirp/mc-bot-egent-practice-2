@@ -6,6 +6,7 @@ import {
   record,
   isIronDrop,
   recordAutomaticPickup,
+  recordPassiveIron,
 } from "./outcomes.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -69,6 +70,7 @@ import { key, type Point, isAir } from "../minecraft/survey.js";
 import type {
   DeathContext,
   PlayerOperationResult,
+  PassivePickup,
   PlayerOperation,
   PlayerBodyObservation,
 } from "../minecraft/player-body.js";
@@ -193,6 +195,10 @@ export class ControlRoom {
   }
   quickPickup(from: Point, p: Point) {
     return quickPickup(from, p);
+  }
+  notePassivePickup(pickup: PassivePickup) {
+    const e = this.data.experience;
+    if (e && recordPassiveIron(e, pickup)) this.save();
   }
   noteAutomaticPickup(id: string, result: PlayerOperationResult) {
     const updated = recordAutomaticPickup(this.data.experience, id, result);
