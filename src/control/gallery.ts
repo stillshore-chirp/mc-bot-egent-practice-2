@@ -108,13 +108,17 @@ export function overlap(e: Experience, here: Point, branch: Branch) {
   const end = start + 2 * (branch.dx || branch.dz);
   let cost = 0;
   for (const run of e.galleries ?? []) {
-    if (run.y !== here.y || run.alongX !== alongX) continue;
+    if (run.alongX !== alongX) continue;
+    // A three-high heading shares two wall rows across a one-block rise,
+    // one across a two-block rise. Keep the level score on its old scale.
+    const rows = 3 - Math.abs(run.y - here.y);
+    if (rows <= 0) continue;
     const gap = Math.abs(run.line - line);
-    if (gap !== 1 && gap !== 2) continue;
+    if (gap >= 3 || (gap === 0 && rows === 3)) continue;
     const shared =
       Math.min(run.high, Math.max(start, end)) -
       Math.max(run.low, Math.min(start, end));
-    if (shared > 0) cost += (3 - gap) * shared;
+    if (shared > 0) cost += ((3 - gap) * shared * rows) / 3;
   }
   return cost;
 }
@@ -204,7 +208,7 @@ export function crosscut(
         open ??= step;
     }
     if (step?.kind === "dig") {
-      const value = overlap(e, origin, next);
+      const value = step.rock.endsWith("_ore") ? 0 : overlap(e, origin, next);
       if (!value) return step;
       if (value < score) {
         score = value;
