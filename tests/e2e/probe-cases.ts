@@ -45,6 +45,7 @@ export const cases = [
   "lava",
   "armored-return",
   "repair-order",
+  "timber-break",
   "stock-floor",
   "wading-store",
   "sow-ledge",

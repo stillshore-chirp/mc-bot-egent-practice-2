@@ -9316,6 +9316,7 @@ async function localTimberTrial(
   r: LocalRcon,
   bot: string,
   pending: boolean,
+  early = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const home = { x: -26, y: 208, z: -20 };
@@ -9335,6 +9336,9 @@ async function localTimberTrial(
       "time set 3000",
       "clear " + bot,
       "fill -29 207 -24 -2 207 -16 grass_block",
+      ...(early
+        ? [-26, -18, -10, -3].map((x) => `setblock ${x} 207 -18 sea_lantern`)
+        : []),
       ...(pending
         ? [
             "setblock -26 206 -23 stone",
@@ -9349,16 +9353,24 @@ async function localTimberTrial(
     ])
       await r.command(cmd);
     await delay(700);
+    // The same pad is reused. Loose fixtures must not become supply jobs.
+    await r.command(
+      "execute store success score #loose fixture if entity @e[type=item,x=-29,y=207,z=-24,dx=27,dy=3,dz=8]",
+    );
+    if ((await readScore(r, "#loose", "fixture")) !== 0)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("local-timber-clear");
     const now = Date.now();
     const c = client.survey.context();
     const experience = initial(c.dimension, now);
     experience.alarm = "鉄の工程が15分停滞";
-    experience.side = {
-      since: now - 200000,
-      until: now - 10000,
-      reason: "照明",
-      steps: 10,
-    };
+    if (!early)
+      experience.side = {
+        since: now - 200000,
+        until: now - 10000,
+        reason: "照明",
+        steps: 10,
+      };
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
@@ -9477,6 +9489,7 @@ export async function verifyOrdeal(
     }),
     rock: async () => ({ rockSurvey: await rockTrial(client, body, r, bot) }),
     timber: async () => {
+      await localTimberTrial(client, body, r, bot, false, true);
       await localTimberTrial(client, body, r, bot, false);
       await localTimberTrial(client, body, r, bot, true);
       const dryTimber = await timberTrial(client.survey, body, r, bot);
@@ -9610,6 +9623,7 @@ export async function verifyOrdeal(
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
+      "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),

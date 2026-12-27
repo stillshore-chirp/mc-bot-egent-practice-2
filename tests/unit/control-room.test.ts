@@ -6417,6 +6417,12 @@ it("replans a blocked timber return and processes one log after navigation fails
 });
 
 it.each([
+  "early",
+  "shelter",
+  "interrupted",
+  "deadline",
+  "late crossing",
+  "far",
   "available",
   "gone",
   "expired",
@@ -6426,12 +6432,21 @@ it.each([
 ] as const)(
   "rechecks a nearby timber approach past the workshop boundary during the exploration pause (%s)",
   async (condition) => {
-    const { store, world, agent, blocks, state } = setup();
+    const { store, world, agent, blocks, state, operator } = setup();
     const s = state();
     s.landmarks = { home: origin };
     s.experience = initialExperience("overworld", Date.now());
     s.experience.alarm = "鉄の工程が15分停滞";
-    s.experience.side = { since: 1, until: 2, reason: "照明", steps: 10 };
+    const timed = [
+      "early",
+      "shelter",
+      "interrupted",
+      "deadline",
+      "late crossing",
+      "far",
+    ].includes(condition);
+    if (!timed)
+      s.experience.side = { since: 1, until: 2, reason: "照明", steps: 10 };
     prepare(s, { ...world.context(), stock: {} }, Date.now());
     if (!s.expedition) throw Error();
     Object.assign(s.expedition, { made: 68, used: 9, frequent: true });
@@ -6458,7 +6473,7 @@ it.each([
       raw_iron: 22,
       wheat_seeds: condition === "sowing locked" ? 1 : 0,
     };
-    const trunk = { ...origin, x: 20 };
+    const trunk = { ...origin, x: condition === "far" ? 90 : 20 };
     blocks.set(key(trunk), "birch_log");
     blocks.set(key({ ...trunk, y: 69 }), "dirt");
     blocks.set(key({ ...trunk, y: 71 }), "birch_leaves");
@@ -6478,9 +6493,68 @@ it.each([
       true,
     );
     const next = () => room.provision(view, () => false);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    if (condition === "deadline") clock.mockReturnValue(trip.resumeAt - 11000);
+    if (condition === "late crossing")
+      clock.mockReturnValue(trip.resumeAt - 90000);
+    if (condition === "shelter") {
+      const inside = room.provision(
+        view,
+        () => false,
+        "selection",
+        (p) => p.x < 5,
+      );
+      expect(inside?.timber).toBeUndefined();
+      clock.mockReturnValue(trip.resumeAt - 120000);
+    }
     const start = next();
+    if (condition === "deadline" || condition === "far") {
+      expect(start?.timber).toBeUndefined();
+      clock.mockReturnValue(trip.resumeAt + 1);
+      expect(next()?.timber).toEqual(trunk);
+      return;
+    }
     expect(start?.phase).toContain("原木を採取");
     if (!start || start.op?.kind !== "move_to") throw Error();
+    if (condition === "interrupted") {
+      const send = (command: unknown) =>
+        room.command(
+          { command, request: randomUUID(), dimension: "overworld" },
+          operator,
+        );
+      for (const priority of [50, 80]) {
+        await send({
+          op: "add",
+          plan: {
+            title: "move",
+            goal: "",
+            priority,
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "move", target },
+          },
+          urgent: false,
+        });
+      }
+      expect(room.ready()?.priority).toBe(80);
+      const execute = vi.fn();
+      await room.supply(start, execute, () => true);
+      expect(execute).not.toHaveBeenCalled();
+      await send({ op: "stop" });
+      const restored = new ControlRoom(store, w, agent);
+      expect(store.snapshot().stopped).toBe(true);
+      expect(restored.provision(view, () => false)).toBeUndefined();
+      expect(state().expedition?.made).toBe(68);
+      expect(
+        state()
+          .jobs.map((j) => j.priority)
+          .sort(),
+      ).toEqual([50, 80]);
+      return;
+    }
     await room.supply(
       start,
       async () => {
@@ -6491,12 +6565,11 @@ it.each([
     );
     if (condition === "gone") blocks.delete(key(trunk));
     if (condition === "expired") {
-      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121000);
-      onTestFinished(() => {
-        clock.mockRestore();
-      });
+      clock.mockReturnValue(Date.now() + 121000);
     }
     if (condition === "seeds recovered") stock.wheat_seeds = 1;
+    if (condition === "late crossing")
+      clock.mockReturnValue(trip.resumeAt - 11000);
     const after = next();
     if (condition === "seeds recovered") {
       expect(after?.phase).toContain("植え直す");
