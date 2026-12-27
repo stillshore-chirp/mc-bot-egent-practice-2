@@ -65,6 +65,7 @@ export const cases = [
   "tree-posts",
   "twin-doors",
   "patrol-visit",
+  "counter-repeat",
   "chase",
   "creeper",
   "husk",
