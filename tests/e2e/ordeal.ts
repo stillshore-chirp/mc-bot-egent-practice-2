@@ -4891,6 +4891,138 @@ async function bankTrial(
   }
 }
 
+// One return leg, changing only the workshop floor and equipment.
+// The isolated staircase is the only path from the gallery to the surface.
+async function relayExitTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const work = { x: 0, y: 200, z: 12 },
+    entry = { ...work, x: -1 },
+    tip = { ...work, x: 12 },
+    home = { x: 26, y: 210, z: 12 };
+  const store = CompanionStore.open(":memory:");
+  try {
+    for (const cmd of [
+      "clear " + bot,
+      "fill -2 199 11 13 199 13 stone",
+      "setblock 0 200 11 chest",
+      "setblock 0 200 13 crafting_table",
+      "setblock -1 200 12 torch",
+      "setblock 1 200 11 furnace",
+      ...Array.from(
+        { length: 10 },
+        (_, i) => `setblock ${14 + i} ${200 + i} 12 stone`,
+      ),
+      "fill 24 209 11 26 209 13 stone",
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["iron_sword", "bread 8", "torch 16", "raw_iron 4", "coal"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+      "tp " + bot + " 12.5 200 12.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(750);
+    const w = client.survey;
+    const c = w.context();
+    const experience = initial(c.dimension, Date.now());
+    experience.depart = Date.now();
+    experience.descended = true;
+    experience.alarm = "無収穫の調査が継続";
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience,
+        prospect: [tip],
+        relay: {
+          dimension: c.dimension,
+          work,
+          entry,
+          chest: { ...work, z: 11 },
+          crafting_table: { ...work, z: 13 },
+          furnace: { ...work, x: 1, z: 11 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          stay: { depart: experience.depart, probes: experience.probes },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    // eslint-disable-next-line @typescript-eslint/dot-notation
+    const trip = room["provisioner"]["prospect"];
+    trip.resumeWorkshop({ ...c, position: work }, home, entry);
+    trip.recordResult(
+      { survey: tip, phase: "return", returning: true, via: true },
+      true,
+    );
+    const plan = async () => room.provision(await body.observe(), () => false);
+    const intact = await plan();
+    checkpoint("relay-intact-" + (intact?.op?.kind ?? "idle"));
+    if (
+      intact?.op?.kind !== "move_to" ||
+      key(cell(intact.op.position)) !== key(work)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("setblock 0 199 12 magma_block");
+    await delay(400);
+    if (w.block({ ...work, y: 199 }) !== "magma_block")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // The floor changed after selection. Do not dispatch the old walk.
+    await room.supply(
+      intact,
+      async () => {
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      },
+      () => true,
+    );
+    checkpoint("relay-stale-cancelled");
+    const unsafe = await plan();
+    checkpoint("relay-hot-" + (unsafe?.op?.kind ?? "idle"));
+    if (unsafe?.op?.kind !== "move_to" || unsafe.op.position.y <= tip.y)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("setblock 0 199 12 stone");
+    await r.command("setblock 0 200 11 air");
+    await delay(400);
+    if (w.block({ ...work, z: 11 }) !== "air")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 5; i++) {
+      const next = await plan();
+      checkpoint("relay-return-" + (next?.op?.kind ?? "idle"));
+      if (next?.op?.kind !== "move_to" || next.op.position.y <= tip.y)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await room.supply(
+        next,
+        async (action) => {
+          if ((await body.execute(action)).status !== "successful")
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(650);
+      const p = await readServerPosition(r, bot);
+      if (
+        p.y >= home.y &&
+        Math.abs(p.x - home.x) < 3 &&
+        Math.abs(p.z - home.z) < 2 &&
+        w.context().health >= c.health &&
+        w.context().stock.raw_iron === 4
+      ) {
+        checkpoint("relay-surface");
+        return;
+      }
+    }
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -2 199 11 26 210 13 air");
+  }
+}
+
 async function galleryTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -4910,6 +5042,7 @@ async function galleryTrial(
     trip.plan(w, w.context(), home, () => false, recent, checks, true);
   try {
     await bankTrial(client, body, r, bot);
+    await relayExitTrial(client, body, r, bot);
     checkpoint("gallery-build");
     await r.command("time set 2200");
     await r.command("tp " + bot + " 0.5 99 -17.5 -90 0");
@@ -9808,6 +9941,7 @@ export async function verifyOrdeal(
       shallow: () => diamondSupplyTrial(client, body, r, bot, "shallow"),
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
+      "relay-exit": () => relayExitTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
       cover: () => coverTrial(client, body, r, bot),
       stairs: () => longStairTrial(client, body, r, bot),

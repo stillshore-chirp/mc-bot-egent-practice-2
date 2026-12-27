@@ -11,6 +11,7 @@ import {
   surfaceBase,
   canResupplyPick,
   relayDestination,
+  residence,
   relayLanding,
   visitNeeded,
   unloadStone,
@@ -204,9 +205,13 @@ it("checks the real side passage and visit identity before diverting from a land
   expect(candidate(s, c)).toBeUndefined();
   blocks.set(key(site.work), "water");
   expect(safe()).toBe(false);
+  expect(visit()).toBeUndefined();
   blocks.delete(key(site.work));
   blocks.delete(key(site.chest));
   expect(safe()).toBe(false);
+  expect(visit()).toBeUndefined();
+  blocks.set(key(site.chest), "chest");
+  expect(visit()).toBe(site);
   site.cache = {
     at: Date.now(),
     stock: { bread: 4, torch: 16, stick: 4, cobblestone: 6 },
@@ -250,8 +255,10 @@ it("prioritises missing supplies over deliveries and replaces worn picks with bo
 });
 
 it("splits only a verified downward path and retains a risky relay approach", () => {
-  const { s, c, w, site } = tunnel();
+  const { s, c, w, site, blocks } = tunnel();
   s.relay = site;
+  blocks.set(key(site.chest), "chest");
+  blocks.set(key(site.crafting_table), "crafting_table");
   site.placed.push("chest", "crafting_table");
   const free = { bread: 12, torch: 32 };
   c.position = { x: 0, y: 64, z: 0 };
@@ -282,6 +289,28 @@ it("splits only a verified downward path and retains a risky relay approach", ()
   w.safeApproach = (q) => q.x !== 16;
   expect(run(p(16))?.survey).toEqual(p(16));
 });
+it("keeps an unloaded workshop and reconsiders its floor after a hazard clears", () => {
+  const { s, c, w, site, blocks } = tunnel();
+  s.relay = site;
+  for (const k of ["chest", "crafting_table"] as const) {
+    blocks.set(key(site[k]), k);
+    site.placed.push(k);
+  }
+  expect(residence(s, { ...w, block: () => null }, c)).toBe(site);
+  site.entry = { ...site.entry, x: site.entry.x - 1 };
+  for (const [p, name] of [
+    [site.entry, "water"],
+    [{ ...site.entry, x: site.entry.x + 1 }, "lava"],
+    [{ ...site.work, y: site.work.y + 1 }, "lava"],
+    [{ ...site.work, y: site.work.y - 1 }, "magma_block"],
+  ] as const) {
+    blocks.set(key(p), name);
+    expect(residence(s, w, c)).toBeUndefined();
+    blocks.delete(key(p));
+    expect(residence(s, w, c)).toBe(site);
+  }
+});
+
 it("uses an intact relay between headings without marking a surface return", () => {
   const { s, c, w, site, blocks } = tunnel();
   const e = s.experience;
@@ -440,7 +469,9 @@ it("plans a replacement with no pick and verifies the actual sticks before craft
 });
 
 it("uses actual relay capacity for excess stone before replacing a pick", () => {
-  const { s, c, w, site } = tunnel();
+  const { s, c, w, site, blocks } = tunnel();
+  blocks.set(key(site.chest), "chest");
+  blocks.set(key(site.crafting_table), "crafting_table");
   site.placed.push("chest", "crafting_table");
   s.relay = site;
   const stock = { bread: 4, torch: 16, coal: 4, cobblestone: 6 };

@@ -7674,12 +7674,15 @@ it.each([
 );
 
 it.each([
-  [0, true],
-  [4, true],
-  [4, false],
+  [0, "intact"],
+  [4, "intact"],
+  [4, "removed"],
+  [4, "water"],
+  [4, "lava"],
+  [4, "magma_block"],
 ] as const)(
-  "returns to the workshop after an exhausted heading with %i raw iron (intact %s)",
-  (n, intact) => {
+  "returns to the workshop after an exhausted heading with %i raw iron (%s)",
+  (n, condition) => {
     const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
     stock.raw_iron = n;
     const position = { ...origin, x: 12 };
@@ -7690,7 +7693,13 @@ it.each([
     e.alarm = "無収穫の調査が継続";
     state.relay.stay = { depart: 1, probes: e.probes };
     store.writeRoom(state);
-    if (!intact) blocks.delete(key(state.relay.chest));
+    const intact = condition === "intact";
+    if (condition === "removed") blocks.delete(key(state.relay.chest));
+    else if (!intact) {
+      const floor = condition === "magma_block";
+      for (const p of [state.relay.work, state.relay.entry])
+        blocks.set(key({ ...p, y: p.y - Number(floor) }), condition);
+    }
     blocks.delete(key(target));
     const room = new ControlRoom(
       store,
