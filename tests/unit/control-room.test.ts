@@ -6416,7 +6416,14 @@ it("replans a blocked timber return and processes one log after navigation fails
   expect(next()?.op).toEqual(craft);
 });
 
-it.each(["available", "gone", "expired"] as const)(
+it.each([
+  "available",
+  "gone",
+  "expired",
+  "no seeds",
+  "sowing locked",
+  "seeds recovered",
+] as const)(
   "rechecks a nearby timber approach past the workshop boundary during the exploration pause (%s)",
   async (condition) => {
     const { store, world, agent, blocks, state } = setup();
@@ -6428,6 +6435,16 @@ it.each(["available", "gone", "expired"] as const)(
     prepare(s, { ...world.context(), stock: {} }, Date.now());
     if (!s.expedition) throw Error();
     Object.assign(s.expedition, { made: 68, used: 9, frequent: true });
+    const plot = { ...origin, z: 2 };
+    if (
+      condition === "no seeds" ||
+      condition === "sowing locked" ||
+      condition === "seeds recovered"
+    ) {
+      s.replant = { dimension: "overworld", position: plot };
+      blocks.set(key({ ...plot, y: 69 }), "farmland");
+    }
+    if (condition === "sowing locked") s.locks.push("place");
     store.writeRoom(s);
     const stock = {
       bread: 10,
@@ -6439,6 +6456,7 @@ it.each(["available", "gone", "expired"] as const)(
       stone_hoe: 1,
       stick: 10,
       raw_iron: 22,
+      wheat_seeds: condition === "sowing locked" ? 1 : 0,
     };
     const trunk = { ...origin, x: 20 };
     blocks.set(key(trunk), "birch_log");
@@ -6478,11 +6496,23 @@ it.each(["available", "gone", "expired"] as const)(
         clock.mockRestore();
       });
     }
-    expect(next()?.op).toMatchObject(
-      condition === "available"
-        ? { kind: "dig", position: trunk }
-        : { kind: "move_to", position: { x: 0.5, z: 0.5 } },
-    );
+    if (condition === "seeds recovered") stock.wheat_seeds = 1;
+    const after = next();
+    if (condition === "seeds recovered") {
+      expect(after?.phase).toContain("植え直す");
+      expect(after?.op).toMatchObject({
+        kind: "move_to",
+        position: { z: 2.5 },
+      });
+    } else if (condition === "expired" || condition === "gone") {
+      expect(after?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: 0.5, z: 0.5 },
+      });
+    } else {
+      expect(after?.op).toMatchObject({ kind: "dig", position: trunk });
+    }
+    if (s.replant) expect(state().replant).toEqual(s.replant);
     expect(remaining(state())).toBe(60);
   },
 );

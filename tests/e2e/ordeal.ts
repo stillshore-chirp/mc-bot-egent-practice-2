@@ -9043,6 +9043,7 @@ async function localTimberTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  pending: boolean,
 ) {
   const store = CompanionStore.open(":memory:");
   const home = { x: -26, y: 208, z: -20 };
@@ -9062,6 +9063,13 @@ async function localTimberTrial(
       "time set 3000",
       "clear " + bot,
       "fill -29 207 -24 -2 207 -16 grass_block",
+      ...(pending
+        ? [
+            "setblock -26 206 -23 stone",
+            "setblock -26 207 -23 water",
+            "setblock -26 207 -22 farmland[moisture=7]",
+          ]
+        : []),
       "tp " + bot + " -25.5 208 -19.5 -90 0",
       "setblock -6 208 -20 birch_log",
       "setblock -6 209 -20 birch_leaves[persistent=true]",
@@ -9082,6 +9090,14 @@ async function localTimberTrial(
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
+        ...(pending
+          ? {
+              replant: {
+                dimension: c.dimension,
+                position: { ...home, z: -22 },
+              },
+            }
+          : {}),
         experience,
         expedition: {
           started: now - 200000,
@@ -9144,6 +9160,10 @@ async function localTimberTrial(
       "execute if block -6 208 -20 air run scoreboard players set #localTree fixture 1",
     );
     if (
+      (pending &&
+        (roomSchema.parse(store.readRoom()).replant?.position.z !== -22 ||
+          client.survey.context().stock.wheat_seeds ||
+          client.survey.block({ ...home, y: 207, z: -22 }) !== "farmland")) ||
       !crossed ||
       (await readScore(r, "#localTree", "fixture")) !== 1 ||
       (await readInventoryCount(r, bot, "birch_log", "#logs", "fixture")) !==
@@ -9155,6 +9175,10 @@ async function localTimberTrial(
     store.close();
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (pending) {
+      await r.command("setblock -26 207 -23 grass_block");
+      await r.command("setblock -26 206 -23 air");
+    }
     await r.command("fill -29 207 -24 -2 209 -16 air");
     await delay(500);
   }
@@ -9181,7 +9205,8 @@ export async function verifyOrdeal(
     }),
     rock: async () => ({ rockSurvey: await rockTrial(client, body, r, bot) }),
     timber: async () => {
-      await localTimberTrial(client, body, r, bot);
+      await localTimberTrial(client, body, r, bot, false);
+      await localTimberTrial(client, body, r, bot, true);
       const dryTimber = await timberTrial(client.survey, body, r, bot);
       checkpoint("stumpPickup");
       const stumpPickup = await edgeTrial(client.survey, body, r, bot);
