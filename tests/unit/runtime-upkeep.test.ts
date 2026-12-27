@@ -1,3 +1,5 @@
+import { initial, recordAutomaticPickup } from "../../src/control/outcomes.js";
+import { roomSchema } from "../../src/control/model.js";
 import { Recorder } from "../../src/dashboard/recorder.js";
 import { ControlRoom } from "../../src/control/room.js";
 import type { CompanionAgent } from "../../src/player/agent.js";
@@ -39,6 +41,166 @@ import {
   look,
 } from "./runtime-fixture.js";
 describe("CompanionRuntime", () => {
+  it("attributes fallback iron pickup to its own confirmed operation after a miss", async () => {
+    const { store } = freshStore();
+    const experience = initial("overworld", 1);
+    experience.sites = [
+      {
+        key: "pickup/2/64/0",
+        at: 1,
+        visits: 1,
+        dry: 1,
+        cost: 0,
+        food: 0,
+        wear: 0,
+        gained: 0,
+        retry: 60001,
+        result: "回収失敗",
+      },
+    ];
+    store.writeRoom(
+      roomSchema.parse({
+        experience: {
+          ...experience,
+          lastId: "miss",
+          probes: 22,
+          alarm: "停滞",
+        },
+      }),
+    );
+    const body = new FakeBody(store);
+    const drop = droppedItemEntity(91, 2, "raw_iron", 2);
+    body.observation = makeObservation({
+      inventory: [foodItem("raw_iron", 9, 7)],
+      entities: [drop],
+      nearbyDroppedItems: makeNearbyDroppedItems([drop]),
+    });
+    const room = new ControlRoom(
+      store,
+      {
+        block: () => "air",
+        recipe: () => undefined,
+        context: () => ({
+          dimension: "overworld",
+          position: { x: 0, y: 64, z: 0 },
+          stock: {},
+          day: 1,
+          tick: 1,
+          away: true,
+          health: 20,
+          food: 20,
+          rain: false,
+        }),
+      },
+      {
+        consult: vi.fn<CompanionAgent["consult"]>(),
+        status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+      },
+    );
+
+    vi.spyOn(room, "provision").mockReturnValue(undefined);
+    body.executeHandler = async (op) => {
+      const before = body.observation;
+      body.observation = makeObservation({
+        inventory: [foodItem("raw_iron", 9, 9)],
+      });
+      return {
+        ...body.result(op, "pickup", "successful", body.observation, before),
+        itemCollectionOutcome: "collected",
+        observedEffect: { type: "item_collected", entityId: 91 },
+      };
+    };
+    const runtime = new CompanionRuntime({
+      ownerUsername: "Builder",
+      store,
+      room,
+      body,
+      agent: new FakeAgent([emptyDecision()]),
+      say: async () => undefined,
+    });
+    runtimes.push(runtime);
+    await runtime.start();
+    await eventually(
+      () => store.snapshot().lastOutcome?.status === "successful",
+    );
+    const saved = roomSchema.parse(store.readRoom()).experience;
+    const id = store.snapshot().lastOutcome?.operationId;
+    expect(saved).toMatchObject({
+      lastId: id,
+      recentIds: [id, "miss"],
+      probes: 0,
+      alarm: "",
+      result: "鉄を取得",
+    });
+    expect(saved?.sites.map((s) => [s.result, s.gained])).toEqual([
+      ["鉄を取得", 2],
+      ["回収失敗", 0],
+    ]);
+    expect(saved?.progress).toBe(
+      Date.parse(body.results[0]?.completedAt ?? ""),
+    );
+  });
+
+  it("only credits the matching drop in a settled same-life observation pair once", () => {
+    const before = makeObservation({
+      nearbyDroppedItems: makeNearbyDroppedItems([
+        droppedItemEntity(91, 2, "iron_ore"),
+      ]),
+    });
+    const after = makeObservation({ inventory: [foodItem("iron_ore", 10)] });
+    const valid: PlayerOperationResult = {
+      operationId: "body-id",
+      operation: { kind: "collect_item", entityId: 91 },
+      status: "successful",
+      observedEffect: { type: "item_collected", entityId: 91 },
+      itemCollectionOutcome: "collected",
+      before,
+      after,
+      sameLife: true,
+      recoveryRequired: false,
+      startedAt: new Date(2).toISOString(),
+      completedAt: new Date(3).toISOString(),
+    };
+    const rejected: Partial<PlayerOperationResult>[] = [
+      { status: "failed" },
+      { before: null },
+      { after: null },
+      { after: before },
+      { sameLife: null },
+      { sameLife: false },
+      { recoveryRequired: true },
+      { after: { ...after, dimension: "nether" } },
+      { after: { ...after, self: { ...after.self, health: 0 } } },
+      { observedEffect: { type: "item_collected", entityId: 92 } },
+      {
+        before: makeObservation({
+          nearbyDroppedItems: makeNearbyDroppedItems([
+            droppedItemEntity(91, 2, "bread"),
+          ]),
+        }),
+      },
+      { after: makeObservation({ inventory: [foodItem("raw_iron", 10)] }) },
+      { after: makeObservation({ inventory: [foodItem("iron_ore", 45)] }) },
+    ];
+    const original = initial("overworld", 1);
+    for (const changes of rejected) {
+      expect(
+        recordAutomaticPickup(original, "invalid", { ...valid, ...changes }),
+      ).toBeUndefined();
+      expect(original).toEqual(initial("overworld", 1));
+    }
+    const saved = recordAutomaticPickup(undefined, "first", valid);
+    expect(saved?.progress).toBe(3);
+    const reloaded = roomSchema.parse({ experience: saved }).experience;
+    expect(recordAutomaticPickup(reloaded, "first", valid)).toBeUndefined();
+    expect(reloaded).toEqual(saved);
+    expect(
+      recordAutomaticPickup(reloaded, "second", valid)?.sites[0]?.gained,
+    ).toBe(2);
+    expect(recordAutomaticPickup(reloaded, "first", valid)).toBeUndefined();
+    expect(reloaded?.sites[0]?.gained).toBe(2);
+  });
+
   it("autonomously equips a better item after an inventory observation changes", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();

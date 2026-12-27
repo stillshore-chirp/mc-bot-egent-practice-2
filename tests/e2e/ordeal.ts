@@ -2066,6 +2066,98 @@ async function gearTrial(
   }
 }
 
+async function automaticIronTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const experience = initial(client.survey.context().dimension, Date.now());
+  experience.probes = 22;
+  experience.result = "回収失敗";
+  experience.lastId = "miss";
+  store.writeRoom(roomSchema.parse({ experience }));
+  const room = makeRoom(client, store);
+  // Isolate the fallback path during the provisioner's cooldown.
+  Object.defineProperty(room, "provisionDue", { get: () => false });
+  const runtime = create(body, owner, store, room);
+  const count = (name: string) =>
+    readInventoryCount(r, bot, name, "#ore", "fixture");
+  try {
+    for (const cmd of [
+      "fill 4 207 -20 21 207 -11 cobblestone",
+      "tp " + bot + " 10.5 208 -15.5 -90 0",
+      "clear " + bot,
+      "give " + bot + " raw_iron 7",
+      'summon item 13.5 208 -15.5 {Item:{id:"minecraft:raw_iron",count:2},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(1200);
+    const drop = (
+      await body.observe()
+    ).perception.nearbyDroppedItems?.entities.find(
+      (d) => d.droppedItem?.name === "raw_iron",
+    );
+    if (!drop || (await count("raw_iron")) !== 7)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("auto-start-7");
+    await runtime.start();
+    let picked = false;
+    for (let i = 0; i < 80; i++) {
+      await delay(250);
+      const outcome = store.snapshot().lastOutcome;
+      if (
+        outcome?.operation.kind !== "collect_item" ||
+        outcome.status !== "successful"
+      )
+        continue;
+      const saved = roomSchema.parse(store.readRoom()).experience;
+      if (!picked) {
+        if (
+          outcome.operation.entityId !== drop.id ||
+          outcome.purpose !==
+            "Collect one nearby visible dropped item autonomously." ||
+          (await count("raw_iron")) !== 9
+        )
+          return false;
+        checkpoint("auto-picked-9");
+        if (
+          saved?.lastId !== outcome.operationId ||
+          saved.progress <= experience.progress ||
+          saved.probes !== 0 ||
+          saved.sites[0]?.gained !== 2 ||
+          !saved.recentIds?.includes("miss")
+        )
+          return false;
+        checkpoint("auto-progress-2");
+        picked = true;
+        await r.command(
+          'summon item 16.5 208 -15.5 {Item:{id:"minecraft:bread",count:3},Motion:[0.0d,0.0d,0.0d]}',
+        );
+      } else if (
+        outcome.operation.entityId !== drop.id &&
+        (await count("bread")) === 3
+      ) {
+        if (
+          saved?.sites[0]?.gained !== 2 ||
+          saved.lastId === outcome.operationId ||
+          (await count("raw_iron")) !== 9
+        )
+          return false;
+        checkpoint("auto-next-bread-3");
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 async function mealReturnTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -10203,6 +10295,8 @@ export async function verifyOrdeal(
       "lit-approach": () => litApproachTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
+      "auto-iron": () =>
+        automaticIronTrial(client, body, r, bot, owner, create),
       "field-exit": () => fieldExitTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
       "bed-exit": () => bedExitTrial(client, body, r, bot),
