@@ -4,6 +4,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from collections import Counter
+from bisect import bisect_right
 from pathlib import Path
 
 
@@ -119,6 +120,10 @@ def audit_window(start, now, metrics, audit):
         problems.append("decision_evidence")
     if metrics["missing"] or metrics["duplicates"]:
         problems.append("operation_evidence")
+    if audit.get("recorded") and not audit.get("iron_steps", {}).get("resumed"):
+        problems.append("iron_evidence")
+    if metrics["total"].get("life_interruptions") or audit.get("results", {}).get("死亡・再照合"):
+        problems.append("life_interruption")
     if not metrics["timing_and_pickup_only"]:
         problems.append("timing_or_pickup")
     if any(metrics[k] is None or metrics[k] >= 60000 for k in ("leading_ms", "trailing_ms")):
@@ -126,23 +131,55 @@ def audit_window(start, now, metrics, audit):
     return dict(review_flags=problems, requires_world_review=True)
 
 
+def iron_step(result, before, after, successful):
+    """Evidence for one stage, never a claim of item provenance."""
+    def rises(key):
+        return (type(before.get(key)) is int and type(after.get(key)) is int
+                and 0 <= before[key] < after[key])
+
+    if result == "鉄を取得" and rises("raw") and successful & {"dig", "collect_item"}:
+        return "acquired"
+    if result == "鉄を製錬" and rises("ingots") and "window_transfer" in successful:
+        return "smelted"
+    if (result == "鉄防具を製作" and rises("armor") and "craft" in successful
+            and type(before.get("ingots")) is int and type(after.get("ingots")) is int
+            and 0 <= after["ingots"] < before["ingots"]):
+        return "crafted"
+    if result == "鉄防具を装着" and rises("worn") and "equip" in successful:
+        return "equipped"
+    if (type(before.get("worn")) is int and type(after.get("worn")) is int
+            and before["worn"] > 0 and after["worn"] > 0
+            and successful & {"dig", "place", "collect_item", "consume", "sleep", "craft"}):
+        return "resumed"
+
+
 def crosscheck(db, start, operations):
     """Match local identities, never nearest timestamps. Separate other Body work."""
     end = start + 14400000
     ops = {}
+    ambiguous = set()
     for o in operations:
         try:
             if start <= stamp(o["bodyEvidence"]["completedAt"]) < end:
+                if o["operationId"] in ops:
+                    ambiguous.add(o["operationId"])
                 ops[o["operationId"]] = o
         except (KeyError, TypeError, ValueError, AttributeError):
             # The independent measurement counts malformed operation rows.
             continue
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='life_decisions'").fetchone():
         return {"recorded": False}
+    interruptions = sorted(stamp(o["bodyEvidence"]["completedAt"]) for o in ops.values()
+                           if o["bodyEvidence"].get("sameLife") is False)
+    life = 0
     boots = set()
     decisions = Counter()
     results = Counter()
     linked = set()
+    iron_steps = Counter()
+    sequence = ("acquired", "smelted", "crafted", "equipped", "resumed")
+    stage = 0
+    prior_boot = None
     slices = [0] * 4
     last = None
     for boot, at, lost, payload, report in db.execute(
@@ -150,8 +187,12 @@ def crosscheck(db, start, operations):
         "WHERE at>=? AND at<? ORDER BY at,seq", (start, end)
     ):
         try:
+            if prior_boot != boot or lost:
+                stage = 0
+            prior_boot = boot
             d = json.loads(payload)
             if d["version"] != 1:
+                stage = 0
                 decisions["unsupported"] += 1
                 continue
             slices[(at-start)//3600000] += 1
@@ -163,22 +204,37 @@ def crosscheck(db, start, operations):
             last = at
             if not report:
                 if d["stage"] == "selection" and d.get("op"):
+                    stage = 0
                     decisions["unconfirmed"] += 1
                 continue
             actual = json.loads(report)
             if actual["ended"] >= end:
+                stage = 0
                 decisions["cross_boundary"] += 1
                 continue
             confirmed_move = False
+            successful = set()
+            linked_life = True
             for sub in actual["operations"]:
                 k = sub["id"]
                 if k in linked:
+                    linked_life = False
                     decisions["duplicates"] += 1
                 elif (k not in ops or ops[k]["operation"]["kind"] != sub["kind"]
                       or ops[k]["status"] != sub["status"]):
+                    linked_life = False
                     decisions["mismatch"] += 1
                 else:
                     linked.add(k)
+                    body = ops[k]["bodyEvidence"]
+                    try:
+                        within = at <= stamp(body["startedAt"]) <= stamp(body["completedAt"]) <= actual["ended"]
+                    except (KeyError, ValueError, TypeError, AttributeError):
+                        within = False
+                    if k in ambiguous or not within or body.get("sameLife") is not True:
+                        linked_life = False
+                    elif sub["status"] == "successful":
+                        successful.add(sub["kind"])
                     if sub["kind"] == "move_to" and sub["status"] == "successful":
                         confirmed_move = True
             before = d.get("before") or {}
@@ -188,6 +244,24 @@ def crosscheck(db, start, operations):
                 if isinstance(old, int) and isinstance(new, int) and old != new:
                     decisions[item + ("_up" if new > old else "_down")] += abs(new - old)
             kind = actual["result"]
+            # A life boundary can also occur outside the autonomous planner.
+            current_life = bisect_right(interruptions, actual["ended"])
+            if current_life != life:
+                stage = 0
+                life = current_life
+            # Only advance on ordered, independently matched operations.
+            # A later unrelated action cannot stand in for a missed stage.
+            if (not linked_life or kind == "死亡・再照合"
+                    or (current_life and interruptions[current_life-1] >= at)
+                    or (before.get("health") or 0) <= 0 or (after.get("health") or 0) <= 0):
+                stage = 0
+            elif d["stage"] == "selection":
+                step = iron_step(kind, before, after, successful)
+                if sequence[stage] == "resumed" and not (before.get("worn") and after.get("worn")):
+                    stage = 0
+                if step == sequence[stage]:
+                    iron_steps[step] += 1
+                    stage = (stage + 1) % len(sequence)
             if kind in {"鉄を取得", "鉄を製錬", "鉄防具を製作", "鉄防具を装着", "新しい岩面", "生活維持",
                         "初回到達", "再訪・目標差分なし", "死亡・再照合", "目標差分なし", "未到達", "回収失敗", "採掘失敗", "消費・再照合"}:
                 results[kind] += 1
@@ -206,11 +280,12 @@ def crosscheck(db, start, operations):
                     decisions["旧方針転換記録"] += 1
                 elif check["area"] in ("割り込み", "復帰"):
                     decisions[check["area"]] += 1
-        except (TypeError, KeyError, ValueError):
+        except (TypeError, KeyError, ValueError, AttributeError):
+            stage = 0
             decisions["unreadable"] += 1
     return dict(recorded=bool(boots), boots=len(boots), linked=len(linked),
                 hourly=slices, other_or_unlinked=len(ops)-len(linked),
-                decisions=decisions, results=results)
+                decisions=decisions, results=results, iron_steps=iron_steps)
 
 
 if __name__ == "__main__":
