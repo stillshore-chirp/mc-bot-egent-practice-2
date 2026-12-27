@@ -287,6 +287,7 @@ function mineAnchor(s: RoomState, c: Context) {
   if (r?.dimension === c.dimension && r.visits > 0 && r.stay) return r;
 }
 const failureRetryMs = 60000;
+const workshopRecheckRadius = 16;
 const wading = (w: World, p: Point) =>
   ["water", "seagrass", "tall_seagrass", "kelp", "kelp_plant"].includes(
     w.block(p) ?? "",
@@ -5031,7 +5032,7 @@ export class Provisioner {
         );
         if (fresh) return substitute(fresh, "経路を再確認して探索再開");
       }
-      if (range(c.position, home) > 16 && !blocked(home)) {
+      if (range(c.position, home) > workshopRecheckRadius && !blocked(home)) {
         const back = move(home, "拠点に戻り補給と修繕を再確認", 2.8);
         if (eligible(back)) return substitute(back, "拠点で次の作業を再確認");
       }
@@ -6522,7 +6523,19 @@ export class Provisioner {
     ) {
       // Do not reset the outward budget at each waypoint or failed dig.
       const distance = range(a.timber, base);
-      if (distance > 24 || this.timberTrip || a.kilnFuel || a.spareUntil) {
+      // Even a nearby tree may take us beyond the radius where replan()
+      // walks back to the workshop. Keep the outward purpose until the cut.
+      const outside =
+        op.kind === "move_to" &&
+        ok &&
+        range(w.context().position, base) > workshopRecheckRadius;
+      if (
+        outside ||
+        distance > 24 ||
+        this.timberTrip ||
+        a.kilnFuel ||
+        a.spareUntil
+      ) {
         this.timberTrip ??= {
           home: base,
           dimension: before.dimension,

@@ -6416,6 +6416,77 @@ it("replans a blocked timber return and processes one log after navigation fails
   expect(next()?.op).toEqual(craft);
 });
 
+it.each(["available", "gone", "expired"] as const)(
+  "rechecks a nearby timber approach past the workshop boundary during the exploration pause (%s)",
+  async (condition) => {
+    const { store, world, agent, blocks, state } = setup();
+    const s = state();
+    s.landmarks = { home: origin };
+    s.experience = initialExperience("overworld", Date.now());
+    s.experience.alarm = "鉄の工程が15分停滞";
+    s.experience.side = { since: 1, until: 2, reason: "照明", steps: 10 };
+    prepare(s, { ...world.context(), stock: {} }, Date.now());
+    if (!s.expedition) throw Error();
+    Object.assign(s.expedition, { made: 68, used: 9, frequent: true });
+    store.writeRoom(s);
+    const stock = {
+      bread: 10,
+      torch: 59,
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      stone_axe: 1,
+      stone_shovel: 1,
+      stone_hoe: 1,
+      stick: 10,
+      raw_iron: 22,
+    };
+    const trunk = { ...origin, x: 20 };
+    blocks.set(key(trunk), "birch_log");
+    blocks.set(key({ ...trunk, y: 69 }), "dirt");
+    blocks.set(key({ ...trunk, y: 71 }), "birch_leaves");
+    let position = origin;
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), stock, position }),
+      trees: () => [trunk],
+    };
+    const room = new ControlRoom(store, w, agent);
+    // Seed a completed return so the real exploration pause and replan run.
+    // eslint-disable-next-line @typescript-eslint/dot-notation
+    const trip = room["provisioner"]["prospect"];
+    trip.resumeWorkshop(w.context(), origin, origin);
+    trip.recordResult(
+      { survey: origin, phase: "return", returning: true },
+      true,
+    );
+    const next = () => room.provision(view, () => false);
+    const start = next();
+    expect(start?.phase).toContain("原木を採取");
+    if (!start || start.op?.kind !== "move_to") throw Error();
+    await room.supply(
+      start,
+      async () => {
+        position = { ...origin, x: 18 };
+        return view;
+      },
+      () => true,
+    );
+    if (condition === "gone") blocks.delete(key(trunk));
+    if (condition === "expired") {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121000);
+      onTestFinished(() => {
+        clock.mockRestore();
+      });
+    }
+    expect(next()?.op).toMatchObject(
+      condition === "available"
+        ? { kind: "dig", position: trunk }
+        : { kind: "move_to", position: { x: 0.5, z: 0.5 } },
+    );
+    expect(remaining(state())).toBe(60);
+  },
+);
+
 it.each(["continue", "blocked", "late", "expired", "no route"] as const)(
   "rechecks the timber leg when the shovel recipe competes with charcoal (%s)",
   async (condition) => {
