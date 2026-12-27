@@ -2125,6 +2125,10 @@ export class CompanionRuntime {
       melee && !rangedDanger && !throwing && !missiles.length
         ? this.#defense.counterPursuit(v, mobs, now)
         : undefined;
+    if (response && !response.operation) {
+      retry();
+      return true;
+    }
     if (
       response?.operation &&
       this.#room?.permits(response.operation, v.dimension)
@@ -2140,6 +2144,7 @@ export class CompanionRuntime {
       );
       if (!this.#isBodyDispatchAllowed(generation)) return true;
       if (outcome.confirmed) {
+        response.confirmedHit?.();
         retry();
         return true;
       }

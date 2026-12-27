@@ -1680,8 +1680,30 @@ describe("countering pursuit", () => {
     visible = false;
     expect(decide()).toBeUndefined();
     visible = true;
-    expect(decide()).toEqual({ kind: "attack", entityId: 2 });
-    expect(decide()).toBeUndefined();
+    const first = defense.counterPursuit(v, [mob], now);
+    expect(first?.operation).toEqual({ kind: "attack", entityId: 2 });
+    const recheck = (mobs = [mob], elapsed = 500) =>
+      defense.counterPursuit(v, mobs, now + elapsed);
+    expect(recheck()).toBeUndefined();
+    first?.confirmedHit?.();
+    expect(recheck()).toEqual({ wait: 150 });
+    expect(recheck([{ ...mob, id: 4 }])).toBeUndefined();
+    expect(recheck([{ ...mob, distance: 3.5 }])).toBeUndefined();
+    expect(recheck([mob, enemy("husk", 4)])).toBeUndefined();
+    visible = false;
+    expect(recheck()).toBeUndefined();
+    visible = true;
+    Object.assign(v.self, { health: 15 });
+    expect(recheck()).toBeUndefined();
+    Object.assign(v.self, { health: 20 });
+    Object.assign(v.self.equipment, { legs: null });
+    expect(recheck()).toBeUndefined();
+    Object.assign(v.self.equipment, armor);
+    expect(recheck([mob], 720)?.operation).toEqual({
+      kind: "attack",
+      entityId: 2,
+    });
+    expect(recheck([mob], 810)).toBeUndefined();
   });
 });
 

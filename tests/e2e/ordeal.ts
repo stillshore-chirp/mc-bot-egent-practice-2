@@ -3421,7 +3421,7 @@ async function chaseTrial(
   single: boolean | "shield" = false,
   species: "husk" | "creeper" = "husk",
   pursuit = false,
-  counter = false,
+  counter: boolean | "repeat" = false,
 ) {
   const shieldOnly = single === "shield";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -3506,6 +3506,12 @@ async function chaseTrial(
         );
       checkpoint("pursuit-enabled");
       if (counter) {
+        // Keep the pursuer in reach after a hit without moving it again.
+        if (counter === "repeat")
+          await expectRconSuccess(
+            r,
+            "attribute @e[tag=chase_fixture,limit=1] minecraft:knockback_resistance base set 1",
+          );
         // Reset health only after the independent lava survival check.
         await r.command("effect give " + bot + " instant_health 1 4 true");
         await r.command(
@@ -3529,6 +3535,7 @@ async function chaseTrial(
       checkpoint("pursuer-hit");
     }
     let returned = false;
+    let firstHitHealth: number | undefined;
     for (let i = 0; i < (counter ? 400 : 80); i++) {
       // Reintroduce the same contact before the next escape observation.
       await delay(counter ? 40 : 250);
@@ -3578,18 +3585,35 @@ async function chaseTrial(
           returned = true;
           continue;
         }
-        const hit = store
+        const hits = store
           .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
-          .records.some(
+          .records.filter(
             (a) => a.operation.kind === "attack" && a.status === "successful",
           );
-        if (!hit) continue;
+        if (!hits.length) continue;
+        if (counter === "repeat" && moves.length > 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (firstHitHealth !== undefined && hits.length < 2) continue;
         await r.command(
           "execute store result score #hurt fixture run data get entity @e[tag=chase_fixture,limit=1] Health",
         );
         const hp = await readScore(r, "#hurt", "fixture");
         if (hp <= 0 || hp >= 20 || client.survey.context().health <= 0)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (counter === "repeat") {
+          if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+            process.stdout.write("counter-health " + String(hp) + "\n");
+          if (firstHitHealth === undefined) {
+            firstHitHealth = hp;
+            continue;
+          }
+          if (
+            hp >= firstHitHealth ||
+            hits.some((h) => !h.bodyEvidence.sameLife)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("armored-repeat");
+        }
         checkpoint("armored-counter");
         return true;
       }
@@ -11032,6 +11056,19 @@ export async function verifyOrdeal(
       "tree-posts": () => treePostsTrial(body, r, bot, checkpoint),
       "twin-doors": () => twinDoorsTrial(client, body, r, bot),
       "patrol-visit": () => visitTrial(client, body, r, bot),
+      "counter-repeat": () =>
+        chaseTrial(
+          client,
+          body,
+          r,
+          bot,
+          owner,
+          create,
+          true,
+          "husk",
+          true,
+          "repeat",
+        ),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
       husk: () => digContactTrial("husk", client, body, r, bot, owner),

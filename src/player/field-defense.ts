@@ -960,7 +960,7 @@ export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
 
 // One decision per observation. No saved pursuit or test-only actions.
 export class FieldDefense {
-  private pursuer: Contact | undefined;
+  private pursuer: (Contact & { holdUntil?: number }) | undefined;
 
   // No approach and no new pursuit. Make space at arm’s length before
   // eating or when cornered. Choose the next exit from a fresh observation.
@@ -1012,7 +1012,11 @@ export class FieldDefense {
     };
   }
 
-  counterPursuit(v: View, mobs: readonly Mob[], now: number): Step | undefined {
+  counterPursuit(
+    v: View,
+    mobs: readonly Mob[],
+    now: number,
+  ): (Step & { confirmedHit?: () => void }) | undefined {
     const mob = mobs[0],
       contact = this.pursuer;
     if (
@@ -1045,10 +1049,17 @@ export class FieldDefense {
         wait: 150,
       };
     }
-    if (now < this.strikeAfter) return;
-    this.strikeAfter = now + 720;
+    // A confirmed hit can leave this pursuer within reach. Reobserve
+    // during this swing only, instead of starting a new escape on cooldown.
+    if (now < this.strikeAfter)
+      return now < (contact.holdUntil ?? 0) ? { wait: 150 } : undefined;
+    const readyAt = now + 720;
+    this.strikeAfter = readyAt;
     return {
       operation: { kind: "attack", entityId: mob.id },
+      confirmedHit: () => {
+        contact.holdUntil = readyAt;
+      },
       checks: { sameContact: contact.live },
       wait: 150,
     };
