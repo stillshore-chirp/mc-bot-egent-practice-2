@@ -7001,7 +7001,8 @@ async function rockTrial(
     await delay(400);
     if (w.block({ x: 13, y: 69, z: -18 }) !== "birch_stairs")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const nearby = () =>
+    const memory = initial(c.dimension, Date.now());
+    const nearby = (history = memory) =>
       trip.inspect(
         w,
         w.context(),
@@ -7011,6 +7012,7 @@ async function rockTrial(
         true,
         false,
         () => true,
+        history,
       );
     const step = nearby();
     if (
@@ -7027,12 +7029,42 @@ async function rockTrial(
     );
     if ((await readScore(r, "#face", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    trip.recordInspection(step.inspection, true);
+    trip.recordInspection(step.inspection, true, w, memory);
     if (
       nearby() ||
       recent.includes(step.inspection) ||
       !trip.localWork(Date.now(), c.dimension)
     )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("local-inspection-reload");
+    const restored = roomSchema.parse(
+      JSON.parse(JSON.stringify({ experience: memory })),
+    ).experience;
+    if (!restored || (await body.execute(back.op)).status !== "successful")
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    // Same return and terrain. Only the restored history distinguishes the
+    // empty outcrop from an unvisited candidate.
+    if (
+      nearby(initial(c.dimension, Date.now()))?.inspection.x !== 18 ||
+      nearby(restored)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("setblock 18 69 -18 granite");
+    await delay(400);
+    const changed = nearby(restored);
+    if (
+      changed?.inspection.x !== 18 ||
+      changed.op?.kind !== "move_to" ||
+      (await body.execute(changed.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await r.command("scoreboard players set #face fixture 0");
+    await r.command(
+      "execute positioned 18.5 70 -17.5 if entity @a[name=" +
+        bot +
+        ",distance=..2] if block 26 68 -18 iron_ore if block 18 69 -18 granite run scoreboard players set #face fixture 1",
+    );
+    if ((await readScore(r, "#face", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     await r.command("kill @e[type=item,x=34,y=68,z=-20,dx=5,dy=5,dz=5]");
