@@ -5240,6 +5240,67 @@ it("uses a blocked repair's outstanding material count during a real prospect pa
   }
 });
 
+it("persists a stall detected without an action exactly once across reconnects", () => {
+  const { store, world, agent, state } = setup();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(2_000_000);
+  try {
+    const exp = initialExperience("overworld", Date.now() - 900_000);
+    exp.last = Date.now() - 5000;
+    store.writeRoom({ ...state(), experience: exp });
+    const room = new ControlRoom(store, world, agent);
+    const write = vi.spyOn(store, "writeRoom");
+    expect(room.provision(view, () => false, "preview")).toBeUndefined();
+    expect(state().experience).toMatchObject({
+      alarm: "鉄の工程が15分停滞",
+      switched: 2_000_000,
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(2_010_000);
+    const reopened = new ControlRoom(store, world, agent);
+    expect(reopened.provision(view, () => false, "preview")).toBeUndefined();
+    expect(state().experience?.switched).toBe(2_000_000);
+    expect(write).toHaveBeenCalledTimes(1);
+    const stocked = {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        stock: {
+          iron_sword: 1,
+          iron_pickaxe: 1,
+          iron_axe: 1,
+          iron_shovel: 1,
+          iron_hoe: 1,
+          iron_chestplate: 1,
+          iron_helmet: 1,
+          iron_leggings: 1,
+          iron_boots: 1,
+          bread: 8,
+          torch: 12,
+          shield: 1,
+        },
+      }),
+    };
+    clock.mockReturnValue(2_020_000);
+    new ControlRoom(store, stocked, agent).provision(
+      view,
+      () => false,
+      "preview",
+    );
+    expect(state().experience?.alarm).toBe("");
+    expect(write).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(2_030_000);
+    new ControlRoom(store, world, agent).provision(
+      view,
+      () => false,
+      "preview",
+    );
+    expect(state().experience?.alarm).toBe("");
+    expect(write).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("retains confirmed local inspections through a reload without blacklisting changed ground", () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {

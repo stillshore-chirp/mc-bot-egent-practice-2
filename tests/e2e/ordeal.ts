@@ -3865,6 +3865,32 @@ async function longStairTrial(
         const exp = initial(w.context().dimension, 1);
         for (let i = 0; i < 26; i++)
           detect(exp, 1 + 7300 * i, "探索待ち", "", true);
+        checkpoint("idle-reconnect");
+        const idleStore = CompanionStore.open(":memory:");
+        try {
+          const stale = initial(w.context().dimension, Date.now() - 900001);
+          stale.last = Date.now() - 5000;
+          idleStore.writeRoom(roomSchema.parse({ experience: stale }));
+          const observed = await body.observe();
+          makeRoom(client, idleStore).provision(
+            observed,
+            () => false,
+            "preview",
+          );
+          const switched = roomSchema.parse(idleStore.readRoom()).experience;
+          if (switched?.alarm !== "鉄の工程が15分停滞" || !switched.switched)
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          const reopened = makeRoom(client, idleStore);
+          reopened.provision(await body.observe(), () => false, "preview");
+          if (
+            reopened.decisions[0]?.review?.alarm !== switched.alarm ||
+            roomSchema.parse(idleStore.readRoom()).experience?.switched !==
+              switched.switched
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+        } finally {
+          idleStore.close();
+        }
         const branch = { origin: cell(p), dx: 0, dz: 1 };
         const probe = () => segment(w, w.context(), branch, () => false, exp);
         const candidate = probe();
