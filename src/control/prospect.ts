@@ -953,7 +953,11 @@ export class Prospect {
             return side;
           }
         }
-        if (straight.kind === "dig" && straight.p.y === here.y + 1) {
+        if (
+          straight.kind === "dig" &&
+          straight.p.y === here.y + 1 &&
+          !straight.rock.endsWith("_ore")
+        ) {
           const cost = overlap(e, here, this.branch);
           const other = cost
             ? crosscut(w, c, this.branch, reject, e)
@@ -962,12 +966,6 @@ export class Prospect {
             checks?.add("掘進", "既設坑道に沿う重複を避けて転進");
             return other;
           }
-        }
-        if (
-          straight.kind === "dig" &&
-          straight.p.y === here.y + 1 &&
-          !straight.rock.endsWith("_ore")
-        ) {
           const sample = lateralSample(w, c, this.branch, e, reject);
           if (sample) return sample;
         }
@@ -1042,6 +1040,7 @@ export class Prospect {
         if (
           again.kind !== "dig" ||
           again.p.y !== here.y + 1 ||
+          again.rock.endsWith("_ore") ||
           !overlap(e, here, remember)
         )
           return again;
@@ -1076,7 +1075,9 @@ export class Prospect {
       }
       if (attempt?.kind === "dig") {
         const cost =
-          attempt.p.y === here.y + 1 ? overlap(e, here, attempt.branch) : 0;
+          attempt.p.y === here.y + 1 && !attempt.rock.endsWith("_ore")
+            ? overlap(e, here, attempt.branch)
+            : 0;
         if (!cost) {
           if (fallback) checks?.add("掘進", "既設坑道と重ならない岩面を優先");
           return attempt;

@@ -2086,7 +2086,35 @@ it("spaces parallel cuts on both sides of a landing and turns an active branch a
     e.galleries = [{ ...run, line: origin.z + gap }];
     expect(select()).toMatchObject({ kind: "dig", branch: { dx: -1 } });
   }
+  for (const dy of [-2, -1, 1, 2]) {
+    for (const gap of [-2, -1, 1, 2]) {
+      e.galleries = [{ ...run, y: origin.y + dy, line: origin.z + gap }];
+      expect(select()).toMatchObject({ kind: "dig", branch: { dx: -1 } });
+    }
+  }
+  // The less-overlapping direction wins even if neither side is untouched.
+  e.galleries = [
+    { ...run, y: origin.y + 1 },
+    { ...run, y: origin.y - 2, low: origin.x - 5, high: origin.x },
+  ];
+  expect(trip.branchStep(world, low, (p) => p.z !== origin.z, e)).toMatchObject(
+    { kind: "dig", branch: { dx: -1 } },
+  );
+  const ore = {
+    ...world,
+    block: (p: typeof home) =>
+      p.x === origin.x + 1 && p.y === origin.y + 1 && p.z === origin.z
+        ? "copper_ore"
+        : world.block(p),
+  };
+  expect(trip.branchStep(ore, low, () => false, e)).toMatchObject({
+    kind: "dig",
+    rock: "copper_ore",
+  });
   for (const other of [
+    { ...run, y: origin.y - 3 },
+    { ...run, y: origin.y + 3 },
+    { ...run, y: origin.y - 1, line: origin.z + 3 },
     { ...run, line: origin.z + 3 },
     { ...run, y: origin.y + 4 },
     { ...run, alongX: false },
@@ -2117,6 +2145,14 @@ it("spaces parallel cuts on both sides of a landing and turns an active branch a
     kind: "dig",
     branch: { dz: 1 },
   });
+  const staggered = { ...saved, galleries: [{ ...run, y: here.y - 1 }] };
+  expect(trip.branchStep(side, active, () => false, staggered)).toMatchObject({
+    kind: "dig",
+    branch: { dz: 1 },
+  });
+  expect(
+    trip.branchStep(side, active, (p) => p.z !== here.z, staggered),
+  ).toMatchObject({ kind: "dig", branch: { dx: 1 } });
   const open = {
     ...side,
     block: (p: typeof home) =>

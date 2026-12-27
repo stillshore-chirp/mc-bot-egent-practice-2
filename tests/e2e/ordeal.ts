@@ -4972,6 +4972,72 @@ async function galleryTrial(
             throw new SmokeError("MOVE_NOT_CONFIRMED");
         };
         for (let i = 1; i <= 7; i++) await advance(i);
+        // Compare the two stone faces one level above a run the bot just
+        // walked. Only the recorded walk, not hidden blocks, ranks the sides.
+        checkpoint("gallery-staggered");
+        const base = cell(w.context().position);
+        const raised = { x: base.x, y: base.y + 1, z: base.z + 1 };
+        // Arrival is checked by the body with a tolerance. Use the actual
+        // end of the recorded run, not the centre of the requested cell.
+        const x0 = base.x;
+        await r.command(`fill ${x0} 84 -17 ${x0} 86 -17 air`);
+        await r.command(
+          "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+        );
+        await r.command(`tp ${bot} ${x0 + 0.5} 84 -16.5 -90 0`);
+        await delay(500);
+        const survey = new Prospect();
+        const context = w.context();
+        checkpoint("staggered-arrival");
+        if (key(cell(context.position)) !== key(raised))
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        survey.resumeLevel(context, home);
+        const chooseFace = (galleries = exp.galleries) =>
+          survey.branchStep(w, w.context(), () => false, {
+            ...exp,
+            galleries,
+            alarm: "無収穫の調査が継続",
+          });
+        const blank = chooseFace([]);
+        const chosen = chooseFace();
+        checkpoint("staggered-choices");
+        if (
+          blank?.kind !== "dig" ||
+          blank.p.x !== x0 + 1 ||
+          chosen?.kind !== "dig" ||
+          chosen.p.x !== x0 - 1 ||
+          chosen.p.y !== 85
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        survey.rememberBranch(chosen.branch, true);
+        for (const y of [85, 84]) {
+          const cut = y === 85 ? chosen : chooseFace();
+          if (
+            cut?.kind !== "dig" ||
+            cut.p.x !== x0 - 1 ||
+            cut.p.y !== y ||
+            cut.p.z !== -17 ||
+            (await body.execute({ kind: "dig", position: cut.p })).status !==
+              "successful"
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          await delay(250);
+        }
+        await r.command("scoreboard players set #gallery fixture 0");
+        await r.command(
+          `execute if block ${x0 + 1} 85 -17 stone if block ${x0 - 1} 85 -17 air if block ${x0 - 1} 84 -17 air if items entity ` +
+            bot +
+            " weapon.mainhand stone_pickaxe[damage=2] run scoreboard players set #gallery fixture 1",
+        );
+        if ((await readScore(r, "#gallery", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await r.command(`tp ${bot} ${x0 + 0.5} 83 -17.5 90 0`);
+        await delay(400);
+        await r.command(`fill ${x0 - 1} 84 -17 ${x0} 86 -17 stone`);
+        await r.command("clear " + bot);
+        await r.command(
+          `kill @e[type=item,x=${x0 - 2},y=83,z=-18,dx=4,dy=4,dz=3]`,
+        );
         checkpoint("gallery-interruption");
         // The return goal was chosen before the ground changed. Invalidate
         // the straight leg, then let normal movement find its own detour.
