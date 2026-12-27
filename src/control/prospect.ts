@@ -360,6 +360,7 @@ export class Prospect {
     seekIron = false,
     experience?: Experience,
     service?: Point,
+    available?: (step: Walk) => boolean,
   ): Walk | undefined {
     if (!["overworld", "minecraft:overworld"].includes(c.dimension)) {
       checks?.reject("探索", "地上の経路確認が利用不可");
@@ -436,19 +437,8 @@ export class Prospect {
           };
         }
       }
-      if (deep && remaining > 32) {
-        const via = climbBack(w, c.position, home, reject);
-        if (via) {
-          checks?.add("探索", "上りの足場を確認・地上へ戻る");
-          return {
-            ...plan(via, true),
-            ...move(via, "資材探索の帰路・階段を上る", 1.5),
-            via: true as const,
-          };
-        }
-        checks?.add("探索", "上りの中継地点は未確定・拠点への経路を直接探索");
-        return plan(home, true);
-      }
+      if (deep && remaining > 32)
+        return this.returnLeg(w, c, home, reject, available, checks, "survey");
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.add("探索", "拠点までの直接移動に危険あり");
       if (!deep && experience?.alarm) {
@@ -732,29 +722,77 @@ export class Prospect {
     if (distance(c.position, home) > 5) return back();
     this.pause();
   }
-  // A small horizontal sample from an actual stop on the lit descent.
-  // The anchor is not restored on login. No standing surface is excavated.
   returnLeg(
     w: World,
     c: Context,
     home: Point,
     reject: (p: Point) => boolean,
+    available?: (step: Walk) => boolean,
+    checks?: DecisionChecks,
+    purpose: "survey" | "smelt" = "smelt",
   ): Walk | undefined {
-    const via = climbBack(w, c.position, home, reject);
-    if (!via) {
-      if (reject(home)) return;
-      return {
-        ...move(home, "製錬の帰路・拠点への経路を探索", 2.8),
-        survey: home,
-        returning: true,
-      };
-    }
-    return {
-      ...move(via, "製錬の帰路・照明をたどって階段を上る", 1.5),
-      survey: via,
+    if (reject(home)) return;
+    const from = c.position;
+    const via = climbBack(w, from, home, reject);
+    const leg = (target: Point, phase: string, range: number): Walk => ({
+      ...move(target, phase, range),
+      survey: target,
       returning: true,
-      via: true,
-    };
+      ...(target !== home ? { via: true as const } : {}),
+    });
+    const primary = via
+      ? leg(
+          via,
+          purpose === "survey"
+            ? "資材探索の帰路・階段を上る"
+            : "製錬の帰路・照明をたどって階段を上る",
+          1.5,
+        )
+      : leg(
+          home,
+          purpose === "survey"
+            ? "資材の探索を終え拠点に戻る"
+            : "製錬の帰路・拠点への経路を探索",
+          2.8,
+        );
+    if (!available || available(primary)) {
+      checks?.add(
+        "探索",
+        via
+          ? "上りの足場を確認・地上へ戻る"
+          : "上りの中継地点は未確定・拠点への経路を直接探索",
+      );
+      return primary;
+    }
+    // The stair may only come into view after crossing a level gallery.
+    // A waypoint must make net progress even with the arrival tolerance.
+    const left = distance(from, home);
+    const candidates: Point[] = [];
+    surfaceRoutes(
+      w,
+      from,
+      reject,
+      28,
+      (p) => {
+        if (
+          p.y >= Math.floor(from.y) &&
+          distance(p, home) <= left - 4 &&
+          distance(p, primary.survey) >= 3 &&
+          !w.block(p)?.endsWith("_door")
+        )
+          candidates.push(p);
+      },
+      (n) => galleryFloor(n) || n.endsWith("_stairs"),
+    )();
+    for (const p of candidates.sort(
+      (a, b) => distance(a, home) - distance(b, home),
+    )) {
+      const step = leg(p, "帰路の未到達区間を避けて坑道の中継点へ", 1);
+      if (available(step)) {
+        checks?.add("帰路", "再試行待ちの間に開通済みの区間を進む");
+        return step;
+      }
+    }
   }
   private wallStop: Point | undefined;
   private branch: Branch | undefined;
