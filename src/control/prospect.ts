@@ -154,7 +154,18 @@ export class Prospect {
   private homebound = false;
   // Local inspections have their own evidence and never count as a leg
   // of a long trip. A preview must not consume a site or the return budget.
-  private inspected: Point[] = [];
+  private inspected(w: World, c: Context, memory?: Experience) {
+    if (memory?.dimension !== c.dimension) return [];
+    const now = Date.now();
+    // Only compare the walking surface observed on arrival. A changed floor
+    // opens the area immediately; unknown terrain never proves a match.
+    return (memory.inspections ?? []).filter(
+      (p) =>
+        now >= p.at &&
+        now - p.at < 900000 &&
+        w.block({ x: p.x, y: p.y - 1, z: p.z }) === p.ground,
+    );
+  }
   private excluded: Point[] = [];
   private inspections = 0;
   private reconsiderAt = Infinity;
@@ -181,6 +192,7 @@ export class Prospect {
       Math.abs(c.position.y - home.y) > 6
     )
       return;
+    const inspected = this.inspected(w, c, memory);
     // Start on the actual approach. A detour here used to exhaust one
     // of the three surface visits before we even headed for the stairs.
     if (
@@ -217,7 +229,7 @@ export class Prospect {
       const waypoint = entry?.end;
       if (
         waypoint &&
-        ![...this.excluded, ...this.inspected].some(
+        ![...this.excluded, ...inspected].some(
           (p) => distance(p, waypoint) < 10,
         )
       ) {
@@ -245,7 +257,7 @@ export class Prospect {
       }
     }
     if (renew) return;
-    const known = [...recent, ...this.inspected, ...this.excluded];
+    const known = [...recent, ...inspected, ...this.excluded];
     const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
       n.endsWith("_stairs"),
     );
@@ -292,6 +304,7 @@ export class Prospect {
     iron: boolean,
     light: boolean,
     eligible: (step: Step) => boolean,
+    memory: Experience | undefined,
   ) {
     if (
       !this.localWork(Date.now(), c.dimension) ||
@@ -302,7 +315,11 @@ export class Prospect {
       return;
     const options: { p: Point; score: number; phase: string }[] = [];
 
-    const known = [...this.inspected, ...this.excluded, ...recent];
+    const known = [
+      ...this.inspected(w, c, memory),
+      ...this.excluded,
+      ...recent,
+    ];
     // Look at the walking surface only. Ore must still be identified
     // by the ordinary line-of-sight check after a physical arrival.
     surfaceRoutes(
@@ -344,13 +361,29 @@ export class Prospect {
     }
   }
 
-  recordInspection(p: Point, arrived: boolean) {
+  recordInspection(
+    p: Point,
+    arrived: boolean,
+    w: World,
+    memory: Experience | undefined,
+  ) {
     this.inspections++;
-    if (arrived) this.inspected = [...this.inspected.slice(-31), p];
-    else {
+    if (!arrived) {
       this.excluded.push(p);
       this.reconsiderAt = Infinity;
+      return;
     }
+    const c = w.context();
+    if (memory?.dimension !== c.dimension || c.health <= 0) return;
+    const { x, y, z } = cell(p);
+    const ground = w.block({ x, y: y - 1, z });
+    if (!ground) return;
+    memory.inspections = [
+      ...this.inspected(w, c, memory)
+        .filter((q) => distance(q, p) >= 8)
+        .slice(-31),
+      { x, y, z, ground, at: Date.now() },
+    ];
   }
   plan(
     w: World,
@@ -383,7 +416,6 @@ export class Prospect {
       this.misses = 0;
       this.next = 0;
       this.nextDescent = 0;
-      this.inspected = [];
       this.excluded = [];
       this.inspections = 0;
       this.homebound = false;

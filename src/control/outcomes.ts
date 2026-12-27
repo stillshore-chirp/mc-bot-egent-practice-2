@@ -21,6 +21,18 @@ export const experience = z.object({
   progress: z.number(),
   last: z.number(),
   sites: z.array(site).max(128),
+  inspections: z
+    .array(
+      z.object({
+        x: z.int(),
+        y: z.int(),
+        z: z.int(),
+        ground: z.string().max(128),
+        at: z.number(),
+      }),
+    )
+    .max(32)
+    .optional(),
   misses: z.int(),
   probes: z.int(),
   idle: z.number(),

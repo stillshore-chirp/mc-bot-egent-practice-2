@@ -5240,6 +5240,72 @@ it("uses a blocked repair's outstanding material count during a real prospect pa
   }
 });
 
+it("retains confirmed local inspections through a reload without blacklisting changed ground", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const { world } = setup();
+    let ground = "andesite";
+    const w = {
+      ...world,
+      safeApproach: () => true,
+      block: (p: Point) =>
+        p.y !== 69 ? "air" : p.x === 10 && p.z === 0 ? ground : "grass_block",
+    };
+    const c = w.context();
+    const memory = initialExperience(c.dimension, Date.now());
+    const pause = () => {
+      const trip = new Prospect();
+      const outbound = trip.plan(w, c, origin, () => false);
+      if (!outbound) throw Error();
+      trip.recordResult(outbound, true);
+      const back = trip.plan(
+        w,
+        { ...c, position: outbound.survey, food: 13 },
+        origin,
+        () => false,
+      );
+      if (!back?.returning) throw Error();
+      trip.recordResult(back, true);
+      return trip;
+    };
+    const next = (trip: Prospect, e = memory) =>
+      trip.inspect(
+        w,
+        c,
+        origin,
+        () => false,
+        [],
+        true,
+        false,
+        () => true,
+        e,
+      );
+    const first = pause();
+    const site = next(first);
+    if (!site) throw Error();
+    expect(next(first)).toEqual(site);
+    first.recordInspection(site.inspection, false, w, memory);
+    const retry = pause();
+    expect(next(retry)).toEqual(site);
+    retry.recordInspection(site.inspection, true, w, memory);
+    const restored = roomSchema.parse(
+      JSON.parse(JSON.stringify({ experience: memory })),
+    ).experience;
+    if (!restored) throw Error();
+    expect(next(pause(), restored)).toBeUndefined();
+    expect(next(pause(), { ...restored, dimension: "the_nether" })).toEqual(
+      site,
+    );
+    ground = "granite";
+    expect(next(pause(), restored)).toEqual(site);
+    ground = "andesite";
+    vi.advanceTimersByTime(900001);
+    expect(next(pause(), restored)).toEqual(site);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps an interrupted return, failed inspection and real survey arrival distinct", () => {
   const { world } = setup();
   const w = {
@@ -5263,7 +5329,17 @@ it("keeps an interrupted return, failed inspection and real survey arrival disti
   );
   if (!back?.returning) throw Error();
   const inspect = (avoid = (p: Point) => p.x > 15) =>
-    trip.inspect(w, c, origin, avoid, recent, true, false, () => true);
+    trip.inspect(
+      w,
+      c,
+      origin,
+      avoid,
+      recent,
+      true,
+      false,
+      () => true,
+      undefined,
+    );
   trip.recordResult(back, false, recent);
   expect(inspect()).toBeUndefined();
   trip.recordResult(back, true, recent);
@@ -5273,7 +5349,7 @@ it("keeps an interrupted return, failed inspection and real survey arrival disti
   expect(site?.inspection).toEqual({ ...origin, x: 10 });
   if (!site) throw Error();
   expect(inspect()).toEqual(site);
-  trip.recordInspection(site.inspection, false);
+  trip.recordInspection(site.inspection, false, w, undefined);
   expect(inspect()).toBeUndefined();
   expect(recent).toEqual([outbound.survey]);
 });

@@ -5029,6 +5029,7 @@ export class Provisioner {
         iron,
         light,
         eligible,
+        exp,
       );
       if (site) {
         checks.add("再計画", "遠征の休止中に未調査の作業候補を確認");
@@ -6487,7 +6488,8 @@ export class Provisioner {
         deferPassage(e, e.passage, Date.now());
       }
       if ("survey" in a) this.prospect.recordResult(a, ok, s.prospect);
-      else if (a.inspection) this.prospect.recordInspection(a.inspection, ok);
+      else if (a.inspection)
+        this.prospect.recordInspection(a.inspection, ok, w, e);
     }
     if (
       ok &&
