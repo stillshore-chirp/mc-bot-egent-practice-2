@@ -1488,6 +1488,64 @@ it("leaves the middle of planted rows on foot without extending ordinary searche
     expect(next()).toBeUndefined();
 });
 
+it("works a confirmed iron descent before the next stall without mining on a missed approach", () => {
+  const home = { x: 0, y: 51, z: 0 };
+  const landing = { x: 25, y: 26, z: 0 };
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    ...home,
+    x: -20 - i,
+  }));
+  const w = {
+    safeApproach: () => true,
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const level = home.y - Math.min(25, Math.max(0, p.x));
+      if (p.y < level || p.z !== 0) return "stone";
+      if (p.x === 25 && p.y === level) return "torch";
+      return "air";
+    },
+  } as unknown as World;
+  const at = (position: typeof home) =>
+    ({
+      dimension: "overworld",
+      food: 20,
+      health: 20,
+      tick: 1000,
+      position,
+    }) as Context;
+  const trip = new Prospect(),
+    e = initial("overworld", 1);
+  const leg = trip.plan(
+    w,
+    at(home),
+    home,
+    () => false,
+    recent,
+    undefined,
+    true,
+    e,
+  );
+  if (!leg?.stairSteps) throw Error("no stairs");
+  expect(leg.survey).toEqual(landing);
+  expect(leg.op).toMatchObject({ kind: "move_to", range: 0.75 });
+  const next = (p = landing, protect = false) =>
+    trip.branchStep(w, at(p), (q) => protect && q.z !== 0, e);
+  expect(next()).toBeUndefined();
+  trip.recordResult(leg, true);
+  expect(next()).toBeUndefined();
+  record(e, "arrival", address("stairs", landing), "move_to", b, b, true, 2, 3);
+  expect(e.alarm).toBe("");
+  expect(next(home)).toBeUndefined();
+  expect(next(landing, true)).toBeUndefined();
+  e.until = Date.now() + 30000;
+  expect(next()).toBeUndefined();
+  e.until = 0;
+  expect(next()).toMatchObject({ kind: "dig", p: { x: 25, y: 27, z: 1 } });
+  trip.recordResult(leg, false);
+  expect(next()).toBeUndefined();
+});
+
 it("inspects only witnessed adjacent rock on lit stairs and stops after two changes of footing", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);

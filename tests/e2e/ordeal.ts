@@ -5460,6 +5460,7 @@ async function galleryTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  early = false,
 ) {
   const w = client.survey;
   const home = { x: 0, y: 99, z: -18 };
@@ -5473,8 +5474,14 @@ async function galleryTrial(
   const plan = () =>
     trip.plan(w, w.context(), home, () => false, recent, checks, true);
   try {
-    await bankTrial(client, body, r, bot);
-    await relayExitTrial(client, body, r, bot);
+    if (early)
+      await r.command(
+        "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      );
+    else {
+      await bankTrial(client, body, r, bot);
+      await relayExitTrial(client, body, r, bot);
+    }
     checkpoint("gallery-build");
     await r.command("time set 2200");
     await r.command("tp " + bot + " 0.5 99 -17.5 -90 0");
@@ -5510,6 +5517,8 @@ async function galleryTrial(
         (stage === "home" && (!step.returning || step.via))
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const started = Date.now(),
+        before = observe(w.context());
       const result = await body.execute(step.op);
       const p = w.context().position;
       if (
@@ -5522,6 +5531,72 @@ async function galleryTrial(
       )
         throw new SmokeError("MOVE_NOT_CONFIRMED");
       trip.recordResult(step, true, recent);
+      if (early && stage === "stairs") {
+        const exp = initial(w.context().dimension, started);
+        record(
+          exp,
+          "arrived",
+          address("stairs", step.survey),
+          "move_to",
+          before,
+          observe(w.context()),
+          true,
+          started,
+          Date.now(),
+        );
+        if (!step.stairSteps || !exp.depart || !exp.descended || exp.alarm)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        // A move may complete while falling through the target cell.
+        // Observe the actual tread before planning the next cut.
+        for (
+          let i = 0;
+          i < 20 && Math.abs(w.context().position.y - step.survey.y) > 0.05;
+          i++
+        )
+          await delay(50);
+        const base = cell(w.context().position);
+        if (
+          Math.abs(w.context().position.y - step.survey.y) > 0.05 ||
+          key(base) !== key(step.survey)
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        checkpoint("early-landing");
+        for (const y of [base.y + 1, base.y]) {
+          const cut = trip.branchStep(w, w.context(), () => false, exp);
+
+          if (
+            cut?.kind !== "dig" ||
+            cut.p.y !== y ||
+            cut.p.x !== base.x ||
+            cut.p.z !== base.z + 1 ||
+            cut.rock !== "stone"
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          const target = {
+            x: cut.p.x + 0.5,
+            y: cut.p.y + 0.5,
+            z: cut.p.z + 0.5,
+          };
+          if (
+            (await body.execute({ kind: "look", target })).status !==
+              "successful" ||
+            (await body.execute({ kind: "dig", position: cut.p })).status !==
+              "successful" ||
+            w.block(cut.p) !== "air"
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          trip.rememberBranch(cut.branch, true);
+          checkpoint("early-cut");
+        }
+        await r.command("scoreboard players set #early fixture 0");
+        await r.command(
+          `execute if block ${base.x} ${base.y} -17 air if block ${base.x} ${base.y + 1} -17 air if block 16 83 -18 stone if block 17 82 -18 stone if block 17 83 -18 torch if items entity ${bot} weapon.mainhand stone_pickaxe[damage=2] run scoreboard players set #early fixture 1`,
+        );
+        if ((await readScore(r, "#early", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("early-stairs-intact");
+        return;
+      }
       if (stage === "gallery") {
         if (w.ironSites().some((q) => q.x === 34 && q.y === 81 && q.z === -18))
           throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -10724,6 +10799,7 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
+      "early-face": () => galleryTrial(client, body, r, bot, true),
       cover: () => coverTrial(client, body, r, bot),
       stairs: () => longStairTrial(client, body, r, bot),
       timber: () => timberTrial(client.survey, body, r, bot),
