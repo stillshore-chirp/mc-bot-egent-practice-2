@@ -616,7 +616,9 @@ export class Prospect {
           checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
           return {
             ...plan(landing.end, false),
-            ...(landing.service || (switchRoute && home.y - landing.end.y >= 14)
+            // Stop on the working tread. At the ordinary survey radius
+            // the previous stair can count as arrival and hide the wall.
+            ...(landing.service || home.y - landing.end.y >= 14
               ? move(
                   landing.end,
                   "鉄の探索・露出した岩場を調査・既設の照明をたどる",
@@ -899,7 +901,14 @@ export class Prospect {
     if (
       (!e.alarm &&
         !this.relayEntry &&
-        !(e.depart && (this.branch || this.resumedFace))) ||
+        // A confirmed descent is a work site even when a recent iron
+        // pickup cleared the stall alarm. Keep the dry-trip cooldown.
+        !(
+          e.depart &&
+          (this.branch ||
+            this.resumedFace ||
+            (this.onDescent && e.descended && e.until <= Date.now()))
+        )) ||
       !this.wallStop ||
       !this.home ||
       this.dimension !== c.dimension ||
