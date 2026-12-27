@@ -917,42 +917,45 @@ describe("player body", () => {
     }
   });
 
-  it("waits for delayed server food and inventory updates after consume", async () => {
-    vi.useFakeTimers();
-    try {
-      const fake = makeFakeBot();
-      const bread = prepareConsumeFixture(fake);
-      const inventory = fake.bot.inventory as unknown as {
-        slots: (Record<string, unknown> | null)[];
-      };
-      Object.assign(fake.bot, {
-        consume: vi.fn(async () => {
-          setTimeout(() => {
-            fake.bot.food = 20;
-            inventory.slots[36] = null;
-            fake.inventory.emit("updateSlot", 36, bread, null);
-          }, 200);
-        }),
-      });
-      const body = new MineflayerPlayerBody(() => fake.bot);
+  it.each([200, 1600])(
+    "waits for delayed server food and inventory updates %i ms after consume resolves",
+    async (delay) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        const bread = prepareConsumeFixture(fake);
+        const inventory = fake.bot.inventory as unknown as {
+          slots: (Record<string, unknown> | null)[];
+        };
+        Object.assign(fake.bot, {
+          consume: vi.fn(async () => {
+            setTimeout(() => {
+              fake.bot.food = 20;
+              inventory.slots[36] = null;
+              fake.inventory.emit("updateSlot", 36, bread, null);
+            }, delay);
+          }),
+        });
+        const body = new MineflayerPlayerBody(() => fake.bot);
 
-      const resultPromise = body.execute({ kind: "consume", item: "bread" });
-      await vi.advanceTimersByTimeAsync(300);
-      const result = await resultPromise;
+        const resultPromise = body.execute({ kind: "consume", item: "bread" });
+        await vi.advanceTimersByTimeAsync(delay + 100);
+        const result = await resultPromise;
 
-      expect(result.status).toBe("successful");
-      expect(result.before?.self.food).toBe(19);
-      expect(result.after?.self.food).toBe(20);
-      expect(result.before?.self.inventory).toContainEqual(
-        expect.objectContaining({ name: "bread", count: 1 }),
-      );
-      expect(result.after?.self.inventory).not.toContainEqual(
-        expect.objectContaining({ name: "bread" }),
-      );
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        expect(result.status).toBe("successful");
+        expect(result.before?.self.food).toBe(19);
+        expect(result.after?.self.food).toBe(20);
+        expect(result.before?.self.inventory).toContainEqual(
+          expect.objectContaining({ name: "bread", count: 1 }),
+        );
+        expect(result.after?.self.inventory).not.toContainEqual(
+          expect.objectContaining({ name: "bread" }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("prefers ordinary food over rotten flesh when consume item is omitted", async () => {
     vi.useFakeTimers();
@@ -1105,7 +1108,7 @@ describe("player body", () => {
         kind: "consume",
         item: "golden_apple",
       });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");
@@ -1131,7 +1134,7 @@ describe("player body", () => {
         kind: "consume",
         item: "golden_apple",
       });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");
@@ -1165,7 +1168,7 @@ describe("player body", () => {
         kind: "consume",
         item: "golden_apple",
       });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");
@@ -1183,7 +1186,7 @@ describe("player body", () => {
       const body = new MineflayerPlayerBody(() => fake.bot);
 
       const resultPromise = body.execute({ kind: "consume", item: "bread" });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");

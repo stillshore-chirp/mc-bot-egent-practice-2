@@ -141,7 +141,10 @@ const itemCollectionPickupDistance = 1.25;
 const itemCollectionPickupGraceMs = 2_500;
 const maximumItemCollectionTimeoutMs = 45_000;
 // Mineflayer's consume acknowledgement can arrive just before its inventory and food packets.
-const consumeEffectObservationGraceMs = 1_000;
+// The held slot can be refreshed immediately after switching from a
+// building block. Mineflayer may resolve consume before the 32-tick meal
+// finishes. Keep observing through the use window before releasing use.
+const consumeEffectObservationGraceMs = 2_000;
 const consumeEffectObservationPollTicks = 1;
 const deathEvidenceCorrelationMs = 1_000;
 const homePoiSearchRadius = 128;
