@@ -8570,6 +8570,72 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
   });
 });
 
+it.each(["at death", "after death", "never"])(
+  "remembers a bread pile under a ledge only when threatened %s",
+  (when) => {
+    const { world, store, agent, room } = setup();
+    const site = { ...origin, y: origin.y - 14 };
+    const dimension = view.dimension;
+    room.life("死亡", true, {
+      position: site,
+      dimension,
+      carried: ["bread"],
+      initial: undefined,
+      hostileDistance: when === "at death" ? 1.7 : 18,
+    });
+    if (when === "after death") {
+      room.noteContestedLoss({
+        ...view,
+        self: { ...view.self, position: site, health: 10 },
+        perception: {
+          ...view.perception,
+          nearbyHostiles: {
+            entities: [
+              { health: 20, distance: 2, position: { ...site, dimension } },
+            ],
+          },
+        },
+      } as unknown as PlayerBodyObservation);
+    }
+    const above = {
+      ...view,
+      self: { ...view.self, position: origin, health: 20 },
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 5,
+              distance: 14,
+              position: { ...site, dimension },
+              droppedItem: { name: "bread", count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const restored = new ControlRoom(store, world, agent);
+    expect(restored.contestedPickup(above, site)).toBe(when !== "never");
+    if (when !== "never")
+      expect(restored.provision(above, () => false)?.op?.kind).not.toBe(
+        "collect_item",
+      );
+    const level = {
+      ...above,
+      self: { ...above.self, position: { ...above.self.position, y: site.y } },
+    };
+    expect(restored.contestedPickup(level, site)).toBe(false);
+    const state = roomSchema.parse(store.readRoom());
+    const loss = state.losses[0];
+    if (!loss) throw new Error("expected a saved loss");
+    loss.at -= 300001;
+    store.writeRoom(state);
+    expect(
+      new ControlRoom(store, world, agent).contestedPickup(above, site),
+    ).toBe(false);
+  },
+);
+
 it("descends toward a loss and shares a failed ledge across pickup sources", async () => {
   const { world, store, agent, blocks } = setup();
   const site = { x: 5, y: 64, z: 0 };

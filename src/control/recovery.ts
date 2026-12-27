@@ -66,12 +66,13 @@ export function submergedLoss(
 // Keep the last approach direction only during the current escape.
 // A new observation without a hostile must not extend the timer.
 const pursuit = new WeakMap<Loss, number>();
+export const lossThreatRange = 12;
 function threatened(v: View, p: Point) {
   return !!v.perception.nearbyHostiles?.entities.some(
     (m) =>
       m.health !== 0 &&
       m.position.dimension === v.dimension &&
-      (m.distance <= 12 || distance(m.position, p) <= 8),
+      (m.distance <= lossThreatRange || distance(m.position, p) <= 8),
   );
 }
 export function observeLossThreat(s: RoomState, v: View) {
@@ -85,13 +86,8 @@ export function observeLossThreat(s: RoomState, v: View) {
     )
       continue;
     if ((v.self.health ?? 0) > 0) pursuit.set(loss, now + 6500);
-    if (
-      loss === s.losses[0] &&
-      !loss.contested &&
-      loss.carried?.includes("raw_iron")
-    ) {
-      loss.contested = true;
-    }
+    // The whole pile shares the approach, including food and tools.
+    if (loss === s.losses[0]) loss.contested = true;
   }
 }
 

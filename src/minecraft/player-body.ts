@@ -540,6 +540,7 @@ export interface FieldActionChecks {
 
 // Keep transient loss details out of the general event stream and memory.
 export interface DeathContext {
+  hostileDistance?: number;
   position: BodyBlockCoordinates;
   dimension: string;
   carried: string[];
@@ -5320,12 +5321,17 @@ export class MineflayerPlayerBody implements PlayerBody {
       // During a connection the survey is unavailable until the terrain
       // loads. Capture the dying player's position before respawn replaces it.
       const dying: Partial<Bot> = bot;
+      const enemy = this.safeObserve(
+        bot,
+        true,
+      )?.perception.nearbyHostiles?.entities.find((e) => e.health !== 0);
       const context =
         dying.entity && dying.game
           ? {
               position: blockCoordinates(dying.entity.position),
               dimension: dying.game.dimension,
               carried: carriedNames(bot),
+              ...(enemy ? { hostileDistance: enemy.distance } : {}),
               initial,
             }
           : undefined;

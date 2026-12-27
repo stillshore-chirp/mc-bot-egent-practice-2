@@ -2625,6 +2625,34 @@ describe("player body", () => {
     }
   });
 
+  it("captures the nearest living threat before respawn replaces the scene", () => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const dead = addFakeZombieEntity(fake, 2);
+    dead.health = 0;
+    const threat = addFakeZombieEntity(fake, 3);
+    // The fake world occludes eastward rays.
+    addFakeZombieEntity(fake, 4).position = fake.bot.entity.position.offset(
+      3,
+      0,
+      0,
+    );
+    threat.position = fake.bot.entity.position.offset(-5, 0, 0);
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    const events: PlayerBodyEvent[] = [];
+    body.onEvent((event) => events.push(event));
+    const botEvents = fake.bot as unknown as EventEmitter;
+    fake.bot.health = 0;
+    botEvents.emit("death");
+    const death = events.find((event) => event.type === "bot_death");
+    if (!death) throw new Error("expected a death event");
+    threat.position = fake.bot.entity.position.offset(30, 0, 0);
+    expect(body.deathContext(death.at)?.hostileDistance).toBe(5);
+    botEvents.emit("spawn");
+    expect(body.deathContext(death.at)).toBeUndefined();
+    botEvents.emit("end", "test complete");
+  });
+
   it("retains damage attribution through a positive health packet before death", () => {
     const fake = makeFakeBot();
     const zombie = {
