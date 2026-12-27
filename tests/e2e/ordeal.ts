@@ -8682,22 +8682,68 @@ async function workshopTrial(
               renewed.op.item !== "iron_pickaxe"
             )
               throw new SmokeError("WORLD_FIXTURE_FAILED");
+            const materials = () => {
+              const stock = client.survey.context().stock;
+              return [
+                stock.iron_ingot ?? 0,
+                stock.stick ?? 0,
+                stock.iron_pickaxe ?? 0,
+              ].join("-");
+            };
+            const serverMaterials = async () => {
+              const counts = [];
+              for (const item of ["iron_ingot", "stick", "iron_pickaxe"]) {
+                counts.push(
+                  await readInventoryCount(r, bot, item, "#craft", "fixture"),
+                );
+              }
+              return counts.join("-");
+            };
+            const supplied = await serverMaterials();
+            checkpoint("workshop-begin-" + supplied);
+            if (supplied !== "6-4-0" || materials() !== supplied)
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            let attempted = false;
             await room.supply(
               renewed,
               async (op) => {
-                if ((await body.execute(op)).status !== "successful")
+                if (
+                  attempted ||
+                  op.kind !== "craft" ||
+                  op.item !== "iron_pickaxe" ||
+                  op.count !== 1
+                )
+                  throw new SmokeError("WORLD_FIXTURE_FAILED");
+                attempted = true;
+                const result = await body.execute(op);
+                const immediate = materials();
+                const actual = await serverMaterials();
+                checkpoint(
+                  "workshop-craft-" +
+                    result.status +
+                    "-client-" +
+                    immediate +
+                    "-server-" +
+                    actual,
+                );
+                if (result.status !== "successful" || actual !== "3-2-1")
                   throw new SmokeError("SERVER_READBACK_MISMATCH");
+                // The recipe result and remaining ingredients can arrive in
+                // different slot updates. Only wait after server confirmation.
+                for (let poll = 0; poll < 20 && materials() !== actual; poll++)
+                  await delay(50);
+                if (materials() !== actual) {
+                  checkpoint("workshop-unsynced-" + materials());
+                  throw new SmokeError("SERVER_READBACK_MISMATCH");
+                }
                 return body.observe();
               },
               () => true,
             );
-            const made = client.survey.context().stock;
-            if (
-              made.iron_pickaxe !== 1 ||
-              made.stick !== 2 ||
-              made.iron_ingot !== 3
-            )
+            if (materials() !== "3-2-1") {
+              checkpoint("workshop-after-supply-" + materials());
               throw new SmokeError("SERVER_READBACK_MISMATCH");
+            }
             checkpoint("workshop-supplied-and-crafted");
             // The real workshop is loaded. Restore a known gallery in the
             // fixture memory and check departure, without forcing a path.
