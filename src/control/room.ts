@@ -220,6 +220,7 @@ export class ControlRoom {
     const garden = this.data.garden;
     const priorOrder = this.data.expedition;
     const priorDeparture = this.data.experience?.depart;
+    const priorAlarm = this.data.experience?.alarm ?? "";
     const count = this.data.repairs.length;
     const action = this.provisioner.next(
       this.data,
@@ -268,6 +269,9 @@ export class ControlRoom {
       this.save();
     }
     if (
+      // A preview may be the only observation during a long idle stretch.
+      // Save alarm transitions even when there is no action to finish.
+      priorAlarm !== (this.data.experience?.alarm ?? "") ||
       priorOrder !== this.data.expedition ||
       (stage === "selection" && !priorDeparture && this.data.experience?.depart)
     )
