@@ -9827,6 +9827,8 @@ async function kilnTrial(
   let fetched = false,
     shore = false;
   const fired: string[] = [];
+  const cuts = new Set<number>();
+  let verifiedLogs = 0;
   try {
     for (const cmd of [
       "time set 2500",
@@ -9864,6 +9866,20 @@ async function kilnTrial(
     await delay(350);
     if (client.survey.visibleFloor(crown))
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // Test the body as well as planning. The temporary log is separate
+    // from the fuel tree and cannot contribute inventory to the trial.
+    const above = {
+      kind: "dig" as const,
+      position: { ...crown, y: crown.y - 1 },
+    };
+    const covered = await body.execute(above);
+    if (
+      covered.status !== "failed" ||
+      client.survey.block(above.position) !== "birch_log"
+    ) {
+      checkpoint("kiln-covered-log");
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
     await r.command("setblock -108 72 -18 air");
     await r.command("setblock -107 73 -18 air");
     checkpoint("crown-sightline");
@@ -9967,17 +9983,56 @@ async function kilnTrial(
               },
             });
           }
-          if (
-            (
-              await body.execute(
-                op,
-                undefined,
-                false,
-                confirmDig ? { confirmDig } : undefined,
-              )
-            ).status !== "successful"
-          )
+          const log =
+            op.kind === "dig" &&
+            op.position.x === crown.x &&
+            op.position.z === crown.z &&
+            op.position.y >= 70 &&
+            op.position.y <= 74
+              ? op.position
+              : undefined;
+          const visible =
+            log && client.survey.visibleFloor({ ...log, y: log.y + 1 });
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          if (result.status !== "successful") {
+            // Fixed labels and fixture-relative numbers only. Keep the
+            // exact failed action even when it was a compound supply step.
+            checkpoint("kiln-failed-" + op.kind + "-" + result.status);
+            if (log) {
+              const eye = result.before?.self;
+              const distance = eye
+                ? Math.hypot(
+                    log.x + 0.5 - eye.position.x,
+                    log.y + 0.5 - eye.position.y - eye.eyeHeight,
+                    log.z + 0.5 - eye.position.z,
+                  )
+                : null;
+              checkpoint(
+                "kiln-log-" +
+                  String(log.y - 70) +
+                  "-" +
+                  (visible ? "visible" : "hidden") +
+                  "-range-cm-" +
+                  (distance === null
+                    ? "missing"
+                    : String(Math.round(distance * 100))) +
+                  "-" +
+                  (client.survey.block(log) === "birch_log"
+                    ? "remaining"
+                    : "changed"),
+              );
+            }
             throw new SmokeError("SERVER_READBACK_MISMATCH");
+          }
+          if (log) {
+            cuts.add(log.y);
+            checkpoint("kiln-log-cut-" + String(log.y - 70));
+          }
           return body.observe();
         },
         () => true,
@@ -9988,13 +10043,32 @@ async function kilnTrial(
         if (
           (live.stock.birch_log ?? 0) > 0 &&
           Math.abs(live.position.x - home.x) > 32
-        )
+        ) {
           fetched = true;
+          const count = live.stock.birch_log ?? 0;
+          if (count > verifiedLogs) {
+            const held = await readInventoryCount(
+              r,
+              bot,
+              "birch_log",
+              "#logs",
+              "fixture",
+            );
+            if (held < count) {
+              checkpoint("kiln-log-stock-mismatch");
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            }
+            verifiedLogs = held;
+            checkpoint("kiln-log-held-" + String(held));
+          }
+        }
       }
       const batch = state().smelting;
       if (batch) {
-        if (batch.position.x !== -66 || batch.position.z !== -20)
+        if (batch.position.x !== -66 || batch.position.z !== -20) {
+          checkpoint("kiln-wrong-furnace");
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
         if ("input" in step && step.input)
           fired.push(batch.ore + "-" + String(batch.count));
         checkpoint("kiln-wait");
@@ -10002,6 +10076,10 @@ async function kilnTrial(
         await delay(Math.max(0, batch.check - Date.now()) + 600);
       }
       if (sites.every((q) => client.survey.block(q.position) === q.item)) break;
+    }
+    if (cuts.size !== 5 || !verifiedLogs) {
+      checkpoint("kiln-incomplete-timber");
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
     checkpoint("kiln-readback");
     await r.command("scoreboard players set #kiln fixture 0");
