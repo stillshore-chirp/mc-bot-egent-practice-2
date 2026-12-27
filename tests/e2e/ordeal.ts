@@ -5337,7 +5337,7 @@ async function stockFloorTrial(
         () => false,
         "selection",
       );
-      checkpoint("floor-plan-" + i + "-" + (step?.op?.kind ?? "none"));
+      checkpoint("floor-plan-" + String(i) + "-" + (step?.op?.kind ?? "none"));
       if (!step || !("storage" in step))
         throw new SmokeError("MOVE_NOT_CONFIRMED");
       const trip = step as Trip;
