@@ -835,6 +835,26 @@ it("distinguishes a completed meal in the open from a safe recovery", () => {
   expect(row?.values).not.toHaveProperty("note");
 });
 
+it("records a mattress start separately from reaching the covered floor", () => {
+  for (const bedExitMs of [undefined, 930]) {
+    const [row] = trialRows(
+      "bed-meal",
+      {
+        botConnected: true,
+        safeMeal: { bedStart: true, bedExitMs, shotBeforeMeal: true },
+      },
+      {},
+      "SERVER_READBACK_MISMATCH",
+    );
+    expect(observation.parse(row)).toMatchObject({
+      subject: "bed-meal",
+      status: "unmet",
+      values: { bedStart: 1, shotBeforeMeal: 1 },
+    });
+    expect(row?.values.bedExitMs).toBe(bedExitMs);
+  }
+});
+
 it("records the exposed stop even when cover and patrol are never reached", () => {
   for (const coverMs of [null, 1089]) {
     const finished = coverMs !== null;

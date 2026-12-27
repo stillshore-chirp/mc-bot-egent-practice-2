@@ -169,6 +169,8 @@ export const keys = [
   "distance",
   "hpBefore",
   "hpAfter",
+  "bedStart",
+  "bedExitMs",
   "shotBeforeMeal",
   "exposedMeal",
   "mealMs",
