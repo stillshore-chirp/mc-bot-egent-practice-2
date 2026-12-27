@@ -2036,6 +2036,42 @@ it.each([
   } else expect(first).toBeUndefined();
 });
 
+it.each(["seagrass", "kelp", "water"] as const)(
+  "follows a continuous planted shelf through two legs (%s)",
+  (start) => {
+    const { put, open, c, store, state } = fixture();
+    const water = (x: number, n: string) => put(offset(origin, x, 0), n);
+    for (let x = 0; x < 10; x++) {
+      water(x, x === 0 ? start : x === 3 ? "water" : "seagrass");
+      put(offset(origin, x, -1), "dirt");
+    }
+    water(10, "grass_block");
+    const wet = { ...view, self: { ...view.self, inWater: true, oxygen: 20 } };
+    const step = () => open().provision(wet, () => false);
+    const leg = step();
+    expect(leg?.op).toMatchObject({ kind: "move_to", position: { x: 6.5 } });
+    expect(leg?.guardSwim?.()).toBe(true);
+    put(offset(origin, 2, -1), "water");
+    expect(leg?.guardSwim?.()).toBe(false);
+    expect(step()).toBeUndefined();
+    put(offset(origin, 2, -1), "dirt");
+    put(offset(origin, 7, 1), "stone");
+    expect(step()).toBeUndefined();
+    put(offset(origin, 7, 1), "air");
+    water(8, "lava");
+    expect(step()).toBeUndefined();
+    water(8, "seagrass");
+    c.position = offset(origin, 6, 0);
+    expect(step()?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 10.5, y: 65 },
+    });
+    state.locks.push("move_to");
+    store.writeRoom(state);
+    expect(step()?.op?.kind).not.toBe("move_to");
+  },
+);
+
 it.each([
   "land",
   "gap",
