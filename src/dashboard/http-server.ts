@@ -99,7 +99,7 @@ export interface DashboardHttpServerOptions {
     | {
         recorder: Recorder;
         status: () => unknown;
-        life?: (from: number) => unknown;
+        life?: (from: number, after?: number) => unknown;
       }
     | undefined;
   readonly control?: {
@@ -352,11 +352,19 @@ export class DashboardHttpServer {
     }
     if (requestUrl.pathname === "/api/life" && this.#recording?.life) {
       const from = Number(requestUrl.searchParams.get("from"));
-      if (!Number.isSafeInteger(from) || from <= 0 || from > Date.now())
+      const after = requestUrl.searchParams.has("after")
+        ? Number(requestUrl.searchParams.get("after"))
+        : undefined;
+      if (
+        !Number.isSafeInteger(from) ||
+        from <= 0 ||
+        from > Date.now() ||
+        (after !== undefined && (!Number.isSafeInteger(after) || after <= 0))
+      )
         sendJson(response, 400, { error: "invalid_query" });
       else
         try {
-          sendJson(response, 200, this.#recording.life(from));
+          sendJson(response, 200, this.#recording.life(from, after));
         } catch {
           sendJson(response, 503, { error: "history_unavailable" });
         }

@@ -8,6 +8,11 @@ export const decisionMarkup = `
       <form id="dcSearch"><label>開始時刻（端末時刻）<input id="dcFrom" type="datetime-local" required></label>
         <button id="dcRead" type="submit">5分間を表示</button></form>
       <div id="dcReport" role="status"></div>
+      <div id="dcPages" hidden>
+        <button type="button" id="dcPrev" aria-controls="dcPast">前のページ</button>
+        <span id="dcPage"></span>
+        <button type="button" id="dcNext" aria-controls="dcPast">次のページ</button>
+      </div>
       <div id="dcPast" tabindex="0" role="region" aria-label="過去の判断と結果"></div>
     </details>
     <div id="dcQuestions" hidden></div>
@@ -22,10 +27,19 @@ export const decisionStyle = `
 #dcArchive summary{cursor:pointer;color:#dfd2ff;padding:7px 3px;font-weight:650}
 #dcSearch{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:10px 0}
 #dcSearch input{display:block;max-width:100%;margin-top:4px}
-#dcPast{max-height:300px;overflow:auto;scroll-padding-top:42px}
+#dcPages:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+#dcPages span{font-variant-numeric:tabular-nums;color:#dfd2ff}
+#decisions #dcArchive button{min-height:40px}
+#dcSearch label{min-width:0}
+#dcReport span{display:inline-block;margin-right:10px}
+#dcPast{max-height:300px;overflow:auto;scroll-padding-top:46px}
+#dcPast summary{min-height:26px}
+#dcPast th:first-child,#dcPast td:first-child{font-variant-numeric:tabular-nums}
+#dcPast td:first-child{font-size:12px;color:#d5c9ef}
+
 #dcPast table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
 #dcPast th,#dcPast td{text-align:left;white-space:normal;overflow-wrap:anywhere;vertical-align:top;padding:8px;border-bottom:1px solid #54486d}
-#dcPast th:first-child{width:86px}
+#dcPast th:first-child{width:101px}
 #dcPast th{position:sticky;top:0;background:#34295a}
 #dcPast summary{padding:0}
 #dcPast small,#dcReport{color:#cdc3e1;font-size:12px}
@@ -122,22 +136,35 @@ const dateField=byId("dcFrom")
 const localDate=new Date(Date.now()-240000)
 dateField.value=new Date(localDate.getTime()-localDate.getTimezoneOffset()*60000).toISOString().slice(0,16)
 let historyRequest=0
-byId("dcSearch").onsubmit=async event=>{
+const dcPages=byId("dcPages"),dcPrev=byId("dcPrev"),dcNext=byId("dcNext")
+byId("dcSearch").onsubmit=event=>{
  event.preventDefault()
+ void readDecisionPage(new Date(dateField.value).getTime(),[])
+}
+async function readDecisionPage(from,pages,paging=false){
  const request=++historyRequest
- const from=new Date(dateField.value).getTime()
- clear("dcPast")
+ const after=pages.at(-1)
+ const past=clear("dcPast")
+ past.scrollTop=0
+ dcPrev.disabled=dcNext.disabled=true
+ dcPages.hidden=!paging
  setText("dcReport","照合中…")
  try{
- const data=await api("/api/life?from="+from)
+ const data=await api("/api/life?from="+from+(after?"&after="+after:""))
  if(request!==historyRequest)return
  const rows=data.entries
+ let selections=0,operations=0,unconfirmed=0
  const table=elt("table"),header=elt("tr"),body=elt("tbody")
- for(const label of ["時刻","判断と理由","実行結果"])header.append(elt("th",label))
+ for(const label of ["時刻","判断と理由","実行結果"]){
+ const th=elt("th",label);th.scope="col";header.append(th)
+ }
  const thead=elt("thead");thead.append(header);table.append(thead,body)
- let last=null
+ let last=data.previous
  for(const d of rows){
- const tr=elt("tr"),time=elt("td",clockLabel(d.at)),detail=elt("td"),result=elt("td")
+ if(d.stage==="selection")selections++
+ operations+=d.operations?.length||0
+ if(d.stage==="selection"&&d.op&&!d.result)unconfirmed++
+ const tr=elt("tr"),time=elt("td",decisionTime(d.at)),detail=elt("td"),result=elt("td")
  time.append(elt("div",d.stage==="preview"?"事前点検":"再判定"))
  if(d.missed)time.append(elt("div","欠測 "+d.missed))
  if(last&&last.boot!==d.boot)time.append(elt("div","再起動"))
@@ -147,9 +174,11 @@ byId("dcSearch").onsubmit=async event=>{
  const rev=d.review
  if(rev?.alarm)detail.append(elt("div","停滞 ・ "+rev.alarm))
  if(rev?.side)detail.append(elt("div",rev.side.reason+" ・ 別作業"))
+ if(d.transition)detail.append(elt("b",d.transition))
  if(d.route?.length)info.append(elt("div",d.route.join(" → ")))
  if(rev)info.append(elt("div",rev.method+" ・ 直前 "+rev.previous))
- for(const check of d.checks||[])info.append(elt("div",check.area+" ・ "+check.detail+(check.until?" 〜 "+clockLabel(check.until):"")))
+ for(const check of d.checks||[])info.append(elt("div",check.area+(check.blocked?" ・ 制約 ・ ":" ・ ")+check.detail+(check.count>1?" ×"+check.count:"")+(check.until?" 〜 "+clockLabel(check.until):"")))
+ if(d.omitted)info.append(elt("div","ほか "+d.omitted+" 件を省略"))
  detail.append(info)
  const back=d.checks?.find(v=>v.area==="復帰")
  if(back)detail.append(elt("b",back.detail))
@@ -162,9 +191,30 @@ byId("dcSearch").onsubmit=async event=>{
  if(d.retry)result.append(elt("div",clockLabel(d.retry)+" 以降"))
  tr.append(time,detail,result);body.append(tr);last=d
  }
- setText("dcReport","過去 "+clockLabel(from)+" 〜 "+clockLabel(from+300000)+" ・ "+(rows.length?rows.length+"件":"記録なし（原因不明）")+(data.truncated?" ・ 先頭250件のみ":"")+(data.lost?" ・ 未保存 "+data.lost+"件":""))
- if(rows.length)byId("dcPast").append(table)
- }catch{if(request===historyRequest)setText("dcReport","取得できません。開始時刻と接続を確認してください。")}
+ const period=new Date(from).toLocaleDateString("ja-JP")+" "+clockLabel(from)+" 〜 "+clockLabel(from+300000)
+ const first=pages.length*250+1
+ const report=clear("dcReport")
+ report.append(elt("div",period+(rows.length?"":" ・ 記録なし（原因不明）")))
+ if(rows.length){
+ const counts=["事前点検 "+(rows.length-selections)+"件","再判定 "+selections+"件","対応する操作 "+operations+"件"]
+ if(data.truncated||after)counts.unshift("このページ")
+ if(unconfirmed)counts.push("結果未確認 "+unconfirmed+"件")
+ for(const label of counts)report.append(elt("span",label))
+ }
+ if(data.lost)report.append(elt("div","現在の未保存 "+data.lost+"件"))
+ if(rows.length)past.append(table)
+ dcPages.hidden=!after&&!data.truncated
+ setText("dcPage",first+"〜"+(first+rows.length-1)+"件目")
+ dcPrev.disabled=!after
+ dcNext.disabled=!data.next
+ dcPrev.onclick=()=>readDecisionPage(from,pages.slice(0,-1),true)
+ dcNext.onclick=()=>readDecisionPage(from,[...pages,data.next],true)
+ if(paging && rows.length && (document.activeElement===document.body||dcPages.contains(document.activeElement)))past.focus()
+ }catch{
+ if(request!==historyRequest)return
+ dcPages.hidden=true
+ setText("dcReport","履歴を取得できません。開始時刻と接続を確認して再検索してください。")
+ }
 }
 function showQuestions(r){
   const line=byId("dcQuestions"),text=questionSummary(r);

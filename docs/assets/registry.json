@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "0d122a48ffd11fa96f8cf031171ec7d6509fb896e49b3e229bb8a00c3bc30b36",
-  "reviewSha256": "0e92c0a64eadfd3979449de07d4a7b73c6ca164cae1e64c7260b6eee94632080",
-  "reviewedSet": "952826ff776b3f28a8e6c7b29ee8f54f2c6a3faafd479a1322faeed4d46d6060",
+  "reviewSha256": "f466f927892e02d089dcf2ad51773be116a8e72eb6bcf627ed6f293b02919462",
+  "reviewedSet": "4f4dac61fcac0ca66825d3ada51eb4c7311df212dbe7558c7a0c9c73266edf87",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -550,14 +550,14 @@
       "evidence": "docs/observation-examples/view-day.png"
     },
     "src/dashboard/http-server.ts": {
-      "sha256": "a69870a176599f5420794ed1ae4a9f9398ce0910b0f955142de3091041344656",
+      "sha256": "76a3b7c0e656fd2a121b39e8f0884b940028afb6682923db5c0f2557d1e14466",
       "source": "src/dashboard/http-server.ts",
       "kind": "original",
       "method": "画面へのローカル配信・記録",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/control-deck.png"
+      "evidence": "docs/observation-examples/decision-pages-after.png"
     },
     "src/dashboard/inventory.ts": {
       "sha256": "39de9796c2346dd20be9aa0cbf28196ff775f0e0038753baad3ea90020309c0a",
@@ -1154,14 +1154,14 @@
       "evidence": "docs/observation-examples/upkeep-wait-new.png"
     },
     "src/dashboard/decisions.ts": {
-      "sha256": "5dc46c5d0b21662798336c88e4f74c9b9573256bca762d1b4d20a894ad61c00c",
+      "sha256": "5eb7405f6d2333631e20aa0bd999a9dad42ed9881bb7c6a2ba4d91c112504b7b",
       "source": "src/dashboard/decisions.ts",
       "kind": "ai-assisted",
-      "method": "生活作業の条件・5分間の過去の判断と実行結果をローカルHTMLとCSSで表示",
+      "method": "端末時刻で指定した5分間を保存順に照合し、過去の判断と対応する操作の件数をページ別に表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/material-question-after.png",
+      "evidence": "docs/observation-examples/decision-pages-after.png",
       "inputsReviewed": "自作の時系列と数値表示。ゲームの画像、フォントや外部素材を使用しない。"
     },
     "docs/observation-examples/decision-monitor.png": {
@@ -1324,6 +1324,26 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/shortage-after.png"
+    },
+    "docs/observation-examples/decision-pages-before.png": {
+      "sha256": "0a426ecb97b495f37c0d34f9af1cde7209b9b238d9fd17c937b006626a876ff9",
+      "source": "src/dashboard/decisions.ts",
+      "kind": "test-capture",
+      "method": "隔離Chromeで合成した判断622件の先頭を表示（#479、変更前）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/decision-pages-before.png"
+    },
+    "docs/observation-examples/decision-pages-after.png": {
+      "sha256": "6ed9b3f3c87384c54b631f1f50244ad7b76b0a33d5bd0acd54364b3f17595a8c",
+      "source": "src/dashboard/decisions.ts",
+      "kind": "test-capture",
+      "method": "隔離Chromeで合成した判断622件の先頭を表示（#479、変更後）",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/decision-pages-after.png"
     }
   },
   "excludedDependencyAssets": {
