@@ -4189,6 +4189,9 @@ export class Provisioner {
     }
     // A furnace can fall outside the 32-block observation radius en route.
     // Retain the purpose, never a permission to fell a particular tree.
+    // Actionable sowing and seed retrieval were considered above. A plot
+    // still waiting for seeds or a retry must not cancel a timber leg that
+    // could be started again immediately under the very same conditions.
     const tripFuel = this.timberTrip;
     if (
       tripFuel &&
@@ -4198,7 +4201,6 @@ export class Provisioner {
     ) {
       const ready =
         upkeep &&
-        !s.replant &&
         !s.smelting &&
         !s.locks.includes("move_to") &&
         !s.locks.includes("dig") &&
@@ -4235,7 +4237,6 @@ export class Provisioner {
         !s.locks.includes("move_to") &&
         (free.stick ?? 0) < 4 &&
         !wood.length &&
-        !s.replant &&
         !s.smelting
       ) {
         const pickup = drop(fallenLogs, true);
