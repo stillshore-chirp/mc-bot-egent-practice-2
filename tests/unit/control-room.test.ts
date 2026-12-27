@@ -10702,3 +10702,85 @@ it.each(["stone", "air", "chest", "descent", "existing"])(
     });
   },
 );
+
+it.each([
+  { light: 22, bread: 12, target: "ore" },
+  { light: 24, bread: 12, target: "ore" },
+  { light: 24, bread: 7, target: "ore" },
+  { light: 7, bread: 12, target: "return" },
+  { light: 22, bread: 2, target: "return" },
+  { light: 8, bread: 4, target: "ore" },
+  { light: 22, bread: 12, target: "supplies" },
+])(
+  "does not reverse a lit approach solely for a travel margin ($light/$bread/$target)",
+  ({ light, bread, target: goal }) => {
+    const { store, world, agent, blocks, state } = setup();
+    const home = { ...origin, x: -42 };
+    const s = state();
+    s.landmarks = { home };
+    s.provisionUntil = Date.now() + 1800000;
+    const chest = { ...origin, x: 2 };
+    if (goal === "supplies") {
+      blocks.set(key(chest), "chest");
+      s.storageMemory = [
+        {
+          position: chest,
+          dimension: "overworld",
+          stock: { torch: 8 },
+          space: {},
+          at: Date.now(),
+        },
+      ];
+    }
+    store.writeRoom(s);
+    const stock = {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      bread,
+      raw_iron: 23,
+      torch: light,
+    };
+    const w = {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      baseChests: () => (goal === "supplies" ? [chest] : []),
+    };
+    const room = new ControlRoom(store, w, agent);
+    const position = { ...origin, x: 10, dimension: "overworld" };
+    const observed = {
+      ...view,
+      perception: {
+        ...view.perception,
+        blocks: [],
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 17,
+              position,
+              distance: 10,
+              droppedItem: { name: "raw_iron", count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const step = room.provision(observed, () => false);
+    if (goal === "return")
+      expect(step?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: -41.5 },
+      });
+    else if (goal === "supplies") {
+      expect(step).toMatchObject({
+        op: { kind: "open_window" },
+        take: { item: "torch", count: 2 },
+      });
+      stock.torch = 24;
+      expect(room.provision(observed, () => false)?.op).toMatchObject({
+        kind: "collect_item",
+        entityId: 17,
+      });
+    } else
+      expect(step?.op).toMatchObject({ kind: "collect_item", entityId: 17 });
+  },
+);

@@ -685,6 +685,7 @@ async function storageTrial(
   owner: string,
   create: Create,
 ) {
+  await litApproachTrial(client, body, r, bot);
   await stockFloorTrial(client, body, r, bot);
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const old = { x: 22, y: 70, z: -13 };
@@ -5270,6 +5271,83 @@ async function repairOrderTrial(
   }
 }
 
+async function litApproachTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: -25, y: 213, z: 12 };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -27 212 10 32 212 14 stone",
+      ...[-25, -17, -9, -1, 7, 15, 23, 31].map(
+        (x) => `setblock ${x} 213 10 torch`,
+      ),
+      "tp " + bot + " 17.5 213 12.5 -90 0",
+      "give " + bot + " bread 12",
+      "give " + bot + " torch 22",
+      "give " + bot + " stone_pickaxe",
+      "give " + bot + " stone_sword",
+      "give " + bot + " raw_iron 23",
+      'summon item 27.5 213 12.5 {Tags:["margin_ore"],Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(800);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        provisionUntil: Date.now() + 1800000,
+      }),
+    );
+    const room = makeRoom(client, store);
+    const count = () =>
+      readInventoryCount(r, bot, "raw_iron", "#held", "fixture");
+    const start = await readServerPosition(r, bot);
+    if (start.x - home.x < 40 || (await count()) !== 23)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 4; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint(
+        "margin-" +
+          (op?.kind === "move_to" && op.position.x < 0
+            ? "back"
+            : (op?.kind ?? "none")),
+      );
+      if (!step || !op || !["equip", "collect_item"].includes(op.kind))
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await room.supply(
+        step,
+        async (action) => {
+          const result = await body.execute(action);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(500);
+      if ((await count()) === 24) break;
+    }
+    if (
+      (await count()) !== 24 ||
+      (await readServerPosition(r, bot)).x < 25 ||
+      (await readInventoryCount(r, bot, "torch", "#lit", "fixture")) !== 22
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("margin-ore-collected");
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("kill @e[tag=margin_ore]");
+    await r.command("fill -27 213 10 32 213 14 air");
+    await r.command("fill -27 212 10 32 212 14 air");
+  }
+}
+
 async function stockFloorTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -9624,6 +9702,7 @@ export async function verifyOrdeal(
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
       "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
+      "lit-approach": () => litApproachTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),

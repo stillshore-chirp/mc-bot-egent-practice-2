@@ -55,6 +55,7 @@ export const boundaries: Record<string, Record<string, string[]>> = {
     hollowTrial: ["repairs"],
     storageTrial: ["storage"],
     stockFloorTrial: ["storage"],
+    litApproachTrial: ["storage"],
     chaseTrial: ["escape"],
     lavaTrial: ["escape"],
   },

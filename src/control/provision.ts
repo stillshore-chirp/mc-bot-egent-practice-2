@@ -4847,8 +4847,19 @@ export class Provisioner {
       !s.replant &&
       !restricted(distantBase)
     ) {
-      const back = move(distantBase, "遠征前に作業場へ戻り食料・照明を補充", 2);
-      if (eligible(back)) return choose(back, "遠征準備");
+      // The larger kit is a preparation target, not a reason to reverse
+      // an otherwise viable approach. Use a known box along the route.
+      const light = take(["torch"], kit.minLight - kit.light);
+      if (light?.op?.kind === "open_window" && eligible(light))
+        return choose(light, "遠征準備", "通り道で松明を補充");
+      if (!supplies(free, false).ready) {
+        const back = move(
+          distantBase,
+          "遠征前に作業場へ戻り食料・照明を補充",
+          2,
+        );
+        if (eligible(back)) return choose(back, "遠征準備");
+      } else checks.add("探索", "予備の補充は作業場に立ち寄る際に再評価");
     }
     const replan = (iron: boolean) => {
       const home = front?.work ?? distantBase;
