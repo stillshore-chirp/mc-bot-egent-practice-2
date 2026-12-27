@@ -166,6 +166,18 @@ class LifeWindow(unittest.TestCase):
             interrupted["bodyEvidence"]["sameLife"] = False
             split = crosscheck(db, 0, [*ops, interrupted])
             self.assertNotIn("resumed", split["iron_steps"])
+            self.assertEqual(split["iron_observations"]["equipped"], 1)
+            # A failed detour with verified continuity need not return a view.
+            detour = event(6, 2.6, 2.7, "move_to", False)
+            row = dict(version=1, stage="selection", op="move_to", before=stock, checks=[])
+            outcome = dict(ended=2700, after=None, result="未到達",
+                           operations=[dict(id=6, kind="move_to", status="failed")])
+            db.execute("INSERT INTO life_decisions VALUES(6,1,2600,0,?,?)",
+                       (json.dumps(row), json.dumps(outcome)))
+            self.assertEqual(crosscheck(db, 0, [*ops, detour])["iron_steps"]["resumed"], 1)
+            detour["bodyEvidence"]["sameLife"] = None
+            self.assertNotIn("resumed", crosscheck(db, 0, [*ops, detour])["iron_steps"])
+            db.execute("DELETE FROM life_decisions WHERE seq=6")
             db.execute("UPDATE life_decisions SET boot=2 WHERE seq>=4")
             self.assertNotIn("resumed", check()["iron_steps"])
             db.execute("UPDATE life_decisions SET boot=1")

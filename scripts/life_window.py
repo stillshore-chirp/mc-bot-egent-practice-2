@@ -177,6 +177,7 @@ def crosscheck(db, start, operations):
     results = Counter()
     linked = set()
     iron_steps = Counter()
+    iron_observations = Counter()
     sequence = ("acquired", "smelted", "crafted", "equipped", "resumed")
     stage = 0
     prior_boot = None
@@ -253,10 +254,19 @@ def crosscheck(db, start, operations):
             # A later unrelated action cannot stand in for a missed stage.
             if (not linked_life or kind == "死亡・再照合"
                     or (current_life and interruptions[current_life-1] >= at)
-                    or (before.get("health") or 0) <= 0 or (after.get("health") or 0) <= 0):
+                    or (before.get("health") or 0) <= 0):
+                stage = 0
+            elif not after and actual["operations"] and all(
+                    sub["status"] == "failed" for sub in actual["operations"]):
+                # No view on failed travel. The matched Body records still
+                # confirm continuity, but cannot advance any stage.
+                pass
+            elif (after.get("health") or 0) <= 0:
                 stage = 0
             elif d["stage"] == "selection":
                 step = iron_step(kind, before, after, successful)
+                if step and step != "resumed":
+                    iron_observations[step] += 1
                 if sequence[stage] == "resumed" and not (before.get("worn") and after.get("worn")):
                     stage = 0
                 if step == sequence[stage]:
@@ -285,7 +295,8 @@ def crosscheck(db, start, operations):
             decisions["unreadable"] += 1
     return dict(recorded=bool(boots), boots=len(boots), linked=len(linked),
                 hourly=slices, other_or_unlinked=len(ops)-len(linked),
-                decisions=decisions, results=results, iron_steps=iron_steps)
+                decisions=decisions, results=results, iron_steps=iron_steps,
+                iron_observations=iron_observations)
 
 
 if __name__ == "__main__":
