@@ -794,6 +794,99 @@ it("does not reuse a marked descent during a dry-trip hold despite extensive his
   e.until = Date.now() - 1;
   expect(plan()?.stairSteps).toBe(30);
 });
+it("keeps recent stair comparisons and retries through a full mining run and reload", () => {
+  const at = Date.now();
+  const e = initial("overworld", at - 600000);
+  const stairs = "stairs/17/83/-18";
+  let i = 0;
+  const arrive = (key: string, t: number) =>
+    record(e, String(++i), key, "move_to", b, b, true, t - 100, t);
+  const dig = (offset: number, t: number) => {
+    for (let x = offset; x < offset + 229; x++) {
+      record(
+        e,
+        String(++i),
+        "probe/" + String(x) + "/24/0",
+        "dig",
+        b,
+        b,
+        true,
+        t - 1,
+        t,
+      );
+    }
+  };
+  for (const t of [at - 480000, at - 450000, at - 420000]) arrive(stairs, t);
+  record(
+    e,
+    String(++i),
+    "probe/0/25/0",
+    "dig",
+    b,
+    b,
+    false,
+    at - 10000,
+    at - 9000,
+  );
+  dig(0, at - 1);
+  const saved = experience.parse(JSON.parse(JSON.stringify(e)));
+  expect(saved.sites).toHaveLength(128);
+  expect(saved.sites[0]?.key).toBe("probe/228/24/0");
+  expect(saved.sites.find((s) => s.key === stairs)).toMatchObject({
+    visits: 3,
+    dry: 3,
+    retry: at + 480000,
+  });
+  expect(saved.sites.find((s) => s.key === "probe/0/25/0")?.retry).toBe(
+    at + 51000,
+  );
+  record(saved, "return-to-tip", stairs, "move_to", b, b, true, at, at + 1);
+  expect(saved.result).toBe("再訪・目標差分なし");
+  expect(saved.sites[0]?.visits).toBe(4);
+  dig(229, at + 500000);
+  expect(e.sites.some((s) => s.key === stairs)).toBe(false);
+  expect(e.sites.some((s) => s.key === "probe/0/25/0")).toBe(false);
+  expect(e.sites).toHaveLength(128);
+});
+
+it("bounds the retained stairs without displacing the latest observations", () => {
+  const now = Date.now();
+  const e = initial("overworld", now - 1000);
+  for (let i = 0; i < 130; i++) {
+    record(
+      e,
+      String(i),
+      "stairs/" + String(i) + "/24/0",
+      "move_to",
+      b,
+      b,
+      true,
+      now - 1000 + i,
+      now - 999 + i,
+    );
+  }
+  expect(e.sites).toHaveLength(128);
+  expect(e.sites.at(-1)?.key).toBe("stairs/2/24/0");
+  for (let i = 0; i < 150; i++) {
+    record(
+      e,
+      "cut-" + String(i),
+      "probe/" + String(i) + "/24/0",
+      "dig",
+      b,
+      b,
+      true,
+      now + i,
+      now + i + 1,
+    );
+  }
+  expect(e.sites).toHaveLength(128);
+  expect(e.sites.filter((s) => s.key.startsWith("stairs/"))).toHaveLength(32);
+  expect(e.sites.slice(0, 96).map((s) => s.key)).toEqual(
+    Array.from({ length: 96 }, (_, i) => "probe/" + String(149 - i) + "/24/0"),
+  );
+});
+
 it("passes over a repeatedly dry alternative for an unvisited safe landing on the same stair", () => {
   const home = { x: 0, y: 46, z: 0 };
   const c = {
