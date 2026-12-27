@@ -369,8 +369,9 @@ export class Prospect {
   ) {
     this.inspections++;
     if (!arrived) {
+      // A missed local stop excludes its vicinity, not the independent
+      // restart attempt. Keep the original rest deadline and retry guard.
       this.excluded.push(p);
-      this.reconsiderAt = Infinity;
       return;
     }
     const c = w.context();
