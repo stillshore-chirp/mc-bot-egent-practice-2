@@ -358,6 +358,7 @@ async function runScenario(
         scenario === "chest-release" ||
         scenario === "dawn-rest" ||
         scenario === "safe-meal" ||
+        scenario === "bed-meal" ||
         scenario === "fork-meal" ||
         scenario === "pinned-meal" ||
         scenario === "sheltered-rest" ||
@@ -442,6 +443,7 @@ async function executeSmoke(
         "dawn-rest",
         "safe-meal",
         "pinned-meal",
+        "bed-meal",
         "fork-meal",
         "sheltered-rest",
         "night-rest",
@@ -845,6 +847,7 @@ async function executeSmoke(
     scenario === "bank-shots" ||
     scenario === "bank-corner" ||
     scenario === "safe-meal" ||
+    scenario === "bed-meal" ||
     scenario === "fork-meal" ||
     scenario === "pinned-meal" ||
     scenario === "patrol" ||
@@ -1068,6 +1071,7 @@ async function executeSmoke(
       if (
         scenario === "safe-meal" ||
         scenario === "pinned-meal" ||
+        scenario === "bed-meal" ||
         scenario === "fork-meal"
       ) {
         state.evidence.safeMeal = {

@@ -14,6 +14,8 @@ import {
 } from "./server-checks.js";
 
 export interface MealEvidence {
+  bedStart?: boolean;
+  bedExitMs?: number;
   shotBeforeMeal: boolean;
   exposedMeal: boolean;
   coveredMeal: boolean;
@@ -35,8 +37,9 @@ export async function safeMeal(
   runtime: CompanionRuntime,
   e: MealEvidence,
   record: () => Promise<void>,
-  scenario: "safe-meal" | "pinned-meal" | "fork-meal",
+  scenario: "safe-meal" | "pinned-meal" | "fork-meal" | "bed-meal",
 ) {
+  const beds = scenario === "bed-meal";
   const pinned = scenario === "pinned-meal";
   const home = { x: pinned ? 0 : 5, y: 70, z: 0 };
   await r.command("weather clear");
@@ -58,6 +61,22 @@ export async function safeMeal(
   // escape in view. The side wall and the meal criteria stay unchanged.
   if (scenario === "fork-meal")
     await expectRconSuccess(r, "fill 0 69 -7 0 69 -2 grass_block");
+  // Start on a mattress with a second bed across the only route to
+  // cover. The rear wall keeps the first shot from pushing us off it.
+  if (beds) {
+    await r.command("tp " + bot + " 0.5 71 0.5");
+    await r.command("fill -1 70 -2 1 72 -2 stone_bricks");
+    await r.command("fill -1 70 -1 -1 72 0 stone_bricks");
+    for (const x of [0, 1]) {
+      await r.command(
+        `setblock ${x} 70 0 white_bed[facing=north,part=foot] strict`,
+      );
+      await r.command(
+        `setblock ${x} 70 -1 white_bed[facing=north,part=head] strict`,
+      );
+    }
+    await r.command("tp " + bot + " 0.5 70.5625 0.5");
+  }
   // Straight dead end. There is floor toward the shooter, but no exit
   // behind or beside the player. Only the bot can close the line of fire.
   if (pinned) {
@@ -150,6 +169,21 @@ export async function safeMeal(
   const hit = await vital("Health");
   e.shotBeforeMeal = hit < before && hit > 0;
   if (!e.shotBeforeMeal) throw new SmokeError("SERVER_READBACK_MISMATCH");
+  if (beds) {
+    const p = await readServerPosition(r, bot);
+    await r.command("scoreboard players set #beds fixture 0");
+    await r.command(
+      "execute if block 0 70 0 white_bed if block 0 70 -1 white_bed if block 1 70 0 white_bed if block 1 70 -1 white_bed run scoreboard players set #beds fixture 1",
+    );
+    e.bedStart =
+      p.x >= 0 &&
+      p.x < 1 &&
+      p.z >= -1 &&
+      p.z < 1 &&
+      Math.abs(p.y - 70.5625) < 0.01 &&
+      (await readScore(r, "#beds", "fixture")) === 1;
+    if (!e.bedStart) throw new SmokeError("WORLD_FIXTURE_FAILED");
+  }
   e.minHealth = hit;
   const start = Date.now();
   await runtime.start();
@@ -165,6 +199,13 @@ export async function safeMeal(
     const hidden = pinned
       ? p.z < 2 && (await screened())
       : p.x >= 3.5 && p.x < 6 && p.z >= -1 && p.z < 1;
+    if (
+      beds &&
+      hidden &&
+      e.bedExitMs === undefined &&
+      Math.abs(p.y - 70) < 0.01
+    )
+      e.bedExitMs = Date.now() - start;
     const eating =
       store.snapshot().activeOperation?.operation.kind === "consume";
     if (eating) {
@@ -191,6 +232,7 @@ export async function safeMeal(
       e.coveredMeal &&
       e.mealMs !== null &&
       e.health > hit &&
+      (!beds || e.bedExitMs !== undefined) &&
       e.patrolFinished &&
       !e.exposedMeal &&
       (await beef()) === 1 &&

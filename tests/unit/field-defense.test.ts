@@ -1415,9 +1415,11 @@ it("escapes across a row of beds during a pillager volley without using a blocke
     self: { ...v.self, position: { ...v.self.position, y: 70.5625 } },
   };
   let blocked = false;
+  let loaded = true;
   const map: Worksite = {
     ...floor,
     cell: ({ x, y, z }) => {
+      if (!loaded && x === -1 && y === 72) return null;
       if (y === 69) return "stone_bricks";
       if (x > 0 || x < -5 || Math.abs(z) > 1) return "birch_planks";
       if (y === 70 && x >= -1) return "white_bed";
@@ -1442,6 +1444,9 @@ it("escapes across a row of beds during a pillager volley without using a blocke
   if (op?.kind !== "move_to") throw Error("no escape");
   expect(op.position.x).toBeLessThan(-1);
   expect(next(true)).toBeUndefined();
+  loaded = false;
+  expect(next()).toBeUndefined();
+  loaded = true;
   blocked = true;
   expect(next()).toBeUndefined();
 });
