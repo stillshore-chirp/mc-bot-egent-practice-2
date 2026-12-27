@@ -52,6 +52,7 @@ export const cases = [
   "wading-store",
   "sow-ledge",
   "grass-bank",
+  "relay-drop",
   "field-exit",
   "auto-iron",
   "bed-exit",

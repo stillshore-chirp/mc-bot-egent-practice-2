@@ -8058,6 +8058,7 @@ async function workshopTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
+  lowerDrop = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const work = { x: -85, y: 53, z: -20 },
@@ -8085,6 +8086,11 @@ async function workshopTrial(
   );
   let room = makeRoom(client, store);
   try {
+    if (lowerDrop) {
+      // The standalone probe has no preceding kiln terrain setup.
+      await r.command("forceload add -100 -22 -81 -18");
+      await r.command("fill -100 48 -22 -81 56 -18 stone");
+    }
     for (const cmd of [
       "clear " + bot,
       "fill -87 52 -22 -82 56 -18 stone",
@@ -8206,6 +8212,25 @@ async function workshopTrial(
         saved.locks.pop();
         store.writeRoom(saved);
         room = makeRoom(client, store);
+        if (lowerDrop) {
+          await r.command("fill -83 50 -20 -83 51 -20 air");
+          await r.command("setblock -83 49 -20 stone");
+          await r.command(
+            'summon item -82.5 50 -19.5 {Tags:["relay_drop"],Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
+          );
+          await delay(600);
+          const items = (await body.observe()).perception.nearbyDroppedItems;
+          if (
+            !items?.entities.some(
+              (d) =>
+                d.droppedItem?.name === "raw_iron" &&
+                d.distance <= 4 &&
+                Math.floor(d.position.y) === 50,
+            )
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          checkpoint("relay-drop-below");
+        }
         checkpoint("workshop-rechecked");
       }
       const current = client.survey.context();
@@ -8233,6 +8258,33 @@ async function workshopTrial(
         client.survey.block(crafting_table) === "crafting_table"
       ) {
         checkpoint("workshop-ingot-and-advance");
+        if (lowerDrop) {
+          await r.command("scoreboard players set #below fixture 0");
+          await r.command(
+            "execute if entity @e[type=item,tag=relay_drop] run scoreboard players set #below fixture 1",
+          );
+          if (
+            (await readScore(r, "#below", "fixture")) !== 1 ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "raw_iron",
+              "#cargo",
+              "fixture",
+            )) !== 23 ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "iron_ingot",
+              "#cargo",
+              "fixture",
+            )) !== 1 ||
+            Math.floor((await readServerPosition(r, bot)).y) !== work.y
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("relay-drop-ingot-held");
+          return;
+        }
         const pending = roomSchema.parse(store.readRoom());
         const remote = { ...work, x: -75 };
         await r.command("setblock -75 53 -20 air");
@@ -9161,10 +9213,15 @@ async function workshopTrial(
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     store.close();
+    if (lowerDrop) {
+      await r.command("kill @e[type=item,tag=relay_drop]");
+      await r.command("fill -83 50 -20 -83 51 -20 stone");
+    }
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
     await r.command("setblock -75 53 -20 stone");
     await r.command("fill -87 52 -22 -82 56 -18 stone");
+    if (lowerDrop) await r.command("forceload remove -100 -22 -81 -18");
     await delay(500);
   }
 }
@@ -10548,6 +10605,7 @@ export async function verifyOrdeal(
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
+      "relay-drop": () => workshopTrial(client, body, r, bot, owner, true),
       "grass-bank": () => grassBankTrial(client, body, r, bot, owner, create),
       "field-exit": () => fieldExitTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
