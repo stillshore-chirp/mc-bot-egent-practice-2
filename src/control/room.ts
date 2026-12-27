@@ -15,7 +15,12 @@ import {
 } from "./materials.js";
 import { questionHealth } from "./question-health.js";
 import { patrolWaypoint } from "./prospect.js";
-import { contestedLoss, nearLoss, observeLossThreat } from "./recovery.js";
+import {
+  contestedLoss,
+  lossThreatRange,
+  nearLoss,
+  observeLossThreat,
+} from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
 import { recordBlast } from "./repair.js";
 import {
@@ -1971,6 +1976,10 @@ export class ControlRoom {
           : this.lastLivingStock;
       delete this.lastLivingStock;
       this.data.losses.unshift({
+        ...(observed?.hostileDistance !== undefined &&
+        observed.hostileDistance <= lossThreatRange
+          ? { contested: true }
+          : {}),
         ...(observed?.carried.length
           ? { carried: observed.carried }
           : last?.dimension === dimension && at - last.at <= 5000

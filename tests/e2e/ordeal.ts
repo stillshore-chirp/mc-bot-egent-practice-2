@@ -3308,11 +3308,41 @@ async function chaseTrial(
         await r.command(`tp ${bot} ${back.x} ${back.y} ${back.z}`);
         await r.command("setblock 17 83 -10 air");
         await delay(450);
-        const next = room.provision(
-          await body.observe(),
-          () => false,
-          "selection",
-        );
+        const level = await body.observe();
+        // Reuse the actual encounter and two views of the same sword.
+        // A separate store keeps the ore-free case independent of the
+        // original loss and its in-memory pursuit timer.
+        const supplies = CompanionStore.open(":memory:", {
+          ownerUsername: owner,
+        });
+        try {
+          const lost = roomSchema.parse(store.readRoom()).losses[0];
+          if (!lost) throw new SmokeError("SERVER_READBACK_MISMATCH");
+          supplies.writeRoom(
+            roomSchema.parse({
+              losses: [
+                {
+                  dimension: lost.dimension,
+                  at: lost.at,
+                  site: lost.site,
+                  failed: false,
+                  carried: ["bread", "iron_sword"],
+                },
+              ],
+            }),
+          );
+          makeRoom(client, supplies).noteContestedLoss(exposed);
+          const restored = makeRoom(client, supplies);
+          if (
+            !restored.contestedPickup(ledge, below.position) ||
+            restored.contestedPickup(level, below.position)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("pursuit-supplies");
+        } finally {
+          supplies.close();
+        }
+        const next = room.provision(level, () => false, "selection");
         checkpoint("pursuit-next-" + (next?.op?.kind ?? "idle"));
         if (next?.op?.kind !== "collect_item" || next.op.entityId !== sword.id)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
