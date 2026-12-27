@@ -1156,6 +1156,124 @@ async function recoveryTrial(
   }
 }
 
+async function blastCoverTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    await r.command("fill 9 87 -17 19 91 -15 stone");
+    await r.command("fill 10 88 -16 18 90 -16 air");
+    await r.command("setblock 11 89 -15 iron_ore");
+    await r.command("clear " + bot);
+    for (const item of ["stone_pickaxe", "bread 8", "torch 24", "cobblestone"])
+      await r.command("give " + bot + " " + item);
+    await r.command("tp " + bot + " 10.5 88 -15.5 -90 0");
+    await expectRconSuccess(
+      r,
+      'summon creeper 17.5 88 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pinned_blast"]}',
+    );
+    await delay(650);
+    const before = await body.observe();
+    if (
+      !before.perception.nearbyHostiles?.entities.some(
+        (m) => m.name === "creeper" && Math.abs(m.distance - 7) < 0.1,
+      ) ||
+      client.survey.block({ x: 11, y: 89, z: -15 }) !== "iron_ore" ||
+      client.survey.context().stock.cobblestone !== 1
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await expectRconSuccess(
+      r,
+      "data merge entity @e[tag=pinned_blast,limit=1] {NoAI:0b}",
+    );
+    // Observe real pursuit before the miner can obstruct the line of sight.
+    let closing = false;
+    for (let i = 0; i < 30; i++) {
+      await delay(50);
+      const contact = (
+        await body.observe()
+      ).perception.nearbyHostiles?.entities.find((m) => m.name === "creeper");
+      if (contact && contact.distance < 6.7 && contact.distance > 4) {
+        closing = true;
+        break;
+      }
+    }
+    if (!closing) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("blast-approach");
+    await runtime.start();
+    let screened = false;
+    for (let i = 0; i < 60; i++) {
+      await delay(150);
+      if (client.survey.context().health <= 0) break;
+      if (client.survey.block({ x: 12, y: 89, z: -16 }) !== "cobblestone")
+        continue;
+      if (!screened) checkpoint("blast-screen");
+      screened = true;
+      if (client.survey.block({ x: 11, y: 89, z: -15 }) !== "air") continue;
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 30,
+      }).records;
+      const placed = ops.find(
+        (o) =>
+          o.operation.kind === "place" &&
+          o.status === "successful" &&
+          key(o.operation.position) === key({ x: 12, y: 89, z: -16 }),
+      );
+      const dug = ops.find(
+        (o) =>
+          o.operation.kind === "dig" &&
+          o.status === "successful" &&
+          key(o.operation.position) === key({ x: 11, y: 89, z: -15 }),
+      );
+      if (
+        !placed?.bodyEvidence.completedAt ||
+        !dug?.bodyEvidence.startedAt ||
+        !placed.purpose?.includes("クリーパー") ||
+        !placed.purpose.includes("ブロック") ||
+        placed.bodyEvidence.completedAt > dug.bodyEvidence.startedAt
+      )
+        continue;
+      await r.command("scoreboard players set #blast fixture 0");
+      await r.command(
+        "execute positioned 10.5 88 -15.5 if entity @a[name=" +
+          bot +
+          ",distance=..1.5] if entity @e[tag=pinned_blast,distance=..6.8] if block 12 89 -16 cobblestone if block 11 89 -15 air run scoreboard players set #blast fixture 1",
+      );
+      if ((await readScore(r, "#blast", "fixture")) !== 1) continue;
+      if (
+        (await readInventoryCount(
+          r,
+          bot,
+          "cobblestone",
+          "#blast",
+          "fixture",
+        )) !== 0 ||
+        client.survey.context().health !== (before.self.health ?? 0)
+      )
+        break;
+      checkpoint("blast-working-behind-cover");
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=pinned_blast]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 9 87 -17 19 91 -15 air");
+    await delay(550);
+  }
+}
+
 // Reproduce the competing directions of travel. The two stationary threats
 // are visible throughout the first move. They must not drag the second move
 // east as well when a safe southern exit gets closer to home.
@@ -10649,6 +10767,7 @@ export async function verifyOrdeal(
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
+      "blast-cover": () => blastCoverTrial(client, body, r, bot, owner, create),
       "lava-resume": () =>
         sealedTrial(client, body, r, bot, owner, create, 89, true),
       "lava-step": () => lavaTrial(client, body, r, bot, owner, create, true),

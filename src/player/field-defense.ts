@@ -171,6 +171,64 @@ export function mealThreat(mobs: readonly Mob[]) {
   );
 }
 
+// A head-high block is enough to interrupt the approach through a narrow
+// mine. Aim at a visible side support so the first placement breaks sight.
+export function blastCover(
+  v: View,
+  map: Worksite,
+  mobs: readonly Mob[],
+  supplies: Parameters<typeof mealCover>[3],
+) {
+  const mob = blastThreat(mobs);
+  const p = v.self.position;
+  if (
+    !mob ||
+    mobs.length !== 1 ||
+    mob.distance < 3.5 ||
+    Math.abs(mob.position.y - p.y) > 0.5
+  )
+    return;
+  const dx = mob.position.x - p.x,
+    dz = mob.position.z - p.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 3.5) return;
+  const head = {
+    x: Math.floor(p.x + (2 * dx) / d),
+    y: Math.floor(p.y) + 1,
+    z: Math.floor(p.z + (2 * dz) / d),
+  };
+  if (map.cell(head) !== "air" || !clear(map.cell({ ...head, y: head.y - 1 })))
+    return;
+  const acrossX = Math.abs(dx) > Math.abs(dz);
+  for (const sign of [-1, 1]) {
+    const side = {
+      ...head,
+      x: head.x + (acrossX ? 0 : sign),
+      z: head.z + (acrossX ? sign : 0),
+    };
+    if (!usableFloor.test(map.cell(side) ?? "")) return;
+  }
+  const item = [
+    "cobblestone",
+    "cobbled_deepslate",
+    "andesite",
+    "diorite",
+    "granite",
+  ].find(
+    (name) =>
+      supplies.stock(name) > 0 &&
+      supplies.equip(name) &&
+      supplies.place(head, name),
+  );
+  if (item)
+    return {
+      kind: "place",
+      position: head,
+      item,
+      face: acrossX ? "north" : "west",
+    } as const;
+}
+
 // If the next meal would be exposed in a dead end, screen the observed
 // line of fire. Build from the floor up and reconsider after each block.
 export function mealCover(

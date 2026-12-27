@@ -12,6 +12,7 @@ import {
   closingMelee,
   digContact,
   travelContact,
+  blastCover,
   blastThreat,
   bankExit,
   swimClear,
@@ -1146,6 +1147,58 @@ describe("ranged contact at the edge of perception", () => {
       cell: (p) => (p.x < 0 || p.x > 5 ? null : cover.cell(p)),
     };
     expect(retreat(v, corridor, [mob, other], mob, true)).toBeUndefined();
+  });
+});
+describe("screening a pinned miner from a creeper", () => {
+  const mob = enemy("creeper", 7);
+  const v = view([mob]);
+  const wall: Worksite = {
+    ...floor,
+    cell: (p) => (Math.abs(p.x) === 1 ? "stone" : floor.cell(p)),
+  };
+  const stone = {
+    stock: (item: string) => Number(item === "cobblestone"),
+    equip: () => true,
+    place: () => true,
+  };
+  it("blocks head height before the pursuer can reach the miner", () => {
+    expect(blastCover(v, wall, [mob], stone)).toEqual({
+      kind: "place",
+      face: "west",
+      item: "cobblestone",
+      position: { x: 0, y: 71, z: 2 },
+    });
+    expect(blastCover(v, floor, [mob], stone)).toBeUndefined();
+    for (const mobs of [
+      [],
+      [enemy("creeper", 9)],
+      [enemy("creeper", 2)],
+      [enemy("zombie", 6)],
+      [mob, enemy("zombie", 3)],
+    ])
+      expect(blastCover(v, wall, mobs, stone)).toBeUndefined();
+  });
+  it("does not replace an occupied, unknown or restricted cell", () => {
+    for (const b of ["chest", "stone", "lava", null])
+      expect(
+        blastCover(
+          v,
+          {
+            ...wall,
+            cell: (p) => (p.y === 71 && p.x === 0 ? b : wall.cell(p)),
+          },
+          [mob],
+          stone,
+        ),
+      ).toBeUndefined();
+    for (const denied of [
+      { stock: () => 0 },
+      { place: () => false },
+      { equip: () => false },
+    ])
+      expect(
+        blastCover(v, wall, [mob], { ...stone, ...denied }),
+      ).toBeUndefined();
   });
 });
 describe("cover before eating in a dead end", () => {
