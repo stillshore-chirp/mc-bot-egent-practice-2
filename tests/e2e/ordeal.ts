@@ -10394,7 +10394,11 @@ export async function verifyOrdeal(
 ) {
   const scenes = {
     kiln: async () => ({
-      kilnRepair: await kilnTrial(client, body, r, bot, owner),
+      // Sand covers the grass until collection. Keep the original floor
+      // assertion independent of random grass decay during the firings.
+      kilnRepair: await withFixedGround(r, () =>
+        kilnTrial(client, body, r, bot, owner),
+      ),
     }),
     lower: async () => ({
       lowerRepair: await withFixedGround(r, () =>
