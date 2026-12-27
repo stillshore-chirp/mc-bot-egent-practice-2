@@ -186,6 +186,8 @@ export class Stores {
   // An evicted snapshot is not a new discovery. Keep no item data here.
   private checked = new Set<string>();
   private blocked = new Map<string, number>();
+  // A stalled ascent says nothing about the contents or usability of a box.
+  private missedChecks: { from: Point; target: Point; until: number }[] = [];
   private accessible: Stockroom[] = [];
   private home: Point | undefined;
   private setup = "";
@@ -233,6 +235,7 @@ export class Stores {
       this.setup = setup;
       this.searchAfter = 0;
       this.blocked.clear();
+      this.missedChecks = [];
       this.checked.clear();
       for (const m of s.storageMemory ?? [])
         if (m.dimension === c.dimension) {
@@ -272,6 +275,9 @@ export class Stores {
         this.checked.delete(key(position));
       }
     }
+    this.missedChecks = this.missedChecks.filter(
+      (miss) => miss.until > now && distance(miss.from, c.position) < 1,
+    );
     const included = new Set<string>();
     const usable = (p: Point) =>
       !(s.relay?.dimension === c.dimension && key(s.relay.chest) === key(p)) &&
@@ -538,12 +544,25 @@ export class Stores {
     if (box && !this.read(box.position) && !this.checked.has(key(box.position)))
       return this.trip(c, box);
   }
+  private remoteCheck(from: Point, target: Point) {
+    return Math.abs(target.y - from.y) >= 8 && distance(from, target) > 16;
+  }
+  private stalledCheck(c: Context, p: Point) {
+    return (
+      this.remoteCheck(c.position, p) &&
+      this.missedChecks.some(
+        ({ target }) =>
+          Math.abs(target.y - p.y) <= 3 && distance(target, p) <= 16,
+      )
+    );
+  }
   inspect(c: Context, forExpansion = false) {
     const full = this.state?.storageMemory?.length === 20;
     const next = this.accessible.find(
       (x) =>
         !this.read(x.position) &&
         !this.checked.has(key(x.position)) &&
+        !this.stalledCheck(c, x.position) &&
         (!full ||
           x.zone !== undefined ||
           forExpansion ||
@@ -777,6 +796,14 @@ export class Stores {
     const k = key(p);
     if (!op || !current() || (deposit && s.locks.includes("open_window")))
       return false;
+    const from =
+      op.kind === "move_to" &&
+      !take &&
+      !deposit &&
+      !t.displayUse &&
+      !this.read(p)
+        ? { ...w.context().position }
+        : undefined;
     // A marker or incidental deposit never justifies a detour.
     const after =
       t.displayUse || t.spareGear === "passing"
@@ -784,7 +811,16 @@ export class Stores {
         : await openContainer(s, w, p, t, execute, current);
     if (!current()) return false;
     if (!after) {
-      this.blocked.set(k, Date.now() + 60000);
+      const until = Date.now() + 60000;
+      if (
+        from &&
+        this.remoteCheck(from, p) &&
+        distance(from, w.context().position) < 1
+      ) {
+        this.missedChecks.push({ from, target: p, until });
+      } else {
+        this.blocked.set(k, until);
+      }
       return false;
     }
     if (op.kind === "move_to") return true;

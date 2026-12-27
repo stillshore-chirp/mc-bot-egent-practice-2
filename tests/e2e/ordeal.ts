@@ -685,6 +685,7 @@ async function storageTrial(
   owner: string,
   create: Create,
 ) {
+  await stockFloorTrial(client, body, r, bot);
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const old = { x: 22, y: 70, z: -13 };
   const home = { x: 23, y: 70, z: -16 };
@@ -5269,6 +5270,120 @@ async function repairOrderTrial(
   }
 }
 
+async function stockFloorTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const local = { x: 10, y: 207, z: -15 };
+  const upper = [
+    { ...local, y: 231 },
+    { ...local, x: 13, y: 232 },
+  ];
+  const dimension = client.survey.context().dimension;
+  store.writeRoom(
+    roomSchema.parse({
+      zones: [local, ...upper].map((p, i) => ({
+        id: i + 1,
+        kind: "supply",
+        dimension,
+        a: p,
+        b: p,
+      })),
+    }),
+  );
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "effect give " + bot + " saturation 1 4 true",
+      "fill 7 206 -17 13 210 -10 bedrock",
+      "fill 9 207 -15 11 209 -12 air",
+      "setblock 10 207 -15 chest[facing=south]",
+      "setblock 10 231 -15 chest",
+      "setblock 13 232 -15 chest",
+      "setblock 11 207 -13 stone",
+      "item replace block 10 207 -15 container.0 with iron_pickaxe",
+      "tp " + bot + " 10.5 207 -12.5 180 0",
+      "clear " + bot,
+      "give " + bot + " bread 5",
+      "give " + bot + " torch 18",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const room = makeRoom(client, store);
+    const count = () =>
+      readInventoryCount(r, bot, "iron_pickaxe", "#held", "fixture");
+    let failures = 0;
+    const dispatch: Execute = async (op) => {
+      const result = await body.execute(op);
+      if (op.kind === "move_to" && result.status === "failed") failures++;
+      checkpoint("floor-" + op.kind + "-" + result.status);
+      return result.status === "successful" ? body.observe() : null;
+    };
+    const opened = await dispatch(
+      { kind: "open_window", target: { kind: "block", position: local } },
+      "",
+    );
+    if (!opened?.window || (await count()) !== 0)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    room.noteInspection(local, opened);
+    await dispatch({ kind: "window_close" }, "");
+    const start = await readServerPosition(r, bot);
+    for (let i = 0; i < 2; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      checkpoint("floor-plan-" + i + "-" + (step?.op?.kind ?? "none"));
+      if (!step || !("storage" in step))
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      const trip = step as Trip;
+      if (
+        i === 0
+          ? trip.op?.kind !== "move_to" ||
+            trip.storage.position.y !== 231 ||
+            trip.take
+          : trip.op?.kind !== "open_window" ||
+            trip.take?.item !== "iron_pickaxe" ||
+            key(trip.storage.position) !== key(local)
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await room.supply(step, dispatch, () => true);
+      await delay(750);
+      const p = await readServerPosition(r, bot);
+      if (
+        Math.hypot(start.x - p.x, start.y - p.y, start.z - p.z) > 0.5 ||
+        failures !== 1 ||
+        (await count()) !== i
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    const rock = { x: 11, y: 207, z: -13 };
+    if (
+      !(await dispatch(
+        { kind: "equip", item: "iron_pickaxe", destination: "hand" },
+        "",
+      )) ||
+      !(await dispatch({ kind: "dig", position: rock }, ""))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command(
+      "execute store success score #cut fixture if block 11 207 -13 air",
+    );
+    if ((await readScore(r, "#cut", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("floor-pick-and-cut");
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 206 -17 13 232 -10 air");
+  }
+}
+
 async function wadingStoreTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -9495,6 +9610,7 @@ export async function verifyOrdeal(
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
+      "stock-floor": () => stockFloorTrial(client, body, r, bot),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
       "bed-exit": () => bedExitTrial(client, body, r, bot),
