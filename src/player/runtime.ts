@@ -27,6 +27,7 @@ import {
   unarmed,
   visibleThreats,
   mealThreat,
+  mealCover,
   shouldInterruptWork,
 } from "./field-defense.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
@@ -378,6 +379,7 @@ export class CompanionRuntime {
   #lastWound = 0;
   #lavaBurnUntil = 0;
   #sealAfter = 0;
+  #mealCoverAfter = 0;
   #freshDigUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
@@ -2143,6 +2145,92 @@ export class CompanionRuntime {
                   )
                 : [],
             );
+    // Reaching the centre of the same block does not break a line of fire.
+    // Prefer a real exit. If placement fails, let other responses run.
+    if (
+      room &&
+      !lava &&
+      !s.inWater &&
+      !v.window &&
+      now >= this.#mealCoverAfter &&
+      (!op ||
+        (op.kind === "move_to" &&
+          Math.hypot(
+            op.position.x - s.position.x,
+            op.position.z - s.position.z,
+          ) < 1)) &&
+      (hurt || chase || (s.health ?? 20) < 16) &&
+      (s.food ?? 20) < 20 &&
+      s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))
+    ) {
+      const supplies = room.navigation(v.dimension);
+      const screen = supplies && mealCover(v, map, mobs, supplies);
+      if (screen) {
+        this.#mealCoverAfter = now + 3000;
+        const p = screen.position;
+        const look = {
+          kind: "look",
+          target: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+        } as const;
+        if (!room.permits(look, v.dimension)) return false;
+        const aimed = await this.#executeLocalAction(
+          look,
+          "設置面の視認を確認",
+          generation,
+          "射線を遮る足場に向き直る",
+          v,
+        );
+        if (!this.#isBodyDispatchAllowed(generation)) return true;
+        const after = aimed.observation;
+        if (!aimed.confirmed || after?.dimension !== v.dimension) {
+          retry();
+          return true;
+        }
+        const placed = await this.#executeLocalAction(
+          screen,
+          "遮蔽の設置と射手の視認状況を再確認",
+          generation,
+          "退路のない場所で食事の前に射線を遮る",
+          after,
+          {
+            confirmPlacement: () => {
+              const fresh = room.navigation(v.dimension);
+              if (!fresh || !this.#isBodyDispatchAllowed(generation))
+                return false;
+              const current = mealCover(
+                after,
+                map,
+                visibleThreats(after, this.#ownerUsername),
+                fresh,
+              );
+              return (
+                current?.item === screen.item &&
+                current.position.x === p.x &&
+                current.position.y === p.y &&
+                current.position.z === p.z
+              );
+            },
+          },
+        );
+        if (this.#isBodyDispatchAllowed(generation)) {
+          if (placed.confirmed) {
+            this.#mealCoverAfter = 0;
+            // A new supply walk can otherwise win every wake, even while
+            // it leads straight back through the cover just constructed.
+            const sheltered = placed.observation;
+            if (
+              sheltered?.dimension === v.dimension &&
+              screen.position.y === Math.floor(s.position.y) + 1 &&
+              !this.#mealExposed(sheltered) &&
+              room.permits({ kind: "consume" }, v.dimension)
+            )
+              await this.#runFoodUpkeep(sheltered, generation);
+          }
+          if (this.#isBodyDispatchAllowed(generation)) retry();
+        }
+        return true;
+      }
+    }
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
       // Do not restart a supply trip into the same contact when the
@@ -5549,6 +5637,7 @@ export class CompanionRuntime {
     ) {
       this.#lavaBurnUntil = 0;
       this.#sealAfter = 0;
+      this.#mealCoverAfter = 0;
       this.#freshDigUntil = 0;
       this.#pursuit = undefined;
       this.#respawnAt = Date.now();

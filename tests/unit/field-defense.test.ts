@@ -18,6 +18,7 @@ import {
   lavaExit,
   blockedInflow,
   escapeRoute,
+  mealCover,
   FieldDefense,
   retreat,
   shouldInterruptWork,
@@ -1084,6 +1085,60 @@ describe("ranged contact at the edge of perception", () => {
     expect(retreat(v, corridor, [mob, other], mob, true)).toBeUndefined();
   });
 });
+describe("cover before eating in a dead end", () => {
+  const supplies = {
+    stock: (item: string) => (item === "cobblestone" ? 2 : 0),
+    equip: () => true,
+    place: () => true,
+  };
+  const shooter = enemy("skeleton", 7);
+  const v = view([shooter], 8, null, ["bread"]);
+  it("rechecks the base before placing the upper block", () => {
+    const at = (bottom: string) => ({
+      ...floor,
+      cell: (p: { x: number; y: number; z: number }) =>
+        p.z === 2 && p.y === 70 ? bottom : floor.cell(p),
+    });
+    expect(mealCover(v, floor, [shooter], supplies)).toEqual({
+      kind: "place",
+      item: "cobblestone",
+      position: { x: 0, y: 70, z: 2 },
+      face: "up",
+    });
+    const one = { ...supplies, stock: () => 1 };
+    expect(mealCover(v, floor, [shooter], one)).toBeUndefined();
+    expect(mealCover(v, at("cobblestone"), [shooter], one)?.position.y).toBe(
+      71,
+    );
+    expect(mealCover(v, at("chest"), [shooter], supplies)).toBeUndefined();
+  });
+  it("does not begin a wall if permission or footing is missing", () => {
+    for (const denied of [
+      { place: ({ y }: { y: number }) => y === 70 },
+      { place: ({ y }: { y: number }) => y === 71 },
+      { equip: () => false },
+    ])
+      expect(
+        mealCover(v, floor, [shooter], { ...supplies, ...denied }),
+      ).toBeUndefined();
+    for (const cell of [null, "lava", "air"])
+      expect(
+        mealCover(v, { ...floor, cell: () => cell }, [shooter], supplies),
+      ).toBeUndefined();
+  });
+  it("does not build against stale, close or competing contacts", () => {
+    for (const mobs of [
+      [],
+      [enemy("zombie", 5)],
+      [enemy("skeleton", 2)],
+      [shooter, enemy("zombie", 2)],
+      [shooter, enemy("pillager", 9)],
+      [enemy("skeleton", 7, { equipment: { mainHand: null } })],
+    ])
+      expect(mealCover(v, floor, mobs, supplies)).toBeUndefined();
+  });
+});
+
 describe("blocked retreat under crossbow fire", () => {
   it.each([
     "turn",

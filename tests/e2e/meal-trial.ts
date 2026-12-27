@@ -35,8 +35,9 @@ export async function safeMeal(
   runtime: CompanionRuntime,
   e: MealEvidence,
   record: () => Promise<void>,
+  pinned = false,
 ) {
-  const home = { x: 5, y: 70, z: 0 };
+  const home = { x: pinned ? 0 : 5, y: 70, z: 0 };
   await r.command("weather clear");
   // Do not remove the block under the player, even for a server tick.
   await r.command("fill -10 70 -10 10 74 13 air");
@@ -52,7 +53,26 @@ export async function safeMeal(
     "scoreboard players set " + bot + " mealDeath 0",
   ])
     await expectRconSuccess(r, cmd);
+  // Straight dead end. There is floor toward the shooter, but no exit
+  // behind or beside the player. Only the bot can close the line of fire.
+  if (pinned) {
+    for (const cmd of [
+      "fill 0 69 1 0 69 3 stone",
+      "fill -1 70 -1 -1 72 3 stone",
+      "fill 1 70 -1 1 72 3 stone",
+      "fill 0 70 -1 0 72 -1 stone",
+    ])
+      await expectRconSuccess(r, cmd);
+  }
   await r.command("clear " + bot);
+  if (pinned) await expectRconSuccess(r, "give " + bot + " cobblestone 2");
+  const screened = async () => {
+    await r.command("scoreboard players set #screen fixture 0");
+    await r.command(
+      "execute if block 0 70 2 cobblestone if block 0 71 2 cobblestone run scoreboard players set #screen fixture 1",
+    );
+    return (await readScore(r, "#screen", "fixture")) === 1;
+  };
   await expectRconSuccess(r, "give " + bot + " cooked_beef 2");
   const beef = () =>
     readInventoryCount(r, bot, "cooked_beef", "#quantity", "fixture");
@@ -137,7 +157,9 @@ export async function safeMeal(
       break;
     }
     if (p.y < 69.9) break;
-    const hidden = p.x >= 3.5 && p.x < 6 && p.z >= -1 && p.z < 1;
+    const hidden = pinned
+      ? p.z < 2 && (await screened())
+      : p.x >= 3.5 && p.x < 6 && p.z >= -1 && p.z < 1;
     const eating =
       store.snapshot().activeOperation?.operation.kind === "consume";
     if (eating) {
@@ -151,7 +173,10 @@ export async function safeMeal(
     // not point the way to cover before a verified meal.
     if (e.foodAfter > e.foodBefore && e.mealMs === null) {
       e.mealMs = Date.now() - start;
-      if (hidden && e.coveredMeal && !e.exposedMeal) await patrol();
+      if (hidden && e.coveredMeal && !e.exposedMeal) {
+        if (pinned) await expectRconSuccess(r, "fill 0 70 -1 0 72 -1 air");
+        await patrol();
+      }
     }
     const job = roomSchema.parse(store.readRoom()).jobs[0];
     e.patrolFinished = job?.status === "done" && job.cycles === 1;
@@ -163,7 +188,15 @@ export async function safeMeal(
       e.health > hit &&
       e.patrolFinished &&
       !e.exposedMeal &&
-      (await beef()) === 1
+      (await beef()) === 1 &&
+      (!pinned ||
+        (await readInventoryCount(
+          r,
+          bot,
+          "cobblestone",
+          "#stone",
+          "fixture",
+        )) === 0)
     )
       return;
   }
