@@ -529,7 +529,7 @@ export interface FieldActionChecks {
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
-  readonly stopOnStall?: boolean;
+  readonly stopOnStall?: boolean | "resumeFace";
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly travelContact?: (id: number, name: string) => boolean;
   readonly watchDig?: {
@@ -606,6 +606,7 @@ interface ActiveOperation {
   lastProgressAt: number;
   lastProgressSignature: string;
   lastTravelPosition: PlayerBodyObservation["self"]["position"] | undefined;
+  routeEditStarted?: true;
   stallReported: boolean;
   stallTimer: ReturnType<typeof setInterval> | undefined;
   actionSettled: boolean;
@@ -2762,7 +2763,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       before === null ? "" : stableSignature(before);
     active.lastTravelPosition = before?.self.position;
     const continuousFollow = operation.kind === "follow_owner";
-    if (!continuousFollow) this.startStallMonitor(active);
+    if (!continuousFollow) this.startStallMonitor(active, before);
     const blockTarget =
       operation.kind === "dig" || operation.kind === "place"
         ? blockPosition(operation.position)
@@ -3302,7 +3303,24 @@ export class MineflayerPlayerBody implements PlayerBody {
     }
   }
 
-  private startStallMonitor(active: ActiveOperation): void {
+  private startStallMonitor(
+    active: ActiveOperation,
+    before: PlayerBodyObservation | null,
+  ): void {
+    // A nearby step onto a mining face normally takes less than one poll.
+    // Only shorten the initial wait: a detour or terrain edit is real work.
+    const { operation, checks } = active;
+    const from = before?.self.position;
+    let shortClimb =
+      checks?.stopOnStall === "resumeFace" &&
+      operation.kind === "move_to" &&
+      from !== undefined &&
+      !before?.self.inWater &&
+      Math.floor(operation.position.y) === Math.floor(from.y) + 1 &&
+      Math.hypot(
+        operation.position.x - from.x,
+        operation.position.z - from.z,
+      ) <= 2;
     active.stallTimer = setInterval(() => {
       if (this.active !== active || active.controller.signal.aborted) return;
       const observation = this.safeObserve(active.bot);
@@ -3314,6 +3332,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         ? lastTravelPosition === undefined ||
           travelProgressed(lastTravelPosition, observation.self.position)
         : signature !== active.lastProgressSignature;
+      if (progressed || active.routeEditStarted || observation.self.inWater)
+        shortClimb = false;
       if (progressed) {
         if (isTravel) active.lastTravelPosition = observation.self.position;
         else active.lastProgressSignature = signature ?? "";
@@ -3321,7 +3341,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         active.stallReported = false;
       } else if (
         !active.stallReported &&
-        Date.now() - active.lastProgressAt >= stallAfterMs
+        Date.now() - active.lastProgressAt >=
+          (shortClimb ? stallCheckMs : stallAfterMs)
       ) {
         active.stallReported = true;
         this.emit({
@@ -3816,7 +3837,10 @@ export class MineflayerPlayerBody implements PlayerBody {
                     ? active.checks?.terrain?.()
                     : undefined,
                 walk,
-                (edit, current) => performRouteEdit(bot, edit, current, signal),
+                (edit, current) => {
+                  active.routeEditStarted = true;
+                  return performRouteEdit(bot, edit, current, signal);
+                },
               );
             } else await walk(goal);
           } catch (error) {

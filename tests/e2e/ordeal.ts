@@ -32,7 +32,11 @@ import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { step as missionStep } from "../../src/control/planning.js";
-import { Prospect, surfaceRoutes } from "../../src/control/prospect.js";
+import {
+  Prospect,
+  nearbyWorkface,
+  surfaceRoutes,
+} from "../../src/control/prospect.js";
 import { verifyExit, withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial, treePostsTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -5455,6 +5459,116 @@ async function relayExitTrial(
   }
 }
 
+// Hold local physics only during the first attempt. No server teleport,
+// digging, or inventory correction may help the retry.
+async function faceStallTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const driver = client.requireBot();
+  const start = { x: 11, y: 15, z: -18 };
+  for (const cmd of [
+    "fill 8 14 -20 14 20 -16 stone",
+    "fill 11 15 -18 12 17 -18 air",
+    "fill 10 16 -18 10 18 -18 air",
+    "setblock 11 15 -18 torch",
+    "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+    "tp " + bot + " 11.5 15 -17.5 90 0",
+  ])
+    await r.command(cmd);
+  await delay(850);
+  const e = initial(w.context().dimension, Date.now());
+  const choose = () =>
+    nearbyWorkface(w, w.context(), e, () => false, Date.now());
+  const first = choose();
+  if (
+    !first ||
+    key(first) !== key({ x: 10, y: 16, z: -18 }) ||
+    !driver.physicsEnabled
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const moveTo = (p: Point) =>
+    body.execute(
+      {
+        kind: "move_to",
+        position: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+        range: 0.45,
+      },
+      undefined,
+      false,
+      { stopOnStall: "resumeFace" },
+    );
+  const before = observe(w.context()),
+    at = Date.now();
+  checkpoint("face-stall-start");
+  driver.physicsEnabled = false;
+  const failed = await moveTo(first).finally(() => {
+    driver.physicsEnabled = true;
+  });
+  const elapsed = Date.now() - at;
+  checkpoint("face-stall-ms-" + String(elapsed));
+  if (
+    failed.status !== "unverified" ||
+    elapsed >= 10000 ||
+    key(cell(await readServerPosition(r, bot))) !== key(start)
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  record(
+    e,
+    failed.operationId,
+    address("gallery", first),
+    "move_to",
+    before,
+    observe(w.context()),
+    false,
+    at,
+    Date.now(),
+  );
+  const next = choose();
+  checkpoint("face-retry");
+  if (!next || key(next) !== key({ x: 12, y: 15, z: -18 }))
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const retryAt = Date.now();
+  const moved = await moveTo(next);
+  if (
+    moved.status !== "successful" ||
+    key(cell(await readServerPosition(r, bot))) !== key(next)
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  record(
+    e,
+    moved.operationId,
+    address("gallery", next),
+    "move_to",
+    before,
+    observe(w.context()),
+    true,
+    retryAt,
+    Date.now(),
+  );
+  const trip = new Prospect();
+  trip.resumeLevel(w.context(), { ...start, y: 52 });
+  checkpoint("face-retry-arrived");
+  const cut = trip.branchStep(w, w.context(), () => false, e);
+  if (cut?.kind !== "dig" || cut.rock !== "stone")
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  if (
+    (await body.execute({ kind: "dig", position: cut.p })).status !==
+    "successful"
+  )
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  await r.command("scoreboard players set #face fixture 0");
+  await r.command(
+    `execute if block ${cut.p.x} ${cut.p.y} ${cut.p.z} air if block 10 15 -18 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1] run scoreboard players set #face fixture 1`,
+  );
+  if ((await readScore(r, "#face", "fixture")) !== 1)
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  checkpoint("face-retry-cut");
+}
+
 // Replay only the earlier decisions. The target and the subsequent cuts
 // must still come from the newly connected player's view of the stair.
 function afterMining(w: MineflayerClient["survey"]) {
@@ -10851,6 +10965,7 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
+      "face-stall": () => faceStallTrial(client, body, r, bot),
       "early-face": () => galleryTrial(client, body, r, bot, "early"),
       "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
       cover: () => coverTrial(client, body, r, bot),
