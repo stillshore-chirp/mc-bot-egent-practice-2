@@ -134,12 +134,13 @@ it.each([true, false])(
   async (enabled) => {
     const authToken = "synthetic-private-observation-test-value";
     const recorder = new Recorder();
+    const life = vi.fn(() => ({ entries: [], next: 252 }));
     recorder.event("LLM", "入力", { text: "private-detail" });
     const server = new DashboardHttpServer({
       host: "127.0.0.1",
       port: 0,
       authToken: enabled ? authToken : undefined,
-      recording: { recorder, status: vi.fn() },
+      recording: { recorder, status: vi.fn(), life },
       getSnapshot: () => {
         throw Error();
       },
@@ -156,6 +157,20 @@ it.each([true, false])(
       });
       expect(res.status).toBe(enabled ? 200 : 404);
       expect((await res.text()).includes("private-detail")).toBe(enabled);
+      const query = new URL("/api/life?from=100&after=1", base);
+      const headers = { Authorization: "Bearer " + authToken };
+      expect((await fetch(query)).status).toBe(enabled ? 401 : 404);
+      expect(life).not.toHaveBeenCalled();
+      if (enabled) {
+        for (const invalid of ["0", "2.1", "-3", "NaN"]) {
+          query.searchParams.set("after", invalid);
+          expect((await fetch(query, { headers })).status).toBe(400);
+        }
+        expect(life).not.toHaveBeenCalled();
+        query.searchParams.set("after", "251");
+        expect((await fetch(query, { headers })).status).toBe(200);
+        expect(life).toHaveBeenCalledWith(100, 251);
+      }
     } finally {
       await server.close();
     }

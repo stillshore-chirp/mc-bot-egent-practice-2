@@ -1,3 +1,5 @@
+import Database from "better-sqlite3";
+import { Archive } from "../../src/control/archive.js";
 import { recordWork, workRetry } from "../../src/control/provision-policy.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { fieldExit } from "../../src/control/garden.js";
@@ -246,6 +248,74 @@ it("links to a single decision even at identical times and keeps operation ids p
   expect(JSON.stringify(rows)).not.toContain("private");
   store.close();
   expect(store.life.add(row, b)).toBeUndefined();
+});
+
+it("pages a busy history by time and row, even when one timestamp fills a page", () => {
+  const store = CompanionStore.open(":memory:");
+  try {
+    const add = (at: number, reason: string) =>
+      store.life.add(
+        { at, stage: "selection", reason } as Provisioner["decisions"][number],
+        b,
+      );
+    add(99, "earlier");
+    add(300100, "later");
+    for (let i = 0; i < 621; i++) add(200, String(i));
+    add(100, "first");
+    const a = store.life.read(100);
+    expect(a.truncated).toBe(true);
+    expect(a.entries[0]?.reason).toBe("first");
+    expect(a.next).toBeDefined();
+    const middle = store.life.read(100, a.next);
+    const last = store.life.read(100, middle.next);
+    expect([a, middle, last].map((x) => x.entries.length)).toEqual([
+      250, 250, 122,
+    ]);
+    expect(last.truncated).toBe(false);
+    expect(last.next).toBeUndefined();
+    expect(
+      [a, middle, last].flatMap((x) => x.entries.map((e) => e.reason)),
+    ).toEqual(["first", ...Array.from({ length: 621 }, (_, i) => String(i))]);
+    expect(() => store.life.read(300100, a.next)).toThrow();
+  } finally {
+    store.close();
+  }
+});
+
+it("distinguishes missed writes, restarts and expiry across a page boundary", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec(
+      "CREATE TABLE life_decisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, boot INTEGER NOT NULL, missed INTEGER NOT NULL, payload TEXT NOT NULL, report TEXT)",
+    );
+    const archive = new Archive(db);
+    const row = {
+      at: 100,
+      stage: "selection",
+      reason: "調査",
+      op: "dig",
+    } as Provisioner["decisions"][number];
+    for (let i = 0; i < 250; i++) archive.add(row, b);
+    const before = archive.read(100);
+    expect(before.next).toBeUndefined();
+    db.pragma("query_only = ON");
+    expect(archive.add(row, b)).toBeUndefined();
+    expect(archive.read(100).lost).toBe(1);
+    db.pragma("query_only = OFF");
+    archive.add({ ...row, at: 62000 }, b);
+    db.prepare("UPDATE life_decisions SET boot=1 WHERE seq<=250").run();
+    const { next } = archive.read(100);
+    const page = archive.read(100, next);
+    expect(page.previous).toEqual({ boot: 1, at: 100 });
+    expect(page.entries[0]?.boot).not.toBe(1);
+    expect(page.entries[0]?.missed).toBe(1);
+    expect(page.entries[0]?.result).toBeUndefined();
+    expect(page.lost).toBe(0);
+    db.prepare("DELETE FROM life_decisions WHERE seq<=?").run(next);
+    expect(() => archive.read(100, next)).toThrow("Expired history page");
+  } finally {
+    db.close();
+  }
 });
 
 it("preserves the first passage stop and its query cost through the decision archive", () => {
