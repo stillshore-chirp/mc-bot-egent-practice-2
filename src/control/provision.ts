@@ -1069,8 +1069,14 @@ export class Provisioner {
             return exit;
         }
       }
+      // Crossing several legs on one shallow shelf must admit the same
+      // plants as wading. Never infer a deep swimming route from a plant.
+      const passableWater = (q: Point) =>
+        shelf
+          ? wading(w, q) && solid(offset(q, 0, -1))
+          : w.block(q) === "water";
       if (
-        w.block(p) === "water" &&
+        passableWater(p) &&
         (shelf || w.block(below) === "water" || continuation)
       ) {
         // At the surface, a long swim is only a series of short hops.
@@ -1096,11 +1102,8 @@ export class Provisioner {
                 !dry(offset(up, 0, 1))
               )
                 break;
+              if (passableWater(q)) continue;
               const cell = w.block(q);
-              if (cell === "water") {
-                if (shelf && !solid(offset(q, 0, -1))) break;
-                continue;
-              }
               if (
                 solid(q) ||
                 cell === "gravel" ||
@@ -1158,11 +1161,7 @@ export class Provisioner {
                         )
                       )
                         return false;
-                    } else if (
-                      w.block(q) !== "water" ||
-                      (shelf && !solid(offset(q, 0, -1)))
-                    )
-                      return false;
+                    } else if (!passableWater(q)) return false;
                   }
                   return true;
                 },

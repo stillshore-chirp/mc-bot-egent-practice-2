@@ -2066,6 +2066,89 @@ async function gearTrial(
   }
 }
 
+async function grassBankTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    // Only the east bank has continuous footing. Side exits are closer
+    // but require crossing the deeper water next to the starting shelf.
+    for (const command of [
+      "fill -6 204 -22 17 207 -9 stone",
+      "fill -5 205 -21 9 207 -10 water",
+      "fill -1 205 -16 9 206 -16 dirt",
+      "fill 0 207 -16 9 207 -16 seagrass",
+      "clear " + bot,
+      "tp " + bot + " 0.5 207 -15.5 -90 0",
+      'summon item 13.5 208 -15.5 {Item:{id:"minecraft:raw_iron",count:2},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(command);
+    await delay(1000);
+    const start = await body.observe();
+    if (
+      !start.self.inWater ||
+      client.survey.block(cell(start.self.position)) !== "seagrass"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("grass-bank-wet");
+    const first = room.provision(start, () => false);
+    if (
+      !first?.swim ||
+      first.op?.kind !== "move_to" ||
+      first.op.position.x !== 6.5
+    )
+      return false;
+    checkpoint("grass-bank-route");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let landed = false;
+    for (let i = 0; i < 80; i++) {
+      await delay(250);
+      const view = await body.observe();
+      if (
+        view.self.health !== start.self.health ||
+        (landed && view.self.inWater)
+      )
+        return false;
+      if (view.self.inWater || view.self.position.x < 10) continue;
+      const pos = await readServerPosition(r, bot);
+      if (pos.y < 208 || pos.x < 10) continue;
+      if (!landed) checkpoint("grass-bank-dry");
+      landed = true;
+      if (
+        (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture")) !== 2
+      )
+        continue;
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 40,
+      }).records;
+      if (
+        !ops.some(
+          (e) =>
+            e.operation.kind === "collect_item" && e.status === "successful",
+        ) ||
+        ops.some((e) => e.operation.kind === "dig")
+      )
+        continue;
+      checkpoint("grass-bank-iron-2");
+      return true;
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 async function automaticIronTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -10337,6 +10420,7 @@ export async function verifyOrdeal(
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
+      "grass-bank": () => grassBankTrial(client, body, r, bot, owner, create),
       "field-exit": () => fieldExitTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
       "bed-exit": () => bedExitTrial(client, body, r, bot),
