@@ -1541,13 +1541,31 @@ export function lavaExit(
         contact: boolean;
       }
     | undefined;
+  // A one-block drop changes the occupied cell before damage arrives.
+  // The direct swim already jumps. It needs clearance over the takeoff
+  // cell as well as both clear cells above the lip.
+  const overhead = { ...from, y: from.y + 2 };
+  const canRise = () =>
+    allowed(overhead) &&
+    clear(map.cell(overhead)) &&
+    clear(map.cell({ ...from, y: from.y + 1 }));
   for (const [dx, dz] of directions) {
+    const raised =
+      inside &&
+      usableFloor.test(
+        map.cell({ x: from.x + dx, y: from.y, z: from.z + dz }) ?? "",
+      );
+    if (raised && !canRise()) continue;
     const cells: (typeof from)[] = [];
     let hot = 0;
     for (let i = 1; i <= 6; i++) {
-      const p = { x: from.x + i * dx, y: from.y, z: from.z + i * dz };
+      const p = {
+        x: from.x + i * dx,
+        y: from.y + Number(raised),
+        z: from.z + i * dz,
+      };
       // Cross only an already flooded stretch. Never enter a new pool.
-      if (!passable(p, inside && hot === cells.length)) break;
+      if (!passable(p, inside && !raised && hot === cells.length)) break;
       cells.push(p);
       if (map.cell(p) === "lava") {
         hot++;
@@ -1569,7 +1587,8 @@ export function lavaExit(
         guard: () => {
           // The spill can advance from behind during the swim. Do not
           // cancel a good exit for that, or cross a separate pool.
-          let flooded = inside;
+          if (raised && !canRise()) return false;
+          let flooded = inside && !raised;
           for (const q of route) {
             if (!passable(q, flooded)) return false;
             if (map.cell(q) !== "lava") flooded = false;

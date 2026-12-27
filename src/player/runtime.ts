@@ -1902,7 +1902,7 @@ export class CompanionRuntime {
       if (item) {
         const plug = { kind: "place", position: inlet, item } as const;
         this.#sealAfter = now + 1500;
-        await this.#executeLocalAction(
+        const sealed = await this.#executeLocalAction(
           plug,
           "流入口の置換と足場を確認",
           generation,
@@ -1923,6 +1923,35 @@ export class CompanionRuntime {
             },
           },
         );
+        // Placing on one half of the wall can leave the other half
+        // outside the view cone. Reinspect the seam before replanning.
+        const after = sealed.observation;
+        const inspect = {
+          kind: "look",
+          target: {
+            x: inlet.x + 0.5,
+            y: Math.floor(s.position.y) + 1,
+            z: inlet.z + 0.5,
+          },
+        } as const;
+        if (
+          sealed.confirmed &&
+          after?.dimension === v.dimension &&
+          this.#isBodyDispatchAllowed(generation) &&
+          !this.#damageReflexPending &&
+          !this.#pendingWake &&
+          !after.self.inLava &&
+          !after.self.onFire &&
+          !visibleThreats(after, this.#ownerUsername).length &&
+          room.permits(inspect, v.dimension)
+        )
+          await this.#executeLocalAction(
+            inspect,
+            "坑道の上下の流入を確認",
+            generation,
+            "遮断した面と隣接する岩壁を見直す",
+            after,
+          );
         if (this.#isBodyDispatchAllowed(generation)) retry();
         return true;
       }

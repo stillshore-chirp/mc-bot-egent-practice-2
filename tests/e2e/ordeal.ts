@@ -1169,12 +1169,20 @@ async function sealedTrial(
   owner: string,
   create: Create,
   level: 88 | 89,
+  resume = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
-  const runtime = create(body, owner, store, makeRoom(client, store));
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
   try {
     await r.command("fill 9 87 -17 12 90 -15 stone");
     await r.command("fill 10 88 -16 11 89 -16 air");
+    if (resume) {
+      await r.command("clear " + bot);
+      await r.command("give " + bot + " stone_pickaxe");
+      await r.command("give " + bot + " bread 8");
+      await r.command("give " + bot + " torch 24");
+    }
     await r.command("give " + bot + " cobblestone 1");
     await r.command("tp " + bot + " 10.5 88 -15.5 -90 0");
     await delay(650);
@@ -1185,10 +1193,14 @@ async function sealedTrial(
       "#plug",
       "fixture",
     );
-    if (level === 89) await r.command("setblock 11 88 -16 stone");
+    if (level === 89)
+      await r.command("setblock 11 88 -16 " + (resume ? "iron_ore" : "stone"));
     await r.command(`setblock 11 ${level} -16 lava`);
     await delay(120);
     checkpoint(level === 89 ? "blocked-upper-inflow" : "blocked-inflow");
+    const from = new Date().toISOString();
+    if (resume && client.survey.block({ x: 11, y: 88, z: -16 }) !== "iron_ore")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     await runtime.start();
     for (let i = 0; i < 40; i++) {
       await delay(100);
@@ -1214,6 +1226,39 @@ async function sealedTrial(
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       checkpoint(level === 89 ? "upper-inflow-sealed" : "inflow-sealed");
+      if (resume) {
+        // Keep the same runtime, position, equipment and sealed opening.
+        // Only the autonomous controller can choose the next operation.
+        for (let tick = 0; tick < 75; tick++) {
+          await delay(200);
+          const ops = store.readOutcomeHistory({
+            from,
+            to: new Date().toISOString(),
+            limit: 20,
+          }).records;
+          if (
+            !ops.some(
+              (o) =>
+                o.operation.kind === "dig" &&
+                key(o.operation.position) === key({ x: 11, y: 88, z: -16 }) &&
+                o.status === "successful",
+            )
+          )
+            continue;
+          await r.command("scoreboard players set #resumed fixture 0");
+          await r.command(
+            "execute if block 11 89 -16 cobblestone if block 11 88 -16 air run scoreboard players set #resumed fixture 1",
+          );
+          if (
+            (await readScore(r, "#resumed", "fixture")) !== 1 ||
+            client.survey.context().health <= 0
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("sealed-mining-resumed");
+          return true;
+        }
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
       return true;
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -2751,6 +2796,7 @@ async function lavaTrial(
   bot: string,
   owner: string,
   create: Create,
+  step = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const room = makeRoom(client, store);
@@ -2768,13 +2814,19 @@ async function lavaTrial(
         "item replace entity " + bot + " armor." + slot + " with iron_" + item,
       );
     await r.command("give " + bot + " bread 4");
-    await r.command("tp " + bot + " 10.5 88 -15.5");
+    const y = step ? 87 : 88;
+    if (step) {
+      await r.command("setblock 10 86 -16 stone");
+      await r.command("setblock 10 87 -16 air");
+    }
+    await r.command("tp " + bot + " 10.5 " + String(y) + " -15.5");
     await delay(550);
     const before = client.survey.context();
-    if (before.health < 14 || Math.floor(before.position.y) !== 88)
+    if (before.health < 14 || Math.floor(before.position.y) !== y)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const from = new Date().toISOString();
-    await r.command("setblock 10 88 -16 lava");
+    await r.command("setblock 10 " + String(y) + " -16 lava");
+    if (step) checkpoint("lava-pit-contact");
     await runtime.start();
     for (let i = 0; i < 32; i++) {
       await delay(100);
@@ -2867,6 +2919,7 @@ async function lavaTrial(
       );
     await r.command("clear " + bot + " bread 4");
     await r.command("fill 9 87 -17 17 90 -15 air");
+    if (step) await r.command("setblock 10 86 -16 air");
     await delay(550);
   }
 }
@@ -10596,6 +10649,9 @@ export async function verifyOrdeal(
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
+      "lava-resume": () =>
+        sealedTrial(client, body, r, bot, owner, create, 89, true),
+      "lava-step": () => lavaTrial(client, body, r, bot, owner, create, true),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
