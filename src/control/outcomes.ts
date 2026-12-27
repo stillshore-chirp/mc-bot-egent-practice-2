@@ -7,6 +7,8 @@ import type {
 import type { Context } from "./planning.js";
 import type { Point } from "../minecraft/survey.js";
 
+const siteLimit = 128;
+const siteReviewMs = 900000;
 const site = z.object({
   key: z.string().max(160),
   at: z.number(),
@@ -32,7 +34,7 @@ export const experience = z.object({
     })
     .optional(),
   last: z.number(),
-  sites: z.array(site).max(128),
+  sites: z.array(site).max(siteLimit),
   inspections: z
     .array(
       z.object({
@@ -516,7 +518,7 @@ export function record(
     productive || result === "新しい岩面"
       ? 0
       : (previous?.dry ?? 0) + (missed ? 0 : 1);
-  e.sites = [
+  const sites = [
     {
       key: k,
       at: now,
@@ -533,10 +535,29 @@ export function record(
       gained:
         (previous?.gained ?? 0) +
         ((result === "鉄を取得" || balance) && a ? a.raw - b.raw : 0),
-      retry: now + (missed ? 60000 : dry >= 3 ? 900000 : 0),
+      retry: now + (missed ? 60000 : dry >= 3 ? siteReviewMs : 0),
     },
     ...e.sites.filter((x) => x.key !== k),
-  ].slice(0, 128);
+  ];
+  // A single gallery can generate more cuts than the entire site log.
+  // Preserve recent stair comparisons and pending retries within the
+  // oldest quarter only. The newest observations keep their ordering.
+  if (sites.length > siteLimit) {
+    const oldestRecent = siteLimit - siteLimit / 4;
+    const victim = sites.findLastIndex(
+      (s, i) =>
+        i >= oldestRecent &&
+        s.retry <= now &&
+        !(
+          s.key.startsWith("stairs/") &&
+          s.at <= now &&
+          now - s.at < siteReviewMs
+        ),
+    );
+    if (victim === -1) sites.pop();
+    else sites.splice(victim, 1);
+  }
+  e.sites = sites;
   if (changed) return "地下から地表へ" as const;
 }
 export function detect(

@@ -5455,12 +5455,51 @@ async function relayExitTrial(
   }
 }
 
+// Replay only the earlier decisions. The target and the subsequent cuts
+// must still come from the newly connected player's view of the stair.
+function afterMining(w: MineflayerClient["survey"]) {
+  const now = Date.now();
+  const e = initial(w.context().dimension, now - 600000);
+  const reading = observe(w.context());
+  for (let i = 0; i < 3; i++) {
+    const at = now - 480000 + i * 30000;
+    record(
+      e,
+      "visit-" + String(i),
+      "stairs/17/83/-18",
+      "move_to",
+      reading,
+      reading,
+      true,
+      at - 1000,
+      at,
+    );
+  }
+  for (let i = 0; i < 229; i++) {
+    const at = now - 360000 + i * 1500;
+    record(
+      e,
+      "cut-" + String(i),
+      "probe/" + String(i) + "/22/70",
+      "dig",
+      reading,
+      reading,
+      true,
+      at - 1000,
+      at,
+    );
+  }
+  e.alarm = "無収穫の調査が継続";
+  return roomSchema.parse(JSON.parse(JSON.stringify({ experience: e })))
+    .experience;
+}
+
 async function galleryTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  early = false,
+  mode: "gallery" | "early" | "revisit" = "gallery",
 ) {
   const w = client.survey;
   const home = { x: 0, y: 99, z: -18 };
@@ -5471,10 +5510,12 @@ async function galleryTrial(
   }));
   const trip = new Prospect();
   const checks = new DecisionChecks();
+  const revisit = mode === "revisit";
+  let saved: ReturnType<typeof afterMining>;
   const plan = () =>
-    trip.plan(w, w.context(), home, () => false, recent, checks, true);
+    trip.plan(w, w.context(), home, () => false, recent, checks, true, saved);
   try {
-    if (early)
+    if (mode !== "gallery")
       await r.command(
         "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
       );
@@ -5486,6 +5527,11 @@ async function galleryTrial(
     await r.command("time set 2200");
     await r.command("tp " + bot + " 0.5 99 -17.5 -90 0");
     await delay(900);
+    if (revisit) {
+      saved = afterMining(w);
+      if (!saved) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("stair-reload");
+    }
     for (const stage of ["stairs", "gallery", "climb", "home"]) {
       checkpoint("gallery-" + stage);
       const step = plan();
@@ -5511,7 +5557,7 @@ async function galleryTrial(
       if (
         !step ||
         step.op?.kind !== "move_to" ||
-        (stage === "stairs" && step.survey.x !== 17) ||
+        (stage === "stairs" && step.survey.x !== (revisit ? 15 : 17)) ||
         (stage === "gallery" && (!step.gallery || step.survey.x !== 36)) ||
         (stage === "climb" && (!step.via || !step.returning)) ||
         (stage === "home" && (!step.returning || step.via))
@@ -5531,8 +5577,8 @@ async function galleryTrial(
       )
         throw new SmokeError("MOVE_NOT_CONFIRMED");
       trip.recordResult(step, true, recent);
-      if (early && stage === "stairs") {
-        const exp = initial(w.context().dimension, started);
+      if (mode !== "gallery" && stage === "stairs") {
+        const exp = saved ?? initial(w.context().dimension, started);
         record(
           exp,
           "arrived",
@@ -5544,7 +5590,13 @@ async function galleryTrial(
           started,
           Date.now(),
         );
-        if (!step.stairSteps || !exp.depart || !exp.descended || exp.alarm)
+        if (
+          !step.stairSteps ||
+          !exp.depart ||
+          !exp.descended ||
+          Boolean(exp.alarm) !== revisit ||
+          Boolean(step.alternativeLanding) !== revisit
+        )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         // A move may complete while falling through the target cell.
         // Observe the actual tread before planning the next cut.
@@ -5560,7 +5612,7 @@ async function galleryTrial(
           key(base) !== key(step.survey)
         )
           throw new SmokeError("MOVE_NOT_CONFIRMED");
-        checkpoint("early-landing");
+        checkpoint(revisit ? "alternative-landing" : "early-landing");
         for (const y of [base.y + 1, base.y]) {
           const cut = trip.branchStep(w, w.context(), () => false, exp);
 
@@ -5590,7 +5642,7 @@ async function galleryTrial(
         }
         await r.command("scoreboard players set #early fixture 0");
         await r.command(
-          `execute if block ${base.x} ${base.y} -17 air if block ${base.x} ${base.y + 1} -17 air if block 16 83 -18 stone if block 17 82 -18 stone if block 17 83 -18 torch if items entity ${bot} weapon.mainhand stone_pickaxe[damage=2] run scoreboard players set #early fixture 1`,
+          `execute if block ${base.x} ${base.y} -17 air if block ${base.x} ${base.y + 1} -17 air if block ${base.x - 1} ${base.y} -18 stone if block ${base.x} ${base.y - 1} -18 stone if block 17 82 -18 stone if block 17 83 -18 torch if items entity ${bot} weapon.mainhand stone_pickaxe[damage=2] run scoreboard players set #early fixture 1`,
         );
         if ((await readScore(r, "#early", "fixture")) !== 1)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -10799,7 +10851,8 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
-      "early-face": () => galleryTrial(client, body, r, bot, true),
+      "early-face": () => galleryTrial(client, body, r, bot, "early"),
+      "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
       cover: () => coverTrial(client, body, r, bot),
       stairs: () => longStairTrial(client, body, r, bot),
       timber: () => timberTrial(client.survey, body, r, bot),
