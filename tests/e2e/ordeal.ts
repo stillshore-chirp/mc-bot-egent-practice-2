@@ -2320,6 +2320,105 @@ async function repairSupplyTrial(
   }
 }
 
+async function ironSupportTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const dimension = client.survey.context().dimension;
+  const store = CompanionStore.open(":memory:");
+  const fence = { x: 10, y: 208, z: -18 },
+    plank = { x: 14, y: 210, z: -18 },
+    gap = { x: 12, y: 208, z: -20 };
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 12, y: 208, z: -15 } },
+        repairs: [gap, plank, fence].map((position) => ({
+          position,
+          dimension,
+          item: position === plank ? "oak_planks" : "bamboo_fence",
+          evidence: "blast",
+          at: Date.now() - 30000,
+        })),
+      }),
+    );
+    for (const cmd of [
+      "time set 2000",
+      "difficulty peaceful",
+      "fill 8 207 -21 16 207 -13 iron_block",
+      "setblock 12 207 -20 air",
+      "setblock 14 211 -18 iron_block",
+      "clear " + bot,
+      "tp " + bot + " 12.5 208 -16.5 0 0",
+      ...[
+        "oak_planks",
+        "bamboo_fence 2",
+        "bread 12",
+        "torch 16",
+        "iron_sword",
+        "iron_pickaxe",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const room = makeRoom(client, store);
+    const state = () => roomSchema.parse(store.readRoom()).repairs;
+    const held = (item: string) =>
+      readInventoryCount(r, bot, item, "#held", "fixture");
+    const check = async (done: boolean) => {
+      await r.command(
+        "execute store success score #supports fixture run execute if block 10 207 -18 iron_block if block 14 211 -18 iron_block if block 12 207 -20 air if block 12 208 -20 air " +
+          (done
+            ? "if block 10 208 -18 bamboo_fence if block 14 210 -18 oak_planks"
+            : "if block 10 208 -18 air if block 14 210 -18 air"),
+      );
+      return (
+        (await readScore(r, "#supports", "fixture")) === 1 &&
+        (await held("oak_planks")) === (done ? 0 : 1) &&
+        (await held("bamboo_fence")) === (done ? 1 : 2)
+      );
+    };
+    if (!(await check(false)) || state().length !== 3)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const done = new Set<string>();
+    for (let i = 0; i < 8; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      checkpoint("iron-support-" + (step?.op?.kind ?? "none"));
+      if (!step?.op || !("repair" in step)) return false;
+      const act = step.op;
+      if (act.kind !== "move_to" && act.kind !== "place") return false;
+      if (
+        act.kind === "place" &&
+        (done.has(key(act.position)) || key(act.position) === key(gap))
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "iron-support");
+      await delay(350);
+      if (act.kind === "place") {
+        done.add(key(act.position));
+        if (
+          state().length !== 3 - done.size ||
+          client.survey.block(act.position) !== act.item
+        )
+          return false;
+      }
+      if (done.size === 2) {
+        const next = room.provision(await body.observe(), () => false);
+        return (
+          next?.op?.kind !== "place" &&
+          state().some((x) => key(x.position) === key(gap)) &&
+          (await check(true))
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 async function ceilingRepair(
   client: MineflayerClient,
   body: PlayerBody,
@@ -14961,6 +15060,7 @@ export async function verifyOrdeal(
       "first-bed-near": () => firstBedTrial(client, body, r, bot, true),
       "first-workshop": () => firstWorkshopTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
+      "iron-support": () => ironSupportTrial(client, body, r, bot),
       "repair-ceiling": () =>
         ceilingRepair(client, body, r, bot, owner, create),
       "repair-air": () => submergedRepair(client, body, r, bot, owner, create),

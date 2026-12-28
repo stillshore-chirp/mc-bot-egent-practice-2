@@ -73,6 +73,7 @@ export const cases = [
   "high-window",
   "upslope",
   "repair-ceiling",
+  "iron-support",
   "repair-air",
   "repair-resume",
   "repair-retry",
