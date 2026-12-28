@@ -3317,7 +3317,9 @@ async function mealReturnTrial(
       "fill -18 207 -20 22 207 -12 cobblestone",
       ...(wild
         ? [
-            "setblock 1 208 -16 crafting_table",
+            second
+              ? "setblock 0 208 -16 crafting_table"
+              : "setblock 1 208 -16 crafting_table",
             ...(reserve
               ? []
               : [
@@ -3455,7 +3457,8 @@ async function mealReturnTrial(
           return false;
         if (
           second &&
-          (c.food !== 17 ||
+          (Math.floor(c.position.x) <= 10 ||
+            c.food !== 17 ||
             c.stock.rotten_flesh !== 6 ||
             ops.some((e) => e.operation.kind === "use"))
         )

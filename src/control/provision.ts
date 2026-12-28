@@ -4578,6 +4578,7 @@ export class Provisioner {
       .filter((z) => z.kind === "source")
       .flatMap((z) => Array.from(box(z)))
       .filter((p) => !restricted(p));
+    let surfaceBenches: Point[] | undefined;
     let outcrop: Point[] | undefined;
     const naturalStone = () =>
       (outcrop ??= w.exposedStone?.() ?? []).find(
@@ -4748,7 +4749,27 @@ export class Provisioner {
         if (missing > 0) return materials(ingredient, missing, branch);
       }
       if (recipe.table) {
-        const table = supportTable({ ...c, stock: free }, w, zones);
+        let table = supportTable({ ...c, stock: free }, w, zones);
+        // A short food pickup can leave a nearby bench just beyond the
+        // local scan. Recheck loaded benches once per decision, before
+        // applying the same recovery and movement rules as a local craft.
+        if (
+          table?.ask &&
+          overworld &&
+          !front &&
+          distantBase &&
+          range(c.position, distantBase) <= 16 &&
+          !s.locks.includes("move_to")
+        ) {
+          const bench = (surfaceBenches ??= w.craftingTables?.() ?? []).find(
+            (p) =>
+              range(p, c.position) <= 16 &&
+              range(p, distantBase) <= 16 &&
+              !restricted(p) &&
+              w.block(p) === "crafting_table",
+          );
+          if (bench) table = move(bench, "観測した作業台へ", 1.5);
+        }
         // A non-food craft outside the recovery area would trigger
         // retreat on the very next decision, before using the table.
         if (
