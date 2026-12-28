@@ -3827,6 +3827,127 @@ async function visitTrial(
 
 // A bend breaks sight, but not the walkable route from the last contact.
 // Keep both actors in the same life, with no relocation during the retreat.
+async function pinnedMiner(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  const history = () =>
+    store.readOutcomeHistory({ from, to: new Date().toISOString(), limit: 60 })
+      .records;
+  try {
+    for (const cmd of [
+      "fill -6 230 -1 2 234 3 stone",
+      "fill -5 231 0 0 233 0 air",
+      "fill -3 231 2 -3 232 2 air",
+      "setblock 1 232 0 iron_ore",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5 -90 0",
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      "give " + bot + " stone_sword",
+      "give " + bot + " bread 8",
+      "give " + bot + " torch 16",
+      'summon husk -4.85 231 0.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["miner_contact_fixture"]}',
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const v = await body.observe();
+    if (
+      !v.perception.nearbyHostiles?.entities.some(
+        (m) => m.name === "husk" && m.distance > 5 && m.distance < 6,
+      ) ||
+      v.self.equipment.hand?.name !== "stone_pickaxe" ||
+      client.survey.wornArmor().length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await runtime.start();
+    const selector = "@e[tag=miner_contact_fixture,limit=1]";
+    let closing = 0,
+      hit = false;
+    for (let i = 0; i < 150; i++) {
+      await delay(80);
+      const ops = history();
+      if (ops.some((a) => !a.bodyEvidence.sameLife))
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (!hit) {
+        if (
+          ops.some(
+            (a) =>
+              a.operation.kind === "look_sweep" ||
+              a.operation.kind === "dig" ||
+              (a.operation.kind === "equip" &&
+                a.operation.item === "stone_pickaxe"),
+          )
+        ) {
+          checkpoint("miner-abandoned-defense");
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        if (
+          !ops.some(
+            (a) =>
+              a.status === "successful" &&
+              a.operation.kind === "equip" &&
+              a.operation.item === "stone_sword",
+          )
+        )
+          continue;
+        // Change only the approaching contact, not player position or inventory.
+        closing++;
+        if (closing === 1 || closing === 4 || closing === 7) {
+          const x = closing === 1 ? -4 : closing === 4 ? -3 : -2.25;
+          await r.command("tp " + selector + " " + String(x) + " 231 0.5");
+          checkpoint("miner-closing-" + String(closing));
+        }
+        if (
+          !ops.some(
+            (a) => a.operation.kind === "attack" && a.status === "successful",
+          )
+        )
+          continue;
+        await r.command(
+          "execute store result score #minerhp fixture run data get entity " +
+            selector +
+            " Health 10",
+        );
+        const hp = await readScore(r, "#minerhp", "fixture");
+        if (hp <= 0 || hp >= 200 || closing < 7)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("miner-hit-" + String(hp));
+        hit = true;
+        await r.command("tp " + selector + " -2.5 231 2.5");
+      } else if (
+        ops.some(
+          (a) => a.operation.kind === "dig" && a.status === "successful",
+        ) &&
+        (await readInventoryCount(
+          r,
+          bot,
+          "raw_iron",
+          "#minerore",
+          "fixture",
+        )) === 1
+      ) {
+        checkpoint("miner-ore");
+        return true;
+      }
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=miner_contact_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -6 230 -1 2 234 3 air");
+  }
+}
+
 async function mealContactTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -12726,6 +12847,7 @@ export async function verifyOrdeal(
           true,
           "repeat",
         ),
+      "pinned-miner": () => pinnedMiner(client, body, r, bot, owner, create),
       "meal-contact": () =>
         mealContactTrial(client, body, r, bot, owner, create),
       "blind-meal": () => blindMealTrial(client, body, r, bot, owner, create),

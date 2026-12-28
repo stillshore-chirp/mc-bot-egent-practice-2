@@ -1051,6 +1051,62 @@ export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
 export class FieldDefense {
   private pursuer: (Contact & { holdUntil?: number }) | undefined;
 
+  private approaching?: Contact & { closest: number };
+
+  // With no exit, avoid switching back to a mining tool between drawing
+  // a weapon and striking. Only a shrinking gap extends the short recheck.
+  prepareContact(
+    v: View,
+    mob: Mob,
+    body: PlayerBody,
+    now: number,
+    permitted: (op: PlayerOperation) => boolean,
+  ): Step | undefined {
+    if (
+      !body.trackContact ||
+      !exposedToMelee(v) ||
+      v.self.inWater ||
+      v.self.inLava ||
+      v.self.onFire ||
+      (v.self.food ?? 0) <= 6 ||
+      mob.distance <= 2.95 ||
+      mob.distance > 6 ||
+      !meleeGroup.has(mob.name) ||
+      Math.abs(mob.position.y - v.self.position.y) > 1.5
+    )
+      return;
+    const prior = this.approaching;
+    if (prior?.id !== mob.id || !prior.live()) {
+      const live = body.trackContact(mob.id, 6);
+      if (!live()) return;
+      this.approaching = {
+        id: mob.id,
+        live,
+        closest: mob.distance,
+        expires: now + 540,
+      };
+    } else if (mob.distance <= prior.closest - 0.25) {
+      prior.closest = mob.distance;
+      prior.expires = now + 540;
+    } else if (now >= prior.expires || mob.distance > prior.closest + 0.5)
+      return;
+    if (!armedHand(v)) {
+      const weapon = findRetaliationWeaponUpgrade(v);
+      if (weapon && now >= this.checkedAt) {
+        const operation = {
+          kind: "equip",
+          destination: "hand",
+          item: weapon.item.name,
+        } as const;
+        if (permitted(operation)) {
+          this.checkedAt = now + 1000;
+          return { operation, wait: 180 };
+        }
+      }
+    }
+    return { wait: 180 };
+  }
+
   // No approach and no new pursuit. Make space at arm’s length before
   // eating or when cornered. Choose the next exit from a fresh observation.
   pushContact(
