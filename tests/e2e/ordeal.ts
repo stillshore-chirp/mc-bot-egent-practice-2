@@ -2320,6 +2320,151 @@ async function repairSupplyTrial(
   }
 }
 
+// The first inventory log is suitable for generic lumber but cannot
+// replace the oak missing from this wall.
+async function repairOakTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const dimension = client.survey.context().dimension;
+  const store = CompanionStore.open(":memory:");
+  const gap = { x: 12, y: 209, z: -19 },
+    bed = { x: 9, y: 208, z: -15 };
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 12, y: 208, z: -15 }, bed },
+        repairs: [
+          {
+            position: gap,
+            dimension,
+            item: "oak_planks",
+            evidence: "blast",
+            at: Date.now() - 30000,
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "time set 2000",
+      "difficulty peaceful",
+      "fill 8 207 -21 16 207 -13 iron_block",
+      "fill 10 208 -19 14 210 -19 oak_planks",
+      "setblock 12 209 -19 air",
+      "setblock 9 208 -14 red_bed[facing=north,part=foot] strict",
+      "setblock 9 208 -15 red_bed[facing=north,part=head] strict",
+      "clear " + bot,
+      "tp " + bot + " 12.5 208 -16.5 180 0",
+      "item replace entity " + bot + " inventory.0 with spruce_log 3",
+      "item replace entity " + bot + " inventory.1 with oak_log 1",
+      ...[
+        "bread 12",
+        "torch 16",
+        "iron_sword",
+        "iron_pickaxe",
+        "iron_axe",
+        "iron_shovel",
+        "shield",
+        "iron_helmet",
+        "iron_chestplate",
+        "iron_leggings",
+        "iron_boots",
+        "iron_hoe",
+        "stick 8",
+        "coal 8",
+        "iron_ingot 40",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const room = makeRoom(client, store);
+    const held = (item: string) =>
+      readInventoryCount(r, bot, item, "#oakHeld", "fixture");
+    const check = async (planks: number) => {
+      const done = planks === 3;
+      await r.command(
+        "execute store success score #oakWall fixture run execute if block 12 208 -19 oak_planks if block 12 209 -19 " +
+          (done ? "oak_planks" : "air"),
+      );
+      return (
+        (await readScore(r, "#oakWall", "fixture")) === 1 &&
+        roomSchema.parse(store.readRoom()).repairs.length === (done ? 0 : 1) &&
+        (await held("spruce_log")) === 3 &&
+        (await held("spruce_planks")) === 0 &&
+        (await held("oak_log")) === (planks === 0 ? 1 : 0) &&
+        (await held("oak_planks")) === planks
+      );
+    };
+    const logs = Object.keys(client.survey.context().stock).filter((item) =>
+      item.endsWith("_log"),
+    );
+    if (logs.join(",") !== "spruce_log,oak_log" || !(await check(0)))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let craft = room.provision(await body.observe(), () => false);
+    for (let i = 0; i < 6 && craft?.op?.kind === "equip"; i++) {
+      await executeRepairStep(room, body, dimension, craft, "repair-oak-equip");
+      craft = room.provision(await body.observe(), () => false);
+    }
+    checkpoint(
+      "repair-oak-" +
+        (craft?.op?.kind === "craft"
+          ? craft.op.item
+          : (craft?.op?.kind ?? "none")),
+    );
+    if (
+      craft?.op?.kind !== "craft" ||
+      craft.op.item !== "oak_planks" ||
+      craft.op.count !== 4
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, craft, "repair-oak-craft");
+    await delay(350);
+    if (!(await check(4))) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    for (let i = 0; i < 4; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op || !("repair" in step)) return false;
+      const act = step.op;
+      if (
+        act.kind !== "move_to" &&
+        (act.kind !== "place" ||
+          act.item !== "oak_planks" ||
+          key(act.position) !== key(gap))
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "repair-oak");
+      await delay(350);
+      if (act.kind !== "place") continue;
+      if (!(await check(3))) throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const next = room.provision(await body.observe(), () => false, "preview");
+      if (
+        next &&
+        ("repair" in next ||
+          (next.op?.kind === "craft" && next.op.item.endsWith("_planks")))
+      )
+        return false;
+      const to = { x: 15.5, y: 208, z: -15.5 };
+      const moved = await body.execute({
+        kind: "move_to",
+        position: to,
+        range: 0.6,
+      });
+      await delay(200);
+      const end = await readServerPosition(r, bot);
+      return (
+        moved.status === "successful" &&
+        end.y === to.y &&
+        Math.hypot(end.x - to.x, end.z - to.z) <= 0.75 &&
+        (await check(3))
+      );
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 async function ironSupportTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -15060,6 +15205,7 @@ export async function verifyOrdeal(
       "first-bed-near": () => firstBedTrial(client, body, r, bot, true),
       "first-workshop": () => firstWorkshopTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
+      "repair-oak": () => repairOakTrial(client, body, r, bot),
       "iron-support": () => ironSupportTrial(client, body, r, bot),
       "repair-ceiling": () =>
         ceilingRepair(client, body, r, bot, owner, create),
