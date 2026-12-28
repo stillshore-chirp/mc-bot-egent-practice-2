@@ -2093,6 +2093,35 @@ export class Provisioner {
         j.intent.kind === "farm" &&
         !["done", "cancelled"].includes(j.status),
     );
+    const feedCrop = (plot: Point): Step | undefined => {
+      const use = {
+        kind: "use",
+        target: { kind: "block", position: plot },
+      } as const;
+      const phase = "小麦に骨粉を使う";
+      if (!eligible({ phase, op: use })) return;
+      if (free.bone_meal && v.self.equipment.hand?.name === "bone_meal")
+        return { ...approach(c, plot, use, phase), expectedBlock: "wheat" };
+      const equip: Step = {
+        phase: "骨粉を準備",
+        op: { kind: "equip", item: "bone_meal", destination: "hand" },
+      };
+      if (free.bone_meal) return equip;
+      if (
+        !needMeal ||
+        !eligible(equip) ||
+        !canReceive(v.self.inventory, "bone_meal")
+      )
+        return;
+      return drop(
+        ["bone_meal"],
+        false,
+        (d) =>
+          d.distance <= 20 &&
+          range(d.position, plot) <= 24 &&
+          !risk(d.position),
+      );
+    };
     const recoveryField =
       forage && needMeal && s.garden?.dimension === c.dimension
         ? s.garden.anchor
@@ -2127,6 +2156,7 @@ export class Provisioner {
         !packedForFood &&
         (!s.replant || (!bag.wheat_seeds && !s.seedPlot))
       ) {
+        const immature: Point[] = [];
         for (const p of w.foodCrops?.() ?? []) {
           const soil = offset(p, 0, -1);
           if (
@@ -2134,10 +2164,14 @@ export class Provisioner {
             restricted(soil) ||
             (!recoveryField && risk(p)) ||
             w.block(p) !== "wheat" ||
-            w.block(soil) !== "farmland" ||
-            w.cropAge?.(p) !== 7
+            w.block(soil) !== "farmland"
           )
             continue;
+          const age = w.cropAge?.(p);
+          if (age !== 7) {
+            if ((age ?? 7) < 7) immature.push(p);
+            continue;
+          }
           const op = { kind: "dig", position: p } as const;
           const phase = "食料用に成熟した小麦を収穫";
           const harvest = {
@@ -2146,6 +2180,19 @@ export class Provisioner {
           };
           if (eligible({ phase, op }) && eligible(harvest))
             return choose(harvest, "食料の補充", "成熟した小麦");
+        }
+        // A return trip can preempt ordinary farming. Check every ripe
+        // plant first, then use local supplies before leaving the field.
+        if (
+          !s.replant &&
+          !s.locks.includes("dig") &&
+          !s.locks.includes("place")
+        ) {
+          for (const p of immature) {
+            const boost = feedCrop(p);
+            if (eligible(boost))
+              return choose(boost, "食料の補充", "小麦を育てる");
+          }
         }
         // Surface-only waypoints cannot lead up a buried staircase. Let
         // navigation find the ascent to the actual field, not its projection.
@@ -5280,22 +5327,9 @@ export class Provisioner {
           return choose(bread, "食料の補充", "生育待ちの間に遠征分を加工");
       }
       const plot = plots.find((p) => (w.cropAge?.(p) ?? 7) < 7);
-      if (plot) {
+      if (plot && !s.locks.includes("use")) {
         const boost = free.bone_meal
-          ? v.self.equipment.hand?.name === "bone_meal"
-            ? {
-                ...approach(
-                  c,
-                  plot,
-                  { kind: "use", target: { kind: "block", position: plot } },
-                  "小麦に骨粉を使う",
-                ),
-                expectedBlock: "wheat",
-              }
-            : ({
-                phase: "骨粉を準備",
-                op: { kind: "equip", item: "bone_meal", destination: "hand" },
-              } as Step)
+          ? feedCrop(plot)
           : (take(["bone_meal"], 3) ??
             (total("bone") ? materials("bone_meal", 1) : undefined));
         if (eligible(boost)) return choose(boost, "食料の補充", "小麦を育てる");

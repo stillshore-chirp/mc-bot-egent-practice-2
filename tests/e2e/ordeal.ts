@@ -3785,8 +3785,18 @@ async function recoveryCropTrial(
   bot: string,
   owner: string,
   create: Create,
-  distant: boolean | "harvest" = false,
+  mode: boolean | "harvest" | "bone-meal" = false,
 ) {
+  const fertilize = mode === "bone-meal";
+  const distant = mode === "bone-meal" ? false : mode;
+  const counters = [
+    ["mealPickup", "picked_up:minecraft.bone_meal"],
+    ["mealApplied", "used:minecraft.bone_meal"],
+    ["mealWheat", "picked_up:minecraft.wheat"],
+    ["mealBread", "crafted:minecraft.bread"],
+    ["mealEaten", "used:minecraft.bread"],
+  ] as const;
+  const added: string[] = [];
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 12, y: 208, z: -16 };
   const crop = { x: -5, y: 208, z: -16 };
@@ -3816,7 +3826,9 @@ async function recoveryCropTrial(
         : ["fill -10 207 -20 18 207 -12 grass_block"]),
       "setblock -5 207 -15 water",
       "setblock -5 207 -16 farmland[moisture=7]",
-      "setblock -5 208 -16 wheat[age=7]",
+      fertilize
+        ? "setblock -5 208 -16 wheat[age=6]"
+        : "setblock -5 208 -16 wheat[age=7]",
       "setblock -2 208 -14 crafting_table",
       "tp " +
         bot +
@@ -3827,6 +3839,8 @@ async function recoveryCropTrial(
             : " 1.5 208 -15.5 90 10"),
       "clear " + bot,
       "give " + bot + " wheat 2",
+      // Replanting should not depend on the random seed yield.
+      ...(fertilize ? ["give " + bot + " wheat_seeds 1"] : []),
       ...(distant === "harvest"
         ? [
             "fill 123 208 -16 123 211 -16 birch_log",
@@ -3882,11 +3896,44 @@ async function recoveryCropTrial(
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       checkpoint("harvest-would-continue");
     }
+    if (fertilize) {
+      for (const [name, stat] of counters) {
+        await expectRconSuccess(
+          r,
+          `scoreboard objectives add ${name} minecraft.${stat}`,
+        );
+        added.push(name);
+        await r.command(`scoreboard players set ${bot} ${name} 0`);
+        if ((await readScore(r, bot, name)) !== 0)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+      }
+      await r.command(
+        "execute store success score #unripe fixture run execute if block -5 208 -16 wheat[age=6]",
+      );
+      if ((await readScore(r, "#unripe", "fixture")) !== 1)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
     await delay(2250);
     await r.command("damage " + bot + " 13 minecraft:generic");
+    if (fertilize)
+      await r.command(
+        'summon item -0.5 208 -15.5 {Item:{id:"minecraft:bone_meal",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      );
     await delay(600);
     const start = await body.observe();
+    const drop = start.perception.nearbyDroppedItems?.entities.find(
+      (d) => d.droppedItem?.name === "bone_meal" && d.droppedItem.count === 1,
+    );
+    if (
+      fertilize &&
+      (!drop ||
+        w.context().stock.bone_meal ||
+        w.context().stock.bread ||
+        w.context().stock.wheat_seeds !== 1 ||
+        w.cropAge(crop) !== 6)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     if (
       start.self.health !== 7 ||
       start.self.food !== 16 ||
@@ -3896,7 +3943,10 @@ async function recoveryCropTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const first = room.provision(start, () => false, "preview");
     checkpoint("crop-first-" + (first?.op?.kind ?? "none"));
-    if (
+    if (fertilize) {
+      if (first?.op?.kind !== "collect_item" || first.op.entityId !== drop?.id)
+        return false;
+    } else if (
       first?.op?.kind !== "move_to" ||
       (distant
         ? first.visitField !== false ||
@@ -3952,6 +4002,59 @@ async function recoveryCropTrial(
             bot +
             " Health 10",
         );
+        if (fertilize) {
+          if (ops.some((e) => !e.bodyEvidence.sameLife)) return false;
+          const actions = ops
+            .filter((e) => e.status === "successful")
+            .map((e) => e.operation);
+          const order = [
+            actions.findIndex(
+              (a) => a.kind === "collect_item" && a.entityId === drop?.id,
+            ),
+            actions.findIndex(
+              (a) =>
+                a.kind === "use" &&
+                a.target.kind === "block" &&
+                key(a.target.position) === key(crop),
+            ),
+            actions.findIndex(
+              (a) => a.kind === "dig" && key(a.position) === key(crop),
+            ),
+            actions.findIndex(
+              (a) =>
+                a.kind === "place" &&
+                a.item === "wheat_seeds" &&
+                key(a.position) === key(crop),
+            ),
+            actions.findIndex((a) => a.kind === "craft" && a.item === "bread"),
+            actions.findIndex(
+              (a) => a.kind === "consume" && (!a.item || a.item === "bread"),
+            ),
+          ];
+          checkpoint("crop-order-" + order.join("-"));
+          if (order.some((n, i) => n <= (order[i - 1] ?? -1))) return false;
+          // With random growth disabled, the third grain must come from
+          // the treated crop. Counters survive actions between observations.
+          for (const [name] of counters) {
+            const count = await readScore(r, bot, name);
+            checkpoint("crop-" + name + "-" + String(count));
+            if (count !== 1) return false;
+          }
+          await r.command(
+            "execute store success score #replanted fixture run execute if block -5 208 -16 wheat[age=0] if block -5 207 -16 farmland",
+          );
+          if (
+            (await readScore(r, "#replanted", "fixture")) !== 1 ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "bone_meal",
+              "#mealLeft",
+              "fixture",
+            )) !== 0
+          )
+            return false;
+        }
         const hp = await readScore(r, "#healed", "fixture");
         const fed = await readScore(r, "#meal", "fixture");
         checkpoint("crop-fed-" + String(fed) + "-hp-" + String(hp));
@@ -3979,6 +4082,8 @@ async function recoveryCropTrial(
   } finally {
     await runtime.shutdown();
     store.close();
+    for (const name of added)
+      await r.command("scoreboard objectives remove " + name);
     if (distant) await r.command("forceload remove -10 -20 127 -12");
   }
 }
@@ -14885,6 +14990,10 @@ export async function verifyOrdeal(
         recoveryCropTrial(client, body, r, bot, owner, create, "harvest"),
       "distant-crop": () =>
         recoveryCropTrial(client, body, r, bot, owner, create, true),
+      "recover-bone-meal": () =>
+        withFixedGround(r, () =>
+          recoveryCropTrial(client, body, r, bot, owner, create, "bone-meal"),
+        ),
       "recover-crop": () =>
         recoveryCropTrial(client, body, r, bot, owner, create),
       "recover-work": () =>
