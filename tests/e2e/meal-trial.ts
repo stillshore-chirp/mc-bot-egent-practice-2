@@ -37,10 +37,13 @@ export async function safeMeal(
   runtime: CompanionRuntime,
   e: MealEvidence,
   record: () => Promise<void>,
-  scenario: "safe-meal" | "pinned-meal" | "fork-meal" | "bed-meal",
+  scenario:
+    "safe-meal" | "pinned-meal" | "emergency-meal" | "fork-meal" | "bed-meal",
 ) {
   const beds = scenario === "bed-meal";
-  const pinned = scenario === "pinned-meal";
+  const emergency = scenario === "emergency-meal";
+  const pinned = scenario === "pinned-meal" || emergency;
+  const meal = emergency ? "rotten_flesh" : "cooked_beef";
   const home = { x: pinned ? 0 : 5, y: 70, z: 0 };
   await r.command("weather clear");
   // Do not remove the block under the player, even for a server tick.
@@ -97,9 +100,9 @@ export async function safeMeal(
     );
     return (await readScore(r, "#screen", "fixture")) === 1;
   };
-  await expectRconSuccess(r, "give " + bot + " cooked_beef 2");
-  const beef = () =>
-    readInventoryCount(r, bot, "cooked_beef", "#quantity", "fixture");
+  await expectRconSuccess(r, "give " + bot + " " + meal + " 2");
+  const portions = () =>
+    readInventoryCount(r, bot, meal, "#quantity", "fixture");
   const vital = async (name: string) => {
     await r.command("scoreboard players set #vital fixture -1");
     await r.command(
@@ -150,9 +153,12 @@ export async function safeMeal(
   );
   await delay(2250);
   e.foodBefore = await vital("foodLevel");
-  if (e.foodBefore !== 17 || (await beef()) !== 2)
+  if (e.foodBefore !== 17 || (await portions()) !== 2)
     throw new SmokeError("SERVER_READBACK_MISMATCH");
-  await expectRconSuccess(r, "damage " + bot + " 4 minecraft:generic");
+  await expectRconSuccess(
+    r,
+    "damage " + bot + (emergency ? " 10" : " 4") + " minecraft:generic",
+  );
   await delay(800);
   const before = await vital("Health");
   await expectRconSuccess(
@@ -235,7 +241,7 @@ export async function safeMeal(
       (!beds || e.bedExitMs !== undefined) &&
       e.patrolFinished &&
       !e.exposedMeal &&
-      (await beef()) === 1 &&
+      (await portions()) === 1 &&
       (!pinned ||
         (await readInventoryCount(
           r,

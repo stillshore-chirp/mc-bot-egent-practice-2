@@ -2122,16 +2122,28 @@ export class CompanionRuntime {
           return false;
       }
     }
+    // A clear shot prevents using the reserve. Decide whether to seek
+    // cover without requiring the meal to be safe already.
+    const mealToProtect = () =>
+      (s.food ?? 20) < 20 &&
+      this.#knownFoodInventory(v).some(
+        (item) =>
+          item.name !== "rotten_flesh" ||
+          (canUseRottenFleshLastResort(v) &&
+            room?.permits(
+              { kind: "consume", item: "rotten_flesh" },
+              v.dimension,
+            )),
+      );
     const crisis =
       intercepted ||
       (!!this.#room &&
         !s.inWater &&
         closingMelee(v, mobs, hurt || now - this.#lastWound < 2500)) ||
-      ((s.food ?? 20) < 20 &&
-        !!this.#room &&
+      (!!room &&
         !!mealThreat(mobs) &&
         (s.health ?? 20) < 16 &&
-        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))) ||
+        mealToProtect()) ||
       (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1)) ||
       (hurt &&
         near &&
@@ -2341,10 +2353,7 @@ export class CompanionRuntime {
             op.position.x - s.position.x,
             op.position.z - s.position.z,
           ) < 1)) &&
-      (blast ||
-        ((hurt || chase || (s.health ?? 20) < 16) &&
-          (s.food ?? 20) < 20 &&
-          s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))))
+      (blast || ((hurt || chase || (s.health ?? 20) < 16) && mealToProtect()))
     ) {
       const supplies = room.navigation(v.dimension);
       const cover = blast ? blastCover : mealCover;
