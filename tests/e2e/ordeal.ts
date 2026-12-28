@@ -18112,6 +18112,13 @@ async function rejoinStairTrial(
       gained: 0,
       retry: 0,
     });
+    const first = experience.sites[0];
+    if (!first) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (const n of [1, 2, 3])
+      experience.sites.push({
+        ...first,
+        key: address("probe", { x: base.x - n, y: 205 + n, z: base.z }),
+      });
     const s = roomSchema.parse({ landmarks: { home }, experience });
     // Replay a saved failed journey, without injecting any successful move.
     for (let n = 0; n < 2; n++)
@@ -18160,6 +18167,16 @@ async function rejoinStairTrial(
         )
           return false;
         checkpoint("side-stair-" + String(q.y));
+        const next = room.provision(
+          await body.observe(),
+          () => false,
+          "selection",
+        );
+        if (next?.exitGuard) {
+          checkpoint("side-repeated");
+          return false;
+        }
+        checkpoint("side-released");
         await r.command(
           'summon item 9.5 208 -11.5 {Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
         );

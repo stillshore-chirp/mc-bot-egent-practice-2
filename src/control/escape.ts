@@ -177,9 +177,16 @@ export function rejoinStair(
     e.passage ||
     c.health <= 0 ||
     s.locks.includes("move_to") ||
-    !failedAscent(s, c.dimension, here.y, Date.now())
+    !s.workMisses?.length
   )
     return;
+  // Retry limits belong to the destination, but an escape belongs to
+  // this descent. A later expedition or a new cut starts a fresh approach.
+  let since = e.depart ?? 0;
+  for (const site of e.sites)
+    if (site.result === "新しい岩面" && site.key.startsWith("probe/"))
+      since = Math.max(since, site.at);
+  if (!failedAscent(s, c.dimension, here.y, Date.now(), since)) return;
   const blocked = (p: Point) =>
     reject(p) ||
     reservedSite(s, c.dimension, p) ||
@@ -202,11 +209,20 @@ export function rejoinStair(
       y === undefined ||
       z === undefined ||
       ![x, y, z].every(Number.isSafeInteger) ||
-      y <= here.y ||
+      y < here.y ||
       y > here.y + 8 ||
       Math.hypot(x - here.x, z - here.z) > 8
     )
       continue;
+    // The newly placed block and the lip also look like two stairs.
+    // Release only on a tread of the recorded cut itself.
+    if (
+      here.x === x &&
+      here.z === z &&
+      y <= here.y + 2 &&
+      startsStair(w, offset(here, 0, -1))
+    )
+      return;
     for (const depth of [1, 2, 3]) {
       const floor = { x, y: y - depth, z };
       if (

@@ -91,9 +91,11 @@ export function failedAscent(
   dimension: string,
   y: number,
   now: number,
+  since: number,
 ) {
   return s.workMisses?.some((m) => {
-    if (m.count < 2 || m.at > now || now - m.at >= lifetime) return false;
+    if (m.count < 2 || m.at < since || m.at > now || now - m.at >= lifetime)
+      return false;
     try {
       const a: unknown = JSON.parse(m.target);
       return (

@@ -305,3 +305,26 @@ it("requires an evidenced failed ascent, free stock and an allowed connection to
   e.sites = [];
   expect(step()).toBeUndefined();
 });
+
+it("releases the existing stairs and ignores a failure from before a new descent", () => {
+  const { s, c, e, step, patches } = pocket();
+  const site = e.sites[0],
+    miss = s.workMisses?.[0];
+  if (!site || !miss) throw Error();
+  miss.at -= 5000;
+  for (let i = 3; i <= 5; i++)
+    patches.set(key({ x: 3, y: i + 3, z: 3 }), "air");
+  e.sites.push({ ...site, key: "probe/1/6/3" });
+  expect(step()).toBeDefined();
+  c.position = { x: 0.5, y: 3, z: 3.5 };
+  expect(step()).toBeUndefined();
+  c.position = { x: 0.5, y: 0, z: 0.5 };
+  e.depart = miss.at + 1;
+  expect(step()).toBeUndefined();
+  delete e.depart;
+  site.at = miss.at + 1;
+  expect(step()).toBeUndefined();
+  expect(s.workMisses?.[0]?.count).toBe(2);
+  miss.at += 2;
+  expect(step()).toBeDefined();
+});
