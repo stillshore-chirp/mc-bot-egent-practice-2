@@ -426,6 +426,33 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it("does not trade a short retreat from a zombie for a step into blast range", () => {
+    const zombie = enemy("zombie", 2, {
+      position: { x: -1.98, y: 70, z: 0.5, dimension: "overworld" },
+    });
+    const creeper = enemy("creeper", Math.hypot(0.48, 4.5), {
+      id: 3,
+      position: { x: 0.5, y: 70, z: 5, dimension: "overworld" },
+    });
+    const v = view([zombie, creeper]);
+    Object.assign(v.self.position, { x: 0.02 });
+    const op = escapeRoute(
+      v,
+      floor,
+      [zombie.position, creeper.position],
+      (p) => p.x === 0 && p.z >= 0 && p.z <= 2,
+      [],
+      home,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      [{ x: 0.5, y: 70, z: 3.5 }],
+    );
+    expect(op).toMatchObject({ kind: "move_to", position: { x: 0.5, z: 0.5 } });
+  });
+
   it("takes a permitted step up even without a retreat history", () => {
     const mob = enemy("creeper", Math.hypot(5.52, 1.16), {
       position: { x: -5.5, y: 70, z: 1.66, dimension: "overworld" },

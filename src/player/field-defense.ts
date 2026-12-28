@@ -319,6 +319,7 @@ export function escapeRoute(
       steps: 0,
       risk: 0,
       closest: Infinity,
+      blastSafe: true,
     },
   ];
   const separation = (x: number, z: number) =>
@@ -410,7 +411,12 @@ export function escapeRoute(
     );
   let best = -Infinity;
   let result: PlayerOperation | undefined;
-  const closeBlast = blastThreat(contacts);
+  const blasts = contacts
+    .filter((m) => m.name === "creeper" && m.distance <= blastWatchRadius)
+    .map(({ position: h }) => ({
+      ...h,
+      gap: Math.hypot(h.x - p.x, h.z - p.z),
+    }));
   let blastExit: PlayerOperation | undefined;
   let blastScore = -Infinity;
   // A succession of locally optimal exits can lead ever farther into the
@@ -500,7 +506,14 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        nodes.push({ x, y, z, risk, closest, steps: n.steps + 1 });
+        // A closer zombie can mask a shrinking gap to a creeper in
+        // the shared minimum. Only promote exits clear of each blast.
+        const blastSafe =
+          n.blastSafe &&
+          blasts.every(
+            (h) => Math.hypot(x + 0.5 - h.x, z + 0.5 - h.z) >= h.gap,
+          );
+        nodes.push({ x, y, z, risk, closest, blastSafe, steps: n.steps + 1 });
         if (
           door ||
           mattress ||
@@ -607,7 +620,8 @@ export function escapeRoute(
           // side exit after a recent turn or a step up. Keep a real
           // escape that does not cut across another threat.
           if (
-            closeBlast &&
+            blasts.length &&
+            blastSafe &&
             Math.hypot(ux, uz) >= 1.5 &&
             closest >= minimumGap &&
             risk <= 0.6 &&
