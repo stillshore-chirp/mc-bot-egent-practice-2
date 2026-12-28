@@ -41,7 +41,7 @@ const version = z.string().regex(/^\d{1,3}\.\d{1,3}(?:\.\d{1,4})?$/u);
 const environment = z.enum(["synthetic", "isolated", "normal"]);
 export const context = z.strictObject({
   environment,
-  protocol: z.literal([1, 2]),
+  protocol: z.literal([1, 2, 3]),
   revision: sha.nullable(),
   dirty: z.boolean().nullable(),
   implementation: digest.nullable(),
@@ -169,6 +169,8 @@ export const keys = [
   "distance",
   "hpBefore",
   "hpAfter",
+  "bedStart",
+  "bedExitMs",
   "shotBeforeMeal",
   "exposedMeal",
   "mealMs",
@@ -308,6 +310,8 @@ export const keys = [
   "firstDispatchMs",
   "threatsAtSpawn",
   "recoveredLogs",
+  "storedBread",
+  "carriedBread",
   "firstMoveMs",
   "safeGapMs",
   "survivedMs",

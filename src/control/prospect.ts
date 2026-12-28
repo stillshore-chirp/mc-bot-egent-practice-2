@@ -1,11 +1,14 @@
 import {
   cell,
   lateralSample,
+  nearbyTip,
+  localPassageEnd,
   galleryFloor,
   crosscut,
   overlap,
   retrace,
   segment,
+  preservedTread,
   type Branch,
 } from "./gallery.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
@@ -52,6 +55,19 @@ export function ironLandings(
   if (e.dimension !== c.dimension) return [];
   const target = Math.max(16, home.y - 54);
   const latestCut = e.sites.find((s) => s.result === "新しい岩面")?.at ?? 0;
+  // Returning resets departure, not the evidence that a landing led
+  // straight back to camp. Keep it as a fallback if no peer is usable.
+  const recent = new Map(
+    e.sites
+      .filter(
+        (site) =>
+          site.key.startsWith("gallery/") &&
+          site.at > latestCut &&
+          site.dry > 0,
+      )
+      .map((site) => [site.key, site.at]),
+  );
+  const lastVisit = (p: Point) => recent.get(address("gallery", p)) ?? 0;
   return (e.galleries ?? [])
     .flatMap((run) => {
       if (
@@ -79,6 +95,7 @@ export function ironLandings(
     .sort(
       (a, b) =>
         Math.abs(a.y - target) - Math.abs(b.y - target) ||
+        lastVisit(a) - lastVisit(b) ||
         distance(c.position, a) - distance(c.position, b),
     );
 }
@@ -152,10 +169,23 @@ export class Prospect {
   private homebound = false;
   // Local inspections have their own evidence and never count as a leg
   // of a long trip. A preview must not consume a site or the return budget.
-  private inspected: Point[] = [];
+  private inspected(w: World, c: Context, memory?: Experience) {
+    if (memory?.dimension !== c.dimension) return [];
+    const now = Date.now();
+    // Only compare the walking surface observed on arrival. A changed floor
+    // opens the area immediately; unknown terrain never proves a match.
+    return (memory.inspections ?? []).filter(
+      (p) =>
+        now >= p.at &&
+        now - p.at < 900000 &&
+        w.block({ x: p.x, y: p.y - 1, z: p.z }) === p.ground,
+    );
+  }
   private excluded: Point[] = [];
   private inspections = 0;
+  private missedInspection: { at: Point; target: Point } | undefined;
   private reconsiderAt = Infinity;
+  private retryDescent = false;
 
   // A full pause still applies to the spent route. Only commit a new
   // trip after the body actually reaches a distinct, dry approach.
@@ -179,6 +209,7 @@ export class Prospect {
       Math.abs(c.position.y - home.y) > 6
     )
       return;
+    const inspected = this.inspected(w, c, memory);
     // Start on the actual approach. A detour here used to exhaust one
     // of the three surface visits before we even headed for the stairs.
     if (
@@ -190,9 +221,11 @@ export class Prospect {
       // On open terrain the bounded flood can run out of cells before
       // reaching the stair. Use a confirmed deep visit to focus the scan,
       // never as a destination or as proof that the route is still open.
-      const hint = recent.findLast(
-        (p) => home.y - p.y >= 8 && distance(home, p) <= 110,
-      );
+      // A failed first leg may point directly toward the old deep
+      // visit. Do not bias the second search toward that same corridor.
+      const hint = this.retryDescent
+        ? undefined
+        : recent.findLast((p) => home.y - p.y >= 8 && distance(home, p) <= 110);
       const within = hint ? distance(c.position, hint) + 16 : Infinity;
       const descent = markedDescent(
         w,
@@ -206,18 +239,21 @@ export class Prospect {
         checks,
         memory,
         service,
+        this.excluded,
       );
       const entry =
         descent ??
-        (renew && memory
+        (renew && !this.retryDescent && memory
           ? rememberedEntry(w, c.position, home, avoid, memory)
           : undefined);
       const waypoint = entry?.end;
+      // A surveyed surface is spent as a destination, not as a leg
+      // of a connected descent. A remembered entrance alone does not
+      // establish an onward route. Always respect failed approaches.
       if (
         waypoint &&
-        ![...this.excluded, ...this.inspected].some(
-          (p) => distance(p, waypoint) < 10,
-        )
+        !this.excluded.some((p) => distance(p, waypoint) < 10) &&
+        (descent || !inspected.some((p) => distance(p, waypoint) < 10))
       ) {
         const step = {
           ...move(
@@ -242,8 +278,8 @@ export class Prospect {
         }
       }
     }
-    if (renew) return;
-    const known = [...recent, ...this.inspected, ...this.excluded];
+    if (renew || this.retryDescent) return;
+    const known = [...recent, ...inspected, ...this.excluded];
     const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
       n.endsWith("_stairs"),
     );
@@ -290,6 +326,7 @@ export class Prospect {
     iron: boolean,
     light: boolean,
     eligible: (step: Step) => boolean,
+    memory: Experience | undefined,
   ) {
     if (
       !this.localWork(Date.now(), c.dimension) ||
@@ -298,9 +335,23 @@ export class Prospect {
       distance(c.position, home) > 40
     )
       return;
-    const options: { p: Point; score: number; phase: string }[] = [];
+    const options: {
+      p: Point;
+      score: number;
+      phase: string;
+      retrySide: boolean;
+    }[] = [];
+    // Different outcrops can share the same obstructed approach. Prefer
+    // turning away only while still near the end of the failed walk.
+    const miss = this.missedInspection;
+    const turn =
+      miss && distance(miss.at, c.position) <= 1.5 ? miss : undefined;
 
-    const known = [...this.inspected, ...this.excluded, ...recent];
+    const known = [
+      ...this.inspected(w, c, memory),
+      ...this.excluded,
+      ...recent,
+    ];
     // Look at the walking surface only. Ore must still be identified
     // by the ordinary line-of-sight check after a physical arrival.
     surfaceRoutes(
@@ -328,6 +379,11 @@ export class Prospect {
         if (!rock && !dark) return;
         options.push({
           p,
+          retrySide:
+            !!turn &&
+            (p.x + 0.5 - turn.at.x) * (turn.target.x + 0.5 - turn.at.x) +
+              (p.z + 0.5 - turn.at.z) * (turn.target.z + 0.5 - turn.at.z) >
+              0,
           score: d - (dark ? 5 : 0) - (rock ? 2 : 0),
           phase: dark
             ? "拠点の暗い足場で照明の要否を確認"
@@ -336,19 +392,42 @@ export class Prospect {
       },
       (n) => n.endsWith("_stairs"),
     )();
-    for (const { p, phase } of options.sort((a, b) => a.score - b.score)) {
+    for (const { p, phase } of options.sort(
+      (a, b) => Number(a.retrySide) - Number(b.retrySide) || a.score - b.score,
+    )) {
       const step = { ...move(p, phase, 1.5), inspection: p };
       if (eligible(step)) return step;
     }
   }
 
-  recordInspection(p: Point, arrived: boolean) {
+  recordInspection(
+    p: Point,
+    arrived: boolean,
+    w: World,
+    memory: Experience | undefined,
+  ) {
     this.inspections++;
-    if (arrived) this.inspected = [...this.inspected.slice(-31), p];
-    else {
+    const c = w.context();
+    this.missedInspection =
+      !arrived && c.dimension === this.dimension && c.health > 0
+        ? { at: { ...c.position }, target: p }
+        : undefined;
+    if (!arrived) {
+      // A missed local stop excludes its vicinity, not the independent
+      // restart attempt. Keep the original rest deadline and retry guard.
       this.excluded.push(p);
-      this.reconsiderAt = Infinity;
+      return;
     }
+    if (memory?.dimension !== c.dimension || c.health <= 0) return;
+    const { x, y, z } = cell(p);
+    const ground = w.block({ x, y: y - 1, z });
+    if (!ground) return;
+    memory.inspections = [
+      ...this.inspected(w, c, memory)
+        .filter((q) => distance(q, p) >= 8)
+        .slice(-31),
+      { x, y, z, ground, at: Date.now() },
+    ];
   }
   plan(
     w: World,
@@ -360,6 +439,7 @@ export class Prospect {
     seekIron = false,
     experience?: Experience,
     service?: Point,
+    available?: (step: Walk) => boolean,
   ): Walk | undefined {
     if (!["overworld", "minecraft:overworld"].includes(c.dimension)) {
       checks?.reject("探索", "地上の経路確認が利用不可");
@@ -380,9 +460,10 @@ export class Prospect {
       this.misses = 0;
       this.next = 0;
       this.nextDescent = 0;
-      this.inspected = [];
       this.excluded = [];
+      this.retryDescent = false;
       this.inspections = 0;
+      this.missedInspection = undefined;
       this.homebound = false;
     }
     const home = this.home ?? store;
@@ -436,19 +517,8 @@ export class Prospect {
           };
         }
       }
-      if (deep && remaining > 32) {
-        const via = climbBack(w, c.position, home, reject);
-        if (via) {
-          checks?.add("探索", "上りの足場を確認・地上へ戻る");
-          return {
-            ...plan(via, true),
-            ...move(via, "資材探索の帰路・階段を上る", 1.5),
-            via: true as const,
-          };
-        }
-        checks?.add("探索", "上りの中継地点は未確定・拠点への経路を直接探索");
-        return plan(home, true);
-      }
+      if (deep && remaining > 32)
+        return this.returnLeg(w, c, home, reject, available, checks, "survey");
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.add("探索", "拠点までの直接移動に危険あり");
       if (!deep && experience?.alarm) {
@@ -591,7 +661,9 @@ export class Prospect {
           checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
           return {
             ...plan(landing.end, false),
-            ...(landing.service || (switchRoute && home.y - landing.end.y >= 14)
+            // Stop on the working tread. At the ordinary survey radius
+            // the previous stair can count as arrival and hide the wall.
+            ...(landing.service || home.y - landing.end.y >= 14
               ? move(
                   landing.end,
                   "鉄の探索・露出した岩場を調査・既設の照明をたどる",
@@ -732,29 +804,77 @@ export class Prospect {
     if (distance(c.position, home) > 5) return back();
     this.pause();
   }
-  // A small horizontal sample from an actual stop on the lit descent.
-  // The anchor is not restored on login. No standing surface is excavated.
   returnLeg(
     w: World,
     c: Context,
     home: Point,
     reject: (p: Point) => boolean,
+    available?: (step: Walk) => boolean,
+    checks?: DecisionChecks,
+    purpose: "survey" | "smelt" = "smelt",
   ): Walk | undefined {
-    const via = climbBack(w, c.position, home, reject);
-    if (!via) {
-      if (reject(home)) return;
-      return {
-        ...move(home, "製錬の帰路・拠点への経路を探索", 2.8),
-        survey: home,
-        returning: true,
-      };
-    }
-    return {
-      ...move(via, "製錬の帰路・照明をたどって階段を上る", 1.5),
-      survey: via,
+    if (reject(home)) return;
+    const from = c.position;
+    const via = climbBack(w, from, home, reject);
+    const leg = (target: Point, phase: string, range: number): Walk => ({
+      ...move(target, phase, range),
+      survey: target,
       returning: true,
-      via: true,
-    };
+      ...(target !== home ? { via: true as const } : {}),
+    });
+    const primary = via
+      ? leg(
+          via,
+          purpose === "survey"
+            ? "資材探索の帰路・階段を上る"
+            : "製錬の帰路・照明をたどって階段を上る",
+          1.5,
+        )
+      : leg(
+          home,
+          purpose === "survey"
+            ? "資材の探索を終え拠点に戻る"
+            : "製錬の帰路・拠点への経路を探索",
+          2.8,
+        );
+    if (!available || available(primary)) {
+      checks?.add(
+        "探索",
+        via
+          ? "上りの足場を確認・地上へ戻る"
+          : "上りの中継地点は未確定・拠点への経路を直接探索",
+      );
+      return primary;
+    }
+    // The stair may only come into view after crossing a level gallery.
+    // A waypoint must make net progress even with the arrival tolerance.
+    const left = distance(from, home);
+    const candidates: Point[] = [];
+    surfaceRoutes(
+      w,
+      from,
+      reject,
+      28,
+      (p) => {
+        if (
+          p.y >= Math.floor(from.y) &&
+          distance(p, home) <= left - 4 &&
+          distance(p, primary.survey) >= 3 &&
+          !w.block(p)?.endsWith("_door")
+        )
+          candidates.push(p);
+      },
+      (n) => galleryFloor(n) || n.endsWith("_stairs"),
+    )();
+    for (const p of candidates.sort(
+      (a, b) => distance(a, home) - distance(b, home),
+    )) {
+      const step = leg(p, "帰路の未到達区間を避けて坑道の中継点へ", 1);
+      if (available(step)) {
+        checks?.add("帰路", "再試行待ちの間に開通済みの区間を進む");
+        return step;
+      }
+    }
   }
   private wallStop: Point | undefined;
   private branch: Branch | undefined;
@@ -826,7 +946,14 @@ export class Prospect {
     if (
       (!e.alarm &&
         !this.relayEntry &&
-        !(e.depart && (this.branch || this.resumedFace))) ||
+        // A confirmed descent is a work site even when a recent iron
+        // pickup cleared the stall alarm. Keep the dry-trip cooldown.
+        !(
+          e.depart &&
+          (this.branch ||
+            this.resumedFace ||
+            (this.onDescent && e.descended && e.until <= Date.now()))
+        )) ||
       !this.wallStop ||
       !this.home ||
       this.dimension !== c.dimension ||
@@ -881,7 +1008,11 @@ export class Prospect {
             return side;
           }
         }
-        if (straight.kind === "dig" && straight.p.y === here.y + 1) {
+        if (
+          straight.kind === "dig" &&
+          straight.p.y === here.y + 1 &&
+          !straight.rock.endsWith("_ore")
+        ) {
           const cost = overlap(e, here, this.branch);
           const other = cost
             ? crosscut(w, c, this.branch, reject, e)
@@ -890,12 +1021,6 @@ export class Prospect {
             checks?.add("掘進", "既設坑道に沿う重複を避けて転進");
             return other;
           }
-        }
-        if (
-          straight.kind === "dig" &&
-          straight.p.y === here.y + 1 &&
-          !straight.rock.endsWith("_ore")
-        ) {
           const sample = lateralSample(w, c, this.branch, e, reject);
           if (sample) return sample;
         }
@@ -910,20 +1035,39 @@ export class Prospect {
         !!this.relayEntry,
         canIlluminate,
       );
-      if (side) checks?.add("掘進", "直進先から見えている横の通路・岩面へ転進");
-      else checks?.reject("掘進", stop);
-      return side;
+      if (side) {
+        checks?.add("掘進", "直進先から見えている横の通路・岩面へ転進");
+        return side;
+      }
+      checks?.reject("掘進", stop);
+      // Cutting a head block can reveal a stair under it. No horizontal
+      // step has been walked yet, so a crosscut may not have a valid tip.
+      // Keep the same landing history and require a workable, visible face.
+      if (stop === preservedTread && !this.galleryStop && !this.homebound)
+        return this.inspectLanding(w, c, reject, e, checks, rested);
+      // A dry bank one step above the flooded heading can itself be the
+      // next work site. Keep a reachable tip ahead of starting a new cut.
+      if (
+        !localPassageEnd(c, e) ||
+        here.y !== this.branch.origin.y + 1 ||
+        Math.abs(here.y - Math.max(16, this.home.y - 54)) > 6 ||
+        c.food < 12 ||
+        !galleryFloor(w.block({ ...here, y: here.y - 1 }) ?? "") ||
+        nearbyTip(w, c, e, reject)
+      )
+        return;
     }
     // The next marker can be inside a hostile mob's reach. Prefer a
     // deeper safe stop, otherwise work from the last covered landing.
     if (
+      !this.branch &&
       this.home.y - here.y < 30 &&
       !this.alternativeLanding &&
       !this.galleryStop &&
       markedDescent(w, c.position, this.home, reject, this.attempts)?.preferred
     )
       return;
-    if (distance(here, this.wallStop) > 2) return;
+    if (!this.branch && distance(here, this.wallStop) > 2) return;
     // Resume only from the witnessed landing and recheck each block,
     // support, sight line, hazard and light before advancing.
     const remember = e.passage;
@@ -933,6 +1077,7 @@ export class Prospect {
     let fallback: ReturnType<typeof segment>;
     let score = Infinity;
     if (
+      !this.branch &&
       remember &&
       !rested(remember) &&
       Date.now() >= remember.at &&
@@ -955,6 +1100,7 @@ export class Prospect {
         if (
           again.kind !== "dig" ||
           again.p.y !== here.y + 1 ||
+          again.rock.endsWith("_ore") ||
           !overlap(e, here, remember)
         )
           return again;
@@ -989,7 +1135,9 @@ export class Prospect {
       }
       if (attempt?.kind === "dig") {
         const cost =
-          attempt.p.y === here.y + 1 ? overlap(e, here, attempt.branch) : 0;
+          attempt.p.y === here.y + 1 && !attempt.rock.endsWith("_ore")
+            ? overlap(e, here, attempt.branch)
+            : 0;
         if (!cost) {
           if (fallback) checks?.add("掘進", "既設坑道と重ならない岩面を優先");
           return attempt;
@@ -1000,6 +1148,7 @@ export class Prospect {
         }
         continue;
       }
+      if (this.branch) continue;
       // The exit beyond the workshop may predate the retained probe history.
       // Only credit a step after walking it, never from the relay geometry.
       if (
@@ -1024,6 +1173,7 @@ export class Prospect {
       checks?.add("掘進", "別の岩面がないため前回の方向を再調査");
       return lastCut;
     }
+    if (this.branch) return;
     if (onward) {
       checks?.add("掘進", "中継拠点の先の通路を再確認して続行");
       return onward;
@@ -1056,7 +1206,19 @@ export class Prospect {
       }
     }
     checks?.reject("掘進", "到着地点の四方に試掘面・再開可能な通路なし");
+    return this.inspectLanding(w, c, reject, e, checks, rested);
+  }
+  private inspectLanding(
+    w: World,
+    c: Context,
+    reject: (q: Point) => boolean,
+    e: Experience,
+    checks: DecisionChecks | undefined,
+    rested: (branch: Branch) => boolean | undefined,
+  ) {
+    const here = cell(c.position);
     if (
+      !this.home ||
       this.faceStops >= 2 ||
       // A gallery ends the long-range survey, but is still a work site.
       // Allow a local move only to a face already seen from this stop.
@@ -1137,7 +1299,7 @@ export class Prospect {
             }
           }
         }
-        if (witnessed && !this.galleryStop) inspections.push(p);
+        if (witnessed && !this.galleryStop && !this.branch) inspections.push(p);
       },
       (n) => n === "tuff",
     )();
@@ -1270,12 +1432,19 @@ export class Prospect {
     this.attempts = [];
     this.misses = 0;
     this.inspections = 0;
+    this.missedInspection = undefined;
     this.excluded = [];
+    this.retryDescent = false;
     this.next = Date.now() + (empty ? 60000 : 180000);
     this.reconsiderAt = empty ? Infinity : Date.now() + 20000;
     this.home = undefined;
   }
-  recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
+  recordResult(
+    a: Walk,
+    arrived: boolean,
+    recent: Point[] = [],
+    dimension = this.dimension,
+  ) {
     if (a.inspectFace) {
       this.faceStops++;
       if (!arrived || this.faceStops >= 2) this.homebound = true;
@@ -1300,8 +1469,18 @@ export class Prospect {
       this.reconsiderAt = Infinity;
       if (!arrived) {
         this.excluded.push(a.survey);
+        // Keep the original pause and attempt history. Only another
+        // connected descent can restart it after the normal grace period.
+        if (!a.gallery) {
+          this.retryDescent = true;
+          this.reconsiderAt = Date.now() + 20000;
+        }
         return;
       }
+      this.retryDescent = false;
+      // A departure from a nearby bed can bypass the workshop. A prior
+      // return has cleared home and a fresh planner has no dimension yet.
+      this.dimension = dimension;
       this.home = a.restartFrom;
       this.next = 0;
     }
@@ -1438,6 +1617,7 @@ export function closerLeg(
   from: Point,
   home: Point,
   reject: (p: Point) => boolean,
+  fromField = false,
 ) {
   const initial = distance(from, home);
   const options: Point[] = [];
@@ -1450,7 +1630,7 @@ export function closerLeg(
       if (distance(q, home) <= initial - 4 && !w.block(q)?.endsWith("_door"))
         options.push(q);
     },
-    (n) => n.endsWith("_stairs"),
+    (n) => n.endsWith("_stairs") || (fromField && n === "farmland"),
   )();
   return (
     options
@@ -1516,7 +1696,9 @@ export function surfaceRoutes(
           const support = w.block(ground) ?? "";
           if (
             (!floor.test(support) && !additionalFloor?.(support)) ||
-            !open(p) ||
+            // Only routes that explicitly admit tilled soil can cross a
+            // wheat row. The crop occupies the feet, never the head.
+            (!open(p) && !(support === "farmland" && w.block(p) === "wheat")) ||
             !open({ x, y: y + 1, z })
           )
             continue;
@@ -1642,6 +1824,7 @@ function markedDescent(
   checks?: DecisionChecks,
   memory?: Experience,
   service?: Point,
+  excluded: readonly Point[] = [],
 ) {
   const prev = new Map<Point, Point>();
   const landings: Point[] = [];
@@ -1755,6 +1938,7 @@ function markedDescent(
     if (
       !end ||
       (!via && end === target && deferred(memory, "stairs", end)) ||
+      excluded.some((q) => distance(q, end) < 10) ||
       distance(from, end) <= 4 ||
       recent.slice(-3).some((q) => distance(q, end) < 4)
     ) {

@@ -108,13 +108,17 @@ export function overlap(e: Experience, here: Point, branch: Branch) {
   const end = start + 2 * (branch.dx || branch.dz);
   let cost = 0;
   for (const run of e.galleries ?? []) {
-    if (run.y !== here.y || run.alongX !== alongX) continue;
+    if (run.alongX !== alongX) continue;
+    // A three-high heading shares two wall rows across a one-block rise,
+    // one across a two-block rise. Keep the level score on its old scale.
+    const rows = 3 - Math.abs(run.y - here.y);
+    if (rows <= 0) continue;
     const gap = Math.abs(run.line - line);
-    if (gap !== 1 && gap !== 2) continue;
+    if (gap >= 3 || (gap === 0 && rows === 3)) continue;
     const shared =
       Math.min(run.high, Math.max(start, end)) -
       Math.max(run.low, Math.min(start, end));
-    if (shared > 0) cost += (3 - gap) * shared;
+    if (shared > 0) cost += ((3 - gap) * shared * rows) / 3;
   }
   return cost;
 }
@@ -204,7 +208,7 @@ export function crosscut(
         open ??= step;
     }
     if (step?.kind === "dig") {
-      const value = overlap(e, origin, next);
+      const value = step.rock.endsWith("_ore") ? 0 : overlap(e, origin, next);
       if (!value) return step;
       if (value < score) {
         score = value;
@@ -316,6 +320,8 @@ export function tunnelCrown(
     return;
   return { p, rock };
 }
+
+export const preservedTread = "上り階段の踏み面を残す";
 
 export function segment(
   w: World,
@@ -478,7 +484,7 @@ export function segment(
     block(head) === "cobblestone";
   if (!blockedHead && !natural.test(block(p)))
     return stop("試掘対象の岩面なし");
-  if (startsStair(w, p)) return stop("上り階段の踏み面を残す");
+  if (startsStair(w, p)) return stop(preservedTread);
   if (
     (exp.sites.find((s) => s.key === address("probe", p))?.retry ?? 0) >
     Date.now()
@@ -743,14 +749,7 @@ export function refillTarget(
     return { to: back, step: "join" as const };
 }
 
-// A pickup can move us off the last confirmed step. Resume there even
-// when that position would be too recent for a new exploration target.
-export function nearbyTip(
-  w: World,
-  c: Context,
-  e: Experience,
-  reject: (p: Point) => boolean,
-) {
+export function localPassageEnd(c: Context, e: Experience) {
   const b = e.passage;
   if (!b || c.dimension !== e.dimension) return;
   const n = confirmedLength(e, b);
@@ -763,6 +762,19 @@ export function nearbyTip(
     Math.hypot(here.x - p.x, here.z - p.z) > 4
   )
     return;
+  return p;
+}
+
+// A pickup can move us off the last confirmed step. Resume there even
+// when that position would be too recent for a new exploration target.
+export function nearbyTip(
+  w: World,
+  c: Context,
+  e: Experience,
+  reject: (p: Point) => boolean,
+) {
+  const p = localPassageEnd(c, e);
+  if (!p) return;
   const head = shift(p, 0, 1, 0),
     floor = shift(p, 0, -1, 0);
   if (

@@ -14,7 +14,9 @@ import {
   outmatched,
   travelContact,
   closingMelee,
+  circlingPack,
   meleeInReach,
+  blastCover,
   blastThreat,
   digThreat,
   digContact,
@@ -28,6 +30,7 @@ import {
   visibleThreats,
   behindCover,
   mealThreat,
+  mealCover,
   shouldInterruptWork,
 } from "./field-defense.js";
 import { sameMinecraftIdentity } from "../domain/minecraft-identity.js";
@@ -68,6 +71,8 @@ import type {
 } from "./agent.js";
 import {
   goalFor,
+  isHarvestLog,
+  matchesHarvestLog,
   initiative,
   nextWork,
   recordWork,
@@ -122,6 +127,7 @@ const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
 );
 const damageReflexAttackRange = 3.2;
 const waterRiskObservationCooldownMs = 1_000;
+const escapeDuration = 6500;
 const unsafePickupDuration = 5 * 60_000;
 const waterRecoveryDryMinimumIntervalMs = 2_000;
 const waterRecoveryDryMaximumAgeMs = 10_000;
@@ -348,6 +354,7 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   #respawnAt = 0;
   #escapeUntil = 0;
+  #recentMelee: (() => boolean) | undefined;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #pursuit:
     | undefined
@@ -386,6 +393,7 @@ export class CompanionRuntime {
   #lastWound = 0;
   #lavaBurnUntil = 0;
   #sealAfter = 0;
+  #coverAfter = 0;
   #freshDigUntil = 0;
   #failedExits: { x: number; z: number }[] = [];
   #damageReflexPending = false;
@@ -441,6 +449,11 @@ export class CompanionRuntime {
         50,
         Math.trunc(options.memoryContextLimit ?? defaultMemoryContextLimit),
       ),
+    );
+    // The server may kill the player while connect() is still waiting for
+    // chunks. Observe life immediately; only start() admits autonomous work.
+    this.#unsubscribeBody = this.#body.onEvent((event) =>
+      this.#onBodyEvent(event),
     );
   }
 
@@ -1295,9 +1308,6 @@ export class CompanionRuntime {
   #activate(maintain = true): boolean {
     if (this.#disposed || this.#started) return false;
     this.#started = true;
-    this.#unsubscribeBody = this.#body.onEvent((event) =>
-      this.#onBodyEvent(event),
-    );
     if (maintain && !this.#isStopped()) {
       this.#body.setWaterRecoveryEnabled?.(true);
       this.#armMaintenanceTimer();
@@ -1935,7 +1945,7 @@ export class CompanionRuntime {
       if (item) {
         const plug = { kind: "place", position: inlet, item } as const;
         this.#sealAfter = now + 1500;
-        await this.#executeLocalAction(
+        const sealed = await this.#executeLocalAction(
           plug,
           "流入口の置換と足場を確認",
           generation,
@@ -1956,6 +1966,35 @@ export class CompanionRuntime {
             },
           },
         );
+        // Placing on one half of the wall can leave the other half
+        // outside the view cone. Reinspect the seam before replanning.
+        const after = sealed.observation;
+        const inspect = {
+          kind: "look",
+          target: {
+            x: inlet.x + 0.5,
+            y: Math.floor(s.position.y) + 1,
+            z: inlet.z + 0.5,
+          },
+        } as const;
+        if (
+          sealed.confirmed &&
+          after?.dimension === v.dimension &&
+          this.#isBodyDispatchAllowed(generation) &&
+          !this.#damageReflexPending &&
+          !this.#pendingWake &&
+          !after.self.inLava &&
+          !after.self.onFire &&
+          !visibleThreats(after, this.#ownerUsername).length &&
+          room.permits(inspect, v.dimension)
+        )
+          await this.#executeLocalAction(
+            inspect,
+            "坑道の上下の流入を確認",
+            generation,
+            "遮断した面と隣接する岩壁を見直す",
+            after,
+          );
         if (this.#isBodyDispatchAllowed(generation)) retry();
         return true;
       }
@@ -2022,6 +2061,23 @@ export class CompanionRuntime {
     const intercepted =
       travelThreat !== undefined &&
       mobs.some((m) => m.id === travelThreat && m.distance <= 10);
+    // A bend can hide a close pursuer for the first observation after
+    // escape. Before stopping to eat, make room beyond that bend once.
+    // Use our own last footing, never a hidden target's coordinates.
+    const recentMelee = this.#recentMelee;
+    this.#recentMelee = undefined;
+    const bend =
+      !near &&
+      !lava &&
+      !s.inWater &&
+      !v.window &&
+      now < this.#escapeUntil &&
+      (s.food ?? 20) < 20 &&
+      this.#lastRetreat?.dimension === v.dimension &&
+      recentMelee?.() &&
+      s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))
+        ? this.#lastRetreat
+        : undefined;
     const crisis =
       intercepted ||
       (!!this.#room &&
@@ -2041,6 +2097,7 @@ export class CompanionRuntime {
     if (
       !lava &&
       !chase &&
+      !bend &&
       !crisis &&
       !(freshLife && near && near.distance <= 12) &&
       !unseen &&
@@ -2056,9 +2113,9 @@ export class CompanionRuntime {
     const hazards = [...mobs.map((m) => m.position), ...missiles];
     // If no source can be seen, leave the location of the repeated hit.
     // This never supplies a target for an attack.
-    if (!hazards.length) hazards.push(s.position);
+    if (!hazards.length) hazards.push(bend ?? s.position);
     if (freshLife) this.#spawnPursuit = true;
-    this.#escapeUntil = now + 6500;
+    this.#escapeUntil = now + escapeDuration;
     const fatal = this.#fatalExit;
     const sameSpawn =
       freshLife &&
@@ -2077,6 +2134,14 @@ export class CompanionRuntime {
       ["overworld", "minecraft:overworld"].includes(v.dimension)
         ? this.#room?.landmarks?.home
         : undefined;
+    const breakArc =
+      !!home &&
+      chase &&
+      !freshLife &&
+      !s.inWater &&
+      !lava &&
+      !missiles.length &&
+      circlingPack(v, mobs, home, this.#retreatTrail, now);
     const clearOfSpawn =
       home &&
       now - this.#respawnAt >= 4000 &&
@@ -2146,6 +2211,10 @@ export class CompanionRuntime {
       melee && !rangedDanger && !throwing && !missiles.length
         ? this.#defense.counterPursuit(v, mobs, now)
         : undefined;
+    if (response && !response.operation) {
+      retry();
+      return true;
+    }
     if (
       response?.operation &&
       this.#room?.permits(response.operation, v.dimension)
@@ -2161,6 +2230,7 @@ export class CompanionRuntime {
       );
       if (!this.#isBodyDispatchAllowed(generation)) return true;
       if (outcome.confirmed) {
+        response.confirmedHit?.();
         retry();
         return true;
       }
@@ -2180,7 +2250,7 @@ export class CompanionRuntime {
               hazards,
               (p) => !this.#room?.excludes(p, v.dimension),
               this.#failedExits,
-              !freshLife || clearOfSpawn ? home : undefined,
+              !breakArc && (!freshLife || clearOfSpawn) ? home : undefined,
               sameSpawn ? fatal.to : undefined,
               (gap) => {
                 clearance = gap;
@@ -2198,6 +2268,107 @@ export class CompanionRuntime {
                   )
                 : [],
             );
+    const blast = blastThreat(mobs);
+    const creeper =
+      blast ?? (chase ? mobs.find((m) => m.name === "creeper") : undefined);
+    // Reaching the centre of the same block does not break a line of fire.
+    // Prefer a real exit. If placement fails, let other responses run.
+    if (
+      room &&
+      !lava &&
+      !s.inWater &&
+      !v.window &&
+      now >= this.#coverAfter &&
+      (!op ||
+        (op.kind === "move_to" &&
+          Math.hypot(
+            op.position.x - s.position.x,
+            op.position.z - s.position.z,
+          ) < 1)) &&
+      (blast ||
+        ((hurt || chase || (s.health ?? 20) < 16) &&
+          (s.food ?? 20) < 20 &&
+          s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))))
+    ) {
+      const supplies = room.navigation(v.dimension);
+      const cover = blast ? blastCover : mealCover;
+      const screen = supplies && cover(v, map, mobs, supplies);
+      if (screen) {
+        this.#coverAfter = now + 3000;
+        const p = screen.position;
+        const look = {
+          kind: "look",
+          target: {
+            x: p.x + (screen.face === "west" ? 1 : 0.5),
+            y: p.y + (screen.face === "up" ? 0 : 0.5),
+            z: p.z + (screen.face === "north" ? 1 : 0.5),
+          },
+        } as const;
+        if (!room.permits(look, v.dimension)) return false;
+        const aimed = await this.#executeLocalAction(
+          look,
+          "設置面の視認を確認",
+          generation,
+          blast ? "クリーパーの進路に向き直る" : "射線を遮る足場に向き直る",
+          v,
+        );
+        if (!this.#isBodyDispatchAllowed(generation)) return true;
+        const after = aimed.observation;
+        if (!aimed.confirmed || after?.dimension !== v.dimension) {
+          retry();
+          return true;
+        }
+        const placed = await this.#executeLocalAction(
+          screen,
+          "遮蔽の設置と敵の視認状況を再確認",
+          generation,
+          blast
+            ? "坑道でクリーパーとの間に遮蔽を設ける（視認時 " +
+                blast.distance.toFixed(1) +
+                " ブロック）"
+            : "退路のない場所で食事の前に射線を遮る",
+          after,
+          {
+            confirmPlacement: () => {
+              const fresh = room.navigation(v.dimension);
+              if (!fresh || !this.#isBodyDispatchAllowed(generation))
+                return false;
+              const current = cover(
+                after,
+                map,
+                visibleThreats(after, this.#ownerUsername),
+                fresh,
+              );
+              return (
+                current?.item === screen.item &&
+                current.face === screen.face &&
+                current.position.x === p.x &&
+                current.position.y === p.y &&
+                current.position.z === p.z
+              );
+            },
+          },
+        );
+        if (this.#isBodyDispatchAllowed(generation)) {
+          if (placed.confirmed) {
+            this.#coverAfter = 0;
+            // A new supply walk can otherwise win every wake, even while
+            // it leads straight back through the cover just constructed.
+            const sheltered = placed.observation;
+            if (
+              !blast &&
+              sheltered?.dimension === v.dimension &&
+              screen.position.y === Math.floor(s.position.y) + 1 &&
+              !this.#mealExposed(sheltered) &&
+              room.permits({ kind: "consume" }, v.dimension)
+            )
+              await this.#runFoodUpkeep(sheltered, generation);
+          }
+          if (this.#isBodyDispatchAllowed(generation)) retry();
+        }
+        return true;
+      }
+    }
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
       // Do not restart a supply trip into the same contact when the
@@ -2249,7 +2420,10 @@ export class CompanionRuntime {
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
       !!(
+        breakArc ||
+        bend !== undefined ||
         !!blastThreat(mobs) ||
+        (chase && mobs.some((m) => m.name === "creeper")) ||
         !!throwing ||
         (chase && mobs.some((m) => m.name === "witch")) ||
         (melee &&
@@ -2264,6 +2438,10 @@ export class CompanionRuntime {
               (s.health ?? 20) < 16 &&
               (s.food ?? 0) >= 12)))
       );
+    const pursuer = melee && mobs.find((m) => meleeInReach(v, [m]));
+    const stillClose = pursuer
+      ? this.#body.trackContact?.(pursuer.id, 7)
+      : undefined;
     // Leave space for one seven-step outbound leg before losing the
     // contact. Otherwise the next walk can immediately re-enter range.
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 23);
@@ -2278,7 +2456,13 @@ export class CompanionRuntime {
           ? "溶岩を離れた位置と体力を再確認"
           : "退避後の位置と敵との距離を再確認",
         generation,
-        lava ? "坑道の溶岩から離脱" : "包囲・復活地点の危険から離脱",
+        lava
+          ? "坑道の溶岩から離脱"
+          : creeper && op.kind === "move_to"
+            ? "クリーパーを視認して退避（視認時 " +
+              creeper.distance.toFixed(1) +
+              " ブロック）"
+            : "包囲・復活地点の危険から離脱",
         v,
         swim
           ? {
@@ -2321,6 +2505,7 @@ export class CompanionRuntime {
         }
         if (melee && op.kind === "move_to" && result.confirmed) {
           this.#lastRetreat = { ...s.position };
+          this.#recentMelee = stillClose;
           recordRetreat?.();
         }
         if (op.kind === "move_to" && !result.confirmed)
@@ -2500,8 +2685,9 @@ export class CompanionRuntime {
             op,
             phase,
             expected,
-            confirmDig,
+            confirmTarget,
             timberWater,
+            boatCourse,
           ) => {
             if (!current()) return null;
             const till =
@@ -2562,53 +2748,64 @@ export class CompanionRuntime {
             }
             const probe = stock?.op === op ? stock.probe : undefined;
             const checks: FieldActionChecks | undefined =
-              timberWater && op.kind === "move_to"
-                ? { timberWater }
-                : till && aim
-                  ? {
-                      confirmTilling: () =>
-                        current() &&
-                        room.mode === "auto" &&
-                        room.permits(op, observation.dimension) &&
-                        room.matches(aim, expected, observation.dimension),
-                    }
-                  : op.kind === "place" && expected === "air"
-                    ? {
-                        confirmPlacement: () =>
-                          current() &&
-                          (!confirmDig || confirmDig()) &&
-                          room.mode === "auto" &&
-                          room.permits(op, observation.dimension) &&
-                          room.matches(
-                            op.position,
-                            "air",
-                            observation.dimension,
-                          ),
-                      }
-                    : op.kind === "dig" && expected
+              op.kind === "use" &&
+              op.target.kind === "entity" &&
+              expected &&
+              confirmTarget
+                ? {
+                    confirmFeed: (held) => held === expected && confirmTarget(),
+                  }
+                : boatCourse && op.kind === "move_vehicle"
+                  ? { boatCourse }
+                  : timberWater && op.kind === "move_to"
+                    ? { timberWater }
+                    : till && aim
                       ? {
-                          confirmDig: (fresh) =>
-                            (!!job || !digThreat(fresh, this.#ownerUsername)) &&
-                            (!probe ||
-                              (fresh.self.equipment.hand?.name === probe.pick &&
-                                (fresh.self.equipment.hand.durability ?? 0) >=
-                                  probe.minimumDurability)) &&
-                            (!confirmDig ||
-                              (current() &&
-                                room.mode === "auto" &&
-                                room.permits(op, observation.dimension) &&
-                                confirmDig())) &&
-                            room.matches(
-                              op.position,
-                              expected,
-                              observation.dimension,
-                            ) &&
-                            (expected !== "wheat" ||
-                              room.matureWheat(op.position)),
+                          confirmTilling: () =>
+                            current() &&
+                            room.mode === "auto" &&
+                            room.permits(op, observation.dimension) &&
+                            room.matches(aim, expected, observation.dimension),
                         }
-                      : probe && op.kind === "equip"
-                        ? { minimumDurability: probe.minimumDurability }
-                        : undefined;
+                      : op.kind === "place" && expected === "air"
+                        ? {
+                            confirmPlacement: () =>
+                              current() &&
+                              (!confirmTarget || confirmTarget()) &&
+                              room.mode === "auto" &&
+                              room.permits(op, observation.dimension) &&
+                              room.matches(
+                                op.position,
+                                "air",
+                                observation.dimension,
+                              ),
+                          }
+                        : op.kind === "dig" && expected
+                          ? {
+                              confirmDig: (fresh) =>
+                                (!!job ||
+                                  !digThreat(fresh, this.#ownerUsername)) &&
+                                (!probe ||
+                                  (fresh.self.equipment.hand?.name ===
+                                    probe.pick &&
+                                    (fresh.self.equipment.hand.durability ??
+                                      0) >= probe.minimumDurability)) &&
+                                (!confirmTarget ||
+                                  (current() &&
+                                    room.mode === "auto" &&
+                                    room.permits(op, observation.dimension) &&
+                                    confirmTarget())) &&
+                                room.matches(
+                                  op.position,
+                                  expected,
+                                  observation.dimension,
+                                ) &&
+                                (expected !== "wheat" ||
+                                  room.matureWheat(op.position)),
+                            }
+                          : probe && op.kind === "equip"
+                            ? { minimumDurability: probe.minimumDurability }
+                            : undefined;
             // Resume a patrol around the pursuer rather than walking
             // straight back into it after the first successful sprint.
             const pursuer =
@@ -2651,6 +2848,7 @@ export class CompanionRuntime {
                     "resumeFace" in stock &&
                     stock.resumeFace
                       ? {
+                          stopOnStall: "resumeFace" as const,
                           onReachableIron: (position: {
                             x: number;
                             y: number;
@@ -2995,7 +3193,7 @@ export class CompanionRuntime {
               knowledgeQuery: null,
             },
             generation,
-            undefined,
+            (_view, result, id) => this.#room?.noteAutomaticPickup(id, result),
             false,
             undefined,
             observation,
@@ -3614,23 +3812,34 @@ export class CompanionRuntime {
     let result: EquipmentStepResult;
     try {
       const selected = op;
-      const checks: FieldActionChecks | undefined =
-        exploring && selected.kind === "dig"
-          ? {
-              confirmDig: (fresh, current) => {
-                const again = trail.next(fresh, current);
-                return (
-                  this.#isBodyDispatchAllowed(generation) &&
-                  trail === this.#returnTrail &&
-                  fresh.dimension === work.dimension &&
-                  again?.kind === "dig" &&
-                  sameOperation(again, selected)
-                );
-              },
-            }
-          : work.owner && op.kind === "move_to"
-            ? { allowDoorControls: true }
-            : undefined;
+      const tree = work.harvest;
+      let checks: FieldActionChecks | undefined;
+      if (
+        tree &&
+        selected.kind === "dig" &&
+        isHarvestLog(tree, selected.position)
+      ) {
+        checks = {
+          confirmDig: (fresh, current) =>
+            this.#isBodyDispatchAllowed(generation) &&
+            fresh.dimension === tree.dimension &&
+            matchesHarvestLog(tree, selected.position, current),
+        };
+      } else if (exploring && selected.kind === "dig") {
+        checks = {
+          confirmDig: (fresh, current) => {
+            const again = trail.next(fresh, current);
+            return (
+              this.#isBodyDispatchAllowed(generation) &&
+              trail === this.#returnTrail &&
+              fresh.dimension === work.dimension &&
+              again?.kind === "dig" &&
+              sameOperation(again, selected)
+            );
+          },
+        };
+      } else if (work.owner && selected.kind === "move_to")
+        checks = { allowDoorControls: true };
       result = await this.#executeLocalAction(
         op,
         work.phase,
@@ -4068,9 +4277,13 @@ export class CompanionRuntime {
       const hurtWhileEating =
         !step.confirmed &&
         !inventoryChanged &&
-        after.self.health !== null &&
-        observation.self.health !== null &&
-        after.self.health < observation.self.health;
+        // The entity hurt packet may precede the health update. Only
+        // accept a damage wake that superseded this particular attempt.
+        ((this.#pendingWake?.mode === "damage_reflex" &&
+          !this.#isCurrent(generation)) ||
+          (after.self.health !== null &&
+            observation.self.health !== null &&
+            after.self.health < observation.self.health));
       this.#failedFoodAttemptFingerprint = hurtWhileEating
         ? undefined
         : foodAttemptFingerprint(after, knownFoodInventory(after));
@@ -5169,6 +5382,7 @@ export class CompanionRuntime {
     onPlanConfirmed?: (
       observation: PlayerBodyObservation,
       result: PlayerOperationResult,
+      operationId: string,
     ) => void | Promise<void>,
     damageReflex = false,
     onPlanNotConfirmed?: () => void | Promise<void>,
@@ -5533,14 +5747,14 @@ export class CompanionRuntime {
         if (damageReflex && onPlanConfirmed) {
           // A plan-complete timer during a guarded contact would cancel
           // the next observation and restart work while danger persists.
-          await onPlanConfirmed(freshObservation, result);
+          await onPlanConfirmed(freshObservation, result, operationId);
           return;
         }
         if (!this.#maintenanceActionInFlight && !checks?.closeInspection)
           this.#setWakeTimer(this.#waitFromSnapshot(updated), {
             reason: "current companion plan completed with observed outcomes",
           });
-        await onPlanConfirmed?.(freshObservation, result);
+        await onPlanConfirmed?.(freshObservation, result, operationId);
         return;
       }
       beforeObservation = freshObservation;
@@ -5549,6 +5763,17 @@ export class CompanionRuntime {
 
   #onBodyEvent(event: PlayerBodyEvent): void {
     if (this.#disposed) return;
+    if (event.type === "passive_pickup") {
+      if (
+        this.#started &&
+        this.#room &&
+        !this.#isStopped() &&
+        !this.#awaitingLife &&
+        !this.#awaitingConnection
+      )
+        this.#room.notePassivePickup(event);
+      return;
+    }
     if (
       event.type === "bot_death" &&
       this.#spawnMove &&
@@ -5582,11 +5807,18 @@ export class CompanionRuntime {
           this.#room?.life(
             event.type === "bot_respawn" ? "再出現" : "死亡",
             event.type === "bot_death",
+            event.type === "bot_death"
+              ? this.#body.deathContext?.(event.at)
+              : undefined,
           );
       } catch (error) {
         this.#logError(error, "Observed life event could not be persisted");
         return;
       }
+    }
+    if (!this.#started) {
+      if (event.type === "bot_respawn") this.#respawnAt = Date.now();
+      return;
     }
     if (this.#expedition || this.#awaitingLife || this.#awaitingConnection) {
       // Record deaths even while the expedition owns the body. A respawn
@@ -5603,7 +5835,7 @@ export class CompanionRuntime {
       else if (!this.#expedition) this.#startDailyLife();
       return;
     }
-    if (!this.#started || this.#isStopped()) return;
+    if (this.#isStopped()) return;
     if (
       (event.type === "bot_death" ||
         event.type === "bot_death_cause_updated") &&
@@ -5617,8 +5849,10 @@ export class CompanionRuntime {
     ) {
       this.#lavaBurnUntil = 0;
       this.#sealAfter = 0;
+      this.#coverAfter = 0;
       this.#freshDigUntil = 0;
       this.#pursuit = undefined;
+      this.#recentMelee = undefined;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#lastRetreat = undefined;
@@ -5631,16 +5865,31 @@ export class CompanionRuntime {
       return;
     }
     if (event.type === "bot_damaged") {
+      // The damage wake owns the entire walk, which can outlast the
+      // initial knockback grace. A later hit needs a new observation.
+      const now = Date.now();
+      const run = this.#activeBody;
+      const exit =
+        this.#escapingSince > 0 &&
+        run?.operation.kind === "move_to" &&
+        !run.controller.signal.aborted
+          ? run.operation.position
+          : undefined;
       if (
-        (this.#escapingSince > 0 && Date.now() - this.#escapingSince < 1800) ||
+        (this.#escapingSince > 0 && now - this.#escapingSince < 1800) ||
         this.#waterRecoveryActive ||
         this.#activeBody?.operation.kind === "attack" ||
-        this.#damageReflexPending ||
+        (this.#damageReflexPending && !exit) ||
         this.#pendingWake?.ownerMessage !== undefined ||
         this.#pendingWake?.mode === "follow_owner" ||
         this.#isStopped()
       )
         return;
+      if (exit) {
+        // Superseding the current wake skips its ordinary failure handler.
+        this.#failedExits = [...this.#failedExits.slice(-2), exit];
+        this.#escapeUntil = now + escapeDuration;
+      }
       this.#damagedCollectionCandidate = undefined;
       if (this.#activeOwnerReplyGeneration === this.#generation) {
         this.#ownerReplyInterruptedByDamage = true;

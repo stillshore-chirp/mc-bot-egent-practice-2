@@ -236,6 +236,9 @@ export async function verifyMob(
   }
 
   await command("time set midnight");
+  // The shared arena is stone. A trunk on a stone foundation is a
+  // potential building post, so harvesting would never trigger contact.
+  await command("setblock 6 69 0 dirt");
   await command("fill 6 70 0 6 73 0 oak_log");
   await command("setblock 6 74 0 oak_leaves[persistent=true]");
   for (const [name, kind] of [

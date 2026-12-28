@@ -8,6 +8,14 @@ export const cases = [
   "labels",
   "traffic",
   "gallery",
+  "second-descent",
+  "outcrop-turn",
+  "tread-turn",
+  "wall-direction",
+  "face-stall",
+  "early-face",
+  "stair-memory",
+  "relay-exit",
   "cover",
   "stairs",
   "timber",
@@ -19,26 +27,58 @@ export const cases = [
   "ration-edge",
   "ration-walk",
   "doorway",
+  "expand-line",
+  "single-line",
+  "herd",
+  "river",
+  "parallel",
+  "serial",
+  "capacity",
   "gear",
   "gear-pair",
   "stow",
   "stacks",
+  "open-stacks",
   "detour",
+  "high-window",
   "upslope",
   "yard",
   "workshop",
   "climb",
   "bench",
   "last-slot",
+  "reconnect-loss",
   "recover",
   "packed",
   "salvage",
   "burial",
   "lava",
+  "lava-step",
+  "blast-cover",
+  "lava-resume",
+  "timber-return",
+  "armored-return",
+  "repair-order",
+  "timber-break",
+  "lit-approach",
+  "stock-floor",
+  "stock-bob",
+  "wading-store",
+  "sow-ledge",
+  "grass-bank",
+  "relay-drop",
+  "field-exit",
+  "auto-iron",
+  "bed-exit",
+  "tree-posts",
+  "twin-doors",
   "patrol-visit",
+  "counter-repeat",
   "chase",
   "potion-wall",
   "potion-turn",
+  "blind-meal",
+  "wounded",
   "creeper",
   "husk",
 ] as const;
@@ -97,4 +137,36 @@ export function diamondMismatch(
     (k) => (junction || k !== "route") && !checks[k],
   );
   return failed && (junction ? "junction-" : "diamond-") + failed;
+}
+
+// Count from before the first step, including any drop from the ceiling.
+// A pickup can arrive during either walk. The floor must still cost one
+// block each time, independently of the net inventory change.
+export interface BridgeStock {
+  held: number;
+  used: number;
+  picked: number;
+}
+export function bridgeMismatch(
+  initial: number,
+  landing: BridgeStock,
+  crossing: BridgeStock,
+  checks: { moved: boolean; arrived: boolean; floor: boolean },
+) {
+  if (!checks.moved) return "bridge-move";
+  if (!checks.arrived) return "bridge-arrival";
+  if (!checks.floor) return "bridge-floor";
+  if (landing.used !== 1 || crossing.used !== 2) return "bridge-placed";
+  if (
+    ![0, 1].includes(landing.picked) ||
+    ![0, 1].includes(crossing.picked) ||
+    crossing.picked < landing.picked
+  )
+    return "bridge-pickup";
+  if (
+    !Number.isSafeInteger(initial) ||
+    initial < 2 ||
+    [landing, crossing].some((s) => s.held !== initial - s.used + s.picked)
+  )
+    return "bridge-stock";
 }

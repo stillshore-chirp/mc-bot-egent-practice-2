@@ -398,6 +398,28 @@ it("keeps unmeasured timber distinct from zero mined and does not expose work id
   }
 });
 
+it.each([
+  ["respawn", 3],
+  ["respawn-mirror", 3],
+  ["ordeal", 2],
+] as const)(
+  "identifies the food accounting protocol for %s",
+  async (scenario, protocol) => {
+    vi.stubEnv("COMPANION_SMOKE_SCENARIO", scenario);
+    const run = Run.open("isolated");
+    if (!run) throw Error();
+    const values =
+      protocol === 3 ? { storedBread: 4, carriedBread: 3, meals: 1 } : {};
+    const sample = trialRows(scenario, { respawn: values }, {}, undefined)[0];
+    if (!sample) throw Error();
+    run.record(sample);
+    await run.finish(true);
+    const saved = readRun(only());
+    expect(saved.info.context.protocol).toBe(protocol);
+    expect(saved.rows[0]?.values).toMatchObject(values);
+  },
+);
+
 it("keeps interrupted respawn measurements separate from zero and a later life", () => {
   const rows = trialRows(
     "respawn-mirror",
@@ -412,6 +434,8 @@ it("keeps interrupted respawn measurements separate from zero and a later life",
         deaths: 3,
         respawns: 2,
         recoveredLogs: null,
+        storedBread: null,
+        carriedBread: null,
         resumedLife: false,
         position: "private",
       },
@@ -431,6 +455,8 @@ it("keeps interrupted respawn measurements separate from zero and a later life",
       deaths: 3,
       respawns: 2,
       recoveredLogs: null,
+      storedBread: null,
+      carriedBread: null,
       resumedLife: 0,
     },
   });
@@ -807,6 +833,26 @@ it("distinguishes a completed meal in the open from a safe recovery", () => {
     },
   });
   expect(row?.values).not.toHaveProperty("note");
+});
+
+it("records a mattress start separately from reaching the covered floor", () => {
+  for (const bedExitMs of [undefined, 930]) {
+    const [row] = trialRows(
+      "bed-meal",
+      {
+        botConnected: true,
+        safeMeal: { bedStart: true, bedExitMs, shotBeforeMeal: true },
+      },
+      {},
+      "SERVER_READBACK_MISMATCH",
+    );
+    expect(observation.parse(row)).toMatchObject({
+      subject: "bed-meal",
+      status: "unmet",
+      values: { bedStart: 1, shotBeforeMeal: 1 },
+    });
+    expect(row?.values.bedExitMs).toBe(bedExitMs);
+  }
 });
 
 it("records the exposed stop even when cover and patrol are never reached", () => {

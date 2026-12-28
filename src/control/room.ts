@@ -1,5 +1,13 @@
+import { RiverTravel } from "./river.js";
 import { distance, reservedSite } from "./homestead.js";
-import { address, observe, record } from "./outcomes.js";
+import {
+  address,
+  observe,
+  record,
+  isIronDrop,
+  recordAutomaticPickup,
+  recordPassiveIron,
+} from "./outcomes.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   hasMeal,
@@ -14,7 +22,12 @@ import {
 } from "./materials.js";
 import { questionHealth } from "./question-health.js";
 import { patrolWaypoint } from "./prospect.js";
-import { contestedLoss, nearLoss, observeLossThreat } from "./recovery.js";
+import {
+  contestedLoss,
+  lossThreatRange,
+  nearLoss,
+  observeLossThreat,
+} from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
 import { recordBlast } from "./repair.js";
 import {
@@ -55,6 +68,9 @@ import {
 } from "../player/store.js";
 import { key, type Point, isAir } from "../minecraft/survey.js";
 import type {
+  DeathContext,
+  PlayerOperationResult,
+  PassivePickup,
   PlayerOperation,
   PlayerBodyObservation,
 } from "../minecraft/player-body.js";
@@ -102,8 +118,9 @@ export type Execute = (
   op: PlayerOperation,
   phase: string,
   expected?: string,
-  confirmDig?: () => boolean,
+  confirmTarget?: () => boolean,
   timberWater?: Point[],
+  boatCourse?: Point,
 ) => Promise<PlayerBodyObservation | null>;
 
 function expand(d: NonNullable<Suggestion["design"]>): Design {
@@ -179,6 +196,16 @@ export class ControlRoom {
   quickPickup(from: Point, p: Point) {
     return quickPickup(from, p);
   }
+  notePassivePickup(pickup: PassivePickup) {
+    const e = this.data.experience;
+    if (e && recordPassiveIron(e, pickup)) this.save();
+  }
+  noteAutomaticPickup(id: string, result: PlayerOperationResult) {
+    const updated = recordAutomaticPickup(this.data.experience, id, result);
+    if (!updated) return;
+    this.data.experience = updated;
+    this.save();
+  }
   observedEmpty(p: Point, dimension: string) {
     return this.stores.observedEmpty(p, dimension);
   }
@@ -217,6 +244,7 @@ export class ControlRoom {
     const garden = this.data.garden;
     const priorOrder = this.data.expedition;
     const priorDeparture = this.data.experience?.depart;
+    const priorAlarm = this.data.experience?.alarm ?? "";
     const count = this.data.repairs.length;
     const action = this.provisioner.next(
       this.data,
@@ -245,10 +273,7 @@ export class ControlRoom {
           op?.kind === "collect_item" &&
           view.perception.nearbyDroppedItems?.entities.some(
             (d) =>
-              d.id === op.entityId &&
-              /^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(
-                d.droppedItem?.name ?? "",
-              ),
+              d.id === op.entityId && isIronDrop(d.droppedItem?.name ?? ""),
           );
         this.choices.set(action, {
           id,
@@ -265,6 +290,9 @@ export class ControlRoom {
       this.save();
     }
     if (
+      // A preview may be the only observation during a long idle stretch.
+      // Save alarm transitions even when there is no action to finish.
+      priorAlarm !== (this.data.experience?.alarm ?? "") ||
       priorOrder !== this.data.expedition ||
       (stage === "selection" && !priorDeparture && this.data.experience?.depart)
     )
@@ -299,10 +327,27 @@ export class ControlRoom {
       this.save();
     }
   }
+  private readonly river = new RiverTravel();
   private observeTravel(dispatch: Execute, current: () => boolean): Execute {
     return async (...args) => {
-      if (args[0].kind !== "move_to" || !this.world.watchFootfalls)
-        return dispatch(...args);
+      if (args[0].kind !== "move_to") return dispatch(...args);
+      if (
+        this.world.riverCell &&
+        !args[4] &&
+        !(await this.river.prepare(
+          this.data,
+          this.world,
+          this.stores,
+          args[0],
+          dispatch,
+          current,
+          () => this.save(),
+          () => availableStock(this.data, this.world.context(), this.world),
+        ))
+      )
+        return null;
+      if (!current()) return null;
+      if (!this.world.watchFootfalls) return dispatch(...args);
       let finish;
       try {
         finish = this.world.watchFootfalls();
@@ -1922,7 +1967,7 @@ export class ControlRoom {
   atLoss(p: Point, dimension: string) {
     return nearLoss(this.data, p, dimension);
   }
-  life(type: string, death = false) {
+  life(type: string, death = false, observed?: DeathContext) {
     if (death) {
       // End only the failed trip. Keep the observations, job queue and
       // reservations, but never attribute its probes to a future return.
@@ -1935,17 +1980,27 @@ export class ControlRoom {
         delete e.side;
         e.result = "死亡・再照合";
       }
-      const { position: p, dimension } = this.world.context();
+      const { position: p, dimension } = observed ?? this.world.context();
       const at = Date.now();
       this.data.losses = this.data.losses
         .filter((x) => at - x.at < 300000)
         .slice(0, 7);
-      const last = this.lastLivingStock;
+      const first = observed?.initial;
+      const last =
+        first && (!this.lastLivingStock || this.lastLivingStock.at <= first.at)
+          ? first
+          : this.lastLivingStock;
       delete this.lastLivingStock;
       this.data.losses.unshift({
-        ...(last?.dimension === dimension && at - last.at <= 5000
-          ? { carried: last.names }
+        ...(observed?.hostileDistance !== undefined &&
+        observed.hostileDistance <= lossThreatRange
+          ? { contested: true }
           : {}),
+        ...(observed?.carried.length
+          ? { carried: observed.carried }
+          : last?.dimension === dimension && at - last.at <= 5000
+            ? { carried: last.names }
+            : {}),
         at,
         dimension,
         site: { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) },
@@ -2347,9 +2402,14 @@ export class ControlRoom {
         Math.floor(c.position.y),
         Math.floor(c.position.z),
       ]);
-      if (j.stall?.key === fingerprint) j.stall.count++;
-      else j.stall = { key: fingerprint, count: 1 };
-      if (j.stall.count > 4) {
+      // Patrol movement may be preempted repeatedly by the same contact.
+      // Only count a dispatched leg once it returns in the current generation.
+      const stall = {
+        key: fingerprint,
+        count: j.stall?.key === fingerprint ? j.stall.count + 1 : 1,
+      };
+      if (!patrol) j.stall = stall;
+      if (stall.count > 4) {
         this.ask(
           j,
           action.phase +
@@ -2390,6 +2450,7 @@ export class ControlRoom {
         : await execute(op, action.phase, action.expectedBlock);
       this.selected = undefined;
       if (!current()) return;
+      if (patrol) j.stall = stall;
       let ok = !!after;
       const container =
         op.kind === "open_window" && op.target.kind === "block"

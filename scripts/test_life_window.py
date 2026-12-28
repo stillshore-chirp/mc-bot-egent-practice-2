@@ -99,4 +99,92 @@ class LifeWindow(unittest.TestCase):
         result = audit_window(0, 16000, report, audit)
         self.assertTrue(result["requires_world_review"])
         self.assertEqual(result["review_flags"], ["observation_in_progress", "split_or_missing_window",
-                                                 "decision_evidence", "inspect_censored_edges"])
+                                                 "decision_evidence", "iron_evidence", "inspect_censored_edges"])
+
+    def test_fast_no_yield_window_still_requires_iron_evidence(self):
+        from life_window import audit_window
+        metrics = dict(missing=0, duplicates=0, timing_and_pickup_only=True,
+                       leading_ms=0, trailing_ms=0, total={"move_to": 900, "craft": 1500})
+        audit = dict(recorded=True, boots=1, hourly=[1]*4, decisions={}, iron_steps={})
+
+        def check():
+            return audit_window(0, 14400000, metrics, audit)["review_flags"]
+
+        self.assertIn("iron_evidence", check())
+        metrics["total"]["life_interruptions"] = 1
+        self.assertIn("life_interruption", check())
+
+    def test_only_matching_iron_actions_with_observed_stock_count(self):
+        import json
+        import sqlite3
+        from contextlib import closing
+        from life_window import crosscheck, audit_window
+        actions = [
+            ("collect_item", "鉄を取得", {"raw": 1}),
+            ("window_transfer", "鉄を製錬", {"ingots": 5}),
+            ("craft", "鉄防具を製作", {"armor": 1, "ingots": 1}),
+            ("equip", "鉄防具を装着", {"worn": 1}),
+            ("dig", "新しい岩面", {}),
+        ]
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE life_decisions(seq,boot,at,missed,payload,report)")
+            stock = dict(health=20, raw=0, ingots=4, armor=0, worn=0)
+            ops = []
+            for i, (kind, result, change) in enumerate(actions, 1):
+                row = dict(version=1, stage="selection", op=kind, before=stock, checks=[])
+                stock = {**stock, **change}
+                outcome = dict(ended=i*1000+500, after=stock, result=result,
+                               operations=[dict(id=i, kind=kind, status="successful")])
+                db.execute("INSERT INTO life_decisions VALUES(?,1,?,0,?,?)",
+                           (i, i*1000, json.dumps(row), json.dumps(outcome)))
+                ops.append(event(i, i, i+.5, kind))
+
+            def check():
+                return crosscheck(db, 0, ops)
+
+            metrics = measure(ops, 0)
+            review = audit_window(0, 14400000, metrics, check())
+            self.assertNotIn("iron_evidence", review["review_flags"])
+            self.assertTrue(review["requires_world_review"])
+            self.assertEqual(check()["iron_steps"]["resumed"], 1)
+            self.assertNotIn("equipped", crosscheck(db, 0, ops[:3])["iron_steps"])
+            self.assertNotIn("resumed", crosscheck(db, 0, [*ops, ops[1]])["iron_steps"])
+            started = ops[1]["bodyEvidence"].pop("startedAt")
+            self.assertNotIn("smelted", check()["iron_steps"])
+            self.assertEqual(check()["results"]["鉄を製錬"], 1)
+            ops[1]["bodyEvidence"]["startedAt"] = started
+            db.execute("UPDATE life_decisions SET missed=1 WHERE seq=3")
+            self.assertNotIn("crafted", check()["iron_steps"])
+            db.execute("UPDATE life_decisions SET missed=0")
+            db.execute("UPDATE life_decisions SET report=json_set(report,'$.after.worn',0) WHERE seq=5")
+            self.assertNotIn("resumed", check()["iron_steps"])
+            db.execute("UPDATE life_decisions SET report=json_set(report,'$.after.worn',1) WHERE seq=5")
+            ops[1]["bodyEvidence"]["sameLife"] = False
+            self.assertNotIn("smelted", check()["iron_steps"])
+            ops[1]["bodyEvidence"]["sameLife"] = True
+            interrupted = event(6, 2.6, 2.7)
+            interrupted["bodyEvidence"]["sameLife"] = False
+            split = crosscheck(db, 0, [*ops, interrupted])
+            self.assertNotIn("resumed", split["iron_steps"])
+            self.assertEqual(split["iron_observations"]["equipped"], 1)
+            # A failed detour with verified continuity need not return a view.
+            detour = event(6, 2.6, 2.7, "move_to", False)
+            row = dict(version=1, stage="selection", op="move_to", before=stock, checks=[])
+            outcome = dict(ended=2700, after=None, result="未到達",
+                           operations=[dict(id=6, kind="move_to", status="failed")])
+            db.execute("INSERT INTO life_decisions VALUES(6,1,2600,0,?,?)",
+                       (json.dumps(row), json.dumps(outcome)))
+            self.assertEqual(crosscheck(db, 0, [*ops, detour])["iron_steps"]["resumed"], 1)
+            detour["bodyEvidence"]["sameLife"] = None
+            self.assertNotIn("resumed", crosscheck(db, 0, [*ops, detour])["iron_steps"])
+            db.execute("DELETE FROM life_decisions WHERE seq=6")
+            db.execute("UPDATE life_decisions SET boot=2 WHERE seq>=4")
+            self.assertNotIn("resumed", check()["iron_steps"])
+            db.execute("UPDATE life_decisions SET boot=1")
+            for mutation in ("after.raw", "after.health"):
+                with self.subTest(mutation):
+                    db.execute("UPDATE life_decisions SET report=json_set(report,?,0) WHERE seq=1",
+                               ("$."+mutation,))
+                    self.assertNotIn("acquired", check()["iron_steps"])
+                    db.execute("UPDATE life_decisions SET report=json_set(report,'$.after.raw',1) WHERE seq=1")
+            self.assertIn("iron_evidence", audit_window(0, 14400000, metrics, check())["review_flags"])

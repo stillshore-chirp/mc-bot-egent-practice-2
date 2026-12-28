@@ -1,3 +1,4 @@
+import { visibleThreats } from "../../src/player/field-defense.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { CompanionStore } from "../../src/player/store.js";
 import type { CompanionRuntime } from "../../src/player/runtime.js";
@@ -19,6 +20,8 @@ export interface RespawnEvidence {
   firstDispatchMs: number | null;
   threatsAtSpawn: number | null;
   meals: number;
+  storedBread: number | null;
+  carriedBread: number | null;
   health: number | null;
   foodAfter: number | null;
   recoveredLogs: number | null;
@@ -69,6 +72,8 @@ export async function respawnTrial(
     firstDispatchMs: null,
     threatsAtSpawn: null,
     meals: 0,
+    storedBread: null,
+    carriedBread: null,
     health: null,
     foodAfter: null,
     recoveredLogs: null,
@@ -201,6 +206,7 @@ export async function respawnTrial(
     await expectRconSuccess(r, "kill " + bot);
     const start = Date.now();
     let lastReport = 0;
+    let lastContact = 0;
     // Include the full five-minute death-site avoidance interval and the
     // next check. Keep early recovery latency separate from eventual success.
     while (Date.now() - start < 420000) {
@@ -217,6 +223,44 @@ export async function respawnTrial(
       const view = client.survey.live(),
         p = view.position;
       const elapsed = Date.now() - born;
+      if (
+        process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+        elapsed - lastContact >= 500
+      ) {
+        lastContact = elapsed;
+        const sight = visibleThreats(await body.observe(), owner).filter(
+          (m) => m.name === "zombie",
+        );
+        if (!firstLife()) continue;
+        const active = store.snapshot().activeOperation;
+        const target =
+          active?.operation.kind === "move_to"
+            ? active.operation.position
+            : null;
+        process.stderr.write(
+          JSON.stringify({
+            contact: elapsed,
+            x: Math.round(p.x),
+            z: Math.round(p.z),
+            goal: target ? [Math.round(target.x), Math.round(target.z)] : null,
+            task: active?.purpose?.includes("離脱")
+              ? "escape"
+              : (active?.operation.kind ?? "idle"),
+            hp: Math.round(view.health * 100) / 100,
+            wood: view.stock.birch_log ?? 0,
+            gaps: view.entities
+              .filter((m) => m.name === "zombie")
+              .map(
+                (m) => Math.round(Math.hypot(m.x - p.x, m.z - p.z) * 10) / 10,
+              ),
+            seen: sight.map((m) => [
+              Math.round(m.distance * 10) / 10,
+              Math.round(m.position.x),
+              Math.round(m.position.z),
+            ]),
+          }) + "\n",
+        );
+      }
       const gap = Math.min(
         ...view.entities
           .filter((m) => m.name === "zombie")
@@ -319,11 +363,38 @@ export async function respawnTrial(
       )
         break;
     }
+    // Read both stocks before accepting a meal. A missing chest must not
+    // look like an empty chest, and a later life cannot supply either count.
+    await confirmFirstLife(
+      firstLife,
+      async () => {
+        await r.command("scoreboard players set #pantry fixture -1");
+        await r.command(
+          "execute if block 0 70 5 chest store result score #pantry fixture if items block 0 70 5 container.* minecraft:bread",
+        );
+        const stored = await readScore(r, "#pantry", "fixture");
+        const carried = await readInventoryCount(
+          r,
+          bot,
+          "bread",
+          "#held",
+          "fixture",
+        );
+        return { stored, carried };
+      },
+      ({ stored, carried }) => {
+        if (stored < 0 || stored + carried + e.meals !== 8)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        e.storedBread = stored;
+        e.carriedBread = carried;
+      },
+    );
     const deaths = await readScore(r, bot, "lives");
     if (firstLife() && deaths === 1) e.survivedMs = Date.now() - born;
     e.serverDeaths = deaths;
     if (
       deaths !== 1 ||
+      e.storedBread === null ||
       !client.isConnected ||
       e.firstDispatchMs === null ||
       (e.threatsAtSpawn ?? 0) < 2 ||

@@ -80,7 +80,12 @@ export async function bankShots(
           title: "遮蔽内の巡回",
           priority: 45,
           goal: "",
-          schedule: { when: "now" },
+          // On the straight path a patrol can finish before the first
+          // bolt. Let defense own the approach, then test resumption.
+          // At the corner, keep travel and the initial contact concurrent.
+          schedule: corner
+            ? { when: "now" }
+            : { when: "at", time: Date.now() + 9000 },
           deadline: null,
           intent: { kind: "patrol", route: [home, { ...home, z: home.z + 1 }] },
         },

@@ -1,3 +1,12 @@
+import {
+  earliestReceipt,
+  heat,
+  nextLoad,
+  settleBatch,
+  smelt,
+} from "../../src/control/smelting.js";
+import { FurnaceBank, furnaceDemand } from "../../src/control/furnace-bank.js";
+import { DecisionChecks } from "../../src/control/decision.js";
 import { supportedLip } from "../../src/control/yard.js";
 import { surfaceRoutes } from "../../src/control/prospect.js";
 import { EventEmitter } from "node:events";
@@ -824,6 +833,11 @@ it("can regain higher ground without walking straight to a rejected repair site"
     Object.assign(w, { safeApproach: route });
     return open().provision(view, () => false);
   };
+  // The path currently ends four blocks short of a floating target.
+  // Keep the repair pending until there is a lip to work from.
+  expect(observe()?.phase).not.toBe("修繕箇所の手前まで移動");
+  expect(roomSchema.parse(store.readRoom()).repairs).toEqual(state.repairs);
+  for (let z = 1; z < 4; z++) put({ x: 2, y: 63, z }, "grass_block");
   const choice = observe();
   expect(choice?.op).toMatchObject({
     kind: "move_to",
@@ -2027,6 +2041,42 @@ it.each([
   } else expect(first).toBeUndefined();
 });
 
+it.each(["seagrass", "kelp", "water"] as const)(
+  "follows a continuous planted shelf through two legs (%s)",
+  (start) => {
+    const { put, open, c, store, state } = fixture();
+    const water = (x: number, n: string) => put(offset(origin, x, 0), n);
+    for (let x = 0; x < 10; x++) {
+      water(x, x === 0 ? start : x === 3 ? "water" : "seagrass");
+      put(offset(origin, x, -1), "dirt");
+    }
+    water(10, "grass_block");
+    const wet = { ...view, self: { ...view.self, inWater: true, oxygen: 20 } };
+    const step = () => open().provision(wet, () => false);
+    const leg = step();
+    expect(leg?.op).toMatchObject({ kind: "move_to", position: { x: 6.5 } });
+    expect(leg?.guardSwim?.()).toBe(true);
+    put(offset(origin, 2, -1), "water");
+    expect(leg?.guardSwim?.()).toBe(false);
+    expect(step()).toBeUndefined();
+    put(offset(origin, 2, -1), "dirt");
+    put(offset(origin, 7, 1), "stone");
+    expect(step()).toBeUndefined();
+    put(offset(origin, 7, 1), "air");
+    water(8, "lava");
+    expect(step()).toBeUndefined();
+    water(8, "seagrass");
+    c.position = offset(origin, 6, 0);
+    expect(step()?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 10.5, y: 65 },
+    });
+    state.locks.push("move_to");
+    store.writeRoom(state);
+    expect(step()?.op?.kind).not.toBe("move_to");
+  },
+);
+
 it.each([
   "land",
   "gap",
@@ -2202,4 +2252,263 @@ it("rejects a support hidden behind the tunnel wall before walking to the stance
   expect(survey.repairFace({ ...feet, y: 66 }, target)).toBe(true);
   first = new Vec3(1, 66, 0);
   expect(survey.repairFace({ ...feet, y: 66 }, target)).toBe(false);
+});
+
+it("sizes spare capacity from funded full loads and leaves small orders alone", () => {
+  expect(
+    furnaceDemand(24, "birch_planks", { birch_planks: 11 }),
+  ).toBeUndefined();
+  expect(furnaceDemand(17, "coal", { coal: 3 })).toEqual({
+    active: 3,
+    spare: 1,
+  });
+  expect(furnaceDemand(64, "coal", { coal: 1 })).toBeUndefined();
+  expect(furnaceDemand(8, "coal", { coal: 64 })).toBeUndefined();
+  expect(furnaceDemand(24, "birch_planks", { birch_planks: 12 })).toEqual({
+    active: 2,
+    spare: 1,
+  });
+  expect(furnaceDemand(128, "coal", { coal: 16 })).toEqual({
+    active: 3,
+    spare: 1,
+  });
+});
+
+it("will not occupy a lane or remove a furnace to expand an obstructed workshop", () => {
+  const { w, c, state, stock, put } = fixture();
+  const a = offset(origin, 0, 0, 2);
+  const b = offset(a, 1, 0);
+  put(a, "furnace");
+  put(b, "blast_furnace");
+  const bank = new FurnaceBank();
+  const supply = vi.fn(() => undefined);
+  const checks = new DecisionChecks();
+  const next = (now = 1) =>
+    bank.plan(
+      state,
+      { ...w, ironSites: () => [a, b] },
+      c,
+      origin,
+      stock,
+      { ore: "sand", count: 8, fuel: "coal", units: 1 },
+      24,
+      checks,
+      () => true,
+      supply,
+      now,
+    );
+  stock.coal = 3;
+  const first = next();
+  if (!first || !("inspect" in first)) throw Error();
+  expect(first.furnace).toEqual(a);
+  first.inspect(undefined);
+  expect(next()).toMatchObject({ furnace: a, input: { ore: "sand" } });
+  expect(supply).not.toHaveBeenCalled();
+  expect(
+    checks.rows.some((x) => x.blocked && x.detail.includes("増設場所なし")),
+  ).toBe(true);
+  expect(next(60001)).toHaveProperty("inspect");
+});
+
+it("respects a full row of busy sites, fuel conflicts and a separate reservation", () => {
+  const { w, c, state, stock, put } = fixture();
+  const row = Array.from({ length: 6 }, (_, i) => offset(origin, i - 3, 0, -2));
+  for (const p of row) put(p, "furnace");
+  const busy = offset(origin, -3, 0, -2);
+  state.zones.push({
+    id: 1,
+    dimension: c.dimension,
+    a: busy,
+    b: busy,
+    kind: "deny",
+  });
+  const bank = new FurnaceBank();
+  const supply = vi.fn(() => undefined);
+  const checks = new DecisionChecks();
+  stock.coal = 3;
+  const next = () =>
+    bank.plan(
+      state,
+      { ...w, ironSites: () => row },
+      c,
+      origin,
+      stock,
+      { ore: "raw_iron", count: 8, fuel: "coal", units: 1 },
+      24,
+      checks,
+      () => true,
+      supply,
+      1,
+    );
+  const seen = new Set<string>();
+  for (let i = 0; i < 5; i++) {
+    const a = next();
+    if (!a || !("inspect" in a)) throw Error();
+    expect(a.furnace).not.toEqual(busy);
+    seen.add(key(a.furnace));
+    a.inspect(i === 0 ? "charcoal" : null);
+  }
+  expect(seen.size).toBe(5);
+  expect(next()).toBeUndefined();
+  expect(supply).not.toHaveBeenCalled();
+});
+
+it("keeps the other furnace receipts across removal, restart and a supply interruption", () => {
+  const { w, c, state, stock, put } = fixture();
+  const a = offset(origin, 0, 0, 2),
+    b = offset(a, 1, 0),
+    spare = offset(a, -1, 0);
+  const batch = {
+    dimension: c.dimension,
+    position: a,
+    count: 8,
+    ore: "raw_iron",
+    check: 100,
+  };
+  state.smelting = batch;
+  state.firing = {
+    dimension: c.dimension,
+    ore: batch.ore,
+    fuel: "coal",
+    sites: [a, b, spare],
+    outstanding: 7,
+    others: [{ ...batch, position: b, check: 50 }],
+  };
+  put(a, "blast_furnace");
+  put(b, "furnace");
+  put(spare, "smoker");
+  stock.raw_iron = 8;
+  stock.coal = 1;
+  const active = roomSchema.parse(state);
+  earliestReceipt(active, () => true);
+  expect(active.smelting?.position).toEqual(b);
+  const load = () => nextLoad(active, w, c, stock, () => true);
+  expect(load()).toBeUndefined();
+  put(spare, "furnace");
+  stock.coal = 0;
+  expect(load()).toBeUndefined();
+  expect(active.firing?.outstanding).toBe(7);
+  stock.coal = 1;
+  expect(load()).toMatchObject({
+    furnace: spare,
+    input: { count: 7, units: 1 },
+  });
+  put(b, "air");
+  settleBatch(active);
+  expect(active.smelting?.position).toEqual(a);
+  expect(active.firing?.outstanding).toBe(7);
+  expect(load()?.furnace).toEqual(spare);
+});
+
+it("waits for confirmed lack of progress before replenishing a stalled furnace", async () => {
+  vi.useFakeTimers();
+  const { w, c, state, stock, put } = fixture();
+  const p = offset(origin, 0, 0, 2);
+  put(p, "furnace");
+  stock.coal = 1;
+  state.smelting = {
+    dimension: c.dimension,
+    position: p,
+    count: 8,
+    ore: "raw_iron",
+    check: 0,
+  };
+  state.firing = {
+    dimension: c.dimension,
+    ore: "raw_iron",
+    fuel: "coal",
+    sites: [p],
+    outstanding: 0,
+    others: [],
+  };
+  const moved: string[] = [];
+  let count = 8;
+  const run = () =>
+    smelt(
+      state,
+      w,
+      heat(c, p),
+      async (op) => {
+        if (op.kind === "window_transfer") moved.push(op.item);
+        return {
+          ...view,
+          window: {
+            id: 9,
+            type: "minecraft:furnace",
+            inventoryStart: 3,
+            slots: [
+              { name: "raw_iron", count },
+              op.kind === "window_transfer" ? { name: "coal", count: 1 } : null,
+              count === 8 ? null : { name: "iron_ingot", count: 8 - count },
+            ],
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+  await run();
+  vi.advanceTimersByTime(16000);
+  count--;
+  await run();
+  expect(moved).toEqual([]);
+  vi.advanceTimersByTime(16000);
+  stock.coal = 0;
+  await run();
+  expect(moved).toEqual([]);
+  stock.coal = 1;
+  vi.advanceTimersByTime(8000);
+  await run();
+  expect(moved).toEqual(["coal"]);
+  expect(state.smelting.count).toBe(8);
+});
+
+it("does not debit a planned load if another player fills the chosen slot during the approach", async () => {
+  const { c, w, stock, put, state } = fixture();
+  const a = offset(origin, 0, 0, 2),
+    b = offset(a, 1, 0);
+  put(a, "furnace");
+  put(b, "blast_furnace");
+  state.smelting = {
+    dimension: c.dimension,
+    position: a,
+    count: 8,
+    ore: "raw_iron",
+    check: 1000,
+  };
+  state.firing = {
+    dimension: c.dimension,
+    ore: "raw_iron",
+    fuel: "coal",
+    sites: [a, b],
+    outstanding: 8,
+    others: [],
+  };
+  stock.raw_iron = 8;
+  stock.coal = 1;
+  const next = nextLoad(state, w, c, stock, () => true);
+  if (!next) throw Error();
+  const before = roomSchema.parse(state);
+  const ops: string[] = [];
+  expect(
+    await smelt(
+      state,
+      w,
+      next,
+      async (op) => {
+        ops.push(op.kind);
+        return {
+          ...view,
+          window: {
+            id: 2,
+            type: "minecraft:blast_furnace",
+            inventoryStart: 3,
+            slots: [{ name: "raw_gold", count: 5 }, null, null],
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    ),
+  ).toBe(false);
+  expect(ops).toEqual(["open_window", "window_close"]);
+  expect(state).toEqual(before);
 });

@@ -55,11 +55,24 @@ export class Archive {
       this.lost++;
     }
   }
-  read(from: number) {
+  read(from: number, after?: number) {
+    const end = from + 300000;
+    // Multiple selections can share a millisecond. Never advance by time
+    // alone or silently start over after the retention limit drops a page.
+    const previous =
+      after === undefined
+        ? undefined
+        : this.db
+            .prepare<[number, number, number], { at: number; boot: number }>(
+              "SELECT at,boot FROM life_decisions WHERE seq=? AND at>=? AND at<?",
+            )
+            .get(after, from, end);
+    if (after !== undefined && !previous) throw Error("Expired history page");
     const rows = this.db
       .prepare<
-        [number, number],
+        [number, number, number],
         {
+          at: number;
           seq: number;
           boot: number;
           missed: number;
@@ -67,12 +80,15 @@ export class Archive {
           report: string | null;
         }
       >(
-        "SELECT seq,boot,missed,payload,report FROM life_decisions WHERE at>=? AND at<? ORDER BY at,seq LIMIT 251",
+        "SELECT at,seq,boot,missed,payload,report FROM life_decisions WHERE (at,seq)>(?,?) AND at<? ORDER BY at,seq LIMIT 251",
       )
-      .all(from, from + 300000);
+      .all(previous?.at ?? from, after ?? 0, end);
+    const truncated = rows.length > 250;
     return {
       lost: this.lost,
-      truncated: rows.length > 250,
+      truncated,
+      next: truncated ? rows[249]?.seq : undefined,
+      previous,
       entries: rows.slice(0, 250).map((r) => {
         const v = JSON.parse(r.payload) as Decision & {
           before: Reading;
@@ -80,12 +96,13 @@ export class Archive {
         };
         const report = r.report ? (JSON.parse(r.report) as Report) : null;
         return {
-          at: v.at,
+          at: r.at,
           boot: r.boot,
           missed: r.missed,
           stage: v.stage,
           reason: v.reason,
           checks: v.checks,
+          omitted: v.omitted,
           route: v.route,
           op: v.op,
           retry: v.retry,

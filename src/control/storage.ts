@@ -8,6 +8,7 @@ import {
 import {
   freesSlot,
   workshopCargo,
+  relaySupplies,
   reserve,
   surfaceBase,
   processingMinimum,
@@ -31,6 +32,7 @@ import { isChestEquipmentWindow } from "../player/equipment-upkeep.js";
 export const storageReach = 3.7;
 
 interface Request {
+  leave?: number;
   item: string;
   count: number;
 }
@@ -185,6 +187,13 @@ export class Stores {
   // An evicted snapshot is not a new discovery. Keep no item data here.
   private checked = new Set<string>();
   private blocked = new Map<string, number>();
+  // A stalled ascent says nothing about the contents or usability of a box.
+  private missedChecks: {
+    from: Point;
+    target: Point;
+    until: number;
+    pending: boolean;
+  }[] = [];
   private accessible: Stockroom[] = [];
   private home: Point | undefined;
   private setup = "";
@@ -232,6 +241,7 @@ export class Stores {
       this.setup = setup;
       this.searchAfter = 0;
       this.blocked.clear();
+      this.missedChecks = [];
       this.checked.clear();
       for (const m of s.storageMemory ?? [])
         if (m.dimension === c.dimension) {
@@ -271,6 +281,17 @@ export class Stores {
         this.checked.delete(key(position));
       }
     }
+    // A failed move can finish mid-jump. Compare at the next decision:
+    // progress defers only the failed box, a stall defers nearby blind checks.
+    this.missedChecks = this.missedChecks.filter((miss) => {
+      if (miss.until <= now) return false;
+      if (distance(miss.from, c.position) >= 1) {
+        if (miss.pending) this.blocked.set(key(miss.target), miss.until);
+        return false;
+      }
+      miss.pending = false;
+      return true;
+    });
     const included = new Set<string>();
     const usable = (p: Point) =>
       !(s.relay?.dimension === c.dimension && key(s.relay.chest) === key(p)) &&
@@ -471,10 +492,9 @@ export class Stores {
   cargoSpace(p: Point, dimension: string) {
     return this.snapshot(p, dimension)?.space;
   }
-  cobbleSpace(p: Point, dimension: string) {
-    return this.cacheAt(p, dimension)
-      ? (this.snapshot(p)?.space.cobblestone ?? 0)
-      : 0;
+  recentSpace(p: Point, dimension: string) {
+    if (dimension === this.dimension && this.fresh(p))
+      return this.cargoSpace(p, dimension);
   }
   observedEmpty(p: Point, dimension: string) {
     return this.observedMissing(p, dimension, () => true);
@@ -490,9 +510,13 @@ export class Stores {
   private remember(p: Point, dimension: string, win: BodyWindowSnapshot) {
     const stock = contents(win);
     const space = Object.fromEntries(
-      [...new Set([...Object.keys(mineReserve), ...workshopCargo])].map(
-        (name) => [name, capacity(win, name)],
-      ),
+      [
+        ...new Set([
+          ...Object.keys(mineReserve),
+          ...workshopCargo,
+          ...relaySupplies.map(([item]) => item),
+        ]),
+      ].map((name) => [name, capacity(win, name)]),
     );
     if (this.state) {
       if (dimension === this.dimension) this.checked.add(key(p));
@@ -531,12 +555,31 @@ export class Stores {
   base() {
     return this.accessible.find((x) => this.read(x.position))?.position;
   }
+  inspectAt(c: Context, at: Point) {
+    if (distance(c.position, at) > storageReach) return;
+    const box = this.accessible.find((q) => key(q.position) === key(at));
+    if (box && !this.read(box.position) && !this.checked.has(key(box.position)))
+      return this.trip(c, box);
+  }
+  private remoteCheck(from: Point, target: Point) {
+    return Math.abs(target.y - from.y) >= 8 && distance(from, target) > 16;
+  }
+  private stalledCheck(c: Context, p: Point) {
+    return (
+      this.remoteCheck(c.position, p) &&
+      this.missedChecks.some(
+        ({ target }) =>
+          Math.abs(target.y - p.y) <= 3 && distance(target, p) <= 16,
+      )
+    );
+  }
   inspect(c: Context, forExpansion = false) {
     const full = this.state?.storageMemory?.length === 20;
     const next = this.accessible.find(
       (x) =>
         !this.read(x.position) &&
         !this.checked.has(key(x.position)) &&
+        !this.stalledCheck(c, x.position) &&
         (!full ||
           x.zone !== undefined ||
           forExpansion ||
@@ -770,6 +813,14 @@ export class Stores {
     const k = key(p);
     if (!op || !current() || (deposit && s.locks.includes("open_window")))
       return false;
+    const from =
+      op.kind === "move_to" &&
+      !take &&
+      !deposit &&
+      !t.displayUse &&
+      !this.read(p)
+        ? { ...w.context().position }
+        : undefined;
     // A marker or incidental deposit never justifies a detour.
     const after =
       t.displayUse || t.spareGear === "passing"
@@ -777,7 +828,12 @@ export class Stores {
         : await openContainer(s, w, p, t, execute, current);
     if (!current()) return false;
     if (!after) {
-      this.blocked.set(k, Date.now() + 60000);
+      const until = Date.now() + 60000;
+      if (from && this.remoteCheck(from, p)) {
+        this.missedChecks.push({ from, target: p, until, pending: true });
+      } else {
+        this.blocked.set(k, until);
+      }
       return false;
     }
     if (op.kind === "move_to") return true;
@@ -817,6 +873,11 @@ export class Stores {
       if (!request || window.selectedItem || s.locks.includes("open_window"))
         return false;
       const { item } = request;
+      if (
+        take?.leave !== undefined &&
+        (before[item] ?? 0) < take.count + take.leave
+      )
+        return false;
       const count = Math.min(
         request.count,
         64,

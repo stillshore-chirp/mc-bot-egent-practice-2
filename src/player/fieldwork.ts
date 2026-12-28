@@ -1,5 +1,5 @@
 import { startTree, continueTree, afterTreeStep } from "../control/planning.js";
-import { naturalTrunk } from "../minecraft/timber.js";
+import { adjoinsConstruction, naturalRoot } from "../minecraft/timber.js";
 import { z } from "zod";
 import type {
   PlayerBodyObservation as View,
@@ -328,6 +328,27 @@ function treeReader(map: Worksite) {
   return (p: Point) => (map.treeBlock ? map.treeBlock(p) : map.cell(p));
 }
 
+export function isHarvestLog(h: NonNullable<Work["harvest"]>, p: Point) {
+  return h.logs.some((q) => same(p, q));
+}
+
+export function matchesHarvestLog(
+  h: NonNullable<Work["harvest"]>,
+  p: Point,
+  map: Worksite,
+) {
+  const block = treeReader(map);
+  return (
+    block(p) === h.log &&
+    !adjoinsConstruction((q) => {
+      const actual = block(q);
+      return h.scaffold.some((b) => same(b.position, q) && b.item === actual)
+        ? "air"
+        : actual;
+    }, p)
+  );
+}
+
 function harvest(
   w: Work,
   v: View,
@@ -389,13 +410,20 @@ function harvest(
   if (w.activity === "timber") w.timberReturn = floor(self);
   if (kind === "log") {
     const block = treeReader(map);
-    let root = p;
-    while (block(offset(root, 0, -1, 0)) === target.name)
-      root = offset(root, 0, -1, 0);
-    if (naturalTrunk(block, root) === target.name) {
-      w.harvest = startTree({ block }, root, target.name, v.dimension);
-      return { kind: "dig", position: w.harvest.logs[0] ?? p };
+    const root = naturalRoot(block, p, target.name);
+    if (root) {
+      // Several visible targets can resolve to the same rejected base.
+      const h = startTree({ block }, root, target.name, v.dimension);
+      const position = h.logs.find((q) => !w.rejected.includes(key(q)));
+      if (position) {
+        w.harvest = h;
+        return { kind: "dig", position };
+      }
     }
+    delete w.timberReturn;
+    w.method = "search";
+    w.phase = "木を探す";
+    return walk(w, v);
   }
   return { kind: "dig", position: p };
 }
@@ -455,7 +483,9 @@ export function nextWork(
       },
       { position: pos, dimension: v.dimension, stock },
       h,
-      (p) => w.rejected.includes(key(p)),
+      (p) =>
+        w.rejected.includes(key(p)) ||
+        (isHarvestLog(h, p) && !matchesHarvestLog(h, p, map)),
     );
     if (cut?.op) {
       w.phase = cut.phase;
@@ -647,8 +677,17 @@ export function recordWork(
   after: View,
   map?: Worksite,
 ) {
-  if (confirmed && w.harvest && map)
-    afterTreeStep({ block: treeReader(map) }, w.harvest, op);
+  if (confirmed && w.harvest && map) {
+    const h = w.harvest;
+    const beforeCut = h.logs.length;
+    afterTreeStep({ block: treeReader(map) }, h, op);
+    // Removing a segment can expose a previously occluded face. Keep
+    // unrelated failures and never retry just because another tick elapsed.
+    if (h.logs.length < beforeCut)
+      w.rejected = w.rejected.filter(
+        (id) => !h.logs.some((p) => key(p) === id),
+      );
+  }
   w.attempts++;
   w.lastLogs = logs(after);
   w.lastStone = count(after, "cobblestone");

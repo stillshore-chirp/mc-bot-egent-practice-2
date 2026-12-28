@@ -62,6 +62,28 @@ function settled(s: RoomState, w: World, r: Site) {
     (w.block(r.furnace) ?? "furnace") === "furnace"
   );
 }
+// Keep a remote camp in memory. Only a witnessed change invalidates a
+// return; the next observation can restore it without a new expedition.
+export function relayDisrupted(w: World, site: Site) {
+  if (
+    sides.some((k) => site.placed.includes(k) && (w.block(site[k]) ?? k) !== k)
+  )
+    return true;
+  const hazard =
+    /^(?:lava|water|fire|soul_fire|magma_block|campfire|soul_campfire|powder_snow|bubble_column)$/u;
+  const { work, entry } = site;
+  const dx = Math.sign(entry.x - work.x),
+    dz = Math.sign(entry.z - work.z);
+  // Sites occupy at most eight steps along a straight tunnel.
+  for (let i = 0; i <= Math.min(8, distance(entry, work)); i++) {
+    for (const dy of [-1, 0, 1]) {
+      if (hazard.test(w.block(offset(work, i * dx, dy, i * dz)) ?? ""))
+        return true;
+    }
+  }
+  return false;
+}
+
 // Only two one-cell recesses on opposite sides of a witnessed corridor.
 // The working tile and every tile back to the stairs must remain open.
 export function inspectRelay(
@@ -87,6 +109,7 @@ export function inspectRelay(
     (home.y - r.work.y < 8 && !settled(s, w, r))
   )
     return stop("次元・作業位置の不一致");
+  if (relayDisrupted(w, r)) return stop("中継設備の撤去・足場の変化");
   if (!exit(r.entry)) report?.("上り経路は未確定");
   const dx = Math.sign(r.work.x - r.entry.x),
     dz = Math.sign(r.work.z - r.entry.z);
@@ -286,6 +309,15 @@ export function unloadStone(stock: Stock, free: Stock, space = 64) {
   return freesSlot(total, amount) ? amount : 0;
 }
 
+export const relaySupplies = [
+  ["bread", 4],
+  ["torch", 16],
+  ["stick", 4],
+  ["cobblestone", 6],
+  ["charcoal", 4],
+  ["coal", 4],
+] as const;
+
 export function relayStep(
   w: World,
   c: Context,
@@ -294,7 +326,7 @@ export function relayStep(
   hand: string | undefined,
   stock: Stock | undefined,
   usablePicks = free.stone_pickaxe ?? 0,
-  unloadSpace = 0,
+  space?: Stock,
 ): RelayWork | undefined {
   for (const name of sides) {
     if (r.placed.includes(name)) continue;
@@ -365,7 +397,7 @@ export function relayStep(
   };
   if (!stock) return trip;
   // Keep a bridge and tool reserve. Stock alone never proves free slots.
-  const surplus = unloadStone(c.stock, free, unloadSpace);
+  const surplus = unloadStone(c.stock, free, space?.cobblestone ?? 0);
   if (surplus > 0)
     return {
       ...trip,
@@ -458,14 +490,7 @@ export function relayStep(
     }
   }
   let delivery: RelayWork | undefined;
-  for (const [item, amount] of [
-    ["bread", 4],
-    ["torch", 16],
-    ["stick", 4],
-    ["cobblestone", 6],
-    ["charcoal", 4],
-    ["coal", 4],
-  ] as const) {
+  for (const [item, amount] of relaySupplies) {
     const held = free[item] ?? 0,
       stored = stock[item] ?? 0,
       keep = reserve(item, free);
@@ -475,11 +500,14 @@ export function relayStep(
         phase: "地下備蓄から補給・" + item,
         take: { item, count: Math.min(keep - held, stored) },
       };
-    if (held > keep && stored < amount)
+    // Legacy snapshots lack supply capacities. The transfer still checks
+    // the live window and reservations before moving a single item.
+    const count = Math.min(held - keep, amount - stored, space?.[item] ?? 64);
+    if (count > 0)
       delivery ??= {
         ...trip,
         phase: "地下備蓄へ搬入・" + item,
-        deposit: { item, count: Math.min(held - keep, amount - stored) },
+        deposit: { item, count },
       };
   }
   return delivery;
@@ -495,6 +523,7 @@ export function visitNeeded(
   usable: number,
   passing = false,
   crowded = false,
+  space?: Stock,
 ) {
   const r = s.relay,
     e = s.experience;
@@ -514,12 +543,22 @@ export function visitNeeded(
     (free.torch ?? 0) <= 4
   )
     return;
+  if (relayDisrupted(w, r)) return;
   const cache = r.cache;
   const fresh =
     cache && Date.now() >= cache.at && Date.now() - cache.at < 1800000;
-  if (crowded && unloadStone(c.stock, free)) return r;
+  if (crowded && unloadStone(c.stock, free, space?.cobblestone)) return r;
   if (!fresh) return r;
-  const step = relayStep(w, c, r, free, undefined, cache.stock, usable);
+  const step = relayStep(
+    w,
+    c,
+    r,
+    free,
+    undefined,
+    cache.stock,
+    usable,
+    crowded ? space : undefined,
+  );
   if (step && (crowded || !step.deposit)) return r;
 }
 
@@ -691,9 +730,8 @@ export function residence(s: RoomState, w: World, c: Context) {
     !base ||
     site.dimension !== c.dimension ||
     (base.y - site.work.y < 8 && !settled(s, w, site)) ||
-    !sides.every(
-      (k) => site.placed.includes(k) && (w.block(site[k]) ?? k) === k,
-    )
+    !sides.every((k) => site.placed.includes(k)) ||
+    relayDisrupted(w, site)
   )
     return;
   return site;

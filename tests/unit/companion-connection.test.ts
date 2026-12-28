@@ -1,3 +1,7 @@
+import { CompanionRuntime } from "../../src/player/runtime.js";
+import { CompanionStore } from "../../src/player/store.js";
+import { ControlRoom } from "../../src/control/room.js";
+import { roomSchema } from "../../src/control/model.js";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import mineflayer, { type Bot } from "mineflayer";
@@ -212,6 +216,102 @@ function hasUnpairedSurrogate(text: string): boolean {
 }
 
 describe("Minecraft companion connection", () => {
+  it.each([true, false])(
+    "records a loss before the first terrain wait resolves, never on a surviving login (dies=%s)",
+    async (dies) => {
+      let loaded!: () => void;
+      const chunks = new Promise<void>((resolve) => {
+        loaded = resolve;
+      });
+      const { bot, client } = createFakeBot({
+        playerLoaded: true,
+        waitForChunks: () => chunks,
+      });
+      const position = new Vec3(-4.1, 69.9, 22.7);
+      Object.assign(bot.entity, { position });
+      const slots = Array<null | { name: string }>(46).fill(null);
+      slots[5] = { name: "iron_helmet" };
+      slots[36] = { name: "raw_iron" };
+      slots[37] = { name: "raw_iron" };
+      slots[45] = { name: "shield" };
+      Object.assign(bot.inventory, { slots });
+      Object.assign(bot, {
+        game: { dimension: "overworld" },
+        world: Object.assign(new EventEmitter(), { getColumnAt: () => ({}) }),
+      });
+      const createBot = mockCreateBots(bot);
+      const minecraft = clientFor();
+      const store = CompanionStore.open(":memory:", { ownerUsername: "Owner" });
+      const room = new ControlRoom(store, minecraft.survey, {
+        consult: vi.fn(),
+        status: vi.fn(),
+      });
+      const decide = vi.fn();
+      const runtime = new CompanionRuntime({
+        room,
+        ownerUsername: "Owner",
+        body: minecraft.createPlayerBody(),
+        store,
+        agent: { decide },
+        say: vi.fn(),
+      });
+      const losses = () => roomSchema.parse(store.readRoom()).losses;
+      try {
+        const connecting = minecraft.connect();
+        await vi.waitFor(() => expect(createBot).toHaveBeenCalledOnce());
+        bot.emit("spawn");
+        expect(minecraft.isConnected).toBe(false);
+        if (dies) {
+          // Paper clears the inventory before the lethal health packet.
+          slots.fill(null);
+          bot.health = 0;
+          bot.emit("health");
+          bot.emit("death");
+          bot.emit("death");
+          expect(losses()).toHaveLength(1);
+          expect(store.latestObservedLifeMemory()).not.toBeNull();
+          loaded();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(minecraft.isConnected).toBe(false);
+          client.emit("respawn");
+          position.set(0.5, 70, 0.5);
+          bot.health = 20;
+          bot.emit("spawn");
+        } else loaded();
+        await connecting;
+        expect(losses()).toMatchObject(
+          dies
+            ? [
+                {
+                  dimension: "overworld",
+                  site: { x: -5, y: 69, z: 22 },
+                  carried: ["iron_helmet", "raw_iron", "shield"],
+                  failed: false,
+                },
+              ]
+            : [],
+        );
+        if (dies) {
+          // An immediate second death must not inherit the first loadout.
+          bot.health = 0;
+          bot.emit("death");
+          expect(losses()).toHaveLength(2);
+          expect(losses()[0]).toMatchObject({
+            site: { x: 0, y: 70, z: 0 },
+            carried: [],
+          });
+        }
+        expect(runtime.status().running).toBe(false);
+        expect(decide).not.toHaveBeenCalled();
+      } finally {
+        loaded();
+        await runtime.shutdown();
+        await minecraft.disconnect();
+        store.close();
+        createBot.mockRestore();
+      }
+    },
+  );
   it("waits for chunk readiness, attaches the body, filters its own chat, and sends chat", async () => {
     let resolveChunks!: () => void;
     const chunks = new Promise<void>((resolve) => {
@@ -436,6 +536,73 @@ describe("Minecraft companion connection", () => {
       }
     },
   );
+
+  it("admits a new life once its escape terrain arrives, but keeps the full wait on login and world changes", async () => {
+    let loginDone!: () => void;
+    let corner = true;
+    const waitForChunks = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            loginDone = resolve;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    const { bot, client } = createFakeBot({
+      playerLoaded: true,
+      waitForChunks,
+    });
+    const world = Object.assign(new EventEmitter(), {
+      getColumnAt: (p: Vec3) => (p.x < 0 && p.z < 0 && !corner ? null : {}),
+    });
+    Object.assign(bot.entity, { position: new Vec3(0.5, 70, 1.5) });
+    Object.assign(bot, { world, game: { dimension: "overworld" } });
+    const createBot = mockCreateBots(bot);
+    const minecraft = clientFor();
+    try {
+      const connecting = minecraft.connect();
+      await vi.waitFor(() => expect(createBot).toHaveBeenCalledOnce());
+      bot.emit("spawn");
+      expect(minecraft.isConnected).toBe(false);
+      loginDone();
+      await connecting;
+      bot.emit("death");
+      client.emit("respawn");
+      corner = false;
+      bot.emit("spawn");
+      await Promise.resolve();
+      expect(minecraft.isConnected).toBe(false);
+      expect(waitForChunks).toHaveBeenCalledOnce();
+      corner = true;
+      world.emit("chunkColumnLoad", new Vec3(-16, 0, -16));
+      await vi.waitFor(() => expect(minecraft.isConnected).toBe(true));
+      expect(bot.pathfinder.setMovements).toHaveBeenCalledTimes(2);
+      expect(world.listenerCount("chunkColumnLoad")).toBe(0);
+      // A second death while waiting must invalidate the first life.
+      bot.emit("death");
+      client.emit("respawn");
+      corner = false;
+      bot.emit("spawn");
+      expect(world.listenerCount("chunkColumnLoad")).toBe(1);
+      bot.emit("death");
+      expect(world.listenerCount("chunkColumnLoad")).toBe(0);
+      corner = true;
+      world.emit("chunkColumnLoad", new Vec3(-16, 0, -16));
+      await Promise.resolve();
+      expect(minecraft.isConnected).toBe(false);
+      client.emit("respawn");
+      bot.emit("spawn");
+      await vi.waitFor(() => expect(minecraft.isConnected).toBe(true));
+      expect(waitForChunks).toHaveBeenCalledOnce();
+      client.emit("respawn");
+      bot.emit("spawn");
+      await vi.waitFor(() => expect(minecraft.isConnected).toBe(true));
+      expect(waitForChunks).toHaveBeenCalledTimes(2);
+    } finally {
+      createBot.mockRestore();
+    }
+  });
 
   it("applies walk-only door-aware movements before each spawn is admitted", async () => {
     const { bot, client: protocolClient } = createFakeBot();

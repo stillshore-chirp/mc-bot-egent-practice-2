@@ -1,8 +1,10 @@
+import { routineFood } from "../minecraft/food.js";
 import type {
   FieldActionChecks,
   PlayerBody,
   PlayerBodyObservation as View,
   PlayerOperation,
+  PlayerOperationResult,
 } from "../minecraft/player-body.js";
 import type { BodyVisibleEntity as Mob } from "../minecraft/player-body-observation.js";
 import type { Worksite } from "../minecraft/worksite.js";
@@ -176,6 +178,126 @@ export function mealThreat(mobs: readonly Mob[]) {
   );
 }
 
+// A head-high block is enough to interrupt the approach through a narrow
+// mine. Aim at a visible side support so the first placement breaks sight.
+export function blastCover(
+  v: View,
+  map: Worksite,
+  mobs: readonly Mob[],
+  supplies: Parameters<typeof mealCover>[3],
+) {
+  const mob = blastThreat(mobs);
+  const p = v.self.position;
+  if (
+    !mob ||
+    mobs.length !== 1 ||
+    mob.distance < 3.5 ||
+    Math.abs(mob.position.y - p.y) > 0.5
+  )
+    return;
+  const dx = mob.position.x - p.x,
+    dz = mob.position.z - p.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 3.5) return;
+  const head = {
+    x: Math.floor(p.x + (2 * dx) / d),
+    y: Math.floor(p.y) + 1,
+    z: Math.floor(p.z + (2 * dz) / d),
+  };
+  if (map.cell(head) !== "air" || !clear(map.cell({ ...head, y: head.y - 1 })))
+    return;
+  const acrossX = Math.abs(dx) > Math.abs(dz);
+  for (const sign of [-1, 1]) {
+    const side = {
+      ...head,
+      x: head.x + (acrossX ? 0 : sign),
+      z: head.z + (acrossX ? sign : 0),
+    };
+    if (!usableFloor.test(map.cell(side) ?? "")) return;
+  }
+  const item = [
+    "cobblestone",
+    "cobbled_deepslate",
+    "andesite",
+    "diorite",
+    "granite",
+  ].find(
+    (name) =>
+      supplies.stock(name) > 0 &&
+      supplies.equip(name) &&
+      supplies.place(head, name),
+  );
+  if (item)
+    return {
+      kind: "place",
+      position: head,
+      item,
+      face: acrossX ? "north" : "west",
+    } as const;
+}
+
+// If the next meal would be exposed in a dead end, screen the observed
+// line of fire. Build from the floor up and reconsider after each block.
+export function mealCover(
+  v: View,
+  map: Worksite,
+  mobs: readonly Mob[],
+  supplies: {
+    stock(item: string): number;
+    equip(item: string): boolean;
+    place(point: { x: number; y: number; z: number }, item: string): boolean;
+  },
+) {
+  const p = v.self.position;
+  const shooter = mealThreat(mobs);
+  if (
+    !shooter ||
+    !canShoot(shooter) ||
+    mobs.some((m) => m.distance < 4 || (m !== shooter && canShoot(m))) ||
+    blastThreat(mobs) ||
+    Math.abs(shooter.position.y - p.y) > 1
+  )
+    return;
+  const dx = shooter.position.x - p.x,
+    dz = shooter.position.z - p.z;
+  const distance = Math.hypot(dx, dz);
+  if (distance < 4) return;
+  const base = {
+    x: Math.floor(p.x + (2 * dx) / distance),
+    y: Math.floor(p.y),
+    z: Math.floor(p.z + (2 * dz) / distance),
+  };
+  const top = { ...base, y: base.y + 1 };
+  const bottom = map.cell(base);
+  if (
+    map.cell(top) !== "air" ||
+    !usableFloor.test(map.cell({ ...base, y: base.y - 1 }) ?? "")
+  )
+    return;
+  const needBase = bottom === "air";
+  if (!needBase && !usableFloor.test(bottom ?? "")) return;
+  const item = [
+    "cobblestone",
+    "cobbled_deepslate",
+    "andesite",
+    "diorite",
+    "granite",
+  ].find(
+    (name) =>
+      supplies.stock(name) >= (needBase ? 2 : 1) &&
+      supplies.equip(name) &&
+      supplies.place(top, name) &&
+      (!needBase || supplies.place(base, name)),
+  );
+  if (item)
+    return {
+      kind: "place",
+      item,
+      position: needBase ? base : top,
+      face: "up",
+    } as const;
+}
+
 // Search a small, loaded neighbourhood. A bed against a wall often requires
 // a lateral step or a turn before separation improves. Never extrapolate
 // from a missing floor, or accept a drop larger than one block.
@@ -225,27 +347,45 @@ export function escapeRoute(
   let offBed: PlayerOperation | undefined;
   let offScore = -Infinity;
   // Only a confirmed shooter qualifies for trading distance for cover.
-  const shooters = (view.perception.nearbyHostiles?.entities ?? []).filter(
+  const contacts = (view.perception.nearbyHostiles?.entities ?? []).filter(
     (m) =>
       !m.isPlayer &&
       m.kind !== "player" &&
       m.health !== 0 &&
       m.position.dimension === view.dimension &&
-      ranged.has(m.name) &&
       hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
   );
   let screen: PlayerOperation | undefined;
   let screenScore = -Infinity;
   let flankedScreen = false;
-  const pursuedByWitch = view.perception.nearbyHostiles?.entities.find(
-    (m) =>
-      !m.isPlayer &&
-      m.kind !== "player" &&
-      m.name === "witch" &&
-      m.health !== 0 &&
-      m.position.dimension === view.dimension &&
-      hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
-  );
+  const pursuedByWitch = contacts.find((m) => m.name === "witch");
+  const shooters = contacts.filter((m) => ranged.has(m.name));
+  // A pursuer can cover about four blocks during a seven-step leg.
+  // Budget that distance before turning home across a blast threat or
+  // multiple advancing melee contacts. Keep the ordinary exits available.
+  const allowForAdvance =
+    !!home &&
+    (contacts.some((m) => m.name === "creeper") ||
+      (!shooters.length &&
+        view.perception.nearbyHostiles?.source ===
+          "client_received_unoccluded_nearby_hostiles" &&
+        contacts.filter(
+          (m) => meleeGroup.has(m.name) && Math.abs(m.position.y - p.y) <= 2,
+        ).length >= 2 &&
+        exposedToMelee(view)));
+  // An exposed exit can increase distance for several legs without
+  // creating time to eat. Trade that extra distance only against observed
+  // shooters, never against another pursuer or an unknown source of damage.
+  const seekMealCover =
+    (view.self.health ?? 20) < 20 &&
+    (view.self.food ?? 20) < 20 &&
+    view.perception.nearbyHostiles?.source ===
+      "client_received_unoccluded_nearby_hostiles" &&
+    shooters.some(canShoot) &&
+    hazards.every((h) =>
+      shooters.some((m) => m.position.x === h.x && m.position.z === h.z),
+    ) &&
+    view.self.inventory.some((i) => i.count > 0 && routineFood(i.name));
   const minimumGap = Math.min(8, start - 0.25);
   // Only a lone, close thrower can justify trading distance for an
   // actual wall. Carry this gap through the body's diagonal replans.
@@ -497,24 +637,23 @@ export function escapeRoute(
           }
         }
         if (n.steps >= 7) break;
-        if (gap <= start + 0.4) {
-          // A bank can block every retreat that strictly increases distance.
-          // Accept a lateral move only if the entire route preserves the
-          // safety margin and two solid blocks screen every visible shooter.
-          if (
-            shooters.length &&
-            start >= 5 &&
-            closest >= minimumGap &&
-            gap >= start - 0.25 &&
-            risk <= 0.6 &&
-            Math.hypot(p.x - x - 0.5, p.z - z - 0.5) >= 1.5 &&
-            score > shelterScore &&
-            shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5))
-          ) {
-            shelter = exit(x, y, z);
-            shelterScore = score;
-          }
-        } else if (score > best) {
+        // Keep a covered exit even if a longer, exposed route is open.
+        // Without a meal to protect, retain the ordinary lateral fallback.
+        if (
+          (seekMealCover || gap <= start + 0.4) &&
+          shooters.length &&
+          start >= 5 &&
+          closest >= minimumGap &&
+          gap >= start - 0.25 &&
+          risk <= 0.6 &&
+          Math.hypot(ux, uz) >= 1.5 &&
+          score > shelterScore &&
+          shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5))
+        ) {
+          shelter = exit(x, y, z);
+          shelterScore = score;
+        }
+        if (gap > start + 0.4 && score > best) {
           best = score;
           result = exit(x, y, z);
         }
@@ -542,7 +681,7 @@ export function escapeRoute(
           // A pursuit line can rule out every turn toward the shelter.
           // Break sideways before spending another full sprint away.
           if (
-            buffer &&
+            (buffer || (allowForAdvance && distance > 13)) &&
             distance >= buffer + 6 &&
             gain >= -2 &&
             gap >= 10 &&
@@ -554,6 +693,7 @@ export function escapeRoute(
           }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
           if (
+            (!allowForAdvance || gap >= 13) &&
             (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
             (gain >= 2.5 || gap > start + 0.4) &&
             value > returnScore
@@ -571,6 +711,10 @@ export function escapeRoute(
   if (screen && !(flankedScreen && result)) {
     preserveClearance?.(screenGap);
     return screen;
+  }
+  if (seekMealCover && shelter) {
+    preserveClearance?.(minimumGap);
+    return shelter;
   }
   returnExit ??= flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
@@ -855,13 +999,10 @@ function protectedForContact(v: View) {
 }
 const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
 
-// A spare sword alone does not protect a miner walking into melee range.
+// Travel and excavation cannot maintain an active block. A shield in the
+// off hand is available for a later guard, not passive protection now.
 export function exposedToMelee(v: View) {
-  const shield = v.self.equipment["off-hand"];
-  return (
-    !protectedForContact(v) &&
-    !(shield?.name === "shield" && shield.durability !== 0)
-  );
+  return !protectedForContact(v);
 }
 
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact
@@ -896,10 +1037,90 @@ export function digThreat(v: View, owner: string) {
   );
 }
 
+// Repeated homeward arcs can leave a runner circling at the pursuers'
+// speed. Spend a short sprint opening the gap after three actual legs
+// without radial progress. Reconsider from scratch outside the home area.
+export function circlingPack(
+  v: View,
+  mobs: readonly Mob[],
+  home: { x: number; z: number },
+  trail: readonly { x: number; z: number; dimension: string; at: number }[],
+  now: number,
+) {
+  const start = trail.at(-3);
+  if (
+    !start ||
+    now - start.at > 10000 ||
+    start.dimension !== v.dimension ||
+    (v.self.food ?? 0) < 12 ||
+    !exposedToMelee(v) ||
+    mobs.length < 2 ||
+    !mobs.every(
+      (m) =>
+        meleeGroup.has(m.name) &&
+        Math.abs(m.position.y - v.self.position.y) <= 2,
+    )
+  )
+    return false;
+  const radius = (p: { x: number; z: number }) =>
+    Math.hypot(p.x - home.x, p.z - home.z);
+  const here = radius(v.self.position);
+  return here <= 18 && Math.abs(here - radius(start)) < 3;
+}
+
 export function meleeInReach(v: View, mobs: readonly Mob[]) {
   return mobs.some((m) =>
     closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y),
   );
+}
+
+// Retain one observed contact per action, never its identifier. A larger
+// gap can reflect the player running faster than a pursuing mob. Compare
+// the mob's final position with the player's original footing as well.
+export function meleeEvidence(result: PlayerOperationResult, owner: string) {
+  const { before, after } = result;
+  if (
+    !before ||
+    !after ||
+    result.sameLife !== true ||
+    result.recoveryRequired ||
+    before.dimension !== after.dimension
+  )
+    return;
+  const nearby = (v: View) =>
+    v.perception.nearbyHostiles?.entities.length
+      ? visibleThreats(v, owner)
+      : [];
+  const left = nearby(before);
+  const right = nearby(after);
+  const close = (v: View, m: Mob) =>
+    closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y);
+  const contact =
+    left.find((m) => close(before, m)) ?? right.find((m) => close(after, m));
+  if (!contact) return;
+  const matches = (m: Mob) => m.id === contact.id && m.name === contact.name;
+  const first = left.find(matches);
+  const last = right.find(matches);
+  const start = before.self.position;
+  const slots = ["head", "torso", "legs", "feet"].map(
+    (k) => before.self.equipment[k],
+  );
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return {
+    species: contact.name,
+    armor: slots.includes(undefined) ? null : slots.filter(Boolean).length,
+    before: first ? round(first.distance) : null,
+    after: last ? round(last.distance) : null,
+    toOrigin: last
+      ? round(
+          Math.hypot(
+            last.position.x - start.x,
+            last.position.y - start.y,
+            last.position.z - start.z,
+          ),
+        )
+      : null,
+  };
 }
 
 export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
@@ -908,7 +1129,7 @@ export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
 
 // One decision per observation. No saved pursuit or test-only actions.
 export class FieldDefense {
-  private pursuer: Contact | undefined;
+  private pursuer: (Contact & { holdUntil?: number }) | undefined;
 
   // No approach and no new pursuit. Make space at arm’s length before
   // eating or when cornered. Choose the next exit from a fresh observation.
@@ -960,7 +1181,11 @@ export class FieldDefense {
     };
   }
 
-  counterPursuit(v: View, mobs: readonly Mob[], now: number): Step | undefined {
+  counterPursuit(
+    v: View,
+    mobs: readonly Mob[],
+    now: number,
+  ): (Step & { confirmedHit?: () => void }) | undefined {
     const mob = mobs[0],
       contact = this.pursuer;
     if (
@@ -993,10 +1218,17 @@ export class FieldDefense {
         wait: 150,
       };
     }
-    if (now < this.strikeAfter) return;
-    this.strikeAfter = now + 720;
+    // A confirmed hit can leave this pursuer within reach. Reobserve
+    // during this swing only, instead of starting a new escape on cooldown.
+    if (now < this.strikeAfter)
+      return now < (contact.holdUntil ?? 0) ? { wait: 150 } : undefined;
+    const readyAt = now + 720;
+    this.strikeAfter = readyAt;
     return {
       operation: { kind: "attack", entityId: mob.id },
+      confirmedHit: () => {
+        contact.holdUntil = readyAt;
+      },
       checks: { sameContact: contact.live },
       wait: 150,
     };
@@ -1547,13 +1779,31 @@ export function lavaExit(
         contact: boolean;
       }
     | undefined;
+  // A one-block drop changes the occupied cell before damage arrives.
+  // The direct swim already jumps. It needs clearance over the takeoff
+  // cell as well as both clear cells above the lip.
+  const overhead = { ...from, y: from.y + 2 };
+  const canRise = () =>
+    allowed(overhead) &&
+    clear(map.cell(overhead)) &&
+    clear(map.cell({ ...from, y: from.y + 1 }));
   for (const [dx, dz] of directions) {
+    const raised =
+      inside &&
+      usableFloor.test(
+        map.cell({ x: from.x + dx, y: from.y, z: from.z + dz }) ?? "",
+      );
+    if (raised && !canRise()) continue;
     const cells: (typeof from)[] = [];
     let hot = 0;
     for (let i = 1; i <= 6; i++) {
-      const p = { x: from.x + i * dx, y: from.y, z: from.z + i * dz };
+      const p = {
+        x: from.x + i * dx,
+        y: from.y + Number(raised),
+        z: from.z + i * dz,
+      };
       // Cross only an already flooded stretch. Never enter a new pool.
-      if (!passable(p, inside && hot === cells.length)) break;
+      if (!passable(p, inside && !raised && hot === cells.length)) break;
       cells.push(p);
       if (map.cell(p) === "lava") {
         hot++;
@@ -1575,7 +1825,8 @@ export function lavaExit(
         guard: () => {
           // The spill can advance from behind during the swim. Do not
           // cancel a good exit for that, or cross a separate pool.
-          let flooded = inside;
+          if (raised && !canRise()) return false;
+          let flooded = inside && !raised;
           for (const q of route) {
             if (!passable(q, flooded)) return false;
             if (map.cell(q) !== "lava") flooded = false;

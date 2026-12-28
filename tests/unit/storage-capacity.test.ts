@@ -403,3 +403,90 @@ it("clears spare stacks at a mine while keeping one bow and arrows, tools and or
   bag.stock.bow = 1;
   expect(plan()).toBeUndefined();
 });
+
+it.each([
+  "stationary",
+  "bob",
+  "land",
+  "timeout",
+  "progress",
+  "other floor",
+  "other group",
+  "near",
+  "cancelled",
+  "take",
+  "same level",
+  "known",
+])(
+  "shares failed approaches only between nearby blind checks from the same landing (%s)",
+  async (mode) => {
+    vi.useFakeTimers();
+    const { s, c, w, stores } = fixture();
+    const start = { ...home, y: mode === "same level" ? 70 : 18, x: -25 };
+    c.position = start;
+    const trip = stores.inspect(c);
+    if (!trip || trip.op?.kind !== "move_to") throw Error();
+    if (mode === "take") trip.take = { item: "iron_pickaxe", count: 1 };
+    let active = true;
+    await stores.run(
+      s,
+      w,
+      trip,
+      async () => {
+        if (mode === "bob" || mode === "land")
+          c.position = { ...start, y: start.y + 1.2, z: start.z + 0.5 };
+        if (mode === "progress") c.position = { ...start, y: 22 };
+        if (mode === "cancelled") active = false;
+        return null;
+      },
+      () => active,
+    );
+    if (mode === "bob") c.position = { ...start, z: start.z + 0.1 };
+    const extra = {
+      ...other,
+      ...(mode === "near"
+        ? { ...start, x: start.x + 2 }
+        : mode === "other floor"
+          ? { y: 60 }
+          : mode === "other group"
+            ? { x: 30 }
+            : { y: 71 }),
+    };
+    w.baseChests = () => [box, extra];
+    w.block = () => "chest";
+    vi.advanceTimersByTime(30001);
+    stores.refresh(s, w, c);
+    if (mode === "known") {
+      s.storageMemory = [
+        {
+          position: box,
+          dimension: c.dimension,
+          stock: { iron_pickaxe: 1 },
+          space: {},
+          at: Date.now(),
+        },
+      ];
+      expect(stores.fetch(c, ["iron_pickaxe"], 1)?.storage.position).toEqual(
+        box,
+      );
+    } else if (mode === "timeout") {
+      expect(stores.inspect(c)).toBeUndefined();
+      vi.advanceTimersByTime(30000);
+      stores.refresh(s, w, c);
+      expect(stores.inspect(c)?.storage.position).toEqual(box);
+    } else if (mode === "stationary" || mode === "bob") {
+      expect(stores.inspect(c)).toBeUndefined();
+      c.position = { ...start, x: start.x + 3 };
+      stores.refresh(s, w, c);
+      expect(stores.inspect(c)?.storage.position).toEqual(box);
+      vi.advanceTimersByTime(30000);
+      c.position = start;
+      stores.refresh(s, w, c);
+      expect(stores.inspect(c)?.storage.position).toEqual(box);
+    } else {
+      expect(stores.inspect(c)?.storage.position).toEqual(
+        mode === "cancelled" ? box : extra,
+      );
+    }
+  },
+);

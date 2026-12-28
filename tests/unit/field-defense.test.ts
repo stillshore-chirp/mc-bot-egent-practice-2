@@ -9,9 +9,12 @@ import type {
 import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-observation.js";
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
+  meleeEvidence,
   closingMelee,
+  circlingPack,
   digContact,
   travelContact,
+  blastCover,
   blastThreat,
   bankExit,
   swimClear,
@@ -19,6 +22,7 @@ import {
   blockedInflow,
   escapeRoute,
   behindCover,
+  mealCover,
   FieldDefense,
   retreat,
   shouldInterruptWork,
@@ -81,6 +85,57 @@ function view(
     },
   } as unknown as View;
 }
+it("distinguishes missing armor readings, non-iron equipment and first sight at the end of an action", () => {
+  const seen = view([enemy("zombie", 5)]);
+  const empty = view([]);
+  const compare = (before: View, after: View) =>
+    meleeEvidence(
+      {
+        before,
+        after,
+        sameLife: true,
+        recoveryRequired: false,
+        status: "interrupted",
+        operationId: "approach",
+        operation: { kind: "look_sweep" },
+        startedAt: "",
+        completedAt: "",
+      },
+      "Builder",
+    );
+  expect(compare(empty, seen)).toEqual({
+    species: "zombie",
+    armor: null,
+    before: null,
+    after: 5,
+    toOrigin: 5,
+  });
+  const gear = view([], 20, null, ["leather_helmet"]).self.inventory[0];
+  if (!gear) throw Error();
+  const dressed = {
+    ...seen,
+    self: {
+      ...seen.self,
+      equipment: { head: gear, torso: null, legs: null, feet: null },
+    },
+  };
+  expect(compare(dressed, empty)).toEqual({
+    species: "zombie",
+    armor: 1,
+    before: 5,
+    after: null,
+    toOrigin: null,
+  });
+  for (const excluded of [
+    enemy("zombie", 8),
+    enemy("skeleton", 2),
+    enemy("zombie", 3, { isPlayer: true }),
+    enemy("zombie", 3, { username: "Builder" }),
+    enemy("zombie", 3, { health: 0 }),
+  ])
+    expect(compare(view([excluded]), empty)).toBeUndefined();
+});
+
 describe("escape direction under sustained pursuit", () => {
   const home = { x: -107, z: 85 };
   const hazards = [
@@ -88,6 +143,119 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it.each([-1, 1])(
+    "keeps space for two melee pursuers to advance before turning back (%i)",
+    (side) => {
+      const pair = [
+        enemy("zombie", 8),
+        enemy("zombie", 8, {
+          id: 3,
+          position: { x: side + 0.5, y: 70, z: 8.5, dimension: "overworld" },
+        }),
+      ];
+      const home = { x: side * 11 + 0.5, z: 6.5 };
+      const choose = (
+        v: View,
+        permit = allowed as (p: { x: number; y: number; z: number }) => boolean,
+      ) => {
+        const op = escapeRoute(
+          v,
+          floor,
+          pair.map((m) => m.position),
+          permit,
+          [],
+          home,
+        );
+        if (op?.kind !== "move_to") throw Error("No escape");
+        return Math.min(
+          ...pair.map((m) =>
+            Math.hypot(
+              op.position.x - m.position.x,
+              op.position.z - m.position.z,
+            ),
+          ),
+        );
+      };
+      expect(choose(view(pair))).toBeGreaterThanOrEqual(13);
+      expect(
+        choose(view(pair), (p) => p.z === 0 && p.x * side >= 0),
+      ).toBeLessThan(13);
+      expect(choose(view(pair.slice(0, 1)))).toBeLessThan(13);
+    },
+  );
+  it("breaks a repeated arc only while a visible pack still follows near home", () => {
+    const pair = [enemy("zombie", 10), enemy("zombie", 11, { id: 3 })];
+    const v = view(pair);
+    const home = { x: 0.5, z: 16.5 };
+    const trail = [
+      { x: -15, z: 16 },
+      { x: -12, z: 9 },
+      { x: -6, z: 3 },
+    ].map((p) => ({ ...p, dimension: v.dimension, at: 5000 }));
+    expect(circlingPack(v, pair, home, trail, 11000)).toBe(true);
+    expect(circlingPack(v, pair, home, trail.slice(1), 11000)).toBe(false);
+    expect(circlingPack(v, pair, home, trail, 17000)).toBe(false);
+    expect(circlingPack(v, pair.slice(1), home, trail, 11000)).toBe(false);
+    expect(
+      circlingPack(v, [...pair, enemy("skeleton", 9)], home, trail, 11000),
+    ).toBe(false);
+    expect(
+      circlingPack(
+        v,
+        pair,
+        home,
+        [
+          { x: -21, z: 16, dimension: v.dimension, at: 5000 },
+          ...trail.slice(1),
+        ],
+        11000,
+      ),
+    ).toBe(false);
+    expect(circlingPack(v, pair, { ...home, z: 26 }, trail, 11000)).toBe(false);
+  });
+  it("breaks sideways when the creeper is between the retreat and home", () => {
+    const mob = enemy("creeper", 8);
+    const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {
+      x: 0.5,
+      z: 27.5,
+    });
+    if (op?.kind !== "move_to") throw Error();
+    expect(Math.abs(op.position.x - 0.5)).toBeGreaterThanOrEqual(5);
+    expect(
+      Math.hypot(op.position.x - 0.5, op.position.z - 8.5),
+    ).toBeGreaterThanOrEqual(10);
+  });
+  it.each([-1, 1])(
+    "gives a pursuing creeper room to move during the next turn home (%i)",
+    (side) => {
+      const threat = enemy("creeper", 8);
+      const home = { x: side * 20 + 0.5, z: 0.5 };
+      const step = (
+        mob: Mob,
+        permit: (p: { x: number; y: number; z: number }) => boolean = allowed,
+      ) => {
+        const op = escapeRoute(
+          view([mob]),
+          floor,
+          [mob.position],
+          permit,
+          [],
+          home,
+        );
+        if (op?.kind !== "move_to") throw Error("No exit");
+        expect((op.position.x - 0.5) * side).toBeGreaterThan(0);
+        return Math.hypot(
+          op.position.x - mob.position.x,
+          op.position.z - mob.position.z,
+        );
+      };
+      expect(step(threat)).toBeGreaterThanOrEqual(13);
+      expect(step(enemy("zombie", 8))).toBeLessThan(13);
+      expect(step(threat, (p) => p.z === 0 && p.x * side >= 0)).toBeLessThan(
+        13,
+      );
+    },
+  );
   it.each([-1, 1])(
     "keeps a wounded runner out of the spawn enclosure during pursuit (%i)",
     (side) => {
@@ -384,6 +552,69 @@ describe("escape direction under sustained pursuit", () => {
     }
   });
 
+  it("breaks line of fire before a meal even when the open corridor is longer", () => {
+    const archer = enemy("skeleton", 6);
+    const v = view([archer], 13, null, ["bread"]);
+    const wall: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (y === 69)
+          return (x === 0 && z >= -7 && z <= 0) ||
+            (x >= 0 && x <= 5 && (z === 0 || z === -1))
+            ? "stone"
+            : "air";
+        return x >= 2 && x <= 5 && z === 1 && (y === 70 || y === 71)
+          ? "stone_bricks"
+          : "air";
+      },
+    };
+    const flee = (map: Worksite) =>
+      escapeRoute(v, map, [archer.position], allowed);
+    const step = flee(wall);
+    if (step?.kind !== "move_to") throw Error("no retreat");
+    expect(step.position.x).toBeGreaterThanOrEqual(3.5);
+    const outside = { position: { z: -6.5 } };
+    for (const idle of [
+      view([archer], 20, null, ["bread"]),
+      view([archer], 13),
+      { ...v, self: { ...v.self, food: 20 } },
+      view([{ ...archer, equipment: { mainHand: "iron_sword" } }], 13, null, [
+        "bread",
+      ]),
+    ])
+      expect(escapeRoute(idle, wall, [archer.position], allowed)).toMatchObject(
+        outside,
+      );
+    expect(
+      escapeRoute(v, wall, [archer.position, { x: 5.5, z: 6.5 }], allowed),
+    ).toMatchObject(outside);
+    const second = enemy("skeleton", 6, {
+      id: 17,
+      position: { ...archer.position, x: 6.5, z: 0.5 },
+    });
+    expect(
+      escapeRoute(
+        view([archer, second], 13, null, ["bread"]),
+        wall,
+        [archer.position, second.position],
+        allowed,
+      ),
+    ).toMatchObject(outside);
+    // Missing cover, a single low block and an excluded side route
+    // cannot justify stopping in the shooter's line of fire.
+    for (const head of [null, "air"]) {
+      expect(
+        flee({
+          ...wall,
+          cell: (p) => (p.z === 1 && p.y === 71 ? head : wall.cell(p)),
+        }),
+      ).toMatchObject(outside);
+    }
+    expect(
+      escapeRoute(v, wall, [archer.position], (p) => p.x === 0),
+    ).toMatchObject(outside);
+  });
+
   it("uses a screened landing near home during a pursuit rather than restarting a flight", () => {
     const v = view([enemy("skeleton", 11)], 12);
     const house = { x: 10.5, z: 0.5 };
@@ -507,7 +738,9 @@ describe("defense decisions during ordinary fieldwork", () => {
     const geared = travelContact(arm(view([zombie])), "Other");
     expect(geared(zombie.id, "zombie")).toBe(false);
     expect(geared(zombie.id + 1, "creeper")).toBe(true);
-    const shield = travelContact(view([zombie], 20, "shield"), "Other");
+    const protectedView = arm(view([zombie], 20, "shield"));
+    Object.assign(protectedView.self.equipment, { hand: null });
+    const shield = travelContact(protectedView, "Other");
     expect(shield(zombie.id, "zombie")).toBe(false);
     expect(shield(zombie.id + 1, "zombie")).toBe(true);
     expect(shield(zombie.id, "creeper")).toBe(true);
@@ -515,13 +748,25 @@ describe("defense decisions during ordinary fieldwork", () => {
       true,
     );
   });
+  it("does not count an idle shield as armor while walking to ore or cutting it", () => {
+    const mob = enemy("zombie", 5.3);
+    const v = view([mob], 20, "shield", ["iron_sword", "iron_pickaxe"]);
+    Object.assign(v.self.equipment, { hand: v.self.inventory[1] });
+    const watch = travelContact(v, "Other");
+    expect(watch(mob.id, "zombie")).toBe(true);
+    expect(watch(mob.id + 1, "zombie")).toBe(true);
+    expect(digContact(v)("zombie", 5.3, 0)).toBe(true);
+    expect(closingMelee(v, visibleThreats(v, "Other"))).toBe(true);
+    expect(digContact(v)("zombie", 5.3, 3)).toBe(false);
+    expect(closingMelee(v, [])).toBe(false);
+  });
   it("interrupts exposed digs only for reachable melee or blast threats", () => {
     const check = digContact(view([]));
     expect(check("zombie", 6, 2)).toBe(true);
     expect(check("husk", 6.1, 0)).toBe(false);
     expect(check("zombie", 5, -3)).toBe(false);
     expect(check("skeleton", 4, 0)).toBe(false);
-    for (const v of [arm(view([])), view([], 20, "shield")]) {
+    for (const v of [arm(view([])), arm(view([], 20, "shield"))]) {
       expect(digContact(v)("zombie", 5, 0)).toBe(false);
       expect(digContact(v)("creeper", 8, 0)).toBe(true);
     }
@@ -534,7 +779,7 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(closingMelee(arm(view([mob])), [mob], true)).toBe(true);
     expect(closingMelee(view([mob], 19, "shield"), [mob], true)).toBe(true);
     expect(closingMelee(arm(view([])), [], true)).toBe(false);
-    expect(check(view([mob], 20, "shield"))).toBe(false);
+    expect(check(view([mob], 20, "shield"))).toBe(true);
     expect(check(view([]))).toBe(false);
     expect(check(view([enemy("zombie", 9)]))).toBe(false);
     expect(check(view([enemy("skeleton", 4)]))).toBe(false);
@@ -1174,6 +1419,112 @@ describe("ranged contact at the edge of perception", () => {
     expect(retreat(v, corridor, [mob, other], mob, true)).toBeUndefined();
   });
 });
+describe("screening a pinned miner from a creeper", () => {
+  const mob = enemy("creeper", 7);
+  const v = view([mob]);
+  const wall: Worksite = {
+    ...floor,
+    cell: (p) => (Math.abs(p.x) === 1 ? "stone" : floor.cell(p)),
+  };
+  const stone = {
+    stock: (item: string) => Number(item === "cobblestone"),
+    equip: () => true,
+    place: () => true,
+  };
+  it("blocks head height before the pursuer can reach the miner", () => {
+    expect(blastCover(v, wall, [mob], stone)).toEqual({
+      kind: "place",
+      face: "west",
+      item: "cobblestone",
+      position: { x: 0, y: 71, z: 2 },
+    });
+    expect(blastCover(v, floor, [mob], stone)).toBeUndefined();
+    for (const mobs of [
+      [],
+      [enemy("creeper", 9)],
+      [enemy("creeper", 2)],
+      [enemy("zombie", 6)],
+      [mob, enemy("zombie", 3)],
+    ])
+      expect(blastCover(v, wall, mobs, stone)).toBeUndefined();
+  });
+  it("does not replace an occupied, unknown or restricted cell", () => {
+    for (const b of ["chest", "stone", "lava", null])
+      expect(
+        blastCover(
+          v,
+          {
+            ...wall,
+            cell: (p) => (p.y === 71 && p.x === 0 ? b : wall.cell(p)),
+          },
+          [mob],
+          stone,
+        ),
+      ).toBeUndefined();
+    for (const denied of [
+      { stock: () => 0 },
+      { place: () => false },
+      { equip: () => false },
+    ])
+      expect(
+        blastCover(v, wall, [mob], { ...stone, ...denied }),
+      ).toBeUndefined();
+  });
+});
+describe("cover before eating in a dead end", () => {
+  const supplies = {
+    stock: (item: string) => (item === "cobblestone" ? 2 : 0),
+    equip: () => true,
+    place: () => true,
+  };
+  const shooter = enemy("skeleton", 7);
+  const v = view([shooter], 8, null, ["bread"]);
+  it("rechecks the base before placing the upper block", () => {
+    const at = (bottom: string) => ({
+      ...floor,
+      cell: (p: { x: number; y: number; z: number }) =>
+        p.z === 2 && p.y === 70 ? bottom : floor.cell(p),
+    });
+    expect(mealCover(v, floor, [shooter], supplies)).toEqual({
+      kind: "place",
+      item: "cobblestone",
+      position: { x: 0, y: 70, z: 2 },
+      face: "up",
+    });
+    const one = { ...supplies, stock: () => 1 };
+    expect(mealCover(v, floor, [shooter], one)).toBeUndefined();
+    expect(mealCover(v, at("cobblestone"), [shooter], one)?.position.y).toBe(
+      71,
+    );
+    expect(mealCover(v, at("chest"), [shooter], supplies)).toBeUndefined();
+  });
+  it("does not begin a wall if permission or footing is missing", () => {
+    for (const denied of [
+      { place: ({ y }: { y: number }) => y === 70 },
+      { place: ({ y }: { y: number }) => y === 71 },
+      { equip: () => false },
+    ])
+      expect(
+        mealCover(v, floor, [shooter], { ...supplies, ...denied }),
+      ).toBeUndefined();
+    for (const cell of [null, "lava", "air"])
+      expect(
+        mealCover(v, { ...floor, cell: () => cell }, [shooter], supplies),
+      ).toBeUndefined();
+  });
+  it("does not build against stale, close or competing contacts", () => {
+    for (const mobs of [
+      [],
+      [enemy("zombie", 5)],
+      [enemy("skeleton", 2)],
+      [shooter, enemy("zombie", 2)],
+      [shooter, enemy("pillager", 9)],
+      [enemy("skeleton", 7, { equipment: { mainHand: null } })],
+    ])
+      expect(mealCover(v, floor, mobs, supplies)).toBeUndefined();
+  });
+});
+
 describe("blocked retreat under crossbow fire", () => {
   it.each([
     "turn",
@@ -1387,9 +1738,11 @@ it("escapes across a row of beds during a pillager volley without using a blocke
     self: { ...v.self, position: { ...v.self.position, y: 70.5625 } },
   };
   let blocked = false;
+  let loaded = true;
   const map: Worksite = {
     ...floor,
     cell: ({ x, y, z }) => {
+      if (!loaded && x === -1 && y === 72) return null;
       if (y === 69) return "stone_bricks";
       if (x > 0 || x < -5 || Math.abs(z) > 1) return "birch_planks";
       if (y === 70 && x >= -1) return "white_bed";
@@ -1414,6 +1767,9 @@ it("escapes across a row of beds during a pillager volley without using a blocke
   if (op?.kind !== "move_to") throw Error("no escape");
   expect(op.position.x).toBeLessThan(-1);
   expect(next(true)).toBeUndefined();
+  loaded = false;
+  expect(next()).toBeUndefined();
+  loaded = true;
   blocked = true;
   expect(next()).toBeUndefined();
 });
@@ -1445,6 +1801,50 @@ it("uses a dry landing through an existing spill and rechecks the entire exit", 
   blocked = false;
   pool = false;
   expect(next()).toBeUndefined();
+});
+
+it("climbs a dry lip out of a lava pocket and rechecks headroom and permissions", () => {
+  const cells = new Map<string, string | null>();
+  let blocked = "";
+  const map: Worksite = {
+    ...floor,
+    cell: ({ x, y, z }) => {
+      const id = [x, y, z].join(",");
+      if (cells.has(id)) return cells.get(id) ?? null;
+      if (z !== 0 || x < 0 || x > 5) return "stone";
+      if (x === 0 && y === 70) return "lava";
+      return y === 71 || y === 72 ? "air" : "stone";
+    },
+  };
+  const v = view([]);
+  const exit = () =>
+    lavaExit(v, map, (p) => [p.x, p.y, p.z].join(",") !== blocked, []);
+  const plan = exit();
+  expect(plan?.op.position).toEqual({ x: 5.5, y: 71, z: 0.5 });
+  expect(plan?.guard()).toBe(true);
+  for (const p of ["0,72,0", "1,71,0", "1,72,0"]) {
+    blocked = p;
+    expect(exit()).toBeUndefined();
+    expect(plan?.guard()).toBe(false);
+  }
+  blocked = "";
+  for (const [k, b] of [
+    ["0,72,0", "stone"],
+    ["1,72,0", null],
+    ["1,70,0", "magma_block"],
+    ["1,71,0", "lava"],
+    ["1,70,0", null],
+  ] as const) {
+    cells.set(k, b);
+    expect(exit()).toBeUndefined();
+    expect(plan?.guard()).toBe(false);
+    cells.clear();
+  }
+  cells.set("3,71,0", "lava");
+  expect(plan?.guard()).toBe(false);
+  expect(exit()?.op.position.x).toBe(2.5);
+  cells.set("0,70,0", "air");
+  expect(exit()).toBeUndefined();
 });
 
 it("continues beyond the spreading edge after contact without crossing it on dry ground", () => {
@@ -1550,8 +1950,30 @@ describe("countering pursuit", () => {
     visible = false;
     expect(decide()).toBeUndefined();
     visible = true;
-    expect(decide()).toEqual({ kind: "attack", entityId: 2 });
-    expect(decide()).toBeUndefined();
+    const first = defense.counterPursuit(v, [mob], now);
+    expect(first?.operation).toEqual({ kind: "attack", entityId: 2 });
+    const recheck = (mobs = [mob], elapsed = 500) =>
+      defense.counterPursuit(v, mobs, now + elapsed);
+    expect(recheck()).toBeUndefined();
+    first?.confirmedHit?.();
+    expect(recheck()).toEqual({ wait: 150 });
+    expect(recheck([{ ...mob, id: 4 }])).toBeUndefined();
+    expect(recheck([{ ...mob, distance: 3.5 }])).toBeUndefined();
+    expect(recheck([mob, enemy("husk", 4)])).toBeUndefined();
+    visible = false;
+    expect(recheck()).toBeUndefined();
+    visible = true;
+    Object.assign(v.self, { health: 15 });
+    expect(recheck()).toBeUndefined();
+    Object.assign(v.self, { health: 20 });
+    Object.assign(v.self.equipment, { legs: null });
+    expect(recheck()).toBeUndefined();
+    Object.assign(v.self.equipment, armor);
+    expect(recheck([mob], 720)?.operation).toEqual({
+      kind: "attack",
+      entityId: 2,
+    });
+    expect(recheck([mob], 810)).toBeUndefined();
   });
 });
 

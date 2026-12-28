@@ -1,8 +1,10 @@
+import { animalInfo } from "../decision/animal-conservation.js";
 import { chestDisplay, chestMate } from "./chest-display.js";
 import { watchFootfalls } from "./footfalls.js";
 import {
+  unoccludedToEntity,
   raycastHitPosition,
-  visibleTimberCenter,
+  visibleWorkBlockCenter,
   visibleTop,
   visibleIronFace,
   visibleOreFace,
@@ -371,7 +373,7 @@ export class Survey {
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
     if (floor?.boundingBox !== "block") return false;
     if (!surface)
-      return bot.canSeeBlock(floor) || visibleTimberCenter(bot, floor);
+      return bot.canSeeBlock(floor) || visibleWorkBlockCenter(bot, floor);
     if (visibleTop(bot, floor.position)) return true;
     // A torch can occlude the centre of its support. Accept only a
     // separate unobstructed ray whose first hit is still the same floor.
@@ -625,6 +627,78 @@ export class Survey {
       matchesBlock: (block) =>
         b.canSeeBlock(block) || !!visibleOreFace(b, block),
     }).map(point);
+  }
+  herd() {
+    const bot = this.current();
+    let danger = false;
+    const animals = Object.values(bot.entities).flatMap((e) => {
+      if (!e.isValid || e.health === 0 || !e.name || !e.uuid) return [];
+      const range = e.position.distanceTo(bot.entity.position);
+      if (
+        range <= 12 &&
+        isHostileEntity(e.name, e.type, bot.registry) &&
+        unoccludedToEntity(bot, e)
+      )
+        danger = true;
+      if (!["cow", "sheep", "chicken", "pig"].includes(e.name)) return [];
+      const info = animalInfo(bot, e);
+      if (!info) return [];
+      return [
+        {
+          ...info,
+          id: e.id,
+          uuid: e.uuid,
+          name: e.name,
+          position: point(e.position),
+          height: e.height,
+          close: range <= 3.1 && unoccludedToEntity(bot, e),
+        },
+      ];
+    });
+    return { animals, danger };
+  }
+  riverCell(p: Point) {
+    const b = this.current(),
+      v = new Vec3(p.x, p.y - 1, p.z);
+    const floor = b.blockAt(v, false);
+    if (!floor) return;
+    const space = [1, 2].every((d) =>
+      isAir(b.blockAt(v.offset(0, d, 0), false)?.name ?? ""),
+    );
+    if (floor.name === "water")
+      return space && Number(floor.getProperties().level) === 0
+        ? "water"
+        : "rough";
+    if (
+      space &&
+      floor.boundingBox === "block" &&
+      !danger.test(floor.name) &&
+      !facility.test(floor.name) &&
+      floor.shapes.some((a) => a[4] === 1)
+    )
+      return "bank";
+    return "blocked";
+  }
+  boats() {
+    const bot = this.current();
+    return {
+      riding: (bot.entity.vehicle as Bot["entity"] | null)?.id,
+      nearby: Object.values(bot.entities).flatMap((e) =>
+        e.isValid &&
+        e.name?.endsWith("_boat") &&
+        e.position.distanceTo(bot.entity.position) < 7
+          ? [
+              {
+                id: e.id,
+                uuid: e.uuid,
+                name: e.name,
+                position: point(e.position),
+                occupied: e.passengers.length > 0,
+              },
+            ]
+          : [],
+      ),
+    };
   }
   craftingTables() {
     return findBlocksByName(this.current(), {

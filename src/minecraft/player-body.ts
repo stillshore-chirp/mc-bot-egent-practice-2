@@ -44,7 +44,7 @@ import {
   observedBurial,
   visibleIronFace,
   visibleOreFace,
-  visibleTimberCenter,
+  visibleWorkBlockCenter,
   oreAim,
   raycastHitPosition,
   observePlayerBody,
@@ -141,7 +141,10 @@ const itemCollectionPickupDistance = 1.25;
 const itemCollectionPickupGraceMs = 2_500;
 const maximumItemCollectionTimeoutMs = 45_000;
 // Mineflayer's consume acknowledgement can arrive just before its inventory and food packets.
-const consumeEffectObservationGraceMs = 1_000;
+// The held slot can be refreshed immediately after switching from a
+// building block. Mineflayer may resolve consume before the 32-tick meal
+// finishes. Keep observing through the use window before releasing use.
+const consumeEffectObservationGraceMs = 2_000;
 const consumeEffectObservationPollTicks = 1;
 const deathEvidenceCorrelationMs = 1_000;
 const homePoiSearchRadius = 128;
@@ -403,7 +406,17 @@ export interface PlayerOperationResult {
   readonly detail?: string;
 }
 
+export interface PassivePickup {
+  readonly type: "passive_pickup";
+  readonly at: string;
+  readonly dimension: string;
+  readonly item: string;
+  readonly before: number;
+  readonly after: number;
+}
+
 export type PlayerBodyEvent =
+  | PassivePickup
   | {
       readonly type: "state_changed";
       readonly visibleHostile?: boolean;
@@ -503,6 +516,8 @@ export type PlayerBodyEvent =
 
 // Local fieldwork permissions and revalidation never enter the model schema.
 export interface FieldActionChecks {
+  readonly confirmFeed?: (held: string) => boolean;
+  readonly boatCourse?: BodyBlockCoordinates;
   readonly terrain?: Access;
   readonly homeSurface?: number;
   /** Local equip constraint, including after closing a container. */
@@ -514,7 +529,7 @@ export interface FieldActionChecks {
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
-  readonly stopOnStall?: boolean;
+  readonly stopOnStall?: boolean | "resumeFace";
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly travelContact?: (id: number, name: string) => boolean;
   readonly watchDig?: {
@@ -533,7 +548,17 @@ export interface FieldActionChecks {
   readonly confirmTilling?: () => boolean;
 }
 
+// Keep transient loss details out of the general event stream and memory.
+export interface DeathContext {
+  hostileDistance?: number;
+  position: BodyBlockCoordinates;
+  dimension: string;
+  carried: string[];
+  initial: { at: number; dimension: string; names: string[] } | undefined;
+}
+
 export interface PlayerBody {
+  deathContext?(at: string): DeathContext | undefined;
   isUsingItem?(): boolean;
   poisoned?(): boolean;
   trackContact?(entityId: number, within?: number): () => boolean;
@@ -582,6 +607,7 @@ interface ActiveOperation {
   lastProgressAt: number;
   lastProgressSignature: string;
   lastTravelPosition: PlayerBodyObservation["self"]["position"] | undefined;
+  routeEditStarted?: true;
   stallReported: boolean;
   stallTimer: ReturnType<typeof setInterval> | undefined;
   actionSettled: boolean;
@@ -1183,6 +1209,103 @@ function waitForAction<T>(action: Promise<T>, signal: AbortSignal): Promise<T> {
         ),
     );
   });
+}
+
+// Mineflayer suspends pedestrian physics while mounted. The controlling
+// passenger supplies the boat's water motion; player input alone does not
+// integrate a boat on a Java server. Stop at the first non-water footprint.
+async function paddle(
+  bot: Bot,
+  boat: Entity,
+  ticks: number,
+  signal: AbortSignal,
+  course?: BodyBlockCoordinates,
+) {
+  const client = bot._client as unknown as PacketClient;
+  const heading = course ? Math.atan2(-course.x, -course.z) : boat.yaw;
+  let yaw = boat.yaw;
+  const dx = -Math.sin(heading),
+    dz = -Math.cos(heading);
+  let speed = 0;
+  const wet = (p: Vec3) => {
+    for (const x of [-0.688, 0.688])
+      for (const z of [-0.688, 0.688]) {
+        const water = p.offset(x, 0, z).floored();
+        if (
+          bot.blockAt(water)?.name !== "water" ||
+          bot.blockAt(water.offset(0, 1, 0))?.boundingBox !== "empty" ||
+          bot.blockAt(water.offset(0, 2, 0))?.boundingBox !== "empty"
+        )
+          return false;
+      }
+    return true;
+  };
+  const corrected = () => {
+    state.stop = true;
+  };
+  const state = { stop: false };
+  client.on("vehicle_move", corrected);
+  try {
+    for (let i = 0; i < ticks; i++) {
+      throwIfAborted(signal);
+      if (
+        state.stop ||
+        bot.entity.vehicle !== boat ||
+        boat.passengers[0] !== bot.entity ||
+        !boat.isValid
+      )
+        break;
+      const turn = Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw));
+      const turning = Math.abs(turn) > 0.001;
+      yaw += Math.max(-0.15, Math.min(0.15, turn));
+      speed = turning ? 0 : 0.9 * speed + 0.04;
+      let next = boat.position.offset(dx * speed, 0, dz * speed);
+      // Complete the fractional final stroke close enough to step ashore.
+      if (!wet(next)) {
+        if (!wet(boat.position)) break;
+        let low = 0,
+          high = speed;
+        for (let n = 0; n < 7; n++) {
+          const half = (low + high) / 2;
+          if (wet(boat.position.offset(dx * half, 0, dz * half))) low = half;
+          else high = half;
+        }
+        if (low < 0.005) break;
+        next = boat.position.offset(dx * low, 0, dz * low);
+      }
+      bot.moveVehicle(turning ? Math.sign(turn) : 0, turning ? 0 : 1);
+      client.write("steer_boat", {
+        leftPaddle: !turning || turn < 0,
+        rightPaddle: !turning || turn > 0,
+      });
+      // The server uses the rider's heading, not the hull, to choose
+      // a dismount point. Keep the driver facing the new bank on return.
+      if (course && (turning || i === 0 || i % 10 === 0)) {
+        await bot.look(yaw, 0, true);
+        client.write("look", {
+          yaw: ((Math.PI - yaw) * 180) / Math.PI,
+          pitch: 0,
+          onGround: false,
+          flags: { onGround: false, hasHorizontalCollision: false },
+        });
+      }
+      client.write("vehicle_move", {
+        x: next.x,
+        y: next.y,
+        z: next.z,
+        yaw: ((Math.PI - yaw) * 180) / Math.PI,
+        pitch: 0,
+        onGround: false,
+      });
+      boat.yaw = yaw;
+      boat.position.set(next.x, next.y, next.z);
+      await waitTicks(1, signal);
+    }
+  } finally {
+    client.removeListener("vehicle_move", corrected);
+    client.write("steer_boat", { leftPaddle: false, rightPaddle: false });
+    bot.moveVehicle(0, 0);
+  }
 }
 
 function waitTicks(ticks: number, signal: AbortSignal): Promise<void> {
@@ -2169,11 +2292,42 @@ function captureServerBlockUpdates(
   };
 }
 
+// Commands that can change inventory account for their own gains.
+function passiveDuring(op: PlayerOperation) {
+  return (
+    op.kind === "look" ||
+    op.kind === "look_sweep" ||
+    op.kind === "move_to" ||
+    op.kind === "move_relative"
+  );
+}
+
+function carriedCount(bot: Bot, name: string) {
+  return initializedInventory(bot)
+    ?.slots.slice(9, 45)
+    .reduce((n, item) => n + (item?.name === name ? item.count : 0), 0);
+}
+
+// Exclude crafting slots, retain armor and the off hand.
+function carriedNames(bot: { inventory?: Partial<Bot["inventory"]> }) {
+  return [
+    ...new Set(
+      (bot.inventory?.slots ?? [])
+        .slice(5, 46)
+        .flatMap((item) => (item ? [item.name] : [])),
+    ),
+  ];
+}
+
 export class MineflayerPlayerBody implements PlayerBody {
   private readonly water = new WaterRecovery();
   private doors = new IndoorDoors();
   private waterEnabled = false;
   private active: ActiveOperation | undefined;
+  private readonly pendingPickups = new Map<
+    string,
+    { before: number; at: number; life: number; dimension: string }
+  >();
   private lifeGeneration = 0;
   private botLifeDead = false;
   private admission: Promise<void> = Promise.resolve();
@@ -2220,6 +2374,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     | undefined;
   private deathAwaitingRespawn:
     | {
+        readonly context: DeathContext | undefined;
         readonly bot: Bot;
         readonly at: string;
       }
@@ -2238,6 +2393,11 @@ export class MineflayerPlayerBody implements PlayerBody {
   /** @internal MineflayerClient uses this to keep lifecycle events across reconnects. */
   public attach(bot: Bot): void {
     this.bindBot(bot);
+  }
+
+  public deathContext(at: string) {
+    const death = this.deathAwaitingRespawn;
+    return death?.at === at ? death.context : undefined;
   }
 
   public indoorDoor(
@@ -2553,6 +2713,7 @@ export class MineflayerPlayerBody implements PlayerBody {
     externalAbort?: () => void,
   ): ActiveOperation {
     const startedAt = new Date().toISOString();
+    if (!passiveDuring(operation)) this.pendingPickups.clear();
     const targetBlockStateIdBefore =
       operation.kind === "use" && operation.target.kind === "block"
         ? safeBlockStateId(bot, operation.target.position)
@@ -2609,7 +2770,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       before === null ? "" : stableSignature(before);
     active.lastTravelPosition = before?.self.position;
     const continuousFollow = operation.kind === "follow_owner";
-    if (!continuousFollow) this.startStallMonitor(active);
+    if (!continuousFollow) this.startStallMonitor(active, before);
     const blockTarget =
       operation.kind === "dig" || operation.kind === "place"
         ? blockPosition(operation.position)
@@ -3149,7 +3310,24 @@ export class MineflayerPlayerBody implements PlayerBody {
     }
   }
 
-  private startStallMonitor(active: ActiveOperation): void {
+  private startStallMonitor(
+    active: ActiveOperation,
+    before: PlayerBodyObservation | null,
+  ): void {
+    // A nearby step onto a mining face normally takes less than one poll.
+    // Only shorten the initial wait: a detour or terrain edit is real work.
+    const { operation, checks } = active;
+    const from = before?.self.position;
+    let shortClimb =
+      checks?.stopOnStall === "resumeFace" &&
+      operation.kind === "move_to" &&
+      from !== undefined &&
+      !before?.self.inWater &&
+      Math.floor(operation.position.y) === Math.floor(from.y) + 1 &&
+      Math.hypot(
+        operation.position.x - from.x,
+        operation.position.z - from.z,
+      ) <= 2;
     active.stallTimer = setInterval(() => {
       if (this.active !== active || active.controller.signal.aborted) return;
       const observation = this.safeObserve(active.bot);
@@ -3161,6 +3339,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         ? lastTravelPosition === undefined ||
           travelProgressed(lastTravelPosition, observation.self.position)
         : signature !== active.lastProgressSignature;
+      if (progressed || active.routeEditStarted || observation.self.inWater)
+        shortClimb = false;
       if (progressed) {
         if (isTravel) active.lastTravelPosition = observation.self.position;
         else active.lastProgressSignature = signature ?? "";
@@ -3168,7 +3348,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         active.stallReported = false;
       } else if (
         !active.stallReported &&
-        Date.now() - active.lastProgressAt >= stallAfterMs
+        Date.now() - active.lastProgressAt >=
+          (shortClimb ? stallCheckMs : stallAfterMs)
       ) {
         active.stallReported = true;
         this.emit({
@@ -3663,7 +3844,10 @@ export class MineflayerPlayerBody implements PlayerBody {
                     ? active.checks?.terrain?.()
                     : undefined,
                 walk,
-                (edit, current) => performRouteEdit(bot, edit, current, signal),
+                (edit, current) => {
+                  active.routeEditStarted = true;
+                  return performRouteEdit(bot, edit, current, signal);
+                },
               );
             } else await walk(goal);
           } catch (error) {
@@ -3916,6 +4100,20 @@ export class MineflayerPlayerBody implements PlayerBody {
         );
         const heldItem = heldItemOrNull(bot);
         if (heldItem !== null) active.effectItemName = heldItem.name;
+        if (active.checks?.confirmFeed) {
+          const info = animalInfo(bot, entity);
+          if (
+            info?.age !== "adult" ||
+            info.kept ||
+            !heldItem ||
+            !active.checks.confirmFeed(heldItem.name)
+          )
+            throw Error("Herd changed");
+          const hit = entity.position.offset(0, entity.height * 0.55, 0);
+          await waitForAction(bot.activateEntityAt(entity, hit), signal);
+          await waitTicks(5, signal);
+          return;
+        }
         await activateEntityCancellable(bot, entity, signal);
         return;
       }
@@ -4272,7 +4470,11 @@ export class MineflayerPlayerBody implements PlayerBody {
         await bot.equip(food, "hand");
         if (signal.aborted) throw abortError(signal);
         active.consumeStatusCleanup = this.captureConsumeStatus(bot, active);
-        await consumeHeld(bot, food.name);
+        // Mineflayer activates the item synchronously, then only waits for
+        // acknowledgement. cleanupAction releases use, but that packet does
+        // not settle consume(). Keep equip serialized above and detach only
+        // the passive wait so a retreat can start immediately on damage.
+        await waitForAction(consumeHeld(bot, food.name), signal);
         return;
       }
       case "toss": {
@@ -4330,15 +4532,63 @@ export class MineflayerPlayerBody implements PlayerBody {
           operation.entityId,
           interactRange,
         );
+        if (entity.name?.endsWith("_boat")) {
+          if (entity.passengers.length) throw Error("Boat occupied");
+          await waitForAction(
+            bot.activateEntityAt(entity, entity.position.offset(0, 0.25, 0)),
+            signal,
+          );
+          await waitTicks(5, signal);
+          if (bot.entity.vehicle === entity) return;
+        }
         bot.mount(entity);
         await waitTicks(4, signal);
         return;
       }
       case "dismount":
+        if ((bot.entity.vehicle as Entity | null)?.name?.endsWith("_boat")) {
+          const client = bot._client as unknown as PacketClient;
+          const boat = bot.entity.vehicle;
+          const leave = (packet: unknown) => {
+            const data = packet as { entityId: number; passengers: number[] };
+            if (
+              data.entityId !== boat.id ||
+              data.passengers.includes(bot.entity.id) ||
+              bot.entity.vehicle !== boat
+            )
+              return;
+            Reflect.deleteProperty(bot.entity, "vehicle");
+            Reflect.set(bot, "vehicle", null);
+            boat.passengers = boat.passengers.filter((e) => e !== bot.entity);
+            bot.emit("dismount", boat);
+          };
+          client.on("set_passengers", leave);
+          try {
+            client.write("player_input", { inputs: { shift: true } });
+            await waitTicks(5, signal);
+          } finally {
+            client.write("player_input", { inputs: {} });
+            client.removeListener("set_passengers", leave);
+          }
+          return;
+        }
         bot.dismount();
         await waitTicks(2, signal);
         return;
       case "move_vehicle":
+        if (
+          (bot.entity.vehicle as Entity | null)?.name?.endsWith("_boat") &&
+          operation.left === 0 &&
+          operation.forward === 1
+        ) {
+          return paddle(
+            bot,
+            bot.entity.vehicle,
+            operation.ticks,
+            signal,
+            active.checks?.boatCourse,
+          );
+        }
         for (let tick = 0; tick < operation.ticks; tick += 1) {
           if (signal.aborted) throw abortError(signal);
           bot.moveVehicle(operation.left, operation.forward);
@@ -4969,6 +5219,7 @@ export class MineflayerPlayerBody implements PlayerBody {
       clearTimeout(this.pendingBotDeath.timer);
     this.pendingBotDeath = undefined;
     this.deathAwaitingRespawn = undefined;
+    this.pendingPickups.clear();
     this.boundBot = bot;
     this.doors = new IndoorDoors();
     this.boundBotEnded = false;
@@ -4999,8 +5250,26 @@ export class MineflayerPlayerBody implements PlayerBody {
     listen("breath", state("vitals"));
     listen("experience", state("vitals"));
     listen("heldItemChanged", state("inventory"));
-    listen("playerCollect", state("inventory"));
+    listen("playerCollect", (collector: Entity, entity: Entity) => {
+      this.scheduleStateEvent("inventory");
+      if (collector.id !== bot.entity.id || !this.canObservePickup(bot)) return;
+      try {
+        const item = entity.getDroppedItem();
+        if (!item) return;
+        const before = carriedCount(bot, item.name);
+        if (before === undefined) return;
+        this.pendingPickups.set(item.name, {
+          before,
+          at: Date.now(),
+          life: this.lifeGeneration,
+          dimension: bot.game.dimension,
+        });
+      } catch {
+        // Invalid metadata cannot establish an inventory change.
+      }
+    });
     listen("windowOpen", (window: Window) => {
+      this.pendingPickups.clear();
       this.scheduleStateEvent("window");
       this.windowUpdateHandlers.get(window)?.();
       const onWindowUpdate = (): void => this.scheduleStateEvent("window");
@@ -5090,8 +5359,14 @@ export class MineflayerPlayerBody implements PlayerBody {
         this.pendingDeathNotice = { bot, observedAtMs: now, cause };
       },
     );
+    let initial: DeathContext["initial"];
     listen("death", () => {
-      if (this.boundBot !== bot) return;
+      if (
+        this.boundBot !== bot ||
+        this.boundBotEnded ||
+        this.deathAwaitingRespawn?.bot === bot
+      )
+        return;
       this.markBotLifeDead(bot);
       const now = Date.now();
       const notice = this.pendingDeathNotice;
@@ -5128,7 +5403,25 @@ export class MineflayerPlayerBody implements PlayerBody {
         }, deathEvidenceCorrelationMs),
       };
       this.pendingBotDeath = pendingBotDeath;
-      this.deathAwaitingRespawn = { bot, at };
+      // During a connection the survey is unavailable until the terrain
+      // loads. Capture the dying player's position before respawn replaces it.
+      const dying: Partial<Bot> = bot;
+      const enemy = this.safeObserve(
+        bot,
+        true,
+      )?.perception.nearbyHostiles?.entities.find((e) => e.health !== 0);
+      const context =
+        dying.entity && dying.game
+          ? {
+              position: blockCoordinates(dying.entity.position),
+              dimension: dying.game.dimension,
+              carried: carriedNames(bot),
+              ...(enemy ? { hostileDistance: enemy.distance } : {}),
+              initial,
+            }
+          : undefined;
+      this.deathAwaitingRespawn = { bot, at, context };
+      initial = undefined;
       this.lastBotDamage = undefined;
       this.pendingDeathNotice = undefined;
       this.emit({
@@ -5166,6 +5459,16 @@ export class MineflayerPlayerBody implements PlayerBody {
       });
     });
     listen("spawn", () => {
+      // Paper may clear the inventory before sending the lethal health
+      // update. On login there may not yet be a regular living sample.
+      const fresh: Partial<Bot> = bot;
+      initial = fresh.game
+        ? {
+            at: Date.now(),
+            dimension: fresh.game.dimension,
+            names: carriedNames(bot),
+          }
+        : undefined;
       this.water.release(bot);
       const confirmedDeath = this.deathAwaitingRespawn;
       this.lastBotDamage = undefined;
@@ -5208,12 +5511,56 @@ export class MineflayerPlayerBody implements PlayerBody {
     );
   }
 
+  private canObservePickup(bot: Bot) {
+    return (
+      bot === this.boundBot &&
+      !this.boundBotEnded &&
+      !this.botLifeDead &&
+      bot.health > 0 &&
+      !bot.currentWindow &&
+      (!this.active || passiveDuring(this.active.operation))
+    );
+  }
+
+  private confirmPassivePickup(bot: Bot) {
+    if (!this.pendingPickups.size) return;
+    if (!this.canObservePickup(bot)) {
+      this.pendingPickups.clear();
+      return;
+    }
+    for (const [item, pending] of this.pendingPickups) {
+      const age = Date.now() - pending.at;
+      if (
+        this.lifeGeneration !== pending.life ||
+        bot.game.dimension !== pending.dimension ||
+        age < 0 ||
+        age > itemCollectionInventoryObservationGraceMs
+      ) {
+        this.pendingPickups.delete(item);
+        continue;
+      }
+      const after = carriedCount(bot, item);
+      if (after === pending.before) continue;
+      this.pendingPickups.delete(item);
+      if (after === undefined || after < pending.before) continue;
+      this.emit({
+        type: "passive_pickup",
+        at: new Date().toISOString(),
+        dimension: pending.dimension,
+        item,
+        before: pending.before,
+        after,
+      });
+    }
+  }
+
   private bindInventoryEventsWhenReady(bot: Bot): void {
     if (this.boundBot !== bot || this.inventoryBoundBot === bot) return;
     const inventory = initializedInventory(bot);
     if (inventory !== undefined) {
       this.inventoryBoundBot = bot;
       const onInventoryUpdate = (): void => {
+        this.confirmPassivePickup(bot);
         this.scheduleStateEvent("inventory");
       };
       inventory.on("updateSlot", onInventoryUpdate);
@@ -5357,7 +5704,7 @@ function requireReachableBlock(
     !bot.canSeeBlock(block) &&
     !(
       checkVisibility === "dig" &&
-      (visibleOreFace(bot, block) || visibleTimberCenter(bot, block))
+      (visibleOreFace(bot, block) || visibleWorkBlockCenter(bot, block))
     )
   )
     throw new Error("Target block is occluded");

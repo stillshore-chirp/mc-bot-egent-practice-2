@@ -917,42 +917,45 @@ describe("player body", () => {
     }
   });
 
-  it("waits for delayed server food and inventory updates after consume", async () => {
-    vi.useFakeTimers();
-    try {
-      const fake = makeFakeBot();
-      const bread = prepareConsumeFixture(fake);
-      const inventory = fake.bot.inventory as unknown as {
-        slots: (Record<string, unknown> | null)[];
-      };
-      Object.assign(fake.bot, {
-        consume: vi.fn(async () => {
-          setTimeout(() => {
-            fake.bot.food = 20;
-            inventory.slots[36] = null;
-            fake.inventory.emit("updateSlot", 36, bread, null);
-          }, 200);
-        }),
-      });
-      const body = new MineflayerPlayerBody(() => fake.bot);
+  it.each([200, 1600])(
+    "waits for delayed server food and inventory updates %i ms after consume resolves",
+    async (delay) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        const bread = prepareConsumeFixture(fake);
+        const inventory = fake.bot.inventory as unknown as {
+          slots: (Record<string, unknown> | null)[];
+        };
+        Object.assign(fake.bot, {
+          consume: vi.fn(async () => {
+            setTimeout(() => {
+              fake.bot.food = 20;
+              inventory.slots[36] = null;
+              fake.inventory.emit("updateSlot", 36, bread, null);
+            }, delay);
+          }),
+        });
+        const body = new MineflayerPlayerBody(() => fake.bot);
 
-      const resultPromise = body.execute({ kind: "consume", item: "bread" });
-      await vi.advanceTimersByTimeAsync(300);
-      const result = await resultPromise;
+        const resultPromise = body.execute({ kind: "consume", item: "bread" });
+        await vi.advanceTimersByTimeAsync(delay + 100);
+        const result = await resultPromise;
 
-      expect(result.status).toBe("successful");
-      expect(result.before?.self.food).toBe(19);
-      expect(result.after?.self.food).toBe(20);
-      expect(result.before?.self.inventory).toContainEqual(
-        expect.objectContaining({ name: "bread", count: 1 }),
-      );
-      expect(result.after?.self.inventory).not.toContainEqual(
-        expect.objectContaining({ name: "bread" }),
-      );
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        expect(result.status).toBe("successful");
+        expect(result.before?.self.food).toBe(19);
+        expect(result.after?.self.food).toBe(20);
+        expect(result.before?.self.inventory).toContainEqual(
+          expect.objectContaining({ name: "bread", count: 1 }),
+        );
+        expect(result.after?.self.inventory).not.toContainEqual(
+          expect.objectContaining({ name: "bread" }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("prefers ordinary food over rotten flesh when consume item is omitted", async () => {
     vi.useFakeTimers();
@@ -1105,7 +1108,7 @@ describe("player body", () => {
         kind: "consume",
         item: "golden_apple",
       });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");
@@ -1131,7 +1134,7 @@ describe("player body", () => {
         kind: "consume",
         item: "golden_apple",
       });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");
@@ -1165,7 +1168,7 @@ describe("player body", () => {
         kind: "consume",
         item: "golden_apple",
       });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");
@@ -1183,7 +1186,7 @@ describe("player body", () => {
       const body = new MineflayerPlayerBody(() => fake.bot);
 
       const resultPromise = body.execute({ kind: "consume", item: "bread" });
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(2_100);
       const result = await resultPromise;
 
       expect(result.status).toBe("unverified");
@@ -1204,6 +1207,68 @@ describe("player body", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(["equip", "consume"])(
+    "only detaches the pending meal acknowledgement on abort during %s",
+    async (phase) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        const bread = prepareConsumeFixture(fake);
+        const body = new MineflayerPlayerBody(() => fake.bot);
+        const controller = new AbortController();
+        let finish!: () => void;
+        let cancel!: (error: Error) => void;
+        const pending = new Promise<void>((resolve, reject) => {
+          finish = resolve;
+          cancel = reject;
+        });
+        const consume = vi.fn(() => pending);
+        if (phase === "equip")
+          Object.assign(fake.bot, { equip: () => pending });
+        Object.assign(fake.bot, { consume });
+        const meal = body.execute(
+          { kind: "consume", item: "bread" },
+          controller.signal,
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(2100);
+        const result = await meal;
+        expect(result.status).toBe("interrupted");
+        expect(result.after?.self.food).toBe(19);
+        expect(fake.bot.deactivateItem).toHaveBeenCalled();
+        expect(result.recoveryRequired).toBe(phase === "equip");
+        if (phase === "equip") {
+          expect(consume).not.toHaveBeenCalled();
+          await expect(body.execute({ kind: "consume" })).rejects.toThrow(
+            /still settling/,
+          );
+          finish();
+        } else {
+          expect(consume).toHaveBeenCalledTimes(1);
+          expect(
+            Date.parse(result.completedAt) - Date.parse(result.startedAt),
+          ).toBeLessThan(200);
+          consume.mockImplementationOnce(async () => {
+            fake.bot.food = 20;
+            const inventory = fake.bot.inventory as unknown as {
+              slots: unknown[];
+            };
+            inventory.slots[36] = null;
+            fake.inventory.emit("updateSlot", 36, bread, null);
+          });
+          const next = body.execute({ kind: "consume" });
+          cancel(new Error("previous meal cancelled"));
+          await vi.advanceTimersByTimeAsync(100);
+          expect((await next).status).toBe("successful");
+        }
+        await vi.advanceTimersByTimeAsync(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("lets stop interrupt consume confirmation", async () => {
     vi.useFakeTimers();
@@ -1273,6 +1338,10 @@ describe("player body", () => {
     const body = new MineflayerPlayerBody(() => fake.bot);
     const stop = vi.spyOn(fake.bot.pathfinder, "setGoal");
     const brake = vi.spyOn(fake.bot, "clearControlStates");
+    const pickups: PlayerBodyEvent[] = [];
+    body.onEvent((event) => {
+      if (event.type === "passive_pickup") pickups.push(event);
+    });
     const stopped: boolean[] = [];
     vi.spyOn(fake.bot.pathfinder, "goto").mockImplementation(async () => {
       stop.mockClear();
@@ -1289,6 +1358,7 @@ describe("player body", () => {
     });
     const result = await body.execute({ kind: "collect_item", entityId: 2 });
     expect(stopped).toEqual([false, true]);
+    expect(pickups).toHaveLength(0);
     expect(result.status).toBe("successful");
     expect(result.itemCollectionOutcome).toBe("collected");
   });
@@ -2317,6 +2387,69 @@ describe("player body", () => {
     expect(result.lookSweep?.worldAbsenceEstablished).toBe(false);
   });
 
+  it.each([
+    "matched",
+    "missing",
+    "other",
+    "collector",
+    "death",
+    "reconnect",
+    "window",
+    "expired",
+  ] as const)(
+    "correlates server pickup with a passive inventory increase (%s)",
+    (variant) => {
+      const fake = makeFakeBot();
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const events: PlayerBodyEvent[] = [];
+      body.onEvent((event) => events.push(event));
+      body.attach(fake.bot);
+      const stream = fake.bot as unknown as EventEmitter;
+      addItemToInventory(fake, "raw_iron", 17);
+      const item = addItemEntity(fake.bot, 44, undefined, {
+        name: "raw_iron",
+        count: 2,
+      });
+      if (variant === "collector")
+        stream.emit("playerCollect", { id: 122 }, item);
+      else if (variant !== "missing") emitItemPickup(fake, item, false);
+      if (variant === "matched")
+        emitItemPickup(
+          fake,
+          addItemEntity(fake.bot, 45, undefined, {
+            name: "cobblestone",
+            count: 1,
+          }),
+          false,
+        );
+      if (variant === "death") {
+        stream.emit("death");
+        stream.emit("spawn");
+      }
+      if (variant === "reconnect") {
+        stream.emit("end");
+        stream.emit("spawn");
+      }
+      if (variant === "window") stream.emit("windowOpen", fake.inventory);
+      const now = Date.now();
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(variant === "expired" ? now + 2000 : now);
+      try {
+        addItemToInventory(fake, variant === "other" ? "bread" : "raw_iron", 2);
+        addItemToInventory(fake, "bread", 1);
+      } finally {
+        clock.mockRestore();
+      }
+      const pickups = events.filter((event) => event.type === "passive_pickup");
+      if (variant === "matched")
+        expect(pickups).toMatchObject([
+          { item: "raw_iron", before: 17, after: 19 },
+        ]);
+      else expect(pickups).toHaveLength(0);
+    },
+  );
+
   it("waits for Mineflayer plugin injection and retains lifecycle events across reconnects", async () => {
     let currentBot: Bot | undefined;
     const body = new MineflayerPlayerBody(() => {
@@ -2620,6 +2753,34 @@ describe("player body", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("captures the nearest living threat before respawn replaces the scene", () => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const dead = addFakeZombieEntity(fake, 2);
+    dead.health = 0;
+    const threat = addFakeZombieEntity(fake, 3);
+    // The fake world occludes eastward rays.
+    addFakeZombieEntity(fake, 4).position = fake.bot.entity.position.offset(
+      3,
+      0,
+      0,
+    );
+    threat.position = fake.bot.entity.position.offset(-5, 0, 0);
+    const body = new MineflayerPlayerBody(() => fake.bot);
+    const events: PlayerBodyEvent[] = [];
+    body.onEvent((event) => events.push(event));
+    const botEvents = fake.bot as unknown as EventEmitter;
+    fake.bot.health = 0;
+    botEvents.emit("death");
+    const death = events.find((event) => event.type === "bot_death");
+    if (!death) throw new Error("expected a death event");
+    threat.position = fake.bot.entity.position.offset(30, 0, 0);
+    expect(body.deathContext(death.at)?.hostileDistance).toBe(5);
+    botEvents.emit("spawn");
+    expect(body.deathContext(death.at)).toBeUndefined();
+    botEvents.emit("end", "test complete");
   });
 
   it("retains damage attribution through a positive health packet before death", () => {
@@ -3482,6 +3643,40 @@ describe("player body", () => {
         true,
         face === "top" ? new Vec3(0, 1, 0) : new Vec3(0, 0, 1),
       );
+    },
+  );
+
+  it.each([1, -1])(
+    "keeps the first hit on the uphill rock face (dx=%i)",
+    (dx) => {
+      const fake = makeFakeBot();
+      fake.bot.entity.position = new Vec3(0.5, 64, 0.5);
+      const eye = fake.bot.entity.position.offset(0, 1.62, 0);
+      const wall = new Vec3(2 * dx, 66, 0);
+      const step = wall.offset(0, 1, 0);
+      const rock = makeBlock("stone", 1, wall);
+      fake.blocks.set([wall.x, wall.y, wall.z].join(","), rock);
+      const ray = wall.offset(0.5, 0.5, 0.5).minus(eye);
+      const near = ray.norm() * 0.75;
+      let blocked = true;
+      Object.assign(fake.bot, {
+        canSeeBlock: () => !blocked && eye.distanceTo(wall) >= near,
+      });
+      const survey = new Survey(() => fake.bot, "test");
+      fake.setCrosshairRaycastResult(
+        makeBlock("stone", 1, wall.offset(-dx, 0, 0)),
+      );
+      expect(survey.visibleFloor(step)).toBe(false);
+      blocked = false;
+      fake.setCrosshairRaycastResult(rock);
+      const trace = vi.spyOn(fake.bot.world, "raycast");
+      expect(survey.visibleFloor(step)).toBe(true);
+      if (dx > 0) {
+        expect(trace.mock.calls[0]?.[2]).toBeGreaterThanOrEqual(ray.norm());
+        expect(
+          trace.mock.calls[0]?.[1].minus(ray.normalize()).norm(),
+        ).toBeLessThan(0.001);
+      } else expect(trace).not.toHaveBeenCalled();
     },
   );
 
@@ -6221,6 +6416,57 @@ it("does not treat a door at eye level as a suffocating full block", async () =>
   }
 });
 
+it.each([
+  ["adjacent", 1, 65, "resumeFace", false, true],
+  ["water", 1, 65, "resumeFace", false, false],
+  ["abort", 1, 65, "resumeFace", false, false],
+  ["far", 8, 65, "resumeFace", false, false],
+  ["level", 1, 64, "resumeFace", false, false],
+  ["supply", 1, 65, true, false, false],
+  ["progress", 1, 65, "resumeFace", true, false],
+] as const)(
+  "reassesses a stalled mining step on the first check only for a nearby rise (%s)",
+  async (scenario, x, y, stopOnStall, progress, early) => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeBot();
+      if (scenario === "water")
+        Object.assign(fake.bot.entity, { isInWater: true });
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const events: PlayerBodyEvent[] = [];
+      body.onEvent((event) => events.push(event));
+      let finish!: () => void;
+      vi.spyOn(fake.bot.pathfinder, "goto").mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const controller = new AbortController();
+      const result = body.execute(
+        { kind: "move_to", position: { x, y, z: 1 }, range: 0.45 },
+        controller.signal,
+        false,
+        { stopOnStall },
+      );
+      await vi.advanceTimersByTimeAsync(4000);
+      if (scenario === "abort") controller.abort();
+      if (progress) fake.bot.entity.position.x += 0.8;
+      expect(events.some((e) => e.type === "operation_stalled")).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      const stopped = events.some((e) => e.type === "operation_stalled");
+      if (!stopped) controller.abort();
+      finish();
+      await vi.advanceTimersByTimeAsync(3000);
+      const completed = await result;
+      expect(stopped).toBe(early);
+      expect(completed.status).toBe(early ? "unverified" : "interrupted");
+      expect(pathUpdateListenerCount(fake.bot)).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 it("stops stalled supply travel after 20 seconds without movement, resetting on progress", async () => {
   vi.useFakeTimers();
   try {

@@ -1,3 +1,6 @@
+import Database from "better-sqlite3";
+import { Archive } from "../../src/control/archive.js";
+import { recordWork, workRetry } from "../../src/control/provision-policy.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { fieldExit } from "../../src/control/garden.js";
 import { roomSchema as fieldRoom } from "../../src/control/model.js";
@@ -17,6 +20,7 @@ import {
   initial,
   assess,
   record,
+  recordPassiveIron,
   detect,
   rememberBank,
   beyondBank,
@@ -219,6 +223,56 @@ it("checks visibility and retry without a lighting or hidden support veto", () =
   ]);
 });
 
+it("records a later passive increase without assigning ore to a failed collection", () => {
+  const e = initial("overworld", 1);
+  const view = { ...b, raw: 17 };
+  record(
+    e,
+    "failed",
+    "pickup/1/2/3",
+    "collect_item",
+    view,
+    view,
+    false,
+    1,
+    2,
+    true,
+  );
+  e.probes = 22;
+  e.alarm = "無収穫の調査が継続";
+  const retry = e.sites[0]?.retry;
+  const evidence = {
+    type: "passive_pickup" as const,
+    item: "raw_iron",
+    before: 17,
+    after: 19,
+    dimension: "overworld",
+    at: new Date(3).toISOString(),
+  };
+  for (const changes of [
+    { dimension: "nether" },
+    { after: 17 },
+    { item: "bread" },
+    { at: "invalid" },
+  ]) {
+    expect(recordPassiveIron(e, { ...evidence, ...changes })).toBe(false);
+    expect(e.progress).toBe(1);
+  }
+  expect(recordPassiveIron(e, evidence)).toBe(true);
+  expect(e).toMatchObject({
+    lastId: "failed",
+    result: "回収失敗",
+    progress: 3,
+    probes: 0,
+    alarm: "",
+    incidental: { before: 17, after: 19 },
+    sites: [{ gained: 0, retry }],
+  });
+  const restored = experience.parse(e);
+  expect(recordPassiveIron(restored, evidence)).toBe(false);
+  expect(restored).toEqual(e);
+});
+
 it("links to a single decision even at identical times and keeps operation ids private", () => {
   const store = CompanionStore.open(":memory:");
   const row = {
@@ -227,7 +281,7 @@ it("links to a single decision even at identical times and keeps operation ids p
     reason: "調査",
   } as Provisioner["decisions"][number];
   const stock = { diamond: 2, diamond_sword: 1 };
-  const before = observe({ stock, health: 20, food: 19 } as unknown as Context);
+  const before = observe({ stock, health: 20, food: 19 });
   expect(before.diamond).toBe(2);
   store.life.add(row, b);
   const next = store.life.add(row, before);
@@ -245,6 +299,74 @@ it("links to a single decision even at identical times and keeps operation ids p
   expect(JSON.stringify(rows)).not.toContain("private");
   store.close();
   expect(store.life.add(row, b)).toBeUndefined();
+});
+
+it("pages a busy history by time and row, even when one timestamp fills a page", () => {
+  const store = CompanionStore.open(":memory:");
+  try {
+    const add = (at: number, reason: string) =>
+      store.life.add(
+        { at, stage: "selection", reason } as Provisioner["decisions"][number],
+        b,
+      );
+    add(99, "earlier");
+    add(300100, "later");
+    for (let i = 0; i < 621; i++) add(200, String(i));
+    add(100, "first");
+    const a = store.life.read(100);
+    expect(a.truncated).toBe(true);
+    expect(a.entries[0]?.reason).toBe("first");
+    expect(a.next).toBeDefined();
+    const middle = store.life.read(100, a.next);
+    const last = store.life.read(100, middle.next);
+    expect([a, middle, last].map((x) => x.entries.length)).toEqual([
+      250, 250, 122,
+    ]);
+    expect(last.truncated).toBe(false);
+    expect(last.next).toBeUndefined();
+    expect(
+      [a, middle, last].flatMap((x) => x.entries.map((e) => e.reason)),
+    ).toEqual(["first", ...Array.from({ length: 621 }, (_, i) => String(i))]);
+    expect(() => store.life.read(300100, a.next)).toThrow();
+  } finally {
+    store.close();
+  }
+});
+
+it("distinguishes missed writes, restarts and expiry across a page boundary", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec(
+      "CREATE TABLE life_decisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, boot INTEGER NOT NULL, missed INTEGER NOT NULL, payload TEXT NOT NULL, report TEXT)",
+    );
+    const archive = new Archive(db);
+    const row = {
+      at: 100,
+      stage: "selection",
+      reason: "調査",
+      op: "dig",
+    } as Provisioner["decisions"][number];
+    for (let i = 0; i < 250; i++) archive.add(row, b);
+    const before = archive.read(100);
+    expect(before.next).toBeUndefined();
+    db.pragma("query_only = ON");
+    expect(archive.add(row, b)).toBeUndefined();
+    expect(archive.read(100).lost).toBe(1);
+    db.pragma("query_only = OFF");
+    archive.add({ ...row, at: 62000 }, b);
+    db.prepare("UPDATE life_decisions SET boot=1 WHERE seq<=250").run();
+    const { next } = archive.read(100);
+    const page = archive.read(100, next);
+    expect(page.previous).toEqual({ boot: 1, at: 100 });
+    expect(page.entries[0]?.boot).not.toBe(1);
+    expect(page.entries[0]?.missed).toBe(1);
+    expect(page.entries[0]?.result).toBeUndefined();
+    expect(page.lost).toBe(0);
+    db.prepare("DELETE FROM life_decisions WHERE seq<=?").run(next);
+    expect(() => archive.read(100, next)).toThrow("Expired history page");
+  } finally {
+    db.close();
+  }
 });
 
 it("preserves the first passage stop and its query cost through the decision archive", () => {
@@ -672,6 +794,99 @@ it("does not reuse a marked descent during a dry-trip hold despite extensive his
   e.until = Date.now() - 1;
   expect(plan()?.stairSteps).toBe(30);
 });
+it("keeps recent stair comparisons and retries through a full mining run and reload", () => {
+  const at = Date.now();
+  const e = initial("overworld", at - 600000);
+  const stairs = "stairs/17/83/-18";
+  let i = 0;
+  const arrive = (key: string, t: number) =>
+    record(e, String(++i), key, "move_to", b, b, true, t - 100, t);
+  const dig = (offset: number, t: number) => {
+    for (let x = offset; x < offset + 229; x++) {
+      record(
+        e,
+        String(++i),
+        "probe/" + String(x) + "/24/0",
+        "dig",
+        b,
+        b,
+        true,
+        t - 1,
+        t,
+      );
+    }
+  };
+  for (const t of [at - 480000, at - 450000, at - 420000]) arrive(stairs, t);
+  record(
+    e,
+    String(++i),
+    "probe/0/25/0",
+    "dig",
+    b,
+    b,
+    false,
+    at - 10000,
+    at - 9000,
+  );
+  dig(0, at - 1);
+  const saved = experience.parse(JSON.parse(JSON.stringify(e)));
+  expect(saved.sites).toHaveLength(128);
+  expect(saved.sites[0]?.key).toBe("probe/228/24/0");
+  expect(saved.sites.find((s) => s.key === stairs)).toMatchObject({
+    visits: 3,
+    dry: 3,
+    retry: at + 480000,
+  });
+  expect(saved.sites.find((s) => s.key === "probe/0/25/0")?.retry).toBe(
+    at + 51000,
+  );
+  record(saved, "return-to-tip", stairs, "move_to", b, b, true, at, at + 1);
+  expect(saved.result).toBe("再訪・目標差分なし");
+  expect(saved.sites[0]?.visits).toBe(4);
+  dig(229, at + 500000);
+  expect(e.sites.some((s) => s.key === stairs)).toBe(false);
+  expect(e.sites.some((s) => s.key === "probe/0/25/0")).toBe(false);
+  expect(e.sites).toHaveLength(128);
+});
+
+it("bounds the retained stairs without displacing the latest observations", () => {
+  const now = Date.now();
+  const e = initial("overworld", now - 1000);
+  for (let i = 0; i < 130; i++) {
+    record(
+      e,
+      String(i),
+      "stairs/" + String(i) + "/24/0",
+      "move_to",
+      b,
+      b,
+      true,
+      now - 1000 + i,
+      now - 999 + i,
+    );
+  }
+  expect(e.sites).toHaveLength(128);
+  expect(e.sites.at(-1)?.key).toBe("stairs/2/24/0");
+  for (let i = 0; i < 150; i++) {
+    record(
+      e,
+      "cut-" + String(i),
+      "probe/" + String(i) + "/24/0",
+      "dig",
+      b,
+      b,
+      true,
+      now + i,
+      now + i + 1,
+    );
+  }
+  expect(e.sites).toHaveLength(128);
+  expect(e.sites.filter((s) => s.key.startsWith("stairs/"))).toHaveLength(32);
+  expect(e.sites.slice(0, 96).map((s) => s.key)).toEqual(
+    Array.from({ length: 96 }, (_, i) => "probe/" + String(149 - i) + "/24/0"),
+  );
+});
+
 it("passes over a repeatedly dry alternative for an unvisited safe landing on the same stair", () => {
   const home = { x: 0, y: 46, z: 0 };
   const c = {
@@ -1328,6 +1543,102 @@ it("returns from a distant field during an exploration pause, respecting unfinis
   expect(next()).toBeUndefined();
 });
 
+it("leaves the middle of planted rows on foot without extending ordinary searches", () => {
+  const home = { x: 0, y: 63, z: 0 };
+  const anchor = { x: 44, y: 62, z: 0 };
+  const dimension = "overworld";
+  const s = fieldRoom.parse({
+    garden: {
+      anchor,
+      plots: [0, 1, 2, 3].map((n) => ({ ...anchor, x: 44 - n })),
+      dimension,
+    },
+  });
+  s.experience = initial(dimension, 1);
+  s.experience.side = { since: 1, until: 180001, steps: 9, reason: "探索休止" };
+  const c = {
+    position: { ...anchor, y: 62.9375 },
+    dimension,
+    tick: 13000,
+  } as Context;
+  let support = "farmland";
+  const w = {
+    block: (p: typeof home) => {
+      if (p.z || p.x > anchor.x) return null;
+      if (p.x < 41) return p.y === 62 ? "stone" : "air";
+      if (p.y === 62) return p.x === 42 ? support : "farmland";
+      return p.y === 63 && (p.x !== 42 || support === "farmland")
+        ? "wheat"
+        : "air";
+    },
+    safeApproach: () => true,
+  } as unknown as World;
+  const next = () => fieldExit(s, w, c, home, () => false);
+  expect(next()?.x).toBeLessThanOrEqual(40);
+  expect(fieldExit(s, w, c, home, (p) => p.x === 43)).toBeUndefined();
+  expect(fieldExit(s, w, c, { ...home, x: 5 }, () => false)).toBeUndefined();
+  for (support of ["water", "magma_block", "air"])
+    expect(next()).toBeUndefined();
+});
+
+it("works a confirmed iron descent before the next stall without mining on a missed approach", () => {
+  const home = { x: 0, y: 51, z: 0 };
+  const landing = { x: 25, y: 26, z: 0 };
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    ...home,
+    x: -20 - i,
+  }));
+  const w = {
+    safeApproach: () => true,
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof home) => {
+      const level = home.y - Math.min(25, Math.max(0, p.x));
+      if (p.y < level || p.z !== 0) return "stone";
+      if (p.x === 25 && p.y === level) return "torch";
+      return "air";
+    },
+  } as unknown as World;
+  const at = (position: typeof home) =>
+    ({
+      dimension: "overworld",
+      food: 20,
+      health: 20,
+      tick: 1000,
+      position,
+    }) as Context;
+  const trip = new Prospect(),
+    e = initial("overworld", 1);
+  const leg = trip.plan(
+    w,
+    at(home),
+    home,
+    () => false,
+    recent,
+    undefined,
+    true,
+    e,
+  );
+  if (!leg?.stairSteps) throw Error("no stairs");
+  expect(leg.survey).toEqual(landing);
+  expect(leg.op).toMatchObject({ kind: "move_to", range: 0.75 });
+  const next = (p = landing, protect = false) =>
+    trip.branchStep(w, at(p), (q) => protect && q.z !== 0, e);
+  expect(next()).toBeUndefined();
+  trip.recordResult(leg, true);
+  expect(next()).toBeUndefined();
+  record(e, "arrival", address("stairs", landing), "move_to", b, b, true, 2, 3);
+  expect(e.alarm).toBe("");
+  expect(next(home)).toBeUndefined();
+  expect(next(landing, true)).toBeUndefined();
+  e.until = Date.now() + 30000;
+  expect(next()).toBeUndefined();
+  e.until = 0;
+  expect(next()).toMatchObject({ kind: "dig", p: { x: 25, y: 27, z: 1 } });
+  trip.recordResult(leg, false);
+  expect(next()).toBeUndefined();
+});
+
 it("inspects only witnessed adjacent rock on lit stairs and stops after two changes of footing", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);
@@ -1410,6 +1721,72 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
       e,
     )?.returning,
   ).toBe(true);
+});
+
+it("leaves an exposed stair intact after the first cut and rechecks a witnessed alternative", () => {
+  const start = { x: 0, y: 25, z: 0 },
+    side = { ...start, z: 1 };
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  e.alarm = "無収穫の調査が継続";
+  const c = {
+    position: start,
+    dimension: e.dimension,
+    health: 20,
+    food: 20,
+  } as Context;
+  let cut = false,
+    visible = true;
+  const w = {
+    block: ({ x, y, z }: typeof start) => {
+      if (x === 0 && (z === 0 || z === 1))
+        return y === 24 ? "stone" : y >= 25 ? "air" : "cobblestone";
+      if (x > 0 && x <= 3 && z === 0) {
+        if (x === 1 && y === 26 && !cut) return "stone";
+        if (y >= 25 + x) return "air";
+        if (x === 1 && y === 25) return "stone";
+      }
+      return x === 0 && z === 2 && y === 26 ? "stone" : "cobblestone";
+    },
+    visibleFloor: (p: typeof start) => p.z !== 2 || visible,
+  } as unknown as World;
+  const trip = new Prospect();
+  trip.resumeLevel(c, { ...start, y: 51 });
+  const arrive = (survey: typeof start) =>
+    trip.recordResult(
+      {
+        phase: "inspect",
+        returning: false,
+        survey,
+        alternativeLanding: true,
+        inspectFace: true,
+        stairSteps: 1,
+      },
+      true,
+    );
+  arrive(start);
+  const choose = (protectedWall = false) =>
+    trip.branchStep(w, c, (p) => protectedWall && p.z === 2, e);
+  const first = choose();
+  expect(first).toMatchObject({ kind: "dig", p: { x: 1, y: 26, z: 0 } });
+  if (first?.kind !== "dig") throw Error();
+  cut = true;
+  trip.rememberBranch(first.branch, true);
+  expect(choose(true)).toBeUndefined();
+  visible = false;
+  expect(choose()).toBeUndefined();
+  visible = true;
+  e.until = Date.now() + 60000;
+  expect(choose()).toBeUndefined();
+  e.until = 0;
+  expect(choose()).toMatchObject({ kind: "inspect", p: side, steps: 1 });
+  arrive(side);
+  const after = () =>
+    trip.branchStep(w, { ...c, position: side }, () => false, e);
+  visible = false;
+  expect(after()).toBeUndefined();
+  visible = true;
+  expect(after()).toMatchObject({ kind: "dig", p: { x: 0, y: 26, z: 2 } });
 });
 
 it("prefers a workable visible wall without checking hidden blocks and verifies it again on arrival", () => {
@@ -2085,7 +2462,35 @@ it("spaces parallel cuts on both sides of a landing and turns an active branch a
     e.galleries = [{ ...run, line: origin.z + gap }];
     expect(select()).toMatchObject({ kind: "dig", branch: { dx: -1 } });
   }
+  for (const dy of [-2, -1, 1, 2]) {
+    for (const gap of [-2, -1, 1, 2]) {
+      e.galleries = [{ ...run, y: origin.y + dy, line: origin.z + gap }];
+      expect(select()).toMatchObject({ kind: "dig", branch: { dx: -1 } });
+    }
+  }
+  // The less-overlapping direction wins even if neither side is untouched.
+  e.galleries = [
+    { ...run, y: origin.y + 1 },
+    { ...run, y: origin.y - 2, low: origin.x - 5, high: origin.x },
+  ];
+  expect(trip.branchStep(world, low, (p) => p.z !== origin.z, e)).toMatchObject(
+    { kind: "dig", branch: { dx: -1 } },
+  );
+  const ore = {
+    ...world,
+    block: (p: typeof home) =>
+      p.x === origin.x + 1 && p.y === origin.y + 1 && p.z === origin.z
+        ? "copper_ore"
+        : world.block(p),
+  };
+  expect(trip.branchStep(ore, low, () => false, e)).toMatchObject({
+    kind: "dig",
+    rock: "copper_ore",
+  });
   for (const other of [
+    { ...run, y: origin.y - 3 },
+    { ...run, y: origin.y + 3 },
+    { ...run, y: origin.y - 1, line: origin.z + 3 },
     { ...run, line: origin.z + 3 },
     { ...run, y: origin.y + 4 },
     { ...run, alongX: false },
@@ -2116,6 +2521,14 @@ it("spaces parallel cuts on both sides of a landing and turns an active branch a
     kind: "dig",
     branch: { dz: 1 },
   });
+  const staggered = { ...saved, galleries: [{ ...run, y: here.y - 1 }] };
+  expect(trip.branchStep(side, active, () => false, staggered)).toMatchObject({
+    kind: "dig",
+    branch: { dz: 1 },
+  });
+  expect(
+    trip.branchStep(side, active, (p) => p.z !== here.z, staggered),
+  ).toMatchObject({ kind: "dig", branch: { dx: 1 } });
   const open = {
     ...side,
     block: (p: typeof home) =>
@@ -2206,6 +2619,21 @@ it("ranks only walked iron landings and skips failed or unproductive visits", ()
   expect(ironLandings(c, home, e, 30)).toEqual([far]);
   record(e, "visit", address("gallery", far), "move_to", b, b, true, 30, 40);
   expect(ironLandings(c, home, e, 50)).toEqual([]);
+});
+
+it("tries the other landing after returning without a cut and restores proximity after digging", () => {
+  const e = initial("overworld", 1);
+  const home = { x: 0, y: 51, z: 0 };
+  const c = { dimension: e.dimension, position: home } as Context;
+  const near = { x: 3, y: 16, z: 1 },
+    far = { ...near, z: 5 };
+  e.galleries = [{ y: 16, alongX: false, line: 3, low: 1, high: 5 }];
+  record(e, "visit", address("gallery", near), "move_to", b, b, true, 10, 20);
+  record(e, "back", "home/return", "move_to", b, b, true, 21, 30);
+  e.depart = 31;
+  expect(ironLandings(c, home, e, 32)).toEqual([far, near]);
+  record(e, "cut", address("probe", far), "dig", b, b, true, 33, 34);
+  expect(ironLandings(c, home, e, 35)).toEqual([near, far]);
 });
 
 it("finds another visible dry wall on the same level after leaving the axis", () => {
@@ -2299,4 +2727,90 @@ it("cuts three levels in a new gallery without raising existing passages or cutt
   face.set(18, "stone");
   e.sites = [];
   expect(next()?.kind).toBe("walk");
+});
+
+it("uses connected mine legs during the failed home retry window and keeps the destination", () => {
+  const home = { x: 54, y: 54, z: 0 };
+  const c = {
+    position: { x: 0.5, y: 20, z: 0.5 },
+    dimension: "overworld",
+    health: 20,
+    food: 20,
+  } as Context;
+  const trip = new Prospect();
+  const w = {
+    block: (p: typeof home) =>
+      p.z === 0 && p.x >= 0 && p.x <= 40 && p.y === 19 ? "deepslate" : "air",
+    safeApproach: () => true,
+  } as unknown as World;
+  const retry = (deny: (p: typeof home) => boolean, until: number) =>
+    trip.returnLeg(w, c, home, deny, (a) => a.survey.x < until);
+  expect(retry(() => false, 55)).toMatchObject({
+    survey: home,
+    returning: true,
+  });
+  const step = retry(() => false, 54);
+  expect(step).toMatchObject({
+    returning: true,
+    via: true,
+    op: { kind: "move_to" },
+  });
+  if (!step) throw Error();
+  expect(step.survey.x).toBeGreaterThan(6);
+  expect(step.survey.x).toBeLessThanOrEqual(28);
+  expect(retry(() => false, step.survey.x)?.survey.x).toBeLessThan(
+    step.survey.x,
+  );
+  expect(retry((p) => p.x === 4, 54)).toBeUndefined();
+  expect(retry(() => false, 1)).toBeUndefined();
+  expect(retry((p) => p.x === 54, 54)).toBeUndefined();
+  trip.recordResult(step, true);
+  expect(trip.returningToBase).toBe(true);
+  expect(retry(() => false, 55)?.survey).toEqual(home);
+});
+
+it("respects persisted travel misses after restarting and unlocks the original return on terrain change or expiry", () => {
+  const home = { x: 40, y: 54, z: 0 };
+  const c = {
+    dimension: "overworld",
+    position: { x: 0.5, y: 20, z: 0.5 },
+    food: 20,
+    health: 20,
+  } as Context;
+  let floor = "stone";
+  const w = {
+    block: (p: typeof home) =>
+      p.x === 40 && p.y === 53
+        ? floor
+        : p.y === 19 && p.z === 0
+          ? "stone"
+          : "air",
+  } as unknown as World;
+  const state = fieldRoom.parse({});
+  const action = new Prospect().returnLeg(w, c, home, () => false);
+  if (!action?.op) throw Error();
+  for (const now of [10, 20]) recordWork(state, w, c, action.op, false, now);
+  const back = (now: number) =>
+    new Prospect().plan(
+      w,
+      c,
+      home,
+      () => false,
+      [c.position],
+      undefined,
+      true,
+      undefined,
+      undefined,
+      (step) => !!step.op && !workRetry(state, w, c, step.op, now),
+    );
+  const via = back(21);
+  expect(via?.via).toBe(true);
+  if (!via?.op) throw Error();
+  for (const now of [30, 40]) recordWork(state, w, c, via.op, false, now);
+  expect(back(41)?.survey.x).toBeLessThan(via.survey.x);
+  floor = "andesite";
+  expect(back(42)?.survey).toEqual(home);
+  floor = "stone";
+  expect(back(300019)?.via).toBe(true);
+  expect(back(300020)?.survey).toEqual(home);
 });

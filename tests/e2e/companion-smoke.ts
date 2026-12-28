@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createConnection, createServer } from "node:net";
 
+import { verifyDecision, type DecisionEvidence } from "./decision-trial.js";
 import { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
 import type {
   PlayerBody,
@@ -97,6 +98,7 @@ const observationTimeoutMs = 20_000;
 const logFileName = "server-private.log";
 
 interface SmokeEvidence {
+  decision?: DecisionEvidence;
   room?: RoomEvidence;
   doors?: DoorEvidence;
   traversals?: Traversal[];
@@ -344,6 +346,7 @@ async function runScenario(
       ...(failure === undefined ? {} : { code: failure }),
       scope: "isolated-local-minecraft-no-provider",
       actions:
+        scenario === "decision" ||
         scenario === "room" ||
         scenario === "daily" ||
         scenario === "respawn" ||
@@ -355,6 +358,9 @@ async function runScenario(
         scenario === "chest-release" ||
         scenario === "dawn-rest" ||
         scenario === "safe-meal" ||
+        scenario === "bed-meal" ||
+        scenario === "fork-meal" ||
+        scenario === "pinned-meal" ||
         scenario === "sheltered-rest" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
@@ -420,6 +426,7 @@ async function executeSmoke(
         "edge",
         "chest",
         "route-fixtures",
+        "decision",
         "room",
         "daily",
         "bank",
@@ -435,6 +442,9 @@ async function executeSmoke(
         "chest-release",
         "dawn-rest",
         "safe-meal",
+        "pinned-meal",
+        "bed-meal",
+        "fork-meal",
         "sheltered-rest",
         "night-rest",
         "pursuit-home",
@@ -837,6 +847,9 @@ async function executeSmoke(
     scenario === "bank-shots" ||
     scenario === "bank-corner" ||
     scenario === "safe-meal" ||
+    scenario === "bed-meal" ||
+    scenario === "fork-meal" ||
+    scenario === "pinned-meal" ||
     scenario === "patrol" ||
     scenario === "sheltered-rest" ||
     scenario === "night-rest" ||
@@ -1055,7 +1068,12 @@ async function executeSmoke(
         );
         return;
       }
-      if (scenario === "safe-meal") {
+      if (
+        scenario === "safe-meal" ||
+        scenario === "pinned-meal" ||
+        scenario === "bed-meal" ||
+        scenario === "fork-meal"
+      ) {
         state.evidence.safeMeal = {
           shotBeforeMeal: false,
           exposedMeal: false,
@@ -1076,6 +1094,7 @@ async function executeSmoke(
           runtime,
           state.evidence.safeMeal,
           beginRecording,
+          scenario,
         );
         return;
       }
@@ -1249,6 +1268,19 @@ async function executeSmoke(
       state.evidence.room,
       scenario === "daily",
     );
+    return;
+  }
+  if (scenario === "decision") {
+    state.evidence.decision = await verifyDecision(
+      client.requireBot(),
+      body,
+      rcon,
+      botName,
+      ownerUsername,
+      join(state.directory, "decision.db"),
+    );
+    if (state.evidence.providerCalls !== 0)
+      throw new SmokeError("JOURNEY_INCOMPLETE");
     return;
   }
   if (isMob(scenario)) state.evidence.mob = mobEvidence(scenario);

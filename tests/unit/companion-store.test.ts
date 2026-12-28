@@ -1,3 +1,8 @@
+import {
+  hostileEntity,
+  makeNearbyHostiles,
+  makeObservation,
+} from "./runtime-fixture.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,6 +61,80 @@ function outcome(
 }
 
 describe("CompanionStore", () => {
+  it("keeps close contacts private and distinguishes missing sight from a widening gap", () => {
+    const { path } = freshDatabase();
+    const store = CompanionStore.open(path, {
+      now: fixedNow,
+      ownerUsername: "Builder",
+    });
+    const view = (id: number, x: number) =>
+      makeObservation({
+        equipment: { head: null, torso: null, legs: null, feet: null },
+        nearbyHostiles: makeNearbyHostiles([hostileEntity(id, x)]),
+      });
+    const before = view(88, 5);
+    const record = (id: string, after: typeof before, sameLife = true) =>
+      store.recordOutcome(outcome({ operationId: id, operation: move }), {
+        operationId: id,
+        operation: move,
+        status: "successful",
+        startedAt: fixedNow(),
+        completedAt: fixedNow(),
+        before,
+        after,
+        sameLife,
+        recoveryRequired: false,
+      });
+    const toward = view(88, 2);
+    record("toward", {
+      ...toward,
+      self: { ...toward.self, position: { ...toward.self.position, x: -6 } },
+      perception: {
+        ...toward.perception,
+        nearbyHostiles: makeNearbyHostiles([
+          { ...hostileEntity(88, 2), distance: 8 },
+        ]),
+      },
+    });
+    record("other", view(99, 3));
+    record("respawn", view(88, 3), false);
+    store.close();
+    const db = new Database(path, { readonly: true });
+    try {
+      const rows = db
+        .prepare<[], { id: string; detail: string | null }>(
+          "SELECT json_extract(metadata_json, '$.outcome.operationId') id, json_extract(metadata_json, '$.melee') detail FROM companion_memories WHERE kind='episode'",
+        )
+        .all();
+      const contact = (id: string) =>
+        JSON.parse(rows.find((r) => r.id === id)?.detail ?? "null") as unknown;
+      expect(contact("toward")).toEqual({
+        species: "zombie",
+        armor: 0,
+        before: 5,
+        after: 8,
+        toOrigin: 2,
+      });
+      expect(contact("other")).toEqual({
+        species: "zombie",
+        armor: 0,
+        before: 5,
+        after: null,
+        toOrigin: null,
+      });
+      expect(contact("respawn")).toBeNull();
+      expect(
+        db
+          .prepare(
+            "SELECT 1 FROM companion_journal WHERE payload_json LIKE '%toOrigin%'",
+          )
+          .get(),
+      ).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
   it("retires only verified single-step self rest across a restart", () => {
     const { path } = freshDatabase();
     const store = CompanionStore.open(path, { now: fixedNow });

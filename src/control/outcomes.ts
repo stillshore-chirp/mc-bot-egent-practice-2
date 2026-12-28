@@ -1,8 +1,14 @@
 import { z } from "zod";
-import type { PlayerBodyObservation } from "../minecraft/player-body.js";
+import type {
+  PassivePickup,
+  PlayerBodyObservation,
+  PlayerOperationResult,
+} from "../minecraft/player-body.js";
 import type { Context } from "./planning.js";
 import type { Point } from "../minecraft/survey.js";
 
+const siteLimit = 128;
+const siteReviewMs = 900000;
 const site = z.object({
   key: z.string().max(160),
   at: z.number(),
@@ -19,8 +25,28 @@ export const experience = z.object({
   dimension: z.string(),
   since: z.number(),
   progress: z.number(),
+  incidental: z
+    .object({
+      at: z.number(),
+      item: z.string().max(64),
+      before: z.int(),
+      after: z.int(),
+    })
+    .optional(),
   last: z.number(),
-  sites: z.array(site).max(128),
+  sites: z.array(site).max(siteLimit),
+  inspections: z
+    .array(
+      z.object({
+        x: z.int(),
+        y: z.int(),
+        z: z.int(),
+        ground: z.string().max(128),
+        at: z.number(),
+      }),
+    )
+    .max(32)
+    .optional(),
   misses: z.int(),
   probes: z.int(),
   idle: z.number(),
@@ -135,7 +161,14 @@ export function passageKey({
 }) {
   return address("branch", origin) + "/" + String(dx) + "/" + String(dz);
 }
-export function observe(c: Context, v?: PlayerBodyObservation) {
+export function isIronDrop(name: string) {
+  return /^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(name);
+}
+
+export function observe(
+  c: Pick<Context, "stock" | "health" | "food">,
+  v?: PlayerBodyObservation,
+) {
   const entries = Object.entries(c.stock);
   const worn = v
     ? Object.entries(v.self.equipment).filter(
@@ -149,11 +182,7 @@ export function observe(c: Context, v?: PlayerBodyObservation) {
   return {
     health: c.health,
     food: c.food,
-    raw: entries.reduce(
-      (n, [k, x]) =>
-        n + (/^(raw_iron|iron_ore|deepslate_iron_ore)$/u.test(k) ? x : 0),
-      0,
-    ),
+    raw: entries.reduce((n, [k, x]) => n + (isIronDrop(k) ? x : 0), 0),
     ingots: c.stock.iron_ingot ?? 0,
     diamond: c.stock.diamond ?? 0,
     armor: entries.reduce(
@@ -167,6 +196,76 @@ export function observe(c: Context, v?: PlayerBodyObservation) {
     tool: v?.self.equipment.hand?.durability ?? null,
   };
 }
+function pickupReading(view: PlayerBodyObservation) {
+  const { health, food, inventory } = view.self;
+  if (health === null || health <= 0 || food === null) return;
+  const stock: Record<string, number> = {};
+  for (const item of inventory) {
+    if (item.slot >= 9 && item.slot < 45)
+      stock[item.name] = (stock[item.name] ?? 0) + item.count;
+  }
+  return { stock, reading: observe({ health, food, stock }, view) };
+}
+
+// Automatic pickup has no provision choice. Only the body's own observation
+// pair can attribute a gain to this operation, not the next planning tick.
+export function recordAutomaticPickup(
+  previous: Experience | undefined,
+  id: string,
+  result: PlayerOperationResult,
+) {
+  const { operation, observedEffect, before, after } = result;
+  if (
+    operation.kind !== "collect_item" ||
+    result.status !== "successful" ||
+    result.sameLife !== true ||
+    result.recoveryRequired ||
+    result.itemCollectionOutcome !== "collected" ||
+    observedEffect?.type !== "item_collected" ||
+    observedEffect.entityId !== operation.entityId ||
+    !before ||
+    after?.dimension !== before.dimension ||
+    (previous && previous.dimension !== before.dimension) ||
+    (previous && recorded(previous, id))
+  )
+    return;
+  const target = before.perception.nearbyDroppedItems?.entities.find(
+    (d) => d.id === operation.entityId,
+  )?.droppedItem;
+  if (!target || !isIronDrop(target.name)) return;
+  const b = pickupReading(before),
+    a = pickupReading(after);
+  if (
+    !b ||
+    !a ||
+    a.reading.raw <= b.reading.raw ||
+    (a.stock[target.name] ?? 0) <= (b.stock[target.name] ?? 0)
+  )
+    return;
+  const start = Date.parse(result.startedAt),
+    end = Date.parse(result.completedAt);
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    end < start ||
+    (previous && end < Math.max(previous.last, previous.progress))
+  )
+    return;
+  const e = previous ?? initial(before.dimension, start);
+  record(
+    e,
+    id,
+    address("pickup", after.self.position),
+    "collect_item",
+    b.reading,
+    a.reading,
+    true,
+    start,
+    end,
+  );
+  return e;
+}
+
 export type Reading = ReturnType<typeof observe>;
 export function assess(
   before: Reading,
@@ -231,6 +330,44 @@ export function deferPassage(
     ...(e.dryPassages ?? []).filter((d) => d.key !== key && d.retry > now),
   ].slice(0, 8);
 }
+function creditIron(e: Experience, now: number, acquired: boolean) {
+  e.progress = now;
+  e.alarm = "";
+  e.misses = 0;
+  // Processing carried ore advances equipment, not the yield of a mine.
+  if (acquired) {
+    e.emptyTrips = 0;
+    delete e.dryPassages;
+  }
+  delete e.surfacePending;
+  e.loop = [];
+  e.probes = 0;
+  e.until = 0;
+}
+
+// No collection command was issued. Preserve the last operation, its
+// retry delay and its yield, even when a later stock increase is certain.
+export function recordPassiveIron(e: Experience, pickup: PassivePickup) {
+  const { item, dimension, before, after } = pickup;
+  const at = Date.parse(pickup.at);
+  if (
+    !isIronDrop(item) ||
+    e.dimension !== dimension ||
+    after <= before ||
+    !Number.isFinite(at) ||
+    at < e.progress ||
+    (e.incidental && at <= e.incidental.at)
+  )
+    return false;
+  e.incidental = { at, item, before, after };
+  creditIron(e, at, true);
+  e.method = "製錬準備";
+  return true;
+}
+
+function recorded(e: Experience, id: string) {
+  return e.lastId === id || e.recentIds?.includes(id);
+}
 export function record(
   e: Experience,
   id: string,
@@ -243,7 +380,7 @@ export function record(
   now: number,
   settledIronMiss = false,
 ) {
-  if (e.lastId === id || e.recentIds?.includes(id)) return;
+  if (recorded(e, id)) return;
   e.recentIds = [id, ...(e.recentIds ?? (e.lastId ? [e.lastId] : []))].slice(
     0,
     128,
@@ -304,18 +441,7 @@ export function record(
   const productive = result.startsWith("鉄");
   const moved = op === "move_to";
   if (productive) {
-    e.progress = now;
-    e.alarm = "";
-    e.misses = 0;
-    // Processing carried ore advances equipment, not the yield of a mine.
-    if (result === "鉄を取得" || balance) {
-      e.emptyTrips = 0;
-      delete e.dryPassages;
-    }
-    delete e.surfacePending;
-    e.loop = [];
-    e.probes = 0;
-    e.until = 0;
+    creditIron(e, now, result === "鉄を取得" || balance);
     e.method =
       result === "鉄を取得" || balance
         ? "製錬準備"
@@ -392,7 +518,7 @@ export function record(
     productive || result === "新しい岩面"
       ? 0
       : (previous?.dry ?? 0) + (missed ? 0 : 1);
-  e.sites = [
+  const sites = [
     {
       key: k,
       at: now,
@@ -409,10 +535,29 @@ export function record(
       gained:
         (previous?.gained ?? 0) +
         ((result === "鉄を取得" || balance) && a ? a.raw - b.raw : 0),
-      retry: now + (missed ? 60000 : dry >= 3 ? 900000 : 0),
+      retry: now + (missed ? 60000 : dry >= 3 ? siteReviewMs : 0),
     },
     ...e.sites.filter((x) => x.key !== k),
-  ].slice(0, 128);
+  ];
+  // A single gallery can generate more cuts than the entire site log.
+  // Preserve recent stair comparisons and pending retries within the
+  // oldest quarter only. The newest observations keep their ordering.
+  if (sites.length > siteLimit) {
+    const oldestRecent = siteLimit - siteLimit / 4;
+    const victim = sites.findLastIndex(
+      (s, i) =>
+        i >= oldestRecent &&
+        s.retry <= now &&
+        !(
+          s.key.startsWith("stairs/") &&
+          s.at <= now &&
+          now - s.at < siteReviewMs
+        ),
+    );
+    if (victim === -1) sites.pop();
+    else sites.splice(victim, 1);
+  }
+  e.sites = sites;
   if (changed) return "地下から地表へ" as const;
 }
 export function detect(
