@@ -1,4 +1,7 @@
-import { minimumObservedHealth } from "../e2e/pursuit-home.js";
+import {
+  minimumObservedHealth,
+  successfulRetreat,
+} from "../e2e/pursuit-home.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -688,6 +691,26 @@ it("keeps a chase that ends outside the house even when movement succeeds", () =
     },
   });
   expect(row?.values).not.toHaveProperty("path");
+});
+
+it("counts only completed pursuit escapes, including the blast response", () => {
+  const move = { operation: { kind: "move_to" }, status: "successful" };
+  const blast = {
+    ...move,
+    purpose: "クリーパーを視認して退避（視認時 5.0 ブロック）",
+  };
+  const pack = { ...move, purpose: "包囲・復活地点の危険から離脱" };
+  expect(
+    [
+      move,
+      blast,
+      pack,
+      { ...blast, status: "interrupted" },
+      { ...pack, status: "failed" },
+      { ...blast, operation: { kind: "look_at" } },
+      { ...move, purpose: "溶岩を離れた位置と体力を再確認" },
+    ].filter(successfulRetreat),
+  ).toEqual([blast, pack]);
 });
 
 it("does not impute health when actions have no observation", () => {

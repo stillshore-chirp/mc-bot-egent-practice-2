@@ -29,6 +29,19 @@ export interface PursuitEvidence {
   minHealth: number | null;
 }
 
+export function successfulRetreat(a: {
+  operation: { kind: string };
+  status: string;
+  purpose?: string | null;
+}) {
+  return (
+    a.operation.kind === "move_to" &&
+    a.status === "successful" &&
+    (a.purpose === "包囲・復活地点の危険から離脱" ||
+      a.purpose?.startsWith("クリーパーを視認して退避（視認時 ") === true)
+  );
+}
+
 export function minimumObservedHealth(
   minimum: number | null,
   health: number | null | undefined,
@@ -163,12 +176,7 @@ export async function pursuitHome(
       to: new Date().toISOString(),
       limit: 150,
     }).records;
-    const escapes = moves.filter(
-      (a) =>
-        a.operation.kind === "move_to" &&
-        a.status === "successful" &&
-        a.purpose?.includes("離脱"),
-    );
+    const escapes = moves.filter(successfulRetreat);
     e.escapeMoves = escapes.length;
     for (const action of escapes) {
       const pos = action.bodyEvidence.after.position;
