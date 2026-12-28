@@ -4,6 +4,7 @@ import type {
   PlayerBody,
   PlayerBodyObservation as View,
   PlayerOperation,
+  PlayerOperationResult,
 } from "../minecraft/player-body.js";
 import type { BodyVisibleEntity as Mob } from "../minecraft/player-body-observation.js";
 import type { Worksite } from "../minecraft/worksite.js";
@@ -952,6 +953,55 @@ export function meleeInReach(v: View, mobs: readonly Mob[]) {
   return mobs.some((m) =>
     closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y),
   );
+}
+
+// Retain one observed contact per action, never its identifier. A larger
+// gap can reflect the player running faster than a pursuing mob. Compare
+// the mob's final position with the player's original footing as well.
+export function meleeEvidence(result: PlayerOperationResult, owner: string) {
+  const { before, after } = result;
+  if (
+    !before ||
+    !after ||
+    result.sameLife !== true ||
+    result.recoveryRequired ||
+    before.dimension !== after.dimension
+  )
+    return;
+  const nearby = (v: View) =>
+    v.perception.nearbyHostiles?.entities.length
+      ? visibleThreats(v, owner)
+      : [];
+  const left = nearby(before);
+  const right = nearby(after);
+  const close = (v: View, m: Mob) =>
+    closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y);
+  const contact =
+    left.find((m) => close(before, m)) ?? right.find((m) => close(after, m));
+  if (!contact) return;
+  const matches = (m: Mob) => m.id === contact.id && m.name === contact.name;
+  const first = left.find(matches);
+  const last = right.find(matches);
+  const start = before.self.position;
+  const slots = ["head", "torso", "legs", "feet"].map(
+    (k) => before.self.equipment[k],
+  );
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return {
+    species: contact.name,
+    armor: slots.includes(undefined) ? null : slots.filter(Boolean).length,
+    before: first ? round(first.distance) : null,
+    after: last ? round(last.distance) : null,
+    toOrigin: last
+      ? round(
+          Math.hypot(
+            last.position.x - start.x,
+            last.position.y - start.y,
+            last.position.z - start.z,
+          ),
+        )
+      : null,
+  };
 }
 
 export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {

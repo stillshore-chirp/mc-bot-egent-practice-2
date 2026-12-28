@@ -9,6 +9,7 @@ import type {
 import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-observation.js";
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
+  meleeEvidence,
   closingMelee,
   digContact,
   travelContact,
@@ -82,6 +83,57 @@ function view(
     },
   } as unknown as View;
 }
+it("distinguishes missing armor readings, non-iron equipment and first sight at the end of an action", () => {
+  const seen = view([enemy("zombie", 5)]);
+  const empty = view([]);
+  const compare = (before: View, after: View) =>
+    meleeEvidence(
+      {
+        before,
+        after,
+        sameLife: true,
+        recoveryRequired: false,
+        status: "interrupted",
+        operationId: "approach",
+        operation: { kind: "look_sweep" },
+        startedAt: "",
+        completedAt: "",
+      },
+      "Builder",
+    );
+  expect(compare(empty, seen)).toEqual({
+    species: "zombie",
+    armor: null,
+    before: null,
+    after: 5,
+    toOrigin: 5,
+  });
+  const gear = view([], 20, null, ["leather_helmet"]).self.inventory[0];
+  if (!gear) throw Error();
+  const dressed = {
+    ...seen,
+    self: {
+      ...seen.self,
+      equipment: { head: gear, torso: null, legs: null, feet: null },
+    },
+  };
+  expect(compare(dressed, empty)).toEqual({
+    species: "zombie",
+    armor: 1,
+    before: 5,
+    after: null,
+    toOrigin: null,
+  });
+  for (const excluded of [
+    enemy("zombie", 8),
+    enemy("skeleton", 2),
+    enemy("zombie", 3, { isPlayer: true }),
+    enemy("zombie", 3, { username: "Builder" }),
+    enemy("zombie", 3, { health: 0 }),
+  ])
+    expect(compare(view([excluded]), empty)).toBeUndefined();
+});
+
 describe("escape direction under sustained pursuit", () => {
   const home = { x: -107, z: 85 };
   const hazards = [
