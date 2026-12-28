@@ -3511,21 +3511,42 @@ async function recoveryCropTrial(
   bot: string,
   owner: string,
   create: Create,
+  distant = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 12, y: 208, z: -16 };
   const crop = { x: -5, y: 208, z: -16 };
-  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  const anchor = { ...crop, y: crop.y - 1 };
+  store.writeRoom(
+    roomSchema.parse(
+      distant
+        ? {
+            garden: {
+              dimension: client.survey.context().dimension,
+              anchor,
+              plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+            },
+          }
+        : { landmarks: { home } },
+    ),
+  );
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   try {
     for (const cmd of [
-      "fill -10 207 -20 18 207 -12 grass_block",
+      ...(distant
+        ? [
+            "forceload add -10 -20 127 -12",
+            "fill -10 207 -20 127 207 -12 grass_block",
+          ]
+        : ["fill -10 207 -20 18 207 -12 grass_block"]),
       "setblock -5 207 -15 water",
       "setblock -5 207 -16 farmland[moisture=7]",
       "setblock -5 208 -16 wheat[age=7]",
       "setblock -2 208 -14 crafting_table",
-      "tp " + bot + " 1.5 208 -15.5 90 10",
+      "tp " +
+        bot +
+        (distant ? " 122.5 208 -15.5 90 10" : " 1.5 208 -15.5 90 10"),
       "clear " + bot,
       "give " + bot + " wheat 2",
     ])
@@ -3541,17 +3562,24 @@ async function recoveryCropTrial(
       start.self.health !== 7 ||
       start.self.food !== 16 ||
       w.context().stock.wheat !== 2 ||
-      !w.foodCrops().some((p) => key(p) === key(crop))
+      distant === w.foodCrops().some((p) => key(p) === key(crop))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const first = room.provision(start, () => false, "preview");
     checkpoint("crop-first-" + (first?.op?.kind ?? "none"));
-    if (first?.expectedBlock !== "wheat" || first.op?.kind !== "move_to")
+    if (
+      first?.op?.kind !== "move_to" ||
+      (distant
+        ? first.visitField !== false ||
+          first.op.position.x < 99 ||
+          first.op.position.x > 117
+        : first.expectedBlock !== "wheat")
+    )
       return false;
     const from = new Date().toISOString();
     await runtime.start();
     let last = "";
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < (distant ? 240 : 120); i++) {
       await delay(250);
       const c = w.context();
       const ops = store.readOutcomeHistory({
@@ -3564,7 +3592,8 @@ async function recoveryCropTrial(
         checkpoint("crop-" + op);
         last = op;
       }
-      if (c.health <= 0 || (c.food < 18 && c.position.x > 3)) return false;
+      if (c.health <= 0 || (c.food < 18 && c.position.x > (distant ? 123 : 3)))
+        return false;
       if (
         c.food >= 18 &&
         c.health > 7 &&
@@ -3597,6 +3626,11 @@ async function recoveryCropTrial(
         const hp = await readScore(r, "#healed", "fixture");
         const fed = await readScore(r, "#meal", "fixture");
         checkpoint("crop-fed-" + String(fed) + "-hp-" + String(hp));
+        if (distant) {
+          const at = await readServerPosition(r, bot);
+          checkpoint("garden-arrival-" + String(Math.floor(at.x)));
+          if (Math.abs(at.x - crop.x) > 8) return false;
+        }
         return (
           fed >= 18 &&
           hp > 70 &&
@@ -3609,6 +3643,7 @@ async function recoveryCropTrial(
   } finally {
     await runtime.shutdown();
     store.close();
+    if (distant) await r.command("forceload remove -10 -20 127 -12");
   }
 }
 
@@ -14530,6 +14565,8 @@ export async function verifyOrdeal(
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "berries"),
+      "distant-crop": () =>
+        recoveryCropTrial(client, body, r, bot, owner, create, true),
       "recover-crop": () =>
         recoveryCropTrial(client, body, r, bot, owner, create),
       "recover-work": () =>
