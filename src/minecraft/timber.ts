@@ -29,7 +29,8 @@ export function naturalTrunk(
   const leaves = log.slice(0, -4) + "_leaves";
   let top = p.y;
   while (top < p.y + 12 && block({ ...p, y: top + 1 }) === log) top++;
-  for (let y = p.y; y <= top; y++) if (construction(block, { ...p, y })) return;
+  for (let y = p.y; y <= top; y++)
+    if (adjoinsConstruction(block, { ...p, y })) return;
   const cap = block({ ...p, y: top + 1 });
   if (cap === leaves) return log;
   if (top - p.y < 2 || cap !== "air") return;
@@ -55,7 +56,7 @@ export function naturalRoot(block: BlockAt, p: Point, name: string) {
   if (naturalTrunk(block, root) === name) return root;
 }
 
-function construction(block: BlockAt, p: Point) {
+export function adjoinsConstruction(block: BlockAt, p: Point) {
   // Logs on grass can be corner posts. Check for adjoining construction
   // before accepting even an intact canopy.
 
@@ -94,7 +95,7 @@ export function treeLogs(block: BlockAt, root: Point, log: string) {
           const id = [q.x, q.y, q.z].join(",");
           if (seen.has(id)) continue;
           seen.add(id);
-          if (block(q) !== log || construction(block, q)) continue;
+          if (block(q) !== log || adjoinsConstruction(block, q)) continue;
           let y = q.y - 1;
           while (block({ ...q, y }) === log) y--;
           const base = block({ ...q, y });

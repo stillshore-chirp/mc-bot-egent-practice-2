@@ -97,6 +97,7 @@ export async function verifyDecision(
   const spawn = (entity: Entity) => {
     if (start && entity.name === "creeper") t.received ??= ms();
   };
+  let failedDigs = 0;
   let inactive = 0,
     exits = 0,
     digs = 0,
@@ -128,7 +129,10 @@ export async function verifyDecision(
       event.type === "operation_failed"
     )
       active--;
-    if (event.type === "operation_failed") failed++;
+    if (event.type === "operation_failed") {
+      failed++;
+      if (event.operation === "dig") failedDigs++;
+    }
   });
   bot.on("entitySpawn", spawn);
   const runtime = new CompanionRuntime({
@@ -243,14 +247,16 @@ export async function verifyDecision(
     const count = await logs();
     const losses = await readScore(r, player, "loss");
     const steps = (await ticks()) - before;
-    await r.command("scoreboard players set #tree fixture 0");
-    for (let y = 70; y <= 73; y++)
+    const heights: number[] = [];
+    for (let y = 70; y <= 73; y++) {
       await r.command(
-        "execute if block 6 " +
+        "execute store success score #segment fixture if block 6 " +
           String(y) +
-          " 0 oak_log run scoreboard players add #tree fixture 1",
+          " 0 oak_log",
       );
-    const standing = await readScore(r, "#tree", "fixture");
+      if ((await readScore(r, "#segment", "fixture")) === 1) heights.push(y);
+    }
+    const standing = heights.length;
     await r.command(
       'execute store result score #drops fixture if entity @e[type=item,nbt={Item:{id:"minecraft:oak_log"}}]',
     );
@@ -270,6 +276,8 @@ export async function verifyDecision(
       method: work?.method,
       errors: runtime.status().recentErrors.length,
       standing,
+      heights,
+      failedDigs,
       drops,
       work: work?.status,
       attempts: work?.attempts,
@@ -284,7 +292,13 @@ export async function verifyDecision(
       loopMax: Math.round(monitor.max / 1e6),
       logs: count,
       elapsed: ms(),
-      complete: t.complete !== undefined && count >= 4 && !losses && !deaths,
+      complete:
+        t.complete !== undefined &&
+        count >= 4 &&
+        !losses &&
+        !deaths &&
+        !standing &&
+        !drops,
     };
   } finally {
     monitor.disable();
