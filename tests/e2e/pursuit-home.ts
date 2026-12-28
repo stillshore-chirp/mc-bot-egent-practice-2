@@ -61,8 +61,11 @@ export async function pursuitHome(
   runtime: CompanionRuntime,
   e: PursuitEvidence,
   record: () => Promise<void>,
-  supply: boolean | "armored" | "wounded" | "circuit" = false,
+  scenario: boolean | "armored" | "wounded" | "circuit" | "distant" = false,
 ) {
+  const distant = scenario === "distant";
+  const supply = distant ? false : scenario;
+  let clear = false;
   const wounded = supply === "wounded";
   const armored = supply === "armored" || supply === "circuit" || wounded;
   const home = { x: -32, y: 70, z: 0 };
@@ -170,6 +173,11 @@ export async function pursuitHome(
     await r.command("scoreboard players set " + bot + " wounds 0");
     e.nearestContact = null;
     e.passedScreen = e.dirtRetained = e.interruptedBeforeHit = false;
+  } else if (distant) {
+    await expectRconSuccess(
+      r,
+      'summon creeper 10.5 70 7.5 {PersistenceRequired:1b,Tags:["pursuing"]}',
+    );
   } else
     for (const z of [-0.5, 1.5])
       await expectRconSuccess(
@@ -316,7 +324,16 @@ export async function pursuitHome(
       if (e.peakDistance > 50) break;
       continue;
     }
-    if (!e.enemyAdvanced) {
+    if (distant) {
+      const mob = await readServerPosition(r, "@e[tag=pursuing,limit=1]");
+      if (Math.hypot(mob.x - 10.5, mob.z - 7.5) >= 5) e.enemyAdvanced = true;
+      if (
+        e.enemyAdvanced &&
+        e.escapeMoves >= 2 &&
+        Math.hypot(mob.x - p.x, mob.z - p.z) > 16
+      )
+        clear = true;
+    } else if (!e.enemyAdvanced) {
       await r.command("scoreboard players set #pursue fixture 0");
       await r.command(
         "execute positioned -5.5 70 0.5 if entity @e[tag=pursuing,distance=5..] run scoreboard players set #pursue fixture 1",
@@ -328,7 +345,7 @@ export async function pursuitHome(
       distance <= 1.5 &&
       Math.abs(p.y - 70) < 0.3 &&
       e.escapeMoves >= 2 &&
-      (e.escapeHomeDistance ?? Infinity) < 30 &&
+      (distant ? clear : (e.escapeHomeDistance ?? Infinity) < 30) &&
       e.enemyAdvanced
     ) {
       e.atHome = true;

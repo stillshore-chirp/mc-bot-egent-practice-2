@@ -284,6 +284,45 @@ describe("escape direction under sustained pursuit", () => {
       expect(exit("zombie")).toBeLessThan(12);
     },
   );
+  it.each([-1, 1])(
+    "opens a decisive gap even far from home without extending the chase outward (%i)",
+    (side) => {
+      const mob = enemy("creeper", 12);
+      const home = { x: 0.5 + 44 * side, z: 0.5 };
+      const choose = (permit: (p: { x: number; z: number }) => boolean) => {
+        const op = escapeRoute(
+          view([mob], 9),
+          floor,
+          [mob.position],
+          permit,
+          [],
+          home,
+        );
+        if (op?.kind !== "move_to") throw Error("No retreat");
+        return op.position;
+      };
+      const exit = choose(allowed);
+      expect(
+        Math.hypot(exit.x - mob.position.x, exit.z - mob.position.z) - 4,
+      ).toBeGreaterThanOrEqual(15);
+      expect(Math.hypot(exit.x - home.x, exit.z - home.z)).toBeLessThan(45);
+      const corridor = choose((p) => p.z === 0);
+      expect((corridor.x - 0.5) * side).toBeGreaterThan(0);
+      // If making the gap would lead straight away from home, keep the
+      // lateral exit instead of spending another leg heading out.
+      const arc = escapeRoute(
+        view([mob], 9),
+        floor,
+        [mob.position],
+        allowed,
+        [],
+        { x: 0.5, z: 44.5 },
+      );
+      if (arc?.kind !== "move_to") throw Error("No turn");
+      expect(arc.position.z).toBeGreaterThanOrEqual(-1.5);
+    },
+  );
+
   it("uses the full open leg to break pursuit instead of circling the entrance", () => {
     const mob = enemy("creeper", 12);
     const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {

@@ -91,6 +91,7 @@ export const cases = [
   "lava-resume",
   "timber-return",
   "wounded-return",
+  "distant-return",
   "blast-pocket",
   "armored-fixed",
   "armored-return",
