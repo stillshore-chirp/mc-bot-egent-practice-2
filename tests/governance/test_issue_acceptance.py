@@ -1,5 +1,7 @@
 import hashlib
 import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
 
 from scripts.issue_acceptance import check_issue, check_pr
 
@@ -67,6 +69,36 @@ class Gate(unittest.TestCase):
             acceptance(2, body.replace("実証　隔離ワールド", ""), proof)
         with self.assertRaises(ValueError):
             acceptance(2, body, dict(proof, live="同因再発"))
+
+    def test_evidence_date_uses_the_utc_day(self):
+        from scripts.evaluation_delivery import acceptance
+
+        # The same observation is already on the next calendar day in Japan.
+        stamp = "2026-12-29T00:24:20+09:00"
+        proof = dict(revision="a"*40, counter="対象外の品も比較", continued="装着を維持",
+                     unit="装備条件を検査", paper="Paperで再現", live="改善確認",
+                     rows=[["空", "装着", stamp, "https://github.com/example/test/pull/9"]])
+        with patch("scripts.evaluation_delivery.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat(stamp).astimezone(timezone.utc)
+            rendered, _ = acceptance(2, ISOLATED.split("## 受入照合")[0], proof)
+        self.assertIn("|2026-12-28|", rendered)
+        for utc, next_day_allowed in [("2026-12-28T15:24:20+00:00", False),
+                           ("2026-12-28T23:59:59+00:00", False),
+                           ("2026-12-29T00:00:00+00:00", True)]:
+            with self.subTest(utc=utc), patch("scripts.issue_acceptance.datetime") as clock:
+                instant = datetime.fromisoformat(utc)
+                clock.now.side_effect = lambda tz=None: instant.astimezone(tz)
+                check_issue(2, rendered, True)
+                check_issue(2, DONE, True)
+                next_day = rendered.replace("|2026-12-28|", "|2026-12-29|")
+                if next_day_allowed:
+                    check_issue(2, next_day, True)
+                else:
+                    with self.assertRaisesRegex(ValueError, "未来の確認日"):
+                        check_issue(2, next_day, True)
+                for bad in ("2026-12-30", "2026-02-29"):
+                    with self.assertRaises(ValueError):
+                        check_issue(2, rendered.replace("|2026-12-28|", "|" + bad + "|"), True)
 
     def test_contract(self):
         check_issue(2, START)
