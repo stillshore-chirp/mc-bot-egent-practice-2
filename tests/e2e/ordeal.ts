@@ -4815,16 +4815,18 @@ async function timberReturnTrial(
   }
 }
 
-async function armoredReturnTrial(
+async function pursuitReturnTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
   owner: string,
   create: Create,
-  wounded = false,
-  fixed = false,
+  scenario: "armored" | "circuit" | "distant" | "wounded" = "armored",
 ) {
+  const distant = scenario === "distant";
+  const wounded = scenario === "wounded";
+  const fixed = scenario === "circuit" || distant;
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
@@ -4850,7 +4852,7 @@ async function armoredReturnTrial(
       if ((await readScore(r, "#spawning", "fixture")) !== 0)
         throw new SmokeError("WORLD_FIXTURE_FAILED");
     }
-    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("tp " + bot + (distant ? " 10.5 70 0.5" : " 0.5 70 0.5"));
     await pursuitHome(
       r,
       bot,
@@ -4859,8 +4861,9 @@ async function armoredReturnTrial(
       runtime,
       e,
       async () => undefined,
-      wounded ? "wounded" : fixed ? "circuit" : "armored",
+      scenario,
     );
+    if (distant) return true;
     const view = await body.observe();
     if (
       travelContact(view, owner)(-1, "zombie") !== wounded ||
@@ -4871,24 +4874,30 @@ async function armoredReturnTrial(
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     return true;
   } finally {
+    const label = {
+      distant: "distant-return",
+      wounded: "wounded-return",
+      circuit: "armored-fixed",
+      armored: "armored-return",
+    }[scenario];
     checkpoint(
-      (wounded
-        ? "wounded-return-"
-        : fixed
-          ? "armored-fixed-"
-          : "armored-return-") +
-        [
-          Number(e.passedScreen),
-          Number(e.interruptedBeforeHit),
-          e.nearestContact == null ? 0 : Math.round(e.nearestContact * 10),
-          e.escapeMoves,
-          e.peakDistance,
-          e.returnedMs,
-          Number(e.patrolFinished),
-          Number(e.dirtRetained),
-          e.minHealth,
-          e.deaths,
-        ].join("-"),
+      [
+        label,
+        ...(distant
+          ? [Number(e.enemyAdvanced), Number(e.atHome)]
+          : [
+              Number(e.passedScreen),
+              Number(e.interruptedBeforeHit),
+              e.nearestContact == null ? 0 : Math.round(e.nearestContact * 10),
+            ]),
+        e.escapeMoves,
+        e.peakDistance,
+        e.returnedMs,
+        Number(e.patrolFinished),
+        ...(distant ? [] : [Number(e.dirtRetained)]),
+        e.minHealth,
+        e.deaths,
+      ].join("-"),
     );
     await runtime.shutdown();
     store.close();
@@ -14545,12 +14554,14 @@ export async function verifyOrdeal(
       "timber-return": () =>
         timberReturnTrial(client, body, r, bot, owner, create),
       "wounded-return": () =>
-        armoredReturnTrial(client, body, r, bot, owner, create, true),
+        pursuitReturnTrial(client, body, r, bot, owner, create, "wounded"),
+      "distant-return": () =>
+        pursuitReturnTrial(client, body, r, bot, owner, create, "distant"),
       "blast-pocket": () => blastPocketTrial(body, r, bot, owner),
       "armored-fixed": () =>
-        armoredReturnTrial(client, body, r, bot, owner, create, false, true),
+        pursuitReturnTrial(client, body, r, bot, owner, create, "circuit"),
       "armored-return": () =>
-        armoredReturnTrial(client, body, r, bot, owner, create),
+        pursuitReturnTrial(client, body, r, bot, owner, create),
       "repair-retreat": () => contestedRepairTrial(client, body, r, bot),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
       "recover-pickup": () => woundedPickupTrial(client, body, r, bot),

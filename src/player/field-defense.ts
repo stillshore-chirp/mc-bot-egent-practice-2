@@ -617,7 +617,9 @@ export function escapeRoute(
           // leave us clear, finish that leg before resuming the trip.
           if (
             blastPursuit &&
-            distance <= buffer + 6 &&
+            // Farther out, take the same opportunity only when the turn
+            // stays on the way home or adds at most one block to the arc.
+            (distance <= buffer + 6 || gain >= -1) &&
             gap >= 15 + 4 &&
             Math.hypot(home.x - x - 0.5, home.z - z - 0.5) >= 12 &&
             score + gain > breakawayScore
