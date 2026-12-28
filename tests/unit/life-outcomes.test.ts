@@ -2621,6 +2621,21 @@ it("ranks only walked iron landings and skips failed or unproductive visits", ()
   expect(ironLandings(c, home, e, 50)).toEqual([]);
 });
 
+it("tries the other landing after returning without a cut and restores proximity after digging", () => {
+  const e = initial("overworld", 1);
+  const home = { x: 0, y: 51, z: 0 };
+  const c = { dimension: e.dimension, position: home } as Context;
+  const near = { x: 3, y: 16, z: 1 },
+    far = { ...near, z: 5 };
+  e.galleries = [{ y: 16, alongX: false, line: 3, low: 1, high: 5 }];
+  record(e, "visit", address("gallery", near), "move_to", b, b, true, 10, 20);
+  record(e, "back", "home/return", "move_to", b, b, true, 21, 30);
+  e.depart = 31;
+  expect(ironLandings(c, home, e, 32)).toEqual([far, near]);
+  record(e, "cut", address("probe", far), "dig", b, b, true, 33, 34);
+  expect(ironLandings(c, home, e, 35)).toEqual([near, far]);
+});
+
 it("finds another visible dry wall on the same level after leaving the axis", () => {
   const e = initial("overworld", 1);
   const c = {

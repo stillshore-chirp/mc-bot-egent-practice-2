@@ -5752,6 +5752,7 @@ async function bankTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  fromCamp: boolean,
 ) {
   const home = { x: 65, y: 70, z: -18 };
   const work = { x: 0, y: 52, z: -18 };
@@ -5787,8 +5788,15 @@ async function bankTrial(
     const experience = initial(dimension, Date.now());
     experience.depart = Date.now();
     experience.descended = true;
-    experience.alarm = "無収穫の調査が継続";
-    experience.passage = { ...axis, walked: true, walkedTo: 4, at: Date.now() };
+    if (!fromCamp) {
+      experience.alarm = "無収穫の調査が継続";
+      experience.passage = {
+        ...axis,
+        walked: true,
+        walkedTo: 4,
+        at: Date.now(),
+      };
+    }
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
@@ -5811,8 +5819,30 @@ async function bankTrial(
     const room = makeRoom(client, store);
     // eslint-disable-next-line @typescript-eslint/dot-notation
     const trip = room["provisioner"]["prospect"];
-    trip.resumeLevel(c, home);
-    trip.rememberBranch(axis, true);
+    if (fromCamp) {
+      // Seed only the confirmed arrival. Selection and the intervening
+      // trip are exercised separately in the displaced camp regression.
+      if (key(cell(await readServerPosition(r, bot))) !== key(tip))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      trip.recordResult(
+        {
+          phase: "歩行済みの坑道を再開",
+          survey: tip,
+          returning: false,
+          gallery: true,
+          alternativeLanding: true,
+          resumeFace: true,
+          restartFrom: home,
+        },
+        true,
+        [],
+        dimension,
+      );
+      checkpoint("bank-from-camp");
+    } else {
+      trip.resumeLevel(c, home);
+      trip.rememberBranch(axis, true);
+    }
     for (const wet of [true, false]) {
       const v = await body.observe();
       const next = room.provision(v, () => false);
@@ -6448,7 +6478,8 @@ async function galleryTrial(
         "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
       );
     else {
-      await bankTrial(client, body, r, bot);
+      await bankTrial(client, body, r, bot, false);
+      await bankTrial(client, body, r, bot, true);
       await relayExitTrial(client, body, r, bot);
     }
     checkpoint("gallery-build");

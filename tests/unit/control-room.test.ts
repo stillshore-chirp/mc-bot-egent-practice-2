@@ -8329,6 +8329,111 @@ it("chooses workshop overflow when the relay cannot take a complete stack", () =
   });
 });
 
+it.each(["new", "returned"])(
+  "resumes a flooded iron landing from a displaced camp (%s)",
+  async (mode) => {
+    const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+    const e = state.experience;
+    if (!e || !state.relay) throw Error();
+    const start = { x: -10, y: 51, z: 0 };
+    const chest = { ...start, x: -5 };
+    const tip = { x: 11, y: 16, z: 0 };
+    const bank = { ...tip, x: 12, y: 17 };
+    const face = { ...bank, x: 13, y: 18 };
+    for (const k of [
+      "work",
+      "entry",
+      "chest",
+      "crafting_table",
+      "furnace",
+    ] as const) {
+      const p = state.relay[k];
+      if (!p) throw Error();
+      state.relay[k] = { ...p, y: 52 };
+    }
+    state.landmarks = { home: chest, bed: start, respawn: start };
+    state.relay.stay = { depart: 1, probes: e.probes };
+    delete e.depart;
+    delete e.descended;
+    e.galleries = [{ y: 16, line: 0, alongX: true, low: 11, high: 21 }];
+    blocks.delete(key(target));
+    blocks.set(key(chest), "chest");
+    blocks.set(key(state.relay.crafting_table), "crafting_table");
+    blocks.set(key(tip), "water");
+    blocks.set(key({ ...tip, y: 15 }), "stone");
+    blocks.set(key({ ...bank, y: 16 }), "stone");
+    blocks.set(key(face), "stone");
+    Object.assign(stock, {
+      iron_helmet: 1,
+      iron_chestplate: 1,
+      iron_leggings: 1,
+      iron_boots: 1,
+      iron_pickaxe: 1,
+      iron_axe: 1,
+      iron_shovel: 1,
+      iron_hoe: 1,
+      shield: 1,
+      raw_iron: 16,
+      torch: 81,
+      bread: 12,
+    });
+    store.writeRoom(state);
+    let position = start;
+    const room = new ControlRoom(
+      store,
+      { ...w, context: () => ({ ...w.context(), position }) },
+      agent,
+    );
+    const held = {
+      ...v,
+      self: {
+        ...v.self,
+        equipment: {
+          hand: v.self.inventory[0],
+          "off-hand": { ...v.self.inventory[0], name: "shield" },
+        },
+      },
+    } as PlayerBodyObservation;
+    const plan = () => room.provision(held, () => false);
+    if (mode === "returned") {
+      // eslint-disable-next-line @typescript-eslint/dot-notation
+      const trip = room["provisioner"]["prospect"];
+      trip.resumeLevel({ ...w.context(), position: tip }, chest);
+      trip.recordResult(
+        { phase: "帰還", returning: true, survey: chest },
+        true,
+      );
+    }
+    const lower = plan();
+    expect(lower).toMatchObject({ survey: tip, returning: false });
+    if (!lower) throw Error();
+    const wet = { ...held, self: { ...held.self, inWater: true } };
+    await room.supply(
+      lower,
+      async () => {
+        position = tip;
+        return wet;
+      },
+      () => true,
+    );
+    const exit = room.provision(wet, () => false);
+    expect(exit?.op).toMatchObject({
+      kind: "move_to",
+      position: { x: 12.5, y: 17, z: 0.5 },
+    });
+    if (!exit) throw Error();
+    await room.supply(
+      exit,
+      async () => {
+        position = bank;
+        return held;
+      },
+      () => true,
+    );
+    expect(plan()?.op).toEqual({ kind: "dig", position: face });
+  },
+);
+
 it("continues gathering at an established iron mine after the last equipment upgrade", () => {
   const { store, state, stock, w, agent, v } = relayWorkshop();
   if (!state.experience) throw Error();
