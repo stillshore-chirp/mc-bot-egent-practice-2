@@ -9074,6 +9074,155 @@ async function litApproachTrial(
   }
 }
 
+async function interruptedChestTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const a = { x: 10, y: 207, z: -15 },
+    b = { ...a, x: 12 };
+  const dimension = client.survey.context().dimension;
+  const item = "netherite_chestplate";
+  const positions = [a, b];
+  store.writeRoom(
+    roomSchema.parse({
+      zones: positions.map((p, i) => ({
+        id: i + 1,
+        kind: "supply",
+        dimension,
+        a: p,
+        b: p,
+      })),
+      storageMemory: positions.map((position) => ({
+        dimension,
+        position,
+        at: Date.now(),
+        stock: { [item]: 1 },
+        space: {},
+      })),
+    }),
+  );
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill 7 206 -17 14 206 -4 stone",
+      "fill 7 207 -17 14 210 -4 air",
+      ...positions.flatMap((p) => [
+        "setblock " + String(p.x) + " 207 -15 chest[facing=south]",
+        "item replace block " +
+          String(p.x) +
+          " 207 -15 container.0 with " +
+          item,
+      ]),
+      "tp " + bot + " 10.5 207 -12.5 180 0",
+      'summon husk 10.5 207 -6.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["supply_intercept"]}',
+      "damage " + bot + " 12 minecraft:generic",
+    ])
+      await r.command(cmd);
+    await delay(550);
+    const room = makeRoom(client, store);
+    const next = async () => room.provision(await body.observe(), () => false);
+    const distance = async () =>
+      (await body.observe()).perception.nearbyHostiles?.entities.find(
+        (e) => e.name === "husk",
+      )?.distance;
+    const isTrip = (
+      step: NonNullable<Awaited<ReturnType<typeof next>>>,
+    ): step is Trip => "storage" in step;
+    const far = await distance();
+    const start = await next();
+    checkpoint(
+      "intercept-plan-" +
+        (start?.op?.kind ?? "none") +
+        "-" +
+        String(Math.floor(far ?? -1)) +
+        "-" +
+        String(Math.floor(client.survey.context().health)),
+    );
+    if (
+      !far ||
+      !start ||
+      !isTrip(start) ||
+      start.take?.item !== item ||
+      key(start.storage.position) !== key(a) ||
+      start.op?.kind !== "open_window" ||
+      client.survey.context().health >= 14
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("intercept-first");
+    // Inject the two recorded results at the executor boundary. Preserve
+    // real inventory, threat observations, selection and the second transfer.
+    let active = true;
+    const calls: string[] = [];
+    await room.supply(
+      start,
+      async (op) => {
+        calls.push(op.kind);
+        if (op.kind === "move_to") {
+          await r.command("tp @e[tag=supply_intercept] 10.5 207 -9.5");
+          active = false;
+        }
+        return null;
+      },
+      () => active,
+    );
+    await delay(300);
+    const near = await distance();
+    if (!near || near >= far || calls.join(",") !== "open_window,move_to")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const retry = await next();
+    checkpoint("intercept-retry-" + (retry?.op?.kind ?? "none"));
+    if (
+      !retry ||
+      !isTrip(retry) ||
+      retry.take?.item !== item ||
+      key(retry.storage.position) !== key(b) ||
+      retry.op?.kind !== "open_window"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("intercept-switched");
+    await r.command("kill @e[tag=supply_intercept]");
+    await delay(300);
+    const run: Execute = async (op) => {
+      if (op.kind === "open_window" && op.target.kind === "block")
+        await body.execute({
+          kind: "look",
+          target: {
+            x: op.target.position.x + 0.5,
+            y: op.target.position.y + 0.5,
+            z: op.target.position.z + 0.5,
+          },
+        });
+      const result = await body.execute(op);
+      checkpoint("intercept-" + op.kind + "-" + result.status);
+      return result.status === "successful" ? body.observe() : null;
+    };
+    await room.supply(retry, run, () => true);
+    await delay(600);
+    const equip = await next();
+    if (!equip || equip.op?.kind !== "equip" || equip.op.item !== item)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await room.supply(equip, run, () => true);
+    await r.command("scoreboard players set #worn fixture 0");
+    await r.command(
+      "execute if items block 10 207 -15 container.0 netherite_chestplate unless items block 12 207 -15 container.0 netherite_chestplate if items entity " +
+        bot +
+        " armor.chest netherite_chestplate run scoreboard players set #worn fixture 1",
+    );
+    if ((await readScore(r, "#worn", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
+    await r.command("kill @e[tag=supply_intercept]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 7 206 -17 14 210 -4 air");
+  }
+}
+
 async function stockFloorTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -14410,6 +14559,7 @@ export async function verifyOrdeal(
       "timber-reselect": () => localTimberTrial(client, body, r, bot, "miss"),
       "timber-break": () => localTimberTrial(client, body, r, bot, "early"),
       "lit-approach": () => litApproachTrial(client, body, r, bot),
+      "intercept-chest": () => interruptedChestTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
       "stock-bob": () => stockFloorTrial(client, body, r, bot, true),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),

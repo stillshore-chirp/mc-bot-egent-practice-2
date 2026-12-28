@@ -827,11 +827,21 @@ export class Stores {
       !this.read(p)
         ? { ...w.context().position }
         : undefined;
+    const dimension = this.dimension;
     // A marker or incidental deposit never justifies a detour.
     const after =
       t.displayUse || t.spareGear === "passing"
         ? await execute(op, t.phase)
-        : await openContainer(s, w, p, t, execute, current);
+        : await openContainer(s, w, p, t, execute, current, () => {
+            // The first open already failed. Losing control on the sidestep
+            // must not restart the same sequence on the next defense wake.
+            // Keep the contents and allow another chest immediately.
+            if (this.state === s && this.dimension === dimension)
+              this.blocked.set(
+                k,
+                Math.max(this.blocked.get(k) ?? 0, Date.now() + 4000),
+              );
+          });
     if (!current()) return false;
     if (!after) {
       const until = Date.now() + 60000;
@@ -972,6 +982,7 @@ export async function openContainer(
   t: Step,
   execute: Execute,
   current: () => boolean,
+  interruptedApproach?: () => void,
 ) {
   const { op } = t;
   if (!op || !current()) return null;
@@ -1027,7 +1038,10 @@ export async function openContainer(
           { kind: "move_to", position: spot, range: 0.5 },
           "設備の脇へ回り込む",
         );
-        if (!current()) return null;
+        if (!current()) {
+          if (!moved) interruptedApproach?.();
+          return null;
+        }
         if (
           moved &&
           w.context().dimension === ctx.dimension &&

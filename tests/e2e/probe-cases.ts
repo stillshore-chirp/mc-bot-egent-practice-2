@@ -100,6 +100,7 @@ export const cases = [
   "timber-reselect",
   "timber-break",
   "lit-approach",
+  "intercept-chest",
   "stock-floor",
   "stock-bob",
   "wading-store",
