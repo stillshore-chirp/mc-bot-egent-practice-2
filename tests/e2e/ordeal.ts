@@ -10,6 +10,7 @@ import {
 import { randomUUID } from "node:crypto";
 import {
   digContact,
+  escapeRoute,
   travelContact,
   visibleThreats,
 } from "../../src/player/field-defense.js";
@@ -1167,6 +1168,124 @@ async function recoveryTrial(
     delete client.canRecoverOperation;
     await manager.shutdown("storage recovery trial complete");
   }
+}
+
+// Use the observed start of a real one-block move as the previous
+// footing. Compare the two route choices on the same loaded terrain.
+async function blastPocketTrial(
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  for (const cmd of [
+    "clear " + bot,
+    "fill -1 207 -2 23 211 8 stone",
+    "fill 0 208 -1 0 210 7 air",
+    "fill 1 208 0 3 210 0 air",
+    "fill 3 208 1 3 210 4 air",
+    "fill 4 208 4 22 210 4 air",
+    "tp " + bot + " 0.5 208 -0.5 0 0",
+    'summon creeper 0.5 208 6.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pocket_pursuit"]}',
+    'summon item 21.5 208 4.5 {Item:{id:"minecraft:iron_sword",count:1},PickupDelay:0s}',
+  ])
+    await r.command(cmd);
+  await delay(600);
+  const from = await readServerPosition(r, bot);
+  if (
+    (
+      await body.execute({
+        kind: "move_to",
+        position: { x: 0.5, y: 208, z: 0.5 },
+        range: 0.3,
+      })
+    ).status !== "successful"
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  const start = await body.observe();
+  const mob = visibleThreats(start, owner).find((m) => m.name === "creeper");
+  const map = body.worksite?.();
+  if (
+    !mob ||
+    !map ||
+    Math.abs(mob.distance - 6) > 0.4 ||
+    Math.abs(from.z + 0.5) > 0.2
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const choose = (trail: (typeof from)[]) =>
+    escapeRoute(
+      start,
+      map,
+      [mob.position],
+      () => true,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      trail,
+    );
+  const baseline = choose([]);
+  const step = choose([from]);
+  checkpoint(
+    [
+      "pocket",
+      baseline?.kind === "move_to" ? Math.floor(baseline.position.z) : 99,
+      step?.kind === "move_to" ? Math.floor(step.position.x) : 99,
+    ].join("-"),
+  );
+  if (
+    baseline?.kind !== "move_to" ||
+    baseline.position.z >= 0 ||
+    step?.kind !== "move_to" ||
+    step.position.x < 3
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  await expectRconSuccess(
+    r,
+    "data merge entity @e[tag=pocket_pursuit,limit=1] {NoAI:0b}",
+  );
+  const sprint = { escapeSprint: true };
+  if (
+    (await body.execute(step, undefined, true, sprint)).status !==
+      "successful" ||
+    (await readServerPosition(r, bot)).x < 3
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  const to = { x: 21.5, y: 208, z: 4.5 };
+  if (
+    (
+      await body.execute(
+        { kind: "move_to", position: to, range: 0.6 },
+        undefined,
+        true,
+        sprint,
+      )
+    ).status !== "successful"
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  await delay(600);
+  const p = await readServerPosition(r, bot);
+  const enemy = await readServerPosition(r, "@e[tag=pocket_pursuit,limit=1]");
+  const gap = Math.hypot(p.x - enemy.x, p.z - enemy.z);
+  checkpoint(
+    [
+      "pocket-gap",
+      Math.floor(gap),
+      "advance",
+      Math.floor(Math.hypot(enemy.x - 0.5, enemy.z - 6.5)),
+    ].join("-"),
+  );
+  if (
+    gap <= mob.distance ||
+    Math.hypot(enemy.x - 0.5, enemy.z - 6.5) < 1 ||
+    (await readInventoryCount(r, bot, "iron_sword", "#kit", "fixture")) !== 1 ||
+    (await body.observe()).self.health !== start.self.health
+  )
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  checkpoint("pocket-recovered");
 }
 
 async function blastCoverTrial(
@@ -14141,6 +14260,7 @@ export async function verifyOrdeal(
         timberReturnTrial(client, body, r, bot, owner, create),
       "wounded-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create, true),
+      "blast-pocket": () => blastPocketTrial(body, r, bot, owner),
       "armored-fixed": () =>
         armoredReturnTrial(client, body, r, bot, owner, create, false, true),
       "armored-return": () =>

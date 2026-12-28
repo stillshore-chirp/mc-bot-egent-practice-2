@@ -356,6 +356,32 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it("prefers a clear side step to hopping back into a dead end beside a creeper", () => {
+    const mob = enemy("creeper", 6);
+    const pick = (alternate: boolean, level = 70) => {
+      const step = escapeRoute(
+        view([mob]),
+        floor,
+        [mob.position],
+        (p) =>
+          (p.x === 0 && p.z >= -1 && p.z <= 0) ||
+          (alternate && p.z === 0 && p.x >= 1 && p.x <= 3),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        false,
+        false,
+        undefined,
+        [{ x: 0.5, y: level, z: -0.5 }],
+      );
+      if (step?.kind !== "move_to") throw Error("missing blast exit");
+      return step.position;
+    };
+    expect(pick(true)).toMatchObject({ x: 3.5, z: 0.5 });
+    expect(pick(false)).toMatchObject({ x: 0.5, z: -0.5 });
+    expect(pick(true, 74)).toMatchObject({ x: 0.5, z: -0.5 });
+  });
   it("turns away from an earlier chase leg without discarding a sole exit or another floor", () => {
     const choose = (y: number, both = true, returning = true) =>
       escapeRoute(
