@@ -1682,6 +1682,127 @@ describe("CompanionRuntime", () => {
   });
 
   it.each([
+    { meal: "bread", health: 10, food: 17, lock: "", cover: true },
+    { meal: "bread", health: 12, food: 17, lock: "", cover: true },
+    { meal: "rotten_flesh", health: 12, food: 17, lock: "", cover: false },
+    { meal: "rotten_flesh", health: 11, food: 17, lock: "", cover: true },
+    { meal: "rotten_flesh", health: 10, food: 17, lock: "", cover: true },
+    { meal: "rotten_flesh", health: 10, food: 18, lock: "", cover: false },
+    { meal: "rotten_flesh", health: 10, food: 17, lock: "place", cover: false },
+    { meal: "rotten_flesh", health: 10, food: 17, lock: "equip", cover: false },
+  ])(
+    "screens a dead-end meal from an archer ($meal, health $health, food $food, lock '$lock')",
+    async ({ meal, health, food, lock, cover }) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      store.writeRoom(roomSchema.parse({ locks: lock ? [lock] : [] }));
+      // The only open corridor leads straight towards the shooter.
+      let height = 0;
+      const block = ({ x, y, z }: { x: number; y: number; z: number }) => {
+        if (z !== 0 || x < 0 || y < 64 || y > 65) return "stone";
+        return x === 2 && y < 64 + height ? "cobblestone" : "air";
+      };
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({ cell: block, targets: () => [] }),
+      });
+      body.foodNames.add(meal);
+      body.foodNames.add("rotten_flesh");
+      const view = () =>
+        makeObservation({
+          health,
+          food,
+          inventory: [
+            foodItem(meal, 9),
+            ...(meal === "bread" ? [foodItem("rotten_flesh", 11)] : []),
+            ...(height < 2 ? [foodItem("cobblestone", 10, 2 - height)] : []),
+          ],
+          nearbyHostiles: makeNearbyHostiles(
+            height < 2 ? [{ ...hostileEntity(3, 9), name: "skeleton" }] : [],
+          ),
+        });
+      body.observation = view();
+      const room = new ControlRoom(
+        store,
+        {
+          block,
+          recipe: () => undefined,
+          context: () => ({
+            dimension: "overworld",
+            position: { x: 0, y: 64, z: 0 },
+            stock: { rotten_flesh: 1, [meal]: 1, cobblestone: 2 - height },
+            day: 1,
+            tick: 1,
+            away: true,
+            health,
+            food,
+            rain: false,
+          }),
+        },
+        {
+          consult: vi.fn<CompanionAgent["consult"]>(),
+          status: () =>
+            ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+        },
+      );
+      vi.spyOn(room, "provision").mockReturnValue(undefined);
+      body.executeHandler = async (op) => {
+        const before = body.observation;
+        if (op.kind === "place") {
+          height++;
+          body.observation = view();
+        }
+        return body.result(
+          op,
+          "cover-" + String(body.executed.length),
+          "successful",
+          body.observation,
+          before,
+        );
+      };
+      const runtime = new CompanionRuntime({
+        ownerUsername: "Builder",
+        store,
+        room,
+        body,
+        agent: new FakeAgent([emptyDecision()]),
+        say: async () => undefined,
+      });
+      runtimes.push(runtime);
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(body.observeCalls).toBeGreaterThan(0);
+      expect(body.executed.filter((op) => op.kind === "place")).toEqual(
+        cover
+          ? [64, 65].map((y) => ({
+              kind: "place",
+              item: "cobblestone",
+              face: "up",
+              position: { x: 2, y, z: 0 },
+            }))
+          : [],
+      );
+      if (cover) {
+        const actions = body.executed.filter(
+          (op) =>
+            op.kind === "consume" ||
+            op.kind === "place" ||
+            op.kind === "move_to",
+        );
+        expect(actions.slice(0, 2).map((op) => op.kind)).toEqual([
+          "place",
+          "place",
+        ]);
+        expect(actions[2]).toEqual(
+          meal === "bread"
+            ? { kind: "consume" }
+            : { kind: "consume", item: "rotten_flesh" },
+        );
+      }
+      await runtime.shutdown();
+    },
+  );
+
+  it.each([
     "near",
     "gone",
     "blocked",

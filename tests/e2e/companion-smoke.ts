@@ -361,6 +361,7 @@ async function runScenario(
         scenario === "bed-meal" ||
         scenario === "fork-meal" ||
         scenario === "pinned-meal" ||
+        scenario === "emergency-meal" ||
         scenario === "sheltered-rest" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
@@ -443,6 +444,7 @@ async function executeSmoke(
         "dawn-rest",
         "safe-meal",
         "pinned-meal",
+        "emergency-meal",
         "bed-meal",
         "fork-meal",
         "sheltered-rest",
@@ -850,6 +852,7 @@ async function executeSmoke(
     scenario === "bed-meal" ||
     scenario === "fork-meal" ||
     scenario === "pinned-meal" ||
+    scenario === "emergency-meal" ||
     scenario === "patrol" ||
     scenario === "sheltered-rest" ||
     scenario === "night-rest" ||
@@ -1071,6 +1074,7 @@ async function executeSmoke(
       if (
         scenario === "safe-meal" ||
         scenario === "pinned-meal" ||
+        scenario === "emergency-meal" ||
         scenario === "bed-meal" ||
         scenario === "fork-meal"
       ) {

@@ -120,6 +120,7 @@ export const scenarios = [
   "dawn-rest",
   "safe-meal",
   "pinned-meal",
+  "emergency-meal",
   "bed-meal",
   "fork-meal",
   "bank",
