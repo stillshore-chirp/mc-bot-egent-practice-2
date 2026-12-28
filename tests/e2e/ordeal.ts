@@ -3193,6 +3193,103 @@ async function ironDetourTrial(
   }
 }
 
+async function mineralStackTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    for (const cmd of [
+      "fill 7 207 -18 15 211 -12 stone",
+      "fill 8 208 -17 11 210 -13 air",
+      "setblock 10 210 -15 glowstone",
+      "setblock 12 209 -15 coal_ore",
+      "setblock 13 209 -15 iron_ore",
+      "tp " + bot + " 10.5 208 -14.5 -90 5",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...[
+        "iron_sword",
+        "bread 8",
+        "torch 12",
+        "cobblestone 16",
+        "saddle 29",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(800);
+
+    const start = await body.observe();
+    const slots = (v: typeof start) =>
+      v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
+    if (
+      slots(start) !== 34 ||
+      !start.perception.blocks.some((b) => b.name === "coal_ore") ||
+      start.perception.blocks.some((b) => b.name === "iron_ore")
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("minerals-visible-coal-34");
+    // Use the runtime so the approach can clear the lower stone (#876).
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = 0;
+    for (let turn = 0; turn < 80; turn++) {
+      await delay(200);
+      const events = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 40,
+      }).records;
+      const cut = events.find((a) => a.operation.kind === "dig")?.operation;
+      if (cut?.kind === "dig" && cut.position.x !== 12) return false;
+      if (last === events.length) continue;
+      last = events.length;
+      const recent = events.at(-1);
+      if (recent)
+        checkpoint(`minerals-${recent.operation.kind}-${recent.status}`);
+      if (
+        events.some(
+          (e) =>
+            !e.bodyEvidence.sameLife ||
+            (e.operation.kind === "collect_item" && e.status !== "successful"),
+        )
+      )
+        return false;
+      const coal = await readInventoryCount(r, bot, "coal", "#ore", "fixture");
+      const iron = await readInventoryCount(
+        r,
+        bot,
+        "raw_iron",
+        "#ore",
+        "fixture",
+      );
+      checkpoint(`minerals-coal-${coal}-iron-${iron}`);
+      if (coal === 1 && iron === 1) {
+        const after = await body.observe();
+        return (
+          slots(after) === 36 &&
+          [12, 13].every(
+            (x) => client.survey.block({ x, y: 209, z: -15 }) === "air",
+          ) &&
+          after.self.health === 20
+        );
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 207 -18 15 211 -12 air");
+    await delay(500);
+  }
+}
+
 async function ironStackTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -15547,6 +15644,8 @@ export async function verifyOrdeal(
       detour: () => ironDetourTrial(client, body, r, bot),
       "open-stacks": () =>
         ironStackTrial(client, body, r, bot, owner, create, true),
+      "mineral-stacks": () =>
+        mineralStackTrial(client, body, r, bot, owner, create),
       stacks: () => ironStackTrial(client, body, r, bot, owner, create),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>

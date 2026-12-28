@@ -13,7 +13,7 @@ import { FurnaceBank } from "./furnace-bank.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
 import { miningOrder } from "./materials.js";
-import { oreTier, oreTiers } from "../minecraft/ore.js";
+import { mineralYield, oreTier, oreTiers } from "../minecraft/ore.js";
 import { Roadwork, type RoadStep, type RoadTrip } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
@@ -311,6 +311,7 @@ const minerals = [
 // Local replay of the opportunistic ore pass. Other planners (notably
 // iron supply) may still select a block later in the same decision.
 type OreOutcome =
+  | "capacity"
   | "repair"
   | "protected"
   | "changed"
@@ -1911,6 +1912,28 @@ export class Provisioner {
         deferContestedWork(breakingOff, c.position, now);
       return { ...back, retreat: true };
     };
+    const carriedSlots = v.self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    );
+    const used = carriedSlots.length;
+    const tight = used >= 34;
+    const canCarryIron = canReceive(carriedSlots, "raw_iron");
+    // Leave space for iron after taking an incidental drop. A partial
+    // stack can receive the whole drop without using the last free slot.
+    const stackRoom = (name: string) =>
+      carriedSlots.reduce(
+        (sum, i) =>
+          sum +
+          (i.name === name ? Math.max(0, (i.stackSize ?? 64) - i.count) : 0),
+        0,
+      );
+    const freeForMinerals =
+      36 - used - (tight && !stackRoom("raw_iron") ? 1 : 0);
+    const fitsMineral = (name: string, count: number) =>
+      !tight ||
+      (name === "raw_iron"
+        ? canCarryIron
+        : freeForMinerals > 0 || (canCarryIron && stackRoom(name) >= count));
     // Reaching an intermediate retreat waypoint does not satisfy hunger.
     // Keep food ahead of the material order on both sides of the retreat
     // threshold, including the harvest and crafting steps on arrival.
@@ -1923,6 +1946,10 @@ export class Provisioner {
         (d) =>
           d.droppedItem &&
           items.includes(d.droppedItem.name) &&
+          (!incidental ||
+            !tight ||
+            !minerals.includes(d.droppedItem.name) ||
+            fitsMineral(d.droppedItem.name, d.droppedItem.count)) &&
           !(
             weakened &&
             food.includes(d.droppedItem.name) &&
@@ -2112,12 +2139,6 @@ export class Provisioner {
         if (berries) return choose(berries, "食料の補充", "回復用の実を採取");
       }
     }
-    // Only the main inventory and hotbar compete for collected items.
-    const carriedSlots = v.self.inventory.filter(
-      (i) => i.slot >= 9 && i.slot < 45,
-    );
-    const used = carriedSlots.length;
-    const tight = used >= 34;
     const growing = s.jobs.filter(
       (j) =>
         j.dimension === c.dimension &&
@@ -2639,11 +2660,14 @@ export class Provisioner {
       const space = prepareSlots(used - 32, "passing");
       if (space) return choose(space, "収納", "近くの収納に余分な装備を預ける");
     }
-    // The sorting threshold is not an inventory limit. When space is
-    // scarce, reserve it for iron rather than incidental minerals.
-    const canCarryIron = canReceive(carriedSlots, "raw_iron");
+    const isIron = (name: string) => /^(?:deepslate_)?iron_ore$/u.test(name);
     const fitsOre = (name: string) =>
-      !tight || (canCarryIron && /^(?:deepslate_)?iron_ore$/u.test(name));
+      !tight ||
+      (isIron(name)
+        ? canCarryIron
+        : fitsMineral(
+            ...mineralYield(name, v.self.equipment.hand?.enchantments),
+          ));
     if (
       !needMeal &&
       !s.smelting &&
@@ -2902,7 +2926,8 @@ export class Provisioner {
           if (!oldest.done) this.deferredOres.delete(oldest.value);
         }
       };
-      const loose = drop(tight ? ["raw_iron"] : minerals, true);
+      const loose =
+        (tight ? drop(["raw_iron"], true) : undefined) ?? drop(minerals, true);
       if (eligible(loose)) {
         checks.orePass = "pickup";
         for (const b of v.perception.blocks)
@@ -2911,10 +2936,18 @@ export class Provisioner {
         return choose(loose, "露出鉱物", "鉱物を回収");
       }
       const hand = v.self.equipment.hand;
-      for (const b of v.perception.blocks) {
+      const visible = tight
+        ? v.perception.blocks
+            .filter((b) => oreTier(b.name) > 0)
+            .sort((a, b) => Number(isIron(b.name)) - Number(isIron(a.name)))
+        : v.perception.blocks;
+      for (const b of visible) {
         const tier = oreTier(b.name);
-        if (!tier || !fitsOre(b.name) || b.position.dimension !== c.dimension)
+        if (!tier || b.position.dimension !== c.dimension) continue;
+        if (!fitsOre(b.name)) {
+          checks.count(b.name, "capacity");
           continue;
+        }
         const { x, y, z } = b.position,
           p = { x, y, z };
         const op = { kind: "dig", position: p } as const,

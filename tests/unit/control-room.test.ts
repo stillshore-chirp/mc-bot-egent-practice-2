@@ -9127,6 +9127,112 @@ it.each(["visible", "hidden", "gone", "tool", "preview"])(
   },
 );
 
+it.each([
+  [34, "coal_ore", "none", 0, "plain", true],
+  [35, "coal_ore", "none", 0, "plain", false],
+  [35, "coal_ore", "coal", 63, "plain", true],
+  [35, "coal_ore", "coal", 64, "plain", false],
+  [35, "coal_ore", "raw_iron", 63, "plain", true],
+  [35, "coal_ore", "raw_iron", 64, "plain", false],
+  [35, "coal_ore", "coal", 63, "fortune", false],
+  [35, "coal_ore", "coal_ore", 63, "silk_touch", true],
+  [35, "deepslate_copper_ore", "raw_copper", 59, "plain", true],
+  [35, "deepslate_copper_ore", "raw_copper", 60, "plain", false],
+  [36, "coal_ore", "coal", 63, "plain", false],
+  [36, "coal_ore", "coal", 63, "both", true],
+  [36, "coal_ore", "coal", 64, "both", false],
+  [35, "coal", "none", 0, "drop", false],
+  [35, "coal", "coal", 63, "drop", true],
+  [35, "coal", "coal", 63, "pair", false],
+  [34, "coal_ore", "none", 0, "iron", false],
+] as const)(
+  "reserves iron capacity with %i slots used: %s and %s x%i (%s)",
+  (used, name, item, count, mode, ok) => {
+    const { store, world, agent, blocks } = setup();
+    const pick = {
+      name: "stone_pickaxe",
+      slot: 9,
+      count: 1,
+      durability: 50,
+      enchantments:
+        mode === "fortune" || mode === "silk_touch"
+          ? [{ name: mode, level: 1 }]
+          : [],
+    };
+    const extras = [
+      ...(count ? [{ name: item, count }] : []),
+      ...(mode === "both" ? [{ name: "raw_iron", count: 12 }] : []),
+    ];
+    const carried = [
+      pick,
+      ...[
+        ...extras,
+        ...Array.from({ length: used - extras.length - 1 }, () => ({
+          name: "saddle",
+          count: 1,
+        })),
+      ].map((i, j) => ({ ...i, slot: j + 10 })),
+    ];
+    const stock = {
+      stone_pickaxe: 1,
+      bread: 4,
+      torch: 16,
+      iron_sword: 1,
+      ...Object.fromEntries(extras.map((i) => [i.name, i.count])),
+    };
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), stock }) },
+      agent,
+    );
+    const loose = mode === "drop" || mode === "pair";
+    const ore = (name: string, p: Point) => {
+      blocks.set(key(p), name);
+      return { name, position: { ...p, dimension: "overworld" }, distance: 2 };
+    };
+    const iron = { ...target, z: 1 };
+    const step = room.provision(
+      {
+        ...view,
+        self: { ...view.self, inventory: carried, equipment: { hand: pick } },
+        perception: {
+          ...view.perception,
+          blocks: loose
+            ? []
+            : [
+                ore(name, target),
+                ...(mode === "iron" ? [ore("iron_ore", iron)] : []),
+              ],
+          nearbyDroppedItems: {
+            entities: loose
+              ? [
+                  {
+                    id: 41,
+                    distance: 2,
+                    position: { ...target, dimension: "overworld" },
+                    droppedItem: { name, count: mode === "pair" ? 2 : 1 },
+                  },
+                ]
+              : [],
+          },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+    const action = loose
+      ? { kind: "collect_item", entityId: 41 }
+      : { kind: "dig", position: target };
+    if (ok) expect(step?.op).toEqual(action);
+    else expect(step?.op).not.toEqual(action);
+    if (mode === "iron")
+      expect(step?.op).toEqual({ kind: "dig", position: iron });
+    if (!ok && !loose && mode !== "iron" && used < 36)
+      expect(room.decisions[0]?.ores).toEqual({
+        [name]: { seen: 1, capacity: 1 },
+      });
+  },
+);
+
 it("counts the unexamined ore tail without probing it or recording positions", () => {
   const { store, world, agent, blocks } = setup();
   const tail = { ...target, x: 37 };
