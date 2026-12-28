@@ -542,7 +542,12 @@ export class Prospect {
           };
         }
       }
-      if (deep && remaining > 32)
+      // A failed direct walk can leave us below the stairs but inside
+      // the short-return radius. Keep looking for a usable intermediate leg.
+      if (
+        deep &&
+        (remaining > 32 || (available && !available(plan(home, true))))
+      )
         return this.returnLeg(w, c, home, reject, available, checks, "survey");
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.add("探索", "拠点までの直接移動に危険あり");
