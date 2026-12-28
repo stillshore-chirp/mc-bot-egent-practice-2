@@ -15394,6 +15394,7 @@ export async function verifyOrdeal(
       "wool-bed": () => woolTrial(client, body, r, bot, true),
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
+      "grass-descent": () => firstIronTrial(client, body, r, bot, true),
       "first-iron": () => firstIronTrial(client, body, r, bot),
       "stocked-field": () => stockedFieldTrial(client, body, r, bot),
       "first-field": () => firstFieldTrial(client, body, r, bot),
@@ -17518,6 +17519,7 @@ async function firstIronTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  grass = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -17551,12 +17553,18 @@ async function firstIronTrial(
     for (const cmd of [
       "time set 3000",
       "difficulty peaceful",
-      "fill 7 207 -35 19 207 -11 grass_block",
+      ...(grass
+        ? [
+            "fill -23 201 -49 47 205 21 stone",
+            "fill -23 206 -49 47 206 21 dirt",
+            "fill -23 207 -49 47 207 21 grass_block",
+          ]
+        : ["fill 7 207 -35 19 207 -11 grass_block"]),
       "fill 11 207 -15 13 207 -13 iron_block",
       "setblock 12 208 -14 chest",
       "setblock 9 208 -14 red_bed[facing=north,part=foot] strict",
       "setblock 9 208 -15 red_bed[facing=north,part=head] strict",
-      "fill 12 208 -29 13 208 -29 iron_ore",
+      ...(grass ? [] : ["fill 12 208 -29 13 208 -29 iron_ore"]),
       "setblock 15 208 -17 bamboo_fence",
       "setblock 15 208 -15 bamboo_fence",
       "clear " + bot,
@@ -17590,10 +17598,13 @@ async function firstIronTrial(
       w.context().health !== 20 ||
       (await held("raw_iron")) !== 0 ||
       (await held("iron_ingot")) !== 3 ||
-      w.ironSites().filter((p) => w.block(p) === "iron_ore").length !== 2
+      w.ironSites().filter((p) => w.block(p) === "iron_ore").length !==
+        (grass ? 0 : 2)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    for (let i = 0; i < 20; i++) {
+    let top: Point | undefined;
+    let stone = 0;
+    for (let i = 0; i < (grass ? 32 : 20); i++) {
       const v = await body.observe();
       const step = room.provision(v, () => false, "selection");
       const op = step?.op;
@@ -17602,10 +17613,23 @@ async function firstIronTrial(
           `first-iron-travel-${Math.round(Math.hypot(op.position.x - home.x, op.position.z - home.z))}`,
         );
       checkpoint("first-iron-" + (op?.kind ?? "none"));
+      if (grass && op?.kind === "dig") {
+        const here = cell(v.self.position);
+        const name = w.block(op.position);
+        if (
+          !name ||
+          !["stone", "grass_block", "dirt"].includes(name) ||
+          (here.x === op.position.x && here.z === op.position.z)
+        )
+          return false;
+        top ??= here;
+        if (name === "stone") stone++;
+        checkpoint(`grass-cut-${name}-at-${op.position.y}`);
+      }
       if (
         !step ||
         !op ||
-        (op.kind === "dig" && w.block(op.position) !== "iron_ore") ||
+        (!grass && op.kind === "dig" && w.block(op.position) !== "iron_ore") ||
         op.kind === "craft"
       )
         return false;
@@ -17627,6 +17651,30 @@ async function firstIronTrial(
           () => true,
         );
       await delay(550);
+      if (grass) {
+        const bottom = cell(await readServerPosition(r, bot));
+        if (top && stone && bottom.y <= top.y - 5) {
+          if (
+            (await held("cobblestone")) < 1 ||
+            w.block(home) !== "chest" ||
+            w.block({ x: 9, y: 208, z: -15 }) !== "red_bed"
+          )
+            return false;
+          for (const p of [top, bottom]) {
+            const step = await body.execute({
+              kind: "move_to",
+              position: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+              range: 0.45,
+            });
+            const actual = cell(await readServerPosition(r, bot));
+            checkpoint(`grass-walk-${step.status}-y-${actual.y}`);
+            if (step.status !== "successful" || key(actual) !== key(p))
+              return false;
+          }
+          return w.context().health === 20;
+        }
+        continue;
+      }
       const raw = await held("raw_iron");
       if (raw >= 2) {
         const test = [
@@ -17655,7 +17703,10 @@ async function firstIronTrial(
   } finally {
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
-    await r.command("fill 7 207 -35 19 210 -11 air");
+    if (grass) {
+      await r.command("fill -23 201 -49 47 205 21 air");
+      await r.command("fill -23 206 -49 47 210 21 air");
+    } else await r.command("fill 7 207 -35 19 210 -11 air");
     await delay(500);
   }
 }
