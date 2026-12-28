@@ -1172,6 +1172,168 @@ async function recoveryTrial(
 
 // Use the observed start of a real one-block move as the previous
 // footing. Compare the two route choices on the same loaded terrain.
+async function blastAlleyTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const enemy = "@e[type=creeper,tag=alley_pursuit,limit=1]";
+  const position = { x: 0, y: 207, z: 30 };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "give " + bot + " dirt 1",
+      "fill -8 206 -2 4 207 34 dirt",
+      "fill -8 208 -2 4 211 34 stone",
+      "fill -7 208 0 0 210 0 air",
+      "fill 0 208 1 0 210 26 air",
+      // An iron block supports ordinary navigation beyond the
+      // three-block alley but is not a local escape landing.
+      "setblock 0 207 4 iron_block",
+      "fill -3 208 27 3 210 33 air",
+      "setblock 0 207 30 air",
+      "tp " + bot + " 0.03 208 0.5 90 0",
+    ])
+      await r.command(cmd);
+    await delay(600);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 0, y: 208, z: 28 } },
+        repairs: [
+          {
+            dimension,
+            position,
+            item: "dirt",
+            evidence: "yard",
+            at: Date.now(),
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const plan = room.provision(await body.observe(), () => false, "preview");
+    checkpoint("alley-plan-" + (plan?.op?.kind ?? "none"));
+    if (!plan || !("repair" in plan) || plan.op?.kind !== "move_to")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command(
+      'summon creeper -5.5 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["alley_pursuit"]}',
+    );
+    await delay(500);
+    const start = await body.observe();
+    const mob = visibleThreats(start, owner).find((m) => m.name === "creeper");
+    const map = body.worksite?.();
+    const from = await readServerPosition(r, bot);
+    const before = await readServerPosition(r, enemy);
+    if (
+      !mob ||
+      !map ||
+      Math.abs(mob.distance - 5.53) > 0.2 ||
+      Math.abs(from.x - 0.03) > 0.02 ||
+      Math.abs(from.z - 0.5) > 0.05 ||
+      Math.abs(before.x + 5.5) > 0.05 ||
+      Math.abs(before.z - 0.5) > 0.05
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Replay an earlier leg along this alley, as in the unit regression.
+    let minimum: number | undefined;
+    const hazards = [mob.position];
+    const step = escapeRoute(
+      start,
+      map,
+      hazards,
+      () => true,
+      [],
+      undefined,
+      undefined,
+      (d) => {
+        minimum = d;
+      },
+      false,
+      false,
+      undefined,
+      [{ x: 0.5, y: 208, z: 3.5 }],
+    );
+    checkpoint(
+      "alley-exit-" +
+        (step?.kind === "move_to" ? String(step.position.z) : "none"),
+    );
+    if (step?.kind !== "move_to" || Math.floor(step.position.z) < 2)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await expectRconSuccess(r, "data merge entity " + enemy + " {NoAI:0b}");
+    await delay(250); // Let the live mob acquire its target before the corner.
+    const sprint = { escapeSprint: true };
+    if (
+      (
+        await body.execute(step, undefined, true, {
+          ...sprint,
+          ...(minimum !== undefined ? { escapeGap: { hazards, minimum } } : {}),
+        })
+      ).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const turn = await readServerPosition(r, bot);
+    if (turn.z < 1 || turn.z - from.z < 0.9)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("alley-turn-" + String(Math.floor(turn.z)));
+    // Follow the original repair approach down the lane. Replan the actual
+    // placement from fresh observations without teleporting either actor.
+    const result = await body.execute(plan.op, undefined, true, sprint);
+    const end = await readServerPosition(r, bot);
+    const after = await readServerPosition(r, enemy);
+    const gap = Math.hypot(end.x - after.x, end.z - after.z);
+    checkpoint(
+      "alley-gap-" +
+        String(Math.floor(gap)) +
+        "-advance-" +
+        String(Math.floor(after.x - before.x)),
+    );
+    if (
+      result.status !== "successful" ||
+      end.z < 27 ||
+      after.x - before.x < 1 ||
+      gap <= mob.distance ||
+      (await body.observe()).self.health !== start.self.health
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    for (let i = 0; i < 5; i++) {
+      const action = room.provision(await body.observe(), () => false);
+      const op = action?.op;
+      if (
+        !action ||
+        !op ||
+        (op.kind !== "equip" && !("repair" in action)) ||
+        (op.kind === "place" && key(op.position) !== key(position))
+      )
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      await executeRepairStep(room, body, dimension, action, "alley");
+      await delay(500);
+      if (op.kind !== "place") continue;
+      await r.command(
+        "execute store success score #alley fixture if block 0 207 30 dirt",
+      );
+      if (
+        (await readScore(r, "#alley", "fixture")) !== 1 ||
+        (await readInventoryCount(r, bot, "dirt", "#alleyLeft", "fixture")) !==
+          0 ||
+        roomSchema.parse(store.readRoom()).repairs.length ||
+        (await body.observe()).self.health !== start.self.health
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("alley-repaired");
+      return true;
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    store.close();
+    await r.command("kill " + enemy);
+  }
+}
+
 async function blastPocketTrial(
   body: PlayerBody,
   r: LocalRcon,
@@ -14594,6 +14756,7 @@ export async function verifyOrdeal(
         pursuitReturnTrial(client, body, r, bot, owner, create, "wounded"),
       "distant-return": () =>
         pursuitReturnTrial(client, body, r, bot, owner, create, "distant"),
+      "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),
       "blast-pocket": () => blastPocketTrial(body, r, bot, owner),
       "armored-fixed": () =>
         pursuitReturnTrial(client, body, r, bot, owner, create, "circuit"),
