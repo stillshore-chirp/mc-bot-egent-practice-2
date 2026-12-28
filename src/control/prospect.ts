@@ -1,3 +1,4 @@
+import { grassDescent } from "./grass-descent.js";
 import {
   cell,
   lateralSample,
@@ -160,6 +161,38 @@ export function nearbyWorkface(
 
 export class Prospect {
   private home: Point | undefined;
+  private opening: Branch | undefined;
+  get openingStair() {
+    return !!this.opening;
+  }
+  grassStep(w: World, c: Context, reject: (p: Point) => boolean) {
+    const arrival = this.attempts.at(-1);
+    if (
+      !arrival ||
+      arrival.stairSteps ||
+      !this.home ||
+      this.homebound ||
+      this.wallStop ||
+      this.branch ||
+      this.dimension !== c.dimension ||
+      this.misses
+    )
+      return;
+    return grassDescent(w, c, this.home, arrival, reject, this.opening);
+  }
+  recordGrassStep(axis: Branch, c: Context, ok: boolean) {
+    if (!ok || !this.home || c.dimension !== this.dimension) {
+      this.opening = undefined;
+      return;
+    }
+    this.opening = axis;
+    const here = cell(c.position);
+    if (here.y <= Math.max(16, this.home.y - 54)) {
+      this.wallStop = here;
+      this.branch = { ...axis, origin: here };
+      this.opening = undefined;
+    }
+  }
   private dimension = "";
   private attempts: (Point & { stairSteps?: number })[] = [];
   private misses = 0;
@@ -482,6 +515,7 @@ export class Prospect {
       this.dimension = c.dimension;
       this.home = undefined;
       this.attempts = [];
+      this.opening = undefined;
       this.misses = 0;
       this.next = 0;
       this.nextDescent = 0;
@@ -961,7 +995,7 @@ export class Prospect {
     );
   }
   get undergroundWork() {
-    return !!this.wallStop || !!this.branch;
+    return !!this.opening || !!this.wallStop || !!this.branch;
   }
   branchStep(
     w: World,
@@ -1460,6 +1494,7 @@ export class Prospect {
     this.homebound = false;
     const empty = this.misses > 0 && this.misses === this.attempts.length;
     this.attempts = [];
+    this.opening = undefined;
     this.misses = 0;
     this.inspections = 0;
     this.missedInspection = undefined;
@@ -1475,6 +1510,7 @@ export class Prospect {
     recent: Point[] = [],
     dimension = this.dimension,
   ) {
+    this.opening = undefined;
     if (a.inspectFace) {
       this.faceStops++;
       if (!arrived || this.faceStops >= 2) this.homebound = true;
@@ -1521,6 +1557,7 @@ export class Prospect {
       this.homebound = false;
       this.faceStops = 0;
       this.attempts = [];
+      this.opening = undefined;
       this.misses = 0;
       this.next = 0;
     } else if (a.gallery) this.homebound = true;

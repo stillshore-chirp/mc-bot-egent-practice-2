@@ -269,6 +269,7 @@ type Action = (
   alternativeDimension?: string;
   bank?: Point;
   branch?: Branch;
+  opening?: Branch;
   probe?: { pick: string; dimension: string; minimumDurability: number };
   shore?: Point;
   passage?: Passage;
@@ -5310,7 +5311,9 @@ export class Provisioner {
     if (stoneSource || naturalStone())
       choices.cobblestone = Math.max(1, total("cobblestone"));
     // Handle loose cobblestone together with the other tunnel drops below.
-    const deferStone = this.prospect.undergroundWork && !!exp?.alarm;
+    const deferStone =
+      this.prospect.openingStair ||
+      (this.prospect.undergroundWork && !!exp?.alarm);
     const usefulItems = ["iron_ingot", "charcoal", "stick"];
     // Walking the face replenishes stone. A furnace and two replacement
     // picks are enough to skip detours. Keep explicit material requests
@@ -6230,6 +6233,43 @@ export class Provisioner {
           if (eligible(ready) && eligible(step))
             return iron(step, "新しい岩肌を観測");
         }
+        if (
+          probe &&
+          remainingIron &&
+          !exp?.galleries?.length &&
+          !front &&
+          !threatened &&
+          !weakened
+        ) {
+          const cut = this.prospect.grassStep(
+            w,
+            c,
+            (p) => restricted(p) || protectedWall(s, c.dimension, p),
+          );
+          if (cut) {
+            const step: Action =
+              cut.kind === "walk"
+                ? {
+                    ...move(cut.p, "新しい坑道の階段を下りる", 0.45),
+                    opening: cut.axis,
+                  }
+                : !readyPick
+                  ? {
+                      probe,
+                      phase: "坑道の開設準備",
+                      op: equipPick(probe.pick),
+                    }
+                  : {
+                      probe,
+                      opening: cut.axis,
+                      phase: "地表から階段状に試掘",
+                      expectedBlock: cut.rock,
+                      op: { kind: "dig", position: cut.p },
+                    };
+            if (eligible(step))
+              return iron(step, "露頭のない地表から掘り下げる");
+          }
+        }
       }
       if (remoteDrop && eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       // Walking through a fresh cut collects nearby stone naturally.
@@ -7078,6 +7118,32 @@ export class Provisioner {
             w.visibleFloor?.(offset(op.position))
           );
     }
+    const verifyOpening = () => {
+      const live = w.context();
+      if (
+        !a.opening ||
+        !current() ||
+        live.dimension !== before.dimension ||
+        s.mode !== "auto" ||
+        s.locks.includes("dig") ||
+        s.locks.includes("move_to") ||
+        !allowed(op, s, live.dimension)
+      )
+        return false;
+      const cut = this.prospect.grassStep(w, live, (p) =>
+        protectedWall(s, live.dimension, p),
+      );
+      return (
+        !!cut &&
+        "position" in op &&
+        key(cut.p) === key(cell(op.position)) &&
+        ((cut.kind === "walk" && op.kind === "move_to") ||
+          (cut.kind === "dig" &&
+            op.kind === "dig" &&
+            cut.rock === a.expectedBlock))
+      );
+    };
+    if (a.opening && !verifyOpening()) return;
     const verifyBranch = () => {
       const live = w.context(),
         exp = s.experience;
@@ -7136,6 +7202,7 @@ export class Provisioner {
           !fresh.stock[pick]
         )
           return false;
+        if (a.opening) return verifyOpening();
         if (a.branch) return !!verifyBranch();
         const sample = this.prospect.sampleWall(w, fresh, (p) =>
           protectedWall(s, dimension, p),
@@ -7500,7 +7567,7 @@ export class Provisioner {
       // The runtime checked the pick in hand just before this cut. Its
       // earlier equip miss must not block a spare after the last use.
       if (ok) this.failures.delete(JSON.stringify(equipPick(a.probe.pick)));
-      if (!a.branch) this.prospect.recordSample(ok);
+      if (!a.branch && !a.opening) this.prospect.recordSample(ok);
     }
     if (a.swim && op.kind === "move_to") {
       const fresh = w.context();
@@ -7860,6 +7927,20 @@ export class Provisioner {
           );
         }
       }
+    }
+    if (a.opening) {
+      const live = w.context();
+      if (op.kind === "move_to") {
+        ok = ok && key(cell(live.position)) === key(cell(op.position));
+        if (ok && s.experience) {
+          s.experience.descended = true;
+          // Arrival is cell-based. A one-block fall can still have most
+          // of a block left when the move reports success.
+          if (live.position.y > op.position.y + 0.1)
+            this.after = Date.now() + 300;
+        }
+      }
+      this.prospect.recordGrassStep(a.opening, live, ok);
     }
     if (a.branch && s.experience && ok && op.kind === "dig") {
       recordPassageCut(s.experience, a.branch);
