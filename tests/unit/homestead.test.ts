@@ -9,6 +9,7 @@ import { FurnaceBank, furnaceDemand } from "../../src/control/furnace-bank.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { supportedLip } from "../../src/control/yard.js";
 import { surfaceRoutes } from "../../src/control/prospect.js";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import minecraftData from "minecraft-data";
 import type { Bot } from "mineflayer";
@@ -318,6 +319,151 @@ it("inspects storage for the exact missing material and withdraws only the repai
     kind: "place",
     position: floor,
     item: "bricks",
+  });
+});
+
+function repairTimber(item = "oak_planks", designated = false) {
+  const { c, stock, state, store, w, put } = fixture();
+  const spruce = offset(origin, 8, 0),
+    oak = offset(origin, 60, 0);
+  Object.assign(stock, {
+    spruce_log: 3,
+    bread: 8,
+    torch: 16,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    stick: 8,
+  });
+  for (let x = 0; x < 64; x++) put(offset(origin, x, -1), "grass_block");
+  for (const [root, species] of [
+    [spruce, "spruce"],
+    [oak, "oak"],
+  ] as const) {
+    put(root, species + "_log");
+    put(offset(root), species + "_leaves");
+  }
+  put(floor, "iron_block");
+  if (designated)
+    state.zones.push({
+      id: 1,
+      kind: "source",
+      a: oak,
+      b: oak,
+      dimension: c.dimension,
+    });
+  state.repairs.push({
+    item,
+    position: wall,
+    at: Date.now() - 25000,
+    dimension: c.dimension,
+    evidence: "blast",
+  });
+  store.writeRoom(state);
+  const registry = minecraftData("26.1");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const room = new ControlRoom(
+    store,
+    {
+      ...w,
+      ironSites: () => [offset(origin, -1, 0)],
+      trees: () => [spruce, oak],
+      timberRoute: ([target]) =>
+        target &&
+        (target.x - c.position.x > 16
+          ? { target, via: offset(c.position, 13, 0) }
+          : { target }),
+      recipe: survey.recipe.bind(survey),
+    },
+    { consult: vi.fn(), status: vi.fn() },
+  );
+  return {
+    c,
+    put,
+    stock,
+    room,
+    oak,
+    next: () => room.provision(view, () => false),
+  };
+}
+
+it("uses the recipe of the missing board even if a different log appears first", () => {
+  const { stock, next } = repairTimber();
+  stock.oak_log = 1;
+  expect(next()?.op).toMatchObject({
+    kind: "craft",
+    item: "oak_planks",
+    count: 4,
+  });
+});
+
+it.each([true, false])(
+  "keeps the required log species past the repair radius and rechecks the cut (source %s)",
+  async (designated) => {
+    vi.useFakeTimers();
+    const { c, room, next, oak } = repairTimber("oak_planks", designated);
+    for (const x of [13, 26, 39, 52, 58]) {
+      const step = next();
+      expect(step).toMatchObject({ op: { kind: "move_to" }, timber: oak });
+      if (!step) throw Error();
+      await room.supply(
+        step,
+        async () => view,
+        () => true,
+      );
+      c.position = offset(origin, x, 0);
+      vi.advanceTimersByTime(3000);
+    }
+    expect(next()?.op).toMatchObject({ kind: "dig", position: oak });
+    await room.command(
+      {
+        command: { op: "zone", zone: { kind: "protect", a: oak, b: oak } },
+        request: randomUUID(),
+        dimension: c.dimension,
+      },
+      {
+        interrupted: vi.fn(),
+        stop: async () => true,
+        resume: async () => false,
+        stopped: () => false,
+      },
+    );
+    expect(next()?.op?.kind).not.toBe("dig");
+  },
+);
+
+it.each(["oak_planks", "bamboo_fence"])(
+  "does not mill or harvest spruce for an unavailable %s",
+  (item) => {
+    const { put, next, oak } = repairTimber(item);
+    put(oak, "air");
+    for (let turn = 0; turn < 3; turn++) {
+      const step = next();
+      expect(step?.timber).toBeUndefined();
+      expect(step?.op).not.toEqual(
+        expect.objectContaining({ kind: "craft", item: "spruce_planks" }),
+      );
+    }
+  },
+);
+it("follows the bamboo fence recipe through a bamboo block", () => {
+  const { stock, next } = repairTimber("bamboo_fence");
+  stock.bamboo_block = 2;
+  expect(next()?.op).toMatchObject({
+    kind: "craft",
+    item: "bamboo_planks",
+    count: 2,
+  });
+});
+
+it("keeps other logs usable as kiln fuel for a repair", () => {
+  const { stock, put, next } = repairTimber("smooth_stone");
+  delete stock.birch_planks;
+  stock.stone = 1;
+  put(offset(origin, -1, 0), "furnace");
+  expect(next()?.op).toMatchObject({
+    kind: "craft",
+    item: "spruce_planks",
+    count: 4,
   });
 });
 

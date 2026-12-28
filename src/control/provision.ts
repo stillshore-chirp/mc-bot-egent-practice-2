@@ -245,6 +245,7 @@ type Action = (
   timber?: Point;
   harvest?: Harvest;
   kilnFuel?: number;
+  repairWood?: { item: string; log: string };
   spareUntil?: number;
   reopen?: boolean;
   inspection?: Point;
@@ -522,6 +523,7 @@ export class Provisioner {
         target: Point;
         legs: number;
         spareUntil?: number;
+        repairWood?: Action["repairWood"];
         fuel?: { until: number; units: number };
       }
     | undefined;
@@ -2394,6 +2396,7 @@ export class Provisioner {
     const cut = s.woodcut;
     if (
       overworld &&
+      !this.timberTrip?.repairWood &&
       cut?.repeated &&
       cut.until > now &&
       cut.dimension === c.dimension &&
@@ -2435,7 +2438,10 @@ export class Provisioner {
     }
     const timberReturn = (journey: NonNullable<typeof trip>) => {
       const home = front?.work ?? journey.home;
-      const pickup = drop(fallenLogs, true);
+      const pickup = drop(
+        journey.repairWood ? [journey.repairWood.log] : fallenLogs,
+        true,
+      );
       if (eligible(pickup)) return choose(pickup, "原木の回収");
 
       const reject = (p: Point) => restricted(p);
@@ -2465,9 +2471,10 @@ export class Provisioner {
         const direct = move(home, "伐採後の帰路を地形に合わせて開通", 2);
         if (eligible(direct)) return choose(direct, "資材の調達");
       }
-      const local = journey.fuel
-        ? undefined
-        : fieldPlanks(w, availableStock(s, c, w));
+      const local =
+        journey.fuel || journey.repairWood
+          ? undefined
+          : fieldPlanks(w, availableStock(s, c, w));
       if (commit) {
         this.deferTree(c.dimension, journey.target, now);
         this.timberTrip = undefined;
@@ -4616,8 +4623,7 @@ export class Provisioner {
         ...(name.endsWith("_log") ? { timber: p } : {}),
       };
     };
-    let timber: Action | undefined;
-    let searched = false;
+    const timberSearches = new Map<string, Action | undefined>();
     const missingHandle =
       front &&
       !pickCount &&
@@ -4632,7 +4638,7 @@ export class Provisioner {
     // cutting, collecting and reorienting. Only screen new optional trips.
     const fitsBreak = (p: Point, home: Point) =>
       35000 + 1000 * (range(p, c.position) + range(p, home)) <= breakLeft;
-    const tree = (spare = false, stalledSurface = false) => {
+    const tree = (spare = false, stalledSurface = false, log?: string) => {
       // A missed return also sets homebound above ground. Allow the
       // workshop fallback and its outbound legs, never a new mine detour.
       const surfaceTrip =
@@ -4644,8 +4650,9 @@ export class Provisioner {
         this.timberTrip?.returning
       )
         return;
-      if (searched) return timber;
-      searched = true;
+      // An empty oak search says nothing about timber usable for tools.
+      const search = log ?? (spare ? "spare" : "any");
+      if (timberSearches.has(search)) return timberSearches.get(search);
       const home = overworld ? surfaceBase(s) : undefined;
       const phase = "生活用の原木を採取";
       let skipped = 0;
@@ -4655,6 +4662,7 @@ export class Provisioner {
         c,
         phase,
         (p, name) => {
+          if (log && log !== name) return false;
           if (
             exp &&
             home &&
@@ -4708,8 +4716,9 @@ export class Provisioner {
           "原木",
           "対岸未確認の経路を一時回避 ・ " + String(skipped) + " 本",
         );
-      if (workEligible(step)) timber = step;
-      else {
+      const timber = workEligible(step) ? step : undefined;
+      timberSearches.set(search, timber);
+      if (!timber) {
         checks.reject("原木", "採取条件を通る木なし");
         if (commit && this.timberTrip) this.timberTrip.returning = true;
       }
@@ -4776,17 +4785,28 @@ export class Provisioner {
         !s.locks.includes("dig") &&
         now < tripFuel.until &&
         tripFuel.legs < 14;
-      if (ready && !wood.length) {
-        const pickup = drop(fallenLogs, true);
+      const repair = tripFuel.repairWood;
+      const needsLog = repair
+        ? !total(repair.log) &&
+          !free[repair.item] &&
+          !s.locks.includes("place") &&
+          s.repairs.some(
+            (r) =>
+              r.dimension === c.dimension &&
+              r.item === repair.item &&
+              !restricted(r.position),
+          )
+        : !wood.length;
+      if (ready && needsLog) {
+        const pickup = drop(repair ? [repair.log] : fallenLogs, true);
         if (eligible(pickup)) return choose(pickup, "原木の回収");
-        const leg = tree();
+        const leg = tree(false, false, repair?.log);
         if (leg) {
           checks.add("原木", "安全な中継から採木を継続");
           return choose(leg, "採取前の調達を継続");
         }
       }
-      if (commit && !wood.length)
-        this.deferTree(c.dimension, tripFuel.target, now);
+      if (commit && needsLog) this.deferTree(c.dimension, tripFuel.target, now);
       if (commit) tripFuel.returning = true;
       checks.reject("原木", "往路の条件が変化したため採取を中断");
       if (range(c.position, tripFuel.home) > 12) {
@@ -4879,11 +4899,15 @@ export class Provisioner {
       name: string,
       n: number,
       path: string[] = [],
+      repairItem?: string,
     ): Action | undefined => {
-      const result = resolveMaterial(name, n, path);
+      const result = resolveMaterial(name, n, path, repairItem);
       if (!result) return;
       return {
         ...result,
+        ...(repairItem && result.timber && name.endsWith("_log")
+          ? { repairWood: { item: repairItem, log: name } }
+          : {}),
         trace: { route: [name, ...(result.trace?.route ?? [])] },
       };
     };
@@ -4891,6 +4915,7 @@ export class Provisioner {
       name: string,
       n: number,
       path: string[] = [],
+      repairItem?: string,
     ): Action | undefined => {
       if (path.length >= 6 || path.includes(name)) return;
       const found = take([name], n) ?? drop([name]);
@@ -5007,7 +5032,11 @@ export class Provisioner {
             designated ? "指定範囲で資材を採取" : "露出した自然石を採取",
           );
       }
-      if (name.endsWith("_planks")) {
+      // A patch must match the original block. Follow its actual recipe
+      // (including bamboo blocks), without turning generic fuel or handles
+      // into a request for the registry's default plank species.
+      if (repairItem && name.endsWith("_log")) return tree(false, false, name);
+      if (!repairItem && name.endsWith("_planks")) {
         const log = wood[0];
         if (log) {
           const item = log.replace(/_log$/u, "_planks");
@@ -5034,7 +5063,13 @@ export class Provisioner {
       const batches = Math.ceil(n / recipe.count);
       for (const [ingredient, qty] of Object.entries(recipe.input)) {
         const missing = qty * batches - (free[ingredient] ?? 0);
-        if (missing > 0) return materials(ingredient, missing, branch);
+        if (missing > 0)
+          return materials(
+            ingredient,
+            missing,
+            branch,
+            /_(planks|log)$/u.test(ingredient) ? repairItem : undefined,
+          );
       }
       if (recipe.table) {
         let table = supportTable({ ...c, stock: free }, w, zones);
@@ -5206,7 +5241,7 @@ export class Provisioner {
               count = cells.size;
             }
           }
-          const found = materials(r.item, count);
+          const found = materials(r.item, count, [], r.item);
           if (workEligible(found))
             return choose(found, "拠点の修繕", "資材を用意");
           if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
@@ -7492,7 +7527,7 @@ export class Provisioner {
         range(w.context().position, base) > workshopRecheckRadius;
       if (
         outside ||
-        (a.bedding && op.kind === "move_to") ||
+        ((a.bedding || a.repairWood) && op.kind === "move_to") ||
         distance > 24 ||
         this.timberTrip ||
         a.kilnFuel ||
@@ -7510,6 +7545,7 @@ export class Provisioner {
         this.timberTrip.legs++;
         this.timberTrip.target = a.timber;
         if (a.spareUntil) this.timberTrip.spareUntil ??= a.spareUntil;
+        if (a.repairWood) this.timberTrip.repairWood = a.repairWood;
         if (a.kilnFuel)
           this.timberTrip.fuel ??= {
             until: Date.now() + 120000,
