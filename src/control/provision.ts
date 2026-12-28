@@ -6366,7 +6366,13 @@ export class Provisioner {
             const step: Action =
               cut.kind === "walk"
                 ? {
-                    ...move(cut.p, "新しい坑道の階段を下りる", 0.45),
+                    ...move(
+                      cut.p,
+                      cut.rejoin
+                        ? "拾得前の段に戻り試掘を再開"
+                        : "新しい坑道の階段を下りる",
+                      0.45,
+                    ),
                     opening: cut.axis,
                   }
                 : !readyPick
@@ -8046,6 +8052,8 @@ export class Provisioner {
         }
       }
     }
+    if (ok && op.kind === "collect_item")
+      this.prospect.recordOpeningPickup(before);
     if (a.opening) {
       const live = w.context();
       if (op.kind === "move_to") {

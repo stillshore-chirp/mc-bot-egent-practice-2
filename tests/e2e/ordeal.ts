@@ -15969,6 +15969,7 @@ export async function verifyOrdeal(
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "side-stair": () => rejoinStairTrial(client, body, r, bot),
       "grass-contact": () => firstIronTrial(client, body, r, bot, "contact"),
+      "grass-pickup": () => firstIronTrial(client, body, r, bot, "pickup"),
       "grass-tufts": () => firstIronTrial(client, body, r, bot, "tufts"),
       "grass-descent": () => firstIronTrial(client, body, r, bot, true),
       "first-iron": () => firstIronTrial(client, body, r, bot),
@@ -18251,7 +18252,7 @@ async function firstIronTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  grass: boolean | "contact" | "tufts" = false,
+  grass: boolean | "contact" | "tufts" | "pickup" = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -18298,6 +18299,9 @@ async function firstIronTrial(
             "fill 6 208 -20 18 208 -8 air",
           ]
         : []),
+      ...(grass === "pickup"
+        ? ["fill 35 207 -14 36 207 -14 air", "setblock 36 206 -14 iron_ore"]
+        : []),
       "fill 11 207 -15 13 207 -13 iron_block",
       "setblock 12 208 -14 chest",
       "setblock 9 208 -14 red_bed[facing=north,part=foot] strict",
@@ -18343,6 +18347,9 @@ async function firstIronTrial(
     let top: Point | undefined;
     let stone = 0;
     let turfs = 0;
+    let resume: Point | undefined;
+    let backOnStair = false;
+    let resumedCuts = 0;
     for (let i = 0; i < (grass ? 32 : 20); i++) {
       const v = await body.observe();
       const step = room.provision(v, () => false, "selection");
@@ -18352,12 +18359,21 @@ async function firstIronTrial(
           `first-iron-travel-${Math.round(Math.hypot(op.position.x - home.x, op.position.z - home.z))}`,
         );
       checkpoint("first-iron-" + (op?.kind ?? "none"));
+      if (grass === "pickup" && op && "position" in op) {
+        checkpoint(
+          "pickup-target-" +
+            [op.position.x, op.position.y, op.position.z]
+              .map(Math.floor)
+              .join("-"),
+        );
+      }
       if (grass && op?.kind === "dig") {
         const here = cell(v.self.position);
         const name = w.block(op.position);
         if (
           !name ||
-          !["stone", "grass_block", "dirt"].includes(name) ||
+          (!["stone", "grass_block", "dirt"].includes(name) &&
+            !(grass === "pickup" && name === "iron_ore")) ||
           (here.x === op.position.x && here.z === op.position.z)
         )
           return false;
@@ -18369,6 +18385,7 @@ async function firstIronTrial(
           turfs++;
         top ??= here;
         if (name === "stone") stone++;
+        if (backOnStair && name === "stone") resumedCuts++;
         checkpoint(`grass-cut-${name}-at-${op.position.y}`);
       }
       if (
@@ -18398,7 +18415,25 @@ async function firstIronTrial(
       await delay(550);
       if (grass) {
         const bottom = cell(await readServerPosition(r, bot));
+        if (grass === "pickup") {
+          if (op.kind === "collect_item" && (await held("raw_iron")) === 1) {
+            const prior = cell(v.self.position);
+            checkpoint(
+              "pickup-height-" + String(prior.y) + "-" + String(bottom.y),
+            );
+            if (key(prior) !== key(bottom)) resume = prior;
+          } else if (resume && !backOnStair && op.kind === "move_to") {
+            if (key(bottom) !== key(resume)) return false;
+            checkpoint("pickup-rejoined");
+            backOnStair = true;
+          }
+        }
         if (top && stone && bottom.y <= top.y - 5) {
+          if (
+            grass === "pickup" &&
+            (!backOnStair || resumedCuts < 2 || (await held("raw_iron")) !== 1)
+          )
+            return false;
           if (
             (await held("cobblestone")) < 1 ||
             w.block(home) !== "chest" ||

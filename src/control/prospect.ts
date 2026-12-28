@@ -161,7 +161,15 @@ export function nearbyWorkface(
 
 export class Prospect {
   private home: Point | undefined;
-  private opening: Branch | undefined;
+  private opening: (Branch & { pickupFrom?: Point }) | undefined;
+  recordOpeningPickup(before: Context) {
+    if (
+      this.opening &&
+      !this.opening.pickupFrom &&
+      this.dimension === before.dimension
+    )
+      this.opening.pickupFrom = cell(before.position);
+  }
   get openingStair() {
     return !!this.opening;
   }
@@ -185,7 +193,7 @@ export class Prospect {
       this.opening = undefined;
       return;
     }
-    this.opening = axis;
+    this.opening = { origin: axis.origin, dx: axis.dx, dz: axis.dz };
     const here = cell(c.position);
     if (here.y <= Math.max(16, this.home.y - 54)) {
       this.wallStop = here;

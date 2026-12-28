@@ -164,3 +164,30 @@ it("does not remove protected vegetation or undermine crops, saplings or fixture
   for (const y of [70, 71]) cells.set(key({ ...plant, y }), "tall_grass");
   expect(cut(true, (p) => p.y === 71)).toBeUndefined();
 });
+
+it("rejoins the confirmed tread once after a pickup and checks the next cut again", () => {
+  const { cells, c } = fixture();
+  const w = { block: (p: Point) => cells.get(key(p)) ?? "stone" } as World;
+  const tread = { x: 24, y: 66, z: 0 };
+  for (let y = 66; y <= 68; y++) cells.set(key({ ...tread, y }), "air");
+  cells.set("25,67,0", "air");
+  cells.set("25,68,0", "air");
+  cells.set("30,67,0", "air");
+  cells.set("30,68,0", "air");
+  Object.assign(c.position, { x: 25.5, y: 67, z: 0.5 });
+  const cut = (reject: (p: Point) => boolean = () => false) =>
+    grassDescent(w, c, home, origin, reject, { ...axis, pickupFrom: tread });
+  expect(grassDescent(w, c, home, origin, () => false, axis)).toBeUndefined();
+  expect(cut()).toMatchObject({ kind: "walk", p: tread, rejoin: true });
+  expect(cut((p) => p.x === 24)).toBeUndefined();
+  cells.set("24,65,0", "air");
+  expect(cut()).toBeUndefined();
+  cells.set("24,65,0", "stone");
+  cells.set("24,67,0", "lava");
+  expect(cut()).toBeUndefined();
+  cells.set("24,67,0", "air");
+  Object.assign(c.position, { x: 30.5 });
+  expect(cut()).toBeUndefined();
+  Object.assign(c.position, { x: 24.5, y: 66 });
+  expect(cut()).toMatchObject({ kind: "dig", p: { x: 25, y: 66, z: 0 } });
+});
