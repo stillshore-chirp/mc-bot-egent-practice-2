@@ -11234,6 +11234,58 @@ async function herdTrial(
     store.close();
   }
 }
+async function tableTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const inv = (item: string) =>
+    readInventoryCount(r, bot, item, "#craft", "fixture");
+  for (const cmd of [
+    "time set 3000",
+    "fill -6 69 -6 6 69 6 stone",
+    "fill -6 70 -6 6 75 6 air",
+    "setblock 1 70 0 crafting_table",
+    "tp " + bot + " 0.5 70 0.5",
+  ])
+    await r.command(cmd);
+  await delay(500);
+  for (let i = 0; i < 8; i++) {
+    const many = i % 2 === 0;
+    for (const cmd of [
+      "clear " + bot,
+      ...(many
+        ? ["iron_sword", "bread 12", "torch 24", "stick 4", "iron_ingot 6"]
+        : ["iron_ingot 3", "stick 3"]
+      ).map((t) => "give " + bot + " " + t),
+    ])
+      await r.command(cmd);
+    await delay(450);
+    const outcome = await body.execute({
+      kind: "craft",
+      item: "iron_pickaxe",
+      count: 1,
+    });
+    const counts = [
+      await inv("iron_ingot"),
+      await inv("stick"),
+      await inv("iron_pickaxe"),
+    ].join("-");
+    checkpoint("table-" + String(i) + "-" + outcome.status + "-" + counts);
+    const stock = client.survey.context().stock;
+    if (
+      outcome.status !== "successful" ||
+      counts !== (many ? "3-2-1" : "0-1-1") ||
+      [stock.iron_ingot ?? 0, stock.stick ?? 0, stock.iron_pickaxe ?? 0].join(
+        "-",
+      ) !== counts
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+  }
+  return true;
+}
+
 async function riverTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -12410,6 +12462,7 @@ export async function verifyOrdeal(
   // Diagnostic selectors cannot be represented by the acceptance scene enum.
   if (selected?.startsWith("probe/")) {
     const actions = {
+      "table-grid": () => tableTrial(client, body, r, bot),
       diamond: () => diamondSupplyTrial(client, body, r, bot),
       refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
       labels: () => labelTrial(client, body, r, bot),

@@ -1,4 +1,5 @@
 export const cases = [
+  "table-grid",
   "diamond",
   "junction",
   "refill",
