@@ -13,6 +13,7 @@ import {
   FieldDefense,
   outmatched,
   travelContact,
+  clearForTravel,
   closingMelee,
   circlingPack,
   meleeInReach,
@@ -1865,7 +1866,8 @@ export class CompanionRuntime {
     const chase =
       now < this.#escapeUntil &&
       !!near &&
-      near.distance < (s.inWater ? 16 : 15);
+      near.distance < (s.inWater ? 16 : 15) &&
+      (freshLife || hurt || s.inWater || !clearForTravel(v, mobs));
     // Loss of contact ends the spawn-specific tactics even when this
     // observation needs no action. Keep the ordinary escape timer intact.
     if (!chase) this.#spawnPursuit = false;

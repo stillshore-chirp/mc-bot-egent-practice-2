@@ -419,6 +419,8 @@ export function escapeRoute(
     (spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16)
       ? 16
       : 0;
+  let breakaway: PlayerOperation | undefined;
+  let breakawayScore = -Infinity;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
   let flank: PlayerOperation | undefined;
@@ -596,6 +598,19 @@ export function escapeRoute(
           const gain =
             Math.abs(distance - buffer) -
             Math.abs(Math.hypot(home.x - x - 0.5, home.z - z - 0.5) - buffer);
+          // Taking shorter turns to hold the arc can keep renewing a
+          // 15-block pursuit indefinitely. If four blocks of advance still
+          // leave us clear, finish that leg before resuming the trip.
+          if (
+            blastPursuit &&
+            distance <= buffer + 6 &&
+            gap >= 15 + 4 &&
+            Math.hypot(home.x - x - 0.5, home.z - z - 0.5) >= 12 &&
+            score + gain > breakawayScore
+          ) {
+            breakaway = exit(x, y, z);
+            breakawayScore = score + gain;
+          }
           const screened =
             shooters.length > 0 &&
             shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
@@ -634,7 +649,7 @@ export function escapeRoute(
     preserveClearance?.(minimumGap);
     return shelter;
   }
-  returnExit ??= flank;
+  returnExit = breakaway ?? returnExit ?? flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
   if (turn) preserveClearance?.(cornerGap);
@@ -925,6 +940,22 @@ const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
 // off hand is available for a later guard, not passive protection now.
 export function exposedToMelee(v: View) {
   return !protectedForContact(v);
+}
+
+// Do not perpetuate an escape solely because other contacts remain in
+// sight. Healthy, equipped walkers still monitor their next route for
+// blast threats. Shooters, unknown threats and close groups keep priority.
+export function clearForTravel(v: View, mobs: readonly Mob[]) {
+  return (
+    (v.self.health ?? 0) >= 16 &&
+    protectedForContact(v) &&
+    !unarmed(v) &&
+    mobs.every((m) =>
+      m.name === "creeper"
+        ? m.distance >= 13
+        : meleeGroup.has(m.name) && m.distance > 7,
+    )
+  );
 }
 
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact

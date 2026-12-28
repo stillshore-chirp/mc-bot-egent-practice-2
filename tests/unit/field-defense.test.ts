@@ -15,6 +15,7 @@ import {
   digContact,
   mealContact,
   travelContact,
+  clearForTravel,
   blastCover,
   blastThreat,
   bankExit,
@@ -280,6 +281,18 @@ describe("escape direction under sustained pursuit", () => {
       expect(exit("zombie")).toBeLessThan(12);
     },
   );
+  it("uses the full open leg to break pursuit instead of circling the entrance", () => {
+    const mob = enemy("creeper", 12);
+    const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {
+      x: 16.5,
+      z: 0.5,
+    });
+    if (op?.kind !== "move_to") throw Error("No exit");
+    // Leave enough separation even if the pursuer advances four blocks.
+    expect(
+      Math.hypot(op.position.x - 0.5, op.position.z - 12.5),
+    ).toBeGreaterThanOrEqual(19);
+  });
   it.each([-1, 1])(
     "keeps a wounded runner out of the spawn enclosure during pursuit (%i)",
     (side) => {
@@ -611,6 +624,26 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("ends a healthy armored escape once the pursuing group is separated", () => {
+    const pack = [
+      enemy("creeper", 14),
+      enemy("spider", 8),
+      enemy("spider", 11),
+    ];
+    const v = arm(view(pack));
+    expect(clearForTravel(v, pack)).toBe(true);
+    expect(clearForTravel(v, pack.slice(1))).toBe(true);
+    expect(clearForTravel(view(pack), pack)).toBe(false);
+    expect(clearForTravel(arm(view(pack, 10)), pack)).toBe(false);
+    for (const mob of [
+      enemy("spider", 7),
+      enemy("skeleton", 14),
+      enemy("creeper", 12.9),
+    ]) {
+      expect(clearForTravel(v, [...pack, mob])).toBe(false);
+    }
+    expect(travelContact(v, "Other")(2, "creeper")).toBe(true);
+  });
   it("checks approaching melee before impact when armored but too injured to fight", () => {
     const zombie = enemy("zombie", 7);
     for (const health of [7, 10, 11, 20]) {
