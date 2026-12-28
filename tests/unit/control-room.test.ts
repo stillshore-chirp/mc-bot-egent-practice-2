@@ -5691,6 +5691,18 @@ it("finds a connected surface spur between bearings during rest without spending
     open = true;
     expect(next((p) => p.z === -6)).toBeUndefined();
     expect(next(undefined, () => false)).toBeUndefined();
+    const reserved = next();
+    expect(reserved?.survey).toEqual({ x: 0, y: 70, z: -26 });
+    // After an ordinary surface return the planner is resting without
+    // an outstanding change of method from an underground trip.
+    delete pending.surfacePending;
+    pending.until = 0;
+    expect(next()).toEqual(reserved);
+    expect(next((p) => p.z === -6)).toBeUndefined();
+    expect(next(undefined, () => false)).toBeUndefined();
+    open = false;
+    expect(next()).toBeUndefined();
+    open = true;
     const site = next();
     expect(site?.survey).toEqual({ x: 0, y: 70, z: -26 });
     if (!site) throw Error();

@@ -280,18 +280,16 @@ export class Prospect {
     }
     if (renew || this.retryDescent) return;
     const known = [...recent, ...inspected, ...this.excluded];
-    // Reuse the connected surface scan. After fruitless underground
-    // trips, narrow surface spurs can fall between all sampled bearings.
-    const spurs: Point[] | undefined =
-      memory?.surfacePending && memory.dimension === c.dimension
-        ? []
-        : undefined;
+    // The return timer also runs after ordinary surface trips. Keep the
+    // reachable cells for either kind of return, even when the underground
+    // handoff has already been consumed.
+    const spurs: Point[] = [];
     const connected = surfaceRoutes(
       w,
       c.position,
       avoid,
       52,
-      spurs ? (p) => spurs.push(p) : undefined,
+      (p) => spurs.push(p),
       (n) => n.endsWith("_stairs"),
     );
     const skip = (p: Point) =>
@@ -326,7 +324,6 @@ export class Prospect {
         if (step) return step;
       }
     }
-    if (!spurs) return;
     connected();
     // Follow the flood in walking order. Check the actual column and
     // the same direct-route exclusions as for the regular sectors.
