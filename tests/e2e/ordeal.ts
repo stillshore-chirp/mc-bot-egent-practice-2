@@ -13542,6 +13542,101 @@ async function kilnTrial(
   }
 }
 
+// Keep the same distant log and position throughout the departure
+// decisions before injury, while hungry and after a meal.
+async function hungryTimberTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: -26, y: 208, z: -20 };
+  const target = { ...home, x: 40 };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -29 207 -24 43 207 -16 grass_block",
+      "tp " + bot + " 18.5 208 -19.5 -90 0",
+      "setblock 40 208 -20 birch_log",
+      "setblock 40 209 -20 birch_leaves[persistent=true]",
+      "give " + bot + " stone_sword",
+      "give " + bot + " cobblestone 3",
+      "give " + bot + " wheat 2",
+    ])
+      await r.command(cmd);
+    await delay(1000);
+    store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+    const room = makeRoom(client, store);
+    const preview = async () =>
+      room.provision(await body.observe(), () => false, "preview");
+    const first = await preview();
+    if (first?.timber?.x !== target.x || first.op?.kind !== "move_to")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("timber-ready");
+    await r.command("effect give " + bot + " minecraft:hunger 2 205 true");
+    await delay(2250);
+    await r.command("damage " + bot + " 7 minecraft:generic");
+    await delay(600);
+    const c = client.survey.context();
+    if (
+      c.health !== 13 ||
+      c.food !== 15 ||
+      client.survey.block(target) !== "birch_log"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const hungry = await preview();
+    if (
+      hungry?.timber ||
+      (hungry?.op?.kind === "move_to" && hungry.op.position.x > 30)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("timber-postponed");
+    // Supply one meal as a control. The separate recover-work scene
+    // checks autonomous retrieval and consumption.
+    await r.command("give " + bot + " bread");
+    await delay(400);
+    if (
+      (await body.execute({ kind: "consume", item: "bread" })).status !==
+      "successful"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await delay(350);
+    await r.command(
+      "execute store result score #fed fixture run data get entity " +
+        bot +
+        " foodLevel",
+    );
+    const fed = await readScore(r, "#fed", "fixture");
+    let next = room.provision(await body.observe(), () => false);
+    // Eating may leave a tool unequipped. Honor the actual supply
+    // action before checking which destination is chosen.
+    if (next?.op?.kind === "equip") {
+      await executeRepairStep(room, body, c.dimension, next, "reequip");
+      await delay(600);
+      next = room.provision(await body.observe(), () => false);
+    }
+    checkpoint(
+      [
+        "timber-fed",
+        fed,
+        Math.floor(client.survey.context().health),
+        next?.op?.kind ?? "none",
+        next?.timber?.x ?? 0,
+      ].join("-"),
+    );
+    if (fed < 18 || next?.timber?.x !== target.x || next.op?.kind !== "move_to")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await executeRepairStep(room, body, c.dimension, next, "recover");
+    if ((await readServerPosition(r, bot)).x <= 30)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("timber-resumed");
+  } finally {
+    store.close();
+  }
+}
+
 // Cross the workshop recheck boundary while the main expedition is paused.
 // Seed the completed return only. Movement, the next choice and the cut
 // use the same controller and player throughout.
@@ -13926,6 +14021,7 @@ export async function verifyOrdeal(
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
+      "recover-timber": () => hungryTimberTrial(client, body, r, bot),
       "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
       "lit-approach": () => litApproachTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),

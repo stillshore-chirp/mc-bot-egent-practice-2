@@ -4749,6 +4749,68 @@ it.each([false, true])(
   },
 );
 
+it("checks the timber destination before crossing the hungry return boundary", () => {
+  const { store, world, agent, blocks, state } = setup();
+  const s = state();
+  s.landmarks = { home: origin };
+  store.writeRoom(s);
+  const trunk = { ...origin, x: 66 };
+  for (let x = 0; x < 70; x++)
+    for (let z = -2; z <= 2; z++)
+      blocks.set(key({ x, y: origin.y - 1, z }), "grass_block");
+  for (const x of [52, 55, 56, 66]) {
+    blocks.set(key({ ...trunk, x }), "birch_log");
+    blocks.set(key({ ...trunk, x, y: origin.y + 1 }), "birch_leaves");
+  }
+  const plan = (
+    health: number,
+    food: number,
+    x = 44,
+    local = false,
+    detour = false,
+  ) =>
+    new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          health,
+          food,
+          position: { ...origin, x },
+          stock: { cobblestone: 3, wheat: 2, stone_sword: 1 },
+        }),
+        trees: () =>
+          local
+            ? [trunk, { ...trunk, x: detour ? 52 : 56 }, { ...trunk, x: 55 }]
+            : [trunk],
+        timberRoute: ([target]) =>
+          target
+            ? {
+                target,
+                ...(detour && target.x === 52
+                  ? { via: { ...origin, x: 60 } }
+                  : {}),
+              }
+            : undefined,
+        foodCrops: () => [],
+        safeApproach: () => true,
+      },
+      agent,
+    ).provision(view, () => false);
+  expect(plan(12.9, 13, 66)?.retreat).toBe(true);
+  expect(plan(12.9, 13)?.timber).toBeUndefined();
+  // The block at x=56 sends the walker to 56.5. A closer tree may
+  // still have its only approach past the return boundary.
+  for (const detour of [false, true])
+    expect(plan(12.9, 13, 44, true, detour)?.timber).toEqual({
+      ...trunk,
+      x: 55,
+    });
+  expect(plan(14, 13)?.timber).toEqual(trunk);
+  expect(plan(12.9, 18)?.timber).toEqual(trunk);
+});
+
 it("breaks a long low-health return into observed steps toward the base at night", () => {
   const { store, world, agent, blocks } = setup();
   const state = roomSchema.parse(store.readRoom());
