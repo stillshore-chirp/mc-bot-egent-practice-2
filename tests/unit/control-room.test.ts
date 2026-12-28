@@ -12091,6 +12091,10 @@ it("approaches the controlled workshop from below, crosses and leaves without by
     ).toMatchObject({ cross: false });
   }
   expect(repair(-42)).toBeUndefined();
+  // Equipping a button can move it behind the spare in inventory order.
+  expect(repair(1, { oak_button: 1, stone_button: 1 })?.op).toEqual(
+    repair(1, { stone_button: 1, oak_button: 1 })?.op,
+  );
   expect(repair(-1, {})).toBeUndefined();
   expect(repair(-1)?.op).toMatchObject({
     kind: "move_to",

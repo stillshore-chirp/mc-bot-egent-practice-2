@@ -14313,7 +14313,19 @@ async function raisedTrial(
       );
       if (gate && q.y === 208 && Math.floor(q.x) === 0) {
         if (!gate.cross && Math.floor(q.z) === -1) approached = true;
-        if (approached && gate.cross && Math.floor(q.z) === 1) entered = true;
+        if (approached && gate.cross && Math.floor(q.z) === 1) {
+          if (broken && distant && !entered) {
+            // The old control can be picked up on arrival, after crafting.
+            await r.command("give " + bot + " stone_button");
+            await delay(350);
+            if (
+              !w.context().stock.stone_button ||
+              !w.context().stock.oak_button
+            )
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+          }
+          entered = true;
+        }
       }
       if (supplied && gate?.cross && q.y === 208 && Math.floor(q.x) === 0) {
         if (Math.floor(q.z) === -1) {
@@ -14327,7 +14339,9 @@ async function raisedTrial(
           if ((await readScore(r, "#closed", "fixture")) !== 1) return false;
         } else if (exited && Math.floor(q.z) === 1)
           return (
-            placed === 1 && w.block({ x: 1, y: 209, z: 1 }) === "oak_button"
+            placed === 1 &&
+            (!distant || stock.stone_button === 1) &&
+            w.block({ x: 1, y: 209, z: 1 }) === "oak_button"
           );
       }
       if (stock.bread && entered && !supplied) {
