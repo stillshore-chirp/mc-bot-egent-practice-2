@@ -11423,6 +11423,124 @@ it("does not travel back to a furnace that failed to open and selects the next a
   expect(next()).toMatchObject({ furnace: other, op: { kind: "open_window" } });
 });
 
+it("keeps an inaccessible stacked batch, prepares handles and resumes without charging twice", async () => {
+  const { store, agent, world, blocks, state } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const stock: Record<string, number> = { birch_planks: 2 };
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      stock,
+      position: { x: 1.5, y: 70, z: -0.5 },
+    }),
+    recipe: survey.recipe.bind(survey),
+  };
+  const batch = {
+    dimension: "overworld",
+    position: target,
+    ore: "birch_log",
+    count: 4,
+    check: 0,
+  };
+  store.writeRoom({ ...state(), smelting: batch });
+  for (const y of [70, 71]) blocks.set(key({ ...target, y }), "furnace");
+  blocks.set(key({ x: 1, y: 69, z: 0 }), "stone");
+  blocks.set(key({ ...target, y: 69, z: 2 }), "diorite");
+  const wall = { ...target, y: 71, z: 1 };
+  blocks.set(key(wall), "stone");
+  const room = new ControlRoom(store, w, agent),
+    next = () => room.provision(view, () => false, "selection");
+  const clock = vi.spyOn(Date, "now"),
+    start = Date.now();
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  clock.mockReturnValue(start);
+  const ops: PlayerOperation[] = [];
+  const attempt = async () => {
+    const step = next();
+    if (!step?.op) throw Error("missing recovery");
+    let moved = false,
+      taken = false;
+    await room.supply(
+      step,
+      async (op) => {
+        ops.push(op);
+        if (op.kind === "craft") {
+          stock.stick = 4;
+          delete stock.birch_planks;
+          return view;
+        }
+        if (op.kind === "move_to") {
+          moved = true;
+          return view;
+        }
+        if (!moved) return null;
+        if (op.kind === "window_transfer") {
+          taken = true;
+          stock.charcoal = op.count;
+        }
+        const output = { name: "charcoal", count: 4 };
+        return {
+          ...view,
+          window: {
+            id: 3,
+            type: "minecraft:furnace",
+            inventoryStart: 3,
+            selectedItem: null,
+            slots: [null, null, taken ? null : output, taken ? output : null],
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+  };
+  await attempt();
+  expect(ops.map((o) => o.kind)).toEqual(["open_window"]);
+  expect(state().smelting).toEqual(batch);
+  clock.mockReturnValue(start + 1000);
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  await attempt();
+  expect(state().smelting).toEqual(batch);
+  // Failure backoff must survive previews. Once it expires, even three
+  // identical failures must not make the next real open unreachable.
+  for (const minutes of [1, 2, 3]) {
+    clock.mockReturnValue(start + minutes * 60000 + 1000);
+    await attempt();
+    expect(ops.at(-1)?.kind).toBe("open_window");
+    expect(state().smelting).toEqual(batch);
+    clock.mockReturnValue(start + minutes * 60000 + 2000);
+    expect(next()?.op?.kind).not.toBe("open_window");
+  }
+  blocks.delete(key(wall));
+  clock.mockReturnValue(start + 241000);
+  await attempt();
+  expect(ops.map((o) => o.kind)).toEqual([
+    "open_window",
+    "craft",
+    "open_window",
+    "open_window",
+    "open_window",
+    "open_window",
+    "move_to",
+    "open_window",
+    "window_transfer",
+    "window_close",
+  ]);
+  expect(ops.at(-4)).toMatchObject({ position: { x: 2.5, y: 70, z: 2.5 } });
+  expect(ops.at(-2)).toMatchObject({
+    direction: "window_to_inventory",
+    item: "charcoal",
+    count: 4,
+  });
+  expect(state().smelting).toBeUndefined();
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "torch" });
+});
+
 it("uses a torch beside a blocked furnace as standing space without breaking it", async () => {
   const { world, stock, blocks, room } = await swordOrder();
   const furnace = { x: 2, y: 70, z: 1 },

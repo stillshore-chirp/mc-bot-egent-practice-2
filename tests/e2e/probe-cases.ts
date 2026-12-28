@@ -11,6 +11,7 @@ export const cases = [
   "gallery",
   "second-descent",
   "surface-spur",
+  "stacked-kiln",
   "outcrop-turn",
   "tread-turn",
   "wall-direction",

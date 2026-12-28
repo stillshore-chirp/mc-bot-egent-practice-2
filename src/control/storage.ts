@@ -1,3 +1,4 @@
+import { footingMaterials } from "../minecraft/footing.js";
 import {
   category,
   displayNames,
@@ -961,43 +962,60 @@ export async function openContainer(
   let after = await execute(op, t.phase);
   if (!current()) return null;
   if (!after) {
-    // The centre ray is often occluded by a workstation between us and the
-    // container. Try one adjacent standing cell before marking it unavailable.
-    if (op.kind === "open_window") {
+    // Looking at the lower centre from the adjacent cell crosses the
+    // upper block (eye 1.62 -> 1.06 at the near face). Step back along
+    // a clear aisle instead. Keep the ordinary adjacent option for a
+    // single chest or furnace, and attempt at most one reposition.
+    if (op.kind === "open_window" && !s.locks.includes("move_to")) {
       const ctx = w.context();
       const zones = s.zones.filter((x) => x.dimension === ctx.dimension);
       const clear = (q: Point) =>
         /^(air|cave_air|torch|wall_torch)$/u.test(w.block(q) ?? "");
-      const candidates = [
-        { ...p, x: p.x + 1 },
-        { ...p, x: p.x - 1 },
-        { ...p, z: p.z + 1 },
-        { ...p, z: p.z - 1 },
-      ].filter(
-        (q) =>
-          !offLimits(q, zones) &&
-          clear(q) &&
-          clear({ ...q, y: q.y + 1 }) &&
-          /^(?:grass_block|dirt|stone|cobblestone|stone_bricks|[a-z_]+_planks)$/u.test(
-            w.block({ ...q, y: q.y - 1 }) ?? "",
-          ) &&
-          Math.hypot(ctx.position.x - q.x - 0.5, ctx.position.z - q.z - 0.5) >
-            0.9,
-      );
+      const stacked = !clear({ ...p, y: p.y + 1 });
+      const candidates: Point[] = [];
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        for (const n of [1, 2]) {
+          const q = { x: p.x + n * dx, y: p.y, z: p.z + n * dz };
+          const head = { ...q, y: q.y + 1 };
+          if (
+            !clear(q) ||
+            !clear(head) ||
+            offLimits(q, zones) ||
+            offLimits(head, zones)
+          )
+            break;
+          if (stacked && n === 1) continue;
+          const floor = w.block({ ...q, y: q.y - 1 }) ?? "";
+          if (
+            !footingMaterials.includes(floor) &&
+            !/^(?:grass_block|stone_bricks|smooth_stone|deepslate|tuff|[a-z_]+_planks)$/u.test(
+              floor,
+            )
+          )
+            continue;
+          const stand = { ...q, x: q.x + 0.5, z: q.z + 0.5 };
+          if (distance(stand, ctx.position) > 0.9) candidates.push(stand);
+        }
+      }
       const spot = candidates.sort(
         (a, b) => distance(a, ctx.position) - distance(b, ctx.position),
       )[0];
-      if (spot && !s.locks.includes("move_to")) {
+      if (spot) {
         const moved = await execute(
-          {
-            kind: "move_to",
-            position: { x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 },
-            range: 0.5,
-          },
+          { kind: "move_to", position: spot, range: 0.5 },
           "設備の脇へ回り込む",
         );
         if (!current()) return null;
-        if (moved && w.block(p) === expected)
+        if (
+          moved &&
+          w.context().dimension === ctx.dimension &&
+          w.block(p) === expected
+        )
           after = await execute(op, t.phase);
       }
     }
