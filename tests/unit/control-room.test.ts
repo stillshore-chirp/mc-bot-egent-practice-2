@@ -5625,7 +5625,12 @@ it("surveys sand beyond a controlled workshop only with a usable exit and a dry 
   expect(plan()?.op?.kind).toBe("open_window");
 });
 
-it("scouts a connected beach, rechecks the exposed edge beyond kiln range and carries sand back", async () => {
+it.each([34, 56, 63])(
+  "scouts a connected beach at %i, rechecks the exposed edge beyond kiln range and carries sand back",
+  checkSandTrip,
+);
+
+async function checkSandTrip(distance: number) {
   const { world, store, agent, operator } = setup();
   const stock: Record<string, number> = {
     torch: 8,
@@ -5642,7 +5647,7 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
     approachBlocked = false,
     filled = false;
   const site = { ...origin, x: -1, y: 73 },
-    sand = { ...origin, x: 34, y: 69 };
+    sand = { ...origin, x: distance, y: 69 };
   const s = roomSchema.parse({});
   s.landmarks = { home: origin };
   s.repairs = [
@@ -5672,8 +5677,8 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
       if (p.y < 69) return "stone";
       if (p.y > 69) return "air";
       if (p.x === 15 && river) return "water";
-      if (p.x === 35) return "air";
-      return p.x === 34 && p.z === 0 ? "sand" : "grass_block";
+      if (p.x === distance + 1) return "air";
+      return p.x === distance && p.z === 0 ? "sand" : "grass_block";
     },
   };
   const next = (r: ControlRoom) =>
@@ -5687,6 +5692,11 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
     );
   expect(next(new ControlRoom(store, w, agent))?.phase).not.toContain("砂浜");
   river = false;
+  const unknown = {
+    ...w,
+    block: (p: Point) => (p.x === 15 ? null : w.block(p)),
+  };
+  expect(next(new ControlRoom(store, unknown, agent))?.shore).toBeUndefined();
   const room = new ControlRoom(store, w, agent);
   const walk = next(room);
   if (!walk?.shore || walk.op?.kind !== "move_to") throw Error();
@@ -5757,7 +5767,7 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
   stock.sand = 0;
   filled = true;
   expect(next(room)?.op?.kind).not.toBe("dig");
-});
+}
 
 it("reaches a dry step by walking around a pond and ignores a nearer flat beach", () => {
   const { world, store, agent } = setup();

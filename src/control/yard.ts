@@ -290,6 +290,9 @@ export function drySandEdge(
   return supportedLip(w, p, blocked);
 }
 
+// The survey and the on-site visibility check must agree on the same bank.
+export const sandRadius = 64;
+
 export function sandEdges(
   w: World,
   from: Point,
@@ -310,7 +313,11 @@ export function sandEdges(
         const p = offset(start, x, y, z);
         if (w.block(p) !== "sand") continue;
         const d = distance(home, p);
-        if (d >= 10 && d <= 40 && drySandEdge(w, from, p, blocked, onVisible))
+        if (
+          d >= 10 &&
+          d <= sandRadius &&
+          drySandEdge(w, from, p, blocked, onVisible)
+        )
           options.push(p);
       }
     }

@@ -14938,7 +14938,8 @@ export async function verifyOrdeal(
       raised: () => raisedTrial(client, body, r, bot),
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
-      "sand-door": () => sandDoorTrial(client, body, r, bot),
+      "sand-door": () => sandTripTrial(client, body, r, bot, "door"),
+      "sand-far": () => sandTripTrial(client, body, r, bot, "far"),
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
@@ -15783,16 +15784,18 @@ async function woolTrial(
 
 // Supply a bed so an unrelated wool trip cannot satisfy the exit check. Only provisioning
 // chooses where to walk, which block to dig and where to smelt the sand.
-async function sandDoorTrial(
+async function sandTripTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  scenario: "door" | "far",
 ) {
   const store = CompanionStore.open(":memory:");
+  const door = scenario === "door";
   const home = { x: 2, y: 208, z: 6 },
     kiln = { x: 0, y: 208, z: 6 },
-    bank = { x: 0, y: 208, z: -18 },
+    bank = { x: 0, y: 208, z: door ? -18 : -50 },
     pane = { x: 3, y: 209, z: 3 };
   const dimension = "overworld";
   try {
@@ -15816,19 +15819,23 @@ async function sandDoorTrial(
     for (const cmd of [
       "time set 3000",
       "difficulty peaceful",
-      "fill -6 207 -23 6 207 -2 grass_block",
+      `fill -6 207 ${bank.z - 5} 6 207 -2 grass_block`,
       "fill -3 207 -1 3 207 7 oak_planks",
       "fill -3 207 0 3 211 7 oak_planks hollow",
-      "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
-      "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
-      "setblock -1 209 -1 stone_button[face=wall,facing=north]",
-      "setblock 1 209 1 stone_button[face=wall,facing=south]",
+      ...(door
+        ? [
+            "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+            "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+            "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+            "setblock 1 209 1 stone_button[face=wall,facing=south]",
+          ]
+        : ["fill 0 208 0 0 209 0 air"]),
       "setblock 3 209 3 air",
       "setblock 2 208 6 chest",
       "setblock 0 208 6 furnace",
       "setblock -2 208 6 red_bed[facing=north,part=foot] strict",
       "setblock -2 208 5 red_bed[facing=north,part=head] strict",
-      "setblock 0 208 -18 sand",
+      `setblock 0 208 ${bank.z} sand`,
       "tp " + bot + " 0.5 208 4.5 180 0",
       "clear " + bot,
       ...[
@@ -15872,7 +15879,7 @@ async function sandDoorTrial(
       w.context().stock.glass ||
       (await held()) !== 0 ||
       !(await check(
-        "if block 0 208 0 iron_door[open=false] unless data block 0 208 6 Items[0]",
+        `if block 0 208 0 ${door ? "iron_door[open=false]" : "air"} unless data block 0 208 6 Items[0]`,
       ))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -15880,9 +15887,14 @@ async function sandDoorTrial(
     let collected = false;
     for (let i = 0; i < 20; i++) {
       const step = room.provision(await body.observe(), () => false);
-      if (!step?.op || step.bedding || "survey" in step) return false;
+      if (!step?.op || step.bedding || "survey" in step) {
+        checkpoint("sand-" + scenario + "-no-trip");
+        return false;
+      }
       const gate = step.workshopDoor;
-      checkpoint("sand-door-" + (gate?.cross ? "cross" : step.op.kind));
+      checkpoint(
+        "sand-" + scenario + "-" + (gate?.cross ? "cross" : step.op.kind),
+      );
       await room.supply(
         step,
         async (op, _phase, expected, guard) => {
@@ -15926,6 +15938,11 @@ async function sandDoorTrial(
           );
           if (result.status !== "successful") return null;
           if (op.kind === "dig") trip.dug = true;
+          if (!door && op.kind === "move_to") {
+            const at = cell(await readServerPosition(r, bot));
+            if (step.shore && Math.abs(at.z - bank.z) <= 2) trip.exited = true;
+            if (collected && at.z >= 1) trip.returned = true;
+          }
           if (op.kind === "move_to" && gate?.cross) {
             await delay(200);
             const at = cell(await readServerPosition(r, bot));
@@ -15952,7 +15969,7 @@ async function sandDoorTrial(
         )
           return false;
         collected = true;
-        checkpoint("sand-door-collected");
+        checkpoint("sand-" + scenario + "-collected");
       }
       const batch = roomSchema.parse(store.readRoom()).smelting;
       if (!batch) continue;
@@ -15968,8 +15985,10 @@ async function sandDoorTrial(
         batch.count === 1 &&
         (await held()) === 0 &&
         (await check(
-          "if block 0 208 -18 air if block 0 208 0 iron_door if block 0 209 0 iron_door " +
-            "if block -1 209 -1 stone_button if block 1 209 1 stone_button " +
+          `if block 0 208 ${bank.z} air ` +
+            (door
+              ? "if block 0 208 0 iron_door if block 0 209 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button "
+              : "if block 0 208 0 air ") +
             "if block 0 208 6 furnace[lit=true] if items block 0 208 6 container.0 minecraft:sand",
         ))
       );

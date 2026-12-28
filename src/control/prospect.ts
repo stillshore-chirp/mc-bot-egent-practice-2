@@ -1679,6 +1679,7 @@ export function surfaceRoutes(
   limit = 54,
   discovered?: (p: Point, from: Point) => void,
   additionalFloor?: (name: string) => boolean,
+  surveyBudget = 6800,
 ) {
   const start = {
     x: Math.floor(from.x),
@@ -1706,7 +1707,7 @@ export function surfaceRoutes(
   return (target?: Point) => {
     const key = target ? id(target) : "";
     // Full surveys have their own horizontal and step budgets.
-    const budget = target ? 4800 : 6800;
+    const budget = target ? 4800 : surveyBudget;
     while (!seen.has(key) && head < queue.length && head < budget) {
       const cur = queue[head++];
       if (!cur || cur.n >= limit) break;
