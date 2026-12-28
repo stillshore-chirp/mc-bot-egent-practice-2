@@ -587,6 +587,18 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("checks approaching melee before impact when armored but too injured to fight", () => {
+    const zombie = enemy("zombie", 7);
+    for (const health of [7, 10, 11, 20]) {
+      const v = arm(view([zombie]));
+      Object.assign(v.self, { health });
+      const watch = travelContact(v, "Other");
+      expect(watch(zombie.id, "zombie")).toBe(health <= 10);
+      expect(watch(zombie.id + 1, "husk")).toBe(health <= 10);
+      expect(watch(zombie.id + 2, "spider")).toBe(health <= 10);
+      expect(watch(zombie.id + 3, "creeper")).toBe(true);
+    }
+  });
   it("watches for a creeper on an armored route even when other contacts are ignored", () => {
     const zombie = enemy("zombie", 7);
     const geared = travelContact(arm(view([zombie])), "Other");

@@ -48,9 +48,10 @@ export async function pursuitHome(
   runtime: CompanionRuntime,
   e: PursuitEvidence,
   record: () => Promise<void>,
-  supply: boolean | "armored" = false,
+  supply: boolean | "armored" | "wounded" = false,
 ) {
-  const armored = supply === "armored";
+  const wounded = supply === "wounded";
+  const armored = supply === "armored" || wounded;
   const home = { x: -32, y: 70, z: 0 };
   await r.command("forceload add -48 -32 44 32");
   await delay(600);
@@ -105,6 +106,14 @@ export async function pursuitHome(
     await delay(600);
     if ((await readInventoryCount(r, bot, "dirt", "#dirt", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if (wounded) {
+      // Keep natural regeneration from changing the contact policy during
+      // the approach. Reset the damage score after setting up the injury.
+      await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
+      await delay(2250);
+      await r.command("damage " + bot + " 12 minecraft:generic");
+      await delay(600);
+    }
     if (armored) {
       await r.command(
         "item replace entity " + bot + " armor.chest with iron_chestplate",
@@ -115,10 +124,11 @@ export async function pursuitHome(
       await r.command("give " + bot + " iron_sword");
       // Another visible contact on the approach must not consume the
       // one-shot interrupt intended for the approaching creeper.
-      await expectRconSuccess(
-        r,
-        "summon husk -6.5 70 -2.5 {NoAI:1b,PersistenceRequired:1b,IsBaby:0b}",
-      );
+      if (!wounded)
+        await expectRconSuccess(
+          r,
+          "summon husk -6.5 70 -2.5 {NoAI:1b,PersistenceRequired:1b,IsBaby:0b}",
+        );
     } else
       await expectRconSuccess(
         r,
@@ -203,9 +213,20 @@ export async function pursuitHome(
           )) !== 1
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
+        if (wounded) {
+          await r.command(
+            "execute store result score #start fixture run data get entity " +
+              bot +
+              " Health 10",
+          );
+          const hp = await readScore(r, "#start", "fixture");
+          if (hp <= 0 || hp > 100) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        }
         await expectRconSuccess(
           r,
-          'summon creeper -19.5 70 0.5 {PersistenceRequired:1b,Tags:["pursuing"]}',
+          wounded
+            ? 'summon husk -19.5 70 0.5 {PersistenceRequired:1b,IsBaby:0b,Tags:["pursuing"]}'
+            : 'summon creeper -19.5 70 0.5 {PersistenceRequired:1b,Tags:["pursuing"]}',
         );
         deployed = true;
       }
