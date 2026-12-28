@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
-import { bridgeMismatch, diamondMismatch, runProbe } from "./probe-cases.js";
+import {
+  bridgeMismatch,
+  diamondMismatch,
+  diamondStages,
+  runProbe,
+} from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import {
   digContact,
@@ -8712,6 +8717,13 @@ async function diamondSupplyTrial(
     };
     const landing = { x: 3.5, y: 80, z: -26.5 };
     const visited: string[] = [];
+    const cuts = new Set<number>();
+    const progress = {
+      pick: false,
+      single: false,
+      preCraft: false,
+      crafted: false,
+    };
     let stored = 0;
     const dispatch: Execute = async (op, _phase, _expected, guard) => {
       if (
@@ -8744,12 +8756,26 @@ async function diamondSupplyTrial(
         detour.missed = true;
         return null;
       }
+      const sword = op.kind === "craft" && op.item === "diamond_sword";
+      if (sword && stock().diamond === 2) progress.preCraft = true;
       const result = await body.execute(
         op,
         undefined,
         true,
         guard ? { confirmDig: guard } : undefined,
       );
+      if (result.status === "successful") {
+        if (
+          op.kind === "dig" &&
+          op.position.x === 7 &&
+          op.position.z === -27 &&
+          [78, 79].includes(op.position.y)
+        )
+          cuts.add(op.position.y);
+        if (stock().iron_pickaxe) progress.pick = true;
+        if (stock().diamond === 1) progress.single = true;
+        if (sword) progress.crafted = true;
+      }
       if (edge && !ate) {
         if (world.context().position.y < 77 + 15 / 16) {
           checkpoint("ration-left-field");
@@ -8929,6 +8955,7 @@ async function diamondSupplyTrial(
         detour.upstairs = true;
         continue;
       }
+      if (stock().diamond === 1) progress.single = true;
       if (stock().diamond === 2) collected = true;
       if (
         last &&
@@ -9062,7 +9089,7 @@ async function diamondSupplyTrial(
         " hotbar.* diamond_sword run scoreboard players set #diamond fixture 1",
     );
     const state = roomSchema.parse(store.readRoom());
-    const mismatch = diamondMismatch(junction, {
+    const verdicts = {
       route: visited.join("/").includes("3,-29/4,-29/3,-29/3,-28"),
       collected,
       sword: stock().diamond_sword === 1 && !stock().diamond,
@@ -9071,8 +9098,17 @@ async function diamondSupplyTrial(
         (m) => m.topic === "question" && !m.resolved,
       ),
       server: (await readScore(r, "#diamond", "fixture")) === 1,
-    });
+    };
+    const mismatch = diamondMismatch(junction, verdicts);
     if (mismatch) {
+      checkpoint(progress.pick ? "pick-held" : "pick-unseen");
+      checkpoint(
+        cuts.size === 2 ? "cut-both" : cuts.size === 1 ? "cut-one" : "cut-none",
+      );
+      checkpoint(progress.single ? "one-held" : "one-unseen");
+      checkpoint(progress.preCraft ? "pair-at-craft" : "pair-unseen");
+      checkpoint(progress.crafted ? "sword-crafted" : "craft-unconfirmed");
+      for (const label of diamondStages(junction, verdicts)) checkpoint(label);
       checkpoint(mismatch);
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
