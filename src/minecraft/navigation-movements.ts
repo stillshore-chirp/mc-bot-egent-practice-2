@@ -276,6 +276,17 @@ export class NavigationMovements extends Movements {
             unsafeSurface(this.getBlock(at, 0, -1, -dz))))
       )
         next.cost += 12;
+      // Near the edge of the takeoff block a diagonal jump can catch
+      // the player's head on either flank. Prefer taking the clear step
+      // first, but retain the diagonal if there is no short alternative.
+      if (
+        dx &&
+        dz &&
+        next.y === node.y + 1 &&
+        (this.getBlock(at, -dx, 1, 0).physical ||
+          this.getBlock(at, 0, 1, -dz).physical)
+      )
+        next.cost += 3;
       if (
         crossing &&
         (feet.liquid || floor.liquid) &&

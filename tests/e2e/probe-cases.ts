@@ -18,6 +18,7 @@ export const cases = [
   "face-stall",
   "early-face",
   "stair-memory",
+  "corner-rise",
   "relay-exit",
   "cover",
   "stairs",
