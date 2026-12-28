@@ -2954,7 +2954,8 @@ export class CompanionRuntime {
                         }
                       : op.kind === "place" &&
                           (expected === "air" ||
-                            (stock?.hutStep && expected === "cave_air"))
+                            ((stock?.hutStep || stock?.exitGuard) &&
+                              expected === "cave_air"))
                         ? {
                             repairPlacement:
                               stock?.op === op &&

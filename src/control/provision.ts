@@ -21,6 +21,7 @@ import {
   escapeStep,
   supportsPlayer,
   restoreTread,
+  rejoinStair,
 } from "./escape.js";
 import {
   candidate,
@@ -1770,6 +1771,41 @@ export class Provisioner {
             j.intent.crop === "wheat" &&
             j.field?.plots.length,
         ));
+    const sideExit = () => {
+      if (
+        !overworld ||
+        front ||
+        !distantBase ||
+        v.self.inWater ||
+        this.prospect.openingStair ||
+        !s.workMisses?.length
+      )
+        return;
+      const live = w.context();
+      if (
+        live.dimension !== c.dimension ||
+        live.position.y >= distantBase.y - 3
+      )
+        return;
+      return rejoinStair(
+        s,
+        w,
+        live,
+        (p) => restricted(p) || protectedWall(s, live.dimension, p),
+        availableStock(s, live, w),
+      );
+    };
+    const side = sideExit();
+    if (eligible(side))
+      return choose(
+        {
+          ...side,
+          exitGuard: () =>
+            JSON.stringify(sideExit()?.op) === JSON.stringify(side.op),
+        },
+        "帰路",
+        "空洞から試掘の階段へ",
+      );
     const repairStair = () => {
       const live = w.context();
       if (
@@ -7142,7 +7178,7 @@ export class Provisioner {
     }
     if (a.exitGuard) {
       if (!a.exitGuard()) return;
-      if (op.kind === "dig")
+      if (op.kind === "dig" || op.kind === "place")
         confirmDig = () => current() && s.mode === "auto" && !!a.exitGuard?.();
     }
     // Recheck the footprint and return floor after approaching the ore.

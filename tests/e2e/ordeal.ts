@@ -15881,6 +15881,7 @@ export async function verifyOrdeal(
       "wool-bed": () => woolTrial(client, body, r, bot, true),
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
+      "side-stair": () => rejoinStairTrial(client, body, r, bot),
       "grass-contact": () => firstIronTrial(client, body, r, bot, "contact"),
       "grass-descent": () => firstIronTrial(client, body, r, bot, true),
       "first-iron": () => firstIronTrial(client, body, r, bot),
@@ -18004,6 +18005,138 @@ async function tillBankTrial(
     return false;
   } finally {
     store.close();
+  }
+}
+
+async function rejoinStairTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:"),
+    w = client.survey;
+  const home = { x: 9, y: 209, z: -12 },
+    base = { x: 14, y: 203, z: -12 };
+  const count = (item: string) =>
+    readInventoryCount(r, bot, item, "#side", "fixture");
+  try {
+    // A natural side pocket two blocks below the lip. The lowest
+    // recorded cut was the ceiling, not the intact floor.
+    for (const cmd of [
+      "difficulty peaceful",
+      "clear " + bot,
+      "fill 6 199 -19 17 211 -10 stone",
+      "fill 13 200 -17 15 204 -15 air",
+      "fill 13 202 -14 15 205 -13 air",
+      ...Array.from(
+        { length: 6 },
+        (_, i) =>
+          "fill " +
+          [14 - i, 203 + i, -12, 14 - i, 205 + i, -12].join(" ") +
+          " air",
+      ),
+      "tp " + bot + " 14.5 200 -14.5 0 25",
+      "give " + bot + " cobblestone 4",
+      "give " + bot + " stone_pickaxe",
+    ])
+      await r.command(cmd);
+    await delay(650);
+    const c = w.context(),
+      experience = initial(c.dimension, Date.now());
+    experience.sites.push({
+      key: address("probe", { ...base, y: 205 }),
+      at: Date.now(),
+      result: "新しい岩面",
+      visits: 1,
+      dry: 0,
+      cost: 0,
+      food: 0,
+      wear: 1,
+      gained: 0,
+      retry: 0,
+    });
+    const s = roomSchema.parse({ landmarks: { home }, experience });
+    // Replay a saved failed journey, without injecting any successful move.
+    for (let n = 0; n < 2; n++)
+      recordWork(
+        s,
+        w,
+        c,
+        { kind: "move_to", position: home, range: 2 },
+        false,
+        Date.now(),
+      );
+    store.writeRoom(s);
+    const room = makeRoom(client, store);
+    const dispatch: Execute = async (op, _, expected, confirm) => {
+      if (op.kind === "place") {
+        const p = op.position;
+        const look = await body.execute({
+          kind: "look",
+          target: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+        });
+        if (look.status !== "successful") return null;
+      }
+      const result = await body.execute(
+        op,
+        undefined,
+        false,
+        op.kind === "place"
+          ? {
+              confirmPlacement: () =>
+                room.permits(op, c.dimension) &&
+                !!expected &&
+                room.matches(op.position, expected, c.dimension) &&
+                (!confirm || confirm()),
+            }
+          : undefined,
+      );
+      checkpoint("side-" + op.kind + "-" + result.status);
+      return result.status === "successful" ? body.observe() : null;
+    };
+    for (let i = 0; i < 7; i++) {
+      const q = cell(await readServerPosition(r, bot));
+      if (q.y >= base.y && q.z === base.z) {
+        if (
+          (await count("cobblestone")) !== 3 ||
+          w.block({ x: 14, y: 202, z: -12 }) !== "stone"
+        )
+          return false;
+        checkpoint("side-stair-" + String(q.y));
+        await r.command(
+          'summon item 9.5 208 -11.5 {Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
+        );
+        await delay(400);
+        const up = await dispatch(
+          {
+            kind: "move_to",
+            position: { x: 9.5, y: 208, z: -11.5 },
+            range: 0.45,
+          },
+          "test remaining stairs",
+        );
+        await delay(650);
+        if (!up || (await count("raw_iron")) !== 1) return false;
+        checkpoint("side-picked-up");
+        return w.context().health === 20;
+      }
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      checkpoint("side-next-" + (step?.op?.kind ?? "none"));
+      if (!step?.op || !step.exitGuard) return false;
+      await room.supply(step, dispatch, () => true);
+      await delay(450);
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 6 199 -19 17 211 -10 air");
   }
 }
 
