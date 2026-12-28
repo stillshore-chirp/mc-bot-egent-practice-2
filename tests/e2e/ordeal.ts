@@ -9297,7 +9297,20 @@ async function rockTrial(
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("mine-return-ascent");
-    const next = trip.returnLeg(w, landing, home, () => false, available);
+    // The remaining distance is now below 32. Re-enter the normal
+    // survey planner with the original destination still unavailable.
+    const next = trip.plan(
+      w,
+      landing,
+      home,
+      () => false,
+      [],
+      new DecisionChecks(),
+      true,
+      undefined,
+      undefined,
+      available,
+    );
     if (
       !next?.via ||
       next.survey.y <= 200 ||
