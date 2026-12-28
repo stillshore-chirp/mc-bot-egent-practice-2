@@ -18,7 +18,20 @@ import type { Stores, Trip } from "./storage.js";
 type Repair = RoomState["repairs"][number];
 export interface RepairWork extends Step {
   repair: Repair;
+  stance?: Point;
 }
+
+// The centre used to plan an approach and the actual stopping point can
+// expose different faces. A successful walk buys one fresh placement
+// check, not another trip to the same cell for the same unfilled hole.
+const visited = new WeakMap<Repair, Map<string, number>>();
+export function noteRepairArrival(work: RepairWork) {
+  if (!work.stance) return;
+  const cells = visited.get(work.repair) ?? new Map<string, number>();
+  cells.set(key(work.stance), Date.now() + 30000);
+  visited.set(work.repair, cells);
+}
+
 const wall =
   /^(?:[a-z_]+_planks|cobblestone|mossy_cobblestone|bricks|stone_bricks|glass|[a-z_]+_stained_glass|[a-z_]+_concrete|[a-z_]+_terracotta|deepslate_bricks|smooth_stone|sandstone|polished_andesite)$/u;
 const terrain =
@@ -382,12 +395,15 @@ function stance(
 ) {
   const p = repair.position;
   const options: Point[] = [];
+  const tried = visited.get(repair);
+  const now = Date.now();
   let unloaded = false;
   for (const feet of workSpots(s, w, c, p)) {
     if (!feet) {
       unloaded = true;
       continue;
     }
+    if ((tried?.get(key(feet)) ?? 0) > now) continue;
     if (distance(offset(feet, 0.5, 0, 0.5), c.position) > 0.9 && !unsafe(feet))
       options.push(feet);
   }
@@ -406,7 +422,8 @@ function stance(
     )
       continue;
     // Equal endpoint heights do not rule out a sealed chamber under a hill.
-    if (connected(q)) return { step, disconnected, unloaded };
+    if (connected(q))
+      return { step: { ...step, stance: q }, disconnected, unloaded };
     disconnected = true;
   }
   return { step: undefined, disconnected, unloaded };

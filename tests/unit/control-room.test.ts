@@ -9421,6 +9421,72 @@ it("does not turn back for another visible item after losing a pursuer", () => {
   });
 });
 
+it("tries a new repair stance after successful arrivals that never expose the face", async () => {
+  const { world, blocks, agent, store, state } = setup();
+  const target = { ...origin, x: 7, y: 69 };
+  const s = state();
+  s.landmarks = { home: origin };
+  s.repairs = [
+    {
+      dimension: "overworld",
+      position: target,
+      item: "dirt",
+      at: Date.now(),
+      evidence: "yard",
+    },
+  ];
+  store.writeRoom(s);
+  for (let x = -2; x <= 11; x++)
+    for (let z = -4; z <= 4; z++)
+      blocks.set(key({ x, y: 69, z }), "grass_block");
+  blocks.set(key(target), "air");
+  blocks.set(key({ ...target, y: 68 }), "dirt");
+  let position = origin;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), position, stock: { dirt: 2 } }),
+      safeApproach: () => true,
+      // A centre ray can succeed even when a walk stops 0.2 blocks short.
+      repairFace: (feet: Point) =>
+        (feet.x === 6.5 && feet.z === 0.5) ||
+        (feet.x === 7.5 && feet.z === 1.5) ||
+        (Math.floor(feet.x) === 8 && feet.z === -0.5),
+    },
+    agent,
+  );
+  const visited = new Set<string>();
+  for (let i = 0; i < 4; i++) {
+    const a = room.provision(view, () => false);
+    if (a?.op?.kind === "place") {
+      expect(a.op.position).toEqual(target);
+      expect(visited.size).toBe(3);
+      return;
+    }
+    if (!a || a.op?.kind !== "move_to") throw Error("missing approach");
+    const dest = a.op.position;
+    expect(visited.has(key(dest))).toBe(false);
+    visited.add(key(dest));
+    await room.supply(
+      a,
+      async () => {
+        position = { ...dest, x: dest.x - 0.2 };
+        return {
+          ...view,
+          self: {
+            ...view.self,
+            position: { ...view.self.position, ...position },
+          },
+        };
+      },
+      () => true,
+    );
+    expect(state().repairs).toHaveLength(1);
+  }
+  throw Error("did not reach placement");
+});
+
 it("remembers a contested repair approach after retreat and resumes it when clear", () => {
   const { store, world, agent, blocks, state } = setup();
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
