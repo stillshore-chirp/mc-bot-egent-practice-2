@@ -4581,6 +4581,51 @@ it("rechecks the existing surface bench after stepping past the local scan to ea
   expect(next()).not.toMatchObject({ kind: "move_to", position: { x: -57.5 } });
 });
 
+it("reacquires a distant garden in legs without a home or a claim about crop maturity", () => {
+  const { store, world, agent, state } = setup();
+  const s = state();
+  const anchor = { x: 127, y: 69, z: 0 };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  store.writeRoom(s);
+  const plan = (x: number, food = 13, bread = 0) =>
+    new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position: { ...origin, x },
+          health: 5,
+          food,
+          stock: { bread },
+        }),
+        block: (p) => (p.y === 69 ? "grass_block" : "air"),
+        foodCrops: () => [],
+      },
+      agent,
+    ).provision(view, () => false, "preview");
+  for (const x of [0, 43, 86]) {
+    const next = plan(x);
+    expect(next).toMatchObject({ visitField: false, op: { kind: "move_to" } });
+    if (next?.op?.kind !== "move_to") throw Error("Missing supply leg");
+    expect(next.op.position.x - x).toBeGreaterThanOrEqual(5);
+    expect(Math.floor(next.op.position.x) - x).toBeLessThanOrEqual(22);
+  }
+  expect(plan(112)).toMatchObject({
+    visitField: true,
+    op: { kind: "move_to", position: { x: 127.5 } },
+  });
+  expect(plan(0, 19)?.visitField).toBeUndefined();
+  expect(plan(0, 13, 1)?.visitField).toBeUndefined();
+  s.locks.push("move_to");
+  store.writeRoom(s);
+  expect(plan(0)?.visitField).toBeUndefined();
+});
+
 it("chooses food and a tended field before a distant blind inspection and resumes checking after recovery", () => {
   const { store, world, agent, blocks, state } = setup();
   const chest = { ...origin, x: -28 };

@@ -5208,7 +5208,9 @@ export class Provisioner {
           const d = range(c.position, plant);
           if (
             d < 5 ||
-            d > 56 ||
+            // A remembered field can outlive the home landmark. When
+            // hungry and injured, bound each walk, not the whole return.
+            (d > 56 && !forage) ||
             restricted(plant) ||
             offLimits(soil, zones) ||
             offLimits(plant, zones)
