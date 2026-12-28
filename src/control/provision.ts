@@ -2003,6 +2003,18 @@ export class Provisioner {
         if (berries) return choose(berries, "食料の補充", "回復用の実を採取");
       }
     }
+    // Only the main inventory and hotbar compete for collected items.
+    const carriedSlots = v.self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    );
+    const used = carriedSlots.length;
+    const tight = used >= 34;
+    const growing = s.jobs.filter(
+      (j) =>
+        j.dimension === c.dimension &&
+        j.intent.kind === "farm" &&
+        !["done", "cancelled"].includes(j.status),
+    );
     const recoveryField =
       forage && needMeal && s.garden?.dimension === c.dimension
         ? s.garden.anchor
@@ -2010,12 +2022,7 @@ export class Provisioner {
     if (
       (recoveryField || (needMeal && !front && !threatened)) &&
       !breakingOff &&
-      !s.jobs.some(
-        (j) =>
-          j.intent.kind === "farm" &&
-          j.dimension === c.dimension &&
-          !["cancelled", "done"].includes(j.status),
-      )
+      !growing.length
     ) {
       const bag = availableStock(s, c, w);
       const sow = replantWheat(bag);
@@ -2101,6 +2108,49 @@ export class Provisioner {
     if (checkEmergencyMeal && needMeal && !breakingOff && !threatened) {
       checks.add("食料", "重傷のため移動前に手持ちの非常食を再評価");
       return;
+    }
+    const firstField = () => {
+      if (
+        overworld &&
+        !front &&
+        !s.replant &&
+        !growing.length &&
+        !s.smelting &&
+        !this.timberTrip &&
+        !miningJob &&
+        !threatened &&
+        !breakingOff &&
+        !indoors &&
+        !v.self.inWater &&
+        !v.self.onFire &&
+        !v.self.inLava &&
+        !tight &&
+        !food.some((item) => free[item]) &&
+        !free.hay_block &&
+        (free.wheat ?? 0) < 3
+      ) {
+        const home = surfaceBase(s);
+        if (home) {
+          return this.garden.start(
+            s,
+            w,
+            c,
+            v,
+            free,
+            home,
+            (p) => restricted(p) || risk(p),
+            eligible,
+            drop(["wheat_seeds"], false, (d) => !risk(d.position)),
+          );
+        }
+      }
+    };
+    // A return cannot restore health while hungry. When no immediate meal
+    // remains, follow a surveyed planting site before reconsidering retreat
+    // on every leg, including the first trip to gather seeds.
+    if (needMeal && !stranded) {
+      const start = firstField();
+      if (start) return choose(start, "食料の補充", "最初の小麦畑を作る");
     }
     if (!forage || (stranded && !recoveryField) || breakingOff) {
       const back = chooseRetreat();
@@ -2279,11 +2329,6 @@ export class Provisioner {
       const back = timberReturn(this.timberTrip);
       if (back) return back;
     }
-    // Only the main inventory and hotbar compete for collected items.
-    const carriedSlots = v.self.inventory.filter(
-      (i) => i.slot >= 9 && i.slot < 45,
-    );
-    const used = carriedSlots.length;
     if (
       s.firing?.dimension === c.dimension &&
       !s.locks.includes("open_window")
@@ -2375,12 +2420,6 @@ export class Provisioner {
       if (road?.op.kind === "craft" && eligible(road))
         return choose(road, "通路の整備", "反復した通行と実地の段差を確認");
     }
-    const growing = s.jobs.filter(
-      (j) =>
-        j.dimension === c.dimension &&
-        j.intent.kind === "farm" &&
-        !["done", "cancelled"].includes(j.status),
-    );
     for (const job of growing) {
       // A partially harvested crop belongs to its mission until its yield
       // has been verified and, if requested, delivered.
@@ -2420,7 +2459,6 @@ export class Provisioner {
       const space = prepareSlots(used - 32, "passing");
       if (space) return choose(space, "収納", "近くの収納に余分な装備を預ける");
     }
-    const tight = used >= 34;
     // The sorting threshold is not an inventory limit. When space is
     // scarce, reserve it for iron rather than incidental minerals.
     const canCarryIron = canReceive(carriedSlots, "raw_iron");
@@ -3392,42 +3430,9 @@ export class Provisioner {
         );
       }
     }
-    if (
-      upkeep &&
-      !front &&
-      !local &&
-      !s.replant &&
-      !growing.length &&
-      !s.smelting &&
-      !this.timberTrip &&
-      !miningJob &&
-      !threatened &&
-      !breakingOff &&
-      !weakened &&
-      !indoors &&
-      !v.self.inWater &&
-      !v.self.onFire &&
-      !v.self.inLava &&
-      !tight &&
-      !food.some((item) => free[item]) &&
-      !free.hay_block &&
-      (free.wheat ?? 0) < 3
-    ) {
-      const home = surfaceBase(s);
-      if (home) {
-        const start = this.garden.start(
-          s,
-          w,
-          c,
-          v,
-          free,
-          home,
-          (p) => restricted(p) || risk(p),
-          eligible,
-          drop(["wheat_seeds"], false, (d) => !risk(d.position)),
-        );
-        if (start) return choose(start, "食料の備蓄", "最初の小麦畑を作る");
-      }
+    if (!weakened && !local) {
+      const start = firstField();
+      if (start) return choose(start, "食料の備蓄", "最初の小麦畑を作る");
     }
     const unavailable: string[] = [];
     const bank = (distance: number, connected = false) => {
