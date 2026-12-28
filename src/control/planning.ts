@@ -267,6 +267,14 @@ function waitingForMaterials(state: RoomState) {
   return blocked;
 }
 
+export function availableStock(s: RoomState, c: Context, w: World) {
+  const free = { ...c.stock };
+  for (const job of allocate(s, c, w))
+    for (const [item, n] of Object.entries(job.reserved))
+      free[item] = Math.max(0, (free[item] ?? 0) - n);
+  return free;
+}
+
 export function allocate(state: RoomState, c: Context, world: World) {
   const free = { ...c.stock };
   const terrain = new Map<number, Stock>();

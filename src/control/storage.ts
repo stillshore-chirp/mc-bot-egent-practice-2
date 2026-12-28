@@ -1,3 +1,5 @@
+import { tool } from "./provision-needs.js";
+import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { reservedSite } from "./homestead.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
@@ -20,7 +22,7 @@ import { expansionRadius } from "./storehouse.js";
 import { key, storageRadius } from "../minecraft/survey.js";
 import type { RoomState, Stock } from "./model.js";
 import {
-  allocate,
+  availableStock,
   move,
   offLimits,
   type World,
@@ -114,8 +116,24 @@ const spareGear = (item: string) =>
   /^(?:(?:netherite|diamond|iron|golden|chainmail|leather|copper)_(?:helmet|chestplate|leggings|boots|sword|axe|pickaxe|hoe|shovel)|mace|shield|bow|crossbow)$/u.test(
     item,
   );
+const woodenTool = /^wooden_(axe|pickaxe|shovel|hoe|sword)$/u;
+
+// Retire the starter tool only while passing storage under pressure.
+// Reuse the normal kit tiers and spare-pick durability margin.
+function redundantTool(item: string, v: View, free: Stock) {
+  const role = woodenTool.exec(item)?.[1];
+  if (!role || !free[item] || v.self.equipment.hand?.name === item)
+    return false;
+  const bag = v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45);
+  if (bag.length < 35 || !bag.some((i) => i.name === item)) return false;
+  const alternatives = tool(role);
+  return bag.some(
+    (i) =>
+      alternatives.includes(i.name) && free[i.name] && (i.durability ?? 0) > 16,
+  );
+}
 function capacity(w: BodyWindowSnapshot, item: string) {
-  const single = spareGear(item);
+  const single = spareGear(item) || woodenTool.test(item);
   return w.slots
     .slice(0, w.inventoryStart)
     .reduce(
@@ -739,15 +757,22 @@ export class Stores {
     free: Stock,
     slots: number,
     purpose: NonNullable<Trip["spareGear"]> = "local",
+    view?: View,
   ) {
     const local = this.accessible.filter((x) =>
       purpose === "passing"
         ? distance(c.position, x.position) <= storageReach
         : this.canStow(c, x.position, false),
     );
-    const gear = Object.keys(free)
-      .filter((k) => spareGear(k) && (free[k] ?? 0) > 1)
-      .sort((a, b) => (free[b] ?? 0) - (free[a] ?? 0))[0];
+    const starter =
+      purpose === "passing" && view
+        ? Object.keys(free).find((item) => redundantTool(item, view, free))
+        : undefined;
+    const gear =
+      starter ??
+      Object.keys(free)
+        .filter((k) => spareGear(k) && (free[k] ?? 0) > 1)
+        .sort((a, b) => (free[b] ?? 0) - (free[a] ?? 0))[0];
     if (gear) {
       let best: Stockroom | undefined,
         rank = Infinity;
@@ -772,7 +797,7 @@ export class Stores {
           phase: "受け取り枠を空ける・" + gear,
           deposit: {
             item: gear,
-            count: Math.min(slots, (free[gear] ?? 0) - 1),
+            count: starter ? 1 : Math.min(slots, (free[gear] ?? 0) - 1),
           },
         };
     }
@@ -964,23 +989,26 @@ export class Stores {
           distance(p, t.mineStore) <= 16
             ? mineReserve
             : homeReserve;
-        const reserved = allocate(s, ctx, w).reduce(
-          (sum, a) => sum + (a.reserved[item] ?? 0),
-          0,
-        );
+        const free = availableStock(s, ctx, w);
+        const starter =
+          t.spareGear === "passing" &&
+          count === 1 &&
+          redundantTool(item, after, free);
         if (
           (t.spareGear
-            ? !spareGear(item)
+            ? !spareGear(item) && !starter
             : !forest && !relay && !Object.hasOwn(limits, item)) ||
           ctx.dimension !== this.dimension ||
-          (ctx.stock[item] ?? 0) - reserved - count <
-            (t.spareGear
-              ? 1
-              : forest
-                ? 3
-                : relay
-                  ? reserve(item, ctx.stock)
-                  : (limits[item] ?? 0))
+          (free[item] ?? 0) - count <
+            (starter
+              ? 0
+              : t.spareGear
+                ? 1
+                : forest
+                  ? 3
+                  : relay
+                    ? reserve(item, ctx.stock)
+                    : (limits[item] ?? 0))
         )
           return false;
       }

@@ -2261,6 +2261,119 @@ it.each([
   },
 );
 
+it.each([
+  "near",
+  "roomy",
+  "last",
+  "fragile",
+  "other",
+  "equipped",
+  "reserved",
+  "needed",
+  "distant",
+  "changed",
+  "wear",
+] as const)(
+  "stows a wooden starter only with a usable replacement (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks, add } = setup();
+    const p = mode === "distant" ? { ...target, x: 10 } : target;
+    blocks.set(key(p), "chest");
+    const starter = "wooden_pickaxe";
+    const replacement = mode === "other" ? "iron_axe" : "iron_pickaxe";
+    if (mode === "reserved" || mode === "needed")
+      await add(
+        {
+          kind: "supply",
+          item: mode === "reserved" ? starter : replacement,
+          count: 1,
+        },
+        { when: "at", time: Date.now() + 60000 },
+      );
+    const state = roomSchema.parse(store.readRoom());
+    state.storageMemory = [
+      {
+        dimension: "overworld",
+        position: p,
+        at: Date.now(),
+        stock: {},
+        space: { bow: 2 },
+      },
+    ];
+    store.writeRoom(state);
+    const used = mode === "roomy" ? 34 : 36;
+    const wood = { slot: 9, name: starter, durability: 58, count: 1 };
+    const better = {
+      slot: 10,
+      name: replacement,
+      durability: mode === "fragile" ? 1 : 120,
+      count: 1,
+    };
+    const bag = [wood, ...(mode === "last" ? [] : [better])];
+    while (bag.length < used)
+      bag.push({
+        slot: bag.length + 9,
+        name: "saddle",
+        count: 1,
+        durability: 0,
+      });
+    const stock: Record<string, number> = {
+      [starter]: 1,
+      [replacement]: mode === "last" ? 0 : 1,
+      saddle: used - bag.filter((i) => i.name !== "saddle").length,
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        baseChests: () => [p],
+        context: () => ({ ...world.context(), stock }),
+      },
+      agent,
+    );
+    const observe = () =>
+      ({
+        ...view,
+        self: {
+          ...view.self,
+          inventory: bag,
+          equipment: { hand: mode === "equipped" ? wood : undefined },
+        },
+      }) as unknown as PlayerBodyObservation;
+    const plan = room.provision(observe(), () => false);
+    if (mode !== "near" && mode !== "changed" && mode !== "wear") {
+      expect(plan?.deposit).toBeUndefined();
+      return;
+    }
+    expect(plan?.deposit).toEqual({ item: starter, count: 1 });
+    if (!plan) throw Error();
+    const actions: string[] = [];
+    await room.supply(
+      plan,
+      async (op) => {
+        actions.push(op.kind);
+        if (op.kind !== "open_window") return null;
+        if (mode === "changed") stock[replacement] = 0;
+        if (mode === "wear") better.durability = 1;
+        return {
+          ...observe(),
+          window: {
+            id: 1,
+            type: "minecraft:generic_9x3",
+            title: "",
+            slots: Array.from({ length: 63 }, () => null),
+            selectedItem: null,
+            inventoryStart: 27,
+            inventoryEnd: 63,
+          },
+        };
+      },
+      () => true,
+    );
+    expect(actions.includes("window_transfer")).toBe(mode === "near");
+  },
+);
+
 it("makes room before gathering food only when the yield cannot fit", async () => {
   const { store, world, blocks, agent } = setup();
   blocks.set(key(target), "chest");
