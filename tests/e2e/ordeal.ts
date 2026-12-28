@@ -14842,6 +14842,7 @@ export async function verifyOrdeal(
       forest: () => forestTrial(client, body, r, bot),
       "far-sheep": () => firstShearsTrial(client, body, r, bot, true),
       "first-shears": () => firstShearsTrial(client, body, r, bot),
+      "bed-wood": () => firstBedTrial(client, body, r, bot, "wood"),
       "bed-yard": () => firstBedTrial(client, body, r, bot, "yard"),
       "first-bed": () => firstBedTrial(client, body, r, bot),
       "first-bed-no-table": () =>
@@ -16061,9 +16062,10 @@ async function firstBedTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  near: boolean | "no-table" | "yard" = false,
+  near: boolean | "no-table" | "yard" | "wood" = false,
 ) {
-  const yard = near === "yard";
+  const wood = near === "wood";
+  const yard = near === "yard" || wood;
   const noTable = near === "no-table";
   const store = CompanionStore.open(":memory:");
   const home = yard ? { x: 2, y: 208, z: 5 } : { x: -2, y: 208, z: 1 };
@@ -16081,7 +16083,14 @@ async function firstBedTrial(
             "setblock -1 209 -1 stone_button[face=wall,facing=north]",
             "setblock 1 209 1 stone_button[face=wall,facing=south]",
             "setblock 2 208 5 chest",
-            "setblock -2 208 -7 crafting_table",
+            ...(wood
+              ? [
+                  "setblock -2 208 5 crafting_table",
+                  "fill -6 207 -16 6 207 -2 grass_block",
+                  "fill 0 208 -12 0 210 -12 oak_log",
+                  "setblock 0 211 -12 oak_leaves[persistent=true]",
+                ]
+              : ["setblock -2 208 -7 crafting_table"]),
           ]
         : noTable
           ? [
@@ -16096,13 +16105,21 @@ async function firstBedTrial(
                 ? "setblock -1 208 0 crafting_table"
                 : "setblock -3 208 0 crafting_table",
             ]),
-      "tp " + bot + (yard ? " 0.5 208 -0.5 180 0" : " 0.5 208 0.5 -90 0"),
+      "tp " +
+        bot +
+        (wood
+          ? " 0.5 208 1.5 180 0"
+          : yard
+            ? " 0.5 208 -0.5 180 0"
+            : " 0.5 208 0.5 -90 0"),
       "clear " + bot,
-      ...(yard
-        ? ["white_wool 4", "oak_planks 4"]
-        : noTable
-          ? ["white_wool 3", "oak_log 2"]
-          : ["iron_ingot 2", "white_wool 2", "oak_planks 3"]
+      ...(wood
+        ? ["white_wool 4", "netherite_axe", "birch_planks 1"]
+        : yard
+          ? ["white_wool 4", "oak_planks 4"]
+          : noTable
+            ? ["white_wool 3", "oak_log 2"]
+            : ["iron_ingot 2", "white_wool 2", "oak_planks 3"]
       ).map((i) => "give " + bot + " " + i),
       ...(noTable || yard
         ? []
@@ -16116,19 +16133,23 @@ async function firstBedTrial(
       w = client.survey;
     if (
       w.beds().length ||
-      (yard
+      (wood
         ? w.context().stock.white_wool !== 4 ||
-          w.context().stock.oak_planks !== 4
-        : noTable
-          ? w.chestMate(home)?.x !== -3 ||
-            w.craftingTables().length ||
-            w.context().stock.white_wool !== 3 ||
-            w.context().stock.oak_log !== 2 ||
-            Object.keys(w.context().stock).some(
-              (k) => k !== "white_wool" && k !== "oak_log",
-            )
-          : w.context().stock.white_wool !== 2 ||
-            w.context().stock.iron_ingot !== 2) ||
+          w.context().stock.oak_log ||
+          w.context().stock.oak_planks
+        : yard
+          ? w.context().stock.white_wool !== 4 ||
+            w.context().stock.oak_planks !== 4
+          : noTable
+            ? w.chestMate(home)?.x !== -3 ||
+              w.craftingTables().length ||
+              w.context().stock.white_wool !== 3 ||
+              w.context().stock.oak_log !== 2 ||
+              Object.keys(w.context().stock).some(
+                (k) => k !== "white_wool" && k !== "oak_log",
+              )
+            : w.context().stock.white_wool !== 2 ||
+              w.context().stock.iron_ingot !== 2) ||
       room.ready()
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -16138,7 +16159,8 @@ async function firstBedTrial(
       picked = false,
       crafted = false,
       placed = false;
-    for (let turn = 0; turn < 18; turn++) {
+    let logs = 0;
+    for (let turn = 0; turn < (wood ? 36 : 18); turn++) {
       const step = room.provision(await body.observe(), () => false);
       if (!step?.op) {
         checkpoint("bedding-idle");
@@ -16148,8 +16170,14 @@ async function firstBedTrial(
       checkpoint(
         "bedding-" + op.kind + ("item" in op ? "-" + (op.item ?? "none") : ""),
       );
-      if (yard && step.workshopDoor?.cross && !crafted) return false;
-      if (yard && op.kind === "craft" && w.context().position.z >= 0)
+      if (
+        wood &&
+        op.kind === "dig" &&
+        (op.position.x !== 0 || op.position.z !== -12 || ++logs > 3)
+      )
+        return false;
+      if (yard && !wood && step.workshopDoor?.cross && !crafted) return false;
+      if (yard && !wood && op.kind === "craft" && w.context().position.z >= 0)
         return false;
       if (yard && op.kind === "place" && op.position.z <= 0) return false;
       if (op.kind === "attack" || (noTable && op.kind === "dig")) return false;
@@ -16232,8 +16260,10 @@ async function firstBedTrial(
         let check = " if entity @e[type=sheep,tag=wool_target]";
         if (yard) {
           if (w.context().position.z <= 0 || h.z <= 0 || f.z <= 0) return false;
-          check =
-            " if block 0 208 0 iron_door if block -2 208 -7 crafting_table";
+          if (wood && logs !== 3) return false;
+          check = wood
+            ? " if block 0 208 0 iron_door if block -2 208 5 crafting_table if block 0 208 -12 air if block 0 209 -12 air if block 0 210 -12 air"
+            : " if block 0 208 0 iron_door if block -2 208 -7 crafting_table";
         }
         if (noTable) {
           if (!table) return false;
