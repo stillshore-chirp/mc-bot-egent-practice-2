@@ -744,6 +744,50 @@ function emitEatingCompletion(
 }
 
 describe("player body", () => {
+  it.each([false, true])(
+    "aims shears at the selected sheep and verifies actual shearing: %s",
+    async (changed) => {
+      const fake = makeFakeBot();
+      const sheep = {
+        id: 2,
+        uuid: "adult-sheep",
+        isValid: true,
+        health: 8,
+        name: "sheep",
+        type: "mob",
+        position: new Vec3(0, 64, -2),
+        height: 1.3,
+        velocity: new Vec3(0, 0, 0),
+        metadata: [false, 0] as (boolean | number)[],
+      };
+      const activate = vi.fn(async () => {
+        if (changed) sheep.metadata[1] = 16;
+      });
+      Object.assign(fake.bot.registry.entitiesByName, {
+        sheep: { metadataKeys: ["baby", "wool"] },
+      });
+      setInventorySlotItem(fake, 36, "shears", 1);
+      Object.assign(fake.bot, {
+        entities: { 1: fake.bot.entity, 2: sheep },
+        heldItem: fake.inventory.slots[36],
+        activateEntityAt: activate,
+      });
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const result = await body.execute(
+        { kind: "use", target: { kind: "entity", entityId: 2 } },
+        undefined,
+        false,
+        { confirmFeed: (held) => held === "shears" },
+      );
+      expect(activate).toHaveBeenCalledWith(
+        sheep,
+        sheep.position.offset(0, sheep.height * 0.55, 0),
+      );
+      expect(result.status).toBe(changed ? "successful" : "unverified");
+      expect(fake.bot.attack).not.toHaveBeenCalled();
+    },
+  );
+
   it("exports a single strict operation catalog and rejects malformed variants", () => {
     expect(playerOperationNames).toHaveLength(33);
     expect(Object.keys(playerOperationDescriptions).sort()).toEqual(

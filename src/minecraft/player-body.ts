@@ -4238,10 +4238,8 @@ export class MineflayerPlayerBody implements PlayerBody {
             if (!wool || wool.sheared || !entity.uuid)
               throw Error("Sheep changed");
             active.shearing = { uuid: entity.uuid, item: wool.item };
-            await activateEntityCancellable(bot, entity, signal);
-            await waitTicks(5, signal);
-            return;
           }
+          // Both shearing and feeding require a hit relative to the animal.
           const hit = entity.position.offset(0, entity.height * 0.55, 0);
           await waitForAction(bot.activateEntityAt(entity, hit), signal);
           await waitTicks(5, signal);
