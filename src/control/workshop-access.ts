@@ -128,7 +128,14 @@ function workshopGate(
     gate,
     here,
     inward,
-    inside: cells.has(key(here)),
+    // Waking up can leave the player on top of a bed rather than
+    // standing in an air cell. Do not flood through the bed as a route.
+    inside:
+      cells.has(key(here)) ||
+      (w.block(here)?.endsWith("_bed") === true &&
+        allowed(here) &&
+        air.test(w.block(offset(here)) ?? "") &&
+        sides.some(([x, z]) => cells.has(key(offset(here, x, 0, z))))),
     ready: !!button(inner),
     local: cells.has(key(target)) || distance(target, home) < 10,
     inner,

@@ -415,7 +415,7 @@ function* workSpots(s: RoomState, w: World, c: Context, p: Point) {
           continue;
         }
         if (
-          !ordinary(floor) ||
+          (!ordinary(floor) && floor !== "iron_block") ||
           !clear(w, feet) ||
           !clear(w, offset(feet)) ||
           !clear(w, offset(feet, 0, 2)) ||
@@ -488,6 +488,7 @@ export function repairStep(
   local: boolean,
   checks?: DecisionChecks,
   misses?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  exit?: () => { outside: Point; step: Step } | undefined,
 ): RepairWork | Trip | Step | undefined {
   if (s.locks.includes("place")) {
     checks?.reject("修繕", "設置の禁止設定");
@@ -515,14 +516,22 @@ export function repairStep(
   let material: Step | Trip | undefined;
   // A clear cell may be inside a cavity below the pathfinder's stopping
   // point. Share one lazy surface search across sites, never across ticks.
-  const reachable = surfaceRoutes(
-    w,
-    c.position,
-    (q) => unsafe(q) || reservedSite(s, c.dimension, q),
-    undefined,
-    undefined,
-    ordinary,
-  );
+  const avoid = (q: Point) => unsafe(q) || reservedSite(s, c.dimension, q);
+  const routes = (from: Point) =>
+    surfaceRoutes(
+      w,
+      from,
+      avoid,
+      undefined,
+      undefined,
+      (name) => ordinary(name) || name.endsWith("_stairs"),
+    );
+  const reachable = routes(c.position);
+  // Only use the door if a viable stance exists beyond it. Never report
+  // the gate itself as a repair arrival or bypass an indoor placement.
+  let outside:
+    { reachable: ReturnType<typeof routes>; step: Step } | null | undefined;
+  let exitLeg: Step | undefined;
   let walk: RepairWork | undefined;
   const detours: Repair[] = [];
   for (const r of candidates) {
@@ -624,6 +633,23 @@ export function repairStep(
         return action;
       if (step) walk = { ...step, repair: r };
       else {
+        if (disconnected && exit && !exitLeg) {
+          if (outside === undefined) {
+            const gate = exit();
+            outside =
+              gate && !avoid(gate.outside) && eligible(gate.step)
+                ? { reachable: routes(gate.outside), step: gate.step }
+                : null;
+          }
+          if (
+            outside &&
+            stance(s, w, c, r, unsafe, eligible, outside.reachable, lastMiss)
+              .step
+          ) {
+            exitLeg = outside.step;
+            continue;
+          }
+        }
         // A waypoint can reveal terrain or connect a usable stance. It
         // cannot fix a rejected placement, restore stock or free a site.
         if (
@@ -642,7 +668,7 @@ export function repairStep(
       }
     }
   }
-  if (walk || material) return walk ?? material;
+  if (walk || exitLeg || material) return walk ?? exitLeg ?? material;
   for (const repair of detours) {
     if (w.safeApproach?.(repair.position, "supply") !== false) continue;
     const via = shelterLeg(
