@@ -1735,6 +1735,18 @@ export class Provisioner {
     const recoveryBase = front?.work ?? distantBase;
     const outsideRecovery = (p: Point) =>
       recoveryBase && range(recoveryBase, p) > 8;
+    // Use the same boundary as retreat, including while a meal is still
+    // regenerating health. Apply only to work, not food or escape routes.
+    const reversesWork = (p: Point) =>
+      overworld && weakened && outsideRecovery(p);
+    const workEligible = (a: Action | undefined): a is Action =>
+      eligible(a) &&
+      (a.op?.kind !== "move_to" ||
+        !reversesWork(a.op.position) ||
+        checks.reject(
+          "調達",
+          "到着後すぐに回復の帰路に戻る作業は回復後に再開",
+        ));
     const retreat = () => {
       if ((!weakened && !stranded && !breakingOff) || !overworld) return;
       // Seek food and shelter before risking another harvest trip.
@@ -2050,6 +2062,22 @@ export class Provisioner {
         }
       }
     }
+    // Without a known food source, check an uninspected box on the
+    // way home before spending a turn on lighting or repairs.
+    if (
+      needMeal &&
+      !forage &&
+      !front &&
+      !threatened &&
+      !breakingOff &&
+      recoveryBase &&
+      !outsideRecovery(c.position) &&
+      !s.locks.includes("open_window")
+    ) {
+      const box = stores.inspect(c);
+      if (eligible(box) && !outsideRecovery(box.storage.position))
+        return choose(box, "食料の補充", "拠点内の未確認の収納を調べる");
+    }
     // Ordinary food, including the remembered pantry and visible crops,
     // wins. Let upkeep check the remaining sources before a new work trip.
     if (checkEmergencyMeal && needMeal && !breakingOff && !threatened) {
@@ -2134,6 +2162,7 @@ export class Provisioner {
       this.trunk = undefined;
     }
     const trip = this.timberTrip;
+    if (trip && reversesWork(trip.target)) trip.returning = true;
     if (
       trip &&
       (trip.dimension !== c.dimension ||
@@ -3441,7 +3470,7 @@ export class Provisioner {
           for (const q of sides) {
             if (key(cell(c.position)) === key(q)) continue;
             const step = move(q, "移動・" + phase, 0.65);
-            if (eligible(step) && ((!outer && !connected) || reachable(q)))
+            if (workEligible(step) && ((!outer && !connected) || reachable(q)))
               return { ...step, bank: p, expectedBlock };
           }
         }
@@ -3673,12 +3702,12 @@ export class Provisioner {
           stores,
           free,
           avoid,
-          eligible,
+          workEligible,
           local,
           checks,
           this.repairMisses,
         );
-        if (eligible(repair)) {
+        if (workEligible(repair)) {
           if (
             !local &&
             !s.smelting &&
@@ -4432,7 +4461,7 @@ export class Provisioner {
             restricted(p) ||
             // While looking for food, avoid starting a trip that retreat()
             // would immediately reverse on arrival. Local timber stays usable.
-            (weakened && forage && outsideRecovery(p)) ||
+            reversesWork(p) ||
             (this.failedTimber?.dimension === c.dimension &&
               this.failedTimber.until > now &&
               range(p, this.failedTimber.at) < 6) ||
@@ -4470,7 +4499,7 @@ export class Provisioner {
           "原木",
           "対岸未確認の経路を一時回避 ・ " + String(skipped) + " 本",
         );
-      if (eligible(step)) timber = step;
+      if (workEligible(step)) timber = step;
       else {
         checks.reject("原木", "採取条件を通る木なし");
         if (this.timberTrip) this.timberTrip.returning = true;
@@ -4960,7 +4989,8 @@ export class Provisioner {
             }
           }
           const found = materials(r.item, count);
-          if (eligible(found)) return choose(found, "拠点の修繕", "資材を用意");
+          if (workEligible(found))
+            return choose(found, "拠点の修繕", "資材を用意");
           if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
           const step = bank(40);
           if (step) return choose(step, "拠点の修繕", "土を用意");
@@ -5268,7 +5298,8 @@ export class Provisioner {
         if (eligible(loose)) return substitute(loose, "補修材の回収");
         if (!s.locks.includes("open_window")) {
           const stock = take(["dirt"], target - held);
-          if (eligible(stock)) return substitute(stock, "不足分を収納から補充");
+          if (workEligible(stock))
+            return substitute(stock, "不足分を収納から補充");
         }
         if (!available.dirt) {
           const soil = bank(40, true);
