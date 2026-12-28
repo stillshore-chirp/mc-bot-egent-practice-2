@@ -3,7 +3,7 @@ import { chestDisplay, chestMate } from "./chest-display.js";
 import { watchFootfalls } from "./footfalls.js";
 import {
   unoccludedToEntity,
-  raycastHitPosition,
+  visibleRepairFace,
   visibleWorkBlockCenter,
   visibleTop,
   visibleIronFace,
@@ -355,16 +355,7 @@ export class Survey {
     ]) {
       const support = target.plus(delta);
       if (bot.blockAt(support, false)?.boundingBox !== "block") continue;
-      const face = target.offset(0.5, 0.5, 0.5).plus(delta.scaled(0.5));
-      const ray = face.minus(eye);
-      const distance = ray.norm();
-      if (ray.dot(delta) <= 0 || distance > 4.5) continue;
-      const hit = bot.world.raycast(
-        eye,
-        ray.scaled(1 / distance),
-        distance + 0.02,
-      );
-      if (raycastHitPosition(hit)?.equals(support)) return true;
+      if (visibleRepairFace(bot, eye, support, delta.scaled(-1))) return true;
     }
     return false;
   }

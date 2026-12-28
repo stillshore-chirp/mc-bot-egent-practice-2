@@ -1233,6 +1233,23 @@ export function raycastHitPosition(hit: unknown): Vec3 | null {
   return null;
 }
 
+// A repair can use the exposed underside of a ceiling even when
+// its centre is outside the initial view or behind another block.
+// Test the exact point the player will aim at, from the accessible side.
+export function visibleRepairFace(
+  bot: Bot,
+  eye: Vec3,
+  support: Vec3,
+  normal: Vec3,
+) {
+  const ray = support.offset(0.5, 0.5, 0.5).plus(normal.scaled(0.5)).minus(eye);
+  const distance = ray.norm();
+  if (ray.dot(normal) >= 0 || distance > placementInteractionRange)
+    return false;
+  const hit = bot.world.raycast(eye, ray.scaled(1 / distance), distance + 0.02);
+  return raycastHitPosition(hit)?.equals(support) === true;
+}
+
 // Mineflayer aims at the centre but limits its ray to the distance to
 // the block corner. Above a player this can end before the near face.
 export function visibleWorkBlockCenter(

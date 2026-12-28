@@ -1460,6 +1460,7 @@ async function executeRepairStep(
         false,
         op.kind === "place" && expected === "air"
           ? {
+              repairPlacement: step.op === op && "repair" in step,
               confirmPlacement: () =>
                 room.permits(op, dimension) &&
                 room.matches(op.position, "air", dimension),
@@ -1932,6 +1933,153 @@ async function repairSupplyTrial(
   } finally {
     store.close();
   }
+}
+
+async function ceilingRepair(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const dimension = client.survey.context().dimension;
+  const gap = { x: 11, y: 209, z: -19 };
+  const other = { x: 16, y: 209, z: -18 };
+  let passed = true;
+  for (const [mode, feet] of [
+    ["near", "12.5 208 -17.5"],
+    ["lower", "10.5 207 -18.5"],
+    ["edge", "12.5 208 -15.5"],
+    ["lowest", "9.5 206 -16.5"],
+    ["missing", "12.5 208 -17.5"],
+  ] as const) {
+    const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+    const home = { x: 14, y: 208, z: -15 };
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        repairs: [gap, other].map((position) => ({
+          position,
+          dimension,
+          item: "stone",
+          evidence: "blast",
+          at: Date.now() - 40000,
+        })),
+      }),
+    );
+    const room = makeRoom(client, store);
+    const runtime = create(body, owner, store, room);
+    const missing = mode === "missing";
+    try {
+      // The only support touching the first gap is overhead. The
+      // adjacent ceiling can hide its centre but leave the face clear.
+      for (const cmd of [
+        "time set 2200",
+        "fill 7 206 -22 18 212 -12 air",
+        "fill 7 206 -22 18 206 -12 stone",
+        ...(mode === "lowest"
+          ? ["setblock 9 205 -17 stone", "setblock 9 206 -17 air"]
+          : []),
+        "fill 12 207 -20 18 207 -13 cobblestone",
+        "fill 9 210 -18 11 210 -17 stone",
+        ...(missing ? [] : ["setblock 11 210 -19 stone"]),
+        "setblock 16 208 -18 stone",
+        "clear " + bot,
+        "item replace entity " + bot + " weapon.mainhand with stone 2",
+        ...["iron_pickaxe", "iron_sword", "bread 4", "torch 8"].map(
+          (i) => "give " + bot + " " + i,
+        ),
+        "tp " + bot + " " + feet + " 0 0",
+      ])
+        await r.command(cmd);
+      await delay(450);
+      const support = client.survey.repairFace(
+        client.survey.context().position,
+        gap,
+      );
+      if (support === missing) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("ceiling-" + mode + "-support-" + String(support));
+      const from = new Date().toISOString();
+      let ok = false;
+      await runtime.start();
+      for (let i = 0; i < 90; i++) {
+        await delay(100);
+        const ops = store.readOutcomeHistory({
+          from,
+          to: new Date().toISOString(),
+          limit: 30,
+        }).records;
+        const places = ops.filter(
+          (o) => o.operation.kind === "place" && o.operation.item === "stone",
+        );
+        if (!places.length) continue;
+        const first = places[0];
+        if (
+          first?.operation.kind !== "place" ||
+          (!missing && key(first.operation.position) !== key(gap))
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const actions = places.map((o) =>
+          o.operation.kind === "place" ? key(o.operation.position) : "",
+        );
+        if (
+          places.some((o) => o.status !== "successful") ||
+          (missing && actions.includes(key(gap)))
+        ) {
+          checkpoint(
+            ["failed", places.length, places.at(-1)?.status].join("-"),
+          );
+          break;
+        }
+        if (!actions.includes(key(other))) continue;
+        const pending = roomSchema.parse(store.readRoom()).repairs;
+        const count = await readInventoryCount(
+          r,
+          bot,
+          "stone",
+          "#stock",
+          "fixture",
+        );
+        const matches = async (p: Point, block: string) => {
+          await r.command(
+            `execute store success score #patch fixture run execute if block ${p.x} ${p.y} ${p.z} ${block}`,
+          );
+          return (await readScore(r, "#patch", "fixture")) === 1;
+        };
+        checkpoint(
+          "ceiling-" +
+            mode +
+            "-" +
+            [places.length, pending.length, count].join("-"),
+        );
+        ok =
+          actions.join(";") ===
+            (missing ? [key(other)] : [key(gap), key(other)]).join(";") &&
+          ops.every((o) => o.bodyEvidence.sameLife) &&
+          count === Number(missing) &&
+          pending.length === Number(missing) &&
+          (!missing || pending.some((q) => key(q.position) === key(gap))) &&
+          (await matches(gap, missing ? "air" : "stone")) &&
+          (await matches(other, "stone")) &&
+          (await matches({ x: 13, y: 208, z: -18 }, "air")) &&
+          (await matches({ x: 13, y: 209, z: -18 }, "air"));
+        break;
+      }
+      if (!ok) {
+        checkpoint("ceiling-" + mode + "-miss");
+        passed = false;
+      }
+    } finally {
+      await runtime.shutdown();
+      store.close();
+      await r.command("tp " + bot + " 0.5 70 0.5");
+      await r.command("clear " + bot);
+      await r.command("fill 7 206 -22 18 212 -12 air");
+      if (mode === "lowest") await r.command("setblock 9 205 -17 air");
+    }
+  }
+  return passed;
 }
 
 async function submergedRepair(
@@ -13264,6 +13412,8 @@ export async function verifyOrdeal(
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
+      "repair-ceiling": () =>
+        ceilingRepair(client, body, r, bot, owner, create),
       "repair-air": () => submergedRepair(client, body, r, bot, owner, create),
       "repair-retry": () => interruptedRepair(client, body, r, bot, true),
       "repair-resume": () => interruptedRepair(client, body, r, bot),

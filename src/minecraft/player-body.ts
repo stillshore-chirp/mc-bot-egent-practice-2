@@ -47,6 +47,7 @@ import {
   visibleWorkBlockCenter,
   oreAim,
   raycastHitPosition,
+  visibleRepairFace,
   observePlayerBody,
   visibleDigContact,
   travelThreat,
@@ -544,6 +545,7 @@ export interface FieldActionChecks {
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
   readonly confirmPlacement?: () => boolean;
+  readonly repairPlacement?: boolean;
   readonly replaceLava?: true;
   readonly clearBurial?: true;
   readonly confirmTilling?: () => boolean;
@@ -4297,11 +4299,19 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error(`Target position is occupied by ${current.name}`);
         await bot.equip(item, "hand");
         if (signal.aborted) throw abortError(signal);
-        const visibleBlockKeys = new Set(
-          observePlayerBody(bot, undefined, {
-            closeRange: true,
-          }).perception.blocks.map((candidate) => blockKey(candidate.position)),
-        );
+        const repair =
+          active.checks?.repairPlacement &&
+          active.checks.confirmPlacement &&
+          !operation.face;
+        const visibleBlockKeys = repair
+          ? undefined
+          : new Set(
+              observePlayerBody(bot, undefined, {
+                closeRange: true,
+              }).perception.blocks.map((candidate) =>
+                blockKey(candidate.position),
+              ),
+            );
         const faceNormal =
           operation.face === undefined ? undefined : faceVector(operation.face);
         const choices =
@@ -4322,6 +4332,15 @@ export class MineflayerPlayerBody implements PlayerBody {
           faceNormal?.y === 0 &&
           active.checks?.confirmPlacement !== undefined &&
           [2, 3].includes(Math.floor(bot.entity.position.y) - destination.y);
+        const checkFace = (block: Block, face: Vec3) =>
+          repair
+            ? visibleRepairFace(
+                bot,
+                bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0),
+                block.position,
+                face,
+              )
+            : visibleShaftFace(bot, block, face);
         let reference: Block | null = null;
         let selectedFace: Vec3 | undefined;
         for (const face of choices) {
@@ -4329,9 +4348,9 @@ export class MineflayerPlayerBody implements PlayerBody {
           if (
             candidate !== null &&
             candidate.boundingBox === "block" &&
-            (shaft
-              ? visibleShaftFace(bot, candidate, face)
-              : (visibleBlockKeys.has(blockKey(candidate.position)) ||
+            (shaft || repair
+              ? checkFace(candidate, face)
+              : (visibleBlockKeys?.has(blockKey(candidate.position)) ||
                   (isSeed(operation.item) &&
                     candidate.name === "farmland" &&
                     face.y === 1)) &&
@@ -4360,7 +4379,7 @@ export class MineflayerPlayerBody implements PlayerBody {
                   (active.checks.replaceLava ? "lava" : "air") &&
                 bot.blockAt(reference.position)?.stateId ===
                   reference.stateId &&
-                (!shaft || visibleShaftFace(bot, reference, selectedFace))
+                (!(shaft || repair) || checkFace(reference, selectedFace))
             : undefined,
         );
         return;
