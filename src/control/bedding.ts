@@ -13,6 +13,7 @@ import {
   type Context,
   type Step,
 } from "./planning.js";
+import { heat, type Heat } from "./smelting.js";
 import type { Stores, Trip } from "./storage.js";
 import { workshopAccess } from "./workshop-access.js";
 
@@ -119,41 +120,49 @@ export function prepareBed(
   stores: Stores,
   drop: (items: string[]) => Step | undefined,
   eligible: (a: Step | undefined) => boolean,
-): (Step & { bedHead?: Point }) | Trip | undefined {
+):
+  | (Step & { bedHead?: Point })
+  | Trip
+  | Heat
+  | { shearsIron: number }
+  | undefined {
   const home = s.landmarks?.home;
   if (
     !home ||
     !overworld(c.dimension) ||
     !w.beds ||
     s.locks.includes("place") ||
-    s.locks.includes("use") ||
-    Math.abs(c.position.y - home.y) > 6 ||
-    distance(c.position, home) > 96
+    s.locks.includes("use")
   )
     return;
   const zones = s.zones.filter((z) => z.dimension === c.dimension);
   const restricted = (p: Point) => offLimits(p, zones);
-  const near = distance(c.position, home) <= 16;
-  // Avoid scanning for a bed and refreshing all stores on every unrelated
-  // supply decision when there is no material to start with.
-  const relevant = (stock: Stock) =>
-    Object.keys(stock).some(
-      (k) => stock[k] && /(?:_bed|_wool|^shears|^iron_ingot)$/u.test(k),
-    );
-  if (
-    !relevant(free) &&
-    !v.perception.nearbyDroppedItems?.entities.some((e) =>
+  const range = distance(c.position, home);
+  const near = range <= 16;
+  const remote = range > 96 || Math.abs(c.position.y - home.y) > 6;
+  // A flock may cross the workshop survey boundary. Continue a wool trip
+  // from live observations even when the home chunk has unloaded.
+  const woolTrip =
+    !!free.shears ||
+    Object.keys(free).some((k) => k.endsWith("_wool") && free[k]) ||
+    v.perception.nearbyDroppedItems?.entities.some((e) =>
       e.droppedItem?.name.endsWith("_wool"),
-    ) &&
-    !(
-      near &&
-      s.storageMemory?.some(
-        (m) => m.dimension === c.dimension && relevant(m.stock),
-      )
-    )
+    );
+  if (remote && !woolTrip) return;
+  // Only start the tool supply run at home. Away from home follow
+  // actual material or animal observations, never an empty-handed errand.
+  if (
+    !near &&
+    !woolTrip &&
+    !free.iron_ingot &&
+    !Object.keys(free).some((k) => k.endsWith("_bed") && free[k])
   )
     return;
-  if (!["chest", "barrel"].includes(w.block(home) ?? "") || hasBed(s, w, home))
+  const base = w.block(home);
+  if (
+    (base == null ? !woolTrip || near : !["chest", "barrel"].includes(base)) ||
+    hasBed(s, w, home)
+  )
     return;
   if (near) stores.refresh(s, w, c, restricted);
   const stored = near && !s.locks.includes("open_window") ? stores.stock() : {};
@@ -200,17 +209,22 @@ export function prepareBed(
   for (const wool of colors) {
     const held = free[wool] ?? 0;
     if (held >= 3) {
-      const enter = returnToRoom();
-      if (enter) return enter;
       const item = wool.replace(/_wool$/u, "_bed");
       const recipe = w.recipe(item, free);
       // With no boards the recipe picker can rank dyeing a different bed
       // (two missing ingredients) ahead of making one (three missing boards).
-      if (!recipe) continue;
+      if (!recipe) return returnToRoom();
       const ready = recipe.input[wool] === 3 && !recipe.missing;
       const table = w
         .craftingTables?.()
         .find((p) => distance(home, p) < 16 && !restricted(p));
+      // Walk to the actual workbench before returning to the sleeping
+      // room. A bench in the yard may be on the other side of the gate.
+      const enter =
+        table && ready
+          ? workshopAccess(s, w, c, move(table, "寝床用の作業台へ").op)
+          : returnToRoom();
+      if (enter) return enter;
       const makeTable =
         !table && !free.crafting_table && !stored.crafting_table;
       if (!table && free.crafting_table) {
@@ -265,15 +279,53 @@ export function prepareBed(
           ...(action.shear ? { expectedBlock: "shears" } : {}),
         };
     }
-    if (free.shears) continue;
-    if (stored.shears) return take("shears", 1);
-    if (total("iron_ingot") < 2) continue;
-    if ((free.iron_ingot ?? 0) < 2)
-      return take("iron_ingot", 2 - (free.iron_ingot ?? 0));
+  }
+  if (free.shears || s.locks.includes("equip")) return;
+  if (stored.shears) return take("shears", 1);
+  const missing = 2 - (free.iron_ingot ?? 0);
+  if (missing <= 0) {
     if (w.recipe("shears", free)?.missing === 0)
       return {
         phase: "寝床の羊毛を集めるためハサミを製作",
         op: { kind: "craft", item: "shears", count: 1 },
       };
+    return;
   }
+  if (!near || s.locks.includes("open_window")) return;
+  if (stored.iron_ingot)
+    return take("iron_ingot", Math.min(missing, stored.iron_ingot));
+  const ores = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
+  const ore =
+    ores.find((k) => total(k) >= missing) ?? ores.find((k) => total(k) > 0);
+  if (!ore || ores.reduce((n, k) => n + total(k), 0) < missing)
+    return { shearsIron: missing };
+  // Make a single small batch for the first shears. Keep normal production
+  // thresholds unchanged and use the ordinary furnace receipt for recovery.
+  const count = Math.min(missing, total(ore));
+  const short = count - (free[ore] ?? 0);
+  if (short > 0) return take(ore, short);
+  const fuels = [
+    "coal",
+    "charcoal",
+    ...items.filter((k) => k.endsWith("_planks")),
+  ];
+  for (const fuel of fuels) {
+    const units = fuel.endsWith("_planks") ? Math.ceil(count / 1.5) : 1;
+    if (total(fuel) < units) continue;
+    const need = units - (free[fuel] ?? 0);
+    if (need > 0) return take(fuel, need);
+    for (const p of w.ironSites?.() ?? []) {
+      if (
+        restricted(p) ||
+        reservedSite(s, c.dimension, p) ||
+        distance(p, home) > 16 ||
+        !["furnace", "blast_furnace"].includes(w.block(p) ?? "")
+      )
+        continue;
+      const step = heat(c, p, { ore, count, fuel, units });
+      if (eligible(step)) return step;
+    }
+    return;
+  }
+  return fieldPlanks(w, free, 2);
 }

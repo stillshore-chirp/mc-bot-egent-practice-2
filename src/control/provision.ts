@@ -2633,8 +2633,10 @@ export class Provisioner {
     const atBase =
       !!distantBase && !underground && range(c.position, distantBase) < 32;
     const planning = upkeep && atBase && !this.timberTrip;
+    let shearsIron = 0;
     if (
       upkeep &&
+      !underground &&
       !front &&
       !local &&
       !this.timberTrip &&
@@ -2654,7 +2656,8 @@ export class Provisioner {
       !s.firing
     ) {
       const bedding = prepareBed(s, w, c, v, free, stores, drop, eligible);
-      if (eligible(bedding))
+      if (bedding && "shearsIron" in bedding) shearsIron = bedding.shearsIron;
+      else if (eligible(bedding))
         return choose({ ...bedding, bedding: true }, "寝床の確保");
     }
     const needsBatch = remaining(s);
@@ -3895,6 +3898,7 @@ export class Provisioner {
       !needs.length &&
       !fieldMeals &&
       !remainingIron &&
+      !shearsIron &&
       !(upkeep && s.repairs.length) &&
       !surplus &&
       !s.replant &&
@@ -5525,7 +5529,7 @@ export class Provisioner {
       }
       checks.reject("再計画", "安全に追加調査できる地点なし");
     };
-    if (!needs.length && !remainingIron)
+    if (!needs.length && !remainingIron && !shearsIron)
       return (
         replan(false) ?? pause(unavailable[0] ?? "現地で着手できる作業なし")
       );
@@ -5562,6 +5566,7 @@ export class Provisioner {
     }
     const wantIron = Math.max(
       remainingIron,
+      shearsIron,
       upgrades.reduce((sum, x) => sum + x.n, 0) - total("iron_ingot"),
     );
     if (remainingIron)
@@ -6133,8 +6138,8 @@ export class Provisioner {
       return workshopReturn() ?? leg;
     };
     if (
-      (geared || packed) &&
-      (armourMissing || remainingIron > 0) &&
+      (geared || packed || (shearsIron > 0 && hasPick)) &&
+      (armourMissing || remainingIron > 0 || shearsIron > 0) &&
       wantIron > 0 &&
       !smeltable &&
       !s.smelting &&
@@ -6147,7 +6152,10 @@ export class Provisioner {
       if (eligible(step)) {
         if (packed && needsBatch)
           checks.add("照明", "携行分を確保済み ・ 備蓄の増産は帰宅後に継続");
-        return iron(step, "防具の材料を探索");
+        return iron(
+          step,
+          shearsIron ? "寝床用のハサミの材料を探索" : "防具の材料を探索",
+        );
       }
       if (packed && this.prospect.localWork(now, c.dimension)) {
         const retry = replan(true);

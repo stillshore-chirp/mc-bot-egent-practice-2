@@ -12748,6 +12748,39 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   expect(leg(0, 70, 1)).toBeUndefined();
   expect(leg(1, 70, 3, true)?.op).toMatchObject({ position: { z: 1.5 } });
   expect(leg(0, 70, 1, true)?.op).toMatchObject({ position: { z: -0.5 } });
+  const yardTable = { x: -2, y: 64, z: -8 };
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  put(-2, 64, -8, "crafting_table");
+  put(-1, 63, -8, "grass_block");
+  const work = (position: Point, stock: Record<string, number>) => {
+    store.writeRoom(s);
+    return new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock, position }),
+        recipe: survey.recipe.bind(survey),
+        beds: () => [],
+        craftingTables: () => [yardTable],
+        visibleFloor: () => true,
+      },
+      agent,
+    ).provision(view, () => false);
+  };
+  const boards = { light_gray_wool: 4, oak_planks: 4 };
+  const outside = { x: 0.5, y: 70, z: -0.5 };
+  const go = work(outside, boards);
+  expect(go?.workshopDoor).toBeUndefined();
+  expect(go?.op).toMatchObject({ kind: "move_to", position: { y: 64 } });
+  expect(work({ x: -0.5, y: 64, z: -7.5 }, boards)?.op).toMatchObject({
+    kind: "craft",
+    item: "light_gray_bed",
+  });
+  expect(work(outside, { light_gray_bed: 1 })?.workshopDoor?.cross).toBe(true);
+  blocks.delete(key(yardTable));
   const under = {
     ...world,
     context: () => ({
@@ -12870,6 +12903,117 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   put(1, 71, 1, "air");
   put(-1, 71, -1, "air");
   expect(repair(-1)).toBeUndefined();
+});
+
+it("finishes a fleece trip across the survey boundary even when home unloads", () => {
+  const { world, store, state, agent } = setup();
+  const home = { x: -103, y: 62, z: 1 },
+    s = state();
+  s.landmarks = { home };
+  const stock: Record<string, number> = { shears: 1, white_wool: 2 };
+  const sheep = {
+    id: 18,
+    uuid: "outside",
+    name: "sheep",
+    age: "adult" as const,
+    height: 1.4,
+    kept: false,
+    close: true,
+    value: "",
+    position: target,
+    fleece: { item: "white_wool", sheared: false },
+  };
+  const w = {
+    ...world,
+    block: (p: Point) => (p.x === home.x ? null : world.block(p)),
+    beds: () => [],
+    herd: () => ({ animals: [sheep], danger: false }),
+    context: () => ({ ...world.context(), stock }),
+  };
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(next()?.op).toMatchObject({ kind: "equip", item: "shears" });
+  s.locks = ["use"];
+  expect(next()?.bedding).not.toBe(true);
+  s.locks = [];
+  stock.white_wool = 3;
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: home.x + 0.5 },
+  });
+  delete stock.shears;
+  delete stock.white_wool;
+  expect(next()?.bedding).not.toBe(true);
+});
+
+it("funds the first shears before seeing sheep and limits the furnace exception to the deficit", () => {
+  const { world, blocks, store, state, agent } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const home = { x: -2, y: 70, z: 1 },
+    furnace = { x: 0, y: 70, z: -2 },
+    s = state();
+  s.landmarks = { home };
+  const stock: Record<string, number> = {
+    netherite_pickaxe: 1,
+    netherite_sword: 1,
+    coal: 1,
+    raw_iron: 5,
+  };
+  const w = {
+    ...world,
+    beds: () => [],
+    ironSites: () => [furnace],
+    herd: () => ({ animals: [], danger: false }),
+    recipe: survey.recipe.bind(survey),
+    context: () => ({
+      ...world.context(),
+      stock,
+      position: { x: 0.5, y: 70, z: 0.5 },
+    }),
+  };
+  blocks.set(key(home), "chest");
+  blocks.set(key(furnace), "furnace");
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(next()).toMatchObject({
+    bedding: true,
+    furnace,
+    input: { ore: "raw_iron", count: 2, fuel: "coal", units: 1 },
+  });
+  stock.iron_ingot = 1;
+  expect(next()).toMatchObject({ bedding: true, input: { count: 1 } });
+  for (const lock of [
+    "use",
+    "equip",
+    "place",
+    "open_window",
+    "craft",
+  ] as const) {
+    s.locks = [lock];
+    expect(next()?.bedding).not.toBe(true);
+  }
+  s.locks = [];
+  stock.iron_ingot = 2;
+  expect(next()).toMatchObject({
+    bedding: true,
+    op: { kind: "craft", item: "shears", count: 1 },
+  });
+  stock.shears = 1;
+  expect(next()?.bedding).not.toBe(true);
+  delete stock.shears;
+  stock.white_wool = 3;
+  expect(next()?.op).not.toMatchObject({ kind: "craft", item: "shears" });
+  delete stock.white_wool;
+  blocks.set(key(target), "white_bed");
+  s.landmarks.bed = target;
+  expect(next()?.bedding).not.toBe(true);
 });
 
 it("furnishes a bare iron floor for a first bed and keeps the door clear", () => {

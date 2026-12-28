@@ -14840,6 +14840,9 @@ export async function verifyOrdeal(
       "till-bank": () => tillBankTrial(client, body, r, bot),
       "recover-field": () => firstFieldTrial(client, body, r, bot, true),
       forest: () => forestTrial(client, body, r, bot),
+      "far-sheep": () => firstShearsTrial(client, body, r, bot, true),
+      "first-shears": () => firstShearsTrial(client, body, r, bot),
+      "bed-yard": () => firstBedTrial(client, body, r, bot, "yard"),
       "first-bed": () => firstBedTrial(client, body, r, bot),
       "first-bed-no-table": () =>
         firstBedTrial(client, body, r, bot, "no-table"),
@@ -15854,42 +15857,254 @@ async function raisedTrial(
   }
 }
 
+async function firstShearsTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  far = false,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const home = { x: far ? -103 : -2, y: 208, z: 1 };
+  const furnace = { x: 0, y: 208, z: -2 };
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  const sheep = () => w.herd().animals.filter((a) => a.name === "sheep");
+  try {
+    checkpoint("first-shears-start");
+    store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 14000",
+      "fill -8 207 -8 10 207 8 iron_block",
+      ...(far
+        ? ["forceload add -103 1", "fill -104 207 1 -102 207 1 iron_block"]
+        : []),
+      `setblock ${home.x} 208 1 chest`,
+      "setblock -1 208 0 crafting_table",
+      "setblock 0 208 -2 furnace[facing=south]",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      "clear " + bot,
+      ...(far
+        ? ["shears 1", "white_wool 2", "oak_planks 3"]
+        : ["raw_iron 2", "coal 1", "white_wool 2", "oak_planks 3"]
+      ).map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(900);
+    // Passive mobs under the raised pad can still be tracked. Relocate
+    // sheep to a separate grass platform in this disposable scene only.
+    await r.command("gamerule minecraft:spawn_mobs false");
+    await r.command("forceload add 512 512");
+    await delay(450);
+    await r.command("fill 512 207 512 527 207 527 grass_block");
+    await r.command("tp @e[type=sheep] 520 208 520");
+    await delay(650);
+    const room = makeRoom(client, store);
+    const start = w.context().stock;
+    checkpoint(
+      [
+        "first-shears-initial",
+        w.beds().length,
+        sheep().length,
+        start.shears ?? 0,
+        start.iron_ingot ?? 0,
+        start.raw_iron ?? 0,
+        start.coal ?? 0,
+        start.white_wool ?? 0,
+        start.oak_planks ?? 0,
+        Number(w.block(furnace) === "furnace"),
+      ].join("-"),
+    );
+    if (
+      w.beds().length ||
+      sheep().length ||
+      (far
+        ? start.shears !== 1
+        : start.shears || start.raw_iron !== 2 || start.coal !== 1) ||
+      start.iron_ingot ||
+      start.white_wool !== 2 ||
+      start.oak_planks !== 3 ||
+      w.block(furnace) !== "furnace"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let loaded = false,
+      recovered = false;
+    let target: string | undefined;
+    const addSheep = async () => {
+      await r.command(
+        'summon sheep 2.8 208 0.5 {NoAI:1b,PersistenceRequired:1b,Color:0b,Age:0,Tags:["wool_target"]}',
+      );
+      await delay(650);
+      target = sheep().find(
+        (a) =>
+          a.age === "adult" &&
+          a.fleece?.item === "white_wool" &&
+          !a.fleece.sheared,
+      )?.uuid;
+      if (!target) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    };
+    if (far) await addSheep();
+    for (let turn = 0; turn < 16; turn++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op || (!target && sheep().length)) return false;
+      const op = step.op;
+      checkpoint("first-shears-" + op.kind);
+      if (op.kind === "dig" || op.kind === "attack") return false;
+      if (op.kind === "use") {
+        if (!target || step.shear?.uuid !== target) return false;
+        await room.supply(
+          step,
+          async (act, _phase, item, guard) => {
+            if (act.kind !== "use" || item !== "shears" || !guard) return null;
+            const result = await body.execute(act, undefined, false, {
+              confirmFeed: (hand) => hand === item && guard(),
+            });
+            checkpoint("first-shears-use-" + result.status);
+            return result.status === "successful" ? body.observe() : null;
+          },
+          () => true,
+        );
+        await delay(550);
+        const shorn = sheep().some(
+          (a) => a.uuid === target && a.fleece?.sheared,
+        );
+        const tools = await held("shears");
+        checkpoint(`first-shears-verified-${Number(shorn)}-${tools}`);
+        if (!shorn || tools !== 1) return false;
+        if (!far) return true;
+        const pickup = room.provision(await body.observe(), () => false);
+        if (pickup?.op?.kind === "collect_item") {
+          await executeRepairStep(
+            room,
+            body,
+            w.context().dimension,
+            pickup,
+            "wool",
+          );
+          await delay(550);
+        }
+        const count = await held("white_wool");
+        const back = room.provision(await body.observe(), () => false);
+        checkpoint(`far-sheep-wool-${count}-${back?.op?.kind ?? "none"}`);
+        return (
+          count >= 3 &&
+          sheep().some((a) => a.uuid === target && a.fleece?.sheared) &&
+          back?.op?.kind === "move_to" &&
+          Math.abs(back.op.position.x - home.x) < 2
+        );
+      }
+      if (op.kind === "craft" && (!recovered || op.item !== "shears" || target))
+        return false;
+      await executeRepairStep(
+        room,
+        body,
+        w.context().dimension,
+        step,
+        "shears",
+      );
+      await delay(550);
+      const { smelting } = roomSchema.parse(store.readRoom());
+      if (smelting) {
+        if (!loaded) {
+          await r.command(
+            "execute store success score #hot fixture run execute if block 0 208 -2 furnace[lit=true] if items block 0 208 -2 container.0 raw_iron",
+          );
+          if (
+            key(smelting.position) !== key(furnace) ||
+            smelting.ore !== "raw_iron" ||
+            smelting.count !== 2 ||
+            (await readScore(r, "#hot", "fixture")) !== 1 ||
+            (await held("raw_iron")) !== 0 ||
+            (await held("coal")) !== 0
+          )
+            return false;
+          loaded = true;
+          checkpoint("first-shears-loaded-two");
+        }
+        await delay(Math.max(0, smelting.check - Date.now()) + 400);
+      } else if (loaded && !recovered) {
+        await r.command(
+          "execute store success score #empty fixture run execute if block 0 208 -2 furnace unless data block 0 208 -2 Items[0]",
+        );
+        if (
+          (await readScore(r, "#empty", "fixture")) !== 1 ||
+          (await held("iron_ingot")) !== 2
+        )
+          return false;
+        recovered = true;
+        checkpoint("first-shears-recovered-two");
+      } else if (op.kind === "craft") {
+        if (
+          (await held("shears")) !== 1 ||
+          (await held("iron_ingot")) !== 0 ||
+          sheep().length
+        )
+          return false;
+        checkpoint("first-shears-before-sheep");
+        await addSheep();
+      }
+    }
+    return false;
+  } finally {
+    if (far) await r.command("forceload remove -103 1");
+    await r.command("forceload remove 512 512");
+    await r.command("gamerule minecraft:spawn_mobs true");
+    store.close();
+    checkpoint("first-shears-finished");
+  }
+}
+
 async function firstBedTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  near: boolean | "no-table" = false,
+  near: boolean | "no-table" | "yard" = false,
 ) {
+  const yard = near === "yard";
   const noTable = near === "no-table";
   const store = CompanionStore.open(":memory:");
-  const home = { x: -2, y: 208, z: 1 };
+  const home = yard ? { x: 2, y: 208, z: 5 } : { x: -2, y: 208, z: 1 };
   store.writeRoom(roomSchema.parse({ landmarks: { home } }));
   try {
     for (const cmd of [
       "difficulty peaceful",
       "time set 14000",
       "fill -8 207 -8 10 207 8 " + (noTable ? "iron_block" : "oak_planks"),
-      ...(noTable
+      ...(yard
         ? [
-            "setblock -3 208 1 chest[facing=north,type=left]",
-            "setblock -2 208 1 chest[facing=north,type=right]",
-            "setblock -3 208 1 chest[facing=north,type=left]",
-            "setblock -3 208 0 furnace",
+            "fill -3 207 0 3 211 6 oak_planks hollow",
+            "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+            "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+            "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+            "setblock 1 209 1 stone_button[face=wall,facing=south]",
+            "setblock 2 208 5 chest",
+            "setblock -2 208 -7 crafting_table",
           ]
-        : [
-            "setblock -2 208 1 chest",
-            near
-              ? "setblock -1 208 0 crafting_table"
-              : "setblock -3 208 0 crafting_table",
-          ]),
-      "tp " + bot + " 0.5 208 0.5 -90 0",
+        : noTable
+          ? [
+              "setblock -3 208 1 chest[facing=north,type=left]",
+              "setblock -2 208 1 chest[facing=north,type=right]",
+              "setblock -3 208 1 chest[facing=north,type=left]",
+              "setblock -3 208 0 furnace",
+            ]
+          : [
+              "setblock -2 208 1 chest",
+              near
+                ? "setblock -1 208 0 crafting_table"
+                : "setblock -3 208 0 crafting_table",
+            ]),
+      "tp " + bot + (yard ? " 0.5 208 -0.5 180 0" : " 0.5 208 0.5 -90 0"),
       "clear " + bot,
-      ...(noTable
-        ? ["white_wool 3", "oak_log 2"]
-        : ["iron_ingot 2", "white_wool 2", "oak_planks 3"]
+      ...(yard
+        ? ["white_wool 4", "oak_planks 4"]
+        : noTable
+          ? ["white_wool 3", "oak_log 2"]
+          : ["iron_ingot 2", "white_wool 2", "oak_planks 3"]
       ).map((i) => "give " + bot + " " + i),
-      ...(noTable
+      ...(noTable || yard
         ? []
         : [
             'summon sheep 2.8 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["wool_target"]}',
@@ -15901,16 +16116,19 @@ async function firstBedTrial(
       w = client.survey;
     if (
       w.beds().length ||
-      (noTable
-        ? w.chestMate(home)?.x !== -3 ||
-          w.craftingTables().length ||
-          w.context().stock.white_wool !== 3 ||
-          w.context().stock.oak_log !== 2 ||
-          Object.keys(w.context().stock).some(
-            (k) => k !== "white_wool" && k !== "oak_log",
-          )
-        : w.context().stock.white_wool !== 2 ||
-          w.context().stock.iron_ingot !== 2) ||
+      (yard
+        ? w.context().stock.white_wool !== 4 ||
+          w.context().stock.oak_planks !== 4
+        : noTable
+          ? w.chestMate(home)?.x !== -3 ||
+            w.craftingTables().length ||
+            w.context().stock.white_wool !== 3 ||
+            w.context().stock.oak_log !== 2 ||
+            Object.keys(w.context().stock).some(
+              (k) => k !== "white_wool" && k !== "oak_log",
+            )
+          : w.context().stock.white_wool !== 2 ||
+            w.context().stock.iron_ingot !== 2) ||
       room.ready()
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -15930,6 +16148,10 @@ async function firstBedTrial(
       checkpoint(
         "bedding-" + op.kind + ("item" in op ? "-" + (op.item ?? "none") : ""),
       );
+      if (yard && step.workshopDoor?.cross && !crafted) return false;
+      if (yard && op.kind === "craft" && w.context().position.z >= 0)
+        return false;
+      if (yard && op.kind === "place" && op.position.z <= 0) return false;
       if (op.kind === "attack" || (noTable && op.kind === "dig")) return false;
       await room.supply(
         step,
@@ -15953,11 +16175,23 @@ async function firstBedTrial(
             act,
             undefined,
             false,
-            guard
-              ? act.kind === "place"
-                ? { confirmPlacement: guard }
-                : { confirmFeed: (held) => held === item && guard() }
-              : undefined,
+            yard && act.kind === "move_to"
+              ? {
+                  stopOnStall: true,
+                  ...(step.workshopDoor
+                    ? { workshopDoor: step.workshopDoor }
+                    : {}),
+                  securePassage: (p) =>
+                    room.permits(
+                      { kind: "use", target: { kind: "block", position: p } },
+                      "overworld",
+                    ),
+                }
+              : guard
+                ? act.kind === "place"
+                  ? { confirmPlacement: guard }
+                  : { confirmFeed: (held) => held === item && guard() }
+                : undefined,
           );
           checkpoint("bedding-result-" + result.status);
           if (act.kind === "craft" && result.status !== "successful")
@@ -15987,10 +16221,20 @@ async function firstBedTrial(
             Number(crafted),
           ].join("-"),
         );
-        if (!bed || !placed || !crafted || (!noTable && (!sheared || !picked)))
+        if (
+          !bed ||
+          !placed ||
+          !crafted ||
+          (!noTable && !yard && (!sheared || !picked))
+        )
           return false;
         const { head: h, foot: f } = bed;
         let check = " if entity @e[type=sheep,tag=wool_target]";
+        if (yard) {
+          if (w.context().position.z <= 0 || h.z <= 0 || f.z <= 0) return false;
+          check =
+            " if block 0 208 0 iron_door if block -2 208 -7 crafting_table";
+        }
         if (noTable) {
           if (!table) return false;
           check =
