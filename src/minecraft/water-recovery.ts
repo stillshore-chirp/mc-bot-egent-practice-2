@@ -47,6 +47,35 @@ function nearestBank(bot: Bot, feet: Vec3): Vec3 | undefined {
   return best;
 }
 
+function canSwim(bot: Bot) {
+  const entity = bot.entity as Bot["entity"] & { isInLava?: boolean };
+  const mounted = Boolean(entity.vehicle);
+  return (
+    bot.health > 0 &&
+    bot.game.gameMode === "survival" &&
+    !entity.isInLava &&
+    !bot.isSleeping &&
+    !mounted
+  );
+}
+
+function needsAir(bot: Bot, oxygen: number | null) {
+  // A flooded shaft can take several seconds to ascend. Start while
+  // there is still air for the climb, without interrupting surface hops.
+  return (
+    (bot.entity as Bot["entity"] & { isInWater?: boolean }).isInWater ===
+      true &&
+    oxygen !== null &&
+    Number.isFinite(oxygen) &&
+    (oxygen <= 5 ||
+      (oxygen <= 14 &&
+        bot.blockAt(bot.entity.position.floored().offset(0, 2, 0), false)
+          ?.name === "water"))
+  );
+}
+
+const steeringTicks = 160;
+
 // A runtime-owned low-air input, independent of LLM latency and wake timers.
 // Only the on-ground transition ends passive flotation. Restored oxygen alone
 // does not mean the player can safely release jump.
@@ -58,6 +87,20 @@ export class WaterRecovery {
 
   public get active(): boolean {
     return this.ticks > 0;
+  }
+
+  // Routine actions can clear swim controls or turn the player away
+  // from a bank. Cover the first observation before the first physics tick
+  // as well. Hand back to the planner if steering could not find an exit.
+  public recoveringBreath(bot: Bot, oxygen: number | null): boolean {
+    return (
+      canSwim(bot) &&
+      (bot.entity as Bot["entity"] & { isInWater?: boolean }).isInWater ===
+        true &&
+      (this.passive || this.ticks <= steeringTicks) &&
+      (needsAir(bot, oxygen) ||
+        (this.active && !this.passive && oxygen !== null && oxygen < 16))
+    );
   }
 
   public release(bot: Bot): void {
@@ -78,19 +121,9 @@ export class WaterRecovery {
   ): void {
     const entity = bot.entity as Bot["entity"] & {
       isInWater?: boolean;
-      isInLava?: boolean;
     };
     const wet = entity.isInWater === true;
-    // A flooded shaft can take several seconds to ascend. Start while
-    // there is still air for the climb, without interrupting surface hops.
-    const emergency =
-      wet &&
-      oxygen !== null &&
-      Number.isFinite(oxygen) &&
-      (oxygen <= 5 ||
-        (oxygen <= 14 &&
-          bot.blockAt(entity.position.floored().offset(0, 2, 0), false)
-            ?.name === "water"));
+    const emergency = needsAir(bot, oxygen);
     if (!this.active && (!wet || !emergency)) {
       // Hold buoyancy between surface hops. Do not take over a path or
       // steer toward a bank without the provisioner's route checks.
@@ -115,14 +148,12 @@ export class WaterRecovery {
         return;
       this.passive = true;
     }
-    if (emergency) this.passive = false;
-    if (
-      !(bot.health > 0) ||
-      bot.game.gameMode !== "survival" ||
-      entity.isInLava ||
-      bot.isSleeping ||
-      Boolean(entity.vehicle)
-    ) {
+    if (emergency && this.passive) {
+      // Time spent floating between hops is not time spent seeking air.
+      this.ticks = 0;
+      this.passive = false;
+    }
+    if (!canSwim(bot)) {
       this.release(bot);
       return;
     }
@@ -136,7 +167,7 @@ export class WaterRecovery {
     const p = entity.position;
     // Limit steering, even if flow or collisions prevent progress. When
     // stranded, just float. Recheck the route as the terrain changes.
-    if (this.passive || this.ticks > 160) this.target = undefined;
+    if (this.passive || this.ticks > steeringTicks) this.target = undefined;
     else if (wet && this.ticks % 5 === 1) this.target = nearestBank(bot, p);
     const dx = (this.target?.x ?? p.x) - p.x;
     const dz = (this.target?.z ?? p.z) - p.z;

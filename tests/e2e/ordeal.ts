@@ -1934,6 +1934,138 @@ async function repairSupplyTrial(
   }
 }
 
+async function submergedRepair(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const dimension = client.survey.context().dimension;
+  const sites = [9, 11, 13].map((x) => ({ x, y: 212, z: -14 }));
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { x: 15, y: 212, z: -15 } },
+      repairs: sites.map((position) => ({
+        position,
+        dimension,
+        item: "stone",
+        at: Date.now() - 40000,
+        evidence: "blast",
+      })),
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill 5 207 -21 18 211 -8 stone",
+      "fill 9 208 -16 11 211 -14 water",
+      "fill 9 212 -13 11 212 -13 stone",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone 2",
+      ...["iron_pickaxe", "iron_sword", "bread 4", "torch 6"].map(
+        (i) => "give " + bot + " " + i,
+      ),
+      "tp " + bot + " 10.5 208 -14.5 -90 -10",
+    ])
+      await r.command(cmd);
+    await delay(5200);
+    const start = await body.observe();
+    const air = start.self.oxygen;
+    checkpoint("dive-" + String(air));
+    if (!start.self.inWater || air === null || air > 15 || air < 8)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let recovered = false;
+    let seen = 0;
+    for (let i = 0; i < 125; i++) {
+      await delay(120);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 40,
+      }).records;
+      const view = await body.observe();
+      const pending = roomSchema.parse(store.readRoom()).repairs;
+      if (ops.length !== seen) {
+        seen = ops.length;
+        checkpoint(
+          [
+            "air",
+            Math.floor(view.self.position.y),
+            view.self.oxygen,
+            pending.length,
+            ops.map((o) => o.operation.kind).join("-"),
+          ].join("-"),
+        );
+      }
+      if (
+        ops.some((o) => !o.bodyEvidence.sameLife) ||
+        (view.self.health ?? 0) < (start.self.health ?? 0)
+      )
+        return false;
+      const placements = ops.filter((o) => o.operation.kind === "place");
+      if (
+        placements.some(
+          (o) =>
+            (o.bodyEvidence.before.position?.y ?? 0) < 211 ||
+            (o.bodyEvidence.before.oxygen ?? 0) <= air,
+        )
+      ) {
+        checkpoint("early-placement");
+        return false;
+      }
+      if (
+        !recovered &&
+        view.self.position.y >= 211 &&
+        (view.self.oxygen ?? 0) > air
+      )
+        recovered = true;
+      if (
+        pending.length !== 1 ||
+        placements.filter((o) => o.status === "successful").length !== 2
+      )
+        continue;
+      const p = await readServerPosition(r, bot);
+      const held = await readInventoryCount(
+        r,
+        bot,
+        "stone",
+        "#stock",
+        "fixture",
+      );
+      for (const site of sites) {
+        const block = pending.some((q) => key(q.position) === key(site))
+          ? "air"
+          : "stone";
+        await r.command(
+          `execute store success score #patch fixture run execute if block ${site.x} 212 -14 ${block}`,
+        );
+        if ((await readScore(r, "#patch", "fixture")) !== 1) return false;
+      }
+      await r.command(
+        "execute store result score #air fixture run data get entity " +
+          bot +
+          " Air",
+      );
+      const oxygen = await readScore(r, "#air", "fixture");
+      checkpoint(["ashore", Math.floor(p.y), oxygen, held].join("-"));
+      return recovered && p.y >= 212 && oxygen === 300 && held === 0;
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 5 207 -21 18 212 -8 air");
+  }
+}
+
 async function interruptedRepair(
   client: MineflayerClient,
   body: PlayerBody,
@@ -12949,6 +13081,7 @@ export async function verifyOrdeal(
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
+      "repair-air": () => submergedRepair(client, body, r, bot, owner, create),
       "repair-retry": () => interruptedRepair(client, body, r, bot, true),
       "repair-resume": () => interruptedRepair(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),

@@ -1710,6 +1710,7 @@ export class CompanionRuntime {
       this.#refreshWaterRecoveryLatch(observation);
       if (
         this.#store.work()?.status === "active" ||
+        this.#body.recoveringBreath?.() ||
         !canPerformUpkeep(observation) ||
         observation.window !== null ||
         this.#maintenanceActionInFlight ||
@@ -2578,6 +2579,16 @@ export class CompanionRuntime {
         wake.mode === undefined &&
         wake.ownerMessage === undefined
       ) {
+        // Let the physics controller finish the ascent without starting
+        // another placement, pickup or route. Keep owner and damage wakes.
+        if (this.#body.recoveringBreath?.()) {
+          this.#setWakeTimer(
+            200,
+            { reason: "Recheck breath after surfacing" },
+            true,
+          );
+          return;
+        }
         const room = this.#room;
         room.sample();
         const job = room.ready();
@@ -4617,6 +4628,7 @@ export class CompanionRuntime {
               equipmentUpkeepStepLimit ||
             !this.#isCurrent(generation) ||
             this.#isStopped() ||
+            this.#body.recoveringBreath?.() ||
             !canPerformUpkeep(observation) ||
             this.#automaticPickupSuppressed.size >=
               automaticPickupSuppressionLimit
