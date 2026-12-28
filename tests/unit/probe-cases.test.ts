@@ -3,6 +3,7 @@ import {
   bridgeMismatch,
   diamondMismatch,
   diamondStages,
+  junctionProgress,
   parseProbe,
   runProbe,
   cases,
@@ -35,6 +36,24 @@ it("only repeats resettable diagnostics within a bounded server lifetime", async
     runProbe("probe/diamond/2", actions, () => Promise.reject(Error("dirty"))),
   ).rejects.toThrow();
   expect(steps).toEqual([]);
+});
+
+it("identifies the first missing junction leg without accepting fragments or coordinate suffixes", () => {
+  const path = ["3,-29", "4,-29", "3,-29", "3,-28"];
+  for (const [length, name] of [
+    "fork-entry",
+    "fork-end",
+    "fork-return",
+    "fork-turn",
+    "fork-complete",
+  ].entries()) {
+    expect(junctionProgress(path.slice(0, length))).toBe(name);
+  }
+  expect(junctionProgress(["13,-29", ...path.slice(1)])).toBe("fork-end");
+  expect(
+    junctionProgress([...path.slice(0, 2), "5,-29", ...path.slice(2)]),
+  ).toBe("fork-return");
+  expect(junctionProgress(["3,-29", ...path])).toBe("fork-complete");
 });
 
 it("distinguishes readback failures without imposing the detour on a straight tunnel", () => {
