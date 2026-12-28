@@ -3464,6 +3464,10 @@ export class Provisioner {
     if (local) {
       const plot = grow();
       if (plot) return choose(plot, "待ち時間を活用", "農地の拡張");
+    }
+    // A finished but inaccessible batch can still supply a later step.
+    // Prepare its complementary materials without pausing other work.
+    if (local || batch?.dimension === c.dimension) {
       // One inventory-only operation per decision. The queue and safety
       // checks run again before the next operation, including furnace pickup.
       const lighting = needs.some((n) => n.items[0] === "torch");
@@ -3502,6 +3506,8 @@ export class Provisioner {
             pending ? "松明の材料" : "必需品の準備",
           );
       }
+    }
+    if (local) {
       // Use the remaining interval only for nearby, visible supplies.
       // A 45-second pickup must not delay the next furnace or crop check.
       if (upkeep && wait - now > 50000) {
@@ -6203,7 +6209,15 @@ export class Provisioner {
     const stamp = JSON.stringify([op, before.stock, key(before.position)]);
     // The failure deadline already defers selection. A fresh route can
     // open without any change to our position or inventory.
-    const retry = op.kind === "move_to" && Date.now() >= this.repeatUntil;
+    const retry =
+      (op.kind === "move_to" && Date.now() >= this.repeatUntil) ||
+      // A completed batch may be behind a newly opened aisle, even when
+      // several earlier opens failed from the exact same position.
+      (op.kind === "open_window" &&
+        "furnace" in a &&
+        s.smelting &&
+        key(s.smelting.position) === key(a.furnace) &&
+        !this.failures.has(JSON.stringify(op)));
     this.repeats = this.previous === stamp && !retry ? this.repeats + 1 : 0;
     this.previous = stamp;
     if (op.kind === "move_to" && !this.repeats)

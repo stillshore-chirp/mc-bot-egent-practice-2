@@ -11429,6 +11429,90 @@ async function riverTrial(
     store.close();
   }
 }
+async function stackedKilnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const furnace = { x: 0, y: 70, z: 0 };
+  const batch = {
+    position: furnace,
+    dimension: "overworld",
+    ore: "birch_log",
+    count: 4,
+    check: 0,
+  };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { x: -1, y: 70, z: 0 } },
+      smelting: batch,
+    }),
+  );
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -6 69 -6 6 69 6 diorite",
+      "fill -6 70 -6 6 75 6 air",
+      "fill -2 70 -2 3 72 3 stone",
+      "fill -1 70 -1 -1 71 2 air",
+      "setblock -1 69 0 stone",
+      "fill 0 70 1 0 71 2 air",
+      "fill 0 70 0 2 71 0 furnace",
+      "item replace block 0 70 0 container.2 with charcoal 4",
+      "tp " + bot + " -0.5 70 -0.5",
+      ...[
+        "stick 4",
+        "bread 12",
+        "iron_sword",
+        "stone_pickaxe 2",
+        "birch_log 4",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const room = makeRoom(client, store);
+    const plan = async () =>
+      room.provision(await body.observe(), () => false, "selection");
+    const step = await plan();
+    checkpoint("stacked-" + (step?.op?.kind ?? "none"));
+    if (step?.op?.kind !== "open_window")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, "overworld", step, "stacked");
+    const position = client.survey.context().position;
+    checkpoint(position.z > 1.6 ? "stacked-south" : "stacked-near");
+    if (
+      position.z <= 1.6 ||
+      roomSchema.parse(store.readRoom()).smelting ||
+      (await inventory("charcoal")) !== 4 ||
+      (await inventory("birch_log")) !== 4
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command(
+      "execute store success score #empty fixture run execute unless data block 0 70 0 Items[0]",
+    );
+    if ((await readScore(r, "#empty", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("stacked-collected");
+    const next = await plan();
+    if (next?.op?.kind !== "craft" || next.op.item !== "torch")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, "overworld", next, "stacked-light");
+    const torches = await inventory("torch");
+    if (!torches || torches + 4 * (await inventory("charcoal")) !== 16)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("stacked-torches");
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
 async function distributionTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -12419,6 +12503,7 @@ export async function verifyOrdeal(
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
+      "stacked-kiln": () => stackedKilnTrial(client, body, r, bot, owner),
       "surface-spur": async () => {
         await restedDescent(client, body, r, bot, "surface");
         return true;
