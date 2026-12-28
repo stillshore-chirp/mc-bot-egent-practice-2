@@ -581,6 +581,7 @@ export interface PlayerBody {
   ): Promise<PlayerOperationResult>;
   stop(): Promise<void>;
   stopActiveOperation?(): Promise<void>;
+  recoveringBreath?(): boolean;
   setWaterRecoveryEnabled?(enabled: boolean): void;
   knowledge(query: string): PlayerKnowledge;
   onEvent(listener: (event: PlayerBodyEvent) => void): () => void;
@@ -2637,6 +2638,18 @@ export class MineflayerPlayerBody implements PlayerBody {
   private detachWater(bot: Bot): void {
     bot.off("physicsTick", this.onWaterTick);
     this.water.release(bot);
+  }
+  public recoveringBreath(): boolean {
+    return !!(
+      this.waterEnabled &&
+      this.boundBot &&
+      !this.botLifeDead &&
+      !this.boundBotEnded &&
+      this.water.recoveringBreath(
+        this.boundBot,
+        this.getAuthoritativeOxygen?.() ?? null,
+      )
+    );
   }
   public setWaterRecoveryEnabled(enabled: boolean): void {
     if (this.waterEnabled === enabled) return;

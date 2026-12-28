@@ -6234,6 +6234,60 @@ describe("water recovery inputs", () => {
     await body.stop();
   });
 
+  it("reserves low-air recovery across passive flotation, then returns to work", async () => {
+    const { body, controls, cell, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    cell(0, 65, "air");
+    cell(0, 63, "water");
+    for (let i = 0; i < 170; i++) tick(20);
+    expect(body.recoveringBreath()).toBe(false);
+    cell(0, 65, "water");
+    cell(0, 66, "water");
+    tick(14);
+    expect(body.recoveringBreath()).toBe(true);
+    expect(controls.get("jump")).toBe(true);
+    cell(0, 65, "air");
+    cell(0, 66, "air");
+    tick(15);
+    expect(body.recoveringBreath()).toBe(true);
+    tick(16);
+    expect(body.recoveringBreath()).toBe(true);
+    tick(20);
+    expect(body.recoveringBreath()).toBe(false);
+    await body.stop();
+  });
+
+  it("finishes steering onto the bank before yielding to a placement", async () => {
+    const { bot, body, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    tick(4);
+    tick(20);
+    expect(body.recoveringBreath()).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: false });
+    tick(20);
+    expect(body.recoveringBreath()).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: true });
+    tick(20);
+    expect(body.recoveringBreath()).toBe(false);
+    await body.stop();
+  });
+
+  it("returns control after an obstructed ascent and on owner stop", async () => {
+    const { body, cell, tick } = swimming();
+    cell(0, 65, "water");
+    cell(0, 66, "water");
+    cell(0, 67, "stone");
+    tick(14);
+    expect(body.recoveringBreath()).toBe(false);
+    body.setWaterRecoveryEnabled(true);
+    expect(body.recoveringBreath()).toBe(true);
+    for (let i = 0; i < 161; i++) tick(11);
+    expect(body.recoveringBreath()).toBe(false);
+    body.setWaterRecoveryEnabled(false);
+    expect(body.recoveringBreath()).toBe(false);
+    await body.stop();
+  });
+
   it("floats on deep open water between legs without steering toward an unchecked bank", async () => {
     const { body, tick, controls, cell } = swimming();
     body.setWaterRecoveryEnabled(true);
