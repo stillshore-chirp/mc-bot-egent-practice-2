@@ -14051,6 +14051,9 @@ async function localTimberTrial(
       };
     store.writeRoom(
       roomSchema.parse({
+        // No pillar or lighting job on the broken floor. Keep the
+        // ordinary movement planner and prove it can leave without placing.
+        ...(splitFloor ? { locks: ["place"] } : {}),
         landmarks: { home },
         ...(pending
           ? {
@@ -14087,6 +14090,7 @@ async function localTimberTrial(
         "local-timber-" +
           (op?.kind ?? "none") +
           (a?.timber ? "-tree" : "") +
+          (op?.kind === "place" && op.item === "torch" ? "-torch" : "") +
           "-" +
           String(Math.floor(client.survey.context().position.x - home.x)),
       );
