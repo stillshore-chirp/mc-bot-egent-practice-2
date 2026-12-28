@@ -8,6 +8,7 @@ import {
   overlap,
   retrace,
   segment,
+  preservedTread,
   type Branch,
 } from "./gallery.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
@@ -995,6 +996,11 @@ export class Prospect {
         return side;
       }
       checks?.reject("掘進", stop);
+      // Cutting a head block can reveal a stair under it. No horizontal
+      // step has been walked yet, so a crosscut may not have a valid tip.
+      // Keep the same landing history and require a workable, visible face.
+      if (stop === preservedTread && !this.galleryStop && !this.homebound)
+        return this.inspectLanding(w, c, reject, e, checks, rested);
       // A dry bank one step above the flooded heading can itself be the
       // next work site. Keep a reachable tip ahead of starting a new cut.
       if (
@@ -1156,7 +1162,19 @@ export class Prospect {
       }
     }
     checks?.reject("掘進", "到着地点の四方に試掘面・再開可能な通路なし");
+    return this.inspectLanding(w, c, reject, e, checks, rested);
+  }
+  private inspectLanding(
+    w: World,
+    c: Context,
+    reject: (q: Point) => boolean,
+    e: Experience,
+    checks: DecisionChecks | undefined,
+    rested: (branch: Branch) => boolean | undefined,
+  ) {
+    const here = cell(c.position);
     if (
+      !this.home ||
       this.faceStops >= 2 ||
       // A gallery ends the long-range survey, but is still a work site.
       // Allow a local move only to a face already seen from this stop.
@@ -1237,7 +1255,7 @@ export class Prospect {
             }
           }
         }
-        if (witnessed && !this.galleryStop) inspections.push(p);
+        if (witnessed && !this.galleryStop && !this.branch) inspections.push(p);
       },
       (n) => n === "tuff",
     )();
