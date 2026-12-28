@@ -182,6 +182,7 @@ import {
 } from "./planning.js";
 import {
   homeReserve,
+  spareSoil,
   storageReach,
   stoneReserve,
   type Stores,
@@ -1583,13 +1584,14 @@ export class Provisioner {
               range(m.position, p) <= 8,
           ) === true,
       );
-      const space = stores.makeRoom(
-        c,
-        availableStock(s, c, w),
-        slots,
-        purpose,
-        v,
-      );
+      const unreserved = availableStock(s, c, w);
+      const space =
+        (purpose === "passing" && slots < 3
+          ? undefined
+          : stores.makeRoom(c, unreserved, slots, purpose, v)) ??
+        (purpose === "passing" && !front
+          ? stores.stowSoil(c, unreserved)
+          : undefined);
       if (eligible(space)) return space;
     };
     if (packedForFood) {
@@ -2679,11 +2681,12 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
-    // After a job ends we can still be carrying several spare kits.
-    // Use a known box in reach, never start a search or a return trip.
+    // Use a known box in reach. Keep the existing pressure threshold for
+    // equipment and allow a full stack of soil at normal cargo pressure.
+    const soil = tight && !front && spareSoil(free);
     if (
       !miningJob &&
-      used >= 35 &&
+      (used >= 35 || soil) &&
       !needMeal &&
       !s.replant &&
       !s.smelting &&
@@ -2691,13 +2694,19 @@ export class Provisioner {
       s.storageMemory?.some(
         (m) =>
           m.dimension === c.dimension &&
-          (m.space.bow ?? 0) > 0 &&
+          ((used >= 35 && (m.space.bow ?? 0) > 0) ||
+            (soil && (m.space.dirt ?? 0) >= 64)) &&
           (range(c.position, m.position) <= storageReach ||
             (m.mate && range(c.position, m.mate) <= storageReach)),
       )
     ) {
       const space = prepareSlots(used - 32, "passing");
-      if (space) return choose(space, "収納", "近くの収納に余分な装備を預ける");
+      if (space)
+        return choose(
+          space,
+          "収納",
+          space.soilStore ? space.phase : "近くの収納に余分な装備を預ける",
+        );
     }
     const isIron = (name: string) => /^(?:deepslate_)?iron_ore$/u.test(name);
     const fitsOre = (name: string) =>

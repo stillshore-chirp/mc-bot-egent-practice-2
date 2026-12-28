@@ -34,6 +34,9 @@ import type { BodyWindowSnapshot } from "../minecraft/player-body-observation.js
 import { isChestEquipmentWindow } from "../player/equipment-upkeep.js";
 
 export const storageReach = 3.7;
+// Keep half a stack for access and construction, in addition to reservations.
+// Transfer a whole stack so even a fragmented bag gains a slot.
+export const spareSoil = (free: Stock) => (free.dirt ?? 0) >= 64 + 32;
 
 interface Request {
   leave?: number;
@@ -159,6 +162,7 @@ export interface Trip extends Step {
   displayUse?: "marker" | Category;
   mineStore?: Point;
   forestStore?: true;
+  soilStore?: true;
   spareGear?: "passing" | "local" | "output";
 }
 function contents(w: BodyWindowSnapshot) {
@@ -750,6 +754,29 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
+  stowSoil(c: Context, free: Stock): Trip | undefined {
+    if (!spareSoil(free)) return;
+    let best: Stockroom | undefined,
+      rank = Infinity;
+    for (const box of this.accessible) {
+      if (distance(c.position, box.position) > storageReach) continue;
+      const snapshot = this.snapshot(box.position);
+      if (!snapshot || (snapshot.space.dirt ?? 0) < 64) continue;
+      const priority = affinity(snapshot.stock, "dirt");
+      if (priority < rank) {
+        best = box;
+        rank = priority;
+      }
+      if (priority === 0) break;
+    }
+    if (best)
+      return {
+        ...this.trip(c, best),
+        soilStore: true,
+        phase: "余分な土を近くの収納に預ける",
+        deposit: { item: "dirt", count: 64 },
+      };
+  }
   // A partial seed deposit never creates a new slot for the crop.
   // Keep a spare beyond equipped items and all material reservations.
   makeRoom(
@@ -896,7 +923,7 @@ export class Stores {
     const dimension = this.dimension;
     // A marker or incidental deposit never justifies a detour.
     const after =
-      t.displayUse || t.spareGear === "passing"
+      t.displayUse || t.soilStore || t.spareGear === "passing"
         ? await execute(op, t.phase)
         : await openContainer(s, w, p, t, execute, current, () => {
             // The first open already failed. Losing control on the sidestep
@@ -995,9 +1022,16 @@ export class Stores {
           count === 1 &&
           redundantTool(item, after, free);
         if (
-          (t.spareGear
-            ? !spareGear(item) && !starter
-            : !forest && !relay && !Object.hasOwn(limits, item)) ||
+          (t.soilStore
+            ? item !== "dirt" ||
+              count !== 64 ||
+              !spareSoil(free) ||
+              after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
+                .length < 34 ||
+              distance(ctx.position, p) > storageReach
+            : t.spareGear
+              ? !spareGear(item) && !starter
+              : !forest && !relay && !Object.hasOwn(limits, item)) ||
           ctx.dimension !== this.dimension ||
           (free[item] ?? 0) - count <
             (starter

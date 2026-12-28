@@ -3480,8 +3480,9 @@ async function stowGearTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  wooden = false,
+  mode: "gear" | "tools" | "dirt" = "gear",
 ) {
+  const wooden = mode === "tools";
   const store = CompanionStore.open(":memory:");
   const p = { x: 10, y: 208, z: -18 };
   try {
@@ -3492,17 +3493,24 @@ async function stowGearTrial(
       "tp " + bot + " 10.5 208 -15.5 180 30",
       "clear " + bot,
       "item replace entity " + bot + " armor.legs with netherite_leggings",
-      ...(wooden
+      ...(mode === "dirt"
         ? [
             "item replace entity " +
               bot +
               " weapon.mainhand with netherite_pickaxe",
-            "give " + bot + " wooden_pickaxe",
-            "give " + bot + " wooden_axe",
-            "give " + bot + " iron_axe",
+            "give " + bot + " dirt 189",
           ]
-        : ["give " + bot + " netherite_leggings 3"]),
-      "give " + bot + " saddle 32",
+        : wooden
+          ? [
+              "item replace entity " +
+                bot +
+                " weapon.mainhand with netherite_pickaxe",
+              "give " + bot + " wooden_pickaxe",
+              "give " + bot + " wooden_axe",
+              "give " + bot + " iron_axe",
+            ]
+          : ["give " + bot + " netherite_leggings 3"]),
+      "give " + bot + (mode === "dirt" ? " saddle 31" : " saddle 32"),
     ])
       await r.command(cmd);
     await delay(650);
@@ -3523,14 +3531,17 @@ async function stowGearTrial(
     const before = await body.observe();
     const used = (v: typeof before) =>
       v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
-    if (wooden) {
-      if (used(before) !== 36) throw new SmokeError("WORLD_FIXTURE_FAILED");
-      for (const remaining of [35, 34]) {
+    if (mode !== "gear") {
+      const start = wooden ? 36 : 35;
+      if (used(before) !== start) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      for (const remaining of [start - 1, start - 2]) {
         const step = room.provision(await body.observe(), () => false);
         checkpoint("tools-" + (step?.op?.kind ?? "none"));
         if (
           step?.op?.kind !== "open_window" ||
-          !step.deposit?.item.startsWith("wooden_")
+          (wooden
+            ? !step.deposit?.item.startsWith("wooden_")
+            : step.deposit?.item !== "dirt" || step.deposit.count !== 64)
         )
           return false;
         await room.supply(step, dispatch, () => true);
@@ -3539,7 +3550,9 @@ async function stowGearTrial(
         checkpoint("tools-left-" + String(remaining));
       }
       await r.command(
-        "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe",
+        wooden
+          ? "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe"
+          : 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}',
       );
       if ((await readScore(r, "#kit", "fixture")) !== 1) return false;
       await r.command("setblock 11 208 -16 iron_ore");
@@ -3562,11 +3575,11 @@ async function stowGearTrial(
       const later = room.provision(end, () => false);
       checkpoint("tools-iron-" + String(stock.raw_iron ?? 0));
       return (
-        used(end) === 35 &&
+        used(end) === start - 1 &&
         (await readInventoryCount(r, bot, "raw_iron", "#kit", "fixture")) ===
           1 &&
         stock.netherite_pickaxe === 1 &&
-        stock.iron_axe === 1 &&
+        (wooden ? stock.iron_axe === 1 : stock.dirt === 61) &&
         !stock.wooden_pickaxe &&
         !stock.wooden_axe &&
         !later?.deposit &&
@@ -15972,7 +15985,8 @@ export async function verifyOrdeal(
       "mineral-stacks": () =>
         mineralStackTrial(client, body, r, bot, owner, create),
       stacks: () => ironStackTrial(client, body, r, bot, owner, create),
-      "stow-tools": () => stowGearTrial(client, body, r, bot, true),
+      "stow-tools": () => stowGearTrial(client, body, r, bot, "tools"),
+      "stow-dirt": () => stowGearTrial(client, body, r, bot, "dirt"),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>
         distributionTrial(client, body, r, bot, owner, true, true),
