@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
-import { diamondMismatch, runProbe } from "./probe-cases.js";
+import { bridgeMismatch, diamondMismatch, runProbe } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import {
   digContact,
@@ -3975,6 +3975,23 @@ async function hollowTrial(
     // No mining history. A two-block ledge needs a step and a low ceiling
     // needs a cut. Only movement is requested after the fixture is ready.
     try {
+      checkpoint("bridge-counters");
+      for (const [name, stat] of [
+        ["bridgePlaced", "used"],
+        ["bridgePicked", "picked_up"],
+      ] as const) {
+        await expectRconSuccess(
+          r,
+          "scoreboard objectives add " +
+            name +
+            " minecraft." +
+            stat +
+            ":minecraft.cobblestone",
+        );
+        await r.command("scoreboard players set " + bot + " " + name + " 0");
+        if ((await readScore(r, bot, name)) !== 0)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+      }
       for (const line of [
         "fill -20 79 -20 -11 85 -18 bedrock",
         "fill -19 80 -19 -17 83 -19 air",
@@ -3999,6 +4016,25 @@ async function hollowTrial(
         view.block(ceiling) !== "stone"
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const count = () =>
+        readInventoryCount(r, bot, "cobblestone", "#bridge", "fixture");
+      if (blocks !== (await count()))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const stock = async () => {
+        // A pickup may fall between RCON reads. Discard torn samples.
+        const used = await readScore(r, bot, "bridgePlaced");
+        for (let n = 0; n < 3; n++) {
+          const picked = await readScore(r, bot, "bridgePicked");
+          const held = await count();
+          if (
+            picked === (await readScore(r, bot, "bridgePicked")) &&
+            held === (view.context().stock.cobblestone ?? 0)
+          )
+            return { used, picked, held };
+          await delay(50);
+        }
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      };
       checkpoint("terrain-route-start");
       const moved = await body.execute(
         {
@@ -4058,27 +4094,64 @@ async function hollowTrial(
           true,
           { terrain: () => room.navigation(after.dimension) },
         );
+      checkpoint("bridge-start-stock");
+      const landing = await stock();
       checkpoint("gallery-bridge");
       const forward = await walk(step.p);
       const end = view.context();
-      if (
-        forward.status !== "successful" ||
-        view.block(gap) !== "cobblestone" ||
-        (end.stock.cobblestone ?? 0) !== (after.stock.cobblestone ?? 0) - 1 ||
-        !recordPassageWalk(memory, branch, after, end, step.p)
-      )
-        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      const fail = (stage: string): never => {
+        checkpoint(stage);
+        throw new SmokeError("BRIDGE_NOT_CONFIRMED");
+      };
+      const onBridge = async () => {
+        await r.command(
+          "execute store success score #bridgeFloor fixture run execute if block -12 81 -19 cobblestone",
+        );
+        return (
+          view.block(gap) === "cobblestone" &&
+          (await readScore(r, "#bridgeFloor", "fixture")) === 1
+        );
+      };
+      checkpoint("bridge-end-stock");
+      const crossing = await stock();
+      checkpoint("bridge-position");
+      const arrived =
+        key(cell(end.position)) === key(step.p) &&
+        key(cell(await readServerPosition(r, bot))) === key(step.p);
+      checkpoint("bridge-floor");
+      const mismatch = bridgeMismatch(blocks, landing, crossing, {
+        moved: forward.status === "successful",
+        arrived,
+        floor: await onBridge(),
+      });
+      if (mismatch) fail(mismatch);
+      checkpoint(
+        crossing.picked === 0
+          ? "bridge-no-pickup"
+          : landing.picked === 1
+            ? "bridge-early-pickup"
+            : "bridge-late-pickup",
+      );
+      if (!recordPassageWalk(memory, branch, after, end, step.p))
+        fail("bridge-record");
       const back = retrace(view, end, memory, () => false);
+      if (!back || key(back) !== key(branch.origin))
+        return fail("bridge-retrace");
+      checkpoint("bridge-return-move");
+      if ((await walk(back)).status !== "successful")
+        fail("bridge-return-move");
+      checkpoint("bridge-return-position");
       if (
-        !back ||
-        key(back) !== key(branch.origin) ||
-        (await walk(back)).status !== "successful" ||
         key(cell(view.context().position)) !== key(branch.origin) ||
-        view.block(gap) !== "cobblestone"
+        key(cell(await readServerPosition(r, bot))) !== key(branch.origin)
       )
-        throw new SmokeError("SERVER_READBACK_MISMATCH");
+        fail("bridge-return-position");
+      checkpoint("bridge-return-floor");
+      if (!(await onBridge())) fail("bridge-return-floor");
       checkpoint("gallery-bridge-return");
     } finally {
+      await r.command("scoreboard objectives remove bridgePicked");
+      await r.command("scoreboard objectives remove bridgePlaced");
       await r.command("tp " + bot + " 0.5 70 0.5");
       await r.command("clear " + bot);
       await r.command("fill -20 79 -20 -11 85 -18 air");
