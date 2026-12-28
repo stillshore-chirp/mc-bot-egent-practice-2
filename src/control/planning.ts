@@ -805,6 +805,41 @@ export function shearable(w: World, zones: Zone[], item: string) {
   );
 }
 
+export function shearStep(
+  sheep: ReturnType<typeof shearable>[number],
+  item: string,
+  view: PlayerBodyObservation,
+): Step {
+  if (!canReceive(view.self.inventory, item, 3))
+    return { phase: "調達・" + item, ask: "羊毛を回収する空きが必要です" };
+  if (!sheep.close)
+    return {
+      phase: "毛のある羊に近づく",
+      op: { kind: "move_to", position: sheep.position, range: 1.8 },
+    };
+  if (view.self.equipment.hand?.name !== "shears")
+    return {
+      phase: "毛刈り用のハサミを持つ",
+      op: { kind: "equip", item: "shears", destination: "hand" },
+    };
+  if (!view.perception.entities.some((e) => e.id === sheep.id))
+    return {
+      phase: "毛刈りの対象を確認",
+      op: {
+        kind: "look",
+        target: {
+          ...sheep.position,
+          y: sheep.position.y + sheep.height * 0.55,
+        },
+      },
+    };
+  return {
+    phase: "ハサミで羊毛を刈る",
+    shear: { uuid: sheep.uuid, item },
+    op: { kind: "use", target: { kind: "entity", entityId: sheep.id } },
+  };
+}
+
 function gather(
   item: string,
   count: number,
@@ -847,34 +882,7 @@ function gather(
           ...ancestors,
           item,
         ]);
-      if (!canReceive(view.self.inventory, item, 3))
-        return { phase, ask: "羊毛を回収する空きが必要です" };
-      if (!sheep.close)
-        return {
-          phase: "毛のある羊に近づく",
-          op: { kind: "move_to", position: sheep.position, range: 1.8 },
-        };
-      if (view.self.equipment.hand?.name !== "shears")
-        return {
-          phase: "毛刈り用のハサミを持つ",
-          op: { kind: "equip", item: "shears", destination: "hand" },
-        };
-      if (!view.perception.entities.some((e) => e.id === sheep.id))
-        return {
-          phase: "毛刈りの対象を確認",
-          op: {
-            kind: "look",
-            target: {
-              ...sheep.position,
-              y: sheep.position.y + sheep.height * 0.55,
-            },
-          },
-        };
-      return {
-        phase: "ハサミで羊毛を刈る",
-        shear: { uuid: sheep.uuid, item },
-        op: { kind: "use", target: { kind: "entity", entityId: sheep.id } },
-      };
+      return shearStep(sheep, item, view);
     }
   }
   const recipe = world.recipe(item, c.stock);

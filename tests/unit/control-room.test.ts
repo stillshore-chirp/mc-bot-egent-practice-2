@@ -12041,3 +12041,86 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   put(1, 71, 1, "air");
   expect(leg(0, 70, -1)).toBeUndefined();
 });
+
+it("prepares one sleeping place without an order and leaves missing materials to other work", () => {
+  const { world, blocks, store, state, agent } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const home = { x: -2, y: 70, z: 1 };
+  const s = state();
+  s.landmarks = { home };
+  const stock: Record<string, number> = {
+    white_wool: 2,
+    iron_ingot: 2,
+    oak_planks: 3,
+  };
+  const sheep = {
+    id: 17,
+    uuid: "first-sheep",
+    name: "sheep",
+    age: "adult" as const,
+    height: 1.4,
+    kept: false,
+    close: true,
+    value: "",
+    position: target,
+    fleece: { item: "white_wool", sheared: false },
+  };
+  const w = {
+    ...world,
+    herd: () => ({ animals: [sheep], danger: false }),
+    craftingTables: () => [origin],
+    recipe: survey.recipe.bind(survey),
+    context: () => ({
+      ...world.context(),
+      position: { x: 0.5, y: 70, z: 0.5 },
+      stock,
+    }),
+    visibleFloor: () => true,
+    beds: () => [],
+  };
+  for (let x = -5; x < 6; x++)
+    for (let z = -5; z < 6; z++) blocks.set(key({ x, y: 69, z }), "oak_planks");
+  blocks.set(key(home), "chest");
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "shears" });
+  delete stock.iron_ingot;
+  const alternative = next();
+  expect(alternative?.bedding).not.toBe(true);
+  expect(alternative?.op?.kind).toBeDefined();
+  stock.shears = 1;
+  expect(next()?.op).toMatchObject({ kind: "equip", item: "shears" });
+  sheep.fleece.sheared = true;
+  expect(next()?.bedding).not.toBe(true);
+  stock.white_wool = 3;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "white_bed" });
+  delete stock.white_wool;
+  stock.white_bed = 1;
+  const place = next();
+  expect(place?.op).toMatchObject({ kind: "place", item: "white_bed" });
+  const head = place?.bedHead;
+  if (!head) throw Error();
+  blocks.set(key(head), "oak_door");
+  expect(next()?.bedHead).not.toEqual(head);
+  blocks.delete(key(head));
+  s.locks = ["place"];
+  expect(next()?.bedding).not.toBe(true);
+  s.locks = [];
+  const existing = {
+    head,
+    foot: target,
+    occupied: false,
+    unsafe: false,
+    indoor: true,
+  };
+  Object.assign(w, { beds: () => [existing] });
+  expect(next()?.bedding).not.toBe(true);
+  delete stock.white_bed;
+  stock.white_wool = 3;
+  expect(next()?.bedding).not.toBe(true);
+});

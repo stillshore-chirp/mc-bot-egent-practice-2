@@ -13415,6 +13415,8 @@ export async function verifyOrdeal(
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
+      "first-bed": () => firstBedTrial(client, body, r, bot),
+      "first-bed-near": () => firstBedTrial(client, body, r, bot, true),
       "first-workshop": () => firstWorkshopTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
       "repair-ceiling": () =>
@@ -14290,6 +14292,177 @@ async function raisedTrial(
         const intact = await readScore(r, "#gate", "fixture");
         checkpoint(`raised-supplied-${got}-${intact}`);
         return got > 0 && got === stock.bread && intact === 1;
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+async function firstBedTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  near = false,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: -2, y: 208, z: 1 };
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 14000",
+      "fill -8 207 -8 10 207 8 oak_planks",
+      "setblock -2 208 1 chest",
+      near
+        ? "setblock -1 208 0 crafting_table"
+        : "setblock -3 208 0 crafting_table",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      "clear " + bot,
+      ...["iron_ingot 2", "white_wool 2", "oak_planks 3"].map(
+        (i) => "give " + bot + " " + i,
+      ),
+      'summon sheep 2.8 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["wool_target"]}',
+    ])
+      await r.command(cmd);
+    await delay(1000);
+    const room = makeRoom(client, store),
+      w = client.survey;
+    if (
+      w.beds().length ||
+      w.context().stock.white_wool !== 2 ||
+      w.context().stock.iron_ingot !== 2 ||
+      room.ready()
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let sheared = false,
+      picked = false,
+      crafted = false,
+      placed = false;
+    for (let turn = 0; turn < 18; turn++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op) {
+        checkpoint("bedding-idle");
+        return false;
+      }
+      const op = step.op;
+      checkpoint(
+        "bedding-" + op.kind + ("item" in op ? "-" + (op.item ?? "none") : ""),
+      );
+      if (op.kind === "attack") return false;
+      await room.supply(
+        step,
+        async (act, _phase, item, guard) => {
+          const p =
+            act.kind === "place" || act.kind === "sleep"
+              ? act.position
+              : act.kind === "open_window" && act.target.kind === "block"
+                ? act.target.position
+                : undefined;
+          if (p)
+            await body.execute({
+              kind: "look",
+              target: {
+                x: p.x + 0.5,
+                y: p.y + (act.kind === "place" ? 0 : 0.5),
+                z: p.z + 0.5,
+              },
+            });
+          const result = await body.execute(
+            act,
+            undefined,
+            false,
+            guard
+              ? act.kind === "place"
+                ? { confirmPlacement: guard }
+                : { confirmFeed: (held) => held === item && guard() }
+              : undefined,
+          );
+          checkpoint("bedding-result-" + result.status);
+          if (act.kind === "craft" && result.status !== "successful")
+            checkpoint(
+              "bedding-miss-" +
+                (result.detail?.includes("missing ingredient")
+                  ? "materials"
+                  : result.detail?.includes("recipe")
+                    ? "recipe"
+                    : result.detail?.includes("window")
+                      ? "window"
+                      : "other"),
+            );
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      if (op.kind === "sleep") {
+        const bed = w.beds()[0];
+        checkpoint(
+          [
+            "bedding-check",
+            Number(!!bed),
+            Number(placed),
+            Number(sheared),
+            Number(picked),
+            Number(crafted),
+          ].join("-"),
+        );
+        if (!bed || !placed || !sheared || !picked || !crafted) return false;
+        const { head: h, foot: f } = bed;
+        await r.command(
+          `execute store success score #rest fixture run execute if block ${h.x} ${h.y} ${h.z} white_bed[part=head,occupied=true] if block ${f.x} ${f.y} ${f.z} white_bed[part=foot] if entity @e[type=sheep,tag=wool_target]`,
+        );
+        const occupied = await readScore(r, "#rest", "fixture");
+        checkpoint(`bedding-occupied-${occupied}`);
+        return (
+          occupied === 1 &&
+          (await body.observe()).self.sleeping &&
+          w.beds().length === 1 &&
+          !w.context().stock.white_bed
+        );
+      }
+      await delay(550);
+      const stock = w.context().stock;
+      if (op.kind === "use" && step.shear)
+        sheared =
+          w
+            .herd()
+            .animals.some(
+              (a) => a.uuid === step.shear?.uuid && a.fleece?.sheared,
+            ) &&
+          stock.shears === 1 &&
+          !stock.iron_ingot;
+      if (sheared && (stock.white_wool ?? 0) >= 3) picked = true;
+      if (op.kind === "craft" && op.item === "white_bed")
+        crafted = stock.white_bed === 1;
+      checkpoint(
+        [
+          "bedding-stock",
+          stock.white_wool ?? 0,
+          stock.shears ?? 0,
+          stock.white_bed ?? 0,
+          stock.iron_ingot ?? 0,
+        ].join("-"),
+      );
+      const head = step.bedHead;
+      if (op.kind === "place" && head) {
+        const found = w.beds()[0];
+        checkpoint(
+          [
+            "bedding-site",
+            key(op.position),
+            key(head),
+            found ? key(found.foot) : "missing",
+            found ? key(found.head) : "missing",
+          ]
+            .join("-")
+            .replaceAll(",", "_"),
+        );
+        placed =
+          !!found &&
+          key(found.head) === key(head) &&
+          key(found.foot) === key(op.position);
       }
     }
     return false;
