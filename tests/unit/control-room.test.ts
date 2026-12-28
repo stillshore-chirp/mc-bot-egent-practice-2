@@ -5373,6 +5373,51 @@ it("retains confirmed local inspections through a reload without blacklisting ch
   }
 });
 
+it("changes direction after a missed outcrop at the same footing without banning the only exit", () => {
+  const { world } = setup();
+  const w = {
+    ...world,
+    block: (p: Point) =>
+      p.y !== 69
+        ? "air"
+        : p.z === 0 && [7, 16, -21].includes(p.x)
+          ? "andesite"
+          : "grass_block",
+  };
+  const c = w.context();
+  const memory = initialExperience(c.dimension, Date.now());
+  const trip = new Prospect();
+  trip.plan(w, c, origin, () => false);
+  trip.recordResult({ returning: true, survey: origin, phase: "return" }, true);
+  const deadline = trip.resumeAt;
+  const next = (position = origin, west = true) =>
+    trip.inspect(
+      w,
+      { ...c, position },
+      origin,
+      () => false,
+      [],
+      true,
+      false,
+      (step) => west || (step.op?.kind === "move_to" && step.op.position.x > 0),
+      memory,
+    );
+  const first = next();
+  if (first?.inspection.x !== 7) throw Error();
+  trip.recordInspection(first.inspection, false, w, memory);
+  expect(memory.inspections ?? []).toHaveLength(0);
+  expect(next(origin, false)?.inspection.x).toBe(16);
+  expect(next({ ...origin, x: 3 })?.inspection.x).toBe(16);
+  const other = next({ ...origin, z: 0.8 });
+  expect(other?.inspection.x).toBe(-21);
+  if (!other) throw Error();
+  expect(next()).toEqual(other);
+  trip.recordInspection(other.inspection, true, w, memory);
+  expect(memory.inspections?.map((p) => p.x)).toEqual([-21]);
+  expect(next()?.inspection.x).toBe(16);
+  expect(trip.resumeAt).toBe(deadline);
+});
+
 it("keeps an interrupted return, failed inspection and real survey arrival distinct", () => {
   const { world } = setup();
   const w = {

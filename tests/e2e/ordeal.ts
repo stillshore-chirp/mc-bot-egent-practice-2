@@ -5483,6 +5483,77 @@ async function relayExitTrial(
   }
 }
 
+async function outcropTurnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const home = { x: 0, y: 207, z: -15 };
+  const trip = new Prospect();
+  const memory = initial(w.context().dimension, Date.now());
+  const next = () =>
+    trip.inspect(
+      w,
+      w.context(),
+      home,
+      () => false,
+      [],
+      true,
+      false,
+      () => true,
+      memory,
+    );
+  try {
+    for (const cmd of [
+      "fill -23 206 -16 23 210 -14 bedrock",
+      "fill -23 207 -15 23 209 -15 air",
+      "fill -23 206 -15 23 206 -15 cobblestone",
+      ...[7, 16, -21].map((x) => "setblock " + String(x) + " 206 -15 andesite"),
+      "tp " + bot + " 0.5 207 -14.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(750);
+    // Set up the local inspection period without replaying the long trip.
+    trip.plan(w, w.context(), home, () => false);
+    trip.recordResult({ returning: true, survey: home, phase: "return" }, true);
+    const first = next();
+    if (first?.op?.kind !== "move_to" || first.inspection.x !== 7)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("fill 1 207 -15 10 209 -15 bedrock");
+    await delay(400);
+    if ((await body.execute(first.op)).status !== "failed")
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    trip.recordInspection(first.inspection, false, w, memory);
+    checkpoint("outcrop-missed");
+    await r.command("fill 1 207 -15 10 209 -15 air");
+    await delay(400);
+    const step = next();
+    if (
+      step?.op?.kind !== "move_to" ||
+      step.inspection.x !== -21 ||
+      (await body.execute(step.op)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await delay(300);
+    const p = await readServerPosition(r, bot);
+    if (Math.hypot(p.x + 20.5, p.y - 207, p.z + 14.5) > 2)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    trip.recordInspection(step.inspection, true, w, memory);
+    if (
+      memory.inspections?.length !== 1 ||
+      memory.inspections[0]?.x !== -21 ||
+      next()?.inspection.x !== 16
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("outcrop-arrived-and-reassessed");
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -23 206 -16 23 210 -14 air");
+  }
+}
+
 async function treadTurnTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -11181,6 +11252,7 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
+      "outcrop-turn": () => outcropTurnTrial(client, body, r, bot),
       "tread-turn": () => treadTurnTrial(client, body, r, bot),
       "wall-direction": () => wallDirectionTrial(client, body, r, bot),
       "face-stall": () => faceStallTrial(client, body, r, bot),

@@ -169,6 +169,7 @@ export class Prospect {
   }
   private excluded: Point[] = [];
   private inspections = 0;
+  private missedInspection?: { at: Point; target: Point };
   private reconsiderAt = Infinity;
 
   // A full pause still applies to the spent route. Only commit a new
@@ -314,7 +315,17 @@ export class Prospect {
       distance(c.position, home) > 40
     )
       return;
-    const options: { p: Point; score: number; phase: string }[] = [];
+    const options: {
+      p: Point;
+      score: number;
+      phase: string;
+      retrySide: boolean;
+    }[] = [];
+    // Different outcrops can share the same obstructed approach. Prefer
+    // turning away only while still near the end of the failed walk.
+    const miss = this.missedInspection;
+    const turn =
+      miss && distance(miss.at, c.position) <= 1.5 ? miss : undefined;
 
     const known = [
       ...this.inspected(w, c, memory),
@@ -348,6 +359,11 @@ export class Prospect {
         if (!rock && !dark) return;
         options.push({
           p,
+          retrySide:
+            !!turn &&
+            (p.x + 0.5 - turn.at.x) * (turn.target.x + 0.5 - turn.at.x) +
+              (p.z + 0.5 - turn.at.z) * (turn.target.z + 0.5 - turn.at.z) >
+              0,
           score: d - (dark ? 5 : 0) - (rock ? 2 : 0),
           phase: dark
             ? "拠点の暗い足場で照明の要否を確認"
@@ -356,7 +372,9 @@ export class Prospect {
       },
       (n) => n.endsWith("_stairs"),
     )();
-    for (const { p, phase } of options.sort((a, b) => a.score - b.score)) {
+    for (const { p, phase } of options.sort(
+      (a, b) => Number(a.retrySide) - Number(b.retrySide) || a.score - b.score,
+    )) {
       const step = { ...move(p, phase, 1.5), inspection: p };
       if (eligible(step)) return step;
     }
@@ -369,13 +387,17 @@ export class Prospect {
     memory: Experience | undefined,
   ) {
     this.inspections++;
+    const c = w.context();
+    this.missedInspection =
+      !arrived && c.dimension === this.dimension && c.health > 0
+        ? { at: { ...c.position }, target: p }
+        : undefined;
     if (!arrived) {
       // A missed local stop excludes its vicinity, not the independent
       // restart attempt. Keep the original rest deadline and retry guard.
       this.excluded.push(p);
       return;
     }
-    const c = w.context();
     if (memory?.dimension !== c.dimension || c.health <= 0) return;
     const { x, y, z } = cell(p);
     const ground = w.block({ x, y: y - 1, z });
@@ -420,6 +442,7 @@ export class Prospect {
       this.nextDescent = 0;
       this.excluded = [];
       this.inspections = 0;
+      this.missedInspection = undefined;
       this.homebound = false;
     }
     const home = this.home ?? store;
@@ -1388,6 +1411,7 @@ export class Prospect {
     this.attempts = [];
     this.misses = 0;
     this.inspections = 0;
+    this.missedInspection = undefined;
     this.excluded = [];
     this.next = Date.now() + (empty ? 60000 : 180000);
     this.reconsiderAt = empty ? Infinity : Date.now() + 20000;
