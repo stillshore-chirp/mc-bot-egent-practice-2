@@ -14938,6 +14938,7 @@ export async function verifyOrdeal(
       raised: () => raisedTrial(client, body, r, bot),
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
+      "sand-door": () => sandDoorTrial(client, body, r, bot),
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
@@ -15772,6 +15773,205 @@ async function woolTrial(
         !w.context().stock.iron_ingot &&
         animals.length === 3 &&
         animals.every((e) => e.fleece?.sheared === (e.uuid === target.uuid))
+      );
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+// Supply a bed so an unrelated wool trip cannot satisfy the exit check. Only provisioning
+// chooses where to walk, which block to dig and where to smelt the sand.
+async function sandDoorTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 2, y: 208, z: 6 },
+    kiln = { x: 0, y: 208, z: 6 },
+    bank = { x: 0, y: 208, z: -18 },
+    pane = { x: 3, y: 209, z: 3 };
+  const dimension = "overworld";
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home, bed: { x: -2, y: 208, z: 5 } },
+        storageMemory: [
+          { dimension, position: home, stock: {}, space: {}, at: Date.now() },
+        ],
+        repairs: [
+          {
+            dimension,
+            item: "glass",
+            position: pane,
+            evidence: "blast",
+            at: Date.now() - 15000,
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      "fill -6 207 -23 6 207 -2 grass_block",
+      "fill -3 207 -1 3 207 7 oak_planks",
+      "fill -3 207 0 3 211 7 oak_planks hollow",
+      "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+      "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+      "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+      "setblock 1 209 1 stone_button[face=wall,facing=south]",
+      "setblock 3 209 3 air",
+      "setblock 2 208 6 chest",
+      "setblock 0 208 6 furnace",
+      "setblock -2 208 6 red_bed[facing=north,part=foot] strict",
+      "setblock -2 208 5 red_bed[facing=north,part=head] strict",
+      "setblock 0 208 -18 sand",
+      "tp " + bot + " 0.5 208 4.5 180 0",
+      "clear " + bot,
+      ...[
+        "oak_planks 24",
+        "bread 12",
+        "torch 32",
+        "iron_ingot 40",
+        "iron_sword",
+        "iron_pickaxe",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "iron_helmet",
+        "iron_chestplate",
+        "iron_leggings",
+        "iron_boots",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const room = makeRoom(client, store),
+      w = client.survey;
+    const held = () =>
+      readInventoryCount(r, bot, "sand", "#sandHeld", "fixture");
+    const check = async (condition: string) => {
+      await r.command(
+        "execute store success score #sandDoor fixture run execute " +
+          condition,
+      );
+      return (await readScore(r, "#sandDoor", "fixture")) === 1;
+    };
+    if (
+      key(cell(await readServerPosition(r, bot))) !==
+        key({ x: 0, y: 208, z: 4 }) ||
+      w.block(home) !== "chest" ||
+      w.block(kiln) !== "furnace" ||
+      w.block(pane) !== "air" ||
+      w.block({ x: -2, y: 208, z: 5 }) !== "red_bed" ||
+      w.block(bank) !== "sand" ||
+      w.context().stock.glass ||
+      (await held()) !== 0 ||
+      !(await check(
+        "if block 0 208 0 iron_door[open=false] unless data block 0 208 6 Items[0]",
+      ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const trip = { exited: false, dug: false, returned: false };
+    let collected = false;
+    for (let i = 0; i < 20; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op || step.bedding || "survey" in step) return false;
+      const gate = step.workshopDoor;
+      checkpoint("sand-door-" + (gate?.cross ? "cross" : step.op.kind));
+      await room.supply(
+        step,
+        async (op, _phase, expected, guard) => {
+          if (
+            op.kind === "dig" &&
+            (!trip.exited ||
+              trip.dug ||
+              expected !== "sand" ||
+              !guard ||
+              key(op.position) !== key(bank))
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const p =
+            op.kind === "dig"
+              ? op.position
+              : op.kind === "open_window" && op.target.kind === "block"
+                ? op.target.position
+                : undefined;
+          if (p)
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            op.kind === "move_to"
+              ? {
+                  stopOnStall: true,
+                  ...(gate ? { workshopDoor: gate } : {}),
+                  securePassage: (q) =>
+                    room.permits(
+                      { kind: "use", target: { kind: "block", position: q } },
+                      dimension,
+                    ),
+                }
+              : op.kind === "dig" && guard
+                ? { confirmDig: guard }
+                : undefined,
+          );
+          if (result.status !== "successful") return null;
+          if (op.kind === "dig") trip.dug = true;
+          if (op.kind === "move_to" && gate?.cross) {
+            await delay(200);
+            const at = cell(await readServerPosition(r, bot));
+            if (
+              at.y !== 208 ||
+              at.x !== 0 ||
+              at.z !== (trip.exited ? 1 : -1) ||
+              trip.returned ||
+              (trip.exited && !collected)
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            if (trip.exited) trip.returned = true;
+            else trip.exited = true;
+          }
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(400);
+      if (trip.dug && !collected && (await held()) === 1) {
+        if (
+          (await readServerPosition(r, bot)).z >= 0 ||
+          w.block(bank) !== "air"
+        )
+          return false;
+        collected = true;
+        checkpoint("sand-door-collected");
+      }
+      const batch = roomSchema.parse(store.readRoom()).smelting;
+      if (!batch) continue;
+      const at = cell(await readServerPosition(r, bot));
+      return (
+        trip.returned &&
+        at.y === 208 &&
+        Math.abs(at.x) <= 2 &&
+        at.z >= 1 &&
+        at.z <= 6 &&
+        key(batch.position) === key(kiln) &&
+        batch.ore === "sand" &&
+        batch.count === 1 &&
+        (await held()) === 0 &&
+        (await check(
+          "if block 0 208 -18 air if block 0 208 0 iron_door if block 0 209 0 iron_door " +
+            "if block -1 209 -1 stone_button if block 1 209 1 stone_button " +
+            "if block 0 208 6 furnace[lit=true] if items block 0 208 6 container.0 minecraft:sand",
+        ))
       );
     }
     return false;

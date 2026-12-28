@@ -4,7 +4,11 @@ import { forestWork, noteCut } from "./forest.js";
 import { forestValid, type ForestSite } from "./forest-site.js";
 import { bedHead, hasBed, prepareBed, tableSpace } from "./bedding.js";
 import { breed, selectPair, type Pair } from "./breeding.js";
-import { workshopAccess, workshopButton } from "./workshop-access.js";
+import {
+  workshopAccess,
+  workshopButton,
+  workshopExit,
+} from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
@@ -3756,6 +3760,12 @@ export class Provisioner {
       this.shores = this.shores.filter(
         (b) => b.until > now && b.dimension === c.dimension,
       );
+      const exit =
+        !indoors && !v.self.inWater && s.mode === "auto"
+          ? workshopExit(s, w, c)
+          : undefined;
+      if (exit && (!eligible(exit.step) || avoid(exit.outside))) return;
+      const start = exit?.outside ?? c.position;
       let scout: Action | undefined;
       const candidates: Point[] = [];
       let walked = 0,
@@ -3763,7 +3773,7 @@ export class Provisioner {
         lips = 0;
       surfaceRoutes(
         w,
-        c.position,
+        start,
         (p) => range(p, base) > 46 || avoid(p),
         72,
         (q, stand) => {
@@ -3786,8 +3796,8 @@ export class Provisioner {
           if (
             blocked(stand) ||
             w.block(stand) !== "air" ||
-            range(stand, c.position) < 2 ||
-            range(stand, c.position) > 40 ||
+            range(stand, start) < 2 ||
+            range(stand, start) > 40 ||
             this.shores.some((b) => range(b.p, stand) < 4)
           )
             return;
@@ -3798,7 +3808,7 @@ export class Provisioner {
       for (const q of candidates) {
         const step = move(q, "ガラス用の砂浜を歩いて確認", 0.8);
         if (!eligible(step)) continue;
-        scout = { ...step, shore: q };
+        scout = exit?.step ?? { ...step, shore: q };
         break;
       }
       checks.add(

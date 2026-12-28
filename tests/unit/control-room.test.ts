@@ -5545,6 +5545,86 @@ it("keeps working when a high repair has no visible support, then rechecks the r
   expect(state().repairs).toEqual([repair]);
 });
 
+it("surveys sand beyond a controlled workshop only with a usable exit and a dry destination", () => {
+  const { world, blocks, store, state, agent } = setup();
+  const s = state();
+  const home = { ...origin, z: 5 },
+    kiln = { ...home, x: 1 },
+    sand = { ...origin, z: -15, y: 69 };
+  s.landmarks = { home };
+  s.repairs = [
+    {
+      position: { ...home, x: 2, y: 71 },
+      item: "glass",
+      dimension: "overworld",
+      evidence: "blast",
+      at: Date.now() - 25000,
+    },
+  ];
+  for (let x = -3; x <= 3; x++)
+    for (let z = 0; z <= 6; z++) {
+      if (z === 0 || z === 6 || Math.abs(x) === 3)
+        for (const y of [70, 71]) blocks.set(key({ x, y, z }), "oak_planks");
+    }
+  blocks.set(key(home), "chest");
+  blocks.set(key(kiln), "furnace");
+  blocks.set(key({ ...home, x: 2 }), "oak_planks");
+  for (const y of [70, 71]) blocks.set(key({ ...origin, y }), "iron_door");
+  const outer = { x: -1, y: 71, z: -1 };
+  blocks.set(key(outer), "stone_button");
+  blocks.set(key({ x: 1, y: 71, z: 1 }), "stone_button");
+  const stock: Record<string, number> = {
+    iron_ingot: 40,
+    torch: 8,
+    bread: 16,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+    birch_planks: 2,
+  };
+  const position = { x: 0.5, y: 70, z: 3.5 };
+  let visible = false;
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), position, stock }),
+    ironSites: () => [kiln],
+    visibleFloor: () => visible,
+    block: (p: Point) =>
+      blocks.get(key(p)) ??
+      (p.y < 69 ? "stone" : p.y === 69 && p.z !== -16 ? "grass_block" : "air"),
+  };
+  const plan = () => {
+    store.writeRoom(s);
+    const room = new ControlRoom(store, w, agent);
+    return room.provision(
+      { ...view, self: { ...view.self, eyeHeight: 1.62 } },
+      () => false,
+    );
+  };
+  expect(plan()?.workshopDoor).toBeUndefined();
+  blocks.set(key(sand), "sand");
+  expect(plan()?.workshopDoor).toMatchObject({ door: origin, cross: false });
+  blocks.delete(key(outer));
+  expect(plan()?.workshopDoor).toBeUndefined();
+  blocks.set(key(outer), "stone_button");
+  s.locks = ["use"];
+  expect(plan()?.workshopDoor).toBeUndefined();
+  s.locks = [];
+  position.z = 1.5;
+  expect(plan()?.workshopDoor?.cross).toBe(true);
+  position.z = -0.5;
+  expect(plan()?.shore).toBeDefined();
+  position.z = -13.5;
+  visible = true;
+  expect(plan()?.op).toEqual({ kind: "dig", position: sand });
+  stock.sand = 1;
+  blocks.delete(key(sand));
+  expect(plan()?.workshopDoor).toMatchObject({ door: origin, cross: false });
+  position.z = -0.5;
+  expect(plan()?.workshopDoor?.cross).toBe(true);
+  position.z = 3.5;
+  expect(plan()?.op?.kind).toBe("open_window");
+});
+
 it("scouts a connected beach, rechecks the exposed edge beyond kiln range and carries sand back", async () => {
   const { world, store, agent, operator } = setup();
   const stock: Record<string, number> = {
