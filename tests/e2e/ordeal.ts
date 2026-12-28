@@ -5529,6 +5529,12 @@ async function restedDescent(
       checkpoint("surface-wait");
       await r.command("setblock -42 98 -44 dirt");
       await delay(500);
+      if (fresh(pending)?.survey.z !== -44)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("surface-reserved");
+      // Keep the world and the clock, remove the underground handoff.
+      delete pending.surfacePending;
+      pending.until = 0;
       const site = fresh(pending);
       checkpoint(
         "surface-connected-" +
