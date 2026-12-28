@@ -633,8 +633,23 @@ async function labelTrial(
         if (mode === "resume" && expected === "place") {
           // Simulate interruption after the frame appears but before insertion.
           checkpoint("labels-resume-interrupt");
+          if (
+            !("chestSample" in step.op) ||
+            step.op.item !== "item_frame" ||
+            step.op.chestSample !== "cobblestone"
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          // Interrupt at the switch to the sample. Looking up a placement
+          // site again here can race the update of the frame's metadata.
+          const gate = { equippedFrame: false, interrupted: false };
           const result = await body.execute(step.op, undefined, false, {
-            confirmPlacement: () => !world.chestDisplay(p)?.emptyFrame,
+            confirmPlacement: () => {
+              const held = world.live().equipment[0];
+              if (held === "item_frame") gate.equippedFrame = true;
+              if (gate.equippedFrame && held === "cobblestone")
+                gate.interrupted = true;
+              return !gate.interrupted;
+            },
           });
           for (let i = 0; i < 30; i++) {
             if (
@@ -647,6 +662,7 @@ async function labelTrial(
           }
           const blank = world.chestDisplay(p)?.emptyFrame;
           if (
+            !gate.interrupted ||
             result.status === "successful" ||
             !blank ||
             world.context().stock.item_frame ||
