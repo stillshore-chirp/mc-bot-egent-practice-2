@@ -3249,6 +3249,196 @@ async function cornerContactTrial(
   }
 }
 
+async function timberReturnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  const home = { x: 0, y: 70, z: 0 };
+  const wood = () =>
+    readInventoryCount(r, bot, "birch_log", "#wood", "fixture");
+  try {
+    for (const cmd of [
+      "difficulty normal",
+      "time set 22800",
+      "weather clear",
+      "fill -32 69 -32 32 69 32 grass_block",
+      "fill -32 70 -32 32 74 32 air",
+      "fill -5 70 -4 5 72 -4 stone_bricks",
+      "fill -4 70 2 4 72 2 stone_bricks",
+      "fill 1 70 2 1 71 2 air",
+      "fill -2 70 -3 -2 72 1 oak_planks",
+      "fill -5 73 -4 5 73 2 oak_planks",
+      "clear " + bot,
+      "tp " + bot + " 15.5 70 7.5",
+      "setblock 16 70 7 birch_log",
+      "scoreboard objectives add losses deathCount",
+      "scoreboard players set " + bot + " losses 0",
+      "scoreboard objectives add harm minecraft.custom:minecraft.damage_taken",
+      "scoreboard players set " + bot + " harm 0",
+      "fill 9 70 9 17 72 9 stone",
+    ])
+      await r.command(cmd);
+    await expectRconSuccess(
+      r,
+      "summon husk 13.5 70 10.5 {NoAI:1b,PersistenceRequired:1b}",
+    );
+    const rule = await r.command("gamerule minecraft:advance_time true");
+    if (/incorrect|unknown|invalid/i.test(rule))
+      await expectRconSuccess(r, "gamerule doDaylightCycle true");
+    await delay(700);
+    checkpoint("return-wood");
+    if (
+      (await body.execute({ kind: "dig", position: { x: 16, y: 70, z: 7 } }))
+        .status !== "successful"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("return-pickup");
+    if (
+      (
+        await body.execute({
+          kind: "move_to",
+          position: { x: 16.5, y: 70, z: 7.5 },
+          range: 0.45,
+        })
+      ).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    for (let i = 0; i < 15 && (await wood()) === 0; i++) await delay(100);
+    if ((await wood()) !== 1) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    room.rememberLandmarks({ home });
+    await room.command(
+      {
+        request: randomUUID(),
+        dimension: "overworld",
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "伐採後の巡回",
+            priority: 45,
+            goal: "",
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "patrol", route: [home, { ...home, x: 4 }] },
+          },
+        },
+      },
+      {
+        interrupted: () => undefined,
+        stopped: () => store.snapshot().stopped,
+        stop: async () => store.stop().stopped,
+        resume: async () => false,
+      },
+    );
+    for (const x of [0.5, 2.5])
+      await expectRconSuccess(
+        r,
+        `summon zombie ${x} 70 3.5 {IsBaby:0b,PersistenceRequired:1b,Tags:["logging"]}`,
+      );
+    await expectRconSuccess(
+      r,
+      "item replace entity @e[tag=logging] weapon.mainhand with minecraft:iron_axe",
+    );
+    let close = false,
+      away = false,
+      screen = false;
+    const start = Date.now();
+    await runtime.start();
+    let last = "";
+    while (Date.now() - start < 60000) {
+      await delay(200);
+      const p = await readServerPosition(r, bot);
+      const v = await body.observe();
+      const seen = visibleThreats(v, owner);
+      const mobs = seen.filter((m) => m.name === "zombie");
+      const active = store.snapshot().activeOperation;
+      const escape =
+        !!active?.purpose?.includes("離脱") ||
+        active?.purpose === "Protect worksite";
+      const patrol =
+        active?.purpose?.startsWith("Dashboard mission") &&
+        active.operation.kind === "move_to";
+      const state = [
+        escape
+          ? "escape"
+          : patrol
+            ? "patrol"
+            : (active?.operation.kind ?? "none"),
+        Math.round(p.x),
+        Math.round(p.z),
+        mobs.length,
+        Math.floor(mobs[0]?.distance ?? 99),
+        Math.floor(v.self.health ?? 0),
+      ].join("-");
+      if (last !== state) {
+        last = state;
+        checkpoint("return-" + state);
+      }
+      if (await readScore(r, bot, "losses")) break;
+      if (
+        !close &&
+        patrol &&
+        p.x < 14 &&
+        !seen.some((m) => m.name === "husk") &&
+        client.survey
+          .live()
+          .entities.some(
+            (m) => m.name === "husk" && Math.hypot(m.x - p.x, m.z - p.z) < 5,
+          )
+      )
+        screen = true;
+      if (
+        screen &&
+        mobs.length === 2 &&
+        mobs.every(
+          (m) =>
+            m.position.x > 3 &&
+            m.distance < 11 &&
+            m.equipment?.mainHand === "iron_axe",
+        ) &&
+        escape
+      )
+        close = true;
+      if (
+        close &&
+        escape &&
+        mobs.length === 2 &&
+        mobs.every((m) => m.distance > 10)
+      )
+        away = true;
+      if (close && patrol && !seen.length && p.x < 6) away = true;
+      const job = roomSchema.parse(store.readRoom()).jobs[0];
+      if (job?.status === "done" && job.cycles === 1) {
+        const damage = await readScore(r, bot, "harm");
+        checkpoint(
+          "return-result-" +
+            [Number(screen), Number(close), Number(away), damage].join("-"),
+        );
+        if (
+          away &&
+          !damage &&
+          Math.hypot(p.x - 4.5, p.z - 0.5) < 2 &&
+          (await wood()) === 1 &&
+          v.self.inventory.some((i) => i.name === "birch_log" && i.count === 1)
+        )
+          return true;
+        break;
+      }
+    }
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 async function armoredReturnTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -11419,6 +11609,8 @@ export async function verifyOrdeal(
       "lava-resume": () =>
         sealedTrial(client, body, r, bot, owner, create, 89, true),
       "lava-step": () => lavaTrial(client, body, r, bot, owner, create, true),
+      "timber-return": () =>
+        timberReturnTrial(client, body, r, bot, owner, create),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),

@@ -141,6 +141,46 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it.each([-1, 1])(
+    "keeps space for two melee pursuers to advance before turning back (%i)",
+    (side) => {
+      const pair = [
+        enemy("zombie", 8),
+        enemy("zombie", 8, {
+          id: 3,
+          position: { x: side + 0.5, y: 70, z: 8.5, dimension: "overworld" },
+        }),
+      ];
+      const home = { x: side * 11 + 0.5, z: 6.5 };
+      const choose = (
+        v: View,
+        permit = allowed as (p: { x: number; y: number; z: number }) => boolean,
+      ) => {
+        const op = escapeRoute(
+          v,
+          floor,
+          pair.map((m) => m.position),
+          permit,
+          [],
+          home,
+        );
+        if (op?.kind !== "move_to") throw Error("No escape");
+        return Math.min(
+          ...pair.map((m) =>
+            Math.hypot(
+              op.position.x - m.position.x,
+              op.position.z - m.position.z,
+            ),
+          ),
+        );
+      };
+      expect(choose(view(pair))).toBeGreaterThanOrEqual(13);
+      expect(
+        choose(view(pair), (p) => p.z === 0 && p.x * side >= 0),
+      ).toBeLessThan(13);
+      expect(choose(view(pair.slice(0, 1)))).toBeLessThan(13);
+    },
+  );
   it("breaks sideways when the creeper is between the retreat and home", () => {
     const mob = enemy("creeper", 8);
     const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {

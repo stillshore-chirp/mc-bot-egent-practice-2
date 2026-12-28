@@ -53,6 +53,7 @@ export const cases = [
   "lava-step",
   "blast-cover",
   "lava-resume",
+  "timber-return",
   "armored-return",
   "repair-order",
   "timber-break",
