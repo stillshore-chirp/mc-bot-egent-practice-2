@@ -14719,6 +14719,36 @@ async function stalledReturnTrial(
       w.block(hole) !== "air"
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (far) {
+      // A live failed return keeps a different state from a reloaded miss.
+      const outcomes: string[] = [];
+      await room.supply(
+        {
+          phase: "帰還",
+          survey: home,
+          returning: true,
+          op: {
+            kind: "move_to",
+            position: { x: 0.5, y: 208, z: 0.5 },
+            range: 2.8,
+          },
+        },
+        async (op) => {
+          const result = await body.execute(op);
+          checkpoint("stalled-return-" + result.status);
+          outcomes.push(result.status);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(550);
+      if (
+        outcomes.length !== 1 ||
+        outcomes[0] === "successful" ||
+        w.context().position.y !== 202
+      )
+        return false;
+    }
     for (let i = 0; i < 16; i++) {
       const step = room.provision(await body.observe(), () => false);
       if (!step?.op) {
