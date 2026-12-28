@@ -457,6 +457,59 @@ describe("exploration across terrain", () => {
       expect(work.timberReturn).toBeUndefined();
     },
   );
+  it("rechecks a missed trunk only after another segment is gone", () => {
+    const v = at(0.5);
+    const w = startWork("timber", v, true);
+    const root = { x: 2, y: 70, z: 0 };
+    const low = { kind: "dig", position: root } as const;
+    const high = { kind: "dig", position: { ...root, y: 71 } } as const;
+    let upper = "oak_log",
+      lower = "oak_log",
+      side = "air";
+    const map = {
+      cell: ({ x, y, z }: typeof root) => {
+        if (x === 3 && z === 0 && y === 70) return side;
+        if (x !== 2 || z !== 0) return "air";
+        return ["dirt", lower, upper, "oak_leaves"][y - 69] ?? "air";
+      },
+      targets: () => [{ position: root, name: "oak_log" }],
+    };
+    w.rejected.push("drop7", "9,70,3");
+    expect(nextWork(w, v, map)).toEqual(low);
+    recordWork(w, low, false, v, v, map);
+    expect(nextWork(w, v, map)).toEqual(high);
+    recordWork(w, high, true, v, v, map);
+    expect(nextWork(w, v, map)).toEqual(high);
+    upper = "air";
+    recordWork(w, high, true, v, v, map);
+    const resume = () => workSchema.parse(JSON.parse(JSON.stringify(w)));
+    const retry = resume();
+    expect(nextWork(retry, v, map)).toEqual(low);
+    expect(retry.rejected).toEqual(["drop7", "9,70,3"]);
+    recordWork(retry, low, false, v, v, map);
+    expect(nextWork(retry, v, map)?.kind).not.toBe("dig");
+    side = "oak_planks";
+    expect(nextWork(resume(), v, map)?.kind).not.toBe("dig");
+    side = "air";
+    lower = "birch_log";
+    expect(nextWork(resume(), v, map)?.kind).not.toBe("dig");
+  });
+  it("does not select a missed trunk base again through a visible higher segment", () => {
+    const v = at(0.5);
+    const w = startWork("timber", v, true);
+    const top = { x: 2, y: 71, z: 0 };
+    const map = {
+      cell: ({ x, y, z }: typeof top) =>
+        x === 2 && z === 0
+          ? (["dirt", "oak_log", "oak_log", "oak_leaves"][y - 69] ?? "air")
+          : "air",
+      targets: () => [{ position: top, name: "oak_log" }],
+    };
+    w.rejected.push("2,70,0");
+    expect(nextWork(w, v, map)).toEqual({ kind: "dig", position: top });
+    recordWork(w, { kind: "dig", position: top }, false, v, v, map);
+    expect(nextWork(w, v, map)?.kind).not.toBe("dig");
+  });
   it("returns to interrupted timber work once without digging a stale block", () => {
     const tree = {
       ...unknown,

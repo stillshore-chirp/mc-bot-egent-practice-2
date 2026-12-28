@@ -70,6 +70,8 @@ import type {
 } from "./agent.js";
 import {
   goalFor,
+  isHarvestLog,
+  matchesHarvestLog,
   initiative,
   nextWork,
   recordWork,
@@ -3694,23 +3696,34 @@ export class CompanionRuntime {
     let result: EquipmentStepResult;
     try {
       const selected = op;
-      const checks: FieldActionChecks | undefined =
-        exploring && selected.kind === "dig"
-          ? {
-              confirmDig: (fresh, current) => {
-                const again = trail.next(fresh, current);
-                return (
-                  this.#isBodyDispatchAllowed(generation) &&
-                  trail === this.#returnTrail &&
-                  fresh.dimension === work.dimension &&
-                  again?.kind === "dig" &&
-                  sameOperation(again, selected)
-                );
-              },
-            }
-          : work.owner && op.kind === "move_to"
-            ? { allowDoorControls: true }
-            : undefined;
+      const tree = work.harvest;
+      let checks: FieldActionChecks | undefined;
+      if (
+        tree &&
+        selected.kind === "dig" &&
+        isHarvestLog(tree, selected.position)
+      ) {
+        checks = {
+          confirmDig: (fresh, current) =>
+            this.#isBodyDispatchAllowed(generation) &&
+            fresh.dimension === tree.dimension &&
+            matchesHarvestLog(tree, selected.position, current),
+        };
+      } else if (exploring && selected.kind === "dig") {
+        checks = {
+          confirmDig: (fresh, current) => {
+            const again = trail.next(fresh, current);
+            return (
+              this.#isBodyDispatchAllowed(generation) &&
+              trail === this.#returnTrail &&
+              fresh.dimension === work.dimension &&
+              again?.kind === "dig" &&
+              sameOperation(again, selected)
+            );
+          },
+        };
+      } else if (work.owner && selected.kind === "move_to")
+        checks = { allowDoorControls: true };
       result = await this.#executeLocalAction(
         op,
         work.phase,
