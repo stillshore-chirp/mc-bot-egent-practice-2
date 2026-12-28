@@ -332,6 +332,11 @@ export function escapeRoute(
       d = Math.hypot(dx, dz);
     return d >= 3 && d <= 9 ? [{ x: dx / d, z: dz / d, y: t.y }] : [];
   });
+  // A short hop can lead straight back into a pocket. Discount only
+  // the recent landing itself, not a longer route through that cell.
+  const last = trail.at(-1);
+  const pocket =
+    last && Math.hypot(last.x - p.x, last.z - p.z) < 3 ? last : undefined;
   const bedLevel = Math.floor(p.y);
   const onBed =
     Math.abs(p.y - bedLevel - 0.5625) < 0.08 &&
@@ -524,13 +529,17 @@ export function escapeRoute(
             Math.abs(t.y - y) < 2 &&
             ux * t.x + uz * t.z > 0.9 * Math.hypot(ux, uz),
         );
+        const backIntoPocket =
+          pocket &&
+          Math.abs(pocket.y - y) < 1.5 &&
+          Math.hypot(x + 0.5 - pocket.x, z + 0.5 - pocket.z) < 0.75;
         const score =
           gap -
           risk -
           0.08 * n.steps -
           (repeats ? 4 : 0) -
           (reversal ? 4 : 0) -
-          (retracing ? 1.5 : 0);
+          (retracing || backIntoPocket ? 1.5 : 0);
         if (
           archer &&
           n.steps < 6 &&

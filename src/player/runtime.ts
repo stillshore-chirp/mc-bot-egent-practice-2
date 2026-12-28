@@ -2272,7 +2272,15 @@ export class CompanionRuntime {
                 ? this.#retreatTrail.filter(
                     (t) => t.dimension === v.dimension && now - t.at < 30000,
                   )
-                : [],
+                : now < this.#blastExitUntil
+                  ? this.#retreatTrail
+                      .slice(-1)
+                      .filter(
+                        (t) =>
+                          t.dimension === v.dimension &&
+                          now - t.at < escapeDuration,
+                      )
+                  : [],
             );
     const blast = blastThreat(mobs);
     const creeper =
