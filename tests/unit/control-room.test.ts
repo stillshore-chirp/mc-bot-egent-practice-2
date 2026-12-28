@@ -12053,6 +12053,23 @@ it("approaches the controlled workshop from below, crosses and leaves without by
       { ...world.context(), position: { x: 0.5, y: 70, z: z + 0.5 } },
       stock,
     );
+  // Workshop food may be the only way to end a shortage.
+  for (const health of [20, 9]) {
+    const hungry = {
+      ...under,
+      context: () => ({
+        ...under.context(),
+        food: 5,
+        health,
+        stock: { oak_button: 1, wooden_sword: 1, wooden_pickaxe: 1 },
+      }),
+    };
+    store.writeRoom(s);
+    expect(
+      new ControlRoom(store, hungry, agent).provision(view, () => false)
+        ?.workshopDoor,
+    ).toMatchObject({ cross: false });
+  }
   expect(repair(-1, {})).toBeUndefined();
   expect(repair(-1)?.op).toMatchObject({
     kind: "move_to",

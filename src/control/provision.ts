@@ -1875,6 +1875,26 @@ export class Provisioner {
         }
       }
     };
+    const miningJob = miningOrder(s, w, c, now);
+    const free = availableStock(s, c, w);
+    if (
+      overworld &&
+      !front &&
+      !breakingOff &&
+      !this.trunk &&
+      !this.timberTrip &&
+      !miningJob &&
+      !indoors &&
+      !v.self.inWater &&
+      !threatened &&
+      !s.smelting &&
+      !s.replant
+    ) {
+      // Restoring access may be required to reach the food itself.
+      const step = workshopButton(s, w, c, free);
+      if (eligible(step))
+        return choose({ ...step, restoreButton: true }, "作業場の出入口を復旧");
+    }
     if (needMeal && !breakingOff && !s.locks.includes("open_window")) {
       stores.refresh(s, w, c, restricted);
       const meal = stores.fetch(c, food, 4);
@@ -2137,23 +2157,6 @@ export class Provisioner {
       (i) => i.slot >= 9 && i.slot < 45,
     );
     const used = carriedSlots.length;
-    const miningJob = miningOrder(s, w, c, now);
-    const free = availableStock(s, c, w);
-    if (
-      overworld &&
-      !front &&
-      !miningJob &&
-      !indoors &&
-      !v.self.inWater &&
-      !threatened &&
-      !s.smelting &&
-      !s.replant &&
-      c.food >= 12
-    ) {
-      const step = workshopButton(s, w, c, free);
-      if (eligible(step))
-        return choose({ ...step, restoreButton: true }, "作業場の出入口を復旧");
-    }
     if (
       s.firing?.dimension === c.dimension &&
       !s.locks.includes("open_window")
