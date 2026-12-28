@@ -1029,7 +1029,13 @@ function protectedForContact(v: View) {
     );
   });
 }
-const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
+const meleeGroup = new Set([
+  "zombie",
+  "husk",
+  "zombie_villager",
+  "spider",
+  "enderman",
+]);
 
 // Travel and excavation cannot maintain an active block. A shield in the
 // off hand is available for a later guard, not passive protection now.
@@ -1116,7 +1122,10 @@ export function travelContact(v: View, owner: string) {
     ? new Set(visibleThreats(v, owner).map((m) => m.id))
     : undefined;
   return (id: number, name: string) =>
-    name === "creeper" || exposed || (watchNew && !known?.has(id));
+    name === "creeper" ||
+    name === "enderman" ||
+    exposed ||
+    (watchNew && !known?.has(id));
 }
 
 function closeMeleeContact(name: string, distance: number, dy: number) {
@@ -1138,7 +1147,8 @@ export function digContact(v: View) {
   const exposed = !v.self.inWater && exposedToMelee(v);
   return (name: string, distance: number, dy: number) =>
     (name === "creeper" && distance <= blastWatchRadius) ||
-    (exposed && closeMeleeContact(name, distance, dy));
+    ((exposed || (name === "enderman" && !v.self.inWater)) &&
+      closeMeleeContact(name, distance, dy));
 }
 
 export function digThreat(v: View, owner: string) {
@@ -1235,7 +1245,11 @@ export function meleeEvidence(result: PlayerOperationResult, owner: string) {
 }
 
 export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
-  return (hit || exposedToMelee(v)) && meleeInReach(v, mobs);
+  return mobs.some(
+    (m) =>
+      (hit || exposedToMelee(v) || m.name === "enderman") &&
+      closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y),
+  );
 }
 
 // One decision per observation. No saved pursuit or test-only actions.
@@ -1319,6 +1333,7 @@ export class FieldDefense {
     const mob = mobs.find(
       (m) =>
         meleeGroup.has(m.name) &&
+        (m.name !== "enderman" || body.recentDamageFrom?.(m.id)) &&
         m.distance <= 2.95 &&
         Math.abs(m.position.y - v.self.position.y) <= 1.5,
     );
@@ -1332,6 +1347,30 @@ export class FieldDefense {
     return { operation, checks: { sameContact }, wait: 150 };
   }
 
+  // Teleportation can erase an entire escape before the move completes.
+  // Use a hit attributed to this individual, never anger at another player.
+  noteAttacker(mobs: readonly Mob[], body: PlayerBody, now: number) {
+    const mob = mobs[0];
+    if (
+      mobs.length !== 1 ||
+      mob?.name !== "enderman" ||
+      !body.trackContact ||
+      !body.recentDamageFrom?.(mob.id)
+    )
+      return;
+    if (
+      this.pursuer?.id === mob.id &&
+      this.pursuer.live() &&
+      this.pursuer.expires > now
+    )
+      return;
+    this.pursuer = {
+      id: mob.id,
+      live: body.trackContact(mob.id),
+      expires: now + 10000,
+    };
+  }
+
   // Bind the entity before moving. Only a confirmed escape arms the response.
   trackRetreat(mobs: readonly Mob[], body: PlayerBody) {
     const mob = mobs[0];
@@ -1339,6 +1378,7 @@ export class FieldDefense {
       !mob ||
       mobs.length !== 1 ||
       !meleeGroup.has(mob.name) ||
+      mob.name === "enderman" ||
       !body.trackContact
     )
       return;
@@ -1356,16 +1396,12 @@ export class FieldDefense {
     const mob = mobs[0],
       contact = this.pursuer;
     if (
-      !contact ||
-      now >= contact.expires ||
       !mob ||
       mobs.length !== 1 ||
-      mob.id !== contact.id ||
       !meleeGroup.has(mob.name) ||
-      !contact.live() ||
-      mob.distance > 2.95 ||
+      mob.distance > 6 ||
       Math.abs(mob.position.y - v.self.position.y) > 1.5 ||
-      (v.self.health ?? 0) < 16 ||
+      (v.self.health ?? 0) < (mob.name === "enderman" ? 11 : 16) ||
       !protectedForContact(v) ||
       v.self.inWater ||
       v.self.onFire ||
@@ -1373,9 +1409,20 @@ export class FieldDefense {
       v.window
     )
       return;
+    const inReach = mob.distance <= 2.95;
+    const confirmed =
+      contact &&
+      now < contact.expires &&
+      mob.id === contact.id &&
+      contact.live();
+    // Draw before the first blow when a fast attacker is closing. A drawn
+    // weapon does not grant permission to swing or to follow a teleport.
+    if ((!confirmed || !inReach) && mob.name !== "enderman") return;
     if (!armedHand(v)) {
+      if (mob.name === "enderman" && now < this.checkedAt) return;
       const weapon = findRetaliationWeaponUpgrade(v);
       if (!weapon) return;
+      if (mob.name === "enderman") this.checkedAt = now + 1000;
       return {
         operation: {
           kind: "equip",
@@ -1385,6 +1432,7 @@ export class FieldDefense {
         wait: 150,
       };
     }
+    if (!confirmed || !inReach) return;
     // A confirmed hit can leave this pursuer within reach. Reobserve
     // during this swing only, instead of starting a new escape on cooldown.
     if (now < this.strikeAfter)
@@ -1504,7 +1552,11 @@ export class FieldDefense {
       mobs.length === 2 &&
       (mobs.some((m) => m.distance <= 7) || this.engaged.length > 0) &&
       mobs.every(
-        (m) => meleeGroup.has(m.name) && m.health !== null && m.distance <= 12,
+        (m) =>
+          m.name !== "enderman" &&
+          meleeGroup.has(m.name) &&
+          m.health !== null &&
+          m.distance <= 12,
       );
     const singleCreeper = mobs.length === 1 && mob?.name === "creeper";
     const engaged = !!mob && this.engaged.some((c) => c.id === mob.id);

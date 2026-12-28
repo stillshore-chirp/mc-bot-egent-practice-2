@@ -758,6 +758,12 @@ export function visibleDigContact(
         entity.position.distanceTo(bot.entity.position),
         entity.position.y - bot.entity.position.y,
       ) &&
+      isHostileEntity(
+        entityName(entity),
+        entity.type,
+        bot.registry,
+        entity.metadata,
+      ) &&
       unoccludedToEntity(bot, entity)
     )
       return true;
@@ -804,7 +810,7 @@ export function travelThreat(
       continue;
     if (
       (!accept || accept(entity.id, name)) &&
-      isHostileEntity(name, entity.type, bot.registry) &&
+      isHostileEntity(name, entity.type, bot.registry, entity.metadata) &&
       unoccludedToEntity(bot, entity)
     )
       return entity.id;
@@ -1721,7 +1727,7 @@ export function observePlayerBody(
   const nearbyHostileCandidates = entityCandidates.filter(({ entity }) => {
     if (entity.type === "player" || entity.username !== undefined) return false;
     const name = entityName(entity);
-    return isHostileEntity(name, entity.type, bot.registry);
+    return isHostileEntity(name, entity.type, bot.registry, entity.metadata);
   });
   const visibleEntities: BodyVisibleEntity[] = [];
   for (const { entity, distance } of entityCandidates.slice(

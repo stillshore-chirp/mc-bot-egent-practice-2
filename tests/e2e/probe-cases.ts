@@ -143,6 +143,7 @@ export const cases = [
   "tree-posts",
   "twin-doors",
   "patrol-visit",
+  "enderman",
   "counter-repeat",
   "chase",
   "pinned-miner",
