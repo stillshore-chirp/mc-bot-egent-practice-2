@@ -6105,6 +6105,59 @@ it.each([
       if (outcome === "failed") {
         expect(history).toHaveLength(13);
         expect(trip.localWork(Date.now(), c.dimension)).toBe(true);
+        // A failed restart stays excluded. A second lit stair can open
+        // during the same pause, outside the old deep visit's search cone.
+        const both = {
+          block: (p: Point) =>
+            Math.abs(p.z) > 5 ? "air" : w.block({ ...p, x: Math.abs(p.x) }),
+        };
+        vi.advanceTimersByTime(19999);
+        expect(fresh({}, both)).toBeUndefined();
+        vi.advanceTimersByTime(1);
+        expect(fresh()).toBeUndefined();
+        expect(fresh({}, both, false)).toBeUndefined();
+        // Failing the first leg does not cancel useful local work.
+        const inspection = trip.inspect(
+          w,
+          c,
+          origin,
+          () => false,
+          history,
+          true,
+          false,
+          () => true,
+          memory,
+        );
+        expect(inspection?.op?.kind).toBe("move_to");
+        if (!inspection) throw Error();
+        trip.recordInspection(inspection.inspection, true, w, memory);
+        expect(fresh()).toBeUndefined();
+        expect(fresh({}, both, true, (p) => p.x === -46)).toBeUndefined();
+        expect(fresh({}, both, true, undefined, false)).toBeUndefined();
+        const alternate = fresh({}, both);
+        expect(alternate?.survey).toEqual({ x: -30, y: 70, z: 0 });
+        if (!alternate?.stairStart) throw Error();
+        expect(history).toHaveLength(13);
+        trip.recordResult(alternate, !missed, history);
+        if (missed) {
+          vi.advanceTimersByTime(21000);
+          expect(fresh({}, both)).toBeUndefined();
+          expect(trip.localWork(Date.now(), c.dimension)).toBe(true);
+          expect(history).toHaveLength(13);
+        } else {
+          expect(trip.localWork(Date.now(), c.dimension)).toBe(false);
+          expect(history).toHaveLength(14);
+          const lower = trip.plan(
+            { ...w, ...both },
+            { ...c, position: alternate.survey },
+            origin,
+            () => false,
+            history,
+            undefined,
+            true,
+          );
+          expect(lower?.survey).toEqual({ x: -60, y: 55, z: 0 });
+        }
         return;
       }
       const lower = trip.plan(

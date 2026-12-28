@@ -171,6 +171,7 @@ export class Prospect {
   private inspections = 0;
   private missedInspection: { at: Point; target: Point } | undefined;
   private reconsiderAt = Infinity;
+  private retryDescent = false;
 
   // A full pause still applies to the spent route. Only commit a new
   // trip after the body actually reaches a distinct, dry approach.
@@ -206,9 +207,11 @@ export class Prospect {
       // On open terrain the bounded flood can run out of cells before
       // reaching the stair. Use a confirmed deep visit to focus the scan,
       // never as a destination or as proof that the route is still open.
-      const hint = recent.findLast(
-        (p) => home.y - p.y >= 8 && distance(home, p) <= 110,
-      );
+      // A failed first leg may point directly toward the old deep
+      // visit. Do not bias the second search toward that same corridor.
+      const hint = this.retryDescent
+        ? undefined
+        : recent.findLast((p) => home.y - p.y >= 8 && distance(home, p) <= 110);
       const within = hint ? distance(c.position, hint) + 16 : Infinity;
       const descent = markedDescent(
         w,
@@ -222,10 +225,11 @@ export class Prospect {
         checks,
         memory,
         service,
+        this.excluded,
       );
       const entry =
         descent ??
-        (renew && memory
+        (renew && !this.retryDescent && memory
           ? rememberedEntry(w, c.position, home, avoid, memory)
           : undefined);
       const waypoint = entry?.end;
@@ -260,7 +264,7 @@ export class Prospect {
         }
       }
     }
-    if (renew) return;
+    if (renew || this.retryDescent) return;
     const known = [...recent, ...inspected, ...this.excluded];
     const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
       n.endsWith("_stairs"),
@@ -443,6 +447,7 @@ export class Prospect {
       this.next = 0;
       this.nextDescent = 0;
       this.excluded = [];
+      this.retryDescent = false;
       this.inspections = 0;
       this.missedInspection = undefined;
       this.homebound = false;
@@ -1415,6 +1420,7 @@ export class Prospect {
     this.inspections = 0;
     this.missedInspection = undefined;
     this.excluded = [];
+    this.retryDescent = false;
     this.next = Date.now() + (empty ? 60000 : 180000);
     this.reconsiderAt = empty ? Infinity : Date.now() + 20000;
     this.home = undefined;
@@ -1444,8 +1450,15 @@ export class Prospect {
       this.reconsiderAt = Infinity;
       if (!arrived) {
         this.excluded.push(a.survey);
+        // Keep the original pause and attempt history. Only another
+        // connected descent can restart it after the normal grace period.
+        if (a.stairStart) {
+          this.retryDescent = true;
+          this.reconsiderAt = Date.now() + 20000;
+        }
         return;
       }
+      this.retryDescent = false;
       this.home = a.restartFrom;
       this.next = 0;
     }
@@ -1789,6 +1802,7 @@ function markedDescent(
   checks?: DecisionChecks,
   memory?: Experience,
   service?: Point,
+  excluded: readonly Point[] = [],
 ) {
   const prev = new Map<Point, Point>();
   const landings: Point[] = [];
@@ -1902,6 +1916,7 @@ function markedDescent(
     if (
       !end ||
       (!via && end === target && deferred(memory, "stairs", end)) ||
+      excluded.some((q) => distance(q, end) < 10) ||
       distance(from, end) <= 4 ||
       recent.slice(-3).some((q) => distance(q, end) < 4)
     ) {

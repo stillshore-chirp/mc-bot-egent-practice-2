@@ -4824,6 +4824,7 @@ async function restedDescent(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  alternate = false,
 ) {
   const w = client.survey;
   const home = { x: -42, y: 99, z: -18 };
@@ -4941,9 +4942,86 @@ async function restedDescent(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     memory.inspections = [{ ...site, ground: "stone", at: Date.now() }];
     checkpoint("rested-inspected");
-    const through = fresh(memory);
+    let through = fresh(memory);
     if (!through?.stairStart || key(through.survey) !== key(first.survey))
       throw new SmokeError("MOVE_NOT_CONFIRMED");
+    if (alternate) {
+      // A second, deeper stair opens to the north. Congestion closes its
+      // first destination after selection. Return under our own power.
+      await r.command("fill -24 99 -19 -21 102 -17 bedrock");
+      for (let d = 1; d <= 18; d++) {
+        const z = -20 - d,
+          y = 99 - d;
+        await r.command(`fill -42 ${y - 1} ${z} -42 99 ${z} air`);
+        await r.command(`setblock -42 ${y - 1} ${z} stone`);
+        if (d % 6 === 0) await r.command(`setblock -42 ${y} ${z} torch`);
+      }
+      await delay(700);
+      checkpoint("other-stair-open");
+      const north = fresh(memory);
+      checkpoint(
+        "other-stair-choice-" +
+          [
+            north?.survey.x,
+            north?.survey.y,
+            north?.survey.z,
+            Number(north?.stairStart ?? false),
+            Number(w.block({ x: -42, y: 81, z: -38 }) === "torch"),
+            Number(
+              surfaceRoutes(
+                w,
+                w.context().position,
+                () => false,
+              )({ x: -42, y: 81, z: -38 }),
+            ),
+          ].join("-"),
+      );
+      if (
+        !north?.stairStart ||
+        north.op?.kind !== "move_to" ||
+        north.survey.z > -34
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      // The test platform is suspended over the flat world. Prevent the
+      // navigator from digging underneath the obstruction into the void.
+      await r.command("fill -47 97 -24 -31 103 -12 bedrock outline");
+      await r.command("fill -44 80 -40 -40 101 -22 bedrock");
+      await delay(400);
+      checkpoint("other-stair-blocked");
+      const failed = await body.execute(north.op);
+      const after = w.context().position;
+      checkpoint(
+        "other-stair-outcome-" +
+          [
+            failed.status,
+            Math.floor(after.x),
+            Math.floor(after.y),
+            Math.floor(after.z),
+          ].join("-"),
+      );
+      if (failed.status !== "failed")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      trip.recordResult(north, false, recent);
+      const until = Date.now() + 20100;
+      if (fresh(memory) || recent.some((p) => key(p) === key(north.survey)))
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("other-stair-return");
+      if ((await body.execute(back.op)).status !== "successful")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await delay(Math.max(400, until - Date.now()));
+      if (fresh(memory) || !trip.localWork(Date.now(), w.context().dimension))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("other-stair-no-exit");
+      await r.command("fill -31 98 -19 -31 98 -17 stone");
+      await r.command("fill -31 99 -19 -31 102 -17 air");
+      await r.command("fill -24 99 -19 -21 102 -17 air");
+      await delay(500);
+      const east = fresh(memory);
+      if (!east?.stairStart || key(east.survey) !== key(first.survey))
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      through = east;
+      checkpoint("other-stair-resume");
+    }
     checkpoint("rested-approach");
     await walk(through);
     const next = () =>
@@ -11555,6 +11633,10 @@ export async function verifyOrdeal(
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
+      "second-descent": async () => {
+        await restedDescent(client, body, r, bot, true);
+        return true;
+      },
       gallery: () => galleryTrial(client, body, r, bot),
       "outcrop-turn": () => outcropTurnTrial(client, body, r, bot),
       "tread-turn": () => treadTurnTrial(client, body, r, bot),
