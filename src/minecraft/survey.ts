@@ -739,10 +739,6 @@ export class Survey {
       maxDistance: 48,
       spherical: true,
       count: 16,
-      elevation: {
-        min: Math.floor(b.entity.position.y) - 12,
-        max: Math.floor(b.entity.position.y) + 12,
-      },
     }).map(point);
   }
   seedGrass() {

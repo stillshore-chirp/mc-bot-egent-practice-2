@@ -14608,12 +14608,22 @@ async function firstFieldTrial(
       "fill -10 208 -9 1 208 9 short_grass",
       "setblock 0 208 0 air",
       "setblock 7 207 0 water",
-      "tp " + bot + " 0.5 208 0.5 -90 0",
+      "setblock -4 225 0 stone",
+      "tp " + bot + " -3.5 226 0.5 -90 0",
       "clear " + bot,
       "give " + bot + " stone_hoe",
     ])
       await r.command(cmd);
     await delay(1000);
+    // Check the survey from the high ground before starting the farming trial.
+    if (
+      w.context().position.y !== 226 ||
+      !w.fieldWater().some((p) => key(p) === "7,207,0")
+    )
+      return false;
+    checkpoint("sow-bank-below");
+    await r.command("tp " + bot + " 0.5 208 0.5 -90 0");
+    await delay(500);
     store.writeRoom(
       roomSchema.parse({ landmarks: { home: { x: -4, y: 208, z: 0 } } }),
     );

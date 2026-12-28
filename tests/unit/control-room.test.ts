@@ -4356,6 +4356,8 @@ it("starts a riverside field without a farming order or a remembered crop", () =
   if (!first) throw Error("Missing first plot");
   const cut = { kind: "dig", position: grass };
   expect(next()?.op).toEqual(cut);
+  s.landmarks = { home: { ...origin, x: -6, y: 87 } };
+  expect(next()?.op).toEqual(cut);
   expect(store.readRoom()).not.toHaveProperty("garden");
   expect(next(true)?.op).not.toEqual(cut);
   s.locks = ["place"];
