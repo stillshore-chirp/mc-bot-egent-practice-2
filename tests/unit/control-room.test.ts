@@ -12872,6 +12872,74 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   expect(repair(-1)).toBeUndefined();
 });
 
+it("funds the first shears before seeing sheep and limits the furnace exception to the deficit", () => {
+  const { world, blocks, store, state, agent } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const home = { x: -2, y: 70, z: 1 },
+    furnace = { x: 0, y: 70, z: -2 },
+    s = state();
+  s.landmarks = { home };
+  const stock: Record<string, number> = {
+    netherite_pickaxe: 1,
+    netherite_sword: 1,
+    coal: 1,
+    raw_iron: 5,
+  };
+  const w = {
+    ...world,
+    beds: () => [],
+    ironSites: () => [furnace],
+    herd: () => ({ animals: [], danger: false }),
+    recipe: survey.recipe.bind(survey),
+    context: () => ({
+      ...world.context(),
+      stock,
+      position: { x: 0.5, y: 70, z: 0.5 },
+    }),
+  };
+  blocks.set(key(home), "chest");
+  blocks.set(key(furnace), "furnace");
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(next()).toMatchObject({
+    bedding: true,
+    furnace,
+    input: { ore: "raw_iron", count: 2, fuel: "coal", units: 1 },
+  });
+  stock.iron_ingot = 1;
+  expect(next()).toMatchObject({ bedding: true, input: { count: 1 } });
+  for (const lock of [
+    "use",
+    "equip",
+    "place",
+    "open_window",
+    "craft",
+  ] as const) {
+    s.locks = [lock];
+    expect(next()?.bedding).not.toBe(true);
+  }
+  s.locks = [];
+  stock.iron_ingot = 2;
+  expect(next()).toMatchObject({
+    bedding: true,
+    op: { kind: "craft", item: "shears", count: 1 },
+  });
+  stock.shears = 1;
+  expect(next()?.bedding).not.toBe(true);
+  delete stock.shears;
+  stock.white_wool = 3;
+  expect(next()?.op).not.toMatchObject({ kind: "craft", item: "shears" });
+  delete stock.white_wool;
+  blocks.set(key(target), "white_bed");
+  s.landmarks.bed = target;
+  expect(next()?.bedding).not.toBe(true);
+});
+
 it("furnishes a bare iron floor for a first bed and keeps the door clear", () => {
   const { world, blocks, store, state, agent } = setup();
   const survey = new Survey(
