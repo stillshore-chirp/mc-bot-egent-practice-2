@@ -353,9 +353,10 @@ export function escapeRoute(
   // A pursuer can cover about four blocks during a seven-step leg.
   // Budget that distance before turning home across a blast threat or
   // multiple advancing melee contacts. Keep the ordinary exits available.
+  const blastPursuit = !!home && contacts.some((m) => m.name === "creeper");
   const allowForAdvance =
     !!home &&
-    (contacts.some((m) => m.name === "creeper") ||
+    (blastPursuit ||
       (!shooters.length &&
         view.perception.nearbyHostiles?.source ===
           "client_received_unoccluded_nearby_hostiles" &&
@@ -411,8 +412,13 @@ export function escapeRoute(
   const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
   // A wounded runner must not lead a melee pursuit through the shelter.
   // Keep room to turn until contact breaks, then ordinary work takes over.
+  // A runner can have ample clearance behind them and still draw a
+  // creeper into a dead end at home. Prefer a wide arc outside the entrance.
   const buffer =
-    spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16 ? 16 : 0;
+    blastPursuit ||
+    (spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16)
+      ? 16
+      : 0;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
   let flank: PlayerOperation | undefined;
@@ -582,7 +588,7 @@ export function escapeRoute(
           !reversal &&
           // An arc around a pursuer can briefly increase the distance
           // home. A retreat that always widens both gaps cannot turn back.
-          distance > Math.max(6, buffer - 3) &&
+          distance > (blastPursuit ? 6 : Math.max(6, buffer - 3)) &&
           gap >= Math.max(9, start - 1) &&
           closest >= minimumGap &&
           risk <= 0.6
@@ -597,7 +603,7 @@ export function escapeRoute(
           // Break sideways before spending another full sprint away.
           if (
             (buffer || (allowForAdvance && distance > 13)) &&
-            distance >= buffer + 6 &&
+            (blastPursuit || distance >= buffer + 6) &&
             gain >= -2 &&
             gap >= 10 &&
             Math.hypot(ux, uz) >= 5 &&
@@ -608,6 +614,7 @@ export function escapeRoute(
           }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
           if (
+            (!blastPursuit || distance > buffer || gain >= 0) &&
             (!allowForAdvance || gap >= 13) &&
             (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
             (gain >= 2.5 || gap > start + 0.4) &&

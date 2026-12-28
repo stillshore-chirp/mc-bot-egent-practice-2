@@ -257,6 +257,30 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
   it.each([-1, 1])(
+    "keeps a blast pursuit outside the shelter while a side exit is open (%i)",
+    (side) => {
+      const home = { x: 0.5, z: 0.5 - side * 12 };
+      const exit = (name: string, corridor = false) => {
+        const mob = enemy(name, 10, {
+          position: { ...enemy(name, 10).position, z: 0.5 + side * 10 },
+        });
+        const op = escapeRoute(
+          view([mob]),
+          floor,
+          [mob.position],
+          (p) => !corridor || p.x === 0,
+          [],
+          home,
+        );
+        if (op?.kind !== "move_to") throw Error("No exit");
+        return Math.hypot(op.position.x - home.x, op.position.z - home.z);
+      };
+      expect(exit("creeper")).toBeGreaterThanOrEqual(12);
+      expect(exit("creeper", true)).toBeLessThan(12);
+      expect(exit("zombie")).toBeLessThan(12);
+    },
+  );
+  it.each([-1, 1])(
     "keeps a wounded runner out of the spawn enclosure during pursuit (%i)",
     (side) => {
       const v = view([], 7);
