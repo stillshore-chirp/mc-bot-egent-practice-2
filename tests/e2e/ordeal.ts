@@ -6472,6 +6472,7 @@ async function stockFloorTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  bob = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const local = { x: 10, y: 207, z: -15 };
@@ -6515,7 +6516,23 @@ async function stockFloorTrial(
     let failures = 0;
     const dispatch: Execute = async (op) => {
       const result = await body.execute(op);
-      if (op.kind === "move_to" && result.status === "failed") failures++;
+      if (op.kind === "move_to" && result.status === "failed") {
+        failures++;
+        if (bob) {
+          // Keep the real failed ascent. Recreate the transient vertical
+          // displacement at completion, then let gravity settle the player.
+          await r.command("tp " + bot + " 10.5 208.35 -12.5 180 0");
+          for (
+            let i = 0;
+            i < 30 && client.survey.context().position.y < 208;
+            i++
+          )
+            await delay(10);
+          if (client.survey.context().position.y < 208)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          checkpoint("floor-raised");
+        }
+      }
       checkpoint("floor-" + op.kind + "-" + result.status);
       return result.status === "successful" ? body.observe() : null;
     };
@@ -6527,6 +6544,12 @@ async function stockFloorTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     room.noteInspection(local, opened);
     await dispatch({ kind: "window_close" }, "");
+    if (bob) {
+      await r.command("fill 9 207 -15 11 207 -12 water replace air");
+      await delay(550);
+      if (!(await body.observe()).self.inWater)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     const start = await readServerPosition(r, bot);
     for (let i = 0; i < 2; i++) {
       const step = room.provision(
@@ -6551,13 +6574,14 @@ async function stockFloorTrial(
       await room.supply(step, dispatch, () => true);
       await delay(750);
       const p = await readServerPosition(r, bot);
-      if (
-        Math.hypot(start.x - p.x, start.y - p.y, start.z - p.z) > 0.5 ||
-        failures !== 1 ||
-        (await count()) !== i
-      )
+      const held = await count();
+      const drift = Math.hypot(start.x - p.x, start.y - p.y, start.z - p.z);
+      if (bob)
+        checkpoint(`floor-held-${held}-drift-${Math.round(drift * 100)}`);
+      if (drift > 0.5 || failures !== 1 || held !== i)
         throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
+    if (bob) await r.command("fill 9 207 -15 11 207 -12 air replace water");
     const rock = { x: 11, y: 207, z: -13 };
     if (
       !(await dispatch(
@@ -6573,6 +6597,7 @@ async function stockFloorTrial(
     if ((await readScore(r, "#cut", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("floor-pick-and-cut");
+    if (bob) return;
     // No empty slot: bread must be skipped, but the torch stack can grow.
     const table = { ...local, x: 9, z: -13 };
     const state = roomSchema.parse({
@@ -11214,6 +11239,7 @@ export async function verifyOrdeal(
       "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
       "lit-approach": () => litApproachTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
+      "stock-bob": () => stockFloorTrial(client, body, r, bot, true),
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),

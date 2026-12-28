@@ -188,7 +188,12 @@ export class Stores {
   private checked = new Set<string>();
   private blocked = new Map<string, number>();
   // A stalled ascent says nothing about the contents or usability of a box.
-  private missedChecks: { from: Point; target: Point; until: number }[] = [];
+  private missedChecks: {
+    from: Point;
+    target: Point;
+    until: number;
+    pending: boolean;
+  }[] = [];
   private accessible: Stockroom[] = [];
   private home: Point | undefined;
   private setup = "";
@@ -276,9 +281,17 @@ export class Stores {
         this.checked.delete(key(position));
       }
     }
-    this.missedChecks = this.missedChecks.filter(
-      (miss) => miss.until > now && distance(miss.from, c.position) < 1,
-    );
+    // A failed move can finish mid-jump. Compare at the next decision:
+    // progress defers only the failed box, a stall defers nearby blind checks.
+    this.missedChecks = this.missedChecks.filter((miss) => {
+      if (miss.until <= now) return false;
+      if (distance(miss.from, c.position) >= 1) {
+        if (miss.pending) this.blocked.set(key(miss.target), miss.until);
+        return false;
+      }
+      miss.pending = false;
+      return true;
+    });
     const included = new Set<string>();
     const usable = (p: Point) =>
       !(s.relay?.dimension === c.dimension && key(s.relay.chest) === key(p)) &&
@@ -816,12 +829,8 @@ export class Stores {
     if (!current()) return false;
     if (!after) {
       const until = Date.now() + 60000;
-      if (
-        from &&
-        this.remoteCheck(from, p) &&
-        distance(from, w.context().position) < 1
-      ) {
-        this.missedChecks.push({ from, target: p, until });
+      if (from && this.remoteCheck(from, p)) {
+        this.missedChecks.push({ from, target: p, until, pending: true });
       } else {
         this.blocked.set(k, until);
       }

@@ -406,6 +406,8 @@ it("clears spare stacks at a mine while keeping one bow and arrows, tools and or
 
 it.each([
   "stationary",
+  "bob",
+  "land",
   "timeout",
   "progress",
   "other floor",
@@ -431,12 +433,15 @@ it.each([
       w,
       trip,
       async () => {
+        if (mode === "bob" || mode === "land")
+          c.position = { ...start, y: start.y + 1.2, z: start.z + 0.5 };
         if (mode === "progress") c.position = { ...start, y: 22 };
         if (mode === "cancelled") active = false;
         return null;
       },
       () => active,
     );
+    if (mode === "bob") c.position = { ...start, z: start.z + 0.1 };
     const extra = {
       ...other,
       ...(mode === "near"
@@ -469,7 +474,7 @@ it.each([
       vi.advanceTimersByTime(30000);
       stores.refresh(s, w, c);
       expect(stores.inspect(c)?.storage.position).toEqual(box);
-    } else if (mode === "stationary") {
+    } else if (mode === "stationary" || mode === "bob") {
       expect(stores.inspect(c)).toBeUndefined();
       c.position = { ...start, x: start.x + 3 };
       stores.refresh(s, w, c);
