@@ -9642,9 +9642,25 @@ it("breaks off contested recovery across sword, supplies and blind iron search",
   }
   expect(plan("iron_sword", 16)?.op?.kind).not.toBe("collect_item");
   expect(plan(null, 7)?.phase ?? "").not.toContain("失った原石");
+  // After escape the enemy is gone but the trip is still too long.
+  for (const name of ["iron_sword", "raw_iron", "bread"])
+    expect(plan(name, null, 0.3)?.op?.kind).not.toBe("collect_item");
+  expect(plan("iron_sword", null, 12)?.op?.kind).toBe("collect_item");
+  const hurt = {
+    ...view,
+    self: { ...view.self, position: origin, health: 0.3 },
+    perception: { ...view.perception, nearbyHostiles: { entities: [] } },
+  } as unknown as PlayerBodyObservation;
+  const choice = new ControlRoom(store, world, agent);
+  expect(choice.contestedPickup(hurt, site)).toBe(true);
+  expect(choice.contestedPickup(hurt, { ...origin, x: 3 })).toBe(false);
+  expect(choice.contestedPickup(hurt, { ...origin, x: -20 })).toBe(false);
   expect(plan(null, null, 2)?.phase ?? "").not.toContain("失った原石");
   expect(plan(null, null)?.phase).toContain("失った原石");
+  expect(plan("iron_sword", null, 6)?.op?.kind).toBe("collect_item");
   plan(null, 7, 20, true);
+  expect(plan("iron_sword", null, 6)?.op?.kind).not.toBe("collect_item");
+  expect(plan("iron_sword", null, 12)?.op?.kind).toBe("collect_item");
   expect(plan(null, null)?.phase ?? "").not.toContain("失った原石");
   expect(plan("iron_sword", null)?.op).toEqual({
     kind: "collect_item",

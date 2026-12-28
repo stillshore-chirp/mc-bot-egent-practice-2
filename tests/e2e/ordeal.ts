@@ -13786,6 +13786,98 @@ async function kilnTrial(
   }
 }
 
+async function woundedPickupTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const home = { x: 0, y: 208, z: -16 };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -6 207 -21 24 207 -11 grass_block",
+      "tp " + bot + " 0.5 208 -15.5 -90 0",
+      "clear " + bot,
+      'summon item 17.5 208 -15.5 {Item:{id:"minecraft:iron_sword",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      'summon item 3.5 208 -15.5 {Item:{id:"minecraft:bread",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      "effect give " + bot + " minecraft:hunger 2 205 true",
+    ])
+      await r.command(cmd);
+    await delay(2300);
+    await r.command("damage " + bot + " 16 minecraft:generic");
+    await delay(600);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        losses: [
+          {
+            dimension,
+            site: { ...home, x: 10 },
+            at: Date.now() - 30000,
+            failed: false,
+            carried: ["iron_sword", "bread"],
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const view = await body.observe();
+    const drops = view.perception.nearbyDroppedItems?.entities ?? [];
+    const sword = drops.find((d) => d.droppedItem?.name === "iron_sword");
+    const bread = drops.find((d) => d.droppedItem?.name === "bread");
+    if (
+      !sword ||
+      !bread ||
+      view.self.health !== 4 ||
+      !room.contestedPickup(view, sword.position) ||
+      room.contestedPickup(view, bread.position)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const step = room.provision(view, () => false);
+    if (step?.op?.kind !== "collect_item" || step.op.entityId !== bread.id)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await executeRepairStep(room, body, dimension, step, "near-meal");
+    const count = (name: string) =>
+      readInventoryCount(r, bot, name, "#wounded", "fixture");
+    if ((await count("bread")) !== 1 || (await count("iron_sword")) !== 0)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // The choice of both pickups is autonomous. Simulate the meal between them.
+    if (
+      (await body.execute({ kind: "consume", item: "bread" })).status !==
+      "successful"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 60 && client.survey.context().health < 6; i++)
+      await delay(100);
+    const next = room.provision(await body.observe(), () => false);
+    checkpoint(
+      "pickup-fed-" +
+        String(Math.floor(client.survey.context().health)) +
+        "-" +
+        (next?.op?.kind ?? "none"),
+    );
+    if (
+      client.survey.context().health < 6 ||
+      next?.op?.kind !== "collect_item" ||
+      next.op.entityId !== sword.id
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await executeRepairStep(room, body, dimension, next, "distant-sword");
+    if (
+      (await count("iron_sword")) !== 1 ||
+      (await count("bread")) !== 0 ||
+      (await readServerPosition(r, bot)).x < 15
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("pickup-resumed");
+  } finally {
+    store.close();
+  }
+}
+
 // Keep the same distant log and position throughout the departure
 // decisions before injury, while hungry and after a meal.
 async function hungryTimberTrial(
@@ -14267,6 +14359,7 @@ export async function verifyOrdeal(
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-retreat": () => contestedRepairTrial(client, body, r, bot),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
+      "recover-pickup": () => woundedPickupTrial(client, body, r, bot),
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),
       "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
       "lit-approach": () => litApproachTrial(client, body, r, bot),

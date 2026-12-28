@@ -77,6 +77,7 @@ export const cases = [
   "recover-choice",
   "recover-crop",
   "recover-work",
+  "recover-pickup",
   "recover-timber",
   "recover-second",
   "packed",

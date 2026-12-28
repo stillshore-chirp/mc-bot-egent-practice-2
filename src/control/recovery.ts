@@ -1,3 +1,4 @@
+import { recoveryHealth } from "../minecraft/food.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import type { DecisionChecks } from "./decision.js";
 import { cell, galleryFloor } from "./gallery.js";
@@ -146,6 +147,7 @@ export function contestedLoss(
   v: View,
   p: Point,
   here: Point = v.self.position,
+  health = v.self.health,
 ) {
   if (!nearLoss(s, p, v.dimension)) return false;
   if (threatened(v, p)) return true;
@@ -155,11 +157,19 @@ export function contestedLoss(
       loss.dimension === v.dimension &&
       now - loss.at < 300000 &&
       distance(p, loss.site) <= 16 &&
-      // A tracked drop below a fought-over ledge does not establish a
-      // walkable descent. Reconsider it once within a non-damaging drop.
-      // A failed descent applies to the pile, even when another planner
-      // wants a different item. Allow recovery once on the lower level.
-      ((loss.failed && distance(p, loss.site) <= 8 && here.y - p.y > 1.5) ||
+      // Leaving melee range does not restore health. Keep nearby drops
+      // available, but defer a new trip to the pile until recovery.
+      ((health != null &&
+        // Two hearts can be lost to a single hit. For a known fight
+        // at this pile, use the ordinary recovery threshold instead.
+        (health <= 4 || (loss.contested === true && health < recoveryHealth)) &&
+        distance(here, p) > 8 &&
+        distance(p, loss.site) <= 8) ||
+        // A tracked drop below a fought-over ledge does not establish a
+        // walkable descent. Reconsider it once within a non-damaging drop.
+        // A failed descent applies to the pile, even when another planner
+        // wants a different item. Allow recovery once on the lower level.
+        (loss.failed && distance(p, loss.site) <= 8 && here.y - p.y > 1.5) ||
         (loss.contested === true && Math.floor(here.y) - Math.floor(p.y) > 3) ||
         ((pursuit.get(loss) ?? 0) > now &&
           distance(here, p) > 2 &&
@@ -192,10 +202,10 @@ export function recoveryView(
       checks.add("回収", "死亡地点の水没品を見送り");
       return false;
     }
-    if (contestedLoss(s, v, d.position, c.position)) {
+    if (contestedLoss(s, v, d.position, c.position, c.health)) {
       checks.add(
         "回収",
-        "死亡地点の敵・追跡・接近失敗・高低差を考慮して拾得を見送り",
+        "死亡地点の敵・追跡・接近失敗・高低差・負傷時の距離を考慮して拾得を見送り",
       );
       return false;
     }
@@ -381,7 +391,7 @@ export function recovery(
     loss.failed ||
     loss.contested ||
     c.health <= 10 ||
-    contestedLoss(s, v, loss.site) ||
+    contestedLoss(s, v, loss.site, c.position, c.health) ||
     s.losses.some(
       (other) =>
         other !== loss &&
