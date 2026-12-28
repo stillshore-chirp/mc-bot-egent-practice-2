@@ -15,6 +15,7 @@ import {
   travelContact,
   clearForTravel,
   sprintHome,
+  finishBlastTurn,
   closingMelee,
   circlingPack,
   meleeInReach,
@@ -357,6 +358,7 @@ export class CompanionRuntime {
   #respawnAt = 0;
   #escapeUntil = 0;
   #blastExitUntil = 0;
+  #finishBlastTurn = false;
   #recentMelee: (() => boolean) | undefined;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #pursuit:
@@ -2049,8 +2051,25 @@ export class CompanionRuntime {
     // never a direction: steer away from our own previous footing.
     const recentMelee = this.#recentMelee;
     this.#recentMelee = undefined;
-    const bend =
+    const arc =
       !near &&
+      !lava &&
+      !hurt &&
+      !s.inWater &&
+      !v.window &&
+      now < this.#blastExitUntil &&
+      this.#finishBlastTurn &&
+      (v.dimension === "overworld" || v.dimension === "minecraft:overworld")
+        ? finishBlastTurn(
+            v,
+            this.#room?.landmarks?.home,
+            this.#retreatTrail.at(-1),
+          )
+        : undefined;
+    this.#finishBlastTurn = false;
+    const bend =
+      arc ??
+      (!near &&
       !lava &&
       !s.inWater &&
       !v.window &&
@@ -2064,7 +2083,7 @@ export class CompanionRuntime {
               (i) => i.count > 0 && this.#isRoutineFood(i.name),
             ))))
         ? this.#lastRetreat
-        : undefined;
+        : undefined);
     const crisis =
       intercepted ||
       (!!this.#room &&
@@ -2117,7 +2136,7 @@ export class CompanionRuntime {
     // The first turn must clear the spawn enclosure. Once outside, do
     // not spend the entire spawn grace period running away from home.
     const home =
-      (intercepted || chase) &&
+      (intercepted || chase || arc) &&
       ["overworld", "minecraft:overworld"].includes(v.dimension)
         ? this.#room?.landmarks?.home
         : undefined;
@@ -2487,7 +2506,10 @@ export class CompanionRuntime {
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
-          if (creeper) this.#blastExitUntil = this.#escapeUntil;
+          if (creeper) {
+            this.#blastExitUntil = this.#escapeUntil;
+            this.#finishBlastTurn = true;
+          }
           // A witnessed pursuit can outlast line of sight at a closed door.
           // Keep no target coordinates and never renew it from a hidden mob.
           if (nearby) {
@@ -5889,6 +5911,7 @@ export class CompanionRuntime {
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#blastExitUntil = 0;
+      this.#finishBlastTurn = false;
       this.#lastRetreat = undefined;
       this.#retreatTrail = [];
       this.#lastWound = 0;

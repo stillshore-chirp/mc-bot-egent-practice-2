@@ -958,6 +958,28 @@ export function clearForTravel(v: View, mobs: readonly Mob[]) {
   );
 }
 
+// Once a blast threat leaves sight, avoid folding straight back across
+// the last escape leg. Steer by our own footprint, not a hidden entity.
+export function finishBlastTurn(
+  v: View,
+  home: { x: number; z: number } | undefined,
+  from: { x: number; y: number; z: number; dimension: string } | undefined,
+) {
+  if (!home || from?.dimension !== v.dimension || (v.self.food ?? 0) <= 6)
+    return;
+  const p = v.self.position;
+  const dx = from.x - p.x,
+    dz = from.z - p.z;
+  const distance = Math.hypot(home.x - p.x, home.z - p.z);
+  if (
+    distance > 8 &&
+    distance <= 25 &&
+    Math.hypot(dx, dz) >= 4 &&
+    dx * (home.x - p.x) + dz * (home.z - p.z) > 0
+  )
+    return from;
+}
+
 // Do not drop to walking just as the pursuer falls out of view. Only
 // carry sprint into a short return leg, never a new expedition.
 export function sprintHome(

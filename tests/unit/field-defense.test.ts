@@ -17,6 +17,7 @@ import {
   travelContact,
   clearForTravel,
   sprintHome,
+  finishBlastTurn,
   blastCover,
   blastThreat,
   bankExit,
@@ -625,6 +626,22 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("clears a turn after losing sight without circling or continuing away from home", () => {
+    const v = view([]);
+    const from = { x: 0.5, y: 70, z: -6.5, dimension: v.dimension };
+    const home = { x: -13, z: -15 };
+    expect(finishBlastTurn(v, home, from)).toBe(from);
+    expect(finishBlastTurn(v, { ...home, z: 15 }, from)).toBeUndefined();
+    expect(finishBlastTurn(v, { x: 2, z: -2 }, from)).toBeUndefined();
+    expect(finishBlastTurn(v, { x: 2, z: -32 }, from)).toBeUndefined();
+    expect(
+      finishBlastTurn(v, home, { ...from, dimension: "the_nether" }),
+    ).toBeUndefined();
+    const exit = escapeRoute(v, floor, [from], () => true, [], home);
+    if (exit?.kind !== "move_to") throw Error("No exit");
+    expect(exit.position.x).toBeLessThan(-4);
+    expect(exit.position.z).toBeGreaterThanOrEqual(0.5);
+  });
   it("carries a sprint into a short return but not a new trip", () => {
     const home = { x: -13, y: 70, z: -15 };
     const v = view([]);
