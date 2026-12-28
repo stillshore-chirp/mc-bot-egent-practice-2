@@ -1374,6 +1374,23 @@ export class CompanionRuntime {
       );
   }
 
+  // A retreat can change the drop ID or clear the food search. Do not
+  // walk straight back into the injury site for another bite while weak.
+  #injuredFoodPickup(v: PlayerBodyObservation, entity: BodyVisibleEntity) {
+    const p = entity.position;
+    return (
+      (v.self.health ?? 20) < 12 &&
+      !!entity.droppedItem &&
+      this.#isRoutineFood(entity.droppedItem.name) &&
+      this.#unsafePickups.some(
+        (z) =>
+          z.dimension === v.dimension &&
+          z.until > Date.now() &&
+          Math.hypot(p.x - z.x, p.y - z.y, p.z - z.z) < 5,
+      )
+    );
+  }
+
   #riskyPickup(entity: BodyVisibleEntity, dimension: string) {
     if (
       this.#respawnAt &&
@@ -3090,6 +3107,7 @@ export class CompanionRuntime {
             (entity) =>
               entity.droppedItem !== undefined &&
               entity.droppedItem.name !== "rotten_flesh" &&
+              !this.#injuredFoodPickup(observation, entity) &&
               canReceive(observation.self.inventory, entity.droppedItem.name) &&
               Number.isFinite(entity.distance) &&
               entity.distance <= automaticPickupRange &&
@@ -3974,6 +3992,7 @@ export class CompanionRuntime {
         observation.perception.maxDistance;
       const eligibleFoodDrop = (entity: BodyVisibleEntity): boolean =>
         !this.#room?.contestedPickup(observation, entity.position) &&
+        !this.#injuredFoodPickup(observation, entity) &&
         entity.droppedItem !== undefined &&
         entity.droppedItem.count > 0 &&
         canReceive(observation.self.inventory, entity.droppedItem.name) &&

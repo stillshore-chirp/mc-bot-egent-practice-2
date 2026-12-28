@@ -1787,6 +1787,11 @@ export class Provisioner {
         (d) =>
           d.droppedItem &&
           items.includes(d.droppedItem.name) &&
+          !(
+            weakened &&
+            food.includes(d.droppedItem.name) &&
+            unsafe(d.position)
+          ) &&
           !this.failures.has(
             JSON.stringify({ kind: "collect_item", entityId: d.id }),
           ) &&
@@ -1911,7 +1916,8 @@ export class Provisioner {
       for (const bush of w.ripeBerries?.() ?? []) {
         if (
           restricted(bush) ||
-          (needMeal && (breakingOff || threatened || risk(bush)))
+          (needMeal && (breakingOff || threatened)) ||
+          (weakened && risk(bush))
         )
           continue;
         const use = {

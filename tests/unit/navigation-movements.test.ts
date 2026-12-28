@@ -316,6 +316,40 @@ describe("companion pathfinder movements", () => {
     expect(risky?.cost).toBeGreaterThan(clean?.cost ?? Infinity);
     expect(Number.isFinite(risky?.cost)).toBe(true);
   });
+  it.each([
+    [1, 0],
+    [0, 1],
+  ])(
+    "prices a diagonal brushing a bush at %i,%i without blocking it",
+    (x, z) => {
+      const bot = {
+        registry,
+        game: { minY: -64 },
+        blockAt: (p: Vec3) => {
+          const b = blockFactory.fromProperties(
+            p.y === 63
+              ? "stone"
+              : p.x === x && p.y === 64 && p.z === z
+                ? "sweet_berry_bush"
+                : "air",
+            {},
+            0,
+          );
+          b.position = p;
+          return b;
+        },
+      } as unknown as Bot;
+      const moves = new NavigationMovements(bot);
+      const origin = new Vec3(0, 64, 0);
+      const options = moves.getNeighbors(
+        Object.assign(origin, makePathNode(origin)),
+      );
+      const corner = options.find((m) => m.x === 1 && m.z === 1)?.cost;
+      const clear = options.find((m) => m.x === -1 && m.z === -1)?.cost;
+      expect(Number.isFinite(corner)).toBe(true);
+      expect(corner).toBeGreaterThan(clear ?? Infinity);
+    },
+  );
   it.each([new Vec3(1, 66, 0), new Vec3(0, 66, 1)])(
     "prefers the straight step when a diagonal rise clips the side ceiling at %j",
     (ceiling) => {

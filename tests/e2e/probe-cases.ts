@@ -73,6 +73,7 @@ export const cases = [
   "recover-wild",
   "recover-reserve",
   "recover-choice",
+  "recover-second",
   "packed",
   "salvage",
   "burial",
