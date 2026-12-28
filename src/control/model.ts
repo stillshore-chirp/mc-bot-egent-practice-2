@@ -252,6 +252,23 @@ export const roomSchema = z.strictObject({
     })
     .optional(),
   launchedBoats: z.array(z.uuid()).max(8).optional(),
+  woodcut: z
+    .strictObject({
+      dimension: z.string(),
+      root: position,
+      repeated: z.boolean(),
+      until: z.number(),
+    })
+    .optional(),
+  forest: z
+    .strictObject({
+      dimension: z.string(),
+      work: position,
+      chest: position,
+      furnace: position,
+      crafting_table: position,
+    })
+    .optional(),
   relay: z
     .strictObject({
       dimension: z.string(),

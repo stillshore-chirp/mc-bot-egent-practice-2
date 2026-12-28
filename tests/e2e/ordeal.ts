@@ -39,7 +39,7 @@ import {
 import { storageStage } from "./storage-diagnostic.js";
 import type { RepairWork } from "../../src/control/repair.js";
 import { DecisionChecks } from "../../src/control/decision.js";
-import { step as missionStep } from "../../src/control/planning.js";
+import { step as missionStep, timberStep } from "../../src/control/planning.js";
 import {
   Prospect,
   nearbyWorkface,
@@ -13415,6 +13415,7 @@ export async function verifyOrdeal(
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
+      forest: () => forestTrial(client, body, r, bot),
       "first-bed": () => firstBedTrial(client, body, r, bot),
       "first-bed-near": () => firstBedTrial(client, body, r, bot, true),
       "first-workshop": () => firstWorkshopTrial(client, body, r, bot),
@@ -14466,6 +14467,181 @@ async function firstBedTrial(
       }
     }
     return false;
+  } finally {
+    store.close();
+  }
+}
+
+async function forestTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: -50, y: 208, z: 0 },
+    w = client.survey;
+  const state = () => roomSchema.parse(store.readRoom());
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 1000",
+      "fill -12 207 -12 12 207 12 grass_block",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      "clear " + bot,
+      ...[
+        "stone_axe",
+        "oak_log 3",
+        "oak_planks 20",
+        "cobblestone 8",
+        "bread 4",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    for (const [x, z] of [
+      [2, 0],
+      [-3, -1],
+      [-5, 6],
+      [5, 6],
+      [0, -7],
+    ]) {
+      await r.command(`fill ${x} 208 ${z} ${x} 210 ${z} oak_log`);
+      await r.command(`setblock ${x} 211 ${z} oak_leaves[persistent=true]`);
+    }
+    await delay(1000);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        woodcut: {
+          dimension: w.context().dimension,
+          root: { x: 1, y: 208, z: -5 },
+          until: 0,
+          repeated: false,
+        },
+      }),
+    );
+    let room = makeRoom(client, store);
+    const dispatch: Execute = async (op, _phase, _expected, guard) => {
+      const p =
+        op.kind === "place" || op.kind === "dig"
+          ? op.position
+          : op.kind === "open_window" && op.target.kind === "block"
+            ? op.target.position
+            : undefined;
+      if (p)
+        await body.execute({
+          kind: "look",
+          target: {
+            x: p.x + 0.5,
+            y: p.y + (op.kind === "place" ? 0 : 0.5),
+            z: p.z + 0.5,
+          },
+        });
+      const result = await body.execute(
+        op,
+        undefined,
+        op.kind === "dig",
+        guard
+          ? op.kind === "place"
+            ? { confirmPlacement: guard }
+            : { confirmDig: guard }
+          : undefined,
+      );
+      checkpoint(
+        "forest-" +
+          op.kind +
+          ("item" in op ? "-" + (op.item ?? "none") : "") +
+          "-" +
+          result.status,
+      );
+      return result.status === "successful" ? body.observe() : null;
+    };
+    let placed = 0,
+      stored = 0,
+      received = 0;
+    for (const visit of [1, 2]) {
+      // Select the tree for each visit. A route leg alone is not a harvest.
+      for (let leg = 0; ; leg++) {
+        if (leg >= 4) return false;
+        const tree = timberStep(
+          w,
+          w.context(),
+          "採木",
+          (p) => p.x === (visit === 1 ? 2 : -3),
+          home,
+        );
+        if (!tree?.op) return false;
+        await room.supply(tree, dispatch, () => true);
+        if (tree.op.kind === "dig") break;
+        await delay(400);
+      }
+      for (let turn = 0; turn < 44; turn++) {
+        await delay(550);
+        const step = room.provision(await body.observe(), () => false);
+        if (!step?.op) {
+          if (state().smelting) continue;
+          checkpoint("forest-idle");
+          return false;
+        }
+        if (step.op.kind === "move_to" && Math.abs(step.op.position.x) > 10) {
+          checkpoint("forest-left");
+          return false;
+        }
+        await room.supply(step, dispatch, () => true);
+        if (step.op.kind === "place") placed++;
+        const s = state(),
+          site = s.forest;
+        if (!site) continue;
+        if (!s.landmarks?.home || key(s.landmarks.home) !== key(home))
+          return false;
+        if (step.op.kind === "open_window" && "input" in step && s.smelting) {
+          checkpoint("forest-resume");
+          room = makeRoom(client, store);
+        }
+        if (
+          step.op.kind === "open_window" &&
+          "furnace" in step &&
+          w.context().stock.charcoal === 1
+        )
+          received++;
+        if (step.op.kind !== "craft" || step.op.item !== "torch") continue;
+        const { chest: b, crafting_table: t, furnace: f } = site;
+        const point = (p: Point) => [p.x, p.y, p.z].join(" ");
+        await r.command(
+          `execute store success score #site fixture run execute if block ${point(b)} chest if block ${point(t)} crafting_table if block ${point(f)} furnace if data block ${point(b)} Items[{id:"minecraft:oak_log"}] unless data block ${point(f)} Items[0]`,
+        );
+        const ok = await readScore(r, "#site", "fixture");
+        await r.command(
+          `execute store result score #wood fixture run data get block ${point(b)} Items[0].count`,
+        );
+        const wood = await readScore(r, "#wood", "fixture");
+        const torches = await readInventoryCount(
+          r,
+          bot,
+          "torch",
+          "#lit",
+          "fixture",
+        );
+        checkpoint(
+          `forest-check-${visit}-${ok}-${wood}-${torches}-${placed}-${received}`,
+        );
+        if (
+          !ok ||
+          placed !== 3 ||
+          wood <= stored ||
+          received !== visit ||
+          torches !== 4 * visit ||
+          w.context().stock.oak_log !== 3
+        )
+          return false;
+        stored = wood;
+        break;
+      }
+      if (received !== visit || w.context().stock.torch !== 4 * visit)
+        return false;
+      room = makeRoom(client, store);
+    }
+    return true;
   } finally {
     store.close();
   }
