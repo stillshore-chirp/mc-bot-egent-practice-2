@@ -5441,7 +5441,7 @@ async function restedDescent(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  alternate = false,
+  alternate: boolean | "surface" = false,
 ) {
   const w = client.survey;
   const home = { x: -42, y: 99, z: -18 };
@@ -5505,6 +5505,69 @@ async function restedDescent(
     if (fresh()) throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("rested-wait");
     const resume = Date.now() + 20100;
+    if (alternate === "surface") {
+      // No soil or eligible landing on the remaining ledge. The only
+      // way out is a narrow spur between the usual surface bearings.
+      await r.command("fill -37 99 -19 -37 101 -17 bedrock");
+      checkpoint(
+        "surface-at-" +
+          [
+            w.context().position.x,
+            w.context().position.y,
+            w.context().position.z,
+          ]
+            .map(Math.floor)
+            .join("-"),
+      );
+      await r.command("fill -42 98 -43 -42 98 -20 cobblestone");
+      const pending = initial(w.context().dimension, Date.now());
+      pending.surfacePending = true;
+      pending.until = trip.resumeAt;
+      await delay(Math.max(500, resume - Date.now()));
+      for (let i = 0; i < 3; i++)
+        if (fresh(pending)) throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("surface-wait");
+      await r.command("setblock -42 98 -44 dirt");
+      await delay(500);
+      const site = fresh(pending);
+      checkpoint(
+        "surface-connected-" +
+          String(!!site) +
+          "-" +
+          String(w.block({ x: -42, y: 98, z: -44 }) === "dirt"),
+      );
+      if (
+        !site?.restartFrom ||
+        site.survey.x !== -42 ||
+        site.survey.z !== -44 ||
+        !trip.localWork(Date.now(), w.context().dimension)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (fresh(pending)?.survey.z !== -44)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await walk(site);
+      const p = await readServerPosition(r, bot);
+      if (
+        p.z > -42 ||
+        trip.localWork(Date.now(), w.context().dimension) ||
+        recent.at(-1)?.z !== -44
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("surface-arrived");
+      const homeward = trip.plan(
+        w,
+        w.context(),
+        home,
+        (p) => p.x !== home.x || p.z !== home.z,
+        recent,
+      );
+      if (!homeward?.returning) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await walk(homeward);
+      if ((await readServerPosition(r, bot)).z < -21)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("surface-returned");
+      return;
+    }
     // A side approach closes after it has been selected. Its failure must
     // not hold the independent, lit stair until the full rest expires.
     await r.command("fill -42 98 -28 -42 98 -20 cobblestone");
@@ -5661,6 +5724,8 @@ async function restedDescent(
       throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (alternate === "surface")
+      await r.command("fill -42 98 -44 -42 98 -20 air");
     await r.command("fill -44 98 -30 -40 102 -20 air");
     await r.command("fill -44 98 -19 -1 98 -17 air");
   }
@@ -12354,6 +12419,10 @@ export async function verifyOrdeal(
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
+      "surface-spur": async () => {
+        await restedDescent(client, body, r, bot, "surface");
+        return true;
+      },
       "second-descent": async () => {
         await restedDescent(client, body, r, bot, true);
         return true;

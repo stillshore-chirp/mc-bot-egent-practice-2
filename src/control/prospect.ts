@@ -280,13 +280,33 @@ export class Prospect {
     }
     if (renew || this.retryDescent) return;
     const known = [...recent, ...inspected, ...this.excluded];
-    const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
-      n.endsWith("_stairs"),
+    // Reuse the connected surface scan. After fruitless underground
+    // trips, narrow surface spurs can fall between all sampled bearings.
+    const spurs: Point[] | undefined =
+      memory?.surfacePending && memory.dimension === c.dimension
+        ? []
+        : undefined;
+    const connected = surfaceRoutes(
+      w,
+      c.position,
+      avoid,
+      52,
+      spurs ? (p) => spurs.push(p) : undefined,
+      (n) => n.endsWith("_stairs"),
     );
     const skip = (p: Point) =>
       avoid(p) ||
       deferred(memory, "surface", p) ||
       known.some((q) => distance(p, q) < 10);
+    const depart = (p: Point): Walk | undefined => {
+      const step: Walk = {
+        ...move(p, "鉄と食料の探索を別の方面から再開", 1.5),
+        returning: false,
+        survey: p,
+        restartFrom: home,
+      };
+      if (eligible(step)) return step;
+    };
     // Fill gaps between the normal spokes. Don't relax the exclusion
     // radius when no alternative exists.
     for (const radius of [26, 38, 18]) {
@@ -302,14 +322,22 @@ export class Prospect {
           avoid,
         );
         if (!p || !connected(p)) continue;
-        const step = {
-          ...move(p, "鉄と食料の探索を別の方面から再開", 1.5),
-          returning: false,
-          survey: p,
-          restartFrom: home,
-        };
-        if (eligible(step)) return step;
+        const step = depart(p);
+        if (step) return step;
       }
+    }
+    if (!spurs) return;
+    connected();
+    // Follow the flood in walking order. Check the actual column and
+    // the same direct-route exclusions as for the regular sectors.
+    for (const p of spurs) {
+      const d = distance(p, c.position);
+      if (d < 9 || d > 37 || p.y > home.y + 6 || p.y < home.y - 8 || skip(p))
+        continue;
+      const spot = landing(w, c.position, p.x, p.z, home.y, skip, avoid);
+      if (spot?.y !== p.y) continue;
+      const step = depart(p);
+      if (step) return step;
     }
   }
 

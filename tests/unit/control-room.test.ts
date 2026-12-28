@@ -5635,6 +5635,76 @@ it.each([true, false])(
   },
 );
 
+it("finds a connected surface spur between bearings during rest without spending it on preview", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const { world } = setup();
+    const c = world.context();
+    let open = false,
+      spur = false;
+    const w = {
+      ...world,
+      block: (p: Point): string => {
+        if (p.y !== 69) return "air";
+        if (!spur) return "grass_block";
+        if (p.x !== 0 || p.z > 0 || p.z < -26) return "air";
+        return p.z === -26 ? (open ? "dirt" : "air") : "cobblestone";
+      },
+      safeApproach: () => true,
+    };
+    const trip = new Prospect();
+    const recent: Point[] = [];
+    const start = trip.plan(w, c, origin, () => false, recent);
+    if (!start) throw Error();
+    trip.recordResult(start, true, recent);
+    const back = trip.plan(
+      w,
+      { ...c, position: start.survey, food: 13 },
+      origin,
+      () => false,
+      recent,
+    );
+    if (!back?.returning) throw Error();
+    trip.recordResult(back, true, recent);
+    const pending = initialExperience(c.dimension, Date.now());
+    pending.surfacePending = true;
+    pending.until = trip.resumeAt;
+    spur = true;
+    const next = (avoid = (p: Point) => p.y < 0, eligible = () => true) =>
+      trip.reconsider(
+        w,
+        c,
+        origin,
+        avoid,
+        recent,
+        eligible,
+        true,
+        undefined,
+        false,
+        pending,
+      );
+    open = true;
+    expect(next()).toBeUndefined();
+    vi.advanceTimersByTime(63000);
+    open = false;
+    expect(next()).toBeUndefined();
+    open = true;
+    expect(next((p) => p.z === -6)).toBeUndefined();
+    expect(next(undefined, () => false)).toBeUndefined();
+    const site = next();
+    expect(site?.survey).toEqual({ x: 0, y: 70, z: -26 });
+    if (!site) throw Error();
+    expect(next()).toEqual(site);
+    expect(trip.localWork(Date.now(), c.dimension)).toBe(true);
+    expect(recent).toEqual([start.survey]);
+    trip.recordResult(site, true, recent);
+    expect(recent.at(-1)).toEqual(site.survey);
+    expect(trip.localWork(Date.now(), c.dimension)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 async function ironQueue() {
   const env = setup();
   await env.add({ kind: "supply", item: "iron_ingot", count: 3 });
