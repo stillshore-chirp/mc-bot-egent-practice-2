@@ -13411,6 +13411,7 @@ export async function verifyOrdeal(
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
+      raised: () => raisedTrial(client, body, r, bot),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
       "first-workshop": () => firstWorkshopTrial(client, body, r, bot),
@@ -14171,6 +14172,121 @@ async function woolTrial(
         animals.length === 3 &&
         animals.every((e) => e.fleece?.sheared === (e.uuid === target.uuid))
       );
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+async function raisedTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 2, y: 208, z: 5 };
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      "fill -12 201 -12 12 201 12 grass_block",
+      ...Array.from(
+        { length: 6 },
+        (_, i) => `fill -9 202 ${-7 + i} 9 ${202 + i} -2 dirt`,
+      ),
+      "fill -3 207 -1 3 207 6 oak_planks",
+      "fill -3 207 0 3 211 6 oak_planks hollow",
+      "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+      "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+      "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+      "setblock 1 209 1 stone_button[face=wall,facing=south]",
+      "setblock -2 208 5 crafting_table",
+      "setblock 2 208 5 chest",
+      "item replace block 2 208 5 container.0 with bread 6",
+      "tp " + bot + " 2.5 202 5.5 180 0",
+      "clear " + bot,
+      "give " + bot + " wooden_pickaxe",
+      "give " + bot + " wooden_sword",
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const room = makeRoom(client, store),
+      w = client.survey;
+    if (
+      !w.baseChests().some((p) => key(p) === key(home)) ||
+      w.block({ x: 0, y: 208, z: 0 }) !== "iron_door" ||
+      w.context().stock.bread ||
+      w.context().position.y !== 202
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let entered = false;
+    let approached = false;
+    for (let turn = 0; turn < 12; turn++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op) return false;
+      const gate = step.workshopDoor;
+      checkpoint(
+        "raised-" + (gate ? (gate.cross ? "cross" : "approach") : step.op.kind),
+      );
+      await room.supply(
+        step,
+        async (op) => {
+          if (op.kind === "open_window" && op.target.kind === "block") {
+            if (!entered) throw new SmokeError("WORLD_FIXTURE_FAILED");
+            const p = op.target.position;
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+          }
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            op.kind === "move_to"
+              ? {
+                  stopOnStall: true,
+                  ...(gate ? { workshopDoor: gate } : {}),
+                  securePassage: (p) =>
+                    room.permits(
+                      { kind: "use", target: { kind: "block", position: p } },
+                      "overworld",
+                    ),
+                }
+              : undefined,
+          );
+          checkpoint("raised-" + op.kind + "-" + result.status);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(500);
+      const { position: q, stock } = w.context();
+      checkpoint(
+        `raised-at-${Math.floor(q.x)}-${Math.floor(q.y)}-${Math.floor(q.z)}`,
+      );
+      if (gate && q.y === 208 && Math.floor(q.x) === 0) {
+        if (!gate.cross && Math.floor(q.z) === -1) approached = true;
+        if (approached && gate.cross && Math.floor(q.z) === 1) entered = true;
+      }
+      if (stock.bread && entered) {
+        const got = await readInventoryCount(
+          r,
+          bot,
+          "bread",
+          "#loaf",
+          "fixture",
+        );
+        await r.command(
+          "execute store success score #gate fixture run execute if block 0 208 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button if block 2 207 5 oak_planks if block 2 208 0 oak_planks if block 3 208 5 oak_planks",
+        );
+        const intact = await readScore(r, "#gate", "fixture");
+        checkpoint(`raised-supplied-${got}-${intact}`);
+        return got > 0 && got === stock.bread && intact === 1;
+      }
     }
     return false;
   } finally {

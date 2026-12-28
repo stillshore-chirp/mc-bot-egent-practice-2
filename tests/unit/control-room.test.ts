@@ -1,3 +1,4 @@
+import { workshopAccess } from "../../src/control/workshop-access.js";
 import { localTask } from "../../src/control/dialogue.js";
 import { standingCell } from "../../src/control/gallery.js";
 import { initial as initialExperience } from "../../src/control/outcomes.js";
@@ -11947,4 +11948,52 @@ it("routes wool orders to supply but leaves questions and cancellations alone", 
   });
   expect(localTask("羊毛を集めてほしい？")).toBeUndefined();
   expect(localTask("羊毛を刈らないで")).toBeUndefined();
+});
+
+it("approaches the controlled workshop from below, crosses and leaves without bypassing a lock", () => {
+  const { world, blocks, state } = setup();
+  const s = state();
+  const chest = { x: 2, y: 70, z: 5 };
+  const put = (x: number, y: number, z: number, name: string) =>
+    blocks.set(key({ x, y, z }), name);
+  s.landmarks = { home: chest };
+  for (let x = -3; x <= 3; x++)
+    for (let z = -1; z <= 6; z++) {
+      put(x, 69, z, "oak_planks");
+      if (z >= 0 && (z === 0 || z === 6 || Math.abs(x) === 3))
+        for (const y of [70, 71]) put(x, y, z, "oak_planks");
+    }
+  put(2, 70, 5, "chest");
+  put(0, 70, 0, "iron_door");
+  put(0, 71, 0, "iron_door");
+  put(-1, 71, -1, "stone_button");
+  put(1, 71, 1, "stone_button");
+  const leg = (x: number, y: number, z: number, leave = false) =>
+    workshopAccess(
+      s,
+      world,
+      { ...world.context(), position: { x: x + 0.5, y, z: z + 0.5 } },
+      leave
+        ? { kind: "move_to", position: { x: 18, y: 70, z: -5 }, range: 2 }
+        : { kind: "open_window", target: { kind: "block", position: chest } },
+    );
+  expect(leg(2, 64, 5)?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 0.5, y: 70, z: -0.5 },
+  });
+  expect(leg(4, 70, 5)?.workshopDoor.cross).toBe(false);
+  expect(leg(0, 70, -1)?.op).toMatchObject({ position: { z: 1.5 } });
+  expect(leg(0, 70, 1)).toBeUndefined();
+  expect(leg(1, 70, 3, true)?.op).toMatchObject({ position: { z: 1.5 } });
+  expect(leg(0, 70, 1, true)?.op).toMatchObject({ position: { z: -0.5 } });
+  s.locks = ["use"];
+  expect(leg(0, 70, -1)).toBeUndefined();
+  s.locks = ["move_to"];
+  expect(leg(2, 64, 5)).toBeUndefined();
+  s.locks = [];
+  put(1, 71, -1, "stone_button");
+  expect(leg(0, 70, -1)).toBeUndefined();
+  put(1, 71, -1, "air");
+  put(1, 71, 1, "air");
+  expect(leg(0, 70, -1)).toBeUndefined();
 });
