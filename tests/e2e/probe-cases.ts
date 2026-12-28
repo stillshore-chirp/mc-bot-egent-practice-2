@@ -9,6 +9,7 @@ export const cases = [
   "traffic",
   "gallery",
   "second-descent",
+  "surface-spur",
   "outcrop-turn",
   "tread-turn",
   "wall-direction",
