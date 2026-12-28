@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  bridgeMismatch,
   diamondMismatch,
   parseProbe,
   runProbe,
@@ -57,5 +58,46 @@ it("distinguishes readback failures without imposing the detour on a straight tu
   }
   expect(diamondMismatch(true, { ...ok, job: false, server: false })).toBe(
     "junction-job",
+  );
+});
+
+it("requires both placements even when a ceiling drop cancels the inventory change", () => {
+  const landing = { held: 1, used: 1, picked: 0 };
+  const crossing = { held: 1, used: 2, picked: 1 };
+  const ok = { moved: true, arrived: true, floor: true };
+  expect(bridgeMismatch(2, landing, crossing, ok)).toBeUndefined();
+  expect(
+    bridgeMismatch(2, { ...landing, held: 2, picked: 1 }, crossing, ok),
+  ).toBeUndefined();
+  expect(
+    bridgeMismatch(2, landing, { ...crossing, picked: 0, held: 0 }, ok),
+  ).toBeUndefined();
+  for (const [k, stage] of [
+    ["moved", "bridge-move"],
+    ["arrived", "bridge-arrival"],
+    ["floor", "bridge-floor"],
+  ] as const)
+    expect(bridgeMismatch(2, landing, crossing, { ...ok, [k]: false })).toBe(
+      stage,
+    );
+  for (const [input, stage] of [
+    [{ used: 1 }, "bridge-placed"],
+    [{ picked: 2, held: 2 }, "bridge-pickup"],
+    [{ picked: 0 }, "bridge-stock"],
+    [{ held: 0 }, "bridge-stock"],
+  ] as const)
+    expect(bridgeMismatch(2, landing, { ...crossing, ...input }, ok)).toBe(
+      stage,
+    );
+  expect(
+    bridgeMismatch(
+      2,
+      { ...landing, picked: 1, held: 2 },
+      { ...crossing, picked: 0, held: 0 },
+      ok,
+    ),
+  ).toBe("bridge-pickup");
+  expect(bridgeMismatch(2, { ...landing, held: 2 }, crossing, ok)).toBe(
+    "bridge-stock",
   );
 });
