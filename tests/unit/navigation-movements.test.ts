@@ -196,6 +196,55 @@ describe("companion pathfinder movements", () => {
     );
   });
 
+  it("counts a two-block dry descent to the feet, without jumping or editing the floor", () => {
+    const blocks = new Map<number, string>();
+    const bot = {
+      registry,
+      game: { minY: -64 },
+      blockAt: (p: Vec3) => {
+        const name =
+          p.x === 1 && p.z === 0
+            ? (blocks.get(p.y) ?? (p.y <= 60 ? "stone" : "air"))
+            : p.y <= 63
+              ? "oak_planks"
+              : "air";
+        const b = blockFactory.fromProperties(name, {}, 0);
+        b.position = p;
+        return b;
+      },
+    } as unknown as Bot;
+    const from = new Vec3(0, 64, 0);
+    const moves = new NavigationMovements(bot);
+    const descent = () =>
+      moves
+        .getNeighbors(Object.assign(from, makePathNode(from)))
+        .find((p) => p.x === 1 && p.z === 0);
+    expect(descent()).toBeUndefined();
+    for (const hazard of [
+      "magma_block",
+      "cactus",
+      "campfire",
+      "oak_slab",
+      "lava",
+    ]) {
+      blocks.set(61, hazard);
+      expect(descent(), hazard).toBeUndefined();
+    }
+    blocks.set(61, "oak_planks");
+    blocks.set(62, "fire");
+    expect(descent()).toBeUndefined();
+    blocks.delete(62);
+    expect(descent()).toMatchObject({
+      y: 62,
+      toBreak: [],
+      toPlace: [],
+      parkour: false,
+    });
+    moves.exclusionAreasStep.push((b) => (b.position.y === 62 ? 100 : 0));
+    expect(descent()).toBeUndefined();
+    blocks.set(63, "stone");
+    expect(descent()).toMatchObject({ y: 64, toBreak: [], toPlace: [] });
+  });
   it("allows only open water as a deep landing", () => {
     const bot = {
       registry,

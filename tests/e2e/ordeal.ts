@@ -13981,10 +13981,12 @@ async function localTimberTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  pending: boolean,
-  early = false,
-  miss = false,
+  mode: "pending" | "early" | "miss" | "split" | "standard",
 ) {
+  const pending = mode === "pending",
+    early = mode === "early",
+    miss = mode === "miss",
+    splitFloor = mode === "split";
   const store = CompanionStore.open(":memory:");
   const home = { x: -26, y: 208, z: -20 };
   const stock = [
@@ -14013,7 +14015,14 @@ async function localTimberTrial(
             "setblock -26 207 -22 farmland[moisture=7]",
           ]
         : []),
-      "tp " + bot + " -25.5 208 -19.5 -90 0",
+      ...(splitFloor
+        ? [
+            "fill -28 209 -21 -26 209 -19 oak_planks",
+            "fill -29 207 -22 -25 207 -18 air",
+            "setblock -25 207 -20 oak_planks",
+            "tp " + bot + " -25.5 210 -19.5 -90 0",
+          ]
+        : ["tp " + bot + " -25.5 208 -19.5 -90 0"]),
       "setblock -6 208 -20 birch_log",
       "setblock -6 209 -20 birch_leaves[persistent=true]",
       ...stock.map((item) => "give " + bot + " " + item),
@@ -14029,6 +14038,8 @@ async function localTimberTrial(
     checkpoint("local-timber-clear");
     const now = Date.now();
     const c = client.survey.context();
+    if (splitFloor && (c.position.y !== 210 || c.health !== 20))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     const experience = initial(c.dimension, now);
     experience.alarm = "鉄の工程が15分停滞";
     if (!early)
@@ -14040,6 +14051,9 @@ async function localTimberTrial(
       };
     store.writeRoom(
       roomSchema.parse({
+        // No pillar or lighting job on the broken floor. Keep the
+        // ordinary movement planner and prove it can leave without placing.
+        ...(splitFloor ? { locks: ["place"] } : {}),
         landmarks: { home },
         ...(pending
           ? {
@@ -14076,6 +14090,7 @@ async function localTimberTrial(
         "local-timber-" +
           (op?.kind ?? "none") +
           (a?.timber ? "-tree" : "") +
+          (op?.kind === "place" && op.item === "torch" ? "-torch" : "") +
           "-" +
           String(Math.floor(client.survey.context().position.x - home.x)),
       );
@@ -14137,6 +14152,10 @@ async function localTimberTrial(
         (roomSchema.parse(store.readRoom()).replant?.position.z !== -22 ||
           client.survey.context().stock.wheat_seeds ||
           client.survey.block({ ...home, y: 207, z: -22 }) !== "farmland")) ||
+      (splitFloor &&
+        (client.survey.context().position.y !== 208 ||
+          client.survey.context().health !== c.health ||
+          client.survey.block({ x: -26, y: 209, z: -20 }) !== "oak_planks")) ||
       (miss && !fault.injected) ||
       !crossed ||
       (await readScore(r, "#localTree", "fixture")) !== 1 ||
@@ -14183,9 +14202,9 @@ export async function verifyOrdeal(
     }),
     rock: async () => ({ rockSurvey: await rockTrial(client, body, r, bot) }),
     timber: async () => {
-      await localTimberTrial(client, body, r, bot, false, true);
-      await localTimberTrial(client, body, r, bot, false);
-      await localTimberTrial(client, body, r, bot, true);
+      await localTimberTrial(client, body, r, bot, "early");
+      await localTimberTrial(client, body, r, bot, "standard");
+      await localTimberTrial(client, body, r, bot, "pending");
       const dryTimber = await timberTrial(client.survey, body, r, bot);
       checkpoint("stumpPickup");
       const stumpPickup = await edgeTrial(client.survey, body, r, bot);
@@ -14387,9 +14406,9 @@ export async function verifyOrdeal(
       "repair-order": () => repairOrderTrial(client, body, r, bot),
       "recover-pickup": () => woundedPickupTrial(client, body, r, bot),
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),
-      "timber-reselect": () =>
-        localTimberTrial(client, body, r, bot, false, false, true),
-      "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
+      "split-floor": () => localTimberTrial(client, body, r, bot, "split"),
+      "timber-reselect": () => localTimberTrial(client, body, r, bot, "miss"),
+      "timber-break": () => localTimberTrial(client, body, r, bot, "early"),
       "lit-approach": () => litApproachTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
       "stock-bob": () => stockFloorTrial(client, body, r, bot, true),

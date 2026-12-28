@@ -390,6 +390,35 @@ export class NavigationMovements extends Movements {
     return block;
   }
 
+  public override getLandingBlock(node: Move, dir: XZCoordinates): SafeBlock {
+    // The upstream solid-ground check measures to the support block.
+    // A two-block descent puts feet at -2 but the support at -3.
+    // Keep vertical digging, water and ordinary steps on the original path.
+    if (this.maxDropDown === 2 && (dir.x || dir.z)) {
+      const from = new Vec3(node.x, node.y, node.z);
+      const feet = this.getBlock(from, dir.x, -2, dir.z);
+      if (feet.safe && !feet.physical && !feet.liquid && !unsafeSurface(feet)) {
+        const floor = this.getBlock(from, dir.x, -3, dir.z);
+        if (
+          floor.physical &&
+          // Do not propose a scaffold just to climb a wall and drop
+          // off the far side. Re-evaluate after a real placement instead.
+          (!this.canDig ||
+            node.remainingBlocks === this.countScaffoldingItems()) &&
+          !unsafeSurface(floor) &&
+          floor.shapes.some((box) => box.join(",") === "0,0,0,1,1,1") &&
+          this.exclusionStep(feet) < 100 &&
+          [-1, 0, 1].every((dy) => {
+            const b = this.getBlock(from, dir.x, dy, dir.z);
+            return b.safe && !b.physical && !b.liquid && !unsafeSurface(b);
+          })
+        )
+          return feet;
+      }
+    }
+    return super.getLandingBlock(node, dir);
+  }
+
   public override getMoveDiagonal(
     node: Move,
     dir: XZCoordinates,
