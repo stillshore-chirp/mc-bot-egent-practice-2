@@ -1888,3 +1888,32 @@ it("keeps the meal response in reach and respects permissions, contact loss and 
   expect(test(z)?.operation?.kind).toBe("attack");
   expect(test(z)?.operation).toBeUndefined();
 });
+
+it("keeps a cornered miner ready only while the same melee enemy closes", () => {
+  const d = new FieldDefense();
+  const observe = (
+    distance: number,
+    now: number,
+    armed = true,
+    allowed = true,
+  ) => {
+    const z = enemy("zombie", distance);
+    const v = view([z], 20, null, ["stone_pickaxe", "stone_sword"]);
+    for (const item of v.self.inventory)
+      Object.assign(item, { count: 1, metadata: 0 });
+    Object.assign(v.self.equipment, { hand: v.self.inventory[armed ? 1 : 0] });
+    return d.prepareContact(v, z, body, now, () => allowed);
+  };
+  expect(observe(5.8, 0, false, false)?.operation).toBeUndefined();
+  expect(observe(5.8, 10, false)?.operation).toMatchObject({
+    kind: "equip",
+    item: "stone_sword",
+  });
+  expect(observe(5.6, 180)).toEqual({ wait: 180 });
+  expect(observe(4.7, 540)).toEqual({ wait: 180 });
+  expect(observe(4.0, 900)).toEqual({ wait: 180 });
+  expect(observe(4.0, 1800)).toBeUndefined();
+  expect(observe(4.0, 8000)).toBeUndefined();
+  expect(observe(2.8, 8100)).toBeUndefined();
+  expect(observe(6.1, 8200)).toBeUndefined();
+});

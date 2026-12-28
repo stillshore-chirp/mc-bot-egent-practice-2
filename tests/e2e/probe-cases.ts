@@ -79,6 +79,7 @@ export const cases = [
   "patrol-visit",
   "counter-repeat",
   "chase",
+  "pinned-miner",
   "meal-contact",
   "blind-meal",
   "wounded",

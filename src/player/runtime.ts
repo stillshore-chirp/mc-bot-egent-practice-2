@@ -2335,20 +2335,28 @@ export class CompanionRuntime {
       !missiles.length &&
       mobs.length === 1
     ) {
-      const contact = this.#defense.pushContact(
-        v,
-        mobs,
-        this.#body,
-        now,
-        (action) => room.permits(action, v.dimension),
-      );
+      const permittedAction = (action: PlayerOperation) =>
+        room.permits(action, v.dimension);
+      const contact =
+        this.#defense.pushContact(v, mobs, this.#body, now, permittedAction) ??
+        (!op && near
+          ? this.#defense.prepareContact(
+              v,
+              near,
+              this.#body,
+              now,
+              permittedAction,
+            )
+          : undefined);
       if (contact) {
         if (contact.operation && this.#isBodyDispatchAllowed(generation)) {
           await this.#executeLocalAction(
             contact.operation,
-            "反撃後に敵との距離と退路を再確認",
+            "防御後に敵との距離と退路を再確認",
             generation,
-            "退路を塞ぐ近接敵を押し戻す",
+            contact.operation.kind === "equip"
+              ? "退路で接近中の敵に備える"
+              : "退路を塞ぐ近接敵を押し戻す",
             v,
             contact.checks,
           );
