@@ -3501,11 +3501,18 @@ async function mealReturnTrial(
   owner: string,
   create: Create,
   source:
-    "bread" | "berries" | "reserve" | "choice" | "second" | "work" = "bread",
+    | "bread"
+    | "berries"
+    | "reserve"
+    | "recovering"
+    | "choice"
+    | "second"
+    | "work" = "bread",
 ) {
   const wild = source !== "bread",
     work = source === "work",
-    reserve = source === "reserve",
+    recovering = source === "recovering",
+    reserve = source === "reserve" || recovering,
     second = source === "second",
     held = reserve || source === "choice" || second;
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -3589,7 +3596,11 @@ async function mealReturnTrial(
     await r.command(
       "damage " +
         bot +
-        (held ? " 16 minecraft:generic" : " 13 minecraft:generic"),
+        (recovering
+          ? " 11 minecraft:generic"
+          : held
+            ? " 16 minecraft:generic"
+            : " 13 minecraft:generic"),
     );
     if (second)
       await r.command(
@@ -3606,7 +3617,7 @@ async function mealReturnTrial(
       (start.self.food ?? 20) >= 18 ||
       (held &&
         (start.self.food !== 15 ||
-          start.self.health !== 4 ||
+          start.self.health !== (recovering ? 9 : 4) ||
           client.survey.context().stock.rotten_flesh !== 6)) ||
       (wild
         ? client.survey.ripeBerries().length > 0 === (reserve || work)
@@ -13877,6 +13888,8 @@ export async function verifyOrdeal(
         mealReturnTrial(client, body, r, bot, owner, create, "second"),
       "recover-choice": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "choice"),
+      "recover-between": () =>
+        mealReturnTrial(client, body, r, bot, owner, create, "recovering"),
       "recover-reserve": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "reserve"),
       recover: () => mealReturnTrial(client, body, r, bot, owner, create),

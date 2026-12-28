@@ -1,3 +1,4 @@
+import { recoveryHealth } from "../minecraft/food.js";
 import { forestWork, noteCut } from "./forest.js";
 import { forestValid, type ForestSite } from "./forest-site.js";
 import { bedHead, hasBed, prepareBed } from "./bedding.js";
@@ -1385,7 +1386,7 @@ export class Provisioner {
         if (eligible(action)) return choose(action, "修繕箇所から退避");
       }
     }
-    const weakened = c.health < 12;
+    const weakened = c.health < recoveryHealth;
     const needMeal =
       overworld &&
       weakened &&
@@ -5245,7 +5246,9 @@ export class Provisioner {
         if (eligible(back)) return choose(back, "遠征準備");
       } else checks.add("探索", "予備の補充は作業場に立ち寄る際に再評価");
     }
-    const noFoodLead = needMeal && !front && !forage;
+    // Reaching regeneration hunger does not mean the injury has healed.
+    // A blind trip now spends the meal and immediately triggers a return.
+    const noFoodLead = overworld && weakened && !front && !forage;
     const replan = (iron: boolean) => {
       const home = front?.work ?? distantBase;
       if (!home || !upkeep || s.smelting || s.replant || this.timberTrip)
