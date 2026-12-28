@@ -1867,7 +1867,7 @@ export class CompanionRuntime {
       now < this.#escapeUntil &&
       !!near &&
       near.distance < (s.inWater ? 16 : 15) &&
-      (freshLife || hurt || s.inWater || !clearForTravel(v, mobs));
+      (freshLife || hurt || s.inWater === true || !clearForTravel(v, mobs));
     // Loss of contact ends the spawn-specific tactics even when this
     // observation needs no action. Keep the ordinary escape timer intact.
     if (!chase) this.#spawnPursuit = false;
