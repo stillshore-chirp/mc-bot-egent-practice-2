@@ -315,6 +315,19 @@ function protectedWall(s: RoomState, dimension: string, p: Point) {
   );
 }
 
+// A trunk identified before the first cut can border a repair without
+// belonging to the wall. Keep the wider buffer for leaves and scaffolding.
+function protectedHarvest(s: RoomState, w: World, tree: Harvest, p: Point) {
+  if (w.block(p) !== tree.log || !tree.logs.some((q) => key(q) === key(p)))
+    return protectedWall(s, tree.dimension, p);
+  return (
+    reservedSite(s, tree.dimension, p) ||
+    s.repairs.some(
+      (r) => r.dimension === tree.dimension && key(r.position) === key(p),
+    )
+  );
+}
+
 export interface ApproachCounts {
   covered: number;
   unshielded: number;
@@ -2012,7 +2025,7 @@ export class Provisioner {
           w,
           c,
           t,
-          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+          (p) => restricted(p) || protectedHarvest(s, w, t, p),
           eligible,
         );
         if (next) return choose(next, "備蓄の材料");
@@ -5998,6 +6011,51 @@ export class Provisioner {
       const home = returnForWorkshop();
       if (home) return choose(home, "照明を補充", "木炭の準備");
     }
+    // A failed return does not start the ordinary exploration cooldown.
+    // Try an accessible entrance or local materials before another leg
+    // towards a position under the workshop. Preserve pending repairs.
+    if (
+      overworld &&
+      !front &&
+      !indoors &&
+      !threatened &&
+      fedForWork &&
+      !v.self.inWater &&
+      !s.smelting &&
+      !s.replant &&
+      distantBase &&
+      range(c.position, distantBase) <= workshopRecheckRadius &&
+      c.position.y >= distantBase.y - 7 &&
+      exp?.alarm
+    ) {
+      const direct = move(distantBase, "拠点への帰路").op;
+      if (
+        direct &&
+        (this.prospect.returningToBase || workRetry(s, w, c, direct, now))
+      ) {
+        const entry = workshopAccess(s, w, c, direct);
+        if (eligible(entry)) return choose(entry, "帰路の再選択");
+        if (supplyTurn || atOre) {
+          const ready = patch() ?? prepareRepair();
+          if (ready) return ready;
+        }
+        if (
+          !s.locks.includes("dig") &&
+          !Object.keys(free).some((k) => free[k] && /_(log|planks)$/u.test(k))
+        ) {
+          const log = drop(fallenLogs, true) ?? tree();
+          if (
+            eligible(log) &&
+            (!log.timber || !reservedSite(s, c.dimension, log.timber))
+          )
+            return choose(
+              log,
+              "生活作業を再計画",
+              "帰路の停滞中に現地の原木を確保",
+            );
+        }
+      }
+    }
     if (
       !s.smelting &&
       !s.locks.includes("move_to") &&
@@ -6439,7 +6497,7 @@ export class Provisioner {
         s.mode === "auto" &&
         w.context().dimension === stem.dimension &&
         allowed(op, s, stem.dimension) &&
-        !protectedWall(s, stem.dimension, op.position) &&
+        !protectedHarvest(s, w, stem, op.position) &&
         w.block(op.position) === a.expectedBlock;
       if (!confirmDig()) return;
     }

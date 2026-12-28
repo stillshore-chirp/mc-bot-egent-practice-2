@@ -13415,6 +13415,8 @@ export async function verifyOrdeal(
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
+      "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
+      "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       forest: () => forestTrial(client, body, r, bot),
       "first-bed": () => firstBedTrial(client, body, r, bot),
       "first-bed-near": () => firstBedTrial(client, body, r, bot, true),
@@ -14642,6 +14644,147 @@ async function forestTrial(
       room = makeRoom(client, store);
     }
     return true;
+  } finally {
+    store.close();
+  }
+}
+
+async function stalledReturnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  far = false,
+) {
+  const store = CompanionStore.open(":memory:");
+  const x = far ? 48 : 3;
+  const home = { x: 0, y: 208, z: 0 },
+    hole = { x: 6, y: 206, z: 1 },
+    w = client.survey;
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -9 201 -9 54 201 9 grass_block",
+      "fill -2 207 -2 2 207 2 oak_planks",
+      "setblock 0 208 0 chest",
+      "fill 5 205 0 7 207 2 dirt",
+      "setblock 6 206 1 air",
+      `fill ${x} 202 0 ${x} 204 0 oak_log`,
+      `setblock ${x} 205 0 oak_leaves[persistent=true]`,
+      "tp " + bot + " 0.5 202 0.5 -90 0",
+      "clear " + bot,
+      ...[
+        "netherite_axe",
+        "netherite_sword",
+        "netherite_pickaxe",
+        "cooked_beef 2",
+        "torch 64",
+        "dirt",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(950);
+    const { dimension } = w.context(),
+      now = Date.now();
+    const s = roomSchema.parse({
+      landmarks: { home },
+      repairs: [
+        { position: hole, item: "dirt", dimension, at: now, evidence: "blast" },
+      ],
+      storageMemory: [
+        { position: home, dimension, stock: {}, space: {}, at: now },
+      ],
+      experience: {
+        ...initial(dimension, now),
+        alarm: "日中の待機超過",
+        repeats: 12,
+        idle: now - 80000,
+      },
+    });
+    for (let i = 0; i < 2; i++)
+      recordWork(
+        s,
+        w,
+        w.context(),
+        { kind: "move_to", position: { x: 0.5, y: 208, z: 0.5 }, range: 2.8 },
+        false,
+        now,
+      );
+    store.writeRoom(s);
+    const room = makeRoom(client, store);
+    if (
+      w.context().stock.oak_log ||
+      w.context().position.y !== 202 ||
+      w.block(hole) !== "air"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 16; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op) {
+        checkpoint("stalled-idle");
+        return false;
+      }
+      if (step.op.kind === "move_to" && step.op.position.y > 204) return false;
+      await room.supply(
+        step,
+        async (op, _p, _e, guard, timberWater) => {
+          if (op.kind === "dig")
+            await body.execute({
+              kind: "look",
+              target: {
+                x: op.position.x + 0.5,
+                y: op.position.y + 0.5,
+                z: op.position.z + 0.5,
+              },
+            });
+          const result = await body.execute(
+            op,
+            undefined,
+            op.kind === "dig",
+            guard
+              ? { confirmDig: guard }
+              : timberWater
+                ? { timberWater }
+                : undefined,
+          );
+          checkpoint(
+            "stalled-" +
+              op.kind +
+              ("item" in op ? "-" + (op.item ?? "empty") : "") +
+              "-" +
+              result.status,
+          );
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(550);
+      if (w.context().stock.oak_log === 3) {
+        const n = await readInventoryCount(
+          r,
+          bot,
+          "oak_log",
+          "#logs",
+          "fixture",
+        );
+        const repairs = roomSchema.parse(store.readRoom()).repairs;
+        await r.command(
+          `execute store success score #stalled fixture run execute if block 0 208 0 chest if block 6 206 1 air if block ${x} 202 0 air if block ${x} 203 0 air if block ${x} 204 0 air`,
+        );
+        const intact = await readScore(r, "#stalled", "fixture");
+        checkpoint(`stalled-check-${n}-${intact}-${repairs.length}`);
+        return (
+          n === 3 &&
+          intact === 1 &&
+          repairs.some(
+            (q) => key(q.position) === key(hole) && q.item === "dirt",
+          ) &&
+          w.context().stock.dirt === 1
+        );
+      }
+    }
+    return false;
   } finally {
     store.close();
   }
