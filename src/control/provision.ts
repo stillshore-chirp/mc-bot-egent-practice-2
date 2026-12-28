@@ -117,6 +117,7 @@ import {
   surveyYard,
   repairStep,
   type RepairWork,
+  noteRepairArrival,
 } from "./repair.js";
 import {
   heat,
@@ -7268,6 +7269,7 @@ export class Provisioner {
       stores.placed(s, before, a.extension, op.position, ok && present);
       ok = ok && present;
     }
+    if (ok && "repair" in a && op.kind === "move_to") noteRepairArrival(a);
     if (!ok && "repair" in a && op.kind === "move_to") {
       this.blockedRepair = {
         p: a.repair.position,
