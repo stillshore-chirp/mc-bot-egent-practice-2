@@ -1,8 +1,9 @@
 import type { Point } from "../minecraft/survey.js";
 import { key } from "../minecraft/survey.js";
-import { distance, offset, overworld } from "./homestead.js";
-import type { RoomState } from "./model.js";
+import { distance, offset, overworld, reservedSite } from "./homestead.js";
+import type { RoomState, Stock } from "./model.js";
 import {
+  fieldPlanks,
   move,
   offLimits,
   type Step,
@@ -25,12 +26,7 @@ function cell(p: Point) {
 
 // Follow the walkable interior from the work surface. A nearby exterior
 // wall, the underside of a raised floor and the roof are not service cells.
-export function workshopAccess(
-  s: RoomState,
-  w: World,
-  c: Context,
-  op: Step["op"],
-) {
+function workshopGate(s: RoomState, w: World, c: Context, op: Step["op"]) {
   const home = s.landmarks?.home;
   if (
     !home ||
@@ -90,32 +86,58 @@ export function workshopAccess(
       if (w.block(offset(q)) !== "iron_door") continue;
       const outside = offset(q, x, 0, z);
       if (!clear(outside) || ![q, p, outside].every(allowed)) continue;
-      const hasButton = (at: Point) => {
-        const controls = [-1, 1]
-          .flatMap((sign) =>
-            [0, 1].map((dy) => offset(at, z * sign, dy, -x * sign)),
-          )
-          .filter((t) => /^(?:lever|[a-z_]+_button)$/u.test(w.block(t) ?? ""));
-        return (
-          controls.length === 1 &&
-          controls[0] &&
-          w.block(controls[0])?.endsWith("_button") &&
-          !offLimits(controls[0], zones)
-        );
-      };
-      if (hasButton(p) && hasButton(outside))
-        gates.set(key(q), { door: q, inside: p, outside });
+      gates.set(key(q), { door: q, inside: p, outside });
     }
   }
   const [gate] = gates.values();
+  if (gates.size !== 1 || !gate || cells.has(key(gate.outside))) return;
+  const dx = gate.inside.x - gate.door.x,
+    dz = gate.inside.z - gate.door.z;
+  const flanks = (at: Point) =>
+    [-1, 1].flatMap((sign) =>
+      [1, 0].map((dy) => offset(at, dz * sign, dy, -dx * sign)),
+    );
+  const controls = (at: Point) =>
+    flanks(at).filter((t) =>
+      /^(?:lever|[a-z_]+_button)$/u.test(w.block(t) ?? ""),
+    );
+  const button = (parts: Point[]) =>
+    parts.length === 1 &&
+    parts[0] &&
+    w.block(parts[0])?.endsWith("_button") &&
+    !offLimits(parts[0], zones);
+  const outer = controls(gate.outside);
+  if (!button(outer)) return;
+  const inner = controls(gate.inside);
+  return {
+    gate,
+    here,
+    inward,
+    inside: cells.has(key(here)),
+    ready: !!button(inner),
+    local: cells.has(key(target)) || distance(target, home) < 10,
+    inner,
+    outer,
+    flanks,
+    dx,
+    dz,
+  };
+}
+
+export function workshopAccess(
+  s: RoomState,
+  w: World,
+  c: Context,
+  op: Step["op"],
+) {
+  const entry = workshopGate(s, w, c, op);
   if (
-    gates.size !== 1 ||
-    !gate ||
-    cells.has(key(gate.outside)) ||
-    cells.has(key(here)) === inward ||
-    (!inward && (cells.has(key(target)) || distance(target, home) < 10))
+    !entry?.ready ||
+    entry.inside === entry.inward ||
+    (!entry.inward && entry.local)
   )
     return;
+  const { gate, here, inward } = entry;
   const near = inward ? gate.outside : gate.inside,
     far = inward ? gate.inside : gate.outside;
   const cross = key(here) === key(near);
@@ -123,6 +145,98 @@ export function workshopAccess(
     ...move(
       cross ? far : near,
       cross ? "ボタンで鉄扉を通る" : "作業場の入口へ移動",
+      0.65,
+    ),
+    workshopDoor: { door: gate.door, cross },
+  };
+}
+
+// Carry the replacement before entering. Reconstruct the site from the
+// loaded room every turn, including after reconnecting on the inside.
+export function workshopButton(
+  s: RoomState,
+  w: World,
+  c: Context,
+  free: Stock,
+) {
+  const home = s.landmarks?.home;
+  if (
+    !home ||
+    distance(home, c.position) > 16 ||
+    s.locks.includes("place") ||
+    s.locks.includes("equip")
+  )
+    return;
+  const entry = workshopGate(s, w, c, move(home, "").op);
+  if (!entry?.inward || entry.inner.length) return;
+  const { gate, inside, here, flanks, dx, dz } = entry;
+  const outer = entry.outer[0];
+  if (!outer) return;
+  const jamb = offset(outer, dx, 0, dz);
+  const building =
+    /^(?:[a-z_]+_planks|stone|stone_bricks|cobblestone|bricks|polished_andesite)$/u;
+  if (!building.test(w.block(jamb) ?? "")) return;
+  // Prefer the opposite jamb so the new control does not share the
+  // outside button's supporting block.
+  const side = flanks(gate.inside).sort(
+    (a, b) => distance(b, outer) - distance(a, outer),
+  );
+  const circuit = (q: Point) => {
+    const name = w.block(q);
+    return (
+      !name ||
+      /redstone|pressure_plate|tripwire|repeater|comparator|observer|lever|_button$/u.test(
+        name,
+      )
+    );
+  };
+  if (side.some((t) => circuit(t) || circuit(offset(t, dx, 0, dz)))) return;
+  const position = side.find((t) => {
+    const wall = offset(t, -dx, 0, -dz);
+    return (
+      t.y === gate.door.y + 1 &&
+      w.block(t) === "air" &&
+      building.test(w.block(wall) ?? "") &&
+      ![t, wall].some(
+        (p) =>
+          reservedSite(s, c.dimension, p) ||
+          s.repairs.some(
+            (r) => r.dimension === c.dimension && key(r.position) === key(p),
+          ),
+      )
+    );
+  });
+  if (!position) return;
+  const items = Object.keys(free).filter((k) => free[k]);
+  const item = items.find((k) => k.endsWith("_button"));
+  if (!item) {
+    if (s.locks.includes("craft")) return;
+    for (const source of items) {
+      if (!source.endsWith("_planks") && source !== "stone") continue;
+      const button = source.replace(/_planks$/u, "") + "_button";
+      const recipe = w.recipe(button, free);
+      if (recipe?.input[source] && !recipe.missing && !recipe.table)
+        return {
+          phase: "退出用のボタンを作る",
+          op: { kind: "craft" as const, item: button, count: recipe.count },
+        };
+    }
+    return fieldPlanks(w, free);
+  }
+  if (inside && key(here) === key(gate.inside)) {
+    const face =
+      dx === 1 ? "east" : dx === -1 ? "west" : dz === 1 ? "south" : "north";
+    return {
+      phase: "作業場の退出用ボタンを復旧",
+      expectedBlock: "air",
+      op: { kind: "place", item, position, face },
+    } satisfies Step;
+  }
+  const cross = !inside && key(here) === key(gate.outside);
+  return {
+    ...move(
+      inside || cross ? gate.inside : gate.outside,
+      "退出用ボタンの復旧へ移動",
       0.65,
     ),
     workshopDoor: { door: gate.door, cross },

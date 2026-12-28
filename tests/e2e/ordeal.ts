@@ -54,6 +54,7 @@ import { inflateSync } from "node:zlib";
 import nbt from "prismarine-nbt";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import { ControlRoom } from "../../src/control/room.js";
+import { workshopAccess } from "../../src/control/workshop-access.js";
 import { roomSchema } from "../../src/control/model.js";
 import { ConnectionManager } from "../../src/minecraft/connection-manager.js";
 import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
@@ -13412,6 +13413,7 @@ export async function verifyOrdeal(
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
       raised: () => raisedTrial(client, body, r, bot),
+      "raised-button": () => raisedTrial(client, body, r, bot, false, true),
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
@@ -14191,6 +14193,7 @@ async function raisedTrial(
   r: LocalRcon,
   bot: string,
   distant = false,
+  broken = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const home = { x: 2, y: 208, z: 5 };
@@ -14209,7 +14212,9 @@ async function raisedTrial(
       "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
       "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
       "setblock -1 209 -1 stone_button[face=wall,facing=north]",
-      "setblock 1 209 1 stone_button[face=wall,facing=south]",
+      ...(broken
+        ? []
+        : ["setblock 1 209 1 stone_button[face=wall,facing=south]"]),
       "setblock -2 208 5 crafting_table",
       "setblock 2 208 5 chest",
       "item replace block 2 208 5 container.0 with bread 6",
@@ -14218,6 +14223,7 @@ async function raisedTrial(
       "clear " + bot,
       "give " + bot + " wooden_pickaxe",
       "give " + bot + " wooden_sword",
+      ...(broken ? ["give " + bot + " oak_log"] : []),
     ])
       await r.command(cmd);
     await delay(1100);
@@ -14233,8 +14239,18 @@ async function raisedTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let entered = false;
     let approached = false;
-    for (let turn = 0; turn < 12; turn++) {
-      const step = room.provision(await body.observe(), () => false);
+    let supplied = false,
+      exited = false,
+      placed = 0;
+    for (let turn = 0; turn < (broken ? 22 : 12); turn++) {
+      // After taking food, request an outside leg then a second entry.
+      const step = supplied
+        ? workshopAccess(roomSchema.parse(store.readRoom()), w, w.context(), {
+            kind: "move_to",
+            position: exited ? home : { x: 0, y: 208, z: -10 },
+            range: 2,
+          })
+        : room.provision(await body.observe(), () => false);
       if (!step?.op) return false;
       const gate = step.workshopDoor;
       checkpoint(
@@ -14242,7 +14258,16 @@ async function raisedTrial(
       );
       await room.supply(
         step,
-        async (op) => {
+        async (op, _phase, _expected, guard) => {
+          if (op.kind === "place") {
+            if (!entered || op.item !== "oak_button" || ++placed > 1)
+              return null;
+            const p = op.position;
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y, z: p.z + 0.5 },
+            });
+          }
           if (op.kind === "open_window" && op.target.kind === "block") {
             if (!entered) throw new SmokeError("WORLD_FIXTURE_FAILED");
             const p = op.target.position;
@@ -14265,7 +14290,9 @@ async function raisedTrial(
                       "overworld",
                     ),
                 }
-              : undefined,
+              : op.kind === "place" && guard
+                ? { confirmPlacement: guard }
+                : undefined,
           );
           checkpoint("raised-" + op.kind + "-" + result.status);
           return result.status === "successful" ? body.observe() : null;
@@ -14281,7 +14308,22 @@ async function raisedTrial(
         if (!gate.cross && Math.floor(q.z) === -1) approached = true;
         if (approached && gate.cross && Math.floor(q.z) === 1) entered = true;
       }
-      if (stock.bread && entered) {
+      if (supplied && gate?.cross && q.y === 208 && Math.floor(q.x) === 0) {
+        if (Math.floor(q.z) === -1) {
+          if (exited) return false;
+          exited = true;
+          // Verify a new use of the outside control after the pulse ends.
+          await delay(1600);
+          await r.command(
+            "execute store success score #closed fixture run execute if block 0 208 0 iron_door[open=false] if block 1 209 1 oak_button[powered=false]",
+          );
+          if ((await readScore(r, "#closed", "fixture")) !== 1) return false;
+        } else if (exited && Math.floor(q.z) === 1)
+          return (
+            placed === 1 && w.block({ x: 1, y: 209, z: 1 }) === "oak_button"
+          );
+      }
+      if (stock.bread && entered && !supplied) {
         const got = await readInventoryCount(
           r,
           bot,
@@ -14290,11 +14332,15 @@ async function raisedTrial(
           "fixture",
         );
         await r.command(
-          "execute store success score #gate fixture run execute if block 0 208 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button if block 2 207 5 oak_planks if block 2 208 0 oak_planks if block 3 208 5 oak_planks",
+          "execute store success score #gate fixture run execute if block 0 208 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 " +
+            (broken ? "oak_button[face=wall,facing=south]" : "stone_button") +
+            " if block 2 207 5 oak_planks if block 2 208 0 oak_planks if block 3 208 5 oak_planks",
         );
         const intact = await readScore(r, "#gate", "fixture");
         checkpoint(`raised-supplied-${got}-${intact}`);
-        return got > 0 && got === stock.bread && intact === 1;
+        if (!got || got !== stock.bread || intact !== 1) return false;
+        if (!broken) return true;
+        supplied = true;
       }
     }
     return false;
