@@ -353,6 +353,7 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   #respawnAt = 0;
   #escapeUntil = 0;
+  #recentMelee: (() => boolean) | undefined;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #pursuit:
     undefined | { nearby: () => boolean; dimension: string; until: number };
@@ -2005,6 +2006,23 @@ export class CompanionRuntime {
     const intercepted =
       travelThreat !== undefined &&
       mobs.some((m) => m.id === travelThreat && m.distance <= 10);
+    // A bend can hide a close pursuer for the first observation after
+    // escape. Before stopping to eat, make room beyond that bend once.
+    // Use our own last footing, never a hidden target's coordinates.
+    const recentMelee = this.#recentMelee;
+    this.#recentMelee = undefined;
+    const bend =
+      !near &&
+      !lava &&
+      !s.inWater &&
+      !v.window &&
+      now < this.#escapeUntil &&
+      (s.food ?? 20) < 20 &&
+      this.#lastRetreat?.dimension === v.dimension &&
+      recentMelee?.() &&
+      s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))
+        ? this.#lastRetreat
+        : undefined;
     const crisis =
       intercepted ||
       (!!this.#room &&
@@ -2024,6 +2042,7 @@ export class CompanionRuntime {
     if (
       !lava &&
       !chase &&
+      !bend &&
       !crisis &&
       !(freshLife && near && near.distance <= 12) &&
       !unseen &&
@@ -2039,7 +2058,7 @@ export class CompanionRuntime {
     const hazards = [...mobs.map((m) => m.position), ...missiles];
     // If no source can be seen, leave the location of the repeated hit.
     // This never supplies a target for an attack.
-    if (!hazards.length) hazards.push(s.position);
+    if (!hazards.length) hazards.push(bend ?? s.position);
     if (freshLife) this.#spawnPursuit = true;
     this.#escapeUntil = now + escapeDuration;
     const fatal = this.#fatalExit;
@@ -2345,6 +2364,7 @@ export class CompanionRuntime {
       op.kind === "move_to" &&
       !!(
         breakArc ||
+        bend !== undefined ||
         !!blastThreat(mobs) ||
         (chase && mobs.some((m) => m.name === "creeper")) ||
         !!throwing ||
@@ -2360,6 +2380,10 @@ export class CompanionRuntime {
               (s.health ?? 20) < 16 &&
               (s.food ?? 0) >= 12)))
       );
+    const pursuer = melee && mobs.find((m) => meleeInReach(v, [m]));
+    const stillClose = pursuer
+      ? this.#body.trackContact?.(pursuer.id, 7)
+      : undefined;
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
     this.#escapingSince = now;
     if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
@@ -2419,6 +2443,7 @@ export class CompanionRuntime {
         }
         if (melee && op.kind === "move_to" && result.confirmed) {
           this.#lastRetreat = { ...s.position };
+          this.#recentMelee = stillClose;
           recordRetreat?.();
         }
         if (op.kind === "move_to" && !result.confirmed)
@@ -5737,6 +5762,7 @@ export class CompanionRuntime {
       this.#coverAfter = 0;
       this.#freshDigUntil = 0;
       this.#pursuit = undefined;
+      this.#recentMelee = undefined;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#lastRetreat = undefined;

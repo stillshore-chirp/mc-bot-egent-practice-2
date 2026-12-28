@@ -3772,6 +3772,128 @@ async function visitTrial(
   }
 }
 
+// A bend breaks sight, but not the walkable route from the last contact.
+// Keep both actors in the same life, with no relocation during the retreat.
+async function blindMealTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    for (const cmd of [
+      "fill -4 230 -1 3 233 17 stone",
+      "fill -3 231 0 2 232 0 air",
+      "fill 2 231 0 2 232 16 air",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    await expectRconSuccess(
+      r,
+      'summon husk -1.5 231 0.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["bend_fixture"]}',
+    );
+    await expectRconSuccess(
+      r,
+      "damage " +
+        bot +
+        " 8 minecraft:mob_attack by @e[tag=bend_fixture,limit=1]",
+    );
+    await delay(500);
+    const start = await body.observe();
+    const contact = visibleThreats(start, owner).find((m) => m.name === "husk");
+    if (
+      !contact ||
+      contact.distance > 4 ||
+      (start.self.food ?? 20) >= 18 ||
+      (start.self.health ?? 20) > 13
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const close = body.trackContact?.(contact.id, 7);
+    const from = new Date().toISOString();
+    checkpoint("bend-contact");
+    await runtime.start();
+    let screened = false;
+    for (let i = 0; i < 160; i++) {
+      await delay(100);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 20,
+      }).records;
+      const legs = ops.filter(
+        (a) => a.operation.kind === "move_to" && a.status === "successful",
+      );
+      if (!screened && legs.length === 1) {
+        const view = await body.observe();
+        if (visibleThreats(view, owner).length || !close?.())
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("bend-hidden-" + String(Math.floor(view.self.position.z)));
+        screened = true;
+      }
+      if (
+        store.snapshot().activeOperation?.operation.kind === "consume" &&
+        legs.length < 2
+      ) {
+        checkpoint("bend-early");
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      const meal = ops.find(
+        (a) => a.operation.kind === "consume" && a.status === "successful",
+      );
+      if (!meal) continue;
+      const p = await readServerPosition(r, bot);
+      const bread = await readInventoryCount(
+        r,
+        bot,
+        "bread",
+        "#loaves",
+        "fixture",
+      );
+      await r.command(
+        "execute store result score #fed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#fed", "fixture");
+      if (
+        !screened ||
+        legs.length < 2 ||
+        (meal.bodyEvidence.before.position?.z ?? 0) < 10 ||
+        p.z < 10 ||
+        bread !== 4 ||
+        fed < 19 ||
+        ops.some((a) => !a.bodyEvidence.sameLife)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (client.survey.context().health <= (start.self.health ?? 20)) continue;
+      checkpoint(
+        "bend-fed-" +
+          String(fed) +
+          "-health-" +
+          String(Math.floor(client.survey.context().health)),
+      );
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=bend_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -4 230 -1 3 233 17 air");
+  }
+}
+
 // Two scripted hits from stationary mobs isolate cancellation from natural
 // attack timing. Paper holds the player at the start of the first retreat,
 // then releases them just before the second hit. All walks use real navigation.
@@ -12083,6 +12205,7 @@ export async function verifyOrdeal(
           true,
           "repeat",
         ),
+      "blind-meal": () => blindMealTrial(client, body, r, bot, owner, create),
       wounded: () => woundedTrial(client, body, r, bot, owner, create),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),

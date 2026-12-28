@@ -1557,6 +1557,107 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
+  it.each(["near", "gone", "blocked", "full"])(
+    "distinguishes a blind bend from the end of a melee pursuit before eating (%s)",
+    async (mode) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const base = new FakeBody(store);
+      const body = Object.assign(base, {
+        trackContact: () => () => mode !== "gone",
+        worksite: () => ({
+          cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
+            y === 63 ||
+            (mode === "blocked" &&
+              base.executed.length > 0 &&
+              (x !== -6 || z !== 0))
+              ? "stone"
+              : "air",
+          targets: () => [],
+        }),
+      });
+      const hungry = {
+        health: 11,
+        food: mode === "full" ? 20 : 17,
+        inventory: [foodItem("bread", 9, 2)],
+      };
+      body.foodNames.add("bread");
+      body.observation = makeObservation({
+        ...hungry,
+        nearbyHostiles: makeNearbyHostiles([hostileEntity(4, 2)]),
+      });
+      const room = new ControlRoom(
+        store,
+        {
+          block: () => "air",
+          recipe: () => undefined,
+          context: () => ({
+            dimension: "overworld",
+            position: { x: 0, y: 64, z: 0 },
+            stock: {},
+            day: 1,
+            tick: 1,
+            away: true,
+            health: 11,
+            food: hungry.food,
+            rain: false,
+          }),
+        },
+        {
+          consult: vi.fn<CompanionAgent["consult"]>(),
+          status: () =>
+            ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+        },
+      );
+      vi.spyOn(room, "provision").mockReturnValue(undefined);
+      body.executeHandler = async (op) => {
+        const before = body.observation;
+        const next = makeObservation(
+          op.kind === "consume"
+            ? { food: 20, inventory: [foodItem("bread", 9)] }
+            : hungry,
+        );
+        body.observation = {
+          ...next,
+          self: {
+            ...next.self,
+            position: {
+              ...next.self.position,
+              x: body.executed.length === 1 ? -6 : -12,
+            },
+          },
+        };
+        return body.result(
+          op,
+          "turn-" + String(body.executed.length),
+          "successful",
+          body.observation,
+          before,
+        );
+      };
+      const runtime = new CompanionRuntime({
+        ownerUsername: "Builder",
+        store,
+        room,
+        body,
+        agent: new FakeAgent([emptyDecision()]),
+        say: async () => undefined,
+      });
+      runtimes.push(runtime);
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(1100);
+      const kinds = body.executed.map((op) => op.kind);
+      expect(kinds).toEqual(
+        mode === "near"
+          ? ["move_to", "move_to", "consume"]
+          : mode === "full"
+            ? ["move_to"]
+            : ["move_to", "consume"],
+      );
+      await runtime.shutdown();
+    },
+  );
+
   it.each(["contact lost", "time elapsed", "owner request"])(
     "resumes after a sheltered escape on %s",
     async (reason) => {
