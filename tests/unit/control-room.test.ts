@@ -6025,6 +6025,7 @@ it.each([
       );
       if (!back?.returning) throw Error();
       trip.recordResult(back, true, history);
+      const memory = initialExperience(c.dimension, Date.now());
       const fresh = (
         changes: Partial<typeof c> = {},
         worldChanges: Partial<typeof w> = {},
@@ -6040,6 +6041,9 @@ it.each([
           history,
           () => allowed,
           iron,
+          undefined,
+          false,
+          memory,
         );
       if (missed)
         trip.recordInspection({ ...origin, z: 12 }, false, w, undefined);
@@ -6062,6 +6066,37 @@ it.each([
         "照明",
       );
       expect(fresh({}, {}, true, undefined, false)).toBeUndefined();
+      const nearby = { ...step.survey, z: 4 };
+      trip.recordInspection(nearby, true, w, memory);
+      expect(memory.inspections?.[0]).toMatchObject(nearby);
+      expect(fresh()).toEqual(step);
+      const surface = () => fresh({}, {}, false)?.survey;
+      const previous = surface();
+      if (!previous) throw Error();
+      trip.recordInspection(previous, true, w, memory);
+      const different = surface();
+      if (!different) throw Error();
+      expect(
+        Math.hypot(different.x - previous.x, different.z - previous.z),
+      ).toBeGreaterThanOrEqual(10);
+      expect(fresh()).toEqual(step);
+      const blocked = new Prospect();
+      blocked.plan(w, c, origin, () => false);
+      blocked.recordResult(back, true);
+      blocked.recordInspection(nearby, false, w, undefined);
+      vi.advanceTimersByTime(20000);
+      expect(
+        blocked.reconsider(
+          w,
+          c,
+          origin,
+          () => false,
+          history,
+          () => true,
+          true,
+        )?.stairStart,
+      ).toBeFalsy();
+      expect(fresh({}, {}, true, (p) => p.x === 46)?.stairStart).toBeFalsy();
       history.push(step.survey);
       expect(fresh()?.phase).not.toContain("照明");
       history.pop();

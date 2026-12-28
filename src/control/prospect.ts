@@ -229,11 +229,13 @@ export class Prospect {
           ? rememberedEntry(w, c.position, home, avoid, memory)
           : undefined);
       const waypoint = entry?.end;
+      // A surveyed surface is spent as a destination, not as a leg
+      // of a connected descent. A remembered entrance alone does not
+      // establish an onward route. Always respect failed approaches.
       if (
         waypoint &&
-        ![...this.excluded, ...inspected].some(
-          (p) => distance(p, waypoint) < 10,
-        )
+        !this.excluded.some((p) => distance(p, waypoint) < 10) &&
+        (descent || !inspected.some((p) => distance(p, waypoint) < 10))
       ) {
         const step = {
           ...move(
