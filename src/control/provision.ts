@@ -315,6 +315,19 @@ function protectedWall(s: RoomState, dimension: string, p: Point) {
   );
 }
 
+// A trunk identified before the first cut can border a repair without
+// belonging to the wall. Keep the wider buffer for leaves and scaffolding.
+function protectedHarvest(s: RoomState, w: World, tree: Harvest, p: Point) {
+  if (w.block(p) !== tree.log || !tree.logs.some((q) => key(q) === key(p)))
+    return protectedWall(s, tree.dimension, p);
+  return (
+    reservedSite(s, tree.dimension, p) ||
+    s.repairs.some(
+      (r) => r.dimension === tree.dimension && key(r.position) === key(p),
+    )
+  );
+}
+
 export interface ApproachCounts {
   covered: number;
   unshielded: number;
@@ -2012,7 +2025,7 @@ export class Provisioner {
           w,
           c,
           t,
-          (p) => restricted(p) || protectedWall(s, c.dimension, p),
+          (p) => restricted(p) || protectedHarvest(s, w, t, p),
           eligible,
         );
         if (next) return choose(next, "備蓄の材料");
@@ -6485,7 +6498,7 @@ export class Provisioner {
         s.mode === "auto" &&
         w.context().dimension === stem.dimension &&
         allowed(op, s, stem.dimension) &&
-        !protectedWall(s, stem.dimension, op.position) &&
+        !protectedHarvest(s, w, stem, op.position) &&
         w.block(op.position) === a.expectedBlock;
       if (!confirmDig()) return;
     }

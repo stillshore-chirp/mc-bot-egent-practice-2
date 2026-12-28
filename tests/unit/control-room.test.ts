@@ -12209,3 +12209,51 @@ it("uses a nearby trunk during a stalled return without dropping the repair or i
   blocks.set(key({ x: 1, y: 69, z: 1 }), "dirt");
   expect(plan()?.op?.kind).toBe("place");
 });
+
+it("distinguishes a recorded trunk from the actual protected or repaired cell before digging", async () => {
+  for (const kind of ["nearby", "reserved", "repair", "changed"]) {
+    const { world, blocks, agent, store, state } = setup(),
+      s = state();
+    const root = { ...origin, x: 2 };
+    blocks.set(key({ ...root, y: 69 }), "grass_block");
+    blocks.set(key(root), "oak_log");
+    blocks.set(key({ ...root, y: 71 }), "oak_leaves");
+    const tree = timberStep(
+      { ...world, trees: () => [root] },
+      world.context(),
+      "tree",
+      () => true,
+    );
+    if (tree?.op?.kind !== "dig") throw Error("missing trunk");
+    s.repairs = [
+      {
+        item: "dirt",
+        at: Date.now(),
+        dimension: "overworld",
+        position: kind === "repair" ? root : { ...root, y: 72 },
+        evidence: "blast",
+      },
+    ];
+    if (kind === "reserved")
+      s.zones = [
+        { a: root, b: root, dimension: "overworld", kind: "protect", id: 1 },
+      ];
+    if (kind === "changed") blocks.set(key(root), "oak_planks");
+    store.writeRoom(s);
+    const room = new ControlRoom(store, world, agent);
+    let cut = false;
+    await room.supply(
+      tree,
+      async (op, _p, _e, check) => {
+        if (op.kind === "dig" && check?.()) {
+          cut = true;
+          blocks.delete(key(root));
+        }
+        return view;
+      },
+      () => true,
+    );
+    expect(cut, kind).toBe(kind === "nearby");
+    expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
+  }
+});
