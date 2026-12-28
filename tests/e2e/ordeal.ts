@@ -1578,6 +1578,154 @@ async function yardTrial(
   }
 }
 
+// At the same height, a pillar top is hidden but a side face can
+// support the window. Keep the repair queued throughout the timber job.
+async function highWindowTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const position = { x: 37, y: 211, z: -15 };
+  const dimension = client.survey.context().dimension;
+  const stock = (name: string) =>
+    readInventoryCount(r, bot, name, "#window", "fixture");
+  const pending = () =>
+    roomSchema
+      .parse(store.readRoom())
+      .repairs.some((q) => key(q.position) === key(position));
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 32, y: 208, z: -15 } },
+        repairs: [
+          {
+            dimension,
+            position,
+            item: "glass",
+            at: Date.now() - 40000,
+            evidence: "blast",
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "fill -2 207 -20 46 207 -10 stone",
+      "fill 37 208 -15 37 210 -15 stone",
+      "setblock 4 207 -15 dirt",
+      "fill 4 208 -15 4 211 -15 birch_log",
+      "fill 3 212 -16 5 213 -14 birch_leaves[persistent=true]",
+      'summon husk 43.5 208 -14.5 {NoAI:1b,PersistenceRequired:1b,Tags:["window_guard"]}',
+      "tp " + bot + " 10.5 208 -14.5 90 0",
+      "clear " + bot,
+      ...[
+        "glass",
+        "iron_sword",
+        "iron_pickaxe",
+        "iron_axe",
+        "bread 4",
+        "torch 8",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(1500);
+    const room = makeRoom(client, store);
+    if (
+      client.survey.safeApproach(position, "supply") ||
+      !pending() ||
+      (await stock("glass")) !== 1 ||
+      (await stock("birch_log")) !== 0
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("window-blocked");
+    for (let i = 0; i < 15; i++) {
+      const observed = await body.observe();
+      const drop = observed.perception.nearbyDroppedItems?.entities.find(
+        (e) => e.droppedItem?.name === "birch_log",
+      );
+      const step = room.provision(observed, () => false);
+      const action = step?.op;
+      const target =
+        action?.kind === "move_to"
+          ? Math.floor(action.position.x)
+          : action?.kind === "dig"
+            ? Math.floor(action.position.y)
+            : 0;
+      const seen = drop
+        ? [Math.floor(drop.position.y), Math.round(10 * drop.distance)].join(
+            "-",
+          )
+        : "none";
+      checkpoint(
+        ["window-wood", action?.kind ?? "none", target, seen].join("-"),
+      );
+      if (
+        !step?.op ||
+        !pending() ||
+        step.phase === "修繕箇所の手前まで移動" ||
+        "repair" in step
+      )
+        return false;
+      if (
+        drop &&
+        action?.kind === "move_to" &&
+        drop.position.y > 209.5 &&
+        Math.floor(drop.position.x) === 4 &&
+        Math.floor(drop.position.z) === -15
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "window");
+      // Let the lower logs settle. Request the next decision immediately
+      // on the last cut to catch a drop still falling above the root.
+      if (step.op.kind === "dig" && step.op.position.y < 211) await delay(700);
+      const held = await stock("birch_log");
+      const at = client.survey.context().position;
+      checkpoint(
+        "window-after-" + [Math.floor(at.x), Math.floor(at.y), held].join("-"),
+      );
+      if (step.op.kind === "dig" && step.op.position.y === 211) {
+        await r.command(
+          'execute store result score #logs fixture if entity @e[type=item,x=0,y=206,z=-20,dx=9,dy=9,dz=10,nbt={Item:{id:"minecraft:birch_log"}}]',
+        );
+        checkpoint(
+          "window-drops-" + String(await readScore(r, "#logs", "fixture")),
+        );
+      }
+      if (held === 4) break;
+    }
+    if (
+      !pending() ||
+      (await stock("birch_log")) !== 4 ||
+      (await stock("glass")) !== 1 ||
+      client.survey.block(position) !== "air"
+    )
+      return false;
+    checkpoint("window-wood-complete");
+    await r.command("setblock 38 211 -15 stone");
+    await r.command("kill @e[tag=window_guard]");
+    await delay(600);
+    for (let i = 0; i < 8; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      checkpoint("window-repair-" + (step?.op?.kind ?? "none"));
+      if (!step?.op || !pending()) return false;
+      await executeRepairStep(room, body, dimension, step, "window");
+      if (!pending()) break;
+    }
+    await r.command(
+      "execute store success score #placed fixture run execute if block 37 211 -15 glass",
+    );
+    return (
+      !pending() &&
+      (await readScore(r, "#placed", "fixture")) === 1 &&
+      (await stock("glass")) === 0 &&
+      (await stock("birch_log")) === 4
+    );
+  } finally {
+    store.close();
+  }
+}
+
 // A solid obsidian band can be walked on by the player, but the surface
 // survey cannot certify a continuous repair stance across it. Only one
 // repair is pending, so a successful walk cannot stand in for construction.
@@ -1740,16 +1888,38 @@ async function repairSupplyTrial(
           (uphill && client.survey.context().position.y <= 208)
         )
           return false;
-      } else
-        return (
-          (await placed()) &&
-          !pending() &&
-          (uphill
-            ? !client.survey.context().stock[item]
-            : crafted &&
-              (await readInventoryCount(r, bot, item, "#rest", "fixture")) ===
-                5)
+      } else {
+        const block = await placed();
+        const queued = pending();
+        const remaining = await readInventoryCount(
+          r,
+          bot,
+          item,
+          "#rest",
+          "fixture",
         );
+        // The block packet can precede the hand slot update. Only
+        // await the client when Paper already confirms consumption.
+        let held = client.survey.context().stock[item] ?? 0;
+        if (uphill && block && !queued && remaining === 0 && held > 0) {
+          checkpoint("upslope-slot-lag");
+          for (const ms of [50, 100, 200, 400, 800]) {
+            await delay(ms);
+            held = client.survey.context().stock[item] ?? 0;
+            if (held === 0) break;
+          }
+        }
+        checkpoint(
+          scenario +
+            "-readback-" +
+            [Number(block), Number(queued), held, remaining].join("-"),
+        );
+        return (
+          block &&
+          !queued &&
+          (uphill ? held === 0 && remaining === 0 : crafted && remaining === 5)
+        );
+      }
     }
     return false;
   } finally {
@@ -11663,6 +11833,7 @@ export async function verifyOrdeal(
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
+      "high-window": () => highWindowTrial(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       climb: () => oreClimbTrial(client, body, r, bot),

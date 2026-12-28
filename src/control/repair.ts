@@ -332,6 +332,49 @@ function placement(
   };
 }
 
+// A detour can change connectivity, but it cannot create a support face.
+// Recheck the terrain on every decision, including ground three blocks
+// below a high window whose side is reachable from the ground.
+function* workSpots(s: RoomState, w: World, c: Context, p: Point) {
+  for (let x = -2; x <= 2; x++)
+    for (let z = -2; z <= 2; z++) {
+      if (!x && !z) continue;
+      for (let y = -3; y <= 3; y++) {
+        const feet = offset(p, x, y, z);
+        const support = offset(feet, 0, -1);
+        const floor = w.block(support);
+        if (floor === null) {
+          // An unloaded column can still reveal a usable stance on approach.
+          yield null;
+          continue;
+        }
+        if (
+          !ordinary(floor) ||
+          !clear(w, feet) ||
+          !clear(w, offset(feet)) ||
+          !clear(w, offset(feet, 0, 2)) ||
+          !keepsExit(w, feet, p) ||
+          [feet, support, offset(feet)].some((q) =>
+            reservedSite(s, c.dimension, q),
+          ) ||
+          !nearSite(w, offset(feet, 0.5, 0, 0.5), p)
+        )
+          continue;
+        yield feet;
+      }
+    }
+}
+
+export function canApproachRepair(
+  s: RoomState,
+  w: World,
+  c: Context,
+  r: Repair,
+) {
+  // Only exclude a detour when every nearby column rules out construction.
+  return canPatch(s, w, c, r) && !workSpots(s, w, c, r.position).next().done;
+}
+
 function stance(
   s: RoomState,
   w: World,
@@ -344,29 +387,11 @@ function stance(
 ) {
   const p = repair.position;
   const options: Point[] = [];
-  for (let x = -2; x <= 2; x++)
-    for (let z = -2; z <= 2; z++) {
-      if (!x && !z) continue;
-      for (let y = -2; y <= 3; y++) {
-        const feet = offset(p, x, y, z);
-        const support = offset(feet, 0, -1);
-        if (
-          !ordinary(w.block(support) ?? "") ||
-          !clear(w, feet) ||
-          !clear(w, offset(feet)) ||
-          !clear(w, offset(feet, 0, 2)) ||
-          !keepsExit(w, feet, p) ||
-          [feet, support, offset(feet)].some((q) =>
-            reservedSite(s, c.dimension, q),
-          ) ||
-          !nearSite(w, offset(feet, 0.5, 0, 0.5), p) ||
-          distance(offset(feet, 0.5, 0, 0.5), c.position) <= 0.9 ||
-          unsafe(feet)
-        )
-          continue;
-        options.push(feet);
-      }
-    }
+  for (const feet of workSpots(s, w, c, p)) {
+    if (!feet) continue;
+    if (distance(offset(feet, 0.5, 0, 0.5), c.position) > 0.9 && !unsafe(feet))
+      options.push(feet);
+  }
   let disconnected = false;
   const cost = (q: Point) => distance(q, c.position) + 1.5 * distance(q, p);
   for (const q of options.sort(

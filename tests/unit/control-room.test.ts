@@ -4760,6 +4760,72 @@ it.each([
   },
 );
 
+it("keeps working when a high repair has no visible support, then rechecks the route", () => {
+  const { world, store, agent, state } = setup();
+  const site = { ...origin, x: 27, y: 73 };
+  const repair = {
+    position: site,
+    item: "glass",
+    dimension: "overworld",
+    evidence: "blast",
+    at: Date.now() - 40000,
+  };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { ...origin, x: 24 } },
+      repairs: [repair],
+    }),
+  );
+  let side = false,
+    closed = true,
+    loaded = true;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        stock: {
+          glass: 1,
+          torch: 8,
+          bread: 4,
+          stone_sword: 1,
+          stone_pickaxe: 1,
+        },
+      }),
+      safeApproach: (p) => key(p) !== key(site),
+      block: (p) => {
+        if (!loaded && p.x === 29) return null;
+        if (p.y < 70) return "stone";
+        if (p.x === 27 && !p.z && p.y < 73) return "stone";
+        if (side && p.x === 28 && !p.z && p.y === 73) return "stone";
+        if (closed && p.x === 16 && p.y === 70) return "obsidian";
+        return "air";
+      },
+      repairFace: (feet) => side && feet.x < 27 && feet.y === 70,
+    },
+    agent,
+  );
+  const next = () =>
+    room.provision(
+      { ...view, perception: { ...view.perception, entities: [], blocks: [] } },
+      () => false,
+    );
+  const detour = "修繕箇所の手前まで移動";
+  expect(next()?.phase).not.toBe(detour);
+  expect(state().repairs).toEqual([repair]);
+  loaded = false;
+  expect(next()?.phase).toBe(detour);
+  loaded = true;
+  side = true;
+  expect(next()?.phase).toBe(detour);
+  closed = false;
+  expect(next()?.phase).toBe("修繕箇所の脇に足場を確保");
+  side = false;
+  expect(next()?.phase).not.toBe(detour);
+  expect(state().repairs).toEqual([repair]);
+});
+
 it("scouts a connected beach, rechecks the exposed edge beyond kiln range and carries sand back", async () => {
   const { world, store, agent, operator } = setup();
   const stock: Record<string, number> = {
@@ -6680,6 +6746,104 @@ it.each(sampleCases)(
         kind: "dig",
         position: { x: 41, y: 31, z: 2 },
       });
+  },
+);
+
+it.each([
+  "falling",
+  "lower",
+  "other",
+  "held",
+  "near",
+  "blocked",
+  "far",
+  "lost",
+  "expired",
+] as const)(
+  "handles the last falling log without chasing unrelated drops (%s)",
+  async (variant) => {
+    const { world, store, agent, blocks } = setup();
+    store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));
+    const root = { ...origin, x: 46 },
+      upper = { ...root, y: 73 };
+    blocks.set(key(upper), "birch_log");
+    blocks.set(key({ ...root, y: 69 }), "dirt");
+    const stock = { birch_log: 3, bread: 4, stone_axe: 1 };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          stock: { ...stock },
+          position: { ...origin, x: 45 },
+        }),
+      },
+      agent,
+    );
+    const harvest = {
+      dimension: "overworld",
+      root,
+      log: "birch_log",
+      logs: [upper],
+      stump: false,
+      scaffold: [],
+    };
+    await room.supply(
+      {
+        phase: "伐採",
+        timber: root,
+        harvest,
+        op: { kind: "dig", position: upper },
+        expectedBlock: "birch_log",
+      },
+      async () => {
+        blocks.delete(key(upper));
+        if (variant === "blocked") blocks.set(key({ ...root, y: 71 }), "stone");
+        if (variant === "held") stock.birch_log++;
+        return view;
+      },
+      () => true,
+    );
+    if (variant === "expired") {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3000);
+      onTestFinished(() => {
+        clock.mockRestore();
+      });
+    }
+    const item = {
+      id: 11,
+      distance: 3.4,
+      position: {
+        dimension: "overworld",
+        x: variant === "far" ? 50 : 46.5,
+        y: variant === "lower" ? 67 : variant === "near" ? 70 : 73.1,
+        z: 0.5,
+      },
+      droppedItem: {
+        name: variant === "other" ? "oak_log" : "birch_log",
+        count: 1,
+      },
+    };
+    const observed = {
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: { entities: variant === "lost" ? [] : [item] },
+      },
+    } as unknown as PlayerBodyObservation;
+    const next = () => room.provision(observed, () => false);
+    const picked = next();
+    if (variant === "falling" || variant === "near") {
+      expect(picked?.op).toEqual({ kind: "collect_item", entityId: 11 });
+      if (!picked) throw Error();
+      await room.supply(
+        picked,
+        async () => null,
+        () => true,
+      );
+      expect(next()?.op?.kind).not.toBe("collect_item");
+    } else expect(picked?.op?.kind).not.toBe("collect_item");
   },
 );
 
