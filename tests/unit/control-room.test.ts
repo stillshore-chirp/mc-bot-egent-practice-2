@@ -4760,7 +4760,7 @@ it.each([
   },
 );
 
-it("keeps working when a high repair has no visible support, then rechecks the route", () => {
+it("keeps working when a high repair has no visible support, then rechecks the route", async () => {
   const { world, store, agent, state } = setup();
   const site = { ...origin, x: 27, y: 73 };
   const repair = {
@@ -4776,7 +4776,8 @@ it("keeps working when a high repair has no visible support, then rechecks the r
       repairs: [repair],
     }),
   );
-  let side = false,
+  let glass = 1,
+    side = false,
     closed = true,
     loaded = true;
   const room = new ControlRoom(
@@ -4786,7 +4787,7 @@ it("keeps working when a high repair has no visible support, then rechecks the r
       context: () => ({
         ...world.context(),
         stock: {
-          glass: 1,
+          glass,
           torch: 8,
           bread: 4,
           stone_sword: 1,
@@ -4816,6 +4817,17 @@ it("keeps working when a high repair has no visible support, then rechecks the r
   expect(state().repairs).toEqual([repair]);
   loaded = false;
   expect(next()?.phase).toBe(detour);
+  const first = next();
+  if (!first || !("repair" in first)) throw Error("missing repair target");
+  expect(first.repair).toEqual(repair);
+  // The material can disappear after selection or between two waypoints.
+  glass = 0;
+  const run = vi.fn(async () => null);
+  await room.supply(first, run, () => true);
+  expect(run).not.toHaveBeenCalled();
+  expect(next()?.phase).not.toBe(detour);
+  expect(state().repairs).toEqual([repair]);
+  glass = 1;
   loaded = true;
   side = true;
   expect(next()?.phase).toBe(detour);
@@ -4911,11 +4923,12 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
     () => true,
   );
   // The repair is three blocks higher and the direct route is blocked.
-  // A detour competes with the local job even without any glass in hand.
-  const detour = { phase: "修繕箇所の手前まで移動", op: { kind: "move_to" } };
-  expect(next(room)).toMatchObject(detour);
+  // Without glass, neither a new planner nor the arriving one should
+  // head for the window. A reservation must also prevent digging.
+  const detour = "修繕箇所の手前まで移動";
+  expect(next(room)?.phase).not.toBe(detour);
   visible = true;
-  expect(next(new ControlRoom(store, w, agent))).toMatchObject(detour);
+  expect(next(new ControlRoom(store, w, agent))?.phase).not.toBe(detour);
   // No approach to the sand itself is needed from this adjacent cell.
   approachBlocked = true;
   expect(next(room)?.op?.kind).toBe("dig");
@@ -4934,7 +4947,9 @@ it("scouts a connected beach, rechecks the exposed edge beyond kiln range and ca
   const reserved = roomSchema.parse(store.readRoom()).zones[0];
   if (!reserved) throw Error("missing reservation");
   expect(reserved).toMatchObject({ kind: "source", a: sand, b: sand });
-  expect(next(room)).toMatchObject(detour);
+  const blocked = next(room);
+  expect(blocked?.phase).not.toBe(detour);
+  expect(blocked?.op).not.toEqual({ kind: "dig", position: sand });
   await room.command(
     {
       command: { op: "remove", id: reserved.id },

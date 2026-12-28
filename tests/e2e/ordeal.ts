@@ -1933,6 +1933,134 @@ async function repairSupplyTrial(
   }
 }
 
+async function interruptedRepair(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const position = { x: 54, y: 217, z: -15 };
+  const item = "cobblestone_wall";
+  const pending = () =>
+    roomSchema
+      .parse(store.readRoom())
+      .repairs.some((q) => key(q.position) === key(position));
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { ...position, x: 51 } },
+        repairs: [
+          {
+            position,
+            dimension,
+            item,
+            at: Date.now() - 40000,
+            evidence: "blast",
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "fill 7 207 -17 62 207 -13 stone",
+      ...[13, 16, 19, 22, 25, 28, 36, 40, 44].map(
+        (x, i) => `fill ${x} 208 -17 62 ${208 + i} -13 stone`,
+      ),
+      "fill 17 209 -17 17 209 -13 obsidian",
+      "fill 39 214 -17 39 214 -13 obsidian",
+      "tp " + bot + " 10.5 208 -14.5 -90 -10",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+      ...[item, "iron_sword", "bread 4", "torch 4"].map(
+        (i) => "give " + bot + " " + i,
+      ),
+      'summon husk 60.5 217 -14.5 {NoAI:1b,PersistenceRequired:1b,Tags:["repair_resume"]}',
+    ])
+      await r.command(cmd);
+    await delay(1500);
+    const room = makeRoom(client, store);
+    const next = async () => room.provision(await body.observe(), () => false);
+    const walk = "修繕箇所の手前まで移動";
+    const first = await next();
+    if (first?.phase !== walk) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, dimension, first, "first-leg");
+    const here = client.survey.context().position;
+    const onward = await next();
+    checkpoint(["waypoint", Math.floor(here.x), Math.floor(here.y)].join("-"));
+    if (!pending() || here.x < 28 || here.y !== 214 || onward?.phase !== walk)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Lose the building material between two viable legs. Keep the same
+    // terrain, support, queue and route while the planner reconsiders.
+    await r.command("clear " + bot + " " + item);
+    await delay(400);
+
+    if (client.survey.context().stock[item])
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 2; i++) {
+      const step = await next();
+      if (step?.phase === walk || !pending()) {
+        checkpoint("empty-repair-trip");
+        return false;
+      }
+    }
+    const ore = { x: Math.floor(here.x) + 1, y: 214, z: Math.floor(here.z) };
+    await r.command(`setblock ${ore.x} 214 ${ore.z} iron_ore`);
+    await delay(450);
+    for (let i = 0; i < 5; i++) {
+      const step = await next();
+      const act = step?.op;
+      checkpoint("mine-" + (act?.kind ?? "none"));
+      if (
+        !step ||
+        !act ||
+        !pending() ||
+        step.phase === walk ||
+        !(
+          act.kind === "equip" ||
+          act.kind === "collect_item" ||
+          (act.kind === "dig" && key(act.position) === key(ore))
+        )
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "mine");
+      await delay(850);
+      if (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture"))
+        break;
+    }
+    if (
+      !pending() ||
+      client.survey.block(ore) !== "air" ||
+      (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture")) !== 1
+    )
+      return false;
+    checkpoint("mined-before-restock");
+    await r.command("give " + bot + " " + item);
+    await delay(400);
+    for (let i = 0; i < 6; i++) {
+      const step = await next();
+      const act = step?.op;
+      checkpoint("resume-" + (act?.kind ?? "none"));
+      if (!step || !act || !pending() || (i === 0 && step.phase !== walk))
+        return false;
+      await executeRepairStep(room, body, dimension, step, "resume");
+      if (act.kind === "place" && act.item === item) {
+        await r.command(
+          "execute store success score #wall fixture run execute if block 54 217 -15 cobblestone_wall",
+        );
+        return (
+          (await readScore(r, "#wall", "fixture")) === 1 &&
+          !pending() &&
+          (await readInventoryCount(r, bot, item, "#rest", "fixture")) === 0
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 async function oreClimbTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -12784,6 +12912,7 @@ export async function verifyOrdeal(
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
+      "repair-resume": () => interruptedRepair(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       climb: () => oreClimbTrial(client, body, r, bot),

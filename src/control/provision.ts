@@ -3380,6 +3380,11 @@ export class Provisioner {
             this.blockedRepair.until,
           );
         if (!local) stores.refresh(s, w, c, restricted);
+        const avoid = (p: Point) =>
+          restricted(p) ||
+          (this.blockedRepair?.dimension === c.dimension &&
+            this.blockedRepair.until > now &&
+            range(this.blockedRepair.p, p) < 4);
         const repair = repairStep(
           s,
           w,
@@ -3387,11 +3392,7 @@ export class Provisioner {
           v,
           stores,
           free,
-          (p) =>
-            restricted(p) ||
-            (this.blockedRepair?.dimension === c.dimension &&
-              this.blockedRepair.until > now &&
-              range(this.blockedRepair.p, p) < 4),
+          avoid,
           eligible,
           local,
           checks,
@@ -3419,23 +3420,24 @@ export class Provisioner {
           }
           return choose(repair, "拠点の修繕", "欠損と足場を照合");
         }
-      }
-      // After a detour through lower ground a direct route can fail
-      // the safety check. Approach an independent, dry waypoint only.
-      if (
-        upkeep &&
-        !local &&
-        !s.smelting &&
-        !s.locks.includes("place") &&
-        !s.locks.includes("move_to")
-      ) {
+        // A waypoint is part of a specific repair. Use the same unreserved
+        // stock and failed-site exclusions as the final walk. Without the
+        // material, leave the queue intact and let sourcing or mining run.
+        if (
+          local ||
+          s.smelting ||
+          s.locks.includes("place") ||
+          s.locks.includes("move_to")
+        )
+          return;
         const target = s.repairs.find(
           (r) =>
             r.dimension === c.dimension &&
+            free[r.item] &&
             r.position.y >= c.position.y + 3 &&
             range(c.position, r.position) >= 18 &&
             range(c.position, r.position) <= 48 &&
-            !restricted(r.position) &&
+            !avoid(r.position) &&
             w.safeApproach?.(r.position, "supply") === false &&
             canApproachRepair(s, w, c, r),
         );
@@ -3448,7 +3450,13 @@ export class Provisioner {
           );
           if (via && via.y >= c.position.y) {
             const step = move(via, "修繕箇所の手前まで移動", 1.5);
-            if (eligible(step)) return choose(step, "拠点の修繕", "足場へ移動");
+            // A waypoint alone does not justify leaving the mining relay.
+            if (eligible(step))
+              return choose(
+                { ...step, repair: target },
+                "拠点の修繕",
+                "足場へ移動",
+              );
           }
         }
       }
@@ -6040,6 +6048,7 @@ export class Provisioner {
     if (
       "repair" in a &&
       ((op.kind === "place" && !keepsExit(w, before.position, op.position)) ||
+        !availableStock(s, before, w)[a.repair.item] ||
         !canPatch(s, w, before, a.repair))
     )
       return;
