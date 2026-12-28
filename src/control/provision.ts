@@ -3949,7 +3949,7 @@ export class Provisioner {
     }
     const scan =
       stores.inspect(c) ??
-      (planning &&
+      ((planning || (overworld && this.prospect.returningToBase)) &&
       !front &&
       !threatened &&
       !breakingOff &&

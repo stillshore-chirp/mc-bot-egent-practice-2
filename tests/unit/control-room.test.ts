@@ -13124,7 +13124,9 @@ it("distinguishes a recorded trunk from the actual protected or repaired cell be
     expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
   }
 });
-function restockedHome(mode: "stale" | "fresh" | "stocked" | "far" | "known") {
+function restockedHome(
+  mode: "return" | "stale" | "fresh" | "stocked" | "far" | "known",
+) {
   const { store, world, agent, blocks, state } = setup();
   const near = { ...origin, x: mode === "far" ? 20 : 3 };
   const mate = { ...near, z: 1 };
@@ -13147,7 +13149,7 @@ function restockedHome(mode: "stale" | "fresh" | "stocked" | "far" | "known") {
       space: {},
     });
   store.writeRoom(s);
-  let position = origin;
+  let position = mode === "return" ? { ...origin, y: 65, x: -3 } : origin;
   const stock: Record<string, number> =
     mode === "stocked"
       ? {
@@ -13170,8 +13172,13 @@ function restockedHome(mode: "stale" | "fresh" | "stocked" | "far" | "known") {
       store,
       {
         ...world,
-        context: () => ({ ...world.context(), position, stock: { ...stock } }),
-        baseChests: () => (mode === "stale" ? [] : boxes),
+        context: () => ({
+          ...world.context(),
+          position,
+          ...(mode === "return" ? { health: 11, food: 17 } : {}),
+          stock: { ...stock },
+        }),
+        baseChests: () => (mode === "stale" || mode === "return" ? [] : boxes),
         chestMate: (p) =>
           key(p) === key(near) ? mate : key(p) === key(mate) ? near : undefined,
       },
@@ -13271,3 +13278,32 @@ it.each(["fresh", "stocked", "far", "known"] as const)(
     else expect(step && "storage" in step).toBeFalsy();
   },
 );
+
+it("checks a nearby empty supply box after a failed climb back to a damaged workshop", async () => {
+  const f = restockedHome("return");
+  const room = f.room();
+  await room.supply(
+    {
+      phase: "return",
+      returning: true,
+      survey: origin,
+      op: {
+        kind: "move_to",
+        position: { ...origin, x: 0.5, z: 0.5 },
+        range: 2.8,
+      },
+    },
+    async () => null,
+    () => true,
+  );
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 501);
+  try {
+    expect(room.provisionDue).toBe(true);
+    expect(room.provision(view, () => false)).toMatchObject({
+      storage: { position: f.near },
+      op: { kind: "move_to" },
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
