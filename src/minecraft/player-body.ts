@@ -2928,6 +2928,10 @@ export class MineflayerPlayerBody implements PlayerBody {
     const craftCrossedLife = operation.kind === "craft" && !sameLife;
     const confirmed =
       (active.checks?.rangedContact === undefined || sameLife) &&
+      // A position inside the goal cell can still be an interrupted
+      // swim or a transient jump before the server corrects the player.
+      (!active.checks?.surfaceSwim ||
+        (commandError === undefined && !controller.signal.aborted)) &&
       !active.interruptedForAir &&
       (operation.kind !== "window_transfer" ||
         (sameLife &&
@@ -3810,27 +3814,55 @@ export class MineflayerPlayerBody implements PlayerBody {
               !valid()
             )
               throw new Error("Unsafe surface leg");
+            // Pull clear of the corner before jumping onto an adjacent
+            // lip. At the edge of a narrow opening the player's shoulder
+            // can overlap the wall beside the target.
+            const center = start.floored().offset(0.5, 0, 0.5);
+            const landing = target.y === center.y + 1;
+            let align =
+              landing &&
+              Math.abs(target.x - center.x) + Math.abs(target.z - center.z) ===
+                1;
             try {
               for (let tick = 0; tick < 110; tick++) {
                 if (!this.isCurrentAction(bot, signal, active))
                   throw abortError(signal);
                 const pos = bot.entity.position;
-                const dx = target.x - pos.x,
-                  dz = target.z - pos.z;
+                if (
+                  align &&
+                  (Math.hypot(center.x - pos.x, center.z - pos.z) < 0.14 ||
+                    tick >= 12)
+                )
+                  align = false;
+                const aim = align ? center : target;
+                const dx = aim.x - pos.x,
+                  dz = aim.z - pos.z;
                 const distance = Math.hypot(dx, dz);
                 // Match the block used by post-action verification. A bob
                 // just below the surface still occupies the lower cell.
                 if (
+                  !align &&
                   distance < 0.38 &&
                   Math.abs(target.y - pos.y) < 0.45 &&
                   Math.floor(pos.y) === Math.floor(target.y)
-                )
-                  return;
+                ) {
+                  if (!landing) return;
+                  if (!valid()) throw new Error("Shore blocked");
+                  if (
+                    bot.entity.onGround &&
+                    !(bot.entity as { isInWater?: boolean }).isInWater
+                  )
+                    return;
+                  bot.setControlState("forward", false);
+                  bot.setControlState("jump", false);
+                  await waitForPhysicsTick(bot, signal);
+                  continue;
+                }
                 // The swim already steers up to breathe. Yield to an actual
                 // recovery interrupt or a lost surface, not a health estimate.
                 if (!valid() || pos.y < start.y - 1.25)
                   throw new Error("Surface leg interrupted");
-                if (distance > 0.25)
+                if (align || distance > 0.25)
                   await bot.look(Math.atan2(-dx, -dz), 0, true);
                 if (!this.isCurrentAction(bot, signal, active))
                   throw abortError(signal);
@@ -3838,12 +3870,13 @@ export class MineflayerPlayerBody implements PlayerBody {
                 // initial plunge too deep to keep surface control.
                 bot.setControlState(
                   "jump",
-                  active.checks.homeSurface === undefined ||
-                    (bot.entity as { isInWater?: boolean }).isInWater ===
-                      true ||
-                    pos.y < active.checks.homeSurface - 0.1,
+                  !align &&
+                    (active.checks.homeSurface === undefined ||
+                      (bot.entity as { isInWater?: boolean }).isInWater ===
+                        true ||
+                      pos.y < active.checks.homeSurface - 0.1),
                 );
-                bot.setControlState("forward", distance > 0.25);
+                bot.setControlState("forward", align || distance > 0.25);
                 await waitForPhysicsTick(bot, signal);
               }
               throw new Error("Surface leg stalled");

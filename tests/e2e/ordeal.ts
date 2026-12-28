@@ -2752,6 +2752,172 @@ async function gearTrial(
   }
 }
 
+async function ledgeBankTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  blocked: boolean,
+  edge = "11.77406112779 207.0615782272 -16.30000001192093",
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill 7 206 -24 15 210 -10 stone",
+      "fill 8 208 -23 14 209 -11 air",
+      "fill 8 207 -18 14 207 -17 water",
+      "setblock 12 207 -18 stone",
+      "setblock 10 209 -17 stone",
+      "setblock 10 209 -16 stone",
+      "fill 12 208 -16 14 208 -16 stone",
+      "clear " + bot,
+      "tp " + bot + " " + edge + " 0 0",
+      "summon item 11.5 208 " +
+        (blocked ? "-21.5" : "-12.5") +
+        ' {Item:{id:"minecraft:raw_iron",count:2},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(450);
+    const start = await body.observe();
+    const first = room.provision(start, () => false);
+    if (
+      !start.self.inWater ||
+      first?.op?.kind !== "move_to" ||
+      first.op.position.z !== -15.5 ||
+      first.op.position.y !== 208
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("ledge-" + (first.swim ? "swim" : "walk"));
+    const from = new Date().toISOString();
+    const begin = Date.now();
+    // Trigger the cave-in at dispatch, before a delayed test observer
+    // could close a bank the player has already crossed.
+    let caveIn: Promise<boolean> | undefined;
+    const off = body.onEvent((event) => {
+      if (!blocked || caveIn || event.type !== "operation_dispatched") return;
+      const op = store.snapshot().activeOperation?.operation;
+      if (op?.kind === "move_to" && op.position.z === -15.5)
+        caveIn = expectRconSuccess(r, "setblock 11 209 -16 stone").then(
+          () => true,
+          () => false,
+        );
+    });
+    try {
+      await runtime.start();
+      if (blocked) {
+        for (let i = 0; i < 200 && !caveIn; i++) await delay(10);
+        if (!(await caveIn)) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("ledge-blocked");
+      }
+    } finally {
+      off();
+    }
+    let landed = false;
+    let seen = 0;
+    while (Date.now() - begin < 13000) {
+      await delay(100);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 30,
+      }).records;
+      const view = await body.observe();
+      const pos = view.self.position;
+      if (seen !== ops.length) {
+        for (const {
+          operation,
+          bodyEvidence: { after },
+          status,
+        } of ops.slice(seen))
+          checkpoint(
+            [
+              "edge",
+              operation.kind === "move_to"
+                ? Math.floor(operation.position.z)
+                : operation.kind,
+              status,
+              after.position && Math.floor(after.position.y),
+              after.position && Math.floor(after.position.z),
+              after.inWater ? "wet" : "dry",
+            ].join("-"),
+          );
+        seen = ops.length;
+      }
+      if (
+        ops.some((o) => !o.bodyEvidence.sameLife) ||
+        view.self.health !== start.self.health
+      )
+        return false;
+      if (
+        !landed &&
+        !view.self.inWater &&
+        pos.y >= 208 &&
+        (blocked ? pos.z < -18 : pos.z > -16)
+      ) {
+        const p = await readServerPosition(r, bot);
+        if (p.y < 208 || (blocked ? p.z >= -18 : p.z <= -16)) continue;
+        checkpoint("ledge-dry-" + String(Date.now() - begin));
+        landed = true;
+      }
+      if (
+        !landed ||
+        !ops.some(
+          (o) =>
+            o.operation.kind === "collect_item" && o.status === "successful",
+        )
+      )
+        continue;
+      const moves = ops.filter((o) => o.operation.kind === "move_to");
+      const arrival = moves.find(
+        (o) =>
+          o.status === "successful" &&
+          o.bodyEvidence.after.inWater === false &&
+          o.operation.kind === "move_to" &&
+          (blocked
+            ? o.operation.position.z < -18
+            : o.operation.position.z === -15.5),
+      );
+      const iron = await readInventoryCount(
+        r,
+        bot,
+        "raw_iron",
+        "#iron",
+        "fixture",
+      );
+      checkpoint("ledge-iron-" + String(iron));
+      return (
+        !!arrival &&
+        ops
+          .slice(ops.indexOf(arrival) + 1)
+          .some(
+            (o) =>
+              o.operation.kind === "collect_item" && o.status === "successful",
+          ) &&
+        (!blocked ||
+          (moves.length >= 2 &&
+            moves[0]?.operation.kind === "move_to" &&
+            moves[0].operation.position.z === -15.5 &&
+            moves[0].bodyEvidence.after.inWater === true &&
+            moves[0].status !== "successful")) &&
+        iron === 2 &&
+        !view.self.inWater
+      );
+    }
+    checkpoint("ledge-timeout");
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 7 206 -24 15 210 -10 air");
+  }
+}
+
 async function grassBankTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -6806,7 +6972,8 @@ async function bankTrial(
         (wet
           ? op?.kind !== "move_to" || key(cell(op.position)) !== key(landing)
           : op?.kind !== "dig" ||
-            key(op.position) !== key({ ...landing, x: 13, y: 18 }))
+            key(op.position) !== key({ ...landing, x: 13, y: 18 })) ||
+        (wet && (!next.swim || !next.guardSwim))
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       await room.supply(
@@ -6822,12 +6989,12 @@ async function bankTrial(
               expectedOutcome: next.phase,
             },
           });
-          const result = await body.execute(
-            action,
-            undefined,
-            true,
-            guard ? { confirmDig: guard } : {},
-          );
+          const result = await body.execute(action, undefined, true, {
+            ...(guard ? { confirmDig: guard } : {}),
+            ...(next.swim && next.guardSwim
+              ? { surfaceSwim: next.guardSwim }
+              : {}),
+          });
           checkpoint("bank-" + action.kind + "-" + result.status);
           if (result.status !== "successful")
             throw new SmokeError("MOVE_NOT_CONFIRMED");
@@ -13143,6 +13310,32 @@ export async function verifyOrdeal(
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
       "relay-drop": () => workshopTrial(client, body, r, bot, owner, true),
+      "ledge-bank": async () => {
+        // Full precision at the collision boundary, a rounded position,
+        // and the position just after the drop was collected.
+        for (const edge of [
+          undefined,
+          "11.774 207.062 -16.3",
+          "11.5811 207.15904 -16.4189",
+        ]) {
+          if (
+            !(await ledgeBankTrial(
+              client,
+              body,
+              r,
+              bot,
+              owner,
+              create,
+              false,
+              edge,
+            ))
+          )
+            return false;
+        }
+        return true;
+      },
+      "ledge-shut": () =>
+        ledgeBankTrial(client, body, r, bot, owner, create, true),
       "grass-bank": () => grassBankTrial(client, body, r, bot, owner, create),
       "field-exit": () => fieldExitTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),

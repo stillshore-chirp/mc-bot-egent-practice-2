@@ -1008,6 +1008,40 @@ export class Provisioner {
       // A shelf can be wider than the local five-cell wading search.
       // Continue along it only with uninterrupted, verified footing.
       const shelf = solid(below);
+      // Crossing several legs on one shallow shelf must admit the same
+      // plants as wading. Never infer a deep swimming route from a plant.
+      const passableWater = (q: Point) =>
+        shelf
+          ? wading(w, q) && solid(offset(q, 0, -1))
+          : w.block(q) === "water";
+      const blocked = (q: Point) =>
+        reservedSite(s, c.dimension, q) || restricted(q);
+      const clearSwim = (target: Point, distance: number) => {
+        const n = Math.min(distance, 6);
+        for (let k = 1; k <= n; k++) {
+          const q = offset(
+            p,
+            Math.sign(target.x - p.x) * k,
+            0,
+            Math.sign(target.z - p.z) * k,
+          );
+          if (
+            blocked(q) ||
+            blocked(offset(q, 0, 1)) ||
+            !dry(offset(q, 0, 1)) ||
+            !dry(offset(q, 0, 2))
+          )
+            return false;
+          if (k === distance) {
+            if (
+              !solid(q) &&
+              !["clay", "sandstone", "gravel"].includes(w.block(q) ?? "")
+            )
+              return false;
+          } else if (!passableWater(q)) return false;
+        }
+        return true;
+      };
       if (shelf && !continuation && wading(w, p) && dry(offset(p, 0, 1))) {
         // Finish an in-reach stock check before walking straight back
         // to shore. Revalidate any requested withdrawal as on dry land.
@@ -1059,24 +1093,27 @@ export class Provisioner {
             break;
           }
         }
-        for (const p of exits.sort(
+        for (const land of exits.sort(
           (a, b) => range(a, c.position) - range(b, c.position),
         )) {
-          const exit = move(p, "浅瀬から岸へ戻る", 0.65);
+          const exit = move(land, "浅瀬から岸へ戻る", 0.65);
           if (
             !this.failures.has(JSON.stringify(exit.op)) &&
             exit.op &&
             allowed(exit.op, s, c.dimension)
-          )
+          ) {
+            // A one-block lip in water needs sustained upward input.
+            // Use the same bounded swim as on a longer shelf, preserving
+            // flat walk-outs and the original nearest-bank order.
+            const distance = Math.abs(land.x - p.x) + Math.abs(land.z - p.z);
+            const clear = () =>
+              dry(offset(p, 0, 2)) && clearSwim(land, distance);
+            if (land.y === p.y + 1 && clear())
+              return { ...exit, swim: land, guardSwim: clear };
             return exit;
+          }
         }
       }
-      // Crossing several legs on one shallow shelf must admit the same
-      // plants as wading. Never infer a deep swimming route from a plant.
-      const passableWater = (q: Point) =>
-        shelf
-          ? wading(w, q) && solid(offset(q, 0, -1))
-          : w.block(q) === "water";
       if (
         passableWater(p) &&
         (shelf || w.block(below) === "water" || continuation)
@@ -1084,8 +1121,6 @@ export class Provisioner {
         // At the surface, a long swim is only a series of short hops.
         // Find a real, loaded landing first. Never walk on an assumed floor.
         if (dry({ ...p, y: p.y + 1 }) && dry({ ...p, y: p.y + 2 })) {
-          const blocked = (q: Point) =>
-            reservedSite(s, c.dimension, q) || restricted(q);
           const options: { land: Point; target: Point; distance: number }[] =
             [];
           for (const [dx, dz] of [
@@ -1139,34 +1174,7 @@ export class Provisioner {
               return {
                 ...step,
                 swim: target,
-                guardSwim: () => {
-                  const n = Math.min(distance, 6);
-                  for (let k = 1; k <= n; k++) {
-                    const q = offset(
-                      p,
-                      Math.sign(target.x - p.x) * k,
-                      0,
-                      Math.sign(target.z - p.z) * k,
-                    );
-                    if (
-                      blocked(q) ||
-                      blocked(offset(q, 0, 1)) ||
-                      !dry(offset(q, 0, 1)) ||
-                      !dry(offset(q, 0, 2))
-                    )
-                      return false;
-                    if (k === distance) {
-                      if (
-                        !solid(q) &&
-                        !["clay", "sandstone", "gravel"].includes(
-                          w.block(q) ?? "",
-                        )
-                      )
-                        return false;
-                    } else if (!passableWater(q)) return false;
-                  }
-                  return true;
-                },
+                guardSwim: () => clearSwim(target, distance),
               };
             }
           }
@@ -6876,7 +6884,9 @@ export class Provisioner {
           : Date.now() + failureRetryMs;
       this.failures.set(JSON.stringify(op), until);
       if (op.kind === "move_to") this.repeatUntil = until;
-      this.after = Date.now() + 500;
+      // Keep the failed destination on cooldown. A swimming player
+      // needs the next bank check before idle collection can take over.
+      this.after = a.swim ? 0 : Date.now() + 500;
     }
     return ok;
   }
