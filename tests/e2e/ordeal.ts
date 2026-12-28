@@ -3424,6 +3424,7 @@ async function stowGearTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  wooden = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const p = { x: 10, y: 208, z: -18 };
@@ -3435,7 +3436,16 @@ async function stowGearTrial(
       "tp " + bot + " 10.5 208 -15.5 180 30",
       "clear " + bot,
       "item replace entity " + bot + " armor.legs with netherite_leggings",
-      "give " + bot + " netherite_leggings 3",
+      ...(wooden
+        ? [
+            "item replace entity " +
+              bot +
+              " weapon.mainhand with netherite_pickaxe",
+            "give " + bot + " wooden_pickaxe",
+            "give " + bot + " wooden_axe",
+            "give " + bot + " iron_axe",
+          ]
+        : ["give " + bot + " netherite_leggings 3"]),
       "give " + bot + " saddle 32",
     ])
       await r.command(cmd);
@@ -3457,6 +3467,56 @@ async function stowGearTrial(
     const before = await body.observe();
     const used = (v: typeof before) =>
       v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
+    if (wooden) {
+      if (used(before) !== 36) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      for (const remaining of [35, 34]) {
+        const step = room.provision(await body.observe(), () => false);
+        checkpoint("tools-" + (step?.op?.kind ?? "none"));
+        if (
+          step?.op?.kind !== "open_window" ||
+          !step.deposit?.item.startsWith("wooden_")
+        )
+          return false;
+        await room.supply(step, dispatch, () => true);
+        await delay(250);
+        if (used(await body.observe()) !== remaining) return false;
+        checkpoint("tools-left-" + String(remaining));
+      }
+      await r.command(
+        "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe",
+      );
+      if ((await readScore(r, "#kit", "fixture")) !== 1) return false;
+      await r.command("setblock 11 208 -16 iron_ore");
+      await delay(350);
+      await dispatch(
+        { kind: "look", target: { x: 11.5, y: 208.5, z: -15.5 } },
+        "view",
+      );
+      await delay(300);
+      const mine = room.provision(await body.observe(), () => false);
+      checkpoint("tools-resume-" + (mine?.op?.kind ?? "none"));
+      if (mine?.op?.kind !== "dig" || mine.op.position.x !== 11) return false;
+      await room.supply(mine, dispatch, () => true);
+      await delay(850);
+      const next = room.provision(await body.observe(), () => false);
+      if (next?.op?.kind === "collect_item")
+        await room.supply(next, dispatch, () => true);
+      const end = await body.observe();
+      const stock = client.survey.context().stock;
+      const later = room.provision(end, () => false);
+      checkpoint("tools-iron-" + String(stock.raw_iron ?? 0));
+      return (
+        used(end) === 35 &&
+        (await readInventoryCount(r, bot, "raw_iron", "#kit", "fixture")) ===
+          1 &&
+        stock.netherite_pickaxe === 1 &&
+        stock.iron_axe === 1 &&
+        !stock.wooden_pickaxe &&
+        !stock.wooden_axe &&
+        !later?.deposit &&
+        !(later && "storage" in later)
+      );
+    }
     if (
       used(before) !== 35 ||
       before.self.food !== 20 ||
@@ -15647,6 +15707,7 @@ export async function verifyOrdeal(
       "mineral-stacks": () =>
         mineralStackTrial(client, body, r, bot, owner, create),
       stacks: () => ironStackTrial(client, body, r, bot, owner, create),
+      "stow-tools": () => stowGearTrial(client, body, r, bot, true),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>
         distributionTrial(client, body, r, bot, owner, true, true),

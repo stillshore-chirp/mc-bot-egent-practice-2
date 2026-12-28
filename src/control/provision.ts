@@ -162,6 +162,7 @@ import {
   continueTree,
   type Harvest,
   allocate,
+  availableStock,
   due,
   furnaceInputs,
   consumedGoal,
@@ -186,13 +187,7 @@ import {
 } from "./storage.js";
 import type { Execute } from "./room.js";
 
-export function availableStock(s: RoomState, c: Context, w: World) {
-  const free = { ...c.stock };
-  for (const job of allocate(s, c, w))
-    for (const [item, n] of Object.entries(job.reserved))
-      free[item] = Math.max(0, (free[item] ?? 0) - n);
-  return free;
-}
+export { availableStock };
 
 const ironReserveTarget = 128;
 
@@ -1585,7 +1580,13 @@ export class Provisioner {
               range(m.position, p) <= 8,
           ) === true,
       );
-      const space = stores.makeRoom(c, availableStock(s, c, w), slots, purpose);
+      const space = stores.makeRoom(
+        c,
+        availableStock(s, c, w),
+        slots,
+        purpose,
+        v,
+      );
       if (eligible(space)) return space;
     };
     if (packedForFood) {

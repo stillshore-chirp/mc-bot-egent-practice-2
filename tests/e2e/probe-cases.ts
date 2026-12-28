@@ -43,6 +43,7 @@ export const cases = [
   "gear",
   "gear-pair",
   "stow",
+  "stow-tools",
   "stacks",
   "open-stacks",
   "mineral-stacks",
