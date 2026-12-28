@@ -770,6 +770,55 @@ describe("Minecraft companion connection", () => {
     }
   });
 
+  it("keeps crafting and inventory revisions independent until close or respawn", async () => {
+    const { bot, client } = createFakeBot();
+    bot.supportFeature.mockImplementation((name) => name === "stateIdUsed");
+    const createBot = mockCreateBots(bot);
+    const minecraft = clientFor();
+    try {
+      const connecting = minecraft.connect();
+      await vi.waitFor(() => expect(createBot).toHaveBeenCalledOnce());
+      bot.emit("spawn");
+      await connecting;
+      const click = (windowId: number, stateId: number, expected: number) => {
+        const packet = Object.freeze({
+          windowId,
+          stateId,
+          slot: 1,
+          mouseButton: 1,
+          mode: 0,
+        });
+        client.write("window_click", packet);
+        expect(client.write).toHaveBeenLastCalledWith("window_click", {
+          ...packet,
+          stateId: expected,
+        });
+      };
+      client.emit("window_items", { windowId: 7, stateId: 1 });
+      client.emit("set_slot", { windowId: 0, stateId: 42 });
+      click(7, 42, 1);
+      client.emit("set_slot", { windowId: 7, stateId: 2 });
+      client.emit("set_slot", { windowId: -1, stateId: 0 });
+      click(7, 0, 2);
+      click(7, -1, -1);
+      click(0, 2, 42);
+      client.write("close_window", { windowId: 7 });
+      client.emit("set_slot", { windowId: 7, stateId: 3 });
+      click(7, 4, 4);
+      client.emit("window_items", { windowId: 7, stateId: 5 });
+      click(7, 42, 5);
+      client.emit("close_window", { windowId: 7 });
+      click(7, 1, 1);
+      client.emit("window_items", { windowId: 7, stateId: 6 });
+      client.emit("respawn", {});
+      click(7, 1, 1);
+      click(0, 1, 1);
+      await minecraft.disconnect();
+    } finally {
+      createBot.mockRestore();
+    }
+  });
+
   it("guards tick-end readiness and non-finite movement packets", async () => {
     const { bot, client: protocolClient } = createFakeBot({ tickEnd: true });
     const createBot = mockCreateBots(bot);
