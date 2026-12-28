@@ -4,7 +4,7 @@ import { watchFootfalls } from "./footfalls.js";
 import {
   unoccludedToEntity,
   raycastHitPosition,
-  visibleTimberCenter,
+  visibleWorkBlockCenter,
   visibleTop,
   visibleIronFace,
   visibleOreFace,
@@ -373,7 +373,7 @@ export class Survey {
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);
     if (floor?.boundingBox !== "block") return false;
     if (!surface)
-      return bot.canSeeBlock(floor) || visibleTimberCenter(bot, floor);
+      return bot.canSeeBlock(floor) || visibleWorkBlockCenter(bot, floor);
     if (visibleTop(bot, floor.position)) return true;
     // A torch can occlude the centre of its support. Accept only a
     // separate unobstructed ray whose first hit is still the same floor.

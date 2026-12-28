@@ -3584,6 +3584,40 @@ describe("player body", () => {
     },
   );
 
+  it.each([1, -1])(
+    "keeps the first hit on the uphill rock face (dx=%i)",
+    (dx) => {
+      const fake = makeFakeBot();
+      fake.bot.entity.position = new Vec3(0.5, 64, 0.5);
+      const eye = fake.bot.entity.position.offset(0, 1.62, 0);
+      const wall = new Vec3(2 * dx, 66, 0);
+      const step = wall.offset(0, 1, 0);
+      const rock = makeBlock("stone", 1, wall);
+      fake.blocks.set([wall.x, wall.y, wall.z].join(","), rock);
+      const ray = wall.offset(0.5, 0.5, 0.5).minus(eye);
+      const near = ray.norm() * 0.75;
+      let blocked = true;
+      Object.assign(fake.bot, {
+        canSeeBlock: () => !blocked && eye.distanceTo(wall) >= near,
+      });
+      const survey = new Survey(() => fake.bot, "test");
+      fake.setCrosshairRaycastResult(
+        makeBlock("stone", 1, wall.offset(-dx, 0, 0)),
+      );
+      expect(survey.visibleFloor(step)).toBe(false);
+      blocked = false;
+      fake.setCrosshairRaycastResult(rock);
+      const trace = vi.spyOn(fake.bot.world, "raycast");
+      expect(survey.visibleFloor(step)).toBe(true);
+      if (dx > 0) {
+        expect(trace.mock.calls[0]?.[2]).toBeGreaterThanOrEqual(ray.norm());
+        expect(
+          trace.mock.calls[0]?.[1].minus(ray.normalize()).norm(),
+        ).toBeLessThan(0.001);
+      } else expect(trace).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["birch_log", "birch_leaves"])(
     "checks the full centre ray before cutting elevated %s",
     async (name) => {

@@ -5483,6 +5483,87 @@ async function relayExitTrial(
   }
 }
 
+async function wallDirectionTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  for (const dx of [1, -1] as const) {
+    const x = 11 + dx;
+    const target = { x: x + dx, y: 17, z: -18 };
+    const step = { x, y: 16, z: -18 };
+    const side = dx === 1 ? "east" : "west";
+    for (const cmd of [
+      "fill 8 14 -20 14 20 -16 stone",
+      `fill 11 15 -18 ${11 - dx} 17 -18 air`,
+      `fill ${x} 16 -18 ${x} 18 -18 air`,
+      `setblock ${x} 17 -18 stone`,
+      "setblock 11 15 -18 torch",
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      `tp ${bot} 11.5 15 -17.5 ${-90 * dx} 0`,
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const e = initial(w.context().dimension, Date.now());
+    const visible = () => w.visibleFloor({ ...target, y: 18 });
+    const choose = () =>
+      nearbyWorkface(w, w.context(), e, () => false, Date.now());
+    const behind = choose();
+    if (visible() || behind?.x !== 11 - dx || w.block(target) !== "stone")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint(side + "-occluded");
+    await r.command(`setblock ${x} 17 -18 air`);
+    await delay(450);
+    const first = choose();
+    if (!visible() || !first || key(first) !== key(step))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint(side + "-seen");
+    const moved = await body.execute(
+      {
+        kind: "move_to",
+        position: { x: x + 0.5, y: 16, z: -17.5 },
+        range: 0.45,
+      },
+      undefined,
+      false,
+      { stopOnStall: "resumeFace" },
+    );
+    if (
+      moved.status !== "successful" ||
+      key(cell(await readServerPosition(r, bot))) !== key(step)
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint(side + "-arrived");
+    const cut = segment(
+      w,
+      w.context(),
+      { origin: step, dx, dz: 0 },
+      () => false,
+      e,
+    );
+    if (
+      cut?.kind !== "dig" ||
+      key(cut.p) !== key(target) ||
+      cut.rock !== "stone"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (
+      (await body.execute({ kind: "dig", position: cut.p })).status !==
+      "successful"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("scoreboard players set #wall fixture 0");
+    await r.command(
+      `execute if block ${target.x} 17 -18 air if block ${x} 15 -18 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1] run scoreboard players set #wall fixture 1`,
+    );
+    if ((await readScore(r, "#wall", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint(side + "-cut");
+  }
+}
+
 // Hold local physics only during the first attempt. No server teleport,
 // digging, or inventory correction may help the retry.
 async function faceStallTrial(
@@ -10989,6 +11070,7 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
+      "wall-direction": () => wallDirectionTrial(client, body, r, bot),
       "face-stall": () => faceStallTrial(client, body, r, bot),
       "early-face": () => galleryTrial(client, body, r, bot, "early"),
       "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
