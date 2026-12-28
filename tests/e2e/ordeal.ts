@@ -1991,6 +1991,21 @@ async function submergedRepair(
       }).records;
       const view = await body.observe();
       const pending = roomSchema.parse(store.readRoom()).repairs;
+      // A torch can also be placed on the landing. It must wait for
+      // air too, but it cannot prove or invalidate a stone repair.
+      const placements = ops.filter((o) => o.operation.kind === "place");
+      const repaired = new Set<string>();
+      for (const entry of placements) {
+        const op = entry.operation;
+        if (
+          entry.status !== "successful" ||
+          op.kind !== "place" ||
+          op.item !== "stone"
+        )
+          continue;
+        if (!sites.some((site) => key(site) === key(op.position))) return false;
+        repaired.add(key(op.position));
+      }
       if (ops.length !== seen) {
         seen = ops.length;
         checkpoint(
@@ -1999,13 +2014,10 @@ async function submergedRepair(
             Math.floor(view.self.position.y),
             view.self.oxygen,
             pending.length,
-            Math.floor(view.self.position.x),
-            Math.floor(view.self.position.z),
-            ops.at(-1)?.operation.kind,
-            ops.at(-1)?.status,
-            client.survey.context().stock.stone ?? 0,
-            ops.filter(
-              (o) => o.operation.kind === "place" && o.status === "successful",
+            repaired.size,
+            placements.filter(
+              (o) =>
+                o.operation.kind === "place" && o.operation.item === "torch",
             ).length,
           ].join("-"),
         );
@@ -2015,7 +2027,6 @@ async function submergedRepair(
         (view.self.health ?? 0) < (start.self.health ?? 0)
       )
         return false;
-      const placements = ops.filter((o) => o.operation.kind === "place");
       if (
         placements.some(
           (o) =>
@@ -2033,11 +2044,7 @@ async function submergedRepair(
         (view.self.oxygen ?? 0) > air
       )
         recovered = true;
-      if (
-        pending.length !== 1 ||
-        placements.filter((o) => o.status === "successful").length !== 2
-      )
-        continue;
+      if (pending.length !== 1 || repaired.size !== 2) continue;
       const p = await readServerPosition(r, bot);
       const held = await readInventoryCount(
         r,
@@ -2047,9 +2054,10 @@ async function submergedRepair(
         "fixture",
       );
       for (const site of sites) {
-        const block = pending.some((q) => key(q.position) === key(site))
-          ? "air"
-          : "stone";
+        const placed = repaired.has(key(site));
+        if (placed === pending.some((q) => key(q.position) === key(site)))
+          return false;
+        const block = placed ? "stone" : "air";
         await r.command(
           `execute store success score #patch fixture run execute if block ${site.x} 212 -14 ${block}`,
         );
