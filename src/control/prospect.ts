@@ -169,7 +169,7 @@ export class Prospect {
   }
   private excluded: Point[] = [];
   private inspections = 0;
-  private missedInspection?: { at: Point; target: Point };
+  private missedInspection: { at: Point; target: Point } | undefined;
   private reconsiderAt = Infinity;
 
   // A full pause still applies to the spent route. Only commit a new
