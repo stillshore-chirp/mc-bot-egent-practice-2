@@ -57,6 +57,31 @@ describe("chest displays", () => {
       ),
     ).toBe(true);
   });
+  it("separates charcoal fuel from minerals on signs and frames", () => {
+    const mixed = {
+      charcoal: 112,
+      stick: 115,
+      iron_axe: 1,
+      iron_sword: 1,
+      oak_sign: 31,
+      item_frame: 64,
+    };
+    expect(scene(mixed, { oak_sign: 1 }).plan()?.phase).toContain("木材");
+    const fuel = { ...mixed, stick: 80 };
+    const sign = scene(fuel, { birch_sign: 1 }).plan();
+    expect(sign?.phase).toContain("燃料");
+    expect(sign?.op).toMatchObject({
+      item: "birch_sign",
+      chestSample: "charcoal",
+    });
+    expect(
+      scene(fuel, { item_frame: 1, charcoal: 4 }).plan()?.op,
+    ).toMatchObject({ item: "item_frame", chestSample: "charcoal" });
+    const ore = { charcoal: 64, raw_iron: 36, iron_ingot: 35, stick: 2 };
+    expect(scene(ore, { oak_sign: 1 }).plan()?.phase).toContain("鉱物");
+    expect(category("coal")).toBe("ore");
+    expect(category("coal_ore")).toBe("ore");
+  });
   it("prefers a carried example from the winning family and restricts labels to internal operations", () => {
     const { plan } = scene(
       { andesite: 10, granite: 8, wheat: 12 },

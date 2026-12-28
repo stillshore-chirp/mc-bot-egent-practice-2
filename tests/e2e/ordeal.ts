@@ -545,21 +545,20 @@ async function labelTrial(
 ) {
   const store = CompanionStore.open(":memory:");
   try {
-    for (const mode of ["sign", "frame", "resume"] as const) {
+    for (const { mode, x, sample, label } of [
+      { mode: "sign", x: 3, sample: "wheat", label: "農作物" },
+      { mode: "frame", x: 13, sample: "andesite", label: null },
+      { mode: "resume", x: 8, sample: "cobblestone", label: null },
+      { mode: "fuel", x: 18, sample: "charcoal", label: "燃料" },
+      { mode: "ore", x: 23, sample: "raw_iron", label: "鉱物" },
+    ] as const) {
       const room = makeRoom(client, store);
-      const x = mode === "sign" ? 3 : mode === "frame" ? 13 : 8;
       const p = { x, y: 78, z: -27 };
-      const item = mode === "sign" ? "oak_sign" : "item_frame";
-      const sample =
-        mode === "sign"
-          ? "wheat"
-          : mode === "frame"
-            ? "andesite"
-            : "cobblestone";
+      const item = label ? "oak_sign" : "item_frame";
       checkpoint("labels-" + mode + "-setup");
       for (const command of [
         "clear " + bot,
-        "fill 1 77 -31 16 77 -24 stone",
+        "fill 1 77 -31 26 77 -24 stone",
         "setblock " + String(x) + " 78 -27 chest[facing=north,type=left]",
         "setblock " + String(x + 1) + " 78 -27 chest[facing=north,type=right]",
         "setblock " + String(x) + " 78 -27 chest[facing=north,type=left]",
@@ -579,6 +578,20 @@ async function labelTrial(
         "tp " + bot + " " + String(x + 0.5) + " 78 -29.5 0 0",
       ])
         await r.command(command);
+      if (mode === "fuel" || mode === "ore") {
+        await r.command(
+          "item replace block " +
+            String(x + 1) +
+            " 78 -27 container.3 with iron_axe",
+        );
+        await r.command(
+          "item replace block " +
+            String(x + 1) +
+            " 78 -27 container.4 with " +
+            (mode === "fuel" ? "stick" : "charcoal") +
+            " 30",
+        );
+      }
       if (mode === "resume") {
         await r.command("give " + bot + " cobblestone 98");
         await r.command("setblock 8 79 -27 chest[facing=north]");
@@ -620,8 +633,23 @@ async function labelTrial(
         if (mode === "resume" && expected === "place") {
           // Simulate interruption after the frame appears but before insertion.
           checkpoint("labels-resume-interrupt");
+          if (
+            !("chestSample" in step.op) ||
+            step.op.item !== "item_frame" ||
+            step.op.chestSample !== "cobblestone"
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          // Interrupt at the switch to the sample. Looking up a placement
+          // site again here can race the update of the frame's metadata.
+          const gate = { equippedFrame: false, interrupted: false };
           const result = await body.execute(step.op, undefined, false, {
-            confirmPlacement: () => !world.chestDisplay(p)?.emptyFrame,
+            confirmPlacement: () => {
+              const held = world.live().equipment[0];
+              if (held === "item_frame") gate.equippedFrame = true;
+              if (gate.equippedFrame && held === "cobblestone")
+                gate.interrupted = true;
+              return !gate.interrupted;
+            },
           });
           for (let i = 0; i < 30; i++) {
             if (
@@ -634,6 +662,7 @@ async function labelTrial(
           }
           const blank = world.chestDisplay(p)?.emptyFrame;
           if (
+            !gate.interrupted ||
             result.status === "successful" ||
             !blank ||
             world.context().stock.item_frame ||
@@ -654,13 +683,40 @@ async function labelTrial(
         await delay(350);
       }
       checkpoint("labels-" + mode + "-readback");
+      if (mode === "fuel" || mode === "ore") {
+        const recheck = await body.execute({
+          kind: "open_window",
+          target: { kind: "block", position: p },
+        });
+        if (recheck.status !== "successful")
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        room.noteInspection(p, await body.observe());
+        await body.execute({ kind: "window_close" });
+        room.sample();
+        const next = room.provision(await body.observe(), () => false);
+        if (next?.op && "chestSample" in next.op)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await r.command(
+          "execute store result score #other fixture run data get block " +
+            String(x + 1) +
+            " 78 -27 Items[{Slot:4b}].count",
+        );
+        if ((await readScore(r, "#other", "fixture")) !== 30)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
       await r.command("scoreboard players set #display fixture 0");
       const condition =
         mode === "frame"
           ? "entity @e[type=item_frame,x=13,y=78,z=-28,distance=..2,nbt={Item:{id:'minecraft:andesite'}}]"
           : mode === "resume"
             ? "entity @e[type=item_frame,x=8,y=78,z=-28,distance=..2,nbt={Item:{id:'minecraft:cobblestone'}}]"
-            : "block 3 78 -28 oak_wall_sign[facing=north] if data block 3 78 -28 {front_text:{messages:['','農作物','','']}}";
+            : "block " +
+              String(x) +
+              " 78 -28 oak_wall_sign[facing=north] if data block " +
+              String(x) +
+              " 78 -28 {front_text:{messages:['','" +
+              label +
+              "','','']}}";
       await r.command(
         "execute if " +
           condition +

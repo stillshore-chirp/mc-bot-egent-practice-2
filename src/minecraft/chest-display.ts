@@ -13,6 +13,7 @@ export const displayNames = {
   animal: "飼育用品",
   wood: "木材",
   ore: "鉱物",
+  fuel: "燃料",
   food: "食料",
   tool: "道具",
   gear: "武具",
@@ -45,8 +46,9 @@ export function category(item: string): Category | undefined {
     )
   )
     return "wood";
+  if (item === "charcoal") return "fuel";
   if (
-    /_ore$|_ingot$|_nugget$|^raw_|^(diamond|redstone|emerald|lapis_lazuli|coal|charcoal|quartz|amethyst_shard)$/u.test(
+    /_ore$|_ingot$|_nugget$|^raw_|^(diamond|redstone|emerald|lapis_lazuli|coal|quartz|amethyst_shard)$/u.test(
       item,
     )
   )
