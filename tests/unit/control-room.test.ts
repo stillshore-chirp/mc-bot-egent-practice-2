@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { it, expect, afterEach, vi, onTestFinished } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
+import { recordWork } from "../../src/control/provision-policy.js";
 import { availableStock } from "../../src/control/provision.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { ControlRoom } from "../../src/control/room.js";
@@ -4780,33 +4781,30 @@ it("keeps working when a high repair has no visible support, then rechecks the r
     side = false,
     closed = true,
     loaded = true;
-  const room = new ControlRoom(
-    store,
-    {
-      ...world,
-      context: () => ({
-        ...world.context(),
-        stock: {
-          glass,
-          torch: 8,
-          bread: 4,
-          stone_sword: 1,
-          stone_pickaxe: 1,
-        },
-      }),
-      safeApproach: (p) => key(p) !== key(site),
-      block: (p) => {
-        if (!loaded && p.x === 29) return null;
-        if (p.y < 70) return "stone";
-        if (p.x === 27 && !p.z && p.y < 73) return "stone";
-        if (side && p.x === 28 && !p.z && p.y === 73) return "stone";
-        if (closed && p.x === 16 && p.y === 70) return "obsidian";
-        return "air";
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      stock: {
+        glass,
+        torch: 8,
+        bread: 4,
+        stone_sword: 1,
+        stone_pickaxe: 1,
       },
-      repairFace: (feet) => side && feet.x < 27 && feet.y === 70,
+    }),
+    safeApproach: (p: Point) => key(p) !== key(site),
+    block: (p: Point) => {
+      if (!loaded && p.x === 29) return null;
+      if (p.y < 70) return "stone";
+      if (p.x === 27 && !p.z && p.y < 73) return "stone";
+      if (side && p.x === 28 && !p.z && p.y === 73) return "stone";
+      if (closed && p.x === 16 && p.y === 70) return "obsidian";
+      return "air";
     },
-    agent,
-  );
+    repairFace: (feet: Point) => side && feet.x < 27 && feet.y === 70,
+  };
+  let room = new ControlRoom(store, w, agent);
   const next = () =>
     room.provision(
       { ...view, perception: { ...view.perception, entities: [], blocks: [] } },
@@ -4831,7 +4829,23 @@ it("keeps working when a high repair has no visible support, then rechecks the r
   loaded = true;
   side = true;
   expect(next()?.phase).toBe(detour);
+  // The final placement failed with the same supports. Neither a
+  // disconnected stance nor an unloaded column should restart the trip.
+  const saved = state();
+  const op = { kind: "place" as const, position: site, item: "glass" };
+  for (let i = 0; i < 2; i++)
+    recordWork(saved, w, w.context(), op, false, Date.now());
+  store.writeRoom(saved);
+  room = new ControlRoom(store, w, agent);
+  expect(next()?.phase).not.toBe(detour);
+  loaded = false;
+  expect(next()?.phase).not.toBe(detour);
+  loaded = true;
   closed = false;
+  expect(next()?.phase).not.toBe("修繕箇所の脇に足場を確保");
+  saved.workMisses = [];
+  store.writeRoom(saved);
+  room = new ControlRoom(store, w, agent);
   expect(next()?.phase).toBe("修繕箇所の脇に足場を確保");
   side = false;
   expect(next()?.phase).not.toBe(detour);

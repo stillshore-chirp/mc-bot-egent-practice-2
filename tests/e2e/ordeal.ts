@@ -13,6 +13,7 @@ import {
   travelContact,
   visibleThreats,
 } from "../../src/player/field-defense.js";
+import { recordWork } from "../../src/control/provision-policy.js";
 import { Provisioner } from "../../src/control/provision.js";
 import { fieldExit } from "../../src/control/garden.js";
 import { relayStep } from "../../src/control/relay.js";
@@ -1938,6 +1939,7 @@ async function interruptedRepair(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  retry = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
@@ -1979,7 +1981,7 @@ async function interruptedRepair(
     ])
       await r.command(cmd);
     await delay(1500);
-    const room = makeRoom(client, store);
+    let room = makeRoom(client, store);
     const next = async () => room.provision(await body.observe(), () => false);
     const walk = "修繕箇所の手前まで移動";
     const first = await next();
@@ -1990,17 +1992,32 @@ async function interruptedRepair(
     checkpoint(["waypoint", Math.floor(here.x), Math.floor(here.y)].join("-"));
     if (!pending() || here.x < 28 || here.y !== 214 || onward?.phase !== walk)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    // Lose the building material between two viable legs. Keep the same
-    // terrain, support, queue and route while the planner reconsiders.
-    await r.command("clear " + bot + " " + item);
-    await delay(400);
-
-    if (client.survey.context().stock[item])
-      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Both cases start from the same viable route and keep the queue.
+    if (retry) {
+      // Restore failures in the same seven cells as the live retry policy.
+      const state = roomSchema.parse(store.readRoom());
+      const op = { kind: "place" as const, item, position };
+      for (let i = 0; i < 2; i++)
+        recordWork(
+          state,
+          client.survey,
+          client.survey.context(),
+          op,
+          false,
+          Date.now(),
+        );
+      store.writeRoom(state);
+      room = makeRoom(client, store);
+    } else {
+      await r.command("clear " + bot + " " + item);
+      await delay(400);
+      if (client.survey.context().stock[item])
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     for (let i = 0; i < 2; i++) {
       const step = await next();
       if (step?.phase === walk || !pending()) {
-        checkpoint("empty-repair-trip");
+        checkpoint(retry ? "blocked-repair-trip" : "empty-repair-trip");
         return false;
       }
     }
@@ -2034,8 +2051,10 @@ async function interruptedRepair(
       (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture")) !== 1
     )
       return false;
-    checkpoint("mined-before-restock");
-    await r.command("give " + bot + " " + item);
+    checkpoint("mined-before-repair");
+    await r.command(
+      retry ? "setblock 54 217 -16 stone" : "give " + bot + " " + item,
+    );
     await delay(400);
     for (let i = 0; i < 6; i++) {
       const step = await next();
@@ -12912,6 +12931,7 @@ export async function verifyOrdeal(
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
+      "repair-retry": () => interruptedRepair(client, body, r, bot, true),
       "repair-resume": () => interruptedRepair(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),

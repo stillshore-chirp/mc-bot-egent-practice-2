@@ -6,7 +6,7 @@ import type { RoomState, Stock } from "./model.js";
 import { move, type World, type Context, type Step } from "./planning.js";
 import { distance, offset, overworld, reservedSite } from "./homestead.js";
 import { boundary, span, yardDamage } from "./yard.js";
-import { surfaceRoutes } from "./prospect.js";
+import { shelterLeg, surfaceRoutes } from "./prospect.js";
 import type { Stores, Trip } from "./storage.js";
 
 type Repair = RoomState["repairs"][number];
@@ -365,16 +365,6 @@ function* workSpots(s: RoomState, w: World, c: Context, p: Point) {
     }
 }
 
-export function canApproachRepair(
-  s: RoomState,
-  w: World,
-  c: Context,
-  r: Repair,
-) {
-  // Only exclude a detour when every nearby column rules out construction.
-  return canPatch(s, w, c, r) && !workSpots(s, w, c, r.position).next().done;
-}
-
 function stance(
   s: RoomState,
   w: World,
@@ -387,8 +377,12 @@ function stance(
 ) {
   const p = repair.position;
   const options: Point[] = [];
+  let unloaded = false;
   for (const feet of workSpots(s, w, c, p)) {
-    if (!feet) continue;
+    if (!feet) {
+      unloaded = true;
+      continue;
+    }
     if (distance(offset(feet, 0.5, 0, 0.5), c.position) > 0.9 && !unsafe(feet))
       options.push(feet);
   }
@@ -407,10 +401,10 @@ function stance(
     )
       continue;
     // Equal endpoint heights do not rule out a sealed chamber under a hill.
-    if (connected(q)) return { step, disconnected };
+    if (connected(q)) return { step, disconnected, unloaded };
     disconnected = true;
   }
-  return { step: undefined, disconnected };
+  return { step: undefined, disconnected, unloaded };
 }
 export function repairStep(
   s: RoomState,
@@ -460,6 +454,7 @@ export function repairStep(
     ordinary,
   );
   let walk: RepairWork | undefined;
+  const detours: Repair[] = [];
   for (const r of candidates) {
     const p = r.position;
     const excluded =
@@ -541,7 +536,7 @@ export function repairStep(
     // Prefer a reachable untried cell, but keep the only usable lip.
     if (direct && !local && s.locks.includes("move_to")) return action;
     if (!walk && !local && !s.locks.includes("move_to")) {
-      const { step, disconnected } = stance(
+      const { step, disconnected, unloaded } = stance(
         s,
         w,
         c,
@@ -558,14 +553,37 @@ export function repairStep(
       )
         return action;
       if (step) walk = { ...step, repair: r };
-      else
+      else {
+        // A waypoint can reveal terrain or connect a usable stance. It
+        // cannot fix a rejected placement, restore stock or free a site.
+        if (
+          !s.smelting &&
+          p.y >= c.position.y + 3 &&
+          distance(c.position, p) >= 18 &&
+          (disconnected || (unloaded && eligible(action)))
+        )
+          detours.push(r);
         checks?.reject(
           "修繕",
           disconnected
             ? "足場まで歩ける経路を確認できない"
             : "使える足場を選べない",
         );
+      }
     }
   }
-  return walk ?? material;
+  if (walk || material) return walk ?? material;
+  for (const repair of detours) {
+    if (w.safeApproach?.(repair.position, "supply") !== false) continue;
+    const via = shelterLeg(
+      w,
+      c.position,
+      repair.position,
+      (q) => unsafe(q) || reservedSite(s, c.dimension, q),
+    );
+    if (!via || via.y < c.position.y) continue;
+    const step = move(via, "修繕箇所の手前まで移動", 1.5);
+    // A waypoint alone does not justify leaving the mining relay.
+    if (eligible(step)) return { ...step, repair };
+  }
 }

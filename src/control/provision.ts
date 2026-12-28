@@ -103,7 +103,6 @@ import {
   type Walk,
 } from "./prospect.js";
 import {
-  canApproachRepair,
   canPatch,
   keepsExit,
   repairExit,
@@ -3419,45 +3418,6 @@ export class Provisioner {
               return choose(more, "拠点の修繕", "近くの土をまとめて確保");
           }
           return choose(repair, "拠点の修繕", "欠損と足場を照合");
-        }
-        // A waypoint is part of a specific repair. Use the same unreserved
-        // stock and failed-site exclusions as the final walk. Without the
-        // material, leave the queue intact and let sourcing or mining run.
-        if (
-          local ||
-          s.smelting ||
-          s.locks.includes("place") ||
-          s.locks.includes("move_to")
-        )
-          return;
-        const target = s.repairs.find(
-          (r) =>
-            r.dimension === c.dimension &&
-            free[r.item] &&
-            r.position.y >= c.position.y + 3 &&
-            range(c.position, r.position) >= 18 &&
-            range(c.position, r.position) <= 48 &&
-            !avoid(r.position) &&
-            w.safeApproach?.(r.position, "supply") === false &&
-            canApproachRepair(s, w, c, r),
-        );
-        if (target) {
-          const via = shelterLeg(
-            w,
-            c.position,
-            target.position,
-            (q) => restricted(q) || reservedSite(s, c.dimension, q),
-          );
-          if (via && via.y >= c.position.y) {
-            const step = move(via, "修繕箇所の手前まで移動", 1.5);
-            // A waypoint alone does not justify leaving the mining relay.
-            if (eligible(step))
-              return choose(
-                { ...step, repair: target },
-                "拠点の修繕",
-                "足場へ移動",
-              );
-          }
         }
       }
     };
