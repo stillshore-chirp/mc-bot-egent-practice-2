@@ -45,6 +45,7 @@ export const cases = [
   "stow",
   "stacks",
   "open-stacks",
+  "mineral-stacks",
   "detour",
   "raised",
   "raised-return",
