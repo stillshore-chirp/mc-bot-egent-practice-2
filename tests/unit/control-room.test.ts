@@ -12872,6 +12872,77 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   expect(repair(-1)).toBeUndefined();
 });
 
+it("furnishes a bare iron floor for a first bed and keeps the door clear", () => {
+  const { world, blocks, store, state, agent } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const home = { x: -2, y: 70, z: 1 },
+    s = state();
+  s.landmarks = { home };
+  const stock: Record<string, number> = { white_wool: 3, oak_log: 2 };
+  const tables: Point[] = [];
+  const w = {
+    ...world,
+    craftingTables: () => tables,
+    recipe: survey.recipe.bind(survey),
+    context: () => ({
+      ...world.context(),
+      position: { x: 0.5, y: 70, z: 0.5 },
+      stock,
+    }),
+    visibleFloor: () => true,
+    beds: () => [],
+  };
+  for (let x = -5; x < 6; x++)
+    for (let z = -5; z < 6; z++) blocks.set(key({ x, y: 69, z }), "iron_block");
+  blocks.set(key(home), "chest");
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(next()).toMatchObject({
+    bedding: true,
+    op: { kind: "craft", item: "oak_planks" },
+  });
+  stock.oak_log = 1;
+  stock.oak_planks = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "crafting_table" });
+  delete stock.oak_planks;
+  stock.crafting_table = 1;
+  const first = next()?.op;
+
+  if (first?.kind !== "place" || first.item !== "crafting_table")
+    throw Error("expected a workbench");
+  const door = {
+    ...first.position,
+    x: first.position.x + Math.sign(first.position.x || 1),
+  };
+  blocks.set(key(door), "iron_door");
+  const second = next()?.op;
+  if (second?.kind !== "place" || second.item !== "crafting_table")
+    throw Error("expected an alternate site");
+  expect(second.position).not.toEqual(first.position);
+  s.locks = ["place"];
+  expect(next()?.bedding).not.toBe(true);
+  s.locks = [];
+  tables.push(second.position);
+  blocks.set(key(second.position), "crafting_table");
+  delete stock.crafting_table;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "oak_planks" });
+  delete stock.oak_log;
+  stock.oak_planks = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "white_bed" });
+  delete stock.white_wool;
+  stock.white_bed = 1;
+  const place = next();
+  expect(place?.op).toMatchObject({ kind: "place", item: "white_bed" });
+  expect(place?.bedHead).toBeDefined();
+  expect(place?.bedHead).not.toEqual(first.position);
+  expect(place?.op).not.toMatchObject({ position: first.position });
+});
+
 it("prepares one sleeping place without an order and leaves missing materials to other work", () => {
   const { world, blocks, store, state, agent } = setup();
   const survey = new Survey(

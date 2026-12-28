@@ -55,7 +55,7 @@ export function bedCraft(
       offLimits(offset(p), zones) ||
       w.block(p) !== "air" ||
       w.block(offset(p)) !== "air" ||
-      !/^(?:stone|stone_bricks|dirt|grass_block|cobblestone|[a-z_]+_planks|andesite|granite|diorite|bricks)$/u.test(
+      !/^(?:iron_block|stone|stone_bricks|dirt|grass_block|cobblestone|[a-z_]+_planks|andesite|granite|diorite|bricks)$/u.test(
         w.block(offset(p, 0, -1)) ?? "",
       )
     )

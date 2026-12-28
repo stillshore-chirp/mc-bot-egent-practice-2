@@ -1,7 +1,7 @@
 import { recoveryHealth } from "../minecraft/food.js";
 import { forestWork, noteCut } from "./forest.js";
 import { forestValid, type ForestSite } from "./forest-site.js";
-import { bedHead, hasBed, prepareBed } from "./bedding.js";
+import { bedHead, hasBed, prepareBed, tableSpace } from "./bedding.js";
 import { breed, selectPair, type Pair } from "./breeding.js";
 import { workshopAccess, workshopButton } from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
@@ -6632,6 +6632,32 @@ export class Provisioner {
           keepsExit(w, w.context().position, op.position);
         if (!confirmDig()) return;
       }
+    }
+    if (a.bedding && op.kind === "place" && op.item === "crafting_table") {
+      confirmDig = () => {
+        const live = w.context(),
+          home = s.landmarks?.home;
+        return (
+          !!home &&
+          current() &&
+          s.mode === "auto" &&
+          live.dimension === before.dimension &&
+          !s.locks.includes("use") &&
+          allowed(op, s, live.dimension) &&
+          !hasBed(s, w, home) &&
+          !!availableStock(s, live, w).crafting_table &&
+          !w.craftingTables?.().some(
+            (p) =>
+              range(p, home) < 16 &&
+              !offLimits(
+                p,
+                s.zones.filter((z) => z.dimension === live.dimension),
+              ),
+          ) &&
+          !!tableSpace(s, w, live, op.position)
+        );
+      };
+      if (!confirmDig()) return;
     }
     if (a.bedHead && op.kind === "place") {
       const head = a.bedHead;
