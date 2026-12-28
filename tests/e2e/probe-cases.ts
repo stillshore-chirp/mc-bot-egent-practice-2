@@ -59,6 +59,7 @@ export const cases = [
   "wool-bed",
   "stalled-return",
   "stalled-far",
+  "stocked-field",
   "first-field",
   "till-bank",
   "recover-field",

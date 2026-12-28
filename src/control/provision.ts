@@ -4023,6 +4023,83 @@ export class Provisioner {
       const seed = drop(["wheat_seeds"]);
       if (eligible(seed)) return choose(seed, "農地の維持", "種を回収");
     }
+    // A full pantry does not remove the value of a ripe crop. Use only
+    // an already tended plot, after urgent work and before either idle exit.
+    const tendField = () => {
+      const garden = s.garden;
+      if (
+        !upkeep ||
+        garden?.dimension !== c.dimension ||
+        growing.length ||
+        s.replant ||
+        s.smelting ||
+        this.timberTrip ||
+        front ||
+        underground ||
+        miningJob ||
+        threatened ||
+        weakened ||
+        indoors ||
+        breakingOff
+      )
+        return;
+      const availablePlot = (soil: Point) =>
+        !reservedSite(s, c.dimension, soil) &&
+        !reservedSite(s, c.dimension, offset(soil)) &&
+        w.block(soil) === "farmland";
+      // The last seed may already be back in the ground while the drops
+      // are still beside the new plant.
+      const pickup = drop(
+        ["wheat", "wheat_seeds"],
+        true,
+        (d) =>
+          !!d.droppedItem &&
+          canReceive(carriedSlots, d.droppedItem.name) &&
+          !risk(d.position) &&
+          garden.plots.some(
+            (soil) =>
+              range(d.position, offset(soil)) <= 2 && availablePlot(soil),
+          ),
+      );
+      if (workEligible(pickup))
+        return choose(pickup, "農地の維持", "収穫物を回収");
+      if (
+        tight ||
+        !free.wheat_seeds ||
+        !canReceive(carriedSlots, "wheat") ||
+        s.locks.includes("dig") ||
+        s.locks.includes("place") ||
+        s.locks.includes("move_to")
+      )
+        return;
+      for (const soil of [...garden.plots].sort(
+        (a, b) => range(c.position, a) - range(c.position, b),
+      )) {
+        const p = offset(soil);
+        if (
+          range(c.position, p) > 64 ||
+          !availablePlot(soil) ||
+          w.block(p) !== "wheat" ||
+          w.cropAge?.(p) !== 7
+        )
+          continue;
+        const op = { kind: "dig" as const, position: p };
+        const phase = "手入れした畑の成熟小麦を収穫";
+        if (!eligible({ phase, op })) continue;
+        const harvest = {
+          ...approach(c, p, op, phase),
+          expectedBlock: "wheat",
+        };
+        if (workEligible(harvest)) {
+          const exit =
+            harvest.op?.kind === "move_to" &&
+            workshopAccess(s, w, c, harvest.op);
+          if (exit)
+            return workEligible(exit) ? choose(exit, "農地の維持") : undefined;
+          return choose(harvest, "農地の維持", "収穫と植え直し");
+        }
+      }
+    };
     if (
       !needs.length &&
       !fieldMeals &&
@@ -4037,7 +4114,7 @@ export class Provisioner {
       !(expanding && !hoes.some((h) => free[h]))
     ) {
       this.steps = 0;
-      return pause("手持ちの補充は不要 ・ 周囲を再確認");
+      return tendField() ?? pause("手持ちの補充は不要 ・ 周囲を再確認");
     }
     stores.refresh(s, w, c, restricted);
     if (surplus && !s.locks.includes("open_window")) {
@@ -5690,7 +5767,9 @@ export class Provisioner {
     };
     if (!needs.length && !remainingIron && !shearsIron)
       return (
-        replan(false) ?? pause(unavailable[0] ?? "現地で着手できる作業なし")
+        tendField() ??
+        replan(false) ??
+        pause(unavailable[0] ?? "現地で着手できる作業なし")
       );
     // Once packed, mining can take priority over the remaining torch order.
     const packed =

@@ -4831,6 +4831,120 @@ it.each(["ground", "scaffold", "away"])(
   },
 );
 
+it.each([true, false])(
+  "harvests a ripe tended plot when stocked (pending patch %s) and collects after the last seed",
+  async (pending) => {
+    const { store, world, blocks, agent, state, add } = setup();
+    const s = state();
+    const soil = { x: 2, y: 69, z: 0 };
+    const plant = { ...soil, y: 70 };
+    const stock = {
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      iron_axe: 1,
+      iron_shovel: 1,
+      iron_hoe: 1,
+      bread: 24,
+      torch: 128,
+      wheat_seeds: 1,
+    };
+    s.landmarks = { home: origin };
+    s.garden = {
+      anchor: soil,
+      dimension: "overworld",
+      plots: [0, 1, 2, 3].map((z) => ({ ...soil, z })),
+    };
+    if (pending)
+      s.repairs.push({
+        position: { ...origin, z: 3 },
+        item: "bamboo_fence",
+        evidence: "blast",
+        at: Date.now() - 20000,
+        dimension: "overworld",
+      });
+    blocks.set(key(soil), "farmland");
+    blocks.set(key(plant), "wheat");
+    blocks.set(key({ ...origin, y: 69, z: 3 }), "iron_block");
+    let age = 7;
+    const plan = (obs = view) => {
+      const equipment = Object.fromEntries(
+        [
+          "iron_helmet",
+          "iron_chestplate",
+          "iron_leggings",
+          "iron_boots",
+          "shield",
+        ].map((name, i) => [
+          ["head", "torso", "legs", "feet", "off-hand"][i] ?? "off-hand",
+          {
+            name,
+            slot: i === 4 ? 45 : 5 + i,
+            itemId: i,
+            count: 1,
+            metadata: 0,
+            durability: 100,
+            maxDurability: 100,
+            customName: null,
+            enchantments: [],
+          },
+        ]),
+      );
+      obs = { ...obs, self: { ...obs.self, equipment } };
+      store.writeRoom(s);
+      return new ControlRoom(
+        store,
+        {
+          ...world,
+          context: () => ({ ...world.context(), stock }),
+          cropAge: () => age,
+        },
+        agent,
+      ).provision(obs, () => false);
+    };
+    expect(plan()?.op).toMatchObject({ kind: "dig", position: plant });
+    age = 5;
+    expect(plan()?.expectedBlock).not.toBe("wheat");
+    age = 7;
+    for (const lock of ["dig", "place", "move_to"] as const) {
+      s.locks = [lock];
+      expect(plan()?.expectedBlock).not.toBe("wheat");
+    }
+    s.locks = [];
+    s.zones = [
+      { id: 1, a: soil, b: soil, kind: "protect", dimension: "overworld" },
+    ];
+    expect(plan()?.expectedBlock).not.toBe("wheat");
+    s.zones = [];
+    stock.wheat_seeds = 0;
+    expect(plan()?.expectedBlock).not.toBe("wheat");
+    age = 0;
+    const drops = {
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 22,
+              position: { ...plant, dimension: "overworld" },
+              distance: 2,
+              droppedItem: { name: "wheat", count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    expect(plan(drops)?.op).toEqual({ kind: "collect_item", entityId: 22 });
+    expect(plan()?.op?.kind).not.toBe("move_to");
+    age = 7;
+    stock.wheat_seeds = 1;
+    await add({ kind: "supply", item: "cobblestone", count: 2 });
+    s.jobs = state().jobs;
+    expect(s.jobs).toHaveLength(1);
+    expect(plan()).toBeUndefined();
+  },
+);
+
 it("reacquires a distant garden in legs without a home or a claim about crop maturity", () => {
   const { store, world, agent, state } = setup();
   const s = state();
