@@ -11,6 +11,7 @@ import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   meleeEvidence,
   closingMelee,
+  circlingPack,
   digContact,
   travelContact,
   blastCover,
@@ -181,6 +182,36 @@ describe("escape direction under sustained pursuit", () => {
       expect(choose(view(pair.slice(0, 1)))).toBeLessThan(13);
     },
   );
+  it("breaks a repeated arc only while a visible pack still follows near home", () => {
+    const pair = [enemy("zombie", 10), enemy("zombie", 11, { id: 3 })];
+    const v = view(pair);
+    const home = { x: 0.5, z: 16.5 };
+    const trail = [
+      { x: -15, z: 16 },
+      { x: -12, z: 9 },
+      { x: -6, z: 3 },
+    ].map((p) => ({ ...p, dimension: v.dimension, at: 5000 }));
+    expect(circlingPack(v, pair, home, trail, 11000)).toBe(true);
+    expect(circlingPack(v, pair, home, trail.slice(1), 11000)).toBe(false);
+    expect(circlingPack(v, pair, home, trail, 17000)).toBe(false);
+    expect(circlingPack(v, pair.slice(1), home, trail, 11000)).toBe(false);
+    expect(
+      circlingPack(v, [...pair, enemy("skeleton", 9)], home, trail, 11000),
+    ).toBe(false);
+    expect(
+      circlingPack(
+        v,
+        pair,
+        home,
+        [
+          { x: -21, z: 16, dimension: v.dimension, at: 5000 },
+          ...trail.slice(1),
+        ],
+        11000,
+      ),
+    ).toBe(false);
+    expect(circlingPack(v, pair, { ...home, z: 26 }, trail, 11000)).toBe(false);
+  });
   it("breaks sideways when the creeper is between the retreat and home", () => {
     const mob = enemy("creeper", 8);
     const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {

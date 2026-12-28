@@ -948,6 +948,37 @@ export function digThreat(v: View, owner: string) {
   );
 }
 
+// Repeated homeward arcs can leave a runner circling at the pursuers'
+// speed. Spend a short sprint opening the gap after three actual legs
+// without radial progress. Reconsider from scratch outside the home area.
+export function circlingPack(
+  v: View,
+  mobs: readonly Mob[],
+  home: { x: number; z: number },
+  trail: readonly { x: number; z: number; dimension: string; at: number }[],
+  now: number,
+) {
+  const start = trail.at(-3);
+  if (
+    !start ||
+    now - start.at > 10000 ||
+    start.dimension !== v.dimension ||
+    (v.self.food ?? 0) < 12 ||
+    !exposedToMelee(v) ||
+    mobs.length < 2 ||
+    !mobs.every(
+      (m) =>
+        meleeGroup.has(m.name) &&
+        Math.abs(m.position.y - v.self.position.y) <= 2,
+    )
+  )
+    return false;
+  const radius = (p: { x: number; z: number }) =>
+    Math.hypot(p.x - home.x, p.z - home.z);
+  const here = radius(v.self.position);
+  return here <= 18 && Math.abs(here - radius(start)) < 3;
+}
+
 export function meleeInReach(v: View, mobs: readonly Mob[]) {
   return mobs.some((m) =>
     closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y),
