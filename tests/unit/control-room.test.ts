@@ -4389,6 +4389,78 @@ it("starts a riverside field without a farming order or a remembered crop", () =
   expect(next()?.op).not.toEqual(cut);
 });
 
+it.each([false, true])(
+  "avoids blind travel while hurt but follows visible food (return %s)",
+  async (returned) => {
+    const { store, world, agent, state } = setup();
+    const s = state();
+    s.landmarks = { home: origin };
+    store.writeRoom(s);
+    const crop = { ...origin, x: 13 };
+    let position = origin,
+      food = 13,
+      health = 20,
+      ripe = false;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, health, food }),
+        safeApproach: () => true,
+        block: (p: Point) =>
+          ripe && p.x === crop.x && p.z === 0 && p.y === 70
+            ? "wheat"
+            : p.y === 69
+              ? p.x === crop.x && p.z === 0
+                ? "farmland"
+                : "grass_block"
+              : "air",
+        foodCrops: () => (ripe ? [crop] : []),
+        cropAge: () => 7,
+      },
+      agent,
+    );
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const next = () => room.provision(view, () => false);
+    if (returned) {
+      for (const back of [false, true]) {
+        const step = next();
+        if (!step || step.op?.kind !== "move_to") throw Error("missing trip");
+        expect(step).toMatchObject({ returning: back });
+        const to = step.op.position;
+        await room.supply(
+          step,
+          async () => {
+            position = to;
+            return view;
+          },
+          () => true,
+        );
+      }
+      clock.mockReturnValue(Date.now() + 25000);
+    }
+    health = 5;
+    food = 8;
+    expect(next()?.op?.kind).not.toBe("move_to");
+    clock.mockReturnValue(Date.now() + 6000);
+    ripe = true;
+    expect(next()).toMatchObject({
+      expectedBlock: "wheat",
+      op: { kind: "move_to" },
+    });
+    position = { ...origin, x: 11 };
+    expect(next()?.op).toMatchObject({ kind: "dig", position: crop });
+    ripe = false;
+    health = food = 20;
+    position = origin;
+    clock.mockReturnValue(Date.now() + 200000);
+    expect(next()).toMatchObject({ returning: false });
+  },
+);
+
 it("forages without a known field before leaving shelter for an iron tool", () => {
   const { store, world, blocks, state, agent } = setup();
   const survey = new Survey(
