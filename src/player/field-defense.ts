@@ -414,9 +414,14 @@ export function escapeRoute(
   // Keep room to turn until contact breaks, then ordinary work takes over.
   // A runner can have ample clearance behind them and still draw a
   // creeper into a dead end at home. Prefer a wide arc outside the entrance.
-  const buffer =
-    blastPursuit ||
-    (spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16)
+  // Let the runner start a turn with a close enemy on the flank.
+  // Once clear or coming from farther out, leave room for a full turn
+  // and four blocks of pursuit beyond the contact radius.
+  const buffer = blastPursuit
+    ? start >= 9 || distance > 20
+      ? 27
+      : 20
+    : spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16
       ? 16
       : 0;
   let breakaway: PlayerOperation | undefined;
@@ -958,6 +963,18 @@ export function clearForTravel(v: View, mobs: readonly Mob[]) {
   );
 }
 
+// A clear next step is not the same as losing a pursuer. Returning at
+// 13 blocks can cross its path again before it drops the chase. Only
+// extend an actual blast retreat, never initiate one for a distant mob.
+export function continuingBlastPursuit(
+  mobs: readonly Mob[],
+  retreatActive: boolean,
+) {
+  return (
+    retreatActive && mobs.some((m) => m.name === "creeper" && m.distance <= 16)
+  );
+}
+
 // Once a blast threat leaves sight, avoid folding straight back across
 // the last escape leg. Steer by our own footprint, not a hidden entity.
 export function finishBlastTurn(
@@ -973,7 +990,8 @@ export function finishBlastTurn(
   const distance = Math.hypot(home.x - p.x, home.z - p.z);
   if (
     distance > 8 &&
-    distance <= 25 &&
+    distance <= 38 &&
+    Math.hypot(dx, dz) <= 30 &&
     Math.hypot(dx, dz) >= 4 &&
     dx * (home.x - p.x) + dz * (home.z - p.z) > 0
   )
@@ -995,7 +1013,7 @@ export function sprintHome(
     !v.self.inLava &&
     (v.self.food ?? 0) > 6 &&
     Math.hypot(goal.x - home.x, goal.y - home.y, goal.z - home.z) <= 4 &&
-    Math.hypot(goal.x - p.x, goal.y - p.y, goal.z - p.z) <= 24
+    Math.hypot(goal.x - p.x, goal.y - p.y, goal.z - p.z) <= 38
   );
 }
 

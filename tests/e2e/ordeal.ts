@@ -4740,7 +4740,7 @@ async function armoredReturnTrial(
       runtime,
       e,
       async () => undefined,
-      wounded ? "wounded" : "armored",
+      wounded ? "wounded" : fixed ? "circuit" : "armored",
     );
     const view = await body.observe();
     if (

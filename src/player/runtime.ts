@@ -14,6 +14,7 @@ import {
   outmatched,
   travelContact,
   clearForTravel,
+  continuingBlastPursuit,
   sprintHome,
   finishBlastTurn,
   closingMelee,
@@ -358,7 +359,7 @@ export class CompanionRuntime {
   #respawnAt = 0;
   #escapeUntil = 0;
   #blastExitUntil = 0;
-  #finishBlastTurn = false;
+  #blastOrigin: PlayerBodyObservation["self"]["position"] | undefined;
   #recentMelee: (() => boolean) | undefined;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #pursuit:
@@ -1870,8 +1871,12 @@ export class CompanionRuntime {
     const chase =
       now < this.#escapeUntil &&
       !!near &&
-      near.distance < (s.inWater ? 16 : 15) &&
-      (freshLife || hurt || s.inWater === true || !clearForTravel(v, mobs));
+      (continuingBlastPursuit(mobs, now < this.#blastExitUntil) ||
+        (near.distance < (s.inWater ? 16 : 15) &&
+          (freshLife ||
+            hurt ||
+            s.inWater === true ||
+            !clearForTravel(v, mobs))));
     // Loss of contact ends the spawn-specific tactics even when this
     // observation needs no action. Keep the ordinary escape timer intact.
     if (!chase) this.#spawnPursuit = false;
@@ -2058,15 +2063,11 @@ export class CompanionRuntime {
       !s.inWater &&
       !v.window &&
       now < this.#blastExitUntil &&
-      this.#finishBlastTurn &&
+      this.#blastOrigin &&
       (v.dimension === "overworld" || v.dimension === "minecraft:overworld")
-        ? finishBlastTurn(
-            v,
-            this.#room?.landmarks?.home,
-            this.#retreatTrail.at(-1),
-          )
+        ? finishBlastTurn(v, this.#room?.landmarks?.home, this.#blastOrigin)
         : undefined;
-    this.#finishBlastTurn = false;
+    if (!arc) this.#blastOrigin = undefined;
     const bend =
       arc ??
       (!near &&
@@ -2508,7 +2509,15 @@ export class CompanionRuntime {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
           if (creeper) {
             this.#blastExitUntil = this.#escapeUntil;
-            this.#finishBlastTurn = true;
+            // Keep the recent stretch of our own path as the inside
+            // of the turn. A single step can already point away from
+            // the approach while the route still cuts back across it.
+            const trail = this.#retreatTrail;
+            const from = trail.at(-2) ?? trail.at(-1);
+            this.#blastOrigin =
+              from?.dimension === v.dimension && now - from.at < escapeDuration
+                ? { x: from.x, y: from.y, z: from.z, dimension: from.dimension }
+                : { ...s.position };
           }
           // A witnessed pursuit can outlast line of sight at a closed door.
           // Keep no target coordinates and never renew it from a hidden mob.
@@ -5911,7 +5920,7 @@ export class CompanionRuntime {
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
       this.#blastExitUntil = 0;
-      this.#finishBlastTurn = false;
+      this.#blastOrigin = undefined;
       this.#lastRetreat = undefined;
       this.#retreatTrail = [];
       this.#lastWound = 0;

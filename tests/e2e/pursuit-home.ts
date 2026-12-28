@@ -61,10 +61,10 @@ export async function pursuitHome(
   runtime: CompanionRuntime,
   e: PursuitEvidence,
   record: () => Promise<void>,
-  supply: boolean | "armored" | "wounded" = false,
+  supply: boolean | "armored" | "wounded" | "circuit" = false,
 ) {
   const wounded = supply === "wounded";
-  const armored = supply === "armored" || wounded;
+  const armored = supply === "armored" || supply === "circuit" || wounded;
   const home = { x: -32, y: 70, z: 0 };
   await r.command("forceload add -48 -32 44 32");
   await delay(600);
@@ -92,7 +92,24 @@ export async function pursuitHome(
           goal: "",
           schedule: { when: "now" },
           deadline: null,
-          intent: { kind: "patrol", route: [home, { ...home, x: -35 }] },
+          // In the controlled case, verify work on each side of the
+          // shelter before free roaming can take the bot away again.
+          intent: {
+            kind: "patrol",
+            route: [
+              home,
+              { ...home, x: -35 },
+              ...(supply === "circuit"
+                ? [
+                    { ...home, x: -35, z: -3 },
+                    { ...home, x: -30, z: -3 },
+                    { ...home, x: -30, z: 3 },
+                    { ...home, x: -35, z: 3 },
+                    home,
+                  ]
+                : []),
+            ],
+          },
         },
       },
     },

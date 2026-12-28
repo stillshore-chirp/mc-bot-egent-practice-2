@@ -16,6 +16,7 @@ import {
   mealContact,
   travelContact,
   clearForTravel,
+  continuingBlastPursuit,
   sprintHome,
   finishBlastTurn,
   blastCover,
@@ -633,7 +634,8 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(finishBlastTurn(v, home, from)).toBe(from);
     expect(finishBlastTurn(v, { ...home, z: 15 }, from)).toBeUndefined();
     expect(finishBlastTurn(v, { x: 2, z: -2 }, from)).toBeUndefined();
-    expect(finishBlastTurn(v, { x: 2, z: -32 }, from)).toBeUndefined();
+    expect(finishBlastTurn(v, { x: 2, z: -32 }, from)).toBe(from);
+    expect(finishBlastTurn(v, { x: 2, z: -40 }, from)).toBeUndefined();
     expect(
       finishBlastTurn(v, home, { ...from, dimension: "the_nether" }),
     ).toBeUndefined();
@@ -648,12 +650,21 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(sprintHome(v, home, home)).toBe(true);
     expect(sprintHome(v, home, undefined)).toBe(false);
     expect(sprintHome(v, { ...home, z: 0 }, home)).toBe(false);
-    const far = { ...home, x: -36 };
+    const far = { ...home, x: -40 };
     expect(sprintHome(v, far, far)).toBe(false);
     Object.assign(v.self, { food: 6 });
     expect(sprintHome(v, home, home)).toBe(false);
     Object.assign(v.self, { food: 15, inWater: true });
     expect(sprintHome(v, home, home)).toBe(false);
+  });
+  it("does not turn back into a creeper at the edge of sight during a blast escape", () => {
+    for (const gap of [13, 14.4, 15.1, 16]) {
+      const group = [enemy("spider", 9), enemy("creeper", gap)];
+      expect(continuingBlastPursuit(group, true)).toBe(true);
+      expect(continuingBlastPursuit(group, false)).toBe(false);
+    }
+    expect(continuingBlastPursuit([enemy("zombie", 12)], true)).toBe(false);
+    expect(continuingBlastPursuit([], true)).toBe(false);
   });
   it("ends a healthy armored escape once the pursuing group is separated", () => {
     const pack = [
