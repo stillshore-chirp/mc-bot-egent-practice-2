@@ -2636,6 +2636,7 @@ export class Provisioner {
     let shearsIron = 0;
     if (
       upkeep &&
+      !underground &&
       !front &&
       !local &&
       !this.timberTrip &&

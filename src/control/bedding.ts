@@ -132,27 +132,37 @@ export function prepareBed(
     !overworld(c.dimension) ||
     !w.beds ||
     s.locks.includes("place") ||
-    s.locks.includes("use") ||
-    Math.abs(c.position.y - home.y) > 6 ||
-    distance(c.position, home) > 96
+    s.locks.includes("use")
   )
     return;
   const zones = s.zones.filter((z) => z.dimension === c.dimension);
   const restricted = (p: Point) => offLimits(p, zones);
-  const near = distance(c.position, home) <= 16;
+  const range = distance(c.position, home);
+  const near = range <= 16;
+  const remote = range > 96 || Math.abs(c.position.y - home.y) > 6;
+  // A flock may cross the workshop survey boundary. Continue a wool trip
+  // from live observations even when the home chunk has unloaded.
+  const woolTrip =
+    !!free.shears ||
+    Object.keys(free).some((k) => k.endsWith("_wool") && free[k]) ||
+    v.perception.nearbyDroppedItems?.entities.some((e) =>
+      e.droppedItem?.name.endsWith("_wool"),
+    );
+  if (remote && !woolTrip) return;
   // Only start the tool supply run at home. Away from home follow
   // actual material or animal observations, never an empty-handed errand.
   if (
     !near &&
-    !Object.keys(free).some(
-      (k) => free[k] && /(?:_bed|_wool|^shears|^iron_ingot)$/u.test(k),
-    ) &&
-    !v.perception.nearbyDroppedItems?.entities.some((e) =>
-      e.droppedItem?.name.endsWith("_wool"),
-    )
+    !woolTrip &&
+    !free.iron_ingot &&
+    !Object.keys(free).some((k) => k.endsWith("_bed") && free[k])
   )
     return;
-  if (!["chest", "barrel"].includes(w.block(home) ?? "") || hasBed(s, w, home))
+  const base = w.block(home);
+  if (
+    (base == null ? !woolTrip || near : !["chest", "barrel"].includes(base)) ||
+    hasBed(s, w, home)
+  )
     return;
   if (near) stores.refresh(s, w, c, restricted);
   const stored = near && !s.locks.includes("open_window") ? stores.stock() : {};

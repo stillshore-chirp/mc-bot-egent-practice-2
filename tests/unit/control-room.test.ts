@@ -12872,6 +12872,49 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   expect(repair(-1)).toBeUndefined();
 });
 
+it("finishes a fleece trip across the survey boundary even when home unloads", () => {
+  const { world, store, state, agent } = setup();
+  const home = { x: -103, y: 62, z: 1 },
+    s = state();
+  s.landmarks = { home };
+  const stock: Record<string, number> = { shears: 1, white_wool: 2 };
+  const sheep = {
+    id: 18,
+    uuid: "outside",
+    name: "sheep",
+    age: "adult" as const,
+    height: 1.4,
+    kept: false,
+    close: true,
+    value: "",
+    position: target,
+    fleece: { item: "white_wool", sheared: false },
+  };
+  const w = {
+    ...world,
+    block: (p: Point) => (p.x === home.x ? null : world.block(p)),
+    beds: () => [],
+    herd: () => ({ animals: [sheep], danger: false }),
+    context: () => ({ ...world.context(), stock }),
+  };
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(next()?.op).toMatchObject({ kind: "equip", item: "shears" });
+  s.locks = ["use"];
+  expect(next()?.bedding).not.toBe(true);
+  s.locks = [];
+  stock.white_wool = 3;
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: home.x + 0.5 },
+  });
+  delete stock.shears;
+  delete stock.white_wool;
+  expect(next()?.bedding).not.toBe(true);
+});
+
 it("funds the first shears before seeing sheep and limits the furnace exception to the deficit", () => {
   const { world, blocks, store, state, agent } = setup();
   const survey = new Survey(
