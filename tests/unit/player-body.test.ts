@@ -6251,6 +6251,23 @@ describe("water recovery inputs", () => {
     tick(15);
     expect(body.recoveringBreath()).toBe(true);
     tick(16);
+    expect(body.recoveringBreath()).toBe(true);
+    tick(20);
+    expect(body.recoveringBreath()).toBe(false);
+    await body.stop();
+  });
+
+  it("finishes steering onto the bank before yielding to a placement", async () => {
+    const { bot, body, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    tick(4);
+    tick(20);
+    expect(body.recoveringBreath()).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: false });
+    tick(20);
+    expect(body.recoveringBreath()).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: true });
+    tick(20);
     expect(body.recoveringBreath()).toBe(false);
     await body.stop();
   });

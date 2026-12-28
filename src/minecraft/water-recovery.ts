@@ -95,11 +95,17 @@ export class WaterRecovery {
   public recoveringBreath(bot: Bot, oxygen: number | null): boolean {
     return (
       canSwim(bot) &&
-      (bot.entity as Bot["entity"] & { isInWater?: boolean }).isInWater ===
-        true &&
       (this.passive || this.ticks <= steeringTicks) &&
       (needsAir(bot, oxygen) ||
-        (this.active && !this.passive && oxygen !== null && oxygen < 16))
+        // Steering still changes the aim and stance even after breathing
+        // resumes. Finish this short bank approach before placing blocks.
+        (this.active &&
+          !this.passive &&
+          // Briefly leaving water on a jump is not a landing.
+          (!bot.entity.onGround ||
+            !!(bot.entity as Bot["entity"] & { isInWater?: boolean })
+              .isInWater) &&
+          ((oxygen !== null && oxygen < 20) || !!this.target)))
     );
   }
 

@@ -1999,7 +1999,14 @@ async function submergedRepair(
             Math.floor(view.self.position.y),
             view.self.oxygen,
             pending.length,
-            ops.map((o) => o.operation.kind).join("-"),
+            Math.floor(view.self.position.x),
+            Math.floor(view.self.position.z),
+            ops.at(-1)?.operation.kind,
+            ops.at(-1)?.status,
+            client.survey.context().stock.stone ?? 0,
+            ops.filter(
+              (o) => o.operation.kind === "place" && o.status === "successful",
+            ).length,
           ].join("-"),
         );
       }
@@ -2012,7 +2019,8 @@ async function submergedRepair(
       if (
         placements.some(
           (o) =>
-            (o.bodyEvidence.before.position?.y ?? 0) < 211 ||
+            (o.bodyEvidence.before.position?.y ?? 0) < 212 ||
+            o.bodyEvidence.before.inWater !== false ||
             (o.bodyEvidence.before.oxygen ?? 0) <= air,
         )
       ) {
