@@ -77,7 +77,7 @@ import {
   type DoorClosure,
   type DoorSkip,
 } from "./indoor-doors.js";
-import { openPassage } from "./door-passage.js";
+import { doorState, openPassage } from "./door-passage.js";
 import {
   isHandOperableDoor,
   NavigationMovements,
@@ -531,7 +531,11 @@ export interface FieldActionChecks {
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
-  readonly workshopDoor?: { door: BodyBlockCoordinates; cross: boolean };
+  readonly workshopDoor?: {
+    door: BodyBlockCoordinates;
+    cross: boolean;
+    clearDirt?: true;
+  };
   readonly stopOnStall?: boolean | "resumeFace";
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly travelContact?: (id: number, name: string) => boolean;
@@ -3923,9 +3927,8 @@ export class MineflayerPlayerBody implements PlayerBody {
             if (gate) {
               const permit = active.checks?.securePassage;
               if (!permit?.(gate.door)) throw Error("Workshop route changed");
-              if (
-                gate.cross &&
-                !(await openPassage(
+              const open = () =>
+                openPassage(
                   bot,
                   target,
                   signal,
@@ -3939,10 +3942,50 @@ export class MineflayerPlayerBody implements PlayerBody {
                       check,
                     ),
                   { door: gate.door, permit },
-                ))
-              )
+                );
+              if (gate.cross && !(await open()))
                 throw Error("Workshop gate unavailable");
-              // No terrain edits on the approach to an existing gate.
+              if (gate.cross && gate.clearDirt) {
+                const from = bot.entity.position.floored();
+                const door = new Vec3(gate.door.x, gate.door.y, gate.door.z);
+                const at = door.plus(door.minus(from));
+                const obstruction = bot.blockAt(at, false);
+                if (
+                  from.y !== door.y ||
+                  from.distanceTo(door) !== 1 ||
+                  !at.equals(
+                    new Vec3(target.x, target.y, target.z).floored(),
+                  ) ||
+                  obstruction?.name !== "dirt" ||
+                  bot.blockAt(at.offset(0, -1, 0), false)?.boundingBox !==
+                    "block" ||
+                  bot.blockAt(at.offset(0, 1, 0), false)?.boundingBox !==
+                    "empty"
+                )
+                  throw Error("Workshop landing changed");
+                const current = () =>
+                  this.isCurrentAction(bot, signal, active) &&
+                  permit(door) &&
+                  permit(door.offset(0, 1, 0)) &&
+                  permit(at)
+                    ? active.checks?.terrain?.()
+                    : undefined;
+                active.routeEditStarted = true;
+                await performRouteEdit(
+                  bot,
+                  { kind: "dig", at, from, state: obstruction.stateId },
+                  current,
+                  signal,
+                );
+                if (bot.blockAt(at, false)?.name !== "air" || !current())
+                  throw Error("Workshop landing still blocked");
+                // A slow dig can outlast the button pulse.
+                if (
+                  !doorState((p) => bot.blockAt(p, false), door, true) &&
+                  !(await open())
+                )
+                  throw Error("Workshop gate closed");
+              }
               await walk(goal);
             } else if (active.checks?.terrain) {
               await navigate(

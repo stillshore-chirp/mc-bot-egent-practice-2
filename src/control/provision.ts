@@ -240,7 +240,7 @@ type Action = (
   bedHead?: Point;
   bedding?: true;
   restoreButton?: true;
-  workshopDoor?: { door: Point; cross: boolean };
+  workshopDoor?: { door: Point; cross: boolean; clearDirt?: true };
   visitField?: boolean;
   timber?: Point;
   harvest?: Harvest;

@@ -15183,6 +15183,7 @@ export async function verifyOrdeal(
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
       "lower-window": () => lowerWindowTrial(client, body, r, bot),
+      underfloor: () => lowerWindowTrial(client, body, r, bot, "underfloor"),
       "sand-door": () => sandTripTrial(client, body, r, bot, "door"),
       "sand-slope": () => sandTripTrial(client, body, r, bot, "slope"),
       "sand-far": () => sandTripTrial(client, body, r, bot, "far"),
@@ -16037,10 +16038,14 @@ async function lowerWindowTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  scenario: "lower-window" | "underfloor" = "lower-window",
 ) {
   const store = CompanionStore.open(":memory:");
+  const under = scenario === "underfloor";
+  const item = under ? "oak_planks" : "glass";
   const home = { x: 2, y: 208, z: 6 },
-    pane = { x: 0, y: 201, z: -19 };
+    target = under ? { x: 0, y: 203, z: -18 } : { x: 0, y: 201, z: -19 };
+  let tracking = false;
   const dimension = "overworld";
   const stairs = Array.from({ length: 8 }, (_, i) => ({
     y: 207 - i,
@@ -16057,8 +16062,8 @@ async function lowerWindowTrial(
         repairs: [
           {
             dimension,
-            item: "glass",
-            position: pane,
+            item,
+            position: target,
             evidence: "blast",
             at: Date.now() - 15000,
           },
@@ -16084,13 +16089,17 @@ async function lowerWindowTrial(
         `fill -1 ${y} ${z} 1 ${y} ${z} ${stair}`,
       ]),
       "fill -5 199 -21 5 199 -12 stone_bricks",
-      "fill -4 200 -19 4 203 -19 oak_planks",
-      "setblock 0 201 -19 air",
+      ...(under
+        ? [
+            "setblock 0 208 -1 dirt",
+            // Only the underside of this floor touches the missing plank.
+            "fill -1 204 -19 1 204 -17 iron_block",
+          ]
+        : ["fill -4 200 -19 4 203 -19 oak_planks", "setblock 0 201 -19 air"]),
       "tp " + bot + " 0.5 208 4.5 180 0",
       "clear " + bot,
       ...[
-        "glass",
-        "oak_planks 24",
+        ...(under ? ["oak_planks"] : ["glass", "oak_planks 24"]),
         "bread 12",
         "torch 32",
         "iron_ingot 40",
@@ -16107,18 +16116,42 @@ async function lowerWindowTrial(
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
+    if (under) {
+      await expectRconSuccess(
+        r,
+        "scoreboard objectives add entryDirt minecraft.mined:minecraft.dirt",
+      );
+      tracking = true;
+      await r.command("scoreboard players set " + bot + " entryDirt 0");
+    }
     await delay(1100);
     const room = makeRoom(client, store),
       w = client.survey;
 
     const position = async () => cell(await readServerPosition(r, bot));
     const held = () =>
-      readInventoryCount(r, bot, "glass", "#windowHeld", "fixture");
+      readInventoryCount(r, bot, item, "#windowHeld", "fixture");
     const remaining = () => roomSchema.parse(store.readRoom()).repairs.length;
     const intact = async (block: string) => {
       for (const condition of [
-        `if block 0 201 -19 ${block} if block 0 200 -19 oak_planks ` +
-          "if block 0 208 0 iron_door[half=lower,open=false] if block 0 209 0 iron_door[half=upper] " +
+        ...(under
+          ? [
+              `if block 0 208 -1 ${block === "air" ? "dirt" : "air"} if block 0 207 -1 oak_planks if block 0 207 0 oak_planks if block 0 207 1 oak_planks`,
+              `if block 0 203 -18 ${block} if block 0 202 -18 air if block 0 203 -17 air if block 0 203 -19 air if block 1 203 -18 air if block -1 203 -18 air`,
+              ...[-19, -18, -17].map((z) =>
+                [-1, 0, 1]
+                  .map((x) => `if block ${x} 204 ${z} iron_block`)
+                  .join(" "),
+              ),
+              ...Array.from({ length: 10 }, (_, i) =>
+                Array.from(
+                  { length: 11 },
+                  (_, j) => `if block ${j - 5} 199 ${-21 + i} stone_bricks`,
+                ).join(" "),
+              ),
+            ]
+          : [`if block 0 201 -19 ${block} if block 0 200 -19 oak_planks`]),
+        "if block 0 208 0 iron_door[half=lower,open=false] if block 0 209 0 iron_door[half=upper] " +
           "if block -1 209 -1 stone_button if block 1 209 1 stone_button",
         ...[-1, 0, 1].map((x) =>
           stairs
@@ -16132,7 +16165,10 @@ async function lowerWindowTrial(
         );
         if ((await readScore(r, "#lowerWindow", "fixture")) !== 1) return false;
       }
-      return true;
+      return (
+        !under ||
+        (await readScore(r, bot, "entryDirt")) === (block === "air" ? 0 : 1)
+      );
     };
     if (
       key(await position()) !== key({ x: 0, y: 208, z: 4 }) ||
@@ -16147,13 +16183,13 @@ async function lowerWindowTrial(
     for (let i = 0; i < 12; i++) {
       const step = room.provision(await body.observe(), () => false);
       if (!step?.op || step.bedding || "survey" in step) {
-        checkpoint("lower-window-no-route");
+        checkpoint(scenario + "-no-route");
         return false;
       }
       const gate = step.workshopDoor;
-      checkpoint("lower-window-" + (gate?.cross ? "cross" : step.op.kind));
+      checkpoint(scenario + "-" + (gate?.cross ? "cross" : step.op.kind));
       if (step.op.kind === "equip") {
-        await executeRepairStep(room, body, dimension, step, "lower-window");
+        await executeRepairStep(room, body, dimension, step, scenario);
         continue;
       }
       if (step.op.kind === "move_to") {
@@ -16164,6 +16200,7 @@ async function lowerWindowTrial(
             const result = await body.execute(op, undefined, false, {
               stopOnStall: true,
               ...(gate ? { workshopDoor: gate } : {}),
+              ...(under ? { terrain: () => room.navigation(dimension) } : {}),
               securePassage: (q) =>
                 room.permits(
                   { kind: "use", target: { kind: "block", position: q } },
@@ -16178,6 +16215,12 @@ async function lowerWindowTrial(
         if (gate?.cross) {
           if (exited || key(await position()) !== key({ x: 0, y: 208, z: -1 }))
             return false;
+          if (
+            under &&
+            (w.block({ x: 0, y: 208, z: -1 }) !== "air" ||
+              (await readScore(r, bot, "entryDirt")) !== 1)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
           exited = true;
         }
         continue;
@@ -16185,8 +16228,8 @@ async function lowerWindowTrial(
       if (
         !exited ||
         step.op.kind !== "place" ||
-        step.op.item !== "glass" ||
-        key(step.op.position) !== key(pane) ||
+        step.op.item !== item ||
+        key(step.op.position) !== key(target) ||
         !("repair" in step)
       )
         return false;
@@ -16198,9 +16241,9 @@ async function lowerWindowTrial(
         (await held()) !== 1
       )
         return false;
-      await executeRepairStep(room, body, dimension, step, "lower-window");
+      await executeRepairStep(room, body, dimension, step, scenario);
       await delay(400);
-      if (remaining() !== 0 || (await held()) !== 0 || !(await intact("glass")))
+      if (remaining() !== 0 || (await held()) !== 0 || !(await intact(item)))
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       // Probe continued mobility only after all autonomous work has been verified.
       const to = { x: before.x <= 0 ? 3.5 : -2.5, y: 200, z: -14.5 };
@@ -16216,12 +16259,14 @@ async function lowerWindowTrial(
         moved.status === "successful" &&
         end.y === 200 &&
         Math.hypot(end.x - to.x, end.z - to.z) <= 0.75 &&
-        (await intact("glass"))
+        (!under || (remaining() === 0 && (await held()) === 0)) &&
+        (await intact(item))
       );
     }
     return false;
   } finally {
     store.close();
+    if (tracking) await r.command("scoreboard objectives remove entryDirt");
   }
 }
 

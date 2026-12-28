@@ -7,7 +7,7 @@ import type { Vec3 } from "vec3";
 type Point = Pick<Vec3, "x" | "y" | "z">;
 type Read = (position: Vec3) => Block | null;
 
-function doorState(read: Read, door: Vec3, open: boolean) {
+export function doorState(read: Read, door: Vec3, open: boolean) {
   const lower = read(door),
     upper = read(door.offset(0, 1, 0));
   if (lower?.name !== "iron_door" || upper?.name !== "iron_door") return false;
