@@ -126,6 +126,7 @@ const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
 );
 const damageReflexAttackRange = 3.2;
 const waterRiskObservationCooldownMs = 1_000;
+const escapeDuration = 6500;
 const unsafePickupDuration = 5 * 60_000;
 const waterRecoveryDryMinimumIntervalMs = 2_000;
 const waterRecoveryDryMaximumAgeMs = 10_000;
@@ -2040,7 +2041,7 @@ export class CompanionRuntime {
     // This never supplies a target for an attack.
     if (!hazards.length) hazards.push(s.position);
     if (freshLife) this.#spawnPursuit = true;
-    this.#escapeUntil = now + 6500;
+    this.#escapeUntil = now + escapeDuration;
     const fatal = this.#fatalExit;
     const sameSpawn =
       freshLife &&
@@ -5748,16 +5749,31 @@ export class CompanionRuntime {
       return;
     }
     if (event.type === "bot_damaged") {
+      // The damage wake owns the entire walk, which can outlast the
+      // initial knockback grace. A later hit needs a new observation.
+      const now = Date.now();
+      const run = this.#activeBody;
+      const exit =
+        this.#escapingSince > 0 &&
+        run?.operation.kind === "move_to" &&
+        !run.controller.signal.aborted
+          ? run.operation.position
+          : undefined;
       if (
-        (this.#escapingSince > 0 && Date.now() - this.#escapingSince < 1800) ||
+        (this.#escapingSince > 0 && now - this.#escapingSince < 1800) ||
         this.#waterRecoveryActive ||
         this.#activeBody?.operation.kind === "attack" ||
-        this.#damageReflexPending ||
+        (this.#damageReflexPending && !exit) ||
         this.#pendingWake?.ownerMessage !== undefined ||
         this.#pendingWake?.mode === "follow_owner" ||
         this.#isStopped()
       )
         return;
+      if (exit) {
+        // Superseding the current wake skips its ordinary failure handler.
+        this.#failedExits = [...this.#failedExits.slice(-2), exit];
+        this.#escapeUntil = now + escapeDuration;
+      }
       this.#damagedCollectionCandidate = undefined;
       if (this.#activeOwnerReplyGeneration === this.#generation) {
         this.#ownerReplyInterruptedByDamage = true;

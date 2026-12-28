@@ -3772,6 +3772,163 @@ async function visitTrial(
   }
 }
 
+// Two scripted hits from stationary mobs isolate cancellation from natural
+// attack timing. Paper holds the player at the start of the first retreat,
+// then releases them just before the second hit. All walks use real navigation.
+async function woundedTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  const history = () =>
+    store.readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+      .records;
+  const hit = () =>
+    expectRconSuccess(
+      r,
+      "damage " +
+        bot +
+        " 3 minecraft:mob_attack by @e[tag=wounded_fixture,limit=1]",
+    );
+  try {
+    for (const cmd of [
+      "fill -27 230 -27 27 230 27 stone",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    const hungry = client.survey.context().food;
+    if (hungry >= 18) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("wounded-hungry-" + String(hungry));
+    await runtime.start();
+    for (
+      let i = 0;
+      i < 100 && store.snapshot().activeOperation?.operation.kind !== "consume";
+      i++
+    )
+      await delay(40);
+    if (store.snapshot().activeOperation?.operation.kind !== "consume")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("wounded-eating");
+    for (const z of [-0.5, 1.5])
+      await expectRconSuccess(
+        r,
+        "summon husk -2.5 231 " +
+          String(z) +
+          ' {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["wounded_fixture"]}',
+      );
+    await hit();
+    checkpoint("wounded-hit");
+    for (
+      let i = 0;
+      i < 50 && store.snapshot().activeOperation?.operation.kind !== "move_to";
+      i++
+    )
+      await delay(40);
+    const first = store.snapshot().activeOperation;
+    const meal = history().find((a) => a.operation.kind === "consume");
+    if (
+      first?.operation.kind !== "move_to" ||
+      meal?.status !== "interrupted" ||
+      meal.bodyEvidence.reasonCode === "recovery_required"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("wounded-start");
+    const until = Date.now() + 2100;
+    while (Date.now() < until) {
+      await r.command("tp " + bot + " 0.5 231 0.5");
+      await delay(110);
+    }
+    const here = await readServerPosition(r, bot);
+    if (
+      Math.hypot(here.x - 0.5, here.z - 0.5) > 1.5 ||
+      store.snapshot().activeOperation?.operationId !== first.operationId
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const again = Date.now();
+    await hit();
+    let turned = false;
+    for (let i = 0; i < 100; i++) {
+      await delay(50);
+      const second = store.snapshot().activeOperation;
+      if (
+        second?.operation.kind !== "move_to" ||
+        second.operationId === first.operationId
+      )
+        continue;
+      const a = first.operation.position,
+        b = second.operation.position;
+      if (Math.hypot(a.x - b.x, a.z - b.z) < 1.8 || Date.now() - again > 1500)
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      checkpoint("wounded-turn-" + String(Date.now() - again));
+      turned = true;
+      break;
+    }
+    if (
+      !turned ||
+      !history().some(
+        (a) =>
+          a.operationId === first.operationId && a.status === "interrupted",
+      )
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    for (let i = 0; i < 80; i++) {
+      await delay(250);
+      const ops = history();
+      if (
+        !ops.some(
+          (a) => a.operation.kind === "consume" && a.status === "successful",
+        )
+      )
+        continue;
+      const p = await readServerPosition(r, bot);
+      await r.command(
+        "execute store result score #fed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#fed", "fixture");
+      if (
+        !ops.some(
+          (a) => a.operation.kind === "move_to" && a.status === "successful",
+        ) ||
+        Math.hypot(p.x + 2.5, p.z - 0.5) < 7 ||
+        fed <= hungry ||
+        ops.some((a) => !a.bodyEvidence.sameLife) ||
+        client.survey.context().health <= 0
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint(
+        "wounded-fed-" +
+          String(fed) +
+          "-distance-" +
+          String(Math.floor(Math.hypot(p.x + 2.5, p.z - 0.5))) +
+          "-health-" +
+          String(Math.floor(client.survey.context().health)),
+      );
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=wounded_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -27 230 -27 27 230 27 air");
+  }
+}
+
 async function chaseTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -11926,6 +12083,7 @@ export async function verifyOrdeal(
           true,
           "repeat",
         ),
+      wounded: () => woundedTrial(client, body, r, bot, owner, create),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
       husk: () => digContactTrial("husk", client, body, r, bot, owner),
