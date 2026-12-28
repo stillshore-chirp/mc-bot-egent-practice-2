@@ -5269,6 +5269,58 @@ describe("player body", () => {
     expect(result.status).toBe("successful");
   });
 
+  it.each(["shield", "empty", "already", "cancel"])(
+    "tills without swapping the off-hand and restores posture: %s",
+    async (mode) => {
+      const fake = makeFakeBot();
+      const target = new Vec3(0, 64, -2);
+      fake.blocks.set("0,64,-2", makeBlock("grass_block", 711, target));
+      fake.candidates.push(target);
+      Object.assign(fake.bot.registry.blocksByStateId, {
+        711: { name: "grass_block" },
+        712: { name: "farmland" },
+      });
+      if (mode !== "empty") setInventorySlotItem(fake, 45, "shield", 1);
+      const original = fake.bot.inventory.slots[45];
+      let crouched = mode === "already";
+      const changes: boolean[] = [];
+      Object.assign(fake.bot, {
+        heldItem: { name: "wooden_hoe", count: 1 },
+        getControlState: () => crouched,
+        setControlState: (name: string, on: boolean) => {
+          if (name === "sneak") {
+            crouched = on;
+            changes.push(on);
+          }
+        },
+      });
+      const sent: boolean[] = [];
+      const client = fake.bot._client;
+      vi.spyOn(client, "write").mockImplementation((event) => {
+        if (event !== "block_place") return;
+        sent.push(crouched);
+        fake.blocks.set("0,64,-2", makeBlock("farmland", 712, target));
+        client.emit("block_change", { location: target, type: 712 });
+      });
+      const result = await new MineflayerPlayerBody(() => fake.bot).execute(
+        {
+          kind: "use",
+          target: { kind: "block", position: { x: 0, y: 64, z: -2 } },
+        },
+        undefined,
+        false,
+        { confirmTilling: () => mode !== "cancel" },
+      );
+      expect(sent).toEqual(mode === "cancel" ? [] : [mode !== "empty"]);
+      expect(changes).toEqual(
+        mode === "shield" || mode === "cancel" ? [true, false] : [],
+      );
+      expect(crouched).toBe(mode === "already");
+      expect(fake.bot.inventory.slots[45]).toBe(original);
+      expect(result.status).toBe(mode === "cancel" ? "failed" : "successful");
+    },
+  );
+
   it("requires a changed target state and the same life for block-use success", async () => {
     const runDoorUse = async (
       unknownInitialState: boolean,

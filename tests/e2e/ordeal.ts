@@ -14294,6 +14294,7 @@ export async function verifyOrdeal(
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "first-field": () => firstFieldTrial(client, body, r, bot),
+      "till-bank": () => tillBankTrial(client, body, r, bot),
       "recover-field": () => firstFieldTrial(client, body, r, bot, true),
       forest: () => forestTrial(client, body, r, bot),
       "first-bed": () => firstBedTrial(client, body, r, bot),
@@ -15430,6 +15431,111 @@ async function firstBedTrial(
           !!found &&
           key(found.head) === key(head) &&
           key(found.foot) === key(op.position);
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+async function tillBankTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: -18, y: 226, z: -20 };
+  try {
+    for (const cmd of [
+      "time set 1000",
+      "fill -9 207 -9 9 207 9 stone",
+      "fill -1 207 0 0 207 1 grass_block",
+      "setblock 1 207 1 water",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      "clear " + bot,
+      "item replace entity " + bot + " hotbar.0 with wooden_hoe",
+      "item replace entity " + bot + " hotbar.1 with netherite_sword",
+      "item replace entity " + bot + " hotbar.3 with wheat_seeds",
+      "item replace entity " + bot + " weapon.offhand with shield",
+      "effect give " + bot + " minecraft:hunger 2 205 true",
+    ])
+      await r.command(cmd);
+    await delay(2300);
+    await r.command("damage " + bot + " 9 minecraft:generic");
+    await delay(500);
+    store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+    const room = makeRoom(client, store);
+    if (
+      (
+        await body.execute({
+          kind: "equip",
+          item: "netherite_sword",
+          destination: "hand",
+        })
+      ).status !== "successful"
+    )
+      return false;
+    for (let i = 0; i < 5; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("bank-" + (op?.kind ?? "none"));
+      if (!step || !op) return false;
+      if (op.kind === "use" && op.target.kind === "block") {
+        const p = op.target.position;
+        const before = client.survey.block(p);
+        await body.execute({
+          kind: "look",
+          target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+        });
+        const hand = await r.command(
+          "data get entity " + bot + " SelectedItem.id",
+        );
+        checkpoint(
+          "bank-hand-" + (hand.includes("wooden_hoe") ? "hoe" : "other"),
+        );
+        await room.supply(
+          step,
+          async (a) => {
+            const result = await body.execute(a, undefined, false, {
+              confirmTilling: () => client.survey.block(p) === before,
+            });
+            checkpoint("bank-till-" + result.status);
+            return result.status === "successful" ? body.observe() : null;
+          },
+          () => true,
+        );
+        await r.command(
+          `execute store success score #land fixture run execute if block ${p.x} ${p.y} ${p.z} farmland`,
+        );
+        if (
+          !hand.includes("wooden_hoe") ||
+          (await readScore(r, "#land", "fixture")) !== 1 ||
+          client.survey.block(p) !== "farmland" ||
+          client.requireBot().getControlState("sneak")
+        )
+          return false;
+      } else
+        await executeRepairStep(
+          room,
+          body,
+          client.survey.context().dimension,
+          step,
+          "bank-step",
+        );
+      if (op.kind === "place") {
+        const p = op.position;
+        await r.command(
+          `execute store success score #bank fixture run execute if block ${p.x} ${p.y} ${p.z} wheat`,
+        );
+        await r.command(
+          `execute store success score #shield fixture run execute if items entity ${bot} weapon.offhand minecraft:shield`,
+        );
+        return (
+          (await readScore(r, "#bank", "fixture")) === 1 &&
+          (await readScore(r, "#shield", "fixture")) === 1
+        );
       }
     }
     return false;

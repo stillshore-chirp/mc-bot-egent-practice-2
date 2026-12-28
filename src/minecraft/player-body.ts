@@ -4188,18 +4188,32 @@ export class MineflayerPlayerBody implements PlayerBody {
               () => door.canClose(bot),
             );
           } else if (active.checks?.confirmTilling) {
-            await activateBlockCancellable(
-              bot,
-              block,
-              signal,
-              undefined,
-              1,
-              () =>
-                active.checks?.confirmTilling?.() === true &&
-                bot.heldItem?.name.endsWith("_hoe") === true &&
-                bot.blockAt(block.position)?.name === block.name &&
-                bot.blockAt(block.position.offset(0, 1, 0))?.name === "air",
-            );
+            // On a bridged server, using the hoe while standing can leave
+            // the soil unchanged with a shield equipped. Keep both hands
+            // intact and release only the posture this action requested.
+            const crouch =
+              bot.inventory.slots[bot.getEquipmentDestSlot("off-hand")]
+                ?.name === "shield" && !bot.getControlState("sneak");
+            try {
+              if (crouch) {
+                bot.setControlState("sneak", true);
+                await waitTicks(2, signal);
+              }
+              await activateBlockCancellable(
+                bot,
+                block,
+                signal,
+                undefined,
+                1,
+                () =>
+                  active.checks?.confirmTilling?.() === true &&
+                  bot.heldItem?.name.endsWith("_hoe") === true &&
+                  bot.blockAt(block.position)?.name === block.name &&
+                  bot.blockAt(block.position.offset(0, 1, 0))?.name === "air",
+              );
+            } finally {
+              if (crouch) bot.setControlState("sneak", false);
+            }
           } else await activateBlockCancellable(bot, block, signal);
           return;
         }
