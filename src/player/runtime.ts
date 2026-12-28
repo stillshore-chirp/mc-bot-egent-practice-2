@@ -2792,6 +2792,9 @@ export class CompanionRuntime {
                 ? {
                     ...checks,
                     stopOnStall: true,
+                    ...(stock?.op === op && stock.workshopDoor
+                      ? { workshopDoor: stock.workshopDoor }
+                      : {}),
                     ...(stock?.op === op &&
                     "resumeFace" in stock &&
                     stock.resumeFace

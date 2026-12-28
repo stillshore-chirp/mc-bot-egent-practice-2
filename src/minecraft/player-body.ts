@@ -531,6 +531,7 @@ export interface FieldActionChecks {
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
+  readonly workshopDoor?: { door: BodyBlockCoordinates; cross: boolean };
   readonly stopOnStall?: boolean | "resumeFace";
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly travelContact?: (id: number, name: string) => boolean;
@@ -3918,7 +3919,32 @@ export class MineflayerPlayerBody implements PlayerBody {
                     valid,
                   ),
               );
-            if (active.checks?.terrain) {
+            const gate = active.checks?.workshopDoor;
+            if (gate) {
+              const permit = active.checks?.securePassage;
+              if (!permit?.(gate.door)) throw Error("Workshop route changed");
+              if (
+                gate.cross &&
+                !(await openPassage(
+                  bot,
+                  target,
+                  signal,
+                  (block, face, check) =>
+                    activateBlockCancellable(
+                      bot,
+                      block,
+                      signal,
+                      undefined,
+                      face,
+                      check,
+                    ),
+                  { door: gate.door, permit },
+                ))
+              )
+                throw Error("Workshop gate unavailable");
+              // No terrain edits on the approach to an existing gate.
+              await walk(goal);
+            } else if (active.checks?.terrain) {
               await navigate(
                 bot,
                 goal,

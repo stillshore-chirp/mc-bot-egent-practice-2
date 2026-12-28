@@ -1,4 +1,5 @@
 import { breed, selectPair, type Pair } from "./breeding.js";
+import { workshopAccess } from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
@@ -215,6 +216,7 @@ type Action = (
   maintenance?: RoadTrip;
   extension?: Point;
   firstTable?: Point;
+  workshopDoor?: { door: Point; cross: boolean };
   visitField?: boolean;
   timber?: Point;
   harvest?: Harvest;
@@ -652,13 +654,27 @@ export class Provisioner {
     const storageStep = (a: Action): a is Trip & Action => "storage" in a;
     const confirmedCover = (a: Action) =>
       "survey" in a && accepted.has(a.survey);
-    const result = w.observeApproaches
+    let result = w.observeApproaches
       ? w.observeApproaches((target, reason) => {
           if (reason !== "clear") counts[reason]++;
           if (reason === "covered") accepted.add(target);
           else accepted.delete(target);
         }, evaluate)
       : evaluate();
+    if (
+      result &&
+      !result.retreat &&
+      !result.swim &&
+      !result.exitGuard &&
+      !result.miningJob &&
+      !indoors &&
+      !v.self.inWater &&
+      s.mode === "auto" &&
+      ("storage" in result || "furnace" in result || surveyStep(result))
+    ) {
+      const leg = workshopAccess(s, w, c, result.op);
+      if (leg?.op && !this.failures.has(JSON.stringify(leg.op))) result = leg;
+    }
     if (result && surveyStep(result) && remoteSurvey(s, c, result)) {
       const kit = supplies(availableStock(s, c, w), true);
       if (!kit.ready) {

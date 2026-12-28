@@ -44,6 +44,7 @@ export const cases = [
   "stacks",
   "open-stacks",
   "detour",
+  "raised",
   "wool",
   "wool-bed",
   "first-workshop",
