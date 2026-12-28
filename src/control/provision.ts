@@ -5350,6 +5350,7 @@ export class Provisioner {
               gallery: true,
               alternativeLanding: true,
               resumeFace: true,
+              restartFrom: distantBase,
             };
             if (eligible(resume)) return iron(resume, "歩行済みの坑道を再開");
           }
@@ -6557,7 +6558,8 @@ export class Provisioner {
       ) {
         deferPassage(e, e.passage, Date.now());
       }
-      if ("survey" in a) this.prospect.recordResult(a, ok, s.prospect);
+      if ("survey" in a)
+        this.prospect.recordResult(a, ok, s.prospect, after.dimension);
       else if (a.inspection)
         this.prospect.recordInspection(a.inspection, ok, w, e);
     }

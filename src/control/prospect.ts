@@ -55,6 +55,19 @@ export function ironLandings(
   if (e.dimension !== c.dimension) return [];
   const target = Math.max(16, home.y - 54);
   const latestCut = e.sites.find((s) => s.result === "新しい岩面")?.at ?? 0;
+  // Returning resets departure, not the evidence that a landing led
+  // straight back to camp. Keep it as a fallback if no peer is usable.
+  const recent = new Map(
+    e.sites
+      .filter(
+        (site) =>
+          site.key.startsWith("gallery/") &&
+          site.at > latestCut &&
+          site.dry > 0,
+      )
+      .map((site) => [site.key, site.at]),
+  );
+  const lastVisit = (p: Point) => recent.get(address("gallery", p)) ?? 0;
   return (e.galleries ?? [])
     .flatMap((run) => {
       if (
@@ -82,6 +95,7 @@ export function ironLandings(
     .sort(
       (a, b) =>
         Math.abs(a.y - target) - Math.abs(b.y - target) ||
+        lastVisit(a) - lastVisit(b) ||
         distance(c.position, a) - distance(c.position, b),
     );
 }
@@ -1425,7 +1439,12 @@ export class Prospect {
     this.reconsiderAt = empty ? Infinity : Date.now() + 20000;
     this.home = undefined;
   }
-  recordResult(a: Walk, arrived: boolean, recent: Point[] = []) {
+  recordResult(
+    a: Walk,
+    arrived: boolean,
+    recent: Point[] = [],
+    dimension = this.dimension,
+  ) {
     if (a.inspectFace) {
       this.faceStops++;
       if (!arrived || this.faceStops >= 2) this.homebound = true;
@@ -1459,6 +1478,9 @@ export class Prospect {
         return;
       }
       this.retryDescent = false;
+      // A departure from a nearby bed can bypass the workshop. A prior
+      // return has cleared home and a fresh planner has no dimension yet.
+      this.dimension = dimension;
       this.home = a.restartFrom;
       this.next = 0;
     }
