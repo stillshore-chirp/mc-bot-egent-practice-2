@@ -3146,6 +3146,74 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
 
+it.each(["clear", "flat", "closed", "locked", "seagrass"])(
+  "rechecks the raised lip of a short wading exit (%s)",
+  async (mode) => {
+    const { world, blocks, room, send } = setup();
+    const ctx = world.context();
+    const position = { x: 0.774, y: 70.062, z: 0.7 };
+    Object.assign(world, { context: () => ({ ...ctx, position }) });
+    const wet = {
+      ...view,
+      self: { ...view.self, inWater: true, oxygen: null },
+    };
+    for (const z of [0, -1, 1]) {
+      blocks.set(key({ ...origin, z, y: 69 }), "stone");
+      blocks.set(
+        key({ ...origin, z }),
+        z === 1 && mode === "flat"
+          ? "air"
+          : z === 0
+            ? mode === "seagrass"
+              ? "seagrass"
+              : "water"
+            : "stone",
+      );
+    }
+    const lip = { ...origin, z: 1 };
+    if (mode === "locked")
+      await send({ op: "mode", mode: "auto", locks: ["move_to"] });
+    if (mode === "closed")
+      await send({
+        op: "zone",
+        zone: { kind: "deny", a: lip, b: { ...lip, y: 72 } },
+      });
+    const first = room.provision(wet, () => false);
+    if (mode === "locked") {
+      expect(first?.op?.kind).not.toBe("move_to");
+      return;
+    }
+    if (mode === "flat") {
+      expect(first?.op).toMatchObject({
+        kind: "move_to",
+        position: { y: 70, z: 1.5 },
+      });
+      expect(first?.swim).toBeUndefined();
+      return;
+    }
+    if (mode === "closed") {
+      expect(first?.swim).toEqual({ ...origin, z: -1, y: 71 });
+      return;
+    }
+    expect(first?.swim).toEqual({ ...lip, y: 71 });
+    expect(first?.guardSwim?.()).toBe(true);
+    blocks.set(key({ ...lip, y: 72 }), "stone");
+    expect(first?.guardSwim?.()).toBe(false);
+    if (!first) throw Error();
+    await room.supply(
+      first,
+      async () => null,
+      () => true,
+    );
+    blocks.delete(key({ ...lip, y: 72 }));
+    expect(room.provision(wet, () => false)?.swim).toEqual({
+      ...origin,
+      z: -1,
+      y: 71,
+    });
+  },
+);
+
 it.each(["shallow", "deep", "oxygen", "protected", "locked", "enemy"])(
   "finishes a storage approach only on a usable shelf (%s)",
   async (mode) => {

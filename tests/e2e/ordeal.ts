@@ -2752,6 +2752,151 @@ async function gearTrial(
   }
 }
 
+async function ledgeBankTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  blocked: boolean,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill 7 206 -24 15 210 -10 stone",
+      "fill 8 208 -23 14 209 -11 air",
+      "fill 8 207 -18 14 207 -17 water",
+      "setblock 12 207 -18 stone",
+      "setblock 10 209 -17 stone",
+      "setblock 10 209 -16 stone",
+      "fill 12 208 -16 14 208 -16 stone",
+      "clear " + bot,
+      "tp " + bot + " 11.774 207.062 -16.3 0 0",
+      "summon item 11.5 208 " +
+        (blocked ? "-21.5" : "-12.5") +
+        ' {Item:{id:"minecraft:raw_iron",count:2},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(450);
+    const start = await body.observe();
+    const first = room.provision(start, () => false);
+    if (
+      !start.self.inWater ||
+      first?.op?.kind !== "move_to" ||
+      first.op.position.z !== -15.5 ||
+      first.op.position.y !== 208
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("ledge-" + (first.swim ? "swim" : "walk"));
+    const from = new Date().toISOString();
+    const begin = Date.now();
+    await runtime.start();
+    if (blocked) {
+      // The south lip loses its headroom after selection. Do not move
+      // the player or open another path during the trial.
+      for (let i = 0; i < 200; i++) {
+        const op = store.snapshot().activeOperation?.operation;
+        if (op?.kind === "move_to" && op.position.z === -15.5) break;
+        await delay(10);
+      }
+      if (store.snapshot().activeOperation?.operation.kind !== "move_to")
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await expectRconSuccess(r, "setblock 11 209 -16 stone");
+      checkpoint("ledge-blocked");
+    }
+    let landed = false;
+    let seen = 0;
+    while (Date.now() - begin < 13000) {
+      await delay(100);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 30,
+      }).records;
+      const view = await body.observe();
+      const pos = view.self.position;
+      if (seen !== ops.length) {
+        seen = ops.length;
+        checkpoint(
+          [
+            "edge",
+            seen,
+            Math.floor(pos.y),
+            Math.floor(pos.z),
+            ops.at(-1)?.status,
+          ].join("-"),
+        );
+      }
+      if (
+        ops.some((o) => !o.bodyEvidence.sameLife) ||
+        view.self.health !== start.self.health
+      )
+        return false;
+      if (
+        !landed &&
+        !view.self.inWater &&
+        pos.y >= 208 &&
+        (blocked ? pos.z < -18 : pos.z > -16)
+      ) {
+        const p = await readServerPosition(r, bot);
+        if (p.y < 208 || (blocked ? p.z >= -18 : p.z <= -16)) continue;
+        checkpoint("ledge-dry-" + String(Date.now() - begin));
+        landed = true;
+      }
+      if (
+        !landed ||
+        !ops.some(
+          (o) =>
+            o.operation.kind === "collect_item" && o.status === "successful",
+        )
+      )
+        continue;
+      const moves = ops.filter((o) => o.operation.kind === "move_to");
+      const arrival = moves.find(
+        (o) =>
+          o.status === "successful" &&
+          o.bodyEvidence.after.inWater === false &&
+          o.operation.kind === "move_to" &&
+          (blocked
+            ? o.operation.position.z < -18
+            : o.operation.position.z === -15.5),
+      );
+      const iron = await readInventoryCount(
+        r,
+        bot,
+        "raw_iron",
+        "#iron",
+        "fixture",
+      );
+      checkpoint("ledge-iron-" + String(iron));
+      return (
+        !!arrival &&
+        ops
+          .slice(ops.indexOf(arrival) + 1)
+          .some(
+            (o) =>
+              o.operation.kind === "collect_item" && o.status === "successful",
+          ) &&
+        (!blocked ||
+          (moves.length >= 2 && moves[0]?.status !== "successful")) &&
+        iron === 2 &&
+        !view.self.inWater
+      );
+    }
+    checkpoint("ledge-timeout");
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 7 206 -24 15 210 -10 air");
+  }
+}
+
 async function grassBankTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -13143,6 +13288,10 @@ export async function verifyOrdeal(
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
       "relay-drop": () => workshopTrial(client, body, r, bot, owner, true),
+      "ledge-bank": () =>
+        ledgeBankTrial(client, body, r, bot, owner, create, false),
+      "ledge-shut": () =>
+        ledgeBankTrial(client, body, r, bot, owner, create, true),
       "grass-bank": () => grassBankTrial(client, body, r, bot, owner, create),
       "field-exit": () => fieldExitTrial(client, body, r, bot),
       "sow-ledge": () => sowLedgeTrial(client, body, r, bot),
