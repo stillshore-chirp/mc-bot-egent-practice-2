@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   bridgeMismatch,
   diamondMismatch,
+  diamondStages,
   parseProbe,
   runProbe,
   cases,
@@ -55,6 +56,25 @@ it("distinguishes readback failures without imposing the detour on a straight tu
         expect(stage).toMatch(/^[a-zA-Z-]{1,24}$/u);
       }
     }
+  }
+  for (const junction of [true, false]) {
+    const checks = { ...ok, route: false, collected: false, job: false };
+    const stages = diamondStages(junction, checks);
+    const prefix = junction ? "junction-" : "diamond-";
+    expect(stages).toEqual(
+      [
+        ...(junction ? ["route-miss"] : []),
+        "collected-miss",
+        "sword-ok",
+        "job-miss",
+        "answers-ok",
+        "server-ok",
+      ].map((s) => prefix + s),
+    );
+    for (const label of stages) expect(label).toMatch(/^[a-zA-Z-]{1,24}$/u);
+    expect(diamondMismatch(junction, checks)).toBe(
+      junction ? "junction-route" : "diamond-collected",
+    );
   }
   expect(diamondMismatch(true, { ...ok, job: false, server: false })).toBe(
     "junction-job",
