@@ -1,3 +1,4 @@
+import { bedHead, hasBed, prepareBed } from "./bedding.js";
 import { breed, selectPair, type Pair } from "./breeding.js";
 import { workshopAccess } from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
@@ -152,6 +153,7 @@ import {
   placeStation,
   inBedRange,
   sleepPlan,
+  shearable,
   type Context,
   type World,
   type Step,
@@ -216,6 +218,8 @@ type Action = (
   maintenance?: RoadTrip;
   extension?: Point;
   firstTable?: Point;
+  bedHead?: Point;
+  bedding?: true;
   workshopDoor?: { door: Point; cross: boolean };
   visitField?: boolean;
   timber?: Point;
@@ -512,6 +516,8 @@ export class Provisioner {
   private refusals = 0;
   private retryRest = 0;
   private beds = new Map<string, number>();
+  private bedCraftRetry = 0;
+  private bedCraftPause = 0;
   private failures = new Map<string, number>();
   private readonly craftMisses = new Map<
     string,
@@ -670,7 +676,10 @@ export class Provisioner {
       !indoors &&
       !v.self.inWater &&
       s.mode === "auto" &&
-      ("storage" in result || "furnace" in result || surveyStep(result))
+      (result.bedding ||
+        "storage" in result ||
+        "furnace" in result ||
+        surveyStep(result))
     ) {
       const leg = workshopAccess(s, w, c, result.op);
       if (
@@ -2333,6 +2342,30 @@ export class Provisioner {
     const atBase =
       !!distantBase && !underground && range(c.position, distantBase) < 32;
     const planning = upkeep && atBase && !this.timberTrip;
+    if (
+      upkeep &&
+      !front &&
+      !local &&
+      !this.timberTrip &&
+      !miningJob &&
+      !s.smelting &&
+      !s.replant &&
+      !weakened &&
+      !urgentField &&
+      !v.self.onFire &&
+      !v.self.inLava &&
+      !v.self.suffocating &&
+      !v.self.inWater &&
+      c.food >= 12 &&
+      !threatened &&
+      !indoors &&
+      now >= this.bedCraftPause &&
+      !s.firing
+    ) {
+      const bedding = prepareBed(s, w, c, v, free, stores, drop, eligible);
+      if (eligible(bedding))
+        return choose({ ...bedding, bedding: true }, "寝床の確保");
+    }
     const needsBatch = remaining(s);
     const order = s.expedition;
     if (order && needsBatch) {
@@ -6157,6 +6190,41 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    if (a.bedHead && op.kind === "place") {
+      const head = a.bedHead;
+      confirmDig = () => {
+        const live = w.context(),
+          home = s.landmarks?.home;
+        if (
+          !home ||
+          !current() ||
+          s.mode !== "auto" ||
+          live.dimension !== before.dimension ||
+          s.locks.includes("use") ||
+          !allowed(op, s, live.dimension) ||
+          hasBed(s, w, home)
+        )
+          return false;
+        const other = bedHead(s, w, live, op.position);
+        return !!other && key(other) === key(head);
+      };
+      if (!confirmDig()) return;
+    }
+    if (a.shear && op.kind === "use" && op.target.kind === "entity") {
+      const { uuid, item } = a.shear,
+        id = op.target.entityId;
+      confirmDig = () =>
+        current() &&
+        s.mode === "auto" &&
+        w.context().dimension === before.dimension &&
+        allowed(op, s, before.dimension) &&
+        shearable(
+          w,
+          s.zones.filter((z) => z.dimension === before.dimension),
+          item,
+        ).some((e) => e.id === id && e.uuid === uuid && e.close);
+      if (!confirmDig()) return;
+    }
     if (a.exitGuard) {
       if (!a.exitGuard()) return;
       if (op.kind === "dig")
@@ -6384,6 +6452,22 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (a.bedding && op.kind === "craft" && op.item.endsWith("_bed")) {
+      // Allow one fresh stance after a miss, then release other work if the
+      // server is refusing the same recipe from both sides of the table.
+      if (!ok && Date.now() < this.bedCraftRetry)
+        this.bedCraftPause = Date.now() + failureRetryMs;
+      this.bedCraftRetry = ok ? 0 : Date.now() + failureRetryMs;
+    }
+    if (ok && a.shear) this.after = Date.now() + 450;
+    if (ok && a.bedHead && op.kind === "place") {
+      const head = a.bedHead;
+      ok = !!w
+        .beds?.()
+        .some(
+          (b) => key(b.head) === key(head) && key(b.foot) === key(op.position),
+        );
+    }
     const order =
       a.miningJob &&
       s.jobs.find(
@@ -6992,7 +7076,10 @@ export class Provisioner {
           until: Date.now() + 60000,
         });
       if (op.kind === "collect_item") this.missedPickups.add(op.entityId);
-      if (op.kind === "craft" && settledCraftMiss()) {
+      if (
+        op.kind === "craft" &&
+        (settledCraftMiss() || (a.bedding && op.item.endsWith("_bed")))
+      ) {
         const recipe = w.recipe(op.item, before.stock);
         if (recipe?.table) {
           this.craftMisses.set(JSON.stringify(op), {

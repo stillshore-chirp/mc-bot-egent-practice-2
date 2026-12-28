@@ -48,6 +48,8 @@ export const cases = [
   "raised-return",
   "wool",
   "wool-bed",
+  "first-bed",
+  "first-bed-near",
   "first-workshop",
   "high-window",
   "upslope",
