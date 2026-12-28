@@ -2,7 +2,7 @@ import { forestWork, noteCut } from "./forest.js";
 import { forestValid, type ForestSite } from "./forest-site.js";
 import { bedHead, hasBed, prepareBed } from "./bedding.js";
 import { breed, selectPair, type Pair } from "./breeding.js";
-import { workshopAccess } from "./workshop-access.js";
+import { workshopAccess, workshopButton } from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
@@ -223,6 +223,7 @@ type Action = (
   firstTable?: Point;
   bedHead?: Point;
   bedding?: true;
+  restoreButton?: true;
   workshopDoor?: { door: Point; cross: boolean };
   visitField?: boolean;
   timber?: Point;
@@ -2138,6 +2139,21 @@ export class Provisioner {
     const used = carriedSlots.length;
     const miningJob = miningOrder(s, w, c, now);
     const free = availableStock(s, c, w);
+    if (
+      overworld &&
+      !front &&
+      !miningJob &&
+      !indoors &&
+      !v.self.inWater &&
+      !threatened &&
+      !s.smelting &&
+      !s.replant &&
+      c.food >= 12
+    ) {
+      const step = workshopButton(s, w, c, free);
+      if (eligible(step))
+        return choose({ ...step, restoreButton: true }, "作業場の出入口を復旧");
+    }
     if (
       s.firing?.dimension === c.dimension &&
       !s.locks.includes("open_window")
@@ -6303,6 +6319,21 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    if (a.restoreButton) {
+      const sameAction = () => {
+        const live = w.context();
+        if (
+          !current() ||
+          live.dimension !== before.dimension ||
+          !allowed(op, s, live.dimension)
+        )
+          return false;
+        const action = workshopButton(s, w, live, availableStock(s, live, w));
+        return JSON.stringify(action?.op) === JSON.stringify(op);
+      };
+      if (!sameAction()) return;
+      if (op.kind === "place") confirmDig = sameAction;
+    }
     if (a.grove) {
       const site = a.grove;
       const valid = () =>
@@ -6583,7 +6614,7 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
-    if (a.grove && op.kind === "place")
+    if ((a.grove || a.restoreButton) && op.kind === "place")
       ok = ok && w.block(op.position) === op.item;
     if (a.bedding && op.kind === "craft" && op.item.endsWith("_bed")) {
       // Allow one fresh stance after a miss, then release other work if the

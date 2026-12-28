@@ -1,4 +1,7 @@
-import { workshopAccess } from "../../src/control/workshop-access.js";
+import {
+  workshopAccess,
+  workshopButton,
+} from "../../src/control/workshop-access.js";
 import { localTask } from "../../src/control/dialogue.js";
 import { standingCell } from "../../src/control/gallery.js";
 import { initial as initialExperience } from "../../src/control/outcomes.js";
@@ -12040,6 +12043,41 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   put(1, 71, -1, "air");
   put(1, 71, 1, "air");
   expect(leg(0, 70, -1)).toBeUndefined();
+  const repair = (
+    z: number,
+    stock: Record<string, number> = { oak_button: 1 },
+  ) =>
+    workshopButton(
+      s,
+      world,
+      { ...world.context(), position: { x: 0.5, y: 70, z: z + 0.5 } },
+      stock,
+    );
+  expect(repair(-1, {})).toBeUndefined();
+  expect(repair(-1)?.op).toMatchObject({
+    kind: "move_to",
+    position: { z: 1.5 },
+  });
+  expect(repair(1)?.op).toEqual({
+    kind: "place",
+    item: "oak_button",
+    position: { x: 1, y: 71, z: 1 },
+    face: "south",
+  });
+  for (const lock of ["place", "use", "move_to", "equip"] as const) {
+    s.locks = [lock];
+    expect(repair(-1)).toBeUndefined();
+    expect(repair(1)).toBeUndefined();
+  }
+  s.locks = [];
+  for (const item of ["lever", "redstone_wire", "stone_button"]) {
+    put(1, 71, 1, item);
+    expect(repair(-1)).toBeUndefined();
+    expect(repair(1)).toBeUndefined();
+  }
+  put(1, 71, 1, "air");
+  put(-1, 71, -1, "air");
+  expect(repair(-1)).toBeUndefined();
 });
 
 it("prepares one sleeping place without an order and leaves missing materials to other work", () => {
