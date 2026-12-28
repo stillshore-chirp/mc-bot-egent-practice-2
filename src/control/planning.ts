@@ -622,10 +622,19 @@ export function timberStep(
   allowMove?: (p: Point) => boolean,
 ) {
   const logs = new Map<string, string>();
+  const nearbyCuts = new Map<string, Harvest>();
   const include = (p: Point) => {
     if (distance(c.position, p) > timberRadius) return false;
     const log = naturalTrunk((q) => w.block(q), p);
     if (!log || !accept(p, log)) return false;
+    // Only inspect crowns within reach. A tall tree is first cut above
+    // the stump, so both eligibility and line of sight must use that log.
+    if (distance(c.position, p) <= 4) {
+      const tree = startTree(w, p, log, c.dimension);
+      const first = tree.logs[0];
+      if (first && key(first) !== key(p) && !accept(first, log)) return false;
+      nearbyCuts.set(key(p), tree);
+    }
     logs.set(key(p), log);
     return true;
   };
@@ -642,7 +651,12 @@ export function timberStep(
     const first = options[0];
     if (!first) return;
     return w.timberRoute
-      ? w.timberRoute(options, home, report)
+      ? w.timberRoute(
+          options,
+          home,
+          report,
+          (p) => nearbyCuts.get(key(p))?.logs[0] ?? p,
+        )
       : { target: first, via: undefined };
   };
   // A failed intermediate stop is not a depleted forest. Reuse the
@@ -675,7 +689,8 @@ export function timberStep(
       ? move(target, "移動・" + phase, 2)
       : approach(c, target, { kind: "dig", position: target }, phase);
   if (step.op?.kind === "dig") {
-    const harvest = startTree(w, target, log, c.dimension);
+    const harvest =
+      nearbyCuts.get(key(target)) ?? startTree(w, target, log, c.dimension);
     return {
       ...step,
       op: { kind: "dig" as const, position: harvest.logs[0] ?? target },
