@@ -2060,6 +2060,55 @@ function markedDescent(
   return fallback;
 }
 
+// A threat can interrupt the first descent before there is a gallery or
+// a relay to navigate back to. Rebuild the uphill route from loaded cells
+// even after reconnecting. Stay on the side away from every visible threat.
+export function leaveContestedStair(
+  w: Pick<World, "block">,
+  from: Point,
+  threats: readonly Point[],
+  reject: (p: Point) => boolean,
+) {
+  if (!threats.length) return;
+  const start = cell(from);
+  const hazard =
+    /^(?:fire|soul_fire|sweet_berry_bush|wither_rose|magma_block)$/u;
+  let best: Point | undefined;
+  let bestGap = 0;
+  const valid = new Set<Point>();
+  surfaceRoutes(
+    w,
+    from,
+    (p) => bestGap >= 13 || reject(p) || hazard.test(w.block(p) ?? ""),
+    14,
+    (p, parent) => {
+      if (
+        parent.y === start.y &&
+        parent.x === start.x &&
+        parent.z === start.z
+      ) {
+        if (p.y <= parent.y) return;
+      } else if (!valid.has(parent) || p.y < parent.y) return;
+      const dx = p.x - parent.x,
+        dz = p.z - parent.z;
+      const x = parent.x + 0.5,
+        z = parent.z + 0.5;
+      if (threats.some((t) => (t.x - x) * dx + (t.z - z) * dz > 0)) return;
+      valid.add(p);
+      const gap = Math.min(
+        ...threats.map((t) => Math.hypot(p.x + 0.5 - t.x, p.z + 0.5 - t.z)),
+      );
+      if (gap > bestGap) {
+        best = p;
+        bestGap = gap;
+      }
+    },
+    (n) => n === "tuff" || n === "deepslate",
+    512,
+  )();
+  return best;
+}
+
 // Retrace connected walkable ground out of a deep survey. The home
 // landmark can be a chest, so require progress toward it, not a stand on it.
 export function climbBack(

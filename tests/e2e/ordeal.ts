@@ -15881,6 +15881,7 @@ export async function verifyOrdeal(
       "wool-bed": () => woolTrial(client, body, r, bot, true),
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
+      "grass-contact": () => firstIronTrial(client, body, r, bot, "contact"),
       "grass-descent": () => firstIronTrial(client, body, r, bot, true),
       "first-iron": () => firstIronTrial(client, body, r, bot),
       "stocked-field": () => stockedFieldTrial(client, body, r, bot),
@@ -18011,7 +18012,7 @@ async function firstIronTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  grass = false,
+  grass: boolean | "contact" = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -18152,6 +18153,95 @@ async function firstIronTrial(
             w.block({ x: 9, y: 208, z: -15 }) !== "red_bed"
           )
             return false;
+          if (grass === "contact") {
+            const dx = Math.sign(bottom.x - top.x),
+              dz = Math.sign(bottom.z - top.z);
+            const x = bottom.x + dx * 4,
+              z = bottom.z + dz * 4;
+            await r.command("difficulty normal");
+            await r.command(
+              "fill " +
+                [
+                  Math.min(bottom.x, x) - (dx === 0 ? 1 : 0),
+                  bottom.y,
+                  Math.min(bottom.z, z) - (dz === 0 ? 1 : 0),
+                  Math.max(bottom.x, x) + (dx === 0 ? 1 : 0),
+                  bottom.y + 2,
+                  Math.max(bottom.z, z) + (dz === 0 ? 1 : 0),
+                ].join(" ") +
+                " air",
+            );
+            await r.command(
+              "summon spider " +
+                [x + 0.5, bottom.y, z + 0.5].join(" ") +
+                ' {Tags:["step_fixture"],PersistenceRequired:1b,NoAI:1b}',
+            );
+            await delay(600);
+            const obs = await body.observe();
+            const nearby = obs.perception.nearbyHostiles?.entities.find(
+              (e) => e.name === "spider" && e.distance <= 5,
+            );
+            if (!nearby) throw new SmokeError("WORLD_FIXTURE_FAILED");
+            const current = room.provision(obs, () => false, "preview");
+            const saved = state();
+            checkpoint(
+              saved.experience?.descended ? "step-descended" : "step-no-record",
+            );
+            const restarted = makeRoom(client, store);
+            const next = restarted.provision(obs, () => false, "selection");
+            checkpoint("step-in-place-" + (current?.op?.kind ?? "none"));
+            checkpoint("step-reloaded-" + (next?.op?.kind ?? "none"));
+            if (
+              current?.op?.kind !== "move_to" ||
+              next?.op?.kind !== "move_to" ||
+              !next.retreat ||
+              next.op.position.y <= bottom.y
+            )
+              return false;
+            const dispatch: Execute = async (action) => {
+              const result = await body.execute(action);
+              checkpoint("step-" + action.kind + "-" + result.status);
+              return result.status === "successful" ? body.observe() : null;
+            };
+            await restarted.supply(next, dispatch, () => true);
+            await delay(450);
+            const back = await readServerPosition(r, bot);
+            const gap = Math.hypot(back.x - x - 0.5, back.z - z - 0.5);
+            checkpoint(
+              "step-gap-" +
+                String(Math.floor(gap)) +
+                "-rise-" +
+                String(Math.floor(back.y - bottom.y)),
+            );
+            if (
+              back.y < top.y ||
+              gap <= nearby.distance ||
+              w.context().health < 20
+            )
+              return false;
+            const follow = restarted.provision(
+              await body.observe(),
+              () => false,
+              "selection",
+            );
+            checkpoint("step-resume-" + (follow?.op?.kind ?? "none"));
+            if (!follow?.op || follow.retreat) return false;
+            const results: boolean[] = [];
+            await restarted.supply(
+              follow,
+              async (action) => {
+                const result = await dispatch(action, "resume");
+                results.push(!!result);
+                return result;
+              },
+              () => true,
+            );
+            return (
+              results.length > 0 &&
+              results.every(Boolean) &&
+              w.context().health === 20
+            );
+          }
           for (const p of [top, bottom]) {
             const step = await body.execute({
               kind: "move_to",
@@ -18193,6 +18283,7 @@ async function firstIronTrial(
     }
     return false;
   } finally {
+    if (grass === "contact") await r.command("kill @e[tag=step_fixture]");
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
     if (grass) {

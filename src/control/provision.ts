@@ -111,6 +111,7 @@ import {
 } from "./lighting.js";
 import {
   climbBack,
+  leaveContestedStair,
   closerLeg,
   Prospect,
   surfaceRoutes,
@@ -1010,9 +1011,10 @@ export class Provisioner {
     }
     if (v.self.inLava || v.self.onFire || v.self.suffocating)
       checks.add("安全", "被害あり・脱出操作を優先");
-    const threatened = v.perception.nearbyHostiles?.entities.some(
+    const nearbyThreats = (v.perception.nearbyHostiles?.entities ?? []).filter(
       (e) => e.distance < 12 && e.health !== 0,
     );
+    const threatened = nearbyThreats.length > 0;
     if (threatened) checks.add("安全", "近くに敵・作業と防御を再評価");
     if (c.health < 14 || c.food < 12 || w.thunderstorm?.())
       checks.add("安全", "体調や天候を考慮しつつ行動を選択");
@@ -1449,7 +1451,7 @@ export class Provisioner {
       !v.self.suffocating &&
       (s.forest || s.relay)
     ) {
-      const danger = !!threatened || this.inCover;
+      const danger = threatened || this.inCover;
       const task = fieldHut(
         s,
         w,
@@ -4153,6 +4155,39 @@ export class Provisioner {
         }
       }
     };
+    // A stalled first descent may have neither a saved departure nor a
+    // shortage. The start-of-trip threat filter must not erase the exit.
+    if (
+      threatened &&
+      upkeep &&
+      !front &&
+      !exp?.galleries?.length &&
+      !v.self.inWater &&
+      !s.locks.includes("move_to") &&
+      !miningJob &&
+      exp?.dimension === c.dimension
+    ) {
+      const here = cell(c.position);
+      const dugHere = exp.sites.some(
+        (site) =>
+          site.result === "新しい岩面" &&
+          [0, 1, 2].some(
+            (dy) => site.key === address("probe", offset(here, 0, dy)),
+          ),
+      );
+      if (this.prospect.openingStair || dugHere || exp.descended) {
+        const contacts = nearbyThreats.map((e) => e.position);
+        const exit = leaveContestedStair(w, c.position, contacts, restricted);
+        if (exit) {
+          const step = {
+            ...move(exit, "敵から離れて試掘の階段を上る", 0.55),
+            retreat: true as const,
+          };
+          if (eligible(step))
+            return choose(step, "試掘中の帰路", "敵から離れて地上で再判断");
+        }
+      }
+    }
     // With a complete kit, the first trip has neither an equipment
     // shortage nor a previous landing to resume. Do not invent either.
     let remainingIron = tripIron;

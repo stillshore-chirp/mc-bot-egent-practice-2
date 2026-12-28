@@ -1,4 +1,5 @@
 import { it, expect } from "vitest";
+import { leaveContestedStair } from "../../src/control/prospect.js";
 import { grassDescent } from "../../src/control/grass-descent.js";
 import type { Context, World } from "../../src/control/planning.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
@@ -80,4 +81,30 @@ it("requires a remote visited surface and a permitted intact landing", () => {
   Object.assign(c.position, { x: 4.5 });
   expect(cut()).toBeUndefined();
   expect(cut(true)).toBeUndefined();
+});
+
+it("reconstructs an ascent away from the contact without cutting through the steps", () => {
+  const { cells, cut, c } = fixture();
+  for (let i = 0; i < 24 && c.position.y > 65; i++) {
+    const a = cut(i > 0);
+    if (!a) throw Error("lost stair");
+    if (a.kind === "dig") cells.set(key(a.p), "air");
+    else Object.assign(c.position, { x: a.p.x + 0.5, y: a.p.y });
+  }
+  const w = {
+    block: (p: Point) => cells.get(key(p)) ?? (p.y >= 70 ? "air" : "stone"),
+  };
+  const spider = { x: 29.5, y: 65, z: 0.5 };
+  const exit = (threats: Point[], blocked = (p: Point) => p.y < 0) =>
+    leaveContestedStair(w, c.position, threats, blocked);
+  const result = exit([spider]);
+  expect(result?.y).toBe(70);
+  expect(result?.x).toBeLessThanOrEqual(16);
+  expect(exit([])).toBeUndefined();
+  expect(exit([spider, origin])).toBeUndefined();
+  expect(exit([spider], (p) => p.x === 24)).toBeUndefined();
+  for (const obstacle of ["stone", "fire", "lava"]) {
+    cells.set(key({ x: 24, y: 67, z: 0 }), obstacle);
+    expect(exit([spider])).toBeUndefined();
+  }
 });
