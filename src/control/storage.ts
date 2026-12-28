@@ -34,9 +34,36 @@ import type { BodyWindowSnapshot } from "../minecraft/player-body-observation.js
 import { isChestEquipmentWindow } from "../player/equipment-upkeep.js";
 
 export const storageReach = 3.7;
-// Keep half a stack for access and construction, in addition to reservations.
-// Transfer a whole stack so even a fragmented bag gains a slot.
-export const spareSoil = (free: Stock) => (free.dirt ?? 0) >= 64 + 32;
+const drops = [
+  "egg",
+  "blue_egg",
+  "brown_egg",
+  "string",
+  "feather",
+  "spider_eye",
+  "gunpowder",
+];
+const stackLimit = (item: string) =>
+  /^(?:(?:brown|blue)_)?egg$/u.test(item) ? 16 : 64;
+
+export function passingCargo(stock: Stock, free: Stock) {
+  const requests: Request[] = [];
+  // Keep half a stack of dirt for access, in addition to reservations.
+  // Small drops must be entirely free. Move a full stack or the last pile.
+  if ((free.dirt ?? 0) >= 64 + 32) requests.push({ item: "dirt", count: 64 });
+  for (const item of drops) {
+    const n = stock[item];
+    if (n && n === free[item])
+      requests.push({ item, count: Math.min(n, stackLimit(item)) });
+  }
+  return requests;
+}
+
+// Older observations record empty slots via bow capacity, but do not
+// include the merge space of every loose drop.
+export function fitsCargo(space: Stock, { item, count }: Request) {
+  return (space[item] ?? (space.bow ?? 0) * stackLimit(item)) >= count;
+}
 
 interface Request {
   leave?: number;
@@ -137,17 +164,16 @@ function redundantTool(item: string, v: View, free: Stock) {
 }
 function capacity(w: BodyWindowSnapshot, item: string) {
   const single = spareGear(item) || woodenTool.test(item);
+  const max = single ? 1 : stackLimit(item);
   return w.slots
     .slice(0, w.inventoryStart)
     .reduce(
       (n, s) =>
         n +
         (!s
-          ? single
-            ? 1
-            : 64
+          ? max
           : s.name === item && !single
-            ? Math.max(0, 64 - s.count)
+            ? Math.max(0, max - s.count)
             : 0),
       0,
     );
@@ -162,7 +188,7 @@ export interface Trip extends Step {
   displayUse?: "marker" | Category;
   mineStore?: Point;
   forestStore?: true;
-  soilStore?: true;
+  passingStore?: true;
   spareGear?: "passing" | "local" | "output";
 }
 function contents(w: BodyWindowSnapshot) {
@@ -564,6 +590,7 @@ export class Stores {
       [
         ...new Set([
           ...Object.keys(mineReserve),
+          ...drops,
           ...workshopCargo,
           ...relaySupplies.map(([item]) => item),
         ]),
@@ -754,28 +781,32 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
-  stowSoil(c: Context, free: Stock): Trip | undefined {
-    if (!spareSoil(free)) return;
-    let best: Stockroom | undefined,
-      rank = Infinity;
-    for (const box of this.accessible) {
-      if (distance(c.position, box.position) > storageReach) continue;
-      const snapshot = this.snapshot(box.position);
-      if (!snapshot || (snapshot.space.dirt ?? 0) < 64) continue;
-      const priority = affinity(snapshot.stock, "dirt");
-      if (priority < rank) {
-        best = box;
-        rank = priority;
+  stowPassing(c: Context, free: Stock): Trip | undefined {
+    for (const request of passingCargo(c.stock, free)) {
+      let best: Stockroom | undefined,
+        rank = Infinity;
+      for (const box of this.accessible) {
+        if (distance(c.position, box.position) > storageReach) continue;
+        const snapshot = this.snapshot(box.position);
+        if (!snapshot || !fitsCargo(snapshot.space, request)) continue;
+        const priority = affinity(snapshot.stock, request.item);
+        if (priority < rank) {
+          best = box;
+          rank = priority;
+        }
+        if (priority === 0) break;
       }
-      if (priority === 0) break;
+      if (best)
+        return {
+          ...this.trip(c, best),
+          passingStore: true,
+          phase:
+            request.item === "dirt"
+              ? "余分な土を近くの収納に預ける"
+              : "副産物を近くの収納に預ける",
+          deposit: request,
+        };
     }
-    if (best)
-      return {
-        ...this.trip(c, best),
-        soilStore: true,
-        phase: "余分な土を近くの収納に預ける",
-        deposit: { item: "dirt", count: 64 },
-      };
   }
   // A partial seed deposit never creates a new slot for the crop.
   // Keep a spare beyond equipped items and all material reservations.
@@ -923,7 +954,7 @@ export class Stores {
     const dimension = this.dimension;
     // A marker or incidental deposit never justifies a detour.
     const after =
-      t.displayUse || t.soilStore || t.spareGear === "passing"
+      t.displayUse || t.passingStore || t.spareGear === "passing"
         ? await execute(op, t.phase)
         : await openContainer(s, w, p, t, execute, current, () => {
             // The first open already failed. Losing control on the sidestep
@@ -1022,10 +1053,11 @@ export class Stores {
           count === 1 &&
           redundantTool(item, after, free);
         if (
-          (t.soilStore
-            ? item !== "dirt" ||
-              count !== 64 ||
-              !spareSoil(free) ||
+          (t.passingStore
+            ? count !== deposit.count ||
+              !passingCargo(ctx.stock, free).some(
+                (r) => r.item === item && r.count === count,
+              ) ||
               after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
                 .length < 34 ||
               distance(ctx.position, p) > storageReach

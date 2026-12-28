@@ -3480,9 +3480,10 @@ async function stowGearTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "gear" | "tools" | "dirt" = "gear",
+  mode: "gear" | "tools" | "dirt" | "drops" = "gear",
 ) {
   const wooden = mode === "tools";
+  const drops = mode === "drops";
   const store = CompanionStore.open(":memory:");
   const p = { x: 10, y: 208, z: -18 };
   try {
@@ -3493,23 +3494,31 @@ async function stowGearTrial(
       "tp " + bot + " 10.5 208 -15.5 180 30",
       "clear " + bot,
       "item replace entity " + bot + " armor.legs with netherite_leggings",
-      ...(mode === "dirt"
+      ...(drops
         ? [
             "item replace entity " +
               bot +
               " weapon.mainhand with netherite_pickaxe",
-            "give " + bot + " dirt 189",
+            "give " + bot + " egg 2",
+            "give " + bot + " string 7",
           ]
-        : wooden
+        : mode === "dirt"
           ? [
               "item replace entity " +
                 bot +
                 " weapon.mainhand with netherite_pickaxe",
-              "give " + bot + " wooden_pickaxe",
-              "give " + bot + " wooden_axe",
-              "give " + bot + " iron_axe",
+              "give " + bot + " dirt 189",
             ]
-          : ["give " + bot + " netherite_leggings 3"]),
+          : wooden
+            ? [
+                "item replace entity " +
+                  bot +
+                  " weapon.mainhand with netherite_pickaxe",
+                "give " + bot + " wooden_pickaxe",
+                "give " + bot + " wooden_axe",
+                "give " + bot + " iron_axe",
+              ]
+            : ["give " + bot + " netherite_leggings 3"]),
       "give " + bot + (mode === "dirt" ? " saddle 31" : " saddle 32"),
     ])
       await r.command(cmd);
@@ -3539,9 +3548,11 @@ async function stowGearTrial(
         checkpoint("tools-" + (step?.op?.kind ?? "none"));
         if (
           step?.op?.kind !== "open_window" ||
-          (wooden
-            ? !step.deposit?.item.startsWith("wooden_")
-            : step.deposit?.item !== "dirt" || step.deposit.count !== 64)
+          (drops
+            ? !["egg", "string"].includes(step.deposit?.item ?? "")
+            : wooden
+              ? !step.deposit?.item.startsWith("wooden_")
+              : step.deposit?.item !== "dirt" || step.deposit.count !== 64)
         )
           return false;
         await room.supply(step, dispatch, () => true);
@@ -3550,9 +3561,11 @@ async function stowGearTrial(
         checkpoint("tools-left-" + String(remaining));
       }
       await r.command(
-        wooden
-          ? "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe"
-          : 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}',
+        drops
+          ? 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{id:"minecraft:egg",count:2},{id:"minecraft:string",count:7}]}'
+          : wooden
+            ? "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe"
+            : 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}',
       );
       if ((await readScore(r, "#kit", "fixture")) !== 1) return false;
       await r.command("setblock 11 208 -16 iron_ore");
@@ -3579,7 +3592,11 @@ async function stowGearTrial(
         (await readInventoryCount(r, bot, "raw_iron", "#kit", "fixture")) ===
           1 &&
         stock.netherite_pickaxe === 1 &&
-        (wooden ? stock.iron_axe === 1 : stock.dirt === 61) &&
+        (drops
+          ? !stock.egg && !stock.string
+          : wooden
+            ? stock.iron_axe === 1
+            : stock.dirt === 61) &&
         !stock.wooden_pickaxe &&
         !stock.wooden_axe &&
         !later?.deposit &&
@@ -15986,6 +16003,7 @@ export async function verifyOrdeal(
         mineralStackTrial(client, body, r, bot, owner, create),
       stacks: () => ironStackTrial(client, body, r, bot, owner, create),
       "stow-tools": () => stowGearTrial(client, body, r, bot, "tools"),
+      "stow-drops": () => stowGearTrial(client, body, r, bot, "drops"),
       "stow-dirt": () => stowGearTrial(client, body, r, bot, "dirt"),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>
