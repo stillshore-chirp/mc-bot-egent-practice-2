@@ -14938,6 +14938,7 @@ export async function verifyOrdeal(
       raised: () => raisedTrial(client, body, r, bot),
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
+      "lower-window": () => lowerWindowTrial(client, body, r, bot),
       "sand-door": () => sandTripTrial(client, body, r, bot, "door"),
       "sand-slope": () => sandTripTrial(client, body, r, bot, "slope"),
       "sand-far": () => sandTripTrial(client, body, r, bot, "far"),
@@ -15775,6 +15776,201 @@ async function woolTrial(
         !w.context().stock.iron_ingot &&
         animals.length === 3 &&
         animals.every((e) => e.fleece?.sheared === (e.uuid === target.uuid))
+      );
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+// Keep every repair waypoint under the controller's control. The only
+// connection to the lower terrace is the flight beyond the iron door.
+async function lowerWindowTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 2, y: 208, z: 6 },
+    pane = { x: 0, y: 201, z: -19 };
+  const dimension = "overworld";
+  const stairs = Array.from({ length: 8 }, (_, i) => ({
+    y: 207 - i,
+    z: -4 - i,
+  }));
+  const stair = "oak_stairs[facing=south,half=bottom]";
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home, bed: { x: -2, y: 208, z: 5 } },
+        storageMemory: [
+          { dimension, position: home, stock: {}, space: {}, at: Date.now() },
+        ],
+        repairs: [
+          {
+            dimension,
+            item: "glass",
+            position: pane,
+            evidence: "blast",
+            at: Date.now() - 15000,
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+
+      "fill -3 207 -3 3 207 7 oak_planks",
+      "fill -3 207 0 3 211 7 oak_planks hollow",
+      "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+      "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+      "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+      "setblock 1 209 1 stone_button[face=wall,facing=south]",
+      "setblock 2 208 6 chest",
+      "setblock 0 208 6 furnace",
+      "setblock -2 208 6 red_bed[facing=north,part=foot] strict",
+      "setblock -2 208 5 red_bed[facing=north,part=head] strict",
+      ...stairs.flatMap(({ y, z }) => [
+        `fill -1 199 ${z} 1 ${y - 1} ${z} stone_bricks`,
+        `fill -1 ${y} ${z} 1 ${y} ${z} ${stair}`,
+      ]),
+      "fill -5 199 -21 5 199 -12 stone_bricks",
+      "fill -4 200 -19 4 203 -19 oak_planks",
+      "setblock 0 201 -19 air",
+      "tp " + bot + " 0.5 208 4.5 180 0",
+      "clear " + bot,
+      ...[
+        "glass",
+        "oak_planks 24",
+        "bread 12",
+        "torch 32",
+        "iron_ingot 40",
+        "iron_sword",
+        "iron_pickaxe",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "iron_helmet",
+        "iron_chestplate",
+        "iron_leggings",
+        "iron_boots",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const room = makeRoom(client, store),
+      w = client.survey;
+
+    const position = async () => cell(await readServerPosition(r, bot));
+    const held = () =>
+      readInventoryCount(r, bot, "glass", "#windowHeld", "fixture");
+    const remaining = () => roomSchema.parse(store.readRoom()).repairs.length;
+    const intact = async (block: string) => {
+      for (const condition of [
+        `if block 0 201 -19 ${block} if block 0 200 -19 oak_planks ` +
+          "if block 0 208 0 iron_door[half=lower,open=false] if block 0 209 0 iron_door[half=upper] " +
+          "if block -1 209 -1 stone_button if block 1 209 1 stone_button",
+        ...[-1, 0, 1].map((x) =>
+          stairs
+            .map(({ y, z }) => `if block ${x} ${y} ${z} ${stair}`)
+            .join(" "),
+        ),
+      ]) {
+        await r.command(
+          "execute store success score #lowerWindow fixture run execute " +
+            condition,
+        );
+        if ((await readScore(r, "#lowerWindow", "fixture")) !== 1) return false;
+      }
+      return true;
+    };
+    if (
+      key(await position()) !== key({ x: 0, y: 208, z: 4 }) ||
+      w.block(home) !== "chest" ||
+      w.block({ x: -2, y: 208, z: 5 }) !== "red_bed" ||
+      remaining() !== 1 ||
+      (await held()) !== 1 ||
+      !(await intact("air"))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let exited = false;
+    for (let i = 0; i < 12; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op || step.bedding || "survey" in step) {
+        checkpoint("lower-window-no-route");
+        return false;
+      }
+      const gate = step.workshopDoor;
+      checkpoint("lower-window-" + (gate?.cross ? "cross" : step.op.kind));
+      if (step.op.kind === "equip") {
+        await executeRepairStep(room, body, dimension, step, "lower-window");
+        continue;
+      }
+      if (step.op.kind === "move_to") {
+        await room.supply(
+          step,
+          async (op) => {
+            if (op.kind !== "move_to") return null;
+            const result = await body.execute(op, undefined, false, {
+              stopOnStall: true,
+              ...(gate ? { workshopDoor: gate } : {}),
+              securePassage: (q) =>
+                room.permits(
+                  { kind: "use", target: { kind: "block", position: q } },
+                  dimension,
+                ),
+            });
+            return result.status === "successful" ? body.observe() : null;
+          },
+          () => true,
+        );
+        await delay(250);
+        if (gate?.cross) {
+          if (exited || key(await position()) !== key({ x: 0, y: 208, z: -1 }))
+            return false;
+          exited = true;
+        }
+        continue;
+      }
+      if (
+        !exited ||
+        step.op.kind !== "place" ||
+        step.op.item !== "glass" ||
+        key(step.op.position) !== key(pane) ||
+        !("repair" in step)
+      )
+        return false;
+      const before = await position();
+      if (
+        before.y !== 200 ||
+        before.z > -12 ||
+        remaining() !== 1 ||
+        (await held()) !== 1
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "lower-window");
+      await delay(400);
+      if (remaining() !== 0 || (await held()) !== 0 || !(await intact("glass")))
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      // Probe continued mobility only after all autonomous work has been verified.
+      const to = { x: before.x <= 0 ? 3.5 : -2.5, y: 200, z: -14.5 };
+      const moved = await body.execute(
+        { kind: "move_to", position: to, range: 0.6 },
+        undefined,
+        false,
+        { stopOnStall: true },
+      );
+      await delay(200);
+      const end = await readServerPosition(r, bot);
+      return (
+        moved.status === "successful" &&
+        end.y === 200 &&
+        Math.hypot(end.x - to.x, end.z - to.z) <= 0.75 &&
+        (await intact("glass"))
       );
     }
     return false;

@@ -49,6 +49,7 @@ export const cases = [
   "raised",
   "raised-return",
   "raised-button",
+  "lower-window",
   "sand-door",
   "sand-far",
   "sand-slope",

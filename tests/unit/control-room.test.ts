@@ -5545,6 +5545,83 @@ it("keeps working when a high repair has no visible support, then rechecks the r
   expect(state().repairs).toEqual([repair]);
 });
 
+it("routes a lower repair from a workshop bed through a controlled exit and down stairs", () => {
+  const { world, blocks, store, state, agent } = setup();
+  const s = state(),
+    home = { ...origin, z: 5 },
+    pane = { x: 1, y: 62, z: -12 },
+    bed = { x: 1, y: 70, z: 3 };
+  s.landmarks = { home, bed };
+  s.repairs = [
+    {
+      position: pane,
+      item: "glass",
+      dimension: "overworld",
+      evidence: "blast",
+      at: Date.now() - 20000,
+    },
+  ];
+  const put = (x: number, y: number, z: number, n: string) =>
+    blocks.set(key({ x, y, z }), n);
+  for (let x = -3; x <= 3; x++)
+    for (let z = 0; z <= 6; z++) {
+      put(x, 69, z, "iron_block");
+      if (z === 0 || z === 6 || Math.abs(x) === 3)
+        for (const y of [70, 71]) put(x, y, z, "oak_planks");
+    }
+  blocks.set(key(home), "chest");
+  blocks.set(key(bed), "red_bed");
+  put(2, 70, 3, "red_bed");
+  for (const y of [70, 71]) put(0, y, 0, "iron_door");
+  put(-1, 71, -1, "stone_button");
+  put(1, 71, 1, "stone_button");
+  for (let x = -1; x <= 1; x++) put(x, 69, -1, "oak_planks");
+  for (let j = 1; j <= 8; j++) put(0, 69 - j, -1 - j, "oak_stairs");
+  for (let z = -10; z >= -13; z--)
+    for (let x = -1; x <= 1; x++) put(x, 61, z, "iron_block");
+  put(1, 63, -12, "glass");
+  let position = { x: 1.5, y: 70.6875, z: 3.5 };
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position,
+      stock: {
+        glass: 1,
+        iron_ingot: 40,
+        torch: 8,
+        bread: 16,
+        stone_pickaxe: 1,
+        stone_sword: 1,
+      },
+    }),
+  };
+  const plan = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(plan()?.workshopDoor).toMatchObject({ door: origin, cross: false });
+  put(0, 65, -5, "air");
+  expect(plan()?.workshopDoor).toBeUndefined();
+  put(0, 65, -5, "oak_stairs");
+  s.locks = ["use"];
+  expect(plan()?.workshopDoor).toBeUndefined();
+  s.locks = [];
+  position = { x: 0.5, y: 70, z: 1.5 };
+  expect(plan()?.workshopDoor?.cross).toBe(true);
+  position.z = -0.5;
+  const walk = plan();
+  if (!walk || !("stance" in walk) || walk.op?.kind !== "move_to")
+    throw Error("missing stance");
+  expect(walk.op.position.y).toBe(62);
+  position = walk.op.position;
+  expect(plan()?.op).toMatchObject({
+    kind: "place",
+    position: pane,
+    item: "glass",
+  });
+});
+
 it("surveys sand beyond a controlled workshop only with a usable exit and a dry destination", () => {
   const { world, blocks, store, state, agent } = setup();
   const s = state();

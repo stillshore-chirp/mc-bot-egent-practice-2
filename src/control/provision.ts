@@ -3899,6 +3899,9 @@ export class Provisioner {
           local,
           checks,
           this.repairMisses,
+          !indoors && !v.self.inWater && s.mode === "auto"
+            ? () => workshopExit(s, w, c)
+            : undefined,
         );
         if (workEligible(repair)) {
           if (
