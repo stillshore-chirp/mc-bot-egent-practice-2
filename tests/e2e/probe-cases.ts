@@ -56,6 +56,7 @@ export const cases = [
   "till-bank",
   "recover-field",
   "forest",
+  "first-shears",
   "first-bed",
   "first-bed-near",
   "first-bed-no-table",
