@@ -1,3 +1,4 @@
+import { localTask } from "../../src/control/dialogue.js";
 import { standingCell } from "../../src/control/gallery.js";
 import { initial as initialExperience } from "../../src/control/outcomes.js";
 import { prepare, remaining } from "../../src/control/expedition.js";
@@ -11855,4 +11856,95 @@ it("establishes the first workshop after crafting wooden tools without a chest o
   stock.chest = 0;
   expect(next()?.kind).toBe("move_to");
   expect(state().landmarks?.home).toBeUndefined();
+});
+
+it("uses shears for missing bed wool and requires an actual pickup", async () => {
+  const { world, add, room, state, blocks } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const stock: Record<string, number> = {
+    oak_planks: 3,
+    white_wool: 2,
+    iron_ingot: 2,
+  };
+  const sheep = {
+    id: 17,
+    uuid: "sheep-a",
+    name: "sheep",
+    height: 1.4,
+    age: "adult" as const,
+    kept: false,
+    close: true,
+    value: "",
+    position: target,
+    fleece: { item: "white_wool", sheared: false },
+  };
+  const animals = [
+    { ...sheep, id: 13, age: "young" as const },
+    { ...sheep, id: 14, fleece: { item: "red_wool", sheared: false } },
+    { ...sheep, id: 15, fleece: { item: "white_wool", sheared: true } },
+    { ...sheep, id: 16, kept: true },
+    sheep,
+  ];
+  const w = {
+    ...world,
+    herd: () => ({ animals, danger: false }),
+    recipe: survey.recipe.bind(survey),
+  };
+  await add({ kind: "supply", item: "white_bed", count: 1 });
+  const job = room.ready();
+  if (!job) throw Error();
+  const next = (v = view) =>
+    missionStep(state(), job, v, w, { ...world.context(), stock });
+  expect(next().op).toMatchObject({ kind: "craft", item: "shears" });
+  stock.shears = 1;
+  delete stock.iron_ingot;
+  sheep.close = false;
+  expect(next().op).toMatchObject({ kind: "move_to" });
+  sheep.close = true;
+  expect(next().op).toMatchObject({ kind: "equip", item: "shears" });
+  const held = {
+    ...view,
+    self: { ...view.self, equipment: { hand: { name: "shears" } } },
+  } as unknown as PlayerBodyObservation;
+  expect(next(held).op?.kind).toBe("look");
+  const seen = {
+    ...held,
+    perception: { ...held.perception, entities: [sheep] },
+  } as unknown as PlayerBodyObservation;
+  expect(next(seen).op).toMatchObject({
+    kind: "use",
+    target: { kind: "entity", entityId: 17 },
+  });
+  sheep.fleece.sheared = true;
+  expect(next(seen).op).toBeUndefined();
+  expect(next(seen).done).not.toBe(true);
+  const nearbyDroppedItems = {
+    entities: [{ id: 31, droppedItem: { name: "white_wool" } }],
+  };
+  expect(
+    next({
+      ...seen,
+      perception: { ...seen.perception, nearbyDroppedItems },
+    } as unknown as PlayerBodyObservation).op,
+  ).toEqual({ kind: "collect_item", entityId: 31 });
+  stock.white_wool = 3;
+  blocks.set(key(target), "crafting_table");
+  expect(next(seen).op).toMatchObject({ kind: "craft", item: "white_bed" });
+});
+
+it("routes wool orders to supply but leaves questions and cancellations alone", () => {
+  expect(localTask("赤い羊毛を３個集めて")).toEqual({
+    kind: "supply",
+    item: "red_wool",
+    count: 3,
+  });
+  expect(localTask("白い羊毛をハサミで刈って")).toMatchObject({
+    item: "white_wool",
+    count: 1,
+  });
+  expect(localTask("羊毛を集めてほしい？")).toBeUndefined();
+  expect(localTask("羊毛を刈らないで")).toBeUndefined();
 });

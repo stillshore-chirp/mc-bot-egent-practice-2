@@ -1,3 +1,4 @@
+import { canReceive } from "../minecraft/pickup-space.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
   naturalTrunk,
@@ -365,6 +366,7 @@ export interface Harvest {
 }
 
 export interface Step {
+  shear?: { uuid: string; item: string };
   workbench?: true;
   harvest?: Harvest;
   timber?: Point;
@@ -782,6 +784,27 @@ export function consumedGoal(input: Stock, ancestors: readonly string[]) {
   return ancestors.find((name) => (input[name] ?? 0) > 0);
 }
 
+export function shearable(w: World, zones: Zone[], item: string) {
+  return (
+    w.herd?.().animals.filter(
+      (e) =>
+        e.name === "sheep" &&
+        e.age === "adult" &&
+        !e.kept &&
+        e.fleece?.item === item &&
+        !e.fleece.sheared &&
+        !offLimits(
+          {
+            x: Math.floor(e.position.x),
+            y: Math.floor(e.position.y),
+            z: Math.floor(e.position.z),
+          },
+          zones,
+        ),
+    ) ?? []
+  );
+}
+
 function gather(
   item: string,
   count: number,
@@ -811,6 +834,48 @@ function gather(
       op: { kind: "open_window", target: { kind: "block", position: p } },
       chest: { zone: chest.id, item },
     };
+  }
+  if (item.endsWith("_wool")) {
+    const sheep = shearable(world, zones, item).sort(
+      (a, b) =>
+        Number(b.close) - Number(a.close) ||
+        distance(a.position, c.position) - distance(b.position, c.position),
+    )[0];
+    if (sheep) {
+      if (!c.stock.shears && view.self.equipment.hand?.name !== "shears")
+        return gather("shears", 1, job, c, world, zones, view, [
+          ...ancestors,
+          item,
+        ]);
+      if (!canReceive(view.self.inventory, item, 3))
+        return { phase, ask: "羊毛を回収する空きが必要です" };
+      if (!sheep.close)
+        return {
+          phase: "毛のある羊に近づく",
+          op: { kind: "move_to", position: sheep.position, range: 1.8 },
+        };
+      if (view.self.equipment.hand?.name !== "shears")
+        return {
+          phase: "毛刈り用のハサミを持つ",
+          op: { kind: "equip", item: "shears", destination: "hand" },
+        };
+      if (!view.perception.entities.some((e) => e.id === sheep.id))
+        return {
+          phase: "毛刈りの対象を確認",
+          op: {
+            kind: "look",
+            target: {
+              ...sheep.position,
+              y: sheep.position.y + sheep.height * 0.55,
+            },
+          },
+        };
+      return {
+        phase: "ハサミで羊毛を刈る",
+        shear: { uuid: sheep.uuid, item },
+        op: { kind: "use", target: { kind: "entity", entityId: sheep.id } },
+      };
+    }
   }
   const recipe = world.recipe(item, c.stock);
   const cycle = recipe && consumedGoal(recipe.input, ancestors);

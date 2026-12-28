@@ -195,6 +195,37 @@ export function localTask(raw: string): Intent | undefined {
       store: false,
     };
   }
+  const wool =
+    /^(?:(白|黒|赤|青|緑|黄|桃|紫|水|茶|灰|黄緑|赤紫|薄灰|橙|青緑)(?:色の|い|の)?)?羊毛(?:を|が)?(?:(\d{1,3})(?:個|つ|枚)?)?(?:ハサミで|はさみで)?(?:集めて|刈って|刈り取って|調達して|用意して|取ってきて)(?:ほしい|ください|くれ)?$/u.exec(
+      t,
+    );
+  if (wool) {
+    const colors: Record<string, string> = {
+      白: "white",
+      黒: "black",
+      赤: "red",
+      青: "blue",
+      緑: "green",
+      黄: "yellow",
+      桃: "pink",
+      紫: "purple",
+      水: "light_blue",
+      茶: "brown",
+      灰: "gray",
+      黄緑: "lime",
+      赤紫: "magenta",
+      薄灰: "light_gray",
+      橙: "orange",
+      青緑: "cyan",
+    };
+    const count = Number(wool[2] ?? 1);
+    if (count > 0)
+      return {
+        kind: "supply",
+        item: (colors[wool[1] ?? "白"] ?? "white") + "_wool",
+        count,
+      };
+  }
   const bed =
     /^(?:(?:赤い|白い)?ベッド)(?:を|が)?(?:1個|一つ|1つ)?(?:作って|調達して|用意して|確保して|手に入れて|クラフトして)(?:ほしい|ください|くれ)?$/u.exec(
       t,

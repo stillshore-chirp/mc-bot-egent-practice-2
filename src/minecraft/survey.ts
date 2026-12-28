@@ -1,4 +1,4 @@
-import { animalInfo } from "../decision/animal-conservation.js";
+import { animalInfo, fleece } from "../decision/animal-conservation.js";
 import { chestDisplay, chestMate } from "./chest-display.js";
 import { watchFootfalls } from "./footfalls.js";
 import {
@@ -637,6 +637,7 @@ export class Survey {
       return [
         {
           ...info,
+          ...(e.name === "sheep" ? { fleece: fleece(bot, e) } : {}),
           id: e.id,
           uuid: e.uuid,
           name: e.name,

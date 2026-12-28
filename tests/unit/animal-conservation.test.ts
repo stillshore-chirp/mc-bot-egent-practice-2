@@ -3,6 +3,7 @@ import type { Bot } from "mineflayer";
 import type { Entity } from "prismarine-entity";
 import {
   animalInfo,
+  fleece,
   conserve,
   hasMeal,
 } from "../../src/decision/animal-conservation.js";
@@ -106,4 +107,20 @@ it("rejects routine hunting, accessible food, unchecked storage and insufficient
   ).toContain("落とし物");
   expect(hasMeal({ wheat: 2 })).toBe(false);
   expect(hasMeal({ wheat: 3 })).toBe(true);
+});
+
+it("reads fleece and shear flags only from registered wool metadata", () => {
+  const bot = {
+    registry: { entitiesByName: { sheep: { metadataKeys: ["baby", "wool"] } } },
+  } as unknown as Bot;
+  const read = (value: unknown) =>
+    fleece(bot, {
+      name: "sheep",
+      metadata: [false, value],
+    } as unknown as Entity);
+  expect(read(undefined)).toEqual({ item: "white_wool", sheared: false });
+  expect(read(14)).toEqual({ item: "red_wool", sheared: false });
+  expect(read(30)).toEqual({ item: "red_wool", sheared: true });
+  expect(read(33)).toBeUndefined();
+  expect(read(null)).toBeUndefined();
 });

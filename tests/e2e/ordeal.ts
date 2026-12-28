@@ -13411,6 +13411,8 @@ export async function verifyOrdeal(
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
+      wool: () => woolTrial(client, body, r, bot),
+      "wool-bed": () => woolTrial(client, body, r, bot, true),
       "first-workshop": () => firstWorkshopTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
       "repair-ceiling": () =>
@@ -14019,6 +14021,156 @@ async function firstWorkshopTrial(
           return true;
         }
       }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+async function woolTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  bed = false,
+) {
+  const item = bed ? "white_bed" : "white_wool";
+  const store = CompanionStore.open(":memory:");
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -8 207 -8 10 207 8 stone",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      "clear " + bot,
+      ...(bed
+        ? [
+            "setblock -1 208 0 crafting_table",
+            ...["shears", "white_wool 2", "oak_planks 3"].map(
+              (i) => "give " + bot + " " + i,
+            ),
+          ]
+        : ["give " + bot + " iron_ingot 2"]),
+      'summon sheep 2.8 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["wool_target"]}',
+      'summon sheep 1.5 208 -1.5 {NoAI:1b,Color:14b,Tags:["wool_other"]}',
+      'summon sheep 1.5 208 2.5 {NoAI:1b,Age:-24000,Tags:["wool_other"]}',
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const room = makeRoom(client, store),
+      w = client.survey;
+    const group = () =>
+      w
+        .herd()
+        .animals.filter((a) => a.position.y === 208 && a.name === "sheep");
+    const target = group().find(
+      (a) =>
+        a.fleece?.item === "white_wool" &&
+        !a.fleece.sheared &&
+        a.age === "adult",
+    );
+    if (
+      !target ||
+      group().length !== 3 ||
+      (bed
+        ? w.context().stock.white_wool !== 2 ||
+          w.context().stock.shears !== 1 ||
+          w.context().stock.white_bed
+        : w.context().stock.iron_ingot !== 2 ||
+          w.context().stock.white_wool ||
+          w.context().stock.shears)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await room.command(
+      {
+        request: randomUUID(),
+        dimension: "overworld",
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "白い羊毛の回収",
+            goal: "",
+            priority: 50,
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "supply", item, count: 1 },
+          },
+        },
+      },
+      {
+        interrupted: () => undefined,
+        stop: async () => false,
+        resume: async () => false,
+        stopped: () => false,
+      },
+    );
+    let uses = 0;
+    for (let tick = 0; tick < 14; tick++) {
+      const j = room.ready();
+      if (j)
+        await room.run(
+          j,
+          await body.observe(),
+          async (op, _phase, item, guard) => {
+            checkpoint("wool-" + op.kind);
+            if (op.kind === "attack")
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            if (op.kind === "use") {
+              if (
+                op.target.kind !== "entity" ||
+                op.target.entityId !== target.id ||
+                item !== "shears" ||
+                !guard ||
+                ++uses !== 1
+              )
+                throw new SmokeError("WORLD_FIXTURE_FAILED");
+            }
+            const result = await body.execute(
+              op,
+              undefined,
+              false,
+              guard
+                ? { confirmFeed: (held) => held === item && guard() }
+                : undefined,
+            );
+            checkpoint("wool-" + result.status);
+            return result.status === "successful" ? body.observe() : null;
+          },
+          () => true,
+        );
+      await delay(500);
+      const status = roomSchema.parse(store.readRoom()).jobs[0]?.status;
+      if (status === "waiting") {
+        checkpoint("wool-waiting");
+        return false;
+      }
+      if (status !== "done") continue;
+      const amount = await readInventoryCount(r, bot, item, "#wool", "fixture");
+      const tools = await readInventoryCount(
+        r,
+        bot,
+        "shears",
+        "#tools",
+        "fixture",
+      );
+      await r.command(
+        "execute store result score #alive fixture run execute if entity @e[type=sheep,tag=wool_target]",
+      );
+      const alive = await readScore(r, "#alive", "fixture");
+      const animals = group();
+      checkpoint(`wool-result-${amount}-${tools}-${alive}-${uses}`);
+      return (
+        uses === 1 &&
+        alive === 1 &&
+        amount > 0 &&
+        amount === w.context().stock[item] &&
+        tools === 1 &&
+        !w.context().stock.iron_ingot &&
+        animals.length === 3 &&
+        animals.every((e) => e.fleece?.sheared === (e.uuid === target.uuid))
+      );
     }
     return false;
   } finally {
