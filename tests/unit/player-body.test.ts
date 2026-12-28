@@ -769,7 +769,7 @@ describe("player body", () => {
       setInventorySlotItem(fake, 36, "shears", 1);
       Object.assign(fake.bot, {
         entities: { 1: fake.bot.entity, 2: sheep },
-        heldItem: fake.inventory.slots[36],
+        heldItem: fake.bot.inventory.slots[36],
         activateEntityAt: activate,
       });
       const body = new MineflayerPlayerBody(() => fake.bot);
