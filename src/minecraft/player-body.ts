@@ -532,6 +532,7 @@ export interface FieldActionChecks {
   readonly stopOnStall?: boolean | "resumeFace";
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
   readonly travelContact?: (id: number, name: string) => boolean;
+  readonly watchMeal?: FieldActionChecks["watchDig"];
   readonly watchDig?: {
     readonly accept: (name: string, distance: number, dy: number) => boolean;
     readonly interrupt: () => void;
@@ -3506,6 +3507,36 @@ export class MineflayerPlayerBody implements PlayerBody {
     active.controller.abort(new Error(message));
   }
 
+  private async watchContact(
+    bot: Bot,
+    signal: AbortSignal,
+    active: ActiveOperation,
+    watch: FieldActionChecks["watchDig"],
+    run: () => Promise<void>,
+  ) {
+    if (!watch) return run();
+    const checkContact = () => {
+      if (!this.isCurrentAction(bot, signal, active)) return;
+      try {
+        if (!visibleDigContact(bot, watch.accept)) return;
+      } catch {
+        return;
+      } // The entity or its chunk can unload between ticks.
+      bot.off("physicsTick", checkContact);
+      watch.interrupt();
+    };
+    bot.on("physicsTick", checkContact);
+
+    try {
+      // The view used to select a meal predates equipping the food.
+      if (active.operation.kind === "consume") checkContact();
+      throwIfAborted(signal);
+      await run();
+    } finally {
+      bot.off("physicsTick", checkContact);
+    }
+  }
+
   private isCurrentAction(
     bot: Bot,
     signal: AbortSignal,
@@ -4187,24 +4218,15 @@ export class MineflayerPlayerBody implements PlayerBody {
         }
         throwIfAborted(signal);
         const face = visibleOreFace(bot, block);
-        const watch = active.checks?.watchDig;
-        const checkDigContact = () => {
-          if (!watch || !this.isCurrentAction(bot, signal, active)) return;
-          try {
-            if (!visibleDigContact(bot, watch.accept)) return;
-          } catch {
-            return;
-          } // The entity or its chunk can unload between ticks.
-          bot.off("physicsTick", checkDigContact);
-          watch.interrupt();
-        };
-        if (watch) bot.on("physicsTick", checkDigContact);
-        try {
-          if (face) await bot.dig(block, true, face);
-          else await bot.dig(block);
-        } finally {
-          if (watch) bot.off("physicsTick", checkDigContact);
-        }
+        await this.watchContact(
+          bot,
+          signal,
+          active,
+          active.checks?.watchDig,
+          () => {
+            return face ? bot.dig(block, true, face) : bot.dig(block);
+          },
+        );
         return;
       }
       case "place": {
@@ -4467,7 +4489,13 @@ export class MineflayerPlayerBody implements PlayerBody {
         // acknowledgement. cleanupAction releases use, but that packet does
         // not settle consume(). Keep equip serialized above and detach only
         // the passive wait so a retreat can start immediately on damage.
-        await waitForAction(consumeHeld(bot, food.name), signal);
+        await this.watchContact(
+          bot,
+          signal,
+          active,
+          active.checks?.watchMeal,
+          () => waitForAction(consumeHeld(bot, food.name), signal),
+        );
         return;
       }
       case "toss": {

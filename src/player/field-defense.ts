@@ -932,6 +932,15 @@ function closeMeleeContact(name: string, distance: number, dy: number) {
   return meleeGroup.has(name) && distance <= 6 && Math.abs(dy) <= 2;
 }
 
+// Match the meal decision's proximity threshold so a deliberate meal
+// under existing pressure is not cancelled on every attempt.
+export function mealContact(name: string, distance: number, dy: number) {
+  return (
+    (name === "creeper" && distance < 9) ||
+    (distance < 5 && closeMeleeContact(name, distance, dy))
+  );
+}
+
 // A stationary miner has no direction of travel. Use the same ranges as
 // the escape decision, including threats approaching from behind.
 export function digContact(v: View) {

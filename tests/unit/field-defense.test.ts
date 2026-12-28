@@ -13,6 +13,7 @@ import {
   closingMelee,
   circlingPack,
   digContact,
+  mealContact,
   travelContact,
   blastCover,
   blastThreat,
@@ -601,6 +602,15 @@ describe("defense decisions during ordinary fieldwork", () => {
       true,
     );
   });
+  it("interrupts a meal at the close contact threshold, not for a mob on another floor", () => {
+    expect(mealContact("zombie", 4.9, 2)).toBe(true);
+    expect(mealContact("zombie", 5, 0)).toBe(false);
+    expect(mealContact("husk", 2, 3)).toBe(false);
+    expect(mealContact("creeper", 8, 0)).toBe(true);
+    expect(mealContact("creeper", 9, 0)).toBe(false);
+    expect(mealContact("cow", 1, 0)).toBe(false);
+  });
+
   it("does not count an idle shield as armor while walking to ore or cutting it", () => {
     const mob = enemy("zombie", 5.3);
     const v = view([mob], 20, "shield", ["iron_sword", "iron_pickaxe"]);

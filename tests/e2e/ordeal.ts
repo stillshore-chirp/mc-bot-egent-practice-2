@@ -3821,6 +3821,121 @@ async function visitTrial(
 
 // A bend breaks sight, but not the walkable route from the last contact.
 // Keep both actors in the same life, with no relocation during the retreat.
+async function mealContactTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  const history = () =>
+    store.readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+      .records;
+  const bread = () => readInventoryCount(r, bot, "bread", "#loaves", "fixture");
+  const food = async () => {
+    await r.command(
+      "execute store result score #fed fixture run data get entity " +
+        bot +
+        " foodLevel",
+    );
+    return readScore(r, "#fed", "fixture");
+  };
+  try {
+    for (const cmd of [
+      "fill -4 230 -1 1 233 4 stone",
+      "fill -2 231 0 0 232 0 air",
+      "fill 0 231 1 0 232 1 air",
+      "fill -2 231 3 -2 232 3 air",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    const hungry = await food();
+    if (hungry <= 6 || hungry >= 18 || (await bread()) !== 5)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await runtime.start();
+    for (
+      let i = 0;
+      i < 100 && store.snapshot().activeOperation?.operation.kind !== "consume";
+      i++
+    )
+      await delay(40);
+    await delay(250);
+    if (store.snapshot().activeOperation?.operation.kind !== "consume")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("meal-start-" + String(hungry));
+    // Bring a stationary enemy into reach without an attack or damage wake.
+    await expectRconSuccess(
+      r,
+      'summon husk -1.5 231 0.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["meal_contact_fixture"]}',
+    );
+    let hit = false;
+    for (let i = 0; i < 150; i++) {
+      await delay(80);
+      const ops = history();
+      const meal = ops.find(
+        (a) => a.operation.kind === "consume" && a.status === "successful",
+      );
+      if (!hit) {
+        if (meal) {
+          checkpoint("meal-exposed");
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        if (
+          !ops.some(
+            (a) => a.operation.kind === "attack" && a.status === "successful",
+          )
+        )
+          continue;
+        await r.command(
+          "execute store result score #mob fixture run data get entity @e[tag=meal_contact_fixture,limit=1] Health 10",
+        );
+        const hp = await readScore(r, "#mob", "fixture");
+        if (
+          hp <= 0 ||
+          hp >= 200 ||
+          !ops.some(
+            (a) => a.operation.kind === "consume" && a.status === "interrupted",
+          ) ||
+          (await bread()) !== 5 ||
+          (await food()) !== hungry
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("meal-push-" + String(hp));
+        hit = true;
+        await r.command("tp @e[tag=meal_contact_fixture] -1.5 231 3.5");
+      } else if (meal) {
+        const fed = await food();
+        if (
+          (await bread()) !== 4 ||
+          fed < 19 ||
+          ops.some((a) => !a.bodyEvidence.sameLife) ||
+          client.survey.context().health !== 20
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("meal-resumed-" + String(fed));
+        return true;
+      }
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=meal_contact_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -4 230 -1 1 233 4 air");
+  }
+}
+
 async function blindMealTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -12254,6 +12369,8 @@ export async function verifyOrdeal(
           true,
           "repeat",
         ),
+      "meal-contact": () =>
+        mealContactTrial(client, body, r, bot, owner, create),
       "blind-meal": () => blindMealTrial(client, body, r, bot, owner, create),
       wounded: () => woundedTrial(client, body, r, bot, owner, create),
       chase: () => chaseTrial(client, body, r, bot, owner, create),

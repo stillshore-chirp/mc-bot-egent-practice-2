@@ -28,6 +28,7 @@ import {
   blockedInflow,
   unarmed,
   visibleThreats,
+  mealContact,
   mealThreat,
   mealCover,
   shouldInterruptWork,
@@ -2312,41 +2313,52 @@ export class CompanionRuntime {
         return true;
       }
     }
+    // A single step along the wall can leave both endpoints in reach.
+    // Keep the walk as a fallback if the target cannot be struck.
+    const stillInReach =
+      op?.kind === "move_to" &&
+      near &&
+      op.position.y === Math.floor(s.position.y) &&
+      Math.hypot(op.position.x - s.position.x, op.position.z - s.position.z) <
+        1.5 &&
+      Math.hypot(
+        op.position.x - near.position.x,
+        op.position.z - near.position.z,
+        op.position.y - near.position.y,
+      ) <= 2.95;
+    if (
+      (!op || stillInReach) &&
+      melee &&
+      room &&
+      !throwing &&
+      !rangedDanger &&
+      !missiles.length &&
+      mobs.length === 1
+    ) {
+      const contact = this.#defense.pushContact(
+        v,
+        mobs,
+        this.#body,
+        now,
+        (action) => room.permits(action, v.dimension),
+      );
+      if (contact) {
+        if (contact.operation && this.#isBodyDispatchAllowed(generation)) {
+          await this.#executeLocalAction(
+            contact.operation,
+            "反撃後に敵との距離と退路を再確認",
+            generation,
+            "退路を塞ぐ近接敵を押し戻す",
+            v,
+            contact.checks,
+          );
+        }
+        if (this.#isBodyDispatchAllowed(generation)) retry();
+        return true;
+      }
+    }
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
       this.#failedExits = [];
-      // Do not restart a supply trip into the same contact when the
-      // tunnel has no exit. A successful hit can open a route.
-      if (
-        !op &&
-        melee &&
-        room &&
-        !throwing &&
-        !rangedDanger &&
-        !missiles.length &&
-        mobs.length === 1
-      ) {
-        const contact = this.#defense.pushContact(
-          v,
-          mobs,
-          this.#body,
-          now,
-          (action) => room.permits(action, v.dimension),
-        );
-        if (contact) {
-          if (contact.operation && this.#isBodyDispatchAllowed(generation)) {
-            await this.#executeLocalAction(
-              contact.operation,
-              "反撃後に敵との距離と退路を再確認",
-              generation,
-              "退路を塞ぐ近接敵を押し戻す",
-              v,
-              contact.checks,
-            );
-          }
-          if (this.#isBodyDispatchAllowed(generation)) retry();
-          return true;
-        }
-      }
       // With no walkable exit, allow the normal contact / damage defence.
       if (
         !hurt &&
@@ -4137,13 +4149,37 @@ export class CompanionRuntime {
           this.#foodChestSuppressed.size,
         )
       : "Consume one ordinary known food item while hunger is below full, then verify the Body result and fresh observation.";
+    const contact = { approached: false };
     const step = await this.#executeLocalAction(
       operation,
       expectedOutcome,
       generation,
       undefined,
       observation,
+      !wasExposed && food > 6 && this.#room?.mode === "auto"
+        ? {
+            watchMeal: {
+              accept: mealContact,
+              interrupt: () => {
+                const run = this.#activeBody;
+                if (
+                  this.#isBodyDispatchAllowed(generation) &&
+                  this.#room?.mode === "auto" &&
+                  run?.operation.kind === "consume" &&
+                  !run.controller.signal.aborted
+                ) {
+                  contact.approached = true;
+                  run.controller.abort();
+                }
+              },
+            },
+          }
+        : undefined,
     );
+    if (contact.approached && !step.confirmed) {
+      this.#failedFoodAttemptFingerprint = undefined;
+      return { observation, confirmed: false, handled: true, exposed: true };
+    }
     let after = step.observation;
     if (after === null) {
       try {
@@ -5455,6 +5491,7 @@ export class CompanionRuntime {
             )
           : (checks?.escapeGap ||
                 checks?.escapeSprint ||
+                checks?.watchMeal ||
                 checks?.sameContact ||
                 checks?.replaceLava ||
                 checks?.closeDoor ||

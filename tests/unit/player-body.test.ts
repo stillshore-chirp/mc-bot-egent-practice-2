@@ -1270,6 +1270,58 @@ describe("player body", () => {
     },
   );
 
+  it.each(["equip", "eating"])(
+    "interrupts only the current meal on uncovered contact during %s",
+    async (phase) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        prepareConsumeFixture(fake);
+        registerFakeZombie(fake);
+        const mob = addFakeZombieEntity(fake);
+        Object.assign(mob, { health: 20 });
+        mob.position.set(0, 64, 2);
+        const body = new MineflayerPlayerBody(() => fake.bot);
+        const controller = new AbortController();
+        const interrupt = vi.fn(() => controller.abort());
+        const consume = vi.fn(() => new Promise<void>(() => undefined));
+        Object.assign(fake.bot, { consume });
+        const ray = vi.spyOn(fake.bot.world, "raycast");
+        if (phase === "eating")
+          ray.mockReturnValue(
+            {} as NonNullable<ReturnType<typeof fake.bot.world.raycast>>,
+          );
+        const meal = body.execute(
+          { kind: "consume", item: "bread" },
+          controller.signal,
+          true,
+          {
+            watchMeal: {
+              accept: (name, d) => name === "zombie" && d < 5,
+              interrupt,
+            },
+          },
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        if (phase === "eating") {
+          fake.bot.emit("physicsTick");
+          expect(interrupt).not.toHaveBeenCalled();
+          ray.mockRestore();
+          fake.bot.emit("physicsTick");
+        }
+        await vi.advanceTimersByTimeAsync(200);
+        const result = await meal;
+        expect(result.status).toBe("interrupted");
+        expect(result.recoveryRequired).toBe(false);
+        expect(consume).toHaveBeenCalledTimes(phase === "equip" ? 0 : 1);
+        fake.bot.emit("physicsTick");
+        expect(interrupt).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("lets stop interrupt consume confirmation", async () => {
     vi.useFakeTimers();
     try {
