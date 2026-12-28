@@ -8,6 +8,7 @@ export const cases = [
   "labels",
   "traffic",
   "gallery",
+  "outcrop-turn",
   "tread-turn",
   "wall-direction",
   "face-stall",
