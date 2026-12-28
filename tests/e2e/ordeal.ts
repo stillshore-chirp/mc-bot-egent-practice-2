@@ -2760,6 +2760,7 @@ async function ledgeBankTrial(
   owner: string,
   create: Create,
   blocked: boolean,
+  edge = "11.77406112779 207.0615782272 -16.30000001192093",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const room = makeRoom(client, store);
@@ -2774,7 +2775,7 @@ async function ledgeBankTrial(
       "setblock 10 209 -16 stone",
       "fill 12 208 -16 14 208 -16 stone",
       "clear " + bot,
-      "tp " + bot + " 11.774 207.062 -16.3 0 0",
+      "tp " + bot + " " + edge + " 0 0",
       "summon item 11.5 208 " +
         (blocked ? "-21.5" : "-12.5") +
         ' {Item:{id:"minecraft:raw_iron",count:2},Motion:[0.0d,0.0d,0.0d]}',
@@ -13288,8 +13289,30 @@ export async function verifyOrdeal(
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
       "relay-drop": () => workshopTrial(client, body, r, bot, owner, true),
-      "ledge-bank": () =>
-        ledgeBankTrial(client, body, r, bot, owner, create, false),
+      "ledge-bank": async () => {
+        // Full precision at the collision boundary, a rounded position,
+        // and the position just after the drop was collected.
+        for (const edge of [
+          undefined,
+          "11.774 207.062 -16.3",
+          "11.5811 207.15904 -16.4189",
+        ]) {
+          if (
+            !(await ledgeBankTrial(
+              client,
+              body,
+              r,
+              bot,
+              owner,
+              create,
+              false,
+              edge,
+            ))
+          )
+            return false;
+        }
+        return true;
+      },
       "ledge-shut": () =>
         ledgeBankTrial(client, body, r, bot, owner, create, true),
       "grass-bank": () => grassBankTrial(client, body, r, bot, owner, create),

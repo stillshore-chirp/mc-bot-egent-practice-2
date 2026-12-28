@@ -3854,10 +3854,11 @@ export class MineflayerPlayerBody implements PlayerBody {
                 // initial plunge too deep to keep surface control.
                 bot.setControlState(
                   "jump",
-                  active.checks.homeSurface === undefined ||
-                    (bot.entity as { isInWater?: boolean }).isInWater ===
-                      true ||
-                    pos.y < active.checks.homeSurface - 0.1,
+                  !align &&
+                    (active.checks.homeSurface === undefined ||
+                      (bot.entity as { isInWater?: boolean }).isInWater ===
+                        true ||
+                      pos.y < active.checks.homeSurface - 0.1),
                 );
                 bot.setControlState("forward", align || distance > 0.25);
                 await waitForPhysicsTick(bot, signal);
