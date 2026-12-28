@@ -8767,10 +8767,14 @@ async function diamondSupplyTrial(
         true,
         guard ? { confirmDig: guard } : undefined,
       );
-      if (op.kind === "craft" && op.item === "iron_pickaxe")
-        preparation.add(
-          result.status === "successful" ? "pick-made" : "pick-failed",
-        );
+      if (op.kind === "craft" && op.item === "iron_pickaxe") {
+        preparation.add("pick-" + result.status);
+        if (
+          result.failureReason?.code ===
+          "no_recipe_for_current_inventory_and_surface"
+        )
+          preparation.add("pick-recipe-miss");
+      }
       if (op.kind === "move_to" && result.status !== "successful")
         preparation.add("walk-failed");
       if (result.status === "successful") {
@@ -9126,6 +9130,20 @@ async function diamondSupplyTrial(
           String(entryFood),
       );
       for (const phase of preparation) checkpoint(phase);
+      // Query after the deadline, never while the planner is acting.
+      if (!progress.pick) {
+        const held = stock();
+        for (const [item, short] of [
+          ["iron_ingot", "iron"],
+          ["stick", "stick"],
+          ["iron_pickaxe", "pick"],
+        ] as const) {
+          const n = await readInventoryCount(r, bot, item, "#kit", "fixture");
+          checkpoint(
+            short + "-server-" + String(n) + "-bot-" + String(held[item] ?? 0),
+          );
+        }
+      }
       checkpoint(progress.pick ? "pick-held" : "pick-unseen");
       checkpoint(
         cuts.size === 2 ? "cut-both" : cuts.size === 1 ? "cut-one" : "cut-none",
