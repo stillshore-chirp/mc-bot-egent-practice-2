@@ -11796,3 +11796,63 @@ it.each([
       expect(step?.op).toMatchObject({ kind: "collect_item", entityId: 17 });
   },
 );
+
+it("establishes the first workshop after crafting wooden tools without a chest or bed", () => {
+  const { store, world, agent, state, blocks } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const stock: Record<string, number> = {
+    wooden_pickaxe: 1,
+    wooden_axe: 1,
+    wooden_hoe: 1,
+    wooden_shovel: 1,
+    wooden_sword: 1,
+    oak_log: 2,
+    oak_planks: 3,
+    stick: 3,
+  };
+  const w = {
+    ...world,
+    block: (p: Point) => (p.y === 69 ? "grass_block" : world.block(p)),
+    context: () => ({ ...world.context(), stock }),
+    recipe: survey.recipe.bind(survey),
+    safeApproach: () => true,
+    craftingTables: () => [target],
+    baseChests: () => [] as Point[],
+  };
+  blocks.set(key(target), "crafting_table");
+  const s = state();
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false)?.op;
+  };
+  expect(next()).toMatchObject({ kind: "craft", item: "oak_planks" });
+  stock.oak_log = 0;
+  stock.oak_planks = 11;
+  expect(next()).toMatchObject({ kind: "craft", item: "chest" });
+  stock.oak_planks = 3;
+  stock.chest = 1;
+  const chest = next();
+  expect(chest).toMatchObject({ kind: "place", item: "chest" });
+  if (chest?.kind !== "place") throw Error();
+  expect(chest.position).not.toEqual(target);
+  for (const z of [-1, 0, 1])
+    for (const x of [1, 2, 3])
+      blocks.set(key({ ...target, x, z, y: 71 }), "stone");
+  expect(next()?.kind).toBe("move_to");
+  blocks.clear();
+  blocks.set(key(target), "crafting_table");
+  s.locks = ["place"];
+  expect(next()?.kind).toBe("move_to");
+  s.locks.push("move_to");
+  expect(next()).toBeUndefined();
+  s.locks = [];
+  s.landmarks = { bed: { ...origin, z: 3 } };
+  expect(next()?.kind).toBe("move_to");
+  delete s.landmarks;
+  stock.chest = 0;
+  expect(next()?.kind).toBe("move_to");
+  expect(state().landmarks?.home).toBeUndefined();
+});
