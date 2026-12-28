@@ -538,9 +538,13 @@ export function continueTree(
   h: Harvest,
   blocked: (p: Point) => boolean,
   accept: (a: Step) => boolean = () => true,
+  mode: "harvest" | "descend" = "harvest",
 ): Step | undefined {
   if (h.dimension !== c.dimension || distance(c.position, h.root) > 24) return;
-  const pending = h.logs.filter((p) => w.block(p) === h.log && !blocked(p));
+  const pending =
+    mode === "descend"
+      ? []
+      : h.logs.filter((p) => w.block(p) === h.log && !blocked(p));
   const eye = { ...c.position, y: c.position.y + 1.62 };
   const reach = (p: Point) =>
     distance(eye, { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 });

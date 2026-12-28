@@ -77,6 +77,7 @@ export const cases = [
   "recover-between",
   "recover-reserve",
   "recover-choice",
+  "injured-harvest",
   "distant-crop",
   "recover-crop",
   "recover-work",

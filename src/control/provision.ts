@@ -480,6 +480,7 @@ export class Provisioner {
       return transfer;
   }
   private trunk: Harvest | undefined;
+  private interruptedTree: Harvest | undefined;
   private lastLog: { tree: Harvest; held: number; until: number } | undefined;
   // A missed cut says nothing about another tree in the same grove.
   // Retain each failed root across trips, including alternating targets.
@@ -1939,6 +1940,28 @@ export class Provisioner {
         }
       }
     };
+    // An injury can interrupt a cut. Dismantle our own reachable steps
+    // before a meal trip, unless escaping takes precedence.
+    const pauseHarvest = needMeal && forage && !front;
+    const activeTree = this.trunk;
+    if (pauseHarvest && activeTree && !breakingOff && !threatened) {
+      const down = continueTree(
+        w,
+        c,
+        activeTree,
+        (p) => restricted(p) || protectedHarvest(s, w, activeTree, p),
+        eligible,
+        "descend",
+      );
+      if (down) return choose(down, "備蓄の材料");
+      if (commit) {
+        if (activeTree.dimension === c.dimension && activeTree.logs.length)
+          this.interruptedTree = activeTree.scaffold.length
+            ? activeTree
+            : { ...activeTree, descending: false };
+        this.trunk = undefined;
+      }
+    }
     const miningJob = miningOrder(s, w, c, now);
     const free = availableStock(s, c, w);
     if (
@@ -2186,8 +2209,18 @@ export class Provisioner {
       this.checkCoast = now + 15000;
       checks.reject("帰路", "安全な迂回路・渡水先なし", this.checkCoast);
     };
-    if (this.trunk) {
-      const t = this.trunk;
+    // Resume only on a local return after recovery. A remembered crown
+    // is not a reason to start a second long trip.
+    const saved = this.interruptedTree;
+    const t = pauseHarvest
+      ? undefined
+      : (this.trunk ??
+        (!weakened &&
+        saved?.dimension === c.dimension &&
+        range(c.position, saved.root) <= 6
+          ? saved
+          : undefined));
+    if (t) {
       if (c.dimension === t.dimension && range(c.position, t.root) <= 24) {
         checks.add(
           "原木",
@@ -2232,9 +2265,18 @@ export class Provisioner {
           (p) => restricted(p) || protectedHarvest(s, w, t, p),
           eligible,
         );
-        if (next) return choose(next, "備蓄の材料");
+        if (next) {
+          if (commit && t === saved) {
+            this.trunk = t;
+            this.interruptedTree = undefined;
+          }
+          return choose(next, "備蓄の材料");
+        }
       }
-      this.trunk = undefined;
+      if (commit) {
+        if (t === saved) this.interruptedTree = undefined;
+        else this.trunk = undefined;
+      }
     }
     const trip = this.timberTrip;
     if (trip && reversesWork(trip.target)) trip.returning = true;
@@ -2328,7 +2370,11 @@ export class Provisioner {
       if (eligible(local)) return choose(local, "原木の現地利用");
       checks.reject("帰路", "伐採の往復を打ち切り現地で再計画");
     };
-    if (this.timberTrip?.returning && !s.locks.includes("move_to")) {
+    if (
+      !pauseHarvest &&
+      this.timberTrip?.returning &&
+      !s.locks.includes("move_to")
+    ) {
       const back = timberReturn(this.timberTrip);
       if (back) return back;
     }
