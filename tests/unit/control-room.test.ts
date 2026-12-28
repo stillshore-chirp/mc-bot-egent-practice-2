@@ -4581,6 +4581,118 @@ it("rechecks the existing surface bench after stepping past the local scan to ea
   expect(next()).not.toMatchObject({ kind: "move_to", position: { x: -57.5 } });
 });
 
+it.each(["ground", "scaffold", "away"])(
+  "interrupts a live harvest for a distant food plot after injury (%s)",
+  async (mode) => {
+    const raised = mode === "scaffold";
+    const { store, state, world, blocks, agent } = setup();
+    const anchor = { x: 127, y: 69, z: 0 };
+    const s = state();
+    s.garden = {
+      dimension: "overworld",
+      anchor,
+      plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+    };
+    if (mode === "away") s.landmarks = { home: { ...origin, x: -92 } };
+    store.writeRoom(s);
+    const crop = { ...origin, x: 12 };
+    const root = { ...origin, x: 3 };
+    const at = (dy: number) => ({ ...root, y: root.y + dy });
+    for (let i = 0; i < 9; i++) blocks.set(key(at(i)), "oak_log");
+    blocks.set(key(at(9)), "oak_leaves");
+    blocks.set(key({ ...origin, z: 2 }), "crafting_table");
+    const survey = new Survey(
+      () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+      "test",
+    );
+    const stock = { dirt: 8, oak_log: 0, wooden_axe: 1, stick: 2 };
+    let position = origin,
+      health = 20;
+    const w = {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position,
+        health,
+        food: 16,
+        stock: { ...stock },
+      }),
+      recipe: survey.recipe.bind(survey),
+      block: (p: Point) =>
+        p.y === 69
+          ? p.x === crop.x
+            ? "farmland"
+            : "grass_block"
+          : world.block(p),
+      visibleFloor: (p: Point) =>
+        p.y === 70 || world.block({ ...p, y: p.y - 1 }) !== "air",
+      trees: () => [root],
+      foodCrops: () => (blocks.has(key(crop)) ? [crop] : []),
+      cropAge: () => 7,
+    };
+    const room = new ControlRoom(store, w, agent);
+    const next = () => room.provision(view, () => false);
+    const run = async (a: ReturnType<typeof next>) => {
+      if (!a?.harvest) throw Error("Expected a live harvest");
+      await room.supply(
+        a,
+        async (op, _, expected, confirm) => {
+          if (op.kind === "move_to") position = op.position;
+          else if (op.kind === "place") {
+            expect(op.item).toBe("dirt");
+            blocks.set(key(op.position), op.item);
+            stock.dirt--;
+          } else if (op.kind === "dig") {
+            expect(confirm?.()).toBe(true);
+            expect(w.block(op.position)).toBe(expected);
+            if (expected === "oak_log") stock.oak_log++;
+            blocks.delete(key(op.position));
+          } else throw Error("Unexpected harvest operation");
+          return view;
+        },
+        () => true,
+      );
+    };
+    await run(timberStep(w, w.context(), "tree", () => true));
+    expect(stock.oak_log).toBe(1);
+    if (raised) {
+      for (let i = 0; i < 12 && stock.dirt === 8; i++) await run(next());
+      expect(stock.dirt).toBe(7);
+    }
+    // With the very same hunger, a healthy player would continue the crown.
+    const ready = room.provision(view, () => false, "preview");
+    expect(ready?.harvest?.root).toEqual(root);
+    expect(ready?.op?.kind).toBe(raised ? "place" : "dig");
+    health = 5;
+    if (raised) {
+      blocks.set(key(crop), "wheat");
+      const foot = { ...root, x: root.x + 1 };
+      const recover = next();
+      expect(recover?.op).toEqual({ kind: "dig", position: foot });
+      await run(recover);
+      expect(w.block(foot)).toBe("air");
+      expect(room.provision(view, () => false, "preview")?.expectedBlock).toBe(
+        "wheat",
+      );
+      blocks.delete(key(crop));
+    }
+    const leg = next();
+    expect(leg).toMatchObject({ visitField: false, op: { kind: "move_to" } });
+    if (leg?.op?.kind !== "move_to") throw Error("Missing recovery leg");
+    expect(leg.op.position.x - position.x).toBeGreaterThanOrEqual(5);
+    expect(w.block(at(8))).toBe("oak_log");
+    expect(w.block(root)).toBe("oak_log");
+    const site = position;
+    position = { ...origin, x: 125 };
+    health = 20;
+    expect(next()?.harvest).toBeUndefined();
+    position = site;
+    const resumed = next();
+    expect(resumed?.harvest?.root).toEqual(root);
+    expect(resumed?.op?.kind).toBe(raised ? "place" : "dig");
+  },
+);
+
 it("reacquires a distant garden in legs without a home or a claim about crop maturity", () => {
   const { store, world, agent, state } = setup();
   const s = state();

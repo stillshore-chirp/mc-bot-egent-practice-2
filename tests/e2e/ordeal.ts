@@ -3673,7 +3673,7 @@ async function recoveryCropTrial(
   bot: string,
   owner: string,
   create: Create,
-  distant = false,
+  distant: boolean | "harvest" = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 12, y: 208, z: -16 };
@@ -3708,23 +3708,78 @@ async function recoveryCropTrial(
       "setblock -2 208 -14 crafting_table",
       "tp " +
         bot +
-        (distant ? " 122.5 208 -15.5 90 10" : " 1.5 208 -15.5 90 10"),
+        (distant === "harvest"
+          ? " 120.5 208 -15.5 -90 20"
+          : distant
+            ? " 122.5 208 -15.5 90 10"
+            : " 1.5 208 -15.5 90 10"),
       "clear " + bot,
       "give " + bot + " wheat 2",
+      ...(distant === "harvest"
+        ? [
+            "fill 123 208 -16 123 211 -16 birch_log",
+            "setblock 123 212 -16 birch_leaves[persistent=true]",
+            "give " + bot + " stone_axe",
+          ]
+        : []),
     ])
       await r.command(cmd);
     await delay(2500);
+    const w = client.survey;
+    if (distant === "harvest") {
+      const root = { x: 123, y: 208, z: -16 };
+      await body.execute({
+        kind: "look",
+        target: { x: 123.5, y: 208.5, z: -15.5 },
+      });
+      const cut = timberStep(
+        w,
+        w.context(),
+        "採木",
+        (p) => key(p) === key(root),
+      );
+      if (w.context().health !== 20 || cut?.op?.kind !== "dig" || !cut.harvest)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const dispatch: Execute = async (op, _phase, _expected, guard) => {
+        const result = await body.execute(
+          op,
+          undefined,
+          true,
+          guard ? { confirmDig: guard } : undefined,
+        );
+        if (result.status !== "successful")
+          throw new SmokeError("JOURNEY_INCOMPLETE");
+        return body.observe();
+      };
+      await room.supply(cut, dispatch, () => true);
+      await delay(800);
+      const preview = async () =>
+        room.provision(await body.observe(), () => false, "preview");
+      let healthy = await preview();
+      if (healthy?.op?.kind === "collect_item") {
+        await room.supply(healthy, dispatch, () => true);
+        await delay(400);
+        healthy = await preview();
+      }
+      if (
+        w.block(root) !== "air" ||
+        healthy?.op?.kind !== "dig" ||
+        healthy.harvest !== cut.harvest ||
+        healthy.expectedBlock !== "birch_log"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("harvest-would-continue");
+    }
     await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
     await delay(2250);
     await r.command("damage " + bot + " 13 minecraft:generic");
     await delay(600);
     const start = await body.observe();
-    const w = client.survey;
     if (
       start.self.health !== 7 ||
       start.self.food !== 16 ||
       w.context().stock.wheat !== 2 ||
-      distant === w.foodCrops().some((p) => key(p) === key(crop))
+      Boolean(distant) === w.foodCrops().some((p) => key(p) === key(crop))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const first = room.provision(start, () => false, "preview");
@@ -3788,6 +3843,13 @@ async function recoveryCropTrial(
         const hp = await readScore(r, "#healed", "fixture");
         const fed = await readScore(r, "#meal", "fixture");
         checkpoint("crop-fed-" + String(fed) + "-hp-" + String(hp));
+        if (distant === "harvest") {
+          await r.command(
+            "execute store success score #uncut fixture run execute if block 123 208 -16 air if block 123 209 -16 birch_log if block 123 210 -16 birch_log if block 123 211 -16 birch_log",
+          );
+          if ((await readScore(r, "#uncut", "fixture")) !== 1) return false;
+          checkpoint("harvest-paused");
+        }
         if (distant) {
           const at = await readServerPosition(r, bot);
           checkpoint("garden-arrival-" + String(Math.floor(at.x)));
@@ -14727,6 +14789,8 @@ export async function verifyOrdeal(
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "berries"),
+      "injured-harvest": () =>
+        recoveryCropTrial(client, body, r, bot, owner, create, "harvest"),
       "distant-crop": () =>
         recoveryCropTrial(client, body, r, bot, owner, create, true),
       "recover-crop": () =>
