@@ -72,6 +72,7 @@ export const cases = [
   "reconnect-loss",
   "recover",
   "recover-wild",
+  "recover-between",
   "recover-reserve",
   "recover-choice",
   "recover-crop",

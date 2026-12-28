@@ -4442,6 +4442,10 @@ it.each([false, true])(
       }
       clock.mockReturnValue(Date.now() + 25000);
     }
+    health = 7.3;
+    food = 18;
+    expect(next()?.op?.kind).not.toBe("move_to");
+    clock.mockReturnValue(Date.now() + 6000);
     health = 5;
     food = 8;
     expect(next()?.op?.kind).not.toBe("move_to");

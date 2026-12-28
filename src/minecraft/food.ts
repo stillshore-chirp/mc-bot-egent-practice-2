@@ -1,5 +1,9 @@
 import type { Bot } from "mineflayer";
 
+// Recovery trips and the final check of held emergency food must agree
+// about when an injured player can resume a supply trip.
+export const recoveryHealth = 12;
+
 // minecraft-data lists live fish in buckets with the nutrition of the fish.
 // Using one releases water and a mob. Only known edible items can reach the
 // use-item packet, even when metadata or a stale equipment observation disagrees.
