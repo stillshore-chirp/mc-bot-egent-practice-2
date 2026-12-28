@@ -3666,6 +3666,116 @@ async function automaticIronTrial(
   }
 }
 
+async function restockedChestTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const position = { x: 10, y: 207, z: -15 };
+  const mate = { ...position, x: 11 };
+  const dimension = client.survey.context().dimension;
+  const at = Date.now() - 3600000;
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: position },
+        storageMemory: [
+          { dimension, position, mate, stock: {}, space: {}, at },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "effect give " + bot + " saturation 1 4 true",
+      "fill 7 206 -20 14 206 -12 stone",
+      "fill 7 207 -20 14 210 -12 air",
+      "setblock 10 207 -15 chest[facing=north,type=left]",
+      "setblock 11 207 -15 chest[facing=north,type=right]",
+      "setblock 10 207 -15 chest[facing=north,type=left]",
+      "item replace block 11 207 -15 container.0 with bread 16",
+      "item replace block 10 207 -15 container.0 with iron_chestplate",
+      "item replace block 10 207 -15 container.1 with iron_chestplate",
+      "tp " + bot + " 10.5 207 -17.5 0 0",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const room = makeRoom(client, store);
+    if (
+      client.survey.chestMate(position)?.x !== mate.x ||
+      !room.observedEmpty(mate, dimension) ||
+      client.survey.context().stock.bread
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let opened = 0;
+    const run: Execute = async (op) => {
+      if ((await body.execute(op)).status !== "successful")
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const view = await body.observe();
+      if (op.kind === "open_window") {
+        if (view.window?.inventoryStart !== 54)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        opened++;
+      }
+      return view;
+    };
+    const next = async () => room.provision(await body.observe(), () => false);
+    // One inventory check, then a separate transfer for each shortage.
+    for (const expected of [undefined, "bread", "iron_chestplate"]) {
+      const step = await next();
+      if (!step || !("storage" in step) || step.op?.kind !== "open_window")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      const trip = step as Trip;
+      if (
+        trip.deposit ||
+        trip.take?.item !== expected ||
+        (expected && trip.take?.count !== (expected === "bread" ? 4 : 1))
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("restock-" + (expected ?? "check"));
+      await room.supply(step, run, () => true);
+      await delay(550);
+    }
+    const wear = await next();
+    if (wear?.op?.kind !== "equip" || wear.op.item !== "iron_chestplate")
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await room.supply(wear, run, () => true);
+    await delay(550);
+    if (!room.provisionDue) throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const again = await next();
+    const memory = roomSchema.parse(store.readRoom()).storageMemory;
+    await r.command(
+      'execute store result score #left fixture run data get block 11 207 -15 Items[{id:"minecraft:bread"}].count',
+    );
+    await r.command(
+      "execute store success score #worn fixture if items entity " +
+        bot +
+        " armor.chest iron_chestplate",
+    );
+    if (
+      opened !== 3 ||
+      (again && "storage" in again) ||
+      memory?.length !== 1 ||
+      !memory[0]?.mate ||
+      memory[0].at <= at ||
+      memory[0].stock.bread !== 12 ||
+      memory[0].stock.iron_chestplate !== 1 ||
+      (await readScore(r, "#worn", "fixture")) !== 1 ||
+      (await readScore(r, "#left", "fixture")) !== 12 ||
+      (await readInventoryCount(r, bot, "bread", "#held", "fixture")) !== 4
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("restocked-double-chest-equipped");
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 206 -20 14 210 -12 air");
+  }
+}
+
 // The crop lies outside the recovery radius and is not a saved field.
 // All supplies are present before dispatch. A blind return loses the meal.
 async function recoveryCropTrial(
@@ -14762,6 +14872,7 @@ export async function verifyOrdeal(
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "berries"),
+      "restocked-chest": () => restockedChestTrial(client, body, r, bot),
       "injured-harvest": () =>
         recoveryCropTrial(client, body, r, bot, owner, create, "harvest"),
       "distant-crop": () =>
@@ -15574,6 +15685,7 @@ async function raisedTrial(
       ),
       "fill -3 207 -1 3 207 6 oak_planks",
       "fill -3 207 0 3 211 6 oak_planks hollow",
+      ...(!distant && !broken ? ["fill -2 207 3 2 207 3 iron_block"] : []),
       "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
       "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
       "setblock -1 209 -1 stone_button[face=wall,facing=north]",
@@ -15724,6 +15836,12 @@ async function raisedTrial(
         const intact = await readScore(r, "#gate", "fixture");
         checkpoint(`raised-supplied-${got}-${intact}`);
         if (!got || got !== stock.bread || intact !== 1) return false;
+        if (
+          !distant &&
+          !broken &&
+          w.block({ x: 0, y: 207, z: 3 }) !== "iron_block"
+        )
+          return false;
         if (!broken) return true;
         supplied = true;
       }

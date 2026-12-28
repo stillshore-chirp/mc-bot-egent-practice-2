@@ -25,7 +25,7 @@ const sides = [
 ] as const;
 const air = /^(?:air|cave_air|torch|wall_torch|[a-z_]+_button)$/u;
 const floor =
-  /^(?:[a-z_]+_planks|stone|stone_bricks|cobblestone|grass_block|dirt|bricks|polished_andesite)$/u;
+  /^(?:[a-z_]+_planks|iron_block|stone|stone_bricks|cobblestone|grass_block|dirt|bricks|polished_andesite)$/u;
 function cell(p: Point) {
   return { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
 }
@@ -180,7 +180,7 @@ export function workshopButton(
   if (!outer) return;
   const jamb = offset(outer, dx, 0, dz);
   const building =
-    /^(?:[a-z_]+_planks|stone|stone_bricks|cobblestone|bricks|polished_andesite)$/u;
+    /^(?:[a-z_]+_planks|iron_block|stone|stone_bricks|cobblestone|bricks|polished_andesite)$/u;
   if (!building.test(w.block(jamb) ?? "")) return;
   // Prefer the opposite jamb so the new control does not share the
   // outside button's supporting block.

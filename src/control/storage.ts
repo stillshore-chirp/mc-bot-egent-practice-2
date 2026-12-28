@@ -262,6 +262,29 @@ export class Stores {
         : (w.baseChests?.(recoveryHome) ?? []).map((position) => ({
             position,
           }));
+      // Losing the bed or crafting table removes the local search
+      // landmark, not the boxes we personally opened at this home.
+      if (
+        !configured.length &&
+        this.home &&
+        distance(c.position, this.home) <= 16
+      ) {
+        for (const entry of s.storageMemory ?? []) {
+          if (
+            entry.dimension !== c.dimension ||
+            distance(entry.position, this.home) > 8
+          )
+            continue;
+          for (const position of [entry.position, entry.mate]) {
+            if (
+              position &&
+              !this.locations.some((q) => key(q.position) === key(position)) &&
+              ["chest", "barrel"].includes(w.block(position) ?? "")
+            )
+              this.locations.push({ position });
+          }
+        }
+      }
       for (const box of s.extraChests ?? []) {
         if (
           box.dimension !== c.dimension ||
@@ -578,6 +601,24 @@ export class Stores {
           Math.abs(target.y - p.y) <= 3 && distance(target, p) <= 16,
       )
     );
+  }
+  // An empty supply box can be refilled by another player. Check it
+  // locally on demand, without invalidating what we know about other boxes.
+  restocked(c: Context) {
+    const home = this.home;
+    if (!home || distance(home, c.position) > 16) return;
+    const next = this.accessible.find(({ position }) => {
+      const record = this.snapshot(position);
+      return (
+        record &&
+        Date.now() - record.at >= 10 * 60_000 &&
+        !Object.keys(record.stock).length &&
+        distance(position, home) <= 16 &&
+        distance(position, c.position) <= 16 &&
+        !this.stalledCheck(c, position)
+      );
+    });
+    if (next) return this.trip(c, next);
   }
   inspect(c: Context, forExpansion = false) {
     const full = this.state?.storageMemory?.length === 20;
