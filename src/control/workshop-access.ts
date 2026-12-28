@@ -32,7 +32,12 @@ function cell(p: Point) {
 
 // Follow the walkable interior from the work surface. A nearby exterior
 // wall, the underside of a raised floor and the roof are not service cells.
-function workshopGate(s: RoomState, w: World, c: Context, op: Step["op"]) {
+function workshopGate(
+  s: RoomState,
+  w: World,
+  c: Context,
+  op: Step["op"] | "exit",
+) {
   const home = s.landmarks?.home;
   if (
     !home ||
@@ -43,11 +48,13 @@ function workshopGate(s: RoomState, w: World, c: Context, op: Step["op"]) {
   )
     return;
   const target =
-    op?.kind === "open_window" && op.target.kind === "block"
-      ? op.target.position
-      : op?.kind === "move_to"
-        ? cell(op.position)
-        : undefined;
+    op === "exit"
+      ? home
+      : op?.kind === "open_window" && op.target.kind === "block"
+        ? op.target.position
+        : op?.kind === "move_to"
+          ? cell(op.position)
+          : undefined;
   if (!target) return;
   const zones = s.zones.filter((z) => z.dimension === c.dimension);
   const clear = (p: Point) =>
@@ -61,7 +68,9 @@ function workshopGate(s: RoomState, w: World, c: Context, op: Step["op"]) {
   // A return can start well beyond the workshop. Require loaded equipment
   // and a complete walkable entry, irrespective of the trip distance.
   const inward =
-    distance(home, target) <= 12 && equipment.test(w.block(target) ?? "");
+    op !== "exit" &&
+    distance(home, target) <= 12 &&
+    equipment.test(w.block(target) ?? "");
   if (!inward && (here.y !== home.y || distance(here, home) > 12)) return;
   // A stack of chests can be approached only from the bottom storey.
   const base = { ...(inward ? target : home) };
@@ -143,6 +152,18 @@ export function workshopAccess(
     (!entry.inward && entry.local)
   )
     return;
+  return passage(entry);
+}
+
+// Plan the survey from the landing without treating the door itself as
+// walkable. The caller still needs a concrete reason to leave.
+export function workshopExit(s: RoomState, w: World, c: Context) {
+  const entry = workshopGate(s, w, c, "exit");
+  if (entry?.ready && entry.inside)
+    return { outside: entry.gate.outside, step: passage(entry) };
+}
+
+function passage(entry: NonNullable<ReturnType<typeof workshopGate>>) {
   const { gate, here, inward } = entry;
   const near = inward ? gate.outside : gate.inside,
     far = inward ? gate.inside : gate.outside;
