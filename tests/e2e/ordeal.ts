@@ -3289,18 +3289,21 @@ async function mealReturnTrial(
   bot: string,
   owner: string,
   create: Create,
+  wild = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
-  const home = { x: 16, y: 208, z: -16 },
+  const home = { x: wild ? 10 : 16, y: 208, z: -16 },
     anchor = { x: 18, y: 207, z: -16 };
   store.writeRoom(
     roomSchema.parse({
       landmarks: { home },
-      garden: {
-        dimension: client.survey.context().dimension,
-        anchor,
-        plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
-      },
+      garden: wild
+        ? undefined
+        : {
+            dimension: client.survey.context().dimension,
+            anchor,
+            plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+          },
     }),
   );
   const room = makeRoom(client, store);
@@ -3308,28 +3311,45 @@ async function mealReturnTrial(
   try {
     for (const cmd of [
       "fill -18 207 -20 22 207 -12 cobblestone",
-      "setblock -12 208 -16 chest",
-      "setblock -13 208 -16 crafting_table",
+      ...(wild
+        ? [
+            "setblock 1 208 -16 crafting_table",
+            "fill 13 207 -18 13 207 -14 grass_block",
+            "fill 13 208 -18 13 208 -14 sweet_berry_bush[age=3]",
+          ]
+        : [
+            "setblock -12 208 -16 chest",
+            "setblock -13 208 -16 crafting_table",
+          ]),
       "tp " + bot + " 10.5 208 -15.5 -90 10",
       "clear " + bot,
+      ...(wild
+        ? [
+            "give " + bot + " iron_ingot 3",
+            "give " + bot + " stick 2",
+            "give " + bot + " torch 16",
+          ]
+        : []),
     ])
       await r.command(cmd);
     await delay(2500);
     await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
     await delay(2250);
     await r.command("damage " + bot + " 13 minecraft:generic");
-    await r.command(
-      'summon item 16.5 208 -15.5 {Item:{id:"minecraft:bread",count:5},Motion:[0.0d,0.0d,0.0d]}',
-    );
+    if (!wild)
+      await r.command(
+        'summon item 16.5 208 -15.5 {Item:{id:"minecraft:bread",count:5},Motion:[0.0d,0.0d,0.0d]}',
+      );
     await delay(600);
     const start = await body.observe();
     if (
       (start.self.health ?? 20) >= 12 ||
       (start.self.food ?? 20) >= 18 ||
-      !start.perception.nearbyDroppedItems?.entities.some(
-        (d) => d.droppedItem?.name === "bread",
-      ) ||
-      !client.survey.baseChests().some((p) => p.x === -12)
+      (wild
+        ? !client.survey.ripeBerries().length
+        : !start.perception.nearbyDroppedItems?.entities.some(
+            (d) => d.droppedItem?.name === "bread",
+          ) || !client.survey.baseChests().some((p) => p.x === -12))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const first = room.provision(start, () => false);
@@ -3337,7 +3357,7 @@ async function mealReturnTrial(
       "recover-first-" +
         (first && "storage" in first ? "inspect" : (first?.op?.kind ?? "none")),
     );
-    if (first?.op?.kind !== "collect_item") return false;
+    if (first?.op?.kind !== (wild ? "use" : "collect_item")) return false;
     const from = new Date().toISOString();
     await runtime.start();
     let fed = false;
@@ -3362,6 +3382,10 @@ async function mealReturnTrial(
             (e) =>
               e.operation.kind === "collect_item" && e.status === "successful",
           ) ||
+          (wild &&
+            !ops.some(
+              (e) => e.operation.kind === "use" && e.status === "successful",
+            )) ||
           c.food <= (start.self.food ?? 20)
         )
           return false;
@@ -3377,12 +3401,36 @@ async function mealReturnTrial(
       }
       if (
         c.health > (start.self.health ?? 20) &&
-        c.position.x < -8 &&
-        ops.some(
-          (e) =>
-            e.operation.kind === "open_window" && e.status === "successful",
-        )
+        (wild
+          ? c.position.x < 4 &&
+            ops.some(
+              (e) => e.operation.kind === "craft" && e.status === "successful",
+            )
+          : c.position.x < -8 &&
+            ops.some(
+              (e) =>
+                e.operation.kind === "open_window" && e.status === "successful",
+            ))
       ) {
+        if (wild) {
+          await r.command(
+            "execute store result score #healed fixture run data get entity " +
+              bot +
+              " Health 10",
+          );
+          const hp = await readScore(r, "#healed", "fixture");
+          if (hp <= 10 * (start.self.health ?? 20)) return false;
+          checkpoint(
+            "recover-vitals-" +
+              String(start.self.food) +
+              "-" +
+              String(c.food) +
+              "-" +
+              String(start.self.health) +
+              "-" +
+              String(hp),
+          );
+        }
         checkpoint("recover-resumed");
         return true;
       }
@@ -13451,6 +13499,8 @@ export async function verifyOrdeal(
       "gear-pair": () => gearTrial(client, body, r, bot, owner, create, true),
       "reconnect-loss": () =>
         reconnectLossTrial(client, body, r, bot, owner, create),
+      "recover-wild": () =>
+        mealReturnTrial(client, body, r, bot, owner, create, true),
       recover: () => mealReturnTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),

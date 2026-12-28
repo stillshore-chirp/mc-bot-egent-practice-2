@@ -1901,6 +1901,50 @@ export class Provisioner {
       if (eligible(meal))
         return choose(meal, "食料の補充", "回復用の食事を確保");
     }
+    // A workshop return cannot restore health without food. Check nearby
+    // food before starting another trip, even without a remembered field.
+    const gatherBerries = () => {
+      if (s.locks.includes("use")) return;
+      for (const bush of w.ripeBerries?.() ?? []) {
+        if (
+          restricted(bush) ||
+          (needMeal && (breakingOff || threatened || risk(bush)))
+        )
+          continue;
+        const use = {
+          kind: "use",
+          target: { kind: "block", position: bush },
+        } as const;
+        const phase = "熟した実を摘む";
+        const step = {
+          ...approach(c, bush, use, phase),
+          expectedBlock: "sweet_berry_bush",
+        };
+        if (eligible({ op: use, phase }) && eligible(step)) return step;
+      }
+    };
+    if (
+      needMeal &&
+      !breakingOff &&
+      !threatened &&
+      !front &&
+      allowed({ kind: "consume" }, s, c.dimension)
+    ) {
+      const ready = drop(
+        food,
+        false,
+        (d) =>
+          !risk(d.position) &&
+          !!d.droppedItem &&
+          canReceive(v.self.inventory, d.droppedItem.name),
+      );
+      if (eligible(ready))
+        return choose(ready, "食料の補充", "回復用の食料を回収");
+      if (canReceive(v.self.inventory, "sweet_berries")) {
+        const berries = gatherBerries();
+        if (berries) return choose(berries, "食料の補充", "回復用の実を採取");
+      }
+    }
     const recoveryField =
       forage && needMeal && s.garden?.dimension === c.dimension
         ? s.garden.anchor
@@ -4653,6 +4697,19 @@ export class Provisioner {
       }
       if (recipe.table) {
         const table = supportTable({ ...c, stock: free }, w, zones);
+        // A non-food craft outside the recovery area would trigger
+        // retreat on the very next decision, before using the table.
+        if (
+          needMeal &&
+          !front &&
+          distantBase &&
+          table?.op?.kind === "move_to" &&
+          outsideRecovery(table.op.position) &&
+          branch[0] !== "bread"
+        ) {
+          checks.add("食料", "回復の帰路と競合する作業台への移動を見送り");
+          return;
+        }
         if (table?.ask && !free.crafting_table) {
           // Local search has a ten-block limit. When the ingredients are
           // ready, check the workshop before leaving for more timber.
@@ -5920,24 +5977,8 @@ export class Provisioner {
         else {
           const wheat = drop(["wheat", "hay_block"]);
           if (eligible(wheat)) return choose(wheat, "食料の補充", "パンの材料");
-          for (const bush of w.ripeBerries?.() ?? []) {
-            if (
-              offLimits(bush, zones) ||
-              restricted(bush) ||
-              s.locks.includes("use")
-            )
-              continue;
-            const berries = {
-              ...approach(
-                c,
-                bush,
-                { kind: "use", target: { kind: "block", position: bush } },
-                "熟した実を摘む",
-              ),
-              expectedBlock: "sweet_berry_bush",
-            };
-            if (eligible(berries)) return choose(berries, "食料の補充");
-          }
+          const berries = gatherBerries();
+          if (berries) return choose(berries, "食料の補充");
         }
       } else if (s.smelting) {
         continue;
