@@ -29,6 +29,7 @@ import pathfinderPackage, {
 import { Vec3 } from "vec3";
 import {
   animalInfo,
+  fleece,
   conserve,
   type AnimalCheck,
 } from "../decision/animal-conservation.js";
@@ -619,6 +620,7 @@ interface ActiveOperation {
   botDisconnected: boolean;
   recoveryPending?: boolean;
   effectItemName?: string;
+  shearing?: { uuid: string; item: string };
   shieldBlocked?: boolean;
   consumeStatusObserved?: boolean;
   consumeStatusLifeGeneration?: number;
@@ -2092,6 +2094,16 @@ function operationEvidence(
         return (
           itemName !== undefined &&
           countNamedItem(after, itemName) < countNamedItem(before, itemName)
+        );
+      }
+      if (active.shearing) {
+        const sheep = bot.entities[operation.target.entityId];
+        const wool = sheep && fleece(bot, sheep);
+        return (
+          !!sheep?.isValid &&
+          sheep.uuid === active.shearing.uuid &&
+          wool?.item === active.shearing.item &&
+          wool.sheared
         );
       }
       return (
@@ -4181,6 +4193,15 @@ export class MineflayerPlayerBody implements PlayerBody {
             !active.checks.confirmFeed(heldItem.name)
           )
             throw Error("Herd changed");
+          if (heldItem.name === "shears") {
+            const wool = fleece(bot, entity);
+            if (!wool || wool.sheared || !entity.uuid)
+              throw Error("Sheep changed");
+            active.shearing = { uuid: entity.uuid, item: wool.item };
+            await activateEntityCancellable(bot, entity, signal);
+            await waitTicks(5, signal);
+            return;
+          }
           const hit = entity.position.offset(0, entity.height * 0.55, 0);
           await waitForAction(bot.activateEntityAt(entity, hit), signal);
           await waitTicks(5, signal);

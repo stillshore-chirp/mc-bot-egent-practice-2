@@ -91,6 +91,7 @@ import {
 import {
   estimate,
   materialQuestion,
+  shearable,
   supportTable,
   offLimits,
   move,
@@ -2439,19 +2440,41 @@ export class ControlRoom {
         }
         return;
       }
-      const after = action.timberWater
+      const shear = action.shear;
+      const sheepId =
+        op.kind === "use" && op.target.kind === "entity"
+          ? op.target.entityId
+          : undefined;
+      const after = shear
         ? await execute(
             op,
             action.phase,
-            action.expectedBlock,
-            undefined,
-            action.timberWater,
+            "shears",
+            () =>
+              current() &&
+              this.world.context().dimension === c.dimension &&
+              shearable(
+                this.world,
+                s.zones.filter((z) => z.dimension === c.dimension),
+                shear.item,
+              ).some(
+                (e) => e.id === sheepId && e.uuid === shear.uuid && e.close,
+              ),
           )
-        : await execute(op, action.phase, action.expectedBlock);
+        : action.timberWater
+          ? await execute(
+              op,
+              action.phase,
+              action.expectedBlock,
+              undefined,
+              action.timberWater,
+            )
+          : await execute(op, action.phase, action.expectedBlock);
       this.selected = undefined;
       if (!current()) return;
       if (patrol) j.stall = stall;
       let ok = !!after;
+      if (shear && ok) j.next = Date.now() + 450;
       const container =
         op.kind === "open_window" && op.target.kind === "block"
           ? op.target.position
