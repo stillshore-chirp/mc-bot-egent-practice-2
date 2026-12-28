@@ -237,7 +237,16 @@ const batch = z.strictObject({
     .strictObject({ count: z.int().min(1).max(8), since: z.number() })
     .optional(),
 });
+const fieldHut = z.strictObject({
+  dimension: z.string(),
+  work: position,
+  door: position,
+  inside: position,
+  outside: position,
+});
 export const roomSchema = z.strictObject({
+  hut: fieldHut.optional(),
+  mineHut: fieldHut.optional(),
   breeding: z
     .strictObject({
       dimension: z.string(),

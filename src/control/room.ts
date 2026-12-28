@@ -191,6 +191,48 @@ export class ControlRoom {
       this.data.smelting.check > Date.now()
     );
   }
+  followPursuer(contact: () => boolean) {
+    this.provisioner.followPursuer(contact);
+  }
+  get awaitingCover() {
+    if (
+      this.mode !== "auto" ||
+      (this.provisionDue && !this.provisioner.inCover)
+    )
+      return false;
+    const c = this.world.context();
+    return [this.data.hut, this.data.mineHut].some(
+      (h) =>
+        h?.dimension === c.dimension &&
+        Math.hypot(
+          c.position.x - h.inside.x - 0.5,
+          c.position.y - h.inside.y,
+          c.position.z - h.inside.z - 0.5,
+        ) < 0.8 &&
+        this.world.hutDoor?.(h.door)?.open === false,
+    );
+  }
+  wakeAtHutEntrance() {
+    const c = this.world.context();
+    for (const h of [this.data.hut, this.data.mineHut]) {
+      if (
+        h?.dimension === c.dimension &&
+        [h.outside, h.door, h.inside].some(
+          (p) =>
+            Math.hypot(
+              c.position.x - p.x - 0.5,
+              c.position.y - p.y,
+              c.position.z - p.z - 0.5,
+            ) < 0.8,
+        ) &&
+        this.world.hutDoor?.(h.door)
+      ) {
+        this.provisioner.wakeForCover();
+        return true;
+      }
+    }
+    return false;
+  }
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
   }
