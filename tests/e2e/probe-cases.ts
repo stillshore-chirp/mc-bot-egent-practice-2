@@ -1,4 +1,6 @@
 export const cases = [
+  "mine-hut",
+  "forest-hut",
   "table-grid",
   "diamond",
   "junction",

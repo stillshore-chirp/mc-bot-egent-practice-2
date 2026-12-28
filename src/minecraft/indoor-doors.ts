@@ -94,6 +94,16 @@ function parts(bot: Bot, block: Block, open = true) {
     return [block];
 }
 
+// An incomplete, powered or misaligned pair cannot secure a shelter.
+export function hutDoor(bot: Bot, p: Vec3) {
+  const lower = bot.blockAt(p, false);
+  if (!lower || !isWoodenDoor(lower.name)) return;
+  const props = lower.getProperties();
+  const open = props.open === true;
+  if (!parts(bot, lower, open)) return;
+  return { open, facing: String(props.facing), occupied: occupied(bot, p, 2) };
+}
+
 function occupied(bot: Bot, p: Vec3, height: number) {
   for (const e of [bot.entity, ...Object.values(bot.entities)]) {
     if (

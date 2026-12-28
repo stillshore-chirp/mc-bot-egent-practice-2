@@ -17,7 +17,7 @@ import {
   treeSoil,
   type TimberReport,
 } from "./timber.js";
-import { indoors } from "./indoor-doors.js";
+import { indoors, hutDoor } from "./indoor-doors.js";
 import { findBlocksByName } from "./block-search.js";
 import { networkBlockLight } from "./block-light.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
@@ -288,6 +288,9 @@ export class Survey {
     private readonly owner: string,
     private readonly oxygen: () => number | null = () => null,
   ) {}
+  hutDoor(p: Point) {
+    return hutDoor(this.current(), new Vec3(p.x, p.y, p.z));
+  }
   roadSite(p: Point) {
     const bot = this.current(),
       center = new Vec3(p.x + 0.5, p.y + 0.5, p.z + 0.5);

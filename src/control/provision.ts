@@ -1,3 +1,4 @@
+import { fieldHut, type HutStep } from "./field-hut.js";
 import { recoveryHealth } from "../minecraft/food.js";
 import { forestWork, noteCut } from "./forest.js";
 import { forestValid, type ForestSite } from "./forest-site.js";
@@ -209,6 +210,7 @@ type Action = (
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
   grove?: ForestSite;
+  hutStep?: HutStep;
   pair?: Pair;
   workshop?: Point;
   sortingAt?: string;
@@ -417,6 +419,16 @@ export class Provisioner {
     };
   }
   private after = 0;
+  private takeCoverUntil = 0;
+  private contact?: () => boolean;
+  followPursuer(contact: () => boolean) {
+    this.contact = contact;
+  }
+  get inCover() {
+    return (
+      Date.now() < this.takeCoverUntil || (!!this.contact && this.contact())
+    );
+  }
   private kilnSeen?: { position: Point; dimension: string; until: number };
   private passage:
     | undefined
@@ -565,6 +577,11 @@ export class Provisioner {
   private repeats = 0;
   private repeatUntil = 0;
   private steps = 0;
+  wakeForCover() {
+    // A threat at the threshold supersedes the idle supply timer.
+    // Individual failed operations remain on their own cooldown.
+    this.after = 0;
+  }
   get due() {
     return Date.now() >= this.after;
   }
@@ -1395,6 +1412,37 @@ export class Provisioner {
           reopen: true,
         };
         if (eligible(action)) return choose(action, "修繕箇所から退避");
+      }
+    }
+    if (
+      overworld &&
+      !v.self.onFire &&
+      !v.self.inLava &&
+      !v.self.inWater &&
+      !v.self.suffocating &&
+      (s.forest || s.relay)
+    ) {
+      const danger = !!threatened || this.inCover;
+      const task = fieldHut(
+        s,
+        w,
+        c,
+        availableStock(s, c, w),
+        danger,
+        !indoors &&
+          !s.replant &&
+          !s.smelting &&
+          !s.firing &&
+          c.health >= 14 &&
+          c.food >= 12,
+      );
+      if (task === "wait") return pause("前線小屋の戸を閉めて待避中", 1000);
+      if (task && eligible(task)) {
+        if (commit) {
+          s[task.slot] = task.hut;
+          if (threatened) this.takeCoverUntil = now + 4000;
+        }
+        return choose({ ...task, hutStep: task }, "前線小屋");
       }
     }
     const weakened = c.health < recoveryHealth;
@@ -6637,6 +6685,34 @@ export class Provisioner {
       if (!sameAction()) return;
       if (op.kind === "place") confirmDig = sameAction;
     }
+    if (a.hutStep) {
+      const task = a.hutStep;
+      const valid = () => {
+        const live = w.context();
+        if (
+          !current() ||
+          s.mode !== "auto" ||
+          live.dimension !== task.hut.dimension ||
+          !allowed(op, s, live.dimension)
+        )
+          return false;
+        const next = fieldHut(
+          s,
+          w,
+          live,
+          availableStock(s, live, w),
+          !!task.closed && key(cell(live.position)) === key(task.hut.inside),
+          true,
+        );
+        return (
+          !!next &&
+          next !== "wait" &&
+          JSON.stringify(next.op) === JSON.stringify(op)
+        );
+      };
+      if (op.kind === "place" || op.kind === "dig") confirmDig = valid;
+      if (op.kind !== "move_to" && !valid()) return;
+    }
     if (a.grove) {
       const site = a.grove;
       const valid = () =>
@@ -6943,6 +7019,17 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (a.hutStep) {
+      const { hut, closed } = a.hutStep;
+      if (op.kind === "place")
+        ok =
+          ok &&
+          w.block(op.position) === op.item &&
+          (!op.item.endsWith("_door") || w.hutDoor?.(hut.door)?.open === false);
+      if (closed) ok = ok && w.hutDoor?.(hut.door)?.open === false;
+      if (op.kind === "move_to")
+        ok = ok && key(cell(w.context().position)) === key(cell(op.position));
+    }
     if ((a.grove || a.restoreButton) && op.kind === "place")
       ok = ok && w.block(op.position) === op.item;
     if (a.bedding && op.kind === "craft" && op.item.endsWith("_bed")) {

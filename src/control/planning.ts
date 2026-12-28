@@ -24,6 +24,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "boats"
       | "riverCell"
       | "wornArmor"
+      | "hutDoor"
       | "roadSite"
       | "watchFootfalls"
       | "cropAge"

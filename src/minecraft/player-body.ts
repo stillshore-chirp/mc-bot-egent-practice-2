@@ -4435,7 +4435,11 @@ export class MineflayerPlayerBody implements PlayerBody {
                 active.checks?.confirmPlacement?.() === true &&
                 bot.heldItem?.name === operation.item &&
                 bot.blockAt(destination)?.name ===
-                  (active.checks.replaceLava ? "lava" : "air") &&
+                  (active.checks.replaceLava
+                    ? "lava"
+                    : current.name === "cave_air"
+                      ? "cave_air"
+                      : "air") &&
                 bot.blockAt(reference.position)?.stateId ===
                   reference.stateId &&
                 (!(shaft || repair) || checkFace(reference, selectedFace))
@@ -6400,8 +6404,8 @@ async function placeBlockCancellable(
   );
   await waitForAction(bot.lookAt(point, true), signal);
   // A forced look only updates the client until the movement packet goes
-  // out. Paper uses that yaw to place the other half of a bed.
-  if (bot.heldItem?.name.endsWith("_bed"))
+  // out. Paper uses that yaw for multi-block beds and doors.
+  if (bot.heldItem && /_(?:bed|door)$/u.test(bot.heldItem.name))
     await waitForPhysicsTick(bot, signal);
   throwIfAborted(signal);
   if (recheck && !recheck())

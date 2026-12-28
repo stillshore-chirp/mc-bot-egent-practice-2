@@ -2085,6 +2085,43 @@ export class CompanionRuntime {
             ))))
         ? this.#lastRetreat
         : undefined);
+    // A closed refuge is a better escape than an open-field turn when the
+    // whole crossing leads directly away from the single pursuer. Leave the
+    // damage reflex, new threats and hazardous terrain in control.
+    if (
+      this.#room &&
+      !hurt &&
+      !intercepted &&
+      !lava &&
+      !freshLife &&
+      !chase &&
+      !bend &&
+      !s.inWater &&
+      !s.onFire &&
+      !s.suffocating &&
+      !rangedDanger &&
+      mobs.length === 1 &&
+      near &&
+      closingMelee(v, mobs, true) &&
+      !outmatched(v, mobs) &&
+      this.#room.wakeAtHutEntrance() &&
+      !this.#store.snapshot().plan &&
+      this.#store.work()?.status !== "active"
+    ) {
+      const cover = this.#dailySupplies(this.#room, v, "preview")?.hutStep;
+      if (cover?.closed) return false;
+      if (cover?.entering) {
+        const { inside } = cover.hut;
+        const dx = inside.x + 0.5 - s.position.x,
+          dz = inside.z + 0.5 - s.position.z;
+        if (
+          dx * (near.position.x - s.position.x) +
+            dz * (near.position.z - s.position.z) <
+          0
+        )
+          return false;
+      }
+    }
     const crisis =
       intercepted ||
       (!!this.#room &&
@@ -2698,13 +2735,27 @@ export class CompanionRuntime {
             ? this.#dailySupplies(room, observation, "selection")
             : undefined;
         if (job || stock) {
+          const pursuer = stock?.hutStep?.entering
+            ? visibleThreats(observation, this.#ownerUsername)[0]
+            : undefined;
+          if (pursuer && this.#body.trackContact) {
+            const live = this.#body.trackContact(pursuer.id, 10);
+            const until = Date.now() + 30000;
+            room.followPursuer(() => Date.now() < until && live());
+          }
           const origin = job ? this.#recorder?.id(job) : undefined;
           const purpose = job
             ? "Dashboard mission " + String(job.id)
             : "生活物資の調達 ・ " + String(stock?.phase);
           const current = () => this.#isBodyDispatchAllowed(generation);
           let latest = observation;
-          if (this.#body.worksite && !job?.urgent && !latest.window) {
+          if (
+            this.#body.worksite &&
+            !job?.urgent &&
+            !latest.window &&
+            !stock?.hutStep?.entering &&
+            !stock?.hutStep?.closed
+          ) {
             const reaction = this.#defense.next(
               latest,
               this.#body.worksite(),
@@ -2820,10 +2871,14 @@ export class CompanionRuntime {
                             room.permits(op, observation.dimension) &&
                             room.matches(aim, expected, observation.dimension),
                         }
-                      : op.kind === "place" && expected === "air"
+                      : op.kind === "place" &&
+                          (expected === "air" ||
+                            (stock?.hutStep && expected === "cave_air"))
                         ? {
                             repairPlacement:
-                              stock?.op === op && "repair" in stock,
+                              stock?.op === op &&
+                              ("repair" in stock ||
+                                stock.hutStep?.ceiling === true),
                             confirmPlacement: () =>
                               current() &&
                               (!confirmTarget || confirmTarget()) &&
@@ -2831,7 +2886,7 @@ export class CompanionRuntime {
                               room.permits(op, observation.dimension) &&
                               room.matches(
                                 op.position,
-                                "air",
+                                expected,
                                 observation.dimension,
                               ),
                           }
@@ -2921,10 +2976,10 @@ export class CompanionRuntime {
                           sprintHome(latest, op.position, room.landmarks?.home)
                             ? { escapeSprint: true }
                             : {}),
-                          travelContact: travelContact(
-                            latest,
-                            this.#ownerUsername,
-                          ),
+                          travelContact: pursuer
+                            ? (id: number, name: string) =>
+                                name === "creeper" || id !== pursuer.id
+                            : travelContact(latest, this.#ownerUsername),
                           onTravelThreat: (entityId: number) => {
                             if (
                               current() &&
@@ -3011,7 +3066,7 @@ export class CompanionRuntime {
           return;
         }
         if (
-          room.awaitingSmelt &&
+          (room.awaitingSmelt || room.awaitingCover) &&
           !snapshot.plan &&
           !snapshot.activeOperation &&
           this.#store.work()?.status !== "active" &&
@@ -3019,8 +3074,12 @@ export class CompanionRuntime {
           (observation.self.food ?? 0) >= 12
         ) {
           this.#setWakeTimer(
-            3000,
-            { reason: "Recheck furnace after processing" },
+            room.awaitingCover ? 750 : 3000,
+            {
+              reason: room.awaitingCover
+                ? "Reassess the shelter exit"
+                : "Recheck furnace after processing",
+            },
             true,
           );
           return;

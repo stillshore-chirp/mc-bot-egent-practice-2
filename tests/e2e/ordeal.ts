@@ -14781,6 +14781,8 @@ export async function verifyOrdeal(
   // Diagnostic selectors cannot be represented by the acceptance scene enum.
   if (selected?.startsWith("probe/")) {
     const actions = {
+      "mine-hut": () => mineHutTrial(client, body, r, bot),
+      "forest-hut": () => forestHutTrial(client, body, r, bot, owner, create),
       "table-grid": () => tableTrial(client, body, r, bot),
       diamond: () => diamondSupplyTrial(client, body, r, bot),
       refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
@@ -16964,5 +16966,423 @@ async function stalledReturnTrial(
     return false;
   } finally {
     store.close();
+  }
+}
+
+async function forestHutTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey;
+  const work = { x: 0, y: 208, z: 0 };
+  const home = { ...work, x: -50 };
+  const forest = {
+    dimension: w.context().dimension,
+    work,
+    chest: { ...work, x: -1, z: -1 },
+    furnace: { ...work, z: -1 },
+    crafting_table: { ...work, x: 1, z: -1 },
+  };
+  const state = () => roomSchema.parse(store.readRoom());
+  type Hut = Pick<
+    NonNullable<ReturnType<typeof state>["hut"]>,
+    "door" | "inside" | "outside"
+  >;
+  const point = (p: Point, dy = 0) => [p.x, p.y + dy, p.z].join(" ");
+  const enemy = "@e[type=husk,tag=hut_guard]";
+  const wood = async () => {
+    await r.command(
+      'execute store result score #wood fixture run data get block -1 208 -1 Items[{id:"minecraft:oak_log"}].count',
+    );
+    return readScore(r, "#wood", "fixture");
+  };
+  const sealed = async ({ door, inside }: Hut, danger: boolean) => {
+    await r.command("scoreboard players set #hut fixture 0");
+    await r.command(
+      "execute " +
+        (danger ? "if" : "unless") +
+        " entity " +
+        enemy +
+        " if block " +
+        point(door) +
+        " oak_door[half=lower,open=false]" +
+        " if block " +
+        point(door, 1) +
+        " oak_door[half=upper,open=false]" +
+        " if block " +
+        point(inside, 2) +
+        " cobblestone" +
+        " if block -1 208 -1 chest if block 0 208 -1 furnace" +
+        " if block 1 208 -1 crafting_table if items entity " +
+        bot +
+        " armor.feet iron_boots run scoreboard players set #hut fixture 1",
+    );
+    return (await readScore(r, "#hut", "fixture")) === 1;
+  };
+  const at = async (p: Point) =>
+    key(cell(w.context().position)) === key(p) &&
+    key(cell(await readServerPosition(r, bot))) === key(p);
+  const built = ({ inside, door }: Hut) => {
+    if (
+      w.block(door) !== "oak_door" ||
+      w.block({ ...door, y: door.y + 1 }) !== "oak_door"
+    )
+      return false;
+    for (let x = inside.x - 1; x <= inside.x + 1; x++)
+      for (let z = inside.z - 1; z <= inside.z + 1; z++)
+        for (let y = inside.y; y <= inside.y + 2; y++) {
+          if (y < inside.y + 2 && x === door.x && z === door.z) continue;
+          const empty = y < inside.y + 2 && x === inside.x && z === inside.z;
+          if (w.block({ x, y, z }) !== (empty ? "air" : "cobblestone"))
+            return false;
+        }
+    return true;
+  };
+  let runtime: CompanionRuntime | undefined;
+  try {
+    for (const cmd of [
+      "difficulty normal",
+      "time set 1000",
+      "fill -15 207 -15 15 207 15 grass_block",
+      "fill -15 208 -15 15 213 15 air",
+      "setblock -1 208 -1 chest[facing=south]",
+      "item replace block -1 208 -1 container.0 with oak_log 8",
+      "setblock 0 208 -1 furnace[facing=south]",
+      "setblock 1 208 -1 crafting_table",
+      "tp " + bot + " 0.5 208 0.5 180 0",
+      "clear " + bot,
+      "item replace entity " + bot + " armor.feet with iron_boots",
+      ...[
+        "cobblestone 64",
+        "oak_planks 12",
+        "oak_log 5",
+        "torch 8",
+        "bread 4",
+        "iron_axe",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(800);
+    const stock = w.context().stock;
+    if (
+      !(await at(work)) ||
+      (await wood()) !== 8 ||
+      stock.oak_log !== 5 ||
+      stock.oak_door ||
+      stock.cobblestone !== 64 ||
+      stock.oak_planks !== 12
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const now = Date.now();
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        forest,
+        woodcut: {
+          dimension: forest.dimension,
+          root: { ...work, z: 8 },
+          repeated: true,
+          until: now + 120000,
+        },
+        storageMemory: [
+          {
+            dimension: forest.dimension,
+            position: forest.chest,
+            at: now,
+            stock: { oak_log: 8 },
+            space: {},
+          },
+        ],
+      }),
+    );
+    runtime = create(body, owner, store, makeRoom(client, store));
+    const from = new Date().toISOString();
+    await runtime.start();
+    let hut: Hut | undefined;
+    checkpoint("hut-start");
+    for (let i = 0; i < 900; i++) {
+      await delay(100);
+      const site = state().hut;
+      if (site && built(site)) {
+        hut = site;
+        break;
+      }
+    }
+    if (!hut || (await wood()) !== 8) return false;
+    checkpoint("hut-built");
+    const { outside, door, inside } = hut;
+    const start = cell(await readServerPosition(r, bot));
+    if (key(start) === key(inside) || key(start) === key(door)) return false;
+    const x = outside.x + 0.5 + 4 * (outside.x - door.x);
+    const z = outside.z + 0.5 + 4 * (outside.z - door.z);
+    await expectRconSuccess(
+      r,
+      `summon husk ${x} ${outside.y} ${z} {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["hut_guard"]}`,
+    );
+    let seen = false,
+      sheltered = false;
+    for (let i = 0; i < 100; i++) {
+      await delay(150);
+      if (!seen)
+        seen = visibleThreats(await body.observe(), owner).some(
+          (m) => m.name === "husk",
+        );
+      if (!seen || !(await at(inside))) continue;
+      if (!(await sealed(hut, true))) continue;
+      checkpoint("hut-sealed");
+      await delay(5200);
+      if (
+        !(await at(inside)) ||
+        !(await sealed(hut, true)) ||
+        (await wood()) !== 8
+      )
+        return false;
+      sheltered = true;
+      break;
+    }
+    if (!sheltered) return false;
+    checkpoint("hut-inside-closed");
+    await r.command("kill " + enemy);
+    const resumed = new Date().toISOString();
+    let exited = false;
+    for (let i = 0; i < 280; i++) {
+      await delay(100);
+      if (!exited && (await at(outside))) {
+        exited = true;
+        checkpoint("hut-outside");
+      }
+      if (w.context().stock.oak_log !== 3 || (await wood()) !== 10) continue;
+      const here = cell(await readServerPosition(r, bot));
+      if (
+        key(here) === key(inside) ||
+        key(here) === key(door) ||
+        !(await at(here)) ||
+        !(await sealed(hut, false))
+      )
+        continue;
+      const history = (start: string) =>
+        store.readOutcomeHistory({
+          from: start,
+          to: new Date().toISOString(),
+          limit: 200,
+        }).records;
+      if (
+        !history(from).some(
+          ({ operation: op, status }) =>
+            status === "successful" &&
+            op.kind === "craft" &&
+            op.item === "oak_door",
+        ) ||
+        !history(resumed).some(
+          ({ operation: op, status }) =>
+            status === "successful" &&
+            op.kind === "window_transfer" &&
+            op.direction === "inventory_to_window" &&
+            op.item === "oak_log" &&
+            op.count === 2,
+        )
+      )
+        continue;
+      checkpoint("hut-outside-closed-and-stored");
+      const saved = state();
+      return (
+        exited &&
+        built(hut) &&
+        !!saved.landmarks?.home &&
+        key(saved.landmarks.home) === key(home) &&
+        !!saved.forest &&
+        key(saved.forest.work) === key(work) &&
+        (await readInventoryCount(r, bot, "iron_axe", "#axe", "fixture")) === 1
+      );
+    }
+    return false;
+  } finally {
+    await runtime?.shutdown();
+    store.close();
+    await r.command("kill " + enemy);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -15 207 -15 15 213 15 air");
+  }
+}
+
+async function mineHutTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const work = { x: 0, y: 53, z: 0 },
+    entry = { ...work, z: 5 };
+  const chest = { ...work, x: -1 },
+    crafting_table = { ...work, x: 1 };
+  const furnace = { ...work, z: -1 };
+  const dimension = client.survey.context().dimension;
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "fill -4 52 -2 4 55 6 stone",
+      "fill 0 53 0 0 54 5 air",
+      // The east wall is only two blocks deep. A recess would open into air.
+      "fill 3 53 1 3 54 5 air",
+      "setblock -1 53 0 chest[facing=east]",
+      "setblock -1 54 0 air",
+      "setblock 1 53 0 crafting_table",
+      "setblock 0 53 -1 furnace[facing=south]",
+      "setblock 0 53 5 torch",
+      "tp " + bot + " 0.5 53 0.5 0 0",
+      "clear " + bot,
+      "give " + bot + " iron_pickaxe",
+      "give " + bot + " oak_door",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const stock = client.survey.context().stock;
+    if (
+      stock.oak_door !== 1 ||
+      stock.iron_pickaxe !== 1 ||
+      Object.keys(stock).length !== 2 ||
+      key(cell(await readServerPosition(r, bot))) !== key(work)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: chest, respawn: { ...work, y: 70 } },
+        relay: {
+          work,
+          entry,
+          chest,
+          crafting_table,
+          furnace,
+          dimension,
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const cuts = new Set<string>();
+    const runProvision: Execute = async (op, _phase, _item, guard) => {
+      if (op.kind === "place" || op.kind === "dig") {
+        const p = op.position;
+        if (
+          op.kind === "dig" &&
+          (p.x < -2 ||
+            p.x > -1 ||
+            p.y < 53 ||
+            p.y > 54 ||
+            p.z < 2 ||
+            p.z >= entry.z)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (op.kind === "place" && op.item !== "oak_door")
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await body.execute({
+          kind: "look",
+          target: {
+            x: p.x + 0.5,
+            y: p.y + (op.kind === "place" ? 0 : 0.5),
+            z: p.z + 0.5,
+          },
+        });
+      }
+      const result = await body.execute(
+        op,
+        undefined,
+        op.kind === "dig",
+        op.kind === "move_to"
+          ? { terrain: () => room.navigation(dimension) }
+          : guard
+            ? op.kind === "place"
+              ? { confirmPlacement: guard }
+              : { confirmDig: guard }
+            : undefined,
+      );
+      checkpoint("mine-hut-" + op.kind + "-" + result.status);
+      if (result.status !== "successful") return null;
+      if (op.kind === "dig") cuts.add(key(op.position));
+      return body.observe();
+    };
+    for (let n = 0; n < 16; n++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op) return false;
+      await room.supply(step, runProvision, () => true);
+      await delay(550);
+      const state = roomSchema.parse(store.readRoom());
+      const h = state.mineHut;
+      if (!h || client.survey.block(h.door) !== "oak_door") continue;
+      const z = h.outside.z;
+      if (
+        !state.relay ||
+        state.hut ||
+        key(state.relay.work) !== key(work) ||
+        key(h.outside) !== key({ ...work, z }) ||
+        key(h.door) !== key({ x: -1, y: 53, z }) ||
+        key(h.inside) !== key({ x: -2, y: 53, z }) ||
+        cuts.size !== 4 ||
+        client.survey.context().stock.oak_door ||
+        ![h.door, h.inside].every(
+          (p) => cuts.has(key(p)) && cuts.has(key({ ...p, y: 54 })),
+        )
+      )
+        return false;
+      // Walk the full passage after installation, with no further excavation.
+      for (const p of [work, entry]) {
+        const result = await body.execute(
+          {
+            kind: "move_to",
+            position: { ...p, x: 0.5, z: p.z + 0.5 },
+            range: 0.41,
+          },
+          undefined,
+          false,
+          { terrain: () => room.navigation(dimension) },
+        );
+        if (
+          result.status !== "successful" ||
+          key(cell(await readServerPosition(r, bot))) !== key(p)
+        )
+          return false;
+      }
+      // Read each cross-section from Paper, including the back of the recess,
+      // both flanks, the thin east wall, floor, ceiling and both door halves.
+      for (let i = 0; i <= entry.z; i++) {
+        const checks: string[] = [];
+        if (!i) checks.push("if block 0 53 -1 furnace");
+        for (let x = -3; x <= 3; x++)
+          for (let y = 52; y <= 55; y++) {
+            let block = "stone";
+            if (y === 53 || y === 54) {
+              if (!x) block = i === entry.z && y === 53 ? "torch" : "air";
+              if (!i && x === -1) block = y === 53 ? "chest" : "air";
+              if (!i && x === 1 && y === 53) block = "crafting_table";
+              if (i && x === 3) block = "air";
+              if (i === z && x === -2) block = "air";
+              if (i === z && x === -1)
+                block =
+                  y === 53
+                    ? "oak_door[half=lower,open=false]"
+                    : "oak_door[half=upper,open=false]";
+            }
+            checks.push(`if block ${x} ${y} ${i} ${block}`);
+          }
+        await r.command(
+          "execute store success score #shaft fixture run execute " +
+            checks.join(" "),
+        );
+        if ((await readScore(r, "#shaft", "fixture")) !== 1) return false;
+      }
+      checkpoint("mine-hut-four-cuts-passage-clear");
+      return true;
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
   }
 }
