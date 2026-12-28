@@ -4581,7 +4581,7 @@ async function restedDescent(
     );
     if (!back?.returning) throw new SmokeError("WORLD_FIXTURE_FAILED");
     await walk(back);
-    const fresh = () =>
+    const fresh = (memory?: ReturnType<typeof initial>) =>
       trip.reconsider(
         w,
         w.context(),
@@ -4590,6 +4590,9 @@ async function restedDescent(
         recent,
         () => true,
         true,
+        undefined,
+        false,
+        memory,
       );
     if (fresh()) throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("rested-wait");
@@ -4640,8 +4643,19 @@ async function restedDescent(
     if (!first) checkpoint("rested-stalled");
     if (!first?.restartFrom || first.survey.x <= -20 || first.survey.x >= 0)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Replay a completed surface inspection beside the first leg. Only
+    // that memory differs. The target of this trip lies down the stairs.
+    const memory = initial(w.context().dimension, Date.now());
+    const site = { ...first.survey, z: -17 };
+    if (site.y !== home.y || w.block({ ...site, y: site.y - 1 }) !== "stone")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    memory.inspections = [{ ...site, ground: "stone", at: Date.now() }];
+    checkpoint("rested-inspected");
+    const through = fresh(memory);
+    if (!through?.stairStart || key(through.survey) !== key(first.survey))
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
     checkpoint("rested-approach");
-    await walk(first);
+    await walk(through);
     const next = () =>
       trip.plan(w, w.context(), home, () => false, recent, undefined, true);
     for (let i = 1; i < 3 && w.context().position.y > 91; i++) {
