@@ -4441,7 +4441,7 @@ it("rechecks the existing surface bench after stepping past the local scan to ea
   );
   const s = state();
   s.landmarks = { home: origin };
-  const position = { ...origin, x: 2.5, z: 0.5 };
+  let position = { ...origin, x: 2.5, z: 0.5 };
   const table = { ...origin, x: -9 };
   blocks.set(key(table), "crafting_table");
   let food = 17;
@@ -4470,6 +4470,13 @@ it("rechecks the existing surface bench after stepping past the local scan to ea
   expect(next()).not.toMatchObject(go);
   food = 20;
   expect(next()).toMatchObject(go);
+  // Already in reach of the table, just outside the retreat radius.
+  position = { ...origin, x: -8.5, z: 0.5 };
+  expect(next()).toMatchObject({ kind: "craft" });
+  food = 17;
+  expect(next()).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
+  food = 20;
+  position = { ...origin, x: 2.5, z: 0.5 };
   s.locks = ["move_to"];
   expect(next()).not.toMatchObject(go);
   s.locks = [];

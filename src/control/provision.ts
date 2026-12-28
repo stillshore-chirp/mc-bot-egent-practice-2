@@ -1739,6 +1739,25 @@ export class Provisioner {
       // The next observation must reconfirm every intermediate leg.
       const base = recoveryBase;
       if (base && outsideRecovery(c.position) && !s.locks.includes("move_to")) {
+        // A fed player can regenerate during a stationary craft. Do not
+        // turn back at the last step of a short workshop approach.
+        if (
+          !front &&
+          !breakingOff &&
+          !threatened &&
+          !v.self.inWater &&
+          c.food >= 18 &&
+          range(c.position, base) <= 16 &&
+          !s.locks.includes("craft") &&
+          !supportTable({ ...c, stock: free }, w, zones) &&
+          shortages(c, v).some(({ items }) =>
+            items.some((item) => {
+              const recipe = w.recipe(item, free);
+              return recipe?.table && !recipe.missing;
+            }),
+          )
+        )
+          return;
         const reject = (p: Point) => restricted(p);
         const mouth = retrace(
           w,
