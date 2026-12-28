@@ -246,6 +246,7 @@ function makeFakeBot(
   options: {
     deferInventory?: boolean;
     deferWindowOpen?: boolean;
+    manualLookTick?: boolean;
   } = {},
 ): {
   bot: Bot;
@@ -433,7 +434,7 @@ function makeFakeBot(
       const delta = point.minus(entity.position.offset(0, 1.62, 0));
       entity.yaw = Math.atan2(-delta.x, -delta.z);
       entity.pitch = Math.atan2(delta.y, Math.hypot(delta.x, delta.z));
-      setTimeout(() => bot.emit("physicsTick"), 0);
+      if (!options.manualLookTick) setTimeout(() => bot.emit("physicsTick"), 0);
     }),
     clearControlStates: vi.fn(),
     setControlState: vi.fn(),
@@ -4076,7 +4077,7 @@ describe("player body", () => {
   );
 
   it("rechecks bed placement after the facing packet can leave the client", async () => {
-    const fake = makeFakeBot();
+    const fake = makeFakeBot({ manualLookTick: true });
     preparePlaceFixture(fake);
     const bed = fake.bot.inventory.slots[36];
     if (!bed) throw Error();
@@ -4100,7 +4101,9 @@ describe("player body", () => {
       false,
       { confirmPlacement: confirm },
     );
+    // Flush the look promise without racing a second, timer-driven tick.
     await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.bot.lookAt).toHaveBeenCalledOnce();
     expect(confirm).not.toHaveBeenCalled();
     (fake.bot as unknown as EventEmitter).emit("physicsTick");
     expect((await result).detail).toContain("Placement site changed");
