@@ -38,6 +38,7 @@ export const cases = [
   "gear-pair",
   "stow",
   "stacks",
+  "open-stacks",
   "detour",
   "high-window",
   "upslope",
