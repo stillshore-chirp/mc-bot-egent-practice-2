@@ -4692,6 +4692,7 @@ async function armoredReturnTrial(
   bot: string,
   owner: string,
   create: Create,
+  wounded = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const room = makeRoom(client, store);
@@ -4717,11 +4718,11 @@ async function armoredReturnTrial(
       runtime,
       e,
       async () => undefined,
-      "armored",
+      wounded ? "wounded" : "armored",
     );
     const view = await body.observe();
     if (
-      travelContact(view, owner)(-1, "zombie") ||
+      travelContact(view, owner)(-1, "zombie") !== wounded ||
       !e.patrolFinished ||
       !e.dirtRetained ||
       !e.interruptedBeforeHit
@@ -4730,7 +4731,7 @@ async function armoredReturnTrial(
     return true;
   } finally {
     checkpoint(
-      "armored-return-" +
+      (wounded ? "wounded-return-" : "armored-return-") +
         [
           Number(e.passedScreen),
           Number(e.interruptedBeforeHit),
@@ -13889,6 +13890,8 @@ export async function verifyOrdeal(
       "lava-step": () => lavaTrial(client, body, r, bot, owner, create, true),
       "timber-return": () =>
         timberReturnTrial(client, body, r, bot, owner, create),
+      "wounded-return": () =>
+        armoredReturnTrial(client, body, r, bot, owner, create, true),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),

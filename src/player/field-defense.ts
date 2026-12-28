@@ -844,12 +844,16 @@ export function blastThreat(mobs: readonly Mob[]) {
   );
 }
 
+// A weapon cannot make a close approach safe at this health. Use the
+// same decision before setting out and when a contact enters the route.
+const badlyHurt = (v: View) => (v.self.health ?? 0) <= 10;
+
 export function outmatched(v: View, mobs: readonly Mob[]) {
   return (
     mobs.some(potionThreat) ||
     !!blastThreat(mobs) ||
     mobs.filter((m) => m.distance <= 7).length >= 2 ||
-    ((v.self.health ?? 0) <= 10 && mobs.some((m) => m.distance <= 12))
+    (badlyHurt(v) && mobs.some((m) => m.distance <= 12))
   );
 }
 
@@ -919,7 +923,7 @@ export function exposedToMelee(v: View) {
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact
 // must not consume the monitor or hide another mob on the same route.
 export function travelContact(v: View, owner: string) {
-  const exposed = exposedToMelee(v);
+  const exposed = exposedToMelee(v) || badlyHurt(v);
   const watchNew = !exposed && unarmed(v);
   const known = watchNew
     ? new Set(visibleThreats(v, owner).map((m) => m.id))
