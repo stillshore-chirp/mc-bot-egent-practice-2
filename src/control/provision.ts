@@ -161,6 +161,7 @@ import {
   continueTree,
   type Harvest,
   allocate,
+  due,
   furnaceInputs,
   consumedGoal,
   allowed,
@@ -191,6 +192,22 @@ export function availableStock(s: RoomState, c: Context, w: World) {
       free[item] = Math.max(0, (free[item] ?? 0) - n);
   return free;
 }
+
+const ironReserveTarget = 128;
+
+// Count portable supplies only. Stored blocks are usable iron, unlike the
+// floor of a workshop. Storage memory already coalesces double chests.
+function ironUnits(stock: Context["stock"]) {
+  return (
+    (stock.raw_iron ?? 0) +
+    (stock.iron_ingot ?? 0) +
+    (stock.iron_ore ?? 0) +
+    (stock.deepslate_iron_ore ?? 0) +
+    9 * ((stock.iron_block ?? 0) + (stock.raw_iron_block ?? 0)) +
+    Math.floor((stock.iron_nugget ?? 0) / 9)
+  );
+}
+
 function canBridge(s: RoomState, free: Context["stock"]) {
   return (
     !s.locks.includes("place") &&
@@ -671,7 +688,7 @@ export class Provisioner {
       if (mine.depart || below || resume) {
         remainingIron = Math.max(
           0,
-          128 -
+          ironReserveTarget -
             (stock.raw_iron ?? 0) -
             (stock.iron_ingot ?? 0) -
             (stock.iron_ore ?? 0) -
@@ -940,7 +957,7 @@ export class Provisioner {
     checks: SupplyChecks,
     now: number,
     commit: boolean,
-    remainingIron: number,
+    tripIron: number,
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
   ): Action | undefined {
@@ -4100,6 +4117,44 @@ export class Provisioner {
         }
       }
     };
+    // With a complete kit, the first trip has neither an equipment
+    // shortage nor a previous landing to resume. Do not invent either.
+    let remainingIron = tripIron;
+    if (
+      !tripIron &&
+      upkeep &&
+      distantBase &&
+      s.landmarks?.home &&
+      !exp?.galleries?.length &&
+      !front &&
+      !needs.length &&
+      !shearsIron &&
+      !bedTimber &&
+      !miningJob &&
+      !this.timberTrip &&
+      !s.smelting &&
+      !s.replant &&
+      !threatened &&
+      !weakened &&
+      !breakingOff &&
+      !s.locks.includes("dig") &&
+      !s.locks.includes("move_to") &&
+      !s.jobs.some((j) => due(j, s, c, now)) &&
+      hasBed(s, w, distantBase)
+    ) {
+      const stored = (s.storageMemory ?? []).reduce(
+        (n, m) =>
+          m.dimension === c.dimension && range(m.position, distantBase) <= 24
+            ? n + ironUnits(m.stock)
+            : n,
+        0,
+      );
+      remainingIron = Math.max(0, ironReserveTarget - ironUnits(free) - stored);
+      if (remainingIron && !underground && !exp?.depart) {
+        const field = tendField();
+        if (field) return field;
+      }
+    }
     if (
       !needs.length &&
       !fieldMeals &&
@@ -5893,7 +5948,10 @@ export class Provisioner {
         return choose({ ...a, phase: "鉄装備・" + item + " / " + a.phase });
     }
     if (wantIron > 0 && !s.smelting) {
-      if (total("iron_block") || total("iron_nugget") >= 9) {
+      if (
+        (tripIron || upgrades.length || shearsIron) &&
+        (total("iron_block") || total("iron_nugget") >= 9)
+      ) {
         const a = materials("iron_ingot", 1);
         if (eligible(a)) return iron(a);
       }
@@ -6392,7 +6450,11 @@ export class Provisioner {
           checks.add("照明", "携行分を確保済み ・ 備蓄の増産は帰宅後に継続");
         return iron(
           step,
-          shearsIron ? "寝床用のハサミの材料を探索" : "防具の材料を探索",
+          shearsIron
+            ? "寝床用のハサミの材料を探索"
+            : armourMissing
+              ? "防具の材料を探索"
+              : "生活用の鉄を備蓄",
         );
       }
       if (packed && this.prospect.localWork(now, c.dimension)) {

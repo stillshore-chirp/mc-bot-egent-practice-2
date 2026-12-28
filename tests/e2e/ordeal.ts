@@ -15394,6 +15394,7 @@ export async function verifyOrdeal(
       "wool-bed": () => woolTrial(client, body, r, bot, true),
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
+      "first-iron": () => firstIronTrial(client, body, r, bot),
       "stocked-field": () => stockedFieldTrial(client, body, r, bot),
       "first-field": () => firstFieldTrial(client, body, r, bot),
       "till-bank": () => tillBankTrial(client, body, r, bot),
@@ -17509,6 +17510,153 @@ async function tillBankTrial(
     return false;
   } finally {
     store.close();
+  }
+}
+
+async function firstIronTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#firstIron", "fixture");
+  const home = { x: 12, y: 208, z: -14 };
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        storageMemory: [
+          {
+            dimension: w.context().dimension,
+            position: home,
+            at: Date.now(),
+            space: {},
+            stock: {},
+          },
+        ],
+        repairs: [
+          {
+            position: { x: 15, y: 208, z: -16 },
+            dimension: w.context().dimension,
+            item: "bamboo_fence",
+            evidence: "blast",
+            at: Date.now() - 30000,
+          },
+        ],
+        landmarks: { home, bed: { x: 9, y: 208, z: -15 } },
+      }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      "fill 7 207 -35 19 207 -11 grass_block",
+      "fill 11 207 -15 13 207 -13 iron_block",
+      "setblock 12 208 -14 chest",
+      "setblock 9 208 -14 red_bed[facing=north,part=foot] strict",
+      "setblock 9 208 -15 red_bed[facing=north,part=head] strict",
+      "fill 12 208 -29 13 208 -29 iron_ore",
+      "setblock 15 208 -17 bamboo_fence",
+      "setblock 15 208 -15 bamboo_fence",
+      "clear " + bot,
+      "tp " + bot + " 12.5 208 -14.5 180 15",
+      ...[
+        "bread 24",
+        "torch 128",
+        "iron_ingot 3",
+        "iron_block",
+        "stick 8",
+        "oak_planks 24",
+        "coal 8",
+        "iron_sword",
+        "netherite_pickaxe",
+        "netherite_axe",
+        "netherite_shovel",
+        "iron_hoe",
+        "shield",
+        "netherite_helmet",
+        "netherite_chestplate",
+        "netherite_leggings",
+        "netherite_boots",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const room = makeRoom(client, store);
+    const state = () => roomSchema.parse(store.readRoom());
+    if (
+      state().experience?.galleries?.length ||
+      w.context().health !== 20 ||
+      (await held("raw_iron")) !== 0 ||
+      (await held("iron_ingot")) !== 3 ||
+      w.ironSites().filter((p) => w.block(p) === "iron_ore").length !== 2
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 20; i++) {
+      const v = await body.observe();
+      const step = room.provision(v, () => false, "selection");
+      const op = step?.op;
+      if (op?.kind === "move_to")
+        checkpoint(
+          `first-iron-travel-${Math.round(Math.hypot(op.position.x - home.x, op.position.z - home.z))}`,
+        );
+      checkpoint("first-iron-" + (op?.kind ?? "none"));
+      if (
+        !step ||
+        !op ||
+        (op.kind === "dig" && w.block(op.position) !== "iron_ore") ||
+        op.kind === "craft"
+      )
+        return false;
+      if (op.kind === "open_window") {
+        await executeRepairStep(room, body, v.dimension, step, "first-iron");
+      } else
+        await room.supply(
+          step,
+          async (action, _phase, _expected, confirmDig) => {
+            const result = await body.execute(
+              action,
+              undefined,
+              false,
+              confirmDig ? { confirmDig } : undefined,
+            );
+            checkpoint("first-iron-" + result.status);
+            return result.status === "successful" ? body.observe() : null;
+          },
+          () => true,
+        );
+      await delay(550);
+      const raw = await held("raw_iron");
+      if (raw >= 2) {
+        const test = [
+          "if block 12 208 -29 air",
+          "if block 13 208 -29 air",
+          "if block 12 208 -14 chest",
+          "if block 9 208 -15 red_bed",
+          "if items entity " + bot + " armor.chest netherite_chestplate",
+        ];
+        for (let x = 11; x <= 13; x++)
+          for (let z = -15; z <= -13; z++)
+            test.push(`if block ${x} 207 ${z} iron_block`);
+        await r.command(
+          "execute store success score #firstOk fixture run execute " +
+            test.join(" "),
+        );
+        checkpoint(`first-iron-held-${raw}`);
+        return (
+          (await readScore(r, "#firstOk", "fixture")) === 1 &&
+          (await held("iron_ingot")) === 3 &&
+          (await held("iron_block")) === 1
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 207 -35 19 210 -11 air");
+    await delay(500);
   }
 }
 
