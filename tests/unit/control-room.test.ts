@@ -4324,6 +4324,50 @@ it.each([
   },
 );
 
+it("forages without a known field before leaving shelter for an iron tool", () => {
+  const { store, world, blocks, state, agent } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const home = origin,
+    table = { ...origin, x: -9 },
+    bush = { ...origin, x: 3 };
+  const s = state();
+  s.landmarks = { home };
+  blocks.set(key(table), "crafting_table");
+  blocks.set(key(bush), "sweet_berry_bush");
+  let health = 4,
+    food = 6,
+    berries = true;
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      health,
+      food,
+      stock: { iron_ingot: 3, stick: 2, torch: 16 },
+    }),
+    recipe: survey.recipe.bind(survey),
+    ripeBerries: () => (berries ? [bush] : []),
+  };
+  const next = (danger = false) => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => danger);
+  };
+  const outside = { kind: "move_to", position: { x: -8.5, y: 70, z: 0.5 } };
+  const first = next();
+  expect(first?.op).toMatchObject({ kind: "use", target: { position: bush } });
+  s.locks = ["use"];
+  expect(next()?.op?.kind).not.toBe("use");
+  s.locks = [];
+  expect(next(true)?.op?.kind).not.toBe("use");
+  berries = false;
+  expect(next()?.op ?? {}).not.toMatchObject(outside);
+  food = health = 20;
+  expect(next()?.op).toMatchObject(outside);
+});
+
 it("chooses food and a tended field before a distant blind inspection and resumes checking after recovery", () => {
   const { store, world, agent, blocks, state } = setup();
   const chest = { ...origin, x: -28 };

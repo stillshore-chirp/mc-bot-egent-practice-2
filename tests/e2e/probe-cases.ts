@@ -69,6 +69,7 @@ export const cases = [
   "last-slot",
   "reconnect-loss",
   "recover",
+  "recover-wild",
   "packed",
   "salvage",
   "burial",
