@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import { diamondMismatch, runProbe } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
@@ -3619,6 +3620,32 @@ async function chaseTrial(
       }
       const [a, b] = moves;
       if (!a || !b) continue;
+      if (shieldOnly || pursuit) {
+        const record = z.object({
+          outcome: z.object({
+            operation: z.object({ kind: z.literal("move_to") }),
+            status: z.literal("successful"),
+          }),
+          melee: z.object({
+            species: z.literal("husk"),
+            armor: z.literal(0),
+            before: z.number().positive().max(6),
+            after: z.number(),
+            toOrigin: z.number(),
+          }),
+        });
+        const observed = store.recall("move_to", 8).some(({ metadata }) => {
+          const contact = record.safeParse(metadata);
+          if (!contact.success) return false;
+          const { before, after, toOrigin } = contact.data.melee;
+          return (
+            after > before &&
+            (shieldOnly ? Math.abs(toOrigin - before) < 0.1 : toOrigin < before)
+          );
+        });
+        if (!observed) throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint(shieldOnly ? "stationary-contact" : "moving-contact");
+      }
       const distance = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
       const gap = (p: Point) =>
         Math.min(
