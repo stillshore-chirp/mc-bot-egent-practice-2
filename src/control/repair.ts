@@ -3,7 +3,13 @@ import type { Blast, LostBlock } from "../minecraft/blast-observer.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
-import { move, type World, type Context, type Step } from "./planning.js";
+import {
+  move,
+  version,
+  type World,
+  type Context,
+  type Step,
+} from "./planning.js";
 import {
   distance,
   offset,
@@ -11,7 +17,7 @@ import {
   reservedSite,
   withinYard,
 } from "./homestead.js";
-import { boundary, span, yardDamage } from "./yard.js";
+import { boundary, pavedGap, span, yardDamage } from "./yard.js";
 import { shelterLeg, surfaceRoutes } from "./prospect.js";
 import type { Stores, Trip } from "./storage.js";
 
@@ -50,6 +56,47 @@ const inBase = (s: RoomState, p: Point) =>
     (anchor) => anchor && withinYard(anchor, p),
   );
 const clear = (w: World, p: Point) => w.block(p) === "air";
+// A blast confirms what was removed, not whether natural material was
+// part of a building. Persist the match before completed jobs are pruned.
+function repairEvidence(
+  s: RoomState,
+  r: Repair,
+): Repair["evidence"] | undefined {
+  if (
+    boundary(r.item) ||
+    (wall.test(r.item) && r.item !== "sandstone") ||
+    r.item === "cobbled_deepslate"
+  )
+    return r.evidence;
+  if (!ordinary(r.item)) return;
+  if (r.evidence === "design") return "design";
+  if (r.evidence === "breach" && wall.test(r.item)) return "breach";
+  if (
+    r.evidence === "blast" &&
+    s.jobs.some(
+      (j) =>
+        j.status === "done" &&
+        j.dimension === r.dimension &&
+        version(s, j)?.cells.some(
+          (cell) => cell.item === r.item && key(cell) === key(r.position),
+        ),
+    )
+  )
+    return "design";
+}
+
+export function reconcileRepairs(s: RoomState) {
+  let changed = false;
+  s.repairs = s.repairs.filter((r) => {
+    const evidence = repairEvidence(s, r);
+    if (evidence !== r.evidence) changed = true;
+    if (!evidence) return false;
+    r.evidence = evidence;
+    return true;
+  });
+  return changed;
+}
+
 function remember(
   s: RoomState,
   w: World,
@@ -75,14 +122,17 @@ function remember(
       reservedSite(s, dimension, position)
     )
       continue;
-    seen.add(key(position));
-    s.repairs.push({
+    const r = {
       dimension,
       at,
       position,
       item: item === "grass_block" ? "dirt" : item,
       evidence,
-    });
+    };
+    const source = repairEvidence(s, r);
+    if (!source) continue;
+    seen.add(key(position));
+    s.repairs.push({ ...r, evidence: source });
   }
   return s.repairs.length - start;
 }
@@ -133,11 +183,7 @@ export function findBreach(s: RoomState, w: World, c: Context, v: View) {
           !clear(w, offset(pit))
         )
           continue;
-        const cells = [
-          { position: base, item: "dirt" },
-          { position: pit, item: "dirt" },
-          ...gap.map((position) => ({ position, item: b.name })),
-        ];
+        const cells = gap.map((position) => ({ position, item: b.name }));
         if (cells.some((cell) => reservedSite(s, c.dimension, cell.position)))
           continue;
         return remember(s, w, c.dimension, Date.now(), cells, "breach");
@@ -170,7 +216,9 @@ function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
   const p = r.position;
   if (!overworld(c.dimension) || r.dimension !== c.dimension)
     return "修繕対象の次元外";
-  if (!ordinary(r.item) && !boundary(r.item)) return "対象外の建材";
+  if (!repairEvidence(s, r)) return "対象外の建材";
+  if (r.evidence === "yard" && !boundary(r.item) && !pavedGap(w, p, r.item))
+    return "舗装の連続性を確認できない";
   if (boundary(r.item)) {
     if (!ordinary(w.block(offset(p, 0, -1)) ?? ""))
       return "柵・壁の直下に支持ブロックなし";

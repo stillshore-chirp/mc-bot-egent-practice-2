@@ -186,6 +186,8 @@ export class Roadwork {
     for (const r of reviews) {
       if (r.decision !== "improve" || !r.proposal || r.partial) continue;
       const { work, route } = r.proposal;
+      // Frequent passage alone does not make exposed soil a paved road.
+      if (work.kind === "fill") continue;
       const stand = approach(work, route.path);
       if (!stand) continue;
       this.plans.push({

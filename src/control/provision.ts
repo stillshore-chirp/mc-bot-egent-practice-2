@@ -3563,8 +3563,7 @@ export class Provisioner {
       s.repairs.filter(
         (r) =>
           r.dimension === c.dimension &&
-          r.evidence === "yard" &&
-          r.item === "dirt",
+          (r.evidence === "yard" || r.evidence === "design"),
       ).length >= 16 &&
       !s.repairs.some(
         (r) =>
@@ -7334,21 +7333,6 @@ export class Provisioner {
     if (a.reopen && s.lastSoilRepair && ok) {
       if (op.kind === "dig" && w.block(op.position) === "air") {
         s.lastSoilRepair.opened = true;
-        if (
-          !s.repairs.some(
-            (r) =>
-              r.dimension === before.dimension &&
-              key(r.position) === key(op.position),
-          ) &&
-          s.repairs.length < 128
-        )
-          s.repairs.push({
-            position: op.position,
-            dimension: before.dimension,
-            item: "dirt",
-            at: Date.now(),
-            evidence: "yard",
-          });
       }
       if (
         op.kind === "move_to" &&

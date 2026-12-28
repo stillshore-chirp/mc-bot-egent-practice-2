@@ -307,6 +307,55 @@ it("checks actual cells before completion even if dispatch claims success, then 
   expect(state().jobs[0]).toMatchObject({ matched: 1, status: "done" });
   expect(room.snapshot(-1).allocations).toHaveLength(1);
 });
+it("keeps a documented foundation but retires ordinary ground across reload and blast", async () => {
+  const { store, send, add, state, run, blocks, world, agent } = setup();
+  await send({ op: "save", design });
+  await add({ kind: "build", version: 1 });
+  blocks.set(key(target), "dirt");
+  await run();
+  expect(state().jobs[0]?.status).toBe("done");
+  blocks.delete(key(target));
+  const before = state();
+  before.landmarks = { home: origin };
+  const cells = [
+    { position: target, item: "dirt" },
+    { position: { ...target, x: 3 }, item: "dirt" },
+    { position: { ...target, x: 4 }, item: "stone" },
+    { position: { ...target, x: 5 }, item: "glass" },
+  ];
+  const at = Date.now();
+  const dimension = "overworld";
+  before.repairs = cells.map((cell) => ({
+    ...cell,
+    at,
+    dimension,
+    evidence: "blast",
+  }));
+  before.repairs.push({
+    position: { ...target, x: 6 },
+    item: "dirt",
+    dimension,
+    at,
+    evidence: "yard",
+  });
+  store.writeRoom(before);
+  const fresh = new ControlRoom(store, world, agent);
+  const expected = [
+    expect.objectContaining({ position: target, evidence: "design" }),
+    expect.objectContaining({ item: "glass", evidence: "blast" }),
+  ];
+  expect(state().repairs).toEqual(expected);
+  fresh.noteBlast({ center: target, cells, dimension, at });
+  expect(state().repairs).toEqual(expected);
+  store.writeRoom({ ...state(), repairs: [] });
+  new ControlRoom(store, world, agent).noteBlast({
+    center: target,
+    cells,
+    dimension,
+    at,
+  });
+  expect(state().repairs).toEqual(expected);
+});
 it("stops only conflicted work, persists an approval and never grants it to a changed block", async () => {
   const { send, add, state, run, blocks } = setup();
   blocks.set(key(target), "stone");
@@ -5811,7 +5860,7 @@ it("uses a blocked repair's outstanding material count during a real prospect pa
         item: "dirt",
         dimension: c.dimension,
         at: Date.now(),
-        evidence: "yard",
+        evidence: "design",
       })),
     );
     store.writeRoom(roomSchema.parse({ landmarks: { home: origin }, repairs }));
@@ -8684,7 +8733,7 @@ it.each([
               item: "stone",
               dimension: "overworld",
               at: Date.now() - 15000,
-              evidence: "blast",
+              evidence: "design",
             },
           ],
         }),
@@ -9650,7 +9699,7 @@ it("tries a new repair stance after successful arrivals that never expose the fa
       position: target,
       item: "dirt",
       at: Date.now(),
-      evidence: "yard",
+      evidence: "design",
     },
   ];
   store.writeRoom(s);
@@ -9734,7 +9783,7 @@ it("remembers a contested repair approach after retreat and resumes it when clea
       dimension: "overworld",
       position,
       item: "dirt",
-      evidence: "yard",
+      evidence: "design",
       at: Date.now(),
     });
   }
@@ -10759,7 +10808,7 @@ it.each([
         position: { ...origin, x },
         item: "stone",
         dimension: "overworld",
-        evidence: "blast" as const,
+        evidence: "design" as const,
         at: Date.now() - 25000,
       };
     });
@@ -11776,7 +11825,7 @@ it.each(["pass", "wall", "zone", "gap"])(
         dimension: "overworld",
         item: "stone",
         position: point(22, 0, 41),
-        evidence: "blast",
+        evidence: "design",
         at: Date.now(),
       },
     ];
@@ -12918,7 +12967,7 @@ it("uses a nearby trunk during a stalled return without dropping the repair or i
       at: now,
       dimension: "overworld",
       position: hole,
-      evidence: "blast",
+      evidence: "design",
     },
   ];
   s.experience = {
@@ -13021,7 +13070,7 @@ it("uses a nearby trunk during a stalled return without dropping the repair or i
       at: now,
       dimension: "overworld",
       position: { x: 1, y: 70, z: 1 },
-      evidence: "blast",
+      evidence: "design",
     },
   ];
   blocks.set(key({ x: 1, y: 69, z: 1 }), "dirt");
@@ -13049,7 +13098,7 @@ it("distinguishes a recorded trunk from the actual protected or repaired cell be
         at: Date.now(),
         dimension: "overworld",
         position: kind === "repair" ? root : { ...root, y: 72 },
-        evidence: "blast",
+        evidence: "design",
       },
     ];
     if (kind === "reserved")
