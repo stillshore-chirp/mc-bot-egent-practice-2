@@ -73,10 +73,14 @@ export function grassDescent(
     if (!clearance.every((p) => air.test(block(p)) || ground(p))) continue;
     const target = clearance.find((p) => !air.test(block(p)));
     if (!target) return { kind: "walk" as const, axis, p: tread };
+    // A 0.6-wide player stopped against a full block has its centre
+    // exactly 0.8 from the adjacent cell centre. Touching that face still
+    // leaves the entire footprint on the current tread.
+    const overlap = 0.8 - 1e-7;
     if (
       target.y < q.y &&
-      Math.abs(c.position.x - target.x - 0.5) < 0.81 &&
-      Math.abs(c.position.z - target.z - 0.5) < 0.81
+      Math.abs(c.position.x - target.x - 0.5) < overlap &&
+      Math.abs(c.position.z - target.z - 0.5) < overlap
     )
       continue;
     return { kind: "dig" as const, axis, p: target, rock: block(target) };

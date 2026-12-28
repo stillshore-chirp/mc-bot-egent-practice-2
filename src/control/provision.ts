@@ -7932,7 +7932,13 @@ export class Provisioner {
       const live = w.context();
       if (op.kind === "move_to") {
         ok = ok && key(cell(live.position)) === key(cell(op.position));
-        if (ok && s.experience) s.experience.descended = true;
+        if (ok && s.experience) {
+          s.experience.descended = true;
+          // Arrival is cell-based. A one-block fall can still have most
+          // of a block left when the move reports success.
+          if (live.position.y > op.position.y + 0.1)
+            this.after = Date.now() + 300;
+        }
       }
       this.prospect.recordGrassStep(a.opening, live, ok);
     }

@@ -71,6 +71,10 @@ it("requires a remote visited surface and a permitted intact landing", () => {
   cells.set(key({ x: 21, y: 70, z: 0 }), "wheat");
   expect(cut(true)).toBeUndefined();
   cells.clear();
+  Object.assign(c.position, { x: 20.7 });
+  expect(cut(true)).toMatchObject({ kind: "dig", p: { x: 21, y: 69, z: 0 } });
+  Object.assign(c.position, { x: 20.701 });
+  expect(cut(true)).toBeUndefined();
   Object.assign(c.position, { x: 20.9 });
   expect(cut(true)).toBeUndefined();
   Object.assign(c.position, { x: 4.5 });
