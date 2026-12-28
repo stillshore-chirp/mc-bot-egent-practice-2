@@ -5609,6 +5609,27 @@ it("routes a lower repair from a workshop bed through a controlled exit and down
   s.locks = [];
   position = { x: 0.5, y: 70, z: 1.5 };
   expect(plan()?.workshopDoor?.cross).toBe(true);
+  const landing = { x: 0, y: 70, z: -1 };
+  put(0, 70, -1, "dirt");
+  expect(plan()?.workshopDoor).toMatchObject({ cross: true, clearDirt: true });
+  s.locks = ["dig"];
+  expect(plan()?.workshopDoor).toBeUndefined();
+  s.locks = [];
+  s.zones.push({
+    id: 1,
+    kind: "protect",
+    a: landing,
+    b: landing,
+    dimension: "overworld",
+  });
+  expect(plan()?.workshopDoor).toBeUndefined();
+  s.zones = [];
+  put(0, 71, -1, "dirt");
+  expect(plan()?.workshopDoor).toBeUndefined();
+  put(0, 71, -1, "air");
+  put(0, 70, -1, "chest");
+  expect(plan()?.workshopDoor).toBeUndefined();
+  put(0, 70, -1, "air");
   position.z = -0.5;
   const walk = plan();
   if (!walk || !("stance" in walk) || walk.op?.kind !== "move_to")

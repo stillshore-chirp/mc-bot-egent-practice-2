@@ -87,7 +87,7 @@ function workshopGate(
   for (const [x, z] of sides) add(offset(base, x, 0, z));
   const gates = new Map<
     string,
-    { door: Point; inside: Point; outside: Point }
+    { door: Point; inside: Point; outside: Point; clearDirt: boolean }
   >();
   for (const p of queue) {
     // An open yard is not an enclosed workroom.
@@ -100,8 +100,18 @@ function workshopGate(
       }
       if (w.block(offset(q)) !== "iron_door") continue;
       const outside = offset(q, x, 0, z);
-      if (!clear(outside) || ![q, p, outside].every(allowed)) continue;
-      gates.set(key(q), { door: q, inside: p, outside });
+      if (![q, p, outside].every(allowed)) continue;
+      // An exit plan can clear a single obstruction on an intact landing.
+      // Never infer permission to dig a floor or a wall from a blocked path.
+      const clearDirt =
+        op === "exit" &&
+        w.block(outside) === "dirt" &&
+        !s.locks.includes("dig") &&
+        !reservedSite(s, c.dimension, outside) &&
+        w.block(offset(outside)) === "air" &&
+        floor.test(w.block(offset(outside, 0, -1)) ?? "");
+      if (!clearDirt && !clear(outside)) continue;
+      gates.set(key(q), { door: q, inside: p, outside, clearDirt });
     }
   }
   const [gate] = gates.values();
@@ -181,7 +191,11 @@ function passage(entry: NonNullable<ReturnType<typeof workshopGate>>) {
       cross ? "ボタンで鉄扉を通る" : "作業場の入口へ移動",
       0.65,
     ),
-    workshopDoor: { door: gate.door, cross },
+    workshopDoor: {
+      door: gate.door,
+      cross,
+      ...(cross && gate.clearDirt ? { clearDirt: true as const } : {}),
+    },
   };
 }
 
