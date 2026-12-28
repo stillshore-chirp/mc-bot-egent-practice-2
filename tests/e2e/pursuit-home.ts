@@ -251,7 +251,22 @@ export async function pursuitHome(
       const damage = await readScore(r, bot, "wounds");
       if (!interrupted && !escapes.length && p.x < -4) e.passedScreen = true;
       if (interrupted && !damage && gap > 3) e.interruptedBeforeHit = true;
-      if (damage || e.deaths) break;
+      if (damage || e.deaths) {
+        await r.command(
+          "execute store result score #hit fixture run data get entity " +
+            bot +
+            " Health 10",
+        );
+        e.minHealth = minimumObservedHealth(
+          e.minHealth,
+          (await readScore(r, "#hit", "fixture")) / 10,
+        );
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+          process.stdout.write(
+            "ordeal-stage return-damage-" + String(damage) + "\n",
+          );
+        break;
+      }
       e.enemyAdvanced ||= Math.hypot(mob.x + 19.5, mob.z - 0.5) >= 2;
       if (distance <= 1.5 && e.returnedMs === null) {
         e.atHome = true;
