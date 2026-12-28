@@ -549,6 +549,70 @@ it("recognises old craters and missing boundary spans without a blast, ignoring 
   expect(canPatch(state, w, c, post)).toBe(false);
 });
 
+it.each(["soil", "repair"])(
+  "does not restart a %s trip after turning back wounded without a field",
+  (task) => {
+    vi.useFakeTimers();
+    const { c, open, stock, state, store, put } = fixture();
+    for (let x = -1; x <= 17; x++)
+      for (let z = -1; z <= 1; z++)
+        put(offset(origin, x, -1, z), "grass_block");
+    const hole = task === "soil" ? floor : offset(origin, 14, -1);
+    put(hole, "air");
+    put(offset(hole, 0, -1), "dirt");
+    if (task === "soil") {
+      delete stock.dirt;
+      put(offset(origin, 12, 0), "dirt");
+    }
+    state.repairs = [
+      {
+        evidence: "yard",
+        position: hole,
+        dimension: c.dimension,
+        item: "dirt",
+        at: Date.now(),
+      },
+    ];
+    store.writeRoom(state);
+    c.health = 7;
+    c.food = 14;
+    c.position = offset(origin, 12, 0);
+    const room = open();
+    const next = () => room.provision(view, () => false);
+    expect(next()?.retreat).toBe(true);
+    c.position = origin;
+    for (const food of [14, 19]) {
+      c.food = food;
+      expect(next()?.op?.kind).not.toBe("move_to");
+      vi.advanceTimersByTime(6000);
+    }
+    c.health = 18;
+    const again = next();
+    expect(again?.op?.kind).toBe("move_to");
+    expect(again).toHaveProperty(task === "soil" ? "bank" : "repair");
+  },
+);
+
+it("keeps a repair within reach available during recovery", () => {
+  const { c, open, state, store } = fixture();
+  c.health = 7;
+  c.food = 14;
+  state.repairs = [
+    {
+      evidence: "yard",
+      position: floor,
+      dimension: c.dimension,
+      item: "dirt",
+      at: Date.now(),
+    },
+  ];
+  store.writeRoom(state);
+  expect(open().provision(view, () => false)?.op).toMatchObject({
+    kind: "place",
+    position: floor,
+  });
+});
+
 it("does not alternate successful walks when two soil banks are hidden on arrival", async () => {
   vi.useFakeTimers();
   const { state, put, c, stock, store, w, open } = fixture();

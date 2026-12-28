@@ -3390,9 +3390,11 @@ async function mealReturnTrial(
   bot: string,
   owner: string,
   create: Create,
-  source: "bread" | "berries" | "reserve" | "choice" | "second" = "bread",
+  source:
+    "bread" | "berries" | "reserve" | "choice" | "second" | "work" = "bread",
 ) {
   const wild = source !== "bread",
+    work = source === "work",
     reserve = source === "reserve",
     second = source === "second",
     held = reserve || source === "choice" || second;
@@ -3402,6 +3404,17 @@ async function mealReturnTrial(
   store.writeRoom(
     roomSchema.parse({
       landmarks: { home },
+      repairs: work
+        ? [
+            {
+              dimension: client.survey.context().dimension,
+              position: { x: -6, y: 207, z: -16 },
+              at: Date.now(),
+              item: "dirt",
+              evidence: "yard",
+            },
+          ]
+        : [],
       garden: wild
         ? undefined
         : {
@@ -3421,19 +3434,29 @@ async function mealReturnTrial(
             second
               ? "setblock 0 208 -16 crafting_table"
               : "setblock 1 208 -16 crafting_table",
-            ...(reserve
-              ? []
-              : [
-                  "fill 13 207 -18 13 207 -14 grass_block",
-                  "fill 13 208 -18 13 208 -14 sweet_berry_bush[age=3]",
-                ]),
+            ...(work
+              ? [
+                  "setblock -6 207 -16 air",
+                  "setblock -6 206 -16 dirt",
+                  "setblock 13 208 -16 chest",
+                  "item replace block 13 208 -16 container.0 with bread 5",
+                ]
+              : reserve
+                ? []
+                : [
+                    "fill 13 207 -18 13 207 -14 grass_block",
+                    "fill 13 208 -18 13 208 -14 sweet_berry_bush[age=3]",
+                  ]),
           ]
         : [
             "setblock -12 208 -16 chest",
             "setblock -13 208 -16 crafting_table",
           ]),
-      "tp " + bot + " 10.5 208 -15.5 -90 10",
+      "tp " +
+        bot +
+        (work ? " -2.5 208 -15.5 -90 10" : " 10.5 208 -15.5 -90 10"),
       "clear " + bot,
+      ...(work ? ["give " + bot + " dirt 1"] : []),
       ...(held ? ["give " + bot + " rotten_flesh 6"] : []),
       ...(wild
         ? [
@@ -3476,21 +3499,38 @@ async function mealReturnTrial(
           start.self.health !== 4 ||
           client.survey.context().stock.rotten_flesh !== 6)) ||
       (wild
-        ? client.survey.ripeBerries().length > 0 === reserve
+        ? client.survey.ripeBerries().length > 0 === (reserve || work)
         : !start.perception.nearbyDroppedItems?.entities.some(
             (d) => d.droppedItem?.name === "bread",
           ) || !client.survey.baseChests().some((p) => p.x === -12))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (work) {
+      const back = room.provision(start, () => false);
+      if (!back?.retreat || back.op?.kind !== "move_to") return false;
+      await executeRepairStep(room, body, start.dimension, back, "recover");
+      const here = client.survey.context();
+      if (here.position.x < 8 || here.stock.dirt !== 1 || here.food >= 18)
+        return false;
+      checkpoint("recover-home-wounded");
+    }
     if (!reserve) {
-      const first = room.provision(start, () => false);
+      const first = room.provision(
+        work ? await body.observe() : start,
+        () => false,
+        "preview",
+      );
       checkpoint(
         "recover-first-" +
           (first && "storage" in first
             ? "inspect"
             : (first?.op?.kind ?? "none")),
       );
-      if (first?.op?.kind !== (wild && !second ? "use" : "collect_item"))
+      if (
+        work
+          ? !(first && "storage" in first)
+          : first?.op?.kind !== (wild && !second ? "use" : "collect_item")
+      )
         return false;
     } else checkpoint("recover-reserve-start");
     const from = new Date().toISOString();
@@ -3526,7 +3566,7 @@ async function mealReturnTrial(
       }
       priorHealth = c.health;
       if (!fed) {
-        if (c.position.x < 9 || c.health <= 0) return false;
+        if (c.position.x < (work ? 8 : 9) || c.health <= 0) return false;
         if (
           !ops.some(
             (e) => e.operation.kind === "consume" && e.status === "successful",
@@ -3534,13 +3574,23 @@ async function mealReturnTrial(
         )
           continue;
         if (
+          (work &&
+            !ops.some(
+              (e) =>
+                e.operation.kind === "window_transfer" &&
+                e.operation.item === "bread" &&
+                e.operation.direction === "window_to_inventory" &&
+                e.status === "successful",
+            )) ||
           (!reserve &&
+            !work &&
             !ops.some(
               (e) =>
                 e.operation.kind === "collect_item" &&
                 e.status === "successful",
             )) ||
           (wild &&
+            !work &&
             !second &&
             !reserve &&
             !ops.some(
@@ -3630,6 +3680,12 @@ async function mealReturnTrial(
           )
             return false;
         }
+        if (
+          work &&
+          (client.survey.block({ x: -6, y: 207, z: -16 }) !== "air" ||
+            c.stock.dirt !== 1)
+        )
+          return false;
         checkpoint("recover-resumed");
         return true;
       }
@@ -13702,6 +13758,8 @@ export async function verifyOrdeal(
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "berries"),
+      "recover-work": () =>
+        mealReturnTrial(client, body, r, bot, owner, create, "work"),
       "recover-second": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "second"),
       "recover-choice": () =>
