@@ -2354,6 +2354,95 @@ it("makes room before gathering food only when the yield cannot fit", async () =
   expect(ops).not.toContain("window_transfer");
 });
 
+it("uses dropped bone meal for recovery only after checking ready food and ripe wheat", () => {
+  const { blocks, store, world, agent, state } = setup();
+  const s = state();
+  s.landmarks = { home: { ...origin, x: -12 } };
+  const ripe = { ...target, z: 1 };
+  const soil = { ...target, y: 69 };
+  for (const p of [target, ripe]) {
+    blocks.set(key(p), "wheat");
+    blocks.set(key({ ...p, y: 69 }), "farmland");
+  }
+  const stock: Record<string, number> = { wheat: 2 };
+  const item = {
+    id: 35,
+    distance: 3,
+    position: { ...origin, x: 3, dimension: "overworld" },
+    droppedItem: { name: "bone_meal", count: 1 },
+  };
+  const collect = { kind: "collect_item", entityId: item.id };
+  let mature = false,
+    age: number | null = 6;
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), health: 7, food: 16, stock }),
+    foodCrops: () => (mature ? [target, ripe] : [target]),
+    cropAge: (p: Point) => (p.z === 1 ? 7 : age),
+  };
+  const plan = (drops = [item], held = false) => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          equipment: { hand: held ? { name: "bone_meal" } : null },
+        },
+        perception: {
+          ...view.perception,
+          nearbyDroppedItems: { entities: drops },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+      "preview",
+    )?.op;
+  };
+  expect(plan()).toEqual(collect);
+  expect(
+    plan([item, { ...item, id: 36, droppedItem: { name: "bread", count: 1 } }]),
+  ).toEqual({ ...collect, entityId: 36 });
+  mature = true;
+  expect(plan()).toEqual({ kind: "dig", position: ripe });
+  mature = false;
+  age = 7;
+  expect(plan()).toEqual({ kind: "dig", position: target });
+  age = null;
+  expect(plan()).not.toEqual(collect);
+  age = 6;
+  stock.bread = 1;
+  expect(plan()).not.toEqual(collect);
+  delete stock.bread;
+  expect(
+    plan([{ ...item, distance: 21, position: { ...item.position, x: 21 } }]),
+  ).not.toEqual(collect);
+  expect(
+    plan([
+      { ...item, position: { ...item.position, dimension: "the_nether" } },
+    ]),
+  ).not.toEqual(collect);
+  for (const point of [target, soil, { ...origin, x: 3 }]) {
+    s.zones = [
+      { id: 1, dimension: "overworld", kind: "protect", a: point, b: point },
+    ];
+    expect(plan()).not.toEqual(collect);
+  }
+  s.zones = [];
+  for (const lock of ["use", "equip", "move_to", "dig", "place"] as const) {
+    s.locks = [lock];
+    expect(plan(), lock).not.toEqual(collect);
+  }
+  stock.bone_meal = 1;
+  s.locks = ["use"];
+  expect(plan()?.kind).not.toBe("equip");
+  s.locks = [];
+  expect(plan()).toMatchObject({ kind: "equip", item: "bone_meal" });
+  expect(plan([], true)).toEqual({
+    kind: "use",
+    target: { kind: "block", position: target },
+  });
+});
+
 it("prefers mature wheat, replants after harvest across restarts and skips protected crops", async () => {
   const { blocks, store, world, agent, send } = setup();
   blocks.set(key(target), "wheat");

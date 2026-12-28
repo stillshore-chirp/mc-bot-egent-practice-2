@@ -88,6 +88,7 @@ export const cases = [
   "injured-harvest",
   "distant-crop",
   "recover-crop",
+  "recover-bone-meal",
   "recover-work",
   "recover-pickup",
   "recover-timber",
