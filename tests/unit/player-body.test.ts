@@ -4143,6 +4143,23 @@ describe("player body", () => {
     expect(pathUpdateListenerCount(fake.bot)).toBe(0);
   });
 
+  it("rejects a blocked swim even if the jump entered the goal cell", async () => {
+    const { bot } = makeFakeBot();
+    const body = new MineflayerPlayerBody(() => bot);
+    const result = await body.execute(
+      { kind: "move_to", position: { x: 1.5, y: 65, z: 0.5 }, range: 0.65 },
+      undefined,
+      false,
+      {
+        surfaceSwim: () => {
+          bot.entity.position.set(1.4, 65.1, 0.5);
+          return false;
+        },
+      },
+    );
+    expect(result.status).toBe("failed");
+  });
+
   it("confirms move_to using GoalNear's floored block range", async () => {
     const fake = makeFakeBot();
     const body = new MineflayerPlayerBody(() => fake.bot);

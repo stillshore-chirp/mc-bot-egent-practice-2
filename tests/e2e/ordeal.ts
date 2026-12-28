@@ -2794,19 +2794,27 @@ async function ledgeBankTrial(
     checkpoint("ledge-" + (first.swim ? "swim" : "walk"));
     const from = new Date().toISOString();
     const begin = Date.now();
-    await runtime.start();
-    if (blocked) {
-      // The south lip loses its headroom after selection. Do not move
-      // the player or open another path during the trial.
-      for (let i = 0; i < 200; i++) {
-        const op = store.snapshot().activeOperation?.operation;
-        if (op?.kind === "move_to" && op.position.z === -15.5) break;
-        await delay(10);
+    // Trigger the cave-in at dispatch, before a delayed test observer
+    // could close a bank the player has already crossed.
+    let caveIn: Promise<boolean> | undefined;
+    const off = body.onEvent((event) => {
+      if (!blocked || caveIn || event.type !== "operation_dispatched") return;
+      const op = store.snapshot().activeOperation?.operation;
+      if (op?.kind === "move_to" && op.position.z === -15.5)
+        caveIn = expectRconSuccess(r, "setblock 11 209 -16 stone").then(
+          () => true,
+          () => false,
+        );
+    });
+    try {
+      await runtime.start();
+      if (blocked) {
+        for (let i = 0; i < 200 && !caveIn; i++) await delay(10);
+        if (!(await caveIn)) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("ledge-blocked");
       }
-      if (store.snapshot().activeOperation?.operation.kind !== "move_to")
-        throw new SmokeError("WORLD_FIXTURE_FAILED");
-      await expectRconSuccess(r, "setblock 11 209 -16 stone");
-      checkpoint("ledge-blocked");
+    } finally {
+      off();
     }
     let landed = false;
     let seen = 0;
@@ -2820,16 +2828,24 @@ async function ledgeBankTrial(
       const view = await body.observe();
       const pos = view.self.position;
       if (seen !== ops.length) {
+        for (const {
+          operation,
+          bodyEvidence: { after },
+          status,
+        } of ops.slice(seen))
+          checkpoint(
+            [
+              "edge",
+              operation.kind === "move_to"
+                ? Math.floor(operation.position.z)
+                : operation.kind,
+              status,
+              after.position && Math.floor(after.position.y),
+              after.position && Math.floor(after.position.z),
+              after.inWater ? "wet" : "dry",
+            ].join("-"),
+          );
         seen = ops.length;
-        checkpoint(
-          [
-            "edge",
-            seen,
-            Math.floor(pos.y),
-            Math.floor(pos.z),
-            ops.at(-1)?.status,
-          ].join("-"),
-        );
       }
       if (
         ops.some((o) => !o.bodyEvidence.sameLife) ||
@@ -2882,7 +2898,11 @@ async function ledgeBankTrial(
               o.operation.kind === "collect_item" && o.status === "successful",
           ) &&
         (!blocked ||
-          (moves.length >= 2 && moves[0]?.status !== "successful")) &&
+          (moves.length >= 2 &&
+            moves[0]?.operation.kind === "move_to" &&
+            moves[0].operation.position.z === -15.5 &&
+            moves[0].bodyEvidence.after.inWater === true &&
+            moves[0].status !== "successful")) &&
         iron === 2 &&
         !view.self.inWater
       );
@@ -6952,7 +6972,8 @@ async function bankTrial(
         (wet
           ? op?.kind !== "move_to" || key(cell(op.position)) !== key(landing)
           : op?.kind !== "dig" ||
-            key(op.position) !== key({ ...landing, x: 13, y: 18 }))
+            key(op.position) !== key({ ...landing, x: 13, y: 18 })) ||
+        (wet && (!next.swim || !next.guardSwim))
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       await room.supply(
@@ -6968,12 +6989,12 @@ async function bankTrial(
               expectedOutcome: next.phase,
             },
           });
-          const result = await body.execute(
-            action,
-            undefined,
-            true,
-            guard ? { confirmDig: guard } : {},
-          );
+          const result = await body.execute(action, undefined, true, {
+            ...(guard ? { confirmDig: guard } : {}),
+            ...(next.swim && next.guardSwim
+              ? { surfaceSwim: next.guardSwim }
+              : {}),
+          });
           checkpoint("bank-" + action.kind + "-" + result.status);
           if (result.status !== "successful")
             throw new SmokeError("MOVE_NOT_CONFIRMED");

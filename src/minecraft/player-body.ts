@@ -2928,6 +2928,10 @@ export class MineflayerPlayerBody implements PlayerBody {
     const craftCrossedLife = operation.kind === "craft" && !sameLife;
     const confirmed =
       (active.checks?.rangedContact === undefined || sameLife) &&
+      // A position inside the goal cell can still be an interrupted
+      // swim or a transient jump before the server corrects the player.
+      (!active.checks?.surfaceSwim ||
+        (commandError === undefined && !controller.signal.aborted)) &&
       !active.interruptedForAir &&
       (operation.kind !== "window_transfer" ||
         (sameLife &&
@@ -3814,8 +3818,9 @@ export class MineflayerPlayerBody implements PlayerBody {
             // lip. At the edge of a narrow opening the player's shoulder
             // can overlap the wall beside the target.
             const center = start.floored().offset(0.5, 0, 0.5);
+            const landing = target.y === center.y + 1;
             let align =
-              target.y === center.y + 1 &&
+              landing &&
               Math.abs(target.x - center.x) + Math.abs(target.z - center.z) ===
                 1;
             try {
@@ -3840,8 +3845,19 @@ export class MineflayerPlayerBody implements PlayerBody {
                   distance < 0.38 &&
                   Math.abs(target.y - pos.y) < 0.45 &&
                   Math.floor(pos.y) === Math.floor(target.y)
-                )
-                  return;
+                ) {
+                  if (!landing) return;
+                  if (!valid()) throw new Error("Shore blocked");
+                  if (
+                    bot.entity.onGround &&
+                    !(bot.entity as { isInWater?: boolean }).isInWater
+                  )
+                    return;
+                  bot.setControlState("forward", false);
+                  bot.setControlState("jump", false);
+                  await waitForPhysicsTick(bot, signal);
+                  continue;
+                }
                 // The swim already steers up to breathe. Yield to an actual
                 // recovery interrupt or a lost surface, not a health estimate.
                 if (!valid() || pos.y < start.y - 1.25)
