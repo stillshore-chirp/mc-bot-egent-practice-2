@@ -14939,6 +14939,7 @@ export async function verifyOrdeal(
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
       "sand-door": () => sandTripTrial(client, body, r, bot, "door"),
+      "sand-slope": () => sandTripTrial(client, body, r, bot, "slope"),
       "sand-far": () => sandTripTrial(client, body, r, bot, "far"),
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
@@ -15789,10 +15790,11 @@ async function sandTripTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  scenario: "door" | "far",
+  scenario: "door" | "far" | "slope",
 ) {
   const store = CompanionStore.open(":memory:");
-  const door = scenario === "door";
+  const door = scenario !== "far",
+    slope = scenario === "slope";
   const home = { x: 2, y: 208, z: 6 },
     kiln = { x: 0, y: 208, z: 6 },
     bank = { x: 0, y: 208, z: door ? -18 : -50 },
@@ -15836,6 +15838,15 @@ async function sandTripTrial(
       "setblock -2 208 6 red_bed[facing=north,part=foot] strict",
       "setblock -2 208 5 red_bed[facing=north,part=head] strict",
       `setblock 0 208 ${bank.z} sand`,
+      ...(slope
+        ? [
+            "setblock 1 208 -18 sand",
+            "setblock 1 209 -18 grass_block",
+            "fill -2 206 -20 2 206 -20 sandstone",
+            "fill -2 207 -20 2 207 -20 air",
+            "setblock 2 206 -20 water",
+          ]
+        : []),
       "tp " + bot + " 0.5 208 4.5 180 0",
       "clear " + bot,
       ...[
@@ -15884,7 +15895,14 @@ async function sandTripTrial(
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const trip = { exited: false, dug: false, returned: false };
-    let collected = false;
+    const intact = () =>
+      check(
+        "if block 1 208 -18 sand if block 1 209 -18 grass_block if block 2 206 -20 water if block 0 207 -18 grass_block",
+      );
+    if (slope && !(await intact()))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let collected = false,
+      fired = false;
     for (let i = 0; i < 20; i++) {
       const step = room.provision(await body.observe(), () => false);
       if (!step?.op || step.bedding || "survey" in step) {
@@ -15908,7 +15926,7 @@ async function sandTripTrial(
           )
             throw new SmokeError("WORLD_FIXTURE_FAILED");
           const p =
-            op.kind === "dig"
+            op.kind === "dig" || op.kind === "place"
               ? op.position
               : op.kind === "open_window" && op.target.kind === "block"
                 ? op.target.position
@@ -15916,7 +15934,11 @@ async function sandTripTrial(
           if (p)
             await body.execute({
               kind: "look",
-              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+              target: {
+                x: p.x + 0.5,
+                y: p.y + (op.kind === "place" ? 0 : 0.5),
+                z: p.z + 0.5,
+              },
             });
           const result = await body.execute(
             op,
@@ -15934,7 +15956,9 @@ async function sandTripTrial(
                 }
               : op.kind === "dig" && guard
                 ? { confirmDig: guard }
-                : undefined,
+                : op.kind === "place" && guard
+                  ? { confirmPlacement: guard }
+                  : undefined,
           );
           if (result.status !== "successful") return null;
           if (op.kind === "dig") trip.dug = true;
@@ -15971,10 +15995,21 @@ async function sandTripTrial(
         collected = true;
         checkpoint("sand-" + scenario + "-collected");
       }
-      const batch = roomSchema.parse(store.readRoom()).smelting;
-      if (!batch) continue;
+      const updated = roomSchema.parse(store.readRoom());
+      if (slope && fired && w.block(pane) === "glass") {
+        return (
+          !updated.smelting &&
+          !updated.repairs.length &&
+          (await intact()) &&
+          (await check(
+            "if block 3 209 3 glass if block 0 208 -18 air if block 0 208 6 furnace",
+          ))
+        );
+      }
+      const batch = updated.smelting;
+      if (!batch || fired) continue;
       const at = cell(await readServerPosition(r, bot));
-      return (
+      fired =
         trip.returned &&
         at.y === 208 &&
         Math.abs(at.x) <= 2 &&
@@ -15990,8 +16025,10 @@ async function sandTripTrial(
               ? "if block 0 208 0 iron_door if block 0 209 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button "
               : "if block 0 208 0 air ") +
             "if block 0 208 6 furnace[lit=true] if items block 0 208 6 container.0 minecraft:sand",
-        ))
-      );
+        ));
+      if (!slope || !fired) return fired;
+      checkpoint("sand-slope-fired");
+      await delay(Math.max(0, batch.check - Date.now()) + 600);
     }
     return false;
   } finally {

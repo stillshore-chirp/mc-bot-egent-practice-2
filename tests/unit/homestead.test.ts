@@ -1935,6 +1935,52 @@ it("retains a preview and a risky selection in the same millisecond without clai
   expect(preview).not.toHaveProperty("position");
   expect(selection).not.toHaveProperty("result");
 });
+it("distinguishes a dry descending shore from a hole or water at the working level", () => {
+  const { w } = fixture();
+  const cols = new Map<string, string>();
+  const put = (x: number, y: number, z: number, n: string) =>
+    cols.set(key(offset(origin, x, y, z)), n);
+  for (let x = -2; x <= 2; x++)
+    for (let z = -2; z <= 2; z++) put(x, -1, z, "sand");
+  put(0, 0, 0, "sand");
+  put(1, 0, 0, "sand");
+  put(1, 1, 0, "grass_block");
+  const check = (excluded?: Point) =>
+    supportedLip(
+      { ...w, block: (p) => cols.get(key(p)) ?? "air" },
+      origin,
+      (p) => !!excluded && key(excluded) === key(p),
+    );
+  expect(check()).toBe(true);
+  for (let x = -2; x <= 2; x++) {
+    put(x, -1, 2, "air");
+    put(x, -2, 2, "sandstone");
+  }
+  put(1, -1, 1, "air");
+  put(1, -2, 1, "sand");
+  put(2, -2, 2, "water");
+  expect(check()).toBe(true);
+  expect(check(offset(origin, 1, -2, 1))).toBe(false);
+  for (const [x, y, z, n] of [
+    [0, -2, 2, "air"],
+    [0, -2, 2, "lava"],
+    [0, -2, 2, "oak_planks"],
+    [0, -1, 2, "water"],
+    [1, -2, 1, "water"],
+    [1, -1, 0, "air"],
+    [0, -1, 0, "air"],
+    [0, -1, 1, "air"],
+    [2, 0, 2, "sand"],
+  ] as const) {
+    const k = key(offset(origin, x, y, z)),
+      old = cols.get(k);
+    put(x, y, z, n);
+    expect(check()).toBe(false);
+    if (old) cols.set(k, old);
+    else cols.delete(k);
+  }
+});
+
 it("keeps a distant solid slope beside a dry lip but vetoes an unstable or protected rise", () => {
   const { w } = fixture();
   const slope = offset(origin, 2, 0, 2);
