@@ -125,6 +125,7 @@ export function prepareBed(
   | Trip
   | Heat
   | { shearsIron: number }
+  | { bedTimber: true }
   | undefined {
   const home = s.landmarks?.home;
   if (
@@ -218,6 +219,21 @@ export function prepareBed(
       const table = w
         .craftingTables?.()
         .find((p) => distance(home, p) < 16 && !restricted(p));
+      const makeTable =
+        !table && !free.crafting_table && !stored.crafting_table;
+      // Once we have checked the workshop supplies, follow the tree leg
+      // instead of re-entering the workshop empty-handed after every step.
+      if (
+        near &&
+        (makeTable || !ready) &&
+        !s.locks.includes("dig") &&
+        !items.some(
+          (k) =>
+            (k.endsWith("_log") && total(k) > 0) ||
+            (k.endsWith("_planks") && total(k) >= (makeTable ? 4 : 3)),
+        )
+      )
+        return { bedTimber: true };
       // Walk to the actual workbench before returning to the sleeping
       // room. A bench in the yard may be on the other side of the gate.
       const enter =
@@ -225,8 +241,6 @@ export function prepareBed(
           ? workshopAccess(s, w, c, move(table, "寝床用の作業台へ").op)
           : returnToRoom();
       if (enter) return enter;
-      const makeTable =
-        !table && !free.crafting_table && !stored.crafting_table;
       if (!table && free.crafting_table) {
         for (const position of sites(c)) {
           if (!tableSpace(s, w, c, position)) continue;

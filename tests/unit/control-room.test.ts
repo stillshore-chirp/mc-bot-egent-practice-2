@@ -12905,6 +12905,56 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   expect(repair(-1)).toBeUndefined();
 });
 
+it("requests natural timber when a first bed still needs boards after making the bench", () => {
+  const { world, blocks, state, agent, store } = setup();
+  const s = state(),
+    home = { x: -2, y: 70, z: 1 },
+    log = { x: 3, y: 70, z: 0 };
+  s.landmarks = { home };
+  blocks.set(key(home), "chest");
+  blocks.set(key({ ...log, y: 69 }), "grass_block");
+  blocks.set(key(log), "oak_log");
+  blocks.set(key({ ...log, y: 71 }), "oak_leaves");
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const w = {
+    ...world,
+    beds: () => [],
+    craftingTables: () => [home],
+    trees: () => [log],
+    recipe: survey.recipe.bind(survey),
+    context: () => ({
+      ...world.context(),
+      stock: {
+        netherite_axe: 1,
+        light_gray_wool: 4,
+        birch_planks: 1,
+        torch: 128,
+        cooked_beef: 12,
+      },
+    }),
+  };
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(next()).toMatchObject({
+    bedding: true,
+    op: { kind: "dig", position: log },
+  });
+  s.locks = ["dig"];
+  expect(next()?.bedding).not.toBe(true);
+  s.locks = [];
+  blocks.set(key({ ...log, y: 69 }), "oak_planks");
+  expect(next()?.bedding).not.toBe(true);
+  blocks.set(key({ ...log, y: 69 }), "grass_block");
+  s.landmarks.bed = target;
+  blocks.set(key(target), "white_bed");
+  expect(next()?.bedding).not.toBe(true);
+});
+
 it("finishes a fleece trip across the survey boundary even when home unloads", () => {
   const { world, store, state, agent } = setup();
   const home = { x: -103, y: 62, z: 1 },

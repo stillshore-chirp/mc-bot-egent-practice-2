@@ -2634,6 +2634,7 @@ export class Provisioner {
       !!distantBase && !underground && range(c.position, distantBase) < 32;
     const planning = upkeep && atBase && !this.timberTrip;
     let shearsIron = 0;
+    let bedTimber = false;
     if (
       upkeep &&
       !underground &&
@@ -2657,6 +2658,7 @@ export class Provisioner {
     ) {
       const bedding = prepareBed(s, w, c, v, free, stores, drop, eligible);
       if (bedding && "shearsIron" in bedding) shearsIron = bedding.shearsIron;
+      else if (bedding && "bedTimber" in bedding) bedTimber = true;
       else if (eligible(bedding))
         return choose({ ...bedding, bedding: true }, "寝床の確保");
     }
@@ -3899,6 +3901,8 @@ export class Provisioner {
       !fieldMeals &&
       !remainingIron &&
       !shearsIron &&
+      !bedTimber &&
+      !this.timberTrip &&
       !(upkeep && s.repairs.length) &&
       !surplus &&
       !s.replant &&
@@ -4628,6 +4632,16 @@ export class Provisioner {
     // Actionable sowing and seed retrieval were considered above. A plot
     // still waiting for seeds or a retry must not cancel a timber leg that
     // could be started again immediately under the very same conditions.
+    if (bedTimber) {
+      const pickup = drop(fallenLogs, true);
+      const step = eligible(pickup) ? pickup : tree();
+      if (step)
+        return choose(
+          { ...step, bedding: true },
+          "寝床の確保",
+          "板材のため原木を調達",
+        );
+    }
     const tripFuel = this.timberTrip;
     if (
       tripFuel &&
@@ -7329,6 +7343,7 @@ export class Provisioner {
         range(w.context().position, base) > workshopRecheckRadius;
       if (
         outside ||
+        (a.bedding && op.kind === "move_to") ||
         distance > 24 ||
         this.timberTrip ||
         a.kilnFuel ||
