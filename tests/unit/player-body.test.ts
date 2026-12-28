@@ -6769,7 +6769,7 @@ it.each([false, true])(
       bot.entity.velocity.set(0, 0, -0.2);
       mob.position.set(0, 64, -12);
       await vi.advanceTimersByTimeAsync(150);
-      mob.position.set(6, 64, 0);
+      mob.position.set(-6, 64, 0);
       await vi.advanceTimersByTimeAsync(150);
       const ray = vi
         .spyOn(bot.world, "raycast")
@@ -6779,7 +6779,15 @@ it.each([false, true])(
       mob.position.set(0, 64, -7);
       await vi.advanceTimersByTimeAsync(150);
       expect(interrupt).not.toHaveBeenCalled();
+      // A creeper closing in from the side of a home entrance needs
+      // attention even when the next waypoint points past it.
+      mob.position.set(-5, 64, 0);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(interrupt).not.toHaveBeenCalled();
       ray.mockRestore();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(interrupt).toHaveBeenCalledTimes(blastOnly ? 1 : 0);
+      mob.position.set(0, 64, -7);
       await vi.advanceTimersByTimeAsync(200);
       expect(interrupt).toHaveBeenCalledWith(mob.id);
       finish();

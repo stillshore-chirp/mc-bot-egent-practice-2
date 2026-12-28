@@ -4704,6 +4704,7 @@ async function armoredReturnTrial(
   owner: string,
   create: Create,
   wounded = false,
+  fixed = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const room = makeRoom(client, store);
@@ -4720,6 +4721,16 @@ async function armoredReturnTrial(
     minHealth: null,
   };
   try {
+    // A separate control isolates the specified pursuer. The original
+    // night scenario keeps natural spawns and identical success checks.
+    if (fixed) {
+      await r.command("gamerule minecraft:spawn_mobs false");
+      await r.command(
+        "execute store result score #spawning fixture run gamerule minecraft:spawn_mobs",
+      );
+      if ((await readScore(r, "#spawning", "fixture")) !== 0)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     await r.command("tp " + bot + " 0.5 70 0.5");
     await pursuitHome(
       r,
@@ -4729,7 +4740,7 @@ async function armoredReturnTrial(
       runtime,
       e,
       async () => undefined,
-      wounded ? "wounded" : "armored",
+      wounded ? "wounded" : fixed ? "circuit" : "armored",
     );
     const view = await body.observe();
     if (
@@ -4742,7 +4753,11 @@ async function armoredReturnTrial(
     return true;
   } finally {
     checkpoint(
-      (wounded ? "wounded-return-" : "armored-return-") +
+      (wounded
+        ? "wounded-return-"
+        : fixed
+          ? "armored-fixed-"
+          : "armored-return-") +
         [
           Number(e.passedScreen),
           Number(e.interruptedBeforeHit),
@@ -4758,6 +4773,7 @@ async function armoredReturnTrial(
     );
     await runtime.shutdown();
     store.close();
+    if (fixed) await r.command("gamerule minecraft:spawn_mobs true");
   }
 }
 
@@ -13905,6 +13921,8 @@ export async function verifyOrdeal(
         timberReturnTrial(client, body, r, bot, owner, create),
       "wounded-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create, true),
+      "armored-fixed": () =>
+        armoredReturnTrial(client, body, r, bot, owner, create, false, true),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
       "repair-order": () => repairOrderTrial(client, body, r, bot),

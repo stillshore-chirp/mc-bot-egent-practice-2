@@ -353,9 +353,10 @@ export function escapeRoute(
   // A pursuer can cover about four blocks during a seven-step leg.
   // Budget that distance before turning home across a blast threat or
   // multiple advancing melee contacts. Keep the ordinary exits available.
+  const blastPursuit = !!home && contacts.some((m) => m.name === "creeper");
   const allowForAdvance =
     !!home &&
-    (contacts.some((m) => m.name === "creeper") ||
+    (blastPursuit ||
       (!shooters.length &&
         view.perception.nearbyHostiles?.source ===
           "client_received_unoccluded_nearby_hostiles" &&
@@ -411,8 +412,20 @@ export function escapeRoute(
   const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
   // A wounded runner must not lead a melee pursuit through the shelter.
   // Keep room to turn until contact breaks, then ordinary work takes over.
-  const buffer =
-    spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16 ? 16 : 0;
+  // A runner can have ample clearance behind them and still draw a
+  // creeper into a dead end at home. Prefer a wide arc outside the entrance.
+  // Let the runner start a turn with a close enemy on the flank.
+  // Once clear or coming from farther out, leave room for a full turn
+  // and four blocks of pursuit beyond the contact radius.
+  const buffer = blastPursuit
+    ? start >= 9 || distance > 20
+      ? 27
+      : 20
+    : spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16
+      ? 16
+      : 0;
+  let breakaway: PlayerOperation | undefined;
+  let breakawayScore = -Infinity;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
   let flank: PlayerOperation | undefined;
@@ -582,7 +595,7 @@ export function escapeRoute(
           !reversal &&
           // An arc around a pursuer can briefly increase the distance
           // home. A retreat that always widens both gaps cannot turn back.
-          distance > Math.max(6, buffer - 3) &&
+          distance > (blastPursuit ? 6 : Math.max(6, buffer - 3)) &&
           gap >= Math.max(9, start - 1) &&
           closest >= minimumGap &&
           risk <= 0.6
@@ -590,6 +603,19 @@ export function escapeRoute(
           const gain =
             Math.abs(distance - buffer) -
             Math.abs(Math.hypot(home.x - x - 0.5, home.z - z - 0.5) - buffer);
+          // Taking shorter turns to hold the arc can keep renewing a
+          // 15-block pursuit indefinitely. If four blocks of advance still
+          // leave us clear, finish that leg before resuming the trip.
+          if (
+            blastPursuit &&
+            distance <= buffer + 6 &&
+            gap >= 15 + 4 &&
+            Math.hypot(home.x - x - 0.5, home.z - z - 0.5) >= 12 &&
+            score + gain > breakawayScore
+          ) {
+            breakaway = exit(x, y, z);
+            breakawayScore = score + gain;
+          }
           const screened =
             shooters.length > 0 &&
             shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
@@ -597,7 +623,7 @@ export function escapeRoute(
           // Break sideways before spending another full sprint away.
           if (
             (buffer || (allowForAdvance && distance > 13)) &&
-            distance >= buffer + 6 &&
+            (blastPursuit || distance >= buffer + 6) &&
             gain >= -2 &&
             gap >= 10 &&
             Math.hypot(ux, uz) >= 5 &&
@@ -608,6 +634,7 @@ export function escapeRoute(
           }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
           if (
+            (!blastPursuit || distance > buffer || gain >= 0) &&
             (!allowForAdvance || gap >= 13) &&
             (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
             (gain >= 2.5 || gap > start + 0.4) &&
@@ -627,7 +654,7 @@ export function escapeRoute(
     preserveClearance?.(minimumGap);
     return shelter;
   }
-  returnExit ??= flank;
+  returnExit = breakaway ?? returnExit ?? flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
   if (turn) preserveClearance?.(cornerGap);
@@ -918,6 +945,76 @@ const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
 // off hand is available for a later guard, not passive protection now.
 export function exposedToMelee(v: View) {
   return !protectedForContact(v);
+}
+
+// Do not perpetuate an escape solely because other contacts remain in
+// sight. Healthy, equipped walkers still monitor their next route for
+// blast threats. Shooters, unknown threats and close groups keep priority.
+export function clearForTravel(v: View, mobs: readonly Mob[]) {
+  return (
+    (v.self.health ?? 0) >= 16 &&
+    protectedForContact(v) &&
+    !unarmed(v) &&
+    mobs.every((m) =>
+      m.name === "creeper"
+        ? m.distance >= 13
+        : meleeGroup.has(m.name) && m.distance > 7,
+    )
+  );
+}
+
+// A clear next step is not the same as losing a pursuer. Returning at
+// 13 blocks can cross its path again before it drops the chase. Only
+// extend an actual blast retreat, never initiate one for a distant mob.
+export function continuingBlastPursuit(
+  mobs: readonly Mob[],
+  retreatActive: boolean,
+) {
+  return (
+    retreatActive && mobs.some((m) => m.name === "creeper" && m.distance <= 16)
+  );
+}
+
+// Once a blast threat leaves sight, avoid folding straight back across
+// the last escape leg. Steer by our own footprint, not a hidden entity.
+export function finishBlastTurn(
+  v: View,
+  home: { x: number; z: number } | undefined,
+  from: { x: number; y: number; z: number; dimension: string } | undefined,
+) {
+  if (!home || from?.dimension !== v.dimension || (v.self.food ?? 0) <= 6)
+    return;
+  const p = v.self.position;
+  const dx = from.x - p.x,
+    dz = from.z - p.z;
+  const distance = Math.hypot(home.x - p.x, home.z - p.z);
+  if (
+    distance > 8 &&
+    distance <= 38 &&
+    Math.hypot(dx, dz) <= 30 &&
+    Math.hypot(dx, dz) >= 4 &&
+    dx * (home.x - p.x) + dz * (home.z - p.z) > 0
+  )
+    return from;
+}
+
+// Do not drop to walking just as the pursuer falls out of view. Only
+// carry sprint into a short return leg, never a new expedition.
+export function sprintHome(
+  v: View,
+  goal: { x: number; y: number; z: number },
+  home: { x: number; y: number; z: number } | undefined,
+) {
+  const p = v.self.position;
+  return (
+    !!home &&
+    (v.dimension === "overworld" || v.dimension === "minecraft:overworld") &&
+    !v.self.inWater &&
+    !v.self.inLava &&
+    (v.self.food ?? 0) > 6 &&
+    Math.hypot(goal.x - home.x, goal.y - home.y, goal.z - home.z) <= 4 &&
+    Math.hypot(goal.x - p.x, goal.y - p.y, goal.z - p.z) <= 38
+  );
 }
 
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact

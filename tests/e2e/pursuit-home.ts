@@ -29,6 +29,19 @@ export interface PursuitEvidence {
   minHealth: number | null;
 }
 
+export function successfulRetreat(a: {
+  operation: { kind: string };
+  status: string;
+  purpose?: string | null;
+}) {
+  return (
+    a.operation.kind === "move_to" &&
+    a.status === "successful" &&
+    (a.purpose === "包囲・復活地点の危険から離脱" ||
+      a.purpose?.startsWith("クリーパーを視認して退避（視認時 ") === true)
+  );
+}
+
 export function minimumObservedHealth(
   minimum: number | null,
   health: number | null | undefined,
@@ -48,10 +61,10 @@ export async function pursuitHome(
   runtime: CompanionRuntime,
   e: PursuitEvidence,
   record: () => Promise<void>,
-  supply: boolean | "armored" | "wounded" = false,
+  supply: boolean | "armored" | "wounded" | "circuit" = false,
 ) {
   const wounded = supply === "wounded";
-  const armored = supply === "armored" || wounded;
+  const armored = supply === "armored" || supply === "circuit" || wounded;
   const home = { x: -32, y: 70, z: 0 };
   await r.command("forceload add -48 -32 44 32");
   await delay(600);
@@ -79,7 +92,24 @@ export async function pursuitHome(
           goal: "",
           schedule: { when: "now" },
           deadline: null,
-          intent: { kind: "patrol", route: [home, { ...home, x: -35 }] },
+          // In the controlled case, verify work on each side of the
+          // shelter before free roaming can take the bot away again.
+          intent: {
+            kind: "patrol",
+            route: [
+              home,
+              { ...home, x: -35 },
+              ...(supply === "circuit"
+                ? [
+                    { ...home, x: -35, z: -3 },
+                    { ...home, x: -30, z: -3 },
+                    { ...home, x: -30, z: 3 },
+                    { ...home, x: -35, z: 3 },
+                    home,
+                  ]
+                : []),
+            ],
+          },
         },
       },
     },
@@ -163,12 +193,7 @@ export async function pursuitHome(
       to: new Date().toISOString(),
       limit: 150,
     }).records;
-    const escapes = moves.filter(
-      (a) =>
-        a.operation.kind === "move_to" &&
-        a.status === "successful" &&
-        a.purpose?.includes("離脱"),
-    );
+    const escapes = moves.filter(successfulRetreat);
     e.escapeMoves = escapes.length;
     for (const action of escapes) {
       const pos = action.bodyEvidence.after.position;
@@ -243,7 +268,22 @@ export async function pursuitHome(
       const damage = await readScore(r, bot, "wounds");
       if (!interrupted && !escapes.length && p.x < -4) e.passedScreen = true;
       if (interrupted && !damage && gap > 3) e.interruptedBeforeHit = true;
-      if (damage || e.deaths) break;
+      if (damage || e.deaths) {
+        await r.command(
+          "execute store result score #hit fixture run data get entity " +
+            bot +
+            " Health 10",
+        );
+        e.minHealth = minimumObservedHealth(
+          e.minHealth,
+          (await readScore(r, "#hit", "fixture")) / 10,
+        );
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+          process.stdout.write(
+            "ordeal-stage return-damage-" + String(damage) + "\n",
+          );
+        break;
+      }
       e.enemyAdvanced ||= Math.hypot(mob.x + 19.5, mob.z - 0.5) >= 2;
       if (distance <= 1.5 && e.returnedMs === null) {
         e.atHome = true;
