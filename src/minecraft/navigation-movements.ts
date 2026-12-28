@@ -273,7 +273,11 @@ export class NavigationMovements extends Movements {
         (dx &&
           dz &&
           (unsafeSurface(this.getBlock(at, -dx, -1, 0)) ||
-            unsafeSurface(this.getBlock(at, 0, -1, -dz))))
+            unsafeSurface(this.getBlock(at, 0, -1, -dz)) ||
+            // A thorn at foot height catches a diagonal corner even
+            // when the floor and both endpoints are harmless.
+            unsafeSurface(this.getBlock(at, -dx, 0, 0)) ||
+            unsafeSurface(this.getBlock(at, 0, 0, -dz))))
       )
         next.cost += 12;
       // Near the edge of the takeoff block a diagonal jump can catch

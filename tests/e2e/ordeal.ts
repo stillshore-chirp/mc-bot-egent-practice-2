@@ -3289,8 +3289,12 @@ async function mealReturnTrial(
   bot: string,
   owner: string,
   create: Create,
-  wild = false,
+  source: "bread" | "berries" | "reserve" | "choice" | "second" = "bread",
 ) {
+  const wild = source !== "bread",
+    reserve = source === "reserve",
+    second = source === "second",
+    held = reserve || source === "choice" || second;
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: wild ? 10 : 16, y: 208, z: -16 },
     anchor = { x: 18, y: 207, z: -16 };
@@ -3313,9 +3317,15 @@ async function mealReturnTrial(
       "fill -18 207 -20 22 207 -12 cobblestone",
       ...(wild
         ? [
-            "setblock 1 208 -16 crafting_table",
-            "fill 13 207 -18 13 207 -14 grass_block",
-            "fill 13 208 -18 13 208 -14 sweet_berry_bush[age=3]",
+            second
+              ? "setblock 0 208 -16 crafting_table"
+              : "setblock 1 208 -16 crafting_table",
+            ...(reserve
+              ? []
+              : [
+                  "fill 13 207 -18 13 207 -14 grass_block",
+                  "fill 13 208 -18 13 208 -14 sweet_berry_bush[age=3]",
+                ]),
           ]
         : [
             "setblock -12 208 -16 chest",
@@ -3323,6 +3333,7 @@ async function mealReturnTrial(
           ]),
       "tp " + bot + " 10.5 208 -15.5 -90 10",
       "clear " + bot,
+      ...(held ? ["give " + bot + " rotten_flesh 6"] : []),
       ...(wild
         ? [
             "give " + bot + " iron_ingot 3",
@@ -3333,9 +3344,23 @@ async function mealReturnTrial(
     ])
       await r.command(cmd);
     await delay(2500);
-    await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
+    await r.command(
+      "effect give " +
+        bot +
+        (held
+          ? " minecraft:hunger 2 205 true"
+          : " minecraft:hunger 2 180 true"),
+    );
     await delay(2250);
-    await r.command("damage " + bot + " 13 minecraft:generic");
+    await r.command(
+      "damage " +
+        bot +
+        (held ? " 16 minecraft:generic" : " 13 minecraft:generic"),
+    );
+    if (second)
+      await r.command(
+        'summon item 12.5 208 -15.5 {Item:{id:"minecraft:sweet_berries",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      );
     if (!wild)
       await r.command(
         'summon item 16.5 208 -15.5 {Item:{id:"minecraft:bread",count:5},Motion:[0.0d,0.0d,0.0d]}',
@@ -3345,22 +3370,35 @@ async function mealReturnTrial(
     if (
       (start.self.health ?? 20) >= 12 ||
       (start.self.food ?? 20) >= 18 ||
+      (held &&
+        (start.self.food !== 15 ||
+          start.self.health !== 4 ||
+          client.survey.context().stock.rotten_flesh !== 6)) ||
       (wild
-        ? !client.survey.ripeBerries().length
+        ? client.survey.ripeBerries().length > 0 === reserve
         : !start.perception.nearbyDroppedItems?.entities.some(
             (d) => d.droppedItem?.name === "bread",
           ) || !client.survey.baseChests().some((p) => p.x === -12))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const first = room.provision(start, () => false);
-    checkpoint(
-      "recover-first-" +
-        (first && "storage" in first ? "inspect" : (first?.op?.kind ?? "none")),
-    );
-    if (first?.op?.kind !== (wild ? "use" : "collect_item")) return false;
+    if (!reserve) {
+      const first = room.provision(start, () => false);
+      checkpoint(
+        "recover-first-" +
+          (first && "storage" in first
+            ? "inspect"
+            : (first?.op?.kind ?? "none")),
+      );
+      if (first?.op?.kind !== (wild && !second ? "use" : "collect_item"))
+        return false;
+    } else checkpoint("recover-reserve-start");
     const from = new Date().toISOString();
     await runtime.start();
-    let fed = false;
+    let fed = false,
+      craftedAtTable = false,
+      priorHealth = start.self.health ?? 20,
+      injuries = 0;
+    let hurtBeforeReserve = false;
     for (let i = 0; i < 120; i++) {
       await delay(250);
       const c = client.survey.context();
@@ -3369,6 +3407,23 @@ async function mealReturnTrial(
         to: new Date().toISOString(),
         limit: 60,
       }).records;
+      if (held && c.health <= 0) return false;
+      if (held && c.health < priorHealth) {
+        if (++injuries > 1) return false;
+        if (
+          second &&
+          fed &&
+          c.food === 17 &&
+          c.stock.rotten_flesh === 6 &&
+          ops.some(
+            (e) => e.operation.kind === "use" && e.status === "successful",
+          )
+        ) {
+          hurtBeforeReserve = true;
+          checkpoint("recover-hurt-after-fruit");
+        }
+      }
+      priorHealth = c.health;
       if (!fed) {
         if (c.position.x < 9 || c.health <= 0) return false;
         if (
@@ -3378,11 +3433,15 @@ async function mealReturnTrial(
         )
           continue;
         if (
-          !ops.some(
-            (e) =>
-              e.operation.kind === "collect_item" && e.status === "successful",
-          ) ||
+          (!reserve &&
+            !ops.some(
+              (e) =>
+                e.operation.kind === "collect_item" &&
+                e.status === "successful",
+            )) ||
           (wild &&
+            !second &&
+            !reserve &&
             !ops.some(
               (e) => e.operation.kind === "use" && e.status === "successful",
             )) ||
@@ -3396,16 +3455,30 @@ async function mealReturnTrial(
         );
         if ((await readScore(r, "#meal", "fixture")) <= (start.self.food ?? 20))
           return false;
+        if (
+          second &&
+          (Math.floor(c.position.x) <= 10 ||
+            c.food !== 17 ||
+            c.stock.rotten_flesh !== 6 ||
+            ops.some((e) => e.operation.kind === "use"))
+        )
+          return false;
         fed = true;
-        checkpoint("recover-fed");
+        checkpoint(second ? "recover-one-berry-17" : "recover-fed");
       }
+      // Regeneration may cross the starting health after leaving the table.
+      if (
+        wild &&
+        c.position.x < 4 &&
+        ops.some(
+          (e) => e.operation.kind === "craft" && e.status === "successful",
+        )
+      )
+        craftedAtTable = true;
       if (
         c.health > (start.self.health ?? 20) &&
         (wild
-          ? c.position.x < 4 &&
-            ops.some(
-              (e) => e.operation.kind === "craft" && e.status === "successful",
-            )
+          ? craftedAtTable
           : c.position.x < -8 &&
             ops.some(
               (e) =>
@@ -3430,6 +3503,31 @@ async function mealReturnTrial(
               "-" +
               String(hp),
           );
+        }
+        if (held) {
+          await r.command(
+            "execute store result score #remaining fixture run clear " +
+              bot +
+              " rotten_flesh 0",
+          );
+          const left = await readScore(r, "#remaining", "fixture");
+          checkpoint("recover-reserve-left-" + String(left));
+          if (
+            (left !== 6 && !(left === 5 && (reserve || hurtBeforeReserve))) ||
+            (reserve && left !== 5) ||
+            (second &&
+              (!ops.some(
+                (e) => e.operation.kind === "use" && e.status === "successful",
+              ) ||
+                ops.filter(
+                  (e) =>
+                    e.operation.kind === "consume" && e.status === "successful",
+                ).length < 2)) ||
+            (reserve &&
+              (ops.filter((e) => e.operation.kind === "consume").length !== 1 ||
+                ops.some((e) => e.operation.kind === "collect_item")))
+          )
+            return false;
         }
         checkpoint("recover-resumed");
         return true;
@@ -13501,7 +13599,13 @@ export async function verifyOrdeal(
       "reconnect-loss": () =>
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>
-        mealReturnTrial(client, body, r, bot, owner, create, true),
+        mealReturnTrial(client, body, r, bot, owner, create, "berries"),
+      "recover-second": () =>
+        mealReturnTrial(client, body, r, bot, owner, create, "second"),
+      "recover-choice": () =>
+        mealReturnTrial(client, body, r, bot, owner, create, "choice"),
+      "recover-reserve": () =>
+        mealReturnTrial(client, body, r, bot, owner, create, "reserve"),
       recover: () => mealReturnTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),

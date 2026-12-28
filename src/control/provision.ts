@@ -564,6 +564,7 @@ export class Provisioner {
     unsafe: Unsafe,
     stage: "preview" | "selection" = "selection",
     indoors?: (point: Point) => boolean,
+    checkEmergencyMeal = false,
   ): Action | undefined {
     if (!this.due) return;
     delete this.assessment;
@@ -661,6 +662,7 @@ export class Provisioner {
         stage === "selection",
         remainingIron,
         indoors,
+        checkEmergencyMeal,
       );
     // Count checks, not enemies. A different candidate may be rejected
     // after a covered approach was accepted. Match the exact survey point.
@@ -898,6 +900,7 @@ export class Provisioner {
     commit: boolean,
     remainingIron: number,
     indoors?: (point: Point) => boolean,
+    checkEmergencyMeal = false,
   ): Action | undefined {
     const pause = (reason: string, delay = 5000) => {
       const needs: string[] = [];
@@ -1736,6 +1739,25 @@ export class Provisioner {
       // The next observation must reconfirm every intermediate leg.
       const base = recoveryBase;
       if (base && outsideRecovery(c.position) && !s.locks.includes("move_to")) {
+        // A fed player can regenerate during a stationary craft. Do not
+        // turn back at the last step of a short workshop approach.
+        if (
+          !front &&
+          !breakingOff &&
+          !threatened &&
+          !v.self.inWater &&
+          c.food >= 18 &&
+          range(c.position, base) <= 16 &&
+          !s.locks.includes("craft") &&
+          !supportTable({ ...c, stock: free }, w, zones) &&
+          shortages(c, v).some(({ items }) =>
+            items.some((item) => {
+              const recipe = w.recipe(item, free);
+              return recipe?.table && !recipe.missing;
+            }),
+          )
+        )
+          return;
         const reject = (p: Point) => restricted(p);
         const mouth = retrace(
           w,
@@ -1784,6 +1806,11 @@ export class Provisioner {
         (d) =>
           d.droppedItem &&
           items.includes(d.droppedItem.name) &&
+          !(
+            weakened &&
+            food.includes(d.droppedItem.name) &&
+            unsafe(d.position)
+          ) &&
           !this.failures.has(
             JSON.stringify({ kind: "collect_item", entityId: d.id }),
           ) &&
@@ -1908,7 +1935,8 @@ export class Provisioner {
       for (const bush of w.ripeBerries?.() ?? []) {
         if (
           restricted(bush) ||
-          (needMeal && (breakingOff || threatened || risk(bush)))
+          (needMeal && (breakingOff || threatened)) ||
+          (weakened && risk(bush))
         )
           continue;
         const use = {
@@ -2019,6 +2047,12 @@ export class Provisioner {
             return choose(visit, "食料の補充", "畑へ復帰");
         }
       }
+    }
+    // Ordinary food, including the remembered pantry and visible crops,
+    // wins. Let upkeep check the remaining sources before a new work trip.
+    if (checkEmergencyMeal && needMeal && !breakingOff && !threatened) {
+      checks.add("食料", "重傷のため移動前に手持ちの非常食を再評価");
+      return;
     }
     if (!forage || (stranded && !recoveryField) || breakingOff) {
       const back = retreat();
@@ -4563,6 +4597,7 @@ export class Provisioner {
       .filter((z) => z.kind === "source")
       .flatMap((z) => Array.from(box(z)))
       .filter((p) => !restricted(p));
+    let surfaceBenches: Point[] | undefined;
     let outcrop: Point[] | undefined;
     const naturalStone = () =>
       (outcrop ??= w.exposedStone?.() ?? []).find(
@@ -4733,7 +4768,27 @@ export class Provisioner {
         if (missing > 0) return materials(ingredient, missing, branch);
       }
       if (recipe.table) {
-        const table = supportTable({ ...c, stock: free }, w, zones);
+        let table = supportTable({ ...c, stock: free }, w, zones);
+        // A short food pickup can leave a nearby bench just beyond the
+        // local scan. Recheck loaded benches once per decision, before
+        // applying the same recovery and movement rules as a local craft.
+        if (
+          table?.ask &&
+          overworld &&
+          !front &&
+          distantBase &&
+          range(c.position, distantBase) <= 16 &&
+          !s.locks.includes("move_to")
+        ) {
+          const bench = (surfaceBenches ??= w.craftingTables?.() ?? []).find(
+            (p) =>
+              range(p, c.position) <= 16 &&
+              range(p, distantBase) <= 16 &&
+              !restricted(p) &&
+              w.block(p) === "crafting_table",
+          );
+          if (bench) table = move(bench, "観測した作業台へ", 1.5);
+        }
         // A non-food craft outside the recovery area would trigger
         // retreat on the very next decision, before using the table.
         if (

@@ -4433,6 +4433,66 @@ it("forages without a known field before leaving shelter for an iron tool", () =
   expect(next()?.op).toMatchObject(outside);
 });
 
+it("rechecks the existing surface bench after stepping past the local scan to eat", () => {
+  const { store, world, blocks, state, agent } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  const s = state();
+  s.landmarks = { home: origin };
+  let position = { ...origin, x: 2.5, z: 0.5 };
+  const table = { ...origin, x: -9 };
+  blocks.set(key(table), "crafting_table");
+  let food = 17;
+  let benches = [table];
+  const next = () => {
+    store.writeRoom(s);
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position,
+          food,
+          health: 5,
+          stock: { iron_ingot: 3, stick: 2, torch: 16 },
+        }),
+        recipe: survey.recipe.bind(survey),
+        craftingTables: () => benches,
+      },
+      agent,
+    );
+    return room.provision(view, () => false)?.op ?? {};
+  };
+  const go = { kind: "move_to", position: { ...table, x: -8.5, z: 0.5 } };
+  expect(next()).not.toMatchObject(go);
+  food = 20;
+  expect(next()).toMatchObject(go);
+  // Already in reach of the table, just outside the retreat radius.
+  position = { ...origin, x: -8.5, z: 0.5 };
+  expect(next()).toMatchObject({ kind: "craft" });
+  food = 17;
+  expect(next()).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
+  food = 20;
+  position = { ...origin, x: 2.5, z: 0.5 };
+  s.locks = ["move_to"];
+  expect(next()).not.toMatchObject(go);
+  s.locks = [];
+  s.zones = [
+    { kind: "protect", dimension: "overworld", a: table, b: table, id: 1 },
+  ];
+  expect(next()).not.toMatchObject(go);
+  s.zones = [];
+  blocks.delete(key(table));
+  expect(next()).not.toMatchObject(go);
+  const far = { ...origin, x: -58 };
+  blocks.set(key(far), "crafting_table");
+  benches = [far];
+  expect(next()).not.toMatchObject({ kind: "move_to", position: { x: -57.5 } });
+});
+
 it("chooses food and a tended field before a distant blind inspection and resumes checking after recovery", () => {
   const { store, world, agent, blocks, state } = setup();
   const chest = { ...origin, x: -28 };

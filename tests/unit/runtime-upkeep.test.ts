@@ -1097,6 +1097,105 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
+  it("changes source after a pickup injury even when the next fruit has another id", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const first = new FakeBody(store);
+    first.observation = makeObservation({
+      entities: [droppedItemEntity(8, 2)],
+    });
+    first.executeHandler = async (op, _, b) =>
+      b.result(op, "hurt", "interrupted", makeObservation({ health: 3 }));
+    const a = createRuntime(store, first, new FakeAgent([emptyDecision()]));
+    await a.start();
+    await eventuallyWithFakeTimers(() => first.results.length > 0);
+    await a.shutdown();
+
+    const choose = async (food: number, health: number, other = false) => {
+      const body = new FakeBody(store);
+      body.foodNames.add("sweet_berries");
+      body.foodNames.add("rotten_flesh");
+      body.observation = makeObservation({
+        food,
+        health,
+        inventory: [foodItem("rotten_flesh", 9, 6)],
+        nearbyDroppedItems: makeNearbyDroppedItems([
+          droppedItemEntity(91, 2, "sweet_berries"),
+          ...(other ? [droppedItemEntity(92, 8, "sweet_berries")] : []),
+        ]),
+      });
+      const agent = new FakeAgent([emptyDecision()]);
+      const runtime = createRuntime(store, body, agent);
+      await runtime.start();
+      await eventuallyWithFakeTimers(
+        () => body.executed.length > 0 || agent.inputs.length > 0,
+      );
+      await runtime.shutdown();
+      return body.executed[0];
+    };
+    expect(await choose(17, 3, true)).toEqual({
+      kind: "collect_item",
+      entityId: 92,
+    });
+    expect(await choose(17, 3)).toEqual({
+      kind: "consume",
+      item: "rotten_flesh",
+    });
+    expect(await choose(20, 3)).toBeUndefined();
+    expect(await choose(17, 15)).toEqual({
+      kind: "collect_item",
+      entityId: 91,
+    });
+    await vi.advanceTimersByTimeAsync(301000);
+    expect(await choose(17, 3)).toEqual({ kind: "collect_item", entityId: 91 });
+  });
+
+  it("rechecks held emergency food after a major injury with unchanged inventory and hunger", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    body.foodNames.add("rotten_flesh");
+    const hunger = { food: 15, inventory: [foodItem("rotten_flesh", 9, 6)] };
+    body.observation = makeObservation({ ...hunger, health: 15 });
+    body.executeHandler = async (operation, _signal, fake) => {
+      const before = fake.observation;
+      fake.observation = makeObservation({
+        health: 4,
+        food: 19,
+        inventory: [foodItem("rotten_flesh", 9, 5)],
+      });
+      return fake.result(
+        operation,
+        "emergency",
+        "successful",
+        fake.observation,
+        before,
+      );
+    };
+    const agent = new FakeAgent([{ ...emptyDecision(), waitMs: 60000 }]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await eventuallyWithFakeTimers(() => agent.inputs.length === 1);
+    expect(body.executed).toEqual([]);
+    const injured = makeObservation({ ...hunger, health: 4 });
+    body.observation = { ...injured, self: { ...injured.self, inWater: true } };
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toEqual([]);
+    body.observation = makeObservation({
+      ...hunger,
+      health: 4,
+      nearbyHostiles: makeNearbyHostiles([hostileEntity(3, 3)]),
+    });
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toEqual([]);
+    body.observation = injured;
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toEqual([{ kind: "consume", item: "rotten_flesh" }]);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toHaveLength(1);
+    await runtime.shutdown();
+  });
+
   it("searches ordinary food before consuming held rotten flesh", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -1106,6 +1205,7 @@ describe("CompanionRuntime", () => {
     body.foodNames.add("apple");
     body.observation = makeObservation({
       food: 12,
+      health: 4,
       inventory: [rotten],
       entities: [appleDrop],
       nearbyDroppedItems: makeNearbyDroppedItems([appleDrop]),
