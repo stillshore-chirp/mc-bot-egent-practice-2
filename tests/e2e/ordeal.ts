@@ -1640,8 +1640,26 @@ async function highWindowTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("window-blocked");
     for (let i = 0; i < 15; i++) {
-      const step = room.provision(await body.observe(), () => false);
-      checkpoint("window-wood-" + (step?.op?.kind ?? "none"));
+      const observed = await body.observe();
+      const drop = observed.perception.nearbyDroppedItems?.entities.find(
+        (e) => e.droppedItem?.name === "birch_log",
+      );
+      const step = room.provision(observed, () => false);
+      const action = step?.op;
+      const target =
+        action?.kind === "move_to"
+          ? Math.floor(action.position.x)
+          : action?.kind === "dig"
+            ? Math.floor(action.position.y)
+            : 0;
+      const seen = drop
+        ? [Math.floor(drop.position.y), Math.round(10 * drop.distance)].join(
+            "-",
+          )
+        : "none";
+      checkpoint(
+        ["window-wood", action?.kind ?? "none", target, seen].join("-"),
+      );
       if (
         !step?.op ||
         !pending() ||
@@ -1649,15 +1667,31 @@ async function highWindowTrial(
         "repair" in step
       )
         return false;
+      if (
+        drop &&
+        action?.kind === "move_to" &&
+        drop.position.y > 209.5 &&
+        Math.floor(drop.position.x) === 4 &&
+        Math.floor(drop.position.z) === -15
+      )
+        return false;
       await executeRepairStep(room, body, dimension, step, "window");
-      // A newly dropped log has a pickup delay. Allow the ordinary
-      // pickup tick before requesting a new decision from the same room.
-      if (step.op.kind === "dig") await delay(700);
+      // Let the lower logs settle. Request the next decision immediately
+      // on the last cut to catch a drop still falling above the root.
+      if (step.op.kind === "dig" && step.op.position.y < 211) await delay(700);
       const held = await stock("birch_log");
       const at = client.survey.context().position;
       checkpoint(
         "window-after-" + [Math.floor(at.x), Math.floor(at.y), held].join("-"),
       );
+      if (step.op.kind === "dig" && step.op.position.y === 211) {
+        await r.command(
+          'execute store result score #logs fixture if entity @e[type=item,x=0,y=206,z=-20,dx=9,dy=9,dz=10,nbt={Item:{id:"minecraft:birch_log"}}]',
+        );
+        checkpoint(
+          "window-drops-" + String(await readScore(r, "#logs", "fixture")),
+        );
+      }
       if (held === 4) break;
     }
     if (

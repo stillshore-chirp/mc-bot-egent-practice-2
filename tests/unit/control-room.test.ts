@@ -6749,6 +6749,104 @@ it.each(sampleCases)(
   },
 );
 
+it.each([
+  "falling",
+  "lower",
+  "other",
+  "held",
+  "near",
+  "blocked",
+  "far",
+  "lost",
+  "expired",
+] as const)(
+  "handles the last falling log without chasing unrelated drops (%s)",
+  async (variant) => {
+    const { world, store, agent, blocks } = setup();
+    store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));
+    const root = { ...origin, x: 46 },
+      upper = { ...root, y: 73 };
+    blocks.set(key(upper), "birch_log");
+    blocks.set(key({ ...root, y: 69 }), "dirt");
+    const stock = { birch_log: 3, bread: 4, stone_axe: 1 };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          stock: { ...stock },
+          position: { ...origin, x: 45 },
+        }),
+      },
+      agent,
+    );
+    const harvest = {
+      dimension: "overworld",
+      root,
+      log: "birch_log",
+      logs: [upper],
+      stump: false,
+      scaffold: [],
+    };
+    await room.supply(
+      {
+        phase: "伐採",
+        timber: root,
+        harvest,
+        op: { kind: "dig", position: upper },
+        expectedBlock: "birch_log",
+      },
+      async () => {
+        blocks.delete(key(upper));
+        if (variant === "blocked") blocks.set(key({ ...root, y: 71 }), "stone");
+        if (variant === "held") stock.birch_log++;
+        return view;
+      },
+      () => true,
+    );
+    if (variant === "expired") {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3000);
+      onTestFinished(() => {
+        clock.mockRestore();
+      });
+    }
+    const item = {
+      id: 11,
+      distance: 3.4,
+      position: {
+        dimension: "overworld",
+        x: variant === "far" ? 50 : 46.5,
+        y: variant === "lower" ? 67 : variant === "near" ? 70 : 73.1,
+        z: 0.5,
+      },
+      droppedItem: {
+        name: variant === "other" ? "oak_log" : "birch_log",
+        count: 1,
+      },
+    };
+    const observed = {
+      ...view,
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: { entities: variant === "lost" ? [] : [item] },
+      },
+    } as unknown as PlayerBodyObservation;
+    const next = () => room.provision(observed, () => false);
+    const picked = next();
+    if (variant === "falling" || variant === "near") {
+      expect(picked?.op).toEqual({ kind: "collect_item", entityId: 11 });
+      if (!picked) throw Error();
+      await room.supply(
+        picked,
+        async () => null,
+        () => true,
+      );
+      expect(next()?.op?.kind).not.toBe("collect_item");
+    } else expect(picked?.op?.kind).not.toBe("collect_item");
+  },
+);
+
 it("replans a blocked timber return and processes one log after navigation fails", async () => {
   const { world, store, agent, blocks } = setup();
   store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));

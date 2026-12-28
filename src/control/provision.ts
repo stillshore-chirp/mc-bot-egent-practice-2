@@ -451,6 +451,7 @@ export class Provisioner {
       return transfer;
   }
   private trunk: Harvest | undefined;
+  private lastLog: { tree: Harvest; held: number; until: number } | undefined;
   private failedTimber?: { dimension: string; until: number; at: Point };
   private timberTrip:
     | {
@@ -1937,7 +1938,33 @@ export class Provisioner {
             String(t.scaffold.length) +
             " 個",
         );
-        const pickup = !t.scaffold.length ? drop([t.log], true) : undefined;
+        // The last drop can still be above the ordinary pickup band
+        // when the return leg is chosen. Only follow this tree's log
+        // down an open column directly over its freshly cleared stump.
+        const last = this.lastLog;
+        const falling = (p: Point) => {
+          if (
+            last?.tree !== t ||
+            now >= last.until ||
+            (c.stock[t.log] ?? 0) > last.held ||
+            Math.abs(c.position.y - t.root.y) > 0.5 ||
+            p.y <= c.position.y + 1.5 ||
+            range(c.position, p) > 6 ||
+            Math.floor(p.x) !== t.root.x ||
+            Math.floor(p.z) !== t.root.z
+          )
+            return false;
+          for (let y = t.root.y; y <= Math.floor(p.y); y++)
+            if (w.block({ ...t.root, y }) !== "air") return false;
+          return true;
+        };
+        const pickup = !t.scaffold.length
+          ? drop(
+              [t.log],
+              false,
+              (e) => quickPickup(c.position, e.position) || falling(e.position),
+            )
+          : undefined;
         if (eligible(pickup)) return choose(pickup, "原木の回収");
         const next = continueTree(
           w,
@@ -6351,8 +6378,20 @@ export class Provisioner {
       )
         for (const position of stem.logs)
           this.failures.delete(JSON.stringify({ kind: "dig", position }));
-      if (op.kind === "dig" && w.block(op.position) === "air")
+      if (op.kind === "dig" && w.block(op.position) === "air") {
         this.trunk = stem;
+        this.lastLog =
+          !stem.logs.length &&
+          a.expectedBlock === stem.log &&
+          op.position.x === stem.root.x &&
+          op.position.z === stem.root.z
+            ? {
+                tree: stem,
+                held: before.stock[stem.log] ?? 0,
+                until: Date.now() + 2500,
+              }
+            : undefined;
+      }
     }
     if (ok && w.context().dimension === before.dimension) {
       const after = w.context().stock;
