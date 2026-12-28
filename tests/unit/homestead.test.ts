@@ -549,6 +549,78 @@ it("recognises old craters and missing boundary spans without a blast, ignoring 
   expect(canPatch(state, w, c, post)).toBe(false);
 });
 
+it("does not alternate successful walks when two soil banks are hidden on arrival", async () => {
+  vi.useFakeTimers();
+  const { state, put, c, stock, store, w, open } = fixture();
+  delete stock.dirt;
+  const banks = [12, 21].map((x) => offset(origin, x, 0));
+  for (const q of banks) {
+    for (let x = -1; x <= 1; x++)
+      for (let z = -1; z <= 1; z++) put(offset(q, x, -1, z), "grass_block");
+    put(q, "dirt");
+  }
+  state.repairs = [
+    {
+      evidence: "yard",
+      position: floor,
+      dimension: c.dimension,
+      item: "dirt",
+      at: Date.now(),
+    },
+  ];
+  store.writeRoom(state);
+  let seen = false;
+  Object.assign(w, { visibleFloor: () => seen });
+  const room = new ControlRoom(store, w, {
+    consult: vi.fn<CompanionAgent["consult"]>(),
+    status: vi.fn<CompanionAgent["status"]>(),
+  });
+  const next = () => room.provision(view, () => false);
+  const visited = new Set<string>();
+  for (let i = 0; i < 2; i++) {
+    const step = next();
+    if (!step?.bank || step.op?.kind !== "move_to")
+      throw Error("missing bank approach");
+    expect(visited.has(key(step.bank))).toBe(false);
+    visited.add(key(step.bank));
+    const at = step.op.position;
+    await room.supply(
+      step,
+      async () => {
+        c.position = at;
+        return view;
+      },
+      () => true,
+    );
+    vi.advanceTimersByTime(1000);
+  }
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  Object.assign(w, { recipe: survey.recipe.bind(survey) });
+  stock.charcoal = 1;
+  stock.stick = 1;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "torch" });
+  expect(roomSchema.parse(store.readRoom()).repairs).toContainEqual(
+    state.repairs[0],
+  );
+  delete stock.charcoal;
+  delete stock.stick;
+  expect(next()?.bank).toBeUndefined();
+  // Let the ordinary idle recheck run, still inside the approach cooldown.
+  vi.advanceTimersByTime(5100);
+  seen = true;
+  expect(next()?.op).toMatchObject({ kind: "dig", position: banks[1] });
+  seen = false;
+  vi.advanceTimersByTime(91000);
+  expect(next()?.op?.kind).toBe("move_to");
+  seen = true;
+  state.locks = ["dig"];
+  store.writeRoom(state);
+  expect(open().provision(view, () => false)?.op?.kind).not.toBe("dig");
+});
+
 it("collects missing dirt from a lower terrace without digging a flat lawn or protected land", () => {
   const { state, put, c, stock, store, open } = fixture();
   delete stock.dirt;
@@ -568,7 +640,10 @@ it("collects missing dirt from a lower terrace without digging a flat lawn or pr
   ];
   store.writeRoom(state);
   const step = open().provision(view, () => false);
-  expect(step?.op).toMatchObject({ kind: "move_to", position: { x: 12.5 } });
+  expect(step).toMatchObject({
+    bank: { x: 12 },
+    op: { kind: "move_to", position: { x: 11.5 }, range: 0.65 },
+  });
   c.position = offset(origin, 10, -4, 0);
   expect(open().provision(view, () => false)?.op).toMatchObject({
     kind: "dig",

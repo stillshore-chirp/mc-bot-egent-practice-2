@@ -427,6 +427,7 @@ export class Provisioner {
   private shores: { p: Point; dimension: string; until: number }[] = [];
   private nextShore = 0;
   private shoreArrival?: { p: Point; dimension: string; until: number };
+  private soilVisits: { p: Point; dimension: string; until: number }[] = [];
   private blockedBanks: { p: Point; dimension: string; until: number }[] = [];
   assessment?: {
     at: number;
@@ -1247,6 +1248,7 @@ export class Provisioner {
     }
     // Rotate work priorities without suspending every other job at the boundary.
     if (this.steps >= 40) this.steps = 0;
+    this.soilVisits = this.soilVisits.filter((b) => b.until > now);
     this.blockedBanks = this.blockedBanks.filter((b) => b.until > now);
 
     const { overworld, eligible: feasible } = candidatePolicy<Action>(
@@ -3405,20 +3407,43 @@ export class Provisioner {
           const phase = "段丘の縁で補修用の土を採取";
           const eye = offset(c.position, 0, v.self.eyeHeight, 0);
           const inReach = range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5;
-          const nearby = range(c.position, p) <= 4;
-          const sight =
-            !nearby || (inReach && w.visibleFloor?.(offset(p)) !== false);
-          if (!sight) continue;
-          const step = {
-            ...approach(c, p, op, phase),
-            expectedBlock: w.block(p) ?? "",
-          };
+          if (!eligible({ op, phase })) continue;
+          const expectedBlock = w.block(p) ?? "";
           if (
-            eligible({ op, phase }) &&
-            eligible(step) &&
+            inReach &&
+            w.visibleFloor?.(offset(p)) !== false &&
             ((!outer && !connected) || reachable(offset(p)))
           )
-            return { ...step, bank: p };
+            return { phase, op, expectedBlock, bank: p };
+          // An arrived walk is not a harvest. Prefer a fresh dig even
+          // on a visited bank, but do not shuttle back for another walk.
+          if (
+            this.soilVisits.some(
+              (b) => b.dimension === c.dimension && range(b.p, p) < 3,
+            )
+          )
+            continue;
+          // soilBanks verifies the dirt foundation under this open side.
+          // Stand beside the face, not on top of the block to be mined.
+          const sides = [
+            offset(p, 1, 0),
+            offset(p, -1, 0),
+            offset(p, 0, 0, 1),
+            offset(p, 0, 0, -1),
+          ]
+            .filter(
+              (q) =>
+                w.block(q) === "air" &&
+                w.block(offset(q)) === "air" &&
+                !restricted(q),
+            )
+            .sort((a, b) => range(c.position, a) - range(c.position, b));
+          for (const q of sides) {
+            if (key(cell(c.position)) === key(q)) continue;
+            const step = move(q, "移動・" + phase, 0.65);
+            if (eligible(step) && ((!outer && !connected) || reachable(q)))
+              return { ...step, bank: p, expectedBlock };
+          }
         }
       }
       if (distance > 26) unavailable.push("補修用の土の採取先なし");
@@ -6759,6 +6784,19 @@ export class Provisioner {
       if (!ok && Date.now() < this.bedCraftRetry)
         this.bedCraftPause = Date.now() + failureRetryMs;
       this.bedCraftRetry = ok ? 0 : Date.now() + failureRetryMs;
+    }
+    if (ok && a.bank && a.expectedBlock !== "sand") {
+      const p = a.bank;
+      if (op.kind === "move_to")
+        this.soilVisits.push({
+          p,
+          dimension: before.dimension,
+          until: Date.now() + 60000,
+        });
+      if (op.kind === "dig" && w.block(p) !== a.expectedBlock)
+        this.soilVisits = this.soilVisits.filter(
+          (b) => b.dimension !== before.dimension || range(b.p, p) >= 3,
+        );
     }
     if (ok && a.shear) this.after = Date.now() + 450;
     if (ok && a.bedHead && op.kind === "place") {

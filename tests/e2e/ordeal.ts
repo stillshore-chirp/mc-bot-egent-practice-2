@@ -1486,6 +1486,107 @@ async function executeRepairStep(
   );
 }
 
+// Two isolated raised edges and an empty patch. The first edge becomes
+// obstructed on approach. Follow the real second trip through construction.
+async function soilTripTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const home = { x: 12, y: 208, z: -15 };
+  const patch = { ...home, x: 14, y: 207 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      repairs: [
+        {
+          position: patch,
+          item: "dirt",
+          dimension,
+          at: Date.now(),
+          evidence: "yard",
+        },
+      ],
+    }),
+  );
+  try {
+    for (const cmd of [
+      "fill 8 206 -24 36 207 -6 dirt",
+      "setblock 14 207 -15 air",
+      "setblock 24 208 -15 dirt",
+      "setblock 32 208 -15 dirt",
+      "clear " + bot,
+      "tp " + bot + " 12.5 208 -14.5 -90 10",
+    ])
+      await r.command(cmd);
+    await delay(1300);
+    const room = makeRoom(client, store);
+    if (
+      client.survey.context().stock.dirt ||
+      client.survey.block(patch) !== "air"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let trips = 0,
+      dug = false,
+      held = false;
+    for (let i = 0; i < 12; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint(
+        "soil-" + (op?.kind ?? "none") + "-" + String(step?.bank?.x ?? 0),
+      );
+      if (!step || !op) return false;
+      if (step.bank && op.kind === "move_to") {
+        if (
+          step.bank.x !== [24, 32][trips++] ||
+          (op.position.x === step.bank.x + 0.5 &&
+            op.position.z === step.bank.z + 0.5)
+        )
+          return false;
+      }
+      if (op.kind === "dig" && (op.position.x !== 32 || trips !== 2 || dug))
+        return false;
+      if (
+        op.kind === "place" &&
+        (!held || op.item !== "dirt" || key(op.position) !== key(patch))
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "soil");
+      if (op.kind === "move_to" && step.bank?.x === 24)
+        await r.command("setblock 24 209 -15 stone");
+      await delay(450);
+      if (op.kind === "dig") dug = client.survey.block(op.position) === "air";
+      if (dug && !held && (client.survey.context().stock.dirt ?? 0) > 0) {
+        if (
+          (await readInventoryCount(r, bot, "dirt", "#held", "fixture")) !== 1
+        )
+          return false;
+        held = true;
+        checkpoint("soil-held");
+      }
+      if (op.kind === "place") {
+        await r.command(
+          "execute store success score #soil fixture run execute if block 14 207 -15 dirt if block 24 208 -15 dirt if block 32 208 -15 air if block 32 207 -15 dirt",
+        );
+        return (
+          (await readScore(r, "#soil", "fixture")) === 1 &&
+          (await readInventoryCount(r, bot, "dirt", "#left", "fixture")) ===
+            0 &&
+          !roomSchema
+            .parse(store.readRoom())
+            .repairs.some((a) => key(a.position) === key(patch))
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 async function yardTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -13557,6 +13658,7 @@ export async function verifyOrdeal(
       "last-slot": () => diamondSupplyTrial(client, body, r, bot, "last-slot"),
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
+      "soil-trip": () => soilTripTrial(client, body, r, bot),
       yard: () => yardTrial(client, body, r, bot),
       raised: () => raisedTrial(client, body, r, bot),
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),

@@ -63,6 +63,7 @@ export const cases = [
   "repair-air",
   "repair-resume",
   "repair-retry",
+  "soil-trip",
   "yard",
   "workshop",
   "climb",
