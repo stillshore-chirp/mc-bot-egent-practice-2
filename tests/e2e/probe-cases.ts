@@ -129,6 +129,21 @@ const diamondChecks = [
   "answers",
   "server",
 ] as const;
+// Preserve every independent verdict, including those after the first
+// mismatch. Only emit fixed labels, never the operation or server text.
+export function diamondStages(
+  junction: boolean,
+  checks: Record<(typeof diamondChecks)[number], boolean>,
+) {
+  return diamondChecks
+    .filter((k) => junction || k !== "route")
+    .map(
+      (k) =>
+        (junction ? "junction-" : "diamond-") +
+        k +
+        (checks[k] ? "-ok" : "-miss"),
+    );
+}
 export function diamondMismatch(
   junction: boolean,
   checks: Record<(typeof diamondChecks)[number], boolean>,
