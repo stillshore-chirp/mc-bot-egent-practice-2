@@ -103,6 +103,7 @@ import {
   type Walk,
 } from "./prospect.js";
 import {
+  canApproachRepair,
   canPatch,
   keepsExit,
   repairExit,
@@ -3408,8 +3409,8 @@ export class Provisioner {
             range(c.position, r.position) >= 18 &&
             range(c.position, r.position) <= 48 &&
             !restricted(r.position) &&
-            canPatch(s, w, c, r) &&
-            w.safeApproach?.(r.position, "supply") === false,
+            w.safeApproach?.(r.position, "supply") === false &&
+            canApproachRepair(s, w, c, r),
         );
         if (target) {
           const via = shelterLeg(

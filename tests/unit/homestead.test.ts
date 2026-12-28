@@ -833,6 +833,11 @@ it("can regain higher ground without walking straight to a rejected repair site"
     Object.assign(w, { safeApproach: route });
     return open().provision(view, () => false);
   };
+  // The path currently ends four blocks short of a floating target.
+  // Keep the repair pending until there is a lip to work from.
+  expect(observe()?.phase).not.toBe("修繕箇所の手前まで移動");
+  expect(roomSchema.parse(store.readRoom()).repairs).toEqual(state.repairs);
+  for (let z = 1; z < 4; z++) put({ x: 2, y: 63, z }, "grass_block");
   const choice = observe();
   expect(choice?.op).toMatchObject({
     kind: "move_to",

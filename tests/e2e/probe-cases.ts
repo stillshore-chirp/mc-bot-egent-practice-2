@@ -39,6 +39,7 @@ export const cases = [
   "stow",
   "stacks",
   "detour",
+  "high-window",
   "upslope",
   "yard",
   "workshop",

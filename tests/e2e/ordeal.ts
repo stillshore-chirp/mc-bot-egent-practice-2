@@ -1578,6 +1578,112 @@ async function yardTrial(
   }
 }
 
+// At the same height, a pillar top is hidden but a side face can
+// support the window. Keep the repair queued throughout the timber job.
+async function highWindowTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const position = { x: 37, y: 211, z: -15 };
+  const dimension = client.survey.context().dimension;
+  const stock = (name: string) =>
+    readInventoryCount(r, bot, name, "#window", "fixture");
+  const pending = () =>
+    roomSchema
+      .parse(store.readRoom())
+      .repairs.some((q) => key(q.position) === key(position));
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 32, y: 208, z: -15 } },
+        repairs: [
+          {
+            dimension,
+            position,
+            item: "glass",
+            at: Date.now() - 40000,
+            evidence: "blast",
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "fill -2 207 -20 46 207 -10 stone",
+      "fill 37 208 -15 37 210 -15 stone",
+      "setblock 4 207 -15 dirt",
+      "fill 4 208 -15 4 211 -15 birch_log",
+      "fill 3 212 -16 5 213 -14 birch_leaves[persistent=true]",
+      'summon husk 43.5 208 -14.5 {NoAI:1b,PersistenceRequired:1b,Tags:["window_guard"]}',
+      "tp " + bot + " 10.5 208 -14.5 90 0",
+      "clear " + bot,
+      ...[
+        "glass",
+        "iron_sword",
+        "iron_pickaxe",
+        "iron_axe",
+        "bread 4",
+        "torch 8",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(1500);
+    const room = makeRoom(client, store);
+    if (
+      client.survey.safeApproach(position, "supply") ||
+      !pending() ||
+      (await stock("glass")) !== 1 ||
+      (await stock("birch_log")) !== 0
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("window-blocked");
+    for (let i = 0; i < 15; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      checkpoint("window-wood-" + (step?.op?.kind ?? "none"));
+      if (
+        !step?.op ||
+        !pending() ||
+        step.phase === "修繕箇所の手前まで移動" ||
+        "repair" in step
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "window");
+      if ((await stock("birch_log")) === 4) break;
+    }
+    if (
+      !pending() ||
+      (await stock("birch_log")) !== 4 ||
+      (await stock("glass")) !== 1 ||
+      client.survey.block(position) !== "air"
+    )
+      return false;
+    checkpoint("window-wood-complete");
+    await r.command("setblock 38 211 -15 stone");
+    await r.command("kill @e[tag=window_guard]");
+    await delay(600);
+    for (let i = 0; i < 8; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      checkpoint("window-repair-" + (step?.op?.kind ?? "none"));
+      if (!step?.op || !pending()) return false;
+      await executeRepairStep(room, body, dimension, step, "window");
+      if (!pending()) break;
+    }
+    await r.command(
+      "execute store success score #placed fixture run execute if block 37 211 -15 glass",
+    );
+    return (
+      !pending() &&
+      (await readScore(r, "#placed", "fixture")) === 1 &&
+      (await stock("glass")) === 0 &&
+      (await stock("birch_log")) === 4
+    );
+  } finally {
+    store.close();
+  }
+}
+
 // A solid obsidian band can be walked on by the player, but the surface
 // survey cannot certify a continuous repair stance across it. Only one
 // repair is pending, so a successful walk cannot stand in for construction.
@@ -11663,6 +11769,7 @@ export async function verifyOrdeal(
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
+      "high-window": () => highWindowTrial(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       climb: () => oreClimbTrial(client, body, r, bot),
