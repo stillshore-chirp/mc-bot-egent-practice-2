@@ -5998,6 +5998,52 @@ export class Provisioner {
       const home = returnForWorkshop();
       if (home) return choose(home, "照明を補充", "木炭の準備");
     }
+    // A failed return does not start the ordinary exploration cooldown.
+    // Try an accessible entrance or local materials before another leg
+    // towards a position under the workshop. Preserve pending repairs.
+    if (
+      overworld &&
+      !front &&
+      !indoors &&
+      !threatened &&
+      fedForWork &&
+      !v.self.inWater &&
+      !s.smelting &&
+      !s.replant &&
+      distantBase &&
+      range(c.position, distantBase) <= workshopRecheckRadius &&
+      c.position.y >= distantBase.y - 7 &&
+      exp?.alarm
+    ) {
+      const direct = move(distantBase, "拠点への帰路").op;
+      if (
+        direct &&
+        (this.prospect.returningToBase || workRetry(s, w, c, direct, now))
+      ) {
+        const entry = workshopAccess(s, w, c, direct);
+        if (eligible(entry)) return choose(entry, "帰路の再選択");
+        if (supplyTurn || atOre) {
+          const ready = patch() ?? prepareRepair();
+          if (ready) return ready;
+        }
+        if (
+          !s.locks.includes("dig") &&
+          !Object.keys(free).some((k) => free[k] && /_(log|planks)$/u.test(k))
+        ) {
+          const log = drop(fallenLogs, true) ?? tree(true);
+          if (
+            eligible(log) &&
+            !log.timberWater?.length &&
+            (!log.timber || !reservedSite(s, c.dimension, log.timber))
+          )
+            return choose(
+              log,
+              "生活作業を再計画",
+              "帰路の停滞中に現地の原木を確保",
+            );
+        }
+      }
+    }
     if (
       !s.smelting &&
       !s.locks.includes("move_to") &&

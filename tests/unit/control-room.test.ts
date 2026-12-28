@@ -12124,3 +12124,88 @@ it("prepares one sleeping place without an order and leaves missing materials to
   stock.white_wool = 3;
   expect(next()?.bedding).not.toBe(true);
 });
+
+it("uses a nearby trunk during a stalled return without dropping the repair or ignoring a lock", () => {
+  const { world, blocks, agent, store, state } = setup();
+  const home = { x: 0, y: 76, z: 0 },
+    p = { x: 3, y: 70, z: 0 },
+    hole = { x: 6, y: 74, z: 1 };
+  const s = state(),
+    now = Date.now();
+  s.landmarks = { home };
+  s.repairs = [
+    {
+      item: "dirt",
+      at: now,
+      dimension: "overworld",
+      position: hole,
+      evidence: "blast",
+    },
+  ];
+  s.experience = {
+    ...initialExperience("overworld", now),
+    alarm: "日中の待機超過",
+    repeats: 12,
+    idle: now - 80000,
+  };
+  s.storageMemory = [
+    { position: home, dimension: "overworld", at: now, stock: {}, space: {} },
+  ];
+  blocks.set(key(home), "chest");
+  for (let x = 5; x <= 7; x++)
+    for (let y = 73; y <= 75; y++)
+      for (let z = 0; z <= 2; z++)
+        if (key({ x, y, z }) !== key(hole))
+          blocks.set(key({ x, y, z }), "dirt");
+  blocks.set(key({ ...p, y: 69 }), "grass_block");
+  blocks.set(key(p), "oak_log");
+  blocks.set(key({ ...p, y: 71 }), "oak_leaves");
+  const w = {
+    ...world,
+    baseChests: () => [home],
+    trees: () => [p],
+    context: () => ({
+      ...world.context(),
+      position: { x: 0.5, y: 70, z: 0.5 },
+      stock: {
+        dirt: 1,
+        cooked_beef: 2,
+        torch: 118,
+        netherite_pickaxe: 1,
+        netherite_sword: 1,
+        netherite_axe: 1,
+      },
+    }),
+  };
+  for (let i = 0; i < 2; i++)
+    recordWork(
+      s,
+      w,
+      w.context(),
+      { kind: "move_to", position: { x: 0.5, y: 76, z: 0.5 }, range: 2.8 },
+      false,
+      now,
+    );
+  const plan = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => false);
+  };
+  expect(plan()?.op).toEqual({ kind: "dig", position: p });
+  expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
+  s.locks = ["dig"];
+  expect(plan()?.timber).toBeUndefined();
+  s.locks = [];
+  s.repairs = [];
+  expect(plan()?.op).toEqual({ kind: "dig", position: p });
+  s.repairs = [
+    {
+      item: "dirt",
+      at: now,
+      dimension: "overworld",
+      position: { x: 1, y: 70, z: 1 },
+      evidence: "blast",
+    },
+  ];
+  blocks.set(key({ x: 1, y: 69, z: 1 }), "dirt");
+  expect(plan()?.op?.kind).toBe("place");
+});
