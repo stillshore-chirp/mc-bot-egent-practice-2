@@ -13411,6 +13411,7 @@ export async function verifyOrdeal(
       "packed-mine": () =>
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
+      "first-workshop": () => firstWorkshopTrial(client, body, r, bot),
       "high-window": () => highWindowTrial(client, body, r, bot),
       "repair-ceiling": () =>
         ceilingRepair(client, body, r, bot, owner, create),
@@ -13919,6 +13920,108 @@ export async function verifyOrdeal(
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     await runtime.shutdown();
+    store.close();
+  }
+}
+
+async function firstWorkshopTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    for (const cmd of [
+      "fill -26 207 -26 26 207 26 grass_block",
+      "setblock 2 208 0 crafting_table",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      "clear " + bot,
+      ...[
+        "wooden_sword",
+        "wooden_pickaxe",
+        "wooden_axe",
+        "wooden_shovel",
+        "wooden_hoe",
+        "stick 3",
+        "oak_log 2",
+        "oak_planks 3",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(1500);
+    const room = makeRoom(client, store);
+    const w = client.survey;
+    const c = w.context();
+    if (
+      w.baseChests().length ||
+      c.stock.oak_log !== 2 ||
+      c.stock.oak_planks !== 3 ||
+      room.landmarks?.home ||
+      w.block({ x: 2, y: 208, z: 0 }) !== "crafting_table"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let chest: Point | undefined;
+    for (let i = 0; i < 10; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("initial-" + (op?.kind ?? "none"));
+      const held = w.context().stock;
+      checkpoint(
+        `kit-${held.oak_log ?? 0}-${held.oak_planks ?? 0}-${held.chest ?? 0}-${w.recipe("chest", held)?.missing ?? 99}`,
+      );
+      if (!step || !op || (op.kind === "move_to" && !chest)) return false;
+      if (op.kind === "craft" && ["chest", "oak_planks"].includes(op.item))
+        checkpoint("make-" + op.item);
+      await executeRepairStep(room, body, c.dimension, step, "initial");
+      // Sample after the server has sent its inventory and block updates.
+      await delay(500);
+      if (op.kind === "place" && op.item === "chest") {
+        chest = op.position;
+        const { x, y, z } = chest;
+        await r.command(
+          `execute store success score #initial fixture run execute if block ${x} ${y} ${z} chest`,
+        );
+        const placed = await readScore(r, "#initial", "fixture");
+        const seen = w.baseChests().some((p) => key(p) === key(op.position));
+        const remaining = await readInventoryCount(
+          r,
+          bot,
+          "chest",
+          "#remaining",
+          "fixture",
+        );
+        const planks = await readInventoryCount(
+          r,
+          bot,
+          "oak_planks",
+          "#boards",
+          "fixture",
+        );
+        checkpoint(`placed-${placed}-${Number(seen)}-${remaining}-${planks}`);
+        if (
+          placed !== 1 ||
+          !seen ||
+          remaining !== 0 ||
+          planks !== 3 ||
+          w.context().stock.oak_log
+        )
+          return false;
+        checkpoint("initial-chest-confirmed");
+      }
+      if (chest && op.kind === "move_to") {
+        const q = w.context().position;
+        if (
+          Math.hypot(q.x - c.position.x, q.z - c.position.z) > 8 &&
+          w.block(chest) === "chest"
+        ) {
+          checkpoint("initial-departed");
+          return true;
+        }
+      }
+    }
+    return false;
+  } finally {
     store.close();
   }
 }

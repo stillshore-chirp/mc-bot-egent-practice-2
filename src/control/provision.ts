@@ -82,6 +82,7 @@ import { drySandEdge, sandEdges, soilBanks, supportedLip } from "./yard.js";
 import {
   expansionRadius,
   canStore,
+  firstChestSite,
   storageFront,
   storageSite,
 } from "./storehouse.js";
@@ -213,6 +214,7 @@ type Action = (
   trace?: SupplyTrace;
   maintenance?: RoadTrip;
   extension?: Point;
+  firstTable?: Point;
   visitField?: boolean;
   timber?: Point;
   harvest?: Harvest;
@@ -5630,11 +5632,36 @@ export class Provisioner {
     }
     // Once the essential kit is present, start looking for armour
     // materials before embarking on a separate trip for a spare tool.
+    // A freshly placed bench is a fixed departure point even before the
+    // first chest inspection. Never let the player's moving position be home.
+    const initial =
+      overworld &&
+      !front &&
+      !distantBase &&
+      !s.relay &&
+      !s.smelting &&
+      !stores.base() &&
+      (!!free.wooden_pickaxe || hasPick);
+    const table = initial
+      ? w
+          .craftingTables?.()
+          .find(
+            (p) =>
+              range(c.position, p) <= 10 &&
+              !closed(p) &&
+              w.block(p) === "crafting_table",
+          )
+      : undefined;
+    const firstStore = table
+      ? w.baseChests?.().find((p) => !closed(p))
+      : undefined;
     const prospect = (): Walk | undefined => {
       const leg = this.prospect.plan(
         w,
         c,
-        front ? distantBase : (stores.base() ?? distantBase),
+        front
+          ? distantBase
+          : (stores.base() ?? distantBase ?? firstStore ?? table),
         (p) => restricted(p),
         s.prospect,
         checks,
@@ -5691,6 +5718,52 @@ export class Provisioner {
       if (packed && this.prospect.localWork(now, c.dimension)) {
         const retry = replan(true);
         if (retry) return retry;
+      }
+    }
+    if (
+      table &&
+      !firstStore &&
+      !s.chests.length &&
+      !s.locks.includes("place") &&
+      !s.locks.includes("open_window")
+    ) {
+      const place = (position: Point): Step => ({
+        phase: "作業台の隣に最初のチェストを設置",
+        op: { kind: "place", item: "chest", position, face: "up" },
+        expectedBlock: "air",
+      });
+      const site = firstChestSite(
+        s,
+        w,
+        c,
+        table,
+        (p) => !keepsExit(w, c.position, p) || !eligible(place(p)),
+      );
+      if (site) {
+        if (free.chest)
+          return choose(
+            { ...place(site), firstTable: table },
+            "最初の拠点を整備",
+          );
+        // Only spend materials already in hand. A missing ingredient
+        // must not send us away from the bench to start another wood trip.
+        if (
+          !s.locks.includes("craft") &&
+          (w.recipe("chest", free)?.missing === 0 ||
+            wood.some(
+              (log) =>
+                4 * (free[log] ?? 0) +
+                  (free[log.replace(/_log$/u, "_planks")] ?? 0) >=
+                8,
+            ))
+        ) {
+          const ready = materials("chest", 1);
+          if (
+            eligible(ready) &&
+            (ready.op?.kind === "craft" || ready.op?.kind === "move_to")
+          )
+            return choose(ready, "最初の拠点を整備");
+        }
       }
     }
     let missingFurnace = false;
@@ -5983,6 +6056,22 @@ export class Provisioner {
         !storageFront(s, w, before, op.position, a.workshop) ||
         !keepsExit(w, before.position, op.position) ||
         range(before.position, offset(op.position, 0.5, 0, 0.5)) < 0.81)
+    )
+      return;
+    if (
+      a.firstTable &&
+      op.kind === "place" &&
+      (!availableStock(s, before, w).chest ||
+        surfaceBase(s) ||
+        w.baseChests?.().length ||
+        !keepsExit(w, before.position, op.position) ||
+        !firstChestSite(
+          s,
+          w,
+          before,
+          a.firstTable,
+          (p) => key(p) !== key(op.position),
+        ))
     )
       return;
     if (a.extension && op.kind === "place") {
