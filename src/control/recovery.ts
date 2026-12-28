@@ -95,7 +95,7 @@ export function observeLossThreat(s: RoomState, v: View) {
 // the pickup radius while the route to it still crosses the same cave.
 export function leavingContestedLoss(s: RoomState, v: View, c: Context) {
   const now = Date.now();
-  return s.losses.some(
+  return s.losses.find(
     (loss) =>
       loss.dimension === v.dimension &&
       now - loss.at < 300000 &&
@@ -113,6 +113,32 @@ export function leavingContestedLoss(s: RoomState, v: View, c: Context) {
       ((pursuit.get(loss) ?? 0) > now ||
         (distance(c.position, loss.site) <= 16 && threatened(v, loss.site))),
   );
+}
+
+// The approach can take longer than the short pursuit timer. Remember
+// only the place we actually chose to leave, not a hidden enemy's location.
+// Like pursuit, this belongs to the specific loss, not the entire base.
+const departures = new WeakMap<Loss, { from: Point; until: number }>();
+export function deferContestedWork(loss: Loss, from: Point, now: number) {
+  departures.set(loss, {
+    from: { ...from },
+    until: Math.min(loss.at + 300000, now + 30000),
+  });
+}
+
+export function recentlyContestedWork(
+  s: RoomState,
+  dimension: string,
+  p: Point,
+  now: number,
+) {
+  return s.losses.some((loss) => {
+    if (loss.dimension !== dimension) return false;
+    const departure = departures.get(loss);
+    return (
+      departure && now < departure.until && distance(p, departure.from) <= 6
+    );
+  });
 }
 
 export function contestedLoss(

@@ -9421,6 +9421,92 @@ it("does not turn back for another visible item after losing a pursuer", () => {
   });
 });
 
+it("remembers a contested repair approach after retreat and resumes it when clear", () => {
+  const { store, world, agent, blocks, state } = setup();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  const site = { ...origin, x: 13 };
+  const s = state();
+  s.landmarks = { home: origin };
+  s.losses = [
+    {
+      dimension: "overworld",
+      site,
+      at: Date.now() - 30000,
+      failed: false,
+      carried: ["iron_sword"],
+    },
+  ];
+  for (let x = -23; x <= 20; x++)
+    for (let z = -5; z <= 5; z++)
+      blocks.set(key({ x, y: 69, z }), "grass_block");
+  for (const x of [14, -18]) {
+    const position = { ...origin, x, y: 69 };
+    blocks.set(key(position), "air");
+    blocks.set(key({ ...position, y: 68 }), "dirt");
+    s.repairs.push({
+      dimension: "overworld",
+      position,
+      item: "dirt",
+      evidence: "yard",
+      at: Date.now(),
+    });
+  }
+  store.writeRoom(s);
+  let position = site;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position,
+        health: 13,
+        food: 15,
+        stock: { iron_sword: 1, dirt: 21 },
+      }),
+      safeApproach: () => true,
+    },
+    agent,
+  );
+  const plan = (danger: boolean, preview = false) =>
+    room.provision(
+      {
+        ...view,
+        self: { ...view.self, position, health: 13 },
+        perception: {
+          ...view.perception,
+          nearbyHostiles: {
+            entities: danger
+              ? [
+                  {
+                    health: 20,
+                    distance: 4,
+                    position: { ...site, x: 17, dimension: "overworld" },
+                  },
+                ]
+              : [],
+          },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+      preview ? "preview" : "selection",
+    );
+  expect(plan(true, true)?.retreat).toBe(true);
+  position = origin;
+  expect(plan(false)).toMatchObject({ repair: { position: { x: 14 } } });
+  position = site;
+  expect(plan(true)?.retreat).toBe(true);
+  position = origin;
+  clock.mockReturnValue(Date.now() + 9000);
+  expect(plan(false)).toMatchObject({ repair: { position: { x: -18 } } });
+  expect(state().repairs).toHaveLength(2);
+  clock.mockReturnValue(Date.now() + 30000);
+  expect(plan(false)).toMatchObject({ repair: { position: { x: 14 } } });
+});
+
 it("breaks off contested recovery across sword, supplies and blind iron search", () => {
   const { world, agent, store } = setup();
   const state = roomSchema.parse(store.readRoom());

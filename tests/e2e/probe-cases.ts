@@ -91,6 +91,7 @@ export const cases = [
   "armored-fixed",
   "armored-return",
   "repair-order",
+  "repair-retreat",
   "timber-break",
   "lit-approach",
   "stock-floor",

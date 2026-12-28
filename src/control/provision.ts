@@ -129,6 +129,8 @@ import {
 } from "./smelting.js";
 import {
   leavingContestedLoss,
+  deferContestedWork,
+  recentlyContestedWork,
   nearLoss,
   recovery,
   recoveryView,
@@ -1728,7 +1730,7 @@ export class Provisioner {
     // survey. A remembered base is a direction, not proof of a safe bed.
     const strandedAt = (p: Point) =>
       overworld &&
-      distantBase &&
+      !!distantBase &&
       c.health < 14 &&
       c.food < 18 &&
       range(p, distantBase) > 56;
@@ -1740,7 +1742,11 @@ export class Provisioner {
     // Use the same boundary as retreat, including while a meal is still
     // regenerating health. Apply only to work, not food or escape routes.
     const reversesWork = (p: Point) =>
-      overworld && outsideRecovery(p) && (weakened || strandedAt(p));
+      overworld &&
+      outsideRecovery(p) &&
+      (weakened ||
+        strandedAt(p) ||
+        recentlyContestedWork(s, c.dimension, p, now));
     const workEligible = (a: Action | undefined): a is Action =>
       eligible(a) &&
       (a.op?.kind !== "move_to" ||
@@ -1809,6 +1815,13 @@ export class Provisioner {
           if (eligible(step)) return choose(step, "安全な場所で回復");
         }
       }
+    };
+    const chooseRetreat = (): Action | undefined => {
+      const back = retreat();
+      if (!back) return;
+      if (commit && breakingOff)
+        deferContestedWork(breakingOff, c.position, now);
+      return { ...back, retreat: true };
     };
     // Reaching an intermediate retreat waypoint does not satisfy hunger.
     // Keep food ahead of the material order on both sides of the retreat
@@ -2089,8 +2102,8 @@ export class Provisioner {
       return;
     }
     if (!forage || (stranded && !recoveryField) || breakingOff) {
-      const back = retreat();
-      if (back) return { ...back, retreat: true };
+      const back = chooseRetreat();
+      if (back) return back;
     }
     const fallenLogs =
       v.perception.nearbyDroppedItems?.entities.flatMap((e) =>
@@ -5219,8 +5232,8 @@ export class Provisioner {
       }
     }
     if (forage) {
-      const back = retreat();
-      if (back) return { ...back, retreat: true };
+      const back = chooseRetreat();
+      if (back) return back;
     }
     if (afterMealSearch && workEligible(afterMealSearch))
       return choose(afterMealSearch, "不足品の在庫確認");
