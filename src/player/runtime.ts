@@ -356,6 +356,7 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   #respawnAt = 0;
   #escapeUntil = 0;
+  #blastExitUntil = 0;
   #recentMelee: (() => boolean) | undefined;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #pursuit:
@@ -2486,6 +2487,7 @@ export class CompanionRuntime {
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
+          if (creeper) this.#blastExitUntil = this.#escapeUntil;
           // A witnessed pursuit can outlast line of sight at a closed door.
           // Keep no target coordinates and never renew it from a hidden mob.
           if (nearby) {
@@ -2876,7 +2878,7 @@ export class CompanionRuntime {
                       : {}),
                     ...(!job?.urgent && this.#body.worksite
                       ? {
-                          ...(Date.now() < this.#escapeUntil &&
+                          ...(Date.now() < this.#blastExitUntil &&
                           sprintHome(latest, op.position, room.landmarks?.home)
                             ? { escapeSprint: true }
                             : {}),
@@ -5886,6 +5888,7 @@ export class CompanionRuntime {
       this.#recentMelee = undefined;
       this.#respawnAt = Date.now();
       this.#escapeUntil = 0;
+      this.#blastExitUntil = 0;
       this.#lastRetreat = undefined;
       this.#retreatTrail = [];
       this.#lastWound = 0;
