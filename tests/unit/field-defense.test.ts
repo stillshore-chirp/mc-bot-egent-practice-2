@@ -1,3 +1,4 @@
+import { isBurialBlock } from "../../src/minecraft/player-body-observation.js";
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { observeWorksite } from "../../src/minecraft/worksite.js";
@@ -21,6 +22,7 @@ import {
   finishBlastTurn,
   blastCover,
   blastThreat,
+  burialExit,
   bankExit,
   swimClear,
   lavaExit,
@@ -89,6 +91,52 @@ function view(
     },
   } as unknown as View;
 }
+describe("burial exit", () => {
+  const head = { x: 0, y: 71, z: 0 };
+  const west = { x: -1, y: 70, z: 0 };
+  function tunnel(
+    above: string | null = "gravel",
+    support = "stone",
+    ceiling: string | null = "air",
+  ): Worksite {
+    return {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (!x && !z) return y === 72 ? above : "gravel";
+        if (x !== -1 || z) return "stone";
+        if (y === 69) return support;
+        return y === 71 ? ceiling : "air";
+      },
+    };
+  }
+  it("uses a permitted level opening before the next falling block", () => {
+    for (const name of ["sand", "red_sand", "gravel", "blue_concrete_powder"]) {
+      expect(isBurialBlock(name)).toBe(true);
+      expect(burialExit(view([]), head, tunnel(name), () => true, [])).toEqual(
+        west,
+      );
+    }
+  });
+  it("keeps digging for a single block, a closed shaft or a failed step", () => {
+    expect(isBurialBlock("air")).toBe(false);
+    expect(isBurialBlock(null)).toBe(false);
+    for (const map of [
+      tunnel("sand", "lava"),
+      tunnel("sand", "magma_block"),
+      tunnel("gravel", "air"),
+      tunnel("gravel", "stone", null),
+      tunnel("gravel", "stone", "stone"),
+    ])
+      expect(burialExit(view([]), head, map, () => true, [])).toBeUndefined();
+    expect(
+      burialExit(view([]), head, tunnel(), () => false, []),
+    ).toBeUndefined();
+    expect(
+      burialExit(view([]), head, tunnel(), () => true, [west]),
+    ).toBeUndefined();
+  });
+});
+
 it("distinguishes missing armor readings, non-iron equipment and first sight at the end of an action", () => {
   const seen = view([enemy("zombie", 5)]);
   const empty = view([]);

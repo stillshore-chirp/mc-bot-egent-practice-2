@@ -5008,6 +5008,208 @@ async function burialTrial(
   }
 }
 
+// The same four falling blocks and gear in both runs. Opening the west
+// corridor is the only change. No assistance during the escape.
+async function stackedBurialTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  sealed: boolean,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const w = client.survey;
+  const tag = sealed ? "burial-sealed" : "burial-stack";
+  const counters = [
+    ["stackDeaths", "deathCount"],
+    ["stackHarm", "minecraft.custom:minecraft.damage_taken"],
+    ["stackMined", "minecraft.mined:minecraft.gravel"],
+  ] as const;
+  const added: string[] = [];
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#stackHeld", "fixture");
+  const check = async (condition: string) => {
+    await r.command(
+      "execute store success score #stackOk fixture run execute " + condition,
+    );
+    return (await readScore(r, "#stackOk", "fixture")) === 1;
+  };
+  const retained = async () =>
+    (await readScore(r, bot, "stackDeaths")) === 0 &&
+    (await held("raw_iron")) === 7 &&
+    (await held("iron_pickaxe")) === 1 &&
+    (await held("iron_shovel")) === 1 &&
+    (await check("if items entity " + bot + " armor.chest iron_chestplate"));
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "difficulty normal",
+      "fill 5 87 -17 11 94 -15 stone",
+      "fill 10 88 -16 10 93 -16 air",
+      ...(sealed ? [] : ["fill 6 88 -16 9 89 -16 air"]),
+      "clear " + bot,
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+      "item replace entity " + bot + " weapon.mainhand with iron_shovel",
+      "give " + bot + " iron_pickaxe",
+      "give " + bot + " raw_iron 7",
+      "give " + bot + " bread 8",
+      "tp " + bot + " 10.5 88 -15.5 180 0",
+    ])
+      await r.command(cmd);
+    for (const [name, criterion] of counters) {
+      await expectRconSuccess(
+        r,
+        "scoreboard objectives add " + name + " " + criterion,
+      );
+      added.push(name);
+      await r.command("scoreboard players set " + bot + " " + name + " 0");
+    }
+    await delay(550);
+    const initial = await body.observe();
+    if (
+      initial.self.health !== 20 ||
+      initial.self.suffocating !== false ||
+      !(await retained()) ||
+      !(await check("if block 9 89 -16 " + (sealed ? "stone" : "air")))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Leave two empty cells below the column so gravity fills feet and head.
+    await r.command("fill 10 90 -16 10 93 -16 gravel");
+    await delay(950);
+    const trapped = await body.observe();
+    if (
+      !trapped.self.suffocating ||
+      !(await check(
+        "if block 10 88 -16 gravel if block 10 89 -16 gravel if block 10 90 -16 gravel if block 10 91 -16 gravel",
+      ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let lowest = trapped.self.health ?? 20,
+      falls = 0,
+      reblocked = 0,
+      covered = true,
+      clearSince = 0;
+    const head = { x: 10, y: 89, z: -16 };
+    const from = new Date().toISOString();
+    await runtime.start();
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      await delay(50);
+      const c = w.context();
+      lowest = Math.min(lowest, c.health);
+      const column = w.block(head) === "gravel";
+      // Count a fresh fall into the old cell separately from a hit on the
+      // player. A moving player may still overlap its edge.
+      const inside =
+        Math.abs(c.position.x - 10.5) < 0.74 &&
+        Math.floor(c.position.y + trapped.self.eyeHeight) === 89;
+      if (column && !covered) {
+        falls++;
+        if (inside) reblocked++;
+      }
+      covered = column;
+      if (column && inside) clearSince = 0;
+      else if (!clearSince) clearSince = Date.now();
+      if (lowest <= 0 || (clearSince && Date.now() - clearSince >= 1400)) break;
+    }
+    await runtime.shutdown();
+    const after = await body.observe();
+    const p = cell(await readServerPosition(r, bot));
+    const damage = await readScore(r, bot, "stackHarm");
+    const mined = await readScore(r, bot, "stackMined");
+    const deaths = await readScore(r, bot, "stackDeaths");
+    const moved = p.x < 10 && p.x >= 6 && p.y === 88 && p.z === -16;
+    const actions = store.readOutcomeHistory({
+      from,
+      to: new Date().toISOString(),
+      limit: 60,
+    }).records;
+    const walks = actions.filter(
+      (a) => a.operation.kind === "move_to" && a.status === "successful",
+    ).length;
+    const digs = actions
+      .filter((a) => a.operation.kind === "dig" && a.status === "successful")
+      .map((a) => Date.parse(a.observedAt));
+    const interrupted = actions.filter(
+      (a) =>
+        a.operation.kind !== "dig" &&
+        Date.parse(a.observedAt) > Math.min(...digs) &&
+        Date.parse(a.observedAt) < Math.max(...digs),
+    ).length;
+    checkpoint(`${tag}-interleaved-${interrupted}`);
+    for (const a of actions) {
+      const evidence = a.bodyEvidence;
+      if (
+        (a.operation.kind === "dig" || a.operation.kind === "move_to") &&
+        evidence.startedAt &&
+        evidence.completedAt
+      )
+        checkpoint(
+          `${tag}-${a.operation.kind}-${a.status}-ms-${Date.parse(evidence.completedAt) - Date.parse(evidence.startedAt)}`,
+        );
+    }
+    checkpoint(
+      `${tag}-falls-${falls}-reblocked-${reblocked}-mined-${mined}-walks-${walks}-west-${Number(moved)}`,
+    );
+    checkpoint(
+      `${tag}-damage10-${damage}-minhp10-${Math.round(lowest * 10)}-hp10-${Math.round((after.self.health ?? 0) * 10)}-deaths-${deaths}`,
+    );
+    if (
+      !clearSince ||
+      Date.now() - clearSince < 1400 ||
+      lowest <= 0 ||
+      after.self.suffocating !== false ||
+      !(await retained()) ||
+      !(await check(
+        "as " + bot + " at @s if block ~ ~1 ~ air if block ~ ~-1 ~ stone",
+      ))
+    )
+      return false;
+    // Keep the work check independent of the lateral-escape verdict so the
+    // previous dig-only implementation can report its outcome too.
+    const rock = { x: p.x, y: 89, z: -17 };
+    if (!(await check(`if block ${rock.x} 89 -17 stone`))) return false;
+    const equip = await body.execute({
+      kind: "equip",
+      item: "iron_pickaxe",
+      destination: "hand",
+    });
+    const cut =
+      equip.status === "successful" &&
+      (await body.execute({ kind: "dig", position: rock })).status ===
+        "successful";
+    await delay(300);
+    const worked =
+      cut &&
+      (await check(`if block ${rock.x} 89 -17 air`)) &&
+      (await retained());
+    checkpoint(`${tag}-work-${Number(worked)}`);
+    return (
+      worked &&
+      (sealed
+        ? interrupted === 0 &&
+          mined >= 3 &&
+          falls >= 2 &&
+          reblocked >= 2 &&
+          (await check(
+            "if block 10 89 -16 air if block 10 90 -16 air if block 10 91 -16 air",
+          ))
+        : moved && walks > 0 && reblocked === 0)
+    );
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    for (const name of added)
+      await r.command("scoreboard objectives remove " + name);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 5 87 -17 11 94 -15 air");
+    await delay(500);
+  }
+}
+
 async function lavaTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -15262,6 +15464,10 @@ export async function verifyOrdeal(
       packed: () => packedTrial(client, body, r, bot, owner, create),
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
+      "burial-stack": () =>
+        stackedBurialTrial(client, body, r, bot, owner, create, false),
+      "burial-sealed": () =>
+        stackedBurialTrial(client, body, r, bot, owner, create, true),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
       "blast-cover": () => blastCoverTrial(client, body, r, bot, owner, create),
       "lava-resume": () =>

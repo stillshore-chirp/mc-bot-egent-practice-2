@@ -1,5 +1,8 @@
 import { canReceive } from "../minecraft/pickup-space.js";
-import { fallingAtEye } from "../minecraft/player-body-observation.js";
+import {
+  fallingAtEye,
+  isBurialBlock,
+} from "../minecraft/player-body-observation.js";
 import { recoveryHealth, routineFood } from "../minecraft/food.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom, Execute } from "../control/room.js";
@@ -26,6 +29,7 @@ import {
   digContact,
   damageExit,
   escapeRoute,
+  burialExit,
   bankExit,
   swimClear,
   lavaExit,
@@ -1893,6 +1897,61 @@ export class CompanionRuntime {
       s.suffocating &&
       fallingAtEye(s.position, s.eyeHeight, (p) => map.cell(p));
     if (blockage) {
+      let beforeDig = v;
+      const stacked = isBurialBlock(
+        map.cell({ ...blockage, y: blockage.y + 1 }),
+      );
+      const exit =
+        stacked && burialExit(v, blockage, map, permitted, this.#failedExits);
+      if (exit) {
+        this.#escapingSince = now;
+        try {
+          const step = await this.#executeLocalAction(
+            { kind: "move_to", position: exit, range: 0.5 },
+            "落下列の外で呼吸と足場を確認",
+            generation,
+            "連続する落下物から横に退避",
+            v,
+            { escapeSprint: true },
+          );
+          if (!this.#isBodyDispatchAllowed(generation)) return true;
+          const after = step.observation;
+          const pos = after?.self.position;
+          if (
+            after?.dimension === v.dimension &&
+            after.self.suffocating === false &&
+            pos &&
+            (Math.abs(pos.x - blockage.x - 0.5) >= 0.74 ||
+              Math.abs(pos.z - blockage.z - 0.5) >= 0.74)
+          ) {
+            this.#failedExits = [];
+            retry();
+            return true;
+          }
+          this.#failedExits = [...this.#failedExits.slice(-2), exit];
+          // A failed move can still change the overlapping cell. Dig only
+          // after reading the actual obstruction again.
+          const fresh = after ?? (await this.#body.observe());
+          const current =
+            fresh.self.suffocating &&
+            fallingAtEye(fresh.self.position, fresh.self.eyeHeight, (p) =>
+              map.cell(p),
+            );
+          if (
+            fresh.dimension !== v.dimension ||
+            !current ||
+            current.x !== blockage.x ||
+            current.y !== blockage.y ||
+            current.z !== blockage.z
+          ) {
+            if (this.#isBodyDispatchAllowed(generation)) retry();
+            return true;
+          }
+          beforeDig = fresh;
+        } finally {
+          this.#escapingSince = 0;
+        }
+      }
       const dig = { kind: "dig", position: blockage } as const;
       const allowed = () =>
         this.#isBodyDispatchAllowed(generation) &&
@@ -1900,18 +1959,28 @@ export class CompanionRuntime {
       if (allowed()) {
         this.#escapingSince = now;
         try {
-          await this.#executeLocalAction(
+          const cleared = await this.#executeLocalAction(
             dig,
             "頭部の空間と体力を再確認",
             generation,
             "頭に重なった落下ブロックを除去",
-            v,
+            beforeDig,
             {
               clearBurial: true,
               confirmDig: (fresh) =>
                 fresh.dimension === v.dimension && allowed(),
             },
           );
+          // The column is briefly air while its next block is falling.
+          // Recheck after that drop before starting a meal or ordinary walk.
+          if (stacked && cleared.confirmed) {
+            // Keep the damage reflex active through the air gap. A new
+            // damage wake could otherwise preempt the scheduled observation.
+            for (let tick = 0; tick < 12 && allowed(); tick++) {
+              if (isBurialBlock(map.cell(blockage))) break;
+              await delay(50);
+            }
+          }
           if (this.#isBodyDispatchAllowed(generation)) retry();
         } finally {
           this.#escapingSince = 0;
@@ -5684,6 +5753,7 @@ export class CompanionRuntime {
             )
           : (checks?.escapeGap ||
                 checks?.escapeSprint ||
+                checks?.clearBurial ||
                 checks?.watchMeal ||
                 checks?.sameContact ||
                 checks?.replaceLava ||
