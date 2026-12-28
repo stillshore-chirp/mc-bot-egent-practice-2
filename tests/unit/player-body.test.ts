@@ -3918,6 +3918,73 @@ describe("player body", () => {
     }
   });
 
+  it.each(["open", "blocked", "changed", "behind", "far", "ordinary"] as const)(
+    "aims at the visible underside only for a reachable repair (%s)",
+    async (mode) => {
+      const fake = makeFakeBot();
+      const target = preparePlaceFixture(fake);
+      fake.blocks.clear();
+      fake.candidates.length = 0;
+      const roof = makeBlock("stone", 1, target.offset(0, 1, 0));
+      fake.blocks.set("0,65,-2", roof);
+      fake.hiddenBlockKeys.add("0,65,-2");
+      fake.bot.entity.pitch = -1;
+      const hide = () =>
+        fake.setCrosshairRaycastResult(
+          makeBlock("stone", 1, target.offset(1, 1, 0)),
+        );
+      fake.setCrosshairRaycastResult(roof);
+      if (mode === "blocked") hide();
+      fake.bot.entity.position = new Vec3(
+        mode === "far" ? 6.5 : 1.5,
+        mode === "behind" ? 64 : 63,
+        -0.5,
+      );
+      const place = vi.fn(async () => {
+        fake.blocks.set("0,64,-2", makeBlock("oak_planks", 4, target));
+        (fake.bot._client as unknown as EventEmitter).emit("block_change", {
+          location: { x: 0, y: 64, z: -2 },
+          type: 4,
+        });
+        return target;
+      });
+      Object.assign(fake.bot, {
+        equip: vi.fn(async (item: unknown) => {
+          Object.assign(fake.bot, { heldItem: item });
+        }),
+        lookAt: vi.fn(async () => {
+          if (mode === "changed") hide();
+        }),
+        _genericPlace: place,
+      });
+      const result = await new MineflayerPlayerBody(() => fake.bot).execute(
+        { kind: "place", position: { x: 0, y: 64, z: -2 }, item: "oak_planks" },
+        undefined,
+        false,
+        { confirmPlacement: () => true, repairPlacement: mode !== "ordinary" },
+      );
+      if (mode === "open") {
+        expect(fake.bot.lookAt).toHaveBeenCalledWith(
+          new Vec3(0.5, 65, -1.5),
+          true,
+        );
+        expect(place).toHaveBeenCalledWith(
+          roof,
+          new Vec3(0, -1, 0),
+          expect.anything(),
+        );
+        expect(result.status).toBe("successful");
+      } else {
+        expect(place).not.toHaveBeenCalled();
+        expect(result.detail).toContain(
+          mode === "changed"
+            ? "Placement site changed"
+            : "No visible supporting",
+        );
+      }
+    },
+  );
+
   it.each(["blocked", "changed", "too far"] as const)(
     "does not dispatch an unsafe shaft placement (%s)",
     async (reason) => {

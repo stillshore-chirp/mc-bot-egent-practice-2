@@ -2743,6 +2743,8 @@ export class CompanionRuntime {
                         }
                       : op.kind === "place" && expected === "air"
                         ? {
+                            repairPlacement:
+                              stock?.op === op && "repair" in stock,
                             confirmPlacement: () =>
                               current() &&
                               (!confirmTarget || confirmTarget()) &&
