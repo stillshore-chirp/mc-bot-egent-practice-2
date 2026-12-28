@@ -15192,6 +15192,7 @@ export async function verifyOrdeal(
       "wool-bed": () => woolTrial(client, body, r, bot, true),
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
+      "stocked-field": () => stockedFieldTrial(client, body, r, bot),
       "first-field": () => firstFieldTrial(client, body, r, bot),
       "till-bank": () => tillBankTrial(client, body, r, bot),
       "recover-field": () => firstFieldTrial(client, body, r, bot, true),
@@ -17297,6 +17298,191 @@ async function tillBankTrial(
           (await readScore(r, "#bank", "fixture")) === 1 &&
           (await readScore(r, "#shield", "fixture")) === 1
         );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+// Fill all four remembered plots. An empty one would trigger a separate
+// harvest for seed expansion when the player carries just one seed.
+async function stockedFieldTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey,
+    dimension = w.context().dimension;
+  const anchor = { x: 12, y: 207, z: -19 },
+    crop = { ...anchor, y: 208 },
+    gap = { x: 15, y: 208, z: -16 };
+  const plots = [0, 1, 2, 3].map((i) => ({ ...anchor, x: anchor.x + i }));
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: {
+          home: { x: 12, y: 208, z: -14 },
+          bed: { x: 9, y: 208, z: -15 },
+        },
+        garden: { dimension, anchor, plots },
+        repairs: [
+          {
+            position: gap,
+            dimension,
+            item: "bamboo_fence",
+            evidence: "blast",
+            at: Date.now() - 30000,
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      "fill 7 207 -23 19 207 -11 grass_block",
+      "fill 12 206 -20 15 206 -19 dirt",
+      "setblock 12 207 -20 water",
+      "fill 12 207 -19 15 207 -19 farmland[moisture=7]",
+      "fill 13 208 -19 15 208 -19 wheat[age=1]",
+      "setblock 12 208 -19 wheat[age=7]",
+      "setblock 9 208 -14 red_bed[facing=north,part=foot] strict",
+      "setblock 9 208 -15 red_bed[facing=north,part=head] strict",
+      "setblock 15 208 -17 bamboo_fence",
+      "setblock 15 208 -15 bamboo_fence",
+      "clear " + bot,
+      "tp " + bot + " 12.5 208 -14.5 180 15",
+      ...[
+        "wheat_seeds",
+        "bread 24",
+        "torch 128",
+        "iron_ingot 3",
+        "stick 8",
+        "oak_planks 24",
+        "coal 8",
+        "iron_sword",
+        "iron_pickaxe",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "iron_helmet",
+        "iron_chestplate",
+        "iron_leggings",
+        "iron_boots",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const room = makeRoom(client, store);
+    const state = () => roomSchema.parse(store.readRoom());
+    const held = (item: string) =>
+      readInventoryCount(r, bot, item, "#fieldHeld", "fixture");
+    const check = async (plant: string, fence = "air") => {
+      await r.command(
+        "execute store success score #stockedField fixture run execute " +
+          `if block 12 207 -19 farmland if block 12 208 -19 ${plant} if block 15 208 -16 ${fence} ` +
+          "if block 15 208 -17 bamboo_fence if block 15 208 -15 bamboo_fence " +
+          plots
+            .slice(1)
+            .map(
+              (p) =>
+                `if block ${p.x} 207 -19 farmland if block ${p.x} 208 -19 wheat`,
+            )
+            .join(" "),
+      );
+      return (await readScore(r, "#stockedField", "fixture")) === 1;
+    };
+    const start = w.context();
+    if (
+      start.health !== 20 ||
+      start.food < 18 ||
+      start.stock.bread !== 24 ||
+      start.stock.iron_ingot !== 3 ||
+      start.stock.torch !== 128 ||
+      start.stock.wheat_seeds !== 1 ||
+      (await held("wheat")) !== 0 ||
+      (await held("bamboo_fence")) !== 0 ||
+      !w.foodCrops().some((p) => key(p) === key(crop)) ||
+      !(await check("wheat[age=7]"))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let harvested = false,
+      sown = false,
+      supplied = false;
+    for (let i = 0; i < 18; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("stocked-field-" + (op?.kind ?? "none"));
+      if (!step || !op) return false;
+      if (op.kind === "dig") {
+        if (
+          harvested ||
+          key(op.position) !== key(crop) ||
+          step.expectedBlock !== "wheat" ||
+          w.cropAge(crop) !== 7
+        )
+          return false;
+      } else if (op.kind === "place") {
+        if (
+          supplied
+            ? op.item !== "bamboo_fence" ||
+              key(op.position) !== key(gap) ||
+              !("repair" in step)
+            : !harvested ||
+              sown ||
+              op.item !== "wheat_seeds" ||
+              key(op.position) !== key(crop)
+        )
+          return false;
+      } else if (
+        op.kind !== "equip" &&
+        op.kind !== "move_to" &&
+        op.kind !== "collect_item"
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, step, "stocked-field");
+      await delay(550);
+      const current = state();
+      if (supplied && op.kind === "place")
+        return (
+          !current.repairs.length &&
+          !current.replant &&
+          (await held("bamboo_fence")) === 0 &&
+          (await held("wheat")) === 1 &&
+          (await check("wheat", "bamboo_fence"))
+        );
+      if (
+        current.repairs.length !== 1 ||
+        !current.repairs.some(
+          (r) => key(r.position) === key(gap) && r.item === "bamboo_fence",
+        )
+      )
+        return false;
+      if (op.kind === "dig") {
+        if (
+          !current.replant ||
+          key(current.replant.position) !== key(crop) ||
+          !(await check("air"))
+        )
+          return false;
+        harvested = true;
+      }
+      if (op.kind === "place") {
+        if (current.replant || !(await check("wheat")) || w.cropAge(crop) === 7)
+          return false;
+        sown = true;
+      }
+      if (!supplied && sown && (await held("wheat")) === 1) {
+        checkpoint("stocked-field-replanted-and-held");
+        await r.command("give " + bot + " bamboo_fence");
+        await delay(350);
+        if ((await held("bamboo_fence")) !== 1)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        supplied = true;
       }
     }
     return false;
