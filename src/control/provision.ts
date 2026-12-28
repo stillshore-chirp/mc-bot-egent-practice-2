@@ -481,7 +481,14 @@ export class Provisioner {
   }
   private trunk: Harvest | undefined;
   private lastLog: { tree: Harvest; held: number; until: number } | undefined;
-  private failedTimber?: { dimension: string; until: number; at: Point };
+  // A missed cut says nothing about another tree in the same grove.
+  // Retain each failed root across trips, including alternating targets.
+  private readonly failedTimber = new Map<string, number>();
+  private deferTree(dimension: string, root: Point, now: number) {
+    for (const [id, until] of this.failedTimber)
+      if (until <= now) this.failedTimber.delete(id);
+    this.failedTimber.set(dimension + ":" + key(root), now + 180000);
+  }
   private timberTrip:
     | {
         home: Point;
@@ -2315,11 +2322,7 @@ export class Provisioner {
         ? undefined
         : fieldPlanks(w, availableStock(s, c, w));
       if (commit) {
-        this.failedTimber = {
-          dimension: c.dimension,
-          until: now + 180000,
-          at: journey.target,
-        };
+        this.deferTree(c.dimension, journey.target, now);
         this.timberTrip = undefined;
       }
       if (eligible(local)) return choose(local, "原木の現地利用");
@@ -4485,9 +4488,7 @@ export class Provisioner {
             // While looking for food, avoid starting a trip that retreat()
             // would immediately reverse on arrival. Local timber stays usable.
             reversesWork(p) ||
-            (this.failedTimber?.dimension === c.dimension &&
-              this.failedTimber.until > now &&
-              range(p, this.failedTimber.at) < 6) ||
+            (this.failedTimber.get(c.dimension + ":" + key(p)) ?? 0) > now ||
             (spare && home && range(p, home) > 32) ||
             (workshopBreak &&
               !this.timberTrip &&
@@ -4528,7 +4529,7 @@ export class Provisioner {
       if (workEligible(step)) timber = step;
       else {
         checks.reject("原木", "採取条件を通る木なし");
-        if (this.timberTrip) this.timberTrip.returning = true;
+        if (commit && this.timberTrip) this.timberTrip.returning = true;
       }
       return timber;
     };
@@ -4592,13 +4593,9 @@ export class Provisioner {
           return choose(leg, "採取前の調達を継続");
         }
       }
-      if (!wood.length)
-        this.failedTimber = {
-          dimension: c.dimension,
-          until: now + 180000,
-          at: tripFuel.target,
-        };
-      tripFuel.returning = true;
+      if (commit && !wood.length)
+        this.deferTree(c.dimension, tripFuel.target, now);
+      if (commit) tripFuel.returning = true;
       checks.reject("原木", "往路の条件が変化したため採取を中断");
       if (range(c.position, tripFuel.home) > 12) {
         const back = timberReturn(tripFuel);
@@ -7264,7 +7261,11 @@ export class Provisioner {
             until: Date.now() + 120000,
             units: a.kilnFuel,
           };
-        if (!ok || op.kind === "dig") this.timberTrip.returning = true;
+        if (!ok && op.kind === "dig") {
+          // Replan on site using the remaining trip budget. The next
+          // decision still checks threats, supplies and the return route.
+          this.deferTree(before.dimension, a.timber, Date.now());
+        } else if (!ok || op.kind === "dig") this.timberTrip.returning = true;
       }
     }
     if (a.workshop && op.kind === "place")

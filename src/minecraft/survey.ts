@@ -767,8 +767,13 @@ export class Survey {
       count: 12,
     }).map(point);
   }
-  timberRoute(trees: Point[], home?: Point, report?: TimberReport) {
-    return timberRoute(this.current(), trees, home, report);
+  timberRoute(
+    trees: Point[],
+    home?: Point,
+    report?: TimberReport,
+    firstCut?: (root: Point) => Point,
+  ) {
+    return timberRoute(this.current(), trees, home, report, firstCut);
   }
   trees(accept?: (p: Point) => boolean) {
     const b = this.current();

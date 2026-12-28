@@ -7416,6 +7416,8 @@ it.each([
   "interrupted",
   "deadline",
   "late crossing",
+  "miss with neighbor",
+  "miss alone",
   "far",
   "available",
   "gone",
@@ -7471,11 +7473,13 @@ it.each([
     blocks.set(key(trunk), "birch_log");
     blocks.set(key({ ...trunk, y: 69 }), "dirt");
     blocks.set(key({ ...trunk, y: 71 }), "birch_leaves");
+    const neighbor = { ...trunk, z: 2 };
+    const trees = [trunk];
     let position = origin;
     const w = {
       ...world,
       context: () => ({ ...world.context(), stock, position }),
-      trees: () => [trunk],
+      trees: () => trees,
     };
     const room = new ControlRoom(store, w, agent);
     // Seed a completed return so the real exploration pause and replan run.
@@ -7557,7 +7561,15 @@ it.each([
       },
       () => true,
     );
-    if (condition === "gone") blocks.delete(key(trunk));
+    if (condition === "gone") {
+      blocks.delete(key(trunk));
+      room.provision(view, () => false, "preview");
+      blocks.set(key(trunk), "birch_log");
+      expect(room.provision(view, () => false, "preview")?.timber).toEqual(
+        trunk,
+      );
+      blocks.delete(key(trunk));
+    }
     if (condition === "expired") {
       clock.mockReturnValue(Date.now() + 121000);
     }
@@ -7565,6 +7577,43 @@ it.each([
     if (condition === "late crossing")
       clock.mockReturnValue(trip.resumeAt - 11000);
     const after = next();
+    if (condition === "miss with neighbor" || condition === "miss alone") {
+      if (!after || after.op?.kind !== "dig") throw Error("expected first cut");
+      await room.supply(
+        after,
+        async () => null,
+        () => true,
+      );
+      if (condition === "miss with neighbor") {
+        trees.push(neighbor);
+        blocks.set(key(neighbor), "birch_log");
+        blocks.set(key({ ...neighbor, y: 69 }), "dirt");
+        blocks.set(key({ ...neighbor, y: 71 }), "birch_leaves");
+        clock.mockReturnValue(Date.now() + 800);
+        const retry = next();
+        expect(retry).toMatchObject({
+          timber: neighbor,
+          op: { kind: "dig", position: neighbor },
+        });
+        if (!retry) throw Error();
+        await room.supply(
+          retry,
+          async () => null,
+          () => true,
+        );
+      }
+      clock.mockReturnValue(Date.now() + 800);
+      expect(next()?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: 0.5, z: 0.5 },
+      });
+      position = origin;
+      clock.mockReturnValue(Date.now() + 61000);
+      expect(next()?.timber).toBeUndefined();
+      clock.mockReturnValue(Date.now() + 121000);
+      expect(next()?.timber).toEqual(trunk);
+      return;
+    }
     if (condition === "seeds recovered") {
       expect(after?.phase).toContain("植え直す");
       expect(after?.op).toMatchObject({

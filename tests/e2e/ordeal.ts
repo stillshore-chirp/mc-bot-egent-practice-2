@@ -13983,6 +13983,7 @@ async function localTimberTrial(
   bot: string,
   pending: boolean,
   early = false,
+  miss = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const home = { x: -26, y: 208, z: -20 };
@@ -14067,7 +14068,8 @@ async function localTimberTrial(
     trip.resumeWorkshop(c, home, home);
     trip.recordResult({ survey: home, phase: "return", returning: true }, true);
     let crossed = false;
-    for (let i = 0; i < 6; i++) {
+    const fault = { injected: false };
+    for (let i = 0; i < (miss ? 12 : 6); i++) {
       const a = room.provision(await body.observe(), () => false);
       const op = a?.op;
       checkpoint(
@@ -14091,6 +14093,25 @@ async function localTimberTrial(
       await room.supply(
         a,
         async (operation, _phase, _expected, guard, water) => {
+          if (miss && !fault.injected && operation.kind === "dig") {
+            // Fail only the first cut at execution time, leaving that tree
+            // intact. The alternate tree is now visible on the same bank.
+            if (operation.position.x !== -6)
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            await r.command("setblock -5 208 -17 birch_log");
+            await r.command(
+              "setblock -5 209 -17 birch_leaves[persistent=true]",
+            );
+            fault.injected = true;
+            checkpoint("timber-cut-injected-miss");
+            return null;
+          }
+          if (
+            fault.injected &&
+            operation.kind === "dig" &&
+            operation.position.x !== -5
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
           const result = await body.execute(operation, undefined, true, {
             ...(guard ? { confirmDig: guard } : {}),
             ...(water ? { timberWater: water } : {}),
@@ -14101,19 +14122,22 @@ async function localTimberTrial(
         },
         () => true,
       );
-      await delay(450);
+      await delay(fault.injected ? 750 : 450);
       crossed ||= client.survey.context().position.x - home.x > 16;
       if (client.survey.context().stock.birch_log) break;
     }
     await r.command("scoreboard players set #localTree fixture 0");
     await r.command(
-      "execute if block -6 208 -20 air run scoreboard players set #localTree fixture 1",
+      miss
+        ? "execute if block -6 208 -20 birch_log if block -5 208 -17 air run scoreboard players set #localTree fixture 1"
+        : "execute if block -6 208 -20 air run scoreboard players set #localTree fixture 1",
     );
     if (
       (pending &&
         (roomSchema.parse(store.readRoom()).replant?.position.z !== -22 ||
           client.survey.context().stock.wheat_seeds ||
           client.survey.block({ ...home, y: 207, z: -22 }) !== "farmland")) ||
+      (miss && !fault.injected) ||
       !crossed ||
       (await readScore(r, "#localTree", "fixture")) !== 1 ||
       (await readInventoryCount(r, bot, "birch_log", "#logs", "fixture")) !==
@@ -14363,6 +14387,8 @@ export async function verifyOrdeal(
       "repair-order": () => repairOrderTrial(client, body, r, bot),
       "recover-pickup": () => woundedPickupTrial(client, body, r, bot),
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),
+      "timber-reselect": () =>
+        localTimberTrial(client, body, r, bot, false, false, true),
       "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
       "lit-approach": () => litApproachTrial(client, body, r, bot),
       "stock-floor": () => stockFloorTrial(client, body, r, bot),
