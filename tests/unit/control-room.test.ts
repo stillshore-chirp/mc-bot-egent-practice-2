@@ -12732,6 +12732,8 @@ it("approaches the controlled workshop from below, crosses and leaves without by
     kind: "move_to",
     position: { x: 0.5, y: 70, z: -0.5 },
   });
+  for (let x = -2; x <= 2; x++) put(x, 69, 3, "iron_block");
+  expect(leg(2, 64, 5)?.workshopDoor.cross).toBe(false);
   expect(leg(4, 70, 5)?.workshopDoor.cross).toBe(false);
   expect(leg(2, 70, -42)?.op).toMatchObject({ position: { z: -0.5 } });
   expect(

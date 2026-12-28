@@ -15685,6 +15685,7 @@ async function raisedTrial(
       ),
       "fill -3 207 -1 3 207 6 oak_planks",
       "fill -3 207 0 3 211 6 oak_planks hollow",
+      ...(!distant && !broken ? ["fill -2 207 3 2 207 3 iron_block"] : []),
       "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
       "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
       "setblock -1 209 -1 stone_button[face=wall,facing=north]",
@@ -15835,6 +15836,12 @@ async function raisedTrial(
         const intact = await readScore(r, "#gate", "fixture");
         checkpoint(`raised-supplied-${got}-${intact}`);
         if (!got || got !== stock.bread || intact !== 1) return false;
+        if (
+          !distant &&
+          !broken &&
+          w.block({ x: 0, y: 207, z: 3 }) !== "iron_block"
+        )
+          return false;
         if (!broken) return true;
         supplied = true;
       }
