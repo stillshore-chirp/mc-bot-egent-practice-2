@@ -2120,9 +2120,13 @@ async function ironStackTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  owner: string,
+  create: Create,
+  open = false,
 ) {
-  const store = CompanionStore.open(":memory:");
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   startMineTrip(store);
+  const runtime = create(body, owner, store, makeRoom(client, store));
   try {
     for (const cmd of [
       "fill 7 207 -21 13 211 -12 stone",
@@ -2130,6 +2134,13 @@ async function ironStackTrial(
       "fill 9 209 -16 11 209 -14 stone",
       "fill 10 208 -15 10 210 -15 air",
       "setblock 10 210 -15 glowstone",
+      ...(open
+        ? [
+            "fill 11 208 -15 12 209 -15 air",
+            "setblock 13 209 -15 iron_ore",
+            'summon item 12.5 208 -14.5 {Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
+          ]
+        : []),
       "setblock 10 250 -16 chest",
       "setblock 10 250 -14 crafting_table",
       "setblock 11 250 -15 furnace",
@@ -2142,7 +2153,6 @@ async function ironStackTrial(
     ])
       await r.command(cmd);
     await delay(850);
-    const room = makeRoom(client, store);
     const start = await body.observe();
     const raw = () => readInventoryCount(r, bot, "raw_iron", "#ore", "fixture");
     if (
@@ -2151,45 +2161,82 @@ async function ironStackTrial(
       (await raw()) !== 6
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const mined = new Set<string>();
-    for (let i = 0; i < 12; i++) {
-      const step = room.provision(
-        await body.observe(),
-        () => false,
-        "selection",
+    // A bare body.execute omits the runtime's terrain and permission
+    // checks. Drive the actual planner through pickup and its next cut.
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = 0;
+    let recovered = false;
+    for (let tick = 0; tick < 240; tick++) {
+      await delay(200);
+      const records = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      if (last === records.length) continue;
+      const count = await raw();
+      const recent = records.slice(last);
+      last = records.length;
+      const pickups = records.filter(
+        (a) => a.operation.kind === "collect_item",
       );
-      checkpoint("stacks-" + (step?.op?.kind ?? "none"));
-      if (!step?.op) break;
-      await room.supply(
-        step,
-        async (op, _phase, expected, confirmDig) => {
-          const result = await body.execute(
-            op,
-            undefined,
-            false,
-            confirmDig ? { confirmDig } : undefined,
-          );
-          // A drop may only come within reach after clearing the next rock.
-          // Report a failed action to the planner as in ordinary play.
-          if (result.status !== "successful") return null;
-          if (op.kind === "dig" && expected) mined.add(expected);
-          return body.observe();
-        },
-        () => true,
+      const digs = records.filter(
+        (a) => a.operation.kind === "dig" && a.status === "successful",
       );
-      await delay(550);
+      checkpoint(
+        "stacks-raw-" +
+          String(count) +
+          "-cuts-" +
+          String(digs.length) +
+          "-pickups-" +
+          String(pickups.length),
+      );
       if (
-        mined.has("stone") &&
-        mined.has("iron_ore") &&
-        (client.survey.context().stock.raw_iron ?? 0) > 6 &&
-        (await raw()) > 6
-      ) {
-        checkpoint("stacks-collected-" + String(await raw()));
-        return true;
+        records.some((a) => !a.bodyEvidence.sameLife) ||
+        pickups.some((a) => a.status !== "successful")
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (!recovered) {
+        if (open && digs.length && !pickups.length)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (count < (open ? 7 : 9) || !pickups.length) continue;
+        if (open && (digs.length || count !== 7))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        recovered = true;
+        checkpoint("stacks-collected-" + String(count));
+        continue;
       }
+      if (
+        !recent.some(
+          (a) => a.operation.kind === "dig" && a.status === "successful",
+        )
+      )
+        continue;
+      const p = await readServerPosition(r, bot);
+      if (!open) {
+        // A one-high slit in the face is not a walkable passage.
+        await r.command(
+          "execute store success score #passage fixture run execute unless block 11 208 -15 stone unless block 11 209 -15 stone unless block 12 209 -15 iron_ore",
+        );
+        if (
+          (await readScore(r, "#passage", "fixture")) !== 1 ||
+          p.x < 11 ||
+          digs.length < 4
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      if (
+        (client.survey.context().stock.raw_iron ?? 0) < (open ? 7 : 9) ||
+        count < (open ? 7 : 9)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("stacks-resumed");
+      return true;
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
+    await runtime.shutdown();
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 7 207 -21 13 211 -12 air");
@@ -12148,7 +12195,9 @@ export async function verifyOrdeal(
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       climb: () => oreClimbTrial(client, body, r, bot),
       detour: () => ironDetourTrial(client, body, r, bot),
-      stacks: () => ironStackTrial(client, body, r, bot),
+      "open-stacks": () =>
+        ironStackTrial(client, body, r, bot, owner, create, true),
+      stacks: () => ironStackTrial(client, body, r, bot, owner, create),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>
         distributionTrial(client, body, r, bot, owner, true, true),

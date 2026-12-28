@@ -1,3 +1,4 @@
+import { Vec3 } from "vec3";
 import { initial, recordAutomaticPickup } from "../../src/control/outcomes.js";
 import { roomSchema } from "../../src/control/model.js";
 import { Recorder } from "../../src/dashboard/recorder.js";
@@ -8,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { CompanionRuntime } from "../../src/player/runtime.js";
 import type {
+  PlayerBody,
   PlayerBodyObservation,
   PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
@@ -58,8 +60,12 @@ describe("CompanionRuntime", () => {
         result: "回収失敗",
       },
     ];
+    const wall = { x: 1, y: 64, z: 1 };
     store.writeRoom(
       roomSchema.parse({
+        zones: [
+          { id: 1, dimension: "overworld", kind: "protect", a: wall, b: wall },
+        ],
         experience: {
           ...experience,
           lastId: "miss",
@@ -99,7 +105,16 @@ describe("CompanionRuntime", () => {
     );
 
     vi.spyOn(room, "provision").mockReturnValue(undefined);
+    const dispatch = vi.spyOn(body as PlayerBody, "execute");
+    let permitted: (boolean | undefined)[] = [];
     body.executeHandler = async (op) => {
+      const checks = dispatch.mock.calls.at(-1)?.[3];
+      const access = checks?.terrain?.();
+      permitted = [
+        access?.dig(new Vec3(1, 64, 0)),
+        access?.dig(new Vec3(1, 64, 1)),
+        checks?.securePassage?.(wall),
+      ];
       const before = body.observation;
       body.observation = makeObservation({
         inventory: [foodItem("raw_iron", 9, 9)],
@@ -123,6 +138,7 @@ describe("CompanionRuntime", () => {
     await eventually(
       () => store.snapshot().lastOutcome?.status === "successful",
     );
+    expect(permitted).toEqual([true, false, false]);
     const saved = roomSchema.parse(store.readRoom()).experience;
     const id = store.snapshot().lastOutcome?.operationId;
     expect(saved).toMatchObject({
