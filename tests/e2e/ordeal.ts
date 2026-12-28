@@ -5483,6 +5483,92 @@ async function relayExitTrial(
   }
 }
 
+async function treadTurnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const start = { x: 11, y: 25, z: -18 };
+  const side = { ...start, z: -17 };
+  for (const cmd of [
+    "fill 9 23 -20 16 31 -14 cobblestone",
+    "fill 11 25 -18 11 28 -17 air",
+    "fill 11 24 -18 11 24 -17 stone",
+    "fill 12 25 -18 12 26 -18 stone",
+    "fill 12 27 -18 12 29 -18 air",
+    "fill 13 27 -18 13 30 -18 air",
+    "fill 14 28 -18 14 30 -18 air",
+    "setblock 11 26 -16 stone",
+    "setblock 11 25 -18 torch",
+    "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+    "tp " + bot + " 11.5 25 -17.5 -90 0",
+  ])
+    await r.command(cmd);
+  await delay(850);
+  const trip = new Prospect(),
+    e = initial(w.context().dimension, Date.now());
+  e.depart = Date.now();
+  e.alarm = "無収穫の調査が継続";
+  trip.resumeLevel(w.context(), { ...start, y: 51 });
+  const arrive = (survey: Point) =>
+    trip.recordResult(
+      {
+        phase: "階段の岩面",
+        survey,
+        alternativeLanding: true,
+        returning: false,
+        inspectFace: true,
+        stairSteps: 1,
+      },
+      true,
+    );
+  arrive(start);
+  const next = () => trip.branchStep(w, w.context(), () => false, e);
+  const first = next();
+  if (first?.kind !== "dig" || key(first.p) !== key({ x: 12, y: 26, z: -18 }))
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  if (
+    (await body.execute({ kind: "dig", position: first.p })).status !==
+    "successful"
+  )
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  trip.rememberBranch(first.branch, true);
+  checkpoint("tread-first-cut");
+  const step = next();
+  if (step?.kind !== "inspect" || key(step.p) !== key(side) || step.steps !== 1)
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  checkpoint("tread-side");
+  const move = await body.execute({
+    kind: "move_to",
+    position: { x: step.p.x + 0.5, y: step.p.y, z: step.p.z + 0.5 },
+    range: 0.45,
+  });
+  if (
+    move.status !== "successful" ||
+    key(cell(await readServerPosition(r, bot))) !== key(side)
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  arrive(step.p);
+  const cut = next();
+  if (cut?.kind !== "dig" || key(cut.p) !== key({ x: 11, y: 26, z: -16 }))
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  checkpoint("tread-arrived");
+  if (
+    (await body.execute({ kind: "dig", position: cut.p })).status !==
+    "successful"
+  )
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  await r.command("scoreboard players set #turn fixture 0");
+  await r.command(
+    `execute if block 12 26 -18 air if block 11 26 -16 air if block 12 25 -18 stone if block 13 26 -18 cobblestone if block 14 27 -18 cobblestone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=2] run scoreboard players set #turn fixture 1`,
+  );
+  if ((await readScore(r, "#turn", "fixture")) !== 1)
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  checkpoint("tread-intact");
+}
+
 async function wallDirectionTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -11070,6 +11156,7 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       gallery: () => galleryTrial(client, body, r, bot),
+      "tread-turn": () => treadTurnTrial(client, body, r, bot),
       "wall-direction": () => wallDirectionTrial(client, body, r, bot),
       "face-stall": () => faceStallTrial(client, body, r, bot),
       "early-face": () => galleryTrial(client, body, r, bot, "early"),

@@ -1723,6 +1723,72 @@ it("inspects only witnessed adjacent rock on lit stairs and stops after two chan
   ).toBe(true);
 });
 
+it("leaves an exposed stair intact after the first cut and rechecks a witnessed alternative", () => {
+  const start = { x: 0, y: 25, z: 0 },
+    side = { ...start, z: 1 };
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  e.alarm = "無収穫の調査が継続";
+  const c = {
+    position: start,
+    dimension: e.dimension,
+    health: 20,
+    food: 20,
+  } as Context;
+  let cut = false,
+    visible = true;
+  const w = {
+    block: ({ x, y, z }: typeof start) => {
+      if (x === 0 && (z === 0 || z === 1))
+        return y === 24 ? "stone" : y >= 25 ? "air" : "cobblestone";
+      if (x > 0 && x <= 3 && z === 0) {
+        if (x === 1 && y === 26 && !cut) return "stone";
+        if (y >= 25 + x) return "air";
+        if (x === 1 && y === 25) return "stone";
+      }
+      return x === 0 && z === 2 && y === 26 ? "stone" : "cobblestone";
+    },
+    visibleFloor: (p: typeof start) => p.z !== 2 || visible,
+  } as unknown as World;
+  const trip = new Prospect();
+  trip.resumeLevel(c, { ...start, y: 51 });
+  const arrive = (survey: typeof start) =>
+    trip.recordResult(
+      {
+        phase: "inspect",
+        returning: false,
+        survey,
+        alternativeLanding: true,
+        inspectFace: true,
+        stairSteps: 1,
+      },
+      true,
+    );
+  arrive(start);
+  const choose = (protectedWall = false) =>
+    trip.branchStep(w, c, (p) => protectedWall && p.z === 2, e);
+  const first = choose();
+  expect(first).toMatchObject({ kind: "dig", p: { x: 1, y: 26, z: 0 } });
+  if (first?.kind !== "dig") throw Error();
+  cut = true;
+  trip.rememberBranch(first.branch, true);
+  expect(choose(true)).toBeUndefined();
+  visible = false;
+  expect(choose()).toBeUndefined();
+  visible = true;
+  e.until = Date.now() + 60000;
+  expect(choose()).toBeUndefined();
+  e.until = 0;
+  expect(choose()).toMatchObject({ kind: "inspect", p: side, steps: 1 });
+  arrive(side);
+  const after = () =>
+    trip.branchStep(w, { ...c, position: side }, () => false, e);
+  visible = false;
+  expect(after()).toBeUndefined();
+  visible = true;
+  expect(after()).toMatchObject({ kind: "dig", p: { x: 0, y: 26, z: 2 } });
+});
+
 it("prefers a workable visible wall without checking hidden blocks and verifies it again on arrival", () => {
   const home = { x: 0, y: 70, z: 0 };
   const e = initial("overworld", 1);

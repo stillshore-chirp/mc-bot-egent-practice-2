@@ -321,6 +321,8 @@ export function tunnelCrown(
   return { p, rock };
 }
 
+export const preservedTread = "上り階段の踏み面を残す";
+
 export function segment(
   w: World,
   c: Context,
@@ -482,7 +484,7 @@ export function segment(
     block(head) === "cobblestone";
   if (!blockedHead && !natural.test(block(p)))
     return stop("試掘対象の岩面なし");
-  if (startsStair(w, p)) return stop("上り階段の踏み面を残す");
+  if (startsStair(w, p)) return stop(preservedTread);
   if (
     (exp.sites.find((s) => s.key === address("probe", p))?.retry ?? 0) >
     Date.now()
