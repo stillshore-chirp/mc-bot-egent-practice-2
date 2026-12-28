@@ -4,7 +4,13 @@ import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
 import { move, type World, type Context, type Step } from "./planning.js";
-import { distance, offset, overworld, reservedSite } from "./homestead.js";
+import {
+  distance,
+  offset,
+  overworld,
+  reservedSite,
+  withinYard,
+} from "./homestead.js";
 import { boundary, span, yardDamage } from "./yard.js";
 import { shelterLeg, surfaceRoutes } from "./prospect.js";
 import type { Stores, Trip } from "./storage.js";
@@ -28,8 +34,7 @@ const adjacent = (p: Point) => [
 ];
 const inBase = (s: RoomState, p: Point) =>
   [s.landmarks?.home, s.landmarks?.bed].some(
-    (anchor) =>
-      anchor && distance(anchor, p) <= 40 && Math.abs(p.y - anchor.y) <= 10,
+    (anchor) => anchor && withinYard(anchor, p),
   );
 const clear = (w: World, p: Point) => w.block(p) === "air";
 function remember(
