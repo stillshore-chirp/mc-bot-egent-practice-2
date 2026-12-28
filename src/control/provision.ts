@@ -1726,12 +1726,13 @@ export class Provisioner {
       );
     // A restart or emergency can end an outbound trip beyond the bed
     // survey. A remembered base is a direction, not proof of a safe bed.
-    const stranded =
+    const strandedAt = (p: Point) =>
       overworld &&
       distantBase &&
-      range(c.position, distantBase) > 56 &&
       c.health < 14 &&
-      c.food < 18;
+      c.food < 18 &&
+      range(p, distantBase) > 56;
+    const stranded = strandedAt(c.position);
     const breakingOff = leavingContestedLoss(s, v, c);
     const recoveryBase = front?.work ?? distantBase;
     const outsideRecovery = (p: Point) =>
@@ -1739,7 +1740,7 @@ export class Provisioner {
     // Use the same boundary as retreat, including while a meal is still
     // regenerating health. Apply only to work, not food or escape routes.
     const reversesWork = (p: Point) =>
-      overworld && weakened && outsideRecovery(p);
+      overworld && outsideRecovery(p) && (weakened || strandedAt(p));
     const workEligible = (a: Action | undefined): a is Action =>
       eligible(a) &&
       (a.op?.kind !== "move_to" ||
@@ -4487,15 +4488,18 @@ export class Provisioner {
           checks.add("原木", detail, blocked);
           if (bank && exp && commit) rememberBank(exp, bank, now);
         },
-        repeated && repeated.until > now
-          ? (p) =>
-              repeated.hold !== address("timber", p) ||
-              checks.reject(
-                "原木",
-                "資材を得ずに往復した中継点を見送り",
-                repeated.until,
-              )
-          : undefined,
+        // Check the actual waypoint before committing to a tree. This
+        // lets timberStep try another tree if only the detour is too far.
+        (p) =>
+          !reversesWork(offset(p, 0.5, 0, 0.5)) &&
+          (!repeated ||
+            repeated.until <= now ||
+            repeated.hold !== address("timber", p) ||
+            checks.reject(
+              "原木",
+              "資材を得ずに往復した中継点を見送り",
+              repeated.until,
+            )),
       );
       if (skipped)
         checks.add(
