@@ -1452,7 +1452,7 @@ export class Prospect {
         this.excluded.push(a.survey);
         // Keep the original pause and attempt history. Only another
         // connected descent can restart it after the normal grace period.
-        if (a.stairStart) {
+        if (!a.gallery) {
           this.retryDescent = true;
           this.reconsiderAt = Date.now() + 20000;
         }

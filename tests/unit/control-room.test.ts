@@ -5981,6 +5981,8 @@ it.each([
   ["failed", false],
   ["arrived", true],
   ["failed", true],
+  ["surface", false],
+  ["gallery", false],
 ] as const)(
   "starts a rested iron trip along the lit stair with the original leg budget (%s, missed inspection %s)",
   (outcome, missed) => {
@@ -6097,6 +6099,32 @@ it.each([
         )?.stairStart,
       ).toBeFalsy();
       expect(fresh({}, {}, true, (p) => p.x === 46)?.stairStart).toBeFalsy();
+      if (outcome === "surface" || outcome === "gallery") {
+        // During the initial rest a temporary deferral can leave only
+        // the surface branch. When that move fails the stair may be
+        // usable again before the original pause ends.
+        memory.until = Date.now() + 10000;
+        const detour = fresh();
+        expect(detour?.restartFrom).toEqual(origin);
+        if (!detour || detour.stairStart) throw Error();
+        if (outcome === "gallery") {
+          trip.recordResult(
+            { ...detour, gallery: true, resumeFace: true },
+            false,
+            history,
+          );
+          vi.advanceTimersByTime(20000);
+          expect(fresh()).toBeUndefined();
+          return;
+        }
+        trip.recordResult(detour, false, history);
+        vi.advanceTimersByTime(19999);
+        expect(fresh()).toBeUndefined();
+        vi.advanceTimersByTime(1);
+        expect(fresh({}, {}, false)).toBeUndefined();
+        expect(fresh()?.stairStart).toBe(true);
+        return;
+      }
       history.push(step.survey);
       expect(fresh()?.phase).not.toContain("照明");
       history.pop();
