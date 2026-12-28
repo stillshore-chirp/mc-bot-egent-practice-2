@@ -4324,6 +4324,69 @@ it.each([
   },
 );
 
+it("starts a riverside field without a farming order or a remembered crop", () => {
+  const { store, world, blocks, state, agent } = setup();
+  const s = state();
+  const water = { ...origin, x: 5, y: 69 },
+    grass = { ...origin, x: 1 };
+  s.landmarks = { home: { ...origin, x: -6 } };
+  blocks.set(key(water), "water");
+  blocks.set(key(grass), "short_grass");
+  blocks.set(key({ ...grass, y: 69 }), "grass_block");
+  const plots: Point[] = [];
+  for (const x of [2, 3])
+    for (const z of [0, 1]) {
+      const p = { x, y: 69, z };
+      plots.push(p);
+      blocks.set(key(p), "grass_block");
+    }
+  let position = origin;
+  const stock = { stone_hoe: 1, wheat_seeds: 0 };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), position, food: 10, stock }),
+    fieldWater: () => [water],
+    seedGrass: () => [grass],
+  };
+  const next = (danger = false) => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent).provision(view, () => danger);
+  };
+  const first = plots[0];
+  if (!first) throw Error("Missing first plot");
+  const cut = { kind: "dig", position: grass };
+  expect(next()?.op).toEqual(cut);
+  expect(store.readRoom()).not.toHaveProperty("garden");
+  expect(next(true)?.op).not.toEqual(cut);
+  s.locks = ["place"];
+  expect(next()?.op).not.toEqual(cut);
+  s.locks = [];
+  blocks.set(key(water), "air");
+  expect(next()?.op).not.toEqual(cut);
+  blocks.set(key(water), "water");
+  blocks.set(key(first), "dirt_path");
+  expect(next()?.op).not.toEqual(cut);
+  blocks.set(key(first), "grass_block");
+  s.zones = [
+    {
+      kind: "protect",
+      dimension: "overworld",
+      a: { x: 2, y: 69, z: 0 },
+      b: { x: 3, y: 70, z: 1 },
+      id: 1,
+    },
+  ];
+  expect(next()?.op).not.toEqual(cut);
+  s.zones = [];
+  stock.wheat_seeds = 1;
+  expect(next()?.op).toMatchObject({ kind: "move_to", range: 1 });
+  position = { ...origin, x: 1 };
+  expect(next()?.op).toMatchObject({ kind: "equip", item: "stone_hoe" });
+  s.garden = { dimension: "overworld", anchor: first, plots };
+  stock.wheat_seeds = 0;
+  expect(next()?.op).not.toEqual(cut);
+});
+
 it("forages without a known field before leaving shelter for an iron tool", () => {
   const { store, world, blocks, state, agent } = setup();
   const survey = new Survey(
