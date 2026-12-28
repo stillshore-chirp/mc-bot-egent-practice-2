@@ -145,6 +145,7 @@ import {
   recentlyContestedWork,
   nearLoss,
   recovery,
+  failedRecoveryPickup,
   recoveryView,
   type Recovery,
 } from "./recovery.js";
@@ -7878,6 +7879,8 @@ export class Provisioner {
       delete s.seedPlot;
     }
     if ("loss" in a && !ok) {
+      if (op.kind === "collect_item" && a.pickupAt)
+        failedRecoveryPickup(a.loss, w.context(), a.pickupAt, op.entityId);
       const closer =
         op.kind === "move_to" &&
         range(w.context().position, a.loss.site) + 2 <

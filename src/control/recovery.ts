@@ -309,6 +309,64 @@ function descent(
 
 export interface Recovery extends Step {
   loss: Loss;
+  pickupAt?: Point;
+}
+
+// A failed trip still rules out walking back to the death site. Only a
+// player who actually reached the pile can check the remaining gear locally.
+// Entity ids are valid only in this connection.
+const reached = new WeakMap<Loss, { from: Point; missed: number }>();
+export function failedRecoveryPickup(
+  loss: Loss,
+  c: Context,
+  target: Point,
+  id: number,
+) {
+  if (
+    !loss.failed &&
+    loss.dimension === c.dimension &&
+    c.health > 0 &&
+    distance(c.position, target) <= 3 &&
+    distance(c.position, loss.site) <= 5 &&
+    Math.floor(c.position.y) === Math.floor(target.y)
+  )
+    reached.set(loss, { from: { ...c.position }, missed: id });
+  else reached.delete(loss);
+}
+
+function reachableGear(
+  w: World,
+  c: Context,
+  p: Point,
+  zones: RoomState["zones"],
+) {
+  if (
+    distance(c.position, p) > 4 ||
+    Math.floor(p.y) !== Math.floor(c.position.y) ||
+    w.safeApproach?.(p) === false
+  )
+    return false;
+  const steps = Math.ceil(distance(c.position, p) * 4);
+  for (let i = 0; i <= steps; i++) {
+    const ratio = steps ? i / steps : 0;
+    const q = cell({
+      x: c.position.x + (p.x - c.position.x) * ratio,
+      y: p.y,
+      z: c.position.z + (p.z - c.position.z) * ratio,
+    });
+    const head = { ...q, y: q.y + 1 };
+    const below = w.block({ ...q, y: q.y - 1 }) ?? "";
+    if (
+      offLimits(q, zones) ||
+      offLimits(head, zones) ||
+      !isAir(w.block(q) ?? "") ||
+      !isAir(w.block(head) ?? "") ||
+      (!galleryFloor(below) &&
+        !/^(grass_block|dirt|bedrock|iron_block|[a-z_]+_planks)$/u.test(below))
+    )
+      return false;
+  }
+  return true;
 }
 export function recovery(
   s: RoomState,
@@ -325,6 +383,21 @@ export function recovery(
     ...Object.keys(c.stock).filter((k) => c.stock[k]),
     ...Object.values(v.self.equipment).flatMap((i) => (i ? [i.name] : [])),
   ];
+  for (const loss of s.losses) {
+    const arrival = reached.get(loss);
+    if (
+      arrival &&
+      (loss.dimension !== c.dimension ||
+        distance(c.position, arrival.from) > 4 ||
+        threatened(v, loss.site) ||
+        (pursuit.get(loss) ?? 0) > now ||
+        c.health < recoveryHealth ||
+        v.self.inWater ||
+        v.self.inLava ||
+        v.self.onFire)
+    )
+      reached.delete(loss);
+  }
   let best: Recovery | undefined,
     high = -Infinity;
   for (const e of v.perception.nearbyDroppedItems?.entities ?? []) {
@@ -344,7 +417,22 @@ export function recovery(
         distance(p, x.site) <= 16,
     );
     const loss = losses[0];
-    if (!loss || loss.failed || distance(p, loss.site) > 8) continue;
+    if (!loss || distance(p, loss.site) > 8) continue;
+    if (loss.failed) {
+      const arrival = reached.get(loss);
+      if (
+        !arrival ||
+        e.id === arrival.missed ||
+        distance(arrival.from, p) > 4 ||
+        !loss.carried?.includes(item.name) ||
+        owned.includes(item.name) ||
+        !/(?:_(?:pickaxe|shovel|axe|sword|hoe|helmet|chestplate|leggings|boots)|^shield|^elytra)$/u.test(
+          item.name,
+        ) ||
+        !reachableGear(w, c, p, zones)
+      )
+        continue;
+    }
     const age = now - loss.at;
     if (age < 8000 || age > 270000 || age + e.distance * 550 > 280000) continue;
     const worth = value(item.name, item.count, owned, food, c.stock);
@@ -379,6 +467,7 @@ export function recovery(
       : {
           loss,
           phase,
+          pickupAt: { ...p },
           op: { kind: "collect_item", entityId: e.id },
         };
   }
