@@ -209,17 +209,22 @@ export function prepareBed(
   for (const wool of colors) {
     const held = free[wool] ?? 0;
     if (held >= 3) {
-      const enter = returnToRoom();
-      if (enter) return enter;
       const item = wool.replace(/_wool$/u, "_bed");
       const recipe = w.recipe(item, free);
       // With no boards the recipe picker can rank dyeing a different bed
       // (two missing ingredients) ahead of making one (three missing boards).
-      if (!recipe) return;
+      if (!recipe) return returnToRoom();
       const ready = recipe.input[wool] === 3 && !recipe.missing;
       const table = w
         .craftingTables?.()
         .find((p) => distance(home, p) < 16 && !restricted(p));
+      // Walk to the actual workbench before returning to the sleeping
+      // room. A bench in the yard may be on the other side of the gate.
+      const enter =
+        table && ready
+          ? workshopAccess(s, w, c, move(table, "寝床用の作業台へ").op)
+          : returnToRoom();
+      if (enter) return enter;
       const makeTable =
         !table && !free.crafting_table && !stored.crafting_table;
       if (!table && free.crafting_table) {

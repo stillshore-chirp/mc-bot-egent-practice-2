@@ -12748,6 +12748,39 @@ it("approaches the controlled workshop from below, crosses and leaves without by
   expect(leg(0, 70, 1)).toBeUndefined();
   expect(leg(1, 70, 3, true)?.op).toMatchObject({ position: { z: 1.5 } });
   expect(leg(0, 70, 1, true)?.op).toMatchObject({ position: { z: -0.5 } });
+  const yardTable = { x: -2, y: 64, z: -8 };
+  const survey = new Survey(
+    () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+    "test",
+  );
+  put(-2, 64, -8, "crafting_table");
+  put(-1, 63, -8, "grass_block");
+  const work = (position: Point, stock: Record<string, number>) => {
+    store.writeRoom(s);
+    return new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock, position }),
+        recipe: survey.recipe.bind(survey),
+        beds: () => [],
+        craftingTables: () => [yardTable],
+        visibleFloor: () => true,
+      },
+      agent,
+    ).provision(view, () => false);
+  };
+  const boards = { light_gray_wool: 4, oak_planks: 4 };
+  const outside = { x: 0.5, y: 70, z: -0.5 };
+  const go = work(outside, boards);
+  expect(go?.workshopDoor).toBeUndefined();
+  expect(go?.op).toMatchObject({ kind: "move_to", position: { y: 64 } });
+  expect(work({ x: -0.5, y: 64, z: -7.5 }, boards)?.op).toMatchObject({
+    kind: "craft",
+    item: "light_gray_bed",
+  });
+  expect(work(outside, { light_gray_bed: 1 })?.workshopDoor?.cross).toBe(true);
+  blocks.delete(key(yardTable));
   const under = {
     ...world,
     context: () => ({
