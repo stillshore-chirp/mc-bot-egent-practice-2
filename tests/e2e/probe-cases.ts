@@ -46,6 +46,8 @@ export const cases = [
   "detour",
   "high-window",
   "upslope",
+  "repair-resume",
+  "repair-retry",
   "yard",
   "workshop",
   "climb",
