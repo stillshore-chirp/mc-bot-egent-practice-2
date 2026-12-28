@@ -8653,6 +8653,131 @@ async function galleryTrial(
   }
 }
 
+async function contestedRepairTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const home = { x: 0, y: 208, z: -16 };
+  const site = { ...home, x: 13 };
+  try {
+    for (const command of [
+      "time set 3000",
+      "fill -24 206 -22 24 207 -10 dirt",
+      "setblock 14 207 -16 air",
+      "setblock -18 207 -16 air",
+      "tp " + bot + " 13.5 208 -15.5 -90 0",
+      "clear " + bot,
+      "give " + bot + " dirt 2",
+      'summon item 13.5 208 -15.5 {Item:{id:"minecraft:iron_sword",count:1},PickupDelay:0s}',
+      'summon husk 18.5 208 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["repair_guard"]}',
+    ])
+      await r.command(command);
+    await delay(900);
+    if (
+      (await readInventoryCount(r, bot, "iron_sword", "#kit", "fixture")) !== 1
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const at = Date.now();
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        losses: [
+          {
+            dimension,
+            site,
+            at: at - 280000,
+            failed: false,
+            carried: ["iron_sword"],
+          },
+        ],
+        repairs: [14, -18].map((x) => ({
+          dimension,
+          position: { ...home, x, y: 207 },
+          item: "dirt",
+          evidence: "yard",
+          at,
+        })),
+      }),
+    );
+    const room = makeRoom(client, store);
+    const view = await body.observe();
+    room.noteContestedLoss(view);
+    const back = room.provision(view, () => false);
+    if (!back?.retreat || back.op?.kind !== "move_to")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, dimension, back, "retreat");
+    await delay(600);
+    if (Math.abs((await readServerPosition(r, bot)).x) > 3)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const repair = async (x: number) => {
+      for (let i = 0; i < 6; i++) {
+        const step = room.provision(await body.observe(), () => false);
+        const op = step?.op;
+        checkpoint(
+          [
+            "patch",
+            x,
+            op?.kind ?? "none",
+            op && "position" in op ? Math.floor(op.position.x) : 0,
+          ].join("-"),
+        );
+        if (
+          !step ||
+          !op ||
+          (op.kind !== "equip" && !("repair" in step)) ||
+          (op.kind === "move_to" && op.position.x * x <= 0) ||
+          (op.kind === "place" && op.position.x !== x)
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        await executeRepairStep(room, body, dimension, step, "repair");
+        await delay(600);
+        if (op.kind === "place") {
+          await r.command(
+            `execute store success score #patch fixture if block ${x} 207 -16 dirt`,
+          );
+          if ((await readScore(r, "#patch", "fixture")) !== 1)
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          return;
+        }
+      }
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    };
+    await repair(-18);
+    const remaining = roomSchema.parse(store.readRoom()).repairs;
+    if (
+      remaining.length !== 1 ||
+      remaining[0]?.position.x !== 14 ||
+      Date.now() - at >= 20000
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // The first site is now the only outstanding repair. It must stay
+    // queued even after the other one has been finished.
+    const retry = room.provision(await body.observe(), () => false, "preview");
+    if (retry && "repair" in retry) throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("patch-deferred");
+    await r.command("tp @e[tag=repair_guard,limit=1] 38 208 -11");
+    await r.command(
+      "execute store success score #away fixture positioned 38 208 -11 if entity @e[tag=repair_guard,distance=..2]",
+    );
+    if ((await readScore(r, "#away", "fixture")) !== 1)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await delay(Math.max(0, at + 20100 - Date.now()));
+    await repair(14);
+    if (
+      roomSchema.parse(store.readRoom()).repairs.length ||
+      (await readInventoryCount(r, bot, "dirt", "#left", "fixture")) !== 0
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("both-repaired");
+  } finally {
+    store.close();
+  }
+}
+
 async function repairOrderTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -14020,6 +14145,7 @@ export async function verifyOrdeal(
         armoredReturnTrial(client, body, r, bot, owner, create, false, true),
       "armored-return": () =>
         armoredReturnTrial(client, body, r, bot, owner, create),
+      "repair-retreat": () => contestedRepairTrial(client, body, r, bot),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),
       "timber-break": () => localTimberTrial(client, body, r, bot, false, true),
