@@ -410,6 +410,9 @@ export function escapeRoute(
     );
   let best = -Infinity;
   let result: PlayerOperation | undefined;
+  const closeBlast = blastThreat(contacts);
+  let blastExit: PlayerOperation | undefined;
+  let blastScore = -Infinity;
   // A succession of locally optimal exits can lead ever farther into the
   // wilderness. Keep the original exit as a fallback even during a chase.
   // Only an observed shooter already present in the caller's threat set
@@ -595,9 +598,24 @@ export function escapeRoute(
           shelter = exit(x, y, z);
           shelterScore = score;
         }
-        if (gap > start + 0.4 && score > best) {
-          best = score;
-          result = exit(x, y, z);
+        if (gap > start + 0.4) {
+          if (score > best) {
+            best = score;
+            result = exit(x, y, z);
+          }
+          // At the edge of a block, centring in place can outscore a
+          // side exit after a recent turn or a step up. Keep a real
+          // escape that does not cut across another threat.
+          if (
+            closeBlast &&
+            Math.hypot(ux, uz) >= 1.5 &&
+            closest >= minimumGap &&
+            risk <= 0.6 &&
+            score > blastScore
+          ) {
+            blastScore = score;
+            blastExit = exit(x, y, z);
+          }
         }
         if (
           home &&
@@ -664,6 +682,14 @@ export function escapeRoute(
   if (seekMealCover && shelter) {
     preserveClearance?.(minimumGap);
     return shelter;
+  }
+  if (
+    blastExit &&
+    result?.kind === "move_to" &&
+    Math.hypot(result.position.x - p.x, result.position.z - p.z) < 1
+  ) {
+    preserveClearance?.(minimumGap);
+    return blastExit;
   }
   returnExit = breakaway ?? returnExit ?? flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);

@@ -395,6 +395,64 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it.each([-1, 1])(
+    "takes a clear blast exit along an earlier leg instead of centring in place (%i)",
+    (side) => {
+      const mob = enemy("creeper", 5.52, {
+        position: { x: -5.5, y: 70, z: 0.5, dimension: "overworld" },
+      });
+      const v = view([mob]);
+      Object.assign(v.self.position, { x: 0.02 });
+      // The search can revisit the starting cell. Its centre gains 0.48
+      // blocks of clearance but is already within the move's 0.5 range.
+      const op = escapeRoute(
+        v,
+        floor,
+        [mob.position],
+        (p) => p.x === 0 && side * p.z >= 0 && side * p.z <= 3,
+        [],
+        home,
+        undefined,
+        undefined,
+        false,
+        false,
+        undefined,
+        [{ x: 0.5, y: 70, z: 0.5 + side * 3 }],
+      );
+      if (op?.kind !== "move_to") throw Error("missing lateral escape");
+      expect(op.position.x).toBe(0.5);
+      expect(side * (op.position.z - 0.5)).toBeGreaterThanOrEqual(2);
+      expect(side * (op.position.z - 0.5)).toBeLessThanOrEqual(3);
+    },
+  );
+
+  it("takes a permitted step up even without a retreat history", () => {
+    const mob = enemy("creeper", Math.hypot(5.52, 1.16), {
+      position: { x: -5.5, y: 70, z: 1.66, dimension: "overworld" },
+    });
+    const v = view([mob]);
+    Object.assign(v.self.position, { x: 0.02 });
+    const ledge: Worksite = {
+      ...floor,
+      cell: (p) => (p.z === 2 && p.y === 70 ? "stone" : floor.cell(p)),
+    };
+    const pick = (limit: number) =>
+      escapeRoute(
+        v,
+        ledge,
+        [mob.position],
+        (p) => p.x === 0 && p.z >= 0 && p.z <= limit,
+        [],
+        home,
+      );
+    expect(pick(2)).toMatchObject({
+      kind: "move_to",
+      position: { x: 0.5, y: 71, z: 2.5 },
+    });
+    // No exit when even the first sideways step is forbidden.
+    expect(pick(0)).toBeUndefined();
+  });
+
   it("prefers a clear side step to hopping back into a dead end beside a creeper", () => {
     const mob = enemy("creeper", 6);
     const pick = (alternate: boolean, level = 70) => {
