@@ -12197,6 +12197,24 @@ it("uses a nearby trunk during a stalled return without dropping the repair or i
   s.locks = [];
   s.repairs = [];
   expect(plan()?.op).toEqual({ kind: "dig", position: p });
+  // A stocked workshop can be surrounded by a cleared area.
+  p.x = 104;
+  for (const [y, item] of [
+    [69, "grass_block"],
+    [70, "oak_log"],
+    [71, "oak_leaves"],
+  ] as const)
+    blocks.set(key({ ...p, y }), item);
+  expect(plan()?.timber).toEqual(p);
+  p.x = 204;
+  for (const [y, item] of [
+    [69, "grass_block"],
+    [70, "oak_log"],
+    [71, "oak_leaves"],
+  ] as const)
+    blocks.set(key({ ...p, y }), item);
+  expect(plan()?.timber).toBeUndefined();
+  p.x = 3;
   s.repairs = [
     {
       item: "dirt",

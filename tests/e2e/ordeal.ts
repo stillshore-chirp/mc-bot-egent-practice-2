@@ -13415,6 +13415,7 @@ export async function verifyOrdeal(
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
       "wool-bed": () => woolTrial(client, body, r, bot, true),
+      "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       forest: () => forestTrial(client, body, r, bot),
       "first-bed": () => firstBedTrial(client, body, r, bot),
@@ -14653,8 +14654,10 @@ async function stalledReturnTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  far = false,
 ) {
   const store = CompanionStore.open(":memory:");
+  const x = far ? 48 : 3;
   const home = { x: 0, y: 208, z: 0 },
     hole = { x: 6, y: 206, z: 1 },
     w = client.survey;
@@ -14662,13 +14665,13 @@ async function stalledReturnTrial(
     for (const cmd of [
       "difficulty peaceful",
       "time set 3000",
-      "fill -9 201 -9 9 201 9 grass_block",
+      "fill -9 201 -9 54 201 9 grass_block",
       "fill -2 207 -2 2 207 2 oak_planks",
       "setblock 0 208 0 chest",
       "fill 5 205 0 7 207 2 dirt",
       "setblock 6 206 1 air",
-      "fill 3 202 0 3 204 0 oak_log",
-      "setblock 3 205 0 oak_leaves[persistent=true]",
+      `fill ${x} 202 0 ${x} 204 0 oak_log`,
+      `setblock ${x} 205 0 oak_leaves[persistent=true]`,
       "tp " + bot + " 0.5 202 0.5 -90 0",
       "clear " + bot,
       ...[
@@ -14725,7 +14728,7 @@ async function stalledReturnTrial(
       if (step.op.kind === "move_to" && step.op.position.y > 204) return false;
       await room.supply(
         step,
-        async (op, _p, _e, guard) => {
+        async (op, _p, _e, guard, timberWater) => {
           if (op.kind === "dig")
             await body.execute({
               kind: "look",
@@ -14739,7 +14742,11 @@ async function stalledReturnTrial(
             op,
             undefined,
             op.kind === "dig",
-            guard ? { confirmDig: guard } : undefined,
+            guard
+              ? { confirmDig: guard }
+              : timberWater
+                ? { timberWater }
+                : undefined,
           );
           checkpoint(
             "stalled-" +
@@ -14763,7 +14770,7 @@ async function stalledReturnTrial(
         );
         const repairs = roomSchema.parse(store.readRoom()).repairs;
         await r.command(
-          "execute store success score #stalled fixture run execute if block 0 208 0 chest if block 6 206 1 air if block 3 202 0 air if block 3 203 0 air if block 3 204 0 air",
+          `execute store success score #stalled fixture run execute if block 0 208 0 chest if block 6 206 1 air if block ${x} 202 0 air if block ${x} 203 0 air if block ${x} 204 0 air`,
         );
         const intact = await readScore(r, "#stalled", "fixture");
         checkpoint(`stalled-check-${n}-${intact}-${repairs.length}`);

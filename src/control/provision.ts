@@ -6043,10 +6043,9 @@ export class Provisioner {
           !s.locks.includes("dig") &&
           !Object.keys(free).some((k) => free[k] && /_(log|planks)$/u.test(k))
         ) {
-          const log = drop(fallenLogs, true) ?? tree(true);
+          const log = drop(fallenLogs, true) ?? tree();
           if (
             eligible(log) &&
-            !log.timberWater?.length &&
             (!log.timber || !reservedSite(s, c.dimension, log.timber))
           )
             return choose(
