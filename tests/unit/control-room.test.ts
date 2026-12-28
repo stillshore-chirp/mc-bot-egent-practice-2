@@ -4831,6 +4831,87 @@ it.each(["ground", "scaffold", "away"])(
   },
 );
 
+it("starts a first iron trip only with a stocked kit, a bed and a real reserve shortfall", async () => {
+  const { store, world, blocks, agent, state, add } = setup();
+  const s = state();
+  const bed = { ...origin, x: -2 };
+  const ore = { ...origin, x: 15 };
+  s.landmarks = { home: origin, bed };
+  blocks.set(key(origin), "chest");
+  blocks.set(key(bed), "red_bed");
+  blocks.set(key(ore), "iron_ore");
+  blocks.set(key({ ...origin, y: 69 }), "iron_block");
+  const stock = {
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    iron_shovel: 1,
+    iron_hoe: 1,
+    iron_axe: 1,
+    torch: 128,
+    bread: 24,
+    iron_ingot: 3,
+    iron_block: 1,
+  };
+  const observation = {
+    ...view,
+    self: {
+      ...view.self,
+      equipment: {
+        hand: { name: "iron_pickaxe", durability: 100 },
+        "off-hand": { name: "shield", durability: 100 },
+        head: { name: "iron_helmet", durability: 100 },
+        torso: { name: "iron_chestplate", durability: 100 },
+        legs: { name: "iron_leggings", durability: 100 },
+        feet: { name: "iron_boots", durability: 100 },
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  const next = () => {
+    store.writeRoom(s);
+    return new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock }),
+        ironSites: () => [ore],
+      },
+      agent,
+    ).provision(observation, () => false);
+  };
+  const trip = () => next()?.op;
+  expect(trip()).toMatchObject({
+    kind: "move_to",
+    position: { ...ore, x: 15.5, z: 0.5 },
+  });
+  for (const lock of ["dig", "move_to"] as const) {
+    s.locks = [lock];
+    expect(trip()).toBeUndefined();
+  }
+  s.locks = [];
+  blocks.delete(key(bed));
+  expect(trip()).toBeUndefined();
+  blocks.set(key(bed), "red_bed");
+  s.storageMemory = [
+    {
+      dimension: "overworld",
+      position: origin,
+      stock: { raw_iron: 64, iron_ingot: 52 },
+      space: {},
+      at: Date.now(),
+    },
+  ];
+  expect(trip()).toBeUndefined();
+  stock.iron_ingot = 2;
+  expect(trip()).toMatchObject({
+    kind: "move_to",
+    position: { ...ore, x: 15.5, z: 0.5 },
+  });
+  await add({ kind: "supply", item: "cobblestone", count: 2 });
+  s.jobs = state().jobs;
+  expect(s.jobs).toHaveLength(1);
+  expect(trip()).toBeUndefined();
+});
+
 it.each([true, false])(
   "harvests a ripe tended plot when stocked (pending patch %s) and collects after the last seed",
   async (pending) => {
