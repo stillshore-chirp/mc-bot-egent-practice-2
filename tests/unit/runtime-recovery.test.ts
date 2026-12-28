@@ -1135,6 +1135,97 @@ describe("CompanionRuntime", () => {
     });
     await runtime.shutdown();
   });
+  it.each(["wounded", "arrived", "stop"])(
+    "rechecks a prolonged wounded escape without overlapping actions (%s)",
+    async (mode) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({
+          cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+          targets: () => [],
+        }),
+      });
+      const runtime = createRuntime(
+        store,
+        body,
+        new FakeAgent([emptyDecision()]),
+      );
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(10);
+      const hit = () =>
+        body.emit({
+          type: "bot_damaged",
+          at: new Date().toISOString(),
+          source: null,
+          confidence: "unknown",
+        });
+      body.observation = makeObservation({
+        health: 15,
+        nearbyHostiles: makeNearbyHostiles([
+          hostileEntity(15, 3),
+          hostileEntity(16, 4),
+        ]),
+      });
+      let first: AbortSignal | undefined;
+      let arrive: (() => void) | undefined;
+      let busy = 0,
+        overlap = 0;
+      body.executeHandler = async (op, signal) => {
+        if (busy++) overlap++;
+        try {
+          if (body.executed.length === 1) {
+            first = signal;
+            return await new Promise<PlayerOperationResult>((resolve) => {
+              arrive = () =>
+                resolve(
+                  body.result(op, "escaped", "successful", body.observation),
+                );
+              signal?.addEventListener(
+                "abort",
+                () => resolve(body.result(op, "recheck", "interrupted", null)),
+                { once: true },
+              );
+            });
+          }
+          return body.result(op, "other", "successful", body.observation);
+        } finally {
+          busy--;
+        }
+      };
+      hit();
+      await vi.advanceTimersByTimeAsync(1000);
+      hit();
+      expect(body.executed[0]?.kind).toBe("move_to");
+      expect(first?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1100);
+      if (mode === "stop") await runtime.stop("Builder");
+      if (mode === "arrived") {
+        body.observation = makeObservation();
+        arrive?.();
+      } else {
+        hit();
+        hit();
+      }
+      await vi.advanceTimersByTimeAsync(90);
+      expect(overlap).toBe(0);
+      expect(first?.aborted).toBe(mode !== "arrived");
+      expect(body.executed).toHaveLength(mode === "wounded" ? 2 : 1);
+      if (mode === "wounded") {
+        const [first, second] = body.executed;
+        if (first?.kind !== "move_to" || second?.kind !== "move_to")
+          throw Error("missing exit");
+        expect(
+          Math.hypot(
+            first.position.x - second.position.x,
+            first.position.z - second.position.z,
+          ),
+        ).toBeGreaterThanOrEqual(1.8);
+      }
+      await runtime.shutdown();
+    },
+  );
+
   it("changes direction after a lethal first move on the same respawn tile", async () => {
     const { store } = freshStore();
     const body = Object.assign(new FakeBody(store), {

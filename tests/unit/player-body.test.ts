@@ -1208,6 +1208,68 @@ describe("player body", () => {
     }
   });
 
+  it.each(["equip", "consume"])(
+    "only detaches the pending meal acknowledgement on abort during %s",
+    async (phase) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        const bread = prepareConsumeFixture(fake);
+        const body = new MineflayerPlayerBody(() => fake.bot);
+        const controller = new AbortController();
+        let finish!: () => void;
+        let cancel!: (error: Error) => void;
+        const pending = new Promise<void>((resolve, reject) => {
+          finish = resolve;
+          cancel = reject;
+        });
+        const consume = vi.fn(() => pending);
+        if (phase === "equip")
+          Object.assign(fake.bot, { equip: () => pending });
+        Object.assign(fake.bot, { consume });
+        const meal = body.execute(
+          { kind: "consume", item: "bread" },
+          controller.signal,
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(2100);
+        const result = await meal;
+        expect(result.status).toBe("interrupted");
+        expect(result.after?.self.food).toBe(19);
+        expect(fake.bot.deactivateItem).toHaveBeenCalled();
+        expect(result.recoveryRequired).toBe(phase === "equip");
+        if (phase === "equip") {
+          expect(consume).not.toHaveBeenCalled();
+          await expect(body.execute({ kind: "consume" })).rejects.toThrow(
+            /still settling/,
+          );
+          finish();
+        } else {
+          expect(consume).toHaveBeenCalledTimes(1);
+          expect(
+            Date.parse(result.completedAt) - Date.parse(result.startedAt),
+          ).toBeLessThan(200);
+          consume.mockImplementationOnce(async () => {
+            fake.bot.food = 20;
+            const inventory = fake.bot.inventory as unknown as {
+              slots: unknown[];
+            };
+            inventory.slots[36] = null;
+            fake.inventory.emit("updateSlot", 36, bread, null);
+          });
+          const next = body.execute({ kind: "consume" });
+          cancel(new Error("previous meal cancelled"));
+          await vi.advanceTimersByTimeAsync(100);
+          expect((await next).status).toBe("successful");
+        }
+        await vi.advanceTimersByTimeAsync(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("lets stop interrupt consume confirmation", async () => {
     vi.useFakeTimers();
     try {

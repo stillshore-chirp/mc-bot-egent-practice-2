@@ -4463,7 +4463,11 @@ export class MineflayerPlayerBody implements PlayerBody {
         await bot.equip(food, "hand");
         if (signal.aborted) throw abortError(signal);
         active.consumeStatusCleanup = this.captureConsumeStatus(bot, active);
-        await consumeHeld(bot, food.name);
+        // Mineflayer activates the item synchronously, then only waits for
+        // acknowledgement. cleanupAction releases use, but that packet does
+        // not settle consume(). Keep equip serialized above and detach only
+        // the passive wait so a retreat can start immediately on damage.
+        await waitForAction(consumeHeld(bot, food.name), signal);
         return;
       }
       case "toss": {
