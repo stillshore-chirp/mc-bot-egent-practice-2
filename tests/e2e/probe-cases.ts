@@ -58,6 +58,7 @@ export const cases = [
   "forest",
   "first-bed",
   "first-bed-near",
+  "first-bed-no-table",
   "first-workshop",
   "high-window",
   "upslope",

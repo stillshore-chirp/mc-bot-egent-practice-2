@@ -17,7 +17,7 @@ import type { Stores, Trip } from "./storage.js";
 import { workshopAccess } from "./workshop-access.js";
 
 const floor =
-  /^(?:[a-z_]+_planks|stone|stone_bricks|bricks|cobblestone|grass_block|dirt|andesite|polished_andesite|deepslate_tiles)$/u;
+  /^(?:[a-z_]+_planks|iron_block|stone|stone_bricks|bricks|cobblestone|grass_block|dirt|andesite|polished_andesite|deepslate_tiles)$/u;
 const sides = [
   [1, 0],
   [-1, 0],
@@ -32,6 +32,63 @@ export function hasBed(s: RoomState, w: World, home: Point) {
     if (block == null || block.endsWith("_bed")) return true;
   }
   return w.beds?.().some((b) => distance(home, b.head) <= 24);
+}
+
+function bedSpace(s: RoomState, w: World, c: Context, cells: Point[]) {
+  const vacant = (p: Point) =>
+    w.block(p) === "air" &&
+    w.block(offset(p)) === "air" &&
+    floor.test(w.block(offset(p, 0, -1)) ?? "") &&
+    !reservedSite(s, c.dimension, p);
+  for (const p of cells) {
+    if (!vacant(p)) return;
+    const adjacent = sides.map(([x, z]) => offset(p, x, 0, z));
+    if (
+      adjacent.some((q) =>
+        /(?:_door|_gate|_bed|ladder|trapdoor|pressure_plate)$/u.test(
+          w.block(q) ?? "",
+        ),
+      )
+    )
+      return;
+    if (
+      !adjacent.some(
+        (q) => !cells.some((cell) => key(q) === key(cell)) && vacant(q),
+      )
+    )
+      return;
+  }
+  return true;
+}
+
+export function tableSpace(s: RoomState, w: World, c: Context, p: Point) {
+  const home = s.landmarks?.home;
+  const d = distance(c.position, offset(p, 0.5, 0, 0.5));
+  return (
+    !!home &&
+    Math.abs(p.y - home.y) <= 1 &&
+    distance(home, p) <= 10 &&
+    d >= 1.3 &&
+    d <= 2.4 &&
+    bedSpace(s, w, c, [p]) &&
+    w.visibleFloor?.(p, true)
+  );
+}
+
+function sites(c: Context) {
+  const sites: Point[] = [];
+  for (let x = -3; x <= 3; x++)
+    for (let z = -3; z <= 3; z++)
+      sites.push({
+        x: Math.floor(c.position.x) + x,
+        y: Math.floor(c.position.y),
+        z: Math.floor(c.position.z) + z,
+      });
+  return sites.sort(
+    (a, b) =>
+      distance(c.position, offset(a, 0.5, 0, 0.5)) -
+      distance(c.position, offset(b, 0.5, 0, 0.5)),
+  );
 }
 
 // The player looks at the top face of the support before placing. The head
@@ -49,29 +106,7 @@ export function bedHead(s: RoomState, w: World, c: Context, foot: Point) {
     Math.abs(dx) > Math.abs(dz)
       ? offset(foot, Math.sign(dx), 0, 0)
       : offset(foot, 0, 0, Math.sign(dz));
-  const vacant = (p: Point) =>
-    w.block(p) === "air" &&
-    w.block(offset(p)) === "air" &&
-    floor.test(w.block(offset(p, 0, -1)) ?? "") &&
-    !reservedSite(s, c.dimension, p);
-  for (const p of [foot, head]) {
-    if (!vacant(p)) return;
-    const adjacent = sides.map(([x, z]) => offset(p, x, 0, z));
-    if (
-      adjacent.some((q) =>
-        /(?:_door|_gate|_bed|ladder|trapdoor|pressure_plate)$/u.test(
-          w.block(q) ?? "",
-        ),
-      )
-    )
-      return;
-    if (
-      !adjacent.some(
-        (q) => key(q) !== key(head) && key(q) !== key(foot) && vacant(q),
-      )
-    )
-      return;
-  }
+  if (!bedSpace(s, w, c, [foot, head])) return;
   return w.visibleFloor?.(foot, true) ? head : undefined;
 }
 
@@ -134,17 +169,7 @@ export function prepareBed(
   if (bed) {
     const enter = returnToRoom();
     if (enter) return enter;
-    const sites: Point[] = [];
-    for (let x = -3; x <= 3; x++)
-      for (let z = -3; z <= 3; z++)
-        sites.push({
-          x: Math.floor(c.position.x) + x,
-          y: Math.floor(c.position.y),
-          z: Math.floor(c.position.z) + z,
-        });
-    for (const p of sites.sort(
-      (a, b) => distance(c.position, a) - distance(c.position, b),
-    )) {
+    for (const p of sites(c)) {
       if (Math.abs(p.y - home.y) > 1 || distance(p, home) > 10) continue;
       const head = bedHead(s, w, c, p);
       if (!head) continue;
@@ -179,21 +204,48 @@ export function prepareBed(
       if (enter) return enter;
       const item = wool.replace(/_wool$/u, "_bed");
       const recipe = w.recipe(item, free);
-      if (recipe?.input[wool] !== 3) continue;
-      if (recipe.missing) {
+      // With no boards the recipe picker can rank dyeing a different bed
+      // (two missing ingredients) ahead of making one (three missing boards).
+      if (!recipe) continue;
+      const ready = recipe.input[wool] === 3 && !recipe.missing;
+      const table = w
+        .craftingTables?.()
+        .find((p) => distance(home, p) < 16 && !restricted(p));
+      const makeTable =
+        !table && !free.crafting_table && !stored.crafting_table;
+      if (!table && free.crafting_table) {
+        for (const position of sites(c)) {
+          if (!tableSpace(s, w, c, position)) continue;
+          const step: Step = {
+            phase: "寝床用の作業台を設置",
+            expectedBlock: "air",
+            op: { kind: "place", item: "crafting_table", position, face: "up" },
+          };
+          if (eligible(step)) return step;
+        }
+        return;
+      }
+      if (!table && stored.crafting_table) return take("crafting_table", 1);
+      if (makeTable && w.recipe("crafting_table", free)?.missing === 0)
+        return {
+          phase: "寝床用の作業台を製作",
+          op: { kind: "craft", item: "crafting_table", count: 1 },
+        };
+      if (makeTable || !ready) {
+        const count = makeTable ? 4 : 3;
         const planks = items.find(
-          (k) => k.endsWith("_planks") && total(k) >= 3,
+          (k) =>
+            k.endsWith("_planks") &&
+            total(k) >= count &&
+            (free[k] ?? 0) < count,
         );
-        if (planks) return take(planks, 3 - (free[planks] ?? 0));
-        const boards = fieldPlanks(w, free, 3);
+        if (planks) return take(planks, count - (free[planks] ?? 0));
+        const boards = fieldPlanks(w, free, count);
         if (boards) return boards;
         const log = items.find((k) => k.endsWith("_log") && stored[k]);
         if (log) return take(log, 1);
         return;
       }
-      const table = w
-        .craftingTables?.()
-        .find((p) => distance(home, p) < 16 && !restricted(p));
       if (!table) return;
       return bedCraft(w, c, table, item, zones, eligible);
     }
