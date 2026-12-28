@@ -4928,6 +4928,129 @@ async function salvageTrial(
   return true;
 }
 
+async function nearbySalvageTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const site = { x: 16, y: 208, z: -16 };
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "fill 5 207 -19 22 207 -13 stone",
+      "clear " + bot,
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+      "tp " + bot + " 8.5 208 -15.5 -90 10",
+      'summon item 16.5 208 -15.5 {Tags:["nearSalvage"],PickupDelay:32767s,Item:{id:"minecraft:netherite_pickaxe",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      'summon item 19.5 208 -15.5 {Tags:["nearSalvage"],Item:{id:"minecraft:diamond_chestplate",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const start = await body.observe();
+    store.writeRoom(
+      roomSchema.parse({
+        losses: [
+          {
+            site,
+            dimension: start.dimension,
+            at: Date.now() - 30000,
+            failed: false,
+            carried: ["netherite_pickaxe", "diamond_chestplate"],
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const dispatch: Execute = async (op) => {
+      const outcome = await body.execute(op, undefined, true);
+      checkpoint(`salvage-near-${op.kind}-${outcome.status}`);
+      return outcome.status === "successful" ? body.observe() : null;
+    };
+    const target = (v: typeof start, name: string) =>
+      v.perception.nearbyDroppedItems?.entities.find(
+        (d) => d.droppedItem?.name === name,
+      );
+    const pick = target(start, "netherite_pickaxe");
+    const first = room.provision(start, () => false);
+    if (
+      !pick ||
+      pick.distance < 6 ||
+      !target(start, "diamond_chestplate") ||
+      !first ||
+      !("loss" in first) ||
+      first.op?.kind !== "collect_item" ||
+      first.op.entityId !== pick.id
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await room.supply(first, dispatch, () => true);
+    await delay(650);
+    const near = await body.observe();
+    const alternate = target(near, "diamond_chestplate");
+    const pos = await readServerPosition(r, bot);
+    checkpoint(`salvage-near-arrival-${Math.round(pos.x * 10)}`);
+    if (
+      !alternate ||
+      !target(near, "netherite_pickaxe") ||
+      Math.abs(pos.x - 16.5) > 2 ||
+      !roomSchema.parse(store.readRoom()).losses[0]?.failed
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const second = room.provision(near, () => false);
+    checkpoint("salvage-near-next-" + (second?.op?.kind ?? "none"));
+    if (
+      !second ||
+      second.op?.kind !== "collect_item" ||
+      second.op.entityId !== alternate.id
+    )
+      return false;
+    checkpoint("salvage-near-alternate");
+    await room.supply(second, dispatch, () => true);
+    await delay(600);
+    const wear = room.provision(await body.observe(), () => false);
+    if (
+      !wear ||
+      wear.op?.kind !== "equip" ||
+      wear.op.item !== "diamond_chestplate"
+    )
+      return false;
+    await room.supply(wear, dispatch, () => true);
+    await delay(450);
+    const after = await body.observe();
+    const next = room.provision(after, () => false);
+    if (
+      (next && "loss" in next) ||
+      next?.op?.kind === "collect_item" ||
+      !target(after, "netherite_pickaxe")
+    )
+      return false;
+    const walk = await body.execute({
+      kind: "move_to",
+      position: { x: 8.5, y: 208, z: -15.5 },
+      range: 0.45,
+    });
+    await r.command(
+      "execute store success score #nearGear fixture run execute if items entity " +
+        bot +
+        " armor.chest diamond_chestplate if entity @e[tag=nearSalvage,type=item]",
+    );
+    checkpoint("salvage-near-return-" + walk.status);
+    return (
+      walk.status === "successful" &&
+      (await readServerPosition(r, bot)).x < 10 &&
+      (await readScore(r, "#nearGear", "fixture")) === 1 &&
+      client.survey.context().health === 20
+    );
+  } finally {
+    store.close();
+    await r.command("kill @e[type=item,tag=nearSalvage]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 5 207 -19 22 207 -13 air");
+    await delay(500);
+  }
+}
+
 async function burialTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -15464,6 +15587,7 @@ export async function verifyOrdeal(
         mealReturnTrial(client, body, r, bot, owner, create, "reserve"),
       recover: () => mealReturnTrial(client, body, r, bot, owner, create),
       packed: () => packedTrial(client, body, r, bot, owner, create),
+      "salvage-near": () => nearbySalvageTrial(client, body, r, bot),
       salvage: () => salvageTrial(client, body, r, bot),
       burial: () => burialTrial(client, body, r, bot, owner, create),
       "burial-stack": () =>

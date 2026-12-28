@@ -105,6 +105,7 @@ export const cases = [
   "recover-second",
   "packed",
   "salvage",
+  "salvage-near",
   "burial",
   "burial-stack",
   "burial-sealed",

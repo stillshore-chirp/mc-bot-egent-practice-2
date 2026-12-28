@@ -10312,6 +10312,146 @@ it("remembers a contested repair approach after retreat and resumes it when clea
   expect(plan(false)).toMatchObject({ repair: { position: { x: 14 } } });
 });
 
+it.each([
+  "arrived",
+  "far",
+  "same",
+  "gone",
+  "wall",
+  "ledge",
+  "water",
+  "enemy",
+  "protected",
+  "outside",
+  "second miss",
+] as const)(
+  "limits alternate recovery after a failed pickup to reachable gear (%s)",
+  async (mode) => {
+    const { world, store, agent, state, blocks } = setup();
+    const dimension = "overworld";
+    const site = { ...origin, x: 10 };
+    const alternate = { ...origin, x: 13 };
+    const data = state();
+    data.losses = [
+      {
+        site,
+        dimension,
+        at: Date.now() - 30000,
+        failed: false,
+        carried: [
+          "netherite_pickaxe",
+          "diamond_chestplate",
+          "diamond_leggings",
+        ],
+      },
+    ];
+    if (mode === "protected")
+      data.zones = [
+        { id: 1, kind: "protect", dimension, a: alternate, b: alternate },
+      ];
+    store.writeRoom(data);
+    let position = origin;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position }),
+        block: (p) => blocks.get(key(p)) ?? (p.y === 69 ? "stone" : "air"),
+      },
+      agent,
+    );
+    function plan(first = false, third = false) {
+      const item = (name: string, id: number, point: Point) => ({
+        id,
+        position: { ...point, dimension },
+        distance: Math.hypot(position.x - point.x, position.y - point.y),
+        droppedItem: { name, count: 1 },
+      });
+      const observed = {
+        ...view,
+        self: {
+          ...view.self,
+          health: 20,
+          position,
+          equipment: {
+            torso: { name: "iron_chestplate", durability: 100 },
+            legs: { name: "iron_leggings", durability: 100 },
+          },
+        },
+        perception: {
+          ...view.perception,
+          nearbyHostiles: {
+            entities:
+              mode === "enemy" && !first
+                ? [
+                    {
+                      position: { ...site, dimension },
+                      health: 20,
+                      distance: 3,
+                    },
+                  ]
+                : [],
+          },
+          nearbyDroppedItems: {
+            entities: [
+              ...(first || mode !== "gone"
+                ? [item("netherite_pickaxe", 51, site)]
+                : []),
+              ...(mode === "same" || mode === "gone"
+                ? []
+                : [item("diamond_chestplate", 52, alternate)]),
+              ...(third
+                ? [item("diamond_leggings", 53, { ...site, x: 11 })]
+                : []),
+            ],
+          },
+        },
+      } as unknown as PlayerBodyObservation;
+      return room.provision(observed, () => false);
+    }
+    const initial = plan(true);
+    if (!initial || !("loss" in initial))
+      throw Error("missing initial recovery");
+    expect(initial.op).toEqual({ kind: "collect_item", entityId: 51 });
+    await room.supply(
+      initial,
+      async () => {
+        if (mode !== "far") position = site;
+        return null;
+      },
+      () => true,
+    );
+    expect(state().losses[0]?.failed).toBe(true);
+    if (mode === "wall") blocks.set(key({ ...site, x: 11 }), "stone");
+    if (mode === "water") blocks.set(key(alternate), "water");
+    if (mode === "ledge") alternate.y--;
+    if (mode === "outside") position = { ...origin, x: 16 };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600);
+    try {
+      const next = plan();
+      if (mode === "arrived" || mode === "second miss") {
+        if (!next || !("loss" in next)) throw Error("missed reachable gear");
+        expect(next.op).toEqual({ kind: "collect_item", entityId: 52 });
+        if (mode === "second miss") {
+          await room.supply(
+            next,
+            async () => null,
+            () => true,
+          );
+          clock.mockReturnValue(Date.now() + 600);
+          const again = plan(false, true);
+          expect(again && "loss" in again).not.toBe(true);
+        }
+      } else {
+        expect(next && "loss" in next).not.toBe(true);
+        expect(next?.op?.kind).not.toBe("collect_item");
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
 it("breaks off contested recovery across sword, supplies and blind iron search", () => {
   const { world, agent, store } = setup();
   const state = roomSchema.parse(store.readRoom());
