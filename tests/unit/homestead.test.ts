@@ -17,7 +17,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ControlRoom } from "../../src/control/room.js";
 import { position, roomSchema, type Stock } from "../../src/control/model.js";
 import { designGarden } from "../../src/control/garden.js";
-import { canPatch, findBreach, surveyYard } from "../../src/control/repair.js";
+import {
+  canPatch,
+  findBreach,
+  keepsExit,
+  surveyYard,
+} from "../../src/control/repair.js";
 import { offset } from "../../src/control/homestead.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { CompanionAgent } from "../../src/player/agent.js";
@@ -551,6 +556,57 @@ it("remembers only broken wall spans, leaving craters, flat gates, cliffs and cr
   expect(canPatch(state, w, c, post)).toBe(true);
   put(offset(origin, 6, 0, 5), "oak_fence_gate");
   expect(canPatch(state, w, c, post)).toBe(false);
+});
+
+it("uses existing iron supports without mining iron or making natural ground a repair target", () => {
+  const { w, c, state, put } = fixture();
+  const position = offset(origin, 3, 1);
+  const test = (item: string) =>
+    canPatch(state, w, c, {
+      item,
+      position,
+      evidence: "blast",
+      dimension: c.dimension,
+      at: Date.now(),
+    });
+  put(position, "air");
+  for (const [x, y, z] of [
+    [0, -1, 0],
+    [0, 1, 0],
+    [1, 0, 0],
+  ] as const)
+    put(offset(position, x, y, z), "air");
+  expect(test("oak_planks")).toBe(false);
+  put(offset(position), "iron_block");
+  expect(test("oak_planks")).toBe(true);
+  expect(test("bamboo_fence")).toBe(false);
+  put(offset(position), "air");
+  put(offset(position, 0, -1), "iron_block");
+  expect(test("bamboo_fence")).toBe(true);
+  expect(test("iron_block")).toBe(false);
+  expect(test("dirt")).toBe(false);
+  state.zones.push({
+    id: 1,
+    kind: "protect",
+    dimension: c.dimension,
+    a: position,
+    b: position,
+  });
+  expect(test("bamboo_fence")).toBe(false);
+});
+
+it("checks the remaining exit on an iron floor under a low ceiling", () => {
+  const { w, put } = fixture();
+  const exit = offset(origin, -1, 0),
+    fill = offset(origin, 1, 0);
+  for (const z of [-1, 1]) put(offset(origin, 0, 0, z), "stone");
+  put(offset(origin, 0, 2), "stone");
+  put(exit, "air");
+  put(offset(exit), "air");
+  put(offset(exit, 0, -1), "iron_block");
+  expect(keepsExit(w, origin, fill)).toBe(true);
+  put(offset(exit, 0, -1), "air");
+  expect(keepsExit(w, origin, fill)).toBe(false);
 });
 
 it.each(["soil", "repair"])(

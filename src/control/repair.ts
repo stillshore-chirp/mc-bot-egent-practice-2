@@ -43,6 +43,10 @@ const wall =
 const terrain =
   /^(?:dirt|grass_block|stone|andesite|diorite|granite|cobbled_deepslate)$/u;
 const ordinary = (name: string) => wall.test(name) || terrain.test(name);
+// Existing structural blocks can support a repair without becoming
+// materials we would collect or replace after a blast.
+const structuralSupport = (name: string) =>
+  ordinary(name) || name === "iron_block";
 const adjacent = (p: Point) => [
   offset(p, 0, -1),
   offset(p, -1, 0),
@@ -220,7 +224,7 @@ function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
   if (r.evidence === "yard" && !boundary(r.item) && !pavedGap(w, p, r.item))
     return "舗装の連続性を確認できない";
   if (boundary(r.item)) {
-    if (!ordinary(w.block(offset(p, 0, -1)) ?? ""))
+    if (!structuralSupport(w.block(offset(p, 0, -1)) ?? ""))
       return "柵・壁の直下に支持ブロックなし";
     if (r.evidence === "yard" && !span(w, p, r.item))
       return "柵・壁のつながりを確認できない";
@@ -229,7 +233,8 @@ function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
   if (reservedSite(s, c.dimension, p)) return "指定区域または他の作業と重複";
   if (!clear(w, p)) return "空き区画を確認できない";
   const around = adjacent(p).map((q) => w.block(q));
-  if (!around.some((n) => ordinary(n ?? ""))) return "隣接する支持ブロックなし";
+  if (!around.some((n) => structuralSupport(n ?? "")))
+    return "隣接する支持ブロックなし";
   if (
     s.repairs.some(
       (q) =>
@@ -268,7 +273,9 @@ export function keepsExit(w: World, position: Point, fill: Point) {
   if (open(offset(here, 0, 2))) return true;
   return sides(here).some(
     (q) =>
-      open(q) && open(offset(q)) && ordinary(w.block(offset(q, 0, -1)) ?? ""),
+      open(q) &&
+      open(offset(q)) &&
+      structuralSupport(w.block(offset(q, 0, -1)) ?? ""),
   );
 }
 
@@ -415,7 +422,7 @@ function* workSpots(s: RoomState, w: World, c: Context, p: Point) {
           continue;
         }
         if (
-          (!ordinary(floor) && floor !== "iron_block") ||
+          !structuralSupport(floor) ||
           !clear(w, feet) ||
           !clear(w, offset(feet)) ||
           !clear(w, offset(feet, 0, 2)) ||
