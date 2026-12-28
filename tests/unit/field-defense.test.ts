@@ -16,6 +16,7 @@ import {
   mealContact,
   travelContact,
   clearForTravel,
+  sprintHome,
   blastCover,
   blastThreat,
   bankExit,
@@ -624,6 +625,19 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("carries a sprint into a short return but not a new trip", () => {
+    const home = { x: -13, y: 70, z: -15 };
+    const v = view([]);
+    expect(sprintHome(v, home, home)).toBe(true);
+    expect(sprintHome(v, home, undefined)).toBe(false);
+    expect(sprintHome(v, { ...home, z: 0 }, home)).toBe(false);
+    const far = { ...home, x: -36 };
+    expect(sprintHome(v, far, far)).toBe(false);
+    Object.assign(v.self, { food: 6 });
+    expect(sprintHome(v, home, home)).toBe(false);
+    Object.assign(v.self, { food: 15, inWater: true });
+    expect(sprintHome(v, home, home)).toBe(false);
+  });
   it("ends a healthy armored escape once the pursuing group is separated", () => {
     const pack = [
       enemy("creeper", 14),

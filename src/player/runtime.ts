@@ -14,6 +14,7 @@ import {
   outmatched,
   travelContact,
   clearForTravel,
+  sprintHome,
   closingMelee,
   circlingPack,
   meleeInReach,
@@ -2254,7 +2255,12 @@ export class CompanionRuntime {
             );
     const blast = blastThreat(mobs);
     const creeper =
-      blast ?? (chase ? mobs.find((m) => m.name === "creeper") : undefined);
+      blast ??
+      (chase || intercepted
+        ? mobs.find(
+            (m) => m.name === "creeper" && (chase || m.id === travelThreat),
+          )
+        : undefined);
     // Reaching the centre of the same block does not break a line of fire.
     // Prefer a real exit. If placement fails, let other responses run.
     if (
@@ -2425,8 +2431,7 @@ export class CompanionRuntime {
       !!(
         breakArc ||
         bend !== undefined ||
-        !!blastThreat(mobs) ||
-        (chase && mobs.some((m) => m.name === "creeper")) ||
+        !!creeper ||
         !!throwing ||
         (melee &&
           (chase ||
@@ -2871,6 +2876,10 @@ export class CompanionRuntime {
                       : {}),
                     ...(!job?.urgent && this.#body.worksite
                       ? {
+                          ...(Date.now() < this.#escapeUntil &&
+                          sprintHome(latest, op.position, room.landmarks?.home)
+                            ? { escapeSprint: true }
+                            : {}),
                           travelContact: travelContact(
                             latest,
                             this.#ownerUsername,

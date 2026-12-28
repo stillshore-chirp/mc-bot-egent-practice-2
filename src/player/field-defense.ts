@@ -958,6 +958,25 @@ export function clearForTravel(v: View, mobs: readonly Mob[]) {
   );
 }
 
+// Do not drop to walking just as the pursuer falls out of view. Only
+// carry sprint into a short return leg, never a new expedition.
+export function sprintHome(
+  v: View,
+  goal: { x: number; y: number; z: number },
+  home: { x: number; y: number; z: number } | undefined,
+) {
+  const p = v.self.position;
+  return (
+    !!home &&
+    (v.dimension === "overworld" || v.dimension === "minecraft:overworld") &&
+    !v.self.inWater &&
+    !v.self.inLava &&
+    (v.self.food ?? 0) > 6 &&
+    Math.hypot(goal.x - home.x, goal.y - home.y, goal.z - home.z) <= 4 &&
+    Math.hypot(goal.x - p.x, goal.y - p.y, goal.z - p.z) <= 24
+  );
+}
+
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact
 // must not consume the monitor or hide another mob on the same route.
 export function travelContact(v: View, owner: string) {
