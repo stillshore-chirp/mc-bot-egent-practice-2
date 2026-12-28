@@ -1573,14 +1573,24 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
-  it.each(["near", "gone", "blocked", "full"])(
+  it.each([
+    "near",
+    "gone",
+    "blocked",
+    "full",
+    "empty",
+    "empty-gone",
+    "empty-fed",
+    "empty-spawn",
+    "empty-spawn-gone",
+  ])(
     "distinguishes a blind bend from the end of a melee pursuit before eating (%s)",
     async (mode) => {
       vi.useFakeTimers();
       const { store } = freshStore();
       const base = new FakeBody(store);
       const body = Object.assign(base, {
-        trackContact: () => () => mode !== "gone",
+        trackContact: () => () => !mode.endsWith("gone"),
         worksite: () => ({
           cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
             y === 63 ||
@@ -1592,10 +1602,11 @@ describe("CompanionRuntime", () => {
           targets: () => [],
         }),
       });
+      const recovered = mode === "empty-fed" || mode.startsWith("empty-spawn");
       const hungry = {
-        health: 11,
-        food: mode === "full" ? 20 : 17,
-        inventory: [foodItem("bread", 9, 2)],
+        health: recovered ? 20 : 11,
+        food: mode === "full" || recovered ? 20 : 17,
+        inventory: mode.startsWith("empty") ? [] : [foodItem("bread", 9, 2)],
       };
       body.foodNames.add("bread");
       body.observation = makeObservation({
@@ -1614,7 +1625,7 @@ describe("CompanionRuntime", () => {
             day: 1,
             tick: 1,
             away: true,
-            health: 11,
+            health: recovered ? 20 : 11,
             food: hungry.food,
             rain: false,
           }),
@@ -1661,14 +1672,20 @@ describe("CompanionRuntime", () => {
       });
       runtimes.push(runtime);
       await runtime.start();
-      await vi.advanceTimersByTimeAsync(1100);
+      if (mode.startsWith("empty-spawn")) {
+        const at = new Date().toISOString();
+        body.emit({ type: "bot_respawn", at, deathAt: at });
+      }
+      await vi.advanceTimersByTimeAsync(1800);
       const kinds = body.executed.map((op) => op.kind);
       expect(kinds).toEqual(
         mode === "near"
           ? ["move_to", "move_to", "consume"]
-          : mode === "full"
-            ? ["move_to"]
-            : ["move_to", "consume"],
+          : mode === "empty" || mode === "empty-spawn"
+            ? ["move_to", "move_to"]
+            : mode === "full" || mode.startsWith("empty")
+              ? ["move_to"]
+              : ["move_to", "consume"],
       );
       await runtime.shutdown();
     },

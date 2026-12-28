@@ -84,6 +84,7 @@ export const cases = [
   "pinned-miner",
   "meal-contact",
   "blind-meal",
+  "blind-resupply",
   "wounded",
   "creeper",
   "husk",
