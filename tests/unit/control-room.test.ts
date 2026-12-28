@@ -12125,7 +12125,7 @@ it("prepares one sleeping place without an order and leaves missing materials to
   expect(next()?.bedding).not.toBe(true);
 });
 
-it("uses a nearby trunk during a stalled return without dropping the repair or ignoring a lock", () => {
+it("uses a nearby trunk during a stalled return without dropping the repair or ignoring a lock", async () => {
   const { world, blocks, agent, store, state } = setup();
   const home = { x: 0, y: 76, z: 0 },
     p = { x: 3, y: 70, z: 0 },
@@ -12192,6 +12192,27 @@ it("uses a nearby trunk during a stalled return without dropping the repair or i
   };
   expect(plan()?.op).toEqual({ kind: "dig", position: p });
   expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
+  const active = new ControlRoom(store, w, agent);
+  await active.supply(
+    {
+      phase: "帰還",
+      returning: true,
+      survey: home,
+      op: { kind: "move_to", position: { x: 0.5, y: 76, z: 0.5 }, range: 2.8 },
+    },
+    async () => null,
+    () => true,
+  );
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 501);
+  try {
+    expect(active.provisionDue).toBe(true);
+    expect(active.provision(view, () => false)?.op).toEqual({
+      kind: "dig",
+      position: p,
+    });
+  } finally {
+    clock.mockRestore();
+  }
   s.locks = ["dig"];
   expect(plan()?.timber).toBeUndefined();
   s.locks = [];

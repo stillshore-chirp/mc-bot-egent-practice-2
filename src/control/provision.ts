@@ -4236,8 +4236,18 @@ export class Provisioner {
     // cutting, collecting and reorienting. Only screen new optional trips.
     const fitsBreak = (p: Point, home: Point) =>
       35000 + 1000 * (range(p, c.position) + range(p, home)) <= breakLeft;
-    const tree = (spare = false) => {
-      if ((underground && !needWood) || this.timberTrip?.returning) return;
+    const tree = (spare = false, stalledSurface = false) => {
+      // A missed return also sets homebound above ground. Allow the
+      // workshop fallback and its outbound legs, never a new mine detour.
+      const surfaceTrip =
+        !front &&
+        this.prospect.returningToBase &&
+        (stalledSurface || !!this.timberTrip);
+      if (
+        (underground && !needWood && !surfaceTrip) ||
+        this.timberTrip?.returning
+      )
+        return;
       if (searched) return timber;
       searched = true;
       const home = overworld ? surfaceBase(s) : undefined;
@@ -6043,7 +6053,7 @@ export class Provisioner {
           !s.locks.includes("dig") &&
           !Object.keys(free).some((k) => free[k] && /_(log|planks)$/u.test(k))
         ) {
-          const log = drop(fallenLogs, true) ?? tree();
+          const log = drop(fallenLogs, true) ?? tree(false, true);
           if (
             eligible(log) &&
             (!log.timber || !reservedSite(s, c.dimension, log.timber))
