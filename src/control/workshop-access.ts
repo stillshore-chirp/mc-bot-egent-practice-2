@@ -214,7 +214,9 @@ export function workshopButton(
   });
   if (!position) return;
   const items = Object.keys(free).filter((k) => free[k]);
-  const item = items.find((k) => k.endsWith("_button"));
+  // Equipping the chosen item changes slot order before the placement
+  // guard runs. Select the same type while both buttons remain available.
+  const item = items.filter((k) => k.endsWith("_button")).sort()[0];
   if (!item) {
     if (s.locks.includes("craft")) return;
     for (const source of items) {
