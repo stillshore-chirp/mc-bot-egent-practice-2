@@ -1235,16 +1235,32 @@ export function raycastHitPosition(hit: unknown): Vec3 | null {
 
 // Mineflayer aims at the centre but limits its ray to the distance to
 // the block corner. Above a player this can end before the near face.
-export function visibleTimberCenter(
+export function visibleWorkBlockCenter(
   bot: Bot,
   block: { name: string; position: Vec3 },
 ) {
-  if (!/_(?:log|leaves)$/u.test(block.name)) return false;
+  const timber = /_(?:log|leaves)$/u.test(block.name);
+  if (
+    !timber &&
+    !/^(stone|andesite|granite|diorite|tuff|deepslate)$/u.test(block.name)
+  )
+    return false;
   const eye = eyePosition(bot);
   const ray = block.position.offset(0.5, 0.5, 0.5).minus(eye);
   const length = ray.norm();
-  if (!length) return false;
-  const hit = bot.world.raycast(eye, ray.scaled(1 / length), length + 0.01);
+  if (!length || (!timber && length > maxVisibleDistance)) return false;
+  const direction = ray.scaled(1 / length);
+  if (!timber) {
+    // A full cube begins half a block from its centre on the dominant
+    // axis. Avoid a second trace when the original reached that face.
+    const axis = Math.max(
+      Math.abs(direction.x),
+      Math.abs(direction.y),
+      Math.abs(direction.z),
+    );
+    if (eye.distanceTo(block.position) >= length - 0.5 / axis) return false;
+  }
+  const hit = bot.world.raycast(eye, direction, length + 0.01);
   return raycastHitPosition(hit)?.equals(block.position) === true;
 }
 
@@ -1448,7 +1464,7 @@ function visibleBlockCandidates(
         ? block.boundingBox !== "block" ||
           ["air", "cave_air", "void_air"].includes(block.name)
         : !bot.canSeeBlock(block) &&
-          !visibleTimberCenter(bot, block) &&
+          !visibleWorkBlockCenter(bot, block) &&
           !visibleOreFace(bot, block))
     )
       continue;

@@ -44,7 +44,7 @@ import {
   observedBurial,
   visibleIronFace,
   visibleOreFace,
-  visibleTimberCenter,
+  visibleWorkBlockCenter,
   oreAim,
   raycastHitPosition,
   observePlayerBody,
@@ -5693,7 +5693,7 @@ function requireReachableBlock(
     !bot.canSeeBlock(block) &&
     !(
       checkVisibility === "dig" &&
-      (visibleOreFace(bot, block) || visibleTimberCenter(bot, block))
+      (visibleOreFace(bot, block) || visibleWorkBlockCenter(bot, block))
     )
   )
     throw new Error("Target block is occluded");
