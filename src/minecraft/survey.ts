@@ -301,7 +301,9 @@ export class Survey {
         e.isValid &&
         !isItem(e) &&
         e.position.distanceTo(center) <
-          (isHostileEntity(e.name ?? "", e.type, bot.registry) ? 10 : 2.1),
+          (isHostileEntity(e.name ?? "", e.type, bot.registry, e.metadata)
+            ? 10
+            : 2.1),
     );
     return {
       busy,
@@ -390,7 +392,10 @@ export class Survey {
     const length = dx * dx + dy * dy + dz * dz;
     const sight = { covered: false, unshielded: false };
     const allowed = !Object.values(b.entities).some((e) => {
-      if (e.health === 0 || !isHostileEntity(e.name ?? "", e.type, b.registry))
+      if (
+        e.health === 0 ||
+        !isHostileEntity(e.name ?? "", e.type, b.registry, e.metadata)
+      )
         return false;
       const x = e.position.x - a.x,
         y = e.position.y - a.y,
@@ -490,7 +495,7 @@ export class Survey {
   beds() {
     const b = this.current();
     const threats = Object.values(b.entities).filter((e) =>
-      isHostileEntity(e.name ?? "", e.type, b.registry),
+      isHostileEntity(e.name ?? "", e.type, b.registry, e.metadata),
     );
     return findBlocksByName(b, {
       matchesName: (name) => name.endsWith("_bed"),
@@ -630,7 +635,7 @@ export class Survey {
       const range = e.position.distanceTo(bot.entity.position);
       if (
         range <= 12 &&
-        isHostileEntity(e.name, e.type, bot.registry) &&
+        isHostileEntity(e.name, e.type, bot.registry, e.metadata) &&
         unoccludedToEntity(bot, e)
       )
         danger = true;
@@ -884,7 +889,7 @@ export class Survey {
         ...appearance(b, e),
         name: e.type === "player" ? "player" : (e.name ?? e.type),
         ...(e.type === "player" || isItem(e) ? {} : { number: e.id }),
-        hostile: isHostileEntity(e.name ?? "", e.type, b.registry),
+        hostile: isHostileEntity(e.name ?? "", e.type, b.registry, e.metadata),
       }));
     const equipment = ["hand", "off-hand", "head", "torso", "legs", "feet"].map(
       (part) => b.inventory.slots[b.getEquipmentDestSlot(part)]?.name ?? null,

@@ -6739,6 +6739,213 @@ async function woundedTrial(
   }
 }
 
+async function endermanTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  const target = "@e[tag=ender_fixture,limit=1]";
+  const seen = async () =>
+    (await body.observe()).perception.nearbyHostiles?.entities.find(
+      (e) => e.name === "enderman",
+    );
+  const ore = () => readInventoryCount(r, bot, "raw_iron", "#ore", "fixture");
+  try {
+    for (const cmd of [
+      "difficulty normal",
+      "time set 18000",
+      "fill -10 207 -35 30 211 5 stone",
+      "fill -9 208 -34 29 210 4 air",
+      "setblock 10 211 -15 glowstone",
+      "tp " + bot + " 10.5 208 -15.5 -90 30",
+      "clear " + bot,
+      "effect give " + bot + " instant_health 1 4 true",
+      "effect give " + bot + " saturation 1 4 true",
+      ...[
+        "head with iron_helmet",
+        "chest with diamond_chestplate",
+        "legs with diamond_leggings",
+        "feet with iron_boots",
+      ].map(
+        (equipment) => "item replace entity " + bot + " armor." + equipment,
+      ),
+      "item replace entity " + bot + " weapon.mainhand with netherite_pickaxe",
+      "give " + bot + " netherite_sword",
+      "give " + bot + " bread 4",
+      "setblock 11 208 -16 iron_ore",
+      'summon enderman 6.5 208 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["ender_fixture"]}',
+    ])
+      await r.command(cmd);
+    await delay(650);
+    const neutral = client.survey
+      .live()
+      .entities.find((e) => e.name === "enderman");
+    if (!neutral || (await ore())) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const quiet = !neutral.hostile && !(await seen());
+    checkpoint(quiet ? "ender-neutral" : "ender-false-alarm");
+    const from = new Date().toISOString();
+    const history = () =>
+      store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+    await runtime.start();
+    for (let i = 0; i < 32 && !(await ore()); i++) await delay(200);
+    if (
+      !(await ore()) ||
+      history().some(
+        (a) =>
+          a.operation.kind === "attack" ||
+          a.purpose === "包囲・復活地点の危険から離脱",
+      )
+    )
+      return false;
+    checkpoint("ender-mined");
+    await r.command("fill 8 208 -19 8 210 -12 stone");
+    // Trigger anger behind cover. Only the server fixture provokes the mob.
+    await expectRconSuccess(r, "data merge entity " + target + " {NoAI:0b}");
+    await expectRconSuccess(
+      r,
+      "damage " + target + " 1 minecraft:player_attack by " + bot,
+    );
+    await delay(350);
+    if (
+      !client.survey
+        .live()
+        .entities.some((e) => e.number === neutral.number && e.hostile) ||
+      (await seen())
+    )
+      return false;
+    checkpoint("ender-occluded");
+    await r.command("fill 8 208 -19 8 210 -12 air");
+    let angry = false,
+      hurt = false,
+      hit = false,
+      returned = false;
+    for (let i = 0; i < 90; i++) {
+      await delay(180);
+      const hostile = await seen();
+      const health = client.survey.context().health;
+      if (health <= 0 || history().some((a) => !a.bodyEvidence.sameLife))
+        return false;
+      if (hostile && hostile.id === neutral.number && !angry) {
+        angry = true;
+        checkpoint("ender-angry");
+      }
+      if (health < 20 && !hurt) {
+        hurt = true;
+        checkpoint("ender-wounded");
+      }
+      if (
+        !returned &&
+        (hit ||
+          history().some(
+            (a) =>
+              a.purpose === "包囲・復活地点の危険から離脱" &&
+              a.status === "successful",
+          ))
+      ) {
+        await expectRconSuccess(
+          r,
+          "execute at " + bot + " run tp " + target + " ~-2 ~ ~",
+        );
+        returned = true;
+        checkpoint("ender-recontact");
+      }
+      if (
+        !hit &&
+        history().some(
+          (a) => a.operation.kind === "attack" && a.status === "successful",
+        )
+      ) {
+        await r.command(
+          "execute store result score #hurt fixture run data get entity " +
+            target +
+            " Health",
+        );
+        const hp = await readScore(r, "#hurt", "fixture");
+        if (hp > 0 && hp < 39) {
+          hit = true;
+          checkpoint("ender-hit-" + String(hp));
+        }
+      }
+      if (i % 10 === 0)
+        checkpoint("ender-health-" + String(Math.floor(health)));
+      if (!hit || hostile || !returned) continue;
+      await r.command(
+        "execute store success score #alive fixture run execute if entity " +
+          target,
+      );
+      if (await readScore(r, "#alive", "fixture")) continue;
+      checkpoint("ender-cleared");
+      // Picking up a second drop can also collect the iron, without a
+      // separate collect_item operation. Require real displacement toward
+      // the drop and the server-side inventory change on the same life.
+      const position = (await body.observe()).self.position;
+      const dropX = position.x + (position.x > 10 ? -2.5 : 2.5);
+      const resume = new Date().toISOString();
+      if ((await ore()) !== 1) return false;
+      await expectRconSuccess(
+        r,
+        "summon item " +
+          [dropX, position.y, position.z].join(" ") +
+          ' {Item:{id:"minecraft:raw_iron",count:1},PickupDelay:0s,Motion:[0.0d,0.0d,0.0d]}',
+      );
+      let approached = false;
+      for (let j = 0; j < 60; j++) {
+        await delay(200);
+        const p = client.survey.context().position,
+          count = await ore();
+        const distance = Math.hypot(p.x - dropX, p.z - position.z);
+        if (distance < 1.6) approached = true;
+        const resumed = history().filter(
+          (a) =>
+            a.bodyEvidence.completedAt !== null &&
+            a.bodyEvidence.completedAt >= resume,
+        );
+        if (resumed.some((a) => !a.bodyEvidence.sameLife)) return false;
+        if (j % 15 === 14)
+          checkpoint(
+            "ender-post-" +
+              String(count) +
+              "-" +
+              String(Math.round(distance)) +
+              "-" +
+              String(resumed.length) +
+              "-" +
+              (resumed.at(-1)?.operation.kind ?? "none"),
+          );
+        const action = resumed.find(
+          (a) =>
+            (a.operation.kind === "collect_item" ||
+              a.operation.kind === "move_to") &&
+            a.status === "successful",
+        );
+        if (count === 2 && approached && action) {
+          checkpoint("ender-resumed-" + action.operation.kind);
+          return quiet && angry && hurt && client.survey.context().health > 0;
+        }
+      }
+      return false;
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=ender_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -10 207 -35 30 211 5 air");
+  }
+}
+
 async function chaseTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -15819,6 +16026,7 @@ export async function verifyOrdeal(
       "tree-posts": () => treePostsTrial(body, r, bot, checkpoint),
       "twin-doors": () => twinDoorsTrial(client, body, r, bot),
       "patrol-visit": () => visitTrial(client, body, r, bot),
+      enderman: () => endermanTrial(client, body, r, bot, owner, create),
       "counter-repeat": () =>
         chaseTrial(
           client,

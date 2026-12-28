@@ -2333,6 +2333,7 @@ export class CompanionRuntime {
         ? mobs.find((m) => meleeInReach(v, [m]))
         : undefined;
     const melee = !!pursuer && !freshLife;
+    if (melee) this.#defense.noteAttacker(mobs, this.#body, now);
     const response =
       melee && !rangedDanger && !throwing && !missiles.length
         ? this.#defense.counterPursuit(v, mobs, now)
@@ -2350,7 +2351,9 @@ export class CompanionRuntime {
         response.operation,
         "反撃後の体力と追跡者を再確認",
         generation,
-        "退避後に再接近した敵に対処",
+        pursuer?.name === "enderman"
+          ? "敵対したエンダーマンの接近に対処"
+          : "退避後に再接近した敵に対処",
         v,
         response.checks,
       );
@@ -6469,6 +6472,8 @@ export class CompanionRuntime {
           ) &&
           Number.isFinite(entity.distance) &&
           entity.health !== 0 &&
+          (entity.name !== "enderman" ||
+            this.#body.recentDamageFrom?.(entity.id)) &&
           entity.distance <= damageReflexAttackRange,
       )
       .sort((left, right) => left.distance - right.distance)[0];

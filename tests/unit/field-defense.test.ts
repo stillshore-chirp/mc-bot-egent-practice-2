@@ -825,6 +825,47 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("interrupts work but counters only the enderman that actually hit us", () => {
+    const mob = enemy("enderman", 2),
+      v = arm(view([mob], 14)),
+      d = new FieldDefense();
+    let hit = false,
+      live = true;
+    const body = {
+      trackContact: () => () => live,
+      recentDamageFrom: (id: number) => hit && id === mob.id,
+    } as unknown as PlayerBody;
+    expect(digContact(v)(mob.name, 4, 0)).toBe(true);
+    expect(travelContact(v, "Other")(mob.id, mob.name)).toBe(true);
+    expect(closingMelee(v, [mob])).toBe(true);
+    expect(d.trackRetreat([mob], body)).toBeUndefined();
+    d.noteAttacker([mob], body, 100);
+    expect(d.counterPursuit(v, [mob], 100)).toBeUndefined();
+    expect(d.pushContact(v, [mob], body, 100, () => true)).toBeUndefined();
+    hit = true;
+    d.noteAttacker([mob], body, 200);
+    expect(d.counterPursuit(v, [{ ...mob, distance: 4 }], 200)).toBeUndefined();
+    expect(d.counterPursuit(v, [{ ...mob, id: 3 }], 200)).toBeUndefined();
+    expect(d.counterPursuit(arm(view([mob], 10)), [mob], 200)).toBeUndefined();
+    const miner = arm(view([mob], 20, null, ["iron_sword"]));
+    Object.assign(miner.self.equipment, { hand: null });
+    // Keep the weapon out of the armor slots in this synthetic view.
+    for (const item of miner.self.inventory)
+      Object.assign(item, {
+        slot: 12,
+        count: 1,
+        metadata: 0,
+      });
+    expect(
+      new FieldDefense().counterPursuit(miner, [{ ...mob, distance: 5 }], 100)
+        ?.operation,
+    ).toMatchObject({ kind: "equip", item: "iron_sword" });
+    const attack = d.counterPursuit(v, [mob], 200);
+    expect(attack?.operation).toEqual({ kind: "attack", entityId: mob.id });
+    live = false;
+    expect(attack?.checks?.sameContact?.()).toBe(false);
+    expect(d.counterPursuit(v, [mob], 1000)).toBeUndefined();
+  });
   it("clears a turn after losing sight without circling or continuing away from home", () => {
     const v = view([]);
     const from = { x: 0.5, y: 70, z: -6.5, dimension: v.dimension };

@@ -1,3 +1,4 @@
+import { isHostileEntity } from "../decision/hostile-classification.js";
 import { walkingHeight } from "./footing.js";
 import {
   category,
@@ -2694,6 +2695,13 @@ export class MineflayerPlayerBody implements PlayerBody {
       !this.botLifeDead &&
       life === this.lifeGeneration &&
       bot.entities[entityId] === entity &&
+      (entity.name !== "enderman" ||
+        isHostileEntity(
+          entity.name,
+          entity.type,
+          bot.registry,
+          entity.metadata,
+        )) &&
       (within === undefined ||
         (entity.health !== 0 &&
           entity.position.distanceTo(bot.entity.position) <= within));
