@@ -4,11 +4,18 @@ import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
 import { distance, offset, reservedSite } from "./homestead.js";
-import { move, type Context, type World, type Step } from "./planning.js";
+import {
+  approach,
+  move,
+  type Context,
+  type World,
+  type Step,
+} from "./planning.js";
 
 type Bed = NonNullable<RoomState["garden"]>;
 export interface GardenWork extends Step {
   garden: Point;
+  firstField?: Bed;
 }
 export const hoes = [
   "netherite_hoe",
@@ -119,15 +126,162 @@ export function designGarden(
   return best;
 }
 
-export function canCultivate(s: RoomState, w: World, c: Context, p: Point) {
+export function canCultivate(
+  s: RoomState,
+  w: World,
+  c: Context,
+  p: Point,
+  plan = s.garden,
+) {
   return (
-    s.garden?.dimension === c.dimension &&
+    plan?.dimension === c.dimension &&
     w.block(offset(p)) === "air" &&
     usable(s, c.dimension, p, (q) => w.block(q))
   );
 }
 
+// Limit the first pass to four adjacent natural blocks next to surface
+// water. Avoid foundations and paths, even if a hoe could be used there.
+function firstField(
+  w: World,
+  c: Context,
+  home: Point,
+  suitable: (p: Point) => boolean,
+): Bed | undefined {
+  const checked = new Set<string>();
+  for (const water of w.fieldWater?.() ?? []) {
+    if (w.block(water) !== "water" || distance(water, home) > 44) continue;
+    for (let x = -4; x <= 3; x++)
+      for (let z = -4; z <= 3; z++) {
+        const p = offset(water, x, 0, z);
+        if (checked.has(key(p))) continue;
+        checked.add(key(p));
+        const plots = [
+          p,
+          offset(p, 1, 0, 0),
+          offset(p, 0, 0, 1),
+          offset(p, 1, 0, 1),
+        ];
+        if (
+          !plots.every(
+            (q) =>
+              distance(home, q) > 4 &&
+              ["grass_block", "dirt"].includes(w.block(q) ?? "") &&
+              suitable(q),
+          )
+        )
+          continue;
+        plots.sort((a, b) => distance(a, c.position) - distance(b, c.position));
+        return {
+          dimension: c.dimension,
+          anchor: plots[0] ?? p,
+          plots,
+          starting: true,
+        };
+      }
+  }
+}
+
 export class Garden {
+  private initial: Bed | undefined;
+  private retry = 0;
+
+  // The first field only needs enough plants for one loaf. Discover the
+  // plot before cutting grass, and never wait for the crop to mature.
+  start(
+    s: RoomState,
+    w: World,
+    c: Context,
+    v: View,
+    free: Stock,
+    home: Point,
+    unsafe: (p: Point) => boolean,
+    eligible: (a: Step) => boolean,
+    fallen: Step | undefined,
+  ): Step | GardenWork | undefined {
+    if (
+      Date.now() < this.retry ||
+      (s.garden && !s.garden.starting) ||
+      s.locks.includes("place") ||
+      s.locks.includes("use") ||
+      !hoes.some((h) => free[h]) ||
+      distance(home, c.position) > 56
+    )
+      return;
+    const avoid = (p: Point) =>
+      unsafe(p) ||
+      s.repairs.some(
+        (r) => r.dimension === c.dimension && distance(p, r.position) < 2,
+      );
+    const suitable = (p: Point) =>
+      !avoid(p) &&
+      !avoid(offset(p)) &&
+      usable(s, c.dimension, p, (q) => w.block(q));
+    if (!s.garden) {
+      if (
+        s.jobs.some(
+          (j) =>
+            j.dimension === c.dimension &&
+            j.intent.kind === "farm" &&
+            j.intent.crop === "wheat" &&
+            j.field?.plots.length &&
+            j.status === "done",
+        ) ||
+        w.foodCrops?.().some((p) => distance(p, home) <= 56)
+      )
+        return;
+      if (
+        this.initial?.dimension !== c.dimension ||
+        !this.initial.plots.every((p) => distance(home, p) <= 48 && suitable(p))
+      ) {
+        this.initial = firstField(w, c, home, suitable);
+      }
+      if (!this.initial) {
+        this.retry = Date.now() + 30000;
+        return;
+      }
+    }
+    const plan = s.garden ?? this.initial;
+    if (
+      plan?.dimension !== c.dimension ||
+      distance(plan.anchor, c.position) > 48
+    )
+      return;
+    const plants = plan.plots.filter(
+      (p) => w.block(offset(p)) === "wheat",
+    ).length;
+    if (plants >= 3) return;
+    if (!plan.plots.some(suitable)) return;
+    if (!free.wheat_seeds) {
+      if (fallen && eligible(fallen)) return fallen;
+      if (s.locks.includes("dig") || s.locks.includes("move_to")) return;
+      for (const p of w.seedGrass?.() ?? []) {
+        const name = w.block(p);
+        const floor = offset(p, 0, -1);
+        if (
+          !name ||
+          !["short_grass", "fern"].includes(name) ||
+          w.block(floor) !== "grass_block" ||
+          distance(p, plan.anchor) > 32 ||
+          unsafe(p) ||
+          unsafe(floor) ||
+          reservedSite(s, c.dimension, p) ||
+          reservedSite(s, c.dimension, floor)
+        )
+          continue;
+        const op = { kind: "dig", position: p } as const;
+        const phase = "草から小麦の種を集める";
+        const step = { ...approach(c, p, op, phase), expectedBlock: name };
+        if (eligible({ op, phase }) && eligible(step)) return step;
+      }
+      this.retry = Date.now() + 30000;
+      return;
+    }
+    const step = this.next(s, w, c, v, free, avoid, eligible, false, plan);
+    if (step) return { ...step, firstField: plan };
+    this.retry = Date.now() + 10000;
+  }
+
   private check = 0;
   next(
     s: RoomState,
@@ -138,10 +292,16 @@ export class Garden {
     unsafe: (p: Point) => boolean,
     eligible: (a: Step) => boolean,
     local: boolean,
+    starter?: Bed,
   ): GardenWork | undefined {
-    if (this.check > Date.now() || s.locks.includes("place") || s.replant)
+    if (
+      (!starter && this.check > Date.now()) ||
+      s.locks.includes("place") ||
+      s.replant
+    )
       return;
     if (
+      !starter &&
       s.expedition?.frequent &&
       s.garden?.dimension === c.dimension &&
       !local &&
@@ -152,7 +312,7 @@ export class Garden {
       const extension = designGarden(s, w, c.dimension, s.garden.anchor);
       if (extension) s.garden = extension;
     }
-    if (!s.garden) {
+    if (!starter && !s.garden) {
       const remembered = s.jobs.flatMap((j) =>
         j.dimension === c.dimension &&
         j.status === "done" &&
@@ -186,11 +346,11 @@ export class Garden {
         return;
       }
     }
-    if ((free.wheat_seeds ?? 0) <= 1) return;
-    const plan = s.garden;
+    if ((free.wheat_seeds ?? 0) < (starter ? 1 : 2)) return;
+    const plan = starter ?? s.garden;
     if (
-      plan.dimension !== c.dimension ||
-      w.block(plan.anchor) !== "farmland" ||
+      plan?.dimension !== c.dimension ||
+      (!starter && w.block(plan.anchor) !== "farmland") ||
       distance(c.position, plan.anchor) > 56
     )
       return;
@@ -217,7 +377,7 @@ export class Garden {
         (local && d > 3.2) ||
         unsafe(p) ||
         unsafe(up) ||
-        !canCultivate(s, w, c, p)
+        !canCultivate(s, w, c, p, plan)
       )
         continue;
       if (!tilled && (!hoe || s.locks.includes("use"))) continue;
@@ -240,9 +400,12 @@ export class Garden {
             phase: "水辺の列を耕す" + label,
           };
       if (!eligible(action)) continue;
+      // An unworked bank can still have grass between us and the soil.
+      // Stand next to the first plots before using the hoe through it.
+      const close = starter && !tilled;
       const step: Step =
-        d > 3.2
-          ? move(up, "次の列へ移動" + label, 2)
+        d > (close ? 1.8 : 3.2)
+          ? move(up, "次の列へ移動" + label, close ? 1 : 2)
           : !tilled && hoe && hand !== hoe
             ? {
                 phase: "畑を広げるクワを準備" + label,
@@ -251,7 +414,7 @@ export class Garden {
             : action;
       if (eligible(step)) return { ...step, garden: p };
     }
-    if (!local) this.check = Date.now() + 60000;
+    if (!local && !starter) this.check = Date.now() + 60000;
     return;
   }
 }

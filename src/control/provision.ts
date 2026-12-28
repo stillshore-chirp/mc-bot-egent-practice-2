@@ -3309,6 +3309,43 @@ export class Provisioner {
         );
       }
     }
+    if (
+      upkeep &&
+      !front &&
+      !local &&
+      !s.replant &&
+      !growing.length &&
+      !s.smelting &&
+      !this.timberTrip &&
+      !miningJob &&
+      !threatened &&
+      !breakingOff &&
+      !weakened &&
+      !indoors &&
+      !v.self.inWater &&
+      !v.self.onFire &&
+      !v.self.inLava &&
+      !tight &&
+      !food.some((item) => free[item]) &&
+      !free.hay_block &&
+      (free.wheat ?? 0) < 3
+    ) {
+      const home = surfaceBase(s);
+      if (home) {
+        const start = this.garden.start(
+          s,
+          w,
+          c,
+          v,
+          free,
+          home,
+          (p) => restricted(p) || risk(p),
+          eligible,
+          drop(["wheat_seeds"], false, (d) => !risk(d.position)),
+        );
+        if (start) return choose(start, "食料の備蓄", "最初の小麦畑を作る");
+      }
+    }
     const unavailable: string[] = [];
     const bank = (distance: number, connected = false) => {
       const base = surfaceBase(s);
@@ -6357,8 +6394,9 @@ export class Provisioner {
       return;
     if (
       "garden" in a &&
-      (!canCultivate(s, w, before, a.garden) ||
-        (before.stock.wheat_seeds ?? 0) < 2 ||
+      (!canCultivate(s, w, before, a.garden, a.firstField) ||
+        (availableStock(s, before, w).wheat_seeds ?? 0) <
+          (a.firstField ? 1 : 2) ||
         (op.kind === "use" && w.block(a.garden) !== a.expectedBlock))
     )
       return;
@@ -7163,8 +7201,21 @@ export class Provisioner {
       } else this.lightCheck = Date.now() + 60000;
     }
     if ("garden" in a) {
-      if (op.kind === "use") ok = ok && w.block(a.garden) === "farmland";
-      if (op.kind === "place") ok = ok && w.block(op.position) === "wheat";
+      if (op.kind === "use") {
+        ok = ok && w.block(a.garden) === "farmland";
+        if (ok && a.firstField && !s.garden)
+          s.garden = { ...a.firstField, anchor: a.garden };
+      }
+      if (op.kind === "place") {
+        ok = ok && w.block(op.position) === "wheat";
+        if (
+          ok &&
+          s.garden?.starting &&
+          s.garden.plots.filter((p) => w.block(offset(p)) === "wheat").length >=
+            3
+        )
+          delete s.garden.starting;
+      }
     }
     if (ok && op.kind === "dig" && a.expectedBlock === "wheat") {
       const plot = { position: op.position, dimension: before.dimension };

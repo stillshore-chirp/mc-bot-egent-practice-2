@@ -721,6 +721,34 @@ export class Survey {
     }).slice(0, 12);
     return [...furnaces, ...ores].map(point);
   }
+  fieldWater() {
+    const b = this.current();
+    const sides = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const;
+    return findBlocksByName(b, {
+      matchesName: (n) => n === "water",
+      matchesBlock: ({ position: p }) =>
+        this.block(p.offset(0, 1, 0)) === "air" &&
+        sides.some(([x, z]) =>
+          ["grass_block", "dirt"].includes(this.block(p.offset(x, 0, z)) ?? ""),
+        ),
+      maxDistance: 48,
+      spherical: true,
+      count: 16,
+    }).map(point);
+  }
+  seedGrass() {
+    return findBlocksByName(this.current(), {
+      matchesName: (n) => n === "short_grass" || n === "fern",
+      maxDistance: 24,
+      spherical: true,
+      count: 32,
+    }).map(point);
+  }
   foodCrops() {
     const b = this.current();
     return findBlocksByName(b, {

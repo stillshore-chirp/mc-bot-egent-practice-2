@@ -13468,6 +13468,7 @@ export async function verifyOrdeal(
       "wool-bed": () => woolTrial(client, body, r, bot, true),
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
+      "first-field": () => firstFieldTrial(client, body, r, bot),
       forest: () => forestTrial(client, body, r, bot),
       "first-bed": () => firstBedTrial(client, body, r, bot),
       "first-bed-near": () => firstBedTrial(client, body, r, bot, true),
@@ -14584,6 +14585,149 @@ async function firstBedTrial(
           key(found.head) === key(head) &&
           key(found.foot) === key(op.position);
       }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+async function firstFieldTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 1000",
+      "fill -12 207 -12 12 207 12 grass_block",
+      "fill -10 208 -9 1 208 9 short_grass",
+      "setblock 0 208 0 air",
+      "setblock 7 207 0 water",
+      "setblock -4 225 0 stone",
+      "tp " + bot + " -3.5 226 0.5 -90 0",
+      "clear " + bot,
+      "give " + bot + " stone_hoe",
+    ])
+      await r.command(cmd);
+    await delay(1000);
+    // Check the survey from the high ground before starting the farming trial.
+    if (
+      w.context().position.y !== 226 ||
+      !w.fieldWater().some((p) => key(p) === "7,207,0")
+    )
+      return false;
+    checkpoint("sow-bank-below");
+    await r.command("tp " + bot + " 0.5 208 0.5 -90 0");
+    await delay(500);
+    store.writeRoom(
+      roomSchema.parse({ landmarks: { home: { x: -4, y: 208, z: 0 } } }),
+    );
+    let room = makeRoom(client, store);
+    let succeeded = false;
+    let firstAnchor: string | undefined;
+    const dispatch: Execute = async (op, _phase, _expected, guard) => {
+      const p =
+        op.kind === "use" && op.target.kind === "block"
+          ? op.target.position
+          : op.kind === "dig" || op.kind === "place"
+            ? op.position
+            : undefined;
+      if (p)
+        await body.execute({
+          kind: "look",
+          target: {
+            x: p.x + 0.5,
+            y: p.y + (op.kind === "place" ? 0 : 0.5),
+            z: p.z + 0.5,
+          },
+        });
+      const result = await body.execute(
+        op,
+        undefined,
+        op.kind === "dig",
+        guard
+          ? op.kind === "place"
+            ? { confirmPlacement: guard }
+            : { confirmDig: guard }
+          : undefined,
+      );
+      succeeded = result.status === "successful";
+      if (!succeeded && op.kind === "use" && p) {
+        const pos = w.context().position;
+        const reason = result.detail?.includes("occluded")
+          ? "occluded"
+          : result.detail?.includes("field of view")
+            ? "view"
+            : "other";
+        checkpoint(
+          `sow-${reason}-dx${Math.round(p.x + 0.5 - pos.x)}-dz${Math.round(p.z + 0.5 - pos.z)}`,
+        );
+      }
+      checkpoint("sow-" + op.kind + "-" + result.status);
+      return result.status === "successful" ? body.observe() : null;
+    };
+    let walks = 0,
+      longest = 0;
+    let cuts = 0,
+      seen = false,
+      reloaded = false;
+    if (w.context().stock.wheat_seeds || w.foodCrops().length) return false;
+    for (let turn = 0; turn < 90; turn++) {
+      await delay(550);
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op) {
+        checkpoint("sow-idle");
+        return false;
+      }
+      if (w.context().stock.wheat_seeds && step.op.kind === "move_to") {
+        longest = Math.max(longest, ++walks);
+        if (walks > 4) {
+          checkpoint("sow-repeated-travel");
+          return false;
+        }
+      }
+      if (step.op.kind === "dig" && step.expectedBlock !== "short_grass")
+        return false;
+      await room.supply(step, dispatch, () => true);
+      if (step.op.kind === "dig" && w.block(step.op.position) === "air") cuts++;
+      if (w.context().stock.wheat_seeds) seen = true;
+      if (step.op.kind === "place" && w.block(step.op.position) === "wheat")
+        walks = 0;
+      const g = roomSchema.parse(store.readRoom()).garden;
+      if (!g) continue;
+      if (!cuts || !seen || w.block(g.anchor) !== "farmland") return false;
+      const planted = g.plots.filter(
+        (p) => w.block({ ...p, y: p.y + 1 }) === "wheat",
+      );
+      if (!planted.length) continue;
+      if (!reloaded) {
+        firstAnchor = key(g.anchor);
+        checkpoint("sow-first");
+        room = makeRoom(client, store);
+        reloaded = true;
+      }
+      if (key(g.anchor) !== firstAnchor) return false;
+      if (planted.length < 3) continue;
+      if (g.starting) return false;
+      for (const p of planted) {
+        await r.command(
+          `execute store success score #planted fixture run execute if block ${p.x} ${p.y} ${p.z} farmland if block ${p.x} ${p.y + 1} ${p.z} wheat`,
+        );
+        if ((await readScore(r, "#planted", "fixture")) !== 1) return false;
+      }
+      checkpoint(`sow-cuts-${cuts}-plants-${planted.length}-walks-${longest}`);
+      await delay(500);
+      const next = room.provision(await body.observe(), () => false);
+      if (!next?.op || "garden" in next || next.expectedBlock === "short_grass")
+        return false;
+      succeeded = false;
+      await room.supply(next, dispatch, () => true);
+      return succeeded;
     }
     return false;
   } finally {
