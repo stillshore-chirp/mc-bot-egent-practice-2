@@ -1650,7 +1650,15 @@ async function highWindowTrial(
       )
         return false;
       await executeRepairStep(room, body, dimension, step, "window");
-      if ((await stock("birch_log")) === 4) break;
+      // A newly dropped log has a pickup delay. Allow the ordinary
+      // pickup tick before requesting a new decision from the same room.
+      if (step.op.kind === "dig") await delay(700);
+      const held = await stock("birch_log");
+      const at = client.survey.context().position;
+      checkpoint(
+        "window-after-" + [Math.floor(at.x), Math.floor(at.y), held].join("-"),
+      );
+      if (held === 4) break;
     }
     if (
       !pending() ||
@@ -1846,16 +1854,38 @@ async function repairSupplyTrial(
           (uphill && client.survey.context().position.y <= 208)
         )
           return false;
-      } else
-        return (
-          (await placed()) &&
-          !pending() &&
-          (uphill
-            ? !client.survey.context().stock[item]
-            : crafted &&
-              (await readInventoryCount(r, bot, item, "#rest", "fixture")) ===
-                5)
+      } else {
+        const block = await placed();
+        const queued = pending();
+        const remaining = await readInventoryCount(
+          r,
+          bot,
+          item,
+          "#rest",
+          "fixture",
         );
+        // The block packet can precede the hand slot update. Only
+        // await the client when Paper already confirms consumption.
+        let held = client.survey.context().stock[item] ?? 0;
+        if (uphill && block && !queued && remaining === 0 && held > 0) {
+          checkpoint("upslope-slot-lag");
+          for (const ms of [50, 100, 200, 400, 800]) {
+            await delay(ms);
+            held = client.survey.context().stock[item] ?? 0;
+            if (held === 0) break;
+          }
+        }
+        checkpoint(
+          scenario +
+            "-readback-" +
+            [Number(block), Number(queued), held, remaining].join("-"),
+        );
+        return (
+          block &&
+          !queued &&
+          (uphill ? held === 0 && remaining === 0 : crafted && remaining === 5)
+        );
+      }
     }
     return false;
   } finally {
