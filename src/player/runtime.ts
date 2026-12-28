@@ -1,6 +1,6 @@
 import { canReceive } from "../minecraft/pickup-space.js";
 import { fallingAtEye } from "../minecraft/player-body-observation.js";
-import { routineFood } from "../minecraft/food.js";
+import { recoveryHealth, routineFood } from "../minecraft/food.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
@@ -6901,7 +6901,7 @@ function criticalFoodGap(v: PlayerBodyObservation) {
   return (
     s.health !== null &&
     s.health > 0 &&
-    s.health <= 8 &&
+    s.health < recoveryHealth &&
     s.food !== null &&
     s.food > 6 &&
     s.food < 18 &&
