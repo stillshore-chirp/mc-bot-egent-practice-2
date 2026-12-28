@@ -4217,6 +4217,7 @@ async function blindMealTrial(
   bot: string,
   owner: string,
   create: Create,
+  empty = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
@@ -4228,7 +4229,9 @@ async function blindMealTrial(
       "clear " + bot,
       "tp " + bot + " 0.5 231 0.5",
       "effect give " + bot + " instant_health 1 4 true",
-      "give " + bot + " bread 5",
+      empty
+        ? 'summon item 2.5 231 12.5 {Tags:["bend_fixture"],Item:{id:"minecraft:bread",count:5},Motion:[0.0d,0.0d,0.0d]}'
+        : "give " + bot + " bread 5",
       "effect give " + bot + " hunger 2 180 true",
     ])
       await r.command(cmd);
@@ -4248,6 +4251,7 @@ async function blindMealTrial(
     const contact = visibleThreats(start, owner).find((m) => m.name === "husk");
     if (
       !contact ||
+      (empty && start.self.inventory.length > 0) ||
       contact.distance > 4 ||
       (start.self.food ?? 20) >= 18 ||
       (start.self.health ?? 20) > 13
@@ -4268,6 +4272,20 @@ async function blindMealTrial(
       const legs = ops.filter(
         (a) => a.operation.kind === "move_to" && a.status === "successful",
       );
+      if (
+        empty &&
+        ops.some(
+          (o) =>
+            o.operation.kind === "collect_item" ||
+            (o.operation.kind === "move_to" &&
+              o.purpose !== "包囲・復活地点の危険から離脱"),
+        ) &&
+        legs.filter((o) => o.purpose === "包囲・復活地点の危険から離脱")
+          .length < 2
+      ) {
+        checkpoint("bend-early-supply");
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
       if (!screened && legs.length === 1) {
         const view = await body.observe();
         if (visibleThreats(view, owner).length || !close?.())
@@ -12999,6 +13017,8 @@ export async function verifyOrdeal(
       "pinned-miner": () => pinnedMiner(client, body, r, bot, owner, create),
       "meal-contact": () =>
         mealContactTrial(client, body, r, bot, owner, create),
+      "blind-resupply": () =>
+        blindMealTrial(client, body, r, bot, owner, create, true),
       "blind-meal": () => blindMealTrial(client, body, r, bot, owner, create),
       wounded: () => woundedTrial(client, body, r, bot, owner, create),
       chase: () => chaseTrial(client, body, r, bot, owner, create),

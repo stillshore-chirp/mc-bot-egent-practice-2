@@ -2008,8 +2008,9 @@ export class CompanionRuntime {
       travelThreat !== undefined &&
       mobs.some((m) => m.id === travelThreat && m.distance <= 10);
     // A bend can hide a close pursuer for the first observation after
-    // escape. Before stopping to eat, make room beyond that bend once.
-    // Use our own last footing, never a hidden target's coordinates.
+    // escape. Clear the bend once before eating or turning back for
+    // supplies while wounded. The tracker proves proximity in this life,
+    // never a direction: steer away from our own previous footing.
     const recentMelee = this.#recentMelee;
     this.#recentMelee = undefined;
     const bend =
@@ -2018,10 +2019,14 @@ export class CompanionRuntime {
       !s.inWater &&
       !v.window &&
       now < this.#escapeUntil &&
-      (s.food ?? 20) < 20 &&
       this.#lastRetreat?.dimension === v.dimension &&
       recentMelee?.() &&
-      s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name))
+      (freshLife ||
+        ((s.food ?? 20) < 20 &&
+          ((s.health ?? 20) < 16 ||
+            s.inventory.some(
+              (i) => i.count > 0 && this.#isRoutineFood(i.name),
+            ))))
         ? this.#lastRetreat
         : undefined;
     const crisis =
@@ -2147,12 +2152,13 @@ export class CompanionRuntime {
             this.#room
           ? swimClear(v, map, hazards, permitted, this.#failedExits)
           : undefined);
-    const melee =
-      !!this.#room &&
-      !freshLife &&
-      !s.inWater &&
-      !lava &&
-      meleeInReach(v, mobs);
+    // New lives still need to recognise pursuit, even though melee
+    // counterattacks are deferred until the spawn escape is over.
+    const pursuer =
+      this.#room && !s.inWater && !lava
+        ? mobs.find((m) => meleeInReach(v, [m]))
+        : undefined;
+    const melee = !!pursuer && !freshLife;
     const response =
       melee && !rangedDanger && !throwing && !missiles.length
         ? this.#defense.counterPursuit(v, mobs, now)
@@ -2400,7 +2406,6 @@ export class CompanionRuntime {
               (s.health ?? 20) < 16 &&
               (s.food ?? 0) >= 12)))
       );
-    const pursuer = melee && mobs.find((m) => meleeInReach(v, [m]));
     const stillClose = pursuer
       ? this.#body.trackContact?.(pursuer.id, 7)
       : undefined;
@@ -2461,7 +2466,7 @@ export class CompanionRuntime {
           });
           if (this.#retreatTrail.length > 16) this.#retreatTrail.shift();
         }
-        if (melee && op.kind === "move_to" && result.confirmed) {
+        if (pursuer && op.kind === "move_to" && result.confirmed) {
           this.#lastRetreat = { ...s.position };
           this.#recentMelee = stillClose;
           recordRetreat?.();
