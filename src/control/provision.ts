@@ -1992,7 +1992,7 @@ export class Provisioner {
         ? s.garden.anchor
         : undefined;
     if (
-      recoveryField &&
+      (recoveryField || (needMeal && !front && !threatened)) &&
       !breakingOff &&
       !s.jobs.some(
         (j) =>
@@ -2031,6 +2031,7 @@ export class Provisioner {
           if (
             restricted(p) ||
             restricted(soil) ||
+            (!recoveryField && risk(p)) ||
             w.block(p) !== "wheat" ||
             w.block(soil) !== "farmland" ||
             w.cropAge?.(p) !== 7
@@ -2048,6 +2049,7 @@ export class Provisioner {
         // Surface-only waypoints cannot lead up a buried staircase. Let
         // navigation find the ascent to the actual field, not its projection.
         if (
+          recoveryField &&
           now >= this.fieldCheck &&
           recoveryField.y - c.position.y >= 8 &&
           !restricted(recoveryField)
@@ -5215,7 +5217,8 @@ export class Provisioner {
       const back = retreat();
       if (back) return { ...back, retreat: true };
     }
-    if (afterMealSearch) return choose(afterMealSearch, "不足品の在庫確認");
+    if (afterMealSearch && workEligible(afterMealSearch))
+      return choose(afterMealSearch, "不足品の在庫確認");
     // Only after the ordinary tasks have yielded. A stock of one can
     // unblock placement without covering the other layers of a column.
     if (
@@ -5242,6 +5245,7 @@ export class Provisioner {
         if (eligible(back)) return choose(back, "遠征準備");
       } else checks.add("探索", "予備の補充は作業場に立ち寄る際に再評価");
     }
+    const noFoodLead = needMeal && !front && !forage;
     const replan = (iron: boolean) => {
       const home = front?.work ?? distantBase;
       if (!home || !upkeep || s.smelting || s.replant || this.timberTrip)
@@ -5306,7 +5310,10 @@ export class Provisioner {
           if (soil) return substitute(soil, "補修材の不足分を先に確保");
         }
       }
+      // Switching direction does not make a blind trip a meal. A visible
+      // crop, a remembered food source or a return leg is handled separately.
       if (!cooling || s.locks.includes("move_to")) return;
+      const localSearch = noFoodLead ? workEligible : eligible;
       const light =
         (free.torch ?? 0) > 4 &&
         !s.locks.includes("place") &&
@@ -5321,7 +5328,7 @@ export class Provisioner {
           c,
           (q) =>
             blocked(q) || this.recentTorches.some((t) => torchReaches(w, t, q)),
-          eligible,
+          localSearch,
           false,
         );
         if (
@@ -5363,7 +5370,7 @@ export class Provisioner {
           home,
           blocked,
           s.prospect,
-          eligible,
+          localSearch,
           true,
           checks,
           true,
@@ -5380,6 +5387,7 @@ export class Provisioner {
           ["bread", 8],
         ] as const) {
           if (
+            (needMeal && item !== "bread") ||
             (free[item] ?? 0) >= count ||
             (item === "bread" && (free.wheat ?? 0) < 3)
           )
@@ -5410,21 +5418,21 @@ export class Provisioner {
         s.prospect,
         iron,
         light,
-        eligible,
+        localSearch,
         exp,
       );
       if (site) {
         checks.add("再計画", "遠征の休止中に未調査の作業候補を確認");
         return substitute(site, "拠点周辺を現地調査");
       }
-      if (iron || hungry) {
+      if (!noFoodLead && (iron || hungry)) {
         const fresh = this.prospect.reconsider(
           w,
           c,
           home,
           blocked,
           s.prospect,
-          eligible,
+          localSearch,
           iron && !hungry,
           checks,
           false,
@@ -6019,6 +6027,7 @@ export class Provisioner {
         landing,
         front ? undefined : eligible,
       );
+      if (leg && !leg.returning && noFoodLead && !workEligible(leg)) return;
       if (front && leg?.returning && !leg.retrace) {
         if (atWork) return;
         const stay: Walk = {

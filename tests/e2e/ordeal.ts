@@ -3383,6 +3383,116 @@ async function automaticIronTrial(
   }
 }
 
+// The crop lies outside the recovery radius and is not a saved field.
+// All supplies are present before dispatch. A blind return loses the meal.
+async function recoveryCropTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 12, y: 208, z: -16 };
+  const crop = { x: -5, y: 208, z: -16 };
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill -10 207 -20 18 207 -12 grass_block",
+      "setblock -5 207 -15 water",
+      "setblock -5 207 -16 farmland[moisture=7]",
+      "setblock -5 208 -16 wheat[age=7]",
+      "setblock -2 208 -14 crafting_table",
+      "tp " + bot + " 1.5 208 -15.5 90 10",
+      "clear " + bot,
+      "give " + bot + " wheat 2",
+    ])
+      await r.command(cmd);
+    await delay(2500);
+    await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
+    await delay(2250);
+    await r.command("damage " + bot + " 13 minecraft:generic");
+    await delay(600);
+    const start = await body.observe();
+    const w = client.survey;
+    if (
+      start.self.health !== 7 ||
+      start.self.food !== 16 ||
+      w.context().stock.wheat !== 2 ||
+      !w.foodCrops().some((p) => key(p) === key(crop))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const first = room.provision(start, () => false, "preview");
+    checkpoint("crop-first-" + (first?.op?.kind ?? "none"));
+    if (first?.expectedBlock !== "wheat" || first.op?.kind !== "move_to")
+      return false;
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = "";
+    for (let i = 0; i < 120; i++) {
+      await delay(250);
+      const c = w.context();
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      const op = ops.at(-1)?.operation.kind;
+      if (op && op !== last) {
+        checkpoint("crop-" + op);
+        last = op;
+      }
+      if (c.health <= 0 || (c.food < 18 && c.position.x > 3)) return false;
+      if (
+        c.food >= 18 &&
+        c.health > 7 &&
+        ops.some(
+          (e) =>
+            e.status === "successful" &&
+            e.operation.kind === "dig" &&
+            key(e.operation.position) === key(crop),
+        ) &&
+        ops.some(
+          (e) =>
+            e.status === "successful" &&
+            e.operation.kind === "craft" &&
+            e.operation.item === "bread",
+        ) &&
+        ops.some(
+          (e) => e.status === "successful" && e.operation.kind === "consume",
+        )
+      ) {
+        await r.command(
+          "execute store result score #meal fixture run data get entity " +
+            bot +
+            " foodLevel",
+        );
+        await r.command(
+          "execute store result score #healed fixture run data get entity " +
+            bot +
+            " Health 10",
+        );
+        const hp = await readScore(r, "#healed", "fixture");
+        const fed = await readScore(r, "#meal", "fixture");
+        checkpoint("crop-fed-" + String(fed) + "-hp-" + String(hp));
+        return (
+          fed >= 18 &&
+          hp > 70 &&
+          w.block(crop) === "wheat" &&
+          w.cropAge(crop) !== 7
+        );
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 async function mealReturnTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -13758,6 +13868,8 @@ export async function verifyOrdeal(
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "berries"),
+      "recover-crop": () =>
+        recoveryCropTrial(client, body, r, bot, owner, create),
       "recover-work": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "work"),
       "recover-second": () =>
