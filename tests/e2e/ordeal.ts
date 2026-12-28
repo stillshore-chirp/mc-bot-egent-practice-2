@@ -15969,6 +15969,7 @@ export async function verifyOrdeal(
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "side-stair": () => rejoinStairTrial(client, body, r, bot),
       "grass-contact": () => firstIronTrial(client, body, r, bot, "contact"),
+      "grass-tufts": () => firstIronTrial(client, body, r, bot, "tufts"),
       "grass-descent": () => firstIronTrial(client, body, r, bot, true),
       "first-iron": () => firstIronTrial(client, body, r, bot),
       "stocked-field": () => stockedFieldTrial(client, body, r, bot),
@@ -18250,7 +18251,7 @@ async function firstIronTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  grass: boolean | "contact" = false,
+  grass: boolean | "contact" | "tufts" = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -18291,6 +18292,12 @@ async function firstIronTrial(
             "fill -23 207 -49 47 207 21 grass_block",
           ]
         : ["fill 7 207 -35 19 207 -11 grass_block"]),
+      ...(grass === "tufts"
+        ? [
+            "fill -23 208 -49 47 208 21 short_grass",
+            "fill 6 208 -20 18 208 -8 air",
+          ]
+        : []),
       "fill 11 207 -15 13 207 -13 iron_block",
       "setblock 12 208 -14 chest",
       "setblock 9 208 -14 red_bed[facing=north,part=foot] strict",
@@ -18335,6 +18342,7 @@ async function firstIronTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let top: Point | undefined;
     let stone = 0;
+    let turfs = 0;
     for (let i = 0; i < (grass ? 32 : 20); i++) {
       const v = await body.observe();
       const step = room.provision(v, () => false, "selection");
@@ -18353,6 +18361,12 @@ async function firstIronTrial(
           (here.x === op.position.x && here.z === op.position.z)
         )
           return false;
+        if (
+          grass === "tufts" &&
+          name === "grass_block" &&
+          w.block({ ...op.position, y: op.position.y + 1 }) === "short_grass"
+        )
+          turfs++;
         top ??= here;
         if (name === "stone") stone++;
         checkpoint(`grass-cut-${name}-at-${op.position.y}`);
@@ -18391,6 +18405,10 @@ async function firstIronTrial(
             w.block({ x: 9, y: 208, z: -15 }) !== "red_bed"
           )
             return false;
+          if (grass === "tufts") {
+            checkpoint("tufts-cut-" + String(turfs));
+            if (turfs < 2) return false;
+          }
           if (grass === "contact") {
             const dx = Math.sign(bottom.x - top.x),
               dz = Math.sign(bottom.z - top.z);

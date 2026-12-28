@@ -108,3 +108,59 @@ it("reconstructs an ascent away from the contact without cutting through the ste
     expect(exit([spider])).toBeUndefined();
   }
 });
+
+it.each(["short_grass", "fern", "tall_grass", "large_fern"])(
+  "cuts the supporting turf, then checks clearance again under %s",
+  (name) => {
+    const { cut, c, cells } = fixture();
+    const tall = name === "tall_grass" || name === "large_fern";
+    for (const x of [20, 21, 22, 23]) {
+      cells.set(key({ x, y: 70, z: 0 }), name);
+      if (tall) cells.set(key({ x, y: 71, z: 0 }), name);
+    }
+    for (const x of [21, 22, 23]) {
+      const turf = { x, y: 69, z: 0 };
+      const action = cut(x > 21);
+      expect(action).toMatchObject({
+        kind: "dig",
+        rock: "grass_block",
+        p: turf,
+      });
+      cells.set(key(turf), "air");
+      // The block update for the plant can arrive after the ground.
+      if (x < 23) expect(cut(true)).toBeUndefined();
+      cells.set(key({ ...turf, y: 70 }), "air");
+      cells.set(key({ ...turf, y: 71 }), "air");
+      for (let y = 68; y >= 69 - (x - 21); y--) {
+        expect(cut(true)).toMatchObject({ kind: "dig", p: { x, y, z: 0 } });
+        cells.set(key({ x, y, z: 0 }), "air");
+      }
+      expect(cut(true)).toMatchObject({
+        kind: "walk",
+        p: { x, y: 69 - (x - 21), z: 0 },
+      });
+      Object.assign(c.position, { x: x + 0.5, y: 69 - (x - 21) });
+    }
+  },
+);
+it("does not remove protected vegetation or undermine crops, saplings or fixtures", () => {
+  const { cut, c, cells } = fixture();
+  Object.assign(c.position, { x: 22.5, y: 68 });
+  for (const y of [68, 69]) cells.set(key({ x: 22, y, z: 0 }), "air");
+  const plant = { x: 23, y: 70, z: 0 };
+  for (const name of [
+    "oak_sapling",
+    "wheat",
+    "torch",
+    "oak_door",
+    "gravel",
+    "rose_bush",
+  ]) {
+    cells.set(key(plant), name);
+    expect(cut(true)).toBeUndefined();
+  }
+  cells.set(key(plant), "short_grass");
+  expect(cut(true, (p) => key(p) === key(plant))).toBeUndefined();
+  for (const y of [70, 71]) cells.set(key({ ...plant, y }), "tall_grass");
+  expect(cut(true, (p) => p.y === 71)).toBeUndefined();
+});
