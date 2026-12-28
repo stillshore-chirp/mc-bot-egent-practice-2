@@ -4161,9 +4161,13 @@ export class CompanionRuntime {
       const hurtWhileEating =
         !step.confirmed &&
         !inventoryChanged &&
-        after.self.health !== null &&
-        observation.self.health !== null &&
-        after.self.health < observation.self.health;
+        // The entity hurt packet may precede the health update. Only
+        // accept a damage wake that superseded this particular attempt.
+        ((this.#pendingWake?.mode === "damage_reflex" &&
+          !this.#isCurrent(generation)) ||
+          (after.self.health !== null &&
+            observation.self.health !== null &&
+            after.self.health < observation.self.health));
       this.#failedFoodAttemptFingerprint = hurtWhileEating
         ? undefined
         : foodAttemptFingerprint(after, knownFoodInventory(after));
