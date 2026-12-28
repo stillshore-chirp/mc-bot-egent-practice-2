@@ -1693,7 +1693,11 @@ describe("CompanionRuntime", () => {
           cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
           targets: () => [],
           sheltered: () => reason !== "occlusion" && reason !== "distant",
-          rangedHazards: () => [{ x: 8, y: 64, z: 0 }],
+          rangedHazards: () => [
+            { x: 8, y: 64, z: 0 },
+            { x: 5, y: 61, z: 1 },
+            { x: 6, y: 61, z: 1 },
+          ],
         }),
         trackContact: vi.fn(() => () => live),
         poisoned: () => reason === "poison",

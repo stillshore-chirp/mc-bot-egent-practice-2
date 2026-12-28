@@ -12,7 +12,7 @@ export interface Worksite {
   // Readback near the chosen tree, including the crown outside the view cone.
   treeBlock?(point: Point): string | null;
   treeVisible?(point: Point): boolean;
-  // Escape only, along a cardinal line at the water surface.
+  // Escape only, along a cardinal line at the water surface or away from cover.
   bankCell?(point: Point): string | null;
   // For defensive movement only. A received mob behind terrain is neither
   // a confirmed shooter nor a target for an attack.

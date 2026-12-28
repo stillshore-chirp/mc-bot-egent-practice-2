@@ -65,6 +65,117 @@ export function behindCover(
   return false;
 }
 
+// After a flanking throw, spend the time the pursuer needs to round the
+// wall opening a real gap. Use only a straight, loaded runway behind us.
+export function leaveScreen(
+  view: View,
+  map: Worksite,
+  from: View["self"]["position"],
+  allowed: (p: { x: number; y: number; z: number }) => boolean,
+  visible = false,
+): PlayerOperation | undefined {
+  if (!map.bankCell || map.sheltered?.()) return;
+  const p = view.self.position;
+  const x = Math.floor(p.x),
+    y = Math.floor(p.y),
+    z = Math.floor(p.z);
+  const gap = Math.hypot(p.x - from.x, p.z - from.z);
+  if (gap > 12) return;
+  let best = 0,
+    exit: PlayerOperation | undefined;
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const wall = { x: x - dx, y, z: z - dz };
+    const away = (p.x - from.x) * dx + (p.z - from.z) * dz;
+    if (
+      visible
+        ? away < gap * 0.55
+        : away < -0.5 ||
+          ![y, y + 1].every((h) =>
+            usableFloor.test(map.cell({ ...wall, y: h }) ?? ""),
+          )
+    )
+      continue;
+    let n = 0;
+    for (let j = 1; j <= (visible ? 23 : 20); j++) {
+      const t = { x: x + dx * j, y, z: z + dz * j };
+      const ground = map.bankCell({ ...t, y: y - 1 });
+      if (
+        !allowed(t) ||
+        ground === "magma_block" ||
+        !usableFloor.test(ground ?? "") ||
+        !clear(map.bankCell(t)) ||
+        !clear(map.bankCell({ ...t, y: y + 1 }))
+      )
+        break;
+      n = j;
+    }
+    if (n >= 12 && n + away > best) {
+      best = n + away;
+      exit = {
+        kind: "move_to",
+        position: { x: x + dx * n + 0.5, y, z: z + dz * n + 0.5 },
+        range: 0.5,
+      };
+    }
+  }
+  return exit;
+}
+
+// The destination of a short patrol may itself be a useful exit. Never
+// run directly at the thrower. A short lateral crossing can still take
+// us back toward cover before the thrower rounds the corner.
+export function patrolExit(
+  view: View,
+  map: Worksite,
+  witch: Mob,
+  point: { x: number; y: number; z: number },
+  allowed: (p: { x: number; y: number; z: number }) => boolean,
+) {
+  const p = view.self.position,
+    x = point.x + 0.5,
+    z = point.z + 0.5;
+  const distance = Math.hypot(x - p.x, z - p.z);
+  if (distance > 7 || point.y !== Math.floor(p.y) || witch.distance < 3)
+    return false;
+  const gap = Math.hypot(x - witch.position.x, z - witch.position.z);
+  const lateral =
+    distance <= 4.5 &&
+    (view.self.health ?? 0) >= 16 &&
+    gap >= 2.5 &&
+    (witch.position.x - p.x) * (x - p.x) +
+      (witch.position.z - p.z) * (z - p.z) <
+      Math.SQRT1_2 * distance * witch.distance;
+  if (
+    !lateral &&
+    (gap < 4 ||
+      (gap < witch.distance + 1 && !behindCover(map, witch, x, point.y, z)))
+  )
+    return false;
+  const steps = Math.ceil(distance * 4);
+  for (let i = 1; i <= steps; i++) {
+    const px = p.x + ((x - p.x) * i) / steps,
+      pz = p.z + ((z - p.z) * i) / steps;
+    const cell = { x: Math.floor(px), y: point.y, z: Math.floor(pz) };
+    const floor = map.cell({ ...cell, y: point.y - 1 });
+    if (
+      !allowed(cell) ||
+      !clear(map.cell(cell)) ||
+      !clear(map.cell({ ...cell, y: point.y + 1 })) ||
+      floor === "magma_block" ||
+      !usableFloor.test(floor ?? "") ||
+      Math.hypot(px - witch.position.x, pz - witch.position.z) <
+        Math.min(lateral ? 2.5 : 4, witch.distance - 0.25)
+    )
+      return false;
+  }
+  return true;
+}
+
 // Only consider short, loaded, level corridors. A missing cell isn't a step.
 export function retreat(
   view: View,
@@ -1007,14 +1118,15 @@ export function exposedToMelee(v: View) {
 
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact
 // must not consume the monitor or hide another mob on the same route.
-export function travelContact(v: View, owner: string) {
+export function travelContact(v: View, owner: string, evading?: number) {
   const exposed = exposedToMelee(v);
   const watchNew = !exposed && unarmed(v);
   const known = watchNew
     ? new Set(visibleThreats(v, owner).map((m) => m.id))
     : undefined;
   return (id: number, name: string) =>
-    name === "creeper" || exposed || (watchNew && !known?.has(id));
+    !(name === "witch" && id === evading) &&
+    (name === "creeper" || exposed || (watchNew && !known?.has(id)));
 }
 
 function closeMeleeContact(name: string, distance: number, dy: number) {

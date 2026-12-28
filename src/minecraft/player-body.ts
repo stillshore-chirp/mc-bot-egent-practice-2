@@ -538,6 +538,7 @@ export interface FieldActionChecks {
   };
   readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
+  readonly runningJump?: (p: BodyBlockCoordinates) => boolean;
   readonly closeDoor?: DoorClosure;
   readonly closeInspection?: { readonly id: number; readonly type: string };
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
@@ -3310,6 +3311,74 @@ export class MineflayerPlayerBody implements PlayerBody {
     }
   }
 
+  // A hop can leave the pathfinder's current node. Finish the checked
+  // straight segment before handing the final approach back to it.
+  private async runStraight(
+    bot: Bot,
+    target: BodyBlockCoordinates,
+    active: ActiveOperation,
+    signal: AbortSignal,
+    allowed: (p: BodyBlockCoordinates) => boolean,
+  ) {
+    const start = bot.entity.position.floored();
+    const dx = Math.sign(Math.floor(target.x) - start.x),
+      dz = Math.sign(Math.floor(target.z) - start.z);
+    if (Math.abs(dx) + Math.abs(dz) !== 1 || target.y !== start.y) return;
+    const floor = (p: Vec3) => {
+      const b = bot.blockAt(p.offset(0, -1, 0), false);
+      return (
+        b?.boundingBox === "block" &&
+        b.name !== "magma_block" &&
+        allowed(p) &&
+        [0, 1, 2, 3].every(
+          (h) => bot.blockAt(p.offset(0, h, 0), false)?.name === "air",
+        )
+      );
+    };
+    let started = false;
+    try {
+      for (let tick = 0; tick < 90; tick++) {
+        if (!this.isCurrentAction(bot, signal, active))
+          throw abortError(signal);
+        const p = bot.entity.position,
+          feet = p.floored();
+        const gap = (target.x - p.x) * dx + (target.z - p.z) * dz;
+        if (
+          gap < 4 ||
+          Math.abs((target.x - p.x) * dz + (target.z - p.z) * dx) > 0.28 ||
+          p.y < start.y - 0.1 ||
+          p.y > start.y + 1.5
+        )
+          break;
+        if (bot.entity.onGround) {
+          if (
+            gap < 6 ||
+            feet.y !== start.y ||
+            ![0, 1, 2, 3, 4, 5].every((i) =>
+              floor(feet.offset(i * dx, 0, i * dz)),
+            )
+          )
+            break;
+          await bot.look(Math.atan2(-dx, -dz), 0, true);
+          if (!this.isCurrentAction(bot, signal, active))
+            throw abortError(signal);
+          started = true;
+          bot.setControlState("forward", true);
+          bot.setControlState("sprint", true);
+        }
+        if (!started) return;
+        bot.setControlState("jump", tick > 1 && bot.entity.onGround);
+        await waitForPhysicsTick(bot, signal);
+      }
+    } finally {
+      if (started && this.isCurrentAction(bot, signal, active)) {
+        bot.setControlState("jump", false);
+        bot.setControlState("sprint", false);
+        bot.setControlState("forward", false);
+      }
+    }
+  }
+
   private startStallMonitor(
     active: ActiveOperation,
     before: PlayerBodyObservation | null,
@@ -3765,6 +3834,21 @@ export class MineflayerPlayerBody implements PlayerBody {
         try {
           if (signal.aborted) return;
           if (policy) policy.allowSprinting = true;
+          if (
+            policy &&
+            active.checks?.runningJump &&
+            operation.kind === "move_to"
+          ) {
+            await this.runStraight(
+              bot,
+              target,
+              active,
+              signal,
+              active.checks.runningJump,
+            );
+            if (!this.isCurrentAction(bot, signal, active))
+              throw abortError(signal);
+          }
           if (active.checks?.surfaceSwim && operation.kind === "move_to") {
             const valid = active.checks.surfaceSwim;
             const start = bot.entity.position.clone();

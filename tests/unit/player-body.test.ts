@@ -4626,6 +4626,65 @@ describe("player body", () => {
     expect(flags).toEqual([true, false]);
   });
 
+  it.each(["open", "ceiling", "edge", "denied", "cancel"])(
+    "runs only on a checked line and releases the controls (%s)",
+    async (mode) => {
+      const { bot } = makeFakeBot();
+      const movements = { allowSprinting: false };
+      Object.assign(bot.pathfinder, { movements });
+      const body = new MineflayerPlayerBody(() => bot);
+      Object.assign(bot.entity, {
+        position: new Vec3(0.5, 64, 0.5),
+        onGround: true,
+      });
+      const events = bot as unknown as EventEmitter;
+      const controller = new AbortController();
+      const read = bot.blockAt;
+      let ticks = 0;
+      const look = vi.fn(async () => {
+        setTimeout(() => {
+          if (mode === "cancel") controller.abort();
+          else {
+            if (++ticks === 4) bot.entity.position.x = 17;
+            events.emit("physicsTick");
+          }
+        }, 0);
+      });
+      Object.assign(bot, {
+        look,
+        blockAt: (p: Vec3) =>
+          p.z === 0 && p.x >= 0 && p.x <= 8 && p.y >= 63 && p.y <= 67
+            ? (p.y === 63 && !(mode === "edge" && p.x === 4)) ||
+              (mode === "ceiling" && p.x === 2 && p.y === 67)
+              ? { name: "stone", boundingBox: "block", position: p }
+              : { name: "air", boundingBox: "empty", position: p }
+            : read.call(bot, p),
+      });
+      vi.spyOn(bot.pathfinder, "goto").mockRejectedValue(
+        new Error("NoPath: No path to the goal!"),
+      );
+      await body.execute(
+        { kind: "move_to", position: { x: 20.5, y: 64, z: 0.5 }, range: 0.5 },
+        controller.signal,
+        false,
+        {
+          escapeSprint: true,
+          runningJump: (p) => mode !== "denied" || p.x !== 3,
+        },
+      );
+      expect(look.mock.calls.length > 0).toBe(
+        mode === "open" || mode === "cancel",
+      );
+      expect(
+        vi
+          .mocked(bot.setControlState)
+          .mock.calls.some(([key, on]) => key === "jump" && on),
+      ).toBe(mode === "open");
+      expect(events.listenerCount("physicsTick")).toBe(0);
+      expect(movements.allowSprinting).toBe(false);
+    },
+  );
+
   it("removes the move_to path listener when goto rejects", async () => {
     const fake = makeFakeBot();
     const setControlState = vi.fn();

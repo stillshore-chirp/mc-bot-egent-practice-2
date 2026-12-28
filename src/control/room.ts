@@ -183,6 +183,17 @@ export class ControlRoom {
   get dailyTask() {
     return this.supplying;
   }
+  patrolDueSoon(dimension: string, now: number) {
+    return this.data.jobs.some(
+      (j) =>
+        j.dimension === dimension &&
+        j.status === "queued" &&
+        j.intent.kind === "patrol" &&
+        j.schedule.when === "at" &&
+        j.schedule.time >= now &&
+        j.schedule.time - now <= 6000,
+    );
+  }
   get awaitingSmelt() {
     return (
       this.mode === "auto" &&

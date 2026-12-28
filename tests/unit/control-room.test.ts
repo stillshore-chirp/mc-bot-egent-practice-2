@@ -343,6 +343,15 @@ it("reserves limited stock once, validates dependencies and scopes policy to the
     }),
   ).rejects.toThrow();
 });
+it("allows time for an imminent patrol before a long escape without starting it early", async () => {
+  const { room, add } = setup();
+  const time = Date.now() + 30000;
+  await add({ kind: "patrol", route: [origin, target] }, { when: "at", time });
+  expect(room.patrolDueSoon("overworld", time - 6001)).toBe(false);
+  expect(room.patrolDueSoon("overworld", time - 5000)).toBe(true);
+  expect(room.patrolDueSoon("nether", time - 5000)).toBe(false);
+  expect(room.ready()).toBeUndefined();
+});
 it("gates eligibility, makes recurrence explicit and holds manual operation behind stop", async () => {
   const { send, room, add, run, state, store } = setup();
   for (const schedule of [
@@ -1339,6 +1348,49 @@ it.each(["preview", "selection"] as const)(
   },
 );
 
+it("checks dropped supplies against the same shelter as a supply walk", () => {
+  const { world, store, agent } = setup();
+  let food = 20;
+  const nearby = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyDroppedItems: {
+        entities: [
+          {
+            id: 17,
+            distance: 4,
+            position: { ...origin, x: 4, dimension: "overworld" },
+            droppedItem: { name: "wheat", count: 3 },
+          },
+        ],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  const next = (inside: boolean) =>
+    new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          stock: {},
+          food,
+          position: origin,
+        }),
+      },
+      agent,
+    ).provision(
+      nearby,
+      () => false,
+      "selection",
+      () => inside,
+    )?.op;
+  expect(next(true)).toEqual({ kind: "collect_item", entityId: 17 });
+  expect(next(false)?.kind).not.toBe("collect_item");
+  food = 8;
+  expect(next(false)).toEqual({ kind: "collect_item", entityId: 17 });
+});
 it("uses ripe food without destroying its source despite recent danger", () => {
   const { world, store, agent } = setup();
   const w = { ...world, ripeBerries: () => [target] };

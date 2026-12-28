@@ -29,6 +29,8 @@ import {
   unarmed,
   visibleThreats,
   behindCover,
+  patrolExit,
+  leaveScreen,
   mealThreat,
   mealCover,
   shouldInterruptWork,
@@ -362,6 +364,7 @@ export class CompanionRuntime {
         nearby: () => boolean;
         dimension: string;
         until: number;
+        flanked: boolean;
         lastSeen: PlayerBodyObservation["self"]["position"];
         id: number;
       };
@@ -1644,9 +1647,13 @@ export class CompanionRuntime {
     const distant = visible?.entities.find(
       (m) => m.id === pursuit.id && m.distance > 16,
     );
-    if (distant && pursuit.until - Date.now() > 50000)
+    if (
+      distant &&
+      (pursuit.until - Date.now() > 50000 || this.#body.poisoned?.())
+    )
       return (p: BodyBlockCoordinates) =>
-        Math.hypot(distant.position.x - p.x, distant.position.z - p.z) >= 16;
+        Math.hypot(distant.position.x - p.x, distant.position.z - p.z) >= 16 &&
+        Math.abs(p.y - observation.self.position.y) <= 1.5;
     const lostBehindCover =
       visible?.source === "client_received_unoccluded_nearby_hostiles" &&
       visible.maxDistance >= 23 &&
@@ -1834,6 +1841,41 @@ export class CompanionRuntime {
     }
   }
 
+  #patrolExit(
+    v: PlayerBodyObservation,
+    mobs: ReturnType<typeof visibleThreats>,
+  ) {
+    const pursuit = this.#pursuit,
+      room = this.#room,
+      w = mobs[0];
+    if (
+      !room ||
+      pursuit?.dimension !== v.dimension ||
+      pursuit.until <= Date.now() ||
+      mobs.length !== 1 ||
+      w?.name !== "witch" ||
+      w.id !== pursuit.id ||
+      !pursuit.nearby() ||
+      v.window ||
+      v.self.inWater ||
+      v.self.onFire ||
+      v.self.inLava ||
+      v.self.suffocating ||
+      (v.self.health ?? 0) < 12 ||
+      (v.self.food ?? 0) <= 6
+    )
+      return false;
+    const job = room.ready();
+    if (job?.intent.kind !== "patrol" || job.urgent || job.tries) return false;
+    const point = job.intent.route[job.cursor];
+    if (!point) return true;
+    const site = this.#body.worksite?.();
+    return (
+      !!site &&
+      patrolExit(v, site, w, point, (p) => !room.excludes(p, v.dimension))
+    );
+  }
+
   async #escapeDanger(
     v: PlayerBodyObservation,
     generation: number,
@@ -1853,7 +1895,7 @@ export class CompanionRuntime {
     const near = mobs[0];
     const retry = () =>
       this.#setWakeTimer(
-        180,
+        near?.name === "witch" ? 40 : 180,
         { reason: "Recheck position and threats after escape" },
         true,
       );
@@ -2021,6 +2063,47 @@ export class CompanionRuntime {
       if (this.#isBodyDispatchAllowed(generation)) retry();
       return true;
     }
+    const seen = this.#pursuit;
+    const base = room?.landmarks?.home;
+    // Ranged hazards include contacts on other floors. An intact ceiling
+    // can separate several of them from the only visible pursuer.
+    const observed = v.perception.nearbyHostiles;
+    const isolated =
+      seen &&
+      observed?.source === "client_received_unoccluded_nearby_hostiles" &&
+      observed.maxDistance >= 24 &&
+      !observed.candidateSearchMayBeTruncated &&
+      !observed.omittedEntityCandidates &&
+      observed.entities.every((m) => m.id === seen.id || m.distance > 24);
+    const runway =
+      room &&
+      (!near ||
+        (near.name === "witch" && mobs.length === 1 && near.id === seen?.id)) &&
+      base &&
+      Math.hypot(s.position.x - base.x, s.position.z - base.z) < 9 &&
+      !lava &&
+      !s.inWater &&
+      !v.window &&
+      !s.onFire &&
+      (s.food ?? 0) > 6 &&
+      seen &&
+      (seen.flanked || (!!near && near.distance < 10)) &&
+      seen.dimension === v.dimension &&
+      seen.until > now + (near ? 0 : 55000) &&
+      seen.nearby() &&
+      !room.ready() &&
+      !room.patrolDueSoon(v.dimension, now) &&
+      isolated
+        ? leaveScreen(
+            v,
+            map,
+            near?.position ?? seen.lastSeen,
+            (p) =>
+              !room.excludes(p, v.dimension) &&
+              Math.hypot(p.x - base.x, p.z - base.z) <= 22,
+            !!near,
+          )
+        : undefined;
     // Ongoing poison can produce repeated unattributed damage while the
     // thrower is behind a wall. Recheck cover instead of inferring a new
     // projectile and running back out. A visible threat still wins.
@@ -2028,10 +2111,11 @@ export class CompanionRuntime {
       !lava &&
       !near &&
       !freshLife &&
+      !runway &&
       (hurt || now < this.#projectileUntil) &&
       this.#body.poisoned?.() &&
       this.#indoorSupplies(v) &&
-      (map.rangedHazards?.().length ?? 0) <= 1
+      (isolated || (map.rangedHazards?.().length ?? 0) <= 1)
     ) {
       if (hurt) {
         retry();
@@ -2056,6 +2140,14 @@ export class CompanionRuntime {
       missiles.length > 0 &&
       (hurt || now < this.#projectileUntil);
     const throwing = mobs.find((m) => m.name === "witch" && m.distance <= 12);
+    if (
+      !hurt &&
+      !lava &&
+      !freshLife &&
+      !rangedDanger &&
+      this.#patrolExit(v, mobs)
+    )
+      return false;
     // A navigation interrupt is not damage. Reacquire the same visible
     // contact before committing to an escape, even when still at full health.
     const intercepted =
@@ -2097,6 +2189,7 @@ export class CompanionRuntime {
     if (
       !lava &&
       !chase &&
+      !runway &&
       !bend &&
       !crisis &&
       !(freshLife && near && near.distance <= 12) &&
@@ -2244,7 +2337,8 @@ export class CompanionRuntime {
         ? lava.op
         : s.inWater
           ? (bank ?? swim?.op)
-          : escapeRoute(
+          : (runway ??
+            escapeRoute(
               v,
               map,
               hazards,
@@ -2267,7 +2361,7 @@ export class CompanionRuntime {
                       now - t.at < (throwing ? 12000 : 30000),
                   )
                 : [],
-            );
+            ));
     const blast = blastThreat(mobs);
     const creeper =
       blast ?? (chase ? mobs.find((m) => m.name === "creeper") : undefined);
@@ -2420,6 +2514,7 @@ export class CompanionRuntime {
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
       !!(
+        !!runway ||
         breakArc ||
         bend !== undefined ||
         !!blastThreat(mobs) ||
@@ -2477,6 +2572,14 @@ export class CompanionRuntime {
                   ? {}
                   : { escapeGap: { hazards, minimum: clearance } }),
                 ...(sprint ? { escapeSprint: true } : {}),
+                ...(runway && room
+                  ? {
+                      runningJump: (p: BodyBlockCoordinates) =>
+                        this.#isBodyDispatchAllowed(generation) &&
+                        room.mode === "auto" &&
+                        !room.excludes(p, v.dimension),
+                    }
+                  : {}),
               }
             : undefined,
       );
@@ -2486,6 +2589,11 @@ export class CompanionRuntime {
           // Keep only the last sighting. Never renew it from behind a wall.
           if (nearby) {
             this.#pursuit = {
+              flanked:
+                this.#pursuit?.id === throwing.id &&
+                this.#pursuit.dimension === v.dimension &&
+                this.#pursuit.until > now &&
+                throwing.distance < 9,
               lastSeen: throwing.position,
               id: throwing.id,
               nearby,
@@ -2651,7 +2759,18 @@ export class CompanionRuntime {
             : "生活物資の調達 ・ " + String(stock?.phase);
           const current = () => this.#isBodyDispatchAllowed(generation);
           let latest = observation;
-          if (this.#body.worksite && !job?.urgent && !latest.window) {
+          if (
+            this.#body.worksite &&
+            !job?.urgent &&
+            !latest.window &&
+            !(
+              job?.intent.kind === "patrol" &&
+              this.#patrolExit(
+                latest,
+                visibleThreats(latest, this.#ownerUsername),
+              )
+            )
+          ) {
             const reaction = this.#defense.next(
               latest,
               this.#body.worksite(),
@@ -2806,16 +2925,28 @@ export class CompanionRuntime {
                           : probe && op.kind === "equip"
                             ? { minimumDurability: probe.minimumDurability }
                             : undefined;
-            // Resume a patrol around the pursuer rather than walking
-            // straight back into it after the first successful sprint.
-            const pursuer =
+            const pursuit = this.#pursuit;
+            const patrolPursuer =
               job?.intent.kind === "patrol" &&
               !job.urgent &&
-              this.#pursuit &&
-              this.#pursuit.dimension === latest.dimension &&
-              this.#pursuit.until > Date.now() &&
-              this.#pursuit.nearby() &&
+              pursuit?.dimension === latest.dimension &&
+              pursuit.until > Date.now() &&
+              pursuit.nearby() &&
               op.kind === "move_to"
+                ? pursuit
+                : undefined;
+            // A travel alert for the same thrower used to cancel the short
+            // evasive leg it prompted. Damage or a new enemy still interrupts.
+            const quick =
+              patrolPursuer &&
+              op.kind === "move_to" &&
+              (latest.self.food ?? 0) > 6 &&
+              Math.hypot(
+                latest.self.position.x - op.position.x,
+                latest.self.position.z - op.position.z,
+              ) <= 7;
+            const pursuer =
+              patrolPursuer && op.kind === "move_to"
                 ? latest.perception.nearbyHostiles?.entities.find(
                     (m) =>
                       m.id === this.#pursuit?.id &&
@@ -2836,6 +2967,7 @@ export class CompanionRuntime {
                 ? {
                     ...checks,
                     stopOnStall: true,
+                    ...(quick ? { escapeSprint: true } : {}),
                     ...(pursuer
                       ? {
                           escapeGap: {
@@ -2890,6 +3022,9 @@ export class CompanionRuntime {
                           travelContact: travelContact(
                             latest,
                             this.#ownerUsername,
+                            quick && (latest.self.health ?? 0) >= 12
+                              ? patrolPursuer.id
+                              : undefined,
                           ),
                           onTravelThreat: (entityId: number) => {
                             if (
@@ -3063,6 +3198,7 @@ export class CompanionRuntime {
         }
       }
       const nearbyDroppedItems = visibleDroppedItems(observation);
+      const protectedArea = this.#indoorSupplies(observation);
       const automaticPickupRange =
         observation.perception.nearbyDroppedItems?.maxDistance ??
         observation.perception.maxDistance;
@@ -3128,6 +3264,7 @@ export class CompanionRuntime {
               canReceive(observation.self.inventory, entity.droppedItem.name) &&
               Number.isFinite(entity.distance) &&
               entity.distance <= automaticPickupRange &&
+              (!protectedArea || protectedArea(entity.position)) &&
               !this.#room?.contestedPickup(observation, entity.position) &&
               (!this.#room ||
                 this.#room.quickPickup(
@@ -3212,7 +3349,7 @@ export class CompanionRuntime {
         !snapshot.activeOperation &&
         !observation.window &&
         this.#room?.mode === "auto" &&
-        this.#indoorSupplies(observation)
+        protectedArea
       ) {
         this.#setWakeTimer(
           this.#body.worksite?.().sheltered?.() ? 2500 : 500,

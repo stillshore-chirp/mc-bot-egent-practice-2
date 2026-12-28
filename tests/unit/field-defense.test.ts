@@ -22,6 +22,8 @@ import {
   blockedInflow,
   escapeRoute,
   behindCover,
+  patrolExit,
+  leaveScreen,
   mealCover,
   FieldDefense,
   retreat,
@@ -403,6 +405,107 @@ describe("escape direction under sustained pursuit", () => {
       }
       expect(peak).toBeLessThan(39);
       expect(houseDistance()).toBeLessThanOrEqual(8);
+    },
+  );
+
+  it.each([-1, 1])(
+    "uses a continuous sheltered start and rejects a blocked straight exit (%i)",
+    (side) => {
+      const witch = enemy("witch", 4, {
+        position: { x: -side * 3 + 0.5, y: 70, z: 2.5, dimension: "overworld" },
+      });
+      const v = view([]);
+      const site: Worksite = {
+        ...floor,
+        cell: (p) =>
+          p.x === -side && p.y >= 70 && p.y <= 71
+            ? "oak_planks"
+            : floor.cell(p),
+        bankCell: (p) => floor.cell(p),
+      };
+      const go = (map: Worksite) =>
+        leaveScreen(v, map, witch.position, allowed);
+      expect(go(site)).toMatchObject({
+        kind: "move_to",
+        position: { x: side * 20 + 0.5, z: 0.5 },
+      });
+      const open = {
+        ...site,
+        cell: (p: Parameters<Worksite["cell"]>[0]) => floor.cell(p),
+      };
+      expect(leaveScreen(v, open, witch.position, allowed, true)).toMatchObject(
+        { position: { x: side * 23 + 0.5 } },
+      );
+      expect(go({ ...site, sheltered: () => true })).toBeUndefined();
+      expect(go({ ...site, cell: (p) => floor.cell(p) })).toBeUndefined();
+      expect(
+        go({
+          ...site,
+          bankCell: (p) => (p.x === side * 9 ? null : floor.cell(p)),
+        }),
+      ).toBeUndefined();
+      expect(
+        leaveScreen(v, site, witch.position, (p) => p.x !== side * 7),
+      ).toBeUndefined();
+      expect(
+        go({
+          ...site,
+          bankCell: (p) =>
+            p.x === side * 15 && p.y === 69 ? "magma_block" : floor.cell(p),
+        }),
+      ).toMatchObject({ position: { x: side * 14 + 0.5 } });
+      expect(
+        leaveScreen(v, site, { ...witch.position, x: side * 2 + 0.5 }, allowed),
+      ).toBeUndefined();
+    },
+  );
+
+  it("ignores only the same thrower while already moving away on a checked patrol leg", () => {
+    const witch = enemy("witch", 5);
+    const v = view([witch]);
+    const check = travelContact(v, "Other", witch.id);
+    expect(check(witch.id, "witch")).toBe(false);
+    expect(check(witch.id + 1, "witch")).toBe(true);
+    expect(check(witch.id, "creeper")).toBe(true);
+    expect(check(witch.id, "zombie")).toBe(true);
+    expect(travelContact(v, "Other")(witch.id, "witch")).toBe(true);
+  });
+  it("allows a brief lateral return when healthy but does not rush a thrower head-on", () => {
+    const witch = enemy("witch", 5, {
+      position: { x: 4.5, y: 70, z: 3.5, dimension: "overworld" },
+    });
+    const point = { x: 3, y: 70, z: 0 };
+    expect(patrolExit(view([witch]), floor, witch, point, allowed)).toBe(false);
+    const side = { ...witch, position: { ...witch.position, x: 3.5, z: 4.5 } };
+    expect(patrolExit(view([side]), floor, side, point, allowed)).toBe(true);
+    expect(patrolExit(view([side], 14), floor, side, point, allowed)).toBe(
+      false,
+    );
+  });
+  it.each([-1, 1])(
+    "uses a short retreating patrol leg only over clear permitted ground (%i)",
+    (side) => {
+      const witch = enemy("witch", 6);
+      const v = view([witch]);
+      const point = { x: side * 4, y: 70, z: -1 };
+      expect(patrolExit(v, floor, witch, point, allowed)).toBe(true);
+      expect(patrolExit(v, floor, witch, { ...point, z: 3 }, allowed)).toBe(
+        false,
+      );
+      expect(
+        patrolExit(v, floor, witch, { ...point, x: side * 8 }, allowed),
+      ).toBe(false);
+      expect(patrolExit(v, floor, witch, point, (p) => p.x !== side * 2)).toBe(
+        false,
+      );
+      for (const obstacle of [null, "magma_block", "air"]) {
+        const gap = {
+          ...floor,
+          cell: (p: Parameters<Worksite["cell"]>[0]) =>
+            p.x === side * 2 && p.y === 69 ? obstacle : floor.cell(p),
+        };
+        expect(patrolExit(v, gap, witch, point, allowed)).toBe(false);
+      }
     },
   );
 

@@ -1734,6 +1734,7 @@ export class Provisioner {
           d.distance <= 24 &&
           (!accept || accept(d)) &&
           (!incidental || quickPickup(c.position, d.position)) &&
+          (!indoors || c.food < 12 || indoors(d.position)) &&
           d.position.dimension === c.dimension &&
           !restricted(d.position) &&
           !offLimits(
