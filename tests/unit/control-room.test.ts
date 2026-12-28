@@ -4788,8 +4788,9 @@ it("checks the timber destination before crossing the hungry return boundary", (
           target
             ? {
                 target,
-                via:
-                  detour && target.x === 52 ? { ...origin, x: 60 } : undefined,
+                ...(detour && target.x === 52
+                  ? { via: { ...origin, x: 60 } }
+                  : {}),
               }
             : undefined,
         foodCrops: () => [],
