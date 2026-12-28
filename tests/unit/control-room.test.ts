@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { it, expect, afterEach, vi, onTestFinished } from "vitest";
+import { describe, it, expect, afterEach, vi, onTestFinished } from "vitest";
 import { CompanionStore } from "../../src/player/store.js";
 import { recordWork } from "../../src/control/provision-policy.js";
 import { availableStock } from "../../src/control/provision.js";
@@ -2374,98 +2374,110 @@ it.each([
   },
 );
 
-it.each([
-  "near",
-  "roomy",
-  "reserved",
-  "distant",
-  "small",
-  "locked",
-  "less",
-  "changed",
-  "stale",
-  "freed",
-] as const)(
-  "puts away a full spare stack of dirt only at a known nearby chest under pressure (%s)",
-  async (mode) => {
-    const { store, world, blocks, agent, add } = setup();
-    const p = mode === "distant" ? { ...target, x: 10 } : target;
-    blocks.set(key(p), "chest");
-    if (mode === "reserved")
-      await add(
-        { kind: "supply", item: "dirt", count: 32 },
-        { when: "at", time: Date.now() + 60000 },
+describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
+  const dirt = item === "dirt";
+  const count = dirt ? 64 : item === "egg" ? 2 : 7;
+  it.each([
+    "near",
+    "roomy",
+    "reserved",
+    "distant",
+    "small",
+    "locked",
+    "less",
+    "changed",
+    "stale",
+    "freed",
+  ] as const)(
+    "puts away surplus only at a known nearby chest under pressure (%s)",
+    async (mode) => {
+      const { store, world, blocks, agent, add } = setup();
+      const p = mode === "distant" ? { ...target, x: 10 } : target;
+      blocks.set(key(p), "chest");
+      if (mode === "reserved")
+        await add(
+          { kind: "supply", item, count: 1 },
+          { when: "at", time: Date.now() + 60000 },
+        );
+      const state = roomSchema.parse(store.readRoom());
+      if (mode === "locked") state.locks.push("open_window");
+      state.storageMemory = [
+        {
+          dimension: "overworld",
+          position: p,
+          at: Date.now(),
+          stock: { [item]: 5 },
+          space: { [item]: mode === "small" ? count - 1 : count },
+        },
+      ];
+      store.writeRoom(state);
+      const used = mode === "roomy" ? 33 : 34;
+      const amount = dirt ? (mode === "less" ? 95 : 96) : count;
+      const name = !dirt && mode === "less" ? "bone" : item;
+      const stock: Record<string, number> = {
+        [name]: amount,
+        saddle: used - (dirt ? 2 : 1),
+      };
+      const bag = Array.from({ length: used }, (_, n) => ({
+        slot: n + 9,
+        name: n < (dirt ? 2 : 1) ? name : "saddle",
+        count:
+          n === 0 ? Math.min(amount, 64) : dirt && n === 1 ? amount - 64 : 1,
+      }));
+      const room = new ControlRoom(
+        store,
+        {
+          ...world,
+          baseChests: () => [p],
+          context: () => ({ ...world.context(), stock }),
+        },
+        agent,
       );
-    const state = roomSchema.parse(store.readRoom());
-    if (mode === "locked") state.locks.push("open_window");
-    state.storageMemory = [
-      {
-        dimension: "overworld",
-        position: p,
-        at: Date.now(),
-        stock: { dirt: 5 },
-        space: { dirt: mode === "small" ? 63 : 64 },
-      },
-    ];
-    store.writeRoom(state);
-    const used = mode === "roomy" ? 33 : 34;
-    const stock = { dirt: mode === "less" ? 95 : 96, saddle: used - 2 };
-    const bag = Array.from({ length: used }, (_, n) => ({
-      slot: n + 9,
-      name: n < 2 ? "dirt" : "saddle",
-      count: n === 0 ? 64 : n === 1 ? stock.dirt - 64 : 1,
-    }));
-    const room = new ControlRoom(
-      store,
-      {
-        ...world,
-        baseChests: () => [p],
-        context: () => ({ ...world.context(), stock }),
-      },
-      agent,
-    );
-    const observe = () =>
-      ({
-        ...view,
-        self: { ...view.self, inventory: bag },
-      }) as unknown as PlayerBodyObservation;
-    const step = room.provision(observe(), () => false);
-    if (!["near", "changed", "stale", "freed"].includes(mode)) {
-      expect(step?.deposit).toBeUndefined();
-      return;
-    }
-    expect(step?.deposit).toEqual({ item: "dirt", count: 64 });
-    if (!step) throw Error();
-    const calls: string[] = [];
-    await room.supply(
-      step,
-      async (op) => {
-        calls.push(op.kind);
-        if (op.kind !== "open_window") return null;
-        if (mode === "changed") stock.dirt--;
-        if (mode === "freed") bag.pop();
-        return {
-          ...observe(),
-          window: {
-            id: 1,
-            type: "minecraft:generic_9x3",
-            title: "",
-            slots: Array.from({ length: 63 }, (_, n) =>
-              mode === "stale" && n < 27
-                ? { slot: n, name: "stone", count: 64 }
-                : null,
-            ),
-            selectedItem: null,
-            inventoryStart: 27,
-            inventoryEnd: 63,
-          },
-        } as unknown as PlayerBodyObservation;
-      },
-      () => true,
-    );
-    expect(calls.includes("window_transfer")).toBe(mode === "near");
-  },
-);
+      const observe = () =>
+        ({
+          ...view,
+          self: { ...view.self, inventory: bag },
+        }) as unknown as PlayerBodyObservation;
+      const step = room.provision(observe(), () => false);
+      if (!["near", "changed", "stale", "freed"].includes(mode)) {
+        expect(step?.deposit).toBeUndefined();
+        return;
+      }
+      expect(step?.deposit).toEqual({ item, count });
+      if (!step) throw Error();
+      const calls: string[] = [];
+      await room.supply(
+        step,
+        async (op) => {
+          calls.push(op.kind);
+          if (op.kind !== "open_window") return null;
+          if (mode === "changed") stock[item] = amount - 1;
+          if (mode === "freed") bag.pop();
+          return {
+            ...observe(),
+            window: {
+              id: 1,
+              type: "minecraft:generic_9x3",
+              title: "",
+              slots: Array.from({ length: 63 }, (_, n) =>
+                mode === "stale" && n < 27
+                  ? item === "egg" && n === 0
+                    ? { slot: n, name: "egg", count: 15 }
+                    : { slot: n, name: "stone", count: 64 }
+                  : null,
+              ),
+              selectedItem: null,
+              inventoryStart: 27,
+              inventoryEnd: 63,
+            },
+          } as unknown as PlayerBodyObservation;
+        },
+        () => true,
+      );
+      expect(calls.includes("window_transfer")).toBe(mode === "near");
+    },
+  );
+});
 
 it("makes room before gathering food only when the yield cannot fit", async () => {
   const { store, world, blocks, agent } = setup();

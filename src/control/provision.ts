@@ -182,7 +182,8 @@ import {
 } from "./planning.js";
 import {
   homeReserve,
-  spareSoil,
+  fitsCargo,
+  passingCargo,
   storageReach,
   stoneReserve,
   type Stores,
@@ -1590,7 +1591,7 @@ export class Provisioner {
           ? undefined
           : stores.makeRoom(c, unreserved, slots, purpose, v)) ??
         (purpose === "passing" && !front
-          ? stores.stowSoil(c, unreserved)
+          ? stores.stowPassing(c, unreserved)
           : undefined);
       if (eligible(space)) return space;
     };
@@ -2682,11 +2683,11 @@ export class Provisioner {
         .map((j) => j.next),
     );
     // Use a known box in reach. Keep the existing pressure threshold for
-    // equipment and allow a full stack of soil at normal cargo pressure.
-    const soil = tight && !front && spareSoil(free);
+    // equipment and only move cargo that frees a slot at normal pressure.
+    const nearbyCargo = tight && !front ? passingCargo(c.stock, free) : [];
     if (
       !miningJob &&
-      (used >= 35 || soil) &&
+      (used >= 35 || nearbyCargo.length) &&
       !needMeal &&
       !s.replant &&
       !s.smelting &&
@@ -2695,7 +2696,7 @@ export class Provisioner {
         (m) =>
           m.dimension === c.dimension &&
           ((used >= 35 && (m.space.bow ?? 0) > 0) ||
-            (soil && (m.space.dirt ?? 0) >= 64)) &&
+            nearbyCargo.some((r) => fitsCargo(m.space, r))) &&
           (range(c.position, m.position) <= storageReach ||
             (m.mate && range(c.position, m.mate) <= storageReach)),
       )
@@ -2705,7 +2706,7 @@ export class Provisioner {
         return choose(
           space,
           "収納",
-          space.soilStore ? space.phase : "近くの収納に余分な装備を預ける",
+          space.passingStore ? space.phase : "近くの収納に余分な装備を預ける",
         );
     }
     const isIron = (name: string) => /^(?:deepslate_)?iron_ore$/u.test(name);
