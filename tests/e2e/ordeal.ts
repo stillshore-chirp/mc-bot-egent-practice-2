@@ -14294,6 +14294,7 @@ export async function verifyOrdeal(
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "first-field": () => firstFieldTrial(client, body, r, bot),
+      "recover-field": () => firstFieldTrial(client, body, r, bot, true),
       forest: () => forestTrial(client, body, r, bot),
       "first-bed": () => firstBedTrial(client, body, r, bot),
       "first-bed-near": () => firstBedTrial(client, body, r, bot, true),
@@ -15442,6 +15443,7 @@ async function firstFieldTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  injured = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -15469,6 +15471,15 @@ async function firstFieldTrial(
     checkpoint("sow-bank-below");
     await r.command("tp " + bot + " 0.5 208 0.5 -90 0");
     await delay(500);
+    if (injured) {
+      await r.command("difficulty normal");
+      await r.command("effect give " + bot + " minecraft:hunger 2 205 true");
+      await delay(2300);
+      await r.command("damage " + bot + " 9 minecraft:generic");
+      await delay(500);
+      if (w.context().health !== 11 || w.context().food >= 18) return false;
+      checkpoint("sow-injured");
+    }
     store.writeRoom(
       roomSchema.parse({ landmarks: { home: { x: -4, y: 208, z: 0 } } }),
     );
@@ -15568,6 +15579,17 @@ async function firstFieldTrial(
       checkpoint(`sow-cuts-${cuts}-plants-${planted.length}-walks-${longest}`);
       await delay(500);
       const next = room.provision(await body.observe(), () => false);
+      if (injured) {
+        checkpoint(
+          `sow-after-${w.context().health}-${w.context().food}-${next?.op?.kind ?? "none"}-${next?.retreat ? "return" : "local"}`,
+        );
+        return (
+          w.context().health === 11 &&
+          w.context().food < 18 &&
+          !(next && "firstField" in next) &&
+          next?.expectedBlock !== "short_grass"
+        );
+      }
       if (!next?.op || "garden" in next || next.expectedBlock === "short_grass")
         return false;
       succeeded = false;
