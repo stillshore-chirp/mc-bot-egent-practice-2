@@ -14,6 +14,7 @@ import {
   outmatched,
   travelContact,
   closingMelee,
+  circlingPack,
   meleeInReach,
   blastCover,
   blastThreat,
@@ -2056,6 +2057,14 @@ export class CompanionRuntime {
       ["overworld", "minecraft:overworld"].includes(v.dimension)
         ? this.#room?.landmarks?.home
         : undefined;
+    const breakArc =
+      !!home &&
+      chase &&
+      !freshLife &&
+      !s.inWater &&
+      !lava &&
+      !missiles.length &&
+      circlingPack(v, mobs, home, this.#retreatTrail, now);
     const clearOfSpawn =
       home &&
       now - this.#respawnAt >= 4000 &&
@@ -2164,7 +2173,7 @@ export class CompanionRuntime {
               hazards,
               (p) => !this.#room?.excludes(p, v.dimension),
               this.#failedExits,
-              !freshLife || clearOfSpawn ? home : undefined,
+              !breakArc && (!freshLife || clearOfSpawn) ? home : undefined,
               sameSpawn ? fatal.to : undefined,
               (gap) => {
                 clearance = gap;
@@ -2332,6 +2341,7 @@ export class CompanionRuntime {
       (s.food ?? 0) > 6 &&
       op.kind === "move_to" &&
       !!(
+        breakArc ||
         !!blastThreat(mobs) ||
         (chase && mobs.some((m) => m.name === "creeper")) ||
         !!throwing ||

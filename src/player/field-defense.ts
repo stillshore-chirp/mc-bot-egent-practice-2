@@ -341,29 +341,28 @@ export function escapeRoute(
   let offBed: PlayerOperation | undefined;
   let offScore = -Infinity;
   // Only a confirmed shooter qualifies for trading distance for cover.
-  const shooters = (view.perception.nearbyHostiles?.entities ?? []).filter(
+  const contacts = (view.perception.nearbyHostiles?.entities ?? []).filter(
     (m) =>
       !m.isPlayer &&
       m.kind !== "player" &&
       m.health !== 0 &&
       m.position.dimension === view.dimension &&
-      ranged.has(m.name) &&
       hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
   );
-  // A pursuer can cover about four blocks during one seven-step
-  // sprint. Leave that margin before cutting across it toward home.
-  // If no such turn exists the ordinary escape candidates still apply.
-  const blastPursuit =
-    home &&
-    view.perception.nearbyHostiles?.entities.some(
-      (m) =>
-        !m.isPlayer &&
-        m.kind !== "player" &&
-        m.health !== 0 &&
-        m.name === "creeper" &&
-        m.position.dimension === view.dimension &&
-        hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
-    );
+  const shooters = contacts.filter((m) => ranged.has(m.name));
+  // A pursuer can cover about four blocks during a seven-step leg.
+  // Budget that distance before turning home across a blast threat or
+  // multiple advancing melee contacts. Keep the ordinary exits available.
+  const allowForAdvance =
+    !!home &&
+    (contacts.some((m) => m.name === "creeper") ||
+      (!shooters.length &&
+        view.perception.nearbyHostiles?.source ===
+          "client_received_unoccluded_nearby_hostiles" &&
+        contacts.filter(
+          (m) => meleeGroup.has(m.name) && Math.abs(m.position.y - p.y) <= 2,
+        ).length >= 2 &&
+        exposedToMelee(view)));
   // An exposed exit can increase distance for several legs without
   // creating time to eat. Trade that extra distance only against observed
   // shooters, never against another pursuer or an unknown source of damage.
@@ -597,7 +596,7 @@ export function escapeRoute(
           // A pursuit line can rule out every turn toward the shelter.
           // Break sideways before spending another full sprint away.
           if (
-            (buffer || (blastPursuit && distance > 13)) &&
+            (buffer || (allowForAdvance && distance > 13)) &&
             distance >= buffer + 6 &&
             gain >= -2 &&
             gap >= 10 &&
@@ -609,7 +608,7 @@ export function escapeRoute(
           }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
           if (
-            (!blastPursuit || gap >= 13) &&
+            (!allowForAdvance || gap >= 13) &&
             (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
             (gain >= 2.5 || gap > start + 0.4) &&
             value > returnScore
@@ -947,6 +946,37 @@ export function digThreat(v: View, owner: string) {
   return visibleThreats(v, owner).some((m) =>
     accept(m.name, m.distance, m.position.y - v.self.position.y),
   );
+}
+
+// Repeated homeward arcs can leave a runner circling at the pursuers'
+// speed. Spend a short sprint opening the gap after three actual legs
+// without radial progress. Reconsider from scratch outside the home area.
+export function circlingPack(
+  v: View,
+  mobs: readonly Mob[],
+  home: { x: number; z: number },
+  trail: readonly { x: number; z: number; dimension: string; at: number }[],
+  now: number,
+) {
+  const start = trail.at(-3);
+  if (
+    !start ||
+    now - start.at > 10000 ||
+    start.dimension !== v.dimension ||
+    (v.self.food ?? 0) < 12 ||
+    !exposedToMelee(v) ||
+    mobs.length < 2 ||
+    !mobs.every(
+      (m) =>
+        meleeGroup.has(m.name) &&
+        Math.abs(m.position.y - v.self.position.y) <= 2,
+    )
+  )
+    return false;
+  const radius = (p: { x: number; z: number }) =>
+    Math.hypot(p.x - home.x, p.z - home.z);
+  const here = radius(v.self.position);
+  return here <= 18 && Math.abs(here - radius(start)) < 3;
 }
 
 export function meleeInReach(v: View, mobs: readonly Mob[]) {

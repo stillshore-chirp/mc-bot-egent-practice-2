@@ -11,6 +11,7 @@ import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   meleeEvidence,
   closingMelee,
+  circlingPack,
   digContact,
   travelContact,
   blastCover,
@@ -141,6 +142,76 @@ describe("escape direction under sustained pursuit", () => {
     { x: -11.5, z: -0.5 },
   ];
   const allowed = () => true;
+  it.each([-1, 1])(
+    "keeps space for two melee pursuers to advance before turning back (%i)",
+    (side) => {
+      const pair = [
+        enemy("zombie", 8),
+        enemy("zombie", 8, {
+          id: 3,
+          position: { x: side + 0.5, y: 70, z: 8.5, dimension: "overworld" },
+        }),
+      ];
+      const home = { x: side * 11 + 0.5, z: 6.5 };
+      const choose = (
+        v: View,
+        permit = allowed as (p: { x: number; y: number; z: number }) => boolean,
+      ) => {
+        const op = escapeRoute(
+          v,
+          floor,
+          pair.map((m) => m.position),
+          permit,
+          [],
+          home,
+        );
+        if (op?.kind !== "move_to") throw Error("No escape");
+        return Math.min(
+          ...pair.map((m) =>
+            Math.hypot(
+              op.position.x - m.position.x,
+              op.position.z - m.position.z,
+            ),
+          ),
+        );
+      };
+      expect(choose(view(pair))).toBeGreaterThanOrEqual(13);
+      expect(
+        choose(view(pair), (p) => p.z === 0 && p.x * side >= 0),
+      ).toBeLessThan(13);
+      expect(choose(view(pair.slice(0, 1)))).toBeLessThan(13);
+    },
+  );
+  it("breaks a repeated arc only while a visible pack still follows near home", () => {
+    const pair = [enemy("zombie", 10), enemy("zombie", 11, { id: 3 })];
+    const v = view(pair);
+    const home = { x: 0.5, z: 16.5 };
+    const trail = [
+      { x: -15, z: 16 },
+      { x: -12, z: 9 },
+      { x: -6, z: 3 },
+    ].map((p) => ({ ...p, dimension: v.dimension, at: 5000 }));
+    expect(circlingPack(v, pair, home, trail, 11000)).toBe(true);
+    expect(circlingPack(v, pair, home, trail.slice(1), 11000)).toBe(false);
+    expect(circlingPack(v, pair, home, trail, 17000)).toBe(false);
+    expect(circlingPack(v, pair.slice(1), home, trail, 11000)).toBe(false);
+    expect(
+      circlingPack(v, [...pair, enemy("skeleton", 9)], home, trail, 11000),
+    ).toBe(false);
+    expect(
+      circlingPack(
+        v,
+        pair,
+        home,
+        [
+          { x: -21, z: 16, dimension: v.dimension, at: 5000 },
+          ...trail.slice(1),
+        ],
+        11000,
+      ),
+    ).toBe(false);
+    expect(circlingPack(v, pair, { ...home, z: 26 }, trail, 11000)).toBe(false);
+  });
   it("breaks sideways when the creeper is between the retreat and home", () => {
     const mob = enemy("creeper", 8);
     const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {

@@ -1,3 +1,4 @@
+import { visibleThreats } from "../../src/player/field-defense.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { CompanionStore } from "../../src/player/store.js";
 import type { CompanionRuntime } from "../../src/player/runtime.js";
@@ -205,6 +206,7 @@ export async function respawnTrial(
     await expectRconSuccess(r, "kill " + bot);
     const start = Date.now();
     let lastReport = 0;
+    let lastContact = 0;
     // Include the full five-minute death-site avoidance interval and the
     // next check. Keep early recovery latency separate from eventual success.
     while (Date.now() - start < 420000) {
@@ -221,6 +223,44 @@ export async function respawnTrial(
       const view = client.survey.live(),
         p = view.position;
       const elapsed = Date.now() - born;
+      if (
+        process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+        elapsed - lastContact >= 500
+      ) {
+        lastContact = elapsed;
+        const sight = visibleThreats(await body.observe(), owner).filter(
+          (m) => m.name === "zombie",
+        );
+        if (!firstLife()) continue;
+        const active = store.snapshot().activeOperation;
+        const target =
+          active?.operation.kind === "move_to"
+            ? active.operation.position
+            : null;
+        process.stderr.write(
+          JSON.stringify({
+            contact: elapsed,
+            x: Math.round(p.x),
+            z: Math.round(p.z),
+            goal: target ? [Math.round(target.x), Math.round(target.z)] : null,
+            task: active?.purpose?.includes("離脱")
+              ? "escape"
+              : (active?.operation.kind ?? "idle"),
+            hp: Math.round(view.health * 100) / 100,
+            wood: view.stock.birch_log ?? 0,
+            gaps: view.entities
+              .filter((m) => m.name === "zombie")
+              .map(
+                (m) => Math.round(Math.hypot(m.x - p.x, m.z - p.z) * 10) / 10,
+              ),
+            seen: sight.map((m) => [
+              Math.round(m.distance * 10) / 10,
+              Math.round(m.position.x),
+              Math.round(m.position.z),
+            ]),
+          }) + "\n",
+        );
+      }
       const gap = Math.min(
         ...view.entities
           .filter((m) => m.name === "zombie")
