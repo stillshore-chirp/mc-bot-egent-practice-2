@@ -6387,6 +6387,10 @@ async function placeBlockCancellable(
     0.5 + face.z * 0.5,
   );
   await waitForAction(bot.lookAt(point, true), signal);
+  // A forced look only updates the client until the movement packet goes
+  // out. Paper uses that yaw to place the other half of a bed.
+  if (bot.heldItem?.name.endsWith("_bed"))
+    await waitForPhysicsTick(bot, signal);
   throwIfAborted(signal);
   if (recheck && !recheck())
     throw Error("Placement site changed before dispatch");

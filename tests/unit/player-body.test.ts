@@ -4031,6 +4031,39 @@ describe("player body", () => {
     },
   );
 
+  it("rechecks bed placement after the facing packet can leave the client", async () => {
+    const fake = makeFakeBot();
+    preparePlaceFixture(fake);
+    const bed = fake.bot.inventory.slots[36];
+    if (!bed) throw Error();
+    Object.assign(bed, { name: "white_bed" });
+    const dispatch = vi.fn(),
+      confirm = vi.fn(() => false);
+    Object.assign(fake.bot, {
+      equip: vi.fn(async () => {
+        Object.assign(fake.bot, { heldItem: bed });
+      }),
+      _genericPlace: dispatch,
+    });
+    const result = new MineflayerPlayerBody(() => fake.bot).execute(
+      {
+        kind: "place",
+        position: { x: 0, y: 64, z: -2 },
+        item: "white_bed",
+        face: "south",
+      },
+      undefined,
+      false,
+      { confirmPlacement: confirm },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(confirm).not.toHaveBeenCalled();
+    (fake.bot as unknown as EventEmitter).emit("physicsTick");
+    expect((await result).detail).toContain("Placement site changed");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it("keeps a locally changed placement unverified without a server block update", async () => {
     vi.useFakeTimers();
     try {
