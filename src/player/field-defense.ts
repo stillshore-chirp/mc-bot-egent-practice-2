@@ -1,3 +1,4 @@
+import type { BodyBlockCoordinates } from "../minecraft/player-body-observation.js";
 import { routineFood } from "../minecraft/food.js";
 import type {
   FieldActionChecks,
@@ -38,6 +39,44 @@ const food = [
 const clear = (cell: string | null) => cell === "air" || cell === "cave_air";
 const usableFloor =
   /^(?:grass_block|magma_block|stone|dirt|coarse_dirt|podzol|gravel|sand|sandstone|andesite|diorite|granite|tuff|deepslate|cobblestone|bricks|stone_bricks|moss_block|netherrack|[a-z_]+_planks)$/;
+
+// A second falling block can close the hole faster than we can start
+// another action. Only step directly out of the occupied column.
+export function burialExit(
+  view: View,
+  head: BodyBlockCoordinates,
+  map: Worksite,
+  permitted: (p: BodyBlockCoordinates) => boolean,
+  failed: readonly { x: number; z: number }[],
+) {
+  const p = view.self.position;
+  const y = Math.floor(p.y);
+  const x = Math.floor(p.x),
+    z = Math.floor(p.z);
+  return [
+    { x: x - 1, y, z },
+    { x: x + 1, y, z },
+    { x, y, z: z - 1 },
+    { x, y, z: z + 1 },
+  ]
+    .filter((q) => {
+      const below = map.cell({ ...q, y: y - 1 });
+      return (
+        (q.x !== head.x || q.z !== head.z) &&
+        !failed.some((f) => f.x === q.x && f.z === q.z) &&
+        below !== "magma_block" &&
+        usableFloor.test(below ?? "") &&
+        clear(map.cell(q)) &&
+        clear(map.cell({ ...q, y: y + 1 })) &&
+        permitted(q)
+      );
+    })
+    .sort(
+      (a, b) =>
+        Math.hypot(a.x + 0.5 - p.x, a.z + 0.5 - p.z) -
+        Math.hypot(b.x + 0.5 - p.x, b.z + 0.5 - p.z),
+    )[0];
+}
 
 // Estimate cover using two solid blocks between the candidate and the threat.
 // Only the next observation determines whether visibility actually changed.

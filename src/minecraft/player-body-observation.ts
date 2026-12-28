@@ -646,6 +646,15 @@ const positionOf = (position: Vec3, dimension: string): BodyPosition => ({
   dimension,
 });
 
+export function isBurialBlock(name: string | null) {
+  return (
+    name === "sand" ||
+    name === "red_sand" ||
+    name === "gravel" ||
+    name?.endsWith("_concrete_powder") === true
+  );
+}
+
 // The suffocation slice spans 80% of a standing player's 0.6-block width.
 // A normal wall contact leaves the eye 0.3 blocks from the wall. Only
 // material that can fall into the player warrants digging across a boundary.
@@ -663,13 +672,7 @@ export function fallingAtEye(
       z++
     ) {
       const name = cell({ x, y, z });
-      if (
-        name === "sand" ||
-        name === "red_sand" ||
-        name === "gravel" ||
-        name?.endsWith("_concrete_powder")
-      )
-        return { x, y, z };
+      if (isBurialBlock(name)) return { x, y, z };
     }
   }
 }

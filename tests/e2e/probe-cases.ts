@@ -104,6 +104,8 @@ export const cases = [
   "packed",
   "salvage",
   "burial",
+  "burial-stack",
+  "burial-sealed",
   "lava",
   "lava-step",
   "blast-cover",
