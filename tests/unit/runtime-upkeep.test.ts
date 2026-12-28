@@ -1097,6 +1097,52 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
+  it("rechecks held emergency food after a major injury with unchanged inventory and hunger", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    body.foodNames.add("rotten_flesh");
+    const hunger = { food: 15, inventory: [foodItem("rotten_flesh", 9, 6)] };
+    body.observation = makeObservation({ ...hunger, health: 15 });
+    body.executeHandler = async (operation, _signal, fake) => {
+      const before = fake.observation;
+      fake.observation = makeObservation({
+        health: 4,
+        food: 19,
+        inventory: [foodItem("rotten_flesh", 9, 5)],
+      });
+      return fake.result(
+        operation,
+        "emergency",
+        "successful",
+        fake.observation,
+        before,
+      );
+    };
+    const agent = new FakeAgent([{ ...emptyDecision(), waitMs: 60000 }]);
+    const runtime = createRuntime(store, body, agent);
+    await runtime.start();
+    await eventuallyWithFakeTimers(() => agent.inputs.length === 1);
+    expect(body.executed).toEqual([]);
+    const injured = makeObservation({ ...hunger, health: 4 });
+    body.observation = { ...injured, self: { ...injured.self, inWater: true } };
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toEqual([]);
+    body.observation = makeObservation({
+      ...hunger,
+      health: 4,
+      nearbyHostiles: makeNearbyHostiles([hostileEntity(3, 3)]),
+    });
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toEqual([]);
+    body.observation = injured;
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toEqual([{ kind: "consume", item: "rotten_flesh" }]);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(body.executed).toHaveLength(1);
+    await runtime.shutdown();
+  });
+
   it("searches ordinary food before consuming held rotten flesh", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -1106,6 +1152,7 @@ describe("CompanionRuntime", () => {
     body.foodNames.add("apple");
     body.observation = makeObservation({
       food: 12,
+      health: 4,
       inventory: [rotten],
       entities: [appleDrop],
       nearbyDroppedItems: makeNearbyDroppedItems([appleDrop]),

@@ -564,6 +564,7 @@ export class Provisioner {
     unsafe: Unsafe,
     stage: "preview" | "selection" = "selection",
     indoors?: (point: Point) => boolean,
+    checkEmergencyMeal = false,
   ): Action | undefined {
     if (!this.due) return;
     delete this.assessment;
@@ -661,6 +662,7 @@ export class Provisioner {
         stage === "selection",
         remainingIron,
         indoors,
+        checkEmergencyMeal,
       );
     // Count checks, not enemies. A different candidate may be rejected
     // after a covered approach was accepted. Match the exact survey point.
@@ -898,6 +900,7 @@ export class Provisioner {
     commit: boolean,
     remainingIron: number,
     indoors?: (point: Point) => boolean,
+    checkEmergencyMeal = false,
   ): Action | undefined {
     const pause = (reason: string, delay = 5000) => {
       const needs: string[] = [];
@@ -2019,6 +2022,12 @@ export class Provisioner {
             return choose(visit, "食料の補充", "畑へ復帰");
         }
       }
+    }
+    // Ordinary food, including the remembered pantry and visible crops,
+    // wins. Let upkeep check the remaining sources before a new work trip.
+    if (checkEmergencyMeal && needMeal && !breakingOff && !threatened) {
+      checks.add("食料", "重傷のため移動前に手持ちの非常食を再評価");
+      return;
     }
     if (!forage || (stranded && !recoveryField) || breakingOff) {
       const back = retreat();

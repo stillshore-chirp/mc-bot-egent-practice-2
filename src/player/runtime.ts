@@ -1633,15 +1633,28 @@ export class CompanionRuntime {
       this.#waterRecoveryTrigger
     )
       return;
+    let checkEmergencyMeal = false;
     if (observation.self.food !== null && observation.self.food < 20) {
       const meals = this.#knownFoodInventory(observation);
-      if (meals.some((i) => this.#isRoutineFood(i.name))) {
+      const ordinary = meals.some((i) => this.#isRoutineFood(i.name));
+      const emergency =
+        !ordinary &&
+        criticalFoodGap(observation) &&
+        meals.some((i) => i.name === "rotten_flesh") &&
+        !this.#mealExposed(observation) &&
+        room.permits(
+          { kind: "consume", item: "rotten_flesh" },
+          observation.dimension,
+        );
+      if (ordinary || emergency) {
         const key = foodAttemptFingerprint(observation, meals);
         if (
           key !== this.#failedFoodAttemptFingerprint &&
           key !== this.#foodUseSuppressedFingerprint
-        )
-          return;
+        ) {
+          if (ordinary) return;
+          checkEmergencyMeal = true;
+        }
       }
     }
     return room.provision(
@@ -1655,6 +1668,7 @@ export class CompanionRuntime {
         ),
       stage,
       this.#indoorSupplies(observation),
+      checkEmergencyMeal,
     );
   }
 
@@ -4115,6 +4129,16 @@ export class CompanionRuntime {
         const heldRottenFlesh = foodInventory.filter(
           (item) => item.name === "rotten_flesh",
         );
+        if (
+          heldRottenFlesh.length &&
+          criticalFoodGap(observation) &&
+          (this.#mealExposed(observation) ||
+            this.#room?.permits(
+              { kind: "consume", item: "rotten_flesh" },
+              observation.dimension,
+            ) === false)
+        )
+          return { observation, confirmed: false, handled: false };
         if (
           heldRottenFlesh.length === 0 ||
           !canUseRottenFleshLastResort(observation) ||
@@ -6849,12 +6873,33 @@ function canPerformUpkeep(observation: PlayerBodyObservation): boolean {
   );
 }
 
+// The existing starvation policy still applies at six or below. Above
+// that, use the reserve only when major wounds cannot heal on their own.
+function criticalFoodGap(v: PlayerBodyObservation) {
+  const s = v.self;
+  return (
+    s.health !== null &&
+    s.health > 0 &&
+    s.health <= 8 &&
+    s.food !== null &&
+    s.food > 6 &&
+    s.food < 18 &&
+    !s.inWater &&
+    !s.inLava &&
+    !s.onFire &&
+    !s.suffocating &&
+    !s.sleeping &&
+    (s.oxygen ?? 20) > 5 &&
+    v.window === null
+  );
+}
+
 function canUseRottenFleshLastResort(
   observation: PlayerBodyObservation,
 ): boolean {
   return (
     observation.self.food !== null &&
-    observation.self.food <= 6 &&
+    (observation.self.food <= 6 || criticalFoodGap(observation)) &&
     canPerformUpkeep(observation) &&
     observation.window === null
   );
@@ -7055,6 +7100,8 @@ function foodAttemptFingerprint(
   );
   return JSON.stringify([
     observation.self.food,
+    items.some((i) => i.name === "rotten_flesh") &&
+      criticalFoodGap(observation),
     items
       .map((item) => [item.name, inventoryCount(observation, item.name)])
       .sort(([left], [right]) => String(left).localeCompare(String(right))),
