@@ -1,3 +1,5 @@
+import { forestWork, noteCut } from "./forest.js";
+import { forestValid, type ForestSite } from "./forest-site.js";
 import { bedHead, hasBed, prepareBed } from "./bedding.js";
 import { breed, selectPair, type Pair } from "./breeding.js";
 import { workshopAccess } from "./workshop-access.js";
@@ -202,6 +204,7 @@ type Action = (
   | LightWork
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
+  grove?: ForestSite;
   pair?: Pair;
   workshop?: Point;
   sortingAt?: string;
@@ -2023,6 +2026,48 @@ export class Provisioner {
         (trip.returning && range(c.position, trip.home) <= 12))
     )
       this.timberTrip = undefined;
+    const cut = s.woodcut;
+    if (
+      overworld &&
+      cut?.repeated &&
+      cut.until > now &&
+      cut.dimension === c.dimension &&
+      distantBase &&
+      !threatened &&
+      !indoors &&
+      c.health >= 14 &&
+      c.food >= 12 &&
+      !s.replant
+    ) {
+      const pickup = drop(fallenLogs, true);
+      if (eligible(pickup)) return choose(pickup, "原木の回収");
+      const local = forestWork(
+        s,
+        w,
+        c,
+        distantBase,
+        availableStock(s, c, w),
+        now,
+      );
+      if (local && eligible(local)) {
+        if ("storage" in local) stores.refresh(s, w, c, restricted);
+        if (commit) s.forest = local.grove;
+        return choose(local, "林での補給");
+      }
+      if (
+        s.smelting &&
+        s.forest &&
+        key(s.smelting.position) === key(s.forest.furnace) &&
+        s.smelting.dimension === c.dimension &&
+        s.smelting.check > now &&
+        range(c.position, s.forest.work) < 3
+      )
+        return pause(
+          "林で木炭を焼成中",
+          Math.min(3000, s.smelting.check - now),
+        );
+      if (commit) cut.until = 0;
+    }
     const timberReturn = (journey: NonNullable<typeof trip>) => {
       const home = front?.work ?? journey.home;
       const pickup = drop(fallenLogs, true);
@@ -6190,6 +6235,24 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    if (a.grove) {
+      const site = a.grove;
+      const valid = () =>
+        current() &&
+        s.mode === "auto" &&
+        s.forest === site &&
+        forestValid(s, w, w.context(), site) &&
+        allowed(op, s, site.dimension);
+      if (!valid()) return;
+      if (op.kind === "place") {
+        confirmDig = () =>
+          valid() &&
+          w.block(op.position) === "air" &&
+          !!availableStock(s, w.context(), w)[op.item] &&
+          keepsExit(w, w.context().position, op.position);
+        if (!confirmDig()) return;
+      }
+    }
     if (a.bedHead && op.kind === "place") {
       const head = a.bedHead;
       confirmDig = () => {
@@ -6452,6 +6515,8 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (a.grove && op.kind === "place")
+      ok = ok && w.block(op.position) === op.item;
     if (a.bedding && op.kind === "craft" && op.item.endsWith("_bed")) {
       // Allow one fresh stance after a miss, then release other work if the
       // server is refusing the same recipe from both sides of the table.
@@ -6811,6 +6876,17 @@ export class Provisioner {
     )
       this.oreArrival = undefined;
     const base = residence(s, w, before)?.work ?? surfaceBase(s);
+    if (
+      ok &&
+      stem &&
+      op.kind === "dig" &&
+      key(op.position) === key(stem.root) &&
+      a.expectedBlock === stem.log &&
+      w.block(stem.root) === "air" &&
+      base &&
+      range(stem.root, base) > 32
+    )
+      noteCut(s, before.dimension, stem.root, Date.now());
     if (
       a.timber &&
       base &&

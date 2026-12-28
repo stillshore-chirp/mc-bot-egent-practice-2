@@ -1,3 +1,4 @@
+import { reservedSite } from "./homestead.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
   category,
@@ -139,6 +140,7 @@ export interface Trip extends Step {
   take?: Request;
   displayUse?: "marker" | Category;
   mineStore?: Point;
+  forestStore?: true;
   spareGear?: "passing" | "local" | "output";
 }
 function contents(w: BodyWindowSnapshot) {
@@ -295,6 +297,9 @@ export class Stores {
     });
     const included = new Set<string>();
     const usable = (p: Point) =>
+      !(
+        s.forest?.dimension === c.dimension && key(s.forest.chest) === key(p)
+      ) &&
       !(s.relay?.dimension === c.dimension && key(s.relay.chest) === key(p)) &&
       (this.blocked.get(key(p)) ?? 0) <= now &&
       !unsafe(p) &&
@@ -867,6 +872,15 @@ export class Stores {
             !canSpare(before, take.item, t.displayUse)))
       )
         return false;
+      if (
+        t.forestStore &&
+        (s.forest?.dimension !== after.dimension ||
+          key(s.forest.chest) !== k ||
+          w.chestMate?.(p) ||
+          reservedSite(s, after.dimension, p) ||
+          !(deposit ?? take)?.item.endsWith("_log"))
+      )
+        return false;
       if (deposit && take) return false;
       if (!deposit && (!take || !before[take.item])) return true;
       if ("relay" in t && t.relayGuard && !t.relayGuard()) return false;
@@ -885,6 +899,7 @@ export class Stores {
         deposit ? capacity(window, item) : (before[item] ?? 0),
       );
       if (deposit) {
+        const forest = t.forestStore;
         const relay =
           "relay" in t &&
           t.relay === s.relay &&
@@ -905,14 +920,16 @@ export class Stores {
         if (
           (t.spareGear
             ? !spareGear(item)
-            : !relay && !Object.hasOwn(limits, item)) ||
+            : !forest && !relay && !Object.hasOwn(limits, item)) ||
           ctx.dimension !== this.dimension ||
           (ctx.stock[item] ?? 0) - reserved - count <
             (t.spareGear
               ? 1
-              : relay
-                ? reserve(item, ctx.stock)
-                : (limits[item] ?? 0))
+              : forest
+                ? 3
+                : relay
+                  ? reserve(item, ctx.stock)
+                  : (limits[item] ?? 0))
         )
           return false;
       }
