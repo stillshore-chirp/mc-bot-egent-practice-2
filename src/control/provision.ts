@@ -88,7 +88,13 @@ import {
   hoes,
   type GardenWork,
 } from "./garden.js";
-import { drySandEdge, sandEdges, soilBanks, supportedLip } from "./yard.js";
+import {
+  drySandEdge,
+  sandEdges,
+  sandRadius,
+  soilBanks,
+  supportedLip,
+} from "./yard.js";
 import {
   expansionRadius,
   canStore,
@@ -3766,6 +3772,7 @@ export class Provisioner {
           : undefined;
       if (exit && (!eligible(exit.step) || avoid(exit.outside))) return;
       const start = exit?.outside ?? c.position;
+      const routeRadius = sandRadius + 6;
       let scout: Action | undefined;
       const candidates: Point[] = [];
       let walked = 0,
@@ -3774,14 +3781,14 @@ export class Provisioner {
       surfaceRoutes(
         w,
         start,
-        (p) => range(p, base) > 46 || avoid(p),
-        72,
+        (p) => range(p, base) > routeRadius || avoid(p),
+        sandRadius + 32,
         (q, stand) => {
           walked++;
           const ground = offset(q, 0, -1);
           if (
             w.block(ground) !== "sand" ||
-            range(ground, base) > 40 ||
+            range(ground, base) > sandRadius ||
             range(ground, base) < 10 ||
             w.block(q) !== "air" ||
             w.block(offset(q, 0, 2)) !== "air" ||
@@ -3797,13 +3804,16 @@ export class Provisioner {
             blocked(stand) ||
             w.block(stand) !== "air" ||
             range(stand, start) < 2 ||
-            range(stand, start) > 40 ||
+            range(stand, start) > sandRadius ||
             this.shores.some((b) => range(b.p, stand) < 4)
           )
             return;
           candidates.push(stand);
         },
         (n) => n === "sand" || n === "sandstone" || n.endsWith("_stairs"),
+        // Keep room for a detour around water even on an open plain.
+        // Otherwise the larger disk crowds out reachable nearby banks.
+        Math.ceil(Math.PI * routeRadius ** 2),
       )();
       for (const q of candidates) {
         const step = move(q, "ガラス用の砂浜を歩いて確認", 0.8);
@@ -3832,10 +3842,12 @@ export class Provisioner {
     // higher repair is obstructed. Recheck the local job before choosing
     // a detour. Never use an earlier sighting to authorize a dig.
     const arrival = this.shoreArrival;
-    if (
+    const atShore =
       arrival?.dimension === c.dimension &&
       now < arrival.until &&
-      range(c.position, arrival.p) < 3 &&
+      range(c.position, arrival.p) < 3;
+    if (
+      atShore &&
       upkeep &&
       !local &&
       !s.smelting &&
@@ -5155,7 +5167,10 @@ export class Provisioner {
           if (
             planned.has(r.item) ||
             free[r.item] ||
-            range(c.position, r.position) > 48 ||
+            // A glass trip may end beyond the normal repair radius. Only
+            // resume the job here after reaching the bank and acquiring sand.
+            (range(c.position, r.position) > 48 &&
+              !(r.item === "glass" && free.sand && atShore)) ||
             restricted(r.position) ||
             !canPatch(s, w, c, r)
           )
