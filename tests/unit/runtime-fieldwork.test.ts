@@ -863,16 +863,22 @@ it.each([
   ["zombie", "look", false],
   ["zombie", "dig", false],
   ["zombie", "dig", true],
+  ["zombie", "dig", "one step"],
 ] as const)(
   "responds to a %s approaching during %s in autonomous supply (cornered %s)",
   async (name, stage, cornered) => {
     vi.useFakeTimers();
+    const gap = cornered === "one step" ? 1.3 : cornered ? 2.8 : 5;
     const { store } = freshStore(),
       body = Object.assign(new FakeBody(store), {
         trackContact: () => () => true,
         worksite: () => ({
           cell: (p: { x: number; y: number; z: number }) =>
-            p.y < 64 || (cornered && (p.x < 0 || p.z !== 0 || p.x > 3))
+            p.y < 64 ||
+            (cornered &&
+              (p.x < (cornered === "one step" ? -1 : 0) ||
+                p.z !== 0 ||
+                p.x > 3))
               ? "stone"
               : "air",
           targets: () => [],
@@ -895,7 +901,7 @@ it.each([
         body.executed.push(op);
         const before = body.observation;
         if (op.kind === stage) {
-          const enemy = { ...hostileEntity(88, cornered ? 2.8 : 5), name };
+          const enemy = { ...hostileEntity(88, gap), name };
           body.observation = makeObservation({
             entities: [enemy],
             nearbyHostiles: makeNearbyHostiles([enemy]),
@@ -909,7 +915,7 @@ it.each([
               before,
             );
           await Promise.resolve();
-          if (checks?.watchDig?.accept(name, cornered ? 2.8 : 5, 0))
+          if (checks?.watchDig?.accept(name, gap, 0))
             checks.watchDig.interrupt();
           await Promise.resolve();
           canceled = signal?.aborted === true;
