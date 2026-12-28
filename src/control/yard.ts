@@ -245,6 +245,15 @@ export function supportedLip(
     const sky = offset(cap);
     return !blocked(sky) && clear.test(w.block(sky) ?? "");
   };
+  // The block to dig and its four possible footholds need direct support.
+  // Away from them the shore can descend once more. Even at the outer
+  // edge, water must stay below the entire working layer.
+  const lowerShore = (below: Point, lateral: number) => {
+    const floor = offset(below, 0, -1);
+    if (lateral < 2 || blocked(floor)) return false;
+    const name = w.block(floor) ?? "";
+    return ground.test(name) || (lateral >= 3 && name === "water");
+  };
   let step = false;
   for (let i = -2; i <= 2; i++)
     for (let j = -2; j <= 2; j++) {
@@ -252,19 +261,25 @@ export function supportedLip(
         below = offset(q, 0, -1),
         above = offset(q);
       const n = w.block(q),
-        top = w.block(above) ?? "";
+        top = w.block(above) ?? "",
+        under = w.block(below) ?? "",
+        lateral = Math.abs(i) + Math.abs(j);
       if (
-        !ground.test(w.block(below) ?? "") ||
+        !(
+          ground.test(under) ||
+          (under === "air" &&
+            n === "air" &&
+            clear.test(top) &&
+            lowerShore(below, lateral))
+        ) ||
         !n ||
         (n !== "air" && n !== "short_grass" && !ground.test(n)) ||
         (!clear.test(top) &&
-          (!ground.test(n) ||
-            !ground.test(top) ||
-            !headroom(q, Math.abs(i) + Math.abs(j)))) ||
+          (!ground.test(n) || !ground.test(top) || !headroom(q, lateral))) ||
         [q, above, below].some(blocked)
       )
         return false;
-      if (Math.abs(i) + Math.abs(j) === 1 && n === "air") step = true;
+      if (lateral === 1 && n === "air") step = true;
     }
   return step;
 }
