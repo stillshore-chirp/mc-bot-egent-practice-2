@@ -119,6 +119,27 @@ export async function runProbe(
   return { selected, observed: { [probe.id]: true as const } };
 }
 
+// Success requires consecutive observed cells, including the return
+// through the fork. A later complete traversal may follow a false start.
+export function junctionProgress(visited: readonly string[]) {
+  const path = ["3,-29", "4,-29", "3,-29", "3,-28"];
+  const stages = [
+    "fork-entry",
+    "fork-end",
+    "fork-return",
+    "fork-turn",
+    "fork-complete",
+  ] as const;
+  let longest = 0;
+  for (let start = 0; start < visited.length; start++) {
+    let n = 0;
+    while (n < path.length && visited[start + n] === path[n]) n++;
+    longest = Math.max(longest, n);
+    if (longest === path.length) break;
+  }
+  return stages[longest];
+}
+
 // Emit only fixed labels that survive the smoke runner's stage filter.
 const diamondChecks = [
   "route",

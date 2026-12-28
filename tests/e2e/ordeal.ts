@@ -4,6 +4,7 @@ import {
   bridgeMismatch,
   diamondMismatch,
   diamondStages,
+  junctionProgress,
   runProbe,
 } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
@@ -8718,6 +8719,8 @@ async function diamondSupplyTrial(
     const landing = { x: 3.5, y: 80, z: -26.5 };
     const visited: string[] = [];
     const cuts = new Set<number>();
+    const preparation = new Set<string>();
+    const entryFood = world.context().food;
     const progress = {
       pick: false,
       single: false,
@@ -8764,6 +8767,12 @@ async function diamondSupplyTrial(
         true,
         guard ? { confirmDig: guard } : undefined,
       );
+      if (op.kind === "craft" && op.item === "iron_pickaxe")
+        preparation.add(
+          result.status === "successful" ? "pick-made" : "pick-failed",
+        );
+      if (op.kind === "move_to" && result.status !== "successful")
+        preparation.add("walk-failed");
       if (result.status === "successful") {
         if (
           op.kind === "dig" &&
@@ -8983,6 +8992,13 @@ async function diamondSupplyTrial(
       } else if (ready) await room.run(ready, v, dispatch, () => true);
       else {
         const task = room.provision(v, () => false);
+        preparation.add(
+          !task
+            ? "no-task"
+            : task.miningJob === job.id
+              ? "mining-task"
+              : "other-task",
+        );
         if (ration && !ate && task?.miningJob)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         if (task && (packed || last || ration || task.miningJob === job.id)) {
@@ -9089,8 +9105,9 @@ async function diamondSupplyTrial(
         " hotbar.* diamond_sword run scoreboard players set #diamond fixture 1",
     );
     const state = roomSchema.parse(store.readRoom());
+    const fork = junctionProgress(visited);
     const verdicts = {
-      route: visited.join("/").includes("3,-29/4,-29/3,-29/3,-28"),
+      route: fork === "fork-complete",
       collected,
       sword: stock().diamond_sword === 1 && !stock().diamond,
       job: state.jobs.length === 1 && state.jobs[0]?.status === "done",
@@ -9101,6 +9118,14 @@ async function diamondSupplyTrial(
     };
     const mismatch = diamondMismatch(junction, verdicts);
     if (mismatch) {
+      if (junction && fork) checkpoint(fork);
+      checkpoint(
+        "start-hp-" +
+          String(Math.floor(initialHealth)) +
+          "-food-" +
+          String(entryFood),
+      );
+      for (const phase of preparation) checkpoint(phase);
       checkpoint(progress.pick ? "pick-held" : "pick-unseen");
       checkpoint(
         cuts.size === 2 ? "cut-both" : cuts.size === 1 ? "cut-one" : "cut-none",
