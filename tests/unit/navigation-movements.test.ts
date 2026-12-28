@@ -316,6 +316,39 @@ describe("companion pathfinder movements", () => {
     expect(risky?.cost).toBeGreaterThan(clean?.cost ?? Infinity);
     expect(Number.isFinite(risky?.cost)).toBe(true);
   });
+  it.each([new Vec3(1, 66, 0), new Vec3(0, 66, 1)])(
+    "prefers the straight step when a diagonal rise clips the side ceiling at %j",
+    (ceiling) => {
+      let low = false;
+      const bot = {
+        registry,
+        game: { minY: -64 },
+        blockAt: (p: Vec3) => {
+          const solid =
+            p.y === 63 ||
+            (p.y === 64 && p.x + p.z >= 1) ||
+            (low && p.equals(ceiling));
+          const b = blockFactory.fromProperties(solid ? "stone" : "air", {}, 0);
+          b.position = p;
+          return b;
+        },
+      } as unknown as Bot;
+      const m = new NavigationMovements(bot);
+      const p = new Vec3(0, 64, 0);
+      const node = Object.assign(p, makePathNode(p));
+      const cost = (x: number, z: number) =>
+        m.getNeighbors(node).find((v) => v.x === x && v.z === z && v.y === 65)
+          ?.cost;
+      const straight = cost(ceiling.z, ceiling.x);
+      const diagonal = cost(1, 1);
+      expect(straight).toBeDefined();
+      expect(diagonal).toBeLessThan((straight ?? 0) + 1);
+      low = true;
+      expect(cost(ceiling.z, ceiling.x)).toBe(straight);
+      expect(cost(1, 1)).toBeGreaterThan((straight ?? 0) + 1);
+      expect(Number.isFinite(cost(1, 1))).toBe(true);
+    },
+  );
   it.each(["magma_block", "powder_snow", "campfire"])(
     "charges for a diagonal passing beside %s even with a safe destination",
     (hazard) => {

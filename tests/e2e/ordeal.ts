@@ -9241,6 +9241,57 @@ async function diamondSupplyTrial(
   }
 }
 
+// Start near the edge, with part of the player's head below the
+// neighbouring overhang. A straight jump can clear the step.
+async function cornerRise(body: PlayerBody, r: LocalRcon, bot: string) {
+  try {
+    for (const cmd of [
+      "fill -1 199 -1 5 199 5 stone",
+      "fill 0 200 1 4 200 4 stone",
+      "setblock 1 202 0 stone",
+      "tp " + bot + " 0.775 200 0.441 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const start = await readServerPosition(r, bot);
+    if (
+      start.x <= 0.7 ||
+      start.x >= 1 ||
+      start.y !== 200 ||
+      Math.floor(start.z) !== 0
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (const z of [1, 4]) {
+      const walk = await body.execute({
+        kind: "move_to",
+        position: { x: 4.5, y: 201, z: z + 0.5 },
+        range: 0.65,
+      });
+      const at = cell(await readServerPosition(r, bot));
+      checkpoint("corner-rise-" + walk.status + "-" + String(at.y));
+      if (
+        walk.status !== "successful" ||
+        at.x !== 4 ||
+        at.y !== 201 ||
+        at.z !== z
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
+    await r.command("scoreboard players set #rise fixture 0");
+    await r.command(
+      "execute if block 1 202 0 stone if block 0 200 1 stone if block 1 200 1 stone run scoreboard players set #rise fixture 1",
+    );
+    if ((await readScore(r, "#rise", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("corner-rise-intact");
+    return true;
+  } finally {
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -1 199 -1 5 202 5 air");
+    await delay(400);
+  }
+}
+
 // A level flush rock floor, an ore hidden below it and exposed ore beyond
 // the initial sight range. Only the walking surface may direct the first leg.
 async function rockTrial(
@@ -12590,6 +12641,7 @@ export async function verifyOrdeal(
       "wall-direction": () => wallDirectionTrial(client, body, r, bot),
       "face-stall": () => faceStallTrial(client, body, r, bot),
       "early-face": () => galleryTrial(client, body, r, bot, "early"),
+      "corner-rise": () => cornerRise(body, r, bot),
       "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
       cover: () => coverTrial(client, body, r, bot),
       stairs: () => longStairTrial(client, body, r, bot),
