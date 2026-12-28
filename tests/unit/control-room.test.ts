@@ -12070,6 +12070,27 @@ it("approaches the controlled workshop from below, crosses and leaves without by
         ?.workshopDoor,
     ).toMatchObject({ cross: false });
   }
+  // A repair loop can cross the yard without a decision near its centre.
+  for (const [x, y, z] of [
+    [-16, 68, 0],
+    [12, 66, -11],
+  ] as const) {
+    const yard = {
+      ...under,
+      context: () => ({
+        ...under.context(),
+        food: 10,
+        position: { x, y, z },
+        stock: { oak_button: 1 },
+      }),
+    };
+    store.writeRoom(s);
+    expect(
+      new ControlRoom(store, yard, agent).provision(view, () => false)
+        ?.workshopDoor,
+    ).toMatchObject({ cross: false });
+  }
+  expect(repair(-42)).toBeUndefined();
   expect(repair(-1, {})).toBeUndefined();
   expect(repair(-1)?.op).toMatchObject({
     kind: "move_to",

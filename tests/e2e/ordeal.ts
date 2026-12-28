@@ -13413,6 +13413,7 @@ export async function verifyOrdeal(
         diamondSupplyTrial(client, body, r, bot, "packed-mine"),
       yard: () => yardTrial(client, body, r, bot),
       raised: () => raisedTrial(client, body, r, bot),
+      "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
       "raised-return": () => raisedTrial(client, body, r, bot, true),
       wool: () => woolTrial(client, body, r, bot),
@@ -14219,7 +14220,13 @@ async function raisedTrial(
       "setblock 2 208 5 chest",
       "item replace block 2 208 5 container.0 with bread 6",
       ...(distant ? ["fill -4 207 -46 4 207 -2 grass_block"] : []),
-      "tp " + bot + (distant ? " 2.5 208 -41.5 0 0" : " 2.5 202 5.5 180 0"),
+      "tp " +
+        bot +
+        (distant
+          ? broken
+            ? " 2.5 208 -17.5 0 0"
+            : " 2.5 208 -41.5 0 0"
+          : " 2.5 202 5.5 180 0"),
       "clear " + bot,
       "give " + bot + " wooden_pickaxe",
       "give " + bot + " wooden_sword",
@@ -14234,7 +14241,7 @@ async function raisedTrial(
       w.block({ x: 0, y: 208, z: 0 }) !== "iron_door" ||
       w.context().stock.bread ||
       w.context().position.y !== (distant ? 208 : 202) ||
-      (distant && w.context().position.z > -41)
+      (distant && w.context().position.z > (broken ? -17 : -41))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let entered = false;

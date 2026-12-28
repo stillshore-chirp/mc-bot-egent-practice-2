@@ -1,6 +1,12 @@
 import type { Point } from "../minecraft/survey.js";
 import { key } from "../minecraft/survey.js";
-import { distance, offset, overworld, reservedSite } from "./homestead.js";
+import {
+  distance,
+  offset,
+  overworld,
+  reservedSite,
+  withinYard,
+} from "./homestead.js";
 import type { RoomState, Stock } from "./model.js";
 import {
   fieldPlanks,
@@ -162,7 +168,7 @@ export function workshopButton(
   const home = s.landmarks?.home;
   if (
     !home ||
-    distance(home, c.position) > 16 ||
+    !withinYard(home, c.position) ||
     s.locks.includes("place") ||
     s.locks.includes("equip")
   )
