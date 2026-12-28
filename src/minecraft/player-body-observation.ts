@@ -790,14 +790,18 @@ export function travelThreat(
     )
       continue;
     const along = (x * dx + z * dz) / length;
+    // A creeper can follow a runner through an entrance from the side.
+    // Keep the longer corridor directional and recheck line of sight.
+    const name = entityName(entity);
+    const close = name === "creeper" ? 5.5 : 3.5;
     if (
-      squared > 12.25 &&
+      squared > close * close &&
       (along <= 0 || Math.abs(x * dz - z * dx) > 3.5 * length)
     )
       continue;
     if (
-      (!accept || accept(entity.id, entityName(entity))) &&
-      isHostileEntity(entityName(entity), entity.type, bot.registry) &&
+      (!accept || accept(entity.id, name)) &&
+      isHostileEntity(name, entity.type, bot.registry) &&
       unoccludedToEntity(bot, entity)
     )
       return entity.id;
