@@ -673,7 +673,12 @@ export class Provisioner {
       ("storage" in result || "furnace" in result || surveyStep(result))
     ) {
       const leg = workshopAccess(s, w, c, result.op);
-      if (leg?.op && !this.failures.has(JSON.stringify(leg.op))) result = leg;
+      if (
+        leg?.op &&
+        !this.failures.has(JSON.stringify(leg.op)) &&
+        !workRetry(s, w, c, leg.op, now)
+      )
+        result = leg;
     }
     if (result && surveyStep(result) && remoteSurvey(s, c, result)) {
       const kit = supplies(availableStock(s, c, w), true);
@@ -5963,6 +5968,25 @@ export class Provisioner {
     if (!front && distantBase && range(c.position, distantBase) > 80) {
       const coast = returnFromCoast(distantBase);
       if (coast) return coast;
+    }
+    // A blocked direct return can outlive a restart. If the planner has
+    // exhausted its alternatives, retry through the door, not the same wall.
+    if (
+      !front &&
+      !indoors &&
+      !v.self.inWater &&
+      !s.smelting &&
+      distantBase &&
+      range(c.position, distantBase) <= workshopRecheckRadius
+    ) {
+      const direct = move(distantBase, "拠点への帰路").op;
+      if (
+        direct &&
+        (this.prospect.returningToBase || workRetry(s, w, c, direct, now))
+      ) {
+        const entry = workshopAccess(s, w, c, direct);
+        if (eligible(entry)) return choose(entry, "帰路の再選択");
+      }
     }
     if (fieldWait) checks.reject("食料", fieldWait);
     if (s.smelting) checks.reject("探索", "製錬を優先");

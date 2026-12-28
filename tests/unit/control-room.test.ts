@@ -11951,7 +11951,7 @@ it("routes wool orders to supply but leaves questions and cancellations alone", 
 });
 
 it("approaches the controlled workshop from below, crosses and leaves without bypassing a lock", () => {
-  const { world, blocks, state } = setup();
+  const { world, blocks, state, agent, store } = setup();
   const s = state();
   const chest = { x: 2, y: 70, z: 5 };
   const put = (x: number, y: number, z: number, name: string) =>
@@ -11982,10 +11982,54 @@ it("approaches the controlled workshop from below, crosses and leaves without by
     position: { x: 0.5, y: 70, z: -0.5 },
   });
   expect(leg(4, 70, 5)?.workshopDoor.cross).toBe(false);
+  expect(leg(2, 70, -42)?.op).toMatchObject({ position: { z: -0.5 } });
+  expect(
+    workshopAccess(
+      s,
+      world,
+      { ...world.context(), position: { x: 34, y: 70, z: -29 } },
+      { kind: "move_to", position: { x: 2.5, y: 70, z: 5.5 }, range: 2.8 },
+    )?.op,
+  ).toMatchObject({ position: { z: -0.5 } });
   expect(leg(0, 70, -1)?.op).toMatchObject({ position: { z: 1.5 } });
   expect(leg(0, 70, 1)).toBeUndefined();
   expect(leg(1, 70, 3, true)?.op).toMatchObject({ position: { z: 1.5 } });
   expect(leg(0, 70, 1, true)?.op).toMatchObject({ position: { z: -0.5 } });
+  const under = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { x: 2.5, y: 64, z: 5.5 },
+      stock: {
+        cooked_beef: 3,
+        netherite_sword: 1,
+        netherite_pickaxe: 1,
+        torch: 64,
+      },
+    }),
+    baseChests: () => [chest],
+  };
+  s.storageMemory = [
+    {
+      dimension: "overworld",
+      position: chest,
+      at: Date.now(),
+      stock: {},
+      space: {},
+    },
+  ];
+  const failedReturn = {
+    kind: "move_to" as const,
+    position: { x: 2.5, y: 70, z: 5.5 },
+    range: 2.8,
+  };
+  for (let i = 0; i < 2; i++)
+    recordWork(s, under, under.context(), failedReturn, false, Date.now());
+  store.writeRoom(s);
+  expect(
+    new ControlRoom(store, under, agent).provision(view, () => false)
+      ?.workshopDoor,
+  ).toMatchObject({ cross: false });
   s.locks = ["use"];
   expect(leg(0, 70, -1)).toBeUndefined();
   s.locks = ["move_to"];
