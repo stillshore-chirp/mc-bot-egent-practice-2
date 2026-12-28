@@ -29,7 +29,7 @@ import {
   observeLossThreat,
 } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
-import { recordBlast } from "./repair.js";
+import { reconcileRepairs, recordBlast } from "./repair.js";
 import {
   availableStock,
   Provisioner,
@@ -562,7 +562,7 @@ export class ControlRoom {
           this.ask(j, "手動操作の結果が不明です。再試行しますか");
         else j.status = "queued";
       }
-    let repaired = false;
+    let repaired = reconcileRepairs(this.data);
     for (const child of this.data.jobs)
       if (reconcileMaterialQuestion(this.data, child)) repaired = true;
     if (repaired) this.save();
@@ -654,6 +654,7 @@ export class ControlRoom {
     } catch {
       this.cancel();
       this.data = roomSchema.parse(this.store.readRoom());
+      reconcileRepairs(this.data);
       this.stores.bind(this.data, this.world);
       this.revision++;
       throw Error("Control state could not be saved");

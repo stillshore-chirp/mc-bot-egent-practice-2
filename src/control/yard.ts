@@ -31,13 +31,45 @@ export function span(w: World, p: Point, name: string) {
       at(-a - 1) !== name ||
       at(-a - 2) !== name ||
       at(b + 1) !== name ||
-      at(b + 2) !== name
+      at(b + 2) !== name ||
+      (!boundary(name) &&
+        [-a - 2, -a - 1, b + 1, b + 2].some(
+          (i) => !openAbove(w, offset(p, i * dx, 0, i * dz)),
+        ))
     )
       continue;
     return Array.from({ length: a + b + 1 }, (_, i) =>
       offset(p, (i - a) * dx, 0, (i - a) * dz),
     );
   }
+}
+
+const paving = (name: string) =>
+  /^(?:[a-z_]+_planks|cobblestone|bricks|stone_bricks|smooth_stone|polished_andesite|deepslate_bricks|cobbled_deepslate|[a-z_]+_concrete)$/u.test(
+    name,
+  );
+
+function openAbove(w: World, p: Point) {
+  return w.block(offset(p)) === "air" && w.block(offset(p, 0, 2)) === "air";
+}
+function walkableGap(w: World, p: Point) {
+  return (
+    openAbove(w, p) &&
+    /^(?:dirt|grass_block|stone|andesite|diorite|granite|deepslate|tuff)$/u.test(
+      w.block(offset(p, 0, -1)) ?? "",
+    )
+  );
+}
+
+export function pavedGap(w: World, p: Point, item: string) {
+  if (!paving(item) || !walkableGap(w, p)) return false;
+  // Extend from either intact end. A lone tile in the middle could
+  // invalidate both surviving spans before the next repair.
+  const line = span(w, p, item);
+  return !!line?.some(
+    (q, index) =>
+      (index === 0 || index === line.length - 1) && key(q) === key(p),
+  );
 }
 
 export function yardDamage(
@@ -57,8 +89,7 @@ export function yardDamage(
   };
   const repairs = new Map<string, LostBlock>();
   const allow = (p: Point) => !blocked(p) && distance(home, p) <= 40;
-  const pillar = (top: Point) => {
-    const cells: LostBlock[] = [];
+  const depth = (top: Point) => {
     for (let d = 0; d <= 4; d++) {
       const position = offset(top, 0, -d);
       const block = read(position);
@@ -66,7 +97,7 @@ export function yardDamage(
         return /^(?:dirt|grass_block|stone|andesite|granite|diorite)$/u.test(
           block,
         )
-          ? cells
+          ? d
           : undefined;
       if (
         !allow(position) ||
@@ -77,63 +108,18 @@ export function yardDamage(
         )
       )
         return;
-      cells.push({ position, item: "dirt" });
     }
   };
   const add = (cells: LostBlock[]) => {
     for (const cell of cells) repairs.set(key(cell.position), cell);
   };
-  // Start at the base's walking surface. Never flood-fill from an
-  // unbounded hillside, a covered tunnel, or an unloaded edge.
+  // A depression in bare ground is never a construction plan. Only
+  // bridge gaps between matching runs of manufactured paving or fencing.
   for (const level of [0, -1, 1, -2, 2]) {
-    const seen = new Set<string>();
-    const scan = (seed: Point) => {
-      if (seen.has(key(seed))) return;
-      const queue = [seed];
-      const cells: LostBlock[] = [];
-      let valid = true,
-        deep = false,
-        nearWall = false;
-      seen.add(key(seed));
-      for (const p of queue) {
-        const above = read(offset(p));
-        const col = pillar(p);
-        if (
-          !col ||
-          (above !== "air" && !boundary(above)) ||
-          read(offset(p, 0, 2)) !== "air"
-        )
-          valid = false;
-        if (col) {
-          cells.push(...col);
-          deep ||= col.length >= 2;
-        }
-        for (const [x, z] of sides) {
-          const q = offset(p, x, 0, z);
-          if (soil(read(q))) {
-            const n = read(offset(q));
-            nearWall ||= boundary(n);
-            if (/(_gate|_door|_stairs|_trapdoor|ladder)$/u.test(n))
-              valid = false;
-          } else if (
-            read(q) !== "air" ||
-            distance(q, seed) > 10 ||
-            queue.length > 56
-          )
-            valid = false;
-          else if (!seen.has(key(q))) {
-            seen.add(key(q));
-            queue.push(q);
-          }
-        }
-      }
-      if (valid && deep && queue.length >= 3 && (nearWall || queue.length >= 5))
-        add(cells);
-    };
     for (let x = -28; x <= 28; x++)
       for (let z = -28; z <= 28; z++) {
         const p = offset(home, x, level, z);
-        const base = offset(p, 0, -1);
+
         const name = read(p);
         if (boundary(name)) {
           for (const [dx, dz] of axes) {
@@ -145,32 +131,35 @@ export function yardDamage(
               line.some((r) => !allow(r) || read(offset(r)) !== "air")
             )
               continue;
-            const foundations = line.map((r) => pillar(offset(r, 0, -1)));
-            if (foundations.some((c) => !c)) continue;
+            const foundations = line.map((r) => depth(offset(r, 0, -1)));
+            if (foundations.some((d) => d === undefined)) continue;
             // A level opening is normally an entrance. Require direct damage
             // below it, or a crater that runs into the centre of a short gap.
             if (
-              !foundations.some((c) => c?.length) &&
+              !foundations.some((d) => d) &&
               !(
                 line.length === 1 &&
                 sides.some(([i, k]) => {
                   const edge = offset(q, i, -1, k);
                   return (
                     read(edge) === "air" &&
-                    (pillar(offset(edge, i, 0, k))?.length ?? 0) >= 2
+                    (depth(offset(edge, i, 0, k)) ?? 0) >= 2
                   );
                 })
               )
             )
               continue;
-            for (const col of foundations) if (col) add(col);
+
             add(line.map((position) => ({ position, item: name })));
           }
         }
-        if (name !== "air" || !soil(read(base))) continue;
-        for (const [dx, dz] of sides) {
-          const q = offset(base, dx, 0, dz);
-          if (read(q) === "air" && read(offset(q)) === "air") scan(q);
+        if (!paving(name) || read(offset(p)) !== "air") continue;
+        for (const [dx, dz] of axes) {
+          const q = offset(p, dx, 0, dz);
+          if (read(q) !== "air") continue;
+          const line = span(w, q, name);
+          if (!line?.every((r) => allow(r) && walkableGap(w, r))) continue;
+          add(line.map((position) => ({ position, item: name })));
         }
       }
   }

@@ -262,6 +262,8 @@ function makeRoom(
   });
 }
 
+// Injected dirt and plain stone jobs below represent known foundations of
+// completed designs. Only the aggregate yard trial discovers its paving.
 // Separate ordinary-rain trial. An indoor start, offset exit, a protected
 // inner bank, an empty kit and no inference. The only earth supply in the
 // working strip is beyond the old search ring. Read back the repair in Paper.
@@ -302,7 +304,7 @@ async function rainyTrial(
         {
           position: hole,
           item: "dirt",
-          evidence: "yard",
+          evidence: "design",
           dimension: "overworld",
           at: Date.now(),
         },
@@ -1209,7 +1211,7 @@ async function blastAlleyTrial(
             dimension,
             position,
             item: "dirt",
-            evidence: "yard",
+            evidence: "design",
             at: Date.now(),
           },
         ],
@@ -1788,7 +1790,7 @@ async function soilTripTrial(
           item: "dirt",
           dimension,
           at: Date.now(),
-          evidence: "yard",
+          evidence: "design",
         },
       ],
     }),
@@ -1880,7 +1882,7 @@ async function yardTrial(
   const repairs = Array.from({ length: 128 }, (_, i) => ({
     dimension,
     item: "dirt",
-    evidence: "yard",
+    evidence: "design",
     at: Date.now(),
     position: { x: 14 + (i % 16), y: 207, z: -23 + 2 * Math.floor(i / 16) },
   }));
@@ -1916,7 +1918,7 @@ async function yardTrial(
     const remaining = () =>
       roomSchema
         .parse(store.readRoom())
-        .repairs.filter((q) => q.evidence === "yard").length;
+        .repairs.filter((q) => q.evidence === "design").length;
     if (
       remaining() !== 128 ||
       repairs.some((q) => client.survey.block(q.position) !== "air") ||
@@ -2346,7 +2348,7 @@ async function ceilingRepair(
           position,
           dimension,
           item: "stone",
-          evidence: "blast",
+          evidence: "design",
           at: Date.now() - 40000,
         })),
       }),
@@ -2484,7 +2486,7 @@ async function submergedRepair(
         dimension,
         item: "stone",
         at: Date.now() - 40000,
-        evidence: "blast",
+        evidence: "design",
       })),
     }),
   );
@@ -3906,7 +3908,7 @@ async function mealReturnTrial(
               position: { x: -6, y: 207, z: -16 },
               at: Date.now(),
               item: "dirt",
-              evidence: "yard",
+              evidence: "design",
             },
           ]
         : [],
@@ -6319,7 +6321,7 @@ async function hollowTrial(
     item: "dirt",
     dimension: "overworld",
     at: Date.now(),
-    evidence: "yard" as const,
+    evidence: "design" as const,
   };
   const state = roomSchema.parse({
     landmarks: { home: here },
@@ -6572,61 +6574,32 @@ async function hollowTrial(
       if (!a?.reopen || a.op?.kind !== kind)
         throw new SmokeError("MOVE_NOT_CONFIRMED");
       await run(a);
+      if (
+        roomSchema
+          .parse(store.readRoom())
+          .repairs.some((q) => key(q.position) === key(p))
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
     if (process.env.COMPANION_SMOKE_PROGRESS === "1")
       console.log("exit step readback");
-    await verifyExit(
-      r,
-      bot,
-      roomSchema
-        .parse(store.readRoom())
-        .repairs.some(
-          (q) =>
-            q.position.x === p.x &&
-            q.position.y === p.y &&
-            q.position.z === p.z,
-        ),
-    );
-    // The opening is itself a repair. Finish it after stepping clear,
-    // without moving the player or supplying extra dirt after the escape.
-    const visited = new Set<string>();
-    for (let i = 0; i < 4; i++) {
-      const a = room.provision(await body.observe(), () => false);
-      const op = a?.op;
-      checkpoint(
-        `escape-next-${op?.kind ?? "none"}-dirt-${client.survey.context().stock.dirt ?? 0}`,
-      );
-      if (
-        !a ||
-        !("repair" in a) ||
-        (op?.kind !== "move_to" && op?.kind !== "place") ||
-        (op.kind === "place" && (!visited.size || key(op.position) !== key(p)))
-      )
-        throw new SmokeError("MOVE_NOT_CONFIRMED");
-      await run(a);
-      const pos = await readServerPosition(r, bot);
-      checkpoint(
-        `escape-outside-${Math.floor(pos.x)}-${Math.floor(pos.y)}-${Math.floor(pos.z)}`,
-      );
-      const at = key(cell(pos));
-      if (at === key(p) || at === key(here))
-        throw new SmokeError("MOVE_NOT_CONFIRMED");
-      if (op.kind === "place") break;
-      if (visited.has(at) || client.survey.block(p) !== "air")
-        throw new SmokeError("MOVE_NOT_CONFIRMED");
-      visited.add(at);
-    }
-    await r.command(
-      "execute store success score #closed fixture run execute if block -17 70 -19 dirt if block -18 72 -19 cobblestone_wall if block -18 70 -18 dirt if block -18 70 -20 grass_block",
-    );
+    // A deliberate escape opening must not become a fresh repair on reload.
+    room = makeRoom(client, store);
+    const next = room.provision(await body.observe(), () => false);
+    const stateAfterExit = roomSchema.parse(store.readRoom());
+    const retired =
+      !stateAfterExit.lastSoilRepair &&
+      !stateAfterExit.repairs.some((q) => key(q.position) === key(p));
+    await verifyExit(r, bot, retired);
     if (
-      (await readScore(r, "#closed", "fixture")) !== 1 ||
-      roomSchema
-        .parse(store.readRoom())
-        .repairs.some((q) => key(q.position) === key(p))
+      next?.reopen ||
+      (next &&
+        "repair" in next &&
+        key((next as RepairWork).repair.position) === key(p)) ||
+      (next?.op?.kind === "place" && key(next.op.position) === key(p))
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    checkpoint("escape-repaired");
+    checkpoint("escape-open");
     return true;
   } finally {
     store.close();
@@ -9085,7 +9058,7 @@ async function contestedRepairTrial(
           dimension,
           position: { ...home, x, y: 207 },
           item: "dirt",
-          evidence: "yard",
+          evidence: "design",
           at,
         })),
       }),
@@ -9178,7 +9151,7 @@ async function repairOrderTrial(
     position: { ...home, x },
     dimension,
     item: "dirt",
-    evidence: "yard",
+    evidence: "design",
     at: Date.now(),
   }));
   store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
@@ -11570,7 +11543,7 @@ async function lowerTrial(
     item: "dirt",
     dimension: "overworld",
     at: Date.now(),
-    evidence: "yard",
+    evidence: "design",
   }));
   store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs }));
   const room = makeRoom(client, store);
@@ -11683,7 +11656,7 @@ async function lowerTrial(
         item: "dirt",
         dimension: "overworld",
         at: Date.now(),
-        evidence: "yard" as const,
+        evidence: "design" as const,
       })),
     );
     store.writeRoom(next);
@@ -12082,7 +12055,7 @@ async function workshopTrial(
           item: "stone",
           dimension: "overworld",
           at: Date.now() - 15000,
-          evidence: "blast",
+          evidence: "design",
         });
         store.writeRoom(pending);
         room = makeRoom(client, store);
@@ -13824,7 +13797,7 @@ async function kilnTrial(
     ...q,
     dimension: "overworld",
     at: Date.now() - 15000,
-    evidence: "blast",
+    evidence: q.item === "stone" ? "design" : "blast",
   }));
   // The risk callback is advisory. Fence off resources from the other
   // scenarios with the normal deny zones of this isolated room only.
@@ -15046,6 +15019,28 @@ export async function verifyOrdeal(
     return (await readScore(r, "#ok", "fixture")) === 1;
   };
   try {
+    // Two gaps in one road. Each has at least two intact bricks at each
+    // end. Build it only after the other scenes so their resource and
+    // movement choices cannot be influenced by these repairs.
+    const paving = [-4, -3, -2, -1, 0, 3, 4, 5, 6];
+    const ends = [-6, -5, 1, 2, 7, 8]
+      .map((x) => `if block ${x} 69 -10 stone_bricks`)
+      .join(" ");
+    const crater = Array.from({ length: 9 }, (_, i) => ({
+      x: 4 + (i % 3),
+      y: 69,
+      z: 1 + Math.floor(i / 3),
+    }));
+    crater.push({ x: 5, y: 68, z: 2 });
+    const untouched = crater
+      .map(({ x, y, z }) => `if block ${x} ${y} ${z} air`)
+      .join(" ");
+    await r.command("fill -6 69 -10 8 69 -10 stone_bricks");
+    await r.command("fill -4 69 -10 0 69 -10 air");
+    await r.command("fill 3 69 -10 6 69 -10 air");
+    const gaps = paving.map((x) => `if block ${x} 69 -10 air`).join(" ");
+    if (!(await score(`${ends} ${gaps} ${untouched}`)))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     // Match surviving tools/food. No armour, ores, fuel, repair stock or resistance.
     for (const item of [
       "iron_pickaxe",
@@ -15095,7 +15090,7 @@ export async function verifyOrdeal(
     // of the bot's journal and of the stored repair list.
     await runtime.start();
     // Allow a full daylight cycle including the walk home, fuel gathering
-    // and up to eight consecutive furnace cycles. Deadlocks still fail below.
+    // and smelting for both armour and paving. Deadlocks still fail below.
     for (let k = 0; k < 720; k++) {
       await delay(1000);
       const c = s.context();
@@ -15120,7 +15115,10 @@ export async function verifyOrdeal(
           stats.peakDistance,
         );
       stats.acquired = Math.max(stats.acquired, c.stock.raw_iron ?? 0);
-      stats.pending = roomSchema.parse(store.readRoom()).repairs.length;
+      const pending = roomSchema.parse(store.readRoom()).repairs;
+      stats.pending = pending.length;
+      if (pending.some((q) => crater.some((p) => key(p) === key(q.position))))
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
       const end = Date.now();
       if (end <= start) continue;
       const history = store.readOutcomeHistory({
@@ -15201,19 +15199,17 @@ export async function verifyOrdeal(
             /^iron_(?:boots|helmet|chestplate|leggings)$/u.test(n ?? ""),
           )
       ) {
-        await r.command("scoreboard players set #soil fixture 0");
-        for (let x = 4; x <= 6; x++)
-          for (let z = 1; z <= 3; z++)
-            for (const material of ["dirt", "grass_block"])
-              await r.command(
-                `execute if block ${x} 69 ${z} ${material} run scoreboard players add #soil fixture 1`,
-              );
-        stats.fixed = await readScore(r, "#soil", "fixture");
+        await r.command("scoreboard players set #paving fixture 0");
+        for (const x of paving)
+          await r.command(
+            `execute if block ${x} 69 -10 stone_bricks run scoreboard players add #paving fixture 1`,
+          );
+        stats.fixed = await readScore(r, "#paving", "fixture");
         stats.structure = await score(
-          "if block 5 70 4 cobblestone_wall if block 5 68 2 dirt",
+          `if block 5 70 4 cobblestone_wall ${ends}`,
         );
         stats.intact = await score(
-          "if block 7 69 -3 air if block 8 69 -3 air if block 0 70 9 wheat if block 7 69 8 water",
+          `${untouched} if block 7 69 -3 air if block 8 69 -3 air if block 0 70 9 wheat if block 7 69 8 water`,
         );
         stats.worn = 0;
         for (const [slot, item] of [
@@ -16394,7 +16390,13 @@ async function stalledReturnTrial(
     const s = roomSchema.parse({
       landmarks: { home },
       repairs: [
-        { position: hole, item: "dirt", dimension, at: now, evidence: "blast" },
+        {
+          position: hole,
+          item: "dirt",
+          dimension,
+          at: now,
+          evidence: "design",
+        },
       ],
       storageMemory: [
         { position: home, dimension, stock: {}, space: {}, at: now },
