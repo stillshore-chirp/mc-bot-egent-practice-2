@@ -13124,3 +13124,150 @@ it("distinguishes a recorded trunk from the actual protected or repaired cell be
     expect(roomSchema.parse(store.readRoom()).repairs).toHaveLength(1);
   }
 });
+function restockedHome(mode: "stale" | "fresh" | "stocked" | "far" | "known") {
+  const { store, world, agent, blocks, state } = setup();
+  const near = { ...origin, x: mode === "far" ? 20 : 3 };
+  const mate = { ...near, z: 1 };
+  const other = { ...origin, x: -3, z: 1 };
+  const boxes = mode === "known" ? [mate, near, other] : [mate, near];
+  for (const p of boxes) blocks.set(key(p), "chest");
+  const s = state();
+  s.landmarks = { home: origin };
+  const at = Date.now() - (mode === "fresh" ? 1000 : 30 * 60_000);
+  const dimension = "overworld";
+  s.storageMemory = [
+    { position: mate, mate: near, dimension, at, stock: {}, space: {} },
+  ];
+  if (mode === "known")
+    s.storageMemory.push({
+      position: other,
+      dimension,
+      at: Date.now(),
+      stock: { bread: 12 },
+      space: {},
+    });
+  store.writeRoom(s);
+  let position = origin;
+  const stock: Record<string, number> =
+    mode === "stocked"
+      ? {
+          bread: 4,
+          torch: 24,
+          shield: 1,
+          iron_sword: 1,
+          iron_pickaxe: 1,
+          iron_axe: 1,
+          iron_shovel: 1,
+          iron_hoe: 1,
+          iron_helmet: 1,
+          iron_chestplate: 1,
+          iron_leggings: 1,
+          iron_boots: 1,
+        }
+      : { wooden_sword: 1, wooden_pickaxe: 1 };
+  const room = () =>
+    new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, stock: { ...stock } }),
+        baseChests: () => (mode === "stale" ? [] : boxes),
+        chestMate: (p) =>
+          key(p) === key(near) ? mate : key(p) === key(mate) ? near : undefined,
+      },
+      agent,
+    );
+  return {
+    room,
+    near,
+    mate,
+    other,
+    stock,
+    state,
+    at,
+    switchSide: () => {
+      position = { ...origin, z: 1 };
+    },
+  };
+}
+
+it.each([0, 12])(
+  "refreshes an old double chest once and takes only the bread deficit (%i available)",
+  async (initial) => {
+    const f = restockedHome("stale");
+    const room = f.room();
+    const first = room.provision(view, () => false);
+    expect(first).toMatchObject({
+      op: { kind: "open_window", target: { kind: "block", position: f.near } },
+      storage: { position: f.near },
+    });
+    if (!first) throw Error();
+    let bread = initial;
+    const operations: string[] = [];
+    const execute: Parameters<ControlRoom["supply"]>[1] = async (op) => {
+      operations.push(op.kind);
+      if (op.kind === "window_close") return view;
+      if (op.kind === "window_transfer") {
+        expect(op).toMatchObject({
+          direction: "window_to_inventory",
+          item: "bread",
+          count: 4,
+        });
+        bread -= op.count;
+        f.stock.bread = (f.stock.bread ?? 0) + op.count;
+      }
+      return {
+        ...view,
+        window: {
+          id: 1,
+          type: "minecraft:generic_9x6",
+          inventoryStart: 54,
+          inventoryEnd: 90,
+          selectedItem: null,
+          slots: Array.from({ length: 90 }, (_, i) =>
+            i === 53 && bread ? { name: "bread", count: bread } : null,
+          ),
+        },
+      } as unknown as PlayerBodyObservation;
+    };
+    await room.supply(first, execute, () => true);
+    expect(operations).toEqual(["open_window", "window_close"]);
+    const memory = f.state().storageMemory;
+    expect(memory).toHaveLength(1);
+    expect(memory?.[0]?.at).toBeGreaterThan(f.at);
+    expect(memory?.[0]).toMatchObject({
+      position: f.near,
+      mate: f.mate,
+      stock: initial ? { bread: initial } : {},
+    });
+    f.switchSide();
+    const reloaded = f.room();
+    const next = reloaded.provision(view, () => false);
+    if (initial) {
+      expect(next).toMatchObject({
+        storage: { position: f.mate },
+        take: { item: "bread", count: 4 },
+      });
+      if (!next) throw Error();
+      await reloaded.supply(next, execute, () => true);
+      expect(f.stock.bread).toBe(4);
+      expect(f.state().storageMemory?.[0]?.stock.bread).toBe(8);
+    } else expect(next && "storage" in next).toBeFalsy();
+    const again = f.room().provision(view, () => false);
+    expect(again && "storage" in again).toBeFalsy();
+  },
+);
+
+it.each(["fresh", "stocked", "far", "known"] as const)(
+  "avoids a blind resupply check when the home chest is %s or another source is known",
+  (mode) => {
+    const f = restockedHome(mode);
+    const step = f.room().provision(view, () => false);
+    if (mode === "known")
+      expect(step).toMatchObject({
+        storage: { position: f.other },
+        take: { item: "bread", count: 4 },
+      });
+    else expect(step && "storage" in step).toBeFalsy();
+  },
+);

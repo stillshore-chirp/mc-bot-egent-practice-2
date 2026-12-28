@@ -3947,7 +3947,16 @@ export class Provisioner {
           return choose(collect, "農地の拡張", "植え直しと採種");
       }
     }
-    const scan = stores.inspect(c);
+    const scan =
+      stores.inspect(c) ??
+      (planning &&
+      !front &&
+      !threatened &&
+      !breakingOff &&
+      needs.length &&
+      !needs.some(({ items }) => items.some((i) => available[i]))
+        ? stores.restocked(c)
+        : undefined);
     checks.add(
       "収納",
       "参照できる在庫 " +
