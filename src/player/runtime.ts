@@ -1956,6 +1956,7 @@ export class CompanionRuntime {
   #patrolExit(
     v: PlayerBodyObservation,
     mobs: ReturnType<typeof visibleThreats>,
+    leg?: { id: number; target: BodyBlockCoordinates },
   ) {
     const pursuit = this.#pursuit,
       room = this.#room,
@@ -1980,7 +1981,15 @@ export class CompanionRuntime {
     const job = room.ready();
     if (job?.intent.kind !== "patrol" || job.urgent || job.tries) return false;
     const point = job.intent.route[job.cursor];
-    if (!point) return true;
+    if (!point) return !leg;
+    if (
+      leg &&
+      (job.id !== leg.id ||
+        leg.target.x !== point.x + 0.5 ||
+        leg.target.y !== point.y ||
+        leg.target.z !== point.z + 0.5)
+    )
+      return false;
     const site = this.#body.worksite?.();
     return (
       !!site &&
@@ -3292,8 +3301,19 @@ export class CompanionRuntime {
                 latest.self.position.x - op.position.x,
                 latest.self.position.z - op.position.z,
               ) <= 7;
+            // Sprinting does not prove we checked the route against the
+            // thrower. If it was hidden or the leg is a detour, keep
+            // watching for first contact even on a short patrol.
+            const evading =
+              quick &&
+              job &&
+              this.#patrolExit(
+                latest,
+                visibleThreats(latest, this.#ownerUsername),
+                { id: job.id, target: op.position },
+              );
             const watchThrower =
-              !quick &&
+              !evading &&
               pursuit?.dimension === latest.dimension &&
               pursuit.until > Date.now() &&
               pursuit.nearby() &&
@@ -3413,9 +3433,7 @@ export class CompanionRuntime {
                             : travelContact(
                                 latest,
                                 this.#ownerUsername,
-                                quick && (latest.self.health ?? 0) >= 12
-                                  ? patrolPursuer.id
-                                  : undefined,
+                                evading ? patrolPursuer.id : undefined,
                               ),
                           onTravelThreat: (entityId: number) => {
                             if (
