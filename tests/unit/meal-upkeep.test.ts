@@ -1,0 +1,64 @@
+import { expect, it } from "vitest";
+import {
+  MealUpkeep,
+  canUseRottenFleshLastResort,
+} from "../../src/player/meal-upkeep.js";
+import {
+  FakeBody,
+  foodItem,
+  freshStore,
+  makeObservation,
+} from "./runtime-fixture.js";
+
+function fixture() {
+  const body = new FakeBody(freshStore().store);
+  body.foodNames.add("rotten_flesh");
+  body.foodNames.add("bread");
+  const meals = new MealUpkeep(body, "owner");
+  const inventory = [foodItem("rotten_flesh", 9)];
+  return { body, meals, inventory };
+}
+
+it.each([
+  [6, 12, "provision", true],
+  [7, 12, "provision", false],
+  [7, 11, "check-reserve", true],
+  [17, 11, "check-reserve", true],
+  [18, 11, "provision", false],
+  [20, 11, "provision", false],
+] as const)(
+  "separates the supply handoff and emergency eligibility at food %i health %i",
+  (food, health, priority, reserve) => {
+    const { meals, inventory, body } = fixture();
+    const observation = makeObservation({ health, food, inventory });
+    expect(meals.priority(observation, { permits: () => true })).toBe(priority);
+    expect(meals.priority(observation, { permits: () => false })).toBe(
+      "provision",
+    );
+    expect(canUseRottenFleshLastResort(observation)).toBe(reserve);
+    expect(body.executed).toEqual([]);
+  },
+);
+
+it("reopens a failed search only on new evidence and gives ordinary food priority", () => {
+  const { meals, inventory } = fixture();
+  const view = makeObservation({ health: 12, food: 15, inventory });
+  const room = { permits: () => true };
+  const failed = meals.inspect(view).fingerprint;
+  meals.failed(failed);
+  expect(meals.skip(meals.inspect(view).fingerprint)).toBe(true);
+  const hurt = makeObservation({ health: 11, food: 15, inventory });
+  expect(meals.skip(meals.inspect(hurt).fingerprint)).toBe(false);
+  expect(meals.priority(hurt, room)).toBe("check-reserve");
+  const supplied = makeObservation({
+    health: 11,
+    food: 15,
+    inventory: [...inventory, foodItem("bread", 10)],
+  });
+  expect(meals.priority(supplied, room)).toBe("eat");
+  const { edibleItems } = meals.inspect(supplied);
+  expect(edibleItems.map((i) => i.name)).toEqual(["bread"]);
+  expect(meals.consumption(supplied, edibleItems).operation).toEqual({
+    kind: "consume",
+  });
+});

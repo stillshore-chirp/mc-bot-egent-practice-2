@@ -3,7 +3,19 @@ import {
   fallingAtEye,
   isBurialBlock,
 } from "../minecraft/player-body-observation.js";
-import { recoveryHealth, routineFood } from "../minecraft/food.js";
+import {
+  automaticPickupSuppressionLimit,
+  equipmentSearchRange,
+  equipmentChestSuppressionLimit,
+  equipmentUpkeepStepLimit,
+  automaticPickupFingerprint,
+  canPerformUpkeep,
+  visibleEquipmentChests,
+  visibleDroppedItems,
+  inventoryCount,
+  equipmentChestFingerprint,
+} from "./upkeep-observation.js";
+import { MealUpkeep, canUseRottenFleshLastResort } from "./meal-upkeep.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
@@ -110,7 +122,7 @@ const worldChangeCoalesceMs = 1_500;
 const maintenanceCheckIntervalMs = 5_000;
 const messageLimit = 2_000;
 const defaultMemoryContextLimit = 12;
-const automaticPickupSuppressionLimit = 32;
+
 const ownerReplyUnavailable =
   "現在の状況は確認したけれど、返答を確定できなかったよ。詳しい理由はまだ分からないよ。";
 const ownerReplyFailed =
@@ -124,12 +136,11 @@ const ownerDamageInterruption =
 const ownerDamageObservationFailed =
   "ダメージ対応を優先して元の返答を中断したよ。現在の状態と返答はまだ確認できていないよ。詳しい原因はまだ分からないよ。";
 const equipmentChestReach = 4.5;
-const equipmentSearchRange = 32;
+
 const equipmentSweepMissCooldownMs = 10 * 60_000;
 const equipmentChestMoveRange = 2.5;
 const equipmentChestSearchLimit = 4;
-const equipmentChestSuppressionLimit = 64;
-const equipmentUpkeepStepLimit = 5;
+
 const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
   companionOutcomeReasonCodes,
 );
@@ -421,15 +432,13 @@ export class CompanionRuntime {
     until: number;
   }[] = [];
   #automaticPickupSuppressed = new Map<string, true>();
-  #foodPickupSuppressed = new Set<string>();
-  #foodPickupSuppressedAtFood: number | undefined;
+  readonly #meals: MealUpkeep;
   #equipmentChestSuppressed = new Set<string>();
   #equipmentSweepCooldown:
     { readonly fingerprint: string; readonly expiresAt: number } | undefined;
-  #foodChestSuppressed = new Set<string>();
+
   #failedEquipmentCandidateFingerprint: string | undefined;
-  #failedFoodAttemptFingerprint: string | undefined;
-  #foodUseSuppressedFingerprint: string | undefined;
+
   #cachedKnowledge: PlayerKnowledge | undefined;
   #wakeAt: string | null = null;
   #wakeReason: string | null = null;
@@ -440,6 +449,11 @@ export class CompanionRuntime {
     this.#recorder = options.recorder;
     this.#ownerUsername = options.ownerUsername;
     this.#body = options.body;
+    this.#meals = new MealUpkeep(
+      options.body,
+      options.ownerUsername,
+      options.room,
+    );
     this.#store = options.store;
     this.#agent = options.agent;
     this.#say = options.say;
@@ -1413,7 +1427,7 @@ export class CompanionRuntime {
     return (
       (v.self.health ?? 20) < 12 &&
       !!entity.droppedItem &&
-      this.#isRoutineFood(entity.droppedItem.name) &&
+      this.#meals.isRoutineFood(entity.droppedItem.name) &&
       this.#unsafePickups.some(
         (z) =>
           z.dimension === v.dimension &&
@@ -1707,30 +1721,8 @@ export class CompanionRuntime {
       this.#waterRecoveryTrigger
     )
       return;
-    let checkEmergencyMeal = false;
-    if (observation.self.food !== null && observation.self.food < 20) {
-      const meals = this.#knownFoodInventory(observation);
-      const ordinary = meals.some((i) => this.#isRoutineFood(i.name));
-      const emergency =
-        !ordinary &&
-        criticalFoodGap(observation) &&
-        meals.some((i) => i.name === "rotten_flesh") &&
-        !this.#mealExposed(observation) &&
-        room.permits(
-          { kind: "consume", item: "rotten_flesh" },
-          observation.dimension,
-        );
-      if (ordinary || emergency) {
-        const key = foodAttemptFingerprint(observation, meals);
-        if (
-          key !== this.#failedFoodAttemptFingerprint &&
-          key !== this.#foodUseSuppressedFingerprint
-        ) {
-          if (ordinary) return;
-          checkEmergencyMeal = true;
-        }
-      }
-    }
+    const priority = this.#meals.priority(observation, room);
+    if (priority === "eat") return;
     return room.provision(
       observation,
       (p) =>
@@ -1742,7 +1734,7 @@ export class CompanionRuntime {
         ),
       stage,
       this.#indoorSupplies(observation),
-      checkEmergencyMeal,
+      priority === "check-reserve",
     );
   }
 
@@ -2136,7 +2128,9 @@ export class CompanionRuntime {
     ) {
       if (
         (s.food ?? 20) < 20 &&
-        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name)) &&
+        s.inventory.some(
+          (i) => i.count > 0 && this.#meals.isRoutineFood(i.name),
+        ) &&
         (!this.#room || this.#room.permits({ kind: "consume" }, v.dimension))
       )
         await this.#runFoodUpkeep(v, generation);
@@ -2206,7 +2200,7 @@ export class CompanionRuntime {
         ((s.food ?? 20) < 20 &&
           ((s.health ?? 20) < 16 ||
             s.inventory.some(
-              (i) => i.count > 0 && this.#isRoutineFood(i.name),
+              (i) => i.count > 0 && this.#meals.isRoutineFood(i.name),
             ))))
         ? this.#lastRetreat
         : undefined);
@@ -2251,15 +2245,17 @@ export class CompanionRuntime {
     // cover without requiring the meal to be safe already.
     const mealToProtect = () =>
       (s.food ?? 20) < 20 &&
-      this.#knownFoodInventory(v).some(
-        (item) =>
-          item.name !== "rotten_flesh" ||
-          (canUseRottenFleshLastResort(v) &&
-            room?.permits(
-              { kind: "consume", item: "rotten_flesh" },
-              v.dimension,
-            )),
-      );
+      this.#meals
+        .knownFoodInventory(v)
+        .some(
+          (item) =>
+            item.name !== "rotten_flesh" ||
+            (canUseRottenFleshLastResort(v) &&
+              room?.permits(
+                { kind: "consume", item: "rotten_flesh" },
+                v.dimension,
+              )),
+        );
     const crisis =
       intercepted ||
       (!!this.#room &&
@@ -2552,7 +2548,7 @@ export class CompanionRuntime {
               !blast &&
               sheltered?.dimension === v.dimension &&
               screen.position.y === Math.floor(s.position.y) + 1 &&
-              !this.#mealExposed(sheltered) &&
+              !this.#meals.mealExposed(sheltered) &&
               room.permits({ kind: "consume" }, v.dimension)
             )
               await this.#runFoodUpkeep(sheltered, generation);
@@ -3954,7 +3950,7 @@ export class CompanionRuntime {
       return;
     if (
       (view.self.food ?? 20) < 14 &&
-      view.self.inventory.some((item) => this.#isRoutineFood(item.name))
+      view.self.inventory.some((item) => this.#meals.isRoutineFood(item.name))
     ) {
       this.#store.saveWork(work, { goal: goalFor(work), plan: null });
       const food = await this.#runFoodUpkeep(view, generation);
@@ -4181,20 +4177,6 @@ export class CompanionRuntime {
     return true;
   }
 
-  #knownFoodInventory(current: PlayerBodyObservation) {
-    return current.self.inventory.filter(
-      (item) =>
-        item.slot >= 9 &&
-        item.slot < 45 &&
-        item.count > 0 &&
-        this.#isKnownFood(item.name),
-    );
-  }
-
-  #mealExposed(observation: PlayerBodyObservation) {
-    return !!mealThreat(visibleThreats(observation, this.#ownerUsername));
-  }
-
   async #runFoodUpkeep(
     initialObservation: PlayerBodyObservation,
     generation: number,
@@ -4217,39 +4199,14 @@ export class CompanionRuntime {
 
     // Reassess a newly exposed retrieval once, without repeatedly
     // withholding food when there is no defensive action available.
-    const wasExposed = this.#mealExposed(observation);
-    const newExposure = () => !wasExposed && this.#mealExposed(observation);
+    const wasExposed = this.#meals.mealExposed(observation);
+    const newExposure = () =>
+      !wasExposed && this.#meals.mealExposed(observation);
 
-    if (
-      this.#foodPickupSuppressedAtFood !== undefined &&
-      this.#foodPickupSuppressedAtFood !== food
-    ) {
-      this.#foodPickupSuppressed.clear();
-      this.#foodChestSuppressed.clear();
-    }
-    this.#foodPickupSuppressedAtFood = food;
-
-    const knownFoodInventory = (view: PlayerBodyObservation) =>
-      this.#knownFoodInventory(view);
-    const ordinaryFoodInventory = (
-      current: PlayerBodyObservation,
-    ): BodyItemStack[] =>
-      knownFoodInventory(current).filter((item) =>
-        this.#isRoutineFood(item.name),
-      );
-    let edibleItems = ordinaryFoodInventory(observation);
-    let foodInventory = knownFoodInventory(observation);
-    let fingerprint = foodAttemptFingerprint(observation, foodInventory);
-    if (this.#foodUseSuppressedFingerprint === fingerprint) {
-      return {
-        observation,
-        confirmed: false,
-        handled: false,
-      };
-    }
-    if (this.#foodUseSuppressedFingerprint !== undefined)
-      this.#foodUseSuppressedFingerprint = undefined;
-    if (this.#failedFoodAttemptFingerprint === fingerprint)
+    const active = () => this.#isCurrent(generation) && !this.#isStopped();
+    this.#meals.begin(food);
+    let { edibleItems, fingerprint } = this.#meals.inspect(observation);
+    if (this.#meals.skip(fingerprint))
       return {
         observation,
         confirmed: false,
@@ -4257,49 +4214,14 @@ export class CompanionRuntime {
       };
 
     if (edibleItems.length === 0) {
-      const maxDistance =
-        observation.perception.nearbyDroppedItems?.maxDistance ??
-        observation.perception.maxDistance;
-      const eligibleFoodDrop = (entity: BodyVisibleEntity): boolean =>
-        !this.#room?.contestedPickup(observation, entity.position) &&
-        !this.#injuredFoodPickup(observation, entity) &&
-        entity.droppedItem !== undefined &&
-        entity.droppedItem.count > 0 &&
-        canReceive(observation.self.inventory, entity.droppedItem.name) &&
-        this.#isRoutineFood(entity.droppedItem.name) &&
-        Number.isFinite(entity.distance) &&
-        entity.distance <= maxDistance;
-      const foodDropKey = (entity: BodyVisibleEntity): string | undefined => {
-        const item = entity.droppedItem;
-        if (item === undefined) return undefined;
-        return JSON.stringify([
-          food,
-          automaticPickupFingerprint(
-            observation.dimension,
-            entity.id,
-            item.name,
-            item.count,
-          ),
-        ]);
-      };
-      const foodDrops = (nearby: boolean): BodyVisibleEntity[] =>
-        visibleDroppedItems(observation)
-          .filter(
-            (entity) =>
-              eligibleFoodDrop(entity) &&
-              !this.#foodPickupSuppressed.has(foodDropKey(entity) ?? "") &&
-              (nearby
-                ? entity.distance <= equipmentSearchRange
-                : entity.distance > equipmentSearchRange),
-          )
-          .sort(
-            (left, right) =>
-              this.#comparePickup(observation.dimension, left, right) ||
-              left.distance - right.distance,
-          )
-          .slice(0, equipmentUpkeepStepLimit);
+      const search = this.#meals.search(
+        food,
+        observation,
+        (v, e) => this.#injuredFoodPickup(v, e),
+        (dimension, a, b) => this.#comparePickup(dimension, a, b),
+      );
       const collectFoodDrop = async (nearby: boolean): Promise<void> => {
-        for (const candidate of foodDrops(nearby)) {
+        for (const candidate of search.foodDrops(observation, nearby)) {
           const collected = await this.#collectObservedDrop(
             observation,
             candidate,
@@ -4319,125 +4241,46 @@ export class CompanionRuntime {
       });
       await collectFoodDrop(true);
       if (newExposure()) return exposed();
-      if (ordinaryFoodInventory(observation).length === 0) {
+      if (this.#meals.ordinary(observation).length === 0) {
         for (const block of visibleEquipmentChests(observation)) {
-          const chestKey = JSON.stringify([
-            food,
-            equipmentChestFingerprint(observation.dimension, block),
-          ]);
-          if (
-            this.#room?.observedMissing(
-              block.position,
-              observation.dimension,
-              (name) => this.#isRoutineFood(name),
-            ) ||
-            this.#foodChestSuppressed.has(chestKey) ||
-            this.#foodChestSuppressed.size >= equipmentChestSuppressionLimit
-          )
-            continue;
-          this.#foodChestSuppressed.add(chestKey);
+          if (search.skipChest(observation, block)) continue;
           const chest = await this.#withdrawFromVisibleChest(
             observation,
             block,
             generation,
             1,
-            (fresh) => {
-              if (!isChestEquipmentWindow(fresh.window)) return null;
-              const item = fresh.window.slots
-                .slice(0, fresh.window.inventoryStart)
-                .find(
-                  (candidate) =>
-                    candidate !== null &&
-                    candidate.count > 0 &&
-                    this.#isRoutineFood(candidate.name),
-                );
-              return item === undefined || item === null ? null : { item };
-            },
+            (fresh) => this.#meals.chestItem(fresh),
             (before, after, candidate) =>
               inventoryCount(after, candidate.item.name) >
               inventoryCount(before, candidate.item.name),
           );
-          if (
-            chest.peerKey &&
-            this.#foodChestSuppressed.size < equipmentChestSuppressionLimit
-          )
-            this.#foodChestSuppressed.add(
-              JSON.stringify([food, chest.peerKey]),
-            );
+          this.#meals.rememberPeer(food, chest.peerKey);
           observation = chest.observation;
           if (newExposure()) return exposed();
           if (!chest.cleanupConfirmed || observation.window !== null) {
-            this.#failedFoodAttemptFingerprint = undefined;
+            this.#meals.allowRetry();
             return { observation, confirmed: false, handled: true };
           }
           if (!chest.confirmed) break;
           if (chest.withdrawn.length > 0) break;
         }
       }
-      if (ordinaryFoodInventory(observation).length === 0)
+      if (this.#meals.ordinary(observation).length === 0)
         await collectFoodDrop(false);
       if (newExposure()) return exposed();
-      edibleItems = ordinaryFoodInventory(observation);
-      foodInventory = knownFoodInventory(observation);
-      fingerprint = foodAttemptFingerprint(observation, foodInventory);
+      const fresh = this.#meals.inspect(observation);
+      ({ edibleItems, fingerprint } = fresh);
       if (edibleItems.length === 0) {
-        const hasUntriedFoodDrop = visibleDroppedItems(observation).some(
-          (entity) =>
-            eligibleFoodDrop(entity) &&
-            !this.#foodPickupSuppressed.has(foodDropKey(entity) ?? ""),
+        if (search.deferReserve(observation, fingerprint))
+          return { observation, confirmed: false, handled: false };
+        const reserve = this.#meals.reserve(
+          observation,
+          fresh.foodInventory,
+          fingerprint,
+          active,
         );
-        const hasUntriedFoodChest = visibleEquipmentChests(observation).some(
-          (block) =>
-            !this.#room?.observedMissing(
-              block.position,
-              observation.dimension,
-              (name) => this.#isRoutineFood(name),
-            ) &&
-            !this.#foodChestSuppressed.has(
-              JSON.stringify([
-                food,
-                equipmentChestFingerprint(observation.dimension, block),
-              ]),
-            ),
-        );
-        if (
-          (hasUntriedFoodDrop &&
-            this.#foodPickupSuppressed.size <
-              automaticPickupSuppressionLimit) ||
-          (hasUntriedFoodChest &&
-            this.#foodChestSuppressed.size < equipmentChestSuppressionLimit)
-        ) {
-          this.#failedFoodAttemptFingerprint = undefined;
-          return { observation, confirmed: false, handled: false };
-        }
-        if (hasUntriedFoodDrop || hasUntriedFoodChest) {
-          this.#failedFoodAttemptFingerprint = fingerprint;
-          return { observation, confirmed: false, handled: false };
-        }
-
-        const heldRottenFlesh = foodInventory.filter(
-          (item) => item.name === "rotten_flesh",
-        );
-        if (
-          heldRottenFlesh.length &&
-          criticalFoodGap(observation) &&
-          (this.#mealExposed(observation) ||
-            this.#room?.permits(
-              { kind: "consume", item: "rotten_flesh" },
-              observation.dimension,
-            ) === false)
-        )
-          return { observation, confirmed: false, handled: false };
-        if (
-          heldRottenFlesh.length === 0 ||
-          !canUseRottenFleshLastResort(observation) ||
-          !this.#isCurrent(generation) ||
-          this.#isStopped()
-        ) {
-          this.#failedFoodAttemptFingerprint = fingerprint;
-          return { observation, confirmed: false, handled: false };
-        }
-        edibleItems = heldRottenFlesh;
+        if (!reserve) return { observation, confirmed: false, handled: false };
+        edibleItems = reserve;
       }
     }
 
@@ -4464,33 +4307,10 @@ export class CompanionRuntime {
       }
     }
 
-    const useRottenFleshLastResort =
-      edibleItems.length > 0 &&
-      edibleItems.every((item) => item.name === "rotten_flesh");
-    const operation: PlayerOperation = useRottenFleshLastResort
-      ? { kind: "consume", item: "rotten_flesh" }
-      : { kind: "consume" };
-    const expectedOutcome = useRottenFleshLastResort
-      ? rottenFleshLastResortReason(
-          observation,
-          visibleDroppedItems(observation).filter((entity) => {
-            const item = entity.droppedItem;
-            const maxDistance =
-              observation.perception.nearbyDroppedItems?.maxDistance ??
-              observation.perception.maxDistance;
-            return (
-              item !== undefined &&
-              item.count > 0 &&
-              this.#isRoutineFood(item.name) &&
-              Number.isFinite(entity.distance) &&
-              entity.distance <= maxDistance
-            );
-          }).length,
-          visibleEquipmentChests(observation).length,
-          this.#foodPickupSuppressed.size,
-          this.#foodChestSuppressed.size,
-        )
-      : "Consume one ordinary known food item while hunger is below full, then verify the Body result and fresh observation.";
+    const { operation, expectedOutcome } = this.#meals.consumption(
+      observation,
+      edibleItems,
+    );
     const contact = { approached: false };
     const step = await this.#executeLocalAction(
       operation,
@@ -4519,7 +4339,7 @@ export class CompanionRuntime {
         : undefined,
     );
     if (contact.approached && !step.confirmed) {
-      this.#failedFoodAttemptFingerprint = undefined;
+      this.#meals.allowRetry();
       return { observation, confirmed: false, handled: true, exposed: true };
     }
     let after = step.observation;
@@ -4528,7 +4348,7 @@ export class CompanionRuntime {
         after = await this.#body.observe({ ownerPositionException: true });
       } catch (error) {
         this.#logError(error, "Food result could not be observed");
-        this.#failedFoodAttemptFingerprint = fingerprint;
+        this.#meals.failed(fingerprint);
         return {
           observation,
           confirmed: false,
@@ -4536,67 +4356,18 @@ export class CompanionRuntime {
         };
       }
     }
-    const inventoryChanged = edibleItems.some(
-      (item) =>
-        inventoryCount(after, item.name) <
-        inventoryCount(observation, item.name),
+    const confirmed = this.#meals.confirm(
+      observation,
+      after,
+      food,
+      edibleItems,
+      step.confirmed,
+      active,
+      () =>
+        this.#pendingWake?.mode === "damage_reflex" &&
+        !this.#isCurrent(generation),
     );
-    const foodIncreased = after.self.food !== null && after.self.food > food;
-    if (
-      !step.confirmed ||
-      !inventoryChanged ||
-      !foodIncreased ||
-      !this.#isCurrent(generation) ||
-      this.#isStopped()
-    ) {
-      if (
-        step.confirmed &&
-        inventoryChanged &&
-        !foodIncreased &&
-        after.self.food !== null
-      )
-        this.#foodUseSuppressedFingerprint = foodAttemptFingerprint(
-          after,
-          knownFoodInventory(after),
-        );
-      // Food and inventory can be identical before and after a hit.
-      // Let a fresh, safe observation retry that interrupted meal. Keep
-      // suppressing ordinary failures and consumed-but-unverified items.
-      const hurtWhileEating =
-        !step.confirmed &&
-        !inventoryChanged &&
-        // The entity hurt packet may precede the health update. Only
-        // accept a damage wake that superseded this particular attempt.
-        ((this.#pendingWake?.mode === "damage_reflex" &&
-          !this.#isCurrent(generation)) ||
-          (after.self.health !== null &&
-            observation.self.health !== null &&
-            after.self.health < observation.self.health));
-      this.#failedFoodAttemptFingerprint = hurtWhileEating
-        ? undefined
-        : foodAttemptFingerprint(after, knownFoodInventory(after));
-      return { observation: after, confirmed: false, handled: false };
-    }
-    this.#failedFoodAttemptFingerprint = undefined;
-    this.#foodUseSuppressedFingerprint = undefined;
-    return { observation: after, confirmed: true, handled: true };
-  }
-
-  #isKnownFood(name: string): boolean {
-    if (name !== "rotten_flesh" && !routineFood(name)) return false;
-    return this.#body
-      .knowledge(name)
-      .facts.some(
-        (fact) =>
-          fact.kind === "item" &&
-          fact.name === name &&
-          fact.food !== null &&
-          fact.food.foodPoints > 0,
-      );
-  }
-
-  #isRoutineFood(name: string): boolean {
-    return name !== "rotten_flesh" && this.#isKnownFood(name);
+    return { observation: after, confirmed, handled: confirmed };
   }
 
   async #collectObservedDrop(
@@ -4629,11 +4400,11 @@ export class CompanionRuntime {
     const suppressed =
       foodState === undefined
         ? this.#automaticPickupSuppressed.has(key)
-        : this.#foodPickupSuppressed.has(key);
+        : this.#meals.tried(key);
     const suppressionCount =
       foodState === undefined
         ? this.#automaticPickupSuppressed.size
-        : this.#foodPickupSuppressed.size;
+        : this.#meals.pickupCount;
     if (suppressed || suppressionCount >= automaticPickupSuppressionLimit)
       return { observation: null, confirmed: false };
     const current = visibleDroppedItems(observation).find(
@@ -4654,7 +4425,7 @@ export class CompanionRuntime {
     )
       return { observation: null, confirmed: false };
     if (foodState === undefined) this.#automaticPickupSuppressed.set(key, true);
-    else this.#foodPickupSuppressed.add(key);
+    else this.#meals.recordPickup(key);
     const beforeCount = inventoryCount(observation, item.name);
     const step = await this.#executeLocalAction(
       { kind: "collect_item", entityId: current.id },
@@ -7171,92 +6942,10 @@ function unknownBodyObservationEvidence(): CompanionBodyObservationEvidence {
   };
 }
 
-function automaticPickupFingerprint(
-  dimension: string,
-  entityId: number,
-  itemName: string,
-  count: number,
-): string {
-  return JSON.stringify([dimension, entityId, itemName, count]);
-}
-
 function isOwnerEquipmentCommand(message: string): boolean {
   return /^(?:(?:自分で)?装備を(?:探して|整えて|見直して|確認して)|装備を自分で(?:探して|整えて|見直して)|(?:防具|武器)を(?:探して|整えて)|装備して|gear up|find gear|equip yourself)[。！!]*$/iu.test(
     message.trim(),
   );
-}
-
-function canPerformUpkeep(observation: PlayerBodyObservation): boolean {
-  return (
-    observation.self.health !== null &&
-    observation.self.health > 0 &&
-    !observation.self.sleeping
-  );
-}
-
-// The existing starvation policy still applies at six or below. Above
-// that, use the reserve only when major wounds cannot heal on their own.
-function criticalFoodGap(v: PlayerBodyObservation) {
-  const s = v.self;
-  return (
-    s.health !== null &&
-    s.health > 0 &&
-    s.health < recoveryHealth &&
-    s.food !== null &&
-    s.food > 6 &&
-    s.food < 18 &&
-    !s.inWater &&
-    !s.inLava &&
-    !s.onFire &&
-    !s.suffocating &&
-    !s.sleeping &&
-    (s.oxygen ?? 20) > 5 &&
-    v.window === null
-  );
-}
-
-function canUseRottenFleshLastResort(
-  observation: PlayerBodyObservation,
-): boolean {
-  return (
-    observation.self.food !== null &&
-    (observation.self.food <= 6 || criticalFoodGap(observation)) &&
-    canPerformUpkeep(observation) &&
-    observation.window === null
-  );
-}
-
-function rottenFleshLastResortReason(
-  observation: PlayerBodyObservation,
-  ordinaryDropCandidates: number,
-  visibleChestCandidates: number,
-  attemptedDropCandidates: number,
-  attemptedChestCandidates: number,
-): string {
-  const truncated =
-    observation.perception.candidateSearchMayBeTruncated ||
-    observation.perception.nearbyDroppedItems?.candidateSearchMayBeTruncated ===
-      true;
-  return [
-    "Use only held rotten_flesh as a bounded ordinary-food search last resort",
-    `food=${observation.self.food}; health=${observation.self.health}`,
-    `inWater=${observation.self.inWater}; oxygen=${observation.self.oxygen}; inLava=${observation.self.inLava}; onFire=${observation.self.onFire}; suffocating=${observation.self.suffocating}`,
-    `visibleOrdinaryDrops=${ordinaryDropCandidates}; visibleChests=${visibleChestCandidates}; attemptedDrops=${attemptedDropCandidates}; attemptedChests=${attemptedChestCandidates}; truncated=${truncated}`,
-    "This bounded visible observation does not establish world-wide ordinary-food absence.",
-  ].join("; ");
-}
-
-function visibleEquipmentChests(
-  observation: PlayerBodyObservation,
-): BodyVisibleBlock[] {
-  return observation.perception.blocks
-    .filter(
-      (block) =>
-        /(?:^|:)(?:trapped_)?chest$/u.test(block.name) &&
-        Number.isFinite(block.distance) &&
-        block.distance <= equipmentSearchRange,
-    )
-    .sort((left, right) => left.distance - right.distance);
 }
 
 function equipmentSweepChestCandidates(
@@ -7357,17 +7046,6 @@ function sameBlockAtPosition(
   );
 }
 
-function visibleDroppedItems(
-  observation: PlayerBodyObservation,
-): readonly BodyVisibleEntity[] {
-  return (
-    observation.perception.nearbyDroppedItems?.entities ??
-    observation.perception.entities.filter(
-      (entity) => entity.droppedItem !== undefined,
-    )
-  );
-}
-
 function equipmentDropCandidates(
   observation: PlayerBodyObservation,
 ): BodyVisibleEntity[] {
@@ -7394,53 +7072,6 @@ function sameBlockPosition(
     Math.floor(left.position.y) === Math.floor(right.position.y) &&
     Math.floor(left.position.z) === Math.floor(right.position.z)
   );
-}
-
-function inventoryCount(
-  observation: PlayerBodyObservation,
-  name: string,
-): number {
-  return observation.self.inventory
-    .filter((item) => item.slot >= 9 && item.slot < 45 && item.name === name)
-    .reduce((total, item) => total + item.count, 0);
-}
-
-function foodAttemptFingerprint(
-  observation: PlayerBodyObservation,
-  items: readonly BodyItemStack[],
-): string {
-  const visibleFoods = visibleDroppedItems(observation)
-    .flatMap((entity) =>
-      entity.droppedItem === undefined
-        ? []
-        : [[entity.id, entity.droppedItem.name, entity.droppedItem.count]],
-    )
-    .sort(([leftId], [rightId]) => Number(leftId) - Number(rightId));
-  const visibleChests = visibleEquipmentChests(observation).map((block) =>
-    equipmentChestFingerprint(observation.dimension, block),
-  );
-  return JSON.stringify([
-    observation.self.food,
-    items.some((i) => i.name === "rotten_flesh") &&
-      criticalFoodGap(observation),
-    items
-      .map((item) => [item.name, inventoryCount(observation, item.name)])
-      .sort(([left], [right]) => String(left).localeCompare(String(right))),
-    visibleFoods,
-    visibleChests,
-  ]);
-}
-
-function equipmentChestFingerprint(
-  dimension: string,
-  block: Pick<BodyVisibleBlock, "position">,
-): string {
-  return JSON.stringify([
-    dimension,
-    Math.floor(block.position.x),
-    Math.floor(block.position.y),
-    Math.floor(block.position.z),
-  ]);
 }
 
 function equipmentCandidateFingerprint(
