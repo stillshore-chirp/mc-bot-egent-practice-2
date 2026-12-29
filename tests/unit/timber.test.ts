@@ -97,6 +97,78 @@ function banks() {
   return { bot, near, dry, line, path };
 }
 
+function timberYard(steps: number) {
+  const bot = loadedWorld();
+  Object.assign(bot, { clearControlStates: vi.fn() });
+  Object.assign(bot.inventory, { items: () => [] });
+  pathfinder.pathfinder(bot);
+  const live = new NavigationMovements(bot);
+  bot.pathfinder.setMovements(live);
+  const openable = new Set(live.openable);
+  const {
+    bamboo_fence: fence,
+    bamboo_fence_gate: gate,
+    oak_log: log,
+  } = bot.registry.blocksByName;
+  if (!fence || !gate || !log) throw Error("missing yard blocks");
+  const exit = new Vec3(7, 64, 7 + steps);
+  const target = exit.offset(0, 0, 5);
+  bot.world.setBlockStateId(target, log.defaultState);
+  for (let x = 5; x <= 9; x++)
+    for (let z = 5; z <= exit.z; z++)
+      if (
+        (x === 5 || x === 9 || z === 5 || z === exit.z) &&
+        !(x === exit.x && z === exit.z)
+      )
+        for (const y of [64, 65])
+          bot.world.setBlockStateId(new Vec3(x, y, z), fence.defaultState);
+  bot.world.setBlockStateId(exit, gate.defaultState);
+  expect(bot.blockAt(exit)?.getProperties().open).toBe(false);
+  const route = (permit: boolean) =>
+    timberRoute(
+      bot,
+      [target],
+      undefined,
+      undefined,
+      undefined,
+      (p) => permit && key(p) === key(exit),
+    );
+  return { bot, live, openable, fence, exit, target, route };
+}
+
+it("does not assume a bridge after opening a timber yard gate", () => {
+  const { bot, exit, route } = timberYard(2);
+  const air = bot.registry.blocksByName.air;
+  if (!air) throw Error("missing air");
+  for (let x = -16; x < 32; x++)
+    for (let y = 59; y < 64; y++)
+      bot.world.setBlockStateId(new Vec3(x, y, exit.z + 1), air.defaultState);
+  expect(route(true)).toBeUndefined();
+});
+
+it("passes the timber yard gate on step 14 and stops precisely on dry ground beyond it", () => {
+  const { exit, target, route } = timberYard(14);
+  expect(route(true)).toEqual({
+    target,
+    via: { x: exit.x, y: exit.y, z: exit.z + 1 },
+    precise: true,
+  });
+});
+
+it("leaves a timber yard only through a permitted gate without changing live movements", () => {
+  const { bot, live, openable, fence, exit, target, route } = timberYard(2);
+  expect(timberRoute(bot, [target])).toBeUndefined();
+  expect(route(true)?.target).toEqual(target);
+  expect(bot.pathfinder.movements).toBe(live);
+  expect(live.canDig).toBe(false);
+  expect(live.openable).toEqual(openable);
+  expect(bot.blockAt(exit)?.getProperties().open).toBe(false);
+  expect(route(false)).toBeUndefined();
+  for (const y of [0, 1])
+    bot.world.setBlockStateId(exit.offset(0, y, 0), fence.defaultState);
+  expect(route(true)).toBeUndefined();
+});
+
 it("chooses the same bank over the nearer swim, but crosses on a bridge", () => {
   const { bot, near, dry, line } = banks();
   expect(timberRoute(bot, [near, dry])?.target).toEqual(dry);

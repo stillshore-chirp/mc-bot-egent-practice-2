@@ -640,6 +640,7 @@ export async function verifyOrdeal(
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),
       "split-floor": () => localTimberTrial(client, body, r, bot, "split"),
       "timber-reselect": () => localTimberTrial(client, body, r, bot, "miss"),
+      "timber-yard": () => localTimberTrial(client, body, r, bot, "yard"),
       "timber-relay": () => localTimberTrial(client, body, r, bot, "relay"),
       "timber-break": () => localTimberTrial(client, body, r, bot, "early"),
       "lit-approach": () => litApproachTrial(client, body, r, bot),

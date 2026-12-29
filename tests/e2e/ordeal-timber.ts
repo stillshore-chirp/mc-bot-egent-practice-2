@@ -355,17 +355,32 @@ export async function localTimberTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "pending" | "early" | "miss" | "split" | "standard" | "relay",
+  mode: "pending" | "early" | "miss" | "split" | "standard" | "relay" | "yard",
 ) {
   const pending = mode === "pending",
     early = mode === "early",
     miss = mode === "miss",
     relay = mode === "relay",
+    yard = mode === "yard",
     splitFloor = mode === "split";
   const store = CompanionStore.open(":memory:");
   const home = { x: -26, y: 208, z: -20 };
   const preferred = { x: -20, y: 208, z: -23 };
   const alternate = { x: -14, y: 208, z: -17 };
+  const enclosure = async () => {
+    await r.command(
+      "execute store success score #yard fixture run execute if block -21 208 -19 spruce_fence_gate[open=false,powered=false] if block -21 209 -19 air",
+    );
+    if ((await readScore(r, "#yard", "fixture")) !== 1) return false;
+    for (let x = -29; x <= -21; x++)
+      for (let z = -24; z <= -16; z++) {
+        if (x === -21 && z === -19) continue;
+        if (x !== -29 && x !== -21 && z !== -24 && z !== -16) continue;
+        for (const y of [208, 209])
+          if (client.survey.block({ x, y, z }) !== "bamboo_fence") return false;
+      }
+    return true;
+  };
   const stock = [
     "stone_axe",
     ...(relay ? [] : ["stone_pickaxe"]),
@@ -381,6 +396,16 @@ export async function localTimberTrial(
       "time set 3000",
       "clear " + bot,
       "fill -29 207 -24 -2 207 -16 grass_block",
+      ...(yard
+        ? [
+            "fill -29 208 -24 -21 209 -24 bamboo_fence",
+            "fill -29 208 -16 -21 209 -16 bamboo_fence",
+            "fill -29 208 -23 -29 209 -17 bamboo_fence",
+            "fill -21 208 -23 -21 209 -17 bamboo_fence",
+            "setblock -21 209 -19 air",
+            "setblock -21 208 -19 spruce_fence_gate[facing=east,open=false]",
+          ]
+        : []),
       ...(early || relay
         ? [-26, -18, -10, -3].map((x) => `setblock ${x} 207 -18 sea_lantern`)
         : []),
@@ -405,7 +430,9 @@ export async function localTimberTrial(
           `setblock ${x} 209 ${z} birch_leaves[persistent=true]`,
         ],
       ),
-      ...stock.map((item) => "give " + bot + " " + item),
+      ...(yard ? ["cooked_beef 4"] : stock).map(
+        (item) => "give " + bot + " " + item,
+      ),
     ])
       await r.command(cmd);
     await delay(700);
@@ -418,6 +445,17 @@ export async function localTimberTrial(
     checkpoint("local-timber-clear");
     const now = Date.now();
     const c = client.survey.context();
+    if (yard) {
+      if (
+        !(await enclosure()) ||
+        key(cell(c.position)) !== key(home) ||
+        c.stock.cooked_beef !== 4 ||
+        Object.keys(c.stock).length !== 1 ||
+        client.survey.block({ x: -6, y: 208, z: -20 }) !== "birch_log"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("timber-yard-closed");
+    }
     if (splitFloor && (c.position.y !== 210 || c.health !== 20))
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const experience = initial(c.dimension, relay ? now - 20000 : now);
@@ -458,8 +496,8 @@ export async function localTimberTrial(
           : "timber-relay-unheld",
       );
     }
-    experience.alarm = "鉄の工程が15分停滞";
-    if (!early && !relay)
+    if (!yard) experience.alarm = "鉄の工程が15分停滞";
+    if (!early && !relay && !yard)
       experience.side = {
         since: now - 200000,
         until: now - 10000,
@@ -481,22 +519,24 @@ export async function localTimberTrial(
             }
           : {}),
         experience,
-        expedition: {
-          started: now - 200000,
-          initial: 0,
-          made: 68,
-          used: 9,
-          frequent: true,
-          withdrawn: 0,
-          deposited: 0,
-          returned: 0,
-        },
+        expedition: yard
+          ? undefined
+          : {
+              started: now - 200000,
+              initial: 0,
+              made: 68,
+              used: 9,
+              frequent: true,
+              withdrawn: 0,
+              deposited: 0,
+              returned: 0,
+            },
       }),
     );
     const room = makeRoom(client, store);
     // eslint-disable-next-line @typescript-eslint/dot-notation
     const trip = room["provisioner"]["prospect"];
-    if (!relay) {
+    if (!relay && !yard) {
       trip.resumeWorkshop(c, home, home);
       trip.recordResult(
         { survey: home, phase: "return", returning: true },
@@ -567,7 +607,17 @@ export async function localTimberTrial(
             operation.position.x !== -5
           )
             throw new SmokeError("WORLD_FIXTURE_FAILED");
-          const result = await body.execute(operation, undefined, true, {
+          const result = await body.execute(operation, undefined, !yard, {
+            ...(yard && operation.kind === "move_to"
+              ? {
+                  terrain: () => room.navigation(c.dimension),
+                  securePassage: (position: Point) =>
+                    room.permits(
+                      { kind: "use", target: { kind: "block", position } },
+                      c.dimension,
+                    ),
+                }
+              : {}),
             ...(guard ? { confirmDig: guard } : {}),
             ...(water ? { timberWater: water } : {}),
           });
@@ -632,9 +682,12 @@ export async function localTimberTrial(
       (await readScore(r, "#localTree", "fixture")) !== 1 ||
       (await readInventoryCount(r, bot, "birch_log", "#logs", "fixture")) !==
         1 ||
-      (await readInventoryCount(r, bot, "torch", "#lit", "fixture")) !== 59
+      (yard
+        ? !(await enclosure()) || (await readServerPosition(r, bot)).x <= -10
+        : (await readInventoryCount(r, bot, "torch", "#lit", "fixture")) !== 59)
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if (yard) checkpoint("timber-yard-log-and-closed-gate");
   } finally {
     store.close();
     await r.command("clear " + bot);
