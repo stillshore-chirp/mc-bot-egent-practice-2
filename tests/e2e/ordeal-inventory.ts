@@ -13,19 +13,26 @@ import {
   readServerPosition,
   SmokeError,
 } from "./server-checks.js";
-import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
+import {
+  type Create,
+  checkpoint,
+  executeRepairStep,
+  makeRoom,
+} from "./ordeal-shared.js";
 
-// The relay is still in service, but the player is already at the surface.
-// Inspect the chest during setup, then let the room choose every operation.
+// Inspect only the local box. The other store remains uninspected.
+// After staging, let the room choose every operation.
 export async function homeUnloadTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  underground = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 208, z: 5 };
-  const work = { x: 0, y: 184, z: 0 };
+  const work = { x: 0, y: underground ? 154 : 184, z: 0 };
+  const box = underground ? { ...work, z: -1 } : home;
   const dimension = "overworld";
   const count = (item: string) =>
     readInventoryCount(r, bot, item, "#held", "fixture");
@@ -45,10 +52,26 @@ export async function homeUnloadTrial(
       "time set 3000",
       "fill -6 207 -5 6 207 7 stone",
       "setblock 0 208 5 chest",
-      "fill -2 183 -1 2 183 1 stone",
-      "setblock 0 184 -1 chest",
-      "setblock 0 184 1 crafting_table",
-      "tp " + bot + " 0.5 208 2.5 0 18",
+      ...(underground
+        ? [
+            // No furnace bay: the two recesses contain only the box and table.
+            "fill -6 153 -2 26 157 2 stone",
+            "fill -5 154 0 25 156 0 air",
+            "fill 0 154 -1 0 155 1 air",
+            "setblock 0 154 -1 chest",
+            "setblock 0 154 1 crafting_table",
+            ...[-1, 6, 14, 22].map((x) => `setblock ${x} 154 0 torch`),
+            ...[0, 1, 2, 3].map(
+              (i) => `item replace block 0 154 -1 container.${i} with saddle`,
+            ),
+            `tp ${bot} 0.5 154 0.5 180 35`,
+          ]
+        : [
+            "fill -2 183 -1 2 183 1 stone",
+            "setblock 0 184 -1 chest",
+            "setblock 0 184 1 crafting_table",
+            `tp ${bot} 0.5 208 2.5 0 18`,
+          ]),
       "clear " + bot,
       ...[
         "armor.head with iron_helmet",
@@ -72,10 +95,18 @@ export async function homeUnloadTrial(
     ])
       await r.command(cmd);
     await delay(700);
+    const experience = initial(dimension, Date.now());
+    if (underground) {
+      experience.depart = Date.now();
+      experience.descended = true;
+      experience.galleries = [
+        { y: work.y, line: 0, alongX: true, low: -5, high: 25 },
+      ];
+    }
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
-        experience: initial(dimension, Date.now()),
+        experience,
         relay: {
           dimension,
           work,
@@ -85,34 +116,49 @@ export async function homeUnloadTrial(
           placed: ["chest", "crafting_table"],
           visits: 1,
           stay: { depart: Date.now() - 60000, probes: 0 },
-          cache: { at: Date.now(), stock: {} },
+          cache: { at: Date.now(), stock: underground ? { saddle: 4 } : {} },
         },
       }),
     );
     const room = makeRoom(client, store);
     const open = await dispatch(
-      { kind: "open_window", target: { kind: "block", position: home } },
+      { kind: "open_window", target: { kind: "block", position: box } },
       "inspect",
     );
     if (!open?.window) throw new SmokeError("WORLD_FIXTURE_FAILED");
-    room.noteInspection(home, open);
+    room.noteInspection(box, open);
     await dispatch({ kind: "window_close" }, "close");
-    await r.command("tp " + bot + " 0.5 208 -1.5 0 0");
+    await r.command(
+      underground
+        ? `tp ${bot} 24.5 154 0.5 90 0`
+        : `tp ${bot} 0.5 208 -1.5 0 0`,
+    );
     await delay(500);
     const state = roomSchema.parse(store.readRoom());
     const start = await readServerPosition(r, bot);
     if (
       !state.relay ||
-      state.experience?.depart ||
+      !!state.experience?.depart !== underground ||
+      (underground &&
+        (!state.experience?.descended ||
+          state.relay.furnace ||
+          state.storageMemory?.some((m) => m.position.y === home.y) ||
+          client.survey.block(home) !== "chest" ||
+          client.survey.block(state.relay.crafting_table) !==
+            "crafting_table")) ||
       !state.storageMemory?.some(
         (m) =>
-          m.position.x === home.x &&
-          m.position.y === home.y &&
-          m.position.z === home.z &&
-          (m.space.cobblestone ?? 0) >= 64,
+          m.position.x === box.x &&
+          m.position.y === box.y &&
+          m.position.z === box.z &&
+          (underground
+            ? m.space.cobblestone === 23 * 64
+            : (m.space.cobblestone ?? 0) >= 64),
       ) ||
-      start.y !== home.y ||
-      Math.abs(start.z + 1.5) > 0.1 ||
+      start.y !== box.y ||
+      (underground
+        ? Math.hypot(start.x - 24.5, start.z - 0.5) > 0.1
+        : Math.abs(start.z + 1.5) > 0.1) ||
       (await used()) !== 36 ||
       (await count("cobblestone")) !== 214 ||
       (await count("raw_iron")) !== 40 ||
@@ -122,20 +168,32 @@ export async function homeUnloadTrial(
     const next = async () => room.provision(await body.observe(), () => false);
     const approach = await next();
     checkpoint("unload-start-" + (approach?.op?.kind ?? "idle"));
+    if (underground && approach?.op?.kind === "move_to")
+      checkpoint(
+        "cargo-target-" +
+          (approach.op.position.y === home.y
+            ? "surface"
+            : approach.op.position.y === work.y
+              ? "mine"
+              : "other"),
+      );
     if (
       approach?.op?.kind !== "move_to" ||
-      approach.deposit?.item !== "cobblestone" ||
-      approach.storage?.position.x !== home.x ||
-      approach.storage.position.y !== home.y ||
-      approach.storage.position.z !== home.z
+      (underground
+        ? approach.op.position.y !== work.y ||
+          Math.hypot(approach.op.position.x, approach.op.position.z) > 3
+        : approach.deposit?.item !== "cobblestone" ||
+          approach.storage?.position.x !== home.x ||
+          approach.storage.position.y !== home.y ||
+          approach.storage.position.z !== home.z)
     )
       return false;
-    await room.supply(approach, dispatch, () => true);
+    await executeRepairStep(room, body, dimension, approach, "unload-walk");
     await delay(400);
     const at = await readServerPosition(r, bot);
     if (
-      at.y !== home.y ||
-      Math.hypot(at.x - 0.5, at.z - 5.5) > 3.7 ||
+      at.y !== box.y ||
+      Math.hypot(at.x - 0.5, at.z - (box.z + 0.5)) > 3.7 ||
       (await used()) !== 36
     )
       throw new SmokeError("MOVE_NOT_CONFIRMED");
@@ -145,7 +203,7 @@ export async function homeUnloadTrial(
       checkpoint("unload-next-" + (step?.op?.kind ?? "idle"));
       if (stored && step?.op?.kind === "collect_item") {
         const slots = await used();
-        await room.supply(step, dispatch, () => true);
+        await executeRepairStep(room, body, dimension, step, "unload-step");
         await delay(400);
         const picked = await count("raw_gold");
         checkpoint("unload-picked-" + String(picked));
@@ -161,11 +219,11 @@ export async function homeUnloadTrial(
         step.deposit?.item !== "cobblestone"
       )
         return false;
-      await room.supply(step, dispatch, () => true);
+      await executeRepairStep(room, body, dimension, step, "unload-step");
       await delay(350);
       stored += step.deposit.count;
       await r.command(
-        "execute store result score #box fixture run execute if items block 0 208 5 container.* cobblestone",
+        `execute store result score #box fixture run execute if items block 0 ${box.y} ${box.z} container.* cobblestone`,
       );
       const slots = await used();
       checkpoint(`unload-stored-${stored}-used-${slots}`);
@@ -180,7 +238,7 @@ export async function homeUnloadTrial(
         // A new item type needs the slot released by the deposit.
         await expectRconSuccess(
           r,
-          'summon item -2.5 208 2.5 {Tags:["unload_fixture"],Item:{id:"minecraft:raw_gold",count:1},Motion:[0.0d,0.0d,0.0d]}',
+          `summon item ${underground ? "4.5 154 0.5" : "-2.5 208 2.5"} {Tags:["unload_fixture"],Item:{id:"minecraft:raw_gold",count:1},Motion:[0.0d,0.0d,0.0d]}`,
         );
         await delay(450);
       }
@@ -192,7 +250,11 @@ export async function homeUnloadTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
     await r.command("fill -6 207 -5 6 208 7 air");
-    await r.command("fill -2 183 -1 2 184 1 air");
+    await r.command(
+      underground
+        ? "fill -6 153 -2 26 157 2 air"
+        : "fill -2 183 -1 2 184 1 air",
+    );
   }
 }
 

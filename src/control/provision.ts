@@ -2212,14 +2212,25 @@ export class Provisioner {
         (i) => i.name === "stone_pickaxe" && (i.durability ?? 0) > 16,
       ).length,
     );
-    const workshopReturn = (): (Walk & Action) | undefined => {
-      if (!shelter) return;
+    const workshopReturn = (
+      unload?: RoomState["relay"],
+    ): (Walk & Action) | undefined => {
+      const destination = unload ?? shelter;
+      if (!destination) return;
+      const purpose = unload ? "unload" : "shelter";
       const reject = (p: Point) =>
         restricted(p) || protectedWall(s, c.dimension, p);
-      const stand = relayDestination(s, w, c, shelter, reject);
+      const stand = relayDestination(s, w, c, destination, reject, purpose);
       if (!stand) return;
       const guard = () => {
-        const target = relayDestination(s, w, w.context(), shelter, reject);
+        const target = relayDestination(
+          s,
+          w,
+          w.context(),
+          destination,
+          reject,
+          purpose,
+        );
         return !!target && key(target) === key(stand);
       };
       const stay = {
@@ -2227,8 +2238,8 @@ export class Provisioner {
         survey: stand,
         returning: false,
         gallery: true as const,
-        relayEntry: shelter.entry,
-        relay: shelter,
+        relayEntry: destination.entry,
+        relay: destination,
         relayGuard: guard,
       };
       if (eligible(stay)) return stay;
@@ -2304,6 +2315,22 @@ export class Provisioner {
               : undefined,
           )
         : undefined;
+    // A known free stack at the relay is useful even without a furnace.
+    // Only reconsider a visit after mining progress. On arrival the window
+    // must still confirm the remembered space before a transfer.
+    const unloadSite =
+      underground &&
+      crowded &&
+      front &&
+      front.visits > 0 &&
+      (free.torch ?? 0) > 4 &&
+      unloadStone(
+        c.stock,
+        free,
+        stores.cargoSpace(front.chest, c.dimension)?.cobblestone ?? 0,
+      ) > 0
+        ? miningShelter(s, c, false, "unload")
+        : undefined;
     const landing =
       scheduled && c.position.y > scheduled.entry.y
         ? scheduled.entry
@@ -2311,11 +2338,12 @@ export class Provisioner {
     const expeditionStorageAction = expeditionStorage(context, {
       underground,
       crowded,
-      shelter,
+      shelter: unloadSite ?? shelter,
       tight,
-      scheduled,
+      scheduled: unloadSite ?? scheduled,
       exp,
-      workshopReturn,
+      unloading: !!unloadSite,
+      workshopReturn: () => workshopReturn(unloadSite),
       free,
       usable,
       prospecting: this.prospect,

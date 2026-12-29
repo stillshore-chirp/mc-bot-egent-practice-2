@@ -564,7 +564,13 @@ export function visitNeeded(
 
 // A remembered workshop is a destination, never a replacement for home.
 // Verify the actual work floor and both fixtures before moving or resuming.
-export function miningShelter(s: RoomState, c: Context, atFront = false) {
+type VisitPurpose = "shelter" | "unload";
+export function miningShelter(
+  s: RoomState,
+  c: Context,
+  atFront = false,
+  purpose: VisitPurpose = "shelter",
+) {
   const r = s.relay,
     e = s.experience,
     home = surfaceBase(s);
@@ -573,14 +579,15 @@ export function miningShelter(s: RoomState, c: Context, atFront = false) {
     !home ||
     !e?.depart ||
     !e.descended ||
-    (!e.alarm && !r.furnace) ||
+    (purpose === "shelter" && !e.alarm && !r.furnace) ||
     r.dimension !== c.dimension ||
     e.dimension !== c.dimension ||
     (!atFront && home.y - c.position.y < 8) ||
     !sides.every((k) => r.placed.includes(k)) ||
     s.smelting ||
     s.replant ||
-    (!r.furnace &&
+    (purpose === "shelter" &&
+      !r.furnace &&
       [c.stock.raw_iron, c.stock.iron_ore, c.stock.deepslate_iron_ore].some(
         (n) => (n ?? 0) >= processingMinimum,
       )) ||
@@ -598,12 +605,14 @@ export function relayLanding(
   c: Context,
   site: Site,
   reject: (p: Point) => boolean,
+  purpose: VisitPurpose = "shelter",
 ) {
   if (
     miningShelter(
       s,
       c,
       here(cell(c.position), site.work) && settled(s, w, site),
+      purpose,
     ) !== site ||
     !inspectRelay(s, w, c, site, () => true, reject, undefined, "approach")
   )
@@ -628,6 +637,7 @@ export function relayDestination(
   c: Context,
   site: Site,
   reject: (p: Point) => boolean,
+  purpose: VisitPurpose = "shelter",
 ) {
   const e = s.experience;
   if (!e || here(cell(c.position), site.work)) return;
@@ -639,7 +649,7 @@ export function relayDestination(
     e.probes <= site.stay.probes
   )
     return;
-  const stand = relayLanding(s, w, c, site, reject);
+  const stand = relayLanding(s, w, c, site, reject, purpose);
   if (stand && !here(cell(c.position), stand)) return stand;
 }
 

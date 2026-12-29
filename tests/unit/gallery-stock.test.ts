@@ -374,6 +374,152 @@ function offAxis(mode: string) {
   return fixture;
 }
 
+it.each([
+  "previous trip",
+  "old memory",
+  "alarm",
+  "new probes",
+  "same visit",
+  "roomy",
+  "full chest",
+  "partial stack",
+  "reserved",
+  "move_to",
+  "open_window",
+  "dig",
+] as const)("checks relay cargo before inspection (%s)", async (mode) => {
+  const { next, state, c, w, stores, provision, view, chest } = offAxis(mode);
+  const site = state.relay;
+  const e = state.experience;
+  if (!site || !e?.depart) throw Error("missing relay trip");
+  c.position.x = 83;
+  const sameTrip = mode === "same visit" || mode === "new probes";
+  const last = sameTrip ? e.depart : e.depart - 60000;
+  e.probes = mode === "new probes" ? 2 : 1;
+  if (mode === "alarm") e.alarm = "無収穫の調査が継続";
+  site.lastVisit = last;
+  site.detour = last;
+  site.stay = { depart: last, probes: 1 };
+  const block = w.block;
+  w.block = (p) =>
+    p.y === site.work.y - 1 &&
+    p.x === site.work.x &&
+    (p.z === site.entry.z || p.z === site.work.z)
+      ? "stone"
+      : block(p);
+  if (mode === "open_window") state.locks = ["open_window"];
+  const now = Date.now();
+  if (mode === "reserved")
+    state.jobs.push({
+      id: 1,
+      dimension: c.dimension,
+      title: "supply",
+      priority: 50,
+      schedule: { when: "at", time: now + 60000 },
+      intent: { kind: "supply", item: "cobblestone", count: 161 },
+      deadline: null,
+      goal: "",
+      status: "queued",
+      next: now + 60000,
+      cursor: 0,
+      tries: 0,
+      phase: "",
+      approved: [],
+      cycles: 0,
+      matched: 0,
+      start: 0,
+      urgent: false,
+      triggered: false,
+      skipped: [],
+    });
+  // Four stacks become three only if we can transfer at least 22 blocks.
+  const capacity =
+    mode === "full chest" ? 0 : mode === "partial stack" ? 21 : 23 * 64;
+  const stored = {
+    bread: 4,
+    torch: 16,
+    stick: 4,
+    cobblestone: 24 * 64 - capacity,
+  };
+  site.cache = { at: now, stock: stored };
+  state.storageMemory = [
+    {
+      position: site.chest,
+      dimension: c.dimension,
+      at: mode === "old memory" ? now - 19 * 60000 : now,
+      stock: stored,
+      space: { cobblestone: capacity },
+    },
+  ];
+  Object.assign(c.stock, { cobblestone: 214, raw_iron: 40 });
+  const inventory = Object.entries(c.stock)
+    .flatMap(([name, count]) =>
+      Array.from({ length: Math.ceil(count / 64) }, (_, i) => ({
+        name,
+        count: Math.min(64, count - 64 * i),
+        durability: 90,
+      })),
+    )
+    .map((item, i) => ({ ...item, slot: 9 + i }));
+  const used = mode === "roomy" ? 33 : 36;
+  Object.assign(c.stock, { saddle: used - inventory.length });
+  while (inventory.length < used)
+    inventory.push({
+      name: "saddle",
+      count: 1,
+      durability: 0,
+      slot: 9 + inventory.length,
+    });
+  Object.assign(view.self, { inventory });
+  stores.refresh(state, w, c);
+  const leg = next();
+  if (!["previous trip", "old memory", "alarm", "new probes"].includes(mode)) {
+    expect(leg ?? {}).not.toMatchObject({
+      relay: site,
+      relayEntry: site.entry,
+    });
+    return;
+  }
+  expect(stores.inspect(c)?.storage.position).toEqual(chest);
+  expect(leg).toMatchObject({
+    survey: site.work,
+    relayEntry: site.entry,
+    returning: false,
+    op: { kind: "move_to" },
+  });
+  if (!leg) throw Error("missing relay return");
+  await provision.run(
+    leg,
+    state,
+    w,
+    stores,
+    async (op) => {
+      if (op.kind !== "move_to") throw Error("expected relay walk");
+      c.position = op.position;
+      return view;
+    },
+    () => true,
+  );
+  if (mode === "old memory") {
+    const check = next();
+    expect(check).toMatchObject({
+      op: { kind: "open_window" },
+      storage: { position: site.chest },
+    });
+    expect(check?.deposit).toBeUndefined();
+    const memory = state.storageMemory[0];
+    if (!memory) throw Error("missing storage memory");
+    memory.at = Date.now();
+    site.lastVisit = e.depart;
+  }
+  expect(next()).toMatchObject({
+    op: { kind: "open_window" },
+    storage: { position: site.chest },
+    deposit: { item: "cobblestone", count: 64 },
+  });
+  expect(c.stock.raw_iron).toBe(40);
+});
+
 it.each(["dry", "flooded"])(
   "resumes local mining after landing off-axis with a %s tip before checking a distant chest",
   async (mode) => {

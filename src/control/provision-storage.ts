@@ -91,6 +91,7 @@ export function expeditionStorage(
     shelter,
     tight,
     scheduled,
+    unloading,
     exp,
     workshopReturn,
     free,
@@ -102,6 +103,7 @@ export function expeditionStorage(
     shelter: RoomState["relay"];
     tight: boolean;
     scheduled: RoomState["relay"];
+    unloading: boolean;
     exp: RoomState["experience"];
     workshopReturn: () => (Walk & Action) | undefined;
     free: Context["stock"];
@@ -143,7 +145,14 @@ export function expeditionStorage(
         reason = "";
         if (site === stationed && !via) {
           const current = w.context();
-          const stand = relayLanding(s, w, current, site, reject);
+          const stand = relayLanding(
+            s,
+            w,
+            current,
+            site,
+            reject,
+            unloading ? "unload" : "shelter",
+          );
           return !!stand && key(cell(current.position)) === key(stand);
         }
         return inspectRelay(
