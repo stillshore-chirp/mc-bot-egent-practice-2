@@ -1,0 +1,1086 @@
+import { cell } from "../../src/control/gallery.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { key, type Point } from "../../src/minecraft/survey.js";
+import { roomSchema } from "../../src/control/model.js";
+import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
+import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import { CompanionStore } from "../../src/player/store.js";
+import type { LocalRcon } from "./local-rcon.js";
+import {
+  readInventoryCount,
+  readScore,
+  readServerPosition,
+  SmokeError,
+} from "./server-checks.js";
+import { checkpoint, executeRepairStep, makeRoom } from "./ordeal-shared.js";
+import { workshopTrial } from "./ordeal-workshop.js";
+
+export async function stackedKilnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const furnace = { x: 0, y: 70, z: 0 };
+  const batch = {
+    position: furnace,
+    dimension: "overworld",
+    ore: "birch_log",
+    count: 4,
+    check: 0,
+  };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { x: -1, y: 70, z: 0 } },
+      smelting: batch,
+    }),
+  );
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -6 69 -6 6 69 6 diorite",
+      "fill -6 70 -6 6 75 6 air",
+      "fill -2 70 -2 3 72 3 stone",
+      "fill -1 70 -1 -1 71 2 air",
+      "setblock -1 69 0 stone",
+      "fill 0 70 1 0 71 2 air",
+      "fill 0 70 0 2 71 0 furnace",
+      "item replace block 0 70 0 container.2 with charcoal 4",
+      "tp " + bot + " -0.5 70 -0.5",
+      ...[
+        "stick 4",
+        "bread 12",
+        "iron_sword",
+        "stone_pickaxe 2",
+        "birch_log 4",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const room = makeRoom(client, store);
+    const plan = async () =>
+      room.provision(await body.observe(), () => false, "selection");
+    const step = await plan();
+    checkpoint("stacked-" + (step?.op?.kind ?? "none"));
+    if (step?.op?.kind !== "open_window")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, "overworld", step, "stacked");
+    const position = client.survey.context().position;
+    checkpoint(position.z > 1.6 ? "stacked-south" : "stacked-near");
+    if (
+      position.z <= 1.6 ||
+      roomSchema.parse(store.readRoom()).smelting ||
+      (await inventory("charcoal")) !== 4 ||
+      (await inventory("birch_log")) !== 4
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command(
+      "execute store success score #empty fixture run execute unless data block 0 70 0 Items[0]",
+    );
+    if ((await readScore(r, "#empty", "fixture")) !== 1)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("stacked-collected");
+    const next = await plan();
+    if (next?.op?.kind !== "craft" || next.op.item !== "torch")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, "overworld", next, "stacked-light");
+    const torches = await inventory("torch");
+    if (!torches || torches + 4 * (await inventory("charcoal")) !== 16)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("stacked-torches");
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
+export async function distributionTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  parallel: boolean,
+  construction = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 0, y: 70, z: 0 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      locks: construction && !parallel ? ["place"] : [],
+    }),
+  );
+  let room = makeRoom(client, store);
+  const state = () => roomSchema.parse(store.readRoom());
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -9 69 -9 9 69 9 stone",
+      "fill -9 70 -9 9 83 9 air",
+      "setblock 0 70 2 crafting_table",
+      ...(construction ? ["fill -3 70 -3 3 71 -3 stone"] : []),
+      "setblock -3 70 -2 furnace",
+      "item replace block -3 70 -2 container.0 with sand 3",
+      "setblock 4 70 -2 smoker",
+      "setblock 0 70 -2 blast_furnace",
+      ...(parallel && !construction
+        ? ["setblock -1 70 -2 blast_furnace", "setblock 1 70 -2 blast_furnace"]
+        : []),
+      "kill @e[type=item,x=-12,y=66,z=-12,dx=24,dy=16,dz=24]",
+      "tp " + bot + " 0.5 70 0.5",
+      ...[
+        "bread 8",
+        "torch 32",
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "iron_ingot",
+        "raw_iron 24",
+        "coal 3",
+        ...(construction ? ["cobblestone 24"] : []),
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const started = Date.now();
+    let sites: Point[] = [];
+    let resumed = false,
+      overlap = false,
+      finished = 0;
+    const log = (event: string, ...values: number[]) => {
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log("kiln-bank", event, Date.now() - started, ...values);
+    };
+    const read = async (condition: string) => {
+      await r.command("scoreboard players set #line fixture 0");
+      await r.command(
+        "execute " + condition + " run scoreboard players set #line fixture 1",
+      );
+      return (await readScore(r, "#line", "fixture")) === 1;
+    };
+    for (let i = 0; i < 36; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      if (!step?.op) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      log(step.op.kind, i);
+      if (
+        step.op.kind === "craft" &&
+        !finished &&
+        !(construction && parallel && step.op.item === "furnace" && !resumed)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await executeRepairStep(room, body, "overworld", step, "line");
+      const { firing, smelting } = state();
+      const active = smelting ? [smelting, ...(firing?.others ?? [])] : [];
+      const held = client.survey.context().stock;
+      if (finished) {
+        if (step.op.kind === "craft") {
+          if (
+            !/^iron_(helmet|chestplate|leggings|boots)$/u.test(step.op.item) ||
+            (await inventory(step.op.item)) !== 1
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          log("next", finished);
+          return true;
+        }
+        continue;
+      }
+      if (!resumed && smelting) {
+        sites = firing?.sites ?? [];
+        if (sites.length !== (parallel ? (construction ? 4 : 3) : 1))
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        log("first", smelting.count, sites.length);
+        await client.disconnect("furnace restart");
+        await delay(700);
+        await client.connect(AbortSignal.timeout(30000));
+        await delay(700);
+        room = makeRoom(client, store);
+        resumed = true;
+        if (!parallel)
+          await delay(Math.max(0, smelting.check - Date.now()) + 400);
+        continue;
+      }
+      if (!resumed) continue;
+      log(
+        "stocks",
+        active.length,
+        firing?.outstanding ?? 0,
+        held.raw_iron ?? 0,
+        held.iron_ingot ?? 0,
+      );
+      if (!smelting && !firing) {
+        finished = Date.now() - started;
+        if (
+          overlap !== parallel ||
+          (construction &&
+            (await inventory("cobblestone")) !== (parallel ? 0 : 24)) ||
+          (await inventory("raw_iron")) !== 1 ||
+          (await inventory("coal")) !== 0 ||
+          (await inventory("iron_ingot")) !== 24 ||
+          !(await read(
+            "if items block -3 70 -2 container.0 minecraft:sand unless data block 4 70 -2 Items[0] " +
+              sites
+                .map(
+                  ({ x }) =>
+                    "unless data block " + String(x) + " 70 -2 Items[0]",
+                )
+                .join(" "),
+          ))
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        log("finish", finished);
+        continue;
+      }
+      if (parallel && active.length === 3 && !overlap) {
+        overlap = await read(
+          active
+            .map((b) => b.position)
+            .map(
+              ({ x }) =>
+                "if block " +
+                String(x) +
+                (construction && x !== 0
+                  ? " 70 -2 furnace[lit=true] if items block "
+                  : " 70 -2 blast_furnace[lit=true] if items block ") +
+                String(x) +
+                " 70 -2 container.0 minecraft:raw_iron",
+            )
+            .join(" "),
+        );
+        log("concurrent", Number(overlap), ...active.map((b) => b.count));
+        if (!overlap) throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      if (smelting && (!parallel || !firing?.outstanding))
+        await delay(Math.max(0, smelting.check - Date.now()) + 400);
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+export async function capacityTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 0, y: 70, z: 0 };
+  const reserved = { ...home, x: -3, z: -2 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      zones: [
+        {
+          id: 1,
+          kind: "deny",
+          dimension: "overworld",
+          a: reserved,
+          b: reserved,
+        },
+      ],
+    }),
+  );
+  let room = makeRoom(client, store);
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -9 69 -9 9 69 9 stone",
+      "fill -9 70 -9 9 83 9 air",
+      "fill -3 70 -3 3 71 -3 stone",
+      "setblock 0 70 2 crafting_table",
+      "setblock 0 70 -2 furnace",
+      "item replace block 0 70 -2 container.0 with sand 3",
+      "setblock -3 70 -2 furnace",
+      "tp " + bot + " 0.5 70 0.5",
+      ...[
+        "bread 8",
+        "torch 32",
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "raw_iron 24",
+        "coal 3",
+        "cobblestone 32",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    let resumed = false;
+    const checked = new Set<string>();
+    const placed = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        console.log(
+          "kiln-bank",
+          i,
+          step?.op?.kind ?? "idle",
+          step?.op?.kind === "place" ? step.op.item : "other",
+          step?.op?.kind === "place" || step?.op?.kind === "move_to"
+            ? step.op.position.x
+            : 0,
+          step?.op?.kind === "place" || step?.op?.kind === "move_to"
+            ? step.op.position.z
+            : 0,
+          placed.size,
+          checked.size,
+          client.survey.context().stock.cobblestone ?? 0,
+        );
+      if (!step?.op) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if ("input" in step && step.input && !resumed) {
+        if (placed.size !== 4 || checked.size !== 4)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        await client.disconnect("workshop restart");
+        await delay(700);
+        await client.connect(AbortSignal.timeout(30000));
+        await delay(700);
+        room = makeRoom(client, store);
+        resumed = true;
+        checked.clear();
+        continue;
+      }
+      if (step.op.kind === "place" && step.op.item === "furnace") {
+        if (
+          resumed ||
+          step.op.position.z !== -2 ||
+          placed.has(key(step.op.position))
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        placed.add(key(step.op.position));
+      }
+      await executeRepairStep(room, body, "overworld", step, "bank", (p) => {
+        if (placed.has(key(p))) checked.add(key(p));
+      });
+      const batch = roomSchema.parse(store.readRoom()).smelting;
+      if (!batch) continue;
+      const count = (name: string) =>
+        readInventoryCount(r, bot, name, "#stock", "fixture");
+      await r.command("scoreboard players set #bank fixture 0");
+      await r.command(
+        "execute if items block 0 70 -2 container.0 minecraft:sand if block -3 70 -2 furnace unless data block -3 70 -2 Items[0] " +
+          Array.from(
+            { length: 5 },
+            (_, i) =>
+              "if block " +
+              String(i - 2) +
+              " 70 -1 air if block " +
+              String(i - 2) +
+              " 70 -2 furnace",
+          ).join(" ") +
+          " run scoreboard players set #bank fixture 1",
+      );
+      if (
+        !resumed ||
+        checked.size !== 4 ||
+        !placed.has(key(batch.position)) ||
+        batch.count !== 8 ||
+        (await count("cobblestone")) !== 0 ||
+        (await count("raw_iron")) !== 16 ||
+        (await count("coal")) !== 2 ||
+        (await readScore(r, "#bank", "fixture")) !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      return true;
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
+// Classify a failed server readback, never infer success from a place action.
+export function kilnPlacementStage(
+  sites: readonly { position: Point }[],
+  placed: ReadonlySet<string>,
+  exhausted: boolean,
+) {
+  if (sites.every((q) => placed.has(key(q.position))))
+    return "kiln-after-placement";
+  return exhausted ? "kiln-limit-before-placement" : "kiln-early-readback";
+}
+
+// Only the controller chooses the next operation. Reload it from the
+// recorded batch on each firing, without advancing the server clock.
+export async function kilnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: -66, y: 70, z: -18 };
+  const sites = [
+    { item: "stone", position: { ...home, x: -64, z: -17 } },
+    { item: "stone", position: { ...home, x: -64, z: -16 } },
+    { item: "glass", position: { ...home, x: -67 } },
+    { item: "smooth_stone", position: { ...home, z: -16 } },
+    { item: "stone_bricks", position: { ...home, x: -64 } },
+  ];
+  const repairs = sites.map((q) => ({
+    ...q,
+    dimension: "overworld",
+    at: Date.now() - 15000,
+    evidence: q.item === "stone" ? "design" : "blast",
+  }));
+  // The risk callback is advisory. Fence off resources from the other
+  // scenarios with the normal deny zones of this isolated room only.
+  const min = { x: -119, y: 69, z: -39 },
+    // Include the fifth log of the fixture tree in the permitted volume.
+    max = { x: -51, y: 74, z: 1 };
+  const axes = ["x", "y", "z"] as const;
+  const zones = axes.flatMap((axis, i) =>
+    [false, true].map((above) => {
+      const a = { x: -512, y: -512, z: -512 },
+        b = { x: 512, y: 512, z: 512 };
+      if (above) a[axis] = max[axis] + 1;
+      else b[axis] = min[axis] - 1;
+      return {
+        id: 1 + 2 * i + Number(above),
+        kind: "deny",
+        dimension: "overworld",
+        a,
+        b,
+      };
+    }),
+  );
+  const outside = (p: Point) =>
+    axes.some((axis) => p[axis] < min[axis] || p[axis] > max[axis]);
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, repairs, zones }));
+  let room = makeRoom(client, store);
+  const state = () => roomSchema.parse(store.readRoom());
+  let fetched = false,
+    shore = false;
+  const fired: string[] = [];
+  const cuts = new Set<number>();
+  let verifiedLogs = 0;
+  try {
+    for (const cmd of [
+      "time set 2500",
+      "forceload add -125 -45 -33 10",
+      ...Array.from(
+        { length: 10 },
+        (_, i) =>
+          "fill " +
+          String(-125 + i * 9) +
+          " 48 -45 " +
+          String(-117 + i * 9) +
+          " 68 10 stone",
+      ),
+      ...Array.from(
+        { length: 10 },
+        (_, i) =>
+          "fill " +
+          String(-125 + i * 9) +
+          " 70 -45 " +
+          String(-117 + i * 9) +
+          " 103 10 air",
+      ),
+      "fill -125 69 -45 -36 69 10 grass_block",
+    ])
+      await r.command(cmd);
+    // At this angle the corner is nearer than the first hit on the log.
+    // The same sightline must stop at an intervening leaf.
+    const crown = { x: -107, y: 74, z: -18 };
+    await r.command("setblock -107 73 -18 birch_log");
+    await r.command("tp " + bot + " -107.66 70 -17.49");
+    await delay(500);
+    if (!client.survey.visibleFloor(crown))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("setblock -108 72 -18 birch_leaves[persistent=true]");
+    await delay(350);
+    if (client.survey.visibleFloor(crown))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    // Test the body as well as planning. The temporary log is separate
+    // from the fuel tree and cannot contribute inventory to the trial.
+    const above = {
+      kind: "dig" as const,
+      position: { ...crown, y: crown.y - 1 },
+    };
+    const covered = await body.execute(above);
+    if (
+      covered.status !== "failed" ||
+      client.survey.block(above.position) !== "birch_log"
+    ) {
+      checkpoint("kiln-covered-log");
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    await r.command("setblock -108 72 -18 air");
+    await r.command("setblock -107 73 -18 air");
+    checkpoint("crown-sightline");
+    await workshopTrial(client, body, r, bot, owner);
+    for (const cmd of [
+      "fill -109 73 -20 -105 75 -16 birch_leaves[persistent=true]",
+      "fill -107 70 -18 -107 74 -18 birch_log",
+      "tp " + bot + " -65.5 70 -17.5",
+      "setblock -66 70 -20 furnace",
+      "setblock -65 70 -20 blast_furnace",
+      "setblock -100 70 -13 sand",
+      "setblock -102 70 -14 dirt",
+      "setblock -102 71 -14 grass_block",
+      "setblock -58 70 -11 sand",
+      "setblock -58 69 -12 water",
+      "give " + bot + " cobblestone 7",
+      "give " + bot + " birch_planks 4",
+    ])
+      await r.command(cmd);
+    await delay(1500);
+    const placed = new Set<string>();
+    const limit = 36;
+    let steps = 0;
+    for (let i = 0; i < limit; i++) {
+      steps = i + 1;
+      const evaluate = async (stage: "preview" | "selection") =>
+        room.provision(await body.observe(), outside, stage);
+      const preview = await evaluate("preview");
+      const step = preview?.shore ? await evaluate("selection") : preview;
+      if (
+        preview?.shore &&
+        (room.decisions[0]?.stage !== "selection" ||
+          !room.decisions[0].shore ||
+          room.decisions[1]?.stage !== "preview" ||
+          !room.decisions[1].shore)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (
+        preview?.shore &&
+        (!step?.shore || JSON.stringify(step.op) !== JSON.stringify(preview.op))
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (step?.timber && outside(step.timber))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (step?.shore) shore = true;
+      checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+        const obs = room.decisions[0];
+        console.log(
+          "kiln status",
+          i,
+          obs?.checks
+            .filter((c) => c.blocked)
+            .map((c) => c.area)
+            .join(","),
+          client.survey.context().stock.sand ?? 0,
+          state().repairs.length,
+          step?.phase,
+          Math.round(Math.abs(client.survey.context().position.x - home.x)),
+          client.survey.context().tick,
+          step?.timber
+            ? Math.round(
+                Math.hypot(step.timber.x - home.x, step.timber.z - home.z),
+              )
+            : -1,
+          !!step?.kilnFuel,
+          step?.timber ? step.timber.y - home.y : null,
+          client.survey.block({ x: -107, y: 70, z: -18 }) === "birch_log",
+          client.survey.safeApproach({ x: -107, y: 70, z: -18 }, "supply"),
+          client.survey.trees((p) => p.x === -107 && p.z === -18).length,
+          !!client.survey.timberRoute([{ x: -107, y: 70, z: -18 }], home),
+        );
+      }
+      if (
+        !step?.op ||
+        ![
+          "place",
+          "craft",
+          "open_window",
+          "dig",
+          "move_to",
+          "collect_item",
+        ].includes(step.op.kind)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+
+      await room.supply(
+        step,
+        async (op, _phase, expected, confirmDig) => {
+          if (op.kind === "dig" && expected === "sand" && !confirmDig)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const q =
+            op.kind === "place" || (op.kind === "dig" && !!confirmDig)
+              ? op.position
+              : op.kind === "open_window" && op.target.kind === "block"
+                ? op.target.position
+                : undefined;
+          if (q) {
+            await body.execute({
+              kind: "look",
+              target: {
+                x: q.x + 0.5,
+                y: q.y + (op.kind === "place" ? 0 : 0.5),
+                z: q.z + 0.5,
+              },
+            });
+          }
+          const log =
+            op.kind === "dig" &&
+            op.position.x === crown.x &&
+            op.position.z === crown.z &&
+            op.position.y >= 70 &&
+            op.position.y <= 74
+              ? op.position
+              : undefined;
+          const visible =
+            log && client.survey.visibleFloor({ ...log, y: log.y + 1 });
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          if (result.status !== "successful") {
+            // Fixed labels and fixture-relative numbers only. Keep the
+            // exact failed action even when it was a compound supply step.
+            checkpoint("kiln-failed-" + op.kind + "-" + result.status);
+            if (log) {
+              const eye = result.before?.self;
+              const distance = eye
+                ? Math.hypot(
+                    log.x + 0.5 - eye.position.x,
+                    log.y + 0.5 - eye.position.y - eye.eyeHeight,
+                    log.z + 0.5 - eye.position.z,
+                  )
+                : null;
+              checkpoint(
+                "kiln-log-" +
+                  String(log.y - 70) +
+                  "-" +
+                  (visible ? "visible" : "hidden") +
+                  "-range-cm-" +
+                  (distance === null
+                    ? "missing"
+                    : String(Math.round(distance * 100))) +
+                  "-" +
+                  (client.survey.block(log) === "birch_log"
+                    ? "remaining"
+                    : "changed"),
+              );
+            }
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          }
+          if (op.kind === "place") placed.add(key(op.position));
+          if (log) {
+            cuts.add(log.y);
+            checkpoint("kiln-log-cut-" + String(log.y - 70));
+          }
+          return body.observe();
+        },
+        () => true,
+      );
+      if (step.op.kind === "dig" || step.op.kind === "collect_item") {
+        await delay(400);
+        const live = client.survey.context();
+        if (
+          (live.stock.birch_log ?? 0) > 0 &&
+          Math.abs(live.position.x - home.x) > 32
+        ) {
+          fetched = true;
+          const count = live.stock.birch_log ?? 0;
+          if (count > verifiedLogs) {
+            const held = await readInventoryCount(
+              r,
+              bot,
+              "birch_log",
+              "#logs",
+              "fixture",
+            );
+            if (held < count) {
+              checkpoint("kiln-log-stock-mismatch");
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            }
+            verifiedLogs = held;
+            checkpoint("kiln-log-held-" + String(held));
+          }
+        }
+      }
+      const batch = state().smelting;
+      if (batch) {
+        if (batch.position.x !== -66 || batch.position.z !== -20) {
+          checkpoint("kiln-wrong-furnace");
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        if ("input" in step && step.input)
+          fired.push(batch.ore + "-" + String(batch.count));
+        checkpoint("kiln-wait");
+        room = makeRoom(client, store);
+        await delay(Math.max(0, batch.check - Date.now()) + 600);
+      }
+      if (sites.every((q) => client.survey.block(q.position) === q.item)) break;
+    }
+    if (cuts.size !== 5 || !verifiedLogs) {
+      checkpoint("kiln-incomplete-timber");
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    checkpoint("kiln-readback");
+    await r.command("scoreboard players set #kiln fixture 0");
+    const expectedBlocks = [
+      "-100 70 -13 air",
+      "-100 69 -13 grass_block",
+      "-102 71 -14 grass_block",
+      "-58 70 -11 sand",
+      "-58 69 -12 water",
+      "-107 70 -18 air",
+      "-107 71 -18 air",
+      "-107 72 -18 air",
+      "-107 73 -18 air",
+      "-107 74 -18 air",
+      "-64 70 -17 stone",
+      "-64 70 -16 stone",
+      "-67 70 -18 glass",
+      "-66 70 -16 smooth_stone",
+      "-64 70 -18 stone_bricks",
+      "-65 70 -20 blast_furnace",
+    ];
+    await r.command(
+      "execute if block " +
+        expectedBlocks.join(" if block ") +
+        " run scoreboard players set #kiln fixture 1",
+    );
+    const saved = state();
+    // Block updates and the final slot update arrive independently.
+    const confirmed = await readScore(r, "#kiln", "fixture");
+    // Keep the original combined assertion. On failure, identify the
+    // mismatching fixture cells without another full server run.
+    if (confirmed !== 1) {
+      checkpoint(kilnPlacementStage(sites, placed, steps === limit));
+      for (const [index, condition] of expectedBlocks.entries()) {
+        await r.command("scoreboard players set #cell fixture 0");
+        await r.command(
+          "execute if block " +
+            condition +
+            " run scoreboard players set #cell fixture 1",
+        );
+        if ((await readScore(r, "#cell", "fixture")) !== 1)
+          checkpoint("kiln-mismatch-" + String(index));
+      }
+    }
+    const initialCount = client.survey.context().stock.stone_bricks;
+    for (
+      let attempt = 0;
+      attempt < 20 && client.survey.context().stock.stone_bricks !== 3;
+      attempt++
+    )
+      await delay(50);
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      console.log(
+        "kiln checks",
+        confirmed,
+        fetched,
+        shore,
+        !!saved.smelting,
+        saved.repairs.length,
+        fired.join(","),
+        initialCount,
+        client.survey.context().stock.stone_bricks,
+      );
+    if (
+      confirmed !== 1 ||
+      !fetched ||
+      !shore ||
+      saved.smelting ||
+      saved.repairs.some((q) =>
+        sites.some(
+          (site) =>
+            site.position.x === q.position.x &&
+            site.position.y === q.position.y &&
+            site.position.z === q.position.z,
+        ),
+      ) ||
+      fired.sort().join(",") !==
+        "cobblestone-1,cobblestone-2,cobblestone-4,sand-1,stone-1" ||
+      client.survey.context().stock.stone_bricks !== 3
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return true;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -67 70 -20 -64 70 -16 air");
+    await r.command("kill @e[type=item,x=-68,y=68,z=-21,dx=6,dy=5,dz=6]");
+    await r.command("fill -102 70 -14 -102 71 -14 air");
+    await r.command("setblock -58 70 -11 air");
+    await r.command("setblock -58 69 -12 grass_block");
+    await r.command("forceload remove -125 -45 -33 10");
+    await delay(500);
+  }
+}
+
+// Supply a bed so an unrelated wool trip cannot satisfy the exit check. Only provisioning
+// chooses where to walk, which block to dig and where to smelt the sand.
+export async function sandTripTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  scenario: "door" | "far" | "slope",
+) {
+  const store = CompanionStore.open(":memory:");
+  const door = scenario !== "far",
+    slope = scenario === "slope";
+  const home = { x: 2, y: 208, z: 6 },
+    kiln = { x: 0, y: 208, z: 6 },
+    bank = { x: 0, y: 208, z: door ? -18 : -50 },
+    pane = { x: 3, y: 209, z: 3 };
+  const dimension = "overworld";
+  try {
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home, bed: { x: -2, y: 208, z: 5 } },
+        storageMemory: [
+          { dimension, position: home, stock: {}, space: {}, at: Date.now() },
+        ],
+        repairs: [
+          {
+            dimension,
+            item: "glass",
+            position: pane,
+            evidence: "blast",
+            at: Date.now() - 15000,
+          },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      `fill -6 207 ${bank.z - 5} 6 207 -2 grass_block`,
+      "fill -3 207 -1 3 207 7 oak_planks",
+      "fill -3 207 0 3 211 7 oak_planks hollow",
+      ...(door
+        ? [
+            "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+            "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+            "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+            "setblock 1 209 1 stone_button[face=wall,facing=south]",
+          ]
+        : ["fill 0 208 0 0 209 0 air"]),
+      "setblock 3 209 3 air",
+      "setblock 2 208 6 chest",
+      "setblock 0 208 6 furnace",
+      "setblock -2 208 6 red_bed[facing=north,part=foot] strict",
+      "setblock -2 208 5 red_bed[facing=north,part=head] strict",
+      `setblock 0 208 ${bank.z} sand`,
+      ...(slope
+        ? [
+            "setblock 1 208 -18 sand",
+            "setblock 1 209 -18 grass_block",
+            "fill -2 206 -20 2 206 -20 sandstone",
+            "fill -2 207 -20 2 207 -20 air",
+            "setblock 2 206 -20 water",
+          ]
+        : []),
+      "tp " + bot + " 0.5 208 4.5 180 0",
+      "clear " + bot,
+      ...[
+        "oak_planks 24",
+        "bread 12",
+        "torch 32",
+        "iron_ingot 40",
+        "iron_sword",
+        "iron_pickaxe",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "iron_helmet",
+        "iron_chestplate",
+        "iron_leggings",
+        "iron_boots",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const room = makeRoom(client, store),
+      w = client.survey;
+    const held = () =>
+      readInventoryCount(r, bot, "sand", "#sandHeld", "fixture");
+    const check = async (condition: string) => {
+      await r.command(
+        "execute store success score #sandDoor fixture run execute " +
+          condition,
+      );
+      return (await readScore(r, "#sandDoor", "fixture")) === 1;
+    };
+    if (
+      key(cell(await readServerPosition(r, bot))) !==
+        key({ x: 0, y: 208, z: 4 }) ||
+      w.block(home) !== "chest" ||
+      w.block(kiln) !== "furnace" ||
+      w.block(pane) !== "air" ||
+      w.block({ x: -2, y: 208, z: 5 }) !== "red_bed" ||
+      w.block(bank) !== "sand" ||
+      w.context().stock.glass ||
+      (await held()) !== 0 ||
+      !(await check(
+        `if block 0 208 0 ${door ? "iron_door[open=false]" : "air"} unless data block 0 208 6 Items[0]`,
+      ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const trip = { exited: false, dug: false, returned: false };
+    const intact = () =>
+      check(
+        "if block 1 208 -18 sand if block 1 209 -18 grass_block if block 2 206 -20 water if block 0 207 -18 grass_block",
+      );
+    if (slope && !(await intact()))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let collected = false,
+      fired = false;
+    for (let i = 0; i < 20; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op || step.bedding || "survey" in step) {
+        checkpoint("sand-" + scenario + "-no-trip");
+        return false;
+      }
+      const gate = step.workshopDoor;
+      checkpoint(
+        "sand-" + scenario + "-" + (gate?.cross ? "cross" : step.op.kind),
+      );
+      await room.supply(
+        step,
+        async (op, _phase, expected, guard) => {
+          if (
+            op.kind === "dig" &&
+            (!trip.exited ||
+              trip.dug ||
+              expected !== "sand" ||
+              !guard ||
+              key(op.position) !== key(bank))
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const p =
+            op.kind === "dig" || op.kind === "place"
+              ? op.position
+              : op.kind === "open_window" && op.target.kind === "block"
+                ? op.target.position
+                : undefined;
+          if (p)
+            await body.execute({
+              kind: "look",
+              target: {
+                x: p.x + 0.5,
+                y: p.y + (op.kind === "place" ? 0 : 0.5),
+                z: p.z + 0.5,
+              },
+            });
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            op.kind === "move_to"
+              ? {
+                  stopOnStall: true,
+                  ...(gate ? { workshopDoor: gate } : {}),
+                  securePassage: (q) =>
+                    room.permits(
+                      { kind: "use", target: { kind: "block", position: q } },
+                      dimension,
+                    ),
+                }
+              : op.kind === "dig" && guard
+                ? { confirmDig: guard }
+                : op.kind === "place" && guard
+                  ? { confirmPlacement: guard }
+                  : undefined,
+          );
+          if (result.status !== "successful") return null;
+          if (op.kind === "dig") trip.dug = true;
+          if (!door && op.kind === "move_to") {
+            const at = cell(await readServerPosition(r, bot));
+            if (step.shore && Math.abs(at.z - bank.z) <= 2) trip.exited = true;
+            if (collected && at.z >= 1) trip.returned = true;
+          }
+          if (op.kind === "move_to" && gate?.cross) {
+            await delay(200);
+            const at = cell(await readServerPosition(r, bot));
+            if (
+              at.y !== 208 ||
+              at.x !== 0 ||
+              at.z !== (trip.exited ? 1 : -1) ||
+              trip.returned ||
+              (trip.exited && !collected)
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            if (trip.exited) trip.returned = true;
+            else trip.exited = true;
+          }
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(400);
+      if (trip.dug && !collected && (await held()) === 1) {
+        if (
+          (await readServerPosition(r, bot)).z >= 0 ||
+          w.block(bank) !== "air"
+        )
+          return false;
+        collected = true;
+        checkpoint("sand-" + scenario + "-collected");
+      }
+      const updated = roomSchema.parse(store.readRoom());
+      if (slope && fired && w.block(pane) === "glass") {
+        return (
+          !updated.smelting &&
+          !updated.repairs.length &&
+          (await intact()) &&
+          (await check(
+            "if block 3 209 3 glass if block 0 208 -18 air if block 0 208 6 furnace",
+          ))
+        );
+      }
+      const batch = updated.smelting;
+      if (!batch || fired) continue;
+      const at = cell(await readServerPosition(r, bot));
+      fired =
+        trip.returned &&
+        at.y === 208 &&
+        Math.abs(at.x) <= 2 &&
+        at.z >= 1 &&
+        at.z <= 6 &&
+        key(batch.position) === key(kiln) &&
+        batch.ore === "sand" &&
+        batch.count === 1 &&
+        (await held()) === 0 &&
+        (await check(
+          `if block 0 208 ${bank.z} air ` +
+            (door
+              ? "if block 0 208 0 iron_door if block 0 209 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button "
+              : "if block 0 208 0 air ") +
+            "if block 0 208 6 furnace[lit=true] if items block 0 208 6 container.0 minecraft:sand",
+        ));
+      if (!slope || !fired) return fired;
+      checkpoint("sand-slope-fired");
+      await delay(Math.max(0, batch.check - Date.now()) + 600);
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}

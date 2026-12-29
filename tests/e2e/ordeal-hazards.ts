@@ -1,0 +1,702 @@
+import { escapeRoute, visibleThreats } from "../../src/player/field-defense.js";
+import { cell } from "../../src/control/gallery.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { key } from "../../src/minecraft/survey.js";
+import { roomSchema } from "../../src/control/model.js";
+import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
+import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import { CompanionStore } from "../../src/player/store.js";
+import type { LocalRcon } from "./local-rcon.js";
+import {
+  expectRconSuccess,
+  readInventoryCount,
+  readScore,
+  readServerPosition,
+  SmokeError,
+} from "./server-checks.js";
+import {
+  type Create,
+  checkpoint,
+  executeRepairStep,
+  makeRoom,
+} from "./ordeal-shared.js";
+
+// Use the observed start of a real one-block move as the previous
+// footing. Compare the two route choices on the same loaded terrain.
+export async function blastAlleyTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const enemy = "@e[type=creeper,tag=alley_pursuit,limit=1]";
+  const position = { x: 0, y: 207, z: 30 };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "give " + bot + " dirt 1",
+      "fill -8 206 -2 4 207 34 dirt",
+      "fill -8 208 -2 4 211 34 stone",
+      "fill -7 208 0 0 210 0 air",
+      "fill 0 208 1 0 210 26 air",
+      // An iron block supports ordinary navigation beyond the
+      // three-block alley but is not a local escape landing.
+      "setblock 0 207 4 iron_block",
+      "fill -3 208 27 3 210 33 air",
+      "setblock 0 207 30 air",
+      "tp " + bot + " 0.03 208 0.5 90 0",
+    ])
+      await r.command(cmd);
+    await delay(600);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 0, y: 208, z: 28 } },
+        repairs: [
+          {
+            dimension,
+            position,
+            item: "dirt",
+            evidence: "design",
+            at: Date.now(),
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const plan = room.provision(await body.observe(), () => false, "preview");
+    checkpoint("alley-plan-" + (plan?.op?.kind ?? "none"));
+    if (!plan || !("repair" in plan) || plan.op?.kind !== "move_to")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command(
+      'summon creeper -5.5 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["alley_pursuit"]}',
+    );
+    await delay(500);
+    const start = await body.observe();
+    const mob = visibleThreats(start, owner).find((m) => m.name === "creeper");
+    const map = body.worksite?.();
+    const from = await readServerPosition(r, bot);
+    const before = await readServerPosition(r, enemy);
+    if (
+      !mob ||
+      !map ||
+      Math.abs(mob.distance - 5.53) > 0.2 ||
+      Math.abs(from.x - 0.03) > 0.02 ||
+      Math.abs(from.z - 0.5) > 0.05 ||
+      Math.abs(before.x + 5.5) > 0.05 ||
+      Math.abs(before.z - 0.5) > 0.05
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Replay an earlier leg along this alley, as in the unit regression.
+    let minimum: number | undefined;
+    const hazards = [mob.position];
+    const step = escapeRoute(
+      start,
+      map,
+      hazards,
+      () => true,
+      [],
+      undefined,
+      undefined,
+      (d) => {
+        minimum = d;
+      },
+      false,
+      false,
+      undefined,
+      [{ x: 0.5, y: 208, z: 3.5 }],
+    );
+    checkpoint(
+      "alley-exit-" +
+        (step?.kind === "move_to" ? String(step.position.z) : "none"),
+    );
+    if (step?.kind !== "move_to" || Math.floor(step.position.z) < 2)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await expectRconSuccess(r, "data merge entity " + enemy + " {NoAI:0b}");
+    await delay(250); // Let the live mob acquire its target before the corner.
+    const sprint = { escapeSprint: true };
+    if (
+      (
+        await body.execute(step, undefined, true, {
+          ...sprint,
+          ...(minimum !== undefined ? { escapeGap: { hazards, minimum } } : {}),
+        })
+      ).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const turn = await readServerPosition(r, bot);
+    if (turn.z < 1 || turn.z - from.z < 0.9)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("alley-turn-" + String(Math.floor(turn.z)));
+    // Follow the original repair approach down the lane. Replan the actual
+    // placement from fresh observations without teleporting either actor.
+    const result = await body.execute(plan.op, undefined, true, sprint);
+    const end = await readServerPosition(r, bot);
+    const after = await readServerPosition(r, enemy);
+    const gap = Math.hypot(end.x - after.x, end.z - after.z);
+    checkpoint(
+      "alley-gap-" +
+        String(Math.floor(gap)) +
+        "-advance-" +
+        String(Math.floor(after.x - before.x)),
+    );
+    if (
+      result.status !== "successful" ||
+      end.z < 27 ||
+      after.x - before.x < 1 ||
+      gap <= mob.distance ||
+      (await body.observe()).self.health !== start.self.health
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    for (let i = 0; i < 5; i++) {
+      const action = room.provision(await body.observe(), () => false);
+      const op = action?.op;
+      if (
+        !action ||
+        !op ||
+        (op.kind !== "equip" && !("repair" in action)) ||
+        (op.kind === "place" && key(op.position) !== key(position))
+      )
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      await executeRepairStep(room, body, dimension, action, "alley");
+      await delay(500);
+      if (op.kind !== "place") continue;
+      await r.command(
+        "execute store success score #alley fixture if block 0 207 30 dirt",
+      );
+      if (
+        (await readScore(r, "#alley", "fixture")) !== 1 ||
+        (await readInventoryCount(r, bot, "dirt", "#alleyLeft", "fixture")) !==
+          0 ||
+        roomSchema.parse(store.readRoom()).repairs.length ||
+        (await body.observe()).self.health !== start.self.health
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("alley-repaired");
+      return true;
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    store.close();
+    await r.command("kill " + enemy);
+  }
+}
+
+export async function blastPocketTrial(
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  for (const cmd of [
+    "clear " + bot,
+    "fill -1 207 -2 23 211 8 stone",
+    "fill 0 208 -1 0 210 7 air",
+    "fill 1 208 0 3 210 0 air",
+    "fill 3 208 1 3 210 4 air",
+    "fill 4 208 4 22 210 4 air",
+    "tp " + bot + " 0.5 208 -0.5 0 0",
+    'summon creeper 0.5 208 6.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pocket_pursuit"]}',
+    'summon item 21.5 208 4.5 {Item:{id:"minecraft:iron_sword",count:1},PickupDelay:0s}',
+  ])
+    await r.command(cmd);
+  await delay(600);
+  const from = await readServerPosition(r, bot);
+  if (
+    (
+      await body.execute({
+        kind: "move_to",
+        position: { x: 0.5, y: 208, z: 0.5 },
+        range: 0.3,
+      })
+    ).status !== "successful"
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  const start = await body.observe();
+  const mob = visibleThreats(start, owner).find((m) => m.name === "creeper");
+  const map = body.worksite?.();
+  if (
+    !mob ||
+    !map ||
+    Math.abs(mob.distance - 6) > 0.4 ||
+    Math.abs(from.z + 0.5) > 0.2
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const choose = (trail: (typeof from)[]) =>
+    escapeRoute(
+      start,
+      map,
+      [mob.position],
+      () => true,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      trail,
+    );
+  const baseline = choose([]);
+  const step = choose([from]);
+  checkpoint(
+    [
+      "pocket",
+      baseline?.kind === "move_to" ? Math.floor(baseline.position.z) : 99,
+      step?.kind === "move_to" ? Math.floor(step.position.x) : 99,
+    ].join("-"),
+  );
+  if (
+    baseline?.kind !== "move_to" ||
+    baseline.position.z >= 0 ||
+    step?.kind !== "move_to" ||
+    step.position.x < 3
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  await expectRconSuccess(
+    r,
+    "data merge entity @e[tag=pocket_pursuit,limit=1] {NoAI:0b}",
+  );
+  const sprint = { escapeSprint: true };
+  if (
+    (await body.execute(step, undefined, true, sprint)).status !==
+      "successful" ||
+    (await readServerPosition(r, bot)).x < 3
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  const to = { x: 21.5, y: 208, z: 4.5 };
+  if (
+    (
+      await body.execute(
+        { kind: "move_to", position: to, range: 0.6 },
+        undefined,
+        true,
+        sprint,
+      )
+    ).status !== "successful"
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  await delay(600);
+  const p = await readServerPosition(r, bot);
+  const enemy = await readServerPosition(r, "@e[tag=pocket_pursuit,limit=1]");
+  const gap = Math.hypot(p.x - enemy.x, p.z - enemy.z);
+  checkpoint(
+    [
+      "pocket-gap",
+      Math.floor(gap),
+      "advance",
+      Math.floor(Math.hypot(enemy.x - 0.5, enemy.z - 6.5)),
+    ].join("-"),
+  );
+  if (
+    gap <= mob.distance ||
+    Math.hypot(enemy.x - 0.5, enemy.z - 6.5) < 1 ||
+    (await readInventoryCount(r, bot, "iron_sword", "#kit", "fixture")) !== 1 ||
+    (await body.observe()).self.health !== start.self.health
+  )
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  checkpoint("pocket-recovered");
+}
+
+export async function blastCoverTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    await r.command("fill 9 87 -17 19 91 -15 stone");
+    await r.command("fill 10 88 -16 18 90 -16 air");
+    await r.command("setblock 11 89 -15 iron_ore");
+    await r.command("clear " + bot);
+    for (const item of ["stone_pickaxe", "bread 8", "torch 24", "cobblestone"])
+      await r.command("give " + bot + " " + item);
+    await r.command("tp " + bot + " 10.5 88 -15.5 -90 0");
+    await expectRconSuccess(
+      r,
+      'summon creeper 17.5 88 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pinned_blast"]}',
+    );
+    await delay(650);
+    const before = await body.observe();
+    if (
+      !before.perception.nearbyHostiles?.entities.some(
+        (m) => m.name === "creeper" && Math.abs(m.distance - 7) < 0.1,
+      ) ||
+      client.survey.block({ x: 11, y: 89, z: -15 }) !== "iron_ore" ||
+      client.survey.context().stock.cobblestone !== 1
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await expectRconSuccess(
+      r,
+      "data merge entity @e[tag=pinned_blast,limit=1] {NoAI:0b}",
+    );
+    // Observe real pursuit before the miner can obstruct the line of sight.
+    let closing = false;
+    for (let i = 0; i < 30; i++) {
+      await delay(50);
+      const contact = (
+        await body.observe()
+      ).perception.nearbyHostiles?.entities.find((m) => m.name === "creeper");
+      if (contact && contact.distance < 6.7 && contact.distance > 4) {
+        closing = true;
+        break;
+      }
+    }
+    if (!closing) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("blast-approach");
+    await runtime.start();
+    let screened = false;
+    for (let i = 0; i < 60; i++) {
+      await delay(150);
+      if (client.survey.context().health <= 0) break;
+      if (client.survey.block({ x: 12, y: 89, z: -16 }) !== "cobblestone")
+        continue;
+      if (!screened) checkpoint("blast-screen");
+      screened = true;
+      if (client.survey.block({ x: 11, y: 89, z: -15 }) !== "air") continue;
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 30,
+      }).records;
+      const placed = ops.find(
+        (o) =>
+          o.operation.kind === "place" &&
+          o.status === "successful" &&
+          key(o.operation.position) === key({ x: 12, y: 89, z: -16 }),
+      );
+      const dug = ops.find(
+        (o) =>
+          o.operation.kind === "dig" &&
+          o.status === "successful" &&
+          key(o.operation.position) === key({ x: 11, y: 89, z: -15 }),
+      );
+      if (
+        !placed?.bodyEvidence.completedAt ||
+        !dug?.bodyEvidence.startedAt ||
+        !placed.purpose?.includes("クリーパー") ||
+        !placed.purpose.includes("ブロック") ||
+        placed.bodyEvidence.completedAt > dug.bodyEvidence.startedAt
+      )
+        continue;
+      await r.command("scoreboard players set #blast fixture 0");
+      await r.command(
+        "execute positioned 10.5 88 -15.5 if entity @a[name=" +
+          bot +
+          ",distance=..1.5] if entity @e[tag=pinned_blast,distance=..6.8] if block 12 89 -16 cobblestone if block 11 89 -15 air run scoreboard players set #blast fixture 1",
+      );
+      if ((await readScore(r, "#blast", "fixture")) !== 1) continue;
+      if (
+        (await readInventoryCount(
+          r,
+          bot,
+          "cobblestone",
+          "#blast",
+          "fixture",
+        )) !== 0 ||
+        client.survey.context().health !== (before.self.health ?? 0)
+      )
+        break;
+      checkpoint("blast-working-behind-cover");
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=pinned_blast]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 9 87 -17 19 91 -15 air");
+    await delay(550);
+  }
+}
+
+export async function burialTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    await r.command("fill 9 87 -17 13 91 -15 stone");
+    await r.command("fill 10 88 -16 11 90 -16 air");
+    await r.command("setblock 11 88 -16 gravel");
+    await r.command("setblock 11 89 -16 gravel");
+    await r.command("tp " + bot + " 10.7 88 -15.5");
+    await delay(550);
+    checkpoint("burial-wall");
+    const wall = await body.observe();
+    if (wall.self.suffocating !== false || wall.self.health !== 20)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command("setblock 11 89 -16 air");
+    await r.command("tp " + bot + " 10.96 88 -15.5");
+    await r.command("setblock 11 90 -16 gravel");
+    await delay(950);
+    const trapped = await body.observe();
+    checkpoint("burial-fall");
+    if (
+      (trapped.self.health ?? 20) >= 20 ||
+      Math.floor(trapped.self.position.x) !== 10
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("burial-damaged");
+    if (!trapped.self.suffocating)
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const from = new Date().toISOString();
+    await runtime.start();
+    checkpoint("burial-start");
+    for (let i = 0; i < 36; i++) {
+      await delay(100);
+      const c = client.survey.context();
+      if (c.health <= 9) break;
+      if (
+        !store
+          .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 20 })
+          .records.some(
+            (a) =>
+              a.operation.kind === "dig" &&
+              a.status === "successful" &&
+              a.purpose === "頭に重なった落下ブロックを除去",
+          )
+      )
+        continue;
+      checkpoint("burial-cleared");
+      await delay(1250);
+      await r.command("scoreboard players set #clearHead fixture 0");
+      await r.command(
+        "execute if block 11 89 -16 air if block 11 88 -16 gravel run scoreboard players set #clearHead fixture 1",
+      );
+      const after = await body.observe();
+      return (
+        (await readScore(r, "#clearHead", "fixture")) === 1 &&
+        after.self.suffocating === false &&
+        (after.self.health ?? 0) >= c.health &&
+        store
+          .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 20 })
+          .records.filter((a) => a.purpose === "頭に重なった落下ブロックを除去")
+          .length === 1
+      );
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 9 87 -17 13 91 -15 air");
+    await delay(500);
+  }
+}
+
+// The same four falling blocks and gear in both runs. Opening the west
+// corridor is the only change. No assistance during the escape.
+export async function stackedBurialTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  sealed: boolean,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const w = client.survey;
+  const tag = sealed ? "burial-sealed" : "burial-stack";
+  const counters = [
+    ["stackDeaths", "deathCount"],
+    ["stackHarm", "minecraft.custom:minecraft.damage_taken"],
+    ["stackMined", "minecraft.mined:minecraft.gravel"],
+  ] as const;
+  const added: string[] = [];
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#stackHeld", "fixture");
+  const check = async (condition: string) => {
+    await r.command(
+      "execute store success score #stackOk fixture run execute " + condition,
+    );
+    return (await readScore(r, "#stackOk", "fixture")) === 1;
+  };
+  const retained = async () =>
+    (await readScore(r, bot, "stackDeaths")) === 0 &&
+    (await held("raw_iron")) === 7 &&
+    (await held("iron_pickaxe")) === 1 &&
+    (await held("iron_shovel")) === 1 &&
+    (await check("if items entity " + bot + " armor.chest iron_chestplate"));
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "difficulty normal",
+      "fill 5 87 -17 11 94 -15 stone",
+      "fill 10 88 -16 10 93 -16 air",
+      ...(sealed ? [] : ["fill 6 88 -16 9 89 -16 air"]),
+      "clear " + bot,
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+      "item replace entity " + bot + " weapon.mainhand with iron_shovel",
+      "give " + bot + " iron_pickaxe",
+      "give " + bot + " raw_iron 7",
+      "give " + bot + " bread 8",
+      "tp " + bot + " 10.5 88 -15.5 180 0",
+    ])
+      await r.command(cmd);
+    for (const [name, criterion] of counters) {
+      await expectRconSuccess(
+        r,
+        "scoreboard objectives add " + name + " " + criterion,
+      );
+      added.push(name);
+      await r.command("scoreboard players set " + bot + " " + name + " 0");
+    }
+    await delay(550);
+    const initial = await body.observe();
+    if (
+      initial.self.health !== 20 ||
+      initial.self.suffocating !== false ||
+      !(await retained()) ||
+      !(await check("if block 9 89 -16 " + (sealed ? "stone" : "air")))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Leave two empty cells below the column so gravity fills feet and head.
+    await r.command("fill 10 90 -16 10 93 -16 gravel");
+    await delay(950);
+    const trapped = await body.observe();
+    if (
+      !trapped.self.suffocating ||
+      !(await check(
+        "if block 10 88 -16 gravel if block 10 89 -16 gravel if block 10 90 -16 gravel if block 10 91 -16 gravel",
+      ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let lowest = trapped.self.health ?? 20,
+      falls = 0,
+      reblocked = 0,
+      covered = true,
+      clearSince = 0;
+    const head = { x: 10, y: 89, z: -16 };
+    const from = new Date().toISOString();
+    await runtime.start();
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      await delay(50);
+      const c = w.context();
+      lowest = Math.min(lowest, c.health);
+      const column = w.block(head) === "gravel";
+      // Count a fresh fall into the old cell separately from a hit on the
+      // player. A moving player may still overlap its edge.
+      const inside =
+        Math.abs(c.position.x - 10.5) < 0.74 &&
+        Math.floor(c.position.y + trapped.self.eyeHeight) === 89;
+      if (column && !covered) {
+        falls++;
+        if (inside) reblocked++;
+      }
+      covered = column;
+      if (column && inside) clearSince = 0;
+      else if (!clearSince) clearSince = Date.now();
+      if (lowest <= 0 || (clearSince && Date.now() - clearSince >= 1400)) break;
+    }
+    await runtime.shutdown();
+    const after = await body.observe();
+    const p = cell(await readServerPosition(r, bot));
+    const damage = await readScore(r, bot, "stackHarm");
+    const mined = await readScore(r, bot, "stackMined");
+    const deaths = await readScore(r, bot, "stackDeaths");
+    const moved = p.x < 10 && p.x >= 6 && p.y === 88 && p.z === -16;
+    const actions = store.readOutcomeHistory({
+      from,
+      to: new Date().toISOString(),
+      limit: 60,
+    }).records;
+    const walks = actions.filter(
+      (a) => a.operation.kind === "move_to" && a.status === "successful",
+    ).length;
+    const digs = actions
+      .filter((a) => a.operation.kind === "dig" && a.status === "successful")
+      .map((a) => Date.parse(a.observedAt));
+    const interrupted = actions.filter(
+      (a) =>
+        a.operation.kind !== "dig" &&
+        Date.parse(a.observedAt) > Math.min(...digs) &&
+        Date.parse(a.observedAt) < Math.max(...digs),
+    ).length;
+    checkpoint(`${tag}-interleaved-${interrupted}`);
+    for (const a of actions) {
+      const evidence = a.bodyEvidence;
+      if (
+        (a.operation.kind === "dig" || a.operation.kind === "move_to") &&
+        evidence.startedAt &&
+        evidence.completedAt
+      )
+        checkpoint(
+          `${tag}-${a.operation.kind}-${a.status}-ms-${Date.parse(evidence.completedAt) - Date.parse(evidence.startedAt)}`,
+        );
+    }
+    checkpoint(
+      `${tag}-falls-${falls}-reblocked-${reblocked}-mined-${mined}-walks-${walks}-west-${Number(moved)}`,
+    );
+    checkpoint(
+      `${tag}-damage10-${damage}-minhp10-${Math.round(lowest * 10)}-hp10-${Math.round((after.self.health ?? 0) * 10)}-deaths-${deaths}`,
+    );
+    if (
+      !clearSince ||
+      Date.now() - clearSince < 1400 ||
+      lowest <= 0 ||
+      after.self.suffocating !== false ||
+      !(await retained()) ||
+      !(await check(
+        "as " + bot + " at @s if block ~ ~1 ~ air if block ~ ~-1 ~ stone",
+      ))
+    )
+      return false;
+    // Keep the work check independent of the lateral-escape verdict so the
+    // previous dig-only implementation can report its outcome too.
+    const rock = { x: p.x, y: 89, z: -17 };
+    if (!(await check(`if block ${rock.x} 89 -17 stone`))) return false;
+    const equip = await body.execute({
+      kind: "equip",
+      item: "iron_pickaxe",
+      destination: "hand",
+    });
+    const cut =
+      equip.status === "successful" &&
+      (await body.execute({ kind: "dig", position: rock })).status ===
+        "successful";
+    await delay(300);
+    const worked =
+      cut &&
+      (await check(`if block ${rock.x} 89 -17 air`)) &&
+      (await retained());
+    checkpoint(`${tag}-work-${Number(worked)}`);
+    return (
+      worked &&
+      (sealed
+        ? interrupted === 0 &&
+          mined >= 3 &&
+          falls >= 2 &&
+          reblocked >= 2 &&
+          (await check(
+            "if block 10 89 -16 air if block 10 90 -16 air if block 10 91 -16 air",
+          ))
+        : moved && walks > 0 && reblocked === 0)
+    );
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    for (const name of added)
+      await r.command("scoreboard objectives remove " + name);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 5 87 -17 11 94 -15 air");
+    await delay(500);
+  }
+}
