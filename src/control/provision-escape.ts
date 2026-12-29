@@ -1,4 +1,9 @@
-import { escapeStep, rejoinStair, restoreTread } from "./escape.js";
+import {
+  reconnectAscent,
+  escapeStep,
+  rejoinStair,
+  restoreTread,
+} from "./escape.js";
 import type { Action } from "./provision-action.js";
 
 import { type Point } from "../minecraft/survey.js";
@@ -306,6 +311,7 @@ export function workshopEscape(
   {
     overworld,
     front,
+    threatened,
     distantBase,
     v,
     s,
@@ -330,21 +336,44 @@ export function workshopEscape(
     const live = w.context();
     if (live.dimension !== c.dimension || live.position.y >= distantBase.y - 3)
       return;
-    return rejoinStair(
-      s,
-      w,
-      live,
-      (p) => restricted(p) || protectedWall(s, live.dimension, p),
-      availableStock(s, live, w),
+    const reject = (p: Point) =>
+      restricted(p) || protectedWall(s, live.dimension, p);
+    const free = availableStock(s, live, w);
+    return (
+      rejoinStair(s, w, live, reject, free) ??
+      (threatened
+        ? undefined
+        : reconnectAscent(
+            s,
+            w,
+            live,
+            reject,
+            free,
+            v.self.equipment.hand?.name,
+            distantBase,
+            eligible,
+          ))
     );
   };
   const side = sideExit();
+  const hand = v.self.equipment.hand?.name;
   if (eligible(side))
     return choose(
       {
         ...side,
-        exitGuard: () =>
-          JSON.stringify(sideExit()?.op) === JSON.stringify(side.op),
+        ...(s.experience?.passage &&
+          side.op?.kind === "move_to" && { walkOnly: true as const }),
+        ...(side.op?.kind === "dig" &&
+          hand && {
+            exitPick: hand,
+          }),
+        exitGuard: () => {
+          const live = sideExit();
+          return (
+            live?.expectedBlock === side.expectedBlock &&
+            JSON.stringify(live?.op) === JSON.stringify(side.op)
+          );
+        },
       },
       "帰路",
       "空洞から試掘の階段へ",

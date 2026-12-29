@@ -2640,6 +2640,13 @@ export class CompanionRuntime {
               return null;
             }
             const probe = stock?.op === op ? stock.probe : undefined;
+            const exitPick = stock?.op === op ? stock.exitPick : undefined;
+            const walkOnly =
+              op.kind === "move_to" &&
+              stock?.op === op &&
+              stock.walkOnly === true;
+            if (op.kind === "dig" && exitPick !== undefined && !expected)
+              return null;
             let checks: FieldActionChecks | undefined =
               op.kind === "use" &&
               op.target.kind === "entity" &&
@@ -2685,6 +2692,11 @@ export class CompanionRuntime {
                               confirmDig: (fresh) =>
                                 (!!job ||
                                   !digThreat(fresh, this.#ownerUsername)) &&
+                                (exitPick === undefined ||
+                                  (fresh.self.equipment.hand?.name ===
+                                    exitPick &&
+                                    (fresh.self.equipment.hand.durability ??
+                                      0) >= 1)) &&
                                 (!probe ||
                                   (fresh.self.equipment.hand?.name ===
                                     probe.pick &&
@@ -2713,6 +2725,7 @@ export class CompanionRuntime {
               wake.travelThreat === undefined &&
               !timberWater &&
               !stock?.retreat &&
+              !walkOnly &&
               !stock?.exitGuard &&
               !stock?.swim &&
               !stock?.passage &&
@@ -2734,7 +2747,8 @@ export class CompanionRuntime {
                 ? {
                     ...checks,
                     stopOnStall: true,
-                    ...(stock?.op === op && stock.workshopDoor
+                    ...(walkOnly ? { walkOnly: true as const } : {}),
+                    ...(!walkOnly && stock?.op === op && stock.workshopDoor
                       ? { workshopDoor: stock.workshopDoor }
                       : {}),
                     ...(stock?.op === op && stock.survey && stock.resumeFace
@@ -5054,11 +5068,13 @@ export class CompanionRuntime {
           operation.kind === "collect_item")
           ? {
               ...checks,
-              terrain: () =>
-                this.#isBodyDispatchAllowed(generation) &&
-                room.permits(operation, dimension)
-                  ? room.navigation(dimension)
-                  : undefined,
+              ...(!checks?.walkOnly && {
+                terrain: () =>
+                  this.#isBodyDispatchAllowed(generation) &&
+                  room.permits(operation, dimension)
+                    ? room.navigation(dimension)
+                    : undefined,
+              }),
               ...(!damageReflex &&
                 operation.kind !== "move_relative" && {
                   securePassage: (position: BodyBlockCoordinates) =>

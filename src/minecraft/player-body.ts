@@ -467,6 +467,7 @@ export type PlayerBodyEvent =
 export interface FieldActionChecks {
   readonly confirmFeed?: (held: string) => boolean;
   readonly boatCourse?: BodyBlockCoordinates;
+  readonly walkOnly?: true;
   readonly terrain?: Access;
   readonly routeLighting?: boolean;
   readonly homeSurface?: number;

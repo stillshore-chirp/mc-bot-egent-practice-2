@@ -7,10 +7,10 @@ import {
   passageLegLength,
   startsStair,
 } from "./gallery.js";
-import { offset, reservedSite } from "./homestead.js";
+import { distance, offset, reservedSite } from "./homestead.js";
 import { move, type Context, type World, type Step } from "./planning.js";
 import type { RoomState } from "./model.js";
-import type { Point } from "../minecraft/survey.js";
+import { key, type Point } from "../minecraft/survey.js";
 
 const rock = /^(stone|diorite|andesite|granite|tuff|deepslate)$/u;
 const air = /^(air|cave_air)$/u;
@@ -165,6 +165,129 @@ export function escapeStep(
   return move(ledge, "採掘跡から一段ずつ通路に戻る", 0.55);
 }
 
+// A cut in an old gallery may have disconnected the return stairs.
+// Walk first. Consider lowering one lip only when that would reconnect
+// several higher, observed treads. Never excavate towards unknown terrain.
+export function reconnectAscent(
+  s: RoomState,
+  w: World,
+  c: Context,
+  reject: (p: Point) => boolean,
+  free: Context["stock"],
+  hand: string | undefined,
+  home: Point,
+  available: (step: Step) => boolean = () => true,
+): Step | undefined {
+  const e = s.experience,
+    here = standingCell(w, c.position);
+  if (
+    !e?.passage ||
+    e.depart !== undefined ||
+    e.dimension !== c.dimension ||
+    c.health <= 0 ||
+    s.locks.includes("move_to") ||
+    home.y - here.y < 8 ||
+    !failedAscent(s, c.dimension, here.y, Date.now(), e.passage.at)
+  )
+    return;
+  const blocked = (p: Point) => reject(p) || reservedSite(s, c.dimension, p);
+  const terrain = (p: Point) => {
+    const b = w.block(p);
+    if (air.test(b ?? "")) return "air";
+    return b;
+  };
+  const open = (p: Point) => /^(air|torch|wall_torch)$/u.test(terrain(p) ?? "");
+  const safe = (p: Point) => w.safeApproach?.(p, "ascent") === true;
+  const nearby = [here];
+  const ascent = (cut?: Point) => {
+    const block = (p: Point) =>
+      cut && key(p) === key(cut) ? "air" : terrain(p);
+    const targets: Point[] = [];
+    const unsafe = new Set<Point>();
+    surfaceRoutes(
+      { block },
+      cut ?? here,
+      (p) =>
+        blocked(p) ||
+        /^(magma_block|fire|soul_fire|sweet_berry_bush|wither_rose)$/u.test(
+          block(p) ?? "",
+        ),
+      14,
+      (p, prev) => {
+        if (unsafe.has(prev) || !safe(p)) {
+          unsafe.add(p);
+          return;
+        }
+        if (!cut && p.y === here.y && distance(p, here) <= 8) nearby.push(p);
+        if (
+          p.y >= here.y + 3 &&
+          p.y <= home.y &&
+          distance(p, home) < distance(here, home) - 0.5 &&
+          (w.blockLight?.(p) ?? 0) >= 2
+        )
+          targets.push(p);
+      },
+      (b) => rock.test(b) || b === "cobbled_deepslate" || b.endsWith("_stairs"),
+    )();
+    return targets.sort((a, b) => distance(a, home) - distance(b, home));
+  };
+  const climb = (p: Point) => move(p, "接続した階段を上り帰路を進む", 0.5);
+  const rise = ascent();
+  // A failed upper landing must not suppress the steps below it. And a
+  // cooldown alone never justifies cutting a second route to the same stairs.
+  if (rise.length) return rise.map(climb).find(available);
+  if (s.locks.includes("dig")) return;
+  const pick = [hand, ...Object.keys(free)].find(
+    (k) => k?.endsWith("_pickaxe") && (free[k] ?? 0) > 0,
+  );
+  if (!pick || (hand !== pick && s.locks.includes("equip"))) return;
+  const sides = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  for (const p of nearby) {
+    if (blocked(p) || !open(offset(p, 0, 2)) || !safe(p)) continue;
+    for (const [dx, dz] of sides) {
+      const lip = offset(p, dx, 1, dz),
+        wall = terrain(lip);
+      if (
+        !wall ||
+        !rock.test(wall) ||
+        blocked(lip) ||
+        !rock.test(terrain(offset(lip, 0, -1)) ?? "") ||
+        blocked(offset(lip, 0, -1)) ||
+        !open(offset(lip)) ||
+        !open(offset(lip, 0, 2)) ||
+        blocked(offset(lip)) ||
+        blocked(offset(lip, 0, 2)) ||
+        !sides.every(([x, z]) => {
+          const q = offset(lip, x, 0, z);
+          return rock.test(terrain(q) ?? "") || terrain(q) === "air";
+        }) ||
+        !ascent(lip).some((q) => available(climb(q)))
+      )
+        continue;
+      if (p !== here) {
+        const approach = move(p, "帰路の段差に近づき足元を再確認", 0.5);
+        if (available(approach)) return approach;
+        continue;
+      }
+      if (!w.visibleFloor?.(offset(lip))) continue;
+      if (hand !== pick)
+        return {
+          op: { kind: "equip", item: pick, destination: "hand" },
+          phase: "帰路の段差を整える準備",
+        };
+      return {
+        op: { kind: "dig", position: lip },
+        expectedBlock: wall,
+        phase: "岩を一段下げて帰路の階段につなぐ",
+      };
+    }
+  }
+}
 // A failed high destination can be separated from our last stair by one
 // missing step. Work locally even if an interruption cleared the trip flags.
 // Require a witnessed cut and an intact staircase beyond it. Only spend a

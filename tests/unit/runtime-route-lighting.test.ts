@@ -9,6 +9,7 @@ import {
   FakeAgent,
   FakeBody,
   freshStore,
+  gearItem,
   hostileEntity,
   makeNearbyHostiles,
   makeObservation,
@@ -62,7 +63,7 @@ function setup() {
     expect(execute.mock.calls[0]?.[0].kind).toBe("move_to");
     return execute.mock.calls[0]?.[3];
   };
-  return { room, body, store, travel };
+  return { room, body, store, travel, runtime, execute };
 }
 
 it.each([
@@ -127,6 +128,63 @@ it.each([
     if (name === "swim") expect(checks?.surfaceSwim).toBeTypeOf("function");
   },
 );
+
+it.each([true, false])(
+  "limits walk-only travel to the selected operation (same=%s)",
+  async (same) => {
+    const { room, travel } = setup();
+    vi.spyOn(room, "provisionDue", "get").mockReturnValue(true);
+    vi.spyOn(room, "provision").mockReturnValue({
+      op: move,
+      phase: "return",
+      walkOnly: true,
+    });
+    vi.spyOn(room, "supply").mockImplementation(async (_, dispatch) => {
+      await dispatch(same ? move : { ...move }, "return");
+    });
+    const checks = await travel();
+    expect(!!checks?.routeLighting).toBe(!same);
+    expect(!!checks?.terrain).toBe(!same);
+    expect(checks?.stopOnStall).toBe(true);
+    expect(checks?.securePassage).toBeTypeOf("function");
+  },
+);
+
+it("rechecks the selected pick and remaining durability just before cutting the return step", async () => {
+  const { room, body, runtime, execute } = setup();
+  const op = { kind: "dig", position: { x: 1, y: 65, z: 0 } } as const;
+  const exitPick = "iron_pickaxe";
+  vi.spyOn(room, "provisionDue", "get").mockReturnValue(true);
+  vi.spyOn(room, "provision").mockReturnValue({
+    op,
+    phase: "return",
+    expectedBlock: "stone",
+    exitPick,
+  });
+  vi.spyOn(room, "matches").mockReturnValue(true);
+  vi.spyOn(room, "active", "get").mockReturnValue(true);
+  vi.spyOn(room, "supply").mockImplementation(async (_, dispatch) => {
+    await dispatch(op, "return", "stone");
+  });
+  await runtime.start();
+  await vi.advanceTimersByTimeAsync(1);
+  const confirm = execute.mock.calls.find(
+    ([action]) => action.kind === "dig",
+  )?.[3]?.confirmDig;
+  const accepts = (name: string, durability: number) =>
+    confirm?.(
+      makeObservation({
+        equipment: {
+          ...body.observation.self.equipment,
+          hand: gearItem(name, 0, durability),
+        },
+      }),
+      body.worksite(),
+    );
+  expect(accepts(exitPick, 1)).toBe(true);
+  expect(accepts(exitPick, 0)).toBe(false);
+  expect(accepts("stone_pickaxe", 100)).toBe(false);
+});
 
 it("retains door access on ordinary fieldwork travel", async () => {
   const { room, travel, store, body } = setup();

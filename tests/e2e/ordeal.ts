@@ -142,6 +142,8 @@ import {
   rejoinStairTrial,
   reserveFaceTrial,
   restedDescent,
+  prepareReturnStair,
+  returnProgressTrial,
   routeLightingTrial,
 } from "./ordeal-stairs.js";
 import {
@@ -256,6 +258,8 @@ export async function prepareOrdeal(r: LocalRcon) {
   }
   await r.command("setblock 58 118 -4 torch");
   // Existing lighting must be present in the initial chunk transfer.
+  if (process.env.COMPANION_ORDEAL_SCENE === "probe/return-progress")
+    await prepareReturnStair(r);
   await r.command("fill -1 82 -19 38 101 -17 stone");
   for (let x = 0; x <= 17; x++) {
     const y = 99 - Math.max(0, x - 1);
@@ -425,6 +429,7 @@ export async function verifyOrdeal(
       "torch-materials": () => readyPickTrial(client, body, r, bot, "torches"),
       "spare-pick": () => sparePickTrial(client, body, r, bot),
       "iron-depth": () => reserveFaceTrial(client, body, r, bot, true),
+      "return-progress": () => returnProgressTrial(client, body, r, bot),
       "reserve-face": () => reserveFaceTrial(client, body, r, bot),
       "continue-stairs": () => continuedStairTrial(client, body, r, bot),
       stairs: () => longStairTrial(client, body, r, bot),
