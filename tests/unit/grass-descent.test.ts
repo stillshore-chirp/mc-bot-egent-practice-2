@@ -1,7 +1,9 @@
 import { it, expect } from "vitest";
 import { leaveContestedStair } from "../../src/control/prospect.js";
 import { stairPick } from "../../src/control/provision.js";
-import { grassDescent } from "../../src/control/grass-descent.js";
+import { supportsPlayer } from "../../src/control/escape.js";
+import { roomSchema } from "../../src/control/model.js";
+import { grassDescent, treadOverlap } from "../../src/control/grass-descent.js";
 import type { Context, World } from "../../src/control/planning.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 
@@ -98,6 +100,21 @@ function oreStep() {
   f.cells.set(key(at(63)), "coal_ore");
   return { ...f, at };
 }
+
+it("distinguishes touching the last ore face from standing over it at the final check", () => {
+  const { cut, cells, c, w, at } = oreStep();
+  for (const y of [60, 61, 62]) cells.set(key(at(y)), "air");
+  const ore = at(59);
+  cells.set(key(ore), "copper_ore");
+  const state = roomSchema.parse({});
+  Object.assign(c.position, { x: 30.7 });
+  expect(cut(true)).toMatchObject({ kind: "dig", p: ore });
+  expect(supportsPlayer(w, c, state, ore, treadOverlap)).toBe(false);
+  expect(supportsPlayer(w, c, state, ore)).toBe(true);
+  Object.assign(c.position, { x: 30.701 });
+  expect(cut(true)).toBeUndefined();
+  expect(supportsPlayer(w, c, state, ore, treadOverlap)).toBe(true);
+});
 
 it.each([59, 60, 61, 62])(
   "cuts copper at y=%i, leaves the ore floor and ceiling, then continues downhill",

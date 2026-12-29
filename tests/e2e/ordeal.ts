@@ -18997,13 +18997,13 @@ async function firstIronTrial(
         const bottom = cell(await readServerPosition(r, bot));
         if (grass === "ore" && top && !oreFloor && bottom.y === top.y - 1) {
           // Place the seam only after the autonomous choice of direction.
-          // The fourth tread has copper in its face and coal as its support.
+          // Lower the fourth tread by mining copper, leaving the coal below it.
           const x = top.x + 4 * (bottom.x - top.x),
             z = top.z + 4 * (bottom.z - top.z);
           oreFloor = { x, y: top.y - 5, z };
           await expectRconSuccess(
             r,
-            `setblock ${x} ${top.y - 3} ${z} copper_ore`,
+            `setblock ${x} ${top.y - 4} ${z} copper_ore`,
           );
           await expectRconSuccess(
             r,

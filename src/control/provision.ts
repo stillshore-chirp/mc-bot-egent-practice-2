@@ -1,3 +1,4 @@
+import { treadOverlap } from "./grass-descent.js";
 import {
   canPlant,
   plantStep,
@@ -6498,7 +6499,7 @@ export class Provisioner {
           const stairTool =
             cut?.kind === "dig" && oreTier(cut.rock)
               ? fitsOre(cut.rock) &&
-                !supportsPlayer(w, c, s, cut.p) &&
+                !supportsPlayer(w, c, s, cut.p, treadOverlap) &&
                 stairPick(
                   cut.rock,
                   probe.pick,
@@ -7380,10 +7381,10 @@ export class Provisioner {
         confirmDig = () => current() && s.mode === "auto" && !!a.exitGuard?.();
     }
     // Recheck the footprint and return floor after approaching the ore.
-    // A fresh descending cut uses verifyBranch below, including at dig time.
+    // New stairs use verifyOpening or verifyBranch below, including at dig time.
     if (
       op.kind === "dig" &&
-      !(a.probe && a.branch) &&
+      !(a.probe && (a.branch || a.opening)) &&
       oreTier(a.expectedBlock ?? "") > 0
     ) {
       confirmDig = () =>
@@ -7448,7 +7449,7 @@ export class Provisioner {
             (!oreTier(cut.rock) ||
               (!!a.probe &&
                 (harvestPicks[a.probe.pick] ?? 0) >= oreTier(cut.rock) &&
-                !supportsPlayer(w, live, s, op.position)))))
+                !supportsPlayer(w, live, s, op.position, treadOverlap)))))
       );
     };
     if (a.opening && !verifyOpening()) return;
