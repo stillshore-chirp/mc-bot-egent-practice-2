@@ -66,6 +66,7 @@ export const cases = [
   "stocked-field",
   "first-iron",
   "side-stair",
+  "yard-gate",
   "grass-contact",
   "grass-descent",
   "grass-tufts",

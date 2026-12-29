@@ -1866,6 +1866,11 @@ export class ControlRoom {
     const free = availableStock(this.data, c, this.world);
     return {
       stock: (name: string) => free[name] ?? 0,
+      use: (position: Point) =>
+        this.permits(
+          { kind: "use", target: { kind: "block", position } },
+          dimension,
+        ),
       dig: (position: Point) =>
         this.permits({ kind: "dig", position }, dimension),
       place: (position: Point, item: string) =>

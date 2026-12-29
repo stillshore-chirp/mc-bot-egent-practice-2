@@ -6229,6 +6229,31 @@ export async function performRouteEdit(
   const { at, from, state } = edit;
   const target = bot.blockAt(at);
   if (target?.stateId !== state) return;
+  if (edit.kind === "gate") {
+    const valid = () =>
+      !signal.aborted &&
+      !!current()?.use?.(at) &&
+      !bot.currentWindow &&
+      !bot.getControlState("sneak") &&
+      from.y === at.y &&
+      from.distanceTo(at) === 1 &&
+      bot.entity.position.floored().equals(from) &&
+      bot.blockAt(at, false)?.stateId === state &&
+      target.name.endsWith("_fence_gate") &&
+      target.getProperties().open === false &&
+      target.getProperties().powered === false &&
+      bot.canSeeBlock(target);
+    if (!valid()) throw Error("Gate access changed");
+    await activateBlockCancellable(bot, target, signal, undefined, 1, valid);
+    for (let i = 0; i < 30; i++) {
+      const live = bot.blockAt(at, false);
+      if (live?.name !== target.name || !current()?.use?.(at))
+        throw Error("Gate changed");
+      if (live.getProperties().open === true) return;
+      await waitTicks(1, signal);
+    }
+    throw Error("Gate did not open");
+  }
   const selected =
     edit.kind === "dig"
       ? bot.pathfinder.bestHarvestTool(target)

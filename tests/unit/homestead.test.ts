@@ -1649,7 +1649,18 @@ it("routes from a brick floor through an offset wooden door but never through a 
     surfaceRoutes(w, origin, reject)(end);
   expect(route()).toBe(true);
   expect(route((p) => p.x === 3 && p.z === 2)).toBe(false);
-  for (const obstacle of ["iron_door", "water", "lava", "unknown"]) {
+  put(offset(origin, 3, -1, 2), "glass");
+  put(offset(origin, 3, 0, 2), "spruce_fence_gate");
+  put(offset(origin, 3, 1, 2), "air");
+  expect(route()).toBe(true);
+  expect(route((p) => p.x === 3 && p.z === 2)).toBe(false);
+  for (const obstacle of [
+    "bamboo_fence",
+    "iron_door",
+    "water",
+    "lava",
+    "unknown",
+  ]) {
     put(offset(origin, 3, 0, 2), obstacle);
     expect(route()).toBe(false);
   }
