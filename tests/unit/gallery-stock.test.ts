@@ -520,6 +520,84 @@ it.each([
   expect(c.stock.raw_iron).toBe(40);
 });
 
+it.each([
+  "at face",
+  "flooded",
+  "near",
+  "food",
+  "dark",
+  "hidden",
+  "broken",
+  "known food",
+] as const)("checks reserve inspection priority (%s)", async (mode) => {
+  const { next, c, state, view, stores, provision, w, chest } = offAxis(mode);
+  const e = state.experience;
+  if (!e?.passage) throw Error("missing gallery");
+  e.galleries = [{ y: 16, alongX: false, line: 83, low: 0, high: 2 }];
+  // Complete the kit so no equipment request can defer the chest check.
+  Object.assign(c.stock, { iron_axe: 1, iron_hoe: 1 });
+  Object.assign(view.self.equipment, {
+    "off-hand": { name: "shield", durability: 100 },
+    head: { name: "iron_helmet", durability: 100 },
+    torso: { name: "iron_chestplate", durability: 100 },
+    legs: { name: "iron_leggings", durability: 100 },
+    feet: { name: "iron_boots", durability: 100 },
+  });
+  if (mode === "at face") c.position.x = e.passage.origin.x;
+  if (mode === "known food") {
+    c.food = 12;
+    c.stock.bread = 0;
+    state.storageMemory = [
+      {
+        position: chest,
+        dimension: c.dimension,
+        at: Date.now(),
+        stock: { bread: 16 },
+        space: {},
+      },
+    ];
+  }
+  const first = next();
+  if (mode !== "at face" && mode !== "flooded") {
+    expect(first).toMatchObject({
+      storage: { position: chest },
+      op: { kind: mode === "near" ? "open_window" : "move_to" },
+      ...(mode === "known food" ? { take: { item: "bread" } } : {}),
+    });
+    return;
+  }
+  expect(stores.inspect(c)?.storage.position).toEqual(chest);
+  let work = first;
+  if (mode === "flooded") {
+    expect(first).toMatchObject({
+      resumeFace: true,
+      op: { kind: "move_to" },
+      survey: { x: 85, y: 16, z: 2 },
+    });
+    if (!first) throw Error("missing nearby workface");
+    await provision.run(
+      first,
+      state,
+      w,
+      stores,
+      async (op) => {
+        if (op.kind !== "move_to") throw Error("expected a walk");
+        c.position = op.position;
+        return view;
+      },
+      () => true,
+    );
+    work = next();
+  }
+  expect(work?.op).toMatchObject({
+    kind: "dig",
+    position: { x: mode === "at face" ? 83 : 85, z: 3 },
+  });
+  expect(provision.decisions[0]?.checks).toContainEqual(
+    expect.objectContaining({ area: "採鉄", detail: "備蓄まで残り 109 個" }),
+  );
+});
+
 it.each(["dry", "flooded"])(
   "resumes local mining after landing off-axis with a %s tip before checking a distant chest",
   async (mode) => {

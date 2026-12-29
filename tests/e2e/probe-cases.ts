@@ -38,6 +38,7 @@ export const cases = [
   "ore-screen",
   "reserve-face",
   "low-face",
+  "reserve-scan",
   "continue-stairs",
   "stairs",
   "timber",
