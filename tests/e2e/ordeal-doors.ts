@@ -327,13 +327,15 @@ export async function resumeOutsideTrial(
     | "pause"
     | "interrupted"
     | "relay"
+    | "reserve"
     | "timber"
     | "fuel" = "pause",
 ) {
   const mine = mode !== "pause";
   const fuel = mode === "fuel";
   const timber = mode === "timber" || fuel;
-  const relay = mode === "relay" || timber;
+  const reserve = mode === "reserve";
+  const relay = mode === "relay" || timber || reserve;
   const interrupted = mode === "interrupted";
   const signed = mode === "signed" || interrupted;
   // Leave a fresh working face beyond the visited treads.
@@ -372,14 +374,30 @@ export async function resumeOutsideTrial(
         ? {
             experience: {
               ...initial(dimension, Date.now()),
-              ...(fuel ? {} : { alarm: "無収穫の調査が継続" }),
+              ...(reserve
+                ? {
+                    depart: Date.now(),
+                    descended: true,
+                    galleries: [
+                      {
+                        y: 154,
+                        line: entry.z,
+                        alongX: true,
+                        low: 40,
+                        high: 45,
+                      },
+                    ],
+                  }
+                : fuel
+                  ? {}
+                  : { alarm: "無収穫の調査が継続" }),
             },
           }
         : {}),
       prospect: mine
         ? Array.from({ length: 12 }, (_, i) => ({ x: 21 + i, y: 208, z: -8 }))
         : [],
-      landmarks: { home },
+      landmarks: reserve ? { home, bed: { x: -2, y: 208, z: 5 } } : { home },
       storageMemory: relay ? [memory(home), memory(chest)] : [memory(home)],
       ...(relay
         ? {
@@ -393,17 +411,18 @@ export async function resumeOutsideTrial(
               visits: 1,
               cache: { at: Date.now(), stock: {} },
             },
-            repairs: fuel
-              ? []
-              : [
-                  {
-                    dimension,
-                    position: repair,
-                    item: "cobblestone",
-                    evidence: "blast",
-                    at: Date.now() - 30000,
-                  },
-                ],
+            repairs:
+              fuel || reserve
+                ? []
+                : [
+                    {
+                      dimension,
+                      position: repair,
+                      item: "cobblestone",
+                      evidence: "blast",
+                      at: Date.now() - 30000,
+                    },
+                  ],
           }
         : {}),
     }),
@@ -420,7 +439,9 @@ export async function resumeOutsideTrial(
       "setblock -1 209 -1 stone_button[face=wall,facing=north]",
       "setblock 1 209 1 stone_button[face=wall,facing=south]",
       `setblock 0 208 ${home.z} chest`,
-      "tp " + bot + " 0.5 208 -6.5 0 0",
+      // Keep the bot on the workshop floor while the extended staircase
+      // is under construction. The outdoor landing is still air here.
+      "tp " + bot + (reserve ? " 0.5 208 1.5 180 0" : " 0.5 208 -6.5 0 0"),
       "clear " + bot,
       ...[
         ...(mode === "timber" ? [] : ["iron_pickaxe"]),
@@ -431,7 +452,8 @@ export async function resumeOutsideTrial(
           ? ["raw_iron 25", "iron_ingot", "stone_pickaxe 2", "stick"]
           : ["iron_hoe"]),
         "bread 12",
-        fuel ? "torch 148" : "torch 48",
+        fuel || reserve ? "torch 148" : "torch 48",
+        ...(reserve ? ["raw_iron 23"] : []),
         ...(timber ? [] : ["stick 8", "stone_pickaxe 2"]),
       ].map((item) => "give " + bot + " " + item),
     ])
@@ -463,7 +485,11 @@ export async function resumeOutsideTrial(
         for (const cmd of [
           `fill 2 ${bottom - 3} ${entry.z} 4 ${bottom - 1} ${entry.z} stone`,
           `fill 4 ${bottom - 1} ${chest.z} 4 ${bottom - 1} ${table.z} stone`,
-          `fill 5 ${bottom - 4} ${entry.z - 2} 9 ${bottom + 4} ${entry.z + 2} stone`,
+          ...(reserve
+            ? []
+            : [
+                `fill 5 ${bottom - 4} ${entry.z - 2} 9 ${bottom + 4} ${entry.z + 2} stone`,
+              ]),
           `setblock 4 ${bottom} ${chest.z} chest`,
           `setblock 4 ${bottom} ${table.z} crafting_table`,
           `setblock 3 ${bottom} ${entry.z} torch`,
@@ -479,12 +505,30 @@ export async function resumeOutsideTrial(
         await r.command("fill -7 208 -6 -7 210 -6 oak_log");
         await r.command("fill -8 211 -7 -6 211 -5 oak_leaves[persistent=true]");
       }
-      if (fuel) {
+      if (reserve) {
+        // Continue east from the relay to the remembered iron-level gallery.
+        for (let x = 5; x <= 40; x++) {
+          const y = bottom - (x - work.x);
+          await r.command(`fill ${x} ${y - 3} -20 ${x} ${y - 1} -18 stone`);
+          if ((x - work.x) % 6 === 0)
+            await r.command(`setblock ${x} ${y} -19 torch`);
+        }
+        for (const cmd of [
+          "fill 41 151 -21 49 158 -17 stone",
+          "fill 41 154 -19 45 156 -19 air",
+          "setblock 44 154 -19 torch",
+          "setblock -2 208 6 red_bed[facing=north,part=foot] strict",
+          "setblock -2 208 5 red_bed[facing=north,part=head] strict",
+          `item replace entity ${bot} weapon.offhand with shield`,
+        ])
+          await r.command(cmd);
+      }
+      if (fuel || reserve) {
         // A usable surface furnace and a full mining kit isolate the
         // missing fuel from the independent pickaxe and repair errands.
         for (const cmd of [
           "setblock -2 208 4 furnace[facing=east]",
-          "setblock -5 207 -6 sea_lantern",
+          ...(fuel ? ["setblock -5 207 -6 sea_lantern"] : []),
           `item replace entity ${bot} armor.head with iron_helmet`,
           `item replace entity ${bot} armor.chest with iron_chestplate`,
           `item replace entity ${bot} armor.legs with iron_leggings`,
@@ -492,7 +536,8 @@ export async function resumeOutsideTrial(
         ])
           await r.command(cmd);
       }
-      await r.command(`tp ${bot} 0.5 208 ${relay ? 1.5 : 3.5} 180 0`);
+      if (!reserve)
+        await r.command(`tp ${bot} 0.5 208 ${relay ? 1.5 : 3.5} 180 0`);
       if (!timber)
         await r.command(
           "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
@@ -659,7 +704,7 @@ export async function resumeOutsideTrial(
             : !c.stock.iron_pickaxe) ||
           (c.stock.bread ?? 0) < 8 ||
           (c.stock.torch ?? 0) < 24 ||
-          (c.stock.raw_iron ?? 0) !== (fuel ? 25 : 0) ||
+          (c.stock.raw_iron ?? 0) !== (fuel ? 25 : reserve ? 23 : 0) ||
           (c.stock.iron_ingot ?? 0) !== (fuel ? 1 : 0) ||
           c.stock.cobblestone
         )
@@ -679,7 +724,25 @@ export async function resumeOutsideTrial(
             client.survey.block({ x: -2, y: 208, z: 4 }) !== "furnace")
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
-        if (fuel) checkpoint("fuel-exit-ready");
+        if (reserve) {
+          if (
+            !c.stock.iron_sword ||
+            !c.stock.iron_axe ||
+            !c.stock.iron_shovel ||
+            !c.stock.iron_hoe ||
+            client.survey.wornArmor().length !== 4 ||
+            client.survey.block({ x: -2, y: 208, z: 4 }) !== "furnace" ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "raw_iron",
+              "#ore",
+              "fixture",
+            )) !== 23
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          checkpoint("reserve-exit-ready");
+        } else if (fuel) checkpoint("fuel-exit-ready");
         else checkpoint(timber ? "timber-exit-ready" : "relay-departure-ready");
       }
       const before = visits().length;
@@ -693,6 +756,21 @@ export async function resumeOutsideTrial(
                 : "approach"
               : (step?.op?.kind ?? "none")),
         );
+        if (reserve) {
+          const row = room.decisions[0];
+          if (
+            !row ||
+            row.needs.length ||
+            row.nearest !== null ||
+            !roomSchema.parse(store.readRoom()).experience?.depart
+          )
+            return false;
+          if (
+            !row.checks.some((check) => check.detail === "備蓄まで残り 105 個")
+          )
+            return false;
+          checkpoint("reserve-exit-equipped");
+        }
         if (step?.workshopDoor?.cross !== cross || "survey" in step)
           return false;
         await walk(step);
@@ -801,31 +879,47 @@ export async function resumeOutsideTrial(
         }
         return false;
       }
-      const down = await next();
-      checkpoint(
-        "mine-exit-plan-" +
-          (down?.survey ? String(down.survey.y) : (down?.op?.kind ?? "none")),
-      );
-      if (
-        !down?.survey ||
-        (!("stairSteps" in down) &&
-          !(relay && key(down.survey) === key(work))) ||
-        down.returning ||
-        down.survey.y !== bottom
-      )
-        return false;
-      const at = await walk(down);
-      checkpoint("mine-exit-depth-" + String(at.y));
-      if (
-        at.y !== bottom ||
-        at.z !== -depth ||
-        (relay && (at.x !== down.survey.x || at.x < 0 || at.x > work.x)) ||
-        visits().length !== before + 1 ||
-        visits().at(-1)?.y !== bottom
-      )
-        return false;
-      await delay(550);
-      let cut = await next();
+      let cut: Awaited<ReturnType<typeof next>>;
+      if (reserve) {
+        let y = home.y;
+        for (let leg = 0; leg < 7; leg++) {
+          cut = await next();
+          if (cut?.op?.kind !== "move_to") break;
+          if (cut.returning || cut.workshopDoor) return false;
+          const at = await walk(cut);
+          checkpoint("reserve-exit-depth-" + String(at.y));
+          if (at.y > y || at.y < 154) return false;
+          y = at.y;
+          await delay(550);
+        }
+        if (y > bottom) return false;
+      } else {
+        const down = await next();
+        checkpoint(
+          "mine-exit-plan-" +
+            (down?.survey ? String(down.survey.y) : (down?.op?.kind ?? "none")),
+        );
+        if (
+          !down?.survey ||
+          (!("stairSteps" in down) &&
+            !(relay && key(down.survey) === key(work))) ||
+          down.returning ||
+          down.survey.y !== bottom
+        )
+          return false;
+        const at = await walk(down);
+        checkpoint("mine-exit-depth-" + String(at.y));
+        if (
+          at.y !== bottom ||
+          at.z !== -depth ||
+          (relay && (at.x !== down.survey.x || at.x < 0 || at.x > work.x)) ||
+          visits().length !== before + 1 ||
+          visits().at(-1)?.y !== bottom
+        )
+          return false;
+        await delay(550);
+        cut = await next();
+      }
       if (cut?.op?.kind === "equip") {
         checkpoint("mine-exit-equip");
         await room.supply(
@@ -850,7 +944,9 @@ export async function resumeOutsideTrial(
       const p = cut.op.position;
       const sideFace = relay && p.x === work.x + 1 && p.z === work.z;
       if (
-        (!sideFace && p.z !== -depth - 1) ||
+        (reserve
+          ? p.y > bottom + 2 || !cut.probe
+          : !sideFace && p.z !== -depth - 1) ||
         client.survey.block(p) !== "stone"
       )
         return false;
@@ -895,8 +991,25 @@ export async function resumeOutsideTrial(
           (await readScore(r, "#relay", "fixture")) !== 1 ||
           !state.relay ||
           key(state.relay.work) !== key(work) ||
-          !state.repairs.some((job) => key(job.position) === key(repair))
+          (reserve
+            ? state.repairs.length > 0
+            : !state.repairs.some((job) => key(job.position) === key(repair)))
         )
+          return false;
+      }
+      if (reserve) {
+        await r.command(
+          "execute store success score #intact fixture run execute if block 0 208 0 iron_door[open=false] if block 0 209 0 iron_door if block -1 208 0 iron_block if block 1 208 0 iron_block if block -2 208 4 furnace if block 2 208 5 crafting_table if block -2 208 5 red_bed",
+        );
+        const ore = await readInventoryCount(
+          r,
+          bot,
+          "raw_iron",
+          "#ore",
+          "fixture",
+        );
+        checkpoint("reserve-exit-ore-" + String(ore));
+        if (ore !== 23 || (await readScore(r, "#intact", "fixture")) !== 1)
           return false;
       }
       return evidence.dug && intact === 1 && !!follow?.op && !follow.returning;
@@ -1017,6 +1130,7 @@ export async function resumeOutsideTrial(
     store.close();
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (reserve) await r.command("fill 5 151 -21 49 191 -17 air");
     if (timber)
       await r.command("kill @e[type=item,x=-12,y=207,z=-12,dx=10,dy=5,dz=10]");
     if (mine)

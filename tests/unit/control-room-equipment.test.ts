@@ -1009,6 +1009,155 @@ it.each([
   },
 );
 
+function wearingIron(position: Point) {
+  return {
+    ...view,
+    self: {
+      ...view.self,
+      position,
+      equipment: {
+        hand: { name: "iron_pickaxe", durability: 100 },
+        "off-hand": { name: "shield", durability: 100 },
+        head: { name: "iron_helmet", durability: 100 },
+        torso: { name: "iron_chestplate", durability: 100 },
+        legs: { name: "iron_leggings", durability: 100 },
+        feet: { name: "iron_boots", durability: 100 },
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+}
+
+it.each([
+  "working",
+  "lighting",
+  "one short",
+  "stairs",
+  "no bed",
+  "no gallery",
+  "filled",
+  "dig",
+  "move_to",
+  "no departure",
+] as const)(
+  "checks the iron trip after finishing the kit (%s)",
+  async (mode) => {
+    const { store, world, blocks, agent, state } = setup();
+    const s = state();
+    const home = { x: 0, y: 80, z: 0 };
+    const bed = { ...home, x: -2 };
+    const position = { x: 2.5, y: mode === "stairs" ? 58 : home.y, z: 0.5 };
+    const ore = { x: 15, y: position.y, z: 0 };
+    const dark = { ...home, x: 2, z: 2 };
+    if (mode === "lighting") blocks.set(key({ ...dark, y: 79 }), "stone");
+    const work = { x: 0, y: 26, z: -55 };
+    const e = initialExperience("overworld", Date.now());
+    if (mode !== "no gallery")
+      e.galleries = [{ y: 16, line: -55, alongX: true, low: 8, high: 15 }];
+    if (mode !== "no departure") {
+      e.depart = Date.now() - 60000;
+      e.descended = true;
+    }
+    s.experience = e;
+    s.landmarks = { home, bed };
+    s.relay = {
+      dimension: "overworld",
+      entry: { ...work, x: -1 },
+      work,
+      chest: { ...work, z: work.z - 1 },
+      crafting_table: { ...work, z: work.z + 1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    blocks.set(key(s.relay.chest), "chest");
+    blocks.set(key(s.relay.crafting_table), "crafting_table");
+    blocks.set(key(home), "chest");
+    if (mode !== "no bed") blocks.set(key(bed), "red_bed");
+    blocks.set(key(ore), "iron_ore");
+    if (mode === "dig" || mode === "move_to") s.locks = [mode];
+    if (mode === "filled" || mode === "one short")
+      s.storageMemory = [
+        {
+          dimension: "overworld",
+          position: home,
+          stock: { raw_iron: 64, iron_ingot: mode === "filled" ? 41 : 40 },
+          space: {},
+          at: Date.now(),
+        },
+      ];
+    store.writeRoom(s);
+    const stock = {
+      raw_iron: 23,
+      iron_pickaxe: 1,
+      iron_sword: 1,
+      iron_shovel: 1,
+      iron_hoe: 1,
+      iron_axe: 1,
+      torch: mode === "lighting" ? 129 : 128,
+      bread: 12,
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, stock }),
+        ironSites: () => [ore],
+        ...(mode === "lighting" && {
+          blockLight: (p: Point) =>
+            key(p) === key(dark) && world.block(p) === "air" ? 0 : 12,
+          visibleFloor: (p: Point) => key(p) === key(dark),
+        }),
+        safeApproach: () => true,
+      },
+      agent,
+    );
+    const preview = room.provision(
+      wearingIron(position),
+      () => false,
+      "preview",
+    );
+    if (mode === "lighting") {
+      const place = { kind: "place", item: "torch", position: dark };
+      expect(preview?.op).toMatchObject(place);
+      const light = room.provision(wearingIron(position), () => false);
+      expect(light?.op).toMatchObject(place);
+      if (!light) throw Error();
+      await room.supply(
+        light,
+        async () => {
+          blocks.set(key(dark), "torch");
+          stock.torch--;
+          return wearingIron(position);
+        },
+        () => true,
+      );
+      expect(world.block(dark)).toBe("torch");
+    }
+    const step = room.provision(wearingIron(position), () => false);
+    const approach = { kind: "move_to", position: { ...ore, x: 15.5, z: 0.5 } };
+    if (["working", "lighting", "one short", "stairs"].includes(mode)) {
+      const left = mode === "one short" ? 1 : 105;
+      expect(step?.op).toMatchObject(approach);
+      expect(room.decisions[0]?.checks).toContainEqual(
+        expect.objectContaining({
+          area: "採鉄",
+          detail: `備蓄まで残り ${String(left)} 個`,
+        }),
+      );
+      expect(state().experience?.depart).toBe(e.depart);
+    } else {
+      expect(step?.op ?? {}).not.toMatchObject(approach);
+      expect(
+        room.decisions[0]?.checks.some(
+          (row) => row.area === "採鉄" && row.detail.startsWith("備蓄まで残り"),
+        ),
+      ).toBe(false);
+      if (mode === "filled") expect(step?.op).toBeUndefined();
+      if (mode === "no departure")
+        expect(state().experience?.depart).toBeUndefined();
+    }
+  },
+);
+
 it("starts a first iron trip only with a stocked kit, a bed and a real reserve shortfall", async () => {
   const { store, world, blocks, agent, state, add } = setup();
   const s = state();
@@ -1030,20 +1179,7 @@ it("starts a first iron trip only with a stocked kit, a bed and a real reserve s
     iron_ingot: 3,
     iron_block: 1,
   };
-  const observation = {
-    ...view,
-    self: {
-      ...view.self,
-      equipment: {
-        hand: { name: "iron_pickaxe", durability: 100 },
-        "off-hand": { name: "shield", durability: 100 },
-        head: { name: "iron_helmet", durability: 100 },
-        torso: { name: "iron_chestplate", durability: 100 },
-        legs: { name: "iron_leggings", durability: 100 },
-        feet: { name: "iron_boots", durability: 100 },
-      },
-    },
-  } as unknown as PlayerBodyObservation;
+  const observation = wearingIron(origin);
   const next = () => {
     store.writeRoom(s);
     return new ControlRoom(
