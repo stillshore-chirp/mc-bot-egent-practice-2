@@ -183,6 +183,7 @@ export const cases = [
   "counter-pursuit",
   "chase",
   "pinned-miner",
+  "meal-pursuit",
   "armored-meal",
   "meal-contact",
   "meal-hit",

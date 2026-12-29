@@ -1157,7 +1157,7 @@ export function mealContact(name: string, distance: number, dy: number) {
 
 // Armor buys time to move, but cannot prevent a hit from cancelling food.
 // Reserve the last chance to eat at low hunger, even under pressure.
-export function meleeAtMeal(v: View, mobs: readonly Mob[]) {
+export function meleeAtMeal(v: View, mobs: readonly Mob[], pursuer?: number) {
   const s = v.self;
   return (
     (s.food ?? 0) > 6 &&
@@ -1168,8 +1168,10 @@ export function meleeAtMeal(v: View, mobs: readonly Mob[]) {
     !s.suffocating &&
     mobs.some(
       (m) =>
-        m.distance < 5 &&
-        closeMeleeContact(m.name, m.distance, m.position.y - s.position.y),
+        meleeGroup.has(m.name) &&
+        Math.abs(m.position.y - s.position.y) <= 2 &&
+        (m.distance < 5 ||
+          (m.id === pursuer && m.name !== "enderman" && m.distance < 10)),
     )
   );
 }

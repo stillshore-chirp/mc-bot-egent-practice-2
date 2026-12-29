@@ -666,8 +666,9 @@ export async function mealContactTrial(
   bot: string,
   owner: string,
   create: Create,
-  armored = false,
+  armored: boolean | "pursuit" = false,
 ) {
+  const pursuit = armored === "pursuit";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
   const from = new Date().toISOString();
@@ -703,7 +704,7 @@ export async function mealContactTrial(
             `item replace entity ${bot} armor.legs with iron_leggings`,
             `item replace entity ${bot} armor.feet with iron_boots`,
             `item replace entity ${bot} weapon.mainhand with iron_sword`,
-            'summon husk -3.5 231 0.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["meal_contact_fixture"]}',
+            `summon husk ${pursuit ? "-7.0" : "-3.5"} 231 0.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["meal_contact_fixture"]}`,
           ]
         : []),
       "give " + bot + " bread 5",
@@ -715,15 +716,13 @@ export async function mealContactTrial(
     if (hungry <= 6 || hungry >= (armored ? 20 : 18) || (await bread()) !== 5)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     if (armored) {
-      // Isolate the first meal decision from damage and pursuit. Neither
-      // the contact nor the player is relocated once the runtime starts.
       const view = await body.observe();
       const [mob, other] = visibleThreats(view, owner);
       const armor = client.survey.wornArmor();
       if (
         mob?.name !== "husk" ||
         other ||
-        Math.abs(mob.distance - 4) > 0.2 ||
+        Math.abs(mob.distance - (pursuit ? 7.5 : 4)) > 0.2 ||
         view.self.food !== hungry ||
         (view.self.health ?? 0) < 16 ||
         view.self.equipment.hand?.name !== "iron_sword" ||
@@ -733,6 +732,106 @@ export async function mealContactTrial(
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       const selector = "@e[tag=meal_contact_fixture,limit=1]";
+      if (pursuit) {
+        const live = body.trackContact?.(mob.id);
+        if (!live || hungry !== 16 || view.self.health !== 20)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const close = async (distance: number) => {
+          await expectRconSuccess(
+            r,
+            `execute at ${bot} run tp ${selector} ~-${distance} ~ ~`,
+          );
+          const origin = await readServerPosition(r, selector);
+          for (let i = 0; i < 12; i++) {
+            const [near, extra] = visibleThreats(await body.observe(), owner);
+            if (
+              live() &&
+              near?.id === mob.id &&
+              !extra &&
+              Math.abs(near.distance - distance) < 0.25
+            ) {
+              checkpoint("meal-pursuit-gap-" + near.distance.toFixed(2));
+              return (p: Point) => Math.hypot(p.x - origin.x, p.z - origin.z);
+            }
+            await delay(15);
+          }
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        };
+        await runtime.start();
+        const eating = () =>
+          store.snapshot().activeOperation?.operation.kind === "consume";
+        for (let i = 0; i < 100 && !eating(); i++) await delay(40);
+        await delay(250);
+        if (!eating() || history().some((a) => a.operation.kind === "move_to"))
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("meal-pursuit-start");
+        // Reposition only the original husk. Never damage the player or
+        // interrupt an operation from the fixture.
+        const firstGap = await close(4.6);
+        let gap: ((p: Point) => number) | undefined;
+        let minimum = Infinity;
+        for (let i = 0; i < 400; i++) {
+          await delay(40);
+          const ops = history();
+          const meals = ops.filter((a) => a.operation.kind === "consume");
+          const first = meals[0];
+          if (!first) continue;
+          if (
+            first.status !== "interrupted" ||
+            !live() ||
+            ops.some(
+              (a) => !a.bodyEvidence.sameLife || a.operation.kind === "attack",
+            )
+          )
+            return false;
+          const moves = ops.filter(
+            (a) =>
+              a.operation.kind === "move_to" &&
+              a.status === "successful" &&
+              a.purpose === "包囲・復活地点の危険から離脱",
+          );
+          if (!gap) {
+            const at = moves[0]?.bodyEvidence.after.position;
+            if (!at) continue;
+            if (moves.length !== 1 || firstGap(at) <= 7.5 || meals.length !== 1)
+              throw new SmokeError("MOVE_NOT_CONFIRMED");
+            // Restore the original distance before the next decision.
+            gap = await close(7.5);
+            checkpoint("meal-pursuit-first-" + firstGap(at).toFixed(2));
+            if ((await bread()) !== 5 || (await food()) !== hungry)
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+          }
+          if (eating()) {
+            const d = gap(await readServerPosition(r, bot));
+            if (minimum === Infinity)
+              checkpoint(
+                `meal-pursuit-retry-${moves.length}-gap-${d.toFixed(2)}`,
+              );
+            minimum = Math.min(minimum, d);
+            if (moves.length < 2 || minimum < 9) return false;
+          }
+          const meal = meals[1];
+          if (!meal) continue;
+          const start = meal.bodyEvidence.before.position;
+          const fed = await food();
+          checkpoint(`meal-pursuit-${meal.status}-fed-${fed}`);
+          return (
+            meals.length === 2 &&
+            meal.status === "successful" &&
+            moves.length >= 2 &&
+            !!start &&
+            gap(start) >= 9 &&
+            Number.isFinite(minimum) &&
+            gap(await readServerPosition(r, selector)) < 0.1 &&
+            (await bread()) === 4 &&
+            fed > hungry &&
+            client.survey.context().health === 20
+          );
+        }
+        return false;
+      }
+      // Isolate the first meal decision from damage and pursuit. Neither
+      // the contact nor the player is relocated once the runtime starts.
       const origin = await readServerPosition(r, selector);
       const gap = (p: Point) => Math.hypot(p.x - origin.x, p.z - origin.z);
       checkpoint(`armored-start-${hungry}-gap-${mob.distance.toFixed(2)}`);

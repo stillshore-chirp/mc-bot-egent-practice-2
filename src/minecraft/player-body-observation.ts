@@ -766,9 +766,9 @@ export function visibleDigContact(
       ) &&
       unoccludedToEntity(bot, entity)
     )
-      return true;
+      return entity.id;
   }
-  return false;
+  return undefined;
 }
 
 // Travel needs a much shorter sampling interval than a general observation.
