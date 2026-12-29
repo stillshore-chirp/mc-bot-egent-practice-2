@@ -523,7 +523,11 @@ it("uses a blocked repair's outstanding material count during a real prospect pa
     c.rain = true;
     if (!("restartFrom" in newTrip)) throw Error();
     const execute = vi.fn(async () => view);
-    await room.supply({ ...newTrip, stairStart: true }, execute, () => true);
+    await room.supply(
+      { ...newTrip, stairStart: true as const },
+      execute,
+      () => true,
+    );
     expect(execute).toHaveBeenCalledOnce();
     c.rain = false;
     c.tick = 200;

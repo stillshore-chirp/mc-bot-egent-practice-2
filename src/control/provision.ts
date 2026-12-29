@@ -1,16 +1,13 @@
+import { recordSelection } from "./provision-selection.js";
+import type { Action, Rest } from "./provision-action.js";
 import { treadOverlap } from "./grass-descent.js";
-import {
-  canPlant,
-  plantStep,
-  rememberStump,
-  type Stump,
-} from "./reforestation.js";
-import { fieldHut, type HutStep } from "./field-hut.js";
+import { canPlant, plantStep, rememberStump } from "./reforestation.js";
+import { fieldHut } from "./field-hut.js";
 import { recoveryHealth } from "../minecraft/food.js";
 import { forestWork, noteCut } from "./forest.js";
-import { forestValid, type ForestSite } from "./forest-site.js";
+import { forestValid } from "./forest-site.js";
 import { bedHead, hasBed, prepareBed, tableSpace } from "./bedding.js";
-import { breed, selectPair, type Pair } from "./breeding.js";
+import { breed, selectPair } from "./breeding.js";
 import {
   workshopAccess,
   workshopButton,
@@ -21,7 +18,7 @@ import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
 import { miningOrder } from "./materials.js";
 import { mineralYield, oreTier, oreTiers } from "../minecraft/ore.js";
-import { Roadwork, type RoadStep, type RoadTrip } from "./roadwork.js";
+import { Roadwork } from "./roadwork.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
   caveBank,
@@ -69,7 +66,6 @@ import {
   recordPassageWalk,
   refillTarget,
   retrace,
-  type Branch,
 } from "./gallery.js";
 import {
   address,
@@ -89,13 +85,7 @@ import {
 } from "./provision-policy.js";
 import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
-import {
-  fieldExit,
-  Garden,
-  canCultivate,
-  hoes,
-  type GardenWork,
-} from "./garden.js";
+import { fieldExit, Garden, canCultivate, hoes } from "./garden.js";
 import {
   drySandEdge,
   sandEdges,
@@ -111,12 +101,7 @@ import {
   storageSite,
 } from "./storehouse.js";
 import { offset, reservedSite } from "./homestead.js";
-import {
-  canLight,
-  lightStep,
-  torchReaches,
-  type LightWork,
-} from "./lighting.js";
+import { canLight, lightStep, torchReaches } from "./lighting.js";
 import {
   climbBack,
   leaveContestedStair,
@@ -136,7 +121,6 @@ import {
   findBreach,
   surveyYard,
   repairStep,
-  type RepairWork,
   noteRepairArrival,
 } from "./repair.js";
 import {
@@ -156,7 +140,6 @@ import {
   recovery,
   failedRecoveryPickup,
   recoveryView,
-  type Recovery,
 } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { BodyVisibleEntity } from "../minecraft/player-body-observation.js";
@@ -222,68 +205,7 @@ function canBridge(s: RoomState, free: Context["stock"]) {
     footingMaterials.some((name) => (free[name] ?? 0) > 0)
   );
 }
-interface Rest extends Step {
-  bed: Point;
-  exitStep?: boolean;
-}
-export interface SupplyTrace {
-  route: string[];
-  iron?: { item: string; n: number }[];
-}
-type Action = (
-  | Step
-  | Trip
-  | Recovery
-  | Rest
-  | Heat
-  | Walk
-  | RepairWork
-  | GardenWork
-  | RoadStep
-  | LightWork
-) & {
-  relay?: NonNullable<RoomState["relay"]>;
-  grove?: ForestSite;
-  stump?: Stump;
-  hutStep?: HutStep;
-  pair?: Pair;
-  workshop?: Point;
-  sortingAt?: string;
-  refillStep?: "out" | "back" | "join";
-  relayGuard?: () => boolean;
-  exitGuard?: () => boolean;
-  miningJob?: number;
-  resumeCut?: true;
-  visualOre?: true;
-  veinTarget?: Point;
-  deliveryFurnace?: Point;
-  retreat?: true;
-  trace?: SupplyTrace;
-  maintenance?: RoadTrip;
-  extension?: Point;
-  firstTable?: Point;
-  bedHead?: Point;
-  bedding?: true;
-  restoreButton?: true;
-  workshopDoor?: { door: Point; cross: boolean; clearDirt?: true };
-  visitField?: boolean;
-  timber?: Point;
-  harvest?: Harvest;
-  kilnFuel?: number;
-  repairWood?: { item: string; log: string };
-  spareUntil?: number;
-  reopen?: boolean;
-  inspection?: Point;
-  alternativeDimension?: string;
-  bank?: Point;
-  branch?: Branch;
-  opening?: Branch;
-  probe?: { pick: string; dimension: string; minimumDurability: number };
-  shore?: Point;
-  passage?: Passage;
-  swim?: Point;
-  guardSwim?: () => boolean;
-};
+export type { SupplyTrace } from "./provision-action.js";
 type Unsafe = (p: Point) => boolean;
 
 // Opportunistic pickup is not a recovery mission. A small horizontal
@@ -878,41 +800,7 @@ export class Provisioner {
     if (stage === "selection" && result) {
       if (result.op?.kind === "craft")
         this.craftCounts.set(result, c.stock[result.op.item] ?? 0);
-      const nowWaiting =
-        this.prospect.localWork(now, c.dimension) ||
-        !!s.smelting ||
-        s.jobs.some((j) => j.field?.stage === "grow" && j.next > now);
-      const primary =
-        "survey" in result ||
-        !!result.probe ||
-        !!result.trace?.iron ||
-        ("furnace" in result && !("input" in result));
-      if (exp.side && primary) {
-        checks.add("復帰", exp.side.reason + "から元工程を再評価");
-        delete exp.side;
-      } else if (!primary && nowWaiting && !("bed" in result)) {
-        const side = (exp.side ??= {
-          since: now,
-          until:
-            s.smelting?.check ??
-            (this.prospect.resumeAt > now
-              ? this.prospect.resumeAt
-              : now + 60000),
-          steps: 0,
-          reason: s.smelting
-            ? "製錬待ち"
-            : this.prospect.localWork(now, c.dimension)
-              ? "探索休止"
-              : "生育待ち",
-        });
-        side.steps++;
-        checks.add(
-          "割り込み",
-          side.reason + "に別工程を実行",
-          false,
-          side.until,
-        );
-      }
+      recordSelection(result, s, exp, c.dimension, now, this.prospect, checks);
     }
     if (
       result?.op &&
@@ -4330,7 +4218,7 @@ export class Provisioner {
         const op = { kind: "dig" as const, position: p };
         const phase = "手入れした畑の成熟小麦を収穫";
         if (!eligible({ phase, op })) continue;
-        const harvest = {
+        const harvest: Step = {
           ...approach(c, p, op, phase),
           expectedBlock: "wheat",
         };
@@ -7658,7 +7546,7 @@ export class Provisioner {
         ? await smelt(s, w, a, execute, current, () =>
             availableStock(s, w.context(), w),
           )
-        : "storage" in a
+        : a.storage
           ? await stores.run(s, w, a, execute, current)
           : await execute(
               op,
@@ -8012,7 +7900,7 @@ export class Provisioner {
       const e = s.experience;
       if (
         ok &&
-        "survey" in a &&
+        a.survey &&
         s.relay &&
         e?.depart &&
         e.passage?.walked &&
@@ -8024,7 +7912,7 @@ export class Provisioner {
       ) {
         deferPassage(e, e.passage, Date.now());
       }
-      if ("survey" in a)
+      if (a.survey)
         this.prospect.recordResult(a, ok, s.prospect, after.dimension);
       else if (a.inspection)
         this.prospect.recordInspection(a.inspection, ok, w, e);

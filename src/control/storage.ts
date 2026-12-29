@@ -225,9 +225,8 @@ interface Stockroom {
   position: Point;
   zone?: number;
 }
-export interface Trip extends Step {
+interface Visit extends Omit<Step, "deposit"> {
   storage: Stockroom;
-  take?: Request;
   reposition?: true;
   displayUse?: "marker" | Category;
   mineStore?: Point;
@@ -235,6 +234,23 @@ export interface Trip extends Step {
   passingStore?: true;
   spareGear?: "passing" | "local" | "output";
 }
+// A trip either inspects, withdraws or deposits. A single window request
+// cannot reserve the same capacity for both directions.
+export type Trip = Visit &
+  (
+    | { take: Request; deposit?: never }
+    | { take?: never; deposit?: NonNullable<Step["deposit"]> }
+  );
+
+// Untrusted or untyped callers must not turn a conflicting request into
+// a deposit just because TypeScript only constructs one direction.
+function conflictingTransfer(
+  deposit: Step["deposit"],
+  take: Request | undefined,
+) {
+  return !!deposit && !!take;
+}
+
 function contents(w: BodyWindowSnapshot) {
   const stock: Stock = {};
   for (const slot of w.slots.slice(0, w.inventoryStart)) {
@@ -590,19 +606,23 @@ export class Stores {
       };
     }
   }
+  private trip(c: Context, storage: Stockroom): Visit;
+  private trip(
+    c: Context,
+    storage: Stockroom,
+    take: Request,
+  ): Trip & { take: Request };
   private trip(c: Context, storage: Stockroom, take?: Request): Trip {
     const p = storage.position;
     const phase = take ? "拠点から補充・" + take.item : "拠点の在庫を確認";
-    return {
-      storage,
-      ...(take ? { take } : {}),
-      ...(distance(c.position, p) > storageReach
+    const step: Pick<Step, "phase" | "op"> =
+      distance(c.position, p) > storageReach
         ? move(p, phase + "へ")
         : {
             phase,
             op: { kind: "open_window", target: { kind: "block", position: p } },
-          }),
-    };
+          };
+    return take ? { storage, take, ...step } : { storage, ...step };
   }
   private read(p: Point) {
     return this.snapshot(p)?.stock;
@@ -1125,7 +1145,7 @@ export class Stores {
           !(deposit ?? take)?.item.endsWith("_log"))
       )
         return false;
-      if (deposit && take) return false;
+      if (conflictingTransfer(deposit, take)) return false;
       if (!deposit && (!take || !before[take.item])) return true;
       if ("relay" in t && t.relayGuard && !t.relayGuard()) return false;
       const request = deposit ?? take;

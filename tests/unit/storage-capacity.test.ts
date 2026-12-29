@@ -580,9 +580,12 @@ it.each([
     const { s, c, w, stores } = fixture();
     const start = { ...home, y: mode === "same level" ? 70 : 18, x: -25 };
     c.position = start;
-    const trip = stores.inspect(c);
-    if (!trip || trip.op?.kind !== "move_to") throw Error();
-    if (mode === "take") trip.take = { item: "iron_pickaxe", count: 1 };
+    const inspection = stores.inspect(c);
+    if (!inspection || inspection.op?.kind !== "move_to") throw Error();
+    const trip =
+      mode === "take"
+        ? { ...inspection, take: { item: "iron_pickaxe", count: 1 } }
+        : inspection;
     let active = true;
     await stores.run(
       s,

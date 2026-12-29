@@ -1,3 +1,4 @@
+import type { Action } from "./provision-action.js";
 import { rememberStump } from "./reforestation.js";
 import { canLight } from "./lighting.js";
 import { RiverTravel } from "./river.js";
@@ -281,7 +282,7 @@ export class ControlRoom {
     stage: "preview" | "selection" = "selection",
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
-  ) {
+  ): Action | undefined {
     if (
       !this.provisionDue ||
       this.running ||
@@ -537,7 +538,7 @@ export class ControlRoom {
         const site =
           "survey" in action && action.returning && !action.via
             ? "home/return"
-            : "survey" in action && !action.returning
+            : action.survey && !action.returning
               ? address(
                   action.gallery
                     ? "gallery"

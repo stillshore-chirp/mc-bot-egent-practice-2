@@ -3085,9 +3085,7 @@ export class CompanionRuntime {
                     ...(stock?.op === op && stock.workshopDoor
                       ? { workshopDoor: stock.workshopDoor }
                       : {}),
-                    ...(stock?.op === op &&
-                    "resumeFace" in stock &&
-                    stock.resumeFace
+                    ...(stock?.op === op && stock.survey && stock.resumeFace
                       ? {
                           stopOnStall: "resumeFace" as const,
                           onReachableIron: (position: {
