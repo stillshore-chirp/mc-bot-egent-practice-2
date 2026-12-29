@@ -1,3 +1,4 @@
+import { potionTrial, type PotionEvidence } from "./potion-trial.js";
 import { pursuitHome, type PursuitEvidence } from "./pursuit-home.js";
 import { travelContact } from "../../src/player/field-defense.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -528,6 +529,63 @@ export async function woundedPickupTrial(
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("pickup-resumed");
   } finally {
+    store.close();
+  }
+}
+
+export async function openWallTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  mirror: boolean,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  const e: PotionEvidence = {
+    exitThreat: false,
+    earlyExit: false,
+    guardMs: 0,
+    potionEffect: false,
+    withdrewMs: null,
+    clearOfWitch: false,
+    patrolFinished: false,
+    deaths: 0,
+    minHealth: null,
+  };
+  try {
+    await potionTrial(
+      r,
+      bot,
+      room,
+      store,
+      runtime,
+      e,
+      async () => undefined,
+      mirror ? "east" : "west",
+    );
+  } finally {
+    checkpoint(
+      "potion-summary-" +
+        [
+          Number(e.potionEffect),
+          e.withdrewMs,
+          Number(e.patrolFinished),
+          Number(e.exitThreat),
+          e.approachedMs,
+          e.turnMs,
+          e.returnedMs,
+          e.guardMs,
+          e.deaths,
+          e.minHealth,
+          e.longestGuardMs ?? 0,
+          e.lostCover ?? 0,
+        ].join("-"),
+    );
+    await runtime.shutdown();
     store.close();
   }
 }

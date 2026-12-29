@@ -1,4 +1,3 @@
-import { potionTrial, type PotionEvidence } from "./potion-trial.js";
 import { runProbe } from "./probe-cases.js";
 import { withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial, treePostsTrial } from "./timber-trial.js";
@@ -109,6 +108,7 @@ import {
   trafficTrial,
 } from "./ordeal-navigation.js";
 import {
+  openWallTrial,
   endermanTrial,
   pinnedMiner,
   pursuitReturnTrial,
@@ -389,57 +389,11 @@ export async function verifyOrdeal(
   const selected = process.env.COMPANION_ORDEAL_SCENE;
   // Diagnostic selectors cannot be represented by the acceptance scene enum.
   if (selected?.startsWith("probe/")) {
-    const openWall = async (mirror: boolean) => {
-      const store = CompanionStore.open(":memory:", { ownerUsername: owner });
-      const room = makeRoom(client, store);
-      const runtime = create(body, owner, store, room);
-      const e: PotionEvidence = {
-        exitThreat: false,
-        earlyExit: false,
-        guardMs: 0,
-        potionEffect: false,
-        withdrewMs: null,
-        clearOfWitch: false,
-        patrolFinished: false,
-        deaths: 0,
-        minHealth: null,
-      };
-      try {
-        await potionTrial(
-          r,
-          bot,
-          room,
-          store,
-          runtime,
-          e,
-          async () => undefined,
-          mirror ? "east" : "west",
-        );
-      } finally {
-        checkpoint(
-          "potion-summary-" +
-            [
-              Number(e.potionEffect),
-              e.withdrewMs,
-              Number(e.patrolFinished),
-              Number(e.exitThreat),
-              e.approachedMs,
-              e.turnMs,
-              e.returnedMs,
-              e.guardMs,
-              e.deaths,
-              e.minHealth,
-              e.longestGuardMs ?? 0,
-              e.lostCover ?? 0,
-            ].join("-"),
-        );
-        await runtime.shutdown();
-        store.close();
-      }
-    };
     const actions = {
-      "potion-wall": () => openWall(false),
-      "potion-turn": () => openWall(true),
+      "potion-wall": () =>
+        openWallTrial(client, body, r, bot, owner, create, false),
+      "potion-turn": () =>
+        openWallTrial(client, body, r, bot, owner, create, true),
       "mine-hut": () => mineHutTrial(client, body, r, bot),
       "forest-hut": () => forestHutTrial(client, body, r, bot, owner, create),
       "table-grid": () => tableTrial(client, body, r, bot),
