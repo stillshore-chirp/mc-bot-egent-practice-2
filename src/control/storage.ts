@@ -13,6 +13,7 @@ import {
 } from "../minecraft/chest-display.js";
 import {
   freesSlot,
+  unloadStone,
   workshopCargo,
   relaySupplies,
   reserve,
@@ -1190,6 +1191,12 @@ export class Stores {
         64,
         deposit ? capacity(window, item) : (before[item] ?? 0),
       );
+      const sortingStone =
+        deposit &&
+        item === "cobblestone" &&
+        "relay" in t &&
+        "sortingAt" in t &&
+        !!t.sortingAt;
       if (deposit) {
         const forest = t.forestStore;
         const relay =
@@ -1206,6 +1213,12 @@ export class Stores {
             ? mineReserve
             : homeReserve;
         const free = availableStock(s, ctx, w);
+        // The box or a reservation may have changed since planning.
+        if (
+          sortingStone &&
+          (!relay || unloadStone(ctx.stock, free, count) !== count)
+        )
+          return false;
         const starter =
           t.spareGear === "passing" &&
           count === 1 &&
@@ -1258,7 +1271,10 @@ export class Stores {
       }
       const remaining = contents(moved.window);
       update(moved.window);
-      if (t.passingStore && (item === "raw_copper" || treeSeed(item))) {
+      if (
+        sortingStone ||
+        (t.passingStore && (item === "raw_copper" || treeSeed(item)))
+      ) {
         const used = (v: View) =>
           v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
         if (used(moved) >= used(after)) return false;

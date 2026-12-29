@@ -216,7 +216,7 @@ async function transferByClicks(
     if (signal.aborted) throw abortError(signal);
     let held = selectedItem(window);
     if (held?.type !== itemType || held.metadata !== metadata) {
-      const source = window.findItemRange(
+      let source = window.findItemRange(
         sourceStart,
         sourceEnd,
         itemType,
@@ -228,6 +228,23 @@ async function transferByClicks(
         throw new Error(
           "The requested item count is not available in the transfer source",
         );
+      // A partial stone deposit should empty a stack when possible. With
+      // 64 + 5, taking 37 from the first stack alone still uses two slots.
+      if (
+        sourceStart === window.inventoryStart &&
+        source.name === "cobblestone" &&
+        source.count > remaining
+      ) {
+        const small = window.slots
+          .slice(sourceStart, sourceEnd)
+          .find(
+            (item) =>
+              item?.type === itemType &&
+              item.metadata === metadata &&
+              item.count <= remaining,
+          );
+        if (small) source = small;
+      }
       lastSourceSlot = source.slot;
       await click(source.slot, 0);
       held = selectedItem(window);
