@@ -65,6 +65,7 @@ import {
   ironStackTrial,
   mineralStackTrial,
   oreClimbTrial,
+  oreApproachTrial,
 } from "./ordeal-iron.js";
 import {
   capacityTrial,
@@ -493,6 +494,8 @@ export async function verifyOrdeal(
       "repair-resume": () => interruptedRepair(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
+      "iron-approach": () =>
+        oreApproachTrial(client, body, r, bot, owner, create),
       climb: () => oreClimbTrial(client, body, r, bot),
       detour: () => ironDetourTrial(client, body, r, bot),
       "open-stacks": () =>

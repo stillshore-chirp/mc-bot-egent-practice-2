@@ -87,7 +87,7 @@ type Modifiers = Expedition & Travel & Worksite & Resources & Diagnostics;
 interface Expedition {
   miningJob?: number;
   resumeCut?: true;
-  visualOre?: true;
+  oreSight?: "camera" | "survey";
   veinTarget?: Point;
   deliveryFurnace?: Point;
   branch?: Branch;

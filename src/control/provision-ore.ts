@@ -16,6 +16,9 @@ import {
 import { range } from "./provision-policy.js";
 import type { leavingContestedLoss } from "./recovery.js";
 
+// Local line-of-sight check, not permission to travel to a remembered block.
+export const oreRecheckRange = 6;
+
 export function visibleMinerals(
   {
     checks,
@@ -54,7 +57,7 @@ export function visibleMinerals(
       p: Point,
       name: string,
       phase: string,
-      visualOre?: boolean,
+      sight: "camera",
     ) => Action | undefined;
     deferredOres: Map<
       string,
@@ -153,7 +156,7 @@ export function visibleMinerals(
         continue;
       }
       const action = ready
-        ? oreStep(p, b.name, phase, true)
+        ? oreStep(p, b.name, phase, "camera")
         : { op: equipPick(pick), phase: "露出鉱物の採掘準備" };
       if (eligible(action)) {
         checks.count(b.name, "selected");
@@ -169,7 +172,7 @@ export function visibleMinerals(
       fitsOre(arrival.recheck) &&
       arrival.dimension === c.dimension &&
       now < arrival.until &&
-      range(c.position, arrival.target) <= 4
+      range(c.position, arrival.target) <= oreRecheckRange
     ) {
       const p = cell(arrival.target);
       if (

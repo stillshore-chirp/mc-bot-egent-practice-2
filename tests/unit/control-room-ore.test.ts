@@ -797,3 +797,130 @@ it.each([
     if (repairDistance === 3) expect(room.decisions[0]?.orePass).toBe("repair");
   },
 );
+
+it.each([
+  "survey",
+  "visible",
+  "gone",
+  "obscured",
+  "expired",
+  "no floor",
+  "stalled",
+])("rechecks a nearby vein only after actual progress (%s)", async (mode) => {
+  const { store, world, agent, blocks } = setup();
+  const p = { ...origin, x: 23 };
+  blocks.set(key(p), "iron_ore");
+  if (mode !== "no floor")
+    for (let x = 18; x < 23; x++) blocks.set(key({ x, y: 69, z: 0 }), "stone");
+  let position = origin;
+  const stock = { iron_pickaxe: 1, iron_sword: 1, bread: 4, torch: 16 };
+  let seen = true;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock, position }),
+      ironSites: () => (mode === "survey" && seen ? [p] : []),
+    },
+    agent,
+  );
+  const plan = () =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inventory: [{ name: "iron_pickaxe", slot: 11, durability: 100 }],
+          equipment: { hand: { name: "iron_pickaxe", durability: 100 } },
+        },
+        perception: {
+          ...view.perception,
+          blocks:
+            seen && mode !== "survey"
+              ? [
+                  {
+                    name: "iron_ore",
+                    position: { ...p, dimension: "overworld" },
+                    distance: p.x - position.x,
+                  },
+                ]
+              : [],
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  const first = plan();
+  if (first?.op?.kind !== "move_to" || first.op.position.x !== 23.5)
+    throw Error("expected iron approach");
+  await room.supply(
+    first,
+    async () => {
+      position = { ...origin, x: 18.5, z: 0.5 };
+      return null;
+    },
+    () => true,
+  );
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.now() + (mode === "expired" ? 16000 : 1000));
+  onTestFinished(() => clock.mockRestore());
+  seen = false;
+  if (mode === "gone") blocks.delete(key(p));
+  const look = plan();
+  if (mode === "gone" || mode === "expired") {
+    expect(look?.op?.kind).not.toBe("look");
+    expect(look?.op).not.toEqual(first.op);
+    return;
+  }
+  if (look?.op?.kind !== "look") throw Error("expected local check");
+  await room.supply(
+    look,
+    async () => view,
+    () => true,
+  );
+  seen = mode !== "obscured";
+  const leg = plan();
+  expect(leg?.op).not.toEqual(first.op);
+  if (!seen || mode === "no floor") {
+    expect(leg?.veinTarget).toBeUndefined();
+    expect(leg?.op?.kind).not.toBe("look");
+    expect(leg?.op?.kind).not.toBe("dig");
+    return;
+  }
+  expect(leg?.veinTarget).toEqual(p);
+  if (leg?.op?.kind !== "move_to") throw Error("expected foothold");
+  const dest = leg.op.position;
+  await room.supply(
+    leg,
+    async () => {
+      if (mode === "stalled") return null;
+      position = dest;
+      return view;
+    },
+    () => true,
+  );
+  clock.mockReturnValue(Date.now() + 1000);
+  if (mode === "stalled") {
+    const next = plan();
+    expect(next?.veinTarget).toBeUndefined();
+    expect(next?.op).not.toEqual(first.op);
+  } else {
+    const cut = plan();
+    expect(cut?.op).toEqual({ kind: "dig", position: p });
+    if (!cut) throw Error();
+    await room.supply(
+      cut,
+      async () => {
+        seen = false;
+        blocks.delete(key(p));
+        Object.assign(stock, { raw_iron: 1 });
+        return view;
+      },
+      () => true,
+    );
+    const next = plan();
+    expect(next?.op).not.toEqual(cut.op);
+    expect(next?.op).not.toEqual(first.op);
+    expect(next?.op?.kind).not.toBe("look");
+  }
+});

@@ -993,3 +993,126 @@ export async function firstIronTrial(
     await delay(500);
   }
 }
+
+export async function oreApproachTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  startMineTrip(store);
+  const count = (name: string) =>
+    readInventoryCount(r, bot, name, "#ore", "fixture");
+  const events: string[] = [];
+  let hungry = 20;
+  const execute: PlayerBody["execute"] = async (op, ...args) => {
+    checkpoint("approach-" + op.kind);
+    if (!events.length && op.kind === "move_to" && op.position.x === 33.5) {
+      // Walk the first 18 blocks for real. Inject only failure to finish
+      // the final stretch, then make the next decision a meal.
+      const walk = await body.execute(
+        { ...op, position: { ...op.position, x: 28.5 }, range: 0.35 },
+        ...args,
+      );
+      const pos = await readServerPosition(r, bot);
+      const left = Math.hypot(pos.x - 33.5, pos.y - 208, pos.z + 14.5);
+      checkpoint("approach-remaining-" + String(Math.round(left * 10)));
+      if (
+        walk.status !== "successful" ||
+        left <= 4 ||
+        left > 6 ||
+        left <= op.range
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await r.command("effect give " + bot + " hunger 2 180 true");
+      await delay(2450);
+      const after = await body.observe();
+      hungry = after.self.food ?? 20;
+      if (hungry >= 19 || hungry < 6)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      events.push("partial");
+      return {
+        ...walk,
+        operation: op,
+        status: "failed",
+        detail: "Stopped short of the ore",
+        after,
+      };
+    }
+    const result = await body.execute(op, ...args);
+    if (result.status === "successful") {
+      events.push(
+        op.kind === "dig" &&
+          op.position.x === 33 &&
+          op.position.y === 208 &&
+          op.position.z === -15
+          ? "ore"
+          : op.kind,
+      );
+    }
+    return result;
+  };
+  const watched = new Proxy(body, {
+    get(target, prop): unknown {
+      if (prop === "execute") return execute;
+      const value: unknown = Reflect.get(target, prop);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const runtime = create(watched, owner, store, makeRoom(client, store));
+  try {
+    for (const cmd of [
+      "fill 6 207 -17 36 207 -13 stone",
+      "setblock 33 208 -15 iron_ore",
+      "tp " + bot + " 10.5 208 -14.5 -90 0",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["iron_sword", "bread 8", "torch 12"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(1200);
+    if (
+      (await count("raw_iron")) !== 0 ||
+      !client.survey.ironSites().some((p) => p.x === 33)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await runtime.start();
+    const end = Date.now() + 24000;
+    while (Date.now() < end && !client.survey.context().stock.raw_iron) {
+      await delay(150);
+      if (
+        events.length > 10 ||
+        (events.includes("partial") && client.survey.context().position.x < 26)
+      )
+        break;
+    }
+    if (!(await runtime.stop(owner))) return false;
+    const stopped = events.length;
+    await delay(700);
+    if (!store.snapshot().stopped || events.length !== stopped) return false;
+    checkpoint("approach-history-" + events.join("-"));
+    await r.command(
+      "execute store success score #mined fixture run execute if block 33 208 -15 air",
+    );
+    const meal = events.indexOf("consume");
+    const leg = events.indexOf("move_to");
+    return (
+      events[0] === "partial" &&
+      meal > 0 &&
+      leg > meal &&
+      events.indexOf("ore") > leg &&
+      (await count("bread")) === 7 &&
+      ((await body.observe()).self.food ?? 0) > hungry &&
+      (await readScore(r, "#mined", "fixture")) === 1 &&
+      (await count("raw_iron")) === 1
+    );
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}

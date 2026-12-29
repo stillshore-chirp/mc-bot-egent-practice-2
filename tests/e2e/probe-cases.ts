@@ -26,6 +26,7 @@ export const cases = [
   "vanished-chest",
   "spare-pick",
   "iron-depth",
+  "iron-approach",
   "reserve-face",
   "continue-stairs",
   "stairs",

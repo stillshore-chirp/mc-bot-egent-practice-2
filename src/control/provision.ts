@@ -28,7 +28,7 @@ import {
   deliverOre,
 } from "./provision-furnace.js";
 import { unloadCargo, expeditionStorage } from "./provision-storage.js";
-import { visibleMinerals } from "./provision-ore.js";
+import { oreRecheckRange, visibleMinerals } from "./provision-ore.js";
 import { relaySupplies } from "./provision-workshop.js";
 import {
   soilSearch,
@@ -361,6 +361,7 @@ export class Provisioner {
     until: number;
   };
   private missedVein?: {
+    failedStand?: true;
     dimension: string;
     from: Point;
     target: Point;
@@ -1913,7 +1914,7 @@ export class Provisioner {
       p: Point,
       name: string,
       phase: string,
-      visualOre = false,
+      sight: "camera" | "survey",
     ): Action | undefined => {
       const direct = approach(c, p, { kind: "dig", position: p }, phase);
       const miss = this.missedVein;
@@ -1927,14 +1928,17 @@ export class Provisioner {
         return {
           ...direct,
           expectedBlock: name,
-          ...(visualOre ? { visualOre: true as const } : {}),
+          oreSight: sight,
         };
+      if (miss.failedStand) return;
       const via = (leg?: Step): Action | undefined =>
-        leg && { ...leg, veinTarget: p, expectedBlock: name, visualOre: true };
+        leg && { ...leg, veinTarget: p, expectedBlock: name, oreSight: sight };
       if (detour) return via(detour.leg);
       const route: { leg?: Step } = {};
       detour = route;
-      let best = range(c.position, p) - 2;
+      // Near the vein, even a short step can put the block in reach.
+      const local = range(c.position, direct.op.position) <= oreRecheckRange;
+      let best = local ? 4 : range(c.position, p) - 2;
       const walkable = {
         block: (q: Point) => {
           const b = w.block(q);
@@ -1948,7 +1952,12 @@ export class Provisioner {
         10,
         (q) => {
           const d = range(q, p);
-          if (d < 2 || d >= best || range(c.position, q) < 3) return;
+          if (
+            d < (local ? 1 : 2) ||
+            d >= best ||
+            (!local && range(c.position, q) < 3)
+          )
+            return;
           const leg = move(q, "露出鉱物に近づく足場へ移動", 0.65);
           if (!eligible(leg)) return;
           best = d;
@@ -3080,7 +3089,8 @@ export class Provisioner {
     const dig = (p: Point, name: string, phase: string): Step | undefined => {
       const op = { kind: "dig", position: p } as const;
       if (!eligible({ phase, op })) return;
-      if (oreTier(name) > 0) return oreStep(p, name, phase);
+      // ironSites requires a visible block or an exposed face.
+      if (oreTier(name) > 0) return oreStep(p, name, phase, "survey");
       if (name === "stone" && range(c.position, p) > 4) {
         for (const stand of quarryStands(
           w,
@@ -4870,7 +4880,7 @@ export class Provisioner {
               z: a.veinTarget.z + 0.5,
             }
           : op.position,
-        ...(a.visualOre ? { recheck: a.expectedBlock } : {}),
+        ...(a.oreSight === "camera" ? { recheck: a.expectedBlock } : {}),
         until: Date.now() + 15000,
         dimension: before.dimension,
       };
@@ -5170,13 +5180,40 @@ export class Provisioner {
             until: Date.now() + failureRetryMs,
           };
       }
-      if (op.kind === "move_to" && oreTier(a.expectedBlock ?? "") > 0)
+      if (
+        op.kind === "move_to" &&
+        a.expectedBlock &&
+        oreTier(a.expectedBlock) > 0
+      ) {
+        const after = w.context();
+        const remaining = range(after.position, op.position);
+        // Keep the failed destination on cooldown. If the walk got close,
+        // recheck once from here and route to a different, connected stand
+        // only after a new sighting. A failed detour cannot renew the look.
+        const near =
+          a.oreSight &&
+          !a.veinTarget &&
+          before.dimension === after.dimension &&
+          remaining <= oreRecheckRange &&
+          remaining < range(before.position, op.position) - 2;
         this.missedVein = {
           dimension: before.dimension,
-          from: before.position,
+          from: near ? after.position : before.position,
+          ...(a.veinTarget &&
+          range(before.position, a.veinTarget) <= oreRecheckRange
+            ? { failedStand: true as const }
+            : {}),
           target: a.veinTarget ?? cell(op.position),
           until: Date.now() + failureRetryMs,
         };
+        if (near)
+          this.oreArrival = {
+            dimension: after.dimension,
+            target: op.position,
+            recheck: a.expectedBlock,
+            until: Date.now() + 15000,
+          };
+      }
       if (a.bank)
         this.blockedBanks.push({
           p: a.bank,
