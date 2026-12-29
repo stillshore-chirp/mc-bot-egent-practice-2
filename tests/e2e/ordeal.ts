@@ -969,6 +969,219 @@ async function storageTrial(
   }
 }
 
+// The owner is absent. Reaching the waypoint confirms the movement only.
+// Let the runtime execute a fresh decision, never replay a saved plan.
+async function goalHandoffTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const goal = {
+    source: "owner" as const,
+    title: "Approach the owner",
+    successCondition: "Observe the owner within two blocks",
+  };
+  const target = { x: 10.5, y: 208, z: -16.5 };
+  const plot = { x: 12, y: 208, z: -17 };
+  const saved = () => {
+    const value = store.snapshot().goal;
+    return (
+      value?.source === goal.source &&
+      value.title === goal.title &&
+      value.successCondition === goal.successCondition
+    );
+  };
+  let issued = false;
+  let runtime = new CompanionRuntime({
+    ownerUsername: owner,
+    body,
+    store,
+    agent: {
+      async decide() {
+        const first = !issued;
+        issued = true;
+        return {
+          speech: null,
+          goal,
+          plan: first
+            ? {
+                purpose: "Walk toward the last known meeting point",
+                steps: [
+                  {
+                    operation: {
+                      kind: "move_to" as const,
+                      position: target,
+                      range: 0.45,
+                    },
+                    expectedOutcome: "Reach the meeting point",
+                  },
+                ],
+              }
+            : null,
+          memoryUpdates: [],
+          relationshipSummary: null,
+          waitMs: 60000,
+          knowledgeQuery: null,
+        };
+      },
+    },
+    say: async () => undefined,
+  });
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -3 207 -20 15 207 -14 stone",
+      "fill -3 208 -20 15 211 -14 air",
+      "setblock 12 208 -17 dirt",
+      "clear " + bot,
+      "give " + bot + " bread 4",
+      "tp " + bot + " 0.5 208 -16.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(800);
+    const start = await readServerPosition(r, bot);
+    if (
+      Math.abs(start.x - 0.5) > 0.5 ||
+      start.y !== 208 ||
+      client.survey.block(plot) !== "dirt"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("goal-approach");
+    await runtime.start();
+    let witnessed = false;
+    for (let i = 0; i < 500; i++) {
+      await delay(50);
+      const state = store.snapshot();
+      if (state.activeOperation?.operation.kind === "move_to") {
+        const status = runtime.recordingStatus();
+        witnessed ||= status.executingHead && status.goal?.title === goal.title;
+      }
+      if (state.lastOutcome?.operation.kind === "move_to") break;
+    }
+    const arrived = await readServerPosition(r, bot);
+    const move = store.snapshot();
+    checkpoint(
+      [
+        "goal-move",
+        Number(witnessed),
+        move.lastOutcome?.status,
+        Number(saved()),
+        Number(runtime.status().goal?.title === goal.title),
+      ].join("-"),
+    );
+    if (
+      !witnessed ||
+      move.lastOutcome?.operation.kind !== "move_to" ||
+      move.lastOutcome.status !== "successful" ||
+      move.plan ||
+      runtime.status().goal?.title === goal.title ||
+      runtime.recordingStatus().savedGoal?.title !== goal.title ||
+      !saved() ||
+      Math.hypot(
+        arrived.x - target.x,
+        arrived.y - target.y,
+        arrived.z - target.z,
+      ) > 0.6
+    )
+      return false;
+    checkpoint("goal-waypoint");
+    if (!(await runtime.stop(owner)) || !store.snapshot().stopped || !saved())
+      return false;
+    await runtime.shutdown();
+    await client.disconnect("goal handoff");
+    await delay(700);
+    await client.connect(AbortSignal.timeout(30000));
+    await delay(700);
+    const room = makeRoom(client, store);
+    runtime = create(body, owner, store, room);
+    await runtime.start();
+    const stopped = runtime.status();
+    if (
+      !stopped.stopped ||
+      stopped.currentOperation ||
+      stopped.goal ||
+      !saved() ||
+      client.survey.block(plot) !== "dirt"
+    )
+      return false;
+    checkpoint("goal-stopped");
+    const title = "Clear a soil sample";
+    await room.command(
+      {
+        request: randomUUID(),
+        dimension: client.survey.context().dimension,
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title,
+            goal: "",
+            priority: 50,
+            schedule: { when: "now" },
+            deadline: null,
+            intent: { kind: "clear", a: plot, b: plot },
+          },
+        },
+      },
+      {
+        interrupted: () => undefined,
+        stopped: () => store.snapshot().stopped,
+        stop: async () => false,
+        resume: async () => false,
+      },
+    );
+    // resume() waits for the turn. Inspect the active dig before it settles.
+    const resumed = runtime.resume(owner).catch(() => false);
+    let local = false;
+    let mixed = false;
+    for (let i = 0; i < 400; i++) {
+      await delay(25);
+      const state = store.snapshot();
+      const active = state.activeOperation;
+      if (active?.operation.kind === "dig") {
+        const status = runtime.recordingStatus();
+        mixed ||= !saved() || status.goal?.title === goal.title;
+        local ||=
+          status.currentOperation?.kind === "dig" &&
+          status.mission?.title === title &&
+          status.executingHead &&
+          key(active.operation.position) === key(plot);
+      }
+      if (state.lastOutcome?.operation.kind === "dig") break;
+    }
+    const ok = await resumed;
+    const result = store.snapshot().lastOutcome;
+    if (
+      !ok ||
+      !local ||
+      mixed ||
+      !saved() ||
+      result?.operation.kind !== "dig" ||
+      key(result.operation.position) !== key(plot) ||
+      result.status !== "successful"
+    )
+      return false;
+    checkpoint("goal-local-dig");
+    await r.command(
+      "execute store success score #handoff fixture run execute if block 12 208 -17 air",
+    );
+    return (await readScore(r, "#handoff", "fixture")) === 1;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    if (client.isConnected) {
+      await r.command("clear " + bot);
+      await r.command("tp " + bot + " 0.5 70 0.5");
+    }
+    await r.command("fill -3 207 -20 15 211 -14 air");
+  }
+}
+
 // Disposable probe only. Keep gameplay inactive until the restart has
 // delivered its first death, terrain and inventory, as on process startup.
 async function reconnectLossTrial(
@@ -16023,6 +16236,8 @@ export async function verifyOrdeal(
       capacity: () => capacityTrial(client, body, r, bot, owner),
       gear: () => gearTrial(client, body, r, bot, owner, create),
       "gear-pair": () => gearTrial(client, body, r, bot, owner, create, true),
+      "goal-handoff": () =>
+        goalHandoffTrial(client, body, r, bot, owner, create),
       "reconnect-loss": () =>
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>

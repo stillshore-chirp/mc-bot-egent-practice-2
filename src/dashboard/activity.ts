@@ -39,6 +39,7 @@ export const activityMarkup = `
     <div id="actSteps" aria-label="行動の流れ"></div>
     <div id="actCondition"></div>
     <div class="actLine"><span>次の一手</span><div id="actNext" class="clip"></div></div>
+    <div id="actSaved"></div>
   </div>
   <div class="resultBlock">
     <div class="actLine"><b id="actJudgment"></b><span id="actProgress"></span></div>
@@ -85,7 +86,8 @@ ${terraces.map(([x, y], i) => `.strata i:nth-child(${i + 1}){left:${((x - 22) * 
 #actSteps .running{border-color:#ae8bff;background:#482d7d;color:#f6f1ff}
 #actSteps .upcoming{border-style:dashed;color:#d5c7ff}
 #actNext{color:#dfdafa}
-#activity:not(.expanded) #actCondition,#actCondition:empty{display:none}
+#activity:not(.expanded) #actCondition,#actCondition:empty,#activity:not(.expanded) #actSaved,#actSaved:empty{display:none}
+#actSaved{border-top:1px solid var(--line);padding-top:7px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 #actCondition{color:#cecce8;overflow-wrap:anywhere}
 #actJudgment{font-size:16px;color:#ded9fa}
 #actJudgment[data-tone=good]{color:#86ebc9}
@@ -291,12 +293,14 @@ function activityAt(s, at, speed, results, position) {
   const history = resting ? recentActivity(results) : [];
   const latest = history.at(-1);
   const activeGoal = prior || daily ? null : s.goal;
+  const local = !job && !work && !daily && !activeGoal && running && s.plan?.purpose;
   const goal =
     job?.goal ||
     job?.title ||
     (work && s.workGoal?.title) ||
     daily?.title ||
     activeGoal?.title ||
+    local ||
     prior?.goal ||
     prior?.title ||
     (previousWork && s.workGoal?.title) ||
@@ -307,6 +311,7 @@ function activityAt(s, at, speed, results, position) {
     job?.phase ||
     work?.phase ||
     daily?.phase ||
+    (local && actName(op)) ||
     s.plan?.purpose ||
     (op && actName(op)) ||
     prior?.phase ||
@@ -483,15 +488,16 @@ function activityAt(s, at, speed, results, position) {
     pastResults,
     progress,
     judgment: judge(),
+    saved: s.savedGoal?.title ? "目標の記録 ・ " + s.savedGoal.title : "",
     goalLabel:
-      latest ? "直近の作業" : field?.objective && !previousWork ? "取り組み中の目標" : prior?.status === "queued"
+      local ? "現在の作業" : latest ? "直近の作業" : field?.objective && !previousWork ? "取り組み中の目標" : prior?.status === "queued"
         ? "予約の目標"
         : prior?.status === "waiting" ? "回答待ちの目標"
         : prior || previousWork
           ? "前の作業"
           : upkeep && !activeGoal ? "確認対象" : "最終目標",
     phaseLabel:
-      latest ? "直近の手順" : blocked && s.workGoal?.successCondition
+      local ? "操作" : latest ? "直近の手順" : blocked && s.workGoal?.successCondition
         ? "達成条件"
         : prior || previousWork
           ? "作業の状態"
@@ -617,6 +623,7 @@ function resetActivity(reason) {
   byId("actBars").hidden = true;
   actText("nowLabel", historyAt ? "再現時の行動" : "今していること");
   actText("actCondition", "");
+  actText("actSaved", "");
   actText("goalLabel", "最終目標");
   actText("phaseLabel", "目先の目標");
   actText("nowVerb", reason);
@@ -650,6 +657,7 @@ function showActivity(r) {
     "actCondition",
     a.condition && a.condition !== a.phase ? "達成条件 ・ " + a.condition : "",
   );
+  actText("actSaved", a.saved);
   actText("actNext", a.intention);
   const steps = clear("actSteps");
   steps.classList.toggle("pastResults", a.pastResults);
