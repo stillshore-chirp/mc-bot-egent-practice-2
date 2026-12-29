@@ -813,6 +813,145 @@ it.each([
 );
 
 it.each([
+  "ready",
+  "empty",
+  "hurt",
+  "hungry",
+  "reserved",
+  "locked",
+  "surface",
+  "ordinary",
+  "snacks",
+  "two",
+  "one",
+  "no route",
+  "local",
+] as const)(
+  "relay meals keep a fit miner working instead of climbing for one steak (%s)",
+  async (mode) => {
+    const { store, world, blocks, agent, state, add } = setup();
+    if (mode === "reserved")
+      await add(
+        { kind: "supply", item: "cooked_beef", count: 3 },
+        { when: "at", time: Date.now() + 60000 },
+      );
+    const s = state();
+    const home = { x: 0, y: 80, z: 0 };
+    const work = { ...home, y: 26 };
+    const chest = { ...work, z: -1 };
+    const entry = { ...work, x: -1 };
+    const table = { ...work, z: 1 };
+    const tip = { x: 7, y: 16, z: 1 };
+    s.landmarks = { home, respawn: home };
+    s.experience = initialExperience("overworld", 1);
+    s.experience.depart = 1;
+    s.experience.descended = true;
+    s.experience.galleries =
+      mode === "no route"
+        ? []
+        : [{ y: tip.y, line: tip.z, alongX: true, low: tip.x, high: 12 }];
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry,
+      chest,
+      crafting_table: table,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+      stay: { depart: 1, probes: 0 },
+      cache: { at: Date.now(), stock: {} },
+    };
+    const surface = mode === "surface" || mode === "ordinary";
+    const position = surface ? { ...home, x: 1 } : work;
+    if (mode === "ordinary") delete s.relay;
+    s.storageMemory = [
+      {
+        position: mode === "local" ? { ...work, x: 2 } : home,
+        dimension: "overworld",
+        at: Date.now(),
+        stock: { cooked_beef: 32 },
+        space: { cooked_beef: 32 },
+      },
+    ];
+    if (mode === "locked") s.locks.push("move_to");
+    store.writeRoom(s);
+    for (const p of [work, entry, chest, table, tip])
+      blocks.set(key({ ...p, y: p.y - 1 }), "stone");
+    blocks.set(key(chest), "chest");
+    blocks.set(key(table), "crafting_table");
+    blocks.set(key(home), "chest");
+    blocks.set(key({ ...tip, x: 6, y: 17 }), "stone");
+    const box = mode === "local" ? { ...work, x: 2 } : home;
+    blocks.set(key(box), "chest");
+    const stock = {
+      stone_pickaxe: 2,
+      torch: 8,
+      cooked_beef:
+        mode === "empty" || mode === "snacks"
+          ? 0
+          : mode === "two"
+            ? 2
+            : mode === "one"
+              ? 1
+              : 3,
+      sweet_berries: mode === "snacks" ? 3 : 0,
+    };
+    const pick = { name: "stone_pickaxe", count: 1, durability: 90, slot: 9 };
+    const held = {
+      ...view,
+      self: {
+        ...view.self,
+        position,
+        equipment: { hand: pick },
+        inventory: [
+          pick,
+          { ...pick, slot: 10 },
+          { name: "torch", count: 8, slot: 11 },
+          { name: "cooked_beef", count: stock.cooked_beef, slot: 12 },
+        ].filter((item) => item.count),
+      },
+    } as unknown as PlayerBodyObservation;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position,
+          stock,
+          health: mode === "hurt" ? 4 : 20,
+          food: mode === "hungry" ? 6 : 20,
+        }),
+        visibleFloor: () => true,
+        blockLight: () => 10,
+        baseChests: () => [box],
+      },
+      agent,
+    );
+    const step = room.provision(held, () => false);
+    if (surface || mode === "local")
+      expect(step).toMatchObject({
+        storage: { position: box },
+        take: { item: "cooked_beef", count: mode === "surface" ? 9 : 1 },
+        op: { kind: "open_window" },
+      });
+    else if (mode === "ready" || mode === "two")
+      expect(step).toMatchObject({
+        survey: tip,
+        returning: false,
+        op: { kind: "move_to" },
+      });
+    else if (mode === "locked") expect(step?.op?.kind).not.toBe("move_to");
+    else
+      expect(step).toMatchObject({
+        storage: { position: home },
+        take: { item: "cooked_beef" },
+        op: { kind: "move_to" },
+      });
+  },
+);
+
+it.each([
   [8, 8, 20],
   [3, 8, 20],
   [2, 8, 20],

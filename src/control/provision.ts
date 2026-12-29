@@ -2885,8 +2885,21 @@ export class Provisioner {
     const total = (i: string) => (free[i] ?? 0) + (available[i] ?? 0);
     const take = (items: string[], n: number) =>
       n > 0 ? stores.fetch(c, items, n) : undefined;
+    // The approach remembers the ordinary deficit. Only increase it
+    // once the surface pantry is actually in reach, never to justify
+    // travelling there or bypassing stock at the relay.
+    const surfaceMeals =
+      front?.visits &&
+      (exp?.depart || front.stay) &&
+      distantBase &&
+      c.position.y > front.work.y + 5 &&
+      range(c.position, distantBase) <= 24
+        ? Math.ceil(12 - kit.meals)
+        : 0;
     const transfer = this.resumeWithdrawal(s, c, stores, now);
     if (eligible(transfer)) {
+      if (transfer.take && food.includes(transfer.take.item))
+        transfer.take.count = Math.max(transfer.take.count, surfaceMeals);
       checks.add("収納", "到着した収納で材料の取り出しを再確認");
       return choose(transfer, "調達の続き");
     }
@@ -2941,6 +2954,13 @@ export class Provisioner {
         ? "食料の補充"
         : (items.find((i) => i.startsWith("iron_")) ?? items[0] ?? "必需品");
     const shortOnFood = needs.some((n) => n.items === food);
+    // A verified workshop can otherwise pull the player out of the
+    // pantry before the ordinary withdrawal loop even runs.
+    if (shortOnFood && surfaceMeals > 0 && !s.smelting && !s.replant) {
+      const pantry = take(food, surfaceMeals);
+      if (pantry?.op?.kind === "open_window" && eligible(pantry))
+        return choose(pantry, "遠征用の食料を確保");
+    }
     // Continue an active face even when a stack fills. A quantity makes
     // processing possible, never mandatory.
     const anchor = front ?? mineAnchor(s, c);
@@ -2969,7 +2989,21 @@ export class Provisioner {
         this.prospect.undergroundWork &&
         !v.self.inWater &&
         (free.torch ?? 0) > 0);
-    const hungry = shortOnFood && !(workingFace && fedForWork);
+    // Keep one full meal after eating on the way to the face. Snacks
+    // count fractionally and supplies reserved for jobs are unavailable.
+    const rationedTrip =
+      front &&
+      shortOnFood &&
+      fedForWork &&
+      kit.meals >= 2 &&
+      kit.light > 4 &&
+      !v.self.inWater &&
+      (!!workingFace ||
+        (!!liveStation && range(c.position, front.work) <= 2) ||
+        (!!exp?.depart &&
+          c.position.y < front.work.y &&
+          this.prospect.undergroundWork));
+    const hungry = shortOnFood && !(workingFace && fedForWork) && !rationedTrip;
     if (
       commit &&
       onLevel &&
@@ -3113,7 +3147,7 @@ export class Provisioner {
       remainingIron > 0 &&
       anchor &&
       range(c.position, anchor.work) <= 16 &&
-      !shortages(c, v).length;
+      shortages(c, v).every(({ items }) => rationedTrip && items === food);
     const canProbe =
       (!raw || !!missingFuel || (resumeFromCamp && !front && !foundFurnace)) &&
       !hungry &&
@@ -3317,8 +3351,25 @@ export class Provisioner {
           : undefined;
       if (eligible(fetch)) return choose(fetch, "農地の拡張", "種と農具の準備");
     }
+    let deferredMeal: Trip | undefined;
     for (const { items, count } of needs) {
       const ready = take(items, count);
+      if (
+        items === food &&
+        rationedTrip &&
+        canProbe &&
+        pickCount &&
+        ready?.op?.kind === "move_to" &&
+        range(c.position, ready.storage.position) > 16 &&
+        eligible(ready)
+      ) {
+        deferredMeal = ready;
+        checks.add(
+          "食料",
+          "携行食に余裕あり・遠方の補充より現地での掘進を優先",
+        );
+        continue;
+      }
       if (!ready) checks.reject("収納", "不足品の取り出し候補なし");
       if (eligible(ready)) return choose(ready, category(items));
     }
@@ -4066,6 +4117,7 @@ export class Provisioner {
       });
       if (deliverOreAction !== undefined) return deliverOreAction ?? undefined;
     }
+    if (deferredMeal) return choose(deferredMeal, "食料の補充");
     if (afterFaceSearch) return choose(afterFaceSearch, "不足品の在庫確認");
     // Once the essential kit is present, start looking for armour
     // materials before embarking on a separate trip for a spare tool.

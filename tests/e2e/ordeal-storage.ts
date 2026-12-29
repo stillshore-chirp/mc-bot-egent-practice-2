@@ -25,6 +25,195 @@ import {
   makeRoom,
 } from "./ordeal-shared.js";
 
+// A real surface pantry is a valid fallback when the pack is empty.
+// Compare the same workshop with three meals, one short of the target.
+export async function relayMealsTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const work = { x: 0, y: 26, z: -18 };
+  const home = { ...work, x: 4, y: 80 };
+  const chest = { ...work, z: -17 };
+  const face = { ...work, x: -1, y: 27 };
+  const pantry = async () => {
+    await r.command(
+      "execute store result score #pantry fixture run execute if items block 4 80 -18 container.* minecraft:cooked_beef",
+    );
+    return readScore(r, "#pantry", "fixture");
+  };
+  for (const cmd of [
+    "difficulty peaceful",
+    "time set 3000",
+    "setblock -2 70 3 air",
+    "fill 3 79 -19 5 79 -17 stone",
+    "fill 3 80 -19 5 82 -17 air",
+    "setblock 4 80 -18 chest",
+    "setblock 4 80 -19 crafting_table",
+    "item replace block 4 80 -18 container.0 with cooked_beef 12",
+    "fill -3 24 -20 4 29 -16 stone",
+    "fill 0 26 -18 3 28 -18 air",
+    "fill 0 27 -19 1 28 -17 air",
+    "setblock 0 26 -18 torch",
+    "setblock 0 26 -17 chest",
+    "setblock 0 26 -19 crafting_table",
+    "setblock 1 26 -17 furnace",
+    "clear " + bot,
+    "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+    "give " + bot + " stone_pickaxe",
+    "give " + bot + " torch 8",
+    "tp " + bot + " 0.5 26 -17.5 90 0",
+  ])
+    await r.command(cmd);
+  await delay(900);
+  const w = client.survey;
+  for (const meals of [0, 3]) {
+    const store = CompanionStore.open(":memory:");
+    try {
+      if (meals) {
+        await r.command("give " + bot + " cooked_beef 3");
+        await delay(450);
+      }
+      const c = w.context();
+      const { dimension } = c;
+      const at = Date.now();
+      const experience = initialExperience(dimension, at - 60000);
+      experience.depart = at - 60000;
+      experience.descended = true;
+      store.writeRoom(
+        roomSchema.parse({
+          landmarks: { home },
+          experience,
+          storageMemory: [
+            {
+              position: home,
+              dimension,
+              at,
+              stock: { cooked_beef: 12 },
+              space: {},
+            },
+            { position: chest, dimension, at, stock: {}, space: {} },
+          ],
+          relay: {
+            dimension,
+            work,
+            entry: { ...work, x: 1 },
+            chest,
+            crafting_table: { ...work, z: -19 },
+            furnace: { ...chest, x: 1 },
+            placed: ["chest", "crafting_table"],
+            visits: 1,
+            stay: { depart: experience.depart, probes: 0 },
+            cache: { at, stock: {} },
+          },
+        }),
+      );
+      const room = makeRoom(client, store);
+      const pos = await readServerPosition(r, bot);
+      if (
+        !residence(roomSchema.parse(store.readRoom()), w, c)?.stay ||
+        c.health !== 20 ||
+        c.food !== 20 ||
+        c.stock.stone_pickaxe !== 2 ||
+        c.stock.torch !== 8 ||
+        (c.stock.cooked_beef ?? 0) !== meals ||
+        Math.hypot(pos.x - 0.5, pos.y - 26, pos.z + 17.5) > 0.1 ||
+        w.block(home) !== "chest" ||
+        (await pantry()) !== 12 ||
+        w.block(face) !== "stone" ||
+        !w.visibleFloor({ ...face, y: 28 })
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint(`relay-meals-${meals}-${op?.kind ?? "idle"}`);
+      if (
+        op?.kind === "move_to" &&
+        step?.storage &&
+        key(step.storage.position) === key(home) &&
+        step.take?.item === "cooked_beef"
+      ) {
+        checkpoint(`relay-meals-pantry-${step.take.count}`);
+        if (meals) return false;
+        continue;
+      }
+      if (
+        !meals ||
+        !step ||
+        op?.kind !== "dig" ||
+        key(op.position) !== key(face)
+      )
+        return false;
+      await room.supply(
+        step,
+        async (action, _phase, _expected, guard) => {
+          const result = await body.execute(action, undefined, false, {
+            ...(guard ? { confirmDig: guard } : {}),
+          });
+          checkpoint("relay-meals-cut-" + result.status);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(400);
+      await r.command(
+        `execute store success score #mealCut fixture run execute if block -1 27 -18 air if block 0 25 -18 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+      );
+      if (
+        (await readScore(r, "#mealCut", "fixture")) !== 1 ||
+        (await pantry()) !== 12 ||
+        (await readInventoryCount(
+          r,
+          bot,
+          "cooked_beef",
+          "#food",
+          "fixture",
+        )) !== 3
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("relay-meals-mined");
+      // Separate arrival control: no travel is credited here. The chest
+      // contains fewer steaks than the remembered stock; pack only what
+      // actually exists, not the one-item deficit or the cached count.
+      await r.command(
+        "item replace block 4 80 -18 container.0 with cooked_beef 7",
+      );
+      await r.command("tp " + bot + " 3.5 80 -17.5 -90 25");
+      await delay(750);
+      const arrival = makeRoom(client, store);
+      const load = arrival.provision(await body.observe(), () => false);
+      checkpoint("relay-meals-surface-" + (load?.op?.kind ?? "idle"));
+      if (
+        load?.op?.kind !== "open_window" ||
+        !load.storage ||
+        key(load.storage.position) !== key(home) ||
+        load.take?.item !== "cooked_beef" ||
+        load.take.count !== 9 ||
+        (await pantry()) !== 7
+      )
+        return false;
+      await executeRepairStep(arrival, body, dimension, load, "relay-meals");
+      if (
+        (await pantry()) !== 0 ||
+        (await readInventoryCount(
+          r,
+          bot,
+          "cooked_beef",
+          "#food",
+          "fixture",
+        )) !== 10
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("relay-meals-packed-7");
+      return true;
+    } finally {
+      store.close();
+    }
+  }
+  return false;
+}
+
 // Resume from the chest lid after making torches. The last visit is
 // remembered, but the new expedition has not started yet.
 export async function relayRekitTrial(
