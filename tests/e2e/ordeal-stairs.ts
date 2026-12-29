@@ -48,6 +48,8 @@ export async function reserveFaceTrial(
       if (i % 6 === 0) await r.command(`setblock ${i} ${208 - i} -18 torch`);
     }
     await r.command("fill 19 186 -20 26 194 -16 stone");
+    // A built floor ends the descent and forces the first level walk.
+    await r.command("fill 20 188 -18 24 188 -18 cobblestone");
     await r.command("tp " + bot + " 0.5 208 -17.5 -90 25");
     for (const [slot, item] of [
       ["weapon.mainhand", "netherite_pickaxe"],
@@ -82,13 +84,22 @@ export async function reserveFaceTrial(
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home, bed },
+        repairs: [
+          {
+            position: { x: -32, y: 208, z: -18 },
+            dimension,
+            item: "cobblestone",
+            evidence: "blast",
+            at: Date.now() - 30000,
+          },
+        ],
         experience,
         storageMemory: [
           { position: home, dimension, at: Date.now(), stock: {}, space: {} },
         ],
       }),
     );
-    const room = makeRoom(client, store);
+    let room = makeRoom(client, store);
     let calls = 0;
     const run = async (step: Parameters<ControlRoom["supply"]>[0]) => {
       const before = calls;
@@ -150,13 +161,17 @@ export async function reserveFaceTrial(
       return false;
     const tread = { x: 19, y: 189, z: -18 };
     const nextFace = { x: 20, y: 190, z: -18 };
+    // The normal planner can pick up loose stone before the next cut.
+    const nextWork = async () => {
+      for (let i = 0; i < 5; i++) {
+        const step = room.provision(await body.observe(), () => false);
+        if (step?.op?.kind !== "collect_item") return step;
+        if (!(await run(step))) return;
+      }
+    };
     let advanced = false;
     for (let i = 0; i < 14; i++) {
-      const step = room.provision(
-        await body.observe(),
-        () => false,
-        "selection",
-      );
+      const step = await nextWork();
       checkpoint("reserve-pick-" + (step?.op?.kind ?? "none"));
       if (!step?.op) return false;
       if (advanced) {
@@ -183,10 +198,47 @@ export async function reserveFaceTrial(
       await r.command(
         "execute store success score #reserve fixture run execute if block 18 190 -18 torch if block 18 189 -18 stone if block 19 188 -18 stone if block 19 189 -18 air if block 19 190 -18 air if block 19 191 -18 air if block 19 192 -18 air if block 20 190 -18 air",
       );
-      if ((await readScore(r, "#reserve", "fixture")) === 1) {
-        checkpoint("reserve-advanced");
-        return true;
+      if ((await readScore(r, "#reserve", "fixture")) !== 1) return false;
+      checkpoint("reserve-advanced");
+      break;
+    }
+    if (!advanced) return false;
+    for (let i = 0; i < 6; i++) {
+      const step = await nextWork();
+      if (!step?.op || !(await run(step))) return false;
+      const pos = cell(await readServerPosition(r, bot));
+      if (key(pos) !== key({ x: 20, y: 189, z: -18 })) continue;
+      const saved = roomSchema.parse(store.readRoom());
+      if (
+        !saved.experience?.galleries?.length ||
+        !saved.experience.passage?.walkedTo ||
+        saved.relay
+      )
+        return false;
+      checkpoint("reserve-horizontal");
+      for (const restart of [false, true]) {
+        if (restart) room = makeRoom(client, store);
+        const next = await nextWork();
+        checkpoint(
+          "reserve-" +
+            (restart ? "reloaded-" : "live-") +
+            (next?.op?.kind ?? "none"),
+        );
+        const y = restart ? 189 : 190;
+        if (
+          next?.op?.kind !== "dig" ||
+          key(next.op.position) !== key({ x: 21, y, z: -18 }) ||
+          !(await run(next))
+        )
+          return false;
       }
+      await r.command(
+        "execute store success score #reserve fixture run execute if block 20 188 -18 cobblestone if block 21 190 -18 air if block 21 189 -18 air",
+      );
+      return (
+        (await readScore(r, "#reserve", "fixture")) === 1 &&
+        roomSchema.parse(store.readRoom()).repairs.length === 1
+      );
     }
     return false;
   } finally {

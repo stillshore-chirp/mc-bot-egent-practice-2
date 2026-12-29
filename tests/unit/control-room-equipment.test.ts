@@ -840,6 +840,13 @@ it.each([
   "interrupted",
   "inspect",
   "short",
+  "resume",
+  "resume-repair",
+  "resume-filled",
+  "resume-blocked",
+  "resume-away",
+  "resume-unwalked",
+  "resume-return",
 ] as const)(
   "keeps the first reserve goal through the last face check (%s)",
   async (mode) => {
@@ -852,7 +859,32 @@ it.each([
     e.alarm = "無収穫の調査が継続";
     s.landmarks = { home: origin, bed };
     s.experience = e;
-    if (mode === "blocked") s.locks = ["dig"];
+    const resume = mode.startsWith("resume");
+    if (resume) {
+      e.alarm = "";
+      e.galleries = [{ y: 52, line: 0, alongX: true, low: 17, high: 18 }];
+      e.passage = {
+        origin: { ...position, x: mode === "resume-away" ? 15 : 17 },
+        dx: 1,
+        dz: 0,
+        at: Date.now() - 21600000,
+        ...(mode === "resume-unwalked"
+          ? {}
+          : { walked: true as const, walkedTo: 1 }),
+      };
+      if (mode === "resume-repair")
+        s.repairs = [
+          {
+            position: { ...position, x: -33 },
+            dimension: "overworld",
+            item: "cobblestone",
+            at: Date.now() - 30000,
+            evidence: "blast",
+          },
+        ];
+      if (mode === "resume-return") e.until = Date.now() + 120000;
+    }
+    if (mode === "blocked" || mode === "resume-blocked") s.locks = ["dig"];
     store.writeRoom(s);
     blocks.set(key(bed), "red_bed");
     blocks.set(key(origin), "chest");
@@ -900,6 +932,29 @@ it.each([
         },
       },
     } as unknown as PlayerBodyObservation;
+    if (resume) {
+      if (mode === "resume-filled") stock.iron_ingot += 43;
+      const preview = room.provision(v, () => false, "preview");
+      expect(state().experience?.depart).toBeUndefined();
+      const fresh =
+        mode === "resume" || mode === "resume-repair"
+          ? room
+          : new ControlRoom(store, w, agent);
+      const next = fresh.provision(v, () => false, "selection");
+      if (mode !== "resume" && mode !== "resume-repair") {
+        expect(next?.probe).toBeUndefined();
+        expect(state().experience?.depart).toBeUndefined();
+        return;
+      }
+      expect(preview?.op).toEqual({ kind: "dig", position: face });
+      expect(next?.op).toEqual({ kind: "dig", position: face });
+      if (!next) throw Error();
+      const run = vi.fn(async () => v);
+      await fresh.supply(next, run, () => true);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(state().repairs).toHaveLength(mode === "resume-repair" ? 1 : 0);
+      return;
+    }
     await room.supply(
       {
         phase: "survey",

@@ -1,13 +1,17 @@
 import { oreTier } from "../minecraft/ore.js";
 import { type Point } from "../minecraft/survey.js";
 import { supportsPlayer } from "./escape.js";
-import { nearbyTip } from "./gallery.js";
+import { cell, nearbyTip } from "./gallery.js";
 import { treadOverlap } from "./grass-descent.js";
 import { type RoomState } from "./model.js";
-import { address } from "./outcomes.js";
+import { address, passageKey } from "./outcomes.js";
 import { move, type Context } from "./planning.js";
-import type { Prospect } from "./prospect.js";
-import { ironLandings, nearbyWorkface, type Walk } from "./prospect.js";
+import {
+  Prospect,
+  ironLandings,
+  nearbyWorkface,
+  type Walk,
+} from "./prospect.js";
 import type { Action } from "./provision-action.js";
 import {
   canBridge,
@@ -20,7 +24,7 @@ import { tool } from "./provision-needs.js";
 import { surfaceBase } from "./relay.js";
 
 export function probePlanner(
-  { v, c, w, restricted, s, checks }: SupplyContext,
+  { v, c, w, restricted, s, checks, now, commit, distantBase }: SupplyContext,
   {
     free,
     exp,
@@ -46,14 +50,53 @@ export function probePlanner(
     const probe = pick
       ? { pick, dimension: c.dimension, minimumDurability }
       : undefined;
+    // After reconnecting only the saved walk survives. Reuse its heading
+    // at the exact last step, then let branchStep recheck the live terrain.
+    const path = exp?.passage;
+    const here = cell(c.position);
+    let site = prospecting;
+    let trip = exp;
+    if (
+      pick &&
+      checks.reserveShortfall &&
+      distantBase &&
+      exp &&
+      !prospecting.undergroundWork &&
+      !prospecting.returningToBase &&
+      exp.dimension === c.dimension &&
+      exp.until <= now &&
+      path?.walked &&
+      path.walkedTo &&
+      !path.refill?.length &&
+      path.at <= now &&
+      path.at >= (exp.depart ?? 0) &&
+      Math.abs(path.dx) + Math.abs(path.dz) === 1 &&
+      here.y === path.origin.y &&
+      here.x === path.origin.x + path.walkedTo * path.dx &&
+      here.z === path.origin.z + path.walkedTo * path.dz &&
+      !exp.dryPassages?.some((d) => d.retry > now && d.key === passageKey(path))
+    ) {
+      site = commit ? prospecting : new Prospect();
+      trip = commit ? exp : { ...exp };
+      if (!trip.depart) {
+        trip.depart = path.at;
+        trip.checked = trip.probes;
+        trip.descended = true;
+      }
+      site.resumeLevel(c, distantBase);
+      site.rememberBranch(
+        { origin: path.origin, dx: path.dx, dz: path.dz },
+        true,
+      );
+    }
     const branch =
       pick &&
-      exp &&
-      prospecting.branchStep(
+      trip &&
+      site.branchStep(
         w,
         c,
         (p) => restricted(p) || protectedWall(s, c.dimension, p),
-        exp,
+        trip,
         checks,
         (free.torch ?? 0) > 0 && !s.locks.includes("place"),
         canBridge(s, free),
