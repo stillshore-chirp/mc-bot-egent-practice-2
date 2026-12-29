@@ -154,6 +154,8 @@ interface PendingWake {
 }
 
 interface ActiveBodyRun {
+  // A locally generated plan may borrow the operation kind, never the goal.
+  readonly goal: CompanionSnapshot["goal"];
   readonly targetName?: string | undefined;
   readonly operationId: string;
   readonly operation: PlayerOperation;
@@ -466,20 +468,39 @@ export class CompanionRuntime {
     const stopped = snapshot.stopped || this.#runtimeStopLatched;
     const outcome = snapshot.lastOutcome;
     const remote = this.#task?.progress?.();
+    const run = this.#activeBody;
+    const running = this.#started && !this.#disposed && !stopped;
+    const work = running && snapshot.goal ? this.#store.work() : null;
+    const working =
+      work?.status === "active" &&
+      sameGoal(goalFor(work), snapshot.goal) &&
+      (!run ||
+        (!run.controller.signal.aborted &&
+          snapshot.activeOperation?.operationId === run.operationId &&
+          snapshot.activeOperation.purpose === title[work.activity]));
+    const attached =
+      running &&
+      run &&
+      !run.controller.signal.aborted &&
+      snapshot.activeOperation?.operationId === run.operationId &&
+      sameGoal(snapshot.goal, run.goal);
     return {
-      running: this.#started && !this.#disposed && !stopped,
+      running,
       stopped,
       thinking:
         this.#activeInterleavedOwnerReply !== undefined ||
         (this.#activeDecision !== undefined &&
           !(this.#activeBody && this.#store.work()?.status === "active")),
-      goal: this.#expedition
-        ? {
-            title: "新規採掘でダイヤのツルハシを作り帰宅",
-            source: "owner",
-            successCondition: this.#stage,
-          }
-        : snapshot.goal,
+      goal:
+        running && this.#expedition
+          ? {
+              title: "新規採掘でダイヤのツルハシを作り帰宅",
+              source: "owner",
+              successCondition: this.#stage,
+            }
+          : attached || working
+            ? snapshot.goal
+            : null,
       relationshipSummary: snapshot.relationshipSummary,
       interests: snapshot.interests,
       currentOperation:
@@ -510,11 +531,12 @@ export class CompanionRuntime {
   /** Owner-only recording. A saved plan alone is not evidence of a running action. */
   public recordingStatus() {
     const status = this.status();
-    const { plan, activeOperation, lastOutcome } = this.#store.snapshot();
+    const { plan, activeOperation, lastOutcome, goal } = this.#store.snapshot();
     const work = this.#store.work();
     const run = this.#activeBody;
     return {
       ...status,
+      savedGoal: goal && !sameGoal(status.goal, goal) ? goal : null,
       work: this.#task ? null : work,
       expedition: this.#task?.progress?.(),
       workGoal: work && goalFor(work),
@@ -3770,6 +3792,7 @@ export class CompanionRuntime {
         observation,
         undefined,
         inspection,
+        wake.mode === undefined ? decision.goal : null,
       );
       if (inspection?.opened)
         await this.#releaseInspection(inspection.opened, generation);
@@ -5574,6 +5597,7 @@ export class CompanionRuntime {
         : this.#body.execute(operation, controller.signal),
     );
     const run: ActiveBodyRun = {
+      goal: this.#store.snapshot().goal,
       operationId,
       operation,
       startedAt,
@@ -5647,6 +5671,7 @@ export class CompanionRuntime {
     initialObservation?: PlayerBodyObservation,
     checks?: FieldActionChecks,
     inspection?: { opened?: PlayerBodyObservation },
+    planGoal: CompanionSnapshot["goal"] = null,
   ): Promise<void> {
     if (this.#outcomePersistenceBlocked) return;
     // Inspection cleanup owns its bounded retry. Do not replace the agent's
@@ -5788,6 +5813,7 @@ export class CompanionRuntime {
             }
           : undefined;
       const run: ActiveBodyRun = {
+        goal: planGoal,
         targetName:
           this.#recorder && observedTarget(operation, beforeObservation),
         operationId,
@@ -6004,6 +6030,27 @@ export class CompanionRuntime {
         this.#agent.recordProgress?.();
       const next = updated.plan?.steps[0];
       if (next === undefined) {
+        // A waypoint alone says nothing about meeting a moving player.
+        // Recheck after the await so a replacement request wins.
+        if (
+          operation.kind === "move_to" &&
+          planGoal &&
+          sameGoal(updated.goal, planGoal) &&
+          !result.recoveryRequired &&
+          Date.parse(freshObservation.observedAt) >=
+            Date.parse(result.after.observedAt) &&
+          reachedOwner(planGoal, freshObservation, this.#ownerUsername)
+        ) {
+          const live = this.#store.snapshot();
+          if (
+            !live.stopped &&
+            !live.plan &&
+            !live.activeOperation &&
+            live.lastOutcome?.operationId === operationId &&
+            sameGoal(live.goal, planGoal)
+          )
+            this.#store.save({ goal: null });
+        }
         if (damageReflex && onPlanConfirmed) {
           // A plan-complete timer during a guarded contact would cancel
           // the next observation and restart work while danger persists.
@@ -7715,6 +7762,57 @@ function replyStatusAnswer(
 function isExplicitResumeCommand(message: string): boolean {
   return /^(?:再開|再開して|再開しろ|自律再開|自律を再開|自律を再開して|続行|続行して|resume|resume autonomy)[。！!]?$/iu.test(
     message.trim(),
+  );
+}
+
+function sameGoal(a: CompanionSnapshot["goal"], b: CompanionSnapshot["goal"]) {
+  return (
+    !!a &&
+    !!b &&
+    a.title === b.title &&
+    a.source === b.source &&
+    a.successCondition === b.successCondition
+  );
+}
+
+// Legacy goals are free text. Only accept a single arrival condition.
+// Keep composite orders and ongoing follow requests for the next judgment.
+function reachedOwner(
+  goal: NonNullable<CompanionSnapshot["goal"]>,
+  view: PlayerBodyObservation,
+  username: string,
+) {
+  const owner = view.perception.ownerPositionException;
+  if (
+    goal.source !== "owner" ||
+    !owner?.currentlyVisible ||
+    !sameMinecraftIdentity(owner.username, username) ||
+    owner.position.dimension !== view.dimension ||
+    view.self.position.dimension !== view.dimension ||
+    (view.self.health ?? 0) <= 0
+  )
+    return false;
+  const compact = (s: string) =>
+    s
+      .normalize("NFKC")
+      .replace(/\s/gu, "")
+      .replace(/[。.!！]+$/u, "");
+  if (
+    !/^(?:オーナー|依頼者|あなた)(?:の(?:近く|そば|付近)(?:へ|に)(?:行く|移動する|到着する)|に近づく)$/u.test(
+      compact(goal.title),
+    )
+  )
+    return false;
+  const match =
+    /^(?:オーナー|依頼者|あなた)(?:の位置から|から|との距離が)(数|[1-5])ブロック以内(?:に(?:到着する|移動する|なる)|に入る)(?:こと)?(?:を(?:最新の|新しい|再)?観測で(?:確認する|確かめる))?$/u.exec(
+      compact(goal.successCondition),
+    );
+  if (!match) return false;
+  const p = view.self.position,
+    q = owner.position;
+  return (
+    Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) <=
+    (match[1] === "数" ? 3 : Number(match[1]))
   );
 }
 

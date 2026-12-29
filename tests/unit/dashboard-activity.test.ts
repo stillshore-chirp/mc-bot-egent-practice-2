@@ -36,6 +36,7 @@ function read(input: object, statuses: string[] = []) {
     route: string[][];
     progress: string;
     goalLabel: string;
+    saved: string;
   };
 }
 
@@ -72,6 +73,37 @@ it("distinguishes a saved candidate, a dispatched step and another step of the s
   });
   expect(interrupted.intention).toContain("中断");
   expect(interrupted.route).toHaveLength(1);
+});
+
+it("keeps a saved request out of the live route and the current success condition", () => {
+  const savedGoal = {
+    title: "合流場所に向かう",
+    successCondition: "待ち合わせ場所で合流",
+  };
+  const local = {
+    goal: null,
+    savedGoal,
+    currentOperation,
+    plan,
+    executingHead: true,
+  };
+  const activity = read(local);
+  expect(activity).toMatchObject({
+    goal: "整地",
+    goalLabel: "現在の作業",
+    phase: "採掘",
+    condition: undefined,
+  });
+  expect(activity.saved).toContain(savedGoal.title);
+  expect(read({ ...local, stopped: true, plan: null })).toMatchObject({
+    goal: "未設定",
+    verb: "永続停止中",
+  });
+  expect(read({ ...local, goal: savedGoal, savedGoal: null })).toMatchObject({
+    goal: savedGoal.title,
+    condition: savedGoal.successCondition,
+    saved: "",
+  });
 });
 
 it("separates mission and field progress from raw operation success", () => {

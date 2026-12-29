@@ -99,6 +99,7 @@ export const cases = [
   "climb",
   "bench",
   "last-slot",
+  "goal-handoff",
   "reconnect-loss",
   "recover",
   "recover-wild",
