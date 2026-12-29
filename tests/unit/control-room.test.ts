@@ -5151,6 +5151,130 @@ it.each(["ground", "scaffold", "away"])(
   },
 );
 
+it.each([
+  "selection",
+  "preview",
+  "changed",
+  "late-change",
+  "filled",
+  "blocked",
+  "interrupted",
+  "inspect",
+  "short",
+] as const)(
+  "keeps the first reserve goal through the last face check (%s)",
+  async (mode) => {
+    const { store, world, blocks, agent, state } = setup();
+    const s = state();
+    const bed = { ...origin, x: -2 };
+    const position = { x: 18, y: 52, z: 0 };
+    const face = { x: 19, y: 53, z: 0 };
+    const e = initialExperience("overworld", Date.now());
+    e.alarm = "無収穫の調査が継続";
+    s.landmarks = { home: origin, bed };
+    s.experience = e;
+    if (mode === "blocked") s.locks = ["dig"];
+    store.writeRoom(s);
+    blocks.set(key(bed), "red_bed");
+    blocks.set(key(origin), "chest");
+    blocks.set(key(position), "torch");
+    for (let x = 18; x <= 21; x++)
+      for (
+        let y = 50;
+        y <= (x === 18 || (mode === "inspect" && x === 19) ? 51 : 55);
+        y++
+      )
+        blocks.set(key({ x, y, z: 0 }), "stone");
+    const stock = {
+      iron_pickaxe: 1,
+      iron_axe: 1,
+      iron_sword: 1,
+      iron_shovel: 1,
+      iron_hoe: 1,
+      torch: 128,
+      bread: 24,
+      iron_ingot: 4,
+      raw_iron: 9,
+      iron_block: 8,
+    };
+    const w = {
+      ...world,
+      blockLight: () => 12,
+      visibleFloor: () => true,
+      safeApproach: () => true,
+      context: () => ({ ...world.context(), position, stock }),
+    };
+    const room = new ControlRoom(store, w, agent);
+    const gear = (name: string) => ({ name, count: 1, durability: 100 });
+    const v = {
+      ...view,
+      self: {
+        ...view.self,
+        position,
+        equipment: {
+          hand: gear("iron_pickaxe"),
+          "off-hand": gear("shield"),
+          head: gear("iron_helmet"),
+          torso: gear("iron_chestplate"),
+          legs: gear("iron_leggings"),
+          feet: gear("iron_boots"),
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    await room.supply(
+      {
+        phase: "survey",
+        survey: position,
+        restartFrom: origin,
+        stairSteps: 18,
+        returning: false,
+        op: {
+          kind: "move_to",
+          position: { ...position, x: 18.5, z: 0.5 },
+          range: 0.45,
+        },
+      },
+      async () => v,
+      () => true,
+    );
+    if (mode === "preview") room.provision(v, () => false, "preview");
+    if (mode === "filled") stock.iron_ingot += 43;
+    if (mode === "short") stock.iron_ingot += 42;
+    const action = room.provision(v, () => false, "selection");
+    if (mode === "blocked" || mode === "filled") {
+      expect(action?.probe).toBeUndefined();
+      if (mode === "filled") expect(state().experience?.alarm).toBe("");
+      return;
+    }
+    if (mode === "inspect")
+      expect(action).toMatchObject({
+        inspectFace: true,
+        survey: { ...position, x: 19 },
+        op: { kind: "move_to" },
+      });
+    else expect(action?.op).toEqual({ kind: "dig", position: face });
+    if (!action) throw Error();
+    if (mode === "changed") blocks.set(key(face), "glass");
+    const dispatch = vi.fn<Parameters<ControlRoom["supply"]>[1]>(
+      async (op, _phase, _expected, confirmDig) => {
+        if (op.kind === "dig") {
+          expect(confirmDig?.()).toBe(true);
+          if (mode === "late-change") {
+            blocks.set(key(face), "glass");
+            expect(confirmDig?.()).toBe(false);
+            return null;
+          }
+        }
+        return v;
+      },
+    );
+    await room.supply(action, dispatch, () => mode !== "interrupted");
+    expect(dispatch).toHaveBeenCalledTimes(
+      mode === "changed" || mode === "interrupted" ? 0 : 1,
+    );
+  },
+);
+
 it("starts a first iron trip only with a stocked kit, a bed and a real reserve shortfall", async () => {
   const { store, world, blocks, agent, state, add } = setup();
   const s = state();

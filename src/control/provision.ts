@@ -344,6 +344,9 @@ type OreOutcome =
   | "selected";
 type OreCounts = Record<string, Partial<Record<OreOutcome | "seen", number>>>;
 class SupplyChecks extends DecisionChecks {
+  // The first reserve trip has no relay or equipment shortage. Preserve
+  // the same demand through selection, monitoring and the dispatch check.
+  reserveShortfall = 0;
   orePass = "earlierAction";
   readonly ores = Object.create(null) as OreCounts;
 
@@ -867,6 +870,7 @@ export class Provisioner {
             "保留"),
       guard ? "安全・休息・工程待ち" : "",
       remainingIron > 0 ||
+        checks.reserveShortfall > 0 ||
         shortages(c, v).some((n) => n.items.some((i) => i.startsWith("iron_"))),
     );
     if (alarm && !checks.rows.some((r) => r.area === "安全" && r.blocked))
@@ -4406,6 +4410,7 @@ export class Provisioner {
         0,
       );
       remainingIron = Math.max(0, ironReserveTarget - ironUnits(free) - stored);
+      checks.reserveShortfall = remainingIron;
       if (remainingIron && !underground && !exp?.depart) {
         const field = tendField();
         if (field) return field;
