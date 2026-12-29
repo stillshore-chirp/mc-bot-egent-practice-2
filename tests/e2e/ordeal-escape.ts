@@ -489,6 +489,22 @@ export function returnedAfterBlast(exit: Point, current: Point, home: Point) {
   );
 }
 
+export function contactStage(
+  contacts: readonly { before: number; after: number; toOrigin: number }[],
+  stationary: boolean,
+) {
+  if (!contacts.length) return "contact-record-missing";
+  if (
+    !contacts.some(
+      ({ before, after, toOrigin }) =>
+        after > before &&
+        (stationary ? Math.abs(toOrigin - before) < 0.1 : toOrigin < before),
+    )
+  )
+    return "contact-distance-mismatch";
+  return stationary ? "stationary-contact" : "moving-contact";
+}
+
 export async function chaseTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -716,17 +732,14 @@ export async function chaseTrial(
             toOrigin: z.number(),
           }),
         });
-        const observed = store.recall("move_to", 8).some(({ metadata }) => {
+        const contacts = store.recall("move_to", 8).flatMap(({ metadata }) => {
           const contact = record.safeParse(metadata);
-          if (!contact.success) return false;
-          const { before, after, toOrigin } = contact.data.melee;
-          return (
-            after > before &&
-            (shieldOnly ? Math.abs(toOrigin - before) < 0.1 : toOrigin < before)
-          );
+          return contact.success ? [contact.data.melee] : [];
         });
-        if (!observed) throw new SmokeError("SERVER_READBACK_MISMATCH");
-        checkpoint(shieldOnly ? "stationary-contact" : "moving-contact");
+        const stage = contactStage(contacts, shieldOnly);
+        checkpoint(stage);
+        if (stage !== (shieldOnly ? "stationary-contact" : "moving-contact"))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
       }
       const distance = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
       const gap = (p: Point) =>

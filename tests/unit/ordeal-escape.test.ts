@@ -1,8 +1,22 @@
 import { expect, it } from "vitest";
 import {
   blastExitConfirmed,
+  contactStage,
   returnedAfterBlast,
 } from "../e2e/ordeal-escape.js";
+
+it("requires separation and a moving pursuer in the same contact", () => {
+  const still = { before: 4, after: 9, toOrigin: 4 };
+  const closing = { before: 4, after: 3, toOrigin: 2 };
+  expect(contactStage([], false)).toBe("contact-record-missing");
+  expect(contactStage([still], true)).toBe("stationary-contact");
+  expect(contactStage([still, closing], false)).toBe(
+    "contact-distance-mismatch",
+  );
+  const pursuit = { ...closing, after: 9 };
+  expect(contactStage([pursuit], true)).toBe("contact-distance-mismatch");
+  expect(contactStage([still, pursuit], false)).toBe("moving-contact");
+});
 
 it("requires a confirmed escape from a stationary creeper and a turn back after separation", () => {
   const oldTurn = { x: 22.5, y: 70, z: -8.5 };
