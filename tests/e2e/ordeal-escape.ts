@@ -987,12 +987,41 @@ export async function chaseTrial(
           checkpoint(shieldOnly ? "shield-miner-ore" : "chase-ore-" + species);
           return true;
         }
-        if (blastExit)
+        if (blastExit) {
+          if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+            const c = client.survey.context();
+            const { records } = store.readOutcomeHistory({
+              from,
+              to: new Date().toISOString(),
+              limit: 12,
+            });
+            // Only the synthetic fixture and typed action results. Never
+            // include memory text, player names or the raw server reply.
+            console.log(
+              "blast timeout",
+              JSON.stringify([
+                c.health,
+                c.food,
+                c.stock.stone_pickaxe ?? 0,
+                client.survey.ironSites().some((p) => key(p) === key(ore)),
+                records.map(({ operation: op, status }) => [
+                  op.kind,
+                  status,
+                  op.kind === "move_to" || op.kind === "dig"
+                    ? [op.position.x, op.position.y, op.position.z].map(
+                        Math.round,
+                      )
+                    : [],
+                ]),
+              ]),
+            );
+          }
           checkpoint(
             client.survey.block(ore) === "iron_ore"
               ? "blast-ore-remaining"
               : "blast-ore-changed",
           );
+        }
         throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
       }
       return true;
