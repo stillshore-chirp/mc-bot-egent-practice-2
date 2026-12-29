@@ -129,6 +129,7 @@ interface Worksite {
 }
 
 interface Resources {
+  packedBench?: Point;
   grove?: ForestSite;
   stump?: Stump;
   pair?: Pair;

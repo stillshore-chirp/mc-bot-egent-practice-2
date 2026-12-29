@@ -111,20 +111,51 @@ export function fitsCargo(space: Stock, { item, count }: Request) {
   return (space[item] ?? (space.bow ?? 0) * stackLimit(item)) >= count;
 }
 
-// With no usable pick, carrying all the ingredients is not enough if
-// the crafted tool would fall on the ground. Only release whole stacks
-// of unallocated incidental drops, never ore, food, tools or building stock.
-export function needsPickSpace(w: World, c: Context, free: Stock, v: View) {
-  if ([...tool("pickaxe"), "stone_pickaxe"].some((k) => c.stock[k]))
-    return false;
+function replacementRecipe(w: World, c: Context, free: Stock) {
+  if ([...tool("pickaxe"), "stone_pickaxe"].some((k) => c.stock[k])) return;
   const item = (free.iron_ingot ?? 0) >= 3 ? "iron_pickaxe" : "stone_pickaxe";
   const recipe = w.recipe(item, free);
-  return (
-    !!recipe &&
-    !recipe.missing &&
-    !canReceiveCraft(v.self.inventory, item, recipe)
-  );
+  return recipe && !recipe.missing ? { item, recipe } : undefined;
 }
+
+// Even with all ingredients, the tool may not fit after the craft.
+export function needsPickSpace(w: World, c: Context, free: Stock, v: View) {
+  const next = replacementRecipe(w, c, free);
+  return !!next && !canReceiveCraft(v.self.inventory, next.item, next.recipe);
+}
+
+// At a packed bench, spend only the excess of a single stick recipe.
+// Torches merge into existing stacks; the next pick uses the last sticks
+// and takes their slot. Never start a sequence that cannot finish.
+export function packedTorches(w: World, c: Context, free: Stock) {
+  const sticks = c.stock.stick ?? 0;
+  if (sticks !== free.stick || sticks > 4) return;
+  const pick = replacementRecipe(w, c, free)?.recipe;
+  const torch = w.recipe("torch", free);
+  if (
+    !pick ||
+    !torch ||
+    torch.missing ||
+    !pick.input.stick ||
+    torch.input.stick !== 1 ||
+    torch.table
+  )
+    return;
+  const batches = sticks - pick.input.stick;
+  if (batches <= 0) return;
+  // Mineflayer selects its own fuel recipe from the physical inventory.
+  const fuels = ["coal", "charcoal"].filter((k) => c.stock[k]);
+  if (
+    !fuels.some((k) => torch.input[k] === 1) ||
+    fuels.some((k) => (free[k] ?? 0) < Math.min(batches, c.stock[k] ?? 0)) ||
+    !fuels.some((k) => (free[k] ?? 0) >= batches)
+  )
+    return;
+  return batches * torch.count;
+}
+
+// Only release whole stacks of unallocated incidental drops, never
+// ore, food, tools or building stock.
 function pickSpaceCargo(c: Context, free: Stock, v: View): Request[] {
   const bag = v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45);
   if (bag.length !== 36) return [];
