@@ -89,6 +89,7 @@ interface Expedition {
   resumeCut?: true;
   oreSight?: "camera" | "survey";
   oreScreen?: () => boolean;
+  remainingScreen?: number;
   veinTarget?: Point;
   deliveryFurnace?: Point;
   branch?: Branch;

@@ -1408,11 +1408,18 @@ export async function ironArrivalTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  screen = false,
+  variant: boolean | "corner" = false,
 ) {
   const store = CompanionStore.open(":memory:");
   startMineTrip(store);
+  const corner = variant === "corner";
+  const screen = variant === true;
   const ore = { x: 33, y: screen ? 209 : 208, z: -15 };
+  const chamber = "32 207 -17 35 210 -11";
+  const rocks = new Set(["34,209,-14", "33,209,-14", "33,208,-14"]);
+  const cuts = new Set<string>();
+  const local = (p: Point) =>
+    p.x >= 33 && p.x < 35 && p.y >= 208 && p.y < 209 && p.z >= -15 && p.z < -12;
   const stone = { ...ore, x: 32 };
   const tunnel = "25 207 -16 34 210 -14";
   const w = client.survey;
@@ -1466,7 +1473,27 @@ export async function ironArrivalTrial(
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
       } else if (!mined) {
-        if (screen) {
+        if (corner) {
+          if (!local(await readServerPosition(r, bot))) return false;
+          if (op.kind === "dig") {
+            const target = key(op.position);
+            if (target === key(ore)) {
+              if (cuts.size < 2 || !surveyed()) return false;
+            } else if (
+              !rocks.has(target) ||
+              cuts.has(target) ||
+              surveyed() ||
+              w.block(op.position) !== "granite"
+            )
+              return false;
+          } else if (
+            op.kind !== "look" &&
+            op.kind !== "equip" &&
+            op.kind !== "collect_item" &&
+            !(op.kind === "move_to" && cuts.size && local(op.position))
+          )
+            return false;
+        } else if (screen) {
           const here = cell(await readServerPosition(r, bot));
           if (key(here) !== key(arrival)) return false;
           if (op.kind === "dig") {
@@ -1500,14 +1527,18 @@ export async function ironArrivalTrial(
         } else if (op.kind !== "look" && op.kind !== "equip") return false;
       } else if (w.context().stock.raw_iron === 1) {
         checkpoint("arrival-next-" + op.kind);
+        await r.command("scoreboard players set #arrival fixture 0");
         await r.command(
-          screen
-            ? `execute store success score #arrival fixture run execute if blocks ${tunnel} 25 190 -16 all if items entity ${bot} weapon.mainhand stone_pickaxe[damage=2]`
-            : `execute store success score #arrival fixture run execute if block 33 208 -15 air if block 32 208 -15 stone if block 32 209 -15 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+          corner
+            ? `execute store success score #arrival fixture run execute if blocks ${chamber} 32 190 -17 all if items entity ${bot} weapon.mainhand stone_pickaxe[damage=${cuts.size + 1}]`
+            : screen
+              ? `execute store success score #arrival fixture run execute if blocks ${tunnel} 25 190 -16 all if items entity ${bot} weapon.mainhand stone_pickaxe[damage=2]`
+              : `execute store success score #arrival fixture run execute if block 33 208 -15 air if block 32 208 -15 stone if block 32 209 -15 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
         );
         return (
           (await readScore(r, "#arrival", "fixture")) === 1 &&
           (await raw()) === 1 &&
+          (!corner || local(await readServerPosition(r, bot))) &&
           !(op.kind === "dig" && key(op.position) === key(ore)) &&
           !(screen && op.kind === "dig" && key(op.position) === key(stone))
         );
@@ -1516,6 +1547,16 @@ export async function ironArrivalTrial(
       await room.supply(
         step,
         async (action, _phase, _expected, confirmDig) => {
+          if (
+            corner &&
+            ((action.kind === "move_to" &&
+              arrival &&
+              !local(action.position)) ||
+              (action.kind === "dig" &&
+                (op.kind !== "dig" ||
+                  key(action.position) !== key(op.position))))
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
           if (
             screen &&
             ((action.kind === "move_to" && arrival) ||
@@ -1540,16 +1581,48 @@ export async function ironArrivalTrial(
       if (!dispatch.done) return false;
       if (!arrival) {
         const at = await readServerPosition(r, bot);
-        const gap = Math.hypot(at.x - 33.5, at.z + 14.5);
+        let gap = Math.hypot(at.x - 33.5, at.z + 14.5);
         if (at.x > 31.7 || gap > 3 || cell(at).y !== 208)
           throw new SmokeError("MOVE_NOT_CONFIRMED");
         arrival = cell(at);
-        // Change only the sightline after the genuine successful approach.
-        await r.command(
-          screen
-            ? "setblock 32 209 -15 stone"
-            : "fill 32 208 -15 32 209 -15 stone",
-        );
+        if (corner) {
+          // Recreate the final offset after the real survey walk. The north
+          // face opens into a blind pocket. Neither southern stance sees it.
+          // Keep the surveyed ore in place. In the comparison copy only,
+          // remove the ore and each approved cut as it is confirmed.
+          for (const cmd of [
+            "fill 32 210 -17 35 210 -11 stone_bricks",
+            "fill 32 208 -17 32 209 -11 stone_bricks",
+            "fill 35 208 -17 35 209 -11 stone_bricks",
+            "fill 33 208 -12 34 209 -12 stone_bricks",
+            "fill 33 208 -17 34 209 -17 stone_bricks",
+            "fill 34 208 -16 34 209 -15 stone_bricks",
+            "fill 33 209 -16 33 209 -15 stone_bricks",
+            "fill 33 208 -14 34 209 -14 granite",
+            "clone " + chamber + " 32 190 -17",
+            "setblock 33 191 -15 air",
+            "tp " + bot + " 34.5 208 -12.388",
+          ])
+            await r.command(cmd);
+          await delay(350);
+          const landed = await readServerPosition(r, bot);
+          arrival = cell(landed);
+          gap = Math.hypot(landed.x - 33.5, landed.z + 14.5);
+          if (
+            Math.hypot(landed.x - 34.5, landed.y - 208, landed.z + 12.388) >
+              0.05 ||
+            w.block({ ...ore, z: -16 }) !== "air" ||
+            [33, 34].some((x) => w.oreVisibleFrom({ x, y: 208, z: -13 }, ore))
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+        } else {
+          // Change only the sightline after the genuine successful approach.
+          await r.command(
+            screen
+              ? "setblock 32 209 -15 stone"
+              : "fill 32 208 -15 32 209 -15 stone",
+          );
+        }
         await delay(400);
         if (
           w.block(ore) !== "iron_ore" ||
@@ -1563,7 +1636,19 @@ export async function ironArrivalTrial(
         checkpoint("arrival-hidden-" + gap.toFixed(2));
       } else if (op.kind === "move_to") moved = true;
       else if (op.kind === "dig") {
-        if (screen && !cleared) {
+        if (corner && rocks.has(key(op.position))) {
+          cuts.add(key(op.position));
+          await delay(250);
+          if (
+            w.block(op.position) !== "air" ||
+            w.block(ore) !== "iron_ore" ||
+            (await raw()) !== 0
+          )
+            return false;
+          const { x, y, z } = op.position;
+          await r.command(`setblock ${x} ${y - 17} ${z} air`);
+          checkpoint("corner-cut-" + String(cuts.size));
+        } else if (screen && !cleared) {
           await delay(250);
           await r.command(
             "execute store success score #screen fixture run execute if block 32 209 -15 air if block 33 209 -15 iron_ore",
@@ -1584,6 +1669,10 @@ export async function ironArrivalTrial(
   } finally {
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (corner) {
+      await r.command("fill 32 190 -17 35 193 -11 air");
+      await r.command("fill 32 210 -17 35 210 -11 air");
+    }
     if (screen) {
       await r.command("fill 25 190 -16 34 193 -14 air");
       await r.command("fill 25 210 -16 34 210 -14 air");

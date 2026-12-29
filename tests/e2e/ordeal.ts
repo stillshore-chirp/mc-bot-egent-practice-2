@@ -536,6 +536,7 @@ export async function verifyOrdeal(
       "return-batch": () => surfaceFurnaceTrial(client, body, r, bot, true),
       "iron-arrival": () => ironArrivalTrial(client, body, r, bot),
       "ore-screen": () => ironArrivalTrial(client, body, r, bot, true),
+      "ore-corner": () => ironArrivalTrial(client, body, r, bot, "corner"),
       "iron-approach": () =>
         oreApproachTrial(client, body, r, bot, owner, create),
       climb: () => oreClimbTrial(client, body, r, bot),

@@ -947,7 +947,7 @@ it.each([
   "support",
   "looking up",
   "diagonal",
-  "two rocks",
+  "masonry behind rock",
   "water",
   "gravel",
   "broken pick",
@@ -982,9 +982,11 @@ it.each([
     blocks.set(key({ x: 6, y: 72, z: 0 }), "stone");
     blocks.set(key({ x: 5, y: 72, z: 0 }), "stone");
     blocks.set(key({ x: 6, y: 72, z: 1 }), "stone");
-  } else if (mode === "two rocks") {
+  } else if (mode === "masonry behind rock") {
     ore.z = 1;
-    blocks.set(key({ ...rock, z: 1 }), "granite");
+    // Multiple natural rocks can now be cleared. A wall farther along
+    // the same ray must still prevent even the first cut.
+    blocks.set(key({ ...rock, z: 1 }), "stone_bricks");
   } else if (mode === "water" || mode === "gravel") {
     blocks.set(key({ ...rock, y: rock.y + 1 }), mode);
   }
@@ -1020,7 +1022,9 @@ it.each([
     }) as unknown as PlayerBodyObservation;
   const visibleRock = () => mode !== "unseen rock" && blocks.has(key(rock));
   const exposed = () =>
-    mode !== "still hidden" && mode !== "two rocks" && !blocks.has(key(rock));
+    mode !== "still hidden" &&
+    mode !== "masonry behind rock" &&
+    !blocks.has(key(rock));
   const room = new ControlRoom(
     store,
     {
@@ -1113,6 +1117,137 @@ it.each([
   );
   expect(blocks.has(key(ore))).toBe(false);
 });
+
+it.each(["mine", "gone", "locked", "protected", "masonry"] as const)(
+  "opens an ore corner one visible block at a time (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks, operator, state } = setup();
+    const ore = { x: -139, y: 22, z: -9 };
+    const landing = { x: -137.5, y: 22, z: -6.388 };
+    // The eye ray to the south face crosses the upper corner first,
+    // then crosses the x boundary just before dropping below y=23.
+    const near = { x: -138, y: 23, z: -8 };
+    const middle = { x: -139, y: 23, z: -8 };
+    const last = { x: -139, y: 22, z: -8 };
+    const path = [near, middle, last];
+    const untouched = [
+      { x: -138, y: 22, z: -8 },
+      { x: -139, y: 23, z: -7 },
+      { x: -139, y: 22, z: -7 },
+      { ...ore, x: -138 },
+    ];
+    const upper = { ...ore, y: 23 };
+    for (const p of [...path, ...untouched]) blocks.set(key(p), "stone");
+    blocks.set(key(ore), "iron_ore");
+    blocks.set(key(upper), "iron_ore");
+    blocks.set(key({ x: -138, y: 21, z: -7 }), "stone");
+    for (let z = -18; z <= -7; z++)
+      blocks.set(key({ x: -137, y: 21, z }), "stone");
+    if (mode === "masonry") blocks.set(key(near), "stone_bricks");
+    if (mode === "protected") {
+      const s = state();
+      s.zones.push({
+        kind: "protect",
+        dimension: "overworld",
+        id: 1,
+        a: near,
+        b: near,
+      });
+      store.writeRoom(s);
+    }
+    const pick = { name: "iron_pickaxe", slot: 11, durability: 100 };
+    const stock = {
+      iron_pickaxe: 1,
+      iron_sword: 1,
+      bread: 4,
+      torch: 16,
+      raw_iron: 0,
+    };
+    let position = { x: -136.5, y: 22, z: -17.5 };
+    const observe = () =>
+      ({
+        ...view,
+        self: {
+          ...view.self,
+          position,
+          inventory: [pick],
+          equipment: { hand: pick },
+        },
+      }) as unknown as PlayerBodyObservation;
+    const screen = () => path.find((p) => blocks.has(key(p)));
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock, position }),
+        ironSites: () =>
+          blocks.has(key(ore)) && (position.z < ore.z || !screen())
+            ? [ore]
+            : [],
+        visibleFloor: (p) => {
+          const visible = screen() ?? ore;
+          return key({ ...p, y: p.y - 1 }) === key(visible);
+        },
+        oreVisibleFrom: (_stand, p) => !screen() && key(p) === key(ore),
+      },
+      agent,
+    );
+    const plan = () => room.provision(observe(), () => false);
+    const approach = plan();
+    expect(approach?.op).toEqual({
+      kind: "move_to",
+      position: { ...ore, x: -138.5, z: -8.5 },
+      range: 2.8,
+    });
+    if (!approach) throw Error("missing approach");
+    await room.supply(
+      approach,
+      async () => {
+        position = landing;
+        return observe();
+      },
+      () => true,
+    );
+    if (mode === "protected" || mode === "masonry") {
+      expect(plan()?.op?.kind).not.toBe("dig");
+      return;
+    }
+    for (const p of [...path, ore]) {
+      const action = plan();
+      expect(action?.op).toEqual({ kind: "dig", position: p });
+      if (!action) throw Error("missing cut");
+      await room.supply(
+        action,
+        async (op) => {
+          expect(op).toEqual({ kind: "dig", position: p });
+          blocks.delete(key(p));
+          if (p === ore) stock.raw_iron++;
+          return observe();
+        },
+        () => true,
+      );
+      expect(blocks.has(key(p))).toBe(false);
+      if (p === near && mode !== "mine") {
+        if (mode === "gone") blocks.delete(key(ore));
+        else
+          await room.command(
+            {
+              command: { op: "mode", mode: "auto", locks: ["dig"] },
+              request: crypto.randomUUID(),
+              dimension: world.context().dimension,
+            },
+            operator,
+          );
+        expect(plan()?.op?.kind).not.toBe("dig");
+        expect(world.block(middle)).toBe("stone");
+        return;
+      }
+    }
+    expect(stock.raw_iron).toBe(1);
+    expect(world.block(upper)).toBe("iron_ore");
+    for (const p of untouched) expect(world.block(p)).toBe("stone");
+  },
+);
 
 it.each([
   "survey",
