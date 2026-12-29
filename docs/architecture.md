@@ -91,6 +91,32 @@ flowchart TD
 
 遠征中の[割り込みと復帰の記録](../src/control/provision-selection.ts) は選択時だけ更新する。新しい種類を追加する場合は遠征の本来の作業かどうかを明示する。鉄の調達経路や炉からの回収など複数の種類にまたがる条件もある。[型と組み合わせ](../tests/unit/provision-action.test.ts) は型検査で、[警報・選択直後の中断と再起動](../tests/unit/control-room-provision-boundaries.test.ts) はSQLiteを開き直して確認する。
 
+### 食事と補給の引き渡し
+
+[食事判断](../src/player/meal-upkeep.ts) は持ち物、体調、危険と探索済みの対象を照合する。[Runtime](../src/player/runtime.ts) は `#dailySupplies` で補給へ渡す条件を確認し、`#runFoodUpkeep` で取得・中断・再観測を順に実行する。[拾得・収納の観測](../src/player/upkeep-observation.ts) は装備と共通。
+
+```mermaid
+flowchart TD
+    A[補給前に手持ちを確認] --> B{食事の優先度}
+    B -->|通常食| C[食事を優先]
+    B -->|負傷時の非常食候補| D[補給側でも手近な通常食を探す]
+    B -->|その他| E[通常の補給判断]
+    D --> F[食事の機会に最新状態を確認]
+    E --> F
+    F --> G[手持ち・近くの落下物・収納・遠くの落下物の順]
+    G --> H{通常食の探索結果}
+    H -->|取得| C
+    H -->|未探索あり| I[今回の摂食を見送る]
+    H -->|尽きた| J[手持ちの非常食を再評価]
+    J --> K[停止・危険・許可を照合]
+    C --> K
+    K --> L[実行後の個数減少と満腹度上昇を照合]
+```
+
+満腹度6以下の飢餓と、7以上18未満で回復に食事が必要な負傷は別の条件。負傷時の候補は体力が0より大きく12未満で、水中・炎上などの危険がなく、食事が許可されている場合に限る。上限で探索を中断しただけでは非常食へ進まない。
+
+満腹度が変わると探索済みの落下物と収納を見直す。同じ所持品でも負傷が境界を越えると再評価する。摂食中に被弾して所持数が変わらなければ再試行でき、消費したのに回復を確認できない場合は同じ観測での再消費を抑える。[境界値](../tests/unit/meal-upkeep.test.ts)・[中断と再開](../tests/unit/runtime-meal-interruption.test.ts)・[取得順と危険](../tests/unit/runtime-upkeep.test.ts) で確認する。
+
 ## 停止と再開
 
 [Runtimeの stop と resume](../src/player/runtime.ts) は新たな操作を止める時点と、再起動後にも停止が続く時点を区別します。
