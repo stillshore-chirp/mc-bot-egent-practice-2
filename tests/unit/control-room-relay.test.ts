@@ -298,6 +298,130 @@ it("rechecks a remembered unloaded workshop before searching a distant bed for a
   expect(after).not.toMatchObject({ furnace });
 });
 
+it.each([
+  "surface",
+  "missed",
+  "no fuel",
+  "underground",
+  "relay furnace",
+  "move_to",
+  "open_window",
+])("visits a surface furnace for a feasible iron batch (%s)", async (mode) => {
+  const { store, world, blocks, agent, state } = setup();
+  const home = { x: 0, y: 80, z: 0 };
+  const surface = { ...home, z: 1 };
+  const work = { x: 0, y: 26, z: 0 };
+  const local = { ...work, x: 1, z: -1 };
+  const relay = {
+    dimension: "overworld",
+    work,
+    entry: { ...work, x: -1 },
+    chest: { ...work, z: -1 },
+    crafting_table: { ...work, z: 1 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+    ...(mode === "relay furnace" ? { furnace: local } : {}),
+  };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home, respawn: home },
+      relay,
+      locks: mode === "move_to" || mode === "open_window" ? [mode] : [],
+    }),
+  );
+  blocks.set(key(relay.chest), "chest");
+  blocks.set(key(relay.crafting_table), "crafting_table");
+  blocks.set(key(home), "chest");
+  blocks.set(key(surface), "furnace");
+  for (let x = 0; x <= 7; x++)
+    for (const z of [0, 1]) blocks.set(key({ x, y: 79, z }), "stone");
+  for (const p of [work, relay.entry, relay.chest, relay.crafting_table])
+    blocks.set(key({ ...p, y: 25 }), "stone");
+  if (relay.furnace) blocks.set(key(local), "furnace");
+  const stock = {
+    raw_iron: 28,
+    iron_ingot: 1,
+    spruce_planks: mode === "no fuel" ? 0 : 2,
+    cobblestone: 381,
+    stone_pickaxe: 2,
+    iron_sword: 1,
+    iron_axe: 1,
+    iron_shovel: 1,
+    iron_helmet: 1,
+    iron_chestplate: 1,
+    iron_leggings: 1,
+    iron_boots: 1,
+    bread: 12,
+    torch: 148,
+  };
+  const atRelay = mode === "underground" || mode === "relay furnace";
+  let position = atRelay ? work : { ...home, x: 7.5, z: 0.5 };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), position, stock }),
+      blockLight: () => 10,
+      ironSites: () => (relay.furnace ? [surface, local] : [surface]),
+    },
+    agent,
+  );
+  const plan = () => room.provision(view, () => false);
+  const input = { ore: "raw_iron", count: 3, fuel: "spruce_planks", units: 2 };
+  const first = plan();
+  if (mode === "relay furnace") {
+    expect(first).toMatchObject({
+      furnace: local,
+      input,
+      op: { kind: "open_window" },
+    });
+    return;
+  }
+  if (mode !== "surface" && mode !== "missed") {
+    expect(first ?? {}).not.toMatchObject({ furnace: surface });
+    if (first?.op?.kind === "move_to") {
+      expect(mode).not.toBe("move_to");
+      expect(first.op.position).not.toEqual({ x: 0.5, y: 80, z: 1.5 });
+      if (atRelay) expect(first.op.position.y).toBeLessThan(home.y);
+    }
+    return;
+  }
+  expect(first).toMatchObject({
+    furnace: surface,
+    op: { kind: "move_to", position: { x: 0.5, y: 80, z: 1.5 } },
+  });
+  if (!first) throw Error("missing furnace approach");
+  const executed: string[] = [];
+  await room.supply(
+    first,
+    async (op) => {
+      executed.push(op.kind);
+      if (mode === "missed") return null;
+      position = { x: 1.5, y: 80, z: 1.5 };
+      return view;
+    },
+    () => true,
+  );
+  expect(executed).toEqual(["move_to"]);
+  const saved = state();
+  expect(saved.smelting).toBeUndefined();
+  expect(saved.firing).toBeUndefined();
+  expect(saved.deferredBatch).toBeUndefined();
+  const next = plan();
+  if (mode === "missed") {
+    expect(next?.op ?? {}).not.toMatchObject({
+      kind: "open_window",
+      target: { position: surface },
+    });
+    return;
+  }
+  expect(next).toMatchObject({
+    furnace: surface,
+    input,
+    op: { kind: "open_window", target: { kind: "block", position: surface } },
+  });
+});
+
 it("smelts at the relay and resumes through the passage without inspecting the surface", () => {
   const { store, agent, stock, w, v, furnace } = relayWorkshop();
   const next = () => new ControlRoom(store, w, agent).provision(v, () => false);

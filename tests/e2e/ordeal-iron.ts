@@ -994,6 +994,181 @@ export async function firstIronTrial(
   }
 }
 
+// Already resupplied at the surface, outside the home arrival radius.
+// The remembered underground workshop has storage and a table but no kiln.
+export async function surfaceFurnaceTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = "overworld";
+  const home = { x: 0, y: 208, z: -1 };
+  const furnace = { x: 1, y: 208, z: 0 };
+  const work = { x: 0, y: 154, z: 0 };
+  const chest = { ...work, z: -1 };
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#surface", "fixture");
+  const near = (p: Point) => Math.hypot(p.x - 1.5, p.y - 208, p.z - 0.5) <= 3.2;
+  const state = () => roomSchema.parse(store.readRoom());
+  try {
+    for (const cmd of [
+      "fill -2 207 -3 10 207 3 stone",
+      "setblock 0 208 -1 chest",
+      "setblock 1 208 1 crafting_table",
+      "setblock 1 208 0 furnace[facing=east]",
+      // There is no supported side bay for another furnace at depth.
+      "fill 0 153 -1 0 153 1 stone",
+      "setblock -1 153 0 stone",
+      "setblock 0 154 -1 chest",
+      "setblock 0 154 1 crafting_table",
+      "clear " + bot,
+      "tp " + bot + " 7.5 208 0.5 90 0",
+      `item replace entity ${bot} armor.head with iron_helmet`,
+      `item replace entity ${bot} armor.chest with iron_chestplate`,
+      `item replace entity ${bot} armor.legs with iron_leggings`,
+      `item replace entity ${bot} armor.feet with iron_boots`,
+      ...[
+        "raw_iron 28",
+        "iron_ingot",
+        "spruce_planks 2",
+        "cobblestone 128",
+        "stone_pickaxe 2",
+        "stick 4",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "bread 12",
+        "torch 148",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1000);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience: initial(dimension, Date.now()),
+        storageMemory: [home, chest].map((position) => ({
+          position,
+          dimension,
+          at: Date.now(),
+          stock: {},
+          space: {},
+        })),
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest,
+          crafting_table: { ...work, z: 1 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          cache: { at: Date.now(), stock: {} },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const c = client.survey.context();
+    if (
+      c.health !== 20 ||
+      c.food !== 20 ||
+      near(c.position) ||
+      c.stock.coal ||
+      c.stock.stone_pickaxe !== 2 ||
+      c.stock.torch !== 148 ||
+      c.stock.bread !== 12 ||
+      (await held("spruce_planks")) !== 2 ||
+      (await held("raw_iron")) !== 28 ||
+      (await held("iron_ingot")) !== 1
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const choose = async () => {
+      const step = room.provision(await body.observe(), () => false);
+      checkpoint("surface-choice-" + (step?.op?.kind ?? "idle"));
+      if (step?.op?.kind === "move_to")
+        checkpoint(
+          "surface-target-" +
+            ("furnace" in step
+              ? "furnace"
+              : "relayEntry" in step
+                ? "relay"
+                : "storage" in step
+                  ? "storage"
+                  : "other"),
+        );
+      return step;
+    };
+    const walk = await choose();
+    if (
+      walk?.op?.kind !== "move_to" ||
+      !("furnace" in walk) ||
+      key(walk.furnace) !== key(furnace) ||
+      key(cell(walk.op.position)) !== key(furnace)
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, walk, "surface-walk");
+    if (!near(await readServerPosition(r, bot)))
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const load = await choose();
+    if (
+      load?.op?.kind !== "open_window" ||
+      !("furnace" in load) ||
+      key(load.furnace) !== key(furnace) ||
+      load.input?.ore !== "raw_iron" ||
+      load.input.count !== 3 ||
+      load.input.fuel !== "spruce_planks" ||
+      load.input.units !== 2
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, load, "surface-load");
+    const batch = state().smelting;
+    await r.command(
+      "execute store success score #fired fixture run execute if block 1 208 0 furnace[lit=true] if items block 1 208 0 container.0 minecraft:raw_iron if items block 1 208 0 container.1 minecraft:spruce_planks",
+    );
+    if (
+      !batch ||
+      key(batch.position) !== key(furnace) ||
+      batch.count !== 3 ||
+      (await readScore(r, "#fired", "fixture")) !== 1 ||
+      (await held("raw_iron")) !== 25 ||
+      (await held("spruce_planks")) !== 0
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("surface-fired-three");
+    await delay(Math.max(0, batch.check - Date.now()) + 900);
+    const collect = await choose();
+    if (
+      collect?.op?.kind !== "open_window" ||
+      !("furnace" in collect) ||
+      key(collect.furnace) !== key(furnace) ||
+      collect.input
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, collect, "surface-take");
+    await delay(650);
+    await r.command(
+      "execute store success score #empty fixture run execute if block 1 208 0 furnace unless data block 1 208 0 Items[0] if block 0 154 -1 chest if block 0 154 1 crafting_table",
+    );
+    if (
+      state().smelting ||
+      (await readScore(r, "#empty", "fixture")) !== 1 ||
+      (await held("iron_ingot")) !== 4 ||
+      (await held("raw_iron")) !== 25
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("surface-received-three");
+    const next = await choose();
+    return next?.op?.kind === "craft" && next.op.item === "iron_pickaxe";
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -2 207 -3 10 208 3 air");
+    await r.command("fill -2 153 -2 2 154 2 air");
+  }
+}
+
 export async function ironArrivalTrial(
   client: MineflayerClient,
   body: PlayerBody,

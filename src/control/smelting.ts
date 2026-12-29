@@ -40,8 +40,15 @@ export function heat(
       p.z + 0.5 - c.position.z,
       p.y - c.position.y,
     ) > 3.2
-  )
-    return { ...move(p, "炉の近くに移動", 1.5), furnace: p };
+  ) {
+    // The route filter needs to distinguish a funded load from an
+    // inspection. Only an open furnace can start a batch.
+    return {
+      ...move(p, "炉の近くに移動", 1.5),
+      furnace: p,
+      ...(input ? { input } : {}),
+    };
+  }
   return {
     ...approach(
       c,
