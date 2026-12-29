@@ -1,3 +1,4 @@
+import { canReceiveCraft } from "../minecraft/pickup-space.js";
 import { cell } from "./gallery.js";
 import { tool } from "./provision-needs.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
@@ -47,7 +48,7 @@ const drops = [
   "gunpowder",
 ];
 const stackLimit = (item: string) =>
-  /^(?:(?:brown|blue)_)?egg$/u.test(item) ? 16 : 64;
+  /^(?:(?:(?:brown|blue)_)?egg|snowball)$/u.test(item) ? 16 : 64;
 
 const treeSeed = (item: string) =>
   item.endsWith("_sapling") || item === "mangrove_propagule";
@@ -108,6 +109,31 @@ export function passingCargo(
 // include the merge space of every loose drop.
 export function fitsCargo(space: Stock, { item, count }: Request) {
   return (space[item] ?? (space.bow ?? 0) * stackLimit(item)) >= count;
+}
+
+// With no usable pick, carrying all the ingredients is not enough if
+// the crafted tool would fall on the ground. Only release whole stacks
+// of unallocated incidental drops, never ore, food, tools or building stock.
+export function needsPickSpace(w: World, c: Context, free: Stock, v: View) {
+  if ([...tool("pickaxe"), "stone_pickaxe"].some((k) => c.stock[k]))
+    return false;
+  const item = (free.iron_ingot ?? 0) >= 3 ? "iron_pickaxe" : "stone_pickaxe";
+  const recipe = w.recipe(item, free);
+  return (
+    !!recipe &&
+    !recipe.missing &&
+    !canReceiveCraft(v.self.inventory, item, recipe)
+  );
+}
+function pickSpaceCargo(c: Context, free: Stock, v: View): Request[] {
+  const bag = v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45);
+  if (bag.length !== 36) return [];
+  return ["snowball", ...drops, "rotten_flesh", "flint"].flatMap((name) => {
+    const n = c.stock[name];
+    return n && free[name] === n && bag.some((i) => i.name === name)
+      ? [{ item: name, count: Math.min(n, stackLimit(name)) }]
+      : [];
+  });
 }
 
 interface Request {
@@ -234,6 +260,7 @@ interface Visit extends Omit<Step, "deposit"> {
   mineStore?: Point;
   forestStore?: true;
   passingStore?: true;
+  pickSpace?: true;
   spareGear?: "passing" | "local" | "output";
 }
 // A trip either inspects, withdraws or deposits. A single window request
@@ -669,6 +696,7 @@ export class Stores {
         ...new Set([
           ...Object.keys(mineReserve),
           ...drops,
+          "snowball",
           ...Object.keys(stock).filter(treeSeed),
           ...workshopCargo,
           ...relaySupplies.map(([item]) => item),
@@ -893,6 +921,28 @@ export class Stores {
               ? "余分な土を近くの収納に預ける"
               : "副産物を近くの収納に預ける",
           deposit: request,
+        };
+    }
+  }
+  pickSpace(
+    c: Context,
+    free: Stock,
+    v: View,
+    usable: (p: Point) => boolean,
+  ): Trip | undefined {
+    for (const request of pickSpaceCargo(c, free, v)) {
+      const box = this.accessible.find(({ position }) => {
+        const snapshot = this.snapshot(position);
+        return (
+          snapshot && fitsCargo(snapshot.space, request) && usable(position)
+        );
+      });
+      if (box)
+        return {
+          ...this.trip(c, box),
+          phase: "採掘具の製作枠を空ける・" + request.item,
+          deposit: request,
+          pickSpace: true,
         };
     }
   }
@@ -1224,17 +1274,23 @@ export class Stores {
           count === 1 &&
           redundantTool(item, after, free);
         if (
-          (t.passingStore
+          (t.pickSpace
             ? count !== deposit.count ||
-              !passingCargo(s, ctx, free, after).some(
-                (r) => r.item === item && r.count === count,
-              ) ||
-              after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
-                .length < 34 ||
-              distance(ctx.position, p) > storageReach
-            : t.spareGear
-              ? !spareGear(item) && !starter
-              : !forest && !relay && !Object.hasOwn(limits, item)) ||
+              !needsPickSpace(w, ctx, free, after) ||
+              !pickSpaceCargo(ctx, free, after).some(
+                (q) => q.item === item && q.count === count,
+              )
+            : t.passingStore
+              ? count !== deposit.count ||
+                !passingCargo(s, ctx, free, after).some(
+                  (r) => r.item === item && r.count === count,
+                ) ||
+                after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
+                  .length < 34 ||
+                distance(ctx.position, p) > storageReach
+              : t.spareGear
+                ? !spareGear(item) && !starter
+                : !forest && !relay && !Object.hasOwn(limits, item)) ||
           ctx.dimension !== this.dimension ||
           (free[item] ?? 0) - count <
             (starter
@@ -1273,6 +1329,7 @@ export class Stores {
       update(moved.window);
       if (
         sortingStone ||
+        t.pickSpace ||
         (t.passingStore && (item === "raw_copper" || treeSeed(item)))
       ) {
         const used = (v: View) =>

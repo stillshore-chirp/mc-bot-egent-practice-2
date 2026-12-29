@@ -195,6 +195,7 @@ import {
 import type { passingCargo } from "./storage.js";
 import {
   homeReserve,
+  needsPickSpace,
   storageReach,
   stoneReserve,
   type Stores,
@@ -1092,6 +1093,7 @@ export class Provisioner {
       }
       if (
         a.replacePickAtBench ||
+        (a.storage && a.pickSpace) ||
         "repair" in a ||
         "loss" in a ||
         (a.surfaceFuel &&
@@ -1302,6 +1304,7 @@ export class Provisioner {
     const prepareSlots = (
       slots: number,
       cargo?: ReturnType<typeof passingCargo>,
+      pickSpace = false,
     ) => {
       if (
         s.locks.includes("open_window") ||
@@ -1325,6 +1328,22 @@ export class Provisioner {
           ) === true,
       );
       const unreserved = availableStock(s, c, w);
+      if (pickSpace) {
+        const deposit = stores.pickSpace(c, unreserved, v, (p) => {
+          if (range(p, c.position) <= storageReach) return true;
+          // A remembered surface chest is useful on the way back from
+          // logging, never a reason to leave a nearer underground camp.
+          return (
+            !!distantBase &&
+            range(p, distantBase) <= 24 &&
+            range(c.position, distantBase) <= 48 &&
+            (!front ||
+              (c.position.y > front.work.y + 5 &&
+                range(c.position, p) < range(c.position, front.work)))
+          );
+        });
+        if (eligible(deposit)) return deposit;
+      }
       const space =
         (cargo && slots < 3
           ? undefined
@@ -1798,6 +1817,19 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
+    if (
+      used === 36 &&
+      overworld &&
+      !needMeal &&
+      !s.replant &&
+      !batch &&
+      !s.locks.includes("craft") &&
+      !v.self.inWater &&
+      needsPickSpace(w, c, free, v)
+    ) {
+      const slot = prepareSlots(1, undefined, true);
+      if (slot) return choose(slot, "採掘具の補充", "製作枠の確保");
+    }
     const unloadCargoAction = unloadCargo(context, {
       tight,
       free,

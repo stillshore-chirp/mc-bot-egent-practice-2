@@ -29,6 +29,7 @@ export const cases = [
   "ready-pick",
   "torch-materials",
   "spare-pick",
+  "pickaxe-space",
   "iron-depth",
   "return-progress",
   "iron-approach",

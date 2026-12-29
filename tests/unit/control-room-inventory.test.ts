@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { ControlRoom } from "../../src/control/room.js";
-import { key, type Point } from "../../src/minecraft/survey.js";
+import minecraftData from "minecraft-data";
+import type { Bot } from "mineflayer";
+import { key, Survey, type Point } from "../../src/minecraft/survey.js";
 import type {
   PlayerBodyObservation,
   PlayerOperation,
@@ -458,6 +460,181 @@ it.each([
       () => true,
     );
     expect(actions.includes("window_transfer")).toBe(mode === "near");
+  },
+);
+
+it.each([
+  "full",
+  "reserved",
+  "roomy",
+  "surface",
+  "mine",
+  "recipe frees slot",
+] as const)(
+  "makes pickaxe space with one stack of snowballs (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks, add, state } = setup();
+    blocks.set(key(target), "chest");
+    blocks.set(key({ ...origin, x: -1 }), "crafting_table");
+    if (mode === "reserved")
+      await add(
+        { kind: "supply", item: "snowball", count: 1 },
+        { when: "at", time: Date.now() + 60000 },
+      );
+    const s = state();
+    s.landmarks = { home: target };
+    const work = { x: -30, y: 16, z: 3 };
+    let position = origin;
+    if (mode === "surface" || mode === "mine") {
+      s.relay = {
+        dimension: "overworld",
+        work,
+        entry: { ...work, x: -31 },
+        chest: { ...work, z: 2 },
+        crafting_table: { ...work, z: 4 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      };
+      blocks.set(key(s.relay.chest), "chest");
+      blocks.set(key(s.relay.crafting_table), "crafting_table");
+      position = mode === "surface" ? { x: -10, y: 53, z: 22 } : work;
+    }
+    s.storageMemory = [
+      {
+        dimension: "overworld",
+        position: target,
+        at: Date.now(),
+        stock: { stone: 26 * 64 },
+        space: mode === "surface" ? { bow: 1 } : { bow: 1, snowball: 16 },
+      },
+    ];
+    store.writeRoom(s);
+    const used = mode === "roomy" ? 33 : 36;
+    const stock = {
+      iron_ingot: 61,
+      stick: mode === "recipe frees slot" ? 2 : 5,
+      cobblestone: 27,
+      iron_sword: 1,
+      bread: 12,
+      torch: 64,
+      snowball: 35,
+      saddle: used - 9,
+    };
+    const inventory = Object.entries(stock)
+      .flatMap(([name, amount]) => {
+        const stackSize =
+          name === "snowball"
+            ? 16
+            : name === "saddle" || name === "iron_sword"
+              ? 1
+              : 64;
+        return Array.from(
+          { length: Math.ceil(amount / stackSize) },
+          (_, i) => ({
+            name,
+            stackSize,
+            count: Math.min(stackSize, amount - i * stackSize),
+          }),
+        );
+      })
+      .map((item, i) => ({ ...item, slot: i + 9 }));
+    expect(inventory).toHaveLength(used);
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, stock }),
+        recipe: survey.recipe.bind(survey),
+        baseChests: () => [target],
+      },
+      agent,
+    );
+    const observe = () =>
+      ({
+        ...view,
+        self: {
+          ...view.self,
+          position,
+          inventory: [...inventory],
+          equipment: { "off-hand": { name: "shield" } },
+        },
+      }) as unknown as PlayerBodyObservation;
+    const next = () => room.provision(observe(), () => false);
+    const first = next();
+    const pick = { kind: "craft", item: "iron_pickaxe", count: 1 };
+    if (mode === "mine") {
+      expect(first?.deposit).toBeUndefined();
+      expect(first?.storage?.position).not.toEqual(target);
+      return;
+    }
+    if (mode === "surface") {
+      expect(first).toMatchObject({
+        op: { kind: "move_to" },
+        storage: { position: target },
+        deposit: { item: "snowball", count: 16 },
+      });
+      position = origin;
+      return;
+    }
+    if (mode === "roomy" || mode === "recipe frees slot") {
+      expect(first?.op).toMatchObject(pick);
+      return;
+    }
+    if (mode === "reserved") {
+      expect(first?.deposit).toBeUndefined();
+      expect(first?.op?.kind).not.toBe("craft");
+      return;
+    }
+    expect(first).toMatchObject({
+      storage: { position: target },
+      deposit: { item: "snowball", count: 16 },
+    });
+    if (!first) throw Error("missing snowball deposit");
+    // Only one empty chest slot. A second stack must stay in the pack.
+    let stored = 0;
+    await room.supply(
+      first,
+      async (op) => {
+        if (op.kind === "window_close") return observe();
+        if (op.kind === "window_transfer") {
+          expect(op).toMatchObject({
+            direction: "inventory_to_window",
+            item: "snowball",
+            count: 16,
+          });
+          const index = inventory.findIndex((i) => i.name === op.item);
+          expect(inventory[index]?.count).toBe(op.count);
+          inventory.splice(index, 1);
+          stock.snowball -= op.count;
+          stored += op.count;
+        }
+        return {
+          ...observe(),
+          window: {
+            id: 1,
+            type: "minecraft:generic_9x3",
+            inventoryStart: 27,
+            inventoryEnd: 63,
+            selectedItem: null,
+            slots: Array.from({ length: 63 }, (_, slot) => {
+              if (slot < 26) return { slot, name: "stone", count: 64 };
+              if (slot === 26 && stored)
+                return { slot, name: "snowball", count: stored };
+              return null;
+            }),
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+    expect(stored).toBe(16);
+    expect(inventory).toHaveLength(35);
+    expect(stock.snowball).toBe(19);
+    expect(next()?.op).toMatchObject(pick);
   },
 );
 
