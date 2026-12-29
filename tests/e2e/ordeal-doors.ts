@@ -321,8 +321,19 @@ export async function resumeOutsideTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mine = false,
+  mode: "mine" | "signed" | "pause" = "pause",
 ) {
+  const mine = mode !== "pause";
+  const labels = async () => {
+    for (const y of [208, 209]) {
+      await r.command(
+        `execute store success score #label fixture run execute if block 0 ${y} 5 chest if block 0 ${y} 4 oak_wall_sign[facing=north] if data block 0 ${y} 4 {front_text:{messages:['','資材','','']}}`,
+      );
+      if ((await readScore(r, "#label", "fixture")) !== 1)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
+    checkpoint("signed-exit-intact");
+  };
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 208, z: 5 };
   const dimension = "overworld";
@@ -374,6 +385,18 @@ export async function resumeOutsideTrial(
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
+    if (mode === "signed") {
+      // The only adjacent approach to the stacked store has a label
+      // at both foot and head height. A route around it cannot seed the room.
+      for (const y of [208, 209]) {
+        await r.command(`setblock 0 ${y} 5 chest[facing=north]`);
+        await r.command(
+          `setblock 0 ${y} 4 oak_wall_sign[facing=north]{front_text:{messages:['','資材','','']}}`,
+        );
+      }
+      for (const x of [-1, 1]) await r.command(`setblock ${x} 208 5 furnace`);
+      await labels();
+    }
     if (mine) {
       for (let i = 2; i <= 19; i++) {
         const y = 209 - i;
@@ -429,7 +452,11 @@ export async function resumeOutsideTrial(
         );
         if (step?.workshopDoor?.cross !== cross || "survey" in step)
           return false;
-        const at = await walk(step);
+        await walk(step);
+        // Read the settled body, not the server tick immediately after
+        // the movement packet. The next decision uses this same position.
+        await delay(500);
+        const at = cell(await readServerPosition(r, bot));
         checkpoint(
           "mine-exit-cell-" +
             key(at).replaceAll(",", "-") +
@@ -442,7 +469,6 @@ export async function resumeOutsideTrial(
           visits().length !== before
         )
           return false;
-        await delay(500);
       }
       const down = await next();
       checkpoint(
@@ -521,6 +547,7 @@ export async function resumeOutsideTrial(
           "-" +
           (follow?.op?.kind ?? "none"),
       );
+      if (mode === "signed") await labels();
       return evidence.dug && intact === 1 && !!follow?.op && !follow.returning;
     }
     // Initialize a real prospect, then exercise a completed return through
