@@ -36,6 +36,7 @@ import {
   tillBankTrial,
 } from "./ordeal-fields.js";
 import {
+  bankTrial,
   faceStallTrial,
   galleryTrial,
   outcropTurnTrial,
@@ -416,6 +417,10 @@ export async function verifyOrdeal(
         return true;
       },
       gallery: () => galleryTrial(client, body, r, bot),
+      "bank-inspection": async () => {
+        await bankTrial(client, body, r, bot, "inspection");
+        return true;
+      },
       "outcrop-turn": () => outcropTurnTrial(client, body, r, bot),
       "tread-turn": () => treadTurnTrial(client, body, r, bot),
       "wall-direction": () => wallDirectionTrial(client, body, r, bot),

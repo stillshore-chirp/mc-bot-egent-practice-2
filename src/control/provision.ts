@@ -3002,6 +3002,7 @@ export class Provisioner {
     }
     let continuation: ReturnType<typeof planProbe> | undefined;
     let afterMealSearch: Trip | undefined;
+    let afterFaceSearch: Trip | undefined;
     if (
       eligible(scan) &&
       !exposedInspection(scan) &&
@@ -3017,7 +3018,7 @@ export class Provisioner {
       // only this inspection, never a withdrawal, deposit or return.
       if (
         range(c.position, scan.storage.position) > 16 &&
-        (this.prospect.undergroundWork || !!shelter) &&
+        (this.prospect.undergroundWork || !!shelter || onLevel) &&
         canProbe &&
         !s.smelting &&
         needs.some(({ items }) =>
@@ -3035,10 +3036,22 @@ export class Provisioner {
         !continuation?.branch &&
         !(continuation?.pick && (this.prospect.onDescent || shelter))
       ) {
-        if (!needMeal || scan.op?.kind !== "move_to")
-          return choose(scan, "不足品の在庫確認");
-        afterMealSearch = scan;
-        checks.add("収納", "食料の確保と帰路を調べてから収納を点検");
+        // A landing off the tunnel axis can still have a reachable tip
+        // or a new face. Let the normal mining planner check both before
+        // spending a trip on an unknown chest. Keep the scan as fallback.
+        if (needMeal && scan.op?.kind === "move_to") {
+          afterMealSearch = scan;
+          checks.add("収納", "食料の確保と帰路を調べてから収納を点検");
+        } else if (
+          onLevel &&
+          fedForWork &&
+          continuation?.pick &&
+          !this.prospect.returningToBase &&
+          scan.op?.kind === "move_to"
+        ) {
+          afterFaceSearch = scan;
+          checks.add("収納", "近くの掘進先を調べてから遠い収納を点検");
+        } else return choose(scan, "不足品の在庫確認");
       } else checks.add("収納", "坑道作業を継続・遠い収納の点検は帰宅後");
     }
     if (expanding) {
@@ -3736,6 +3749,7 @@ export class Provisioner {
       });
       if (deliverOreAction !== undefined) return deliverOreAction ?? undefined;
     }
+    if (afterFaceSearch) return choose(afterFaceSearch, "不足品の在庫確認");
     // Once the essential kit is present, start looking for armour
     // materials before embarking on a separate trip for a spare tool.
     // A freshly placed bench is a fixed departure point even before the

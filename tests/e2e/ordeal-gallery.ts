@@ -23,24 +23,33 @@ import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js"
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { LocalRcon } from "./local-rcon.js";
-import { readScore, readServerPosition, SmokeError } from "./server-checks.js";
+import {
+  readInventoryCount,
+  readScore,
+  readServerPosition,
+  SmokeError,
+} from "./server-checks.js";
 import { checkpoint, makeRoom } from "./ordeal-shared.js";
 import { restedDescent } from "./ordeal-stairs.js";
 
 // A gallery with a covered deposit and fixed lights. Route choices must
 // depend on the staircase and the measured light, never on the deposit.
-async function bankTrial(
+export async function bankTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  fromCamp: boolean,
+  mode: boolean | "inspection",
 ) {
+  const fromCamp = mode === true;
+  const inspect = mode === "inspection";
+  const box = { x: -11, y: 70, z: -18 };
   const home = { x: 65, y: 70, z: -18 };
   const work = { x: 0, y: 52, z: -18 };
   const tip = { x: 11, y: 16, z: -18 };
   const axis = { origin: { ...tip, x: 7 }, dx: 1, dz: 0 };
   const landing = { x: 12, y: 17, z: -18 };
+  const face = { ...landing, x: inspect ? 13 : 12 };
   const store = CompanionStore.open(":memory:");
   try {
     for (const cmd of [
@@ -55,12 +64,34 @@ async function bankTrial(
       "item replace block 0 52 -19 container.0 with stick 2",
       "item replace block 0 52 -19 container.1 with cobblestone 3",
       "setblock 0 52 -17 crafting_table",
-      "setblock 1 52 -19 furnace",
+      // A usable furnace would already defer the inspection. Leave a
+      // dry, visible stance one step beyond the bank, away from the old axis.
+      ...(inspect
+        ? [
+            "setblock -11 70 -18 chest",
+            "fill 13 17 -18 13 19 -18 air",
+            "fill 14 16 -18 14 19 -18 stone",
+            "setblock 13 17 -18 torch",
+          ]
+        : ["setblock 1 52 -19 furnace"]),
       "clear " + bot,
-      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
-      ...["iron_sword", "bread 8", "torch 16", "raw_iron 4", "coal"].map(
-        (item) => "give " + bot + " " + item,
-      ),
+      ...(inspect
+        ? [
+            `item replace entity ${bot} armor.head with iron_helmet`,
+            `item replace entity ${bot} armor.chest with iron_chestplate`,
+            `item replace entity ${bot} armor.legs with iron_leggings`,
+            `item replace entity ${bot} armor.feet with iron_boots`,
+            `item replace entity ${bot} weapon.mainhand with iron_pickaxe`,
+            `give ${bot} iron_shovel`,
+          ]
+        : [`item replace entity ${bot} weapon.mainhand with stone_pickaxe`]),
+      ...[
+        "iron_sword",
+        "bread 8",
+        inspect ? "torch 186" : "torch 16",
+        inspect ? "raw_iron 19" : "raw_iron 4",
+        "coal",
+      ].map((item) => "give " + bot + " " + item),
       "tp " + bot + " 11.5 16 -17.5 -90 0",
     ])
       await r.command(cmd);
@@ -71,7 +102,7 @@ async function bankTrial(
     experience.depart = Date.now();
     experience.descended = true;
     if (!fromCamp) {
-      experience.alarm = "無収穫の調査が継続";
+      if (!inspect) experience.alarm = "無収穫の調査が継続";
       experience.passage = {
         ...axis,
         walked: true,
@@ -82,6 +113,9 @@ async function bankTrial(
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
+        ...(inspect
+          ? { zones: [{ id: 1, kind: "supply", dimension, a: box, b: box }] }
+          : {}),
         experience,
         prospect: [tip],
         relay: {
@@ -90,7 +124,7 @@ async function bankTrial(
           entry: { ...work, x: -1 },
           chest: { ...work, z: -19 },
           crafting_table: { ...work, z: -17 },
-          furnace: { ...work, x: 1, z: -19 },
+          ...(inspect ? {} : { furnace: { ...work, x: 1, z: -19 } }),
           placed: ["chest", "crafting_table"],
           visits: 1,
           cache: { at: Date.now(), stock: { stick: 2, cobblestone: 3 } },
@@ -125,18 +159,63 @@ async function bankTrial(
       trip.resumeLevel(c, home);
       trip.rememberBranch(axis, true);
     }
-    for (const wet of [true, false]) {
+    if (
+      inspect &&
+      (c.health !== 20 ||
+        c.food !== 20 ||
+        c.stock.raw_iron !== 19 ||
+        c.stock.torch !== 186 ||
+        client.survey.block(box) !== "chest" ||
+        client.survey.block({ ...face, x: 14, y: 18 }) !== "stone")
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const stages = inspect
+      ? ["exit", "align", "resume", "foot"]
+      : ["exit", "resume"];
+    const pickups = new Set<number>();
+    while (stages.length) {
+      const stage = stages[0];
+      if (!stage) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const wet = stage === "exit";
       const v = await body.observe();
       const next = room.provision(v, () => false);
       const op = next?.op;
-      checkpoint("bank-" + (wet ? "exit-" : "resume-") + (op?.kind ?? "none"));
+      checkpoint("bank-" + stage + "-" + (op?.kind ?? "none"));
+      if (inspect && stage === "align") {
+        // Verify the competing inspection is actually available in this room.
+        // eslint-disable-next-line @typescript-eslint/dot-notation
+        const scan = room["stores"].inspect(client.survey.context());
+        if (
+          scan?.op?.kind !== "move_to" ||
+          key(scan.storage.position) !== key(box)
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("bank-unchecked-box");
+      }
+      if (inspect && next?.storage && key(next.storage.position) === key(box)) {
+        checkpoint("bank-diverted-to-inspection");
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      }
+      const stance = wet ? landing : face;
+      const cut = { ...face, x: face.x + 1, y: stage === "foot" ? 17 : 18 };
+      // A loose drop from the upper cut can take priority over the lower cut.
+      // Dispatch it once, then let the room choose again from a fresh view.
+      const pickup =
+        stage === "foot" &&
+        !pickups.size &&
+        op?.kind === "collect_item" &&
+        v.perception.nearbyDroppedItems?.entities.some(
+          (e) =>
+            e.id === op.entityId &&
+            e.droppedItem?.name === "cobblestone" &&
+            e.distance <= 3,
+        );
       if (
         !next ||
         v.self.inWater !== wet ||
-        (wet
-          ? op?.kind !== "move_to" || key(cell(op.position)) !== key(landing)
-          : op?.kind !== "dig" ||
-            key(op.position) !== key({ ...landing, x: 13, y: 18 })) ||
+        (wet || stage === "align"
+          ? op?.kind !== "move_to" || key(cell(op.position)) !== key(stance)
+          : !pickup && (op?.kind !== "dig" || key(op.position) !== key(cut))) ||
         (wet && (!next.swim || !next.guardSwim))
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -153,6 +232,13 @@ async function bankTrial(
               expectedOutcome: next.phase,
             },
           });
+          if (inspect && action.kind === "dig") {
+            const p = action.position;
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+          }
           const result = await body.execute(action, undefined, true, {
             ...(guard ? { confirmDig: guard } : {}),
             ...(next.swim && next.guardSwim
@@ -160,7 +246,26 @@ async function bankTrial(
               : {}),
           });
           checkpoint("bank-" + action.kind + "-" + result.status);
-          if (result.status !== "successful")
+          if (pickup && action.kind === "collect_item") {
+            // Collision can pick up the drop between selection and execution.
+            const count = await readInventoryCount(
+              r,
+              bot,
+              "cobblestone",
+              "#bankStone",
+              "fixture",
+            );
+            checkpoint("bank-collected-" + String(count));
+            // The lower block can obstruct a drop. A failed pickup is not
+            // a successful collection. Preserve that outcome and require
+            // the planner to make the next cut without retrying the drop.
+            if (
+              (result.status === "successful" && count !== 1) ||
+              (result.status !== "successful" && result.status !== "failed")
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            pickups.add(action.entityId);
+          } else if (result.status !== "successful")
             throw new SmokeError("MOVE_NOT_CONFIRMED");
           store.recordOutcome(
             {
@@ -171,13 +276,36 @@ async function bankTrial(
             },
             result,
           );
-          return body.observe();
+          return result.status === "successful" ? body.observe() : null;
         },
         () => true,
       );
+      if (pickup && !pickups.has(op.entityId))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (!pickup) stages.shift();
       await delay(400);
-      if (key(cell(await readServerPosition(r, bot))) !== key(landing))
+      if (pickup) {
+        // A failed collection delays the next decision in the live room.
+        for (let i = 0; !room.provisionDue && i < 10; i++) await delay(100);
+        if (!room.provisionDue) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      }
+      if (key(cell(await readServerPosition(r, bot))) !== key(stance))
         throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
+    if (inspect) {
+      await r.command(
+        `execute store success score #bank fixture run execute if block 11 16 -18 water if block 13 16 -18 stone if block 14 18 -18 air if block 14 17 -18 air if block 14 16 -18 stone if block -11 70 -18 chest if items entity ${bot} weapon.mainhand iron_pickaxe[damage=2]`,
+      );
+      const state = roomSchema.parse(store.readRoom());
+      if (
+        (await readScore(r, "#bank", "fixture")) !== 1 ||
+        state.experience?.probes !== 2 ||
+        state.storageMemory?.some((m) => key(m.position) === key(box)) ||
+        client.survey.context().stock.raw_iron !== 19
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("bank-two-cuts-box-deferred");
+      return;
     }
     await r.command("scoreboard players set #bank fixture 0");
     await r.command(
@@ -209,6 +337,7 @@ async function bankTrial(
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
+    if (inspect) await r.command("setblock -11 70 -18 air");
     await r.command("fill 9 15 -20 14 20 -16 stone");
     await r.command("item replace block 0 52 -19 container.0 with air");
     await r.command("item replace block 0 52 -19 container.1 with air");
