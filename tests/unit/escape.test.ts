@@ -5,6 +5,7 @@ import {
   caveBank,
   restoreTread,
   rejoinStair,
+  reconnectAscent,
 } from "../../src/control/escape.js";
 import { roomSchema } from "../../src/control/model.js";
 import { initial } from "../../src/control/outcomes.js";
@@ -327,4 +328,120 @@ it("releases the existing stairs and ignores a failure from before a new descent
   expect(s.workMisses?.[0]?.count).toBe(2);
   miss.at += 2;
   expect(step()).toBeDefined();
+});
+
+function brokenAscent() {
+  const { s, c, w, patches } = shaft();
+  if (!s.experience) throw Error();
+  delete s.experience.depart;
+  s.experience.passage = {
+    origin: { x: 0, y: 27, z: 0 },
+    dx: -1,
+    dz: 0,
+    at: 3,
+  };
+  const home = { x: 35, y: 64, z: 0 };
+  const miss = {
+    target: JSON.stringify([c.dimension, "move_to", 12, 35, 0]),
+    at: Date.now(),
+    context: "[]",
+    count: 2,
+  };
+  s.workMisses = [miss];
+  const approach = { x: 4.5, y: 27, z: 0.5 };
+  const notch = { x: 5, y: 28, z: 0 };
+  c.position = { x: 0.5, y: 27, z: 0.5 };
+  const heights = [27, 26, 26, 26, 27, 29, 29, 30, 31, 32, 33, 34, 35];
+  heights.forEach((y, x) => {
+    for (let i = 0; i < 4; i++)
+      patches.set(key({ x, y: y + i, z: 0 }), "cave_air");
+  });
+  patches.set("4,26,0", "cobblestone");
+  w.block = (p) => patches.get(key(p)) ?? "stone";
+  const step = (hand?: string, reject: (p: Point) => boolean = () => false) =>
+    reconnectAscent(s, w, c, reject, c.stock, hand, home);
+  return { s, c, w, patches, approach, notch, step, miss, home };
+}
+
+it("crosses a dip, lowers one stone beside the cobblestone and resumes the lit ascent", () => {
+  const { c, patches, approach, notch, step } = brokenAscent();
+  expect(step()?.op).toMatchObject({ kind: "move_to", position: approach });
+  c.position = approach;
+  expect(step()?.op).toEqual({
+    kind: "equip",
+    item: "stone_pickaxe",
+    destination: "hand",
+  });
+  expect(step("stone_pickaxe")).toMatchObject({
+    expectedBlock: "stone",
+    op: { kind: "dig", position: notch },
+  });
+  patches.set(key(notch), "air");
+  const climb = step("stone_pickaxe")?.op;
+  if (climb?.kind !== "move_to") throw Error("missing ascent");
+  expect(climb.position.y).toBeGreaterThan(approach.y);
+});
+
+it("preserves a protected, hazardous or unobserved ledge and refuses a dead end", () => {
+  const { c, w, patches, approach, notch, step } = brokenAscent();
+  c.position = approach;
+  const next = () => step("stone_pickaxe")?.op?.kind;
+  expect(next()).toBe("dig");
+  expect(
+    step("stone_pickaxe", (p) => key(p) === key(notch))?.op?.kind,
+  ).not.toBe("dig");
+  const side = "5,28,1";
+  for (const b of ["water", "lava", "magma_block", "oak_planks"]) {
+    patches.set(side, b);
+    expect(next(), b).not.toBe("dig");
+  }
+  patches.delete(side);
+  const block = w.block;
+  w.block = (p) => (key(p) === side ? null : block(p));
+  expect(next()).not.toBe("dig");
+  w.block = block;
+  expect(next()).toBe("dig");
+  for (let y = 30; y <= 33; y++) patches.set(key({ x: 7, y, z: 0 }), "stone");
+  expect(next()).not.toBe("dig");
+});
+
+it("requires unlocked movement and digging, a pick and recent repeated ascent failures", () => {
+  const { s, c, approach, step, miss } = brokenAscent();
+  c.position = approach;
+  const next = () => step("stone_pickaxe")?.op?.kind;
+  for (const lock of ["move_to", "dig"] as const) {
+    s.locks = [lock];
+    expect(next(), lock).not.toBe("dig");
+  }
+  s.locks = [];
+  miss.count = 1;
+  expect(next()).not.toBe("dig");
+  miss.count = 2;
+  miss.at -= 3600001;
+  expect(next()).not.toBe("dig");
+  miss.at = Date.now();
+  expect(next()).toBe("dig");
+  c.stock = {};
+  expect(step()).toBeUndefined();
+});
+
+it("keeps a connected stair intact when the best landing is on cooldown", () => {
+  const { s, c, w, patches, notch, home, approach } = brokenAscent();
+  c.position = approach;
+  patches.set(key(notch), "air");
+  const choose = (limit: number) =>
+    reconnectAscent(
+      s,
+      w,
+      c,
+      () => false,
+      c.stock,
+      "stone_pickaxe",
+      home,
+      (step) => step.op?.kind !== "move_to" || step.op.position.y < limit,
+    )?.op;
+  expect(choose(35)).toMatchObject({ kind: "move_to", position: { y: 34 } });
+  expect(choose(30)).toBeUndefined();
+  w.safeApproach = (p) => p.x !== 7;
+  expect(choose(40)).toBeUndefined();
 });

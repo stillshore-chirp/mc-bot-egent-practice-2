@@ -323,6 +323,242 @@ export async function reserveFaceTrial(
   }
 }
 
+const stair = (x: number) => ({ x, y: x + 10, z: -25 });
+export async function prepareReturnStair(r: LocalRcon) {
+  for (const cmd of [
+    "fill 7 24 -27 29 43 -23 stone",
+    "fill 9 27 -25 12 31 -25 air",
+    "fill 13 26 -25 16 30 -25 air",
+    "setblock 17 26 -25 cobblestone",
+    "fill 17 27 -25 17 31 -25 air",
+    "fill 18 29 -25 18 32 -25 air",
+    ...Array.from({ length: 9 }, (_, i) => {
+      const { x, y } = stair(19 + i);
+      return `fill ${x} ${y} -25 ${x} ${y + 4} -25 air`;
+    }),
+    "setblock 12 28 -26 sea_lantern",
+    "setblock 17 28 -26 sea_lantern",
+    "setblock 20 31 -26 sea_lantern",
+    "setblock 24 35 -26 sea_lantern",
+    "setblock 27 38 -26 sea_lantern",
+  ])
+    await r.command(cmd);
+}
+
+// A level mine ends above a dip. The way back starts on the opposite
+// lip, where one excess stone leaves a two-block rise into the lit stair.
+export async function returnProgressTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const home = { x: 23, y: 80, z: -25 };
+  const bed = { x: 24, y: 80, z: -27 };
+  const anchor = { x: 26, y: 79, z: -23 };
+  const plots = Array.from({ length: 4 }, (_, i) => ({
+    ...anchor,
+    x: anchor.x - i,
+  }));
+  const lip = { x: 17, y: 27, z: -25 };
+  const notch = { x: 18, y: 28, z: -25 };
+
+  const intact = async (block: "stone" | "air") => {
+    await r.command(
+      `execute store success score #notch fixture run execute if block 17 26 -25 cobblestone if block 18 27 -25 stone if block 18 28 -25 ${block} if block 19 28 -25 stone if block 25 34 -25 stone`,
+    );
+    return (await readScore(r, "#notch", "fixture")) === 1;
+  };
+  const count = (item: string) =>
+    readInventoryCount(r, bot, item, "#carry", "fixture");
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "setblock -2 70 3 air",
+      "fill 20 80 -28 28 84 -22 air",
+      "fill 20 79 -28 28 79 -22 stone",
+      "setblock 23 80 -25 chest",
+      "setblock 22 80 -25 crafting_table",
+      "setblock 24 80 -26 red_bed[facing=north,part=foot] strict",
+      "setblock 24 80 -27 red_bed[facing=north,part=head] strict",
+      "setblock 26 79 -24 water",
+      "fill 23 79 -23 26 79 -23 farmland[moisture=7]",
+      "fill 23 80 -23 26 80 -23 wheat[age=2]",
+      "tp " + bot + " 12.5 27 -24.5 -90 0",
+      "clear " + bot,
+      ...[
+        "weapon.mainhand with netherite_pickaxe[damage=8]",
+        "weapon.offhand with shield",
+        "armor.head with iron_helmet",
+        "armor.chest with iron_chestplate",
+        "armor.legs with iron_leggings",
+        "armor.feet with iron_boots",
+      ].map((slot) => `item replace entity ${bot} ${slot}`),
+      // The field competes for a short food reserve. Upgrading the hoe
+      // gives the carried iron a use even with that shortage outstanding.
+      ...[
+        "bread 2",
+        "torch 103",
+        "raw_iron 23",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "stone_hoe",
+      ].map((item) => `give ${bot} ${item}`),
+    ])
+      await r.command(cmd);
+    await delay(1000);
+    const c = w.context();
+    const { dimension } = c;
+    const now = Date.now();
+    const experience = initial(dimension, now - 60000);
+    experience.passage = {
+      origin: { x: 9, y: 27, z: -25 },
+      dx: 1,
+      dz: 0,
+      walked: true,
+      walkedTo: 3,
+      at: now - 30000,
+    };
+    const state = roomSchema.parse({
+      landmarks: { home, bed },
+      experience,
+      garden: { dimension, anchor, plots },
+      storageMemory: [
+        { dimension, position: home, at: now, stock: {}, space: {} },
+      ],
+      repairs: [
+        {
+          dimension,
+          position: { x: 21, y: 80, z: -27 },
+          item: "cobblestone",
+          evidence: "blast",
+          at: now - 30000,
+        },
+      ],
+    });
+    for (const target of [home, bed, { ...anchor, y: anchor.y + 1 }]) {
+      const position = { x: target.x + 0.5, y: target.y, z: target.z + 0.5 };
+      for (let n = 0; n < 2; n++)
+        recordWork(
+          state,
+          w,
+          c,
+          { kind: "move_to", position, range: 2 },
+          false,
+          now,
+        );
+    }
+    store.writeRoom(state);
+    const room = makeRoom(client, store);
+    const loaded = async () =>
+      (await count("raw_iron")) === 23 &&
+      (await count("torch")) === 103 &&
+      (await count("netherite_pickaxe")) === 1;
+    const start = cell(await readServerPosition(r, bot));
+    const path = [
+      start,
+      ...Array.from({ length: 4 }, (_, i) => ({ x: 13 + i, y: 26, z: -25 })),
+      lip,
+      ...Array.from({ length: 9 }, (_, i) => stair(19 + i)),
+    ];
+    const light = () => Math.min(...path.map((p) => w.blockLight(p) ?? 0));
+    for (let i = 0; i < 10 && light() < 2; i++) await delay(200);
+    checkpoint(`return-light-${light()}`);
+    if (
+      key(start) !== "12,27,-25" ||
+      c.food !== 20 ||
+      c.health !== 20 ||
+      !(await loaded()) ||
+      !(await intact("stone")) ||
+      state.workMisses?.length !== 3 ||
+      light() < 2 ||
+      path.some((p) => !w.safeApproach(p, "ascent"))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let digs = 0;
+    for (let i = 0; i < 10; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("return-plan-" + (op?.kind ?? "idle"));
+      if (!step || !op) return false;
+      const dispatched = { ok: false };
+      await room.supply(
+        step,
+        async (action, _phase, expected, confirmTarget) => {
+          if (action.kind === "dig") {
+            if (
+              digs ||
+              key(action.position) !== key(notch) ||
+              expected !== "stone" ||
+              (await body.observe()).self.equipment.hand?.name !==
+                "netherite_pickaxe"
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            // The runtime faces the selected block before validating the cut.
+            const { x, y, z } = action.position;
+            const look = await body.execute({
+              kind: "look",
+              target: { x: x + 0.5, y: y + 0.5, z: z + 0.5 },
+            });
+            if (look.status !== "successful")
+              throw new SmokeError("MOVE_NOT_CONFIRMED");
+          } else if (
+            action.kind !== "move_to" &&
+            action.kind !== "equip" &&
+            action.kind !== "collect_item"
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          const result = await body.execute(
+            action,
+            undefined,
+            false,
+            action.kind === "dig" && expected
+              ? {
+                  confirmDig: () =>
+                    room.mode === "auto" &&
+                    room.permits(action, dimension) &&
+                    (!confirmTarget || confirmTarget()) &&
+                    room.matches(action.position, expected, dimension),
+                }
+              : undefined,
+          );
+          checkpoint("return-" + action.kind + "-" + result.status);
+          if (result.status !== "successful")
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          if (action.kind === "dig") {
+            if (!(await intact("air")))
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            digs++;
+          }
+          dispatched.ok = true;
+          return body.observe();
+        },
+        () => true,
+      );
+      if (!dispatched.ok) return false;
+      await delay(400);
+      const p = cell(await readServerPosition(r, bot));
+      checkpoint(`return-x${p.x}-y${p.y}`);
+      if (w.context().health !== 20) return false;
+      if (p.y >= 35)
+        return (
+          digs === 1 &&
+          key(p) === key(stair(p.x)) &&
+          p.x <= 27 &&
+          (await intact("air")) &&
+          (await loaded())
+        );
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 // Long U-shaped walk to a 52-step descent. The fifth approach ends on
 // the lowest marker. The next light is down a level corridor, not a slope.
 export async function continuedStairTrial(
