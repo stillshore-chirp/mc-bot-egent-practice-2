@@ -1,3 +1,9 @@
+import {
+  EquipmentSearch,
+  equipmentChestSearchLimit,
+  isChestBlockName,
+  sameItemQuality,
+} from "./equipment-search.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import {
   fallingAtEye,
@@ -5,8 +11,6 @@ import {
 } from "../minecraft/player-body-observation.js";
 import {
   automaticPickupSuppressionLimit,
-  equipmentSearchRange,
-  equipmentChestSuppressionLimit,
   equipmentUpkeepStepLimit,
   automaticPickupFingerprint,
   canPerformUpkeep,
@@ -107,9 +111,7 @@ import type { CompanionStore } from "./store.js";
 import {
   type EquipmentUpgradeCandidate,
   findChestEquipmentWithdrawal,
-  findInventoryEquipmentUpgrade,
   findRetaliationWeaponUpgrade,
-  equipmentDestinationForName,
   isChestEquipmentWindow,
 } from "./equipment-upkeep.js";
 import { isImmediateStopCommand } from "./stop-command.js";
@@ -137,9 +139,7 @@ const ownerDamageObservationFailed =
   "ダメージ対応を優先して元の返答を中断したよ。現在の状態と返答はまだ確認できていないよ。詳しい原因はまだ分からないよ。";
 const equipmentChestReach = 4.5;
 
-const equipmentSweepMissCooldownMs = 10 * 60_000;
 const equipmentChestMoveRange = 2.5;
-const equipmentChestSearchLimit = 4;
 
 const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
   companionOutcomeReasonCodes,
@@ -185,12 +185,6 @@ interface EquipmentStepResult {
   readonly observation: PlayerBodyObservation | null;
   readonly confirmed: boolean;
   readonly lookSweep?: PlayerOperationResult["lookSweep"] | undefined;
-}
-
-interface EquipmentSweepChestCandidate {
-  readonly name: string;
-  readonly position: BodyVisibleBlock["position"];
-  readonly distance: number;
 }
 
 interface FoodUpkeepResult extends EquipmentStepResult {
@@ -433,11 +427,7 @@ export class CompanionRuntime {
   }[] = [];
   #automaticPickupSuppressed = new Map<string, true>();
   readonly #meals: MealUpkeep;
-  #equipmentChestSuppressed = new Set<string>();
-  #equipmentSweepCooldown:
-    { readonly fingerprint: string; readonly expiresAt: number } | undefined;
-
-  #failedEquipmentCandidateFingerprint: string | undefined;
+  readonly #equipmentSearch = new EquipmentSearch();
 
   #cachedKnowledge: PlayerKnowledge | undefined;
   #wakeAt: string | null = null;
@@ -833,7 +823,7 @@ export class CompanionRuntime {
     this.#damagedCollectionCandidate = undefined;
     this.#damageReflexContext = undefined;
     this.#equipmentUpkeepQueued = false;
-    this.#equipmentSweepCooldown = undefined;
+    this.#equipmentSearch.resetSweep();
     this.#generation += 1;
     this.#pendingWake = undefined;
     this.#clearMaintenanceTimer();
@@ -880,7 +870,7 @@ export class CompanionRuntime {
     this.#runtimeStopLatched = false;
     this.#body.setWaterRecoveryEnabled?.(true);
     this.#stopPersistenceFailed = false;
-    this.#equipmentSweepCooldown = undefined;
+    this.#equipmentSearch.resetSweep();
     this.#armMaintenanceTimer();
     if (
       ownerMessageSequence !== undefined &&
@@ -1223,7 +1213,7 @@ export class CompanionRuntime {
     this.#waterRecoveryTargetBlock = undefined;
     this.#damagedCollectionCandidate = undefined;
     this.#equipmentUpkeepQueued = false;
-    this.#equipmentSweepCooldown = undefined;
+    this.#equipmentSearch.resetSweep();
     this.#generation += 1;
     this.#pendingWake = undefined;
     this.#clearMaintenanceTimer();
@@ -4157,8 +4147,7 @@ export class CompanionRuntime {
     }
 
     // A new explicit request is a deliberate retry of previously inspected chests.
-    this.#equipmentChestSuppressed.clear();
-    this.#failedEquipmentCandidateFingerprint = undefined;
+    this.#equipmentSearch.explicitRequest();
     try {
       await this.#runEquipmentUpkeep(observation, generation, true);
     } finally {
@@ -4632,11 +4621,8 @@ export class CompanionRuntime {
     let uncertain = false;
     let cleanupConfirmed = true;
     let swept = false;
-    let sweepAttempted = false;
-    let sweepChestCandidates: EquipmentSweepChestCandidate[] = [];
-    let automaticSweepFingerprint: string | undefined;
-    const attemptedSweepChestCandidates = new Set<string>();
-    let sweepChestCandidateChecks = 0;
+    const search = this.#equipmentSearch;
+    const survey = search.survey(explicit, this.#room);
     let equipmentChanges = 0;
     let equipmentDropsCollected = 0;
     const confirmedItems: string[] = [];
@@ -4646,7 +4632,9 @@ export class CompanionRuntime {
       if (!canPerformUpkeep(observation) || observation.window !== null) {
         uncertain = explicit;
       } else {
-        const equipInventoryUpgrades = async (): Promise<boolean> => {
+        const equipInventoryUpgrades = async (
+          withdrawn?: readonly EquipmentUpgradeCandidate[],
+        ): Promise<boolean> => {
           while (
             equipmentChanges + equipmentDropsCollected <
               equipmentUpkeepStepLimit &&
@@ -4654,18 +4642,13 @@ export class CompanionRuntime {
             !this.#isStopped() &&
             canPerformUpkeep(observation)
           ) {
-            const upgrade = findInventoryEquipmentUpgrade(observation);
-            if (upgrade === null) return true;
-            const candidateFingerprint = equipmentCandidateFingerprint(
-              observation,
-              upgrade,
-            );
-            if (
-              this.#failedEquipmentCandidateFingerprint === candidateFingerprint
-            ) {
+            const result = search.upgrade(observation, withdrawn);
+            if (result.kind === "done") return true;
+            if (result.kind === "blocked") {
               uncertain = true;
               return false;
             }
+            const { upgrade } = result;
             attemptedGearWork = true;
             const before = observation;
             const step = await this.#executeLocalAction(
@@ -4674,7 +4657,9 @@ export class CompanionRuntime {
                 item: upgrade.item.name,
                 destination: upgrade.destination,
               },
-              "Equip a strictly better observed armor or combat weapon item.",
+              withdrawn
+                ? "Equip the observed chest item only after the chest is closed and inventory transfer was confirmed."
+                : "Equip a strictly better observed armor or combat weapon item.",
               generation,
               undefined,
               before,
@@ -4685,24 +4670,15 @@ export class CompanionRuntime {
               !sameItemQuality(
                 step.observation.self.equipment[upgrade.destination] ?? null,
                 upgrade.item,
-              )
+              ) ||
+              !canContinuePlan(before, step.observation, undefined)
             ) {
-              this.#failedEquipmentCandidateFingerprint =
-                equipmentCandidateFingerprint(
-                  step.observation ?? before,
-                  upgrade,
-                );
-              uncertain = true;
-              return false;
-            }
-            if (!canContinuePlan(before, step.observation, undefined)) {
-              this.#failedEquipmentCandidateFingerprint =
-                equipmentCandidateFingerprint(step.observation, upgrade);
+              search.recordUpgrade(step.observation ?? before, upgrade, false);
               uncertain = true;
               return false;
             }
             observation = step.observation;
-            this.#failedEquipmentCandidateFingerprint = undefined;
+            search.recordUpgrade(observation, upgrade, true);
             confirmedItems.push(upgrade.item.name);
             equipmentChanges += 1;
           }
@@ -4723,47 +4699,30 @@ export class CompanionRuntime {
               automaticPickupSuppressionLimit
           )
             return false;
-          const ordered = explicit
-            ? candidates
-            : [...candidates].sort((a, b) =>
-                this.#comparePickup(observation.dimension, a, b),
-              );
-          for (const candidate of ordered) {
-            if (
-              !explicit &&
-              this.#room?.contestedPickup(observation, candidate.position)
-            )
-              continue;
-            const item = candidate.droppedItem;
-            if (
-              item === undefined ||
-              (!explicit && !canReceive(observation.self.inventory, item.name))
-            )
-              continue;
-            const targetKey = automaticPickupFingerprint(
-              observation.dimension,
-              candidate.id,
-              item.name,
-              item.count,
-            );
-            if (this.#automaticPickupSuppressed.has(targetKey)) continue;
-            attemptedGearWork = true;
-            const step = await this.#collectObservedDrop(
-              observation,
-              candidate,
-              generation,
-              undefined,
-              explicit,
-            );
-            if (!step.confirmed || step.observation === null) {
-              uncertain = true;
-              return false;
-            }
-            observation = step.observation;
-            equipmentDropsCollected += 1;
-            return true;
+          const candidate = search.selectDrop(
+            observation,
+            candidates,
+            explicit,
+            this.#room,
+            this.#automaticPickupSuppressed,
+            (a, b) => this.#comparePickup(observation.dimension, a, b),
+          );
+          if (!candidate) return false;
+          attemptedGearWork = true;
+          const step = await this.#collectObservedDrop(
+            observation,
+            candidate,
+            generation,
+            undefined,
+            explicit,
+          );
+          if (!step.confirmed || step.observation === null) {
+            uncertain = true;
+            return false;
           }
-          return false;
+          observation = step.observation;
+          equipmentDropsCollected += 1;
+          return true;
         };
 
         let equipmentUpgradesConfirmed = await equipInventoryUpgrades();
@@ -4771,9 +4730,7 @@ export class CompanionRuntime {
           equipmentUpgradesConfirmed &&
           equipmentChanges + equipmentDropsCollected < equipmentUpkeepStepLimit
         ) {
-          const nearbyEquipmentDrops = equipmentDropCandidates(
-            observation,
-          ).filter((entity) => entity.distance <= equipmentSearchRange);
+          const nearbyEquipmentDrops = search.drops(observation, true);
           if (!(await collectEquipmentDrop(nearbyEquipmentDrops))) break;
           equipmentUpgradesConfirmed = await equipInventoryUpgrades();
         }
@@ -4787,7 +4744,7 @@ export class CompanionRuntime {
           !this.#isStopped()
         ) {
           swept = true;
-          sweepAttempted = true;
+
           const sweep = await this.#executeLocalAction(
             { kind: "look_sweep" },
             "Complete one bounded look sweep before searching its received views for nearby chests.",
@@ -4799,10 +4756,7 @@ export class CompanionRuntime {
             uncertain = true;
           } else {
             observation = sweep.observation;
-            sweepChestCandidates = equipmentSweepChestCandidates(
-              sweep.lookSweep,
-              observation.dimension,
-            );
+            survey.record(sweep.lookSweep, observation.dimension);
           }
         }
 
@@ -4819,9 +4773,7 @@ export class CompanionRuntime {
             equipmentChanges + equipmentDropsCollected <
               equipmentUpkeepStepLimit
           ) {
-            const nearbyEquipmentDrops = equipmentDropCandidates(
-              observation,
-            ).filter((entity) => entity.distance <= equipmentSearchRange);
+            const nearbyEquipmentDrops = search.drops(observation, true);
             if (
               nearbyEquipmentDrops.length > 0 &&
               (await collectEquipmentDrop(nearbyEquipmentDrops))
@@ -4831,85 +4783,33 @@ export class CompanionRuntime {
             }
             // A passive gear sweep can immediately follow a supply check.
             // Explicit requests still inspect the contents afresh.
-            const block = visibleEquipmentChests(observation).find(
-              (candidate) =>
-                (explicit ||
-                  !this.#room?.observedMissing(
-                    candidate.position,
-                    observation.dimension,
-                    (name) => equipmentDestinationForName(name) !== undefined,
-                  )) &&
-                !this.#equipmentChestSuppressed.has(
-                  equipmentChestFingerprint(observation.dimension, candidate),
-                ),
-            );
+            const block = search.chest(observation, explicit, this.#room);
             if (block === undefined) {
-              if (!explicit && !sweepAttempted) {
-                const fingerprint = equipmentSearchGapFingerprint(observation);
-                const cooldown = this.#equipmentSweepCooldown;
-                if (
-                  fingerprint !== null &&
-                  (cooldown?.fingerprint !== fingerprint ||
-                    cooldown.expiresAt <= Date.now())
-                ) {
-                  sweepAttempted = true;
-                  swept = true;
-                  const sweep = await this.#executeLocalAction(
-                    { kind: "look_sweep" },
-                    "Complete one bounded look sweep for nearby gear while equipment is missing.",
-                    generation,
-                    undefined,
-                    observation,
-                  );
-                  if (!sweep.confirmed || sweep.observation === null) {
-                    attemptedGearWork = true;
-                    uncertain = true;
-                    break;
-                  }
-                  observation = sweep.observation;
-                  sweepChestCandidates = equipmentSweepChestCandidates(
-                    sweep.lookSweep,
-                    observation.dimension,
-                  );
-                  if (sweep.lookSweep?.complete === true)
-                    automaticSweepFingerprint = fingerprint;
-                  continue;
+              const fingerprint = survey.due(observation);
+              if (fingerprint !== undefined) {
+                swept = true;
+                const sweep = await this.#executeLocalAction(
+                  { kind: "look_sweep" },
+                  "Complete one bounded look sweep for nearby gear while equipment is missing.",
+                  generation,
+                  undefined,
+                  observation,
+                );
+                if (!sweep.confirmed || sweep.observation === null) {
+                  attemptedGearWork = true;
+                  uncertain = true;
+                  break;
                 }
-              }
-
-              const candidate = sweepChestCandidates.find((sweepCandidate) => {
-                if (sweepCandidate.position.dimension !== observation.dimension)
-                  return false;
-                if (
-                  !explicit &&
-                  this.#room?.observedMissing(
-                    sweepCandidate.position,
-                    observation.dimension,
-                    (name) => equipmentDestinationForName(name) !== undefined,
-                  )
-                )
-                  return false;
-                const key = equipmentChestFingerprint(
+                observation = sweep.observation;
+                survey.record(
+                  sweep.lookSweep,
                   observation.dimension,
-                  sweepCandidate,
+                  fingerprint,
                 );
-                return (
-                  !attemptedSweepChestCandidates.has(key) &&
-                  !this.#equipmentChestSuppressed.has(key)
-                );
-              });
-              if (
-                candidate === undefined ||
-                sweepChestCandidateChecks >= equipmentChestSearchLimit
-              )
-                break;
-
-              const candidateKey = equipmentChestFingerprint(
-                observation.dimension,
-                candidate,
-              );
-              attemptedSweepChestCandidates.add(candidateKey);
-              sweepChestCandidateChecks += 1;
+                continue;
+              }
+              const candidate = survey.next(observation);
+              if (!candidate) break;
               const looked = await this.#executeLocalAction(
                 {
                   kind: "look",
@@ -4932,17 +4832,8 @@ export class CompanionRuntime {
               continue;
             }
             inspected += 1;
-            const chestKey = equipmentChestFingerprint(
-              observation.dimension,
-              block,
-            );
-            if (
-              this.#equipmentChestSuppressed.size >=
-              equipmentChestSuppressionLimit
-            )
-              break;
-            // Suppress before travel so a failed or interrupted approach is bounded.
-            this.#equipmentChestSuppressed.add(chestKey);
+            const chestKey = search.beginChest(observation, block);
+            if (!chestKey) break;
             attemptedGearWork = true;
             const chest = await this.#withdrawFromVisibleChest(
               observation,
@@ -4955,12 +4846,7 @@ export class CompanionRuntime {
               (_before, after, candidate) =>
                 hasMatchingInventoryItem(after, candidate.item),
             );
-            if (
-              chest.peerKey &&
-              this.#equipmentChestSuppressed.size <
-                equipmentChestSuppressionLimit
-            )
-              this.#equipmentChestSuppressed.add(chest.peerKey);
+            search.rememberChest(chestKey, chest.peerKey);
             observation = chest.observation;
             const withdrawn = chest.withdrawn;
             if (!chest.cleanupConfirmed) cleanupConfirmed = false;
@@ -4968,81 +4854,14 @@ export class CompanionRuntime {
 
             if (!cleanupConfirmed || !this.#isCurrent(generation)) break;
             if (chestFailed) {
-              this.#equipmentChestSuppressed.add(chestKey);
               uncertain = true;
               break;
             }
             if (withdrawn.length === 0) {
-              this.#equipmentChestSuppressed.add(chestKey);
               continue;
             }
 
-            this.#equipmentChestSuppressed.add(chestKey);
-            while (
-              equipmentChanges + equipmentDropsCollected <
-                equipmentUpkeepStepLimit &&
-              this.#isCurrent(generation) &&
-              !this.#isStopped() &&
-              canPerformUpkeep(observation)
-            ) {
-              const upgrade = findInventoryEquipmentUpgrade(observation);
-              if (upgrade === null) break;
-              if (
-                !withdrawn.some(
-                  (candidate) =>
-                    candidate.destination === upgrade.destination &&
-                    sameItemQuality(candidate.item, upgrade.item),
-                )
-              ) {
-                uncertain = true;
-                break;
-              }
-              const candidateFingerprint = equipmentCandidateFingerprint(
-                observation,
-                upgrade,
-              );
-              if (
-                this.#failedEquipmentCandidateFingerprint ===
-                candidateFingerprint
-              ) {
-                uncertain = true;
-                break;
-              }
-              const before = observation;
-              const step = await this.#executeLocalAction(
-                {
-                  kind: "equip",
-                  item: upgrade.item.name,
-                  destination: upgrade.destination,
-                },
-                "Equip the observed chest item only after the chest is closed and inventory transfer was confirmed.",
-                generation,
-                undefined,
-                before,
-              );
-              if (
-                !step.confirmed ||
-                step.observation === null ||
-                !sameItemQuality(
-                  step.observation.self.equipment[upgrade.destination] ?? null,
-                  upgrade.item,
-                ) ||
-                !canContinuePlan(before, step.observation, undefined)
-              ) {
-                this.#failedEquipmentCandidateFingerprint =
-                  equipmentCandidateFingerprint(
-                    step.observation ?? before,
-                    upgrade,
-                  );
-                uncertain = true;
-                break;
-              }
-              observation = step.observation;
-              this.#failedEquipmentCandidateFingerprint = undefined;
-              confirmedItems.push(upgrade.item.name);
-              equipmentChanges += 1;
-            }
-            if (uncertain) break;
+            if (!(await equipInventoryUpgrades(withdrawn))) break;
           }
         }
 
@@ -5050,35 +4869,14 @@ export class CompanionRuntime {
           !uncertain &&
           equipmentChanges + equipmentDropsCollected <
             equipmentUpkeepStepLimit &&
-          !visibleEquipmentChests(observation).some(
-            (block) =>
-              (explicit ||
-                !this.#room?.observedMissing(
-                  block.position,
-                  observation.dimension,
-                  (name) => equipmentDestinationForName(name) !== undefined,
-                )) &&
-              !this.#equipmentChestSuppressed.has(
-                equipmentChestFingerprint(observation.dimension, block),
-              ),
-          )
+          !search.chest(observation, explicit, this.#room)
         ) {
-          const distantEquipmentDrops = equipmentDropCandidates(
-            observation,
-          ).filter((entity) => entity.distance > equipmentSearchRange);
+          const distantEquipmentDrops = search.drops(observation, false);
           if (await collectEquipmentDrop(distantEquipmentDrops))
             await equipInventoryUpgrades();
         }
 
-        if (
-          automaticSweepFingerprint !== undefined &&
-          equipmentSearchGapFingerprint(observation) ===
-            automaticSweepFingerprint
-        )
-          this.#equipmentSweepCooldown = {
-            fingerprint: automaticSweepFingerprint,
-            expiresAt: Date.now() + equipmentSweepMissCooldownMs,
-          };
+        survey.finish(observation);
       }
     } catch (error) {
       this.#logError(error, "Equipment upkeep failed");
@@ -6029,13 +5827,13 @@ export class CompanionRuntime {
       event.type === "bot_death" ||
       event.type === "bot_death_cause_updated"
     ) {
-      this.#equipmentSweepCooldown = undefined;
+      this.#equipmentSearch.resetSweep();
       this.#fireWake({ reason: `urgent Body event: ${event.type}` });
       return;
     }
     if (event.type === "disconnected") {
       this.#waterRecoveryDryCandidate = undefined;
-      this.#equipmentSweepCooldown = undefined;
+      this.#equipmentSearch.resetSweep();
       if (this.#activeBody?.operation.kind === "follow_owner") {
         this.#ownerFollowRequested = false;
         this.#activeBody.controller.abort(
@@ -6047,7 +5845,7 @@ export class CompanionRuntime {
       return;
     }
     if (event.type === "reconnected") {
-      this.#equipmentSweepCooldown = undefined;
+      this.#equipmentSearch.resetSweep();
       this.#fireWake({ reason: "Body reconnected; observe before acting" });
       return;
     }
@@ -6948,69 +6746,6 @@ function isOwnerEquipmentCommand(message: string): boolean {
   );
 }
 
-function equipmentSweepChestCandidates(
-  sweep: PlayerOperationResult["lookSweep"],
-  dimension: string,
-): EquipmentSweepChestCandidate[] {
-  if (sweep?.complete !== true) return [];
-  const candidates = new Map<string, EquipmentSweepChestCandidate>();
-  for (const view of [sweep.current, ...sweep.directions]) {
-    if (view.dimension !== dimension) continue;
-    for (const block of view.visibleBlocks) {
-      if (
-        !isChestBlockName(block.name) ||
-        !Number.isFinite(block.distance) ||
-        block.distance > equipmentSearchRange
-      )
-        continue;
-      const candidate: EquipmentSweepChestCandidate = {
-        name: block.name,
-        position: { ...block.position, dimension: view.dimension },
-        distance: block.distance,
-      };
-      const key = equipmentChestFingerprint(dimension, candidate);
-      const previous = candidates.get(key);
-      if (previous === undefined || candidate.distance < previous.distance)
-        candidates.set(key, candidate);
-    }
-  }
-  return [...candidates.values()].sort(
-    (left, right) => left.distance - right.distance,
-  );
-}
-
-function equipmentSearchGapFingerprint(
-  observation: PlayerBodyObservation,
-): string | null {
-  const armorGaps = (["head", "torso", "legs", "feet"] as const).filter(
-    (destination) => {
-      const item = observation.self.equipment[destination];
-      return item === null || item?.durability === 0;
-    },
-  );
-  const hand = observation.self.equipment.hand;
-  const handNeedsWeapon =
-    (hand === null ||
-      hand === undefined ||
-      (hand.durability === 0 &&
-        equipmentDestinationForName(hand.name) === "hand")) &&
-    findRetaliationWeaponUpgrade(observation) === null;
-  const gaps = [...armorGaps, ...(handNeedsWeapon ? ["hand"] : [])];
-  if (gaps.length === 0) return null;
-  const position = observation.self.position;
-  return JSON.stringify([
-    observation.dimension,
-    Math.floor(position.x),
-    Math.floor(position.y),
-    Math.floor(position.z),
-    gaps,
-  ]);
-}
-
-function isChestBlockName(name: string): boolean {
-  return /(?:^|:)(?:trapped_)?chest$/u.test(name);
-}
-
 function isBedBlockName(name: string): boolean {
   return /(?:^|:)[a-z0-9_]+_bed$/iu.test(name);
 }
@@ -7046,23 +6781,6 @@ function sameBlockAtPosition(
   );
 }
 
-function equipmentDropCandidates(
-  observation: PlayerBodyObservation,
-): BodyVisibleEntity[] {
-  const maxDistance =
-    observation.perception.nearbyDroppedItems?.maxDistance ??
-    observation.perception.maxDistance;
-  return visibleDroppedItems(observation)
-    .filter(
-      (entity) =>
-        entity.droppedItem?.count === 1 &&
-        equipmentDestinationForName(entity.droppedItem.name) !== undefined &&
-        Number.isFinite(entity.distance) &&
-        entity.distance <= maxDistance,
-    )
-    .sort((left, right) => left.distance - right.distance);
-}
-
 function sameBlockPosition(
   left: Pick<BodyVisibleBlock, "position">,
   right: Pick<BodyVisibleBlock, "position">,
@@ -7071,46 +6789,6 @@ function sameBlockPosition(
     Math.floor(left.position.x) === Math.floor(right.position.x) &&
     Math.floor(left.position.y) === Math.floor(right.position.y) &&
     Math.floor(left.position.z) === Math.floor(right.position.z)
-  );
-}
-
-function equipmentCandidateFingerprint(
-  observation: PlayerBodyObservation,
-  candidate: EquipmentUpgradeCandidate,
-): string {
-  return JSON.stringify([
-    candidate.destination,
-    candidate.item,
-    observation.self.equipment[candidate.destination] ?? null,
-  ]);
-}
-
-function sameItemQuality(
-  left: BodyItemStack | null,
-  right: BodyItemStack,
-): boolean {
-  if (left === null) return false;
-  const leftEnchantments = [...left.enchantments]
-    .map(({ name, level }) => [name, level] as const)
-    .sort(
-      ([leftName, leftLevel], [rightName, rightLevel]) =>
-        leftName.localeCompare(rightName) || leftLevel - rightLevel,
-    );
-  const rightEnchantments = [...right.enchantments]
-    .map(({ name, level }) => [name, level] as const)
-    .sort(
-      ([leftName, leftLevel], [rightName, rightLevel]) =>
-        leftName.localeCompare(rightName) || leftLevel - rightLevel,
-    );
-  return (
-    left.itemId === right.itemId &&
-    left.name === right.name &&
-    left.count === right.count &&
-    left.metadata === right.metadata &&
-    left.durability === right.durability &&
-    left.maxDurability === right.maxDurability &&
-    left.customName === right.customName &&
-    JSON.stringify(leftEnchantments) === JSON.stringify(rightEnchantments)
   );
 }
 
