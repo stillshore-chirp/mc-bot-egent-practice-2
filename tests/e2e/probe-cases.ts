@@ -51,6 +51,7 @@ export const cases = [
   "mineral-stacks",
   "detour",
   "raised",
+  "survey-door",
   "raised-return",
   "raised-button",
   "lower-window",
