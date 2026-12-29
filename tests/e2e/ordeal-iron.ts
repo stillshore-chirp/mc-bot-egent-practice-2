@@ -1072,7 +1072,7 @@ export async function ironArrivalTrial(
           !(op.kind === "dig" && key(op.position) === key(ore))
         );
       } else if (op.kind !== "collect_item" && op.kind !== "look") return false;
-      let dispatched = false;
+      const dispatch = { done: false };
       await room.supply(
         step,
         async (action, _phase, _expected, confirmDig) => {
@@ -1083,12 +1083,12 @@ export async function ironArrivalTrial(
           checkpoint("arrival-" + action.kind + "-" + result.status);
           if (result.status !== "successful")
             throw new SmokeError("MOVE_NOT_CONFIRMED");
-          dispatched = true;
+          dispatch.done = true;
           return body.observe();
         },
         () => true,
       );
-      if (!dispatched) return false;
+      if (!dispatch.done) return false;
       if (!arrival) {
         const at = await readServerPosition(r, bot);
         const gap = Math.hypot(at.x - 33.5, at.z + 14.5);
