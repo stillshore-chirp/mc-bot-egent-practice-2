@@ -537,7 +537,7 @@ export class ControlRoom {
         const site =
           "survey" in action && action.returning && !action.via
             ? "home/return"
-            : "survey" in action && !action.returning
+            : action.survey && !action.returning
               ? address(
                   action.gallery
                     ? "gallery"

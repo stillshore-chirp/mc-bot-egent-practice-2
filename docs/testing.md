@@ -65,13 +65,14 @@ python3.14 -m venv .venv
 
 例えば栽培だけを確認するには `npx vitest run tests/unit/control-room-fields.test.ts`、競合を含めた全群は `npx vitest run tests/unit/control-room`。新しい事例は同じ判断を検査する群に加える。別ファイルにする場合も `control-room-<領域>.test.ts` とし、[共通準備](../tests/unit/control-room-fixture.ts) の `setup()` で毎回独立したストアと世界を作る。ストアは試験後に閉じる。時計の差し替えは各試験で解除する。
 
-| 判断の入口                               | tests/unit/ のファイル名（末尾の .test.ts を省略） |
-| ---------------------------------------- | -------------------------------------------------- |
-| HTTP・依頼・相談・停止・複数の仕事の競合 | [control-room](../tests/unit/control-room.test.ts) |
-| 栽培・伐採・収納・中継                   | control-room-fields、-timber、-inventory、-relay   |
-| 採掘・探索                               | control-room-ore、-diamond、-prospecting           |
-| 装備・修繕・作業場                       | control-room-equipment、-repairs、-workshop        |
-| 移動・復旧・休息                         | control-room-navigation、-recovery、-rest          |
+| 判断の入口                               | tests/unit/ のファイル名（末尾の .test.ts を省略）  |
+| ---------------------------------------- | --------------------------------------------------- |
+| HTTP・依頼・相談・停止・複数の仕事の競合 | [control-room](../tests/unit/control-room.test.ts)  |
+| 栽培・伐採・収納・中継                   | control-room-fields、-timber、-inventory、-relay    |
+| 補給の型・事前確認と再起動               | provision-action、control-room-provision-boundaries |
+| 採掘・探索                               | control-room-ore、-diamond、-prospecting            |
+| 装備・修繕・作業場                       | control-room-equipment、-repairs、-workshop         |
+| 移動・復旧・休息                         | control-room-navigation、-recovery、-rest           |
 
 ```mermaid
 flowchart LR
