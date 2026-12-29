@@ -4374,6 +4374,11 @@ export class Provisioner {
         w.block(op.position) === a.expectedBlock;
       if (!confirmDig()) return;
     }
+    if (op.kind === "dig" && a.oreScreen) {
+      const verify = a.oreScreen;
+      confirmDig = () => current() && s.mode === "auto" && verify();
+      if (!confirmDig()) return;
+    }
     if ("relayEntry" in a && s.relay && relayDisrupted(w, s.relay)) return;
     if (a.relay) {
       if (!a.relayGuard?.() || (s.relay && s.relay !== a.relay)) return;

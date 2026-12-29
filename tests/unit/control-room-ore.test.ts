@@ -940,6 +940,181 @@ it.each([
 );
 
 it.each([
+  "stone",
+  "granite",
+  "cobblestone",
+  "stone_bricks",
+  "support",
+  "looking up",
+  "diagonal",
+  "two rocks",
+  "water",
+  "gravel",
+  "broken pick",
+  "protected",
+  "unseen rock",
+  "gone",
+  "dig locked",
+  "gone before dig",
+  "still hidden",
+])("clears one visible rock before surveyed iron (%s)", async (mode) => {
+  const { store, world, agent, blocks, operator, state } = setup();
+  const ore = { x: 8, y: 71, z: 0 };
+  const rock = { x: 7, y: 71, z: 0 };
+  const arrival = { x: 6.5, y: 70, z: 0.5 };
+  if (mode === "support") {
+    // The vein itself has a floor and an adjacent landing. Only the
+    // intervening stone supports the player at the end of the approach.
+    Object.assign(ore, { x: 7, y: 68 });
+    Object.assign(rock, { x: 6, y: 69 });
+    arrival.x = 6.25;
+    for (const x of [7, 8]) blocks.set(key({ x, y: 67, z: 0 }), "stone");
+  } else if (mode === "looking up") {
+    Object.assign(ore, { x: 7, y: 73 });
+    rock.y = 72;
+    blocks.set(key({ x: 6, y: 70, z: 0 }), "stone_slab");
+    arrival.y = 70.5;
+  } else if (mode === "diagonal") {
+    // A landing one cell to the side and two below the target. The
+    // overhead stone blocks the side view, leaving only the lower face.
+    Object.assign(ore, { x: 5, y: 72, z: 1 });
+    Object.assign(rock, { x: 5, y: 71, z: 1 });
+    blocks.set(key({ x: 6, y: 72, z: 0 }), "stone");
+    blocks.set(key({ x: 5, y: 72, z: 0 }), "stone");
+    blocks.set(key({ x: 6, y: 72, z: 1 }), "stone");
+  } else if (mode === "two rocks") {
+    ore.z = 1;
+    blocks.set(key({ ...rock, z: 1 }), "granite");
+  } else if (mode === "water" || mode === "gravel") {
+    blocks.set(key({ ...rock, y: rock.y + 1 }), mode);
+  }
+  const material = ["granite", "cobblestone", "stone_bricks"].includes(mode)
+    ? mode
+    : "stone";
+  for (let z = 0; z <= 10; z++) blocks.set(key({ x: 6, y: 69, z }), "stone");
+  blocks.set(key(ore), "iron_ore");
+  blocks.set(key(rock), material);
+  if (mode === "protected") {
+    const s = state();
+    s.zones.push({
+      kind: "protect",
+      dimension: "overworld",
+      id: 101,
+      a: rock,
+      b: rock,
+    });
+    store.writeRoom(s);
+  }
+  const pick = { name: "iron_pickaxe", slot: 11, durability: 100 };
+  const stock = { iron_pickaxe: 1, iron_sword: 1, bread: 4, torch: 16 };
+  let position = { x: 6.5, y: 70, z: 10.5 };
+  const observe = () =>
+    ({
+      ...view,
+      self: {
+        ...view.self,
+        position,
+        inventory: [pick],
+        equipment: { hand: pick },
+      },
+    }) as unknown as PlayerBodyObservation;
+  const visibleRock = () => mode !== "unseen rock" && blocks.has(key(rock));
+  const exposed = () =>
+    mode !== "still hidden" && mode !== "two rocks" && !blocks.has(key(rock));
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock, position }),
+      ironSites: () =>
+        blocks.has(key(ore)) && (position.z > 10 || exposed()) ? [ore] : [],
+      visibleFloor: (p) =>
+        visibleRock() && key({ ...p, y: p.y - 1 }) === key(rock),
+      oreVisibleFrom: (_stand, p) =>
+        (key(p) === key(rock) && visibleRock()) ||
+        (key(p) === key(ore) && exposed()),
+    },
+    agent,
+  );
+  const plan = () => room.provision(observe(), () => false);
+  const first = plan();
+  expect(first?.op).toEqual({
+    kind: "move_to",
+    position: { ...ore, x: ore.x + 0.5, z: ore.z + 0.5 },
+    range: 2.8,
+  });
+  if (!first) throw Error("missing survey approach");
+  await room.supply(
+    first,
+    async () => {
+      position = arrival;
+      if (mode === "broken pick") pick.durability = 0;
+      if (mode === "gone") blocks.delete(key(ore));
+      return observe();
+    },
+    () => true,
+  );
+  if (mode === "dig locked")
+    await room.command(
+      {
+        command: { op: "mode", mode: "auto", locks: ["dig"] },
+        request: crypto.randomUUID(),
+        dimension: world.context().dimension,
+      },
+      operator,
+    );
+  const clear = plan();
+  if (
+    ![
+      "stone",
+      "granite",
+      "looking up",
+      "diagonal",
+      "gone before dig",
+      "still hidden",
+    ].includes(mode)
+  ) {
+    expect(clear?.op?.kind).not.toBe("dig");
+    return;
+  }
+  expect(clear?.op).toEqual({ kind: "dig", position: rock });
+  if (!clear) throw Error("missing rock cut");
+  if (mode === "gone before dig") blocks.delete(key(ore));
+  const cut = vi.fn(async () => {
+    blocks.delete(key(rock));
+    return observe();
+  });
+  await room.supply(clear, cut, () => true);
+  if (mode === "gone before dig") {
+    expect(cut).not.toHaveBeenCalled();
+    expect(world.block(rock)).toBe(material);
+    return;
+  }
+  expect(cut).toHaveBeenCalledTimes(1);
+  if (mode === "still hidden") {
+    // Another obstruction appears after the cut. The old sighting must
+    // authorize neither a second clearance nor a blind cut of the ore.
+    blocks.set(key(rock), "granite");
+    expect(plan()?.op?.kind).not.toBe("dig");
+    expect(blocks.has(key(ore))).toBe(true);
+    return;
+  }
+  const mine = plan();
+  expect(mine?.op).toEqual({ kind: "dig", position: ore });
+  if (!mine) throw Error("missing iron cut");
+  await room.supply(
+    mine,
+    async () => {
+      blocks.delete(key(ore));
+      Object.assign(stock, { raw_iron: 1 });
+      return observe();
+    },
+    () => true,
+  );
+  expect(blocks.has(key(ore))).toBe(false);
+});
+
+it.each([
   "survey",
   "visible",
   "gone",
