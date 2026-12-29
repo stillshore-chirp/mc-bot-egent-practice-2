@@ -33,6 +33,10 @@ const supportedNativeWoodDoorLeaves = new Set([
   "0,0,0.8125,1,1,1",
 ]);
 
+// Unloaded cells from the pathfinder have no name.
+export const isGate = (name: unknown) =>
+  typeof name === "string" && name.endsWith("_fence_gate");
+
 export function isWoodenDoor(name: string) {
   return woodenDoorNames.has(name);
 }
@@ -227,6 +231,7 @@ export interface EscapeGap {
 }
 
 export class NavigationMovements extends Movements {
+  private canUseGate?: (at: Vec3) => boolean;
   private gap: EscapeGap | undefined;
   // Prefer the selected bank on replans but allow another crossing.
   private crossing?: readonly { x: number; y: number; z: number }[];
@@ -332,11 +337,12 @@ export class NavigationMovements extends Movements {
 
   // Only used to compute a proposal. Never install these movements on the
   // live pathfinder: it would dispatch edits without our per-action checks.
-  public routePlanner() {
+  public routePlanner(canUseGate?: (at: Vec3) => boolean) {
     const copy = new NavigationMovements(this.bot);
     copy.exclusionAreasStep = [...this.exclusionAreasStep];
     if (this.gap) copy.gap = this.gap;
     if (this.crossing) copy.crossing = this.crossing;
+    if (canUseGate) copy.canUseGate = canUseGate;
     copy.canDig = true;
     copy.digCost = 4;
     copy.placeCost = 5;
@@ -371,6 +377,16 @@ export class NavigationMovements extends Movements {
     dz: number,
   ): SafeBlock {
     const block = super.getBlock(position, dx, dy, dz);
+    // The walker must see the real collision until the server confirms
+    // opening. Only an isolated route proposal can plan a gate interaction.
+    if (this.canUseGate && isGate(block.name)) {
+      const state = block.getProperties();
+      block.openable =
+        state.open === false &&
+        state.powered === false &&
+        this.canUseGate(block.position);
+      return block;
+    }
     if (
       !isHandOperableDoor(block.name) &&
       !(

@@ -1,4 +1,5 @@
 import { Vec3 } from "vec3";
+import { isGate, NavigationMovements } from "./navigation-movements.js";
 import type { Bot } from "mineflayer";
 import pathfinder, { type Move } from "mineflayer-pathfinder";
 import { visibleWorkBlockCenter } from "./player-body-observation.js";
@@ -195,6 +196,7 @@ export function timberRoute(
   home?: Point,
   report?: TimberReport,
   firstCut: (root: Point) => Point = (root) => root,
+  canUseGate?: (at: Point) => boolean,
 ): TimberRoute | undefined {
   if (!trees.length) return;
   const from = bot.entity.position;
@@ -227,10 +229,24 @@ export function timberRoute(
     )
       return { target: g.trunk };
   }
+  // Gate interaction is planned here, but dispatched by normal movement.
+  // A timber search never assumes cuts or temporary supports.
+  const live = bot.pathfinder.movements;
+  const moves =
+    canUseGate && live instanceof NavigationMovements
+      ? live.routePlanner(canUseGate)
+      : live;
+  if (moves !== live) {
+    moves.canDig = false;
+    moves.countScaffoldingItems = () => 0;
+    // Pathfinder counts opening a gate as a placement and may decrement
+    // zero to -1. Explicitly exclude building even beyond that edge.
+    moves.exclusionAreasPlace.push(() => 100);
+  }
   // The next log above a stump hides its centre from a close or uphill
   // eye. Walk out to a dry sightline and reobserve before digging.
   if (close.length) {
-    const route = sightline(bot, close, firstCut);
+    const route = sightline(bot, close, firstCut, moves);
     if (route) return route;
   }
   const distant = options.filter((g) => !close.includes(g));
@@ -239,7 +255,7 @@ export function timberRoute(
   const planner = bot.pathfinder;
   // The generator owns its search and does not replace the active goal.
   const step = planner
-    .getPathFromTo(planner.movements, from, goal, {
+    .getPathFromTo(moves, from, goal, {
       timeout: 45,
       tickTimeout: 40,
       optimizePath: false,
@@ -308,13 +324,26 @@ export function timberRoute(
     note("陸路到達圏");
     return { target };
   }
-  const next = leg.at(-1);
-  if (!next || distance(next, from) < 2) {
+  // Never end the leg on a closed gate. A radius-one arrival on the
+  // approach side would report progress without crossing the threshold.
+  const last = leg.at(-1);
+  if (
+    last?.toPlace.length &&
+    isGate(bot.blockAt(new Vec3(last.x, last.y, last.z), false)?.name)
+  ) {
+    const past = path[leg.length];
+    const stop =
+      past && !inWater(past) && !past.toPlace.length ? past : leg.at(-2);
+    if (!stop || distance(stop, from) < 2) return;
+    note("柵門を経由");
+    return { target, via: { x: stop.x, y: stop.y, z: stop.z }, precise: true };
+  }
+  if (!last || distance(last, from) < 2) {
     note("移動余地なし", true);
     return;
   }
   note("陸路中継");
-  return { target, via: { x: next.x, y: next.y, z: next.z } };
+  return { target, via: { x: last.x, y: last.y, z: last.z } };
 }
 
 function bankCrossing(bot: Bot, path: Move[], first: number) {
@@ -435,6 +464,7 @@ function sightline(
   bot: Bot,
   close: TrunkGoal[],
   firstCut: (root: Point) => Point,
+  moves: Bot["pathfinder"]["movements"],
 ) {
   const planner = bot.pathfinder;
   const goals: {
@@ -490,7 +520,7 @@ function sightline(
   if (!goals.length) return;
   const step = planner
     .getPathFromTo(
-      planner.movements,
+      moves,
       bot.entity.position,
       new pathfinder.goals.GoalCompositeAny(goals.map((g) => g.goal)),
       { timeout: 35, tickTimeout: 30, searchRadius: 10, optimizePath: false },

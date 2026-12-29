@@ -651,6 +651,7 @@ export function timberStep(
   allowMove?: (p: Point) => boolean,
   departure?: () => Step | undefined,
   canClear?: (a: Step) => boolean,
+  canUseGate?: (at: Point) => boolean,
 ) {
   const logs = new Map<string, string>();
   const nearbyCuts = new Map<string, Harvest>();
@@ -691,6 +692,7 @@ export function timberStep(
           home,
           report,
           (p) => nearbyCuts.get(key(p))?.logs[0] ?? p,
+          canUseGate,
         )
       : { target: first, via: undefined };
   };

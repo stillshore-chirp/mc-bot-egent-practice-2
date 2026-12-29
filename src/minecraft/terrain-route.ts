@@ -4,7 +4,7 @@ import { setImmediate as yieldTurn } from "node:timers/promises";
 import type { Bot } from "mineflayer";
 import pathfinder, { type Move, type goals } from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
-import { NavigationMovements } from "./navigation-movements.js";
+import { isGate, NavigationMovements } from "./navigation-movements.js";
 
 export interface TerrainPolicy {
   stock(name: string): number;
@@ -22,9 +22,6 @@ export type Edit = { at: Vec3; state: number; from: Vec3 } & (
   | { kind: "place"; item: string; face: Vec3 }
 );
 const vector = ({ x, y, z }: Pick<Move, "x" | "y" | "z">) => new Vec3(x, y, z);
-// Unloaded cells from the pathfinder have no name.
-const isGate = (name: unknown) =>
-  typeof name === "string" && name.endsWith("_fence_gate");
 const air = (b: string) => b === "air" || b === "cave_air";
 
 // A navigation shortcut is not a request to dismantle a building.
@@ -81,7 +78,9 @@ export async function firstEdit(
   const live = bot.pathfinder.movements;
   if (!(live instanceof NavigationMovements)) return;
   const from = bot.entity.position.floored();
-  const plan = live.routePlanner();
+  const plan = live.routePlanner(
+    (at) => !skipped.has(at.toString()) && !!policy.use?.(at),
+  );
   const available = footingMaterials.filter(
     (name) =>
       policy.stock(name) > 0 &&
@@ -107,8 +106,6 @@ export async function firstEdit(
   const get = plan.getBlock.bind(plan);
   plan.getBlock = (pos, dx, dy, dz) => {
     const block = get(pos, dx, dy, dz);
-    // Only the proposal may plan an interaction. The live walker never
-    // clicks a gate without rechecking permission at the threshold.
     // Model a closed iron door only in the proposal. The live walker sees
     // the actual collision until the server acknowledges the button pulse.
     if (
@@ -133,14 +130,6 @@ export async function firstEdit(
         block.height = block.position.y;
         block.openable = dy === 0;
       }
-    }
-    if (isGate(block.name)) {
-      const state = block.getProperties();
-      block.openable =
-        state.open === false &&
-        state.powered === false &&
-        !skipped.has(block.position.toString()) &&
-        !!policy.use?.(block.position);
     }
     if (
       !dx &&

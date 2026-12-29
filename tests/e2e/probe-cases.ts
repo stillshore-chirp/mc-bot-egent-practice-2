@@ -182,6 +182,7 @@ export const cases = [
   "repair-retreat",
   "split-floor",
   "timber-reselect",
+  "timber-yard",
   "timber-relay",
   "timber-break",
   "lit-approach",

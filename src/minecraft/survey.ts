@@ -792,8 +792,16 @@ export class Survey {
     home?: Point,
     report?: TimberReport,
     firstCut?: (root: Point) => Point,
+    canUseGate?: (at: Point) => boolean,
   ) {
-    return timberRoute(this.current(), trees, home, report, firstCut);
+    return timberRoute(
+      this.current(),
+      trees,
+      home,
+      report,
+      firstCut,
+      canUseGate,
+    );
   }
   trees(accept?: (p: Point) => boolean) {
     const b = this.current();

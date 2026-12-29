@@ -5,6 +5,7 @@ import { offset } from "./homestead.js";
 import { type RoomState } from "./model.js";
 import { address, beyondBank, rememberBank } from "./outcomes.js";
 import {
+  allowed,
   availableStock,
   continueTree,
   fieldPlanks,
@@ -389,6 +390,14 @@ export function treeSearch(
         !protectedHarvest(s, w, a.harvest, a.op.position) &&
         !protectedHarvest(s, w, a.harvest, a.openingLog) &&
         eligible(purpose(a)),
+      s.mode === "auto" && !s.locks.includes("use")
+        ? (position) =>
+            allowed(
+              { kind: "use", target: { kind: "block", position } },
+              s,
+              c.dimension,
+            )
+        : undefined,
     );
     if (skipped)
       checks.add(
