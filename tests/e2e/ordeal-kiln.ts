@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { cell } from "../../src/control/gallery.js";
+import { reservedSite } from "../../src/control/homestead.js";
 import { initial } from "../../src/control/outcomes.js";
 import { residence } from "../../src/control/relay.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -95,6 +97,206 @@ export async function stackedKilnTrial(
     if (!torches || torches + 4 * (await inventory("charcoal")) !== 16)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint("stacked-torches");
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
+// One ingot short of boots. Both furnaces are empty and reachable, but
+// the first observed one belongs to a scheduled job, not a protected zone.
+export async function reservedKilnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  late = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const dimension = "overworld";
+  const first = { x: 0, y: 70, z: -1 };
+  const spare = { x: -2, y: 70, z: 0 };
+  const state = () => roomSchema.parse(store.readRoom());
+  const reserved = (other = false) => {
+    const s = state();
+    return (
+      !s.zones.length &&
+      reservedSite(s, dimension, first) &&
+      reservedSite(s, dimension, spare) === other
+    );
+  };
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  const read = async (condition: string) => {
+    await r.command("scoreboard players set #reserved fixture 0");
+    await r.command(
+      "execute store success score #reserved fixture run execute " + condition,
+    );
+    return (await readScore(r, "#reserved", "fixture")) === 1;
+  };
+  const untouched =
+    "if block 0 70 -1 blast_furnace[lit=false] unless data block 0 70 -1 Items[0]";
+  const empty =
+    untouched +
+    " if block -2 70 0 blast_furnace unless data block -2 70 0 Items[0]";
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -6 69 -6 6 69 6 stone",
+      "fill -6 70 -6 6 76 6 air",
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+      "item replace entity " + bot + " armor.head with iron_helmet",
+      "item replace entity " + bot + " armor.legs with iron_leggings",
+      "setblock 0 70 -1 blast_furnace",
+      "setblock -2 70 0 blast_furnace",
+      "setblock 0 70 2 crafting_table",
+      "kill @e[type=item,x=-32,y=38,z=-32,dx=64,dy=64,dz=64]",
+      "tp " + bot + " 0.5 70 0.5",
+      ...[
+        "bread 12",
+        "torch 128",
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "iron_ingot 3",
+        "raw_iron 24",
+        "spruce_planks",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    await r.command("kill @e[type=item,x=-32,y=38,z=-32,dx=64,dy=64,dz=64]");
+    await delay(250);
+    const room = makeRoom(client, store);
+    room.rememberLandmarks({ home: { x: 0, y: 70, z: 0 } });
+    const reserve = (p: Point) =>
+      room.command(
+        {
+          request: randomUUID(),
+          dimension,
+          command: {
+            op: "add",
+            urgent: false,
+            plan: {
+              title: "炉の移設準備",
+              goal: "",
+              priority: 45,
+              schedule: { when: "at", time: Date.now() + 600000 },
+              deadline: null,
+              intent: { kind: "clear", a: p, b: { ...p, y: 71 } },
+            },
+          },
+        },
+        {
+          interrupted: () => undefined,
+          stopped: () => store.snapshot().stopped,
+          stop: async () => store.stop().stopped,
+          resume: async () => false,
+        },
+      );
+    if (!late) await reserve(first);
+    const sites = client.survey.ironSites().map(key);
+    if (
+      sites[0] !== key(first) ||
+      sites[1] !== key(spare) ||
+      (!late && !reserved()) ||
+      !(await read(empty)) ||
+      (await inventory("raw_iron")) !== 24 ||
+      (await inventory("iron_ingot")) !== 3 ||
+      (await inventory("spruce_planks")) !== 1
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("reserved-kiln-ready");
+    const choose = async () =>
+      room.provision(await body.observe(), () => false);
+    let load = await choose();
+    for (let i = 0; i < 4 && load?.op?.kind === "equip"; i++) {
+      await executeRepairStep(room, body, dimension, load, "reserved-equip");
+      load = await choose();
+    }
+    checkpoint("reserved-first-" + (load?.op?.kind ?? "none"));
+    if (
+      load?.op?.kind !== "open_window" ||
+      !("furnace" in load) ||
+      load.input?.ore !== "raw_iron" ||
+      load.input.count !== 1
+    )
+      return false;
+    if (late) {
+      if (key(load.furnace) !== key(first))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await reserve(first);
+      if (!reserved()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await executeRepairStep(room, body, dimension, load, "reserved-stale");
+      if (
+        state().smelting ||
+        !(await read(empty)) ||
+        (await inventory("raw_iron")) !== 24 ||
+        (await inventory("spruce_planks")) !== 1
+      ) {
+        checkpoint("reserved-stale-conflict");
+        return false;
+      }
+      checkpoint("reserved-stale-rejected");
+      // Match the runtime retry cadence after a cancelled load.
+      for (let i = 0; i < 20 && !room.provisionDue; i++) await delay(50);
+      load = await choose();
+      if (
+        load?.op?.kind !== "open_window" ||
+        !("furnace" in load) ||
+        load.input?.ore !== "raw_iron" ||
+        load.input.count !== 1
+      )
+        return false;
+    }
+    await executeRepairStep(room, body, dimension, load, "reserved-load");
+    if (
+      await read(
+        "if block 0 70 -1 blast_furnace[lit=true] if items block 0 70 -1 container.0 minecraft:raw_iron",
+      )
+    ) {
+      checkpoint("reserved-kiln-conflict");
+      return false;
+    }
+    const { smelting, firing } = state();
+    if (
+      !smelting ||
+      firing ||
+      key(smelting.position) !== key(spare) ||
+      key(load.furnace) !== key(spare) ||
+      !(await read(
+        untouched +
+          " if block -2 70 0 blast_furnace[lit=true] if items block -2 70 0 container.0 minecraft:raw_iron",
+      ))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("reserved-kiln-loaded");
+    if (late) await reserve(spare);
+    await delay(Math.max(0, smelting.check - Date.now()) + 400);
+    const take = await choose();
+    checkpoint("reserved-next-" + (take?.op?.kind ?? "none"));
+    if (
+      take?.op?.kind !== "open_window" ||
+      !("furnace" in take) ||
+      key(take.furnace) !== key(spare)
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, take, "reserved-take");
+    if (
+      state().smelting ||
+      !reserved(late) ||
+      !(await read(empty)) ||
+      (await inventory("iron_ingot")) !== 4 ||
+      (await inventory("raw_iron")) !== 23 ||
+      (await inventory("spruce_planks")) !== 0
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("reserved-kiln-recovered");
     return true;
   } finally {
     store.close();

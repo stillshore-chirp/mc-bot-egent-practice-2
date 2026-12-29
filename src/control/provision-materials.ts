@@ -1,6 +1,6 @@
 import { cell } from "./gallery.js";
 import { type Point } from "../minecraft/survey.js";
-import { offset, reservedSite } from "./homestead.js";
+import { offset, reservedByJob, reservedSite } from "./homestead.js";
 import {
   consumedGoal,
   furnaceInputs,
@@ -126,7 +126,10 @@ export function recipeSearch(
         .ironSites?.()
         .find(
           (p) =>
-            w.block(p) === "furnace" && !restricted(p) && eligible(heat(c, p)),
+            w.block(p) === "furnace" &&
+            !restricted(p) &&
+            !reservedByJob(s, c.dimension, p, "kiln") &&
+            eligible(heat(c, p)),
         );
       const base = surfaceBase(s);
       if (furnace && base && range(base, furnace) <= 16 && ore === "sand")
@@ -145,7 +148,8 @@ export function recipeSearch(
           range(base, seen.position) <= 16 &&
           range(c.position, seen.position) > 32 &&
           w.block(seen.position) === "furnace" &&
-          !restricted(seen.position)
+          !restricted(seen.position) &&
+          !reservedByJob(s, c.dimension, seen.position, "kiln")
         ) {
           checks.add(
             "修繕",
@@ -482,6 +486,7 @@ export function essentialSupplies(
               (p) =>
                 w.block(p) === "furnace" &&
                 !restricted(p) &&
+                !reservedByJob(s, c.dimension, p, "kiln") &&
                 eligible(heat(c, p)),
             );
           const fire = site

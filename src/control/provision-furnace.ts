@@ -1,6 +1,6 @@
 import { type Point } from "../minecraft/survey.js";
 import { retrace } from "./gallery.js";
-import { reservedSite } from "./homestead.js";
+import { reservedByJob, reservedSite } from "./homestead.js";
 import { type RoomState } from "./model.js";
 import { move, placeStation, type Context } from "./planning.js";
 import type { Prospect } from "./prospect.js";
@@ -284,11 +284,12 @@ export function deliverOre(
     const count = Math.min(wantIron, free[raw] ?? 0, 8);
     const a = take([raw], count - (free[raw] ?? 0));
     if ((free[raw] ?? 0) < count && eligible(a)) return iron(a, "製錬の原料");
-    if (
-      !nearby.some((p) =>
-        ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),
-      )
-    ) {
+    const kilns = nearby.filter(
+      (p) =>
+        ["furnace", "blast_furnace"].includes(w.block(p) ?? "") &&
+        !reservedByJob(s, c.dimension, p, "kiln"),
+    );
+    if (!kilns.length) {
       const home = returnForWorkshop();
       if (home) return iron(home, "製錬のため帰宅");
     }
@@ -313,18 +314,12 @@ export function deliverOre(
         const input = { ore: raw, count: n, fuel, units };
         const next = capacity(input, Math.min(wantIron, smeltable));
         if (next) return iron(next, "製錬", "加工能力を確保");
-        for (const p of nearby) {
-          if (!["furnace", "blast_furnace"].includes(w.block(p) ?? ""))
-            continue;
+        for (const p of kilns) {
           const load = heat(c, p, input);
           if (eligible(load)) return iron(load, "製錬");
         }
       }
-      if (
-        !nearby.some((p) =>
-          ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),
-        )
-      ) {
+      if (!kilns.length) {
         const next = free.furnace
           ? placeStation(c, w, zones, "furnace")
           : materials("furnace", 1);

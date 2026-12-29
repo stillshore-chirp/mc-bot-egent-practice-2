@@ -57,6 +57,8 @@ export const cases = [
   "river",
   "plank-bank",
   "surface-bank",
+  "reserved-kiln",
+  "late-kiln",
   "parallel",
   "serial",
   "capacity",
