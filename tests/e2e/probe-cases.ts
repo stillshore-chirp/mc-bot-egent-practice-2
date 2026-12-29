@@ -68,6 +68,7 @@ export const cases = [
   "stocked-field",
   "first-iron",
   "side-stair",
+  "offset-entry",
   "yard-gate",
   "route-lighting",
   "grass-contact",
