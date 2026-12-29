@@ -15968,6 +15968,7 @@ export async function verifyOrdeal(
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "side-stair": () => rejoinStairTrial(client, body, r, bot),
+      "yard-gate": () => yardGateTrial(client, body, r, bot),
       "grass-contact": () => firstIronTrial(client, body, r, bot, "contact"),
       "grass-pickup": () => firstIronTrial(client, body, r, bot, "pickup"),
       "grass-tufts": () => firstIronTrial(client, body, r, bot, "tufts"),
@@ -18244,6 +18245,98 @@ async function rejoinStairTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
     await r.command("fill 6 199 -19 17 211 -10 air");
+  }
+}
+
+async function yardGateTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "fill 7 207 -22 13 207 -12 iron_block",
+      "fill 7 208 -17 13 209 -17 bamboo_fence",
+      "setblock 10 209 -17 air",
+      "setblock 10 208 -17 spruce_fence_gate[facing=north,open=false]",
+      "clear " + bot,
+      "give " + bot + " cobblestone 12",
+      "tp " + bot + " 9.5 208 -13.5 180 0",
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const room = makeRoom(client, store);
+    const dimension = client.survey.context().dimension;
+    for (const [z, height, open] of [
+      [-21, 2, false],
+      [-14, 2, false],
+      [-21, 1, false],
+      [-14, 1, true],
+    ] as const) {
+      if (height === 1) {
+        if (open)
+          await r.command(
+            "setblock 10 208 -17 spruce_fence_gate[facing=north,open=true]",
+          );
+        else await r.command("fill 7 209 -17 13 209 -17 air");
+        await delay(300);
+      }
+      const res = await body.execute(
+        {
+          kind: "move_to",
+          position: { x: 9.5, y: 208, z: z + 0.5 },
+          range: 0.45,
+        },
+        undefined,
+        false,
+        {
+          terrain: () => room.navigation(dimension),
+          securePassage: (position) =>
+            room.permits(
+              { kind: "use", target: { kind: "block", position } },
+              dimension,
+            ),
+        },
+      );
+      const actual = cell(await readServerPosition(r, bot));
+      const held = await readInventoryCount(
+        r,
+        bot,
+        "cobblestone",
+        "#yard",
+        "fixture",
+      );
+      checkpoint(
+        "yard-" +
+          res.status +
+          "-held-" +
+          String(held) +
+          "-z-" +
+          String(actual.z),
+      );
+      if (res.status !== "successful" || actual.z !== z || held !== 12)
+        return false;
+      await r.command(
+        "execute store success score #yard fixture run execute if block 10 208 -17 spruce_fence_gate[open=false]",
+      );
+      if ((await readScore(r, "#yard", "fixture")) !== 1) return false;
+      for (let x = 7; x <= 13; x++)
+        for (let y = 208; y < 208 + height; y++)
+          if (
+            x !== 10 &&
+            client.survey.block({ x, y, z: -17 }) !== "bamboo_fence"
+          )
+            return false;
+      checkpoint("yard-closed");
+    }
+    return true;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 7 207 -22 13 210 -12 air");
   }
 }
 

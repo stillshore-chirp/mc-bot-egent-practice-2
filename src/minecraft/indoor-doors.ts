@@ -527,7 +527,8 @@ export class IndoorDoors {
         const block = changed ? bot.blockAt(here, false) : null;
         if (
           block &&
-          isHandOperableDoor(block.name) &&
+          (isHandOperableDoor(block.name) ||
+            block.name.endsWith("_fence_gate")) &&
           !seen.has(here.toString()) &&
           parts(bot, block) &&
           permit(here)
@@ -547,7 +548,9 @@ export class IndoorDoors {
         }
         if (
           !bot.entity.onGround ||
-          (!leftRoom && !indoors(bot, here)) ||
+          (!crossed.name.endsWith("_fence_gate") &&
+            !leftRoom &&
+            !indoors(bot, here)) ||
           !stillCurrent() ||
           occupied(bot, crossed.position, 2)
         )

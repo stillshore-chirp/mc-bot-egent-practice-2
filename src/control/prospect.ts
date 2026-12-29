@@ -1733,7 +1733,7 @@ export function surfaceRoutes(
   };
   const id = (q: Point) => [q.x, q.y, q.z].join(",");
   const floor =
-    /^(?:grass_block|magma_block|dirt|dirt_path|stone|smooth_stone|iron_block|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
+    /^(?:grass_block|magma_block|dirt|dirt_path|stone|smooth_stone|iron_block|glass|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
   const open = (p: Point) => {
     const b = w.block(p);
     return (
@@ -1741,6 +1741,7 @@ export function surfaceRoutes(
       (/^(?:air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
         b,
       ) ||
+        b.endsWith("_fence_gate") ||
         (b.endsWith("_door") && b !== "iron_door"))
     );
   };
