@@ -1,4 +1,5 @@
-import { relayStep } from "../../src/control/relay.js";
+import { initial as initialExperience } from "../../src/control/outcomes.js";
+import { relayStep, residence } from "../../src/control/relay.js";
 import { Stores, type Trip } from "../../src/control/storage.js";
 import type { Execute } from "../../src/control/room.js";
 import { storageStage } from "./storage-diagnostic.js";
@@ -17,7 +18,151 @@ import {
   readServerPosition,
   SmokeError,
 } from "./server-checks.js";
-import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
+import {
+  type Create,
+  checkpoint,
+  executeRepairStep,
+  makeRoom,
+} from "./ordeal-shared.js";
+
+// Resume from the chest lid after making torches. The last visit is
+// remembered, but the new expedition has not started yet.
+export async function relayRekitTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const work = { x: 0, y: 208, z: 0 };
+  const chest = { ...work, z: 1 };
+  const table = { ...work, z: -1 };
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#kit", "fixture");
+  const stored = async () => {
+    await r.command(
+      "execute store result score #stone fixture run execute if items block 0 208 1 container.* minecraft:cobblestone",
+    );
+    return readScore(r, "#stone", "fixture");
+  };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -4 207 -3 6 207 3 granite",
+      "setblock 0 208 0 torch",
+      "setblock 0 208 1 chest",
+      "setblock 0 208 -1 crafting_table",
+      "setblock 1 208 1 furnace",
+      ...Array.from(
+        { length: 17 },
+        (_, i) =>
+          `item replace block 0 208 1 container.${i} with cobblestone ${i < 16 ? 64 : 46}`,
+      ),
+      "clear " + bot,
+      "tp " + bot + " 0.5 209.1 1.5 180 45",
+      ...["stick 2", "spruce_log 2", "cooked_beef 3", "torch 8"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const w = client.survey;
+    const c = w.context();
+    const { dimension } = c;
+    const at = Date.now();
+    const stock = { cobblestone: 1070 };
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { ...work, y: 262 } },
+        experience: initialExperience(dimension, at),
+        storageMemory: [{ dimension, position: chest, at, stock, space: {} }],
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: 1 },
+          chest,
+          crafting_table: table,
+          furnace: { ...chest, x: 1 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          stay: { depart: at - 60000, probes: 0 },
+          cache: { at, stock },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const state = roomSchema.parse(store.readRoom());
+    const site = residence(state, w, c);
+    const start = await readServerPosition(r, bot);
+    if (
+      !site?.stay ||
+      site.cache?.stock.cobblestone !== 1070 ||
+      state.experience?.depart ||
+      w.block(table) !== "crafting_table" ||
+      Math.hypot(start.x - 0.5, start.y - 208.875, start.z - 1.5) > 0.05 ||
+      Object.keys(c.stock).length !== 4 ||
+      c.stock.spruce_log !== 2 ||
+      c.stock.cooked_beef !== 3 ||
+      c.stock.stick !== 2 ||
+      c.stock.torch !== 8 ||
+      (await stored()) !== 1070
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("relay-rekit-on-chest");
+    let supplied = false;
+    for (let i = 0; i < 6; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("relay-rekit-" + (op?.kind ?? "idle"));
+      if (!step || !op) return false;
+      if (op.kind === "move_to") {
+        const { x, y, z } = op.position;
+        if (Math.hypot(x - 0.5, y - 208, z - 0.5) > 3) {
+          checkpoint("relay-rekit-away");
+          return false;
+        }
+      } else if (op.kind === "open_window") {
+        if (
+          supplied ||
+          op.target.kind !== "block" ||
+          key(op.target.position) !== key(chest)
+        )
+          return false;
+      } else if (op.kind === "craft") {
+        if (!supplied || op.item !== "stone_pickaxe") return false;
+      } else if (op.kind !== "equip" && op.kind !== "look") return false;
+      await executeRepairStep(room, body, dimension, step, "relay-rekit");
+      if (op.kind === "open_window") {
+        if (
+          (await stored()) !== 1067 ||
+          (await held("cobblestone")) !== 3 ||
+          (await held("stick")) !== 2
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        supplied = true;
+        checkpoint("relay-rekit-withdrew-3");
+      }
+      if (op.kind === "craft") {
+        const end = await readServerPosition(r, bot);
+        if (
+          Math.hypot(end.x - 0.5, end.y - 208, end.z - 0.5) > 3 ||
+          (await stored()) !== 1067 ||
+          (await held("stone_pickaxe")) !== 1 ||
+          (await held("cobblestone")) !== 0 ||
+          (await held("stick")) !== 0 ||
+          (await held("torch")) !== 8 ||
+          (await held("spruce_log")) !== 2
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("relay-rekit-crafted");
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
 
 // The pick alone leaves both ingredient stacks. Either stow snowballs
 // or, at a full relay, make four torches so the pick uses the last sticks.

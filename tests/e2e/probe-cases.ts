@@ -30,6 +30,7 @@ export const cases = [
   "torch-materials",
   "spare-pick",
   "pickaxe-space",
+  "relay-rekit",
   "packed-bench",
   "iron-depth",
   "return-progress",

@@ -290,11 +290,20 @@ export function spareMaterials(w: World, free: Stock) {
     ((free.stick ?? 0) >= 2 || !!prepareHandles(w, free))
   );
 }
-// Cached amounts can justify a trip, not a withdrawal or a craft.
-export function canResupplyPick(w: World, site: Site, free: Stock) {
+function withSupplies(free: Stock, stored: Stock) {
   const stock = { ...free };
-  for (const [item, count] of Object.entries(site.cache?.stock ?? {}))
+  for (const [item, count] of Object.entries(stored))
     stock[item] = (stock[item] ?? 0) + count;
+  return stock;
+}
+// Cached amounts can justify a trip, not a withdrawal or a craft.
+export function canResupplyPick(
+  w: World,
+  site: Site,
+  free: Stock,
+  stored = site.cache?.stock,
+) {
+  const stock = withSupplies(free, stored ?? {});
   if ((stock.stick ?? 0) < 2) {
     const prep = prepareHandles(w, free);
     if (prep)
@@ -430,12 +439,19 @@ export function relayStep(
         ? "stone_pickaxe"
         : undefined;
   if (wanted) {
-    const recipe = w.recipe(wanted, free);
+    const heldRecipe = w.recipe(wanted, free);
+    // With no stone in hand, the first recipe may use deepslate even
+    // when the nearby chest has cobblestone. Select the variant using
+    // both stocks, but require every ingredient in hand before crafting.
+    const recipe =
+      wanted === "stone_pickaxe" && heldRecipe?.missing
+        ? (w.recipe(wanted, withSupplies(free, stock)) ?? heldRecipe)
+        : heldRecipe;
     if (recipe && Object.keys(recipe.input).length) {
       const missing = Object.entries(recipe.input).find(
         ([k, n]) => (free[k] ?? 0) < n,
       );
-      if (!missing && !recipe.missing)
+      if (!missing && heldRecipe && !heldRecipe.missing)
         return {
           relay: r,
           phase: "地下作業場で製作・" + wanted,
@@ -632,11 +648,14 @@ export function relayLanding(
     0,
     Math.sign(site.entry.z - site.work.z),
   );
-  return [site.work, back].find(
-    (p) =>
-      /^(air|cave_air|torch)$/u.test(w.block(p) ?? "") &&
-      empty.test(w.block(offset(p)) ?? "") &&
-      galleryFloor(w.block(offset(p, 0, -1)) ?? ""),
+  return [site.work, back].find((p) => relayStand(w, p));
+}
+
+export function relayStand(w: World, p: Point) {
+  return (
+    /^(air|cave_air|torch)$/u.test(w.block(p) ?? "") &&
+    empty.test(w.block(offset(p)) ?? "") &&
+    galleryFloor(w.block(offset(p, 0, -1)) ?? "")
   );
 }
 
