@@ -117,6 +117,24 @@ flowchart TD
 
 満腹度が変わると探索済みの落下物と収納を見直す。同じ所持品でも負傷が境界を越えると再評価する。摂食中に被弾して所持数が変わらなければ再試行でき、消費したのに回復を確認できない場合は同じ観測での再消費を抑える。[境界値](../tests/unit/meal-upkeep.test.ts)・[中断と再開](../tests/unit/runtime-meal-interruption.test.ts)・[取得順と危険](../tests/unit/runtime-upkeep.test.ts) で確認する。
 
+## 装備の探索と収納の確認
+
+[装備比較](../src/player/equipment-upkeep.ts) が性能を比べ、[探索](../src/player/equipment-search.ts) が取得元、失敗した候補、確認済みの収納、見回しの再試行時期を管理する。見回しで得た位置はその判断の間だけ使う。実行と中断は [Runtime](../src/player/runtime.ts) が担当する。
+
+```mermaid
+flowchart TD
+    A[手持ちから装備を選ぶ] --> B{取得先を探す}
+    B --> C[落下物の取得後に再評価]
+    B --> D[収納を開いた結果を記録]
+    D --> E{同じ収納のままか}
+    E -->|はい| F[一つ移送し両側の個数を確認]
+    F --> G[同じ収納だけ閉じる]
+    G --> H[取り出した品と手持ちの候補を照合]
+    E -->|いいえ| I[操作を中断]
+```
+
+食事と装備は収納の操作を共有する。開いたときの次元、画面番号、種別、スロットの範囲を再観測と照合し、閉じ直す場合も別画面には触れない。実行直前にも身体側で画面とカーソル上の品を確認する。[停止と画面切替の試験](../tests/unit/runtime-gear-interruption.test.ts) で移送回数と最終所持品を比較する。
+
 ## 停止と再開
 
 [Runtimeの stop と resume](../src/player/runtime.ts) は新たな操作を止める時点と、再起動後にも停止が続く時点を区別します。

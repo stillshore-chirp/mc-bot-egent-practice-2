@@ -70,6 +70,7 @@ import {
   type PlayerHomePoiDirection,
   type PlayerHomePoiScan,
   type BodyItemStack,
+  type BodyWindowSnapshot,
   type PlayerBodyLookSweep,
   type PlayerBodyObservation,
   type PlayerBodyObservationOptions,
@@ -555,6 +556,10 @@ export interface FieldActionChecks {
   readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
   readonly closeDoor?: DoorClosure;
+  readonly upkeepWindow?: Pick<
+    BodyWindowSnapshot,
+    "id" | "type" | "inventoryStart" | "inventoryEnd"
+  >;
   readonly closeInspection?: { readonly id: number; readonly type: string };
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
@@ -615,6 +620,7 @@ interface ActiveOperation {
   readonly startedLifeGeneration: number;
   interruptedForAir?: boolean;
   equippedToolDurability?: number;
+  transferWindow?: Window;
   confirmedTransferWindow?: Window;
   targetBlockStateIdBefore?: number;
   resolvedMoveTarget?: Vec3;
@@ -3525,6 +3531,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         bot.deactivateItem();
       if (
         cancelledOrFailed &&
+        (operation.kind !== "window_transfer" ||
+          bot.currentWindow === active.transferWindow) &&
         [
           "open_window",
           "window_click",
@@ -4610,7 +4618,8 @@ export class MineflayerPlayerBody implements PlayerBody {
         return;
       }
       case "window_transfer": {
-        const window = requireOpenWindow(bot);
+        const window = requireOpenWindow(bot, active.checks?.upkeepWindow);
+        active.transferWindow = window;
         const registryItem = bot.registry.itemsByName[operation.item];
         if (registryItem === undefined)
           throw new Error(`Unknown registry item: ${operation.item}`);
@@ -4685,7 +4694,7 @@ export class MineflayerPlayerBody implements PlayerBody {
         return;
       }
       case "window_close": {
-        const window = requireOpenWindow(bot);
+        const window = requireOpenWindow(bot, active.checks?.upkeepWindow);
         const expected = active.checks?.closeInspection;
         if (
           expected &&
@@ -6008,10 +6017,23 @@ function entityBodyAimPoint(entity: Entity): Vec3 {
   return entity.position.offset(0, entity.height * 0.55, 0);
 }
 
-function requireOpenWindow(bot: Bot): Window {
+function requireOpenWindow(
+  bot: Bot,
+  expected?: FieldActionChecks["upkeepWindow"],
+): Window {
   if (bot.currentWindow === null)
     throw new Error("No block or entity window is open");
-  return bot.currentWindow;
+  const window = bot.currentWindow;
+  if (
+    expected &&
+    (window.id !== expected.id ||
+      window.type !== expected.type ||
+      window.inventoryStart !== expected.inventoryStart ||
+      window.inventoryEnd !== expected.inventoryEnd ||
+      window.selectedItem != null)
+  )
+    throw new Error("Upkeep window changed before dispatch");
+  return window;
 }
 
 function fishWithCancellation(

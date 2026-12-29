@@ -4457,6 +4457,7 @@ export class CompanionRuntime {
     let confirmed = true;
     let cleanupConfirmed = true;
     const targetBlock = block;
+    const chest: { opened?: PlayerBodyObservation } = {};
 
     if (block.distance > equipmentChestReach) {
       const moved = await this.#executeLocalAction(
@@ -4531,11 +4532,19 @@ export class CompanionRuntime {
         generation,
         undefined,
         observation,
+        undefined,
+        undefined,
+        chest,
       );
       if (
         !opened.confirmed ||
         opened.observation === null ||
-        !isChestEquipmentWindow(opened.observation.window)
+        !chest.opened?.window ||
+        chest.opened.dimension !== opened.observation.dimension ||
+        !sameEquipmentChestWindow(
+          chest.opened.window,
+          opened.observation.window,
+        )
       ) {
         confirmed = false;
       } else {
@@ -4561,6 +4570,7 @@ export class CompanionRuntime {
             generation,
             undefined,
             before,
+            { upkeepWindow: chest.opened.window },
           );
           if (
             !transfer.confirmed ||
@@ -4583,7 +4593,7 @@ export class CompanionRuntime {
       this.#logError(error, "Chest inspection failed");
       confirmed = false;
     } finally {
-      const closed = await this.#closeEquipmentWindow(generation);
+      const closed = await this.#closeEquipmentWindow(generation, chest.opened);
       if (!closed.confirmed || closed.observation === null) {
         confirmed = false;
         cleanupConfirmed = false;
@@ -4852,7 +4862,10 @@ export class CompanionRuntime {
             if (!chest.cleanupConfirmed) cleanupConfirmed = false;
             const chestFailed = !chest.confirmed;
 
-            if (!cleanupConfirmed || !this.#isCurrent(generation)) break;
+            if (!cleanupConfirmed || !this.#isCurrent(generation)) {
+              uncertain = true;
+              break;
+            }
             if (chestFailed) {
               uncertain = true;
               break;
@@ -4926,6 +4939,7 @@ export class CompanionRuntime {
     beforeObservation?: PlayerBodyObservation,
     checks?: FieldActionChecks,
     origin?: number,
+    inspection?: { opened?: PlayerBodyObservation },
   ): Promise<EquipmentStepResult> {
     if (!this.#isBodyDispatchAllowed(generation))
       return { observation: null, confirmed: false };
@@ -4979,6 +4993,7 @@ export class CompanionRuntime {
         undefined,
         beforeObservation,
         checks,
+        inspection,
       );
     } catch (error) {
       this.#logError(error, "Local action step failed");
@@ -5043,57 +5058,45 @@ export class CompanionRuntime {
 
   async #closeEquipmentWindow(
     generation: number,
+    opened: PlayerBodyObservation | undefined,
   ): Promise<EquipmentStepResult> {
-    let observation: PlayerBodyObservation;
-    try {
-      observation = await this.#body.observe({
-        ownerPositionException: true,
-      });
-    } catch (error) {
-      this.#logError(error, "Equipment window state could not be observed");
-      return { observation: null, confirmed: false };
-    }
-    if (observation.window === null) return { observation, confirmed: true };
-    if (this.#isCurrent(generation) && !this.#isStopped()) {
+    // A close can succeed without acknowledgement. Re-read before retrying,
+    // but never adopt a different window as the one this operation owns.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!this.#isBodyDispatchAllowed(generation)) break;
+      let observation: PlayerBodyObservation;
+      try {
+        observation = await this.#body.observe({
+          ownerPositionException: true,
+        });
+      } catch (error) {
+        this.#logError(error, "Equipment window state could not be observed");
+        break;
+      }
+      if (!this.#isBodyDispatchAllowed(generation)) break;
+      if (observation.window === null) return { observation, confirmed: true };
+      if (
+        !opened?.window ||
+        observation.dimension !== opened.dimension ||
+        !sameEquipmentChestWindow(opened.window, observation.window)
+      )
+        return { observation, confirmed: false };
       const closed = await this.#executeLocalAction(
         { kind: "window_close" },
-        "Close the chest after equipment inspection and verify the window is gone.",
+        attempt === 0
+          ? "Close the chest after equipment inspection and verify the window is gone."
+          : "Close the equipment window after inspection and verify it is gone.",
         generation,
-        undefined,
+        attempt === 0
+          ? undefined
+          : "Close the equipment window after inspection and record the cleanup Body result.",
         observation,
+        { upkeepWindow: opened.window },
       );
       if (closed.confirmed && closed.observation?.window === null)
         return closed;
     }
-    return this.#forceCloseEquipmentWindow(generation);
-  }
-
-  async #forceCloseEquipmentWindow(
-    generation: number,
-  ): Promise<EquipmentStepResult> {
-    if (!this.#isBodyDispatchAllowed(generation))
-      return { observation: null, confirmed: false };
-
-    let observation: PlayerBodyObservation;
-    try {
-      observation = await this.#body.observe({
-        ownerPositionException: true,
-      });
-    } catch (error) {
-      if (this.#isBodyDispatchAllowed(generation))
-        this.#logError(error, "Equipment cleanup observation failed");
-      return { observation: null, confirmed: false };
-    }
-    if (!this.#isBodyDispatchAllowed(generation))
-      return { observation: null, confirmed: false };
-    if (observation.window === null) return { observation, confirmed: true };
-    return this.#executeLocalAction(
-      { kind: "window_close" },
-      "Close the equipment window after inspection and verify it is gone.",
-      generation,
-      "Close the equipment window after inspection and record the cleanup Body result.",
-      observation,
-    );
+    return { observation: null, confirmed: false };
   }
 
   async #followOwner(generation: number): Promise<void> {
@@ -5418,7 +5421,9 @@ export class CompanionRuntime {
             ? checks
               ? this.#body.execute(operation, controller.signal, true, checks)
               : this.#body.execute(operation, controller.signal, true)
-            : this.#body.execute(operation, controller.signal),
+            : checks?.upkeepWindow
+              ? this.#body.execute(operation, controller.signal, false, checks)
+              : this.#body.execute(operation, controller.signal),
       };
       this.#activeBody = run;
       let result: PlayerOperationResult;
