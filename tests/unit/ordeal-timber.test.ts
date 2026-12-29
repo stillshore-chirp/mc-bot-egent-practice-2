@@ -1,4 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { LocalRcon } from "../e2e/local-rcon.js";
+import { pickupFailureStage } from "../e2e/probe-cases.js";
+import { readInventoryCount } from "../e2e/server-checks.js";
 import { failTimberPickup } from "../e2e/ordeal-timber.js";
 
 it.each([
@@ -22,6 +25,31 @@ it.each([
       ),
     ).rejects.toMatchObject({ code: "ITEM_COLLECTION_NOT_CONFIRMED" });
     expect(stages).toEqual([expected]);
+    expect(pickupFailureStage("ordeal-stage " + expected + "\n")).toBe(
+      expected,
+    );
+    expect(
+      pickupFailureStage("ordeal-stage " + expected + " extra"),
+    ).toBeUndefined();
     expect(expected).toMatch(/^[a-zA-Z-]{1,24}$/u);
   },
 );
+
+it("distinguishes an absent player from a measured zero", async () => {
+  const rcon = new LocalRcon(1, "test");
+  let score = 0;
+  let online = false;
+  vi.spyOn(rcon, "command").mockImplementation(async (command) => {
+    if (command.startsWith("scoreboard players set "))
+      score = Number(command.split(" ").at(-1));
+    if (command.startsWith("execute as ") && online) score = 0;
+    return "Score #logs is " + String(score);
+  });
+  const count = () =>
+    readInventoryCount(rcon, "tester", "birch_log", "#logs", "fixture");
+  await expect(count()).rejects.toMatchObject({
+    code: "SERVER_READBACK_MISMATCH",
+  });
+  online = true;
+  await expect(count()).resolves.toBe(0);
+});

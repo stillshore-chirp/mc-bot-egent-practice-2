@@ -1,7 +1,11 @@
 import { runResult } from "./behavior-proof.js";
 import { spawnSync } from "node:child_process";
 import { z } from "zod";
-import { parseProbe, cases } from "../tests/e2e/probe-cases.js";
+import {
+  parseProbe,
+  cases,
+  pickupFailureStage,
+} from "../tests/e2e/probe-cases.js";
 const args = process.argv.slice(2);
 const probe = parseProbe(args);
 if (args.length === 1 && args[0] === "--list") {
@@ -65,6 +69,10 @@ if (args.length === 1 && args[0] === "--list") {
       repeat,
       passed,
       code,
+      stage:
+        code === "ITEM_COLLECTION_NOT_CONFIRMED"
+          ? pickupFailureStage(run.stdout)
+          : undefined,
       elapsedMs: Math.round(performance.now() - start),
     }),
   );

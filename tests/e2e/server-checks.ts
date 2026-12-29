@@ -62,7 +62,12 @@ export async function readInventoryCount(
   holder: string,
   objective: string,
 ): Promise<number> {
-  await rcon.command(`scoreboard players set ${holder} ${objective} 0`);
+  // If execute-as finds no player, it never stores a count. Do not
+  // mistake that for a measured empty inventory.
+  await expectRconSuccess(
+    rcon,
+    `scoreboard players set ${holder} ${objective} -1`,
+  );
   await rcon.command(
     `execute as ${botName} store result score ${holder} ${objective} run clear @s minecraft:${itemName} 0`,
   );

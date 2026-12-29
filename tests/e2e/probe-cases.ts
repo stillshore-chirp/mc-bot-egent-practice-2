@@ -176,6 +176,13 @@ export const cases = [
   "husk",
 ] as const;
 
+// No arbitrary progress lines or server text in the diagnostic report.
+export function pickupFailureStage(output: string) {
+  return /^ordeal-stage (pickup-(?:gone|unseen|invalid|path|range|timeout|event|unknown)-(?:unread|none|one|many))$/mu.exec(
+    output,
+  )?.[1];
+}
+
 export function parseProbe(args: string[]) {
   const id = cases.find((name) => name === args[0]);
   if (!id) return;
