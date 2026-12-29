@@ -1,3 +1,5 @@
+import { rememberStump } from "./reforestation.js";
+import { canLight } from "./lighting.js";
 import { RiverTravel } from "./river.js";
 import { distance, reservedSite } from "./homestead.js";
 import {
@@ -29,7 +31,7 @@ import {
   observeLossThreat,
 } from "./recovery.js";
 import type { Blast } from "../minecraft/blast-observer.js";
-import { recordBlast } from "./repair.js";
+import { reconcileRepairs, recordBlast } from "./repair.js";
 import {
   availableStock,
   Provisioner,
@@ -91,6 +93,7 @@ import {
 import {
   estimate,
   materialQuestion,
+  shearable,
   supportTable,
   offLimits,
   move,
@@ -201,8 +204,53 @@ export class ControlRoom {
       this.data.smelting.check > Date.now()
     );
   }
+  followPursuer(contact: () => boolean) {
+    this.provisioner.followPursuer(contact);
+  }
+  get awaitingCover() {
+    if (
+      this.mode !== "auto" ||
+      (this.provisionDue && !this.provisioner.inCover)
+    )
+      return false;
+    const c = this.world.context();
+    return [this.data.hut, this.data.mineHut].some(
+      (h) =>
+        h?.dimension === c.dimension &&
+        Math.hypot(
+          c.position.x - h.inside.x - 0.5,
+          c.position.y - h.inside.y,
+          c.position.z - h.inside.z - 0.5,
+        ) < 0.8 &&
+        this.world.hutDoor?.(h.door)?.open === false,
+    );
+  }
+  wakeAtHutEntrance() {
+    const c = this.world.context();
+    for (const h of [this.data.hut, this.data.mineHut]) {
+      if (
+        h?.dimension === c.dimension &&
+        [h.outside, h.door, h.inside].some(
+          (p) =>
+            Math.hypot(
+              c.position.x - p.x - 0.5,
+              c.position.y - p.y,
+              c.position.z - p.z - 0.5,
+            ) < 0.8,
+        ) &&
+        this.world.hutDoor?.(h.door)
+      ) {
+        this.provisioner.wakeForCover();
+        return true;
+      }
+    }
+    return false;
+  }
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
+  }
+  rememberCut(dimension: string, root: Point, log: string) {
+    if (rememberStump(this.data, dimension, root, log)) this.save();
   }
   quickPickup(from: Point, p: Point) {
     return quickPickup(from, p);
@@ -243,6 +291,7 @@ export class ControlRoom {
     unsafe: (p: Point) => boolean,
     stage: "preview" | "selection" = "selection",
     indoors?: (point: Point) => boolean,
+    checkEmergencyMeal = false,
   ) {
     if (
       !this.provisionDue ||
@@ -266,6 +315,7 @@ export class ControlRoom {
       unsafe,
       stage,
       indoors,
+      checkEmergencyMeal,
     );
     if (stage === "selection" && action?.miningJob) {
       const target = this.data.jobs.find((j) => j.id === action.miningJob);
@@ -570,7 +620,7 @@ export class ControlRoom {
           this.ask(j, "手動操作の結果が不明です。再試行しますか");
         else j.status = "queued";
       }
-    let repaired = false;
+    let repaired = reconcileRepairs(this.data);
     for (const child of this.data.jobs)
       if (reconcileMaterialQuestion(this.data, child)) repaired = true;
     if (repaired) this.save();
@@ -662,6 +712,7 @@ export class ControlRoom {
     } catch {
       this.cancel();
       this.data = roomSchema.parse(this.store.readRoom());
+      reconcileRepairs(this.data);
       this.stores.bind(this.data, this.world);
       this.revision++;
       throw Error("Control state could not be saved");
@@ -1829,8 +1880,39 @@ export class ControlRoom {
     const c = this.world.context();
     if (this.mode !== "auto" || c.dimension !== dimension) return;
     const free = availableStock(this.data, c, this.world);
+    const feet = {
+      x: Math.floor(c.position.x),
+      y: Math.floor(c.position.y),
+      z: Math.floor(c.position.z),
+    };
+    const s = this.data;
     return {
+      canLight: (position: Point) =>
+        (free.torch ?? 0) > 4 &&
+        this.permits(
+          { kind: "equip", item: "torch", destination: "hand" },
+          dimension,
+        ) &&
+        this.permits({ kind: "place", item: "torch", position }, dimension) &&
+        feet.y === position.y &&
+        this.world.blockLight?.(feet) === 0 &&
+        !this.provisioner.recentLight(this.world, feet) &&
+        canLight(s, this.world, c, position, true) &&
+        !this.provisioner.recentLight(this.world, position),
+      lit: async (position: Point, current: () => boolean) => {
+        const active = () =>
+          current() && s === this.data && this.mode === "auto";
+        if (!active() || this.world.block(position) !== "torch") return;
+        this.provisioner.rememberTorch(position);
+        await this.provisioner.countTorch(s, this.world, c, position, active);
+        if (active() && s.expedition) this.save();
+      },
       stock: (name: string) => free[name] ?? 0,
+      use: (position: Point) =>
+        this.permits(
+          { kind: "use", target: { kind: "block", position } },
+          dimension,
+        ),
       dig: (position: Point) =>
         this.permits({ kind: "dig", position }, dimension),
       place: (position: Point, item: string) =>
@@ -2450,19 +2532,41 @@ export class ControlRoom {
         }
         return;
       }
-      const after = action.timberWater
+      const shear = action.shear;
+      const sheepId =
+        op.kind === "use" && op.target.kind === "entity"
+          ? op.target.entityId
+          : undefined;
+      const after = shear
         ? await execute(
             op,
             action.phase,
-            action.expectedBlock,
-            undefined,
-            action.timberWater,
+            "shears",
+            () =>
+              current() &&
+              this.world.context().dimension === c.dimension &&
+              shearable(
+                this.world,
+                s.zones.filter((z) => z.dimension === c.dimension),
+                shear.item,
+              ).some(
+                (e) => e.id === sheepId && e.uuid === shear.uuid && e.close,
+              ),
           )
-        : await execute(op, action.phase, action.expectedBlock);
+        : action.timberWater
+          ? await execute(
+              op,
+              action.phase,
+              action.expectedBlock,
+              undefined,
+              action.timberWater,
+            )
+          : await execute(op, action.phase, action.expectedBlock);
       this.selected = undefined;
       if (!current()) return;
       if (patrol) j.stall = stall;
       let ok = !!after;
+      if (shear && ok) j.next = Date.now() + 450;
       const container =
         op.kind === "open_window" && op.target.kind === "block"
           ? op.target.position
@@ -2508,7 +2612,9 @@ export class ControlRoom {
       if (op.kind === "dig")
         ok = ok && this.world.block(op.position) !== action.expectedBlock;
       if (ok && action.harvest) {
-        afterTreeStep(this.world, action.harvest, op);
+        const h = action.harvest;
+        if (afterTreeStep(this.world, h, op))
+          rememberStump(s, h.dimension, h.root, h.log);
         if (op.kind === "dig" && this.world.block(op.position) === "air")
           this.harvests.set(j, action.harvest);
       }

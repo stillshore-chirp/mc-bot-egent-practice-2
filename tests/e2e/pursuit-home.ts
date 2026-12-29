@@ -29,6 +29,19 @@ export interface PursuitEvidence {
   minHealth: number | null;
 }
 
+export function successfulRetreat(a: {
+  operation: { kind: string };
+  status: string;
+  purpose?: string | null;
+}) {
+  return (
+    a.operation.kind === "move_to" &&
+    a.status === "successful" &&
+    (a.purpose === "包囲・復活地点の危険から離脱" ||
+      a.purpose?.startsWith("クリーパーを視認して退避（視認時 ") === true)
+  );
+}
+
 export function minimumObservedHealth(
   minimum: number | null,
   health: number | null | undefined,
@@ -48,9 +61,13 @@ export async function pursuitHome(
   runtime: CompanionRuntime,
   e: PursuitEvidence,
   record: () => Promise<void>,
-  supply: boolean | "armored" = false,
+  scenario: boolean | "armored" | "wounded" | "circuit" | "distant" = false,
 ) {
-  const armored = supply === "armored";
+  const distant = scenario === "distant";
+  const supply = distant ? false : scenario;
+  let clear = false;
+  const wounded = supply === "wounded";
+  const armored = supply === "armored" || supply === "circuit" || wounded;
   const home = { x: -32, y: 70, z: 0 };
   await r.command("forceload add -48 -32 44 32");
   await delay(600);
@@ -78,7 +95,24 @@ export async function pursuitHome(
           goal: "",
           schedule: { when: "now" },
           deadline: null,
-          intent: { kind: "patrol", route: [home, { ...home, x: -35 }] },
+          // In the controlled case, verify work on each side of the
+          // shelter before free roaming can take the bot away again.
+          intent: {
+            kind: "patrol",
+            route: [
+              home,
+              { ...home, x: -35 },
+              ...(supply === "circuit"
+                ? [
+                    { ...home, x: -35, z: -3 },
+                    { ...home, x: -30, z: -3 },
+                    { ...home, x: -30, z: 3 },
+                    { ...home, x: -35, z: 3 },
+                    home,
+                  ]
+                : []),
+            ],
+          },
         },
       },
     },
@@ -105,6 +139,14 @@ export async function pursuitHome(
     await delay(600);
     if ((await readInventoryCount(r, bot, "dirt", "#dirt", "fixture")) !== 1)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if (wounded) {
+      // Keep natural regeneration from changing the contact policy during
+      // the approach. Reset the damage score after setting up the injury.
+      await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
+      await delay(2250);
+      await r.command("damage " + bot + " 12 minecraft:generic");
+      await delay(600);
+    }
     if (armored) {
       await r.command(
         "item replace entity " + bot + " armor.chest with iron_chestplate",
@@ -115,10 +157,11 @@ export async function pursuitHome(
       await r.command("give " + bot + " iron_sword");
       // Another visible contact on the approach must not consume the
       // one-shot interrupt intended for the approaching creeper.
-      await expectRconSuccess(
-        r,
-        "summon husk -6.5 70 -2.5 {NoAI:1b,PersistenceRequired:1b,IsBaby:0b}",
-      );
+      if (!wounded)
+        await expectRconSuccess(
+          r,
+          "summon husk -6.5 70 -2.5 {NoAI:1b,PersistenceRequired:1b,IsBaby:0b}",
+        );
     } else
       await expectRconSuccess(
         r,
@@ -130,6 +173,11 @@ export async function pursuitHome(
     await r.command("scoreboard players set " + bot + " wounds 0");
     e.nearestContact = null;
     e.passedScreen = e.dirtRetained = e.interruptedBeforeHit = false;
+  } else if (distant) {
+    await expectRconSuccess(
+      r,
+      'summon creeper 10.5 70 7.5 {PersistenceRequired:1b,Tags:["pursuing"]}',
+    );
   } else
     for (const z of [-0.5, 1.5])
       await expectRconSuccess(
@@ -153,12 +201,7 @@ export async function pursuitHome(
       to: new Date().toISOString(),
       limit: 150,
     }).records;
-    const escapes = moves.filter(
-      (a) =>
-        a.operation.kind === "move_to" &&
-        a.status === "successful" &&
-        a.purpose?.includes("離脱"),
-    );
+    const escapes = moves.filter(successfulRetreat);
     e.escapeMoves = escapes.length;
     for (const action of escapes) {
       const pos = action.bodyEvidence.after.position;
@@ -203,9 +246,20 @@ export async function pursuitHome(
           )) !== 1
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
+        if (wounded) {
+          await r.command(
+            "execute store result score #start fixture run data get entity " +
+              bot +
+              " Health 10",
+          );
+          const hp = await readScore(r, "#start", "fixture");
+          if (hp <= 0 || hp > 100) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        }
         await expectRconSuccess(
           r,
-          'summon creeper -19.5 70 0.5 {PersistenceRequired:1b,Tags:["pursuing"]}',
+          wounded
+            ? 'summon husk -19.5 70 0.5 {PersistenceRequired:1b,IsBaby:0b,Tags:["pursuing"]}'
+            : 'summon creeper -19.5 70 0.5 {PersistenceRequired:1b,Tags:["pursuing"]}',
         );
         deployed = true;
       }
@@ -222,7 +276,22 @@ export async function pursuitHome(
       const damage = await readScore(r, bot, "wounds");
       if (!interrupted && !escapes.length && p.x < -4) e.passedScreen = true;
       if (interrupted && !damage && gap > 3) e.interruptedBeforeHit = true;
-      if (damage || e.deaths) break;
+      if (damage || e.deaths) {
+        await r.command(
+          "execute store result score #hit fixture run data get entity " +
+            bot +
+            " Health 10",
+        );
+        e.minHealth = minimumObservedHealth(
+          e.minHealth,
+          (await readScore(r, "#hit", "fixture")) / 10,
+        );
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+          process.stdout.write(
+            "ordeal-stage return-damage-" + String(damage) + "\n",
+          );
+        break;
+      }
       e.enemyAdvanced ||= Math.hypot(mob.x + 19.5, mob.z - 0.5) >= 2;
       if (distance <= 1.5 && e.returnedMs === null) {
         e.atHome = true;
@@ -255,7 +324,16 @@ export async function pursuitHome(
       if (e.peakDistance > 50) break;
       continue;
     }
-    if (!e.enemyAdvanced) {
+    if (distant) {
+      const mob = await readServerPosition(r, "@e[tag=pursuing,limit=1]");
+      if (Math.hypot(mob.x - 10.5, mob.z - 7.5) >= 5) e.enemyAdvanced = true;
+      if (
+        e.enemyAdvanced &&
+        e.escapeMoves >= 2 &&
+        Math.hypot(mob.x - p.x, mob.z - p.z) > 16
+      )
+        clear = true;
+    } else if (!e.enemyAdvanced) {
       await r.command("scoreboard players set #pursue fixture 0");
       await r.command(
         "execute positioned -5.5 70 0.5 if entity @e[tag=pursuing,distance=5..] run scoreboard players set #pursue fixture 1",
@@ -267,7 +345,7 @@ export async function pursuitHome(
       distance <= 1.5 &&
       Math.abs(p.y - 70) < 0.3 &&
       e.escapeMoves >= 2 &&
-      (e.escapeHomeDistance ?? Infinity) < 30 &&
+      (distant ? clear : (e.escapeHomeDistance ?? Infinity) < 30) &&
       e.enemyAdvanced
     ) {
       e.atHome = true;

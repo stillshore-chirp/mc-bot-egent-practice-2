@@ -20,6 +20,31 @@ describe("versioned hostile classification", () => {
     }
   });
 
+  it.each(["1.21.11", "26.1"])(
+    "requires synchronized enderman anger on %s",
+    (version) => {
+      const data = minecraftData(version);
+      const index =
+        data.entitiesByName.enderman?.metadataKeys?.indexOf("creepy") ?? -1;
+      expect(index).toBeGreaterThan(0);
+      const flags: unknown[] = [];
+      const hostile = () => isHostileEntity("enderman", "hostile", data, flags);
+      expect(hostile()).toBe(false);
+      flags[index + 1] = true;
+      flags[index] = false;
+      expect(hostile()).toBe(false);
+      for (const value of [true, 1]) {
+        flags[index] = value;
+        expect(hostile()).toBe(true);
+        expect(
+          isHostileEntity("enderman", "hostile", { entitiesByName: {} }, flags),
+        ).toBe(false);
+      }
+      flags[index] = 0;
+      expect(hostile()).toBe(false);
+    },
+  );
+
   it("keeps passive creatures and players out of hostile response", () => {
     for (const name of ["cow", "wolf", "iron_golem", "player"]) {
       const entity = registry.entitiesByName[name];

@@ -101,7 +101,60 @@ function movementPacketFiniteState(
   };
 }
 
-function guardMovementPacketWrites(
+// Mineflayer 4.39 shares a single stateId across windows. An inventory
+// update interleaved with workbench clicks then asks Paper to resync the
+// entire grid mid-recipe. Remember only the server revisions, never slots.
+function windowRevisions(client: Bot["_client"]) {
+  const revisions = new Map<number, number>();
+  function remember(packet: unknown, initial: boolean) {
+    if (!packet || typeof packet !== "object") return;
+    const { windowId, stateId } = packet as Record<string, unknown>;
+    if (
+      typeof windowId !== "number" ||
+      !Number.isSafeInteger(windowId) ||
+      windowId < 0 ||
+      typeof stateId !== "number" ||
+      !Number.isSafeInteger(stateId) ||
+      stateId < 0
+    )
+      return;
+    if (initial || windowId === 0 || revisions.has(windowId))
+      revisions.set(windowId, stateId);
+  }
+  client.on("window_items", (packet) => remember(packet, true));
+  client.on("set_slot", (packet) => remember(packet, false));
+  client.on("login", () => revisions.clear());
+  client.on("respawn", () => revisions.clear());
+  const close = (packet: unknown) => {
+    if (
+      packet &&
+      typeof packet === "object" &&
+      "windowId" in packet &&
+      typeof packet.windowId === "number"
+    )
+      revisions.delete(packet.windowId);
+  };
+  client.on("close_window", close);
+  return (name: unknown, packet: unknown) => {
+    if (name === "close_window") close(packet);
+    if (name !== "window_click" || !packet || typeof packet !== "object")
+      return packet;
+    const { windowId, stateId } = packet as Record<string, unknown>;
+    // Negative ids deliberately request an authoritative window refresh.
+    if (
+      typeof windowId !== "number" ||
+      typeof stateId !== "number" ||
+      stateId < 0
+    )
+      return packet;
+    const revision = revisions.get(windowId);
+    return revision === undefined || revision === stateId
+      ? packet
+      : { ...packet, stateId: revision };
+  };
+}
+
+function guardPacketWrites(
   bot: Bot,
   logger: ConnectionLogger | undefined,
   isSpawned: () => boolean,
@@ -111,6 +164,9 @@ function guardMovementPacketWrites(
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const write = client.write;
   if (typeof write !== "function") return;
+  const revise = bot.supportFeature("stateIdUsed")
+    ? windowRevisions(client)
+    : undefined;
   const warnedKinds = new Set<MovementPacketKind>();
   client.write = new Proxy(write, {
     apply(target, thisArg, args) {
@@ -135,6 +191,8 @@ function guardMovementPacketWrites(
         }
         return;
       }
+      if (revise && (args[0] === "window_click" || args[0] === "close_window"))
+        args[1] = revise(args[0], args[1]);
       Reflect.apply(target, thisArg, args);
     },
   });
@@ -309,7 +367,7 @@ export class MineflayerClient {
     this.survey.route([]);
     this.spawned = false;
     this.authoritativeOxygen = undefined;
-    guardMovementPacketWrites(bot, this.logger, () => this.spawned);
+    guardPacketWrites(bot, this.logger, () => this.spawned);
     bot.loadPlugin(pathfinder);
     this.playerBodyInstance?.attach(bot);
 

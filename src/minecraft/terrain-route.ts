@@ -7,15 +7,23 @@ import { NavigationMovements } from "./navigation-movements.js";
 
 export interface TerrainPolicy {
   stock(name: string): number;
+  use?(p: Vec3): boolean;
+  canLight?(p: Vec3): boolean;
+  lit?(p: Vec3, current: () => boolean): Promise<void>;
   dig(p: Vec3): boolean;
   place(p: Vec3, item: string): boolean;
   equip(item: string): boolean;
 }
 export type Access = () => TerrainPolicy | undefined;
 export type Edit = { at: Vec3; state: number; from: Vec3 } & (
-  { kind: "dig" } | { kind: "place"; item: string; face: Vec3 }
+  | { kind: "gate" }
+  | { kind: "dig" }
+  | { kind: "place"; item: string; face: Vec3 }
 );
 const vector = ({ x, y, z }: Pick<Move, "x" | "y" | "z">) => new Vec3(x, y, z);
+// Unloaded cells from the pathfinder have no name.
+const isGate = (name: unknown) =>
+  typeof name === "string" && name.endsWith("_fence_gate");
 const air = (b: string) => b === "air" || b === "cave_air";
 
 // mineflayer-pathfinder types its placement descriptors as Move; the runtime
@@ -65,6 +73,16 @@ export async function firstEdit(
   const get = plan.getBlock.bind(plan);
   plan.getBlock = (pos, dx, dy, dz) => {
     const block = get(pos, dx, dy, dz);
+    // Only the proposal may plan an interaction. The live walker never
+    // clicks a gate without rechecking permission at the threshold.
+    if (isGate(block.name)) {
+      const state = block.getProperties();
+      block.openable =
+        state.open === false &&
+        state.powered === false &&
+        !skipped.has(block.position.toString()) &&
+        !!policy.use?.(block.position);
+    }
     if (
       !dx &&
       !dz &&
@@ -102,6 +120,7 @@ export async function firstEdit(
         const block = bot.blockAt(vector(b), false);
         if (
           !block ||
+          isGate(block.name) ||
           !policy.dig(block.position) ||
           skipped.has(block.position.toString())
         )
@@ -149,6 +168,18 @@ export async function firstEdit(
             face: put.face,
           } satisfies Edit;
         return;
+      }
+      for (const action of step.toPlace) {
+        if (placement(action)) continue;
+        const at = vector(action);
+        const gate = bot.blockAt(at, false);
+        if (gate && isGate(gate.name) && policy.use?.(at))
+          return {
+            kind: "gate",
+            at,
+            state: gate.stateId,
+            from: previous,
+          } satisfies Edit;
       }
       previous = vector(step);
     }

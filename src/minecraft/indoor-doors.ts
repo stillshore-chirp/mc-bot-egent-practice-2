@@ -94,7 +94,17 @@ function parts(bot: Bot, block: Block, open = true) {
     return [block];
 }
 
-function occupied(bot: Bot, p: Vec3, height: number) {
+// An incomplete, powered or misaligned pair cannot secure a shelter.
+export function hutDoor(bot: Bot, p: Vec3) {
+  const lower = bot.blockAt(p, false);
+  if (!lower || !isWoodenDoor(lower.name)) return;
+  const props = lower.getProperties();
+  const open = props.open === true;
+  if (!parts(bot, lower, open)) return;
+  return { open, facing: String(props.facing), occupied: occupied(bot, p, 2) };
+}
+
+export function occupied(bot: Bot, p: Vec3, height: number) {
   for (const e of [bot.entity, ...Object.values(bot.entities)]) {
     if (
       !e.isValid ||
@@ -444,11 +454,13 @@ export class IndoorDoors {
     bot: Bot,
     goal: Parameters<Bot["pathfinder"]["goto"]>[0],
     signal: AbortSignal,
-    permit: Permit | undefined,
+    access: Permit | undefined,
     activate: (block: Block, valid: () => boolean) => Promise<void>,
     current: () => boolean = () => true,
+    light?: (at: Vec3) => (() => Promise<void>) | undefined,
   ) {
-    if (!permit) return bot.pathfinder.goto(goal);
+    if (!access && !light) return bot.pathfinder.goto(goal);
+    const permit = access ?? (() => false);
     const dimension = bot.game.dimension;
     const stillCurrent = () =>
       !signal.aborted &&
@@ -456,7 +468,7 @@ export class IndoorDoors {
       bot.game.dimension === dimension &&
       bot.health > 0;
     signal.throwIfAborted();
-    const initial = stillCurrent() && blockedExit(bot, goal, permit);
+    const initial = access && stillCurrent() && blockedExit(bot, goal, permit);
     let opened: Block | undefined;
     if (initial && initial[0]) {
       const door = initial[0];
@@ -492,6 +504,8 @@ export class IndoorDoors {
         await delay(50, undefined, { signal });
       }
     }
+    if (light && !opened && stillCurrent())
+      await light(bot.entity.position.floored())?.();
     const seen = new Set<string>();
     for (;;) {
       signal.throwIfAborted();
@@ -499,10 +513,17 @@ export class IndoorDoors {
       let crossed = opened;
       opened = undefined;
       let leftRoom = !!crossed && indoors(bot);
-      const transit = { pause: false };
+      const transit: { pause: boolean; place?: () => Promise<void> } = {
+        pause: false,
+      };
       let previous = bot.entity.position.floored();
       const track = () => {
-        if (transit.pause || signal.aborted || !current() || seen.size >= 4)
+        if (
+          transit.pause ||
+          signal.aborted ||
+          !current() ||
+          (!light && seen.size >= 4)
+        )
           return;
         const here = bot.entity.position.floored();
         const changed = !here.equals(previous);
@@ -517,7 +538,9 @@ export class IndoorDoors {
         const block = changed ? bot.blockAt(here, false) : null;
         if (
           block &&
-          isHandOperableDoor(block.name) &&
+          (isHandOperableDoor(block.name) ||
+            block.name.endsWith("_fence_gate")) &&
+          seen.size < 4 &&
           !seen.has(here.toString()) &&
           parts(bot, block) &&
           permit(here)
@@ -526,7 +549,15 @@ export class IndoorDoors {
           leftRoom = indoors(bot, from);
           return;
         }
-        if (!crossed) return;
+        if (!crossed) {
+          const place = light?.(here);
+          if (place) {
+            transit.place = place;
+            transit.pause = true;
+            bot.pathfinder.setGoal(null);
+          }
+          return;
+        }
         const range = bot.entity.position.distanceTo(
           crossed.position.offset(0.5, 0, 0.5),
         );
@@ -537,7 +568,9 @@ export class IndoorDoors {
         }
         if (
           !bot.entity.onGround ||
-          (!leftRoom && !indoors(bot, here)) ||
+          (!crossed.name.endsWith("_fence_gate") &&
+            !leftRoom &&
+            !indoors(bot, here)) ||
           !stillCurrent() ||
           occupied(bot, crossed.position, 2)
         )
@@ -560,6 +593,10 @@ export class IndoorDoors {
       } finally {
         stopWatching();
         bot.removeListener("move", track);
+      }
+      if (transit.place && stillCurrent()) {
+        await transit.place();
+        continue;
       }
       if (!transit.pause || !crossed) return;
       const door = this.select(

@@ -273,9 +273,24 @@ export class NavigationMovements extends Movements {
         (dx &&
           dz &&
           (unsafeSurface(this.getBlock(at, -dx, -1, 0)) ||
-            unsafeSurface(this.getBlock(at, 0, -1, -dz))))
+            unsafeSurface(this.getBlock(at, 0, -1, -dz)) ||
+            // A thorn at foot height catches a diagonal corner even
+            // when the floor and both endpoints are harmless.
+            unsafeSurface(this.getBlock(at, -dx, 0, 0)) ||
+            unsafeSurface(this.getBlock(at, 0, 0, -dz))))
       )
         next.cost += 12;
+      // Near the edge of the takeoff block a diagonal jump can catch
+      // the player's head on either flank. Prefer taking the clear step
+      // first, but retain the diagonal if there is no short alternative.
+      if (
+        dx &&
+        dz &&
+        next.y === node.y + 1 &&
+        (this.getBlock(at, -dx, 1, 0).physical ||
+          this.getBlock(at, 0, 1, -dz).physical)
+      )
+        next.cost += 3;
       if (
         crossing &&
         (feet.liquid || floor.liquid) &&
@@ -373,6 +388,35 @@ export class NavigationMovements extends Movements {
     block.height = block.position.y;
     block.openable = block.getProperties().open !== true;
     return block;
+  }
+
+  public override getLandingBlock(node: Move, dir: XZCoordinates): SafeBlock {
+    // The upstream solid-ground check measures to the support block.
+    // A two-block descent puts feet at -2 but the support at -3.
+    // Keep vertical digging, water and ordinary steps on the original path.
+    if (this.maxDropDown === 2 && (dir.x || dir.z)) {
+      const from = new Vec3(node.x, node.y, node.z);
+      const feet = this.getBlock(from, dir.x, -2, dir.z);
+      if (feet.safe && !feet.physical && !feet.liquid && !unsafeSurface(feet)) {
+        const floor = this.getBlock(from, dir.x, -3, dir.z);
+        if (
+          floor.physical &&
+          // Do not propose a scaffold just to climb a wall and drop
+          // off the far side. Re-evaluate after a real placement instead.
+          (!this.canDig ||
+            node.remainingBlocks === this.countScaffoldingItems()) &&
+          !unsafeSurface(floor) &&
+          floor.shapes.some((box) => box.join(",") === "0,0,0,1,1,1") &&
+          this.exclusionStep(feet) < 100 &&
+          [-1, 0, 1].every((dy) => {
+            const b = this.getBlock(from, dir.x, dy, dir.z);
+            return b.safe && !b.physical && !b.liquid && !unsafeSurface(b);
+          })
+        )
+          return feet;
+      }
+    }
+    return super.getLandingBlock(node, dir);
   }
 
   public override getMoveDiagonal(

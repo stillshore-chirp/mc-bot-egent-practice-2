@@ -1,3 +1,4 @@
+import { grassDescent } from "./grass-descent.js";
 import {
   cell,
   lateralSample,
@@ -160,6 +161,46 @@ export function nearbyWorkface(
 
 export class Prospect {
   private home: Point | undefined;
+  private opening: (Branch & { pickupFrom?: Point }) | undefined;
+  recordOpeningPickup(before: Context) {
+    if (
+      this.opening &&
+      !this.opening.pickupFrom &&
+      this.dimension === before.dimension
+    )
+      this.opening.pickupFrom = cell(before.position);
+  }
+  get openingStair() {
+    return !!this.opening;
+  }
+  grassStep(w: World, c: Context, reject: (p: Point) => boolean) {
+    const arrival = this.attempts.at(-1);
+    if (
+      !arrival ||
+      arrival.stairSteps ||
+      !this.home ||
+      this.homebound ||
+      this.wallStop ||
+      this.branch ||
+      this.dimension !== c.dimension ||
+      this.misses
+    )
+      return;
+    return grassDescent(w, c, this.home, arrival, reject, this.opening);
+  }
+  recordGrassStep(axis: Branch, c: Context, ok: boolean) {
+    if (!ok || !this.home || c.dimension !== this.dimension) {
+      this.opening = undefined;
+      return;
+    }
+    this.opening = { origin: axis.origin, dx: axis.dx, dz: axis.dz };
+    const here = cell(c.position);
+    if (here.y <= Math.max(16, this.home.y - 54)) {
+      this.wallStop = here;
+      this.branch = { ...axis, origin: here };
+      this.opening = undefined;
+    }
+  }
   private dimension = "";
   private attempts: (Point & { stairSteps?: number })[] = [];
   private misses = 0;
@@ -280,13 +321,31 @@ export class Prospect {
     }
     if (renew || this.retryDescent) return;
     const known = [...recent, ...inspected, ...this.excluded];
-    const connected = surfaceRoutes(w, c.position, avoid, 52, undefined, (n) =>
-      n.endsWith("_stairs"),
+    // The return timer also runs after ordinary surface trips. Keep the
+    // reachable cells for either kind of return, even when the underground
+    // handoff has already been consumed.
+    const spurs: Point[] = [];
+    const connected = surfaceRoutes(
+      w,
+      c.position,
+      avoid,
+      52,
+      (p) => spurs.push(p),
+      (n) => n.endsWith("_stairs"),
     );
     const skip = (p: Point) =>
       avoid(p) ||
       deferred(memory, "surface", p) ||
       known.some((q) => distance(p, q) < 10);
+    const depart = (p: Point): Walk | undefined => {
+      const step: Walk = {
+        ...move(p, "鉄と食料の探索を別の方面から再開", 1.5),
+        returning: false,
+        survey: p,
+        restartFrom: home,
+      };
+      if (eligible(step)) return step;
+    };
     // Fill gaps between the normal spokes. Don't relax the exclusion
     // radius when no alternative exists.
     for (const radius of [26, 38, 18]) {
@@ -302,14 +361,21 @@ export class Prospect {
           avoid,
         );
         if (!p || !connected(p)) continue;
-        const step = {
-          ...move(p, "鉄と食料の探索を別の方面から再開", 1.5),
-          returning: false,
-          survey: p,
-          restartFrom: home,
-        };
-        if (eligible(step)) return step;
+        const step = depart(p);
+        if (step) return step;
       }
+    }
+    connected();
+    // Follow the flood in walking order. Check the actual column and
+    // the same direct-route exclusions as for the regular sectors.
+    for (const p of spurs) {
+      const d = distance(p, c.position);
+      if (d < 9 || d > 37 || p.y > home.y + 6 || p.y < home.y - 8 || skip(p))
+        continue;
+      const spot = landing(w, c.position, p.x, p.z, home.y, skip, avoid);
+      if (spot?.y !== p.y) continue;
+      const step = depart(p);
+      if (step) return step;
     }
   }
 
@@ -457,6 +523,7 @@ export class Prospect {
       this.dimension = c.dimension;
       this.home = undefined;
       this.attempts = [];
+      this.opening = undefined;
       this.misses = 0;
       this.next = 0;
       this.nextDescent = 0;
@@ -517,7 +584,12 @@ export class Prospect {
           };
         }
       }
-      if (deep && remaining > 32)
+      // A failed direct walk can leave us below the stairs but inside
+      // the short-return radius. Keep looking for a usable intermediate leg.
+      if (
+        deep &&
+        (remaining > 32 || (available && !available(plan(home, true))))
+      )
         return this.returnLeg(w, c, home, reject, available, checks, "survey");
       if (w.safeApproach?.(home, "supply")) return plan(home, true);
       checks?.add("探索", "拠点までの直接移動に危険あり");
@@ -931,7 +1003,7 @@ export class Prospect {
     );
   }
   get undergroundWork() {
-    return !!this.wallStop || !!this.branch;
+    return !!this.opening || !!this.wallStop || !!this.branch;
   }
   branchStep(
     w: World,
@@ -1430,6 +1502,7 @@ export class Prospect {
     this.homebound = false;
     const empty = this.misses > 0 && this.misses === this.attempts.length;
     this.attempts = [];
+    this.opening = undefined;
     this.misses = 0;
     this.inspections = 0;
     this.missedInspection = undefined;
@@ -1445,6 +1518,7 @@ export class Prospect {
     recent: Point[] = [],
     dimension = this.dimension,
   ) {
+    this.opening = undefined;
     if (a.inspectFace) {
       this.faceStops++;
       if (!arrived || this.faceStops >= 2) this.homebound = true;
@@ -1491,6 +1565,7 @@ export class Prospect {
       this.homebound = false;
       this.faceStops = 0;
       this.attempts = [];
+      this.opening = undefined;
       this.misses = 0;
       this.next = 0;
     } else if (a.gallery) this.homebound = true;
@@ -1649,6 +1724,7 @@ export function surfaceRoutes(
   limit = 54,
   discovered?: (p: Point, from: Point) => void,
   additionalFloor?: (name: string) => boolean,
+  surveyBudget = 6800,
 ) {
   const start = {
     x: Math.floor(from.x),
@@ -1657,7 +1733,7 @@ export function surfaceRoutes(
   };
   const id = (q: Point) => [q.x, q.y, q.z].join(",");
   const floor =
-    /^(?:grass_block|magma_block|dirt|dirt_path|stone|smooth_stone|iron_block|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
+    /^(?:grass_block|magma_block|dirt|dirt_path|stone|smooth_stone|iron_block|glass|stone_bricks|cobblestone|bricks|polished_deepslate|deepslate_tiles|andesite|granite|diorite|gravel|podzol|[a-z_]+_planks)$/u;
   const open = (p: Point) => {
     const b = w.block(p);
     return (
@@ -1665,6 +1741,7 @@ export function surfaceRoutes(
       (/^(?:air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
         b,
       ) ||
+        b.endsWith("_fence_gate") ||
         (b.endsWith("_door") && b !== "iron_door"))
     );
   };
@@ -1676,7 +1753,7 @@ export function surfaceRoutes(
   return (target?: Point) => {
     const key = target ? id(target) : "";
     // Full surveys have their own horizontal and step budgets.
-    const budget = target ? 4800 : 6800;
+    const budget = target ? 4800 : surveyBudget;
     while (!seen.has(key) && head < queue.length && head < budget) {
       const cur = queue[head++];
       if (!cur || cur.n >= limit) break;
@@ -1990,6 +2067,55 @@ function markedDescent(
     true,
   );
   return fallback;
+}
+
+// A threat can interrupt the first descent before there is a gallery or
+// a relay to navigate back to. Rebuild the uphill route from loaded cells
+// even after reconnecting. Stay on the side away from every visible threat.
+export function leaveContestedStair(
+  w: Pick<World, "block">,
+  from: Point,
+  threats: readonly Point[],
+  reject: (p: Point) => boolean,
+) {
+  if (!threats.length) return;
+  const start = cell(from);
+  const hazard =
+    /^(?:fire|soul_fire|sweet_berry_bush|wither_rose|magma_block)$/u;
+  let best: Point | undefined;
+  let bestGap = 0;
+  const valid = new Set<Point>();
+  surfaceRoutes(
+    w,
+    from,
+    (p) => bestGap >= 13 || reject(p) || hazard.test(w.block(p) ?? ""),
+    14,
+    (p, parent) => {
+      if (
+        parent.y === start.y &&
+        parent.x === start.x &&
+        parent.z === start.z
+      ) {
+        if (p.y <= parent.y) return;
+      } else if (!valid.has(parent) || p.y < parent.y) return;
+      const dx = p.x - parent.x,
+        dz = p.z - parent.z;
+      const x = parent.x + 0.5,
+        z = parent.z + 0.5;
+      if (threats.some((t) => (t.x - x) * dx + (t.z - z) * dz > 0)) return;
+      valid.add(p);
+      const gap = Math.min(
+        ...threats.map((t) => Math.hypot(p.x + 0.5 - t.x, p.z + 0.5 - t.z)),
+      );
+      if (gap > bestGap) {
+        best = p;
+        bestGap = gap;
+      }
+    },
+    (n) => n === "tuff" || n === "deepslate",
+    512,
+  )();
+  return best;
 }
 
 // Retrace connected walkable ground out of a deep survey. The home

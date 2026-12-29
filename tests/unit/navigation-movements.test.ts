@@ -196,6 +196,55 @@ describe("companion pathfinder movements", () => {
     );
   });
 
+  it("counts a two-block dry descent to the feet, without jumping or editing the floor", () => {
+    const blocks = new Map<number, string>();
+    const bot = {
+      registry,
+      game: { minY: -64 },
+      blockAt: (p: Vec3) => {
+        const name =
+          p.x === 1 && p.z === 0
+            ? (blocks.get(p.y) ?? (p.y <= 60 ? "stone" : "air"))
+            : p.y <= 63
+              ? "oak_planks"
+              : "air";
+        const b = blockFactory.fromProperties(name, {}, 0);
+        b.position = p;
+        return b;
+      },
+    } as unknown as Bot;
+    const from = new Vec3(0, 64, 0);
+    const moves = new NavigationMovements(bot);
+    const descent = () =>
+      moves
+        .getNeighbors(Object.assign(from, makePathNode(from)))
+        .find((p) => p.x === 1 && p.z === 0);
+    expect(descent()).toBeUndefined();
+    for (const hazard of [
+      "magma_block",
+      "cactus",
+      "campfire",
+      "oak_slab",
+      "lava",
+    ]) {
+      blocks.set(61, hazard);
+      expect(descent(), hazard).toBeUndefined();
+    }
+    blocks.set(61, "oak_planks");
+    blocks.set(62, "fire");
+    expect(descent()).toBeUndefined();
+    blocks.delete(62);
+    expect(descent()).toMatchObject({
+      y: 62,
+      toBreak: [],
+      toPlace: [],
+      parkour: false,
+    });
+    moves.exclusionAreasStep.push((b) => (b.position.y === 62 ? 100 : 0));
+    expect(descent()).toBeUndefined();
+    blocks.set(63, "stone");
+    expect(descent()).toMatchObject({ y: 64, toBreak: [], toPlace: [] });
+  });
   it("allows only open water as a deep landing", () => {
     const bot = {
       registry,
@@ -316,6 +365,73 @@ describe("companion pathfinder movements", () => {
     expect(risky?.cost).toBeGreaterThan(clean?.cost ?? Infinity);
     expect(Number.isFinite(risky?.cost)).toBe(true);
   });
+  it.each([
+    [1, 0],
+    [0, 1],
+  ])(
+    "prices a diagonal brushing a bush at %i,%i without blocking it",
+    (x, z) => {
+      const bot = {
+        registry,
+        game: { minY: -64 },
+        blockAt: (p: Vec3) => {
+          const b = blockFactory.fromProperties(
+            p.y === 63
+              ? "stone"
+              : p.x === x && p.y === 64 && p.z === z
+                ? "sweet_berry_bush"
+                : "air",
+            {},
+            0,
+          );
+          b.position = p;
+          return b;
+        },
+      } as unknown as Bot;
+      const moves = new NavigationMovements(bot);
+      const origin = new Vec3(0, 64, 0);
+      const options = moves.getNeighbors(
+        Object.assign(origin, makePathNode(origin)),
+      );
+      const corner = options.find((m) => m.x === 1 && m.z === 1)?.cost;
+      const clear = options.find((m) => m.x === -1 && m.z === -1)?.cost;
+      expect(Number.isFinite(corner)).toBe(true);
+      expect(corner).toBeGreaterThan(clear ?? Infinity);
+    },
+  );
+  it.each([new Vec3(1, 66, 0), new Vec3(0, 66, 1)])(
+    "prefers the straight step when a diagonal rise clips the side ceiling at %j",
+    (ceiling) => {
+      let low = false;
+      const bot = {
+        registry,
+        game: { minY: -64 },
+        blockAt: (p: Vec3) => {
+          const solid =
+            p.y === 63 ||
+            (p.y === 64 && p.x + p.z >= 1) ||
+            (low && p.equals(ceiling));
+          const b = blockFactory.fromProperties(solid ? "stone" : "air", {}, 0);
+          b.position = p;
+          return b;
+        },
+      } as unknown as Bot;
+      const m = new NavigationMovements(bot);
+      const p = new Vec3(0, 64, 0);
+      const node = Object.assign(p, makePathNode(p));
+      const cost = (x: number, z: number) =>
+        m.getNeighbors(node).find((v) => v.x === x && v.z === z && v.y === 65)
+          ?.cost;
+      const straight = cost(ceiling.z, ceiling.x);
+      const diagonal = cost(1, 1);
+      expect(straight).toBeDefined();
+      expect(diagonal).toBeLessThan((straight ?? 0) + 1);
+      low = true;
+      expect(cost(ceiling.z, ceiling.x)).toBe(straight);
+      expect(cost(1, 1)).toBeGreaterThan((straight ?? 0) + 1);
+      expect(Number.isFinite(cost(1, 1))).toBe(true);
+    },
+  );
   it.each(["magma_block", "powder_snow", "campfire"])(
     "charges for a diagonal passing beside %s even with a safe destination",
     (hazard) => {
@@ -676,6 +792,63 @@ describe("indoor door upkeep", () => {
     const next = () => new IndoorDoors().next(bot, allow);
     return { bot, raw, entities, pair, put, roof, next };
   }
+  it.each(["resume", "abort", "unrelated"])(
+    "keeps the original walk after a torch stop (%s)",
+    async (scenario) => {
+      const { bot, raw } = room();
+      const events = new EventEmitter();
+      Object.assign(bot, {
+        on: events.on.bind(events),
+        removeListener: events.removeListener.bind(events),
+      });
+      const goal = new pathfinder.goals.GoalBlock(8, 64, 0);
+      const controller = new AbortController();
+      let stops = 0,
+        walks = 0,
+        placements = 0;
+      Object.assign(raw.pathfinder, {
+        setGoal: (target: unknown) => {
+          expect(target).toBeNull();
+          stops++;
+        },
+        goto: async (target: unknown) => {
+          expect(target).toBe(goal);
+          if (++walks > 1) return;
+          raw.entity.position.x += 1;
+          events.emit("move");
+          events.emit("move");
+          if (scenario === "unrelated") throw Error("no path");
+          throw Object.assign(Error("pause"), { name: "GoalChanged" });
+        },
+      });
+      const promise = new IndoorDoors().travel(
+        bot,
+        goal,
+        controller.signal,
+        undefined,
+        async () => {
+          throw Error("unexpected door");
+        },
+        allow,
+        (feet) =>
+          feet.x === 1
+            ? async () => {
+                expect(events.eventNames()).toEqual([]);
+                placements++;
+                // No confirmed placement. The route still has to resume unless aborted.
+                if (scenario === "abort") controller.abort();
+              }
+            : undefined,
+      );
+      if (scenario === "resume") await promise;
+      else await expect(promise).rejects.toThrow();
+      expect(stops).toBe(1);
+      expect(placements).toBe(scenario === "unrelated" ? 0 : 1);
+      expect(walks).toBe(scenario === "resume" ? 2 : 1);
+      expect(events.eventNames()).toEqual([]);
+    },
+  );
+
   it.each([
     "feet",
     "head",

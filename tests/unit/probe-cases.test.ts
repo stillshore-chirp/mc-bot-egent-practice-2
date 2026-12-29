@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import {
   bridgeMismatch,
   diamondMismatch,
+  diamondStages,
+  junctionProgress,
   parseProbe,
   runProbe,
   cases,
@@ -36,6 +38,24 @@ it("only repeats resettable diagnostics within a bounded server lifetime", async
   expect(steps).toEqual([]);
 });
 
+it("identifies the first missing junction leg without accepting fragments or coordinate suffixes", () => {
+  const path = ["3,-29", "4,-29", "3,-29", "3,-28"];
+  for (const [length, name] of [
+    "fork-entry",
+    "fork-end",
+    "fork-return",
+    "fork-turn",
+    "fork-complete",
+  ].entries()) {
+    expect(junctionProgress(path.slice(0, length))).toBe(name);
+  }
+  expect(junctionProgress(["13,-29", ...path.slice(1)])).toBe("fork-end");
+  expect(
+    junctionProgress([...path.slice(0, 2), "5,-29", ...path.slice(2)]),
+  ).toBe("fork-return");
+  expect(junctionProgress(["3,-29", ...path])).toBe("fork-complete");
+});
+
 it("distinguishes readback failures without imposing the detour on a straight tunnel", () => {
   const ok = {
     route: true,
@@ -55,6 +75,25 @@ it("distinguishes readback failures without imposing the detour on a straight tu
         expect(stage).toMatch(/^[a-zA-Z-]{1,24}$/u);
       }
     }
+  }
+  for (const junction of [true, false]) {
+    const checks = { ...ok, route: false, collected: false, job: false };
+    const stages = diamondStages(junction, checks);
+    const prefix = junction ? "junction-" : "diamond-";
+    expect(stages).toEqual(
+      [
+        ...(junction ? ["route-miss"] : []),
+        "collected-miss",
+        "sword-ok",
+        "job-miss",
+        "answers-ok",
+        "server-ok",
+      ].map((s) => prefix + s),
+    );
+    for (const label of stages) expect(label).toMatch(/^[a-zA-Z-]{1,24}$/u);
+    expect(diamondMismatch(junction, checks)).toBe(
+      junction ? "junction-route" : "diamond-collected",
+    );
   }
   expect(diamondMismatch(true, { ...ok, job: false, server: false })).toBe(
     "junction-job",

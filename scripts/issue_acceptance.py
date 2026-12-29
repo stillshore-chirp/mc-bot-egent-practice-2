@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 AUTO = re.compile(
@@ -106,6 +106,7 @@ def check_issue(number, body, complete=False, children=(), *, legacy=True):
     rows = [line.strip("|").split("|") for line in result.splitlines() if line.startswith("|")]
     require(len(rows) == len(goals) + 2 and rows[0] ==
             ["条件", "環境", "変更前", "変更後", "確認日", "根拠", "判定"], "各条件に照合行が必要です")
+    today = datetime.now(timezone.utc).date()
     for goal, row in zip(goals, rows[2:]):
         require(len(row) == 7, "照合行の列数が不正")
         label, env, before, after, observed, link, passed = map(str.strip, row)
@@ -115,7 +116,7 @@ def check_issue(number, body, complete=False, children=(), *, legacy=True):
             require(not MISSING.fullmatch(before) and not BLOCKED.search(before), "変更前の再現が不足")
         require(before and after and before != after and not MISSING.fullmatch(after)
                 and not BLOCKED.search(after), "前後の実測が不足")
-        require(date.fromisoformat(observed) <= date.today(), "未来の確認日")
+        require(date.fromisoformat(observed) <= today, "未来の確認日")
         require(re.fullmatch(r"https://github\.com/[^/]+/[^/]+/\S+", link), "証拠への直接リンクが必要です")
 
 

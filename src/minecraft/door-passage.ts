@@ -7,7 +7,7 @@ import type { Vec3 } from "vec3";
 type Point = Pick<Vec3, "x" | "y" | "z">;
 type Read = (position: Vec3) => Block | null;
 
-function doorState(read: Read, door: Vec3, open: boolean) {
+export function doorState(read: Read, door: Vec3, open: boolean) {
   const lower = read(door),
     upper = read(door.offset(0, 1, 0));
   if (lower?.name !== "iron_door" || upper?.name !== "iron_door") return false;
@@ -140,15 +140,28 @@ export async function openPassage(
     face: number,
     check: () => boolean,
   ) => Promise<void>,
+  workshop?: { door: Point; permit: (p: Point) => boolean },
 ) {
   const read: Read = (p) => bot.blockAt(p, false);
   signal.throwIfAborted();
   const gate = passage(read, bot.entity.position, target);
   if (!gate) return false;
   const { door, near, device, dx, dz } = gate;
-  await bot.pathfinder.goto(
-    new pathfinder.goals.GoalBlock(near.x, near.y, near.z),
-  );
+  const permitted = () =>
+    !workshop ||
+    (bot.entity.position.floored().equals(near) &&
+      door.x === workshop.door.x &&
+      door.y === workshop.door.y &&
+      door.z === workshop.door.z &&
+      device.name.endsWith("_button") &&
+      workshop.permit(door) &&
+      workshop.permit(door.offset(0, 1, 0)) &&
+      workshop.permit(device.position));
+  if (!permitted()) return false;
+  if (!workshop)
+    await bot.pathfinder.goto(
+      new pathfinder.goals.GoalBlock(near.x, near.y, near.z),
+    );
   signal.throwIfAborted();
   if (!bot.entity.position.floored().equals(near)) return false;
   if (
@@ -160,6 +173,7 @@ export async function openPassage(
       const fresh = controls(read, door, dx, dz);
       const current = fresh[0];
       if (
+        !permitted() ||
         !doorState(read, door, false) ||
         !bot.entity.position.floored().equals(near) ||
         fresh.length !== 1 ||

@@ -63,6 +63,58 @@ function fixture() {
   };
   return { s, w, c, scan, stores };
 }
+it.each(["approach", "initial open", "other dimension"])(
+  "remembers the failed open when its retry is interrupted (%s)",
+  async (stage) => {
+    vi.useFakeTimers();
+    const { s, w, c, stores, scan } = fixture();
+    const item = "netherite_chestplate";
+    await scan({ name: item, count: 1 });
+    c.position = home;
+    const world = {
+      ...w,
+      block: (p: Point) =>
+        p.y === 69
+          ? "stone"
+          : p.y === 70 && p.x === box.x && p.z === box.z
+            ? "chest"
+            : "air",
+    };
+    const plan = () => {
+      stores.refresh(s, world, c);
+      return stores.fetch(c, [item], 1);
+    };
+    const first = plan();
+    if (!first || first.op?.kind !== "open_window") throw Error();
+    let current = true;
+    const calls: string[] = [];
+    await stores.run(
+      s,
+      world,
+      first,
+      async (op) => {
+        calls.push(op.kind);
+        if (stage === "initial open" || op.kind === "move_to") current = false;
+        return null;
+      },
+      () => current,
+    );
+    expect(calls).toEqual(
+      stage === "initial open" ? ["open_window"] : ["open_window", "move_to"],
+    );
+    if (stage === "other dimension") {
+      stores.refresh(s, world, { ...c, dimension: "the_nether" });
+    }
+    if (stage !== "approach") {
+      expect(plan()?.take?.item).toBe(item);
+      return;
+    }
+    expect(plan()).toBeUndefined();
+    expect(stores.cacheAt(box, c.dimension)?.[item]).toBe(1);
+    vi.advanceTimersByTime(5000);
+    expect(plan()?.take?.item).toBe(item);
+  },
+);
 it("does not treat unknown, blocked, stale or inaccessible containers as overflow", async () => {
   vi.useFakeTimers();
   const { s, w, c, scan, stores } = fixture();

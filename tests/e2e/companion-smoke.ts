@@ -361,6 +361,7 @@ async function runScenario(
         scenario === "bed-meal" ||
         scenario === "fork-meal" ||
         scenario === "pinned-meal" ||
+        scenario === "emergency-meal" ||
         scenario === "sheltered-rest" ||
         scenario === "night-rest" ||
         scenario === "pursuit-home" ||
@@ -443,6 +444,7 @@ async function executeSmoke(
         "dawn-rest",
         "safe-meal",
         "pinned-meal",
+        "emergency-meal",
         "bed-meal",
         "fork-meal",
         "sheltered-rest",
@@ -850,6 +852,7 @@ async function executeSmoke(
     scenario === "bed-meal" ||
     scenario === "fork-meal" ||
     scenario === "pinned-meal" ||
+    scenario === "emergency-meal" ||
     scenario === "patrol" ||
     scenario === "sheltered-rest" ||
     scenario === "night-rest" ||
@@ -1071,6 +1074,7 @@ async function executeSmoke(
       if (
         scenario === "safe-meal" ||
         scenario === "pinned-meal" ||
+        scenario === "emergency-meal" ||
         scenario === "bed-meal" ||
         scenario === "fork-meal"
       ) {
@@ -1143,7 +1147,10 @@ async function executeSmoke(
       await rcon.command("weather clear");
       await rcon.command("fill -3 70 -3 9 74 3 air");
       await rcon.command("fill 1 68 -3 8 69 3 stone");
+      await rcon.command("fill 3 69 -2 6 69 2 stone_bricks");
       await expectRconSuccess(rcon, "setblock 4 69 0 dirt");
+      await rcon.command("fill 1 69 3 7 69 3 stone_bricks");
+      await expectRconSuccess(rcon, "setblock 3 69 3 air");
       await expectRconSuccess(rcon, "setblock 5 70 0 birch_planks");
       await rcon.command("fill 5 70 -1 5 72 -1 stone_bricks");
       await rcon.command("fill 5 70 1 5 72 1 stone_bricks");
@@ -1152,7 +1159,14 @@ async function executeSmoke(
       await rcon.command("give " + botName + " dirt 4");
       await rcon.command("give " + botName + " birch_planks 4");
       await rcon.command("give " + botName + " stone 32");
-      await rcon.command("give " + botName + " stone_bricks 8");
+      for (const supply of [
+        "stone_bricks 32",
+        "iron_sword",
+        "iron_pickaxe",
+        "bread 4",
+        "torch 8",
+      ])
+        await rcon.command("give " + botName + " " + supply);
       const pair = async (floor: string, wall: string) => {
         await rcon.command("scoreboard players set #pair fixture 0");
         await rcon.command(
@@ -1178,8 +1192,18 @@ async function executeSmoke(
       for (const e of blasts) room.noteBlast(e);
       const pending = () => roomSchema.parse(store.readRoom()).repairs;
       if (
-        !["dirt", "birch_planks"].every((item) =>
-          pending().some((b) => b.item === item && b.evidence === "blast"),
+        !blasts.some((e) =>
+          e.cells.some(
+            (b) =>
+              b.position.x === 4 &&
+              b.position.y === 69 &&
+              b.position.z === 0 &&
+              b.item === "dirt",
+          ),
+        ) ||
+        pending().some((b) => b.item === "dirt" || b.item === "stone") ||
+        !pending().some(
+          (b) => b.item === "birch_planks" && b.evidence === "blast",
         )
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -1200,7 +1224,13 @@ async function executeSmoke(
         await delay(500);
         const left = pending();
         stats.remaining = left.length;
-        if (left.length === 0 && (await pair("dirt", "birch_planks"))) {
+        if (left.some((b) => b.item === "dirt" || b.item === "stone"))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (left.length === 0 && (await pair("air", "birch_planks"))) {
+          await rcon.command(
+            "execute store success score #paved fixture run execute if block 3 69 3 stone_bricks",
+          );
+          if ((await readScore(rcon, "#paved", "fixture")) !== 1) continue;
           await rcon.command("scoreboard players set #fixed fixture 0");
           for (const { item, position: p } of lost) {
             await rcon.command(
@@ -1224,9 +1254,12 @@ async function executeSmoke(
               (o) => o.operation.kind === "place" && o.status === "successful",
             ).length;
           stats.verified = await readScore(rcon, "#fixed", "fixture");
-          if (stats.verified !== lost.length || stats.placements === 0)
+          if (
+            stats.verified !== lost.length ||
+            stats.placements < lost.length + 1
+          )
             throw new SmokeError("SERVER_READBACK_MISMATCH");
-          state.evidence.fixtureStage = "ground-and-wall-restored";
+          state.evidence.fixtureStage = "paving-and-wall-restored";
           return;
         }
         if (left.length === 1) state.evidence.fixtureStage = "one-repair-left";

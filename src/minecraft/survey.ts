@@ -1,9 +1,9 @@
-import { animalInfo } from "../decision/animal-conservation.js";
+import { animalInfo, fleece } from "../decision/animal-conservation.js";
 import { chestDisplay, chestMate } from "./chest-display.js";
 import { watchFootfalls } from "./footfalls.js";
 import {
   unoccludedToEntity,
-  raycastHitPosition,
+  visibleRepairFace,
   visibleWorkBlockCenter,
   visibleTop,
   visibleIronFace,
@@ -17,7 +17,7 @@ import {
   treeSoil,
   type TimberReport,
 } from "./timber.js";
-import { indoors } from "./indoor-doors.js";
+import { indoors, hutDoor } from "./indoor-doors.js";
 import { findBlocksByName } from "./block-search.js";
 import { networkBlockLight } from "./block-light.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
@@ -288,6 +288,9 @@ export class Survey {
     private readonly owner: string,
     private readonly oxygen: () => number | null = () => null,
   ) {}
+  hutDoor(p: Point) {
+    return hutDoor(this.current(), new Vec3(p.x, p.y, p.z));
+  }
   roadSite(p: Point) {
     const bot = this.current(),
       center = new Vec3(p.x + 0.5, p.y + 0.5, p.z + 0.5);
@@ -298,7 +301,9 @@ export class Survey {
         e.isValid &&
         !isItem(e) &&
         e.position.distanceTo(center) <
-          (isHostileEntity(e.name ?? "", e.type, bot.registry) ? 10 : 2.1),
+          (isHostileEntity(e.name ?? "", e.type, bot.registry, e.metadata)
+            ? 10
+            : 2.1),
     );
     return {
       busy,
@@ -355,16 +360,7 @@ export class Survey {
     ]) {
       const support = target.plus(delta);
       if (bot.blockAt(support, false)?.boundingBox !== "block") continue;
-      const face = target.offset(0.5, 0.5, 0.5).plus(delta.scaled(0.5));
-      const ray = face.minus(eye);
-      const distance = ray.norm();
-      if (ray.dot(delta) <= 0 || distance > 4.5) continue;
-      const hit = bot.world.raycast(
-        eye,
-        ray.scaled(1 / distance),
-        distance + 0.02,
-      );
-      if (raycastHitPosition(hit)?.equals(support)) return true;
+      if (visibleRepairFace(bot, eye, support, delta.scaled(-1))) return true;
     }
     return false;
   }
@@ -396,7 +392,10 @@ export class Survey {
     const length = dx * dx + dy * dy + dz * dz;
     const sight = { covered: false, unshielded: false };
     const allowed = !Object.values(b.entities).some((e) => {
-      if (e.health === 0 || !isHostileEntity(e.name ?? "", e.type, b.registry))
+      if (
+        e.health === 0 ||
+        !isHostileEntity(e.name ?? "", e.type, b.registry, e.metadata)
+      )
         return false;
       const x = e.position.x - a.x,
         y = e.position.y - a.y,
@@ -496,7 +495,7 @@ export class Survey {
   beds() {
     const b = this.current();
     const threats = Object.values(b.entities).filter((e) =>
-      isHostileEntity(e.name ?? "", e.type, b.registry),
+      isHostileEntity(e.name ?? "", e.type, b.registry, e.metadata),
     );
     return findBlocksByName(b, {
       matchesName: (name) => name.endsWith("_bed"),
@@ -636,7 +635,7 @@ export class Survey {
       const range = e.position.distanceTo(bot.entity.position);
       if (
         range <= 12 &&
-        isHostileEntity(e.name, e.type, bot.registry) &&
+        isHostileEntity(e.name, e.type, bot.registry, e.metadata) &&
         unoccludedToEntity(bot, e)
       )
         danger = true;
@@ -646,6 +645,7 @@ export class Survey {
       return [
         {
           ...info,
+          ...(e.name === "sheep" ? { fleece: fleece(bot, e) } : {}),
           id: e.id,
           uuid: e.uuid,
           name: e.name,
@@ -729,6 +729,34 @@ export class Survey {
     }).slice(0, 12);
     return [...furnaces, ...ores].map(point);
   }
+  fieldWater() {
+    const b = this.current();
+    const sides = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const;
+    return findBlocksByName(b, {
+      matchesName: (n) => n === "water",
+      matchesBlock: ({ position: p }) =>
+        this.block(p.offset(0, 1, 0)) === "air" &&
+        sides.some(([x, z]) =>
+          ["grass_block", "dirt"].includes(this.block(p.offset(x, 0, z)) ?? ""),
+        ),
+      maxDistance: 48,
+      spherical: true,
+      count: 16,
+    }).map(point);
+  }
+  seedGrass() {
+    return findBlocksByName(this.current(), {
+      matchesName: (n) => n === "short_grass" || n === "fern",
+      maxDistance: 24,
+      spherical: true,
+      count: 32,
+    }).map(point);
+  }
   foodCrops() {
     const b = this.current();
     return findBlocksByName(b, {
@@ -747,8 +775,13 @@ export class Survey {
       count: 12,
     }).map(point);
   }
-  timberRoute(trees: Point[], home?: Point, report?: TimberReport) {
-    return timberRoute(this.current(), trees, home, report);
+  timberRoute(
+    trees: Point[],
+    home?: Point,
+    report?: TimberReport,
+    firstCut?: (root: Point) => Point,
+  ) {
+    return timberRoute(this.current(), trees, home, report, firstCut);
   }
   trees(accept?: (p: Point) => boolean) {
     const b = this.current();
@@ -856,7 +889,7 @@ export class Survey {
         ...appearance(b, e),
         name: e.type === "player" ? "player" : (e.name ?? e.type),
         ...(e.type === "player" || isItem(e) ? {} : { number: e.id }),
-        hostile: isHostileEntity(e.name ?? "", e.type, b.registry),
+        hostile: isHostileEntity(e.name ?? "", e.type, b.registry, e.metadata),
       }));
     const equipment = ["hand", "off-hand", "head", "torso", "legs", "feet"].map(
       (part) => b.inventory.slots[b.getEquipmentDestSlot(part)]?.name ?? null,

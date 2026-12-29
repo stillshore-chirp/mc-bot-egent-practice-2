@@ -1097,6 +1097,113 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
+  it("changes source after a pickup injury even when the next fruit has another id", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const first = new FakeBody(store);
+    first.observation = makeObservation({
+      entities: [droppedItemEntity(8, 2)],
+    });
+    first.executeHandler = async (op, _, b) =>
+      b.result(op, "hurt", "interrupted", makeObservation({ health: 3 }));
+    const a = createRuntime(store, first, new FakeAgent([emptyDecision()]));
+    await a.start();
+    await eventuallyWithFakeTimers(() => first.results.length > 0);
+    await a.shutdown();
+
+    const choose = async (food: number, health: number, other = false) => {
+      const body = new FakeBody(store);
+      body.foodNames.add("sweet_berries");
+      body.foodNames.add("rotten_flesh");
+      body.observation = makeObservation({
+        food,
+        health,
+        inventory: [foodItem("rotten_flesh", 9, 6)],
+        nearbyDroppedItems: makeNearbyDroppedItems([
+          droppedItemEntity(91, 2, "sweet_berries"),
+          ...(other ? [droppedItemEntity(92, 8, "sweet_berries")] : []),
+        ]),
+      });
+      const agent = new FakeAgent([emptyDecision()]);
+      const runtime = createRuntime(store, body, agent);
+      await runtime.start();
+      await eventuallyWithFakeTimers(
+        () => body.executed.length > 0 || agent.inputs.length > 0,
+      );
+      await runtime.shutdown();
+      return body.executed[0];
+    };
+    expect(await choose(17, 3, true)).toEqual({
+      kind: "collect_item",
+      entityId: 92,
+    });
+    expect(await choose(17, 3)).toEqual({
+      kind: "consume",
+      item: "rotten_flesh",
+    });
+    expect(await choose(20, 3)).toBeUndefined();
+    expect(await choose(17, 15)).toEqual({
+      kind: "collect_item",
+      entityId: 91,
+    });
+    await vi.advanceTimersByTimeAsync(301000);
+    expect(await choose(17, 3)).toEqual({ kind: "collect_item", entityId: 91 });
+  });
+
+  it.each([4, 9.3, 11.9])(
+    "rechecks held emergency food at %s health with unchanged inventory and hunger",
+    async (health) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = new FakeBody(store);
+      body.foodNames.add("rotten_flesh");
+      const hunger = { food: 15, inventory: [foodItem("rotten_flesh", 9, 6)] };
+      body.observation = makeObservation({ ...hunger, health: 12 });
+      body.executeHandler = async (operation, _signal, fake) => {
+        const before = fake.observation;
+        fake.observation = makeObservation({
+          health,
+          food: 19,
+          inventory: [foodItem("rotten_flesh", 9, 5)],
+        });
+        return fake.result(
+          operation,
+          "emergency",
+          "successful",
+          fake.observation,
+          before,
+        );
+      };
+      const agent = new FakeAgent([{ ...emptyDecision(), waitMs: 60000 }]);
+      const runtime = createRuntime(store, body, agent);
+      await runtime.start();
+      await eventuallyWithFakeTimers(() => agent.inputs.length === 1);
+      expect(body.executed).toEqual([]);
+      const injured = makeObservation({ ...hunger, health });
+      body.observation = {
+        ...injured,
+        self: { ...injured.self, inWater: true },
+      };
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed).toEqual([]);
+      body.observation = makeObservation({
+        ...hunger,
+        health,
+        nearbyHostiles: makeNearbyHostiles([hostileEntity(3, 3)]),
+      });
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed).toEqual([]);
+      body.observation = injured;
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed).toEqual([
+        { kind: "consume", item: "rotten_flesh" },
+      ]);
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(body.executed).toHaveLength(1);
+      await runtime.shutdown();
+    },
+  );
+
   it("searches ordinary food before consuming held rotten flesh", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -1106,6 +1213,7 @@ describe("CompanionRuntime", () => {
     body.foodNames.add("apple");
     body.observation = makeObservation({
       food: 12,
+      health: 4,
       inventory: [rotten],
       entities: [appleDrop],
       nearbyDroppedItems: makeNearbyDroppedItems([appleDrop]),
@@ -1573,14 +1681,145 @@ describe("CompanionRuntime", () => {
     await runtime.stop("Builder");
   });
 
-  it.each(["near", "gone", "blocked", "full"])(
+  it.each([
+    { meal: "bread", health: 10, food: 17, lock: "", cover: true },
+    { meal: "bread", health: 12, food: 17, lock: "", cover: true },
+    { meal: "rotten_flesh", health: 12, food: 17, lock: "", cover: false },
+    { meal: "rotten_flesh", health: 11, food: 17, lock: "", cover: true },
+    { meal: "rotten_flesh", health: 10, food: 17, lock: "", cover: true },
+    { meal: "rotten_flesh", health: 10, food: 18, lock: "", cover: false },
+    { meal: "rotten_flesh", health: 10, food: 17, lock: "place", cover: false },
+    { meal: "rotten_flesh", health: 10, food: 17, lock: "equip", cover: false },
+  ])(
+    "screens a dead-end meal from an archer ($meal, health $health, food $food, lock '$lock')",
+    async ({ meal, health, food, lock, cover }) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      store.writeRoom(roomSchema.parse({ locks: lock ? [lock] : [] }));
+      // The only open corridor leads straight towards the shooter.
+      let height = 0;
+      const block = ({ x, y, z }: { x: number; y: number; z: number }) => {
+        if (z !== 0 || x < 0 || y < 64 || y > 65) return "stone";
+        return x === 2 && y < 64 + height ? "cobblestone" : "air";
+      };
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({ cell: block, targets: () => [] }),
+      });
+      body.foodNames.add(meal);
+      body.foodNames.add("rotten_flesh");
+      const view = () =>
+        makeObservation({
+          health,
+          food,
+          inventory: [
+            foodItem(meal, 9),
+            ...(meal === "bread" ? [foodItem("rotten_flesh", 11)] : []),
+            ...(height < 2 ? [foodItem("cobblestone", 10, 2 - height)] : []),
+          ],
+          nearbyHostiles: makeNearbyHostiles(
+            height < 2 ? [{ ...hostileEntity(3, 9), name: "skeleton" }] : [],
+          ),
+        });
+      body.observation = view();
+      const room = new ControlRoom(
+        store,
+        {
+          block,
+          recipe: () => undefined,
+          context: () => ({
+            dimension: "overworld",
+            position: { x: 0, y: 64, z: 0 },
+            stock: { rotten_flesh: 1, [meal]: 1, cobblestone: 2 - height },
+            day: 1,
+            tick: 1,
+            away: true,
+            health,
+            food,
+            rain: false,
+          }),
+        },
+        {
+          consult: vi.fn<CompanionAgent["consult"]>(),
+          status: () =>
+            ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+        },
+      );
+      vi.spyOn(room, "provision").mockReturnValue(undefined);
+      body.executeHandler = async (op) => {
+        const before = body.observation;
+        if (op.kind === "place") {
+          height++;
+          body.observation = view();
+        }
+        return body.result(
+          op,
+          "cover-" + String(body.executed.length),
+          "successful",
+          body.observation,
+          before,
+        );
+      };
+      const runtime = new CompanionRuntime({
+        ownerUsername: "Builder",
+        store,
+        room,
+        body,
+        agent: new FakeAgent([emptyDecision()]),
+        say: async () => undefined,
+      });
+      runtimes.push(runtime);
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(body.observeCalls).toBeGreaterThan(0);
+      expect(body.executed.filter((op) => op.kind === "place")).toEqual(
+        cover
+          ? [64, 65].map((y) => ({
+              kind: "place",
+              item: "cobblestone",
+              face: "up",
+              position: { x: 2, y, z: 0 },
+            }))
+          : [],
+      );
+      if (cover) {
+        const actions = body.executed.filter(
+          (op) =>
+            op.kind === "consume" ||
+            op.kind === "place" ||
+            op.kind === "move_to",
+        );
+        expect(actions.slice(0, 2).map((op) => op.kind)).toEqual([
+          "place",
+          "place",
+        ]);
+        expect(actions[2]).toEqual(
+          meal === "bread"
+            ? { kind: "consume" }
+            : { kind: "consume", item: "rotten_flesh" },
+        );
+      }
+      await runtime.shutdown();
+    },
+  );
+
+  it.each([
+    "near",
+    "gone",
+    "blocked",
+    "full",
+    "empty",
+    "empty-gone",
+    "empty-fed",
+    "empty-spawn",
+    "empty-spawn-gone",
+  ])(
     "distinguishes a blind bend from the end of a melee pursuit before eating (%s)",
     async (mode) => {
       vi.useFakeTimers();
       const { store } = freshStore();
       const base = new FakeBody(store);
       const body = Object.assign(base, {
-        trackContact: () => () => mode !== "gone",
+        trackContact: () => () => !mode.endsWith("gone"),
         worksite: () => ({
           cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
             y === 63 ||
@@ -1592,10 +1831,11 @@ describe("CompanionRuntime", () => {
           targets: () => [],
         }),
       });
+      const recovered = mode === "empty-fed" || mode.startsWith("empty-spawn");
       const hungry = {
-        health: 11,
-        food: mode === "full" ? 20 : 17,
-        inventory: [foodItem("bread", 9, 2)],
+        health: recovered ? 20 : 11,
+        food: mode === "full" || recovered ? 20 : 17,
+        inventory: mode.startsWith("empty") ? [] : [foodItem("bread", 9, 2)],
       };
       body.foodNames.add("bread");
       body.observation = makeObservation({
@@ -1614,7 +1854,7 @@ describe("CompanionRuntime", () => {
             day: 1,
             tick: 1,
             away: true,
-            health: 11,
+            health: recovered ? 20 : 11,
             food: hungry.food,
             rain: false,
           }),
@@ -1661,14 +1901,20 @@ describe("CompanionRuntime", () => {
       });
       runtimes.push(runtime);
       await runtime.start();
-      await vi.advanceTimersByTimeAsync(1100);
+      if (mode.startsWith("empty-spawn")) {
+        const at = new Date().toISOString();
+        body.emit({ type: "bot_respawn", at, deathAt: at });
+      }
+      await vi.advanceTimersByTimeAsync(1800);
       const kinds = body.executed.map((op) => op.kind);
       expect(kinds).toEqual(
         mode === "near"
           ? ["move_to", "move_to", "consume"]
-          : mode === "full"
-            ? ["move_to"]
-            : ["move_to", "consume"],
+          : mode === "empty" || mode === "empty-spawn"
+            ? ["move_to", "move_to"]
+            : mode === "full" || mode.startsWith("empty")
+              ? ["move_to"]
+              : ["move_to", "consume"],
       );
       await runtime.shutdown();
     },
@@ -1771,6 +2017,7 @@ describe("CompanionRuntime", () => {
       if (reason === "distant") {
         const route = supply.mock.calls.find((call) => call[3])?.[3];
         expect(route?.({ x: 12, y: 64, z: 0 })).toBe(false);
+        expect(route?.({ x: 40, y: 64, z: 0 })).toBe(false);
         expect(route?.({ x: -5, y: 64, z: 0 })).toBe(true);
         await vi.advanceTimersByTimeAsync(5000);
         expect(agent.inputs.length).toBeGreaterThan(0);

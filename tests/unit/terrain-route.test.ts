@@ -105,6 +105,7 @@ it("climbs out by opening a staircase, rechecking each edit before finishing the
     () => policy,
     walk,
     async (edit) => {
+      if (edit.kind === "gate") throw Error("Unexpected gate");
       changes.push(key(edit.at));
       set(
         edit.at.x,
@@ -135,4 +136,24 @@ it("does not execute a stale edit after cancellation during the approach", async
     ),
   ).rejects.toThrow();
   expect(perform).not.toHaveBeenCalled();
+});
+
+it("plans a permitted gate interaction from the adjacent floor without enabling live clicks", async () => {
+  const { set, policy, next, live } = corridor();
+  const at = new Vec3(3, 64, 0);
+  set(3, 64, 0, "spruce_fence_gate");
+  policy.use = (p) => p.equals(at);
+  expect(await next()).toMatchObject({
+    kind: "gate",
+    at,
+    from: new Vec3(2, 64, 0),
+  });
+  expect(live.getBlock(at, 0, 0, 0).openable).toBe(false);
+  policy.use = () => false;
+  expect((await next())?.kind).not.toBe("gate");
+  policy.use = () => true;
+  for (const name of ["bamboo_fence", "iron_door"]) {
+    set(3, 64, 0, name);
+    expect((await next())?.kind).not.toBe("gate");
+  }
 });

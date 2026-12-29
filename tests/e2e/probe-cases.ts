@@ -1,4 +1,7 @@
 export const cases = [
+  "mine-hut",
+  "forest-hut",
+  "table-grid",
   "diamond",
   "junction",
   "refill",
@@ -9,12 +12,15 @@ export const cases = [
   "traffic",
   "gallery",
   "second-descent",
+  "surface-spur",
+  "stacked-kiln",
   "outcrop-turn",
   "tread-turn",
   "wall-direction",
   "face-stall",
   "early-face",
   "stair-memory",
+  "corner-rise",
   "relay-exit",
   "cover",
   "stairs",
@@ -37,34 +43,109 @@ export const cases = [
   "gear",
   "gear-pair",
   "stow",
+  "stow-tools",
+  "stow-dirt",
+  "stow-drops",
   "stacks",
   "open-stacks",
+  "mineral-stacks",
   "detour",
+  "raised",
+  "survey-door",
+  "raised-return",
+  "raised-button",
+  "lower-window",
+  "underfloor",
+  "sand-door",
+  "sand-far",
+  "sand-slope",
+  "raised-yard",
+  "wool",
+  "wool-bed",
+  "stalled-return",
+  "stalled-far",
+  "stocked-field",
+  "first-iron",
+  "side-stair",
+  "yard-gate",
+  "route-lighting",
+  "grass-contact",
+  "grass-descent",
+  "grass-tufts",
+  "grass-pickup",
+  "first-field",
+  "till-bank",
+  "recover-field",
+  "replant-tree",
+  "forest",
+  "first-shears",
+  "far-sheep",
+  "bed-wood",
+  "bed-yard",
+  "first-bed",
+  "first-bed-near",
+  "first-bed-no-table",
+  "first-workshop",
   "high-window",
   "upslope",
+  "repair-ceiling",
+  "repair-oak",
+  "iron-support",
+  "repair-air",
+  "repair-resume",
+  "repair-retry",
+  "soil-trip",
   "yard",
   "workshop",
   "climb",
   "bench",
   "last-slot",
+  "goal-handoff",
   "reconnect-loss",
   "recover",
+  "recover-wild",
+  "recover-between",
+  "recover-reserve",
+  "recover-choice",
+  "restocked-chest",
+  "injured-harvest",
+  "distant-crop",
+  "recover-crop",
+  "recover-bone-meal",
+  "recover-work",
+  "recover-pickup",
+  "recover-timber",
+  "recover-second",
   "packed",
   "salvage",
+  "salvage-near",
   "burial",
+  "burial-stack",
+  "burial-sealed",
   "lava",
   "lava-step",
   "blast-cover",
   "lava-resume",
   "timber-return",
+  "wounded-return",
+  "distant-return",
+  "blast-alley",
+  "blast-pocket",
+  "armored-fixed",
   "armored-return",
   "repair-order",
+  "repair-retreat",
+  "split-floor",
+  "timber-reselect",
   "timber-break",
   "lit-approach",
+  "intercept-chest",
   "stock-floor",
   "stock-bob",
   "wading-store",
   "sow-ledge",
+  "ledge-bank",
+  "ledge-shut",
   "grass-bank",
   "relay-drop",
   "field-exit",
@@ -73,11 +154,15 @@ export const cases = [
   "tree-posts",
   "twin-doors",
   "patrol-visit",
+  "enderman",
   "counter-repeat",
   "chase",
   "potion-wall",
   "potion-turn",
+  "pinned-miner",
+  "meal-contact",
   "blind-meal",
+  "blind-resupply",
   "wounded",
   "creeper",
   "husk",
@@ -120,6 +205,27 @@ export async function runProbe(
   return { selected, observed: { [probe.id]: true as const } };
 }
 
+// Success requires consecutive observed cells, including the return
+// through the fork. A later complete traversal may follow a false start.
+export function junctionProgress(visited: readonly string[]) {
+  const path = ["3,-29", "4,-29", "3,-29", "3,-28"];
+  const stages = [
+    "fork-entry",
+    "fork-end",
+    "fork-return",
+    "fork-turn",
+    "fork-complete",
+  ] as const;
+  let longest = 0;
+  for (let start = 0; start < visited.length; start++) {
+    let n = 0;
+    while (n < path.length && visited[start + n] === path[n]) n++;
+    longest = Math.max(longest, n);
+    if (longest === path.length) break;
+  }
+  return stages[longest];
+}
+
 // Emit only fixed labels that survive the smoke runner's stage filter.
 const diamondChecks = [
   "route",
@@ -129,6 +235,21 @@ const diamondChecks = [
   "answers",
   "server",
 ] as const;
+// Preserve every independent verdict, including those after the first
+// mismatch. Only emit fixed labels, never the operation or server text.
+export function diamondStages(
+  junction: boolean,
+  checks: Record<(typeof diamondChecks)[number], boolean>,
+) {
+  return diamondChecks
+    .filter((k) => junction || k !== "route")
+    .map(
+      (k) =>
+        (junction ? "junction-" : "diamond-") +
+        k +
+        (checks[k] ? "-ok" : "-miss"),
+    );
+}
 export function diamondMismatch(
   junction: boolean,
   checks: Record<(typeof diamondChecks)[number], boolean>,

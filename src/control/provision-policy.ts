@@ -86,6 +86,30 @@ function observation(
   return { target, context };
 }
 const lifetime = 3600000;
+export function failedAscent(
+  s: Work,
+  dimension: string,
+  y: number,
+  now: number,
+  since: number,
+) {
+  return s.workMisses?.some((m) => {
+    if (m.count < 2 || m.at < since || m.at > now || now - m.at >= lifetime)
+      return false;
+    try {
+      const a: unknown = JSON.parse(m.target);
+      return (
+        Array.isArray(a) &&
+        a[0] === dimension &&
+        a[1] === "move_to" &&
+        typeof a[3] === "number" &&
+        a[3] > y + 1
+      );
+    } catch {
+      return false;
+    }
+  });
+}
 export function workRetry(
   s: Work,
   w: World,

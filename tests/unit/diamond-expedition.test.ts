@@ -332,6 +332,29 @@ it("can take a physically open step under threat while injured at night", async 
   expect(plan.pos).toEqual(pos.offset(1, 0, 0));
 });
 
+it("clears the shared height before stepping down into solid rock", async () => {
+  const { plan, pos, bot } = scenario();
+  const column = pos.offset(1, 0, 0);
+  const solid = new Set([-2, -1, 0, 1, 2, 3]);
+  plan.trail = [pos];
+  plan.name = (p) =>
+    p.x === column.x && p.z === column.z && solid.has(p.y - pos.y)
+      ? "stone"
+      : "air";
+  plan.cut = async (p) => {
+    expect(p.x).toBe(column.x);
+    expect(p.z).toBe(column.z);
+    return solid.delete(p.y - pos.y);
+  };
+  plan.wait = async () => undefined;
+  plan.attempt = async (p) => {
+    expect([...solid]).toEqual([-2, 3]);
+    bot.entity.position = p;
+  };
+  expect(await plan.step(new Vec3(1, 0, 0), true)).toBe(true);
+  expect(plan.pos).toEqual(column.offset(0, -1, 0));
+});
+
 it("covers an exposed pit from the current footing and never moves into it", async () => {
   const { plan, pos, bot } = scenario();
   const direction = new Vec3(1, 0, 0);

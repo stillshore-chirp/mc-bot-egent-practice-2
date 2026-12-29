@@ -16,7 +16,10 @@ import {
   type PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
 import { Survey } from "../../src/minecraft/survey.js";
-import { observePlayerBody } from "../../src/minecraft/player-body-observation.js";
+import {
+  observePlayerBody,
+  travelThreat,
+} from "../../src/minecraft/player-body-observation.js";
 
 interface FakeBlock {
   name: string;
@@ -246,6 +249,7 @@ function makeFakeBot(
   options: {
     deferInventory?: boolean;
     deferWindowOpen?: boolean;
+    manualLookTick?: boolean;
   } = {},
 ): {
   bot: Bot;
@@ -433,7 +437,7 @@ function makeFakeBot(
       const delta = point.minus(entity.position.offset(0, 1.62, 0));
       entity.yaw = Math.atan2(-delta.x, -delta.z);
       entity.pitch = Math.atan2(delta.y, Math.hypot(delta.x, delta.z));
-      setTimeout(() => bot.emit("physicsTick"), 0);
+      if (!options.manualLookTick) setTimeout(() => bot.emit("physicsTick"), 0);
     }),
     clearControlStates: vi.fn(),
     setControlState: vi.fn(),
@@ -744,6 +748,50 @@ function emitEatingCompletion(
 }
 
 describe("player body", () => {
+  it.each([false, true])(
+    "aims shears at the selected sheep and verifies actual shearing: %s",
+    async (changed) => {
+      const fake = makeFakeBot();
+      const sheep = {
+        id: 2,
+        uuid: "adult-sheep",
+        isValid: true,
+        health: 8,
+        name: "sheep",
+        type: "mob",
+        position: new Vec3(0, 64, -2),
+        height: 1.3,
+        velocity: new Vec3(0, 0, 0),
+        metadata: [false, 0] as (boolean | number)[],
+      };
+      const activate = vi.fn(async () => {
+        if (changed) sheep.metadata[1] = 16;
+      });
+      Object.assign(fake.bot.registry.entitiesByName, {
+        sheep: { metadataKeys: ["baby", "wool"] },
+      });
+      setInventorySlotItem(fake, 36, "shears", 1);
+      Object.assign(fake.bot, {
+        entities: { 1: fake.bot.entity, 2: sheep },
+        heldItem: fake.bot.inventory.slots[36],
+        activateEntityAt: activate,
+      });
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const result = await body.execute(
+        { kind: "use", target: { kind: "entity", entityId: 2 } },
+        undefined,
+        false,
+        { confirmFeed: (held) => held === "shears" },
+      );
+      expect(activate).toHaveBeenCalledWith(
+        sheep,
+        sheep.position.offset(0, sheep.height * 0.55, 0),
+      );
+      expect(result.status).toBe(changed ? "successful" : "unverified");
+      expect(fake.bot.attack).not.toHaveBeenCalled();
+    },
+  );
+
   it("exports a single strict operation catalog and rejects malformed variants", () => {
     expect(playerOperationNames).toHaveLength(33);
     expect(Object.keys(playerOperationDescriptions).sort()).toEqual(
@@ -1264,6 +1312,58 @@ describe("player body", () => {
           expect((await next).status).toBe("successful");
         }
         await vi.advanceTimersByTimeAsync(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["equip", "eating"])(
+    "interrupts only the current meal on uncovered contact during %s",
+    async (phase) => {
+      vi.useFakeTimers();
+      try {
+        const fake = makeFakeBot();
+        prepareConsumeFixture(fake);
+        registerFakeZombie(fake);
+        const mob = addFakeZombieEntity(fake);
+        Object.assign(mob, { health: 20 });
+        mob.position.set(0, 64, 2);
+        const body = new MineflayerPlayerBody(() => fake.bot);
+        const controller = new AbortController();
+        const interrupt = vi.fn(() => controller.abort());
+        const consume = vi.fn(() => new Promise<void>(() => undefined));
+        Object.assign(fake.bot, { consume });
+        const ray = vi.spyOn(fake.bot.world, "raycast");
+        if (phase === "eating")
+          ray.mockReturnValue(
+            {} as NonNullable<ReturnType<typeof fake.bot.world.raycast>>,
+          );
+        const meal = body.execute(
+          { kind: "consume", item: "bread" },
+          controller.signal,
+          true,
+          {
+            watchMeal: {
+              accept: (name, d) => name === "zombie" && d < 5,
+              interrupt,
+            },
+          },
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        if (phase === "eating") {
+          fake.bot.emit("physicsTick");
+          expect(interrupt).not.toHaveBeenCalled();
+          ray.mockRestore();
+          fake.bot.emit("physicsTick");
+        }
+        await vi.advanceTimersByTimeAsync(200);
+        const result = await meal;
+        expect(result.status).toBe("interrupted");
+        expect(result.recoveryRequired).toBe(false);
+        expect(consume).toHaveBeenCalledTimes(phase === "equip" ? 0 : 1);
+        fake.bot.emit("physicsTick");
+        expect(interrupt).toHaveBeenCalledOnce();
       } finally {
         vi.useRealTimers();
       }
@@ -3866,6 +3966,73 @@ describe("player body", () => {
     }
   });
 
+  it.each(["open", "blocked", "changed", "behind", "far", "ordinary"] as const)(
+    "aims at the visible underside only for a reachable repair (%s)",
+    async (mode) => {
+      const fake = makeFakeBot();
+      const target = preparePlaceFixture(fake);
+      fake.blocks.clear();
+      fake.candidates.length = 0;
+      const roof = makeBlock("stone", 1, target.offset(0, 1, 0));
+      fake.blocks.set("0,65,-2", roof);
+      fake.hiddenBlockKeys.add("0,65,-2");
+      fake.bot.entity.pitch = -1;
+      const hide = () =>
+        fake.setCrosshairRaycastResult(
+          makeBlock("stone", 1, target.offset(1, 1, 0)),
+        );
+      fake.setCrosshairRaycastResult(roof);
+      if (mode === "blocked") hide();
+      fake.bot.entity.position = new Vec3(
+        mode === "far" ? 6.5 : 1.5,
+        mode === "behind" ? 64 : 63,
+        -0.5,
+      );
+      const place = vi.fn(async () => {
+        fake.blocks.set("0,64,-2", makeBlock("oak_planks", 4, target));
+        (fake.bot._client as unknown as EventEmitter).emit("block_change", {
+          location: { x: 0, y: 64, z: -2 },
+          type: 4,
+        });
+        return target;
+      });
+      Object.assign(fake.bot, {
+        equip: vi.fn(async (item: unknown) => {
+          Object.assign(fake.bot, { heldItem: item });
+        }),
+        lookAt: vi.fn(async () => {
+          if (mode === "changed") hide();
+        }),
+        _genericPlace: place,
+      });
+      const result = await new MineflayerPlayerBody(() => fake.bot).execute(
+        { kind: "place", position: { x: 0, y: 64, z: -2 }, item: "oak_planks" },
+        undefined,
+        false,
+        { confirmPlacement: () => true, repairPlacement: mode !== "ordinary" },
+      );
+      if (mode === "open") {
+        expect(fake.bot.lookAt).toHaveBeenCalledWith(
+          new Vec3(0.5, 65, -1.5),
+          true,
+        );
+        expect(place).toHaveBeenCalledWith(
+          roof,
+          new Vec3(0, -1, 0),
+          expect.anything(),
+        );
+        expect(result.status).toBe("successful");
+      } else {
+        expect(place).not.toHaveBeenCalled();
+        expect(result.detail).toContain(
+          mode === "changed"
+            ? "Placement site changed"
+            : "No visible supporting",
+        );
+      }
+    },
+  );
+
   it.each(["blocked", "changed", "too far"] as const)(
     "does not dispatch an unsafe shaft placement (%s)",
     async (reason) => {
@@ -3911,6 +4078,41 @@ describe("player body", () => {
       expect(place).not.toHaveBeenCalled();
     },
   );
+
+  it("rechecks bed placement after the facing packet can leave the client", async () => {
+    const fake = makeFakeBot({ manualLookTick: true });
+    preparePlaceFixture(fake);
+    const bed = fake.bot.inventory.slots[36];
+    if (!bed) throw Error();
+    Object.assign(bed, { name: "white_bed" });
+    const dispatch = vi.fn(),
+      confirm = vi.fn(() => false);
+    Object.assign(fake.bot, {
+      equip: vi.fn(async () => {
+        Object.assign(fake.bot, { heldItem: bed });
+      }),
+      _genericPlace: dispatch,
+    });
+    const result = new MineflayerPlayerBody(() => fake.bot).execute(
+      {
+        kind: "place",
+        position: { x: 0, y: 64, z: -2 },
+        item: "white_bed",
+        face: "south",
+      },
+      undefined,
+      false,
+      { confirmPlacement: confirm },
+    );
+    // Flush the look promise without racing a second, timer-driven tick.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.bot.lookAt).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
+    (fake.bot as unknown as EventEmitter).emit("physicsTick");
+    expect((await result).detail).toContain("Placement site changed");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 
   it("keeps a locally changed placement unverified without a server block update", async () => {
     vi.useFakeTimers();
@@ -4089,6 +4291,23 @@ describe("player body", () => {
 
     expect(result.status).toBe("successful");
     expect(pathUpdateListenerCount(fake.bot)).toBe(0);
+  });
+
+  it("rejects a blocked swim even if the jump entered the goal cell", async () => {
+    const { bot } = makeFakeBot();
+    const body = new MineflayerPlayerBody(() => bot);
+    const result = await body.execute(
+      { kind: "move_to", position: { x: 1.5, y: 65, z: 0.5 }, range: 0.65 },
+      undefined,
+      false,
+      {
+        surfaceSwim: () => {
+          bot.entity.position.set(1.4, 65.1, 0.5);
+          return false;
+        },
+      },
+    );
+    expect(result.status).toBe("failed");
   });
 
   it("confirms move_to using GoalNear's floored block range", async () => {
@@ -4673,7 +4892,7 @@ describe("player body", () => {
         },
       );
       expect(look.mock.calls.length > 0).toBe(
-        mode === "open" || mode === "cancel",
+        mode === "open" || mode === "cancel" || mode === "ceiling",
       );
       expect(
         vi
@@ -5158,6 +5377,58 @@ describe("player body", () => {
     expect(result.sameLife).toBe(true);
     expect(result.status).toBe("successful");
   });
+
+  it.each(["shield", "empty", "already", "cancel"])(
+    "tills without swapping the off-hand and restores posture: %s",
+    async (mode) => {
+      const fake = makeFakeBot();
+      const target = new Vec3(0, 64, -2);
+      fake.blocks.set("0,64,-2", makeBlock("grass_block", 711, target));
+      fake.candidates.push(target);
+      Object.assign(fake.bot.registry.blocksByStateId, {
+        711: { name: "grass_block" },
+        712: { name: "farmland" },
+      });
+      if (mode !== "empty") setInventorySlotItem(fake, 45, "shield", 1);
+      const original = fake.bot.inventory.slots[45];
+      let crouched = mode === "already";
+      const changes: boolean[] = [];
+      Object.assign(fake.bot, {
+        heldItem: { name: "wooden_hoe", count: 1 },
+        getControlState: () => crouched,
+        setControlState: (name: string, on: boolean) => {
+          if (name === "sneak") {
+            crouched = on;
+            changes.push(on);
+          }
+        },
+      });
+      const sent: boolean[] = [];
+      const client = fake.bot._client;
+      vi.spyOn(client, "write").mockImplementation((event) => {
+        if (event !== "block_place") return;
+        sent.push(crouched);
+        fake.blocks.set("0,64,-2", makeBlock("farmland", 712, target));
+        client.emit("block_change", { location: target, type: 712 });
+      });
+      const result = await new MineflayerPlayerBody(() => fake.bot).execute(
+        {
+          kind: "use",
+          target: { kind: "block", position: { x: 0, y: 64, z: -2 } },
+        },
+        undefined,
+        false,
+        { confirmTilling: () => mode !== "cancel" },
+      );
+      expect(sent).toEqual(mode === "cancel" ? [] : [mode !== "empty"]);
+      expect(changes).toEqual(
+        mode === "shield" || mode === "cancel" ? [true, false] : [],
+      );
+      expect(crouched).toBe(mode === "already");
+      expect(fake.bot.inventory.slots[45]).toBe(original);
+      expect(result.status).toBe(mode === "cancel" ? "failed" : "successful");
+    },
+  );
 
   it("requires a changed target state and the same life for block-use success", async () => {
     const runDoorUse = async (
@@ -6241,6 +6512,60 @@ describe("water recovery inputs", () => {
     await body.stop();
   });
 
+  it("reserves low-air recovery across passive flotation, then returns to work", async () => {
+    const { body, controls, cell, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    cell(0, 65, "air");
+    cell(0, 63, "water");
+    for (let i = 0; i < 170; i++) tick(20);
+    expect(body.recoveringBreath()).toBe(false);
+    cell(0, 65, "water");
+    cell(0, 66, "water");
+    tick(14);
+    expect(body.recoveringBreath()).toBe(true);
+    expect(controls.get("jump")).toBe(true);
+    cell(0, 65, "air");
+    cell(0, 66, "air");
+    tick(15);
+    expect(body.recoveringBreath()).toBe(true);
+    tick(16);
+    expect(body.recoveringBreath()).toBe(true);
+    tick(20);
+    expect(body.recoveringBreath()).toBe(false);
+    await body.stop();
+  });
+
+  it("finishes steering onto the bank before yielding to a placement", async () => {
+    const { bot, body, tick } = swimming();
+    body.setWaterRecoveryEnabled(true);
+    tick(4);
+    tick(20);
+    expect(body.recoveringBreath()).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: false });
+    tick(20);
+    expect(body.recoveringBreath()).toBe(true);
+    Object.assign(bot.entity, { isInWater: false, onGround: true });
+    tick(20);
+    expect(body.recoveringBreath()).toBe(false);
+    await body.stop();
+  });
+
+  it("returns control after an obstructed ascent and on owner stop", async () => {
+    const { body, cell, tick } = swimming();
+    cell(0, 65, "water");
+    cell(0, 66, "water");
+    cell(0, 67, "stone");
+    tick(14);
+    expect(body.recoveringBreath()).toBe(false);
+    body.setWaterRecoveryEnabled(true);
+    expect(body.recoveringBreath()).toBe(true);
+    for (let i = 0; i < 161; i++) tick(11);
+    expect(body.recoveringBreath()).toBe(false);
+    body.setWaterRecoveryEnabled(false);
+    expect(body.recoveringBreath()).toBe(false);
+    await body.stop();
+  });
+
   it("floats on deep open water between legs without steering toward an unchecked bank", async () => {
     const { body, tick, controls, cell } = swimming();
     body.setWaterRecoveryEnabled(true);
@@ -6560,6 +6885,34 @@ it("stops stalled supply travel after 20 seconds without movement, resetting on 
   }
 });
 
+it("extends the head-on corridor only for the witnessed thrower", () => {
+  const fake = makeFakeBot(),
+    bot = fake.bot;
+  registerFakeZombie(fake);
+  Object.assign(bot.registry.entitiesByName, {
+    witch: { name: "witch", type: "hostile", category: "Hostile mobs" },
+  });
+  const mob = addFakeZombieEntity(fake);
+  const destination = { x: 0, z: -20 };
+  mob.position.set(0, 64, -14);
+  const check = (id?: number) => travelThreat(bot, destination, undefined, id);
+  expect(check(mob.id)).toBeUndefined();
+  Object.assign(mob, { name: "witch" });
+  expect(check()).toBeUndefined();
+  expect(check(mob.id + 1)).toBeUndefined();
+  expect(check(mob.id)).toBe(mob.id);
+  expect(travelThreat(bot, destination, () => false, mob.id)).toBeUndefined();
+  mob.position.set(0, 64, 14);
+  expect(check(mob.id)).toBeUndefined();
+  mob.position.set(0, 64, -16);
+  expect(check(mob.id)).toBeUndefined();
+  mob.position.set(0, 64, -14);
+  vi.spyOn(bot.world, "raycast").mockReturnValue(
+    {} as NonNullable<ReturnType<typeof bot.world.raycast>>,
+  );
+  expect(check(mob.id)).toBeUndefined();
+});
+
 it.each([false, true])(
   "rechecks screened, lateral and head-on contacts on a supply route (blast only %s)",
   async (blastOnly) => {
@@ -6605,7 +6958,7 @@ it.each([false, true])(
       bot.entity.velocity.set(0, 0, -0.2);
       mob.position.set(0, 64, -12);
       await vi.advanceTimersByTimeAsync(150);
-      mob.position.set(6, 64, 0);
+      mob.position.set(-6, 64, 0);
       await vi.advanceTimersByTimeAsync(150);
       const ray = vi
         .spyOn(bot.world, "raycast")
@@ -6615,7 +6968,15 @@ it.each([false, true])(
       mob.position.set(0, 64, -7);
       await vi.advanceTimersByTimeAsync(150);
       expect(interrupt).not.toHaveBeenCalled();
+      // A creeper closing in from the side of a home entrance needs
+      // attention even when the next waypoint points past it.
+      mob.position.set(-5, 64, 0);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(interrupt).not.toHaveBeenCalled();
       ray.mockRestore();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(interrupt).toHaveBeenCalledTimes(blastOnly ? 1 : 0);
+      mob.position.set(0, 64, -7);
       await vi.advanceTimersByTimeAsync(200);
       expect(interrupt).toHaveBeenCalledWith(mob.id);
       finish();

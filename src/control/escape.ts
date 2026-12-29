@@ -1,3 +1,4 @@
+import { failedAscent } from "./provision-policy.js";
 import { surfaceRoutes } from "./prospect.js";
 import {
   cell,
@@ -156,6 +157,162 @@ export function escapeStep(
         };
   }
   return move(ledge, "採掘跡から一段ずつ通路に戻る", 0.55);
+}
+
+// A failed high destination can be separated from our last stair by one
+// missing step. Work locally even if an interruption cleared the trip flags.
+// Require a witnessed cut and an intact staircase beyond it. Only spend a
+// block if it connects the two sides, never just to gain elevation.
+export function rejoinStair(
+  s: RoomState,
+  w: World,
+  c: Context,
+  reject: (p: Point) => boolean,
+  free: Context["stock"],
+): Step | undefined {
+  const e = s.experience,
+    here = cell(c.position);
+  if (
+    e?.dimension !== c.dimension ||
+    e.passage ||
+    c.health <= 0 ||
+    s.locks.includes("move_to") ||
+    !s.workMisses?.length
+  )
+    return;
+  // Retry limits belong to the destination, but an escape belongs to
+  // this descent. A later expedition or a new cut starts a fresh approach.
+  let since = e.depart ?? 0;
+  for (const site of e.sites)
+    if (site.result === "新しい岩面" && site.key.startsWith("probe/"))
+      since = Math.max(since, site.at);
+  if (!failedAscent(s, c.dimension, here.y, Date.now(), since)) return;
+  const blocked = (p: Point) =>
+    reject(p) ||
+    reservedSite(s, c.dimension, p) ||
+    /^(magma_block|fire|soul_fire|sweet_berry_bush|wither_rose)$/u.test(
+      w.block(p) ?? "",
+    );
+  const terrain = (p: Point) => {
+    const b = w.block(p);
+    return b === "cave_air" ? "air" : b;
+  };
+  const solid = (p: Point) =>
+    rock.test(terrain(p) ?? "") || terrain(p) === "cobblestone";
+  const goals: Point[] = [];
+  for (const site of e.sites) {
+    if (site.result !== "新しい岩面" || !site.key.startsWith("probe/"))
+      continue;
+    const [, x, y, z] = site.key.split("/").map(Number);
+    if (
+      x === undefined ||
+      y === undefined ||
+      z === undefined ||
+      ![x, y, z].every(Number.isSafeInteger) ||
+      y < here.y ||
+      y > here.y + 8 ||
+      Math.hypot(x - here.x, z - here.z) > 8
+    )
+      continue;
+    // The newly placed block and the lip also look like two stairs.
+    // Release only on a tread of the recorded cut itself.
+    if (
+      here.x === x &&
+      here.z === z &&
+      y <= here.y + 2 &&
+      startsStair(w, offset(here, 0, -1))
+    )
+      return;
+    for (const depth of [1, 2, 3]) {
+      const floor = { x, y: y - depth, z };
+      if (
+        floor.y < here.y ||
+        !solid(floor) ||
+        !startsStair(w, floor) ||
+        blocked(floor)
+      )
+        continue;
+      goals.push(offset(floor));
+      break;
+    }
+  }
+  if (!goals.length) return;
+  goals.sort((a, b) => a.y - b.y);
+  const extra = (n: string) =>
+    n === "tuff" || n === "deepslate" || n === "cobbled_deepslate";
+  const nearby = [here];
+  const reachable = surfaceRoutes(
+    { block: terrain },
+    here,
+    blocked,
+    12,
+    (p) => {
+      if (p.y === here.y && Math.hypot(p.x - here.x, p.z - here.z) <= 3)
+        nearby.push(p);
+    },
+    extra,
+  );
+  for (const goal of goals) {
+    if (reachable(goal)) return move(goal, "試掘の階段に合流", 0.45);
+  }
+  if (s.locks.includes("place")) return;
+  const item = [
+    "cobblestone",
+    "cobbled_deepslate",
+    "stone",
+    "andesite",
+    "diorite",
+    "granite",
+  ].find((n) => (free[n] ?? 0) > 0);
+  if (!item) return;
+  const open = (p: Point) => terrain(p) === "air" && !blocked(p);
+  const adjacent = (a: Point, b: Point) =>
+    Math.abs(a.x - b.x) + Math.abs(a.z - b.z) === 1;
+  let approach: Step | undefined;
+  for (const p of nearby) {
+    const floor = offset(p, 0, -1);
+    if (
+      !solid(floor) ||
+      blocked(floor) ||
+      ![p, offset(p), offset(p, 0, 2), offset(p, 0, 3)].every(open)
+    )
+      continue;
+    const side = nearby.find(
+      (q) =>
+        adjacent(q, p) &&
+        !blocked(q) &&
+        !blocked(offset(q, 0, -1)) &&
+        open(offset(q, 0, 2)),
+    );
+    if (!side) continue;
+    const simulated = {
+      block: (q: Point) =>
+        q.x === p.x && q.y === p.y && q.z === p.z ? "cobblestone" : terrain(q),
+    };
+    const connects = surfaceRoutes(
+      simulated,
+      offset(p),
+      blocked,
+      12,
+      undefined,
+      extra,
+    );
+    if (!goals.some((goal) => connects(goal))) continue;
+    if (
+      !adjacent(here, p) ||
+      (Math.abs(c.position.x - p.x - 0.5) < 0.81 &&
+        Math.abs(c.position.z - p.z - 0.5) < 0.81)
+    ) {
+      approach ??= move(side, "足場の設置位置から離れる", 0.3);
+      continue;
+    }
+    return {
+      phase: "空洞から階段に戻る足場を置く",
+      expectedBlock: w.block(p) ?? "air",
+      op: { kind: "place", position: p, item, face: "up" },
+    };
+  }
+  return approach;
 }
 
 // Repair a single missing tread only at our own recorded cut. The opening

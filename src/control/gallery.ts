@@ -294,8 +294,7 @@ export function startsStair(w: World, p: Point) {
   );
 }
 
-// Only consider this after opening a new level column. A different
-// passage or a lowered tread must not cause a ceiling to be raised.
+// Only consider this after opening a new column, before lowering its tread.
 export function tunnelCrown(
   w: World,
   foot: Point,
@@ -390,6 +389,19 @@ export function segment(
           s.at <= Date.now() &&
           s.result === "新しい岩面",
       );
+    // Cut the crown before the floor. Both sides of a new step need
+    // three shared cells above the higher of the two treads.
+    const crown =
+      galleryFloor(floor) &&
+      (freshCut(foot) || freshCut(head)) &&
+      tunnelCrown(w, foot, reject);
+    if (
+      crown &&
+      !exp.sites.some(
+        (s) => s.key === address("probe", crown.p) && s.retry > Date.now(),
+      )
+    )
+      return { kind: "dig" as const, ...crown, branch };
     if (
       (exp.alarm || exp.descended) &&
       exp.probes > 0 &&
@@ -398,6 +410,7 @@ export function segment(
     ) {
       if (
         natural.test(floor) &&
+        air.test(block(shift(head, 0, 1, 0))) &&
         // A player on the edge may still be standing on the proposed tread.
         (Math.abs(c.position.x - lower.x - 0.5) >= 0.81 ||
           Math.abs(c.position.z - lower.z - 0.5) >= 0.81) &&
@@ -436,19 +449,6 @@ export function segment(
         };
       }
     }
-    // A lowered tread already gives three cells of clearance. On the
-    // level, raise only the column we opened, never an existing passage.
-    const crown =
-      galleryFloor(floor) &&
-      (freshCut(foot) || freshCut(head)) &&
-      tunnelCrown(w, foot, reject);
-    if (
-      crown &&
-      !exp.sites.some(
-        (s) => s.key === address("probe", crown.p) && s.retry > Date.now(),
-      )
-    )
-      return { kind: "dig" as const, ...crown, branch };
     // Request the next cell, never credit a placement as a step. The
     // movement planner checks reachable faces and confirms the actual edit.
     if (air.test(floor) && air.test(block(foot)) && canBridge)

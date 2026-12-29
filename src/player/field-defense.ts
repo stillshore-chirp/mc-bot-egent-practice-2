@@ -1,3 +1,4 @@
+import type { BodyBlockCoordinates } from "../minecraft/player-body-observation.js";
 import { routineFood } from "../minecraft/food.js";
 import type {
   FieldActionChecks,
@@ -39,6 +40,44 @@ const clear = (cell: string | null) => cell === "air" || cell === "cave_air";
 const usableFloor =
   /^(?:grass_block|magma_block|stone|dirt|coarse_dirt|podzol|gravel|sand|sandstone|andesite|diorite|granite|tuff|deepslate|cobblestone|bricks|stone_bricks|moss_block|netherrack|[a-z_]+_planks)$/;
 
+// A second falling block can close the hole faster than we can start
+// another action. Only step directly out of the occupied column.
+export function burialExit(
+  view: View,
+  head: BodyBlockCoordinates,
+  map: Worksite,
+  permitted: (p: BodyBlockCoordinates) => boolean,
+  failed: readonly { x: number; z: number }[],
+) {
+  const p = view.self.position;
+  const y = Math.floor(p.y);
+  const x = Math.floor(p.x),
+    z = Math.floor(p.z);
+  return [
+    { x: x - 1, y, z },
+    { x: x + 1, y, z },
+    { x, y, z: z - 1 },
+    { x, y, z: z + 1 },
+  ]
+    .filter((q) => {
+      const below = map.cell({ ...q, y: y - 1 });
+      return (
+        (q.x !== head.x || q.z !== head.z) &&
+        !failed.some((f) => f.x === q.x && f.z === q.z) &&
+        below !== "magma_block" &&
+        usableFloor.test(below ?? "") &&
+        clear(map.cell(q)) &&
+        clear(map.cell({ ...q, y: y + 1 })) &&
+        permitted(q)
+      );
+    })
+    .sort(
+      (a, b) =>
+        Math.hypot(a.x + 0.5 - p.x, a.z + 0.5 - p.z) -
+        Math.hypot(b.x + 0.5 - p.x, b.z + 0.5 - p.z),
+    )[0];
+}
+
 // Estimate cover using two solid blocks between the candidate and the threat.
 // Only the next observation determines whether visibility actually changed.
 export function behindCover(
@@ -73,6 +112,7 @@ export function leaveScreen(
   from: View["self"]["position"],
   allowed: (p: { x: number; y: number; z: number }) => boolean,
   visible = false,
+  scheduled = false,
 ): PlayerOperation | undefined {
   if (!map.bankCell || map.sheltered?.()) return;
   const p = view.self.position;
@@ -80,7 +120,7 @@ export function leaveScreen(
     y = Math.floor(p.y),
     z = Math.floor(p.z);
   const gap = Math.hypot(p.x - from.x, p.z - from.z);
-  if (gap > 12) return;
+  if (gap > (visible ? 16 : 32)) return;
   let best = 0,
     exit: PlayerOperation | undefined;
   for (const [dx, dz] of [
@@ -89,17 +129,17 @@ export function leaveScreen(
     [0, 1],
     [0, -1],
   ] as const) {
-    const wall = { x: x - dx, y, z: z - dz };
+    // A wall can still screen a player a few steps behind it. A
+    // sighting through an opening is never inferred from proximity alone.
+    const wall = [1, 2, 3, 4].some((d) =>
+      [y, y + 1].every((h) =>
+        usableFloor.test(
+          map.cell({ x: x - d * dx, y: h, z: z - d * dz }) ?? "",
+        ),
+      ),
+    );
     const away = (p.x - from.x) * dx + (p.z - from.z) * dz;
-    if (
-      visible
-        ? away < gap * 0.55
-        : away < -0.5 ||
-          ![y, y + 1].every((h) =>
-            usableFloor.test(map.cell({ ...wall, y: h }) ?? ""),
-          )
-    )
-      continue;
+    if (visible ? away < gap * 0.55 : away < -0.5 || !wall) continue;
     let n = 0;
     for (let j = 1; j <= (visible ? 23 : 20); j++) {
       const t = { x: x + dx * j, y, z: z + dz * j };
@@ -113,6 +153,43 @@ export function leaveScreen(
       )
         break;
       n = j;
+    }
+    // With a nearby job due, move along cover away from the closest
+    // exposed end, rather than abandoning the screen into open ground.
+    if (scheduled) {
+      if (visible || !wall) continue;
+      const span = (side: number) => {
+        let reach = 0;
+        for (let k = 1; k <= 6; k++) {
+          const a = x + side * k * dz,
+            b = z - side * k * dx;
+          if (
+            !allowed({ x: a, y, z: b }) ||
+            !clear(map.cell({ x: a, y, z: b })) ||
+            !clear(map.cell({ x: a, y: y + 1, z: b })) ||
+            map.cell({ x: a, y: y - 1, z: b }) === "magma_block" ||
+            !usableFloor.test(map.cell({ x: a, y: y - 1, z: b }) ?? "") ||
+            ![1, 2, 3, 4].some((d) =>
+              [y, y + 1].every((h) =>
+                usableFloor.test(
+                  map.cell({ x: a - d * dx, y: h, z: b - d * dz }) ?? "",
+                ),
+              ),
+            )
+          )
+            break;
+          reach = k;
+        }
+        return reach;
+      };
+      const delta = span(1) - span(-1);
+      const along = Math.sign(delta) * Math.round(Math.abs(delta) / 2);
+      if (Math.abs(along) < 2) continue;
+      return {
+        kind: "move_to",
+        position: { x: x + along * dz + 0.5, y, z: z - along * dx + 0.5 },
+        range: 0.45,
+      };
     }
     if (n >= 12 && n + away > best) {
       best = n + away;
@@ -436,6 +513,7 @@ export function escapeRoute(
       steps: 0,
       risk: 0,
       closest: Infinity,
+      blastSafe: true,
     },
   ];
   const separation = (x: number, z: number) =>
@@ -449,6 +527,11 @@ export function escapeRoute(
       d = Math.hypot(dx, dz);
     return d >= 3 && d <= 9 ? [{ x: dx / d, z: dz / d, y: t.y }] : [];
   });
+  // A short hop can lead straight back into a pocket. Discount only
+  // the recent landing itself, not a longer route through that cell.
+  const last = trail.at(-1);
+  const pocket =
+    last && Math.hypot(last.x - p.x, last.z - p.z) < 3 ? last : undefined;
   const bedLevel = Math.floor(p.y);
   const onBed =
     Math.abs(p.y - bedLevel - 0.5625) < 0.08 &&
@@ -474,9 +557,10 @@ export function escapeRoute(
   // A pursuer can cover about four blocks during a seven-step leg.
   // Budget that distance before turning home across a blast threat or
   // multiple advancing melee contacts. Keep the ordinary exits available.
+  const blastPursuit = !!home && contacts.some((m) => m.name === "creeper");
   const allowForAdvance =
     !!home &&
-    (contacts.some((m) => m.name === "creeper") ||
+    (blastPursuit ||
       (!shooters.length &&
         view.perception.nearbyHostiles?.source ===
           "client_received_unoccluded_nearby_hostiles" &&
@@ -536,6 +620,14 @@ export function escapeRoute(
     );
   let best = -Infinity;
   let result: PlayerOperation | undefined;
+  const blasts = contacts
+    .filter((m) => m.name === "creeper" && m.distance <= blastWatchRadius)
+    .map(({ position: h }) => ({
+      ...h,
+      gap: Math.hypot(h.x - p.x, h.z - p.z),
+    }));
+  let blastExit: PlayerOperation | undefined;
+  let blastScore = -Infinity;
   // A succession of locally optimal exits can lead ever farther into the
   // wilderness. Keep the original exit as a fallback even during a chase.
   // Only an observed shooter already present in the caller's threat set
@@ -543,8 +635,20 @@ export function escapeRoute(
   const distance = home ? Math.hypot(home.x - p.x, home.z - p.z) : 0;
   // A wounded runner must not lead a melee pursuit through the shelter.
   // Keep room to turn until contact breaks, then ordinary work takes over.
-  const buffer =
-    spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16 ? 16 : 0;
+  // A runner can have ample clearance behind them and still draw a
+  // creeper into a dead end at home. Prefer a wide arc outside the entrance.
+  // Let the runner start a turn with a close enemy on the flank.
+  // Once clear or coming from farther out, leave room for a full turn
+  // and four blocks of pursuit beyond the contact radius.
+  const buffer = blastPursuit
+    ? start >= 9 || distance > 20
+      ? 27
+      : 20
+    : spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16
+      ? 16
+      : 0;
+  let breakaway: PlayerOperation | undefined;
+  let breakawayScore = -Infinity;
   let returnExit: PlayerOperation | undefined;
   let returnScore = -Infinity;
   let flank: PlayerOperation | undefined;
@@ -614,7 +718,14 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        nodes.push({ x, y, z, risk, closest, steps: n.steps + 1 });
+        // A closer zombie can mask a shrinking gap to a creeper in
+        // the shared minimum. Only promote exits clear of each blast.
+        const blastSafe =
+          n.blastSafe &&
+          blasts.every(
+            (h) => Math.hypot(x + 0.5 - h.x, z + 0.5 - h.z) >= h.gap,
+          );
+        nodes.push({ x, y, z, risk, closest, blastSafe, steps: n.steps + 1 });
         if (
           door ||
           mattress ||
@@ -646,13 +757,17 @@ export function escapeRoute(
             Math.abs(t.y - y) < 2 &&
             ux * t.x + uz * t.z > 0.9 * Math.hypot(ux, uz),
         );
+        const backIntoPocket =
+          pocket &&
+          Math.abs(pocket.y - y) < 1.5 &&
+          Math.hypot(x + 0.5 - pocket.x, z + 0.5 - pocket.z) < 0.75;
         const score =
           gap -
           risk -
           0.08 * n.steps -
           (repeats ? 4 : 0) -
           (reversal ? 4 : 0) -
-          (retracing ? 1.5 : 0);
+          (retracing || backIntoPocket ? 1.5 : 0);
         if (
           archer &&
           n.steps < 6 &&
@@ -764,16 +879,32 @@ export function escapeRoute(
           shelter = exit(x, y, z);
           shelterScore = score;
         }
-        if (gap > start + 0.4 && score > best) {
-          best = score;
-          result = exit(x, y, z);
+        if (gap > start + 0.4) {
+          if (score > best) {
+            best = score;
+            result = exit(x, y, z);
+          }
+          // At the edge of a block, centring in place can outscore a
+          // side exit after a recent turn or a step up. Keep a real
+          // escape that does not cut across another threat.
+          if (
+            blasts.length &&
+            blastSafe &&
+            Math.hypot(ux, uz) >= 1.5 &&
+            closest >= minimumGap &&
+            risk <= 0.6 &&
+            score > blastScore
+          ) {
+            blastScore = score;
+            blastExit = exit(x, y, z);
+          }
         }
         if (
           home &&
           !reversal &&
           // An arc around a pursuer can briefly increase the distance
           // home. A retreat that always widens both gaps cannot turn back.
-          distance > Math.max(6, buffer - 3) &&
+          distance > (blastPursuit ? 6 : Math.max(6, buffer - 3)) &&
           // A thrower keeps pace with a walk. A short turn toward home
           // inside its pursuit range can lead straight into another splash.
           gap >=
@@ -786,6 +917,21 @@ export function escapeRoute(
           const gain =
             Math.abs(distance - buffer) -
             Math.abs(Math.hypot(home.x - x - 0.5, home.z - z - 0.5) - buffer);
+          // Taking shorter turns to hold the arc can keep renewing a
+          // 15-block pursuit indefinitely. If four blocks of advance still
+          // leave us clear, finish that leg before resuming the trip.
+          if (
+            blastPursuit &&
+            // Farther out, take the same opportunity only when the turn
+            // stays on the way home or adds at most one block to the arc.
+            (distance <= buffer + 6 || gain >= -1) &&
+            gap >= 15 + 4 &&
+            Math.hypot(home.x - x - 0.5, home.z - z - 0.5) >= 12 &&
+            score + gain > breakawayScore
+          ) {
+            breakaway = exit(x, y, z);
+            breakawayScore = score + gain;
+          }
           const screened =
             shooters.length > 0 &&
             shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
@@ -793,7 +939,7 @@ export function escapeRoute(
           // Break sideways before spending another full sprint away.
           if (
             (buffer || (allowForAdvance && distance > 13)) &&
-            distance >= buffer + 6 &&
+            (blastPursuit || distance >= buffer + 6) &&
             gain >= -2 &&
             gap >= 10 &&
             Math.hypot(ux, uz) >= 5 &&
@@ -804,6 +950,7 @@ export function escapeRoute(
           }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
           if (
+            (!blastPursuit || distance > buffer || gain >= 0) &&
             (!allowForAdvance || gap >= 13) &&
             (gain >= -0.5 || (gain >= -1.5 && gap >= start + 2)) &&
             (gain >= 2.5 || gap > start + 0.4) &&
@@ -827,7 +974,15 @@ export function escapeRoute(
     preserveClearance?.(minimumGap);
     return shelter;
   }
-  returnExit ??= flank;
+  if (
+    blastExit &&
+    result?.kind === "move_to" &&
+    Math.hypot(result.position.x - p.x, result.position.z - p.z) < 1
+  ) {
+    preserveClearance?.(minimumGap);
+    return blastExit;
+  }
+  returnExit = breakaway ?? returnExit ?? flank;
   if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
   if (turn) preserveClearance?.(cornerGap);
@@ -1044,12 +1199,16 @@ export function blastThreat(mobs: readonly Mob[]) {
   );
 }
 
+// A weapon cannot make a close approach safe at this health. Use the
+// same decision before setting out and when a contact enters the route.
+const badlyHurt = (v: View) => (v.self.health ?? 0) <= 10;
+
 export function outmatched(v: View, mobs: readonly Mob[]) {
   return (
     mobs.some(potionThreat) ||
     !!blastThreat(mobs) ||
     mobs.filter((m) => m.distance <= 7).length >= 2 ||
-    ((v.self.health ?? 0) <= 10 && mobs.some((m) => m.distance <= 12))
+    (badlyHurt(v) && mobs.some((m) => m.distance <= 12))
   );
 }
 
@@ -1108,7 +1267,13 @@ function protectedForContact(v: View) {
     );
   });
 }
-const meleeGroup = new Set(["zombie", "husk", "zombie_villager", "spider"]);
+const meleeGroup = new Set([
+  "zombie",
+  "husk",
+  "zombie_villager",
+  "spider",
+  "enderman",
+]);
 
 // Travel and excavation cannot maintain an active block. A shield in the
 // off hand is available for a later guard, not passive protection now.
@@ -1116,21 +1281,103 @@ export function exposedToMelee(v: View) {
   return !protectedForContact(v);
 }
 
+// Do not perpetuate an escape solely because other contacts remain in
+// sight. Healthy, equipped walkers still monitor their next route for
+// blast threats. Shooters, unknown threats and close groups keep priority.
+export function clearForTravel(v: View, mobs: readonly Mob[]) {
+  return (
+    (v.self.health ?? 0) >= 16 &&
+    protectedForContact(v) &&
+    !unarmed(v) &&
+    mobs.every((m) =>
+      m.name === "creeper"
+        ? m.distance >= 13
+        : meleeGroup.has(m.name) && m.distance > 7,
+    )
+  );
+}
+
+// A clear next step is not the same as losing a pursuer. Returning at
+// 13 blocks can cross its path again before it drops the chase. Only
+// extend an actual blast retreat, never initiate one for a distant mob.
+export function continuingBlastPursuit(
+  mobs: readonly Mob[],
+  retreatActive: boolean,
+) {
+  return (
+    retreatActive && mobs.some((m) => m.name === "creeper" && m.distance <= 16)
+  );
+}
+
+// Once a blast threat leaves sight, avoid folding straight back across
+// the last escape leg. Steer by our own footprint, not a hidden entity.
+export function finishBlastTurn(
+  v: View,
+  home: { x: number; z: number } | undefined,
+  from: { x: number; y: number; z: number; dimension: string } | undefined,
+) {
+  if (!home || from?.dimension !== v.dimension || (v.self.food ?? 0) <= 6)
+    return;
+  const p = v.self.position;
+  const dx = from.x - p.x,
+    dz = from.z - p.z;
+  const distance = Math.hypot(home.x - p.x, home.z - p.z);
+  if (
+    distance > 8 &&
+    distance <= 38 &&
+    Math.hypot(dx, dz) <= 30 &&
+    Math.hypot(dx, dz) >= 4 &&
+    dx * (home.x - p.x) + dz * (home.z - p.z) > 0
+  )
+    return from;
+}
+
+// Do not drop to walking just as the pursuer falls out of view. Only
+// carry sprint into a short return leg, never a new expedition.
+export function sprintHome(
+  v: View,
+  goal: { x: number; y: number; z: number },
+  home: { x: number; y: number; z: number } | undefined,
+) {
+  const p = v.self.position;
+  return (
+    !!home &&
+    (v.dimension === "overworld" || v.dimension === "minecraft:overworld") &&
+    !v.self.inWater &&
+    !v.self.inLava &&
+    (v.self.food ?? 0) > 6 &&
+    Math.hypot(goal.x - home.x, goal.y - home.y, goal.z - home.z) <= 4 &&
+    Math.hypot(goal.x - p.x, goal.y - p.y, goal.z - p.z) <= 38
+  );
+}
+
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact
 // must not consume the monitor or hide another mob on the same route.
 export function travelContact(v: View, owner: string, evading?: number) {
-  const exposed = exposedToMelee(v);
+  const exposed = exposedToMelee(v) || badlyHurt(v);
   const watchNew = !exposed && unarmed(v);
   const known = watchNew
     ? new Set(visibleThreats(v, owner).map((m) => m.id))
     : undefined;
   return (id: number, name: string) =>
     !(name === "witch" && id === evading) &&
-    (name === "creeper" || exposed || (watchNew && !known?.has(id)));
+    (name === "creeper" ||
+      name === "enderman" ||
+      exposed ||
+      (watchNew && !known?.has(id)));
 }
 
 function closeMeleeContact(name: string, distance: number, dy: number) {
   return meleeGroup.has(name) && distance <= 6 && Math.abs(dy) <= 2;
+}
+
+// Match the meal decision's proximity threshold so a deliberate meal
+// under existing pressure is not cancelled on every attempt.
+export function mealContact(name: string, distance: number, dy: number) {
+  return (
+    (name === "creeper" && distance < 9) ||
+    (distance < 5 && closeMeleeContact(name, distance, dy))
+  );
 }
 
 // A stationary miner has no direction of travel. Use the same ranges as
@@ -1139,7 +1386,8 @@ export function digContact(v: View) {
   const exposed = !v.self.inWater && exposedToMelee(v);
   return (name: string, distance: number, dy: number) =>
     (name === "creeper" && distance <= blastWatchRadius) ||
-    (exposed && closeMeleeContact(name, distance, dy));
+    ((exposed || (name === "enderman" && !v.self.inWater)) &&
+      closeMeleeContact(name, distance, dy));
 }
 
 export function digThreat(v: View, owner: string) {
@@ -1236,12 +1484,72 @@ export function meleeEvidence(result: PlayerOperationResult, owner: string) {
 }
 
 export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
-  return (hit || exposedToMelee(v)) && meleeInReach(v, mobs);
+  return mobs.some(
+    (m) =>
+      (hit || exposedToMelee(v) || m.name === "enderman") &&
+      closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y),
+  );
 }
 
 // One decision per observation. No saved pursuit or test-only actions.
 export class FieldDefense {
   private pursuer: (Contact & { holdUntil?: number }) | undefined;
+
+  private approaching?: Contact & { closest: number };
+
+  // With no exit, avoid switching back to a mining tool between drawing
+  // a weapon and striking. Only a shrinking gap extends the short recheck.
+  prepareContact(
+    v: View,
+    mob: Mob,
+    body: PlayerBody,
+    now: number,
+    permitted: (op: PlayerOperation) => boolean,
+  ): Step | undefined {
+    if (
+      !body.trackContact ||
+      !exposedToMelee(v) ||
+      v.self.inWater ||
+      v.self.inLava ||
+      v.self.onFire ||
+      (v.self.food ?? 0) <= 6 ||
+      mob.distance <= 2.95 ||
+      mob.distance > 6 ||
+      !meleeGroup.has(mob.name) ||
+      Math.abs(mob.position.y - v.self.position.y) > 1.5
+    )
+      return;
+    const prior = this.approaching;
+    if (prior?.id !== mob.id || !prior.live()) {
+      const live = body.trackContact(mob.id, 6);
+      if (!live()) return;
+      this.approaching = {
+        id: mob.id,
+        live,
+        closest: mob.distance,
+        expires: now + 540,
+      };
+    } else if (mob.distance <= prior.closest - 0.25) {
+      prior.closest = mob.distance;
+      prior.expires = now + 540;
+    } else if (now >= prior.expires || mob.distance > prior.closest + 0.5)
+      return;
+    if (!armedHand(v)) {
+      const weapon = findRetaliationWeaponUpgrade(v);
+      if (weapon && now >= this.checkedAt) {
+        const operation = {
+          kind: "equip",
+          destination: "hand",
+          item: weapon.item.name,
+        } as const;
+        if (permitted(operation)) {
+          this.checkedAt = now + 1000;
+          return { operation, wait: 180 };
+        }
+      }
+    }
+    return { wait: 180 };
+  }
 
   // No approach and no new pursuit. Make space at arm’s length before
   // eating or when cornered. Choose the next exit from a fresh observation.
@@ -1264,6 +1572,7 @@ export class FieldDefense {
     const mob = mobs.find(
       (m) =>
         meleeGroup.has(m.name) &&
+        (m.name !== "enderman" || body.recentDamageFrom?.(m.id)) &&
         m.distance <= 2.95 &&
         Math.abs(m.position.y - v.self.position.y) <= 1.5,
     );
@@ -1277,6 +1586,30 @@ export class FieldDefense {
     return { operation, checks: { sameContact }, wait: 150 };
   }
 
+  // Teleportation can erase an entire escape before the move completes.
+  // Use a hit attributed to this individual, never anger at another player.
+  noteAttacker(mobs: readonly Mob[], body: PlayerBody, now: number) {
+    const mob = mobs[0];
+    if (
+      mobs.length !== 1 ||
+      mob?.name !== "enderman" ||
+      !body.trackContact ||
+      !body.recentDamageFrom?.(mob.id)
+    )
+      return;
+    if (
+      this.pursuer?.id === mob.id &&
+      this.pursuer.live() &&
+      this.pursuer.expires > now
+    )
+      return;
+    this.pursuer = {
+      id: mob.id,
+      live: body.trackContact(mob.id),
+      expires: now + 10000,
+    };
+  }
+
   // Bind the entity before moving. Only a confirmed escape arms the response.
   trackRetreat(mobs: readonly Mob[], body: PlayerBody) {
     const mob = mobs[0];
@@ -1284,6 +1617,7 @@ export class FieldDefense {
       !mob ||
       mobs.length !== 1 ||
       !meleeGroup.has(mob.name) ||
+      mob.name === "enderman" ||
       !body.trackContact
     )
       return;
@@ -1301,16 +1635,12 @@ export class FieldDefense {
     const mob = mobs[0],
       contact = this.pursuer;
     if (
-      !contact ||
-      now >= contact.expires ||
       !mob ||
       mobs.length !== 1 ||
-      mob.id !== contact.id ||
       !meleeGroup.has(mob.name) ||
-      !contact.live() ||
-      mob.distance > 2.95 ||
+      mob.distance > 6 ||
       Math.abs(mob.position.y - v.self.position.y) > 1.5 ||
-      (v.self.health ?? 0) < 16 ||
+      (v.self.health ?? 0) < (mob.name === "enderman" ? 11 : 16) ||
       !protectedForContact(v) ||
       v.self.inWater ||
       v.self.onFire ||
@@ -1318,9 +1648,20 @@ export class FieldDefense {
       v.window
     )
       return;
+    const inReach = mob.distance <= 2.95;
+    const confirmed =
+      contact &&
+      now < contact.expires &&
+      mob.id === contact.id &&
+      contact.live();
+    // Draw before the first blow when a fast attacker is closing. A drawn
+    // weapon does not grant permission to swing or to follow a teleport.
+    if ((!confirmed || !inReach) && mob.name !== "enderman") return;
     if (!armedHand(v)) {
+      if (mob.name === "enderman" && now < this.checkedAt) return;
       const weapon = findRetaliationWeaponUpgrade(v);
       if (!weapon) return;
+      if (mob.name === "enderman") this.checkedAt = now + 1000;
       return {
         operation: {
           kind: "equip",
@@ -1330,6 +1671,7 @@ export class FieldDefense {
         wait: 150,
       };
     }
+    if (!confirmed || !inReach) return;
     // A confirmed hit can leave this pursuer within reach. Reobserve
     // during this swing only, instead of starting a new escape on cooldown.
     if (now < this.strikeAfter)
@@ -1449,7 +1791,11 @@ export class FieldDefense {
       mobs.length === 2 &&
       (mobs.some((m) => m.distance <= 7) || this.engaged.length > 0) &&
       mobs.every(
-        (m) => meleeGroup.has(m.name) && m.health !== null && m.distance <= 12,
+        (m) =>
+          m.name !== "enderman" &&
+          meleeGroup.has(m.name) &&
+          m.health !== null &&
+          m.distance <= 12,
       );
     const singleCreeper = mobs.length === 1 && mob?.name === "creeper";
     const engaged = !!mob && this.engaged.some((c) => c.id === mob.id);

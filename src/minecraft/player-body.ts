@@ -1,3 +1,4 @@
+import { isHostileEntity } from "../decision/hostile-classification.js";
 import { walkingHeight } from "./footing.js";
 import {
   category,
@@ -29,6 +30,7 @@ import pathfinderPackage, {
 import { Vec3 } from "vec3";
 import {
   animalInfo,
+  fleece,
   conserve,
   type AnimalCheck,
 } from "../decision/animal-conservation.js";
@@ -47,6 +49,7 @@ import {
   visibleWorkBlockCenter,
   oreAim,
   raycastHitPosition,
+  visibleRepairFace,
   observePlayerBody,
   visibleDigContact,
   travelThreat,
@@ -72,10 +75,11 @@ import {
 } from "./player-body-knowledge.js";
 import {
   IndoorDoors,
+  occupied,
   type DoorClosure,
   type DoorSkip,
 } from "./indoor-doors.js";
-import { openPassage } from "./door-passage.js";
+import { doorState, openPassage } from "./door-passage.js";
 import {
   isHandOperableDoor,
   NavigationMovements,
@@ -519,6 +523,7 @@ export interface FieldActionChecks {
   readonly confirmFeed?: (held: string) => boolean;
   readonly boatCourse?: BodyBlockCoordinates;
   readonly terrain?: Access;
+  readonly routeLighting?: boolean;
   readonly homeSurface?: number;
   /** Local equip constraint, including after closing a container. */
   readonly minimumDurability?: number;
@@ -529,9 +534,16 @@ export interface FieldActionChecks {
   readonly rangedContact?: number;
   readonly sameContact?: () => boolean;
   readonly allowDoorControls?: boolean;
+  readonly workshopDoor?: {
+    door: BodyBlockCoordinates;
+    cross: boolean;
+    clearDirt?: true;
+  };
   readonly stopOnStall?: boolean | "resumeFace";
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
+  readonly watchThrower?: number;
   readonly travelContact?: (id: number, name: string) => boolean;
+  readonly watchMeal?: FieldActionChecks["watchDig"];
   readonly watchDig?: {
     readonly accept: (name: string, distance: number, dy: number) => boolean;
     readonly interrupt: () => void;
@@ -544,6 +556,7 @@ export interface FieldActionChecks {
   readonly securePassage?: (p: BodyBlockCoordinates) => boolean;
   readonly confirmDig?: (view: PlayerBodyObservation, map: Worksite) => boolean;
   readonly confirmPlacement?: () => boolean;
+  readonly repairPlacement?: boolean;
   readonly replaceLava?: true;
   readonly clearBurial?: true;
   readonly confirmTilling?: () => boolean;
@@ -582,6 +595,7 @@ export interface PlayerBody {
   ): Promise<PlayerOperationResult>;
   stop(): Promise<void>;
   stopActiveOperation?(): Promise<void>;
+  recoveringBreath?(): boolean;
   setWaterRecoveryEnabled?(enabled: boolean): void;
   knowledge(query: string): PlayerKnowledge;
   onEvent(listener: (event: PlayerBodyEvent) => void): () => void;
@@ -617,6 +631,7 @@ interface ActiveOperation {
   botDisconnected: boolean;
   recoveryPending?: boolean;
   effectItemName?: string;
+  shearing?: { uuid: string; item: string };
   shieldBlocked?: boolean;
   consumeStatusObserved?: boolean;
   consumeStatusLifeGeneration?: number;
@@ -2092,6 +2107,16 @@ function operationEvidence(
           countNamedItem(after, itemName) < countNamedItem(before, itemName)
         );
       }
+      if (active.shearing) {
+        const sheep = bot.entities[operation.target.entityId];
+        const wool = sheep && fleece(bot, sheep);
+        return (
+          !!sheep?.isValid &&
+          sheep.uuid === active.shearing.uuid &&
+          wool?.item === active.shearing.item &&
+          wool.sheared
+        );
+      }
       return (
         JSON.stringify(before.window) !== JSON.stringify(after.window) ||
         (active.effectItemName !== undefined &&
@@ -2639,6 +2664,18 @@ export class MineflayerPlayerBody implements PlayerBody {
     bot.off("physicsTick", this.onWaterTick);
     this.water.release(bot);
   }
+  public recoveringBreath(): boolean {
+    return !!(
+      this.waterEnabled &&
+      this.boundBot &&
+      !this.botLifeDead &&
+      !this.boundBotEnded &&
+      this.water.recoveringBreath(
+        this.boundBot,
+        this.getAuthoritativeOxygen?.() ?? null,
+      )
+    );
+  }
   public setWaterRecoveryEnabled(enabled: boolean): void {
     if (this.waterEnabled === enabled) return;
     this.waterEnabled = enabled;
@@ -2663,6 +2700,13 @@ export class MineflayerPlayerBody implements PlayerBody {
       !this.botLifeDead &&
       life === this.lifeGeneration &&
       bot.entities[entityId] === entity &&
+      (entity.name !== "enderman" ||
+        isHostileEntity(
+          entity.name,
+          entity.type,
+          bot.registry,
+          entity.metadata,
+        )) &&
       (within === undefined ||
         (entity.health !== 0 &&
           entity.position.distanceTo(bot.entity.position) <= within));
@@ -2922,6 +2966,10 @@ export class MineflayerPlayerBody implements PlayerBody {
     const craftCrossedLife = operation.kind === "craft" && !sameLife;
     const confirmed =
       (active.checks?.rangedContact === undefined || sameLife) &&
+      // A position inside the goal cell can still be an interrupted
+      // swim or a transient jump before the server corrects the player.
+      (!active.checks?.surfaceSwim ||
+        (commandError === undefined && !controller.signal.aborted)) &&
       !active.interruptedForAir &&
       (operation.kind !== "window_transfer" ||
         (sameLife &&
@@ -3330,12 +3378,13 @@ export class MineflayerPlayerBody implements PlayerBody {
         b?.boundingBox === "block" &&
         b.name !== "magma_block" &&
         allowed(p) &&
-        [0, 1, 2, 3].every(
+        [0, 1].every(
           (h) => bot.blockAt(p.offset(0, h, 0), false)?.name === "air",
         )
       );
     };
     let started = false;
+    let jump = false;
     try {
       for (let tick = 0; tick < 90; tick++) {
         if (!this.isCurrentAction(bot, signal, active))
@@ -3344,22 +3393,53 @@ export class MineflayerPlayerBody implements PlayerBody {
           feet = p.floored();
         const gap = (target.x - p.x) * dx + (target.z - p.z) * dz;
         if (
-          gap < 4 ||
-          Math.abs((target.x - p.x) * dz + (target.z - p.z) * dx) > 0.28 ||
+          gap < 0.9 ||
+          Math.abs((target.x - p.x) * dz + (target.z - p.z) * dx) > 0.5 ||
           p.y < start.y - 0.1 ||
           p.y > start.y + 1.5
         )
           break;
         if (bot.entity.onGround) {
+          const remaining =
+            (Math.floor(target.x) - feet.x) * dx +
+            (Math.floor(target.z) - feet.z) * dz;
           if (
-            gap < 6 ||
             feet.y !== start.y ||
-            ![0, 1, 2, 3, 4, 5].every((i) =>
-              floor(feet.offset(i * dx, 0, i * dz)),
+            ![0, 1, 2, 3, 4, 5].every(
+              (i) => i > remaining || floor(feet.offset(i * dx, 0, i * dz)),
             )
           )
             break;
-          await bot.look(Math.atan2(-dx, -dz), 0, true);
+          // Sprint under the overhang. Only jump once the entire arc clears it.
+          jump =
+            gap >= 5 &&
+            [0, 1, 2, 3, 4, 5].every((i) =>
+              [2, 3].every(
+                (h) =>
+                  bot.blockAt(feet.offset(i * dx, h, i * dz), false)?.name ===
+                  "air",
+              ),
+            );
+          // Approach the centreline before leaving the ground. Check
+          // the extra strip when the player overlaps the adjacent cell.
+          const side = (target.x - p.x) * dz + (target.z - p.z) * dx;
+          if (Math.abs(side) > 0.19) {
+            const n = -Math.sign(side);
+            if (
+              ![0, 1, 2, 3].every(
+                (i) =>
+                  i > remaining ||
+                  floor(feet.offset(i * dx + n * dz, 0, i * dz + n * dx)),
+              )
+            )
+              break;
+            jump = false;
+          }
+          await bot.look(
+            Math.atan2(-dx - (side * dz) / 2, -dz - (side * dx) / 2),
+            0,
+            true,
+          );
           if (!this.isCurrentAction(bot, signal, active))
             throw abortError(signal);
           started = true;
@@ -3367,7 +3447,7 @@ export class MineflayerPlayerBody implements PlayerBody {
           bot.setControlState("sprint", true);
         }
         if (!started) return;
-        bot.setControlState("jump", tick > 1 && bot.entity.onGround);
+        bot.setControlState("jump", jump && tick > 1 && bot.entity.onGround);
         await waitForPhysicsTick(bot, signal);
       }
     } finally {
@@ -3580,6 +3660,36 @@ export class MineflayerPlayerBody implements PlayerBody {
     )
       return;
     active.controller.abort(new Error(message));
+  }
+
+  private async watchContact(
+    bot: Bot,
+    signal: AbortSignal,
+    active: ActiveOperation,
+    watch: FieldActionChecks["watchDig"],
+    run: () => Promise<void>,
+  ) {
+    if (!watch) return run();
+    const checkContact = () => {
+      if (!this.isCurrentAction(bot, signal, active)) return;
+      try {
+        if (!visibleDigContact(bot, watch.accept)) return;
+      } catch {
+        return;
+      } // The entity or its chunk can unload between ticks.
+      bot.off("physicsTick", checkContact);
+      watch.interrupt();
+    };
+    bot.on("physicsTick", checkContact);
+
+    try {
+      // The view used to select a meal predates equipping the food.
+      if (active.operation.kind === "consume") checkContact();
+      throwIfAborted(signal);
+      await run();
+    } finally {
+      bot.off("physicsTick", checkContact);
+    }
   }
 
   private isCurrentAction(
@@ -3822,6 +3932,7 @@ export class MineflayerPlayerBody implements PlayerBody {
                     bot,
                     operation.position,
                     active.checks?.travelContact,
+                    active.checks?.watchThrower,
                   );
                 } catch {
                   return;
@@ -3857,27 +3968,55 @@ export class MineflayerPlayerBody implements PlayerBody {
               !valid()
             )
               throw new Error("Unsafe surface leg");
+            // Pull clear of the corner before jumping onto an adjacent
+            // lip. At the edge of a narrow opening the player's shoulder
+            // can overlap the wall beside the target.
+            const center = start.floored().offset(0.5, 0, 0.5);
+            const landing = target.y === center.y + 1;
+            let align =
+              landing &&
+              Math.abs(target.x - center.x) + Math.abs(target.z - center.z) ===
+                1;
             try {
               for (let tick = 0; tick < 110; tick++) {
                 if (!this.isCurrentAction(bot, signal, active))
                   throw abortError(signal);
                 const pos = bot.entity.position;
-                const dx = target.x - pos.x,
-                  dz = target.z - pos.z;
+                if (
+                  align &&
+                  (Math.hypot(center.x - pos.x, center.z - pos.z) < 0.14 ||
+                    tick >= 12)
+                )
+                  align = false;
+                const aim = align ? center : target;
+                const dx = aim.x - pos.x,
+                  dz = aim.z - pos.z;
                 const distance = Math.hypot(dx, dz);
                 // Match the block used by post-action verification. A bob
                 // just below the surface still occupies the lower cell.
                 if (
+                  !align &&
                   distance < 0.38 &&
                   Math.abs(target.y - pos.y) < 0.45 &&
                   Math.floor(pos.y) === Math.floor(target.y)
-                )
-                  return;
+                ) {
+                  if (!landing) return;
+                  if (!valid()) throw new Error("Shore blocked");
+                  if (
+                    bot.entity.onGround &&
+                    !(bot.entity as { isInWater?: boolean }).isInWater
+                  )
+                    return;
+                  bot.setControlState("forward", false);
+                  bot.setControlState("jump", false);
+                  await waitForPhysicsTick(bot, signal);
+                  continue;
+                }
                 // The swim already steers up to breathe. Yield to an actual
                 // recovery interrupt or a lost surface, not a health estimate.
                 if (!valid() || pos.y < start.y - 1.25)
                   throw new Error("Surface leg interrupted");
-                if (distance > 0.25)
+                if (align || distance > 0.25)
                   await bot.look(Math.atan2(-dx, -dz), 0, true);
                 if (!this.isCurrentAction(bot, signal, active))
                   throw abortError(signal);
@@ -3885,12 +4024,13 @@ export class MineflayerPlayerBody implements PlayerBody {
                 // initial plunge too deep to keep surface control.
                 bot.setControlState(
                   "jump",
-                  active.checks.homeSurface === undefined ||
-                    (bot.entity as { isInWater?: boolean }).isInWater ===
-                      true ||
-                    pos.y < active.checks.homeSurface - 0.1,
+                  !align &&
+                    (active.checks.homeSurface === undefined ||
+                      (bot.entity as { isInWater?: boolean }).isInWater ===
+                        true ||
+                      pos.y < active.checks.homeSurface - 0.1),
                 );
-                bot.setControlState("forward", distance > 0.25);
+                bot.setControlState("forward", align || distance > 0.25);
                 await waitForPhysicsTick(bot, signal);
               }
               throw new Error("Surface leg stalled");
@@ -3902,6 +4042,17 @@ export class MineflayerPlayerBody implements PlayerBody {
             }
           }
           try {
+            const current = () => this.isCurrentAction(bot, signal, active);
+            const access = () =>
+              current() ? active.checks?.terrain?.() : undefined;
+            const light =
+              active.checks?.routeLighting &&
+              !gap &&
+              !crossing &&
+              !policy &&
+              !active.checks.workshopDoor
+                ? routeLighting(bot, access, signal, target)
+                : undefined;
             const walk = (leg: GoalTypes.Goal) =>
               this.doors.travel(
                 bot,
@@ -3917,16 +4068,79 @@ export class MineflayerPlayerBody implements PlayerBody {
                     1,
                     valid,
                   ),
+                current,
+                light,
               );
-            if (active.checks?.terrain) {
+            const gate = active.checks?.workshopDoor;
+            if (gate) {
+              const permit = active.checks?.securePassage;
+              if (!permit?.(gate.door)) throw Error("Workshop route changed");
+              const open = () =>
+                openPassage(
+                  bot,
+                  target,
+                  signal,
+                  (block, face, check) =>
+                    activateBlockCancellable(
+                      bot,
+                      block,
+                      signal,
+                      undefined,
+                      face,
+                      check,
+                    ),
+                  { door: gate.door, permit },
+                );
+              if (gate.cross && !(await open()))
+                throw Error("Workshop gate unavailable");
+              if (gate.cross && gate.clearDirt) {
+                const from = bot.entity.position.floored();
+                const door = new Vec3(gate.door.x, gate.door.y, gate.door.z);
+                const at = door.plus(door.minus(from));
+                const obstruction = bot.blockAt(at, false);
+                if (
+                  from.y !== door.y ||
+                  from.distanceTo(door) !== 1 ||
+                  !at.equals(
+                    new Vec3(target.x, target.y, target.z).floored(),
+                  ) ||
+                  obstruction?.name !== "dirt" ||
+                  bot.blockAt(at.offset(0, -1, 0), false)?.boundingBox !==
+                    "block" ||
+                  bot.blockAt(at.offset(0, 1, 0), false)?.boundingBox !==
+                    "empty"
+                )
+                  throw Error("Workshop landing changed");
+                const current = () =>
+                  this.isCurrentAction(bot, signal, active) &&
+                  permit(door) &&
+                  permit(door.offset(0, 1, 0)) &&
+                  permit(at)
+                    ? active.checks?.terrain?.()
+                    : undefined;
+                active.routeEditStarted = true;
+                await performRouteEdit(
+                  bot,
+                  { kind: "dig", at, from, state: obstruction.stateId },
+                  current,
+                  signal,
+                );
+                if (bot.blockAt(at, false)?.name !== "air" || !current())
+                  throw Error("Workshop landing still blocked");
+                // A slow dig can outlast the button pulse.
+                if (
+                  !doorState((p) => bot.blockAt(p, false), door, true) &&
+                  !(await open())
+                )
+                  throw Error("Workshop gate closed");
+              }
+              await walk(goal);
+            } else if (active.checks?.terrain) {
               await navigate(
                 bot,
                 goal,
                 signal,
-                () =>
-                  this.isCurrentAction(bot, signal, active)
-                    ? active.checks?.terrain?.()
-                    : undefined,
+                access,
                 walk,
                 (edit, current) => {
                   active.routeEditStarted = true;
@@ -4162,18 +4376,32 @@ export class MineflayerPlayerBody implements PlayerBody {
               () => door.canClose(bot),
             );
           } else if (active.checks?.confirmTilling) {
-            await activateBlockCancellable(
-              bot,
-              block,
-              signal,
-              undefined,
-              1,
-              () =>
-                active.checks?.confirmTilling?.() === true &&
-                bot.heldItem?.name.endsWith("_hoe") === true &&
-                bot.blockAt(block.position)?.name === block.name &&
-                bot.blockAt(block.position.offset(0, 1, 0))?.name === "air",
-            );
+            // On a bridged server, using the hoe while standing can leave
+            // the soil unchanged with a shield equipped. Keep both hands
+            // intact and release only the posture this action requested.
+            const crouch =
+              bot.inventory.slots[bot.getEquipmentDestSlot("off-hand")]
+                ?.name === "shield" && !bot.getControlState("sneak");
+            try {
+              if (crouch) {
+                bot.setControlState("sneak", true);
+                await waitTicks(2, signal);
+              }
+              await activateBlockCancellable(
+                bot,
+                block,
+                signal,
+                undefined,
+                1,
+                () =>
+                  active.checks?.confirmTilling?.() === true &&
+                  bot.heldItem?.name.endsWith("_hoe") === true &&
+                  bot.blockAt(block.position)?.name === block.name &&
+                  bot.blockAt(block.position.offset(0, 1, 0))?.name === "air",
+              );
+            } finally {
+              if (crouch) bot.setControlState("sneak", false);
+            }
           } else await activateBlockCancellable(bot, block, signal);
           return;
         }
@@ -4193,6 +4421,13 @@ export class MineflayerPlayerBody implements PlayerBody {
             !active.checks.confirmFeed(heldItem.name)
           )
             throw Error("Herd changed");
+          if (heldItem.name === "shears") {
+            const wool = fleece(bot, entity);
+            if (!wool || wool.sheared || !entity.uuid)
+              throw Error("Sheep changed");
+            active.shearing = { uuid: entity.uuid, item: wool.item };
+          }
+          // Both shearing and feeding require a hit relative to the animal.
           const hit = entity.position.offset(0, entity.height * 0.55, 0);
           await waitForAction(bot.activateEntityAt(entity, hit), signal);
           await waitTicks(5, signal);
@@ -4278,24 +4513,15 @@ export class MineflayerPlayerBody implements PlayerBody {
         }
         throwIfAborted(signal);
         const face = visibleOreFace(bot, block);
-        const watch = active.checks?.watchDig;
-        const checkDigContact = () => {
-          if (!watch || !this.isCurrentAction(bot, signal, active)) return;
-          try {
-            if (!visibleDigContact(bot, watch.accept)) return;
-          } catch {
-            return;
-          } // The entity or its chunk can unload between ticks.
-          bot.off("physicsTick", checkDigContact);
-          watch.interrupt();
-        };
-        if (watch) bot.on("physicsTick", checkDigContact);
-        try {
-          if (face) await bot.dig(block, true, face);
-          else await bot.dig(block);
-        } finally {
-          if (watch) bot.off("physicsTick", checkDigContact);
-        }
+        await this.watchContact(
+          bot,
+          signal,
+          active,
+          active.checks?.watchDig,
+          () => {
+            return face ? bot.dig(block, true, face) : bot.dig(block);
+          },
+        );
         return;
       }
       case "place": {
@@ -4320,11 +4546,19 @@ export class MineflayerPlayerBody implements PlayerBody {
           throw new Error(`Target position is occupied by ${current.name}`);
         await bot.equip(item, "hand");
         if (signal.aborted) throw abortError(signal);
-        const visibleBlockKeys = new Set(
-          observePlayerBody(bot, undefined, {
-            closeRange: true,
-          }).perception.blocks.map((candidate) => blockKey(candidate.position)),
-        );
+        const repair =
+          active.checks?.repairPlacement &&
+          active.checks.confirmPlacement &&
+          !operation.face;
+        const visibleBlockKeys = repair
+          ? undefined
+          : new Set(
+              observePlayerBody(bot, undefined, {
+                closeRange: true,
+              }).perception.blocks.map((candidate) =>
+                blockKey(candidate.position),
+              ),
+            );
         const faceNormal =
           operation.face === undefined ? undefined : faceVector(operation.face);
         const choices =
@@ -4345,6 +4579,15 @@ export class MineflayerPlayerBody implements PlayerBody {
           faceNormal?.y === 0 &&
           active.checks?.confirmPlacement !== undefined &&
           [2, 3].includes(Math.floor(bot.entity.position.y) - destination.y);
+        const checkFace = (block: Block, face: Vec3) =>
+          repair
+            ? visibleRepairFace(
+                bot,
+                bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0),
+                block.position,
+                face,
+              )
+            : visibleShaftFace(bot, block, face);
         let reference: Block | null = null;
         let selectedFace: Vec3 | undefined;
         for (const face of choices) {
@@ -4352,9 +4595,9 @@ export class MineflayerPlayerBody implements PlayerBody {
           if (
             candidate !== null &&
             candidate.boundingBox === "block" &&
-            (shaft
-              ? visibleShaftFace(bot, candidate, face)
-              : (visibleBlockKeys.has(blockKey(candidate.position)) ||
+            (shaft || repair
+              ? checkFace(candidate, face)
+              : (visibleBlockKeys?.has(blockKey(candidate.position)) ||
                   (isSeed(operation.item) &&
                     candidate.name === "farmland" &&
                     face.y === 1)) &&
@@ -4380,10 +4623,14 @@ export class MineflayerPlayerBody implements PlayerBody {
                 active.checks?.confirmPlacement?.() === true &&
                 bot.heldItem?.name === operation.item &&
                 bot.blockAt(destination)?.name ===
-                  (active.checks.replaceLava ? "lava" : "air") &&
+                  (active.checks.replaceLava
+                    ? "lava"
+                    : current.name === "cave_air"
+                      ? "cave_air"
+                      : "air") &&
                 bot.blockAt(reference.position)?.stateId ===
                   reference.stateId &&
-                (!shaft || visibleShaftFace(bot, reference, selectedFace))
+                (!(shaft || repair) || checkFace(reference, selectedFace))
             : undefined,
         );
         return;
@@ -4558,7 +4805,13 @@ export class MineflayerPlayerBody implements PlayerBody {
         // acknowledgement. cleanupAction releases use, but that packet does
         // not settle consume(). Keep equip serialized above and detach only
         // the passive wait so a retreat can start immediately on damage.
-        await waitForAction(consumeHeld(bot, food.name), signal);
+        await this.watchContact(
+          bot,
+          signal,
+          active,
+          active.checks?.watchMeal,
+          () => waitForAction(consumeHeld(bot, food.name), signal),
+        );
         return;
       }
       case "toss": {
@@ -6102,6 +6355,103 @@ function visibleSupportFace(bot: Bot, block: Block, face: Vec3): boolean {
   return raycastHitPosition(hit)?.equals(block.position) === true;
 }
 
+// A lighting stop belongs to this move. Losing a placement never queues a
+// separate trip or restarts the move timeout. Avoid retrying a failed stop.
+function routeLighting(
+  bot: Bot,
+  access: Access,
+  signal: AbortSignal,
+  target: { x: number; z: number },
+) {
+  const dimension = bot.game.dimension;
+  const hp = bot.health;
+  let failed = false;
+  const attempted = new Set<string>();
+  const current = () =>
+    !signal.aborted &&
+    bot.game.dimension === dimension &&
+    bot.health >= hp &&
+    !bot.currentWindow
+      ? access()
+      : undefined;
+  // A threat can appear after dispatch, including on legs that have
+  // no separate contact monitor. Recheck before interrupting and placing.
+  const clear = () => {
+    try {
+      return travelThreat(bot, target) === undefined;
+    } catch {
+      return false;
+    }
+  };
+  return (feet: Vec3) => {
+    if (
+      failed ||
+      !bot.entity.onGround ||
+      attempted.has(feet.toString()) ||
+      !bot.inventory.items().some((i) => i.name === "torch") ||
+      bot.pathfinder.isMining() ||
+      bot.pathfinder.isBuilding()
+    )
+      return;
+    const policy = current();
+    if (!policy?.canLight || !policy.lit || policy.stock("torch") <= 4) return;
+    const at = [
+      feet.offset(0, 0, 1),
+      feet.offset(0, 0, -1),
+      feet.offset(1, 0, 0),
+      feet.offset(-1, 0, 0),
+    ].find((q) => policy.canLight?.(q) && !occupied(bot, q, 1));
+    if (!at || !clear()) return;
+    attempted.add(feet.toString());
+    return async () => {
+      const before = current();
+      const target = bot.blockAt(at, false);
+      if (
+        !before?.canLight?.(at) ||
+        !target ||
+        !bot.entity.position.floored().equals(feet)
+      )
+        return;
+      const held = bot.heldItem;
+      const slot = held?.slot;
+      failed = true;
+      try {
+        await performRouteEdit(
+          bot,
+          {
+            kind: "place",
+            at,
+            from: feet,
+            state: target.stateId,
+            item: "torch",
+            face: new Vec3(0, 1, 0),
+          },
+          () => (clear() ? current() : undefined),
+          signal,
+        );
+        if (bot.blockAt(at, false)?.name === "torch" && current()) {
+          await before.lit?.(at, () => !!current());
+          failed = false;
+        }
+      } catch {
+        signal.throwIfAborted();
+      } finally {
+        if (
+          held &&
+          held.name !== "torch" &&
+          slot !== undefined &&
+          current()?.equip(held.name) &&
+          bot.heldItem?.name === "torch"
+        ) {
+          const prior = bot.inventory.slots[slot];
+          if (prior?.name === held.name)
+            await bot.equip(prior, "hand").catch(() => signal.throwIfAborted());
+        }
+      }
+    };
+  };
+}
+
 // Use the same server acknowledgements as standalone dig/place. Mineflayer
 // predicts air before the server accepts a dig, so the local map is not proof.
 export async function performRouteEdit(
@@ -6113,6 +6463,31 @@ export async function performRouteEdit(
   const { at, from, state } = edit;
   const target = bot.blockAt(at);
   if (target?.stateId !== state) return;
+  if (edit.kind === "gate") {
+    const valid = () =>
+      !signal.aborted &&
+      !!current()?.use?.(at) &&
+      !bot.currentWindow &&
+      !bot.getControlState("sneak") &&
+      from.y === at.y &&
+      from.distanceTo(at) === 1 &&
+      bot.entity.position.floored().equals(from) &&
+      bot.blockAt(at, false)?.stateId === state &&
+      target.name.endsWith("_fence_gate") &&
+      target.getProperties().open === false &&
+      target.getProperties().powered === false &&
+      bot.canSeeBlock(target);
+    if (!valid()) throw Error("Gate access changed");
+    await activateBlockCancellable(bot, target, signal, undefined, 1, valid);
+    for (let i = 0; i < 30; i++) {
+      const live = bot.blockAt(at, false);
+      if (live?.name !== target.name || !current()?.use?.(at))
+        throw Error("Gate changed");
+      if (live.getProperties().open === true) return;
+      await waitTicks(1, signal);
+    }
+    throw Error("Gate did not open");
+  }
   const selected =
     edit.kind === "dig"
       ? bot.pathfinder.bestHarvestTool(target)
@@ -6130,7 +6505,12 @@ export async function performRouteEdit(
       bot.blockAt(at, false)?.stateId === state &&
       (edit.kind === "dig"
         ? policy.dig(at)
-        : policy.place(at, edit.item) && policy.stock(edit.item) > 0)
+        : policy.place(at, edit.item) &&
+          policy.stock(edit.item) > 0 &&
+          (edit.item !== "torch" ||
+            (bot.entity.onGround &&
+              !occupied(bot, at, 1) &&
+              policy.canLight?.(at) === true)))
     );
   };
   if (!valid()) return;
@@ -6157,14 +6537,17 @@ export async function performRouteEdit(
         throw Error("Unconfirmed terrain dig");
     } else {
       if (bot.heldItem?.name !== edit.item) return;
-      const faces = [
-        edit.face,
-        new Vec3(0, 1, 0),
-        new Vec3(1, 0, 0),
-        new Vec3(-1, 0, 0),
-        new Vec3(0, 0, 1),
-        new Vec3(0, 0, -1),
-      ];
+      const faces =
+        edit.item === "torch"
+          ? [new Vec3(0, 1, 0)]
+          : [
+              edit.face,
+              new Vec3(0, 1, 0),
+              new Vec3(1, 0, 0),
+              new Vec3(-1, 0, 0),
+              new Vec3(0, 0, 1),
+              new Vec3(0, 0, -1),
+            ];
       for (const face of faces) {
         const reference = bot.blockAt(at.minus(face));
         if (
@@ -6338,6 +6721,10 @@ async function placeBlockCancellable(
     0.5 + face.z * 0.5,
   );
   await waitForAction(bot.lookAt(point, true), signal);
+  // A forced look only updates the client until the movement packet goes
+  // out. Paper uses that yaw for multi-block beds and doors.
+  if (bot.heldItem && /_(?:bed|door)$/u.test(bot.heldItem.name))
+    await waitForPhysicsTick(bot, signal);
   throwIfAborted(signal);
   if (recheck && !recheck())
     throw Error("Placement site changed before dispatch");

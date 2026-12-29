@@ -4,6 +4,7 @@ import {
   escapeStep,
   caveBank,
   restoreTread,
+  rejoinStair,
 } from "../../src/control/escape.js";
 import { roomSchema } from "../../src/control/model.js";
 import { initial } from "../../src/control/outcomes.js";
@@ -218,4 +219,112 @@ it("distinguishes the next unwalked ore tread from the actual return route", () 
   branch.walkedTo = 5;
   c.position.x = 5.91;
   expect(supportsPlayer(w, c, s, next)).toBe(true);
+});
+
+function pocket() {
+  const { s, c, w, patches } = shaft(),
+    e = s.experience;
+  if (!e) throw Error();
+  delete e.depart;
+  delete e.passage;
+  c.position = { x: 0.5, y: 0, z: 0.5 };
+  e.sites.push({
+    key: "probe/0/5/3",
+    result: "新しい岩面",
+    at: 1,
+    visits: 1,
+    dry: 0,
+    cost: 0,
+    food: 0,
+    wear: 1,
+    gained: 0,
+    retry: 0,
+  });
+  s.workMisses = [
+    {
+      target: JSON.stringify([c.dimension, "move_to", 9, 10, 3]),
+      at: Date.now(),
+      context: "[]",
+      count: 2,
+    },
+  ];
+  for (let z = -1; z <= 3; z++) {
+    const y = z < 1 ? 0 : z < 3 ? 2 : 3;
+    for (let i = 0; i < 4; i++)
+      patches.set(key({ x: 0, y: y + i, z }), "cave_air");
+  }
+  for (const x of [1, 2])
+    for (let i = 3; i <= 5; i++) patches.set(key({ x, y: i + x, z: 3 }), "air");
+  w.block = (q) => patches.get(key(q)) ?? "stone";
+  const step = (reject: (p: Point) => boolean = () => false, n = 1) =>
+    rejoinStair(s, w, c, reject, { cobblestone: n })?.op;
+  return { s, c, e, step, patches };
+}
+it("steps aside once, fills a missing step and then walks back onto the recorded stair", () => {
+  const { s, c, step, patches } = pocket();
+  expect(step()).toMatchObject({
+    kind: "move_to",
+    position: { x: 0.5, y: 0, z: -0.5 },
+  });
+  c.position.z = -0.5;
+  expect(step()).toMatchObject({
+    kind: "place",
+    position: { x: 0, y: 0, z: 0 },
+    item: "cobblestone",
+  });
+  patches.set("0,0,0", "cobblestone");
+  s.locks.push("place");
+  expect(step(undefined, 0)).toMatchObject({
+    kind: "move_to",
+    position: { x: 0.5, y: 3, z: 3.5 },
+  });
+  c.position = { x: 0.5, y: 3, z: 3.5 };
+  expect(step()).toBeUndefined();
+});
+it("requires an evidenced failed ascent, free stock and an allowed connection to the stair", () => {
+  const { s, e, step, patches } = pocket();
+  expect(step((p) => p.z === 0)).toBeUndefined();
+  expect(step((p) => p.z === 2)).toBeUndefined();
+  expect(step(undefined, 0)).toBeUndefined();
+  for (const block of ["lava", "magma_block", "air"]) {
+    patches.set("0,1,2", block);
+    expect(step()).toBeUndefined();
+  }
+  patches.delete("0,1,2");
+  s.locks = ["move_to"];
+  expect(step()).toBeUndefined();
+  s.locks = ["place"];
+  expect(step()).toBeUndefined();
+  s.locks = [];
+  const miss = s.workMisses?.[0];
+  if (!miss) throw Error();
+  miss.count = 1;
+  expect(step()).toBeUndefined();
+  miss.count = 2;
+  expect(step()).toBeDefined();
+  e.sites = [];
+  expect(step()).toBeUndefined();
+});
+
+it("releases the existing stairs and ignores a failure from before a new descent", () => {
+  const { s, c, e, step, patches } = pocket();
+  const site = e.sites[0],
+    miss = s.workMisses?.[0];
+  if (!site || !miss) throw Error();
+  miss.at -= 5000;
+  for (let i = 3; i <= 5; i++)
+    patches.set(key({ x: 3, y: i + 3, z: 3 }), "air");
+  e.sites.push({ ...site, key: "probe/1/6/3" });
+  expect(step()).toBeDefined();
+  c.position = { x: 0.5, y: 3, z: 3.5 };
+  expect(step()).toBeUndefined();
+  c.position = { x: 0.5, y: 0, z: 0.5 };
+  e.depart = miss.at + 1;
+  expect(step()).toBeUndefined();
+  delete e.depart;
+  site.at = miss.at + 1;
+  expect(step()).toBeUndefined();
+  expect(s.workMisses?.[0]?.count).toBe(2);
+  miss.at += 2;
+  expect(step()).toBeDefined();
 });

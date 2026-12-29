@@ -43,6 +43,41 @@ const renewable: Record<string, string> = {
   parrot: "同行",
 };
 
+// The wool byte is indexed by the active protocol. Vanilla sends no
+// metadata for the default white fleece until the first state change.
+const fleeceColors = [
+  "white",
+  "orange",
+  "magenta",
+  "light_blue",
+  "yellow",
+  "lime",
+  "pink",
+  "gray",
+  "light_gray",
+  "cyan",
+  "purple",
+  "blue",
+  "brown",
+  "green",
+  "red",
+  "black",
+];
+export function fleece(bot: Bot, e: Entity) {
+  const state: Partial<Entity> = e;
+  if (e.name !== "sheep" || state.metadata === undefined) return;
+  const i = bot.registry.entitiesByName.sheep?.metadataKeys?.indexOf("wool");
+  if (i === undefined || i < 0) return;
+  const value: unknown = state.metadata[i];
+  if (value === null) return;
+  const raw = value ?? 0;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > 31)
+    return;
+  const color = fleeceColors[raw & 15];
+  if (!color) return;
+  return { item: color + "_wool", sheared: !!(raw & 16) };
+}
+
 export function animalInfo(bot: Bot, e: Entity) {
   const name = e.name;
   if (!name || !Object.hasOwn(renewable, name) || e.username !== undefined)

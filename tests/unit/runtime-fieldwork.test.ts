@@ -50,6 +50,87 @@ function treeAt(y: number, z: number, ...columns: number[]) {
 }
 describe("persistent fieldwork", () => {
   const ground = () => ({ cell: () => null, targets: () => [] });
+  it("notifies the room once after the last cut and keeps collecting the logs", async () => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const root = { x: 2, y: 64, z: 0 };
+    let base = root.y;
+    const map = {
+      cell: ({ x, y, z }: typeof root) =>
+        x !== root.x || z !== root.z
+          ? "air"
+          : y === 63
+            ? "dirt"
+            : y === 66
+              ? "birch_leaves"
+              : y >= base && y < 66
+                ? "birch_log"
+                : "air",
+      targets: () => [{ position: root, name: "birch_log" }],
+    };
+    const body = Object.assign(new FakeBody(store), { worksite: () => map });
+    body.executeHandler = async (op) => {
+      const before = body.observation;
+      if (op.kind === "dig") {
+        base = op.position.y + 1;
+        if (base === 66)
+          body.observation = makeObservation({
+            entities: [droppedItemEntity(8, 2, "birch_log", 2)],
+          });
+      }
+      return body.result(
+        op,
+        String(body.executed.length),
+        "successful",
+        body.observation,
+        before,
+      );
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        block: map.cell,
+        recipe: () => undefined,
+        context: () => ({
+          dimension: "overworld",
+          position: body.observation.self.position,
+          stock: {},
+          day: 1,
+          tick: 1000,
+          away: true,
+          health: 20,
+          food: 20,
+          rain: false,
+        }),
+      },
+      {
+        consult: vi.fn(),
+        status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+      },
+    );
+    const remember = vi.fn();
+    room.rememberCut = remember;
+    store.saveWork(startWork("timber", body.observation, true));
+    const runtime = new CompanionRuntime({
+      ownerUsername: "Builder",
+      store,
+      body,
+      room,
+      agent: new FakeAgent([]),
+      say: async () => undefined,
+    });
+    runtimes.push(runtime);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(body.executed[0]).toEqual({ kind: "dig", position: root });
+    expect(remember).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(remember).toHaveBeenCalledWith("overworld", root, "birch_log");
+    expect(store.work()?.harvest?.logs).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(body.executed[2]).toEqual({ kind: "collect_item", entityId: 8 });
+    expect(remember).toHaveBeenCalledTimes(1);
+  });
   it("continues work under a sustained threat when no defense can run, and honors stop", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
@@ -457,6 +538,64 @@ describe("exploration across terrain", () => {
       expect(work.timberReturn).toBeUndefined();
     },
   );
+  it("only reports a verified cut with a clear planting site", () => {
+    const view = at(0.5);
+    const root = { x: 2, y: 70, z: 0 };
+    const op = { kind: "dig", position: root } as const;
+    let base: string | null = "oak_log",
+      side = "air",
+      soil = "dirt";
+    const map = {
+      cell: ({ x, y, z }: typeof root) => {
+        if (x === 3 && z === 0 && y === 70) return side;
+        if (x !== 2 || z !== 0) return "air";
+        return y === 69
+          ? soil
+          : y === 70
+            ? base
+            : y === 71
+              ? "oak_leaves"
+              : "air";
+      },
+      targets: () => [{ position: root, name: "oak_log" }],
+    };
+    const work = startWork("camp", view, false);
+    side = "oak_planks";
+    expect(nextWork(work, view, map)?.kind).not.toBe("dig");
+    base = "air";
+    expect(recordWork(work, op, true, view, view, map)).toBeUndefined();
+    side = "air";
+    base = "oak_log";
+    expect(nextWork(work, view, map)).toEqual(op);
+    const saved = () => workSchema.parse(work);
+    expect(recordWork(saved(), op, true, view, view, map)).toBeUndefined();
+    base = null;
+    expect(recordWork(saved(), op, true, view, view, map)).toBeUndefined();
+    base = "air";
+    expect(recordWork(saved(), op, false, view, view, map)).toBeUndefined();
+    expect(
+      recordWork(
+        saved(),
+        op,
+        true,
+        view,
+        { ...view, dimension: "the_nether" },
+        map,
+      ),
+    ).toBeUndefined();
+    side = "oak_planks";
+    expect(recordWork(saved(), op, true, view, view, map)).toBeUndefined();
+    side = "air";
+    soil = "stone";
+    expect(recordWork(saved(), op, true, view, view, map)).toBeUndefined();
+    soil = "dirt";
+    expect(recordWork(work, op, true, view, view, map)).toEqual({
+      dimension: view.dimension,
+      root,
+      log: "oak_log",
+    });
+    expect(recordWork(saved(), op, true, view, view, map)).toBeUndefined();
+  });
   it("rechecks a missed trunk only after another segment is gone", () => {
     const v = at(0.5);
     const w = startWork("timber", v, true);
@@ -863,16 +1002,22 @@ it.each([
   ["zombie", "look", false],
   ["zombie", "dig", false],
   ["zombie", "dig", true],
+  ["zombie", "dig", "one step"],
 ] as const)(
   "responds to a %s approaching during %s in autonomous supply (cornered %s)",
   async (name, stage, cornered) => {
     vi.useFakeTimers();
+    const gap = cornered === "one step" ? 1.3 : cornered ? 2.8 : 5;
     const { store } = freshStore(),
       body = Object.assign(new FakeBody(store), {
         trackContact: () => () => true,
         worksite: () => ({
           cell: (p: { x: number; y: number; z: number }) =>
-            p.y < 64 || (cornered && (p.x < 0 || p.z !== 0 || p.x > 3))
+            p.y < 64 ||
+            (cornered &&
+              (p.x < (cornered === "one step" ? -1 : 0) ||
+                p.z !== 0 ||
+                p.x > 3))
               ? "stone"
               : "air",
           targets: () => [],
@@ -895,7 +1040,7 @@ it.each([
         body.executed.push(op);
         const before = body.observation;
         if (op.kind === stage) {
-          const enemy = { ...hostileEntity(88, cornered ? 2.8 : 5), name };
+          const enemy = { ...hostileEntity(88, gap), name };
           body.observation = makeObservation({
             entities: [enemy],
             nearbyHostiles: makeNearbyHostiles([enemy]),
@@ -909,7 +1054,7 @@ it.each([
               before,
             );
           await Promise.resolve();
-          if (checks?.watchDig?.accept(name, cornered ? 2.8 : 5, 0))
+          if (checks?.watchDig?.accept(name, gap, 0))
             checks.watchDig.interrupt();
           await Promise.resolve();
           canceled = signal?.aborted === true;

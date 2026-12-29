@@ -10,6 +10,8 @@ export const offset = (p: Point, x = 0, y = 1, z = 0): Point => ({
   y: p.y + y,
   z: p.z + z,
 });
+export const withinYard = (anchor: Point, p: Point) =>
+  distance(anchor, p) <= 40 && Math.abs(p.y - anchor.y) <= 10;
 export const overworld = (name: string) =>
   name === "overworld" || name === "minecraft:overworld";
 

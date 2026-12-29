@@ -3,21 +3,50 @@ import type { Blast, LostBlock } from "../minecraft/blast-observer.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
-import { move, type World, type Context, type Step } from "./planning.js";
-import { distance, offset, overworld, reservedSite } from "./homestead.js";
-import { boundary, span, yardDamage } from "./yard.js";
-import { surfaceRoutes } from "./prospect.js";
+import {
+  move,
+  version,
+  type World,
+  type Context,
+  type Step,
+} from "./planning.js";
+import {
+  distance,
+  offset,
+  overworld,
+  reservedSite,
+  withinYard,
+} from "./homestead.js";
+import { boundary, pavedGap, span, yardDamage } from "./yard.js";
+import { shelterLeg, surfaceRoutes } from "./prospect.js";
 import type { Stores, Trip } from "./storage.js";
 
 type Repair = RoomState["repairs"][number];
 export interface RepairWork extends Step {
   repair: Repair;
+  stance?: Point;
 }
+
+// The centre used to plan an approach and the actual stopping point can
+// expose different faces. A successful walk buys one fresh placement
+// check, not another trip to the same cell for the same unfilled hole.
+const visited = new WeakMap<Repair, Map<string, number>>();
+export function noteRepairArrival(work: RepairWork) {
+  if (!work.stance) return;
+  const cells = visited.get(work.repair) ?? new Map<string, number>();
+  cells.set(key(work.stance), Date.now() + 30000);
+  visited.set(work.repair, cells);
+}
+
 const wall =
   /^(?:[a-z_]+_planks|cobblestone|mossy_cobblestone|bricks|stone_bricks|glass|[a-z_]+_stained_glass|[a-z_]+_concrete|[a-z_]+_terracotta|deepslate_bricks|smooth_stone|sandstone|polished_andesite)$/u;
 const terrain =
   /^(?:dirt|grass_block|stone|andesite|diorite|granite|cobbled_deepslate)$/u;
 const ordinary = (name: string) => wall.test(name) || terrain.test(name);
+// Existing structural blocks can support a repair without becoming
+// materials we would collect or replace after a blast.
+const structuralSupport = (name: string) =>
+  ordinary(name) || name === "iron_block";
 const adjacent = (p: Point) => [
   offset(p, 0, -1),
   offset(p, -1, 0),
@@ -28,10 +57,50 @@ const adjacent = (p: Point) => [
 ];
 const inBase = (s: RoomState, p: Point) =>
   [s.landmarks?.home, s.landmarks?.bed].some(
-    (anchor) =>
-      anchor && distance(anchor, p) <= 40 && Math.abs(p.y - anchor.y) <= 10,
+    (anchor) => anchor && withinYard(anchor, p),
   );
 const clear = (w: World, p: Point) => w.block(p) === "air";
+// A blast confirms what was removed, not whether natural material was
+// part of a building. Persist the match before completed jobs are pruned.
+function repairEvidence(
+  s: RoomState,
+  r: Repair,
+): Repair["evidence"] | undefined {
+  if (
+    boundary(r.item) ||
+    (wall.test(r.item) && r.item !== "sandstone") ||
+    r.item === "cobbled_deepslate"
+  )
+    return r.evidence;
+  if (!ordinary(r.item)) return;
+  if (r.evidence === "design") return "design";
+  if (r.evidence === "breach" && wall.test(r.item)) return "breach";
+  if (
+    r.evidence === "blast" &&
+    s.jobs.some(
+      (j) =>
+        j.status === "done" &&
+        j.dimension === r.dimension &&
+        version(s, j)?.cells.some(
+          (cell) => cell.item === r.item && key(cell) === key(r.position),
+        ),
+    )
+  )
+    return "design";
+}
+
+export function reconcileRepairs(s: RoomState) {
+  let changed = false;
+  s.repairs = s.repairs.filter((r) => {
+    const evidence = repairEvidence(s, r);
+    if (evidence !== r.evidence) changed = true;
+    if (!evidence) return false;
+    r.evidence = evidence;
+    return true;
+  });
+  return changed;
+}
+
 function remember(
   s: RoomState,
   w: World,
@@ -57,14 +126,17 @@ function remember(
       reservedSite(s, dimension, position)
     )
       continue;
-    seen.add(key(position));
-    s.repairs.push({
+    const r = {
       dimension,
       at,
       position,
       item: item === "grass_block" ? "dirt" : item,
       evidence,
-    });
+    };
+    const source = repairEvidence(s, r);
+    if (!source) continue;
+    seen.add(key(position));
+    s.repairs.push({ ...r, evidence: source });
   }
   return s.repairs.length - start;
 }
@@ -115,11 +187,7 @@ export function findBreach(s: RoomState, w: World, c: Context, v: View) {
           !clear(w, offset(pit))
         )
           continue;
-        const cells = [
-          { position: base, item: "dirt" },
-          { position: pit, item: "dirt" },
-          ...gap.map((position) => ({ position, item: b.name })),
-        ];
+        const cells = gap.map((position) => ({ position, item: b.name }));
         if (cells.some((cell) => reservedSite(s, c.dimension, cell.position)))
           continue;
         return remember(s, w, c.dimension, Date.now(), cells, "breach");
@@ -152,9 +220,11 @@ function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
   const p = r.position;
   if (!overworld(c.dimension) || r.dimension !== c.dimension)
     return "修繕対象の次元外";
-  if (!ordinary(r.item) && !boundary(r.item)) return "対象外の建材";
+  if (!repairEvidence(s, r)) return "対象外の建材";
+  if (r.evidence === "yard" && !boundary(r.item) && !pavedGap(w, p, r.item))
+    return "舗装の連続性を確認できない";
   if (boundary(r.item)) {
-    if (!ordinary(w.block(offset(p, 0, -1)) ?? ""))
+    if (!structuralSupport(w.block(offset(p, 0, -1)) ?? ""))
       return "柵・壁の直下に支持ブロックなし";
     if (r.evidence === "yard" && !span(w, p, r.item))
       return "柵・壁のつながりを確認できない";
@@ -163,7 +233,8 @@ function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
   if (reservedSite(s, c.dimension, p)) return "指定区域または他の作業と重複";
   if (!clear(w, p)) return "空き区画を確認できない";
   const around = adjacent(p).map((q) => w.block(q));
-  if (!around.some((n) => ordinary(n ?? ""))) return "隣接する支持ブロックなし";
+  if (!around.some((n) => structuralSupport(n ?? "")))
+    return "隣接する支持ブロックなし";
   if (
     s.repairs.some(
       (q) =>
@@ -202,7 +273,9 @@ export function keepsExit(w: World, position: Point, fill: Point) {
   if (open(offset(here, 0, 2))) return true;
   return sides(here).some(
     (q) =>
-      open(q) && open(offset(q)) && ordinary(w.block(offset(q, 0, -1)) ?? ""),
+      open(q) &&
+      open(offset(q)) &&
+      structuralSupport(w.block(offset(q, 0, -1)) ?? ""),
   );
 }
 
@@ -349,7 +422,7 @@ function* workSpots(s: RoomState, w: World, c: Context, p: Point) {
           continue;
         }
         if (
-          !ordinary(floor) ||
+          !structuralSupport(floor) ||
           !clear(w, feet) ||
           !clear(w, offset(feet)) ||
           !clear(w, offset(feet, 0, 2)) ||
@@ -365,16 +438,6 @@ function* workSpots(s: RoomState, w: World, c: Context, p: Point) {
     }
 }
 
-export function canApproachRepair(
-  s: RoomState,
-  w: World,
-  c: Context,
-  r: Repair,
-) {
-  // Only exclude a detour when every nearby column rules out construction.
-  return canPatch(s, w, c, r) && !workSpots(s, w, c, r.position).next().done;
-}
-
 function stance(
   s: RoomState,
   w: World,
@@ -387,8 +450,15 @@ function stance(
 ) {
   const p = repair.position;
   const options: Point[] = [];
+  const tried = visited.get(repair);
+  const now = Date.now();
+  let unloaded = false;
   for (const feet of workSpots(s, w, c, p)) {
-    if (!feet) continue;
+    if (!feet) {
+      unloaded = true;
+      continue;
+    }
+    if ((tried?.get(key(feet)) ?? 0) > now) continue;
     if (distance(offset(feet, 0.5, 0, 0.5), c.position) > 0.9 && !unsafe(feet))
       options.push(feet);
   }
@@ -407,10 +477,11 @@ function stance(
     )
       continue;
     // Equal endpoint heights do not rule out a sealed chamber under a hill.
-    if (connected(q)) return { step, disconnected };
+    if (connected(q))
+      return { step: { ...step, stance: q }, disconnected, unloaded };
     disconnected = true;
   }
-  return { step: undefined, disconnected };
+  return { step: undefined, disconnected, unloaded };
 }
 export function repairStep(
   s: RoomState,
@@ -424,6 +495,7 @@ export function repairStep(
   local: boolean,
   checks?: DecisionChecks,
   misses?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  exit?: () => { outside: Point; step: Step } | undefined,
 ): RepairWork | Trip | Step | undefined {
   if (s.locks.includes("place")) {
     checks?.reject("修繕", "設置の禁止設定");
@@ -451,15 +523,24 @@ export function repairStep(
   let material: Step | Trip | undefined;
   // A clear cell may be inside a cavity below the pathfinder's stopping
   // point. Share one lazy surface search across sites, never across ticks.
-  const reachable = surfaceRoutes(
-    w,
-    c.position,
-    (q) => unsafe(q) || reservedSite(s, c.dimension, q),
-    undefined,
-    undefined,
-    ordinary,
-  );
+  const avoid = (q: Point) => unsafe(q) || reservedSite(s, c.dimension, q);
+  const routes = (from: Point) =>
+    surfaceRoutes(
+      w,
+      from,
+      avoid,
+      undefined,
+      undefined,
+      (name) => ordinary(name) || name.endsWith("_stairs"),
+    );
+  const reachable = routes(c.position);
+  // Only use the door if a viable stance exists beyond it. Never report
+  // the gate itself as a repair arrival or bypass an indoor placement.
+  let outside:
+    { reachable: ReturnType<typeof routes>; step: Step } | null | undefined;
+  let exitLeg: Step | undefined;
   let walk: RepairWork | undefined;
+  const detours: Repair[] = [];
   for (const r of candidates) {
     const p = r.position;
     const excluded =
@@ -541,7 +622,7 @@ export function repairStep(
     // Prefer a reachable untried cell, but keep the only usable lip.
     if (direct && !local && s.locks.includes("move_to")) return action;
     if (!walk && !local && !s.locks.includes("move_to")) {
-      const { step, disconnected } = stance(
+      const { step, disconnected, unloaded } = stance(
         s,
         w,
         c,
@@ -558,14 +639,54 @@ export function repairStep(
       )
         return action;
       if (step) walk = { ...step, repair: r };
-      else
+      else {
+        if (disconnected && exit && !exitLeg) {
+          if (outside === undefined) {
+            const gate = exit();
+            outside =
+              gate && !avoid(gate.outside) && eligible(gate.step)
+                ? { reachable: routes(gate.outside), step: gate.step }
+                : null;
+          }
+          if (
+            outside &&
+            stance(s, w, c, r, unsafe, eligible, outside.reachable, lastMiss)
+              .step
+          ) {
+            exitLeg = outside.step;
+            continue;
+          }
+        }
+        // A waypoint can reveal terrain or connect a usable stance. It
+        // cannot fix a rejected placement, restore stock or free a site.
+        if (
+          !s.smelting &&
+          p.y >= c.position.y + 3 &&
+          distance(c.position, p) >= 18 &&
+          (disconnected || (unloaded && eligible(action)))
+        )
+          detours.push(r);
         checks?.reject(
           "修繕",
           disconnected
             ? "足場まで歩ける経路を確認できない"
             : "使える足場を選べない",
         );
+      }
     }
   }
-  return walk ?? material;
+  if (walk || exitLeg || material) return walk ?? exitLeg ?? material;
+  for (const repair of detours) {
+    if (w.safeApproach?.(repair.position, "supply") !== false) continue;
+    const via = shelterLeg(
+      w,
+      c.position,
+      repair.position,
+      (q) => unsafe(q) || reservedSite(s, c.dimension, q),
+    );
+    if (!via || via.y < c.position.y) continue;
+    const step = move(via, "修繕箇所の手前まで移動", 1.5);
+    // A waypoint alone does not justify leaving the mining relay.
+    if (eligible(step)) return { ...step, repair };
+  }
 }

@@ -1,3 +1,4 @@
+import { canReceive } from "../minecraft/pickup-space.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
   naturalTrunk,
@@ -23,6 +24,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "boats"
       | "riverCell"
       | "wornArmor"
+      | "hutDoor"
       | "roadSite"
       | "watchFootfalls"
       | "cropAge"
@@ -34,6 +36,8 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "chestMate"
       | "chestDisplay"
       | "foodCrops"
+      | "seedGrass"
+      | "fieldWater"
       | "ripeBerries"
       | "safeApproach"
       | "observeApproaches"
@@ -263,6 +267,14 @@ function waitingForMaterials(state: RoomState) {
   return blocked;
 }
 
+export function availableStock(s: RoomState, c: Context, w: World) {
+  const free = { ...c.stock };
+  for (const job of allocate(s, c, w))
+    for (const [item, n] of Object.entries(job.reserved))
+      free[item] = Math.max(0, (free[item] ?? 0) - n);
+  return free;
+}
+
 export function allocate(state: RoomState, c: Context, world: World) {
   const free = { ...c.stock };
   const terrain = new Map<number, Stock>();
@@ -365,6 +377,7 @@ export interface Harvest {
 }
 
 export interface Step {
+  shear?: { uuid: string; item: string };
   workbench?: true;
   harvest?: Harvest;
   timber?: Point;
@@ -518,6 +531,7 @@ function climb(
 }
 
 export function afterTreeStep(w: TreeWorld, h: Harvest, op: PlayerOperation) {
+  const remaining = h.logs.length;
   if (op.kind === "place" && w.block(op.position) === op.item)
     h.scaffold.push({ position: op.position, item: op.item });
   if (op.kind === "dig" && w.block(op.position) === "air") {
@@ -526,6 +540,7 @@ export function afterTreeStep(w: TreeWorld, h: Harvest, op: PlayerOperation) {
       h.descending = true;
     h.scaffold = h.scaffold.filter((b) => key(b.position) !== key(op.position));
   }
+  return remaining > 0 && !h.logs.length;
 }
 
 export function continueTree(
@@ -534,9 +549,13 @@ export function continueTree(
   h: Harvest,
   blocked: (p: Point) => boolean,
   accept: (a: Step) => boolean = () => true,
+  mode: "harvest" | "descend" = "harvest",
 ): Step | undefined {
   if (h.dimension !== c.dimension || distance(c.position, h.root) > 24) return;
-  const pending = h.logs.filter((p) => w.block(p) === h.log && !blocked(p));
+  const pending =
+    mode === "descend"
+      ? []
+      : h.logs.filter((p) => w.block(p) === h.log && !blocked(p));
   const eye = { ...c.position, y: c.position.y + 1.62 };
   const reach = (p: Point) =>
     distance(eye, { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 });
@@ -618,10 +637,19 @@ export function timberStep(
   allowMove?: (p: Point) => boolean,
 ) {
   const logs = new Map<string, string>();
+  const nearbyCuts = new Map<string, Harvest>();
   const include = (p: Point) => {
     if (distance(c.position, p) > timberRadius) return false;
     const log = naturalTrunk((q) => w.block(q), p);
     if (!log || !accept(p, log)) return false;
+    // Only inspect crowns within reach. A tall tree is first cut above
+    // the stump, so both eligibility and line of sight must use that log.
+    if (distance(c.position, p) <= 4) {
+      const tree = startTree(w, p, log, c.dimension);
+      const first = tree.logs[0];
+      if (first && key(first) !== key(p) && !accept(first, log)) return false;
+      nearbyCuts.set(key(p), tree);
+    }
     logs.set(key(p), log);
     return true;
   };
@@ -638,7 +666,12 @@ export function timberStep(
     const first = options[0];
     if (!first) return;
     return w.timberRoute
-      ? w.timberRoute(options, home, report)
+      ? w.timberRoute(
+          options,
+          home,
+          report,
+          (p) => nearbyCuts.get(key(p))?.logs[0] ?? p,
+        )
       : { target: first, via: undefined };
   };
   // A failed intermediate stop is not a depleted forest. Reuse the
@@ -671,7 +704,8 @@ export function timberStep(
       ? move(target, "移動・" + phase, 2)
       : approach(c, target, { kind: "dig", position: target }, phase);
   if (step.op?.kind === "dig") {
-    const harvest = startTree(w, target, log, c.dimension);
+    const harvest =
+      nearbyCuts.get(key(target)) ?? startTree(w, target, log, c.dimension);
     return {
       ...step,
       op: { kind: "dig" as const, position: harvest.logs[0] ?? target },
@@ -782,6 +816,62 @@ export function consumedGoal(input: Stock, ancestors: readonly string[]) {
   return ancestors.find((name) => (input[name] ?? 0) > 0);
 }
 
+export function shearable(w: World, zones: Zone[], item: string) {
+  return (
+    w.herd?.().animals.filter(
+      (e) =>
+        e.name === "sheep" &&
+        e.age === "adult" &&
+        !e.kept &&
+        e.fleece?.item === item &&
+        !e.fleece.sheared &&
+        !offLimits(
+          {
+            x: Math.floor(e.position.x),
+            y: Math.floor(e.position.y),
+            z: Math.floor(e.position.z),
+          },
+          zones,
+        ),
+    ) ?? []
+  );
+}
+
+export function shearStep(
+  sheep: ReturnType<typeof shearable>[number],
+  item: string,
+  view: PlayerBodyObservation,
+): Step {
+  if (!canReceive(view.self.inventory, item, 3))
+    return { phase: "調達・" + item, ask: "羊毛を回収する空きが必要です" };
+  if (!sheep.close)
+    return {
+      phase: "毛のある羊に近づく",
+      op: { kind: "move_to", position: sheep.position, range: 1.8 },
+    };
+  if (view.self.equipment.hand?.name !== "shears")
+    return {
+      phase: "毛刈り用のハサミを持つ",
+      op: { kind: "equip", item: "shears", destination: "hand" },
+    };
+  if (!view.perception.entities.some((e) => e.id === sheep.id))
+    return {
+      phase: "毛刈りの対象を確認",
+      op: {
+        kind: "look",
+        target: {
+          ...sheep.position,
+          y: sheep.position.y + sheep.height * 0.55,
+        },
+      },
+    };
+  return {
+    phase: "ハサミで羊毛を刈る",
+    shear: { uuid: sheep.uuid, item },
+    op: { kind: "use", target: { kind: "entity", entityId: sheep.id } },
+  };
+}
+
 function gather(
   item: string,
   count: number,
@@ -811,6 +901,21 @@ function gather(
       op: { kind: "open_window", target: { kind: "block", position: p } },
       chest: { zone: chest.id, item },
     };
+  }
+  if (item.endsWith("_wool")) {
+    const sheep = shearable(world, zones, item).sort(
+      (a, b) =>
+        Number(b.close) - Number(a.close) ||
+        distance(a.position, c.position) - distance(b.position, c.position),
+    )[0];
+    if (sheep) {
+      if (!c.stock.shears && view.self.equipment.hand?.name !== "shears")
+        return gather("shears", 1, job, c, world, zones, view, [
+          ...ancestors,
+          item,
+        ]);
+      return shearStep(sheep, item, view);
+    }
   }
   const recipe = world.recipe(item, c.stock);
   const cycle = recipe && consumedGoal(recipe.input, ancestors);

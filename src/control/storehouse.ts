@@ -135,3 +135,47 @@ export function storageSite(
       distance(anchor, p) - distance(anchor, q),
   )[0];
 }
+
+// The first outdoor workshop has no storage wall yet. Only use a level,
+// reachable cell next to the bench, with a clear lid and the aisle intact.
+export function firstChestSite(
+  s: RoomState,
+  w: World,
+  c: Context,
+  table: Point,
+  avoid: (p: Point) => boolean,
+) {
+  if (
+    s.mode !== "auto" ||
+    s.locks.includes("open_window") ||
+    s.locks.includes("place") ||
+    w.block(table) !== "crafting_table" ||
+    reservedSite(s, c.dimension, table)
+  )
+    return;
+  for (const [dx, dz] of sides) {
+    const p = offset(table, dx, 0, dz);
+    const d = distance(c.position, offset(p, 0.5, 0, 0.5));
+    if (
+      d < 1 ||
+      d > 3.4 ||
+      !solid.test(w.block(offset(p, 0, -1)) ?? "") ||
+      w.block(p) !== "air" ||
+      w.block(offset(p)) !== "air" ||
+      [p, offset(p), offset(p, 0, -1)].some((q) =>
+        reservedSite(s, c.dimension, q),
+      ) ||
+      sides.some(([x, z]) => {
+        const q = offset(p, x, 0, z);
+        return (x !== -dx || z !== -dz) && fixture.test(w.block(q) ?? "");
+      }) ||
+      s.repairs.some(
+        (r) => r.dimension === c.dimension && distance(p, r.position) < 2,
+      ) ||
+      w.visibleFloor?.(p, true) === false ||
+      avoid(p)
+    )
+      continue;
+    return p;
+  }
+}

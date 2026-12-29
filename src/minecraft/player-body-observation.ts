@@ -646,6 +646,15 @@ const positionOf = (position: Vec3, dimension: string): BodyPosition => ({
   dimension,
 });
 
+export function isBurialBlock(name: string | null) {
+  return (
+    name === "sand" ||
+    name === "red_sand" ||
+    name === "gravel" ||
+    name?.endsWith("_concrete_powder") === true
+  );
+}
+
 // The suffocation slice spans 80% of a standing player's 0.6-block width.
 // A normal wall contact leaves the eye 0.3 blocks from the wall. Only
 // material that can fall into the player warrants digging across a boundary.
@@ -663,13 +672,7 @@ export function fallingAtEye(
       z++
     ) {
       const name = cell({ x, y, z });
-      if (
-        name === "sand" ||
-        name === "red_sand" ||
-        name === "gravel" ||
-        name?.endsWith("_concrete_powder")
-      )
-        return { x, y, z };
+      if (isBurialBlock(name)) return { x, y, z };
     }
   }
 }
@@ -755,6 +758,12 @@ export function visibleDigContact(
         entity.position.distanceTo(bot.entity.position),
         entity.position.y - bot.entity.position.y,
       ) &&
+      isHostileEntity(
+        entityName(entity),
+        entity.type,
+        bot.registry,
+        entity.metadata,
+      ) &&
       unoccludedToEntity(bot, entity)
     )
       return true;
@@ -769,6 +778,7 @@ export function travelThreat(
   bot: Bot,
   goal: { x: number; z: number },
   accept?: (id: number, name: string) => boolean,
+  watchThrower?: number,
 ): number | undefined {
   const { position: p, velocity: v } = bot.entity;
   const moving = Math.hypot(v.x, v.z) > 0.03;
@@ -781,7 +791,12 @@ export function travelThreat(
       z = entity.position.z - p.z;
     const squared = x * x + z * z;
     if (
-      squared > 81 ||
+      // On a return leg the runner and the thrower can close several
+      // blocks in one second. Only extend the corridor for that pursuit.
+      squared >
+        (entity.id === watchThrower && entityName(entity) === "witch"
+          ? 15 * 15
+          : 81) ||
       Math.abs(entity.position.y - p.y) > 2 ||
       entity.id === bot.entity.id ||
       entity.username !== undefined ||
@@ -790,14 +805,18 @@ export function travelThreat(
     )
       continue;
     const along = (x * dx + z * dz) / length;
+    // A creeper can follow a runner through an entrance from the side.
+    // Keep the longer corridor directional and recheck line of sight.
+    const name = entityName(entity);
+    const close = name === "creeper" ? 5.5 : 3.5;
     if (
-      squared > 12.25 &&
+      squared > close * close &&
       (along <= 0 || Math.abs(x * dz - z * dx) > 3.5 * length)
     )
       continue;
     if (
-      (!accept || accept(entity.id, entityName(entity))) &&
-      isHostileEntity(entityName(entity), entity.type, bot.registry) &&
+      (!accept || accept(entity.id, name)) &&
+      isHostileEntity(name, entity.type, bot.registry, entity.metadata) &&
       unoccludedToEntity(bot, entity)
     )
       return entity.id;
@@ -1231,6 +1250,23 @@ export function raycastHitPosition(hit: unknown): Vec3 | null {
   )
     return new Vec3(result.x, result.y, result.z);
   return null;
+}
+
+// A repair can use the exposed underside of a ceiling even when
+// its centre is outside the initial view or behind another block.
+// Test the exact point the player will aim at, from the accessible side.
+export function visibleRepairFace(
+  bot: Bot,
+  eye: Vec3,
+  support: Vec3,
+  normal: Vec3,
+) {
+  const ray = support.offset(0.5, 0.5, 0.5).plus(normal.scaled(0.5)).minus(eye);
+  const distance = ray.norm();
+  if (ray.dot(normal) >= 0 || distance > placementInteractionRange)
+    return false;
+  const hit = bot.world.raycast(eye, ray.scaled(1 / distance), distance + 0.02);
+  return raycastHitPosition(hit)?.equals(support) === true;
 }
 
 // Mineflayer aims at the centre but limits its ray to the distance to
@@ -1697,7 +1733,7 @@ export function observePlayerBody(
   const nearbyHostileCandidates = entityCandidates.filter(({ entity }) => {
     if (entity.type === "player" || entity.username !== undefined) return false;
     const name = entityName(entity);
-    return isHostileEntity(name, entity.type, bot.registry);
+    return isHostileEntity(name, entity.type, bot.registry, entity.metadata);
   });
   const visibleEntities: BodyVisibleEntity[] = [];
   for (const { entity, distance } of entityCandidates.slice(

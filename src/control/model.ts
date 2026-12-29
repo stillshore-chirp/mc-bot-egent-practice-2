@@ -237,7 +237,16 @@ const batch = z.strictObject({
     .strictObject({ count: z.int().min(1).max(8), since: z.number() })
     .optional(),
 });
+const fieldHut = z.strictObject({
+  dimension: z.string(),
+  work: position,
+  door: position,
+  inside: position,
+  outside: position,
+});
 export const roomSchema = z.strictObject({
+  hut: fieldHut.optional(),
+  mineHut: fieldHut.optional(),
   breeding: z
     .strictObject({
       dimension: z.string(),
@@ -252,6 +261,35 @@ export const roomSchema = z.strictObject({
     })
     .optional(),
   launchedBoats: z.array(z.uuid()).max(8).optional(),
+  stumps: z
+    .array(
+      z.strictObject({
+        dimension: z.string(),
+        root: position,
+        sapling: itemName,
+        collected: z.boolean().optional(),
+        steppedAside: z.boolean().optional(),
+      }),
+    )
+    .max(24)
+    .optional(),
+  woodcut: z
+    .strictObject({
+      dimension: z.string(),
+      root: position,
+      repeated: z.boolean(),
+      until: z.number(),
+    })
+    .optional(),
+  forest: z
+    .strictObject({
+      dimension: z.string(),
+      work: position,
+      chest: position,
+      furnace: position,
+      crafting_table: position,
+    })
+    .optional(),
   relay: z
     .strictObject({
       dimension: z.string(),
@@ -298,6 +336,7 @@ export const roomSchema = z.strictObject({
       dimension: z.string(),
       anchor: position,
       plots: z.array(position).min(4).max(24),
+      starting: z.literal(true).optional(),
     })
     .optional(),
   prospect: z.array(position).max(18).default([]),
@@ -317,7 +356,7 @@ export const roomSchema = z.strictObject({
         item: itemName,
         at: z.number(),
         dimension: z.string(),
-        evidence: z.enum(["blast", "breach", "yard"]),
+        evidence: z.enum(["blast", "breach", "yard", "design"]),
       }),
     )
     .max(128)

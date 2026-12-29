@@ -1,3 +1,4 @@
+import { visibleWorkBlockCenter } from "../../src/minecraft/player-body-observation.js";
 import { trunkEdge } from "../../src/minecraft/player-body.js";
 import { quarryStands } from "../../src/control/quarry.js";
 import pathfinder from "mineflayer-pathfinder";
@@ -197,6 +198,49 @@ it.each([
     expect(timberRoute(bot, [target])).toEqual({ target });
   },
 );
+
+it("approaches the first cut above a retained stump on a snowy slope", () => {
+  const { bot } = banks();
+  const survey = new Survey(() => bot, "test");
+  const root = new Vec3(6, 65, 7);
+  const set = (p: Vec3, name: string) => {
+    const b = bot.registry.blocksByName[name];
+    if (!b) throw Error();
+    bot.world.setBlockStateId(p, b.defaultState);
+  };
+  set(root.offset(0, -1, 0), "dirt");
+  for (let i = 0; i < 7; i++) set(root.offset(0, i, 0), "spruce_log");
+  set(root.offset(0, 7, 0), "spruce_leaves");
+  for (let x = -2; x <= 2; x++)
+    for (let z = -2; z <= 2; z++)
+      if (x || z) set(root.offset(x, -2, z), "snow_block");
+  set(root.offset(-1, 1, 0), "spruce_leaves");
+  bot.entity.position = root.offset(-1.5, -1, 0.5);
+  const cut = root.offset(0, 1, 0);
+  const first = bot.blockAt(cut),
+    base = bot.blockAt(root);
+  if (!first || !base) throw Error();
+  expect(bot.canSeeBlock(base)).toBe(true);
+  expect(visibleWorkBlockCenter(bot, first)).toBe(false);
+  const plan = (allow = true) =>
+    timberStep(
+      survey,
+      survey.context(),
+      "tree",
+      (p) => allow || key(p) !== key(cut),
+    );
+  expect(plan(false)).toBeUndefined();
+  const move = plan()?.op;
+  expect(move?.kind).toBe("move_to");
+  if (move?.kind !== "move_to") throw Error();
+  const { x, y, z } = move.position;
+  bot.entity.position = new Vec3(x, y, z);
+  expect(visibleWorkBlockCenter(bot, first)).toBe(true);
+  expect(plan()?.op).toMatchObject({
+    kind: "dig",
+    position: { x: 6, y: 66, z: 7 },
+  });
+});
 
 it("compares dry approaches when a truncated search points into water", () => {
   const { bot, near, dry, line } = banks();

@@ -1,3 +1,7 @@
+import { tool } from "./provision-needs.js";
+import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
+import { reservedSite } from "./homestead.js";
+import { footingMaterials } from "../minecraft/footing.js";
 import {
   category,
   displayNames,
@@ -18,7 +22,7 @@ import { expansionRadius } from "./storehouse.js";
 import { key, storageRadius } from "../minecraft/survey.js";
 import type { RoomState, Stock } from "./model.js";
 import {
-  allocate,
+  availableStock,
   move,
   offLimits,
   type World,
@@ -30,6 +34,36 @@ import type { BodyWindowSnapshot } from "../minecraft/player-body-observation.js
 import { isChestEquipmentWindow } from "../player/equipment-upkeep.js";
 
 export const storageReach = 3.7;
+const drops = [
+  "egg",
+  "blue_egg",
+  "brown_egg",
+  "string",
+  "feather",
+  "spider_eye",
+  "gunpowder",
+];
+const stackLimit = (item: string) =>
+  /^(?:(?:brown|blue)_)?egg$/u.test(item) ? 16 : 64;
+
+export function passingCargo(stock: Stock, free: Stock) {
+  const requests: Request[] = [];
+  // Keep half a stack of dirt for access, in addition to reservations.
+  // Small drops must be entirely free. Move a full stack or the last pile.
+  if ((free.dirt ?? 0) >= 64 + 32) requests.push({ item: "dirt", count: 64 });
+  for (const item of drops) {
+    const n = stock[item];
+    if (n && n === free[item])
+      requests.push({ item, count: Math.min(n, stackLimit(item)) });
+  }
+  return requests;
+}
+
+// Older observations record empty slots via bow capacity, but do not
+// include the merge space of every loose drop.
+export function fitsCargo(space: Stock, { item, count }: Request) {
+  return (space[item] ?? (space.bow ?? 0) * stackLimit(item)) >= count;
+}
 
 interface Request {
   leave?: number;
@@ -112,19 +146,34 @@ const spareGear = (item: string) =>
   /^(?:(?:netherite|diamond|iron|golden|chainmail|leather|copper)_(?:helmet|chestplate|leggings|boots|sword|axe|pickaxe|hoe|shovel)|mace|shield|bow|crossbow)$/u.test(
     item,
   );
+const woodenTool = /^wooden_(axe|pickaxe|shovel|hoe|sword)$/u;
+
+// Retire the starter tool only while passing storage under pressure.
+// Reuse the normal kit tiers and spare-pick durability margin.
+function redundantTool(item: string, v: View, free: Stock) {
+  const role = woodenTool.exec(item)?.[1];
+  if (!role || !free[item] || v.self.equipment.hand?.name === item)
+    return false;
+  const bag = v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45);
+  if (bag.length < 35 || !bag.some((i) => i.name === item)) return false;
+  const alternatives = tool(role);
+  return bag.some(
+    (i) =>
+      alternatives.includes(i.name) && free[i.name] && (i.durability ?? 0) > 16,
+  );
+}
 function capacity(w: BodyWindowSnapshot, item: string) {
-  const single = spareGear(item);
+  const single = spareGear(item) || woodenTool.test(item);
+  const max = single ? 1 : stackLimit(item);
   return w.slots
     .slice(0, w.inventoryStart)
     .reduce(
       (n, s) =>
         n +
         (!s
-          ? single
-            ? 1
-            : 64
+          ? max
           : s.name === item && !single
-            ? Math.max(0, 64 - s.count)
+            ? Math.max(0, max - s.count)
             : 0),
       0,
     );
@@ -138,6 +187,8 @@ export interface Trip extends Step {
   take?: Request;
   displayUse?: "marker" | Category;
   mineStore?: Point;
+  forestStore?: true;
+  passingStore?: true;
   spareGear?: "passing" | "local" | "output";
 }
 function contents(w: BodyWindowSnapshot) {
@@ -259,6 +310,29 @@ export class Stores {
         : (w.baseChests?.(recoveryHome) ?? []).map((position) => ({
             position,
           }));
+      // Losing the bed or crafting table removes the local search
+      // landmark, not the boxes we personally opened at this home.
+      if (
+        !configured.length &&
+        this.home &&
+        distance(c.position, this.home) <= 16
+      ) {
+        for (const entry of s.storageMemory ?? []) {
+          if (
+            entry.dimension !== c.dimension ||
+            distance(entry.position, this.home) > 8
+          )
+            continue;
+          for (const position of [entry.position, entry.mate]) {
+            if (
+              position &&
+              !this.locations.some((q) => key(q.position) === key(position)) &&
+              ["chest", "barrel"].includes(w.block(position) ?? "")
+            )
+              this.locations.push({ position });
+          }
+        }
+      }
       for (const box of s.extraChests ?? []) {
         if (
           box.dimension !== c.dimension ||
@@ -294,6 +368,9 @@ export class Stores {
     });
     const included = new Set<string>();
     const usable = (p: Point) =>
+      !(
+        s.forest?.dimension === c.dimension && key(s.forest.chest) === key(p)
+      ) &&
       !(s.relay?.dimension === c.dimension && key(s.relay.chest) === key(p)) &&
       (this.blocked.get(key(p)) ?? 0) <= now &&
       !unsafe(p) &&
@@ -513,6 +590,7 @@ export class Stores {
       [
         ...new Set([
           ...Object.keys(mineReserve),
+          ...drops,
           ...workshopCargo,
           ...relaySupplies.map(([item]) => item),
         ]),
@@ -572,6 +650,24 @@ export class Stores {
           Math.abs(target.y - p.y) <= 3 && distance(target, p) <= 16,
       )
     );
+  }
+  // An empty supply box can be refilled by another player. Check it
+  // locally on demand, without invalidating what we know about other boxes.
+  restocked(c: Context) {
+    const home = this.home;
+    if (!home || distance(home, c.position) > 16) return;
+    const next = this.accessible.find(({ position }) => {
+      const record = this.snapshot(position);
+      return (
+        record &&
+        Date.now() - record.at >= 10 * 60_000 &&
+        !Object.keys(record.stock).length &&
+        distance(position, home) <= 16 &&
+        distance(position, c.position) <= 16 &&
+        !this.stalledCheck(c, position)
+      );
+    });
+    if (next) return this.trip(c, next);
   }
   inspect(c: Context, forExpansion = false) {
     const full = this.state?.storageMemory?.length === 20;
@@ -685,6 +781,33 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
+  stowPassing(c: Context, free: Stock): Trip | undefined {
+    for (const request of passingCargo(c.stock, free)) {
+      let best: Stockroom | undefined,
+        rank = Infinity;
+      for (const box of this.accessible) {
+        if (distance(c.position, box.position) > storageReach) continue;
+        const snapshot = this.snapshot(box.position);
+        if (!snapshot || !fitsCargo(snapshot.space, request)) continue;
+        const priority = affinity(snapshot.stock, request.item);
+        if (priority < rank) {
+          best = box;
+          rank = priority;
+        }
+        if (priority === 0) break;
+      }
+      if (best)
+        return {
+          ...this.trip(c, best),
+          passingStore: true,
+          phase:
+            request.item === "dirt"
+              ? "余分な土を近くの収納に預ける"
+              : "副産物を近くの収納に預ける",
+          deposit: request,
+        };
+    }
+  }
   // A partial seed deposit never creates a new slot for the crop.
   // Keep a spare beyond equipped items and all material reservations.
   makeRoom(
@@ -692,15 +815,22 @@ export class Stores {
     free: Stock,
     slots: number,
     purpose: NonNullable<Trip["spareGear"]> = "local",
+    view?: View,
   ) {
     const local = this.accessible.filter((x) =>
       purpose === "passing"
         ? distance(c.position, x.position) <= storageReach
         : this.canStow(c, x.position, false),
     );
-    const gear = Object.keys(free)
-      .filter((k) => spareGear(k) && (free[k] ?? 0) > 1)
-      .sort((a, b) => (free[b] ?? 0) - (free[a] ?? 0))[0];
+    const starter =
+      purpose === "passing" && view
+        ? Object.keys(free).find((item) => redundantTool(item, view, free))
+        : undefined;
+    const gear =
+      starter ??
+      Object.keys(free)
+        .filter((k) => spareGear(k) && (free[k] ?? 0) > 1)
+        .sort((a, b) => (free[b] ?? 0) - (free[a] ?? 0))[0];
     if (gear) {
       let best: Stockroom | undefined,
         rank = Infinity;
@@ -725,7 +855,7 @@ export class Stores {
           phase: "受け取り枠を空ける・" + gear,
           deposit: {
             item: gear,
-            count: Math.min(slots, (free[gear] ?? 0) - 1),
+            count: starter ? 1 : Math.min(slots, (free[gear] ?? 0) - 1),
           },
         };
     }
@@ -821,11 +951,21 @@ export class Stores {
       !this.read(p)
         ? { ...w.context().position }
         : undefined;
+    const dimension = this.dimension;
     // A marker or incidental deposit never justifies a detour.
     const after =
-      t.displayUse || t.spareGear === "passing"
+      t.displayUse || t.passingStore || t.spareGear === "passing"
         ? await execute(op, t.phase)
-        : await openContainer(s, w, p, t, execute, current);
+        : await openContainer(s, w, p, t, execute, current, () => {
+            // The first open already failed. Losing control on the sidestep
+            // must not restart the same sequence on the next defense wake.
+            // Keep the contents and allow another chest immediately.
+            if (this.state === s && this.dimension === dimension)
+              this.blocked.set(
+                k,
+                Math.max(this.blocked.get(k) ?? 0, Date.now() + 4000),
+              );
+          });
     if (!current()) return false;
     if (!after) {
       const until = Date.now() + 60000;
@@ -866,6 +1006,15 @@ export class Stores {
             !canSpare(before, take.item, t.displayUse)))
       )
         return false;
+      if (
+        t.forestStore &&
+        (s.forest?.dimension !== after.dimension ||
+          key(s.forest.chest) !== k ||
+          w.chestMate?.(p) ||
+          reservedSite(s, after.dimension, p) ||
+          !(deposit ?? take)?.item.endsWith("_log"))
+      )
+        return false;
       if (deposit && take) return false;
       if (!deposit && (!take || !before[take.item])) return true;
       if ("relay" in t && t.relayGuard && !t.relayGuard()) return false;
@@ -884,6 +1033,7 @@ export class Stores {
         deposit ? capacity(window, item) : (before[item] ?? 0),
       );
       if (deposit) {
+        const forest = t.forestStore;
         const relay =
           "relay" in t &&
           t.relay === s.relay &&
@@ -897,21 +1047,34 @@ export class Stores {
           distance(p, t.mineStore) <= 16
             ? mineReserve
             : homeReserve;
-        const reserved = allocate(s, ctx, w).reduce(
-          (sum, a) => sum + (a.reserved[item] ?? 0),
-          0,
-        );
+        const free = availableStock(s, ctx, w);
+        const starter =
+          t.spareGear === "passing" &&
+          count === 1 &&
+          redundantTool(item, after, free);
         if (
-          (t.spareGear
-            ? !spareGear(item)
-            : !relay && !Object.hasOwn(limits, item)) ||
+          (t.passingStore
+            ? count !== deposit.count ||
+              !passingCargo(ctx.stock, free).some(
+                (r) => r.item === item && r.count === count,
+              ) ||
+              after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
+                .length < 34 ||
+              distance(ctx.position, p) > storageReach
+            : t.spareGear
+              ? !spareGear(item) && !starter
+              : !forest && !relay && !Object.hasOwn(limits, item)) ||
           ctx.dimension !== this.dimension ||
-          (ctx.stock[item] ?? 0) - reserved - count <
-            (t.spareGear
-              ? 1
-              : relay
-                ? reserve(item, ctx.stock)
-                : (limits[item] ?? 0))
+          (free[item] ?? 0) - count <
+            (starter
+              ? 0
+              : t.spareGear
+                ? 1
+                : forest
+                  ? 3
+                  : relay
+                    ? reserve(item, ctx.stock)
+                    : (limits[item] ?? 0))
         )
           return false;
       }
@@ -954,6 +1117,7 @@ export async function openContainer(
   t: Step,
   execute: Execute,
   current: () => boolean,
+  interruptedApproach?: () => void,
 ) {
   const { op } = t;
   if (!op || !current()) return null;
@@ -961,43 +1125,63 @@ export async function openContainer(
   let after = await execute(op, t.phase);
   if (!current()) return null;
   if (!after) {
-    // The centre ray is often occluded by a workstation between us and the
-    // container. Try one adjacent standing cell before marking it unavailable.
-    if (op.kind === "open_window") {
+    // Looking at the lower centre from the adjacent cell crosses the
+    // upper block (eye 1.62 -> 1.06 at the near face). Step back along
+    // a clear aisle instead. Keep the ordinary adjacent option for a
+    // single chest or furnace, and attempt at most one reposition.
+    if (op.kind === "open_window" && !s.locks.includes("move_to")) {
       const ctx = w.context();
       const zones = s.zones.filter((x) => x.dimension === ctx.dimension);
       const clear = (q: Point) =>
         /^(air|cave_air|torch|wall_torch)$/u.test(w.block(q) ?? "");
-      const candidates = [
-        { ...p, x: p.x + 1 },
-        { ...p, x: p.x - 1 },
-        { ...p, z: p.z + 1 },
-        { ...p, z: p.z - 1 },
-      ].filter(
-        (q) =>
-          !offLimits(q, zones) &&
-          clear(q) &&
-          clear({ ...q, y: q.y + 1 }) &&
-          /^(?:grass_block|dirt|stone|cobblestone|stone_bricks|[a-z_]+_planks)$/u.test(
-            w.block({ ...q, y: q.y - 1 }) ?? "",
-          ) &&
-          Math.hypot(ctx.position.x - q.x - 0.5, ctx.position.z - q.z - 0.5) >
-            0.9,
-      );
+      const stacked = !clear({ ...p, y: p.y + 1 });
+      const candidates: Point[] = [];
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        for (const n of [1, 2]) {
+          const q = { x: p.x + n * dx, y: p.y, z: p.z + n * dz };
+          const head = { ...q, y: q.y + 1 };
+          if (
+            !clear(q) ||
+            !clear(head) ||
+            offLimits(q, zones) ||
+            offLimits(head, zones)
+          )
+            break;
+          if (stacked && n === 1) continue;
+          const floor = w.block({ ...q, y: q.y - 1 }) ?? "";
+          if (
+            !footingMaterials.includes(floor) &&
+            !/^(?:grass_block|stone_bricks|smooth_stone|deepslate|tuff|[a-z_]+_planks)$/u.test(
+              floor,
+            )
+          )
+            continue;
+          const stand = { ...q, x: q.x + 0.5, z: q.z + 0.5 };
+          if (distance(stand, ctx.position) > 0.9) candidates.push(stand);
+        }
+      }
       const spot = candidates.sort(
         (a, b) => distance(a, ctx.position) - distance(b, ctx.position),
       )[0];
-      if (spot && !s.locks.includes("move_to")) {
+      if (spot) {
         const moved = await execute(
-          {
-            kind: "move_to",
-            position: { x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 },
-            range: 0.5,
-          },
+          { kind: "move_to", position: spot, range: 0.5 },
           "設備の脇へ回り込む",
         );
-        if (!current()) return null;
-        if (moved && w.block(p) === expected)
+        if (!current()) {
+          if (!moved) interruptedApproach?.();
+          return null;
+        }
+        if (
+          moved &&
+          w.context().dimension === ctx.dimension &&
+          w.block(p) === expected
+        )
           after = await execute(op, t.phase);
       }
     }
