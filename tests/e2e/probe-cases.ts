@@ -9,6 +9,7 @@ export const cases = [
   "shallow",
   "entrance",
   "labels",
+  "marker-open",
   "traffic",
   "gallery",
   "second-descent",

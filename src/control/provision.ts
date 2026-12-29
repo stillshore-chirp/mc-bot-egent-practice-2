@@ -588,7 +588,7 @@ export class Provisioner {
       !v.self.inWater &&
       s.mode === "auto" &&
       (result.bedding ||
-        "storage" in result ||
+        (storageStep(result) && !result.displayUse) ||
         "furnace" in result ||
         surveyStep(result))
     ) {
@@ -5243,7 +5243,10 @@ export class Provisioner {
         op.kind === "move_to" && this.repeats >= 3
           ? this.repeatUntil
           : Date.now() + failureRetryMs;
-      this.failures.set(JSON.stringify(op), until);
+      // Optional labels track failed stands in Stores. The same open may
+      // still be needed immediately for food or equipment.
+      if (!(op.kind === "open_window" && a.storage && a.displayUse))
+        this.failures.set(JSON.stringify(op), until);
       if (op.kind === "move_to") this.repeatUntil = until;
       // Keep the failed destination on cooldown. A swimming player
       // needs the next bank check before idle collection can take over.
