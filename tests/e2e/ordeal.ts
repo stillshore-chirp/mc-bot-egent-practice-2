@@ -8284,6 +8284,180 @@ function checkpoint(stage: string) {
   process.stdout.write("ordeal-stage " + stage + "\n");
 }
 
+async function reserveFaceTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const home = { x: -2, y: 208, z: -18 },
+    bed = { x: -1, y: 208, z: -20 };
+  const landing = { x: 18, y: 190, z: -18 };
+  try {
+    await r.command("difficulty peaceful");
+    await r.command("time set 3000");
+    await r.command("clear " + bot);
+    await r.command("fill -4 207 -21 0 207 -16 stone");
+    await r.command("setblock -2 208 -18 chest");
+    await r.command(
+      "setblock -1 208 -19 red_bed[facing=north,part=foot] strict",
+    );
+    await r.command(
+      "setblock -1 208 -20 red_bed[facing=north,part=head] strict",
+    );
+    for (let i = 1; i <= 18; i++) {
+      await r.command(`fill ${i} ${205 - i} -19 ${i} ${207 - i} -17 stone`);
+      if (i % 6 === 0) await r.command(`setblock ${i} ${208 - i} -18 torch`);
+    }
+    await r.command("fill 19 186 -20 26 194 -16 stone");
+    await r.command("tp " + bot + " 0.5 208 -17.5 -90 25");
+    for (const [slot, item] of [
+      ["weapon.mainhand", "netherite_pickaxe"],
+      ["weapon.offhand", "shield"],
+      ["armor.head", "iron_helmet"],
+      ["armor.chest", "iron_chestplate"],
+      ["armor.legs", "iron_leggings"],
+      ["armor.feet", "iron_boots"],
+    ]) {
+      await r.command(`item replace entity ${bot} ${slot} with ${item}`);
+    }
+    for (const item of [
+      "bread 24",
+      "torch 128",
+      "stick 8",
+      "oak_planks 24",
+      "coal 8",
+      "iron_sword",
+      "netherite_axe",
+      "netherite_shovel",
+      "iron_hoe",
+      "raw_iron 9",
+      "iron_ingot 4",
+      "iron_block 8",
+    ])
+      await r.command("give " + bot + " " + item);
+    await delay(1000);
+    const dimension = w.context().dimension;
+    const experience = initial(dimension, Date.now());
+    experience.depart = Date.now();
+    experience.alarm = "無収穫の調査が継続";
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home, bed },
+        experience,
+        storageMemory: [
+          { position: home, dimension, at: Date.now(), stock: {}, space: {} },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    let calls = 0;
+    const run = async (step: Parameters<ControlRoom["supply"]>[0]) => {
+      const before = calls;
+      await room.supply(
+        step,
+        async (action, _phase, _expected, confirmDig) => {
+          calls++;
+          const operationId = randomUUID();
+          store.save({
+            activeOperation: {
+              operationId,
+              operation: action,
+              expectedOutcome: step.phase,
+            },
+          });
+          const result = await body.execute(
+            action,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          checkpoint("reserve-" + action.kind + "-" + result.status);
+          if (result.status !== "successful")
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          store.recordOutcome(
+            {
+              operationId,
+              operation: result.operation,
+              status: result.status,
+              summary: step.phase,
+            },
+            result,
+          );
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(420);
+      return calls > before;
+    };
+    // Seed only the approach. The room must observe the actual arrival
+    // and choose every operation from the landing onwards.
+    if (
+      !(await run({
+        survey: landing,
+        restartFrom: home,
+        stairSteps: 18,
+        returning: false,
+        phase: "survey",
+        op: {
+          kind: "move_to",
+          position: { x: 18.5, y: 190, z: -17.5 },
+          range: 0.45,
+        },
+      }))
+    )
+      return false;
+    if (key(cell(await readServerPosition(r, bot))) !== key(landing))
+      return false;
+    const tread = { x: 19, y: 189, z: -18 };
+    const nextFace = { x: 20, y: 190, z: -18 };
+    let advanced = false;
+    for (let i = 0; i < 14; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      checkpoint("reserve-pick-" + (step?.op?.kind ?? "none"));
+      if (!step?.op) return false;
+      if (advanced) {
+        if (step.op.kind !== "dig" || key(step.op.position) !== key(nextFace))
+          return false;
+        await r.command(
+          "execute store success score #reserve fixture run execute if block 20 190 -18 stone",
+        );
+        if ((await readScore(r, "#reserve", "fixture")) !== 1) return false;
+      }
+      if (!(await run(step))) {
+        checkpoint("reserve-not-issued");
+        return false;
+      }
+      const p = cell(await readServerPosition(r, bot));
+      if (!advanced) {
+        if (step.op.kind === "move_to")
+          advanced =
+            key(p) === key(tread) &&
+            !!roomSchema.parse(store.readRoom()).experience?.passage?.walked;
+        continue;
+      }
+      if (key(p) !== key(tread)) return false;
+      await r.command(
+        "execute store success score #reserve fixture run execute if block 18 190 -18 torch if block 18 189 -18 stone if block 19 188 -18 stone if block 19 189 -18 air if block 19 190 -18 air if block 19 191 -18 air if block 19 192 -18 air if block 20 190 -18 air",
+      );
+      if ((await readScore(r, "#reserve", "fixture")) === 1) {
+        checkpoint("reserve-advanced");
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 // Long U-shaped walk to a 52-step descent. The fifth approach ends on
 // the lowest marker. The next light is down a level corridor, not a slope.
 async function continuedStairTrial(
@@ -16493,6 +16667,7 @@ export async function verifyOrdeal(
       "corner-rise": () => cornerRise(body, r, bot),
       "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
       cover: () => coverTrial(client, body, r, bot),
+      "reserve-face": () => reserveFaceTrial(client, body, r, bot),
       "continue-stairs": () => continuedStairTrial(client, body, r, bot),
       stairs: () => longStairTrial(client, body, r, bot),
       timber: () => timberTrial(client.survey, body, r, bot),
