@@ -652,7 +652,10 @@ export async function counterPursuitTrial(
   bot: string,
   owner: string,
   create: Create,
+  light = false,
 ) {
+  const health = light ? 8 : 12;
+  const sword = light ? "wooden_sword" : "iron_sword";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
@@ -679,12 +682,16 @@ export async function counterPursuitTrial(
       await r.command(cmd);
     await delay(2500);
     for (const cmd of [
-      "damage " + bot + " 8 minecraft:generic",
+      `damage ${bot} ${20 - health} minecraft:generic`,
       `item replace entity ${bot} armor.head with iron_helmet`,
-      `item replace entity ${bot} armor.chest with iron_chestplate`,
-      `item replace entity ${bot} armor.legs with iron_leggings`,
+      ...(light
+        ? []
+        : [
+            `item replace entity ${bot} armor.chest with iron_chestplate`,
+            `item replace entity ${bot} armor.legs with iron_leggings`,
+          ]),
       `item replace entity ${bot} armor.feet with iron_boots`,
-      `item replace entity ${bot} weapon.mainhand with iron_sword`,
+      `item replace entity ${bot} weapon.mainhand with ${sword}`,
       "give " + bot + " bread 5",
       'summon husk -2.0 231 0.5 {Health:2f,NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["repeat_fixture"]}',
     ])
@@ -693,16 +700,26 @@ export async function counterPursuitTrial(
     const start = await body.observe();
     const [mob, other] = visibleThreats(start, owner);
     const hungry = await food();
+    if (light) {
+      await r.command(
+        `execute store result score #husk fixture run data get entity ${target} Health`,
+      );
+      if ((await readScore(r, "#husk", "fixture")) !== 2)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
+    const armor = client.survey.wornArmor();
     if (
       mob?.name !== "husk" ||
       other ||
       Math.abs(mob.distance - 2.5) > 0.2 ||
-      start.self.health !== 12 ||
+      start.self.health !== health ||
       start.self.food !== hungry ||
       hungry <= 6 ||
       hungry >= 18 ||
-      start.self.equipment.hand?.name !== "iron_sword" ||
-      client.survey.wornArmor().length !== 4 ||
+      start.self.equipment.hand?.name !== sword ||
+      (light
+        ? hungry !== 16 || armor.join() !== "iron_helmet,iron_boots"
+        : armor.length !== 4) ||
       (await bread()) !== 5
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -711,7 +728,7 @@ export async function counterPursuitTrial(
     let origin = await readServerPosition(r, target);
     const from = new Date().toISOString();
     let returns = 0;
-    checkpoint(`counter-start-hp12-food${hungry}`);
+    checkpoint(`counter-start-hp${health}-food${hungry}`);
     await runtime.start();
     for (let i = 0; i < 450; i++) {
       await delay(40);
@@ -760,11 +777,17 @@ export async function counterPursuitTrial(
           near?.id !== mob.id ||
           extra ||
           Math.abs(near.distance - 2.5) > 0.3 ||
-          view.self.health !== 12 ||
+          view.self.health !== health ||
           exit?.kind !== "move_to"
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         returns++;
+        if (light)
+          checkpoint(
+            view.self.equipment.hand?.name === sword
+              ? "light-return-sword"
+              : "light-return-other",
+          );
         checkpoint(
           `counter-leg-${returns}-gap-${gap.toFixed(2)}-return-${near.distance.toFixed(2)}`,
         );
@@ -786,6 +809,20 @@ export async function counterPursuitTrial(
           (a) => a.operation.kind === "consume" && a.status === "successful",
         );
       if (!meal) continue;
+      if (light) {
+        if (
+          ops.filter((a) => a.operation.kind === "attack").length !== 1 ||
+          (await readInventoryCount(
+            r,
+            bot,
+            "wooden_sword[damage=1]",
+            "#push",
+            "fixture",
+          )) !== 1
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("light-meal-one-strike");
+      }
       const kills = await readScore(r, bot, "counterKill");
       const deaths = await readScore(r, bot, "counterDeath");
       const fed = await food();

@@ -210,6 +210,7 @@ export const cases = [
   "armored-ore",
   "counter-repeat",
   "counter-distant",
+  "light-meal-push",
   "counter-pursuit",
   "chase",
   "pinned-miner",

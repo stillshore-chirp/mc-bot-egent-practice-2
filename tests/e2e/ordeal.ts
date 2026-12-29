@@ -695,6 +695,8 @@ export async function verifyOrdeal(
       "twin-doors": () => twinDoorsTrial(client, body, r, bot),
       "patrol-visit": () => visitTrial(client, body, r, bot),
       enderman: () => endermanTrial(client, body, r, bot, owner, create),
+      "light-meal-push": () =>
+        counterPursuitTrial(client, body, r, bot, owner, create, true),
       "counter-pursuit": () =>
         counterPursuitTrial(client, body, r, bot, owner, create),
       "counter-repeat": () =>

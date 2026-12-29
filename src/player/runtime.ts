@@ -2284,7 +2284,8 @@ export class CompanionRuntime {
       mobs.length === 1 &&
       (!op ||
         stillInReach ||
-        (op.kind === "move_to" && this.#defense.repeatedContact(v, mobs, now)))
+        (op.kind === "move_to" &&
+          this.#defense.repeatedContact(v, mobs, now, danger.protectingMeal)))
     ) {
       const permittedAction = (action: PlayerOperation) =>
         room.permits(action, v.dimension);
