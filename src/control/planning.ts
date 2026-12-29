@@ -531,6 +531,7 @@ function climb(
 }
 
 export function afterTreeStep(w: TreeWorld, h: Harvest, op: PlayerOperation) {
+  const remaining = h.logs.length;
   if (op.kind === "place" && w.block(op.position) === op.item)
     h.scaffold.push({ position: op.position, item: op.item });
   if (op.kind === "dig" && w.block(op.position) === "air") {
@@ -539,6 +540,7 @@ export function afterTreeStep(w: TreeWorld, h: Harvest, op: PlayerOperation) {
       h.descending = true;
     h.scaffold = h.scaffold.filter((b) => key(b.position) !== key(op.position));
   }
+  return remaining > 0 && !h.logs.length;
 }
 
 export function continueTree(

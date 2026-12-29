@@ -261,6 +261,18 @@ export const roomSchema = z.strictObject({
     })
     .optional(),
   launchedBoats: z.array(z.uuid()).max(8).optional(),
+  stumps: z
+    .array(
+      z.strictObject({
+        dimension: z.string(),
+        root: position,
+        sapling: itemName,
+        collected: z.boolean().optional(),
+        steppedAside: z.boolean().optional(),
+      }),
+    )
+    .max(24)
+    .optional(),
   woodcut: z
     .strictObject({
       dimension: z.string(),

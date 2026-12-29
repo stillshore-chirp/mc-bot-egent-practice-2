@@ -4101,7 +4101,7 @@ export class CompanionRuntime {
       unsubscribe?.();
     }
     if (!this.#isBodyDispatchAllowed(generation)) return;
-    recordWork(
+    const cut = recordWork(
       work,
       op,
       result.confirmed,
@@ -4112,6 +4112,7 @@ export class CompanionRuntime {
     // An owner can adopt the current project during an operation.
     if (!work.owner && this.#store.work()?.owner) work.owner = true;
     this.#store.saveWork(work, { plan: null, goal: goalFor(work) });
+    if (cut) this.#room?.rememberCut(cut.dimension, cut.root, cut.log);
     // The move is finished and its outcome recorded. Never close a door
     // underneath the pathfinder or count the closure as work progress.
     if (op.kind === "move_to" && result.confirmed && result.observation) {

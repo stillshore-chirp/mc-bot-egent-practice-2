@@ -14589,3 +14589,218 @@ it("checks a nearby empty supply box after a failed climb back to a damaged work
     clock.mockRestore();
   }
 });
+
+function nursery(variant: string) {
+  const { world, store, agent, blocks } = setup();
+  const dimension = "overworld";
+  const root = { ...origin, x: 2 };
+  const soil = { ...root, y: 69 };
+  const stock = {
+    birch_log: 4,
+    bread: 8,
+    stone_axe: 1,
+    birch_sapling: variant === "missing" ? 0 : 2,
+    oak_sapling: 2,
+  };
+  blocks.set(key(soil), "dirt");
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const position = { ...origin };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), position, stock: { ...stock } }),
+    recipe: survey.recipe.bind(survey),
+  };
+  if (variant === "protected")
+    store.writeRoom(
+      roomSchema.parse({
+        zones: [{ id: 1, dimension, kind: "protect", a: root, b: root }],
+      }),
+    );
+  if (variant === "path") blocks.set(key({ ...soil, x: 1 }), "dirt_path");
+  if (variant === "roof") blocks.set(key({ ...root, y: 76 }), "stone");
+  if (variant === "chest") blocks.set(key({ ...root, z: 1 }), "chest");
+  if (variant === "grown") blocks.set(key(root), "birch_log");
+  if (variant === "occupied") blocks.set(key(root), "birch_sapling");
+  const room = new ControlRoom(store, w, agent);
+  room.rememberCut(
+    dimension,
+    root,
+    variant === "dark" ? "dark_oak_log" : "birch_log",
+  );
+  const resume = () => new ControlRoom(store, w, agent);
+  return { room, root, stock, blocks, resume, store, position };
+}
+
+it.each([
+  "protected",
+  "path",
+  "roof",
+  "chest",
+  "grown",
+  "occupied",
+  "missing",
+  "dark",
+])("continues making planks when planting is unsuitable (%s)", (variant) => {
+  const { room } = nursery(variant);
+  expect(room.provision(view, () => false)?.op).toMatchObject({
+    kind: "craft",
+    item: "birch_planks",
+  });
+});
+
+it("remembers the species across restarts and takes a late local drop before planting once", async () => {
+  const { root, stock, blocks, resume, store } = nursery("missing");
+  const room = resume();
+  const drops = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyDroppedItems: {
+        entities: ["oak_sapling", "birch_sapling"].map((name, id) => ({
+          id: id + 1,
+          distance: 2,
+          position: { ...root, dimension: "overworld" },
+          droppedItem: { name, count: 1 },
+        })),
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  const take = room.provision(drops, () => false);
+  expect(take?.op).toEqual({ kind: "collect_item", entityId: 2 });
+  if (!take) throw Error();
+  await room.supply(
+    take,
+    async () => {
+      stock.birch_sapling = 2;
+      return view;
+    },
+    () => true,
+  );
+  const plant = room.provision(view, () => false);
+  expect(plant?.op).toMatchObject({
+    kind: "place",
+    item: "birch_sapling",
+    position: root,
+    face: "up",
+  });
+  if (!plant) throw Error();
+  await room.supply(
+    plant,
+    async (_op, _phase, _expected, guard) => {
+      expect(guard?.()).toBe(true);
+      blocks.set(key(root), "birch_sapling");
+      stock.birch_sapling--;
+      return view;
+    },
+    () => true,
+  );
+  expect(roomSchema.parse(store.readRoom()).stumps).toEqual([]);
+  blocks.delete(key(root));
+  expect(resume().provision(view, () => false)?.op?.kind).toBe("craft");
+});
+
+it("checks the site at dispatch and yields to work after a failed placement", async () => {
+  const { room, blocks, root, resume } = nursery("held");
+  const next = () => room.provision(view, () => false);
+  const plant = next();
+  if (!plant) throw Error();
+  expect(plant.op?.kind).toBe("place");
+  blocks.set(key(root), "stone");
+  const reject = vi.fn(async () => null);
+  await room.supply(plant, reject, () => true);
+  expect(reject).not.toHaveBeenCalled();
+  blocks.delete(key(root));
+  await room.supply(plant, reject, () => true);
+  expect(reject).toHaveBeenCalledTimes(1);
+  expect(resume().provision(view, () => false)?.op?.kind).toBe("craft");
+});
+
+it("steps off a harvested spot only once, even after a reconnect", async () => {
+  const { room, root, position, blocks, resume } = nursery("held");
+  Object.assign(position, { x: root.x + 0.5, z: root.z + 0.5 });
+  blocks.set(key({ ...root, x: root.x - 1, y: root.y - 1 }), "dirt");
+  const step = room.provision(view, () => false);
+  expect(step?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 1.5, y: 70, z: 0.5 },
+  });
+  if (!step) throw Error();
+  await room.supply(
+    step,
+    async () => null,
+    () => true,
+  );
+  expect(resume().provision(view, () => false)?.op?.kind).toBe("craft");
+  position.x--;
+  expect(resume().provision(view, () => false)?.op?.kind).toBe("place");
+});
+
+it("uses the side of the missed log for the one planting step without retrying pickup", async () => {
+  const { room, root, position, blocks } = nursery("held");
+  const upper = { ...root, y: root.y + 3 };
+  const dimension = "overworld";
+  blocks.set(key(upper), "birch_log");
+  for (const dx of [-1, 1])
+    blocks.set(key({ ...root, x: root.x + dx, y: root.y - 1 }), "grass_block");
+  const cut = {
+    dimension,
+    root,
+    log: "birch_log",
+    logs: [upper],
+    stump: false,
+    scaffold: [],
+  };
+  await room.supply(
+    {
+      phase: "伐採",
+      harvest: cut,
+      expectedBlock: cut.log,
+      op: { kind: "dig", position: upper },
+    },
+    async () => {
+      blocks.delete(key(upper));
+      return view;
+    },
+    () => true,
+  );
+  const observed = {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyDroppedItems: {
+        entities: [
+          {
+            id: 17,
+            distance: 3,
+            position: { ...root, dimension, x: 3.8, z: 0.5 },
+            droppedItem: { name: "birch_log", count: 1 },
+          },
+        ],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+  const next = () => room.provision(observed, () => false);
+  const pickup = next();
+  expect(pickup?.op).toEqual({ kind: "collect_item", entityId: 17 });
+  if (!pickup) throw Error();
+  await room.supply(
+    pickup,
+    async () => null,
+    () => true,
+  );
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 800);
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  Object.assign(position, { x: 2.5, z: 0.5 });
+  const step = next();
+  expect(step?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 3.5, y: 70, z: 0.5 },
+  });
+  if (!step) throw Error();
+  const move = vi.fn(async () => view);
+  await room.supply(step, move, () => true);
+  expect(move).toHaveBeenCalledTimes(1);
+});

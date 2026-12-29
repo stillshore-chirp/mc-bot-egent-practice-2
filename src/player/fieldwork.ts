@@ -1,5 +1,9 @@
 import { startTree, continueTree, afterTreeStep } from "../control/planning.js";
-import { adjoinsConstruction, naturalRoot } from "../minecraft/timber.js";
+import {
+  adjoinsConstruction,
+  naturalRoot,
+  treeSoil,
+} from "../minecraft/timber.js";
 import { z } from "zod";
 import type {
   PlayerBodyObservation as View,
@@ -677,10 +681,23 @@ export function recordWork(
   after: View,
   map?: Worksite,
 ) {
+  let cut: { dimension: string; root: Point; log: string } | undefined;
   if (confirmed && w.harvest && map) {
     const h = w.harvest;
+    const block = treeReader(map);
     const beforeCut = h.logs.length;
-    afterTreeStep({ block: treeReader(map) }, h, op);
+    const finished = afterTreeStep({ block }, h, op);
+    // Only naturalRoot starts a harvest. Crossing to zero verified logs
+    // identifies its last cut even when the base was removed first.
+    if (
+      finished &&
+      before.dimension === h.dimension &&
+      after.dimension === h.dimension &&
+      block(h.root) === "air" &&
+      treeSoil.has(block(offset(h.root, 0, -1, 0)) ?? "") &&
+      !adjoinsConstruction(block, h.root)
+    )
+      cut = { dimension: h.dimension, root: h.root, log: h.log };
     // Removing a segment can expose a previously occluded face. Keep
     // unrelated failures and never retry just because another tick elapsed.
     if (h.logs.length < beforeCut)
@@ -725,4 +742,5 @@ export function recordWork(
       w.failedAttempts++;
   }
   if (w.idle > 0 && w.idle % 4 === 0) w.direction++;
+  return cut;
 }

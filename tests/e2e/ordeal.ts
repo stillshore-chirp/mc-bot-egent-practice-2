@@ -16194,6 +16194,8 @@ export async function verifyOrdeal(
       "first-field": () => firstFieldTrial(client, body, r, bot),
       "till-bank": () => tillBankTrial(client, body, r, bot),
       "recover-field": () => firstFieldTrial(client, body, r, bot, true),
+      "replant-tree": () =>
+        withFixedGround(r, () => replantTreeTrial(client, body, r, bot)),
       forest: () => forestTrial(client, body, r, bot),
       "far-sheep": () => firstShearsTrial(client, body, r, bot, true),
       "first-shears": () => firstShearsTrial(client, body, r, bot),
@@ -19542,6 +19544,237 @@ async function firstFieldTrial(
     return false;
   } finally {
     store.close();
+  }
+}
+
+// Keep growth and random leaf drops out of this probe. The second sapling
+// remains available both when work resumes and when the same site is revisited.
+async function replantTreeTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const root = { x: 1, y: 208, z: -17 };
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#grove", "fixture");
+  const check = async (condition: string) => {
+    await r.command("scoreboard players set #grove fixture 0");
+    await r.command(
+      "execute " + condition + " run scoreboard players set #grove fixture 1",
+    );
+    return (await readScore(r, "#grove", "fixture")) === 1;
+  };
+  const planted = async () =>
+    (await check(
+      "if block 1 207 -17 dirt if block 1 208 -17 oak_sapling " +
+        "if block 1 209 -17 air if block 1 210 -17 air if block 1 211 -17 air",
+    )) && (await held("oak_sapling")) === 1;
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -8 207 -22 7 207 -12 grass_block",
+      "fill -8 208 -22 7 216 -12 air",
+      "setblock 1 207 -17 dirt",
+      "fill 1 208 -17 1 211 -17 oak_log",
+      "fill 0 212 -18 2 212 -16 oak_leaves[persistent=true]",
+      "clear " + bot,
+      "give " + bot + " stone_axe",
+      "give " + bot + " bread 8",
+      "give " + bot + " oak_sapling 2",
+      "tp " + bot + " 0.33 208 -16.5 -90 35",
+    ])
+      await r.command(cmd);
+    await delay(800);
+    if (
+      (await held("oak_log")) !== 0 ||
+      (await held("oak_sapling")) !== 2 ||
+      !(await check("if block 1 208 -17 oak_log if block 1 211 -17 oak_log"))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("tree-ready");
+    const room = makeRoom(client, store);
+    const first = timberStep(
+      w,
+      w.context(),
+      "採木",
+      (p) => key(p) === key(root),
+    );
+    if (first?.op?.kind !== "dig" || first.harvest?.logs.length !== 4)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const next = async () => room.provision(await body.observe(), () => false);
+    let cuts = 0;
+    let plants = 0;
+    let stepsAside = 0;
+    const dispatch: Execute = async (op, _phase, _expected, guard) => {
+      if (op.kind === "dig" || op.kind === "place") {
+        const p = op.position;
+        if (op.kind === "dig") {
+          if (p.x !== root.x || p.z !== root.z || w.block(p) !== "oak_log")
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          cuts++;
+        } else {
+          const feet = cell(await readServerPosition(r, bot));
+          if (
+            ++plants !== 1 ||
+            op.item !== "oak_sapling" ||
+            key(p) !== key(root) ||
+            key(feet) === key(root) ||
+            cuts !== 4 ||
+            (await held("oak_log")) !== 4 ||
+            (await held("oak_sapling")) !== 2
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("tree-harvested");
+        }
+        await body.execute({
+          kind: "look",
+          target: {
+            x: p.x + 0.5,
+            y: p.y + (op.kind === "place" ? 0 : 0.5),
+            z: p.z + 0.5,
+          },
+        });
+      }
+      const result = await body.execute(
+        op,
+        undefined,
+        op.kind === "dig",
+        guard
+          ? op.kind === "place"
+            ? { confirmPlacement: guard }
+            : { confirmDig: guard }
+          : undefined,
+      );
+      if (result.status !== "successful") {
+        checkpoint(
+          "tree-miss-" +
+            op.kind +
+            "-" +
+            result.status +
+            "-" +
+            (result.itemCollectionOutcome ?? "none"),
+        );
+        // A falling item can be auto-collected between observing and
+        // executing the pickup. Check all four logs on the server below.
+        if (op.kind === "collect_item") return null;
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      }
+      return body.observe();
+    };
+    checkpoint("tree-cut");
+    await room.supply(first, dispatch, () => true);
+    for (let i = 0; i < 12 && !plants; i++) {
+      await delay(800);
+      const step = await next();
+      checkpoint(
+        "tree-next-" +
+          (step?.op?.kind ?? "none") +
+          "-logs-" +
+          String(await held("oak_log")) +
+          "-saplings-" +
+          String(await held("oak_sapling")) +
+          "-distance-" +
+          String(
+            Math.round(
+              10 *
+                Math.hypot(
+                  w.context().position.x - 1.5,
+                  w.context().position.z + 16.5,
+                ),
+            ),
+          ),
+      );
+      if (
+        !step?.op ||
+        !["dig", "equip", "collect_item", "place", "move_to"].includes(
+          step.op.kind,
+        )
+      )
+        return false;
+      if (
+        step.op.kind === "move_to" &&
+        (!step.stump ||
+          ++stepsAside > 1 ||
+          Math.hypot(step.op.position.x - 1.5, step.op.position.z + 16.5) > 1)
+      )
+        return false;
+      if (step.op.kind === "place") {
+        const alternate = async () => {
+          const action = await next();
+          if (action?.op?.kind !== "craft" || action.op.item !== "oak_planks")
+            throw new SmokeError("JOURNEY_INCOMPLETE");
+        };
+        await r.command("clear " + bot + " oak_sapling");
+        await delay(400);
+        if (await held("oak_sapling"))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await alternate();
+        checkpoint("tree-no-seed");
+        await r.command("give " + bot + " oak_sapling 2");
+        await r.command("setblock 1 207 -16 dirt_path");
+        await delay(400);
+        if (
+          (await held("oak_sapling")) !== 2 ||
+          w.block({ x: 1, y: 207, z: -16 }) !== "dirt_path"
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await alternate();
+        checkpoint("tree-path");
+        await r.command("setblock 1 207 -16 grass_block");
+        await delay(400);
+        const fresh = await next();
+        if (fresh?.op?.kind !== "place") return false;
+        await room.supply(fresh, dispatch, () => true);
+        break;
+      }
+      await room.supply(step, dispatch, () => true);
+    }
+    await delay(600);
+    if (plants !== 1 || !(await planted()) || (await held("oak_log")) !== 4)
+      return false;
+    checkpoint("tree-planted");
+    // No planks, fuel or sticks were supplied. Resume ordinary provisioning.
+    const work = await next();
+    checkpoint("tree-work-" + (work?.op?.kind ?? "none"));
+    if (work?.op?.kind !== "craft" || work.op.item !== "oak_planks")
+      return false;
+    await room.supply(work, dispatch, () => true);
+    await delay(500);
+    if ((await held("oak_log")) !== 3 || (await held("oak_planks")) !== 4)
+      return false;
+    checkpoint("tree-work-resumed");
+    for (const x of [-5.5, 0.5]) {
+      const result = await body.execute({
+        kind: "move_to",
+        position: { x, y: 208, z: -16.5 },
+        range: 0.45,
+      });
+      const at = await readServerPosition(r, bot);
+      if (
+        result.status !== "successful" ||
+        Math.hypot(at.x - x, at.y - 208, at.z + 16.5) > 0.6
+      )
+        return false;
+    }
+    const revisit = (await next())?.op;
+    if (
+      !revisit ||
+      (revisit.kind === "place" && revisit.item === "oak_sapling") ||
+      (revisit.kind === "dig" && key(revisit.position) === key(root)) ||
+      !(await planted())
+    )
+      return false;
+    checkpoint("tree-revisited");
+    return true;
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -8 207 -22 7 216 -12 air");
   }
 }
 

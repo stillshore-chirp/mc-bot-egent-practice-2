@@ -1,3 +1,4 @@
+import { rememberStump } from "./reforestation.js";
 import { canLight } from "./lighting.js";
 import { RiverTravel } from "./river.js";
 import { distance, reservedSite } from "./homestead.js";
@@ -236,6 +237,9 @@ export class ControlRoom {
   }
   get provisionDue() {
     return this.mode === "auto" && this.provisioner.due;
+  }
+  rememberCut(dimension: string, root: Point, log: string) {
+    if (rememberStump(this.data, dimension, root, log)) this.save();
   }
   quickPickup(from: Point, p: Point) {
     return quickPickup(from, p);
@@ -2597,7 +2601,9 @@ export class ControlRoom {
       if (op.kind === "dig")
         ok = ok && this.world.block(op.position) !== action.expectedBlock;
       if (ok && action.harvest) {
-        afterTreeStep(this.world, action.harvest, op);
+        const h = action.harvest;
+        if (afterTreeStep(this.world, h, op))
+          rememberStump(s, h.dimension, h.root, h.log);
         if (op.kind === "dig" && this.world.block(op.position) === "air")
           this.harvests.set(j, action.harvest);
       }
