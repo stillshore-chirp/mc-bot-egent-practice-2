@@ -45,6 +45,7 @@ export interface Walk extends Step {
   restartFrom?: Point;
   stairStart?: true;
   stairSteps?: number;
+  descentTarget?: Point;
   alternativeLanding?: boolean;
   inspectFace?: true;
 }
@@ -324,6 +325,7 @@ export class Prospect {
           survey: waypoint,
           stairStart: true as const,
           stairSteps: entry.steps,
+          ...(descent && { descentTarget: descent.target }),
           alternativeLanding: descent?.alternative === true,
           returning: false,
           restartFrom: home,
@@ -798,6 +800,7 @@ export class Prospect {
                 )
               : {}),
             stairSteps: landing.steps,
+            descentTarget: landing.target,
             alternativeLanding: landing.alternative,
             phase: "鉄の探索・露出した岩場を調査・既設の照明をたどる",
           };
@@ -2023,6 +2026,7 @@ function markedDescent(
   let fallback:
     | {
         end: Point;
+        target: Point;
         steps: number;
         alternative: boolean;
         service: boolean;
@@ -2107,6 +2111,7 @@ function markedDescent(
     }
     const candidate = {
       end,
+      target,
       steps: leg.length,
       alternative,
       service: via,

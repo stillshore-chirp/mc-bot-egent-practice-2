@@ -1087,7 +1087,15 @@ export class Provisioner {
           !a.returning &&
           a.stairSteps &&
           (p.y < c.position.y ||
-            (p.y === c.position.y && range(p, distantBase) > at))
+            (p.y === c.position.y && range(p, distantBase) > at) ||
+            // A connected descent can first climb across the workshop
+            // radius. The first leg and the lower torch must both lead
+            // toward the front. A remembered entrance alone cannot qualify.
+            (a.descentTarget &&
+              a.descentTarget.y <= c.position.y - 3 &&
+              range(p, front.work) < range(c.position, front.work) &&
+              range(a.descentTarget, front.work) <
+                range(c.position, front.work)))
         )
           return true;
       }

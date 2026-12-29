@@ -1355,6 +1355,179 @@ export async function restedDescent(
   }
 }
 
+// The first thirty steps of a marked descent can climb toward the
+// workshop. Only the next leg reaches the lower light and the rock face.
+export async function litReturnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 14, y: 208, z: -18 };
+  const work = { x: -20, y: 154, z: -18 };
+  const chest = { ...work, z: -19 };
+  const dimension = "overworld";
+  const w = client.survey;
+  const distance = (a: Point, b: Point) =>
+    Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      "clear " + bot,
+      "fill 13 207 -19 15 207 -17 stone",
+      "setblock 14 208 -18 chest",
+      "setblock 15 208 -18 crafting_table",
+      "fill -21 153 -19 -20 153 -17 stone",
+      "setblock -20 154 -19 chest",
+      "setblock -20 154 -17 crafting_table",
+      "fill 35 197 -19 36 199 -17 stone",
+      "fill 34 198 -19 34 200 -17 stone",
+      "fill -5 199 -19 33 201 -17 stone",
+      "fill -31 177 -20 -26 186 -16 stone",
+      "tp " + bot + " 35.5 200 -17.5 90 0",
+      "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+      ...[
+        "iron_sword",
+        "iron_shovel",
+        "iron_axe",
+        "iron_hoe",
+        "stone_pickaxe 2",
+        "stick 8",
+        "bread 12",
+        "torch 48",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    for (let x = 33; x >= -25; x--) {
+      const y = 202 + Math.min(0, x + 5);
+      if (x < -5)
+        await r.command(`fill ${x} ${y - 3} -19 ${x} ${y - 1} -17 stone`);
+      if ((35 - x) % 5 === 0) await r.command(`setblock ${x} ${y} -18 torch`);
+    }
+    await delay(900);
+    const start = await readServerPosition(r, bot);
+    const now = Date.now();
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience: {
+          ...initial(dimension, now),
+          alarm: "無収穫の調査が継続",
+          depart: now,
+          descended: true,
+        },
+        prospect: Array.from({ length: 12 }, (_, i) => ({
+          x: 21 + i,
+          y: 208,
+          z: -8,
+        })),
+        storageMemory: [home, chest].map((position) => ({
+          dimension,
+          position,
+          at: now,
+          stock: {},
+          space: {},
+        })),
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -21 },
+          chest,
+          crafting_table: { ...work, z: -17 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          stay: { depart: now - 60000, probes: 0 },
+          cache: { at: now, stock: {} },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    if (
+      key(cell(start)) !== "35,200,-18" ||
+      distance(start, home) > 24 ||
+      w.block(chest) !== "chest" ||
+      w.block({ ...work, z: -17 }) !== "crafting_table" ||
+      w.block({ x: -25, y: 182, z: -18 }) !== "torch" ||
+      w.block({ x: 5, y: 202, z: -18 }) !== "torch"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const run: Execute = async (op, _phase, _expected, confirmDig) => {
+      const result = await body.execute(op, undefined, false, {
+        terrain: () => room.navigation(dimension),
+        ...(confirmDig ? { confirmDig } : {}),
+      });
+      checkpoint("lit-return-" + op.kind + "-" + result.status);
+      if (result.status !== "successful")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      return body.observe();
+    };
+    let crossing = false;
+    let below = false;
+    for (let i = 0; i < 7; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("lit-return-choice-" + (op?.kind ?? "idle"));
+      if (
+        !crossing &&
+        room.decisions[0]?.checks.some(
+          (q) => q.blocked && q.detail === "前線で継続・本拠点固有の作業なし",
+        )
+      )
+        checkpoint("lit-return-home-filter");
+      if (!step || !op || step.returning) return false;
+      if (op.kind === "move_to") {
+        const p = op.position;
+        // The first walk allows 1.5 blocks of arrival tolerance. The
+        // second thirty-step survey can therefore end one tread short.
+        if (
+          below
+            ? key(cell(p)) !== "-25,182,-18"
+            : !step.survey || !step.stairSteps
+        )
+          return false;
+        if (
+          !crossing &&
+          (p.y !== 202 ||
+            distance(p, home) >= distance(start, home) ||
+            distance(p, work) >= distance(start, work))
+        )
+          return false;
+        await room.supply(step, run, () => true);
+        await delay(550);
+        const at = await readServerPosition(r, bot);
+        checkpoint(`lit-return-at-${Math.floor(at.x)}-${Math.floor(at.y)}`);
+        if (!crossing) {
+          if (cell(at).y !== 202 || Math.abs(at.x - 5.5) > 2) return false;
+          crossing = true;
+        } else {
+          if (cell(at).y > 184 || Math.abs(at.x + 24.5) > 2) return false;
+          below = true;
+        }
+        continue;
+      }
+      if (!below) return false;
+      if (op.kind === "equip") {
+        await room.supply(step, run, () => true);
+        await delay(450);
+        continue;
+      }
+      if (op.kind !== "dig") return false;
+      const p = op.position;
+      if (p.x !== -26 || p.y > 185 || w.block(p) !== "stone") return false;
+      await room.supply(step, run, () => true);
+      await r.command(
+        `execute store success score #lit fixture run execute if block ${p.x} ${p.y} ${p.z} air if block 5 202 -18 torch if block -25 182 -18 torch if block 14 208 -18 chest if block -20 154 -19 chest if block -20 154 -17 crafting_table`,
+      );
+      return (await readScore(r, "#lit", "fixture")) === 1;
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 export async function rejoinStairTrial(
   client: MineflayerClient,
   body: PlayerBody,
