@@ -5,6 +5,9 @@ import {
   nearbyTip,
   localPassageEnd,
   galleryFloor,
+  ironLevel,
+  lowestIronLanding,
+  onIronLevel,
   crosscut,
   overlap,
   retrace,
@@ -54,7 +57,7 @@ export function ironLandings(
   now: number,
 ) {
   if (e.dimension !== c.dimension) return [];
-  const target = Math.max(16, home.y - 54);
+  const target = ironLevel;
   const latestCut = e.sites.find((s) => s.result === "新しい岩面")?.at ?? 0;
   // Returning resets departure, not the evidence that a landing led
   // straight back to camp. Keep it as a fallback if no peer is usable.
@@ -72,7 +75,7 @@ export function ironLandings(
   return (e.galleries ?? [])
     .flatMap((run) => {
       if (
-        run.y < home.y - 54 ||
+        run.y < lowestIronLanding(home) ||
         run.y > home.y - 14 ||
         run.y >= c.position.y ||
         Math.abs(run.y - target) >= Math.abs(c.position.y - target)
@@ -150,7 +153,7 @@ export function nearbyWorkface(
         const cost = overlap(e, p, { origin: p, dx, dz });
         options.push({
           p,
-          score: cost * 10 + distance(here, p) + Math.abs(16 - p.y) * 2,
+          score: cost * 10 + distance(here, p) + Math.abs(ironLevel - p.y) * 2,
         });
       }
     },
@@ -195,7 +198,7 @@ export class Prospect {
     }
     this.opening = { origin: axis.origin, dx: axis.dx, dz: axis.dz };
     const here = cell(c.position);
-    if (here.y <= Math.max(16, this.home.y - 54)) {
+    if (here.y <= ironLevel) {
       this.wallStop = here;
       this.branch = { ...axis, origin: here };
       this.opening = undefined;
@@ -1052,7 +1055,7 @@ export class Prospect {
       this.dimension !== c.dimension ||
       this.misses ||
       this.home.y - here.y < 14 ||
-      this.home.y - here.y > 54
+      here.y < lowestIronLanding(this.home)
     ) {
       if (this.wallStop) checks?.reject("掘進", "作業高度または到達条件外");
       return;
@@ -1143,7 +1146,7 @@ export class Prospect {
       if (
         !localPassageEnd(c, e) ||
         here.y !== this.branch.origin.y + 1 ||
-        Math.abs(here.y - Math.max(16, this.home.y - 54)) > 6 ||
+        !onIronLevel(this.home, here.y) ||
         c.food < 12 ||
         !galleryFloor(w.block({ ...here, y: here.y - 1 }) ?? "") ||
         nearbyTip(w, c, e, reject)
@@ -1342,7 +1345,7 @@ export class Prospect {
         if (
           (prev === undefined && distance(parent, here) !== 0) ||
           home.y - p.y < 14 ||
-          home.y - p.y > 54 ||
+          p.y < lowestIronLanding(home) ||
           !/^(air|torch)$/u.test(w.block(p) ?? "") ||
           !/^(stone|andesite|granite|diorite|tuff)$/u.test(
             w.block({ ...p, y: p.y - 1 }) ?? "",
@@ -1442,7 +1445,7 @@ export class Prospect {
       this.misses ||
       distance(here, at) > 2 ||
       home.y - here.y < 34 ||
-      home.y - here.y > 54
+      here.y < lowestIronLanding(home)
     )
       return;
     if (reject(here) || !w.visibleFloor) {
@@ -1939,7 +1942,7 @@ function markedDescent(
       prev.set(p, parent);
       if (
         home.y - p.y < 8 ||
-        home.y - p.y > 54 ||
+        p.y < lowestIronLanding(home) ||
         p.y > from.y - 3 ||
         w.block(p) !== "torch" ||
         !/^(stone|andesite|granite|diorite|tuff)$/u.test(

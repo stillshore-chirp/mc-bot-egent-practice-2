@@ -3,7 +3,11 @@ import { recordWork } from "../../src/control/provision-policy.js";
 import type { Execute } from "../../src/control/room.js";
 import { initial, detect, address } from "../../src/control/outcomes.js";
 import { cell, segment } from "../../src/control/gallery.js";
-import { Prospect, surfaceRoutes } from "../../src/control/prospect.js";
+import {
+  ironLandings,
+  Prospect,
+  surfaceRoutes,
+} from "../../src/control/prospect.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import type { ControlRoom } from "../../src/control/room.js";
@@ -25,32 +29,50 @@ export async function reserveFaceTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  deep = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
-  const home = { x: -2, y: 208, z: -18 },
-    bed = { x: -1, y: 208, z: -20 };
-  const landing = { x: 18, y: 190, z: -18 };
+  const home = deep ? { x: -38, y: 80, z: -18 } : { x: -2, y: 208, z: -18 },
+    bed = { x: home.x + 1, y: home.y, z: -20 };
+  const landing = { x: 18, y: deep ? 26 : 190, z: -18 };
   try {
     await r.command("difficulty peaceful");
     await r.command("time set 3000");
     await r.command("clear " + bot);
-    await r.command("fill -4 207 -21 0 207 -16 stone");
-    await r.command("setblock -2 208 -18 chest");
-    await r.command(
-      "setblock -1 208 -19 red_bed[facing=north,part=foot] strict",
-    );
-    await r.command(
-      "setblock -1 208 -20 red_bed[facing=north,part=head] strict",
-    );
-    for (let i = 1; i <= 18; i++) {
-      await r.command(`fill ${i} ${205 - i} -19 ${i} ${207 - i} -17 stone`);
-      if (i % 6 === 0) await r.command(`setblock ${i} ${208 - i} -18 torch`);
+    const { x, y } = home;
+    if (deep) {
+      // This probe uses a separate workshop, not the shared surface store.
+      await r.command("setblock -2 70 3 air");
+      await r.command("forceload add -48 -32 -33 -16");
+      await delay(700);
+      await r.command("fill -41 80 -22 -35 84 -15 air");
+      await r.command("fill -35 26 -21 18 83 -15 stone");
     }
-    await r.command("fill 19 186 -20 26 194 -16 stone");
-    // A built floor ends the descent and forces the first level walk.
-    await r.command("fill 20 188 -18 24 188 -18 cobblestone");
-    await r.command("tp " + bot + " 0.5 208 -17.5 -90 25");
+    await r.command(`fill ${x - 2} ${y - 1} -21 ${x + 2} ${y - 1} -16 stone`);
+    await r.command(`setblock ${x} ${y} -18 chest`);
+    await r.command(
+      `setblock ${x + 1} ${y} -19 red_bed[facing=north,part=foot] strict`,
+    );
+    await r.command(
+      `setblock ${x + 1} ${y} -20 red_bed[facing=north,part=head] strict`,
+    );
+    for (let i = x + 3; i <= 18; i++) {
+      const h = landing.y + 18 - i;
+      await r.command(`fill ${i} ${h - 3} -19 ${i} ${h - 1} -17 stone`);
+      if (deep) await r.command(`fill ${i} ${h} -19 ${i} ${h + 4} -17 air`);
+      if (i % 6 === 0) await r.command(`setblock ${i} ${h} -18 torch`);
+    }
+    if (deep) {
+      await r.command("fill 19 12 -21 35 30 -15 stone");
+    } else {
+      await r.command("fill 19 186 -20 26 194 -16 stone");
+      // A built floor ends the descent and forces the first level walk.
+      await r.command("fill 20 188 -18 24 188 -18 cobblestone");
+    }
+    await r.command(
+      `tp ${bot} ${deep ? 12.5 : 0.5} ${landing.y + (deep ? 6 : 18)} -17.5 -90 25`,
+    );
     for (const [slot, item] of [
       ["weapon.mainhand", "netherite_pickaxe"],
       ["weapon.offhand", "shield"],
@@ -137,7 +159,7 @@ export async function reserveFaceTrial(
         },
         () => true,
       );
-      await delay(420);
+      await delay(deep ? 150 : 420);
       return calls > before;
     };
     // Seed only the approach. The room must observe the actual arrival
@@ -146,12 +168,12 @@ export async function reserveFaceTrial(
       !(await run({
         survey: landing,
         restartFrom: home,
-        stairSteps: 18,
+        stairSteps: deep ? 6 : 18,
         returning: false,
         phase: "survey",
         op: {
           kind: "move_to",
-          position: { x: 18.5, y: 190, z: -17.5 },
+          position: { x: 18.5, y: landing.y, z: -17.5 },
           range: 0.45,
         },
       }))
@@ -169,6 +191,60 @@ export async function reserveFaceTrial(
         if (!(await run(step))) return;
       }
     };
+    if (deep) {
+      // Level steps are possible above the target, e.g. around a torch.
+      // Measure the horizontal run from the actual final tread.
+      let y = landing.y;
+      let bottom: Point | undefined;
+      const until = Date.now() + 100000;
+      while (Date.now() < until) {
+        const step = await nextWork();
+        if (step?.op?.kind === "move_to") {
+          checkpoint(
+            "depth-walk-" +
+              [step.op.position.x, step.op.position.y, step.op.position.z]
+                .map(Math.floor)
+                .join("-"),
+          );
+          if (step.op.position.y > y + 1) return false;
+        }
+        if (!step?.op || ("returning" in step && step.returning)) {
+          checkpoint("depth-stop-" + String(y));
+          return false;
+        }
+        if (!(await run(step))) return false;
+        const p = cell(await readServerPosition(r, bot));
+        if (p.y < 16 || p.y > y || p.y < y - 1) return false;
+        if (p.y !== y) {
+          checkpoint("depth-" + String(p.y));
+          y = p.y;
+          if (y === 16) bottom = p;
+        } else if (
+          bottom &&
+          step.op.kind === "move_to" &&
+          p.x === bottom.x + 2 &&
+          p.z === bottom.z
+        ) {
+          const e = roomSchema.parse(store.readRoom()).experience;
+          if (
+            !e ||
+            !ironLandings(
+              { ...w.context(), position: home },
+              home,
+              e,
+              Date.now(),
+            ).some((q) => key(q) === key(p))
+          )
+            return false;
+          await r.command(
+            `execute store success score #reserve fixture run execute if block 19 24 -18 stone if block 19 26 -18 air if block 20 25 -18 air if block ${bottom.x} 15 ${p.z} stone if block ${p.x - 1} 15 ${p.z} stone if block ${p.x} 15 ${p.z} stone if block ${p.x} 17 ${p.z} air`,
+          );
+          checkpoint("depth-level");
+          return (await readScore(r, "#reserve", "fixture")) === 1;
+        }
+      }
+      return false;
+    }
     let advanced = false;
     for (let i = 0; i < 14; i++) {
       const step = await nextWork();

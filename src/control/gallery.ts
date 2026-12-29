@@ -4,6 +4,18 @@ import type { Point } from "../minecraft/survey.js";
 import { address, passageKey, type Experience } from "./outcomes.js";
 import type { World, Context } from "./planning.js";
 
+// A staircase aims for an absolute elevation. The original 54-block
+// range still admits existing lower routes from low-lying workshops.
+export const ironLevel = 16;
+const workshopDepth = 54;
+export const lowestIronLanding = (home: Point) =>
+  Math.min(ironLevel, home.y - workshopDepth);
+
+// Retain working staging areas on the way down from a high base, including
+// their previous six-block tolerance, all the way to the target seam.
+export const onIronLevel = (home: Point, y: number) =>
+  y >= ironLevel - 6 && y <= Math.max(ironLevel, home.y - workshopDepth) + 6;
+
 const natural =
   /^(stone|granite|diorite|andesite|tuff|deepslate|(?:deepslate_)?(?:coal|copper)_ore)$/u;
 const sound = /^(stone|granite|diorite|andesite|tuff|deepslate|[a-z_]+_ore)$/u;
@@ -405,7 +417,7 @@ export function segment(
     if (
       (exp.alarm || exp.descended) &&
       exp.probes > 0 &&
-      q.y > 16 &&
+      q.y > ironLevel &&
       air.test(block(foot))
     ) {
       if (
@@ -800,7 +812,7 @@ export function lateralSample(
   const here = cell(c.position);
   if (
     c.dimension !== e.dimension ||
-    Math.abs(here.y - 16) > 4 ||
+    Math.abs(here.y - ironLevel) > 4 ||
     !atTip(e, b, here) ||
     confirmedLength(e, b) < 3 ||
     (b.dx ? here.x : here.z) % 3 !== 0
