@@ -498,7 +498,7 @@ export class Prospect {
       { x, y, z, ground, at: Date.now() },
     ];
   }
-  plan(
+  plan<T extends Step = never>(
     w: World,
     c: Context,
     store: Point | undefined,
@@ -509,7 +509,8 @@ export class Prospect {
     experience?: Experience,
     service?: Point,
     available?: (step: Walk) => boolean,
-  ): Walk | undefined {
+    exit?: () => { outside: Point; step: T } | undefined,
+  ): Walk | NoInfer<T> | undefined {
     if (!["overworld", "minecraft:overworld"].includes(c.dimension)) {
       checks?.reject("探索", "地上の経路確認が利用不可");
       return;
@@ -770,6 +771,29 @@ export class Prospect {
             alternativeLanding: landing.alternative,
             phase: "鉄の探索・露出した岩場を調査・既設の照明をたどる",
           };
+        }
+        // An enclosed workshop is not evidence that the mine is gone.
+        // Probe the far side only on departure. Return just the door step:
+        // the actual position after crossing must earn its own survey leg.
+        const gate = !this.attempts.length && !deep ? exit?.() : undefined;
+        if (
+          gate &&
+          markedDescent(
+            w,
+            gate.outside,
+            home,
+            reject,
+            approachHistory,
+            checks,
+            experience,
+            service,
+          )
+        ) {
+          checks?.add(
+            "探索",
+            "作業場の出口から既設の下り道を確認・通過後に再評価",
+          );
+          return gate.step;
         }
         // Don't re-flood the same area on every idle observation.
         this.nextDescent = Date.now() + 20000;

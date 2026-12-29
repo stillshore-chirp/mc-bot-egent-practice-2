@@ -243,6 +243,100 @@ it("continues a survey return across the entrance even if the outside wall is wi
   }
 });
 
+it.each([
+  "open route",
+  "no landing",
+  "missing button",
+  "locked",
+  "changed outside",
+])(
+  "checks the mine beyond a workshop before starting a surface trip (%s)",
+  async (mode) => {
+    const { world, blocks, state, agent, store } = setup();
+    const home = { x: 0, y: 70, z: 5 };
+    const history = Array.from({ length: 12 }, (_, x) => ({
+      x: x + 20,
+      y: 70,
+      z: 8,
+    }));
+    const put = (x: number, y: number, z: number, name: string) =>
+      blocks.set(key({ x, y, z }), name);
+    for (let x = -3; x <= 3; x++)
+      for (let z = -1; z <= 6; z++) {
+        put(x, 69, z, "oak_planks");
+        if (z >= 0 && (z === 0 || z === 6 || Math.abs(x) === 3))
+          for (const y of [70, 71]) put(x, y, z, "oak_planks");
+      }
+    put(0, 70, 5, "chest");
+    put(0, 70, 0, "iron_door");
+    put(0, 71, 0, "iron_door");
+    put(-1, 71, -1, "stone_button");
+    put(1, 71, 1, "stone_button");
+    for (let z = -2; z >= -7; z--) put(0, 70 + z, z, "oak_planks");
+    if (mode !== "no landing")
+      for (let z = -8; z >= -19; z--) put(0, 70 + z, z, "stone");
+    put(0, 52, -19, "torch");
+    if (mode === "missing button") blocks.delete(key({ x: 1, y: 71, z: 1 }));
+    const c = world.context();
+    Object.assign(c.stock, {
+      stone_pickaxe: 2,
+      stone_sword: 1,
+      bread: 8,
+      torch: 12,
+      stick: 8,
+    });
+    store.writeRoom({
+      ...state(),
+      landmarks: { home },
+      prospect: history,
+      locks: mode === "locked" ? ["use"] : [],
+    });
+    c.position = { x: 0.5, y: 70, z: 1.5 };
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => c, safeApproach: () => true },
+      agent,
+    );
+    const walk = (a: Parameters<ControlRoom["supply"]>[0]) =>
+      room.supply(
+        a,
+        async (op) => {
+          if (op.kind !== "move_to") throw Error("expected a walk");
+          c.position = op.position;
+          return view;
+        },
+        () => true,
+      );
+    const next = () => room.provision(view, () => false);
+    const gate = next();
+    if (mode !== "open route" && mode !== "changed outside") {
+      expect(gate?.workshopDoor).toBeUndefined();
+      expect(gate && "stairSteps" in gate).toBeFalsy();
+      expect(state().prospect).toEqual(history);
+      return;
+    }
+    expect(gate?.workshopDoor?.cross).toBe(true);
+    if (!gate) throw Error("expected gate");
+    await walk(gate);
+    expect(state().prospect).toEqual(history);
+    if (mode === "changed outside") put(0, 60, -10, "water");
+    const landing = next();
+    if (mode === "changed outside") {
+      expect(landing && "stairSteps" in landing).toBeFalsy();
+      expect(state().prospect).toEqual(history);
+      return;
+    }
+    expect(landing).toMatchObject({
+      returning: false,
+      stairSteps: 18,
+      survey: { x: 0, y: 52, z: -19 },
+    });
+    if (!landing) throw Error("expected stairs");
+    await walk(landing);
+    expect(state().prospect.at(-1)).toEqual({ x: 0, y: 52, z: -19 });
+  },
+);
+
 it.each(["open route", "locked", "missing button", "no landing", "outside"])(
   "restarts an iron survey during a raised workshop pause (%s)",
   async (mode) => {

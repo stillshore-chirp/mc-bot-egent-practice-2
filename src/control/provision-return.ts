@@ -122,23 +122,34 @@ export function retreatSearch(
   return retreat;
 }
 
+function surveyExit(
+  { front, indoors, threatened, v, s, w, c, risk }: SupplyContext,
+  fedForWork: boolean,
+  blocked: (p: Point) => boolean,
+  eligible: Eligible,
+) {
+  if (
+    front ||
+    indoors ||
+    threatened ||
+    v.self.inWater ||
+    !fedForWork ||
+    s.mode !== "auto"
+  )
+    return;
+  const gate = workshopExit(s, w, c);
+  if (
+    gate &&
+    !blocked(gate.outside) &&
+    !risk(gate.outside) &&
+    w.block(gate.outside) !== "dirt" &&
+    eligible(gate.step)
+  )
+    return gate;
+}
+
 export function fallbackSearch(
-  {
-    front,
-    distantBase,
-    s,
-    c,
-    w,
-    restricted,
-    eligible,
-    choose,
-    now,
-    checks,
-    indoors,
-    threatened,
-    v,
-    risk,
-  }: SupplyContext,
+  context: SupplyContext,
   {
     upkeep,
     free,
@@ -189,6 +200,18 @@ export function fallbackSearch(
     recentTorches: Point[];
   },
 ): (iron: boolean) => Action | undefined {
+  const {
+    front,
+    distantBase,
+    s,
+    c,
+    w,
+    restricted,
+    eligible,
+    choose,
+    now,
+    checks,
+  } = context;
   const replan = (iron: boolean) => {
     const home = front?.work ?? distantBase;
     if (!home || !upkeep || s.smelting || s.replant || memory.timberTrip)
@@ -381,26 +404,10 @@ export function fallbackSearch(
       if (fresh) return substitute(fresh, "経路を再確認して探索再開");
       // The surface flood cannot operate an iron door. Probe from the
       // verified threshold, then replan on the real side after crossing.
-      if (
-        !front &&
-        !indoors &&
-        !threatened &&
-        !v.self.inWater &&
-        fedForWork &&
-        !hungry &&
-        s.mode === "auto"
-      ) {
-        const exit = workshopExit(s, w, c);
-        if (
-          exit &&
-          !blocked(exit.outside) &&
-          !risk(exit.outside) &&
-          w.block(exit.outside) !== "dirt" &&
-          workEligible(exit.step) &&
-          restart({ ...c, position: exit.outside })
-        )
-          return substitute(exit.step, "別方面を確認して作業場から出発");
-      }
+      const exit =
+        !hungry && surveyExit(context, fedForWork, blocked, workEligible);
+      if (exit && restart({ ...c, position: exit.outside }))
+        return substitute(exit.step, "別方面を確認して作業場から出発");
     }
     if (range(c.position, home) > workshopRecheckRadius && !blocked(home)) {
       const back = move(home, "拠点に戻り補給と修繕を再確認", 2.8);
@@ -412,17 +419,7 @@ export function fallbackSearch(
 }
 
 export function prospectSearch(
-  {
-    w,
-    c,
-    front,
-    distantBase,
-    stores,
-    restricted,
-    s,
-    checks,
-    eligible,
-  }: SupplyContext,
+  context: SupplyContext,
   {
     firstStore,
     table,
@@ -458,9 +455,12 @@ export function prospectSearch(
     workshopReturn: () => (Walk & Action) | undefined;
     prospecting: Prospect;
   },
-): () => Walk | undefined {
-  const prospect = (): Walk | undefined => {
-    const leg = prospecting.plan(
+): () => Action | undefined {
+  const { w, c, front, distantBase, stores, restricted, s, checks, eligible } =
+    context;
+  const exit = () => surveyExit(context, fedForWork, restricted, workEligible);
+  const prospect = (): Action | undefined => {
+    const leg: Action | undefined = prospecting.plan(
       w,
       c,
       front
@@ -476,7 +476,9 @@ export function prospectSearch(
       exp,
       landing,
       front ? undefined : eligible,
+      exit,
     );
+    if (leg?.workshopDoor) return leg;
     if (leg && !leg.returning && noFoodLead && !workEligible(leg)) return;
     if (front && leg?.returning && !leg.retrace) {
       if (atWork) return;
@@ -551,7 +553,7 @@ export function alternateRoute(
     tree: FindTree;
     wantIron: number;
     needs: { items: string[]; count: number }[];
-    prospect: () => Walk | undefined;
+    prospect: () => Action | undefined;
     iron: (a: Action, ...via: string[]) => Action;
     prospecting: Prospect;
   },
@@ -607,10 +609,11 @@ export function alternateRoute(
     (wantIron > 0 || needs.some((n) => n.items === food))
   ) {
     const walk = prospect();
+    const selectable: (step: Action) => boolean = eligible;
     if (
       walk?.returning &&
       !walk.via &&
-      !eligible(walk) &&
+      !selectable(walk) &&
       c.position.y > walk.survey.y - 8
     ) {
       const via = closerLeg(w, c.position, walk.survey, (q) => restricted(q));
