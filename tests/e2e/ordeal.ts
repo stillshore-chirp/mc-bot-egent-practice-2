@@ -544,6 +544,7 @@ export async function verifyOrdeal(
       "stow-copper": () => stowGearTrial(client, body, r, bot, "copper"),
       "stow-dirt": () => stowGearTrial(client, body, r, bot, "dirt"),
       "home-unload": () => homeUnloadTrial(client, body, r, bot),
+      "relay-cargo": () => homeUnloadTrial(client, body, r, bot, true),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>
         distributionTrial(client, body, r, bot, owner, true, true),
