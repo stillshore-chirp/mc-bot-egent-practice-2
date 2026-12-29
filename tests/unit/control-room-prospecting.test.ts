@@ -1390,6 +1390,141 @@ it.each([
   },
 );
 
+it.each([
+  "level",
+  "two steps up",
+  "home inspection",
+  "away from relay",
+] as const)(
+  "continues a lit descent within the home radius with a relay (%s)",
+  async (mode) => {
+    const { world, blocks, state, agent, store } = setup();
+    const home = { x: -111, y: 80, z: -19 };
+    const work = { x: mode === "away from relay" ? -72 : -145, y: 26, z: -16 };
+    const first = { x: -93, y: 72, z: -29 };
+    const rise = mode === "two steps up" ? 2 : 0;
+    const turn = { x: -118, y: first.y + rise, z: -24 };
+    const lower = { ...turn, x: turn.x - 30, y: turn.y - 20 };
+    const s = state();
+    s.landmarks = { home };
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry: { ...work, x: work.x - 1 },
+      chest: { ...work, z: work.z - 1 },
+      crafting_table: { ...work, z: work.z + 1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    s.experience = initialExperience("overworld", Date.now());
+    s.prospect = Array.from({ length: 12 }, (_, i) => ({
+      ...home,
+      z: home.z + 20 + i,
+    }));
+    store.writeRoom(s);
+    blocks.set(key(s.relay.chest), "chest");
+    blocks.set(key(s.relay.crafting_table), "crafting_table");
+    blocks.set(key(home), "chest");
+    for (let i = 0; i <= 8; i++)
+      blocks.set(
+        key({ ...first, y: first.y + i - 1, z: first.z + i }),
+        "stone",
+      );
+    blocks.set(key(first), "torch");
+    const c = {
+      ...world.context(),
+      position: { x: first.x + 0.5, y: home.y, z: first.z + 8.5 },
+      stock: {
+        stone_pickaxe: 2,
+        stone_sword: 1,
+        bread: 8,
+        torch: 128,
+        stick: 8,
+      },
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => c,
+        safeApproach: () => true,
+        blockLight: () => 10,
+        // Storage retains the initial scan for 30 seconds across both legs.
+        baseChests: () => (mode === "home inspection" ? [home] : []),
+      },
+      agent,
+    );
+    const { next, walk } = supplyWalk(room, c);
+    const start = next();
+    expect(start).toMatchObject({
+      survey: first,
+      stairSteps: 8,
+      returning: false,
+    });
+    if (!start) throw Error("missing initial descent");
+    await walk(start);
+    expect(state().prospect.at(-1)).toEqual(first);
+    if (mode === "home inspection") {
+      const check = next();
+      expect(check?.storage).toBeUndefined();
+      expect(check?.op ?? {}).not.toMatchObject({
+        kind: "move_to",
+        position: { ...home, x: home.x + 0.5, z: home.z + 0.5 },
+      });
+      expect(room.decisions[0]?.checks).toContainEqual(
+        expect.objectContaining({
+          area: "帰路",
+          detail: "前線で継続・本拠点固有の作業なし",
+        }),
+      );
+      return;
+    }
+    // Reveal a connected 60-step descent. The first leg approaches both
+    // home and the relay, but the only new marker is twenty steps below it.
+    for (let i = 1; i <= 25; i++)
+      blocks.set(
+        key({ ...first, x: first.x - i, y: first.y - 1 + Math.min(i, rise) }),
+        "stone",
+      );
+    for (let z = first.z + 1; z <= turn.z; z++)
+      blocks.set(key({ ...turn, y: turn.y - 1, z }), "stone");
+    for (let i = 1; i <= 30; i++)
+      blocks.set(
+        key({ ...turn, x: turn.x - i, y: turn.y - 1 - Math.max(0, i - 10) }),
+        "stone",
+      );
+    blocks.set(key(lower), "torch");
+    const across = next();
+    if (mode === "away from relay") {
+      expect(across?.survey).not.toEqual(turn);
+      expect(room.decisions[0]?.checks).toContainEqual(
+        expect.objectContaining({
+          area: "帰路",
+          detail: "前線で継続・本拠点固有の作業なし",
+        }),
+      );
+      return;
+    }
+    expect(across).toMatchObject({
+      survey: turn,
+      stairSteps: 30,
+      returning: false,
+    });
+    if (!across) throw Error("missing horizontal approach");
+    await walk(across);
+    const down = next();
+    expect(down).toMatchObject({
+      survey: lower,
+      stairSteps: 30,
+      returning: false,
+    });
+    if (!down) throw Error("missing lower landing");
+    await walk(down);
+    expect(state().prospect.slice(-3)).toEqual([first, turn, lower]);
+    expect(state().relay?.work).toEqual(work);
+  },
+);
+
 function interruptedDescent() {
   const { world, blocks, state } = setup();
   const trip = new Prospect();

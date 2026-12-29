@@ -150,6 +150,7 @@ import {
   continuedStairTrial,
   longStairTrial,
   rejoinStairTrial,
+  litReturnTrial,
   reserveFaceTrial,
   restedDescent,
   prepareReturnStair,
@@ -495,6 +496,7 @@ export async function verifyOrdeal(
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "side-stair": () => rejoinStairTrial(client, body, r, bot),
+      "lit-return": () => litReturnTrial(client, body, r, bot),
       "offset-entry": () => offsetEntranceTrial(client, body, r, bot),
       "yard-gate": () => yardGateTrial(client, body, r, bot),
       "route-lighting": () =>
