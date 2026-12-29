@@ -106,6 +106,7 @@ interface Travel {
   guardSwim?: () => boolean;
   shore?: Point;
   exitGuard?: () => boolean;
+  leavingWorkshop?: true;
   walkOnly?: true;
   exitPick?: string;
 }

@@ -129,7 +129,7 @@ function surveyExit(
   eligible: Eligible,
 ) {
   if (
-    front ||
+    (front && c.position.y < front.work.y + 8) ||
     indoors ||
     threatened ||
     v.self.inWater ||
@@ -139,13 +139,15 @@ function surveyExit(
     return;
   const gate = workshopExit(s, w, c);
   if (
-    gate &&
-    !blocked(gate.outside) &&
-    !risk(gate.outside) &&
-    w.block(gate.outside) !== "dirt" &&
-    eligible(gate.step)
+    !gate ||
+    blocked(gate.outside) ||
+    risk(gate.outside) ||
+    w.block(gate.outside) === "dirt"
   )
-    return gate;
+    return;
+  // Only the inside-to-outside passage is an outbound survey step.
+  const step = { ...gate.step, leavingWorkshop: true as const };
+  if (eligible(step)) return { outside: gate.outside, step };
 }
 
 export function fallbackSearch(

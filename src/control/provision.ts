@@ -1021,11 +1021,21 @@ export class Provisioner {
       // missions are dispatched outside this autonomous supply planner.
       const homeArea = (q: Point) =>
         q.y > front.work.y + 5 && range(q, distantBase) <= 24;
-      if (
-        !homeArea(p) ||
-        (homeArea(c.position) && range(c.position, distantBase) <= 4)
-      )
-        return true;
+      if (!homeArea(p)) return true;
+      // On the surface, departure through a verified exit and the first
+      // marked descent can both be inside the home radius.
+      if (homeArea(c.position)) {
+        const at = range(c.position, distantBase);
+        if (at <= 4 || a.leavingWorkshop) return true;
+        if (
+          a.survey &&
+          !a.returning &&
+          a.stairSteps &&
+          (p.y < c.position.y ||
+            (p.y === c.position.y && range(p, distantBase) > at))
+        )
+          return true;
+      }
       if (
         "repair" in a ||
         "loss" in a ||

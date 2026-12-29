@@ -67,6 +67,7 @@ export const cases = [
   "mine-exit",
   "signed-exit",
   "interrupted-exit",
+  "relay-departure",
   "survey-door",
   "raised-return",
   "raised-button",
