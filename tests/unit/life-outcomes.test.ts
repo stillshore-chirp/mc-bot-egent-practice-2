@@ -1088,6 +1088,96 @@ it.each(["repeat", "progress", "reroute", "delivery", "death"])(
   },
 );
 
+it.each([
+  ["retry after cooldown", 65000, true],
+  ["relay limit", 90000, true],
+  ["expired relay", 90001, false],
+  ["reached relay", 5000, false],
+  ["death", 5000, false],
+  ["different waypoint", 5000, false],
+  ["different relay", 5000, false],
+  ["pickup", 5000, false],
+  ["cooldown before retry", 5000, true],
+  ["late return", 5000, false],
+  ["ordinary gallery", 30001, false],
+] as const)(
+  "extends only gaps between a waypoint and a missed timber relay: %s",
+  (mode, gap, suppress) => {
+    const e = initial("overworld", 0);
+    const timber = "timber/43/19/-5";
+    const relay =
+      mode === "ordinary gallery"
+        ? "gallery/45/52/-6"
+        : "timber-relay/45/52/-6";
+    record(e, "out", timber, "move_to", b, b, true, 1000, 2000);
+    const reached = mode === "reached relay";
+    record(
+      e,
+      "back",
+      relay,
+      "move_to",
+      b,
+      reached ? b : mode === "death" ? { ...b, health: 0 } : undefined,
+      reached,
+      3000,
+      4000,
+    );
+    if (mode === "pickup")
+      record(
+        e,
+        "pickup",
+        "pickup/43/19/-5",
+        "collect_item",
+        b,
+        b,
+        true,
+        5000,
+        6000,
+      );
+    const retry = 4000 + gap;
+    record(
+      e,
+      "out-again",
+      mode === "different waypoint" ? "timber/48/18/-5" : timber,
+      "move_to",
+      b,
+      b,
+      true,
+      retry,
+      retry + 1000,
+    );
+    expect(e.supply?.hold).toBe("");
+    const back =
+      retry +
+      1000 +
+      (mode === "late return"
+        ? 90001
+        : mode === "cooldown before retry"
+          ? 61000
+          : 30000);
+    record(
+      e,
+      "back-again",
+      mode === "different relay" ? "timber-relay/46/52/-6" : relay,
+      "move_to",
+      b,
+      b,
+      false,
+      back,
+      back + 1000,
+    );
+    expect(e.supply?.hold).toBe(suppress ? timber : "");
+    if (suppress) expect(e.supply?.until).toBe(back + 1000 + 120000);
+    expect(e.depart).toBeUndefined();
+    expect(e.descended).toBeUndefined();
+    expect(e.loop).toEqual([]);
+    expect(e.sites.some((site) => site.key.startsWith("gallery/"))).toBe(
+      mode === "ordinary gallery",
+    );
+    expect(experience.parse(e)).toEqual(e);
+  },
+);
+
 it("bridges an open gallery without counting a proposal or a drop as walking", () => {
   const origin = { x: 0, y: 17, z: 0 },
     branch = { origin, dx: 1, dz: 0 };

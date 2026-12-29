@@ -132,6 +132,7 @@ interface Resources {
   pair?: Pair;
   visitField?: boolean;
   timber?: Point;
+  timberRelay?: true;
   harvest?: Harvest;
   kilnFuel?: number;
   surfaceFuel?: true;

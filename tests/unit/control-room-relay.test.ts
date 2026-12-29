@@ -1,4 +1,7 @@
-import { initial as initialExperience } from "../../src/control/outcomes.js";
+import {
+  address,
+  initial as initialExperience,
+} from "../../src/control/outcomes.js";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
 import { Survey } from "../../src/minecraft/survey.js";
@@ -1092,6 +1095,155 @@ it("sources handles instead of pursuing excess stone when the last pick breaks",
       agent,
     ).provision(fresh, () => false),
   ).toMatchObject({ timber: root });
+});
+
+it.each([
+  "failed",
+  "interrupted",
+  "successful",
+  "death",
+  "different life",
+  "unrecorded",
+  "cooldown",
+  "respawn",
+  "recovery",
+  "stale success",
+] as const)("records missed timber climbs (%s)", async (mode) => {
+  const { store, state, agent, stock, w, blocks } = relayWorkshop();
+  const e = state.experience;
+  if (!e || !state.relay) throw Error("missing workshop");
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  onTestFinished(() => clock.mockRestore());
+  delete stock.stone_pickaxe;
+  delete stock.raw_iron;
+  delete stock.coal;
+  const root = { x: 14, y: 78, z: 0 };
+  const via = { x: 7, y: 60, z: 0 };
+  const timber = address("timber", via);
+  blocks.set(key(root), "birch_log");
+  blocks.set(key({ ...root, y: 77 }), "grass_block");
+  blocks.set(key({ ...root, y: 79 }), "birch_leaves");
+  // Only the initial waypoint predates the recorded operations below.
+  e.supply = { moves: [timber], last: start - 1000, hold: "", until: 0 };
+  store.writeRoom(state);
+  let position = { ...via, x: 7.5, z: 0.5 };
+  let health = 20;
+  const world = {
+    ...w,
+    baseChests: () => [],
+    context: () => ({ ...w.context(), position, health }),
+    trees: () => [root],
+    safeApproach: () => true,
+    timberRoute: () => ({ target: root, via }),
+  };
+  let room = new ControlRoom(store, world, agent);
+  const plan = () => room.provision(view, () => false);
+  const experience = () => roomSchema.parse(store.readRoom()).experience;
+  const perform = async (id: string, result: typeof mode) => {
+    const action = plan();
+    if (action?.op?.kind !== "move_to") throw Error("missing approach");
+    if (id === "outbound") {
+      expect(action.timber).toEqual(root);
+      expect(address("timber", action.op.position)).toBe(timber);
+    } else {
+      expect(action.phase).toBe("採掘具の木材調達へ前線を経由");
+      expect(action.op.position).toEqual({ x: 0.5, y: 70, z: 0.5 });
+    }
+    let dispatched = false;
+    await room.supply(
+      action,
+      async (operation, phase) => {
+        if (operation.kind !== "move_to") throw Error("unexpected operation");
+        dispatched = true;
+        const arrived = result === "successful" || result === "stale success";
+        const before = {
+          source: "minecraft" as const,
+          observedAt: new Date(Date.now()).toISOString(),
+          dimension: "overworld",
+          position,
+          health,
+          food: 20,
+          yaw: null,
+          pitch: null,
+          oxygen: null,
+          inWater: false,
+          inLava: false,
+          onFire: false,
+          suffocating: false,
+          sleeping: false,
+        };
+        position = arrived ? operation.position : { ...position, x: 3.5 };
+        if (result === "death") health = 0;
+        if (result !== "unrecorded") {
+          if (result === "respawn") room.life("死亡", true);
+          const active = { operationId: id, operation, expectedOutcome: phase };
+          store.save({ activeOperation: active });
+          store.recordOutcome({
+            ...active,
+            status: arrived
+              ? "successful"
+              : result === "failed"
+                ? "failed"
+                : "interrupted",
+            summary: phase,
+            bodyEvidence: {
+              source: "body_result",
+              startedAt: before.observedAt,
+              completedAt: before.observedAt,
+              sameLife: result !== "different life" && result !== "death",
+              recoveryRequired: result === "recovery",
+              reasonCode: null,
+              before,
+              after: { ...before, position, health },
+            },
+          });
+        }
+        return result === "successful" || result === "death" ? view : null;
+      },
+      () => true,
+    );
+    expect(dispatched).toBe(true);
+  };
+  await perform("first-climb", "failed");
+  const moves = experience()?.supply?.moves;
+  expect(moves).toEqual([timber, address("timber-relay", state.relay.work)]);
+  clock.mockReturnValue(start + 1000);
+  await perform("outbound", "successful");
+  expect(experience()?.supply?.moves).toEqual([...(moves ?? []), timber]);
+  // Recreate the planner to clear the in-memory move cooldown and timber
+  // trip. Both the first work miss and the alternating legs must survive.
+  const retry = start + (mode === "cooldown" ? 61000 : 2000);
+  clock.mockReturnValue(retry);
+  if (mode !== "cooldown") room = new ControlRoom(store, world, agent);
+  await perform("second-climb", mode);
+  const saved = experience();
+  if (mode === "respawn") {
+    expect(saved?.result).toBe("死亡・再照合");
+    expect(saved?.supply).toBeUndefined();
+  }
+  if (mode !== "failed" && mode !== "interrupted" && mode !== "cooldown") {
+    expect(saved?.supply?.hold).not.toBe(timber);
+    return;
+  }
+  expect(saved?.supply).toMatchObject({
+    moves: [],
+    hold: timber,
+    until: retry + 120000,
+  });
+  // Two confirmed misses keep the climb unavailable for longer than
+  // the timber hold. Its expiry alone should release this waypoint.
+  clock.mockReturnValue(retry + 119999);
+  expect(plan()?.timber).toBeUndefined();
+  expect(room.decisions[0]?.checks).toContainEqual(
+    expect.objectContaining({ detail: "資材を得ずに往復した中継点を見送り" }),
+  );
+  clock.mockReturnValue(retry + 120000);
+  room = new ControlRoom(store, world, agent);
+  expect(plan()).toMatchObject({
+    timber: root,
+    op: { kind: "move_to", position: { x: 7.5, y: 60, z: 0.5 } },
+  });
 });
 
 it("restocks at a visited workshop after the previous stay expires", () => {
