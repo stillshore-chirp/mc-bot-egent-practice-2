@@ -93,9 +93,16 @@ it.each([16, 20])(
   },
 );
 
-it.each(["gone", "blocked"] as const)(
-  "abandons a %s food chest and notices a later ordinary drop at unchanged hunger",
-  async (failure) => {
+it.each([
+  ["gone", "periodic"],
+  ["interrupted", "periodic"],
+  ["interrupted", "normal"],
+  ["blocked", "periodic"],
+  ["gone", "normal"],
+  ["blocked", "normal"],
+] as const)(
+  "abandons a %s food chest in %s upkeep and notices a later ordinary drop at unchanged hunger",
+  async (failure, mode) => {
     vi.useFakeTimers();
     const { store } = freshStore();
     const body = new FakeBody(store);
@@ -104,16 +111,14 @@ it.each(["gone", "blocked"] as const)(
     body.foodNames.add("apple");
     body.foodNames.add("rotten_flesh");
     const initial = { food: 16, inventory: [rotten] };
-    const gone = failure === "gone";
+    const gone = failure !== "blocked";
     const agent = new FakeAgent([{ ...emptyDecision(), waitMs: 60_000 }]);
     const runtime = createRuntime(store, body, agent, undefined, 10_000);
-    await runtime.start();
-    await eventually(
-      () => agent.inputs.length === 1 && runtime.status().nextWakeAt !== null,
-    );
-    // The normal decision is waiting. Let the periodic check alone inspect
-    // the chest and re-observe the scene before any equipment search.
-
+    const begin = async () => {
+      await runtime.start();
+      await eventually(() => runtime.status().nextWakeAt !== null);
+    };
+    if (mode === "periodic") await begin();
     body.observation = makeObservation({
       ...initial,
       blocks: [equipmentChestBlock(gone ? 12 : 1)],
@@ -143,12 +148,16 @@ it.each(["gone", "blocked"] as const)(
       return body.result(
         op,
         "step-" + String(body.executed.length),
-        op.kind === "open_window" ? "failed" : "successful",
+        op.kind === "open_window" ||
+          (op.kind === "move_to" && failure === "interrupted")
+          ? "failed"
+          : "successful",
         after,
         before,
       );
     };
-    await vi.advanceTimersByTimeAsync(5000);
+    if (mode === "normal") await begin();
+    else await vi.advanceTimersByTimeAsync(5000);
     const first = gone ? "move_to" : "open_window";
     expect(body.executed.map((op) => op.kind)).toEqual([first]);
     expect(body.observation.self.inventory).toEqual([rotten]);
@@ -168,7 +177,9 @@ it.each(["gone", "blocked"] as const)(
     };
     await vi.advanceTimersByTimeAsync(5000);
     expect(body.observation.self.food).toBe(20);
-    expect(agent.inputs).toHaveLength(1);
+    expect(agent.inputs).toHaveLength(
+      mode === "normal" && failure === "interrupted" ? 0 : 1,
+    );
     expect(body.executed.map((op) => op.kind)).toEqual([
       first,
       "collect_item",
@@ -183,5 +194,44 @@ it.each(["gone", "blocked"] as const)(
       status: "successful",
       operation: { kind: "consume" },
     });
+  },
+);
+
+it.each([1, 3])(
+  "tries the visible chest at %i after a failed food inspection",
+  async (x) => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const body = new FakeBody(store);
+    const rotten = foodItem("rotten_flesh", 9);
+    body.foodNames.add("rotten_flesh");
+    const initial = { food: 16, inventory: [rotten] };
+    body.observation = makeObservation({
+      ...initial,
+      blocks: [equipmentChestBlock(1)],
+    });
+    const runtime = createRuntime(store, body, new FakeAgent([]));
+    const opened: number[] = [];
+    body.executeHandler = async (op) => {
+      const before = body.observation;
+      if (op.kind === "open_window" && op.target.kind === "block")
+        opened.push(op.target.position.x);
+      body.observation = makeObservation({
+        ...initial,
+        blocks: [equipmentChestBlock(x)],
+      });
+      return body.result(
+        op,
+        "chest-" + String(opened.length),
+        "failed",
+        body.observation,
+        before,
+      );
+    };
+    await runtime.start();
+    await eventually(() => runtime.status().nextWakeAt !== null);
+    expect(opened).toEqual([1, x]);
+    expect(body.observation.window).toBeNull();
+    expect(body.observation.self.inventory).toEqual([rotten]);
   },
 );

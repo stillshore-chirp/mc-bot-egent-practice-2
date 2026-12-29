@@ -122,6 +122,7 @@ import {
 } from "./ordeal-repairs.js";
 import { coverTrial, rockTrial } from "./ordeal-rock.js";
 import {
+  vanishedChestTrial,
   goalHandoffTrial,
   reconnectLossTrial,
   visitTrial,
@@ -416,6 +417,7 @@ export async function verifyOrdeal(
       "corner-rise": () => cornerRise(body, r, bot),
       "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
       cover: () => coverTrial(client, body, r, bot),
+      "vanished-chest": () => vanishedChestTrial(body, r, bot, owner, create),
       "spare-pick": () => sparePickTrial(client, body, r, bot),
       "reserve-face": () => reserveFaceTrial(client, body, r, bot),
       "continue-stairs": () => continuedStairTrial(client, body, r, bot),

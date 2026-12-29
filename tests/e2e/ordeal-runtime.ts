@@ -459,3 +459,225 @@ export async function visitTrial(
     store.close();
   }
 }
+
+// Change the fixture between a real interaction and the runtime's next
+// observation. Do not replace movement, inventories or operation outcomes.
+export async function vanishedChestTrial(
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  for (const cmd of [
+    "time set 3000",
+    "difficulty normal",
+    "fill -3 207 -4 12 207 4 stone",
+    "clear " + bot,
+    "tp " + bot + " 0.5 208 0.5 -90 12",
+    "give " + bot + " rotten_flesh",
+    "effect give " + bot + " hunger 2 170 true",
+  ])
+    await r.command(cmd);
+  await delay(2400);
+  const count = (item: string) =>
+    readInventoryCount(r, bot, item, "#meal", "fixture");
+  const hunger = async () => {
+    await r.command(
+      "execute store result score #meal fixture run data get entity " +
+        bot +
+        " foodLevel",
+    );
+    return readScore(r, "#meal", "fixture");
+  };
+  for (const x of [8, 7, 3, 2]) {
+    const periodic = x === 7 || x === 3;
+    const first = x > 4 ? "move_to" : "open_window";
+    const target = x.toString() + " 208 0";
+    await r.command("tp " + bot + " 0.5 208 0.5 -90 12");
+    await r.command("setblock " + target + " chest");
+    await delay(500);
+    const before = await body.observe();
+    checkpoint("chest-food-" + String(before.self.food));
+    if (
+      !before.perception.blocks.some(
+        (b) => b.name.endsWith("chest") && b.position.x === x,
+      ) ||
+      before.self.food !== (await hunger()) ||
+      before.self.food >= 20
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const targets = (op: Parameters<PlayerBody["execute"]>[0]) => {
+      const p =
+        op.kind === "move_to"
+          ? op.position
+          : op.kind === "open_window" && op.target.kind === "block"
+            ? op.target.position
+            : undefined;
+      return (
+        p &&
+        Math.floor(p.x) === x &&
+        Math.floor(p.y) === 208 &&
+        Math.floor(p.z) === 0
+      );
+    };
+    const fixture = { removed: false };
+    let attempts = 0;
+    const ops: string[] = [];
+    const execute: PlayerBody["execute"] = async (op, ...args) => {
+      ops.push(op.kind);
+      if (targets(op)) attempts++;
+
+      const remove = async () => {
+        await r.command("setblock " + target + " air");
+        await delay(250);
+        fixture.removed = true;
+      };
+      if (
+        !fixture.removed &&
+        targets(op) &&
+        first === "open_window" &&
+        op.kind === first
+      )
+        await remove();
+      const result = await body.execute(op, ...args);
+      if (
+        !fixture.removed &&
+        targets(op) &&
+        first === "move_to" &&
+        op.kind === first
+      )
+        await remove();
+      checkpoint("chest-" + op.kind + "-" + result.status);
+      return result;
+    };
+    const watched = new Proxy(body, {
+      get(target, key): unknown {
+        // Isolate upkeep from the independent fallback exploration walk.
+        if (key === "worksite") return undefined;
+        // The fixture's block updates can trigger an ordinary decision
+        // before the five-second maintenance tick. Isolate that tick only.
+        if (periodic && key === "onEvent") {
+          const subscribe: PlayerBody["onEvent"] = (listener) =>
+            body.onEvent((event) => {
+              if (event.type !== "state_changed") listener(event);
+            });
+          return subscribe;
+        }
+        if (key === "execute") return execute;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+    const runtime = create(watched, owner, store);
+    try {
+      if (periodic) {
+        await r.command("setblock " + target + " air");
+        await delay(350);
+      }
+      await runtime.start();
+      let scheduled: string | null = null;
+      if (periodic) {
+        // Introduce the chest only after the ordinary turn goes to sleep.
+        for (let i = 0; i < 80 && !runtime.status().nextWakeAt; i++)
+          await delay(100);
+        scheduled = runtime.status().nextWakeAt;
+        if (!scheduled || attempts) return false;
+        await r.command("setblock " + target + " chest");
+      }
+      for (
+        let i = 0;
+        i < 150 && (!fixture.removed || !runtime.status().nextWakeAt);
+        i++
+      )
+        await delay(100);
+      if (periodic) {
+        await delay(700);
+        if (runtime.status().nextWakeAt !== scheduled) {
+          checkpoint("chest-replaced-timer");
+          return false;
+        }
+      }
+      const observed = await body.observe();
+      const past = store
+        .readRecentOutcomes()
+        .filter((o) => targets(o.operation));
+      checkpoint(
+        "chest-history-" +
+          String(past.length) +
+          "-" +
+          String(attempts) +
+          "-" +
+          String(observed.self.food) +
+          "-" +
+          String(observed.self.position.x),
+      );
+      if (
+        !fixture.removed ||
+        !runtime.status().nextWakeAt ||
+        past.length !== 1 ||
+        (first === "move_to"
+          ? past[0]?.status !== "successful"
+          : past[0]?.status !== "failed") ||
+        attempts !== 1 ||
+        past[0]?.operation.kind !== first ||
+        observed.window ||
+        observed.self.food !== before.self.food ||
+        (await hunger()) !== before.self.food ||
+        (await count("rotten_flesh")) !== 1 ||
+        observed.perception.blocks.some(
+          (b) => b.name.endsWith("chest") && b.position.x === x,
+        )
+      )
+        return false;
+      const pos = await readServerPosition(r, bot);
+      if (
+        Math.abs(observed.self.position.x - pos.x) > 0.4 ||
+        (x > 4 ? pos.x < 4 : pos.x > 1)
+      )
+        return false;
+      if (!(await runtime.stop(owner))) return false;
+      if (x !== 2) continue;
+      const stopped = ops.length;
+
+      await r.command("tp " + bot + " 0.5 208 0.5 -90 15");
+      await r.command("setblock 3 208 0 chest");
+      await r.command("item replace block 3 208 0 container.0 with bread 2");
+      await delay(5300);
+      if (
+        ops.length !== stopped ||
+        !store.snapshot().stopped ||
+        (await count("bread")) !== 0 ||
+        !(await runtime.resume(owner))
+      )
+        return false;
+      for (
+        let i = 0;
+        i < 100 && store.snapshot().lastOutcome?.operation.kind !== "consume";
+        i++
+      )
+        await delay(100);
+      const after = await body.observe();
+      checkpoint("chest-resumed-" + String(after.self.food));
+      const actions = store.readRecentOutcomes().map((o) => o.operation.kind);
+      await r.command(
+        "execute store result score #meal fixture run data get block 3 208 0 Items[0].count",
+      );
+      if (
+        (await readScore(r, "#meal", "fixture")) !== 1 ||
+        (await count("bread")) !== 0 ||
+        after.window ||
+        after.self.food !== 20 ||
+        (await hunger()) !== 20 ||
+        !actions.includes("window_transfer") ||
+        !actions.includes("consume")
+      )
+        return false;
+    } finally {
+      await runtime.shutdown();
+      store.close();
+    }
+  }
+  return true;
+}
