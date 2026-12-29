@@ -16189,6 +16189,7 @@ export async function verifyOrdeal(
       "grass-pickup": () => firstIronTrial(client, body, r, bot, "pickup"),
       "grass-tufts": () => firstIronTrial(client, body, r, bot, "tufts"),
       "grass-descent": () => firstIronTrial(client, body, r, bot, true),
+      "grass-ore": () => firstIronTrial(client, body, r, bot, "ore"),
       "first-iron": () => firstIronTrial(client, body, r, bot),
       "stocked-field": () => stockedFieldTrial(client, body, r, bot),
       "first-field": () => firstFieldTrial(client, body, r, bot),
@@ -18829,7 +18830,7 @@ async function firstIronTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  grass: boolean | "contact" | "tufts" | "pickup" = false,
+  grass: boolean | "contact" | "tufts" | "pickup" | "ore" = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -18922,6 +18923,7 @@ async function firstIronTrial(
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let top: Point | undefined;
+    let oreFloor: Point | undefined;
     let stone = 0;
     let turfs = 0;
     let resume: Point | undefined;
@@ -18950,7 +18952,8 @@ async function firstIronTrial(
         if (
           !name ||
           (!["stone", "grass_block", "dirt"].includes(name) &&
-            !(grass === "pickup" && name === "iron_ore")) ||
+            !(grass === "pickup" && name === "iron_ore") &&
+            !(grass === "ore" && name === "copper_ore")) ||
           (here.x === op.position.x && here.z === op.position.z)
         )
           return false;
@@ -18992,6 +18995,23 @@ async function firstIronTrial(
       await delay(550);
       if (grass) {
         const bottom = cell(await readServerPosition(r, bot));
+        if (grass === "ore" && top && !oreFloor && bottom.y === top.y - 1) {
+          // Place the seam only after the autonomous choice of direction.
+          // The fourth tread has copper in its face and coal as its support.
+          const x = top.x + 4 * (bottom.x - top.x),
+            z = top.z + 4 * (bottom.z - top.z);
+          oreFloor = { x, y: top.y - 5, z };
+          await expectRconSuccess(
+            r,
+            `setblock ${x} ${top.y - 3} ${z} copper_ore`,
+          );
+          await expectRconSuccess(
+            r,
+            `setblock ${x} ${oreFloor.y} ${z} coal_ore`,
+          );
+          await delay(350);
+          checkpoint("grass-ore-ready");
+        }
         if (grass === "pickup") {
           if (op.kind === "collect_item" && (await held("raw_iron")) === 1) {
             const prior = cell(v.self.position);
@@ -19156,6 +19176,16 @@ async function firstIronTrial(
             checkpoint(`grass-walk-${step.status}-y-${actual.y}`);
             if (step.status !== "successful" || key(actual) !== key(p))
               return false;
+          }
+          if (grass === "ore") {
+            if (!oreFloor) return false;
+            const count = await held("raw_copper");
+            await r.command(
+              `execute store success score #stair fixture run execute if block ${oreFloor.x} ${oreFloor.y} ${oreFloor.z} coal_ore`,
+            );
+            const floor = await readScore(r, "#stair", "fixture");
+            checkpoint(`grass-copper-${count}-floor-${floor}`);
+            if (count < 1 || floor !== 1) return false;
           }
           return w.context().health === 20;
         }

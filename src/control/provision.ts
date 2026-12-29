@@ -300,6 +300,21 @@ const harvestPicks: Readonly<Record<string, number>> = {
   diamond_pickaxe: 4,
   netherite_pickaxe: 4,
 };
+export function stairPick(
+  rock: string,
+  preferred: string,
+  hand: string | undefined,
+  usable: (name: string) => boolean,
+) {
+  const tier = oreTier(rock);
+  if (!tier) return preferred;
+  const suitable = (name: string) =>
+    (harvestPicks[name] ?? 0) >= tier && usable(name);
+  return hand && suitable(hand)
+    ? hand
+    : Object.keys(harvestPicks).find(suitable);
+}
+
 const minerals = [
   "raw_iron",
   "raw_copper",
@@ -6479,7 +6494,26 @@ export class Provisioner {
             c,
             (p) => restricted(p) || protectedWall(s, c.dimension, p),
           );
-          if (cut) {
+          const hand = v.self.equipment.hand;
+          const stairTool =
+            cut?.kind === "dig" && oreTier(cut.rock)
+              ? fitsOre(cut.rock) &&
+                !supportsPlayer(w, c, s, cut.p) &&
+                stairPick(
+                  cut.rock,
+                  probe.pick,
+                  hand?.name,
+                  (name) =>
+                    !!free[name] &&
+                    [hand, ...v.self.inventory].some(
+                      (i) =>
+                        i?.name === name &&
+                        (i.durability ?? 0) >= probe.minimumDurability,
+                    ),
+                )
+              : probe.pick;
+          if (cut && stairTool) {
+            const openingProbe = { ...probe, pick: stairTool };
             const step: Action =
               cut.kind === "walk"
                 ? {
@@ -6492,14 +6526,15 @@ export class Provisioner {
                     ),
                     opening: cut.axis,
                   }
-                : !readyPick
+                : hand?.name !== stairTool ||
+                    (hand.durability ?? 0) < probe.minimumDurability
                   ? {
-                      probe,
+                      probe: openingProbe,
                       phase: "坑道の開設準備",
-                      op: equipPick(probe.pick),
+                      op: equipPick(stairTool),
                     }
                   : {
-                      probe,
+                      probe: openingProbe,
                       opening: cut.axis,
                       phase: "地表から階段状に試掘",
                       expectedBlock: cut.rock,
@@ -7409,7 +7444,11 @@ export class Provisioner {
         ((cut.kind === "walk" && op.kind === "move_to") ||
           (cut.kind === "dig" &&
             op.kind === "dig" &&
-            cut.rock === a.expectedBlock))
+            cut.rock === a.expectedBlock &&
+            (!oreTier(cut.rock) ||
+              (!!a.probe &&
+                (harvestPicks[a.probe.pick] ?? 0) >= oreTier(cut.rock) &&
+                !supportsPlayer(w, live, s, op.position)))))
       );
     };
     if (a.opening && !verifyOpening()) return;

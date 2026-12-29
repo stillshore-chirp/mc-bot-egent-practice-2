@@ -1,3 +1,4 @@
+import { oreTier } from "../minecraft/ore.js";
 import type { Point } from "../minecraft/survey.js";
 import { cell, type Branch } from "./gallery.js";
 import { offset, distance } from "./homestead.js";
@@ -21,7 +22,12 @@ export function grassDescent(
   const q = cell(c.position);
   const block = (p: Point) => w.block(p) ?? "";
   const passable = (p: Point) => air.test(block(p)) || tuft.test(block(p));
-  const ground = (p: Point) => earth.test(block(p)) || natural.test(block(p));
+  // A seam can be a sound support without being the next block to cut.
+  // Tool and capacity checks apply only to the actual target.
+  const ground = (p: Point) => {
+    const name = block(p);
+    return earth.test(name) || natural.test(name) || oreTier(name) > 0;
+  };
   if (
     reject(q) ||
     !ground(offset(q, 0, -1)) ||
