@@ -7,6 +7,7 @@ import {
   visibleWorkBlockCenter,
   visibleTop,
   visibleIronFace,
+  oreFaceFrom,
   visibleOreFace,
 } from "./player-body-observation.js";
 import { observedRain } from "./weather.js";
@@ -707,6 +708,14 @@ export class Survey {
       spherical: true,
       count: 16,
     }).map(point);
+  }
+  oreVisibleFrom(stand: Point, target: Point) {
+    const bot = this.current();
+    const block = bot.blockAt(new Vec3(target.x, target.y, target.z), false);
+    return (
+      !!block &&
+      !!oreFaceFrom(bot, block, new Vec3(stand.x + 0.5, stand.y, stand.z + 0.5))
+    );
   }
   ironSites(acceptOre?: (p: Point, name: string) => boolean) {
     const b = this.current();

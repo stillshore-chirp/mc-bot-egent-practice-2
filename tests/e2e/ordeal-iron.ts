@@ -994,6 +994,132 @@ export async function firstIronTrial(
   }
 }
 
+export async function ironArrivalTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  startMineTrip(store);
+  const ore = { x: 33, y: 208, z: -15 };
+  const w = client.survey;
+  const surveyed = () => w.ironSites().some((p) => key(p) === key(ore));
+  const raw = () => readInventoryCount(r, bot, "raw_iron", "#ore", "fixture");
+  try {
+    for (const cmd of [
+      "fill 6 207 -20 39 207 -10 stone",
+      "setblock 33 208 -15 iron_ore",
+      // Face west. Only the surrounding survey can see the eastern ore.
+      "tp " + bot + " 10.5 208 -14.5 90 0",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["iron_sword", "bread 8", "torch 12"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(1200);
+    const room = makeRoom(client, store);
+    if (!surveyed() || (await raw()) !== 0)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let arrival: Point | undefined;
+    let moved = false;
+    let mined = false;
+    for (let i = 0; i < 12; i++) {
+      const view = await body.observe();
+      const inView = view.perception.blocks.some(
+        (b) => b.name === "iron_ore" && key(b.position) === key(ore),
+      );
+      const step = room.provision(view, () => false);
+      const op = step?.op;
+      checkpoint("arrival-" + (op?.kind ?? "idle"));
+      if (!step || !op) return false;
+      if (!arrival) {
+        if (
+          inView ||
+          step.oreSight !== "survey" ||
+          op.kind !== "move_to" ||
+          key(cell(op.position)) !== key(ore)
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+      } else if (!mined) {
+        if (op.kind === "move_to") {
+          if (
+            key(cell(op.position)) === key(ore) ||
+            Math.hypot(op.position.x - 33.5, op.position.z + 14.5) > 5
+          )
+            return false;
+        } else if (op.kind === "dig") {
+          const here = cell(await readServerPosition(r, bot));
+          if (
+            !moved ||
+            key(here) === key(arrival) ||
+            !surveyed() ||
+            key(op.position) !== key(ore)
+          )
+            return false;
+          checkpoint(`arrival-visible-${here.x}-${here.z}`);
+        } else if (op.kind !== "look" && op.kind !== "equip") return false;
+      } else if (w.context().stock.raw_iron === 1) {
+        checkpoint("arrival-next-" + op.kind);
+        await r.command(
+          `execute store success score #arrival fixture run execute if block 33 208 -15 air if block 32 208 -15 stone if block 32 209 -15 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+        );
+        return (
+          (await readScore(r, "#arrival", "fixture")) === 1 &&
+          (await raw()) === 1 &&
+          !(op.kind === "dig" && key(op.position) === key(ore))
+        );
+      } else if (op.kind !== "collect_item" && op.kind !== "look") return false;
+      const dispatch = { done: false };
+      await room.supply(
+        step,
+        async (action, _phase, _expected, confirmDig) => {
+          const result = await body.execute(action, undefined, false, {
+            ...(confirmDig ? { confirmDig } : {}),
+            terrain: () => room.navigation(view.dimension),
+          });
+          checkpoint("arrival-" + action.kind + "-" + result.status);
+          if (result.status !== "successful")
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          dispatch.done = true;
+          return body.observe();
+        },
+        () => true,
+      );
+      if (!dispatch.done) return false;
+      if (!arrival) {
+        const at = await readServerPosition(r, bot);
+        const gap = Math.hypot(at.x - 33.5, at.z + 14.5);
+        if (at.x > 31.7 || gap > 3 || cell(at).y !== 208)
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        arrival = cell(at);
+        // Change only the sightline after the genuine successful approach.
+        // The pillar stays in place through recovery and collection.
+        await r.command("fill 32 208 -15 32 209 -15 stone");
+        await delay(400);
+        if (
+          w.block(ore) !== "iron_ore" ||
+          surveyed() ||
+          (await body.observe()).perception.blocks.some(
+            (b) => key(b.position) === key(ore),
+          )
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("arrival-hidden-" + gap.toFixed(2));
+      } else if (op.kind === "move_to") moved = true;
+      else if (op.kind === "dig") mined = true;
+      await delay(650);
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 6 207 -20 39 209 -10 air");
+  }
+}
+
 export async function oreApproachTrial(
   client: MineflayerClient,
   body: PlayerBody,

@@ -43,6 +43,7 @@ export type World = Pick<Survey, "block" | "context" | "recipe"> &
       | "observeApproaches"
       | "craftingTables"
       | "ironSites"
+      | "oreVisibleFrom"
       | "diamondSites"
       | "exposedStone"
       | "blockLight"

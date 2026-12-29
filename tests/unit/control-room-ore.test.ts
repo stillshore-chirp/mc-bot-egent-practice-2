@@ -799,6 +799,147 @@ it.each([
 );
 
 it.each([
+  "occluded",
+  "hot floor",
+  "visible",
+  "gone",
+  "no clear stand",
+  "still hidden",
+  "dig",
+  "move_to",
+])(
+  "rechecks surveyed iron from a clear stand after a successful approach (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks, operator } = setup();
+    const ore = { ...origin, x: 8 };
+    blocks.set(key(ore), "iron_ore");
+    // The approach ends two blocks west of the ore. A two-high pillar
+    // blocks that view, but the ledge bends around its south side.
+    for (let z = 0; z <= 10; z++) blocks.set(key({ x: 6, y: 69, z }), "stone");
+    for (const x of [7, 8]) blocks.set(key({ x, y: 69, z: 2 }), "stone");
+    blocks.set(key({ x: 8, y: 69, z: 1 }), "stone");
+    if (mode === "hot floor") {
+      blocks.set(key({ x: 6, y: 69, z: -1 }), "stone");
+      blocks.set(key({ x: 7, y: 69, z: -1 }), "magma_block");
+    }
+    if (mode !== "visible")
+      for (const y of [70, 71]) blocks.set(key({ x: 7, y, z: 0 }), "stone");
+    let position = { x: 6.5, y: 70, z: 10.5 };
+    const oreVisibleFrom = (stand: Point, target: Point) =>
+      mode !== "no clear stand" &&
+      key(target) === key(ore) &&
+      stand.y === 70 &&
+      ((mode === "hot floor" && stand.x === 7 && stand.z === -1) ||
+        (stand.x === 7 && stand.z === 2) ||
+        (stand.x === 8 && (stand.z === 1 || stand.z === 2)));
+    const stock = { iron_pickaxe: 1, iron_sword: 1, bread: 4, torch: 16 };
+    const pick = { name: "iron_pickaxe", slot: 11, durability: 100 };
+    const observe = () =>
+      ({
+        ...view,
+        self: {
+          ...view.self,
+          position,
+          inventory: [pick],
+          equipment: { hand: pick },
+        },
+      }) as unknown as PlayerBodyObservation;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock, position }),
+        oreVisibleFrom,
+        ironSites: () =>
+          blocks.has(key(ore)) &&
+          (position.z > 10 ||
+            mode === "visible" ||
+            ((mode === "occluded" || mode === "hot floor") &&
+              position.x >= 7.5 &&
+              position.z >= 1.5))
+            ? [ore]
+            : [],
+      },
+      agent,
+    );
+    const plan = () => room.provision(observe(), () => false);
+    const first = plan();
+    expect(first?.op).toEqual({
+      kind: "move_to",
+      position: { x: 8.5, y: 70, z: 0.5 },
+      range: 2.8,
+    });
+    if (!first) throw Error("missing survey approach");
+    await room.supply(
+      first,
+      async () => {
+        position = { x: 6.5, y: 70, z: 0.5 };
+        if (mode === "gone") blocks.delete(key(ore));
+        return observe();
+      },
+      () => true,
+    );
+    const released = (next: ReturnType<typeof plan>) => {
+      expect(next?.phase).not.toBe("鉄鉱石を見直せる足場へ移動");
+      expect(next?.veinTarget).toBeUndefined();
+      expect(next?.op?.kind).not.toBe("look");
+      expect(next?.op?.kind).not.toBe("dig");
+      expect(next?.op).not.toEqual(first.op);
+      expect(next?.expectedBlock).not.toBe("iron_ore");
+    };
+    if (mode === "dig" || mode === "move_to") {
+      await room.command(
+        {
+          command: { op: "mode", mode: "auto", locks: [mode] },
+          request: crypto.randomUUID(),
+          dimension: world.context().dimension,
+        },
+        operator,
+      );
+      const next = plan();
+      expect(next?.phase).not.toBe("鉄鉱石を見直せる足場へ移動");
+      expect(next?.op?.kind).not.toBe(mode);
+      return;
+    }
+    if (mode === "gone") return released(plan());
+    if (mode !== "visible") {
+      const leg = plan();
+      if (mode === "no clear stand") return released(leg);
+      if (leg?.op?.kind !== "move_to") throw Error("missing alternate stand");
+      const stand = leg.op.position;
+      expect(
+        oreVisibleFrom(
+          { x: Math.floor(stand.x), y: stand.y, z: Math.floor(stand.z) },
+          ore,
+        ),
+      ).toBe(true);
+      await room.supply(
+        leg,
+        async () => {
+          position = stand;
+          return observe();
+        },
+        () => true,
+      );
+      if (mode === "still hidden") return released(plan());
+    }
+    const cut = plan();
+    expect(cut?.op).toEqual({ kind: "dig", position: ore });
+    if (!cut) throw Error("missing cut");
+    await room.supply(
+      cut,
+      async () => {
+        blocks.delete(key(ore));
+        Object.assign(stock, { raw_iron: 1 });
+        return observe();
+      },
+      () => true,
+    );
+    expect(blocks.has(key(ore))).toBe(false);
+  },
+);
+
+it.each([
   "survey",
   "visible",
   "gone",

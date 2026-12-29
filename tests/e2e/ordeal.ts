@@ -64,6 +64,7 @@ import {
 import {
   automaticIronTrial,
   firstIronTrial,
+  ironArrivalTrial,
   ironDetourTrial,
   ironStackTrial,
   mineralStackTrial,
@@ -516,6 +517,7 @@ export async function verifyOrdeal(
       "repair-resume": () => interruptedRepair(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
+      "iron-arrival": () => ironArrivalTrial(client, body, r, bot),
       "iron-approach": () =>
         oreApproachTrial(client, body, r, bot, owner, create),
       climb: () => oreClimbTrial(client, body, r, bot),
