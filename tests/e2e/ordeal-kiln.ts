@@ -1,4 +1,6 @@
 import { cell } from "../../src/control/gallery.js";
+import { initial } from "../../src/control/outcomes.js";
+import { residence } from "../../src/control/relay.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import { roomSchema } from "../../src/control/model.js";
@@ -107,35 +109,88 @@ export async function plankBankTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
+  surface = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 70, z: 0 };
+  const scenario = surface ? "surface-bank" : "plank-bank";
+  const work = { x: 0, y: 16, z: 0 };
+  const chest = { ...work, z: -1 };
+  const relayPresent = () => {
+    const state = roomSchema.parse(store.readRoom());
+    const w = client.survey;
+    const site = residence(state, w, w.context());
+    return (
+      !!site?.stay &&
+      key(site.work) === key(work) &&
+      key(site.chest) === key(chest) &&
+      key(site.crafting_table) === "0,16,1" &&
+      site.visits > 0
+    );
+  };
   const inventory = (item: string) =>
     readInventoryCount(r, bot, item, "#bank", "fixture");
-  const both = async (lit: boolean) => {
-    const condition = [-1, 1]
-      .map((x) => {
-        const p = String(x) + " 70 -2";
-        return lit
-          ? `if block ${p} blast_furnace[lit=true] if items block ${p} container.0 minecraft:raw_iron`
-          : `if block ${p} blast_furnace unless data block ${p} Items[0]`;
-      })
-      .join(" ");
+  const read = async (condition: string) => {
     await r.command("scoreboard players set #pair fixture 0");
     await r.command(
       "execute store success score #pair fixture run execute " + condition,
     );
     return (await readScore(r, "#pair", "fixture")) === 1;
   };
+  const both = (lit: boolean) =>
+    read(
+      [-1, 1]
+        .map((x) => {
+          const p = String(x) + " 70 -2";
+          return lit
+            ? `if block ${p} blast_furnace[lit=true] if items block ${p} container.0 minecraft:raw_iron`
+            : `if block ${p} blast_furnace unless data block ${p} Items[0]`;
+        })
+        .join(" "),
+    );
+  const intact = () =>
+    read("if block 0 16 -1 chest if block 0 16 1 crafting_table");
   try {
+    const now = Date.now();
+    const dimension = "overworld";
     store.writeRoom(
-      roomSchema.parse({ landmarks: { home }, locks: ["place"] }),
+      roomSchema.parse({
+        landmarks: { home },
+        locks: ["place"],
+        ...(surface
+          ? {
+              experience: initial(dimension, now),
+              relay: {
+                dimension,
+                work,
+                entry: { ...work, x: -1 },
+                chest,
+                crafting_table: { ...work, z: 1 },
+                placed: ["chest", "crafting_table"],
+                visits: 1,
+                stay: { depart: now - 60000, probes: 0 },
+                cache: { at: now, stock: {} },
+              },
+              storageMemory: [
+                { position: chest, dimension, at: now, stock: {}, space: {} },
+              ],
+            }
+          : {}),
+      }),
     );
     for (const cmd of [
       "time set 3000",
       "clear " + bot,
       "fill -9 69 -9 9 69 9 stone",
       "fill -9 70 -9 9 83 9 air",
+      ...(surface
+        ? [
+            "fill -2 15 -2 1 19 2 stone",
+            "fill -1 16 -1 0 18 1 air",
+            "setblock 0 16 -1 chest",
+            "setblock 0 16 1 crafting_table",
+          ]
+        : []),
       "setblock 0 70 2 crafting_table",
       "setblock -1 70 -2 blast_furnace",
       "setblock 1 70 -2 blast_furnace",
@@ -152,7 +207,7 @@ export async function plankBankTrial(
         "iron_hoe",
         "shield",
         "raw_iron 51",
-        "spruce_log 4",
+        surface ? "spruce_planks 12" : "spruce_log 4",
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
@@ -163,8 +218,9 @@ export async function plankBankTrial(
     if (
       raw !== 51 ||
       iron !== 0 ||
-      (await inventory("spruce_log")) !== 4 ||
-      (await inventory("spruce_planks")) !== 0 ||
+      (await inventory("spruce_log")) !== (surface ? 0 : 4) ||
+      (await inventory("spruce_planks")) !== (surface ? 12 : 0) ||
+      (surface && (!relayPresent() || !(await intact()))) ||
       client.survey.wornArmor().join() !== "iron_chestplate" ||
       !(await both(false))
     )
@@ -172,7 +228,7 @@ export async function plankBankTrial(
     const started = Date.now();
     const log = (event: string, ...progress: number[]) =>
       checkpoint(
-        "plank-bank-" + [event, ...progress, Date.now() - started].join("-"),
+        scenario + "-" + [event, ...progress, Date.now() - started].join("-"),
       );
     const loads: number[] = [];
     let overlap = false;
@@ -184,7 +240,7 @@ export async function plankBankTrial(
         log("idle", collected);
         return false;
       }
-      await executeRepairStep(room, body, "overworld", step, "plank-bank");
+      await executeRepairStep(room, body, "overworld", step, scenario);
       if (step.op.kind === "craft" && step.op.item === "spruce_planks")
         log("planks", await inventory("spruce_planks"));
       const { smelting, firing } = roomSchema.parse(store.readRoom());
@@ -194,6 +250,20 @@ export async function plankBankTrial(
         loads.push(raw - left);
         log("load", raw - left);
         const concurrent = await both(true);
+        if (surface && loads.length === 1 && !firing?.outstanding) {
+          // Confirm a single live charge before failing the serial path.
+          const x = smelting?.position.x;
+          if (
+            concurrent ||
+            (x !== -1 && x !== 1) ||
+            !(await read(
+              `if block ${x} 70 -2 blast_furnace[lit=true] if items block ${x} 70 -2 container.0 minecraft:raw_iron unless data block ${-x} 70 -2 Items[0]`,
+            ))
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          log("single", raw - left);
+          return false;
+        }
         if (concurrent && !firing?.others.length)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         if (!overlap && concurrent) {
@@ -222,12 +292,16 @@ export async function plankBankTrial(
           raw !== 35 ||
           smelting ||
           firing ||
+          (surface &&
+            (!relayPresent() ||
+              !(await intact()) ||
+              (await inventory("spruce_planks")) !== 0)) ||
           !(await both(false))
         ) {
           log("mismatch", collected, accounted);
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         }
-        checkpoint("plank-bank-recovered-16-" + String(elapsed));
+        checkpoint(scenario + "-recovered-16-" + String(elapsed));
         const parallel =
           overlap && loads.length === 2 && loads.every((n) => n === 8);
         log(parallel ? "parallel" : "unmatched", loads.length);

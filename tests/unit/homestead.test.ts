@@ -2822,6 +2822,119 @@ it.each([
   },
 );
 
+it.each([
+  "home",
+  "walk",
+  "move locked",
+  "underground",
+  "no relay kiln",
+] as const)(
+  "uses local iron furnaces with a distant relay (%s)",
+  async (mode) => {
+    const { w, c, put, store, stock, state } = fixture();
+    const work = offset(origin, 0, -54);
+    const below = offset(work, 1, 0, 1);
+    const relaySites = [below, offset(below)];
+    const bottom = offset(origin, 1, 0, 1);
+    const homeSites = [bottom, offset(bottom)];
+    const reserved = offset(origin, 0, 0, 1);
+    const inMine = mode === "underground" || mode === "no relay kiln";
+    const hasRelayKiln = mode === "underground";
+    const walk = mode === "walk" || mode === "move locked";
+    c.position = inMine ? work : walk ? offset(origin, -5, 0) : origin;
+    state.relay = {
+      dimension: c.dimension,
+      work,
+      entry: offset(work, -1, 0),
+      chest: offset(work, 0, 0, -1),
+      crafting_table: offset(work, 0, 0, 1),
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+      ...(hasRelayKiln ? { furnace: below } : {}),
+    };
+    put(state.relay.chest, "chest");
+    put(state.relay.crafting_table, "crafting_table");
+    const sites = [reserved, ...homeSites, ...(hasRelayKiln ? relaySites : [])];
+    for (const p of sites) put(p, "furnace");
+    state.zones.push({
+      id: 1,
+      dimension: c.dimension,
+      a: reserved,
+      b: reserved,
+      kind: "protect",
+    });
+    if (mode === "move locked") state.locks.push("move_to");
+    store.writeRoom(state);
+    Object.assign(stock, {
+      bread: 12,
+      torch: 128,
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      iron_axe: 1,
+      iron_shovel: 1,
+      iron_hoe: 1,
+      shield: 1,
+      raw_iron: 51,
+      birch_planks: 12,
+    });
+    const room = new ControlRoom(
+      store,
+      { ...w, ironSites: () => sites, blockLight: () => 14 },
+      { consult: vi.fn(), status: vi.fn() },
+    );
+    const equipped = {
+      ...view,
+      self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+    } as unknown as PlayerBodyObservation;
+    const next = () => room.provision(equipped, () => false);
+    if (mode === "no relay kiln") {
+      const action = next();
+      expect(action && "furnace" in action).not.toBe(true);
+      if (action?.op?.kind === "move_to")
+        expect(action.op.position.y).toBeLessThan(origin.y - 8);
+      return;
+    }
+    if (walk) {
+      const approach = next();
+      if (mode === "move locked") {
+        expect(approach?.op?.kind).not.toBe("move_to");
+        expect(approach && "furnace" in approach).not.toBe(true);
+        return;
+      }
+      expect(approach).toMatchObject({
+        op: { kind: "move_to" },
+        furnace: bottom,
+      });
+      expect(approach).toHaveProperty("inspect");
+      if (!approach) throw Error("Expected a workshop approach");
+      await room.supply(
+        approach,
+        async (op) => {
+          if (op.kind !== "move_to") throw Error("Expected a walk");
+          c.position = offset(bottom, 0.5, 0, -0.5);
+          return equipped;
+        },
+        () => true,
+      );
+    }
+    const local = inMine ? relaySites : homeSites;
+    for (const furnace of local) {
+      const check = next();
+      expect(check).toMatchObject({
+        furnace,
+        op: { kind: "open_window" },
+      });
+      if (!check || !("inspect" in check)) throw Error("Expected inspection");
+      check.inspect(undefined);
+    }
+    expect(next()).toMatchObject({
+      furnace: local[0],
+      input: { ore: "raw_iron", count: 8, fuel: "birch_planks", units: 6 },
+      order: { sites: local, outstanding: 16 },
+    });
+  },
+);
+
 it.each(["relay walk", "reserved", "different log"] as const)(
   "avoids extra preparation when the second furnace cannot be funded locally (%s)",
   (mode) => {
