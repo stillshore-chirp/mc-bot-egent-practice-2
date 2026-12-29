@@ -56,6 +56,7 @@ export const cases = [
   "herd",
   "river",
   "plank-bank",
+  "surface-bank",
   "parallel",
   "serial",
   "capacity",

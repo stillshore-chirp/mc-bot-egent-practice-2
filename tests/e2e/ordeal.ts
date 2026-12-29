@@ -560,6 +560,7 @@ export async function verifyOrdeal(
       herd: () => herdTrial(client, body, r, bot, owner),
       river: () => riverTrial(client, body, r, bot, owner),
       "plank-bank": () => plankBankTrial(client, body, r, bot, owner),
+      "surface-bank": () => plankBankTrial(client, body, r, bot, owner, true),
       parallel: () => distributionTrial(client, body, r, bot, owner, true),
       serial: () => distributionTrial(client, body, r, bot, owner, false),
       capacity: () => capacityTrial(client, body, r, bot, owner),

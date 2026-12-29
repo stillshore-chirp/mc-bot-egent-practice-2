@@ -994,7 +994,20 @@ export class Provisioner {
     );
     const used = carriedSlots.length;
     const tight = used >= 34;
-    const eligible = (a: Action | undefined): a is Action => {
+    // A remembered relay need not be the workshop we are standing in.
+    // Only choose the surface bank after arrival, never to start a return.
+    const surfaceBank =
+      front &&
+      distantBase &&
+      c.position.y > front.work.y + 5 &&
+      range(c.position, distantBase) <= 8 &&
+      range(c.position, distantBase) < range(c.position, front.work)
+        ? distantBase
+        : undefined;
+    const permittedCandidate = (
+      a: Action | undefined,
+      bank?: Point,
+    ): a is Action => {
       if (!feasible(a) || !a.op) return false;
       // A missing ingredient may itself be crafted first, changing the pack.
       if (a.op.kind === "craft") {
@@ -1054,6 +1067,10 @@ export class Provisioner {
       if (homeArea(c.position)) {
         const at = range(c.position, distantBase);
         if (at <= 4 || a.leavingWorkshop) return true;
+        // Empty-site checks precede the first load. Keep both the
+        // inspection and its funded work inside this same workshop.
+        if (bank && range("furnace" in a ? a.furnace : p, bank) <= 8)
+          return true;
         // Already on the surface with a crowded pack: allow a local
         // deposit, not a stock survey or a trip back up from the mine.
         if (
@@ -1114,6 +1131,8 @@ export class Provisioner {
         return true;
       return checks.reject("帰路", "前線で継続・本拠点固有の作業なし");
     };
+    const eligible = (a: Action | undefined): a is Action =>
+      permittedCandidate(a);
     const choose = (a: Action, ...route: string[]): Action => {
       this.after = 0;
       return route.length
@@ -2891,7 +2910,8 @@ export class Provisioner {
     ].find((n) => free[n]);
 
     const capacity = (input: NonNullable<Heat["input"]>, quantity: number) => {
-      const anchor = front?.work ?? surfaceBase(s);
+      const local = rawTypes.includes(input.ore) ? surfaceBank : undefined;
+      const anchor = local ?? front?.work ?? distantBase;
       return this.bank.plan(
         s,
         w,
@@ -2901,7 +2921,7 @@ export class Provisioner {
         input,
         quantity,
         checks,
-        eligible,
+        (step) => permittedCandidate(step, local),
         () => {
           // Optional expansion never starts a separate mining or timber trip.
           const stored =
