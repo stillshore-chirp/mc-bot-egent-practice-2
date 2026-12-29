@@ -60,18 +60,44 @@ export function ironLandings(
   if (e.dimension !== c.dimension) return [];
   const target = ironLevel;
   const latestCut = e.sites.find((s) => s.result === "新しい岩面")?.at ?? 0;
-  // Returning resets departure, not the evidence that a landing led
-  // straight back to camp. Keep it as a fallback if no peer is usable.
-  const recent = new Map(
-    e.sites
-      .filter(
-        (site) =>
-          site.key.startsWith("gallery/") &&
-          site.at > latestCut &&
-          site.dry > 0,
+  // An adjacent endpoint is still the same working area. Prefer an
+  // independent landing, keeping neighbours available if nothing else
+  // is accessible. A cut elsewhere does not reopen the local face.
+  const recent = new Map<string, number>();
+  const cuts: Point[] = [];
+  // Sites are newest first, so only cuts made after each arrival count.
+  for (const site of e.sites) {
+    if (site.result === "新しい岩面") {
+      const [, x = NaN, y = NaN, z = NaN] = site.key.split("/").map(Number);
+      cuts.push({ x, y, z });
+      continue;
+    }
+    if (
+      !site.key.startsWith("gallery/") ||
+      !site.dry ||
+      (site.result !== "初回到達" && site.result !== "再訪・目標差分なし")
+    )
+      continue;
+    const [, x = NaN, y = NaN, z = NaN] = site.key.split("/").map(Number);
+    // Match the search radius of nearbyWorkface.
+    if (
+      cuts.some(
+        (p) =>
+          Math.abs(p.y - y) <= 2 && Math.abs(p.x - x) + Math.abs(p.z - z) <= 12,
       )
-      .map((site) => [site.key, site.at]),
-  );
+    )
+      continue;
+    for (const p of [
+      { x, y, z },
+      { x: x + 1, y, z },
+      { x: x - 1, y, z },
+      { x, y, z: z + 1 },
+      { x, y, z: z - 1 },
+    ]) {
+      const key = address("gallery", p);
+      if (!recent.has(key)) recent.set(key, site.at);
+    }
+  }
   const lastVisit = (p: Point) => recent.get(address("gallery", p)) ?? 0;
   return (e.galleries ?? [])
     .flatMap((run) => {

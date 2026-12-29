@@ -2898,6 +2898,61 @@ it.each([
   else expect(target).toBeUndefined();
 });
 
+it.each([
+  "adjacent",
+  "only option",
+  "two steps",
+  "other level",
+  "unconfirmed",
+] as const)("gallery reentry avoids a redundant trip (%s)", (mode) => {
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  const home = { x: -136, y: 80, z: -20 };
+  const c = { dimension: e.dimension, position: { ...home, y: 26 } } as Context;
+  const first = { x: -131, y: 16, z: -20 };
+  const next = { ...first, x: first.x + (mode === "two steps" ? 2 : 1) };
+  const peer = { x: -136, y: 16, z: -2 };
+  const run = {
+    y: 16,
+    alongX: true,
+    line: first.z,
+    low: first.x,
+    high: next.x,
+  };
+  e.galleries = [run];
+  if (mode !== "only option")
+    e.galleries.push({ ...run, line: peer.z, low: peer.x, high: peer.x + 3 });
+  const landed = mode === "other level" ? { ...first, y: 17 } : first;
+  if (mode === "other level") e.galleries.push({ ...run, y: landed.y });
+  record(
+    e,
+    "visit",
+    address("gallery", landed),
+    "move_to",
+    b,
+    mode === "unconfirmed" ? undefined : b,
+    true,
+    10,
+    20,
+  );
+  const choices = ironLandings(c, home, e, 30);
+  if (mode === "other level") {
+    expect(choices.slice(0, 2)).toEqual([first, next]);
+    return;
+  }
+  expect(choices).not.toContainEqual(first);
+  if (mode === "only option") expect(choices).toEqual([next]);
+  else if (mode === "adjacent") {
+    expect(choices[0]).toEqual(peer);
+    // A restricted peer must not eliminate the last usable route.
+    expect(choices.at(-1)).toEqual(next);
+    record(e, "remote-cut", address("probe", peer), "dig", b, b, true, 31, 32);
+    expect(ironLandings(c, home, e, 33)[0]).toEqual(peer);
+    record(e, "cut", address("probe", next), "dig", b, b, true, 34, 35);
+    expect(ironLandings(c, home, e, 36).slice(0, 2)).toEqual([first, next]);
+  } else expect(choices[0]).toEqual(next);
+});
+
 it("tries the other landing after returning without a cut and restores proximity after digging", () => {
   const e = initial("overworld", 1);
   const home = { x: 0, y: 51, z: 0 };

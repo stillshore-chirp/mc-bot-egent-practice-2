@@ -437,6 +437,7 @@ export async function verifyOrdeal(
       },
       gallery: () => galleryTrial(client, body, r, bot),
       "gallery-transfer": () => galleryTransferTrial(client, body, r, bot),
+      "gallery-reentry": () => galleryTransferTrial(client, body, r, bot, true),
       "gallery-retrace": () => galleryRetraceTrial(client, body, r, bot),
       "low-face": () => lowFaceTrial(client, body, r, bot),
       "reserve-scan": () => lowFaceTrial(client, body, r, bot, true),

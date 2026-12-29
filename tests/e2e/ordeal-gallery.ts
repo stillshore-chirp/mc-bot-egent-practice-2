@@ -883,7 +883,11 @@ export async function galleryTransferTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  reentry = false,
 ) {
+  const trial = reentry ? "gallery-reentry" : "gallery-transfer";
+  const visited = { x: 1, y: 16, z: -18 };
+  const neighbor = { ...visited, x: 2 };
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
   const home = { x: 0, y: 80, z: -18 };
@@ -898,27 +902,56 @@ export async function galleryTransferTrial(
       "difficulty peaceful",
       "time set 3000",
       "setblock -2 70 3 air",
-      "fill -4 14 -20 13 20 -10 cobblestone",
-      "fill -2 15 -18 11 15 -12 stone",
-      "fill -2 16 -18 11 18 -18 air",
-      "fill 6 16 -18 6 18 -12 air",
-      "fill -2 16 -12 6 18 -12 air",
+      ...(reentry
+        ? [
+            "fill -12 14 -20 9 29 -10 cobblestone",
+            "fill -10 15 -12 6 15 -12 stone",
+            "fill -10 16 -12 6 18 -12 air",
+            "fill -3 15 -15 1 15 -15 stone",
+            "fill -3 16 -15 1 18 -15 air",
+            "fill 1 15 -18 1 15 -13 stone",
+            "fill 1 16 -18 1 18 -13 air",
+            "setblock 2 15 -18 stone",
+            "fill 2 16 -18 2 18 -18 air",
+            "setblock 1 16 -15 torch",
+            "setblock 3 16 -12 torch",
+          ]
+        : [
+            "fill -4 14 -20 13 20 -10 cobblestone",
+            "fill -2 15 -18 11 15 -12 stone",
+            "fill -2 16 -18 11 18 -18 air",
+            "fill 6 16 -18 6 18 -12 air",
+            "fill -2 16 -12 6 18 -12 air",
+            "setblock 11 16 -18 torch",
+            "setblock 6 16 -18 torch",
+            "setblock 6 16 -15 torch",
+          ]),
       "fill 7 16 -12 8 18 -12 stone",
-      "setblock 11 16 -18 torch",
-      "setblock 6 16 -18 torch",
-      "setblock 6 16 -15 torch",
       "fill -1 25 -19 1 25 -17 stone",
       "fill -1 26 -19 1 28 -17 air",
       "setblock 0 26 -19 chest",
       "setblock 0 26 -17 crafting_table",
       "setblock 1 26 -19 furnace",
       "setblock -1 26 -18 torch",
+      ...(reentry
+        ? Array.from({ length: 10 }, (_, i) => {
+            // Descend west five steps, south three, then east to the fork.
+            const x = i < 5 ? -2 - i : i < 8 ? -6 : i - 13;
+            const z = i < 5 ? -18 : Math.min(-15, i - 22);
+            const y = 25 - i;
+            return [
+              `setblock ${x} ${y - 1} ${z} stone`,
+              `fill ${x} ${y} ${z} ${x} ${y + 3} ${z} air`,
+              ...(i === 4 || i === 9 ? [`setblock ${x} ${y} ${z} torch`] : []),
+            ];
+          }).flat()
+        : []),
       "clear " + bot,
       "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
       ...["stone_pickaxe", "torch 8", "cooked_beef 11"].map(
         (item) => "give " + bot + " " + item,
       ),
-      "tp " + bot + " 11.5 16 -17.5 90 0",
+      "tp " + bot + (reentry ? " 0.5 26 -17.5 90 0" : " 11.5 16 -17.5 90 0"),
     ])
       await r.command(cmd);
     await delay(900);
@@ -933,8 +966,38 @@ export async function galleryTransferTrial(
       { y: 16, line: start.z, alongX: true, low: -2, high: start.x },
       { y: 16, line: end.z, alongX: true, low: -2, high: end.x },
     ];
+    if (reentry) {
+      experience.galleries = [
+        {
+          y: 16,
+          line: visited.z,
+          alongX: true,
+          low: visited.x,
+          high: neighbor.x,
+        },
+        { y: 16, line: end.z, alongX: true, low: -10, high: end.x },
+      ];
+      // Seed only the previous dry landing. The next descent runs live.
+      record(
+        experience,
+        randomUUID(),
+        address("gallery", visited),
+        "move_to",
+        observe(c),
+        observe(c),
+        true,
+        now - 30000,
+        now - 20000,
+      );
+      if (
+        experience.sites[0]?.dry !== 1 ||
+        w.block(visited) !== "air" ||
+        w.block(neighbor) !== "air"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     if (
-      key(await at()) !== key(start) ||
+      key(await at()) !== key(reentry ? work : start) ||
       c.food !== 20 ||
       c.health !== 20 ||
       c.stock.stone_pickaxe !== 2 ||
@@ -949,7 +1012,7 @@ export async function galleryTransferTrial(
       roomSchema.parse({
         landmarks: { home },
         experience,
-        prospect: [start],
+        prospect: reentry ? [visited, work] : [start],
         relay: {
           dimension,
           work,
@@ -965,14 +1028,22 @@ export async function galleryTransferTrial(
       }),
     );
     const room = makeRoom(client, store);
-    checkpoint("gallery-transfer-hidden");
+    checkpoint(`${trial}-hidden`);
     for (const stage of ["walk", "cut"]) {
       const step = room.provision(await body.observe(), () => false);
       const op = step?.op;
-      checkpoint(`gallery-transfer-${stage}-${op?.kind ?? "idle"}`);
+      checkpoint(`${trial}-${stage}-${op?.kind ?? "idle"}`);
       if (!step || !op) return false;
+      if (
+        reentry &&
+        op.kind === "move_to" &&
+        key(cell(op.position)) === key(neighbor)
+      ) {
+        checkpoint("gallery-reentry-dry-neighbor");
+        return false;
+      }
       if (op.kind === "move_to" && key(cell(op.position)) === key(work)) {
-        checkpoint("gallery-transfer-return-to-relay");
+        checkpoint(`${trial}-return-to-relay`);
         return false;
       }
       if (
@@ -1025,7 +1096,7 @@ export async function galleryTransferTrial(
       if (!progress.done || key(await at()) !== key(end)) return false;
       if (stage === "walk") {
         if (!visible() || w.block(face) !== "stone") return false;
-        checkpoint("gallery-transfer-arrived");
+        checkpoint(`${trial}-arrived`);
       }
     }
     await r.command(
@@ -1036,13 +1107,17 @@ export async function galleryTransferTrial(
       roomSchema.parse(store.readRoom()).experience?.probes !== 1
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    checkpoint("gallery-transfer-mined");
+    checkpoint(`${trial}-mined`);
     return true;
   } finally {
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
-    await r.command("fill -4 14 -20 13 20 -10 stone");
+    await r.command(
+      reentry
+        ? "fill -12 14 -20 9 29 -10 stone"
+        : "fill -4 14 -20 13 20 -10 stone",
+    );
     await r.command("fill -1 25 -19 1 28 -17 stone");
   }
 }

@@ -44,6 +44,7 @@ export const cases = [
   "ore-corner",
   "reserve-face",
   "gallery-transfer",
+  "gallery-reentry",
   "gallery-retrace",
   "low-face",
   "reserve-scan",
