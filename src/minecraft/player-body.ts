@@ -11,7 +11,12 @@ import {
   wallSign,
 } from "./chest-display.js";
 import { workTool, workToolCopy } from "./work-tool.js";
-import { navigate, type Access, type Edit } from "./terrain-route.js";
+import {
+  navigate,
+  canCutForTravel,
+  type Access,
+  type Edit,
+} from "./terrain-route.js";
 import { consumeHeld, edible, routineFood } from "./food.js";
 import { placedName, isSeed } from "./planting.js";
 import { WaterRecovery } from "./water-recovery.js";
@@ -3947,7 +3952,30 @@ export class MineflayerPlayerBody implements PlayerBody {
                 light,
               );
             const gate = active.checks?.workshopDoor;
-            if (gate) {
+            if (gate && !gate.cross && active.checks?.terrain) {
+              // The workshop waypoint can itself be behind a fenced yard.
+              // Preserve its walk-only contract except for permitted gates.
+              const permit = active.checks.securePassage;
+              if (!permit?.(gate.door)) throw Error("Workshop route changed");
+              await navigate(
+                bot,
+                goal,
+                signal,
+                () => {
+                  const policy = access();
+                  if (!policy || !permit(gate.door)) return;
+                  return {
+                    ...policy,
+                    stock: () => 0,
+                    dig: () => false,
+                    place: () => false,
+                    use: (p) => permit(p) && !!policy.use?.(p),
+                  };
+                },
+                walk,
+                (edit, current) => performRouteEdit(bot, edit, current, signal),
+              );
+            } else if (gate) {
               const permit = active.checks?.securePassage;
               if (!permit?.(gate.door)) throw Error("Workshop route changed");
               const open = () =>
@@ -6338,6 +6366,24 @@ export async function performRouteEdit(
   const { at, from, state } = edit;
   const target = bot.blockAt(at);
   if (target?.stateId !== state) return;
+  if (edit.kind === "gate" && target.name === "iron_door") {
+    const permit = (p: BodyBlockCoordinates) =>
+      bot.entity.position.floored().equals(from) &&
+      !bot.currentWindow &&
+      !!current()?.use?.(new Vec3(p.x, p.y, p.z));
+    if (
+      !(await openPassage(
+        bot,
+        at.plus(at.minus(from)),
+        signal,
+        (block, face, check) =>
+          activateBlockCancellable(bot, block, signal, undefined, face, check),
+        { door: at, permit },
+      ))
+    )
+      throw Error("Entrance changed");
+    return;
+  }
   if (edit.kind === "gate") {
     const valid = () =>
       !signal.aborted &&
@@ -6379,7 +6425,7 @@ export async function performRouteEdit(
       bot.entity.position.floored().equals(from) &&
       bot.blockAt(at, false)?.stateId === state &&
       (edit.kind === "dig"
-        ? policy.dig(at)
+        ? canCutForTravel(bot, at) && policy.dig(at)
         : policy.place(at, edit.item) &&
           policy.stock(edit.item) > 0 &&
           (edit.item !== "torch" ||

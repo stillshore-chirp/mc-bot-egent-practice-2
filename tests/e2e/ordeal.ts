@@ -16208,6 +16208,7 @@ export async function verifyOrdeal(
       "stalled-far": () => stalledReturnTrial(client, body, r, bot, true),
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "side-stair": () => rejoinStairTrial(client, body, r, bot),
+      "offset-entry": () => offsetEntranceTrial(client, body, r, bot),
       "yard-gate": () => yardGateTrial(client, body, r, bot),
       "route-lighting": () =>
         routeLightingTrial(client, body, r, bot, serverDirectory),
@@ -18757,6 +18758,191 @@ async function routeLightingTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill -20 73 -20 20 77 -14 air");
     await r.command("time set 3000");
+  }
+}
+
+async function offsetEntranceTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const volume = "-7 207 -6 7 211 8";
+  const matches = async (condition: string) => {
+    await r.command(
+      "execute store success score #entry fixture run execute " + condition,
+    );
+    return (await readScore(r, "#entry", "fixture")) === 1;
+  };
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "fill -7 207 -6 7 207 -1 iron_block",
+      "fill -7 207 0 7 211 8 oak_planks hollow",
+      "fill 0 208 0 0 210 0 iron_block",
+      "setblock 5 208 0 iron_door[half=lower,facing=south,hinge=left] strict",
+      "setblock 5 209 0 iron_door[half=upper,facing=south,hinge=left] strict",
+      "setblock 4 209 -1 stone_button[face=wall,facing=north]",
+      "setblock 6 209 1 stone_button[face=wall,facing=south]",
+      "clear " + bot,
+      "give " + bot + " iron_pickaxe",
+      "give " + bot + " iron_axe",
+      "give " + bot + " cobblestone 12",
+      "tp " + bot + " 0.5 208 4.5 180 0",
+    ])
+      await r.command(cmd);
+    await delay(700);
+    // Keep a pristine copy far below the route, including air and both controls.
+    await r.command("clone " + volume + " -7 159 -6");
+    const intact = "if blocks " + volume + " -7 159 -6 all";
+    const start = cell(await readServerPosition(r, bot));
+    if (
+      start.x !== 0 ||
+      start.y !== 208 ||
+      start.z !== 4 ||
+      !(await matches(
+        "if block 0 208 0 iron_block if block 5 208 0 iron_door[open=false] " +
+          "if block 4 209 -1 stone_button[powered=false] " +
+          "if block 6 209 1 stone_button[powered=false] " +
+          intact,
+      ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const room = makeRoom(client, store);
+    const dimension = client.survey.context().dimension;
+    for (const z of [-4, 4]) {
+      const button = z < 0 ? "6 209 1" : "4 209 -1";
+      let done = false;
+      const observe = async () => {
+        let attempts = 0;
+        while (!done && attempts < 3) {
+          const p = client.survey.context().position;
+          // The closed south-facing panel occupies the north edge of its cell.
+          // Sample only as the player overlaps that edge, not while waiting.
+          if (
+            Math.abs(p.x - 5.5) < 0.5 &&
+            Math.abs(p.y - 208) < 0.4 &&
+            Math.abs(p.z - 0.1) < 0.35
+          ) {
+            attempts++;
+            if (
+              await matches(
+                "if block 5 208 0 iron_door[open=true] if block " +
+                  button +
+                  " stone_button[powered=true]",
+              )
+            )
+              return true;
+          }
+          await delay(40);
+        }
+        return false;
+      };
+      const [res, opened] = await Promise.all([
+        body
+          .execute(
+            {
+              kind: "move_to",
+              position: { x: 0.5, y: 208, z: z + 0.5 },
+              range: 0.45,
+            },
+            undefined,
+            false,
+            {
+              terrain: () => room.navigation(dimension),
+              securePassage: (position) =>
+                room.permits(
+                  { kind: "use", target: { kind: "block", position } },
+                  dimension,
+                ),
+            },
+          )
+          .finally(() => {
+            done = true;
+          }),
+        observe(),
+      ]);
+      const actual = cell(await readServerPosition(r, bot));
+      const held = await readInventoryCount(
+        r,
+        bot,
+        "cobblestone",
+        "#entry",
+        "fixture",
+      );
+      let unchanged = await matches(intact);
+      if (!unchanged) {
+        // Allow the stone button to release before comparing block states.
+        await delay(1100);
+        unchanged = await matches(intact);
+      }
+      checkpoint(
+        `entry-${z < 0 ? "out" : "in"}-${res.status}-open-${opened}-intact-${unchanged}-held-${held}`,
+      );
+      if (
+        res.status !== "successful" ||
+        actual.x !== 0 ||
+        actual.y !== 208 ||
+        actual.z !== z ||
+        !opened ||
+        !unchanged ||
+        held !== 12
+      )
+        return false;
+    }
+    // An explicit workshop approach used to bypass gate interaction.
+    await r.command("fill -7 208 -3 7 209 -3 bamboo_fence");
+    await r.command("setblock 2 209 -3 air");
+    await r.command(
+      "setblock 2 208 -3 spruce_fence_gate[facing=north,open=false]",
+    );
+    await r.command("tp " + bot + " 0.5 208 -5.5 0 0");
+    await delay(500);
+    await r.command("clone " + volume + " -7 159 -6");
+    const approach = await body.execute(
+      {
+        kind: "move_to",
+        position: { x: 5.5, y: 208, z: -0.5 },
+        range: 0.45,
+      },
+      undefined,
+      false,
+      {
+        terrain: () => room.navigation(dimension),
+        workshopDoor: { door: { x: 5, y: 208, z: 0 }, cross: false },
+        securePassage: (position) =>
+          room.permits(
+            { kind: "use", target: { kind: "block", position } },
+            dimension,
+          ),
+      },
+    );
+    const landing = cell(await readServerPosition(r, bot));
+    // Opening a gate from behind can reverse its facing. Check it
+    // separately, then compare all surrounding blocks to the original.
+    const closed = await matches(
+      "if block 2 208 -3 spruce_fence_gate[open=false,powered=false]",
+    );
+    checkpoint("entry-yard-closed-" + String(closed));
+    if (closed) await r.command("clone 2 208 -3 2 208 -3 2 160 -3");
+    const restored = closed && (await matches(intact));
+    checkpoint("entry-yard-" + approach.status + "-intact-" + String(restored));
+    if (
+      approach.status !== "successful" ||
+      landing.x !== 5 ||
+      landing.z !== -1 ||
+      landing.y !== 208 ||
+      !restored
+    )
+      return false;
+    return true;
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill " + volume + " air");
+    await r.command("fill -7 159 -6 7 163 8 air");
   }
 }
 

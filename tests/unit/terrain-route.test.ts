@@ -19,13 +19,34 @@ const registry = (
 const factory = (
   require("prismarine-block") as (r: Bot["registry"]) => {
     fromStateId(id: number, biome: number): Block;
+    fromProperties(
+      name: string,
+      properties: Record<string, string | boolean>,
+      biome: number,
+    ): Block;
   }
 )(registry);
+function defaultState(name: string) {
+  const block = registry.blocksByName[name];
+  if (!block) throw Error("Unknown fixture block");
+  return block.defaultState;
+}
 const key = (p: Vec3) => p.floored().toString();
 function corridor() {
-  const changes = new Map<string, string>();
-  const set = (x: number, y: number, z: number, name: string) =>
-    changes.set(key(new Vec3(x, y, z)), name);
+  const changes = new Map<string, number>();
+  const set = (
+    x: number,
+    y: number,
+    z: number,
+    name: string,
+    properties?: Record<string, string | boolean>,
+  ) =>
+    changes.set(
+      key(new Vec3(x, y, z)),
+      properties
+        ? factory.fromProperties(name, properties, 0).stateId
+        : defaultState(name),
+    );
   const bot = Object.assign(new EventEmitter(), {
     registry,
     health: 20,
@@ -36,12 +57,11 @@ function corridor() {
     inventory: { items: () => [] },
     blockAt(p: Vec3) {
       const name =
-        changes.get(key(p)) ??
-        (p.z !== 0 || p.x < 0 || p.x > 6 || p.y < 64 || p.y > 71
+        p.z !== 0 || p.x < 0 || p.x > 6 || p.y < 64 || p.y > 71
           ? "bedrock"
-          : "air");
+          : "air";
       const b = factory.fromStateId(
-        registry.blocksByName[name]?.defaultState ?? 0,
+        changes.get(key(p)) ?? defaultState(name),
         0,
       );
       b.position = p.floored();
@@ -88,6 +108,58 @@ it("prices a short detour below cutting a wall and respects digging prohibitions
   for (let x = 1; x < 6; x++) for (let y = 64; y < 66; y++) set(x, y, 1, "air");
   expect(await next()).toBeUndefined();
 });
+it.each(["iron_block", "oak_planks", "glass", "bamboo_fence"])(
+  "does not breach a %s wall even when digging and scaffolding are allowed",
+  async (name) => {
+    const { set, next } = corridor();
+    for (let y = 64; y <= 71; y++) set(3, y, 0, name);
+    expect(await next()).toBeUndefined();
+  },
+);
+
+it("keeps a stone wall connected to a doorway, but still cuts isolated rock", async () => {
+  const { set, next } = corridor();
+  set(3, 65, 0, "stone");
+  for (let z = 1; z < 6; z++) set(3, 65, z, "stone");
+  set(3, 65, 6, "oak_door");
+  expect(await next()).toBeUndefined();
+  set(3, 65, 2, "air");
+  expect(await next()).toMatchObject({ kind: "dig", at: new Vec3(3, 65, 0) });
+});
+
+it("plans an iron door button only with permission for both halves and the control", async () => {
+  const { set, next, policy } = corridor();
+  const lower = new Vec3(3, 64, 0);
+  const upper = lower.offset(0, 1, 0);
+  const button = new Vec3(2, 65, 1);
+  for (const p of [lower, upper]) {
+    set(p.x, p.y, p.z, "iron_door", {
+      facing: "east",
+      half: p === lower ? "lower" : "upper",
+      hinge: "left",
+      open: false,
+      powered: false,
+    });
+  }
+  set(3, 66, 0, "bedrock");
+  set(button.x, button.y, button.z, "stone_button", {
+    face: "wall",
+    facing: "west",
+    powered: false,
+  });
+  const controls = [lower, upper, button];
+  policy.use = (p) => controls.some((q) => p.equals(q));
+  expect(await next()).toMatchObject({
+    kind: "gate",
+    at: lower,
+    from: new Vec3(2, 64, 0),
+  });
+  for (const denied of controls) {
+    policy.use = (p) => !p.equals(denied);
+    expect(await next(), `denied use at ${key(denied)}`).toBeUndefined();
+  }
+});
+
 it("climbs out by opening a staircase, rechecking each edit before finishing the original trip", async () => {
   const { set, bot, controller, policy } = corridor();
   for (let x = 2; x <= 6; x++)
