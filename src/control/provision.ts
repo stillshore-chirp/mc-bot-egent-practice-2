@@ -989,6 +989,11 @@ export class Provisioner {
     const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     const distantBase = surfaceBase(s);
     const front = residence(s, w, c);
+    const carriedSlots = v.self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    );
+    const used = carriedSlots.length;
+    const tight = used >= 34;
     const eligible = (a: Action | undefined): a is Action => {
       if (!feasible(a) || !a.op) return false;
       // A missing ingredient may itself be crafted first, changing the pack.
@@ -1049,6 +1054,16 @@ export class Provisioner {
       if (homeArea(c.position)) {
         const at = range(c.position, distantBase);
         if (at <= 4 || a.leavingWorkshop) return true;
+        // Already on the surface with a crowded pack: allow a local
+        // deposit, not a stock survey or a trip back up from the mine.
+        if (
+          tight &&
+          c.position.y > distantBase.y - 8 &&
+          a.storage &&
+          a.deposit &&
+          stores.canStow(c, a.storage.position, true)
+        )
+          return true;
         if (
           a.survey &&
           !a.returning &&
@@ -1414,11 +1429,6 @@ export class Provisioner {
           "調達",
           "到着後すぐに回復の帰路に戻る作業は回復後に再開",
         ));
-    const carriedSlots = v.self.inventory.filter(
-      (i) => i.slot >= 9 && i.slot < 45,
-    );
-    const used = carriedSlots.length;
-    const tight = used >= 34;
     const canCarryIron = canReceive(carriedSlots, "raw_iron");
     // Leave space for iron after taking an incidental drop. A partial
     // stack can receive the whole drop without using the last free slot.

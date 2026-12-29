@@ -60,6 +60,7 @@ import {
   sparePickTrial,
   readyPickTrial,
   stowGearTrial,
+  homeUnloadTrial,
 } from "./ordeal-inventory.js";
 import {
   automaticIronTrial,
@@ -541,6 +542,7 @@ export async function verifyOrdeal(
       "spare-saplings": () => stowGearTrial(client, body, r, bot, "saplings"),
       "stow-copper": () => stowGearTrial(client, body, r, bot, "copper"),
       "stow-dirt": () => stowGearTrial(client, body, r, bot, "dirt"),
+      "home-unload": () => homeUnloadTrial(client, body, r, bot),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>
         distributionTrial(client, body, r, bot, owner, true, true),

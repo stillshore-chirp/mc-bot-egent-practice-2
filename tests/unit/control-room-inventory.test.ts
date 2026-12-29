@@ -33,6 +33,97 @@ it("does not treat an isolated structural log, protected chest or locked equipme
   ).toBeUndefined();
 });
 
+it.each([
+  "full bag",
+  "roomy",
+  "move_to",
+  "open_window",
+  "underground",
+  "distant chest",
+  "inspection",
+] as const)("limits home unload with an active relay (%s)", (mode) => {
+  const { store, world, agent, blocks, state } = setup();
+  const s = state();
+  const home = { x: -112, y: 80, z: -27 };
+  const chest = { x: mode === "distant chest" ? -91 : -112, y: 80, z: -24 };
+  const work = { x: -112, y: 26, z: -23 };
+  const position = { ...work, y: mode === "underground" ? work.y : 73 };
+  s.landmarks = { home };
+  s.relay = {
+    dimension: "overworld",
+    work,
+    entry: { ...work, x: work.x - 1 },
+    chest: { ...work, z: work.z - 1 },
+    crafting_table: { ...work, z: work.z + 1 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  blocks.set(key(s.relay.chest), "chest");
+  blocks.set(key(s.relay.crafting_table), "crafting_table");
+  blocks.set(key(chest), "chest");
+  if (mode === "open_window" || mode === "move_to") s.locks = [mode];
+  if (mode !== "inspection")
+    s.storageMemory = [
+      {
+        dimension: "overworld",
+        position: chest,
+        stock: { cobblestone: 64 },
+        space: { cobblestone: 64 },
+        at: Date.now(),
+      },
+    ];
+  store.writeRoom(s);
+  const used = mode === "roomy" ? 33 : 36;
+  const stock = {
+    cobblestone: 214,
+    raw_iron: 40,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    bread: 12,
+    torch: 64,
+    saddle: used - 9,
+  };
+  const inventory = Object.entries(stock)
+    .flatMap(([name, count]) => {
+      const size = name === "saddle" ? 1 : 64;
+      return Array.from({ length: Math.ceil(count / size) }, (_, i) => ({
+        name,
+        count: Math.min(size, count - i * size),
+        durability: 100,
+      }));
+    })
+    .map((item, i) => ({ ...item, slot: 9 + i }));
+  expect(inventory).toHaveLength(used);
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock, position }),
+      baseChests: () => [chest],
+    },
+    agent,
+  );
+  const observation = {
+    ...view,
+    self: { ...view.self, position, inventory },
+  } as unknown as PlayerBodyObservation;
+  const step = room.provision(observation, () => false);
+  const approach = {
+    kind: "move_to",
+    position: { ...chest, x: chest.x + 0.5, z: chest.z + 0.5 },
+  };
+  if (mode === "full bag") {
+    expect(step).toMatchObject({
+      op: approach,
+      storage: { position: chest },
+      deposit: { item: "cobblestone", count: 64 },
+    });
+  } else {
+    expect(step?.op ?? {}).not.toMatchObject(approach);
+    expect(step ?? {}).not.toMatchObject({ storage: { position: chest } });
+  }
+});
+
 it("stores only unreserved mining surplus up to the free stack space and checks the receipt", async () => {
   const { world, agent, store, blocks, add } = setup();
   blocks.set(key(target), "chest");
