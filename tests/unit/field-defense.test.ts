@@ -162,6 +162,20 @@ it("distinguishes missing armor readings, non-iron equipment and first sight at 
     after: 5,
     toOrigin: 5,
   });
+  const crowd = view([
+    enemy("zombie", 2),
+    enemy("spider", 8, { id: 3 }),
+    enemy("creeper", 12, { id: 4 }),
+  ]);
+  expect(compare(crowd, empty)).toEqual({
+    species: "zombie",
+    armor: null,
+    before: 2,
+    after: null,
+    toOrigin: null,
+    visibleBefore: 3,
+    distantMeleeBefore: 1,
+  });
   const gear = view([], 20, null, ["leather_helmet"]).self.inventory[0];
   if (!gear) throw Error();
   const dressed = {
@@ -2145,6 +2159,69 @@ it("turns across a pursuit instead of retracing the last leg, retaining a sole e
 });
 
 describe("countering pursuit", () => {
+  function counterWith(defense: FieldDefense, mobs: Mob[]) {
+    const v = view(mobs, 19);
+    Object.assign(v.self.equipment, {
+      head: { name: "iron_helmet" },
+      torso: { name: "iron_chestplate" },
+      legs: { name: "iron_leggings" },
+      feet: { name: "iron_boots" },
+      hand: { name: "netherite_sword" },
+    });
+    return defense.counterPursuit(v, mobs, Date.now());
+  }
+
+  it.each(["zombie", "husk", "zombie_villager", "spider"])(
+    "counters the same returning zombie with a distant %s visible throughout",
+    (name) => {
+      const defense = new FieldDefense();
+      const distant = enemy(name, 7.01, { id: 3 });
+      const finish = defense.trackRetreat([enemy("zombie", 3), distant], body);
+      const close = enemy("zombie", 2.43);
+      expect(counterWith(defense, [close, distant])).toBeUndefined();
+      finish?.();
+      // The second contact can close the gap while we are retreating.
+      expect(
+        counterWith(defense, [close, enemy(name, 7, { id: 3 })]),
+      ).toBeUndefined();
+      expect(counterWith(defense, [close, distant])?.operation).toEqual({
+        kind: "attack",
+        entityId: close.id,
+      });
+    },
+  );
+
+  it.each([
+    ["zombie", 7],
+    ["husk", 4],
+    ["skeleton", 13],
+    ["pillager", 13],
+    ["creeper", 13],
+    ["witch", 13],
+    ["enderman", 13],
+    ["unknown", 13],
+  ] as const)(
+    "rejects a second %s at %i both when tracking and when countering",
+    (name, distance) => {
+      const defense = new FieldDefense();
+      const close = enemy("zombie", 2);
+      const both = [close, enemy(name, distance, { id: 3 })];
+      expect(defense.trackRetreat(both, body)).toBeUndefined();
+      defense.trackRetreat([close], body)?.();
+      expect(counterWith(defense, both)).toBeUndefined();
+    },
+  );
+
+  it("keeps teleporting attackers subject to the single-enemy rule", () => {
+    const d = new FieldDefense();
+    const attacker = enemy("enderman", 2);
+    d.noteAttacker([attacker], body, Date.now());
+    expect(
+      counterWith(d, [attacker, enemy("zombie", 12, { id: 3 })]),
+    ).toBeUndefined();
+    expect(counterWith(d, [attacker])?.operation?.kind).toBe("attack");
+  });
+
   it("requires the same live pursuer after a confirmed retreat and never advances", () => {
     const defense = new FieldDefense(),
       mob = enemy("zombie", 2);

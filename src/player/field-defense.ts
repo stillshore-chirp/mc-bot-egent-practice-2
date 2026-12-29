@@ -1037,6 +1037,20 @@ const meleeGroup = new Set([
   "enderman",
 ]);
 
+// Use the same seven-block group radius as outmatched. This exception
+// is for ordinary melee mobs only, never shooters, blasts or teleporters.
+function distantMelee(m: Mob) {
+  return m.distance > 7 && meleeGroup.has(m.name) && m.name !== "enderman";
+}
+
+function solePursuer(mobs: readonly Mob[]) {
+  if (mobs.length === 1) return mobs[0];
+  const close = mobs.filter((m) => !distantMelee(m));
+  return close.length === 1 && close[0]?.name !== "enderman"
+    ? close[0]
+    : undefined;
+}
+
 // Travel and excavation cannot maintain an active block. A shield in the
 // off hand is available for a later guard, not passive protection now.
 export function exposedToMelee(v: View) {
@@ -1248,6 +1262,12 @@ export function meleeEvidence(result: PlayerOperationResult, owner: string) {
   const round = (n: number) => Math.round(n * 100) / 100;
   return {
     species: contact.name,
+    ...(left.length > 1
+      ? {
+          visibleBefore: left.length,
+          distantMeleeBefore: left.filter(distantMelee).length,
+        }
+      : {}),
     armor: slots.includes(undefined) ? null : slots.filter(Boolean).length,
     before: first ? round(first.distance) : null,
     after: last ? round(last.distance) : null,
@@ -1395,10 +1415,9 @@ export class FieldDefense {
 
   // Bind the entity before moving. Only a confirmed escape arms the response.
   trackRetreat(mobs: readonly Mob[], body: PlayerBody) {
-    const mob = mobs[0];
+    const mob = solePursuer(mobs);
     if (
       !mob ||
-      mobs.length !== 1 ||
       !meleeGroup.has(mob.name) ||
       mob.name === "enderman" ||
       !body.trackContact
@@ -1415,11 +1434,10 @@ export class FieldDefense {
     mobs: readonly Mob[],
     now: number,
   ): (Step & { confirmedHit?: () => void }) | undefined {
-    const mob = mobs[0],
+    const mob = solePursuer(mobs),
       contact = this.pursuer;
     if (
       !mob ||
-      mobs.length !== 1 ||
       !meleeGroup.has(mob.name) ||
       mob.distance > 6 ||
       Math.abs(mob.position.y - v.self.position.y) > 1.5 ||

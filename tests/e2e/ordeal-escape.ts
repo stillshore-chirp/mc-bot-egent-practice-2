@@ -518,8 +518,10 @@ export async function chaseTrial(
   single: boolean | "shield" = false,
   species: "husk" | "creeper" = "husk",
   pursuit = false,
-  counter: boolean | "repeat" = false,
+  counter: boolean | "repeat" | "distant" = false,
 ) {
+  const distant = counter === "distant";
+  const repeat = counter === "repeat" || distant;
   const shieldOnly = single === "shield";
   const blastExit = single === true && species === "creeper";
   // The longer escape passes behind the ridge. Put the one test block on
@@ -574,6 +576,16 @@ export async function chaseTrial(
         r,
         `summon ${species} ${pursuit ? 11.75 : 10.5} 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
       );
+    // Keep the second melee mob in sight across the eastward escape.
+    // Only the tagged pursuer is moved back into striking range.
+    if (distant) {
+      await r.command("scoreboard objectives add counterDeath deathCount");
+      await r.command("scoreboard players set " + bot + " counterDeath 0");
+      await expectRconSuccess(
+        r,
+        'summon husk 11.5 70 -23.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["distant_fixture"]}',
+      );
+    }
     await delay(800);
     if (
       client.survey.live().entities.filter((e) => e.name === species).length <
@@ -582,6 +594,20 @@ export async function chaseTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     // The blind iron return would run straight through the pursuit.
     const exposed = await body.observe();
+    const [pursuer, bystander, third] = distant
+      ? visibleThreats(exposed, owner)
+      : [];
+    if (
+      distant &&
+      (pursuer?.name !== "husk" ||
+        Math.abs(pursuer.distance - 3.75) > 0.3 ||
+        bystander?.name !== "husk" ||
+        Math.abs(bystander.position.x - 11.5) > 0.1 ||
+        Math.abs(bystander.position.z + 23.5) > 0.1 ||
+        bystander.distance < 8 ||
+        third)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     if (
       shieldOnly &&
       (exposed.self.equipment["off-hand"]?.name !== "shield" ||
@@ -609,7 +635,7 @@ export async function chaseTrial(
       checkpoint("pursuit-enabled");
       if (counter) {
         // Keep the pursuer in reach after a hit without moving it again.
-        if (counter === "repeat")
+        if (repeat)
           await expectRconSuccess(
             r,
             "attribute @e[tag=chase_fixture,limit=1] minecraft:knockback_resistance base set 1",
@@ -637,6 +663,8 @@ export async function chaseTrial(
       checkpoint("pursuer-hit");
     }
     let returned = false;
+    let seenTogether = false;
+    let pairChecks = 0;
     let firstHitHealth: number | undefined;
     for (let i = 0; i < (counter ? 400 : 80); i++) {
       // Reintroduce the same contact before the next escape observation.
@@ -687,13 +715,35 @@ export async function chaseTrial(
           returned = true;
           continue;
         }
+        if (distant && !seenTogether) {
+          const [near, far, extra] = visibleThreats(
+            await body.observe(),
+            owner,
+          );
+          if (!near || near.distance > 2.95) {
+            if (++pairChecks < 12) continue;
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          }
+          if (
+            near.id !== pursuer?.id ||
+            !far ||
+            far.id !== bystander?.id ||
+            far.distance < 8 ||
+            extra
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          seenTogether = true;
+          checkpoint(
+            `counter-pair-${near.distance.toFixed(2)}-${far.distance.toFixed(2)}`,
+          );
+        }
         const hits = store
           .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
           .records.filter(
             (a) => a.operation.kind === "attack" && a.status === "successful",
           );
         if (!hits.length) continue;
-        if (counter === "repeat" && moves.length > 1)
+        if (repeat && moves.length > 1)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         if (firstHitHealth !== undefined && hits.length < 2) continue;
         await r.command(
@@ -702,7 +752,7 @@ export async function chaseTrial(
         const hp = await readScore(r, "#hurt", "fixture");
         if (hp <= 0 || hp >= 20 || client.survey.context().health <= 0)
           throw new SmokeError("SERVER_READBACK_MISMATCH");
-        if (counter === "repeat") {
+        if (repeat) {
           if (process.env.COMPANION_SMOKE_PROGRESS === "1")
             process.stdout.write("counter-health " + String(hp) + "\n");
           if (firstHitHealth === undefined) {
@@ -714,6 +764,26 @@ export async function chaseTrial(
             hits.some((h) => !h.bodyEvidence.sameLife)
           )
             throw new SmokeError("SERVER_READBACK_MISMATCH");
+          if (distant) {
+            await r.command(
+              "execute store result score #farHp fixture run data get entity @e[tag=distant_fixture,limit=1] Health 10",
+            );
+            const farHp = await readScore(r, "#farHp", "fixture");
+            const deaths = await readScore(r, bot, "counterDeath");
+            checkpoint(
+              `counter-distant-${firstHitHealth}-${hp}-far-${farHp}-deaths-${deaths}`,
+            );
+            if (
+              deaths !== 0 ||
+              farHp !== 200 ||
+              hits.some(
+                (h) =>
+                  h.operation.kind !== "attack" ||
+                  h.operation.entityId !== pursuer?.id,
+              )
+            )
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+          }
           checkpoint("armored-repeat");
         }
         checkpoint("armored-counter");
@@ -1052,6 +1122,10 @@ export async function chaseTrial(
       await r.command("clear " + bot + " iron_sword 1");
     }
     await r.command("kill @e[tag=chase_fixture]");
+    if (distant) {
+      await r.command("kill @e[tag=distant_fixture]");
+      await r.command("scoreboard objectives remove counterDeath");
+    }
     await r.command("kill @e[type=item,x=8,y=68,z=-20,dx=6,dy=5,dz=9]");
     await r.command("tp " + bot + " 0.5 70 0.5");
     await delay(800);
