@@ -59,6 +59,7 @@ export const cases = [
   "gear-pair",
   "home-unload",
   "relay-cargo",
+  "relay-sort",
   "stow",
   "stow-tools",
   "stow-dirt",

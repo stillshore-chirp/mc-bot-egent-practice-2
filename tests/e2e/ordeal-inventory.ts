@@ -27,8 +27,10 @@ export async function homeUnloadTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  underground = false,
+  mode: boolean | "sort" = false,
 ) {
+  const sort = mode === "sort";
+  const underground = !!mode;
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 208, z: 5 };
   const work = { x: 0, y: underground ? 154 : 184, z: 0 };
@@ -88,10 +90,18 @@ export async function homeUnloadTrial(
         "iron_shovel",
         "bread 12",
         "torch 64",
-        "raw_iron 40",
-        "cobblestone 214",
-        "saddle 24",
+        ...(sort
+          ? ["raw_iron 39", "gravel", "saddle 23"]
+          : ["raw_iron 40", "cobblestone 214", "saddle 24"]),
       ].map((item) => `give ${bot} ${item}`),
+      // Keep the full stack first: a partial transfer from it alone
+      // changes the totals without making room for a new drop.
+      ...(sort
+        ? [
+            `item replace entity ${bot} inventory.23 with cobblestone 64`,
+            `item replace entity ${bot} inventory.24 with cobblestone 5`,
+          ]
+        : []),
     ])
       await r.command(cmd);
     await delay(700);
@@ -128,11 +138,12 @@ export async function homeUnloadTrial(
     if (!open?.window) throw new SmokeError("WORLD_FIXTURE_FAILED");
     room.noteInspection(box, open);
     await dispatch({ kind: "window_close" }, "close");
-    await r.command(
-      underground
-        ? `tp ${bot} 24.5 154 0.5 90 0`
-        : `tp ${bot} 0.5 208 -1.5 0 0`,
-    );
+    if (!sort)
+      await r.command(
+        underground
+          ? `tp ${bot} 24.5 154 0.5 90 0`
+          : `tp ${bot} 0.5 208 -1.5 0 0`,
+      );
     await delay(500);
     const state = roomSchema.parse(store.readRoom());
     const start = await readServerPosition(r, bot);
@@ -157,15 +168,132 @@ export async function homeUnloadTrial(
       ) ||
       start.y !== box.y ||
       (underground
-        ? Math.hypot(start.x - 24.5, start.z - 0.5) > 0.1
+        ? Math.hypot(start.x - (sort ? 0.5 : 24.5), start.z - 0.5) > 0.1
         : Math.abs(start.z + 1.5) > 0.1) ||
-      (await used()) !== 36 ||
-      (await count("cobblestone")) !== 214 ||
-      (await count("raw_iron")) !== 40 ||
+      (await used()) !== (sort ? 34 : 36) ||
+      (await count("cobblestone")) !== (sort ? 69 : 214) ||
+      (await count("raw_iron")) !== (sort ? 39 : 40) ||
       (await count("raw_gold")) !== 0
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const next = async () => room.provision(await body.observe(), () => false);
+    if (sort) {
+      const stacks = (await body.observe()).self.inventory
+        .filter((i) => i.name === "cobblestone")
+        .sort((a, b) => a.slot - b.slot);
+      if (
+        stacks[0]?.count !== 64 ||
+        stacks[1]?.count !== 5 ||
+        (await count("gravel")) !== 1
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const stored = async (item: string) => {
+        await r.command(
+          `execute store result score #box fixture run execute if items block 0 154 -1 container.* ${item}`,
+        );
+        return readScore(r, "#box", "fixture");
+      };
+      for (const item of ["gravel", "cobblestone"]) {
+        const step = await next();
+        checkpoint("sort-" + item + "-" + (step?.op?.kind ?? "idle"));
+        if (step?.op?.kind !== "open_window" || step.deposit?.item !== item)
+          return false;
+        await executeRepairStep(room, body, dimension, step, "sort-store");
+        await delay(350);
+        const slots = await used();
+        const stone = await count("cobblestone");
+        checkpoint(`sort-held-${stone}-slots-${slots}`);
+        if (
+          (await count("raw_iron")) !== 39 ||
+          (await count("gravel")) !== 0 ||
+          (await stored("gravel")) !== 1 ||
+          (item === "gravel"
+            ? slots !== 33 || stone !== 69
+            : slots !== 32 ||
+              stone < 32 ||
+              stone >= 69 ||
+              (await stored("cobblestone")) + stone !== 69)
+        )
+          return false;
+      }
+      // The first new item brings the load back to 33 slots in the mine.
+      // The next exposed vein should still be worked from there.
+      await expectRconSuccess(
+        r,
+        'summon item 5.5 154 0.5 {Tags:["unload_fixture"],Item:{id:"minecraft:raw_gold",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      );
+      await delay(500);
+      const pickup = await next();
+      checkpoint("sort-pick-" + (pickup?.op?.kind ?? "idle"));
+      if (pickup?.op?.kind !== "collect_item") return false;
+      await executeRepairStep(room, body, dimension, pickup, "sort-gold");
+      await delay(450);
+      if (
+        (await count("raw_gold")) !== 1 ||
+        (await used()) !== 33 ||
+        (await readServerPosition(r, bot)).x < 3.5
+      )
+        return false;
+      await r.command("setblock 9 155 0 iron_ore");
+      await delay(400);
+      const progress = { mined: false };
+      for (let i = 0; i < 6; i++) {
+        const step = await next();
+        const op = step?.op;
+        checkpoint("sort-work-" + (op?.kind ?? "idle"));
+        if (
+          !step ||
+          !op ||
+          step.returning ||
+          (op.kind === "move_to"
+            ? op.position.x < 8
+            : op.kind === "dig"
+              ? progress.mined ||
+                op.position.x !== 9 ||
+                op.position.y !== 155 ||
+                op.position.z !== 0
+              : op.kind !== "look" && op.kind !== "collect_item")
+        )
+          return false;
+        await room.supply(
+          step,
+          async (action, _phase, _expected, guard) => {
+            // As in the runtime, aim only after the controller selects a cut.
+            if (action.kind === "dig") {
+              const p = action.position;
+              const look = await body.execute({
+                kind: "look",
+                target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+              });
+              if (look.status !== "successful") return null;
+            }
+            const result = await body.execute(
+              action,
+              undefined,
+              false,
+              guard ? { confirmDig: guard } : undefined,
+            );
+            if (result.status !== "successful") return null;
+            if (action.kind === "dig") progress.mined = true;
+            return body.observe();
+          },
+          () => true,
+        );
+        await delay(650);
+        if (progress.mined && (await count("raw_iron")) === 40) {
+          await r.command(
+            "execute store success score #face fixture run execute if block 9 155 0 air if block 0 154 -1 chest if block 0 154 1 crafting_table",
+          );
+          return (
+            (await readScore(r, "#face", "fixture")) === 1 &&
+            (await count("raw_gold")) === 1 &&
+            (await used()) === 33 &&
+            (await readServerPosition(r, bot)).x > 6
+          );
+        }
+      }
+      return false;
+    }
     const approach = await next();
     checkpoint("unload-start-" + (approach?.op?.kind ?? "idle"));
     if (underground && approach?.op?.kind === "move_to")

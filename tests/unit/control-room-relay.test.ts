@@ -13,7 +13,7 @@ import { roomSchema } from "../../src/control/model.js";
 import { origin, target, view, setup } from "./control-room-fixture.js";
 
 function relayWorkshop() {
-  const { store, world, blocks, agent } = setup();
+  const { store, world, blocks, agent, operator } = setup();
   const entry = { ...origin, x: -1 },
     chest = { ...origin, z: -1 },
     table = { ...origin, z: 1 },
@@ -61,7 +61,7 @@ function relayWorkshop() {
       inventory: [{ name: "stone_pickaxe", durability: 100, count: 1 }],
     },
   } as unknown as PlayerBodyObservation;
-  return { store, state, blocks, agent, stock, w, v, furnace };
+  return { store, state, blocks, agent, stock, w, v, furnace, operator };
 }
 
 it.each([
@@ -716,6 +716,150 @@ it("clears a slot before leaving the workshop if a short cut will fill the next 
     deposit: { item: "andesite", count: 64 },
     sortingAt: "overworld/" + key(origin),
   });
+});
+
+it.each([
+  "continue",
+  "five fit",
+  "four fit",
+  "full chest",
+  "reserved",
+  "not started",
+  "expired",
+])("checks relay sorting after stowing gravel (%s)", async (mode) => {
+  const { store, state, stock, w, agent, v, blocks, operator } =
+    relayWorkshop();
+  if (!state.relay) throw Error("missing relay");
+  const { chest } = state.relay;
+  blocks.delete(key(target));
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  onTestFinished(() => clock.mockRestore());
+  delete stock.coal;
+  Object.assign(stock, {
+    cobblestone: 69,
+    gravel: mode === "not started" ? 0 : 1,
+    saddle: 25,
+  });
+  if (mode === "not started") {
+    state.storageMemory = [
+      {
+        position: chest,
+        dimension: "overworld",
+        at: now,
+        stock: { gravel: 1, cobblestone: 1, stone: 1600 },
+        space: { cobblestone: 63, gravel: 63 },
+      },
+    ];
+    store.writeRoom(state);
+  }
+  const room = new ControlRoom(store, { ...w, baseChests: () => [] }, agent);
+  if (mode === "reserved")
+    await room.command(
+      {
+        request: crypto.randomUUID(),
+        dimension: "overworld",
+        command: {
+          op: "add",
+          urgent: false,
+          plan: {
+            title: "reserve stone",
+            priority: 50,
+            intent: { kind: "supply", item: "cobblestone", count: 33 },
+            schedule: { when: "at", time: now + 120000 },
+            goal: "",
+            deadline: null,
+          },
+        },
+      },
+      operator,
+    );
+  const observe = () => {
+    const inventory = Object.entries(stock)
+      .flatMap(([name, count]) => {
+        const size = ["saddle", "stone_pickaxe", "iron_sword"].includes(name)
+          ? 1
+          : 64;
+        return Array.from({ length: Math.ceil(count / size) }, (_, i) => ({
+          name,
+          count: Math.min(size, count - i * size),
+          durability: 100,
+        }));
+      })
+      .map((item, i) => ({ ...item, slot: i + 9 }));
+    return {
+      ...v,
+      self: { ...v.self, inventory },
+    } as unknown as PlayerBodyObservation;
+  };
+  // The gravel takes the last empty slot. Only the partial stack remains.
+  const capacity: Record<string, number> = {
+    "full chest": 0,
+    "four fit": 4,
+    "five fit": 5,
+  };
+  let stone = 64 - (capacity[mode] ?? 63);
+  let gravel = 0;
+  const plan = () => room.provision(observe(), () => false);
+  const transfer = async (item: string, count: number) => {
+    const action = plan();
+    expect(action).toMatchObject({
+      storage: { position: chest },
+      deposit: { item, count },
+      op: { kind: "open_window", target: { kind: "block", position: chest } },
+    });
+    if (!action) throw Error("missing relay deposit");
+    const ops: string[] = [];
+    await room.supply(
+      action,
+      async (op) => {
+        ops.push(op.kind);
+        if (op.kind === "window_close") return observe();
+        if (op.kind === "window_transfer") {
+          expect(op).toMatchObject({
+            direction: "inventory_to_window",
+            item,
+            count,
+          });
+          stock[item] = (stock[item] ?? 0) - count;
+          if (item === "gravel") gravel += count;
+          else stone += count;
+        }
+        const slots = Array.from({ length: 63 }, (_, i) => {
+          if (i === 0) return gravel ? { name: "gravel", count: gravel } : null;
+          if (i === 1) return { name: "cobblestone", count: stone };
+          return i < 27 ? { name: "stone", count: 64 } : null;
+        });
+        return {
+          ...observe(),
+          window: {
+            id: 1,
+            type: "minecraft:generic_9x3",
+            selectedItem: null,
+            inventoryStart: 27,
+            inventoryEnd: 63,
+            slots,
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+    expect(ops).toEqual(["open_window", "window_transfer", "window_close"]);
+  };
+  if (mode !== "not started") {
+    expect(observe().self.inventory).toHaveLength(34);
+    await transfer("gravel", 1);
+  }
+  expect(observe().self.inventory).toHaveLength(33);
+  if (mode === "expired") clock.mockReturnValue(now + 60000);
+  if (mode === "continue" || mode === "five fit") {
+    await transfer("cobblestone", mode === "five fit" ? 5 : 37);
+    expect(observe().self.inventory).toHaveLength(32);
+    expect(stock.raw_iron).toBe(24);
+  } else {
+    expect(plan()?.deposit).toBeUndefined();
+    expect(stock.cobblestone).toBe(69);
+  }
 });
 
 it("chooses workshop overflow when the relay cannot take a complete stack", () => {

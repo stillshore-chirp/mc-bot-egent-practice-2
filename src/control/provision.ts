@@ -2191,6 +2191,7 @@ export class Provisioner {
         availableStock(s, ctx, w),
         ctx.stock,
         stores.cargoSpace(site.chest, ctx.dimension),
+        sorting,
       );
     const relaySuppliesAction = relaySupplies(context, {
       siteKey,

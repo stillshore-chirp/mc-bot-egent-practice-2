@@ -220,6 +220,7 @@ export function stowCargo(
   free: Stock,
   stock = free,
   space?: Stock,
+  sorting = false,
 ): RelayWork | undefined {
   const amount = (name: string) =>
     Math.min(free[name] ?? 0, 64, space?.[name] ?? 64);
@@ -228,12 +229,20 @@ export function stowCargo(
       (free[name] ?? 0) >= (name === "raw_copper" ? processingMinimum : 1) &&
       freesSlot(stock[name] ?? 0, amount(name)),
   );
-  if (!item) return;
+  // Only continue an existing visit. Stone is a building reserve, not
+  // ordinary cargo: never add it to the zero-reserve workshopCargo list.
+  const stone =
+    !item && sorting ? unloadStone(stock, free, space?.cobblestone ?? 0) : 0;
+  if (!item && !stone) return;
   return {
     relay: r,
     storage: { position: r.chest },
-    deposit: { item, count: amount(item) },
-    phase: "前線の箱に副産物を預けて採掘枠を確保",
+    deposit: item
+      ? { item, count: amount(item) }
+      : { item: "cobblestone", count: stone },
+    phase: item
+      ? "前線の箱に副産物を預けて採掘枠を確保"
+      : "地下備蓄に余剰丸石を預ける",
     op: { kind: "open_window", target: { kind: "block", position: r.chest } },
   };
 }
