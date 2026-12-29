@@ -196,18 +196,22 @@ function canShoot(mob: Mob) {
   );
 }
 
+function rangedMealThreat(m: Mob) {
+  return (
+    canShoot(m) ||
+    (m.name === "witch" && m.distance <= 14) ||
+    (m.name === "drowned" &&
+      (m.equipment?.mainHand === undefined ||
+        m.equipment.mainHand === "trident"))
+  );
+}
+
 // The nearest mob alone does not tell us whether a stationary meal is
 // safe. An archer behind a slower pursuer can still interrupt eating.
 export function mealThreat(mobs: readonly Mob[]) {
   return (
-    mobs.find(
-      (m) =>
-        canShoot(m) ||
-        (m.name === "witch" && m.distance <= 14) ||
-        (m.name === "drowned" &&
-          (m.equipment?.mainHand === undefined ||
-            m.equipment.mainHand === "trident")),
-    ) ?? mobs.find((m) => m.distance < (m.name === "creeper" ? 9 : 5))
+    mobs.find(rangedMealThreat) ??
+    mobs.find((m) => m.distance < (m.name === "creeper" ? 9 : 5))
   );
 }
 
@@ -1256,10 +1260,24 @@ export function meleeInReach(v: View, mobs: readonly Mob[]) {
   );
 }
 
-// Retain one observed contact per action, never its identifier. A larger
-// gap can reflect the player running faster than a pursuing mob. Compare
-// the mob's final position with the player's original footing as well.
-export function meleeEvidence(result: PlayerOperationResult, owner: string) {
+// Keep only the closest ranged threat at each observation. It need not
+// be the same mob at both ends, and sight does not establish a hit.
+function rangedSight(v: View, enemies: readonly Mob[]) {
+  if (
+    v.perception.nearbyHostiles?.source !==
+    "client_received_unoccluded_nearby_hostiles"
+  )
+    return undefined;
+  const m = enemies.find(rangedMealThreat);
+  if (m)
+    return { species: m.name, distance: Math.round(m.distance * 100) / 100 };
+  const scan = v.perception.nearbyHostiles;
+  return scan.candidateSearchMayBeTruncated || scan.omittedEntityCandidates > 0
+    ? undefined
+    : null;
+}
+
+export function contactEvidence(result: PlayerOperationResult, owner: string) {
   const { before, after } = result;
   if (
     !before ||
@@ -1275,6 +1293,35 @@ export function meleeEvidence(result: PlayerOperationResult, owner: string) {
       : [];
   const left = nearby(before);
   const right = nearby(after);
+  const melee = meleeEvidence(before, left, right, after);
+  const first = rangedSight(before, left);
+  const last = rangedSight(after, right);
+  // Explicit null on a meal distinguishes an observed empty view from
+  // a missing observation or an older episode without this comparison.
+  const eating = result.operation.kind === "consume";
+  const include =
+    first ?? last ?? (eating && (first === null || last === null));
+  return {
+    ...(melee ? { melee } : {}),
+    ...(include
+      ? {
+          ranged: {
+            ...(first === undefined ? {} : { before: first }),
+            ...(last === undefined ? {} : { after: last }),
+          },
+        }
+      : {}),
+  };
+}
+
+// Keep one close contact per action, never its identifier. Compare
+// its final position with the player's original footing as well.
+function meleeEvidence(
+  before: View,
+  left: readonly Mob[],
+  right: readonly Mob[],
+  after: View,
+) {
   const close = (v: View, m: Mob) =>
     closeMeleeContact(m.name, m.distance, m.position.y - v.self.position.y);
   const contact =
@@ -1290,6 +1337,13 @@ export function meleeEvidence(result: PlayerOperationResult, owner: string) {
   const round = (n: number) => Math.round(n * 100) / 100;
   return {
     species: contact.name,
+    armedBefore:
+      before.self.equipment.hand === undefined ? null : armedHand(before),
+    protectedBefore:
+      before.self.equipment.torso === undefined ||
+      before.self.equipment.legs === undefined
+        ? null
+        : protectedForContact(before),
     ...(left.length > 1
       ? {
           visibleBefore: left.length,

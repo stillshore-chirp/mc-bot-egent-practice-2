@@ -1,4 +1,4 @@
-import { meleeEvidence } from "./field-defense.js";
+import { contactEvidence } from "./field-defense.js";
 import { Traffic } from "../control/traffic.js";
 import { Archive } from "../control/archive.js";
 import type { PlayerOperationResult } from "../minecraft/player-body.js";
@@ -1636,10 +1636,11 @@ export class CompanionStore {
         // the strict operation journal remain readable by earlier versions.
         const contact =
           result &&
-          (result.before?.perception.nearbyHostiles?.entities.length ||
+          (result.operation.kind === "consume" ||
+            result.before?.perception.nearbyHostiles?.entities.length ||
             result.after?.perception.nearbyHostiles?.entities.length) &&
           sameOperation(result.operation, outcome.operation)
-            ? meleeEvidence(result, this.#ownerUsername ?? "")
+            ? contactEvidence(result, this.#ownerUsername ?? "")
             : undefined;
         this.insertMemory({
           kind: "episode",
@@ -1652,7 +1653,7 @@ export class CompanionStore {
           importance: outcome.status === "failed" ? 4 : 3,
           metadata: {
             outcome: outcomeToJson(outcome),
-            ...(contact ? { melee: contact } : {}),
+            ...contact,
           },
           sourceKey: `body-outcome:${outcome.operationId}`,
         });

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import type { ControlRoom } from "../../src/control/room.js";
 import { roomSchema } from "../../src/control/model.js";
 import type { CompanionRuntime } from "../../src/player/runtime.js";
@@ -26,6 +27,69 @@ export interface MealEvidence {
   health: number | null;
   deaths: number;
   patrolFinished: boolean;
+}
+
+const behindWall = (p: { x: number; z: number } | null) =>
+  !!p && p.x >= 3.5 && p.x < 6 && p.z >= -1 && p.z < 1;
+
+// Compare sightings, not damage attribution. Match both observations to
+// the journal so a later patrol move cannot supply the escape evidence.
+function forkSightings(store: CompanionStore, start: number, mealId?: string) {
+  if (!mealId) return false;
+  const { records } = store.readOutcomeHistory({
+    from: new Date(start).toISOString(),
+    to: new Date().toISOString(),
+    limit: 40,
+  });
+  const index = records.findIndex((o) => o.operationId === mealId);
+  const meal = records[index];
+  if (
+    meal?.operation.kind !== "consume" ||
+    meal.status !== "successful" ||
+    !meal.bodyEvidence.sameLife ||
+    meal.bodyEvidence.before.source !== "minecraft" ||
+    !behindWall(meal.bodyEvidence.before.position)
+  )
+    return false;
+  const escape = records
+    .slice(0, index)
+    .reverse()
+    .find(
+      (o) =>
+        o.operation.kind === "move_to" &&
+        o.status === "successful" &&
+        o.bodyEvidence.sameLife &&
+        behindWall(o.bodyEvidence.after.position) &&
+        o.bodyEvidence.before.position !== null &&
+        !behindWall(o.bodyEvidence.before.position),
+    );
+  if (!escape) return false;
+  const episode = (kind: "move_to" | "consume", id: string) => {
+    const schema = z.object({
+      outcome: z.object({
+        operationId: z.literal(id),
+        operation: z.object({ kind: z.literal(kind) }),
+      }),
+      ranged: z.object({ before: z.unknown().optional() }).optional(),
+    });
+    for (const memory of store.recall(kind, 20)) {
+      if (memory.kind !== "episode") continue;
+      const match = schema.safeParse(memory.metadata);
+      if (match.success) return match.data;
+    }
+  };
+  const move = episode("move_to", escape.operationId);
+  const eating = episode("consume", mealId);
+  return (
+    !!eating &&
+    eating.ranged?.before === null &&
+    z
+      .object({
+        species: z.literal("pillager"),
+        distance: z.number().positive(),
+      })
+      .safeParse(move?.ranged?.before).success
+  );
 }
 
 // The archer can shoot across the gap but cannot follow around the corner.
@@ -192,6 +256,7 @@ export async function safeMeal(
   }
   e.minHealth = hit;
   const start = Date.now();
+  let coveredMealId: string | undefined;
   await runtime.start();
   while (Date.now() - start < 35000) {
     await delay(100);
@@ -202,9 +267,7 @@ export async function safeMeal(
       break;
     }
     if (p.y < 69.9) break;
-    const hidden = pinned
-      ? p.z < 2 && (await screened())
-      : p.x >= 3.5 && p.x < 6 && p.z >= -1 && p.z < 1;
+    const hidden = pinned ? p.z < 2 && (await screened()) : behindWall(p);
     if (
       beds &&
       hidden &&
@@ -212,11 +275,12 @@ export async function safeMeal(
       Math.abs(p.y - 70) < 0.01
     )
       e.bedExitMs = Date.now() - start;
-    const eating =
-      store.snapshot().activeOperation?.operation.kind === "consume";
-    if (eating) {
-      if (hidden) e.coveredMeal = true;
-      else e.exposedMeal = true;
+    const active = store.snapshot().activeOperation;
+    if (active?.operation.kind === "consume") {
+      if (hidden) {
+        e.coveredMeal = true;
+        if (e.mealMs === null) coveredMealId = active.operationId;
+      } else e.exposedMeal = true;
     }
     e.health = await vital("Health");
     e.minHealth = Math.min(e.minHealth, e.health);
@@ -250,8 +314,14 @@ export async function safeMeal(
           "#stone",
           "fixture",
         )) === 0)
-    )
+    ) {
+      if (
+        scenario === "fork-meal" &&
+        !forkSightings(store, start, coveredMealId)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
       return;
+    }
   }
   throw new SmokeError("SERVER_READBACK_MISMATCH");
 }
