@@ -309,23 +309,17 @@ export function deliverOre(
         const next = take([fuel], missing);
         if (eligible(next)) return iron(next, "製錬の燃料");
       }
-      const furnace = nearby.find(
-        (p) =>
-          ["furnace", "blast_furnace"].includes(w.block(p) ?? "") &&
-          eligible(heat(c, p)),
-      );
-      if ((free[raw] ?? 0) >= n && missing <= 0) {
-        const next = capacity(
-          { ore: raw, count: n, fuel, units },
-          Math.min(wantIron, smeltable),
-        );
+      if (n > 0 && (free[raw] ?? 0) >= n && missing <= 0) {
+        const input = { ore: raw, count: n, fuel, units };
+        const next = capacity(input, Math.min(wantIron, smeltable));
         if (next) return iron(next, "製錬", "加工能力を確保");
+        for (const p of nearby) {
+          if (!["furnace", "blast_furnace"].includes(w.block(p) ?? ""))
+            continue;
+          const load = heat(c, p, input);
+          if (eligible(load)) return iron(load, "製錬");
+        }
       }
-      if (furnace && (free[raw] ?? 0) >= n && missing <= 0)
-        return iron(
-          heat(c, furnace, { ore: raw, count: n, fuel, units }),
-          "製錬",
-        );
       if (
         !nearby.some((p) =>
           ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),

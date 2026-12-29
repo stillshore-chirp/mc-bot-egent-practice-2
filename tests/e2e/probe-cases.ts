@@ -32,6 +32,7 @@ export const cases = [
   "iron-depth",
   "return-progress",
   "iron-approach",
+  "surface-furnace",
   "iron-arrival",
   "reserve-face",
   "continue-stairs",

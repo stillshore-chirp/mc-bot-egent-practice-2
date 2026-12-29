@@ -969,6 +969,7 @@ export class Provisioner {
       this.failures,
       checks,
     );
+    const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     const distantBase = surfaceBase(s);
     const front = residence(s, w, c);
     const eligible = (a: Action | undefined): a is Action => {
@@ -1053,7 +1054,12 @@ export class Provisioner {
             ))) ||
         (("visitField" in a || a.expectedBlock === "wheat") &&
           food.reduce((n, k) => n + (c.stock[k] ?? 0), 0) < 4) ||
-        ("furnace" in a && (s.smelting || (!front.furnace && a.input)))
+        ("furnace" in a &&
+          (s.smelting ||
+            (!front.furnace &&
+              a.input &&
+              rawTypes.includes(a.input.ore) &&
+              homeArea(c.position))))
       )
         return true;
       if ("storage" in a && a.take) {
@@ -1997,7 +2003,6 @@ export class Provisioner {
       oreArrival: this.oreArrival,
     });
     if (visibleMineralsAction) return visibleMineralsAction;
-    const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     const carried = rawTypes.find((n) => (free[n] ?? 0) >= processingMinimum);
     // A bed or chest stop beside the workshop can trigger the long torch
     // order. Keep fuel for one local batch once the travel kit is covered.
