@@ -4524,6 +4524,14 @@ export class Provisioner {
         w.context().dimension === stem.dimension &&
         allowed(op, s, stem.dimension) &&
         !protectedHarvest(s, w, stem, op.position) &&
+        (!a.openingLog ||
+          (w.block(a.openingLog) === stem.log &&
+            allowed(
+              { kind: "dig", position: a.openingLog },
+              s,
+              stem.dimension,
+            ) &&
+            !protectedHarvest(s, w, stem, a.openingLog))) &&
         w.block(op.position) === a.expectedBlock;
       if (!confirmDig()) return;
     }
@@ -5067,7 +5075,10 @@ export class Provisioner {
           // Replan on site using the remaining trip budget. The next
           // decision still checks threats, supplies and the return route.
           this.memory.deferTree(before.dimension, a.timber, Date.now());
-        } else if (!ok || op.kind === "dig")
+        } else if (
+          !ok ||
+          (op.kind === "dig" && !a.expectedBlock?.endsWith("_leaves"))
+        )
           this.memory.timberTrip.returning = true;
       }
     }

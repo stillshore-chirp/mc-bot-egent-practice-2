@@ -165,6 +165,7 @@ import {
   hungryTimberTrial,
   localTimberTrial,
   replantTreeTrial,
+  spruceScreenTrial,
   timberReturnTrial,
 } from "./ordeal-timber.js";
 import {
@@ -497,6 +498,8 @@ export async function verifyOrdeal(
       "first-field": () => firstFieldTrial(client, body, r, bot),
       "till-bank": () => tillBankTrial(client, body, r, bot),
       "recover-field": () => firstFieldTrial(client, body, r, bot, true),
+      "spruce-screen": () =>
+        withFixedGround(r, () => spruceScreenTrial(client, body, r, bot)),
       "replant-tree": () =>
         withFixedGround(r, () => replantTreeTrial(client, body, r, bot)),
       forest: () => forestTrial(client, body, r, bot),

@@ -381,6 +381,7 @@ export interface Step {
   shear?: { uuid: string; item: string };
   workbench?: true;
   harvest?: Harvest;
+  openingLog?: Point;
   timber?: Point;
   timberWater?: Point[];
   delay?: number;
@@ -544,6 +545,26 @@ export function afterTreeStep(w: TreeWorld, h: Harvest, op: PlayerOperation) {
   return remaining > 0 && !h.logs.length;
 }
 
+function firstFoliage(
+  w: TreeWorld,
+  eye: Point,
+  p: Point,
+  reach: number,
+  leaves: string,
+) {
+  const steps = Math.ceil(reach * 4);
+  for (let i = 1; i < steps; i++) {
+    const q = {
+      x: Math.floor(eye.x + ((p.x + 0.5 - eye.x) * i) / steps),
+      y: Math.floor(eye.y + ((p.y + 0.5 - eye.y) * i) / steps),
+      z: Math.floor(eye.z + ((p.z + 0.5 - eye.z) * i) / steps),
+    };
+    const block = w.block(q);
+    if (block === "air") continue;
+    return block === leaves ? q : undefined;
+  }
+}
+
 export function continueTree(
   w: TreeWorld,
   c: TreeContext,
@@ -589,19 +610,10 @@ export function continueTree(
     // Remove only matching foliage on the sightline to a known log.
     const leaves = h.log.slice(0, -4) + "_leaves";
     for (const p of crown) {
-      const steps = Math.ceil(reach(p) * 4);
-      for (let i = 1; i < steps; i++) {
-        const q = {
-          x: Math.floor(eye.x + ((p.x + 0.5 - eye.x) * i) / steps),
-          y: Math.floor(eye.y + ((p.y + 0.5 - eye.y) * i) / steps),
-          z: Math.floor(eye.z + ((p.z + 0.5 - eye.z) * i) / steps),
-        };
-        if (w.block(q) === "air") continue;
-        if (w.block(q) === leaves) {
-          const a = cut(q, leaves, "伐採の視界を確保");
-          if (a) return a;
-        }
-        break;
+      const q = firstFoliage(w, eye, p, reach(p), leaves);
+      if (q) {
+        const a = cut(q, leaves, "伐採の視界を確保");
+        if (a) return a;
       }
     }
     if (h.stump && w.block(h.root) === h.log) {
@@ -637,6 +649,7 @@ export function timberStep(
   report?: TimberReport,
   allowMove?: (p: Point) => boolean,
   departure?: () => Step | undefined,
+  canClear?: (a: Step) => boolean,
 ) {
   const logs = new Map<string, string>();
   const nearbyCuts = new Map<string, Harvest>();
@@ -695,6 +708,42 @@ export function timberStep(
     return alternative && usable(alternative) ? alternative : undefined;
   };
   const route = choose(preferred) ?? choose(exposed);
+  // Keep a direct cut or a sightline onto a local tree. Before leaving
+  // for another grove, check the first cut, including a reserved stump.
+  if (canClear && (!route || !nearbyCuts.has(key(route.target)))) {
+    const eye = { ...c.position, y: c.position.y + 1.62 };
+    const reach = (p: Point) =>
+      distance(eye, { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 });
+    for (const tree of [...preferred, ...exposed]) {
+      const h = nearbyCuts.get(key(tree));
+      const first = h?.logs[0];
+      if (
+        !h ||
+        !first ||
+        w.block(first) !== h.log ||
+        reach(first) > 4.65 ||
+        w.visibleFloor?.({ ...first, y: first.y + 1 }) !== false
+      )
+        continue;
+      const leaves = h.log.slice(0, -4) + "_leaves";
+      const position = firstFoliage(w, eye, first, reach(first), leaves);
+      if (
+        !position ||
+        reach(position) > 4.65 ||
+        !w.visibleFloor({ ...position, y: position.y + 1 })
+      )
+        continue;
+      const step: Step = {
+        phase: "伐採の視界を確保",
+        op: { kind: "dig", position },
+        expectedBlock: leaves,
+        timber: h.root,
+        harvest: h,
+        openingLog: first,
+      };
+      if (canClear(step)) return step;
+    }
+  }
   if (!route) return;
   const { target, via } = route;
   const log = logs.get(key(target));
