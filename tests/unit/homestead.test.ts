@@ -2677,6 +2677,203 @@ it("sizes spare capacity from funded full loads and leaves small orders alone", 
   });
 });
 
+it.each([
+  "logs",
+  "small",
+  "short logs",
+  "coal",
+  "craft locked",
+  "single",
+  "busy",
+  "keep handle",
+] as const)(
+  "funds parallel iron furnaces during ordinary provisioning (%s)",
+  async (mode) => {
+    const { w, c, put, store, stock, state } = fixture();
+    const sites = [offset(origin, -1, 0, 1), offset(origin, 1, 0, 1)];
+    for (const p of sites) put(p, "furnace");
+    delete stock.birch_planks;
+    // The four missing pieces of armour require 24 ingots.
+    Object.assign(stock, {
+      bread: 12,
+      torch: 128,
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      iron_axe: 1,
+      iron_shovel: 1,
+      iron_hoe: 1,
+      shield: 1,
+      raw_iron: mode === "small" ? 15 : 51,
+      spruce_log: mode === "short logs" ? 1 : mode === "keep handle" ? 2 : 6,
+      spruce_planks: mode === "logs" ? 0 : 4,
+      coal: mode === "coal" ? 2 : 0,
+    });
+    if (mode === "craft locked") {
+      state.locks.push("craft");
+      store.writeRoom(state);
+    }
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const room = new ControlRoom(
+      store,
+      {
+        ...w,
+        ironSites: () => (mode === "single" ? sites.slice(0, 1) : sites),
+        recipe: survey.recipe.bind(survey),
+      },
+      { consult: vi.fn(), status: vi.fn() },
+    );
+    const equipped = {
+      ...view,
+      self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+    } as unknown as PlayerBodyObservation;
+    const next = () => room.provision(equipped, () => false);
+    if (mode === "small") {
+      const action = next();
+      expect(action?.op?.kind).not.toBe("craft");
+      expect(action && "furnace" in action).not.toBe(true);
+      return;
+    }
+    const makeFuel = () => {
+      expect(next()?.op).toMatchObject({
+        kind: "craft",
+        item: "spruce_planks",
+        count: 4,
+      });
+      stock.spruce_log = (stock.spruce_log ?? 0) - 1;
+      stock.spruce_planks = (stock.spruce_planks ?? 0) + 4;
+    };
+    if (mode === "logs") {
+      makeFuel();
+    } else if (mode !== "coal" && mode !== "busy") {
+      expect(next()).toMatchObject({
+        input: { ore: "raw_iron", count: 6, fuel: "spruce_planks", units: 4 },
+      });
+      return;
+    }
+    const inspected = new Set<string>();
+    for (const site of sites) {
+      const check = next();
+      if (!check || !("inspect" in check))
+        throw Error("Expected a furnace inspection");
+      expect(check.op?.kind).toBe("open_window");
+      inspected.add(key(check.furnace));
+      check.inspect(
+        mode === "busy" && site === sites.at(-1) ? null : undefined,
+      );
+    }
+    expect(inspected).toEqual(new Set(sites.map((p) => key(p))));
+    if (mode === "busy") {
+      expect(next()).toMatchObject({ input: { count: 6, units: 4 } });
+      return;
+    }
+    if (mode === "logs") {
+      makeFuel();
+      makeFuel();
+      expect(stock.spruce_planks).toBe(12);
+    }
+    const fuel = mode === "coal" ? "coal" : "spruce_planks";
+    const input = {
+      ore: "raw_iron",
+      count: 8,
+      fuel,
+      units: mode === "coal" ? 1 : 6,
+    };
+    const first = next();
+    expect(first).toMatchObject({ input, order: { outstanding: 16 } });
+    if (!first || !("furnace" in first)) throw Error("Expected a load");
+    const slots: ({ name: string; count: number } | null)[] = [
+      null,
+      null,
+      null,
+    ];
+    expect(
+      await smelt(
+        state,
+        w,
+        first,
+        async (op) => {
+          if (op.kind === "window_transfer") {
+            slots[op.item === fuel ? 1 : 0] = {
+              name: op.item,
+              count: op.count,
+            };
+            stock[op.item] = (stock[op.item] ?? 0) - op.count;
+          }
+          return {
+            ...view,
+            window: {
+              id: 1,
+              type: "minecraft:furnace",
+              inventoryStart: 3,
+              slots,
+            },
+          } as unknown as PlayerBodyObservation;
+        },
+        () => true,
+      ),
+    ).toBe(true);
+    expect(nextLoad(state, w, c, stock, () => true)).toMatchObject({
+      furnace: sites.find((p) => key(p) !== key(first.furnace)),
+      input,
+    });
+  },
+);
+
+it.each(["relay walk", "reserved", "different log"] as const)(
+  "avoids extra preparation when the second furnace cannot be funded locally (%s)",
+  (mode) => {
+    const { w, c, state, stock, put } = fixture();
+    const a = offset(origin, 1, 0, 0);
+    const b = offset(origin, mode === "relay walk" ? 5 : -1, 0, 0);
+    for (const p of [a, b]) put(p, "furnace");
+    state.relay = {
+      dimension: c.dimension,
+      work: origin,
+      entry: offset(origin, 0, 0, 1),
+      chest: offset(origin, 0, 0, -1),
+      crafting_table: offset(origin, 1, 0, -1),
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    if (mode === "reserved")
+      state.zones.push({
+        id: 1,
+        dimension: c.dimension,
+        a: b,
+        b,
+        kind: "protect",
+      });
+    Object.assign(stock, {
+      birch_planks: 4,
+      raw_iron: 51,
+      [mode === "different log" ? "spruce_log" : "birch_log"]: 4,
+    });
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const supply = vi.fn(() => undefined);
+    const action = new FurnaceBank().plan(
+      state,
+      { ...w, ironSites: () => [a, b], recipe: survey.recipe.bind(survey) },
+      c,
+      origin,
+      stock,
+      { ore: "raw_iron", count: 6, fuel: "birch_planks", units: 4 },
+      24,
+      new DecisionChecks(),
+      () => true,
+      supply,
+      1,
+    );
+    expect(action).toBeUndefined();
+    expect(supply).not.toHaveBeenCalled();
+  },
+);
+
 it("will not occupy a lane or remove a furnace to expand an obstructed workshop", () => {
   const { w, c, state, stock, put } = fixture();
   const a = offset(origin, 0, 0, 2);

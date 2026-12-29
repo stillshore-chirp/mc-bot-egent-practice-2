@@ -78,6 +78,7 @@ import {
 import {
   capacityTrial,
   distributionTrial,
+  plankBankTrial,
   kilnTrial,
   sandTripTrial,
   stackedKilnTrial,
@@ -558,6 +559,7 @@ export async function verifyOrdeal(
         distributionTrial(client, body, r, bot, owner, false, true),
       herd: () => herdTrial(client, body, r, bot, owner),
       river: () => riverTrial(client, body, r, bot, owner),
+      "plank-bank": () => plankBankTrial(client, body, r, bot, owner),
       parallel: () => distributionTrial(client, body, r, bot, owner, true),
       serial: () => distributionTrial(client, body, r, bot, owner, false),
       capacity: () => capacityTrial(client, body, r, bot, owner),
