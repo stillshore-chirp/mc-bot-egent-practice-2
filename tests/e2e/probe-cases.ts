@@ -25,6 +25,7 @@ export const cases = [
   "relay-exit",
   "cover",
   "vanished-chest",
+  "ready-pick",
   "spare-pick",
   "iron-depth",
   "iron-approach",

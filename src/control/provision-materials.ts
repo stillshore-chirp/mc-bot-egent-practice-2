@@ -442,8 +442,11 @@ export function essentialSupplies(
         continue;
       const stone = "stone_" + part,
         wooden = "wooden_" + part;
-      if (free[stone] || free[wooden]) continue;
-      const starter = take([stone, wooden], 1) ?? drop([stone, wooden]);
+      // A wooden pick can gather its own upgrade material but cannot
+      // harvest iron. Never fetch or craft another copy while upgrading.
+      if (free[stone] || (free[wooden] && part !== "pickaxe")) continue;
+      const starters = free[wooden] ? [stone] : [stone, wooden];
+      const starter = take(starters, 1) ?? drop(starters);
       if (eligible(starter)) return choose(starter, "道具の準備");
       if (cobble || stoneSource || naturalStone()) {
         const recipe = w.recipe(stone, {
@@ -461,7 +464,7 @@ export function essentialSupplies(
           craft.push(stone);
         }
       }
-      craft.push(wooden);
+      if (!free[wooden]) craft.push(wooden);
     }
     for (const name of craft) {
       const a = materials(name, 1);
