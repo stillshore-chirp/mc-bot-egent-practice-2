@@ -1158,6 +1158,143 @@ it.each([
   },
 );
 
+it.each([
+  "ready",
+  "small haul",
+  "torch order",
+  "after batch",
+  "reserve coal",
+  "near target",
+  "no stay",
+  "filled",
+  "open_window",
+  "no bed",
+  "no gallery",
+] as const)("checks a home batch after the relay trip ended (%s)", (mode) => {
+  const { store, world, blocks, agent, state } = setup();
+  const s = state();
+  const home = { x: 0, y: 80, z: 0 };
+  const bed = { ...home, x: -2 };
+  const furnace = { ...home, x: 4 };
+  const ore = { ...home, x: 15 };
+  const position = { ...home, x: 2.5, z: 0.5 };
+  const work = { x: 0, y: 26, z: -55 };
+  const now = Date.now();
+  const e = initialExperience("overworld", now);
+  if (mode !== "no gallery")
+    e.galleries = [{ y: 16, line: -55, alongX: true, low: 8, high: 15 }];
+  s.experience = e;
+  s.landmarks = { home, bed };
+  s.relay = {
+    dimension: "overworld",
+    entry: { ...work, x: -1 },
+    work,
+    chest: { ...work, z: work.z - 1 },
+    crafting_table: { ...work, z: work.z + 1 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+    stay: { depart: now - 60000, probes: e.probes },
+  };
+  if (mode === "no stay") delete s.relay.stay;
+  s.expedition = {
+    started: now - 60000,
+    initial: 24,
+    made: ["torch order", "after batch", "reserve coal"].includes(mode)
+      ? 36
+      : 128,
+    withdrawn: 0,
+    used: 0,
+    uncertain: 0,
+    deposited: 0,
+    returned: 0,
+    frequent: true,
+  };
+  blocks.set(key(s.relay.chest), "chest");
+  blocks.set(key(s.relay.crafting_table), "crafting_table");
+  blocks.set(key(home), "chest");
+  blocks.set(key(furnace), "furnace");
+  if (mode === "after batch") blocks.set(key(ore), "iron_ore");
+  if (mode !== "no bed") blocks.set(key(bed), "red_bed");
+  if (mode === "open_window") s.locks = ["open_window"];
+  s.storageMemory = [
+    {
+      dimension: "overworld",
+      position: home,
+      stock:
+        mode === "filled"
+          ? { raw_iron: 64, iron_ingot: 24 }
+          : mode === "near target"
+            ? { raw_iron: 64, iron_ingot: 23 }
+            : {},
+      space: {},
+      at: now,
+    },
+  ];
+  store.writeRoom(s);
+  const stock = {
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    iron_axe: 1,
+    iron_shovel: 1,
+    iron_hoe: 1,
+    raw_iron: mode === "small haul" || mode === "after batch" ? 23 : 40,
+    ...(mode === "after batch" ? { iron_ingot: 17 } : {}),
+    ...(mode === "reserve coal"
+      ? { coal: 1 }
+      : mode === "near target"
+        ? { coal: 17 }
+        : {}),
+    spruce_planks: 1,
+    spruce_log: 9,
+    torch: 152,
+    bread: 12,
+  };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), position, stock }),
+      baseChests: () => [home],
+      ironSites: () => (mode === "after batch" ? [furnace, ore] : [furnace]),
+    },
+    agent,
+  );
+  const observed = wearingIron(position);
+  for (const stage of ["preview", "selection"] as const) {
+    const step = room.provision(observed, () => false, stage);
+    if (mode === "ready" || mode === "torch order")
+      expect(step).toMatchObject({
+        op: {
+          kind: "open_window",
+          target: { kind: "block", position: furnace },
+        },
+        furnace,
+        input: { ore: "raw_iron", count: 1, fuel: "spruce_planks", units: 1 },
+      });
+    else if (mode === "reserve coal" || mode === "near target")
+      expect(step).toMatchObject({
+        furnace,
+        input: { ore: "raw_iron", count: 8, fuel: "coal", units: 1 },
+      });
+    else {
+      expect(step ?? {}).not.toMatchObject({ furnace });
+      if (mode === "after batch") {
+        expect(step?.op).toMatchObject({
+          kind: "move_to",
+          position: { ...ore, x: 15.5, z: 0.5 },
+        });
+        expect(room.decisions[0]?.checks).toContainEqual(
+          expect.objectContaining({
+            area: "採鉄",
+            detail: "備蓄まで残り 88 個",
+          }),
+        );
+      }
+    }
+  }
+  expect(state().smelting).toBeUndefined();
+});
+
 it("starts a first iron trip only with a stocked kit, a bed and a real reserve shortfall", async () => {
   const { store, world, blocks, agent, state, add } = setup();
   const s = state();

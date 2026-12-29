@@ -2065,7 +2065,37 @@ export class Provisioner {
       (free.iron_ingot ?? 0) < 8 &&
       (coalUnits > 0 || spareWood) &&
       (kit.light >= 24 || (kit.light >= 20 && coalUnits === 1));
-    const batchWork = planning && needsBatch > 0 && !tight && !workshopBatch;
+    // A return ends the trip but not the reserve goal. Resume only at
+    // an equipped workshop with a known mine and a batch or its proceeds.
+    const surfaceCargo =
+      planning &&
+      (!!carried || (free.iron_ingot ?? 0) > 0) &&
+      kit.ready &&
+      !needs.length &&
+      !s.locks.includes("open_window");
+    if (
+      surfaceCargo &&
+      front?.stay &&
+      front.visits > 0 &&
+      !exp?.depart &&
+      exp?.dimension === c.dimension &&
+      exp.galleries?.some((g) => onIronLevel(distantBase, g.y)) &&
+      hasBed(s, w, distantBase)
+    )
+      checks.reserveShortfall = surfaceShortfall(
+        s,
+        c.dimension,
+        distantBase,
+        free,
+      );
+    // A bulk lighting order must not spend the furnace fuel or hide the
+    // next mining decision after enough ore has been processed.
+    const batchWork =
+      planning &&
+      needsBatch > 0 &&
+      !tight &&
+      !workshopBatch &&
+      !(surfaceCargo && checks.reserveShortfall > 0);
     if (
       batchWork &&
       (large ||
@@ -3836,7 +3866,10 @@ export class Provisioner {
         exp,
         iron,
         pause,
-        wantIron,
+        // Smelting changes the form of the reserve, not its size. A
+        // one-unit shortfall must not burn a whole coal for each ingot.
+        wantIron:
+          surfaceCargo && remainingIron > 0 ? Math.max(8, wantIron) : wantIron,
         free,
         take,
         nearby,

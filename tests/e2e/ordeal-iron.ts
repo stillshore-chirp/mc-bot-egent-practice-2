@@ -1001,6 +1001,7 @@ export async function surfaceFurnaceTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  returned = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const dimension = "overworld";
@@ -1008,6 +1009,11 @@ export async function surfaceFurnaceTrial(
   const furnace = { x: 1, y: 208, z: 0 };
   const work = { x: 0, y: 154, z: 0 };
   const chest = { ...work, z: -1 };
+  const bed = { x: -1, y: 208, z: -1 };
+  const ore = returned ? 40 : 28;
+  const boards = returned ? 1 : 2;
+  const amount = returned ? 1 : 3;
+  const ingots = returned ? 0 : 1;
   const held = (item: string) =>
     readInventoryCount(r, bot, item, "#surface", "fixture");
   const near = (p: Point) => Math.hypot(p.x - 1.5, p.y - 208, p.z - 0.5) <= 3.2;
@@ -1023,16 +1029,28 @@ export async function surfaceFurnaceTrial(
       "setblock -1 153 0 stone",
       "setblock 0 154 -1 chest",
       "setblock 0 154 1 crafting_table",
+      ...(returned
+        ? [
+            "setblock -1 208 0 red_bed[facing=north,part=foot] strict",
+            "setblock -1 208 -1 red_bed[facing=north,part=head] strict",
+            "fill -5 153 0 -2 153 0 stone",
+          ]
+        : []),
       "clear " + bot,
       "tp " + bot + " 7.5 208 0.5 90 0",
       `item replace entity ${bot} armor.head with iron_helmet`,
       `item replace entity ${bot} armor.chest with iron_chestplate`,
       `item replace entity ${bot} armor.legs with iron_leggings`,
       `item replace entity ${bot} armor.feet with iron_boots`,
+      ...(returned
+        ? [`item replace entity ${bot} weapon.offhand with shield`]
+        : []),
       ...[
-        "raw_iron 28",
-        "iron_ingot",
-        "spruce_planks 2",
+        `raw_iron ${ore}`,
+        ...(returned
+          ? ["iron_hoe", "iron_pickaxe", "spruce_log 9"]
+          : ["iron_ingot"]),
+        `spruce_planks ${boards}`,
         "cobblestone 128",
         "stone_pickaxe 2",
         "stick 4",
@@ -1040,15 +1058,34 @@ export async function surfaceFurnaceTrial(
         "iron_axe",
         "iron_shovel",
         "bread 12",
-        "torch 148",
+        returned ? "torch 152" : "torch 148",
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
     await delay(1000);
+    const experience = initial(dimension, Date.now());
+    if (returned)
+      experience.galleries = [
+        { y: work.y, line: work.z, alongX: true, low: -5, high: -1 },
+      ];
     store.writeRoom(
       roomSchema.parse({
-        landmarks: { home },
-        experience: initial(dimension, Date.now()),
+        landmarks: returned ? { home, bed } : { home },
+        ...(returned
+          ? {
+              expedition: {
+                started: Date.now() - 60000,
+                initial: 1,
+                made: 36,
+                withdrawn: 0,
+                used: 0,
+                deposited: 0,
+                returned: 0,
+                frequent: true,
+              },
+            }
+          : {}),
+        experience,
         storageMemory: [home, chest].map((position) => ({
           position,
           dimension,
@@ -1064,6 +1101,9 @@ export async function surfaceFurnaceTrial(
           crafting_table: { ...work, z: 1 },
           placed: ["chest", "crafting_table"],
           visits: 1,
+          ...(returned
+            ? { stay: { depart: Date.now() - 60000, probes: 0 } }
+            : {}),
           cache: { at: Date.now(), stock: {} },
         },
       }),
@@ -1076,11 +1116,17 @@ export async function surfaceFurnaceTrial(
       near(c.position) ||
       c.stock.coal ||
       c.stock.stone_pickaxe !== 2 ||
-      c.stock.torch !== 148 ||
+      c.stock.torch !== (returned ? 152 : 148) ||
+      (returned &&
+        (state().experience?.depart ||
+          !state().relay?.stay ||
+          client.survey.block(bed) !== "red_bed" ||
+          client.survey.wornArmor().length !== 4 ||
+          (await held("spruce_log")) !== 9)) ||
       c.stock.bread !== 12 ||
-      (await held("spruce_planks")) !== 2 ||
-      (await held("raw_iron")) !== 28 ||
-      (await held("iron_ingot")) !== 1
+      (await held("spruce_planks")) !== boards ||
+      (await held("raw_iron")) !== ore ||
+      (await held("iron_ingot")) !== ingots
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const choose = async () => {
@@ -1100,6 +1146,8 @@ export async function surfaceFurnaceTrial(
       return step;
     };
     const walk = await choose();
+    if (returned && room.decisions[0]?.needs.length !== 0)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     if (
       walk?.op?.kind !== "move_to" ||
       !("furnace" in walk) ||
@@ -1116,26 +1164,30 @@ export async function surfaceFurnaceTrial(
       !("furnace" in load) ||
       key(load.furnace) !== key(furnace) ||
       load.input?.ore !== "raw_iron" ||
-      load.input.count !== 3 ||
+      load.input.count !== amount ||
       load.input.fuel !== "spruce_planks" ||
-      load.input.units !== 2
+      load.input.units !== boards
     )
       return false;
     await executeRepairStep(room, body, dimension, load, "surface-load");
     const batch = state().smelting;
     await r.command(
-      "execute store success score #fired fixture run execute if block 1 208 0 furnace[lit=true] if items block 1 208 0 container.0 minecraft:raw_iron if items block 1 208 0 container.1 minecraft:spruce_planks",
+      // A single board has already been consumed when the furnace lights.
+      "execute store success score #fired fixture run execute if block 1 208 0 furnace[lit=true] if items block 1 208 0 container.0 minecraft:raw_iron" +
+        (returned
+          ? " unless data block 1 208 0 Items[{Slot:1b}]"
+          : " if items block 1 208 0 container.1 minecraft:spruce_planks"),
     );
     if (
       !batch ||
       key(batch.position) !== key(furnace) ||
-      batch.count !== 3 ||
+      batch.count !== amount ||
       (await readScore(r, "#fired", "fixture")) !== 1 ||
-      (await held("raw_iron")) !== 25 ||
+      (await held("raw_iron")) !== ore - amount ||
       (await held("spruce_planks")) !== 0
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    checkpoint("surface-fired-three");
+    checkpoint(returned ? "return-fired-one" : "surface-fired-three");
     await delay(Math.max(0, batch.check - Date.now()) + 900);
     const collect = await choose();
     if (
@@ -1153,12 +1205,19 @@ export async function surfaceFurnaceTrial(
     if (
       state().smelting ||
       (await readScore(r, "#empty", "fixture")) !== 1 ||
-      (await held("iron_ingot")) !== 4 ||
-      (await held("raw_iron")) !== 25
+      (await held("iron_ingot")) !== ingots + amount ||
+      (returned && (await held("spruce_log")) !== 9) ||
+      (await held("raw_iron")) !== ore - amount
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    checkpoint("surface-received-three");
+    checkpoint(returned ? "return-received-one" : "surface-received-three");
     const next = await choose();
+    if (returned)
+      return (
+        next?.op?.kind === "craft" &&
+        next.op.item === "spruce_planks" &&
+        !!state().relay
+      );
     return next?.op?.kind === "craft" && next.op.item === "iron_pickaxe";
   } finally {
     store.close();
@@ -1166,6 +1225,7 @@ export async function surfaceFurnaceTrial(
     await r.command("clear " + bot);
     await r.command("fill -2 207 -3 10 208 3 air");
     await r.command("fill -2 153 -2 2 154 2 air");
+    if (returned) await r.command("fill -5 153 0 -3 153 0 air");
   }
 }
 
