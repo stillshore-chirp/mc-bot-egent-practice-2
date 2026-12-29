@@ -158,6 +158,10 @@ jobs:
           BEHAVIOR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm test
 
+      - name: Check architecture references on documentation changes
+        if: needs.verification_scope.outputs.code != 'true' && needs.verification_scope.outputs.reuse != 'true'
+        run: npx --no-install vitest run tests/unit/architecture-docs.test.ts tests/unit/companion-dashboard.test.ts
+
       - name: Build
         if: needs.verification_scope.outputs.distribution == 'true'
         run: npm run build

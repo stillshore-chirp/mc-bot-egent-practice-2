@@ -19,23 +19,25 @@ flowchart TD
 
 [設定検証](../src/config/schema.ts) と [アプリケーションの組立て](../src/app/application.ts) を順に確認します。アクセス方法は明示したローカルアクセスかトークン認証のどちらかです。両方の指定、またはアクセス方法を指定せず制御を有効にした設定は検証で拒否されます。
 
-| DASHBOARD_ENABLED | アクセス方法     | DASHBOARD_CONTROL_ENABLED | 利用できる機能                                             |
-| ----------------- | ---------------- | ------------------------- | ---------------------------------------------------------- |
-| 無効              | 任意の有効な設定 | 任意                      | HTTPサーバーと制御室を作らない                             |
-| 有効              | なし             | 無効                      | ページは配信するがデータAPIにはアクセスできない            |
-| 有効              | あり             | 無効                      | 認可された閲覧、記録と再現。制御室は作らない               |
-| 有効              | あり             | 有効                      | 閲覧に加えて依頼・操作。自動モードでは生活の補給も判断する |
+| DASHBOARD_ENABLED | アクセス方法 | DASHBOARD_CONTROL_ENABLED | 現在の閲覧 | 記録と再現 | 制御室の操作 |
+| ----------------- | ------------ | ------------------------- | ---------- | ---------- | ------------ |
+| 無効              | 任意         | 任意                      | 不可       | 不可       | 不可         |
+| 有効              | なし         | 無効                      | 可         | 不可       | 不可         |
+| 有効              | あり         | 無効                      | 可         | 可         | 不可         |
+| 有効              | あり         | 有効                      | 可         | 可         | 可           |
+
+画面を無効にするとHTTPサーバーと制御室を作りません。既定は同じ端末から現在状態と地形を閲覧できる構成です。アクセス方法を指定すると、認可された閲覧に加え、記録と再現が有効になります。制御室を有効にした場合、自動モードでは補給も判断します。
 
 制御室がなくても会話や継続作業は動きます。HTTPの認可は [DashboardHttpServer](../src/dashboard/http-server.ts)、設定例は [管理画面](dashboard.md)、境界の試験は [設定](../tests/unit/config.test.ts) と [管理画面](../tests/unit/companion-dashboard.test.ts) を参照します。
 
 ## 行動から実装と試験を探す
 
-| 調べたいこと   | 判断から結果まで                                                                                                                                                                                               | 最初に確認する試験                                                                                  |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| 会話・計画     | [Runtime](../src/player/runtime.ts) の `receiveChat` → [Agent](../src/player/agent.ts) の `decide` → `#executePlan` → [Store](../src/player/store.ts) の `recordOutcome`。停止や追従には直接処理する経路もある | [会話・中断](../tests/unit/companion-runtime.test.ts)                                               |
-| 制御室への依頼 | [ControlRoom](../src/control/room.ts) の `gameRequest` または `command` → 実行可能な依頼をRuntimeが `run` に渡す                                                                                               | [依頼と競合](../tests/unit/control-room.test.ts)                                                    |
-| 自動補給       | Runtimeの `#dailySupplies` → ControlRoomの `provision` → [Provisioner](../src/control/provision.ts) の `next`。選択後は `supply` → `run` → 再観測 → `store.life.finish`                                        | [食料・装備](../tests/unit/runtime-upkeep.test.ts)、[行動結果](../tests/unit/life-outcomes.test.ts) |
-| 操作の成否     | [操作の型](../src/minecraft/player-body-schema.ts) → [Body](../src/minecraft/player-body.ts) の `dispatch` → [観測](../src/minecraft/player-body-observation.ts)。移動先や所持品などの前後差を確認             | [身体操作](../tests/unit/player-body.test.ts)                                                       |
+| 調べたいこと   | 判断から結果まで                                                                                                                                                                                                                | 最初に確認する試験                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 会話・計画     | [Runtime](../src/player/runtime.ts) の `receiveChat` → [Agent](../src/player/agent.ts) の `decide` → `#executePlan` → [Store](../src/player/store.ts) の `recordOutcome`。停止や追従には直接処理する経路もある                  | [会話・中断](../tests/unit/companion-runtime.test.ts)                                               |
+| 制御室への依頼 | [ControlRoom](../src/control/room.ts) の `gameRequest` または `command` → 実行可能な依頼をRuntimeが `run` に渡す                                                                                                                | [依頼と競合](../tests/unit/control-room.test.ts)                                                    |
+| 自動補給       | [Runtime](../src/player/runtime.ts) の `#dailySupplies` → [ControlRoom](../src/control/room.ts) の `provision` → [Provisioner](../src/control/provision.ts) の `next`。選択後は `supply` → `run` → 再観測 → `store.life.finish` | [食料・装備](../tests/unit/runtime-upkeep.test.ts)、[行動結果](../tests/unit/life-outcomes.test.ts) |
+| 操作の成否     | [操作の型](../src/minecraft/player-body-schema.ts) → [Body](../src/minecraft/player-body.ts) の `dispatch` → [観測](../src/minecraft/player-body-observation.ts)。移動先や所持品などの前後差を確認                              | [身体操作](../tests/unit/player-body.test.ts)                                                       |
 
 補給の事前確認（`preview`）でも警報などの観測は保存され得ます。選択（`selection`）や実行の証拠とは区別します。[補給の領域別索引](../evaluation/README.md#補給と行動判断の調査) から候補と実行前の再確認をたどり、[検証手順](testing.md) で競合を含む試験範囲を決めます。
 
@@ -45,7 +47,7 @@ flowchart TD
 
 1. ownerを照合し、制御室の作業を取り消します。ローカル停止を設定して世代を進め、古い判断と身体操作に中断を通知します。
 2. 未保存なら [Store](../src/player/store.ts) で停止を永続化します。失敗時も同じRuntimeは停止を保ちますが、再起動後の停止は保証できません。Bodyの停止処理と進行中の処理の終了を待ちます。
-3. 明示的な再開ではownerと接続・生存待ちなどの条件を確認し、保存済み停止の世代を照合して解除します。次の判断には新しい観測を使います。
+3. 明示的な再開ではownerであること、専用遠征中や接続・生存待ちでないことを確認し、保存済み停止の世代を照合して解除します。次の判断には新しい観測を使います。
 
 [停止・復旧試験](../tests/unit/companion-runtime.test.ts) は保存失敗、遅延応答、再起動と再開権限を分けて確認します。操作方法は [自律判断と停止](autonomous-player.md) を参照してください。
 
