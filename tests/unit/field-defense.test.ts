@@ -888,6 +888,47 @@ describe("defense decisions during ordinary fieldwork", () => {
   });
 
   it.each([
+    "hurt",
+    "health limit",
+    "above limit",
+    "ordinary retreat",
+    "unarmed",
+    "group",
+    "replacement",
+  ])("light meal push protects a retreat only once (%s)", (mode) => {
+    const d = new FieldDefense();
+    const mob = enemy("zombie", 2);
+    const other = enemy("zombie", 2, { id: 3 });
+    const mobs = mode === "replacement" ? [other] : [mob];
+    if (mode === "group") mobs.push(other);
+    const health =
+      mode === "health limit" ? 10 : mode === "above limit" ? 11 : 8;
+    const v = view(mobs, health, null, ["wooden_sword", "cooked_beef"]);
+    if (mode !== "unarmed")
+      Object.assign(v.self.equipment, { hand: v.self.inventory[0] });
+    const caught = (now: number) =>
+      d.repeatedContact(v, mobs, now, mode !== "ordinary retreat");
+    d.trackRetreat([mob], body)?.();
+    const finish = d.trackRetreat([mob], body);
+    expect(caught(Date.now())).toBe(false);
+    finish?.();
+    const now = Date.now();
+    if (mode !== "hurt" && mode !== "health limit") {
+      expect(caught(now)).toBe(false);
+      return;
+    }
+    expect(d.repeatedContact(v, mobs, now)).toBe(false);
+    expect(caught(now)).toBe(true);
+    expect(d.counterPursuit(v, mobs, now)).toBeUndefined();
+    expect(d.pushContact(v, mobs, body, now, () => true)?.operation).toEqual({
+      kind: "attack",
+      entityId: mob.id,
+    });
+    expect(caught(now + 1000)).toBe(false);
+    expect(d.counterPursuit(v, mobs, now + 1000)).toBeUndefined();
+  });
+
+  it.each([
     "different first pursuer",
     "distant first escape",
     "distant second escape",

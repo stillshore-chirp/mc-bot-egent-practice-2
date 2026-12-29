@@ -1473,7 +1473,16 @@ export class FieldDefense {
 
   // A walkable exit can keep leading back into striking range. Only
   // make room for another escape, never close the gap or wait to swing.
-  repeatedContact(v: View, mobs: readonly Mob[], now: number): boolean {
+  repeatedContact(
+    v: View,
+    mobs: readonly Mob[],
+    now: number,
+    protectingMeal = false,
+  ): boolean {
+    // Two escapes have already failed to keep the pursuer away.
+    // A wounded, lightly equipped player can also make room to eat.
+    const health = v.self.health ?? 0;
+    const needsRecovery = protectingMeal && health > 0 && health <= 10;
     const mob = mobs[0];
     const contact = this.pursuer;
     return (
@@ -1488,7 +1497,7 @@ export class FieldDefense {
       contact.expires > now &&
       contact.live() &&
       now >= this.strikeAfter &&
-      protectedForContact(v) &&
+      (protectedForContact(v) || needsRecovery) &&
       armedHand(v) &&
       !v.window &&
       !v.self.inWater &&
