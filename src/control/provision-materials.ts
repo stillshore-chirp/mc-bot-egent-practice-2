@@ -480,6 +480,14 @@ export function essentialSupplies(
             free[log],
             Math.floor(free[planks] * 1.5),
           );
+          // Screen the same funded action that we intend to execute.
+          // A trip to inspect an empty furnace is not a charcoal delivery.
+          const input = {
+            ore: log,
+            count,
+            fuel: planks,
+            units: Math.ceil(count / 1.5),
+          };
           const site = w
             .ironSites?.()
             .find(
@@ -487,15 +495,10 @@ export function essentialSupplies(
                 w.block(p) === "furnace" &&
                 !restricted(p) &&
                 !reservedByJob(s, c.dimension, p, "kiln") &&
-                eligible(heat(c, p)),
+                eligible(heat(c, p, input)),
             );
           const fire = site
-            ? heat(c, site, {
-                ore: log,
-                count,
-                fuel: planks,
-                units: Math.ceil(count / 1.5),
-              })
+            ? heat(c, site, input)
             : free.furnace
               ? placeStation(c, w, zones, "furnace")
               : materials("furnace", 1);

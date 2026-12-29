@@ -1073,6 +1073,15 @@ export class Provisioner {
         // inspection and its funded work inside this same workshop.
         if (bank && range("furnace" in a ? a.furnace : p, bank) <= 8)
           return true;
+        // With fuel and logs in hand, restock torches in the workshop
+        // we are already at. Do not start a return trip or a furnace survey.
+        if (
+          surfaceBank &&
+          "furnace" in a &&
+          a.input?.ore.endsWith("_log") &&
+          range(a.furnace, surfaceBank) <= 8
+        )
+          return true;
         // Already on the surface with a crowded pack: allow a local
         // deposit, not a stock survey or a trip back up from the mine.
         if (

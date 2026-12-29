@@ -7,6 +7,7 @@ import minecraftData from "minecraft-data";
 import { Survey } from "../../src/minecraft/survey.js";
 import { it, expect, vi, onTestFinished } from "vitest";
 import { ControlRoom } from "../../src/control/room.js";
+import { residence } from "../../src/control/relay.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
 import { roomSchema } from "../../src/control/model.js";
@@ -189,6 +190,116 @@ it("restores workshop lighting locally without pulling a miner back from the gal
   expect(plan()?.op).toMatchObject({ kind: "craft", item: "stick" });
   Object.assign(stock, { stick: 4, birch_planks: 0 });
   expect(plan()?.op).toMatchObject({ kind: "craft", item: "torch" });
+});
+
+it.each([
+  "outside door",
+  "underground",
+  "outside workshop",
+  "distant furnace",
+  "reserved",
+  "move_to",
+  "open_window",
+] as const)("makes local charcoal with a relay (%s)", async (mode) => {
+  const { store, world, blocks, agent, state, add } = setup();
+  const home = { x: 0, y: 80, z: 0 };
+  const furnace = { ...home, z: mode === "distant furnace" ? 9 : 1 };
+  const work = { ...home, y: 26 };
+  if (mode === "reserved")
+    await add(
+      { kind: "clear", a: furnace, b: furnace },
+      { when: "at", time: Date.now() + 60000 },
+    );
+  const s = state();
+  if (mode === "reserved")
+    expect(s.jobs[0]?.intent).toMatchObject({
+      kind: "clear",
+      a: furnace,
+      b: furnace,
+    });
+  s.landmarks = { home, respawn: home };
+  s.relay = {
+    dimension: "overworld",
+    work,
+    entry: { ...work, x: -1 },
+    chest: { ...work, z: -1 },
+    crafting_table: { ...work, z: 1 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  if (mode === "move_to" || mode === "open_window") s.locks.push(mode);
+  store.writeRoom(s);
+  blocks.set(key(s.relay.chest), "chest");
+  blocks.set(key(s.relay.crafting_table), "crafting_table");
+  blocks.set(key(home), "chest");
+  blocks.set(key(furnace), "furnace");
+  for (let x = 0; x <= 9; x++)
+    for (const z of [0, 1]) blocks.set(key({ x, y: 79, z }), "stone");
+  for (let z = 2; z <= furnace.z; z++)
+    blocks.set(key({ x: 0, y: 79, z }), "stone");
+  for (const p of [work, s.relay.entry, s.relay.chest, s.relay.crafting_table])
+    blocks.set(key({ ...p, y: 25 }), "stone");
+  const stock = {
+    spruce_log: 2,
+    spruce_planks: 4,
+    stick: 3,
+    wooden_pickaxe: 1,
+    wooden_sword: 1,
+    wooden_axe: 1,
+    cooked_beef: 12,
+  };
+  let position =
+    mode === "underground"
+      ? work
+      : { ...home, x: mode === "outside workshop" ? 9.5 : 7.5, z: 0.5 };
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock, position }),
+    ironSites: () => [furnace],
+    recipe: survey.recipe.bind(survey),
+    blockLight: () => 10,
+    safeApproach: () => true,
+  };
+  expect(residence(state(), w, w.context())?.work).toEqual(work);
+  const room = new ControlRoom(store, w, agent);
+  const next = () => room.provision(view, () => false);
+  const visit = next();
+  expect(state().relay?.work).toEqual(work);
+  const center = { ...furnace, x: furnace.x + 0.5, z: furnace.z + 0.5 };
+  if (mode !== "outside door") {
+    expect(visit ?? {}).not.toMatchObject({ furnace });
+    if (visit?.op?.kind === "move_to") {
+      expect(mode).not.toBe("move_to");
+      expect(visit.op.position).not.toEqual(center);
+      if (mode === "underground")
+        expect(visit.op.position.y).toBeLessThan(home.y);
+    }
+    return;
+  }
+  expect(visit).toMatchObject({
+    furnace,
+    op: { kind: "move_to", position: center },
+  });
+  if (!visit) throw Error("missing local furnace approach");
+  await room.supply(
+    visit,
+    async (op) => {
+      expect(op.kind).toBe("move_to");
+      position = { ...center, x: center.x + 1 };
+      return view;
+    },
+    () => true,
+  );
+  expect(state().smelting).toBeUndefined();
+  expect(next()).toMatchObject({
+    furnace,
+    op: { kind: "open_window", target: { kind: "block", position: furnace } },
+    input: { ore: "spruce_log", count: 2, fuel: "spruce_planks", units: 2 },
+  });
 });
 
 it("rechecks a fresh ore tread as a descent after switching back to a pick", async () => {
