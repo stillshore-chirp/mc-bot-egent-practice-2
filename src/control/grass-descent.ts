@@ -9,7 +9,7 @@ const tuft = /^(short_grass|tall_grass|fern|large_fern)$/u;
 const air = /^(air|cave_air)$/u;
 
 // Choose the heading on the surface, never by looking for buried ore.
-// Only advance a stair after seeing the new floor and three clear cells.
+// Only advance a stair after seeing the new floor and three clear cells above the upper floor.
 export function grassDescent(
   w: World,
   c: Context,
@@ -85,11 +85,19 @@ export function grassDescent(
       continue;
     const tread = offset(q, dx, -1, dz);
     const floor = offset(tread, 0, -1);
-    const clearance = [offset(tread, 0, 2), offset(tread), tread];
+    // The bottom cell is below the previous floor. It does not count
+    // toward the three cells shared by the two sides of a step.
+    const clearance = [
+      // Expose the underside of the crown before aiming above eye level.
+      offset(tread, 0, 2),
+      offset(tread, 0, 3),
+      offset(tread),
+      tread,
+    ];
     if ([floor, ...clearance].some(reject) || !ground(floor)) continue;
     // Only ordinary grass and ferns may fall with their supporting soil.
     // Never aim at the plant. Wait for clear space before stepping down.
-    const above = offset(tread, 0, 3);
+    const above = offset(tread, 0, 4);
     if (!passable(above) && !ground(above)) continue;
     if (
       !started &&

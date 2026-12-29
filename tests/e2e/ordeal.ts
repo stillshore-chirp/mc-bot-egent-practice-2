@@ -18664,6 +18664,42 @@ async function firstIronTrial(
           }
         }
         if (top && stone && bottom.y <= top.y - 5) {
+          // Measure clearance on both sides of the transition, using the
+          // higher floor as the reference even on the downhill side.
+          const { x, z } = top;
+          const dx = (bottom.x - x) / 5,
+            dz = (bottom.z - z) / 5;
+          if (
+            !Number.isInteger(dx) ||
+            !Number.isInteger(dz) ||
+            Math.abs(dx) + Math.abs(dz) !== 1
+          )
+            return false;
+          for (let i = 1; i <= 5; i++) {
+            const y = top.y - i + 1;
+            const checks = [i - 1, i].flatMap((k) =>
+              [0, 1, 2].map((h) => {
+                // Only the unexcavated surface can still have a tuft.
+                const expected =
+                  k === 0 &&
+                  h === 0 &&
+                  grass === "tufts" &&
+                  w.block({ x, y, z }) === "short_grass"
+                    ? "short_grass"
+                    : "air";
+                return `if block ${x + k * dx} ${y + h} ${z + k * dz} ${expected}`;
+              }),
+            );
+            await r.command(
+              "execute store success score #stair fixture run execute " +
+                checks.join(" "),
+            );
+            if ((await readScore(r, "#stair", "fixture")) !== 1) {
+              checkpoint("stair-narrow-" + String(i));
+              return false;
+            }
+          }
+          checkpoint("stair-clear-five");
           if (
             grass === "pickup" &&
             (!backOnStair || resumedCuts < 2 || (await held("raw_iron")) !== 1)

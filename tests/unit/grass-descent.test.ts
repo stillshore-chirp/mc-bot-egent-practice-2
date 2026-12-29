@@ -23,10 +23,10 @@ function fixture() {
   const c = { position: { x: 20.5, y: 70, z: 0.5 } } as Context;
   const cut = (start = false, reject: (p: Point) => boolean = () => false) =>
     grassDescent(w, c, home, origin, reject, start ? axis : undefined);
-  return { cut, c, cells };
+  return { cut, c, cells, w };
 }
 it("opens each tread from the side, clears return headroom and never digs the player's support", () => {
-  const { cut, c, cells } = fixture();
+  const { cut, c, cells, w } = fixture();
   let started = false;
   const depths = [];
   for (let i = 0; i < 24; i++) {
@@ -36,13 +36,20 @@ it("opens each tread from the side, clears return headroom and never digs the pl
     expect(action.axis).toEqual(axis);
     expect(action.p.x).toBe(Math.floor(c.position.x) + 1);
     if (action.kind === "dig") {
+      if (action.p.y === c.position.y + 2)
+        expect(w.block({ ...action.p, y: action.p.y - 1 })).toBe("air");
       cells.set(key(action.p), "air");
     } else {
       expect(action.p.y).toBe(c.position.y - 1);
-      for (let h = 0; h < 3; h++)
-        expect(
-          cells.get(key({ ...action.p, y: action.p.y + h })) ?? "air",
-        ).toBe("air");
+      const upper = { x: Math.floor(c.position.x), y: c.position.y, z: 0 };
+      for (const column of [upper, action.p]) {
+        for (let y = upper.y; y <= upper.y + 2; y++)
+          expect(w.block({ ...column, y })).toBe("air");
+        expect(w.block({ ...column, y: column.y - 1 })).toMatch(
+          /^(grass_block|dirt|stone)$/u,
+        );
+      }
+      expect(w.block(action.p)).toBe("air");
       depths.push(action.p.y);
       Object.assign(c.position, { x: action.p.x + 0.5, y: action.p.y });
       if (depths.length === 5) break;
@@ -50,6 +57,20 @@ it("opens each tread from the side, clears return headroom and never digs the pl
   }
   expect(depths).toEqual([69, 68, 67, 66, 65]);
 });
+it("does not lower the next tread under a protected or unsafe crown", () => {
+  const { cut, c, cells } = fixture();
+  Object.assign(c.position, { x: 24.5, y: 66 });
+  for (let y = 66; y <= 69; y++) cells.set(key({ x: 24, y, z: 0 }), "air");
+  for (const y of [66, 67]) cells.set(key({ x: 25, y, z: 0 }), "air");
+  const crown = { x: 25, y: 68, z: 0 };
+  expect(cut(true)).toMatchObject({ kind: "dig", p: crown });
+  expect(cut(true, (p) => key(p) === key(crown))).toBeUndefined();
+  for (const name of ["chest", "lava", "water"]) {
+    cells.set(key(crown), name);
+    expect(cut(true)).toBeUndefined();
+  }
+});
+
 it("requires a remote visited surface and a permitted intact landing", () => {
   const { cut, c, cells } = fixture();
   expect(cut(false, () => true)).toBeUndefined();
@@ -169,9 +190,10 @@ it("rejoins the confirmed tread once after a pickup and checks the next cut agai
   const { cells, c } = fixture();
   const w = { block: (p: Point) => cells.get(key(p)) ?? "stone" } as World;
   const tread = { x: 24, y: 66, z: 0 };
-  for (let y = 66; y <= 68; y++) cells.set(key({ ...tread, y }), "air");
+  for (let y = 66; y <= 69; y++) cells.set(key({ ...tread, y }), "air");
   cells.set("25,67,0", "air");
   cells.set("25,68,0", "air");
+  cells.set("25,69,0", "air");
   cells.set("30,67,0", "air");
   cells.set("30,68,0", "air");
   Object.assign(c.position, { x: 25.5, y: 67, z: 0.5 });

@@ -338,8 +338,7 @@ export class DiamondSearch {
       open(opening) &&
       open(above(opening)) &&
       ![opening, above(opening), below(opening)].some(blocked) &&
-      galleryFloor(w.block(below(opening)) ?? "") &&
-      !canLower(below(opening))
+      galleryFloor(w.block(below(opening)) ?? "")
     ) {
       const crown = tunnelCrown(w, opening, blocked, tier);
       if (crown && !supportsPlayer(w, c, s, crown.p)) {
@@ -488,7 +487,12 @@ export class DiamondSearch {
       const face = !open(head) ? head : !open(foot) ? foot : undefined;
       // If a step would flood the tunnel, keep the level approach
       // available and try the next column.
-      const down = fresh && !face && !protectedColumn && canLower(tread);
+      const down =
+        fresh &&
+        !face &&
+        !protectedColumn &&
+        isAir(w.block(above(head)) ?? "") &&
+        canLower(tread);
       const p = face ?? (down && !open(tread) ? tread : undefined);
       let next: Step | undefined;
       if (p) {
