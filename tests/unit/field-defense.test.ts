@@ -859,6 +859,80 @@ describe("defense decisions during ordinary fieldwork", () => {
     Object.assign(v.self.equipment, { torso, legs, hand });
     return v;
   }
+  it("allows a defensive push only after two confirmed close escapes without starting a counterattack", () => {
+    const d = new FieldDefense();
+    const mob = enemy("zombie", 2.95);
+    const v = arm(view([mob], 12));
+    const caught = () => d.repeatedContact(v, [mob], Date.now());
+    expect(caught()).toBe(false);
+    d.trackRetreat([mob], body)?.();
+    const finish = d.trackRetreat([mob], body);
+    expect(caught()).toBe(false);
+    finish?.();
+    expect(caught()).toBe(true);
+    const now = Date.now();
+    expect(d.counterPursuit(v, [mob], now)).toBeUndefined();
+    expect(d.pushContact(v, [mob], body, now, () => false)).toBeUndefined();
+    expect(caught()).toBe(true);
+    expect(d.pushContact(v, [mob], body, now, () => true)?.operation).toEqual({
+      kind: "attack",
+      entityId: mob.id,
+    });
+    // Even after the strike cooldown, another push requires two new escapes.
+    const afterCooldown = () => d.repeatedContact(v, [mob], Date.now() + 1000);
+    expect(afterCooldown()).toBe(false);
+    d.trackRetreat([mob], body)?.();
+    expect(afterCooldown()).toBe(false);
+    d.trackRetreat([mob], body)?.();
+    expect(afterCooldown()).toBe(true);
+  });
+
+  it.each([
+    "different first pursuer",
+    "distant first escape",
+    "distant second escape",
+    "lost between escapes",
+    "lost after escape",
+    "expired",
+    "replacement",
+    "group",
+    "out of reach",
+    "missing armor",
+    "underwater",
+    "empty hand",
+  ])("rejects a repeated defensive push after two escapes (%s)", (mode) => {
+    const d = new FieldDefense();
+    const close = enemy("zombie", 2.43);
+    const other = enemy("zombie", 2.43, { id: 3 });
+    const far = enemy("zombie", 2.96);
+    const first =
+      mode === "different first pursuer"
+        ? other
+        : mode === "distant first escape"
+          ? far
+          : close;
+    let live = true;
+    const tracked = {
+      trackContact: () => () => live,
+    } as unknown as PlayerBody;
+    d.trackRetreat([first], tracked)?.();
+    if (mode === "lost between escapes") live = false;
+    const second = mode === "distant second escape" ? far : close;
+    d.trackRetreat([second], live ? tracked : body)?.();
+    if (mode === "lost after escape") live = false;
+    const mobs = [close];
+    if (mode === "replacement") mobs[0] = other;
+    if (mode === "out of reach") mobs[0] = far;
+    if (mode === "group") mobs.push(other);
+    const v = arm(view(mobs, 12));
+    if (mode === "missing armor")
+      Object.assign(v.self.equipment, { legs: null });
+    if (mode === "empty hand") Object.assign(v.self.equipment, { hand: null });
+    if (mode === "underwater") Object.assign(v.self, { inWater: true });
+    const now = Date.now() + (mode === "expired" ? 31000 : 0);
+    expect(d.repeatedContact(v, mobs, now)).toBe(false);
+  });
+
   it("interrupts work but counters only the enderman that actually hit us", () => {
     const mob = enemy("enderman", 2),
       v = arm(view([mob], 14)),

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   digContact,
+  escapeRoute,
   travelContact,
   visibleThreats,
 } from "../../src/player/field-defense.js";
@@ -506,6 +507,173 @@ export function contactStage(
   )
     return "contact-distance-mismatch";
   return stationary ? "stationary-contact" : "moving-contact";
+}
+
+// Recreate closing speed by relocating only the same live husk after
+// each verified escape. The player always moves under runtime control.
+export async function counterPursuitTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  const target = "@e[tag=repeat_fixture,limit=1]";
+  const bread = () => readInventoryCount(r, bot, "bread", "#loaves", "fixture");
+  const food = async () => {
+    await r.command(
+      `execute store result score #fed fixture run data get entity ${bot} foodLevel`,
+    );
+    return readScore(r, "#fed", "fixture");
+  };
+  try {
+    for (const cmd of [
+      "fill -26 230 -26 26 230 26 stone",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "effect give " + bot + " hunger 2 180 true",
+      "scoreboard objectives add counterDeath deathCount",
+      "scoreboard objectives add counterKill minecraft.killed:minecraft.husk",
+      "scoreboard players set " + bot + " counterDeath 0",
+      "scoreboard players set " + bot + " counterKill 0",
+    ])
+      await r.command(cmd);
+    await delay(2500);
+    for (const cmd of [
+      "damage " + bot + " 8 minecraft:generic",
+      `item replace entity ${bot} armor.head with iron_helmet`,
+      `item replace entity ${bot} armor.chest with iron_chestplate`,
+      `item replace entity ${bot} armor.legs with iron_leggings`,
+      `item replace entity ${bot} armor.feet with iron_boots`,
+      `item replace entity ${bot} weapon.mainhand with iron_sword`,
+      "give " + bot + " bread 5",
+      'summon husk -2.0 231 0.5 {Health:2f,NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["repeat_fixture"]}',
+    ])
+      await r.command(cmd);
+    await delay(650);
+    const start = await body.observe();
+    const [mob, other] = visibleThreats(start, owner);
+    const hungry = await food();
+    if (
+      mob?.name !== "husk" ||
+      other ||
+      Math.abs(mob.distance - 2.5) > 0.2 ||
+      start.self.health !== 12 ||
+      start.self.food !== hungry ||
+      hungry <= 6 ||
+      hungry >= 18 ||
+      start.self.equipment.hand?.name !== "iron_sword" ||
+      client.survey.wornArmor().length !== 4 ||
+      (await bread()) !== 5
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const live = body.trackContact?.(mob.id);
+    if (!live || !body.worksite) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let origin = await readServerPosition(r, target);
+    const from = new Date().toISOString();
+    let returns = 0;
+    checkpoint(`counter-start-hp12-food${hungry}`);
+    await runtime.start();
+    for (let i = 0; i < 450; i++) {
+      await delay(40);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 40,
+      }).records;
+      const moves = ops.filter(
+        (a) =>
+          a.operation.kind === "move_to" &&
+          a.status === "successful" &&
+          a.purpose === "包囲・復活地点の危険から離脱",
+      );
+      const hit = ops.findIndex((a) => a.operation.kind === "attack");
+      if (hit < 0 && moves.length > returns) {
+        if (returns >= 2 || moves.length !== returns + 1 || !live())
+          throw new SmokeError("JOURNEY_INCOMPLETE");
+        const at = await readServerPosition(r, bot);
+        const gap = Math.hypot(at.x - origin.x, at.z - origin.z);
+        if (gap < 5 || !moves[returns]?.bodyEvidence.sameLife)
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        await expectRconSuccess(
+          r,
+          `execute at ${bot} run tp ${target} ~-2.5 ~ ~`,
+        );
+        origin = await readServerPosition(r, target);
+        let view = await body.observe();
+        for (let j = 0; j < 10; j++) {
+          if ((visibleThreats(view, owner)[0]?.distance ?? Infinity) <= 2.95)
+            break;
+          await delay(15);
+          view = await body.observe();
+        }
+        const [near, extra] = visibleThreats(view, owner);
+        const exit =
+          near &&
+          escapeRoute(view, body.worksite(), [near.position], (position) =>
+            room.permits(
+              { kind: "move_to", position, range: 0.5 },
+              view.dimension,
+            ),
+          );
+        if (
+          !live() ||
+          near?.id !== mob.id ||
+          extra ||
+          Math.abs(near.distance - 2.5) > 0.3 ||
+          view.self.health !== 12 ||
+          exit?.kind !== "move_to"
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        returns++;
+        checkpoint(
+          `counter-leg-${returns}-gap-${gap.toFixed(2)}-return-${near.distance.toFixed(2)}`,
+        );
+        continue;
+      }
+      if (hit < 0) continue;
+      const strike = ops[hit];
+      if (
+        returns !== 2 ||
+        strike?.operation.kind !== "attack" ||
+        strike.operation.entityId !== mob.id ||
+        strike.status !== "successful" ||
+        !strike.bodyEvidence.sameLife
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const meal = ops
+        .slice(hit + 1)
+        .find(
+          (a) => a.operation.kind === "consume" && a.status === "successful",
+        );
+      if (!meal) continue;
+      const kills = await readScore(r, bot, "counterKill");
+      const deaths = await readScore(r, bot, "counterDeath");
+      const fed = await food();
+      checkpoint(`counter-kills-${kills}-deaths-${deaths}-fed-${fed}`);
+      return (
+        kills === 1 &&
+        deaths === 0 &&
+        meal.bodyEvidence.sameLife === true &&
+        fed > hungry &&
+        (await bread()) === 4
+      );
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=repeat_fixture]");
+    await r.command("scoreboard objectives remove counterDeath");
+    await r.command("scoreboard objectives remove counterKill");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -26 230 -26 26 230 26 air");
+  }
 }
 
 export async function chaseTrial(

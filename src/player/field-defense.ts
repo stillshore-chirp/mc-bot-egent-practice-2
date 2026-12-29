@@ -1293,7 +1293,8 @@ export function closingMelee(v: View, mobs: readonly Mob[], hit = false) {
 
 // One decision per observation. No saved pursuit or test-only actions.
 export class FieldDefense {
-  private pursuer: (Contact & { holdUntil?: number }) | undefined;
+  private pursuer:
+    (Contact & { holdUntil?: number; closeEscapes?: number }) | undefined;
 
   private approaching?: Contact & { closest: number };
 
@@ -1384,6 +1385,7 @@ export class FieldDefense {
     if (!sameContact()) return;
     if (now < this.strikeAfter) return { wait: 150 };
     this.strikeAfter = now + 720;
+    if (this.pursuer) delete this.pursuer.closeEscapes;
     // A push starts a new approach. The previous minimum distance is stale.
     if (this.approaching?.id === mob.id) delete this.approaching;
     return { operation, checks: { sameContact }, wait: 150 };
@@ -1424,9 +1426,47 @@ export class FieldDefense {
     )
       return;
     const live = body.trackContact(mob.id);
+    const prior = this.pursuer;
+    const close = mobs.length === 1 && mob.distance <= 2.95;
     return () => {
-      this.pursuer = { id: mob.id, live, expires: Date.now() + 30000 };
+      const now = Date.now();
+      const previous =
+        prior?.id === mob.id && prior.expires > now && prior.live()
+          ? (prior.closeEscapes ?? 0)
+          : 0;
+      this.pursuer = {
+        id: mob.id,
+        live,
+        expires: now + 30000,
+        closeEscapes: close && live() ? previous + 1 : 0,
+      };
     };
+  }
+
+  // A walkable exit can keep leading back into striking range. Only
+  // make room for another escape, never close the gap or wait to swing.
+  repeatedContact(v: View, mobs: readonly Mob[], now: number): boolean {
+    const mob = mobs[0];
+    const contact = this.pursuer;
+    return (
+      mobs.length === 1 &&
+      !!mob &&
+      meleeGroup.has(mob.name) &&
+      mob.name !== "enderman" &&
+      mob.distance <= 2.95 &&
+      Math.abs(mob.position.y - v.self.position.y) <= 1.5 &&
+      contact?.id === mob.id &&
+      (contact.closeEscapes ?? 0) >= 2 &&
+      contact.expires > now &&
+      contact.live() &&
+      now >= this.strikeAfter &&
+      protectedForContact(v) &&
+      armedHand(v) &&
+      !v.window &&
+      !v.self.inWater &&
+      !v.self.inLava &&
+      !v.self.onFire
+    );
   }
 
   counterPursuit(
@@ -1479,6 +1519,7 @@ export class FieldDefense {
       return now < (contact.holdUntil ?? 0) ? { wait: 150 } : undefined;
     const readyAt = now + 720;
     this.strikeAfter = readyAt;
+    delete contact.closeEscapes;
     return {
       operation: { kind: "attack", entityId: mob.id },
       confirmedHit: () => {
