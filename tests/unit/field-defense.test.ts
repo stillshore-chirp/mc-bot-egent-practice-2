@@ -1045,6 +1045,33 @@ describe("defense decisions during ordinary fieldwork", () => {
       expect(watch(zombie.id + 3, "creeper")).toBe(true);
     }
   });
+  it("rechecks a closing zombie during armored mining travel", () => {
+    const watch = (initial: number, swordInHand = false) => {
+      const zombie = enemy("zombie", initial);
+      const v = arm(
+        view([zombie], 20, "shield", ["iron_pickaxe", "iron_sword"]),
+      );
+      const [head, feet] = view([], 20, null, ["iron_helmet", "iron_boots"])
+        .self.inventory;
+      for (const [i, item] of v.self.inventory.entries())
+        Object.assign(item, { slot: 36 + i, count: 1, metadata: 0 });
+      Object.assign(v.self.equipment, {
+        head,
+        feet,
+        hand: v.self.inventory[swordInHand ? 1 : 0],
+      });
+      const contact = travelContact(v, "Other");
+      return (distance?: number) => contact(zombie.id, zombie.name, distance);
+    };
+    const approaching = watch(5.89);
+    expect(approaching()).toBe(false);
+    expect(approaching(3.51)).toBe(false);
+    expect(approaching(3.5)).toBe(true);
+    expect(watch(5.89)(1.37)).toBe(true);
+    expect(watch(2.5)(2.5)).toBe(false);
+    expect(watch(2.5)(3)).toBe(false);
+    expect(watch(5.89, true)(1.37)).toBe(false);
+  });
   it("watches for a creeper on an armored route even when other contacts are ignored", () => {
     const zombie = enemy("zombie", 7);
     const geared = travelContact(arm(view([zombie])), "Other");

@@ -199,6 +199,7 @@ export const cases = [
   "twin-doors",
   "patrol-visit",
   "enderman",
+  "armored-ore",
   "counter-repeat",
   "counter-distant",
   "counter-pursuit",

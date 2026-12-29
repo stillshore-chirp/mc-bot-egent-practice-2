@@ -332,6 +332,140 @@ export async function digContactTrial(
   }
 }
 
+// Hold the same enemy still across both walks. Only the line of sight
+// changes after the escape. The ore approach and retry are scripted.
+export async function armoredOreTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const ore = { x: 21, y: 208, z: -16 };
+  const approach = {
+    kind: "move_to",
+    position: { x: ore.x - 1.5, y: ore.y, z: ore.z + 0.5 },
+    range: 0.5,
+  } as const;
+  const gap = (p: { x: number; z: number }) =>
+    Math.hypot(p.x - 18.5, p.z + 13.5);
+  const walk = async (view: Awaited<ReturnType<PlayerBody["observe"]>>) => {
+    const stop = new AbortController();
+    let seen: number | undefined;
+    let distance = Infinity;
+    const result = await body.execute(approach, stop.signal, false, {
+      travelContact: travelContact(view, owner),
+      onTravelThreat: (id) => {
+        seen = id;
+        distance = gap(client.survey.context().position);
+        stop.abort();
+      },
+    });
+    return { result, seen, distance };
+  };
+  try {
+    await r.command("clear " + bot);
+    await r.command("fill -8 207 -17 24 211 -13 stone");
+    await r.command("fill -7 208 -16 23 210 -14 air");
+    await r.command("setblock 21 208 -16 iron_ore");
+    await r.command("tp " + bot + " 10.5 208 -15.5 -90 0");
+    for (const [slot, item] of Object.entries({
+      "armor.head": "iron_helmet",
+      "armor.chest": "iron_chestplate",
+      "armor.legs": "iron_leggings",
+      "armor.feet": "iron_boots",
+      "weapon.mainhand": "iron_pickaxe",
+    }))
+      await r.command(`item replace entity ${bot} ${slot} with ${item}`);
+    await r.command("give " + bot + " iron_sword");
+    await expectRconSuccess(
+      r,
+      'summon husk 18.5 208 -13.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["armored_ore"]}',
+    );
+    await delay(800);
+    const start = await body.observe();
+    const [mob, other] = visibleThreats(start, owner);
+    if (
+      !body.worksite ||
+      mob?.name !== "husk" ||
+      other ||
+      mob.distance < 6 ||
+      mob.distance > 9 ||
+      start.self.equipment.hand?.name !== "iron_pickaxe" ||
+      client.survey.wornArmor().length !== 4 ||
+      (await readInventoryCount(r, bot, "iron_sword", "#sword", "fixture")) !==
+        1
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("armored-ore-visible");
+    const first = await walk(start);
+    checkpoint(`armored-ore-walk-${first.result.status}`);
+    const contact = await body.observe();
+    const [near] = visibleThreats(contact, owner);
+    if (
+      first.result.status !== "interrupted" ||
+      first.result.recoveryRequired ||
+      first.seen !== mob.id ||
+      first.distance > 3.5 ||
+      near?.id !== mob.id ||
+      client.survey.block(ore) !== "iron_ore"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint(`armored-ore-contact-${Math.round(first.distance * 10)}`);
+    const exit = escapeRoute(
+      contact,
+      body.worksite(),
+      [near.position],
+      (p) => p.x >= -6 && p.x <= 23 && p.y === 208,
+    );
+    if (
+      exit?.kind !== "move_to" ||
+      (await body.execute(exit)).status !== "successful" ||
+      (await readServerPosition(r, bot)).x > 13
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("armored-ore-escaped");
+    await r.command("fill 14 208 -15 23 210 -15 stone");
+    await delay(400);
+    const retry = await walk(await body.observe());
+    const arrived = await body.observe();
+    if (
+      retry.result.status !== "successful" ||
+      retry.seen !== undefined ||
+      gap(await readServerPosition(r, bot)) > 3.5 ||
+      visibleThreats(arrived, owner).some((m) => m.id === mob.id)
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    checkpoint("armored-ore-screened");
+    const stop = new AbortController();
+    const dug = await body.execute(
+      { kind: "dig", position: ore },
+      stop.signal,
+      false,
+      {
+        watchDig: {
+          accept: digContact(arrived),
+          interrupt: () => stop.abort(),
+        },
+      },
+    );
+    await r.command("scoreboard players set #oreSafe fixture 0");
+    await r.command(
+      `execute if entity @e[tag=armored_ore] if block 21 208 -16 air if items entity ${bot} weapon.mainhand iron_pickaxe[damage=1] run scoreboard players set #oreSafe fixture 1`,
+    );
+    if (
+      dug.status !== "successful" ||
+      (await readScore(r, "#oreSafe", "fixture")) !== 1
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("armored-ore-mined");
+    return true;
+  } finally {
+    await r.command("kill @e[tag=armored_ore]");
+    await r.command("kill @e[type=item,x=21,y=208,z=-16,distance=..4]");
+  }
+}
+
 export async function travelBlastTrial(
   client: MineflayerClient,
   body: PlayerBody,

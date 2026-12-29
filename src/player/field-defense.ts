@@ -1142,14 +1142,30 @@ export function sprintHome(
 export function travelContact(v: View, owner: string) {
   const exposed = exposedToMelee(v) || badlyHurt(v);
   const watchNew = !exposed && unarmed(v);
-  const known = watchNew
-    ? new Set(visibleThreats(v, owner).map((m) => m.id))
-    : undefined;
-  return (id: number, name: string) =>
+  // With a pick in hand the carried sword is not yet defending us.
+  // Compare like-for-like horizontal distances on this walk only. A
+  // stationary neighbour must not interrupt every restart of the walk.
+  const mining = !exposed && v.self.equipment.hand?.name.endsWith("_pickaxe");
+  const start = v.self.position;
+  const known =
+    watchNew || mining
+      ? new Map(
+          visibleThreats(v, owner).map((m) => [
+            m.id,
+            Math.hypot(m.position.x - start.x, m.position.z - start.z),
+          ]),
+        )
+      : undefined;
+  return (id: number, name: string, horizontal?: number) =>
     name === "creeper" ||
     name === "enderman" ||
     exposed ||
-    (watchNew && !known?.has(id));
+    (watchNew && !known?.has(id)) ||
+    (!!mining &&
+      meleeGroup.has(name) &&
+      horizontal !== undefined &&
+      horizontal <= 3.5 &&
+      (known?.get(id) ?? Infinity) - horizontal >= 0.25);
 }
 
 function closeMeleeContact(name: string, distance: number, dy: number) {

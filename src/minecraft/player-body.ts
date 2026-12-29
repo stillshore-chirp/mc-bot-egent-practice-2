@@ -487,7 +487,11 @@ export interface FieldActionChecks {
   };
   readonly stopOnStall?: boolean | "resumeFace";
   readonly onReachableIron?: (position: BodyBlockCoordinates) => void;
-  readonly travelContact?: (id: number, name: string) => boolean;
+  readonly travelContact?: (
+    id: number,
+    name: string,
+    horizontal: number,
+  ) => boolean;
   readonly watchMeal?: FieldActionChecks["watchDig"];
   readonly watchDig?: {
     readonly accept: (name: string, distance: number, dy: number) => boolean;

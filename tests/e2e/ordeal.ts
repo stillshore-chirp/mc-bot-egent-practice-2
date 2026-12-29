@@ -24,6 +24,7 @@ import {
   chaseTrial,
   counterPursuitTrial,
   cornerContactTrial,
+  armoredOreTrial,
   digContactTrial,
   lavaTrial,
   sealedTrial,
@@ -726,6 +727,7 @@ export async function verifyOrdeal(
       wounded: () => woundedTrial(client, body, r, bot, owner, create),
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
+      "armored-ore": () => armoredOreTrial(client, body, r, bot, owner),
       husk: () => digContactTrial("husk", client, body, r, bot, owner),
     } satisfies Parameters<typeof runProbe>[1];
     return runProbe(selected, actions, async () => {
