@@ -99,6 +99,150 @@ export async function stackedKilnTrial(
   }
 }
 
+// A chestplate leaves a demand of 7 + 5 + 4. Carry enough ore that even
+// the serial comparison stays above the processing threshold throughout.
+export async function plankBankTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 0, y: 70, z: 0 };
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#bank", "fixture");
+  const both = async (lit: boolean) => {
+    const condition = [-1, 1]
+      .map((x) => {
+        const p = String(x) + " 70 -2";
+        return lit
+          ? `if block ${p} blast_furnace[lit=true] if items block ${p} container.0 minecraft:raw_iron`
+          : `if block ${p} blast_furnace unless data block ${p} Items[0]`;
+      })
+      .join(" ");
+    await r.command("scoreboard players set #pair fixture 0");
+    await r.command(
+      "execute store success score #pair fixture run execute " + condition,
+    );
+    return (await readScore(r, "#pair", "fixture")) === 1;
+  };
+  try {
+    store.writeRoom(
+      roomSchema.parse({ landmarks: { home }, locks: ["place"] }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -9 69 -9 9 69 9 stone",
+      "fill -9 70 -9 9 83 9 air",
+      "setblock 0 70 2 crafting_table",
+      "setblock -1 70 -2 blast_furnace",
+      "setblock 1 70 -2 blast_furnace",
+      "kill @e[type=item,x=-12,y=66,z=-12,dx=24,dy=16,dz=24]",
+      "tp " + bot + " 0.5 70 0.5",
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+      ...[
+        "bread 12",
+        "torch 128",
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_axe",
+        "iron_shovel",
+        "iron_hoe",
+        "shield",
+        "raw_iron 51",
+        "spruce_log 4",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const room = makeRoom(client, store);
+    let raw = await inventory("raw_iron");
+    let iron = await inventory("iron_ingot");
+    if (
+      raw !== 51 ||
+      iron !== 0 ||
+      (await inventory("spruce_log")) !== 4 ||
+      (await inventory("spruce_planks")) !== 0 ||
+      client.survey.wornArmor().join() !== "iron_chestplate" ||
+      !(await both(false))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const started = Date.now();
+    const log = (event: string, ...progress: number[]) =>
+      checkpoint(
+        "plank-bank-" + [event, ...progress, Date.now() - started].join("-"),
+      );
+    const loads: number[] = [];
+    let overlap = false;
+    let collected = 0;
+    log("start");
+    for (let i = 0; i < 30; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op) {
+        log("idle", collected);
+        return false;
+      }
+      await executeRepairStep(room, body, "overworld", step, "plank-bank");
+      if (step.op.kind === "craft" && step.op.item === "spruce_planks")
+        log("planks", await inventory("spruce_planks"));
+      const { smelting, firing } = roomSchema.parse(store.readRoom());
+      const left = await inventory("raw_iron");
+      const held = await inventory("iron_ingot");
+      if (left < raw) {
+        loads.push(raw - left);
+        log("load", raw - left);
+        const concurrent = await both(true);
+        if (concurrent && !firing?.others.length)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (!overlap && concurrent) {
+          overlap = true;
+          log("overlap");
+        }
+      }
+      // Count actual withdrawals. Serial production can spend earlier
+      // output on armour before the next furnace charge is prepared.
+      if (held > iron) {
+        collected += held - iron;
+        log("received", collected);
+      } else if (held < iron) log("spent", iron - held);
+      raw = left;
+      iron = held;
+      if (collected >= 16) {
+        const elapsed = Date.now() - started;
+        const accounted =
+          held +
+          7 * (await inventory("iron_leggings")) +
+          5 * (await inventory("iron_helmet")) +
+          4 * (await inventory("iron_boots"));
+        if (
+          collected !== 16 ||
+          accounted !== 16 ||
+          raw !== 35 ||
+          smelting ||
+          firing ||
+          !(await both(false))
+        ) {
+          log("mismatch", collected, accounted);
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        checkpoint("plank-bank-recovered-16-" + String(elapsed));
+        const parallel =
+          overlap && loads.length === 2 && loads.every((n) => n === 8);
+        log(parallel ? "parallel" : "unmatched", loads.length);
+        return parallel;
+      }
+      if (smelting && !firing?.outstanding)
+        await delay(Math.max(0, smelting.check - Date.now()) + 400);
+    }
+    log("incomplete", collected);
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 export async function distributionTrial(
   client: MineflayerClient,
   body: PlayerBody,

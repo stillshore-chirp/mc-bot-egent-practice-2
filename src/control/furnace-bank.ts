@@ -27,6 +27,42 @@ export function furnaceDemand(quantity: number, fuel: string, stock: Stock) {
   return { active: Math.ceil(count / 8), spare: 1 };
 }
 
+// Prepare one recipe at a time. Recheck free materials and both furnaces
+// before each craft. Never count logs as fuel in an actual firing order.
+function preparePair(
+  w: World,
+  free: Stock,
+  input: Input,
+  quantity: number,
+): Step | undefined {
+  const { fuel, ore } = input;
+  if (
+    product(ore) !== "iron_ingot" ||
+    quantity < 16 ||
+    (free[ore] ?? 0) < 16 ||
+    !fuel.endsWith("_planks")
+  )
+    return;
+  const log = fuel.replace(/_planks$/u, "_log");
+  const available = (free[log] ?? 0) - 1; // keep a log for replacement handles
+  if (available <= 0) return;
+  const recipe = w.recipe(fuel, free);
+  if (
+    !recipe ||
+    recipe.missing ||
+    recipe.table ||
+    recipe.input[log] !== 1 ||
+    Object.keys(recipe.input).length !== 1
+  )
+    return;
+  const possible = (free[fuel] ?? 0) + available * recipe.count;
+  if (!furnaceDemand(quantity, fuel, { [fuel]: possible })) return;
+  return {
+    phase: "並行製錬の燃料を準備",
+    op: { kind: "craft", item: fuel, count: recipe.count },
+  };
+}
+
 export class FurnaceBank {
   // Availability is only a hint. Every load rechecks the live slots.
   private checked = new Map<
@@ -50,7 +86,9 @@ export class FurnaceBank {
     now: number,
   ): Heat | Installation | Step | undefined {
     const demand = furnaceDemand(quantity, input.fuel, free);
-    if (!demand) {
+    const preparation =
+      !demand && !s.firing ? preparePair(w, free, input, quantity) : undefined;
+    if (!demand && (!preparation || !eligible(preparation))) {
       checks.add("加工能力", "2台分の原料または燃料に満たないため1台を使用");
       return;
     }
@@ -61,8 +99,7 @@ export class FurnaceBank {
       s.locks.includes("open_window")
     )
       return;
-    const { active, spare } = demand;
-    const target = active + spare;
+    const target = demand ? demand.active + demand.spare : 2;
     const iron = product(input.ore) === "iron_ingot";
     const ready: Point[] = [];
     const unknown: Point[] = [];
@@ -76,18 +113,30 @@ export class FurnaceBank {
       if (kind !== "furnace" && !(iron && kind === "blast_furnace")) continue;
       if (reservedSite(s, c.dimension, p)) continue;
       installed++;
-      if (!eligible(heat(c, p))) continue;
+      // A relay resupply first walks back to its work tile. Walking off
+      // that tile just to check an extra furnace can repeat indefinitely.
+      const visit = heat(c, p);
+      if (
+        s.relay?.dimension === c.dimension &&
+        key(s.relay.work) === key(workshop) &&
+        visit.op?.kind === "move_to"
+      )
+        continue;
+      if (!eligible(visit)) continue;
       const seen = this.checked.get(c.dimension + ":" + key(p));
       if (seen?.kind !== kind || now - seen.at >= 60000) unknown.push(p);
       else if (seen.fuel === undefined || seen.fuel === input.fuel)
         ready.push(p);
     }
+    // The optional preparation must not require construction or an
+    // extra trip. Do not split wood just because two sites are listed.
+    if (!demand && ready.length + unknown.length < target) return;
     checks.add(
       "加工能力",
       "必要 " +
-        String(active) +
+        String(demand?.active ?? target) +
         "・予備 " +
-        String(spare) +
+        String(demand?.spare ?? 0) +
         "・利用確認 " +
         String(ready.length),
     );
@@ -114,6 +163,7 @@ export class FurnaceBank {
             },
           };
       }
+      if (!demand) return;
       // Allow one extra site when one furnace is busy. A row of occupied
       // or inaccessible furnaces must not grow on each restart.
       if (installed < target + 1 && !s.locks.includes("place")) {
@@ -154,6 +204,7 @@ export class FurnaceBank {
           checks.reject("加工能力", "通路を保てる増設場所なし");
       }
     }
+    if (!demand) return preparation;
     // Use the fastest local stations first. Preserve the spare for a
     // conflict, rather than spending another unit of fuel on a short tail.
     ready.sort(
