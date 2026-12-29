@@ -267,9 +267,7 @@ async function runStraight(
       b?.boundingBox === "block" &&
       b.name !== "magma_block" &&
       allowed(p) &&
-      [0, 1].every(
-        (h) => bot.blockAt(p.offset(0, h, 0), false)?.name === "air",
-      )
+      [0, 1].every((h) => bot.blockAt(p.offset(0, h, 0), false)?.name === "air")
     );
   };
   let started = false;
@@ -492,7 +490,7 @@ export async function dispatchTravel(
                   bot,
                   operation.position,
                   active.checks?.travelContact,
-                active.checks?.watchThrower,
+                  active.checks?.watchThrower,
                 );
               } catch {
                 return;

@@ -22,6 +22,7 @@ import {
 import { MealUpkeep } from "./meal-upkeep.js";
 import { EscapePolicy, damageReflexAttackRange } from "./escape-policy.js";
 import type { Recorder } from "../dashboard/recorder.js";
+import { atWaypoint } from "../control/planning.js";
 import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -44,6 +45,7 @@ import {
   visibleThreats,
   behindCover,
   patrolExit,
+  screenedTurn,
   leaveScreen,
   mealContact,
   mealCover,
@@ -371,14 +373,6 @@ export class CompanionRuntime {
         lastSeen: PlayerBodyObservation["self"]["position"];
         id: number;
       };
-  #retreatTrail: {
-    x: number;
-    y: number;
-    z: number;
-    dimension: string;
-    at: number;
-  }[] = [];
-  #spawnPursuit = false;
   // Keep only the first escape interrupted by a death, never a destination
   // from a different world or a general blacklist of reachable ground.
   #spawnMove:
@@ -1944,6 +1938,10 @@ export class CompanionRuntime {
     if (job?.intent.kind !== "patrol" || job.urgent || job.tries) return false;
     const point = job.intent.route[job.cursor];
     if (!point) return !leg;
+    // A retreat can itself reach a waypoint. Let the room verify the
+    // observation before a new escape carries us past it. This grants
+    // no exemption to a movement already in flight.
+    if (!leg && atWaypoint(v.self.position, point)) return true;
     if (
       leg &&
       (job.id !== leg.id ||
@@ -2221,8 +2219,42 @@ export class CompanionRuntime {
       !observed.omittedEntityCandidates &&
       observed.entities.every((m) => m.id === seen.id || m.distance > 24);
     const scheduled = room?.patrolDueSoon(v.dimension, now);
-    const runway =
+    const job = seen && room?.ready();
+    const point =
+      job?.intent.kind === "patrol" && !job.urgent && !job.tries
+        ? job.intent.route[job.cursor]
+        : undefined;
+    const turn =
       room &&
+      point &&
+      !freshLife &&
+      !s.suffocating &&
+      !lava &&
+      !s.inWater &&
+      !s.onFire &&
+      !v.window &&
+      (s.food ?? 0) > 6 &&
+      (s.health ?? 0) >= 12 &&
+      isolated &&
+      seen.dimension === v.dimension &&
+      seen.until > now &&
+      seen.nearby() &&
+      near?.name === "witch" &&
+      near.id === seen.id &&
+      near.distance <= 12 &&
+      mobs.length === 1 &&
+      !this.#patrolExit(v, mobs)
+        ? screenedTurn(
+            v,
+            map,
+            near,
+            point,
+            (p) => !room.excludes(p, v.dimension),
+          )
+        : undefined;
+    const runway =
+      turn ??
+      (room &&
       (!near ||
         (near.name === "witch" && mobs.length === 1 && near.id === seen?.id)) &&
       base &&
@@ -2237,7 +2269,7 @@ export class CompanionRuntime {
       seen.dimension === v.dimension &&
       seen.until > now + (near ? 0 : 45000) &&
       seen.nearby() &&
-      !room.ready() &&
+      !job &&
       (!scheduled || !near) &&
       isolated
         ? leaveScreen(
@@ -2250,7 +2282,7 @@ export class CompanionRuntime {
             !!near,
             scheduled,
           )
-        : undefined;
+        : undefined);
     // Ongoing poison can produce repeated unattributed damage while the
     // thrower is behind a wall. Recheck cover instead of inferring a new
     // projectile and running back out. A visible threat still wins.
@@ -2344,7 +2376,16 @@ export class CompanionRuntime {
     const recordRetreat = melee
       ? this.#defense.trackRetreat(mobs, this.#body)
       : undefined;
-    const { op, clearance, blast, creeper, sprint, stillInReach } = exit();
+    const {
+      op,
+      clearance: exitGap,
+      blast,
+      creeper,
+      sprint,
+      stillInReach,
+    } = exit();
+    const clearance =
+      turn && op === turn && near ? Math.min(4, near.distance - 0.25) : exitGap;
     // Reaching the centre of the same block does not break a line of fire.
     // Prefer a real exit. If placement fails, let other responses run.
     if (
@@ -2539,7 +2580,7 @@ export class CompanionRuntime {
                   ? {}
                   : { escapeGap: { hazards, minimum: clearance } }),
                 ...(sprint ? { escapeSprint: true } : {}),
-                ...(runway && room
+                ...(runway && !turn && room
                   ? {
                       runningJump: (p: BodyBlockCoordinates) =>
                         this.#isBodyDispatchAllowed(generation) &&

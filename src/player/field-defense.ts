@@ -203,6 +203,77 @@ export function leaveScreen(
   return exit;
 }
 
+// If a pursuit cuts off the direct patrol leg, find a short route to
+// the screened destination. Commit only to the first straight stretch,
+// then reconsider the moving thrower from the new position.
+export function screenedTurn(
+  view: View,
+  map: Worksite,
+  witch: Mob,
+  target: BodyBlockCoordinates,
+  allowed: (p: BodyBlockCoordinates) => boolean,
+): PlayerOperation | undefined {
+  const p = view.self.position;
+  const y = Math.floor(p.y);
+  if (
+    target.y !== y ||
+    witch.distance < 3 ||
+    Math.hypot(target.x + 0.5 - p.x, target.z + 0.5 - p.z) > 8 ||
+    !behindCover(map, witch, target.x + 0.5, y, target.z + 0.5)
+  )
+    return;
+  const origin = { x: Math.floor(p.x), y, z: Math.floor(p.z) };
+  const queue = [[origin]];
+  const visited = new Set([[origin.x, origin.z].join(",")]);
+  const minimum = Math.min(4, witch.distance - 0.25);
+  for (const path of queue) {
+    const last = path.at(-1);
+    if (!last) continue;
+    if (
+      Math.hypot(last.x - target.x, last.z - target.z) <= 1.45 &&
+      behindCover(map, witch, last.x + 0.5, y, last.z + 0.5)
+    ) {
+      let end = path[1];
+      if (!end) return;
+      for (const step of path.slice(2)) {
+        if (step.x !== origin.x && step.z !== origin.z) break;
+        end = step;
+      }
+      return {
+        kind: "move_to",
+        position: { x: end.x + 0.5, y, z: end.z + 0.5 },
+        range: 0.45,
+      };
+    }
+    if (path.length > 16) continue;
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const x = last.x + dx,
+        z = last.z + dz;
+      const key = [x, z].join(",");
+      if (visited.has(key)) continue;
+      visited.add(key);
+      const cell = { x, y, z };
+      const floor = map.cell({ x, y: y - 1, z });
+      if (
+        Math.hypot(x + 0.5 - witch.position.x, z + 0.5 - witch.position.z) <
+          minimum ||
+        !allowed(cell) ||
+        !clear(map.cell(cell)) ||
+        !clear(map.cell({ x, y: y + 1, z })) ||
+        floor === "magma_block" ||
+        !usableFloor.test(floor ?? "")
+      )
+        continue;
+      queue.push([...path, cell]);
+    }
+  }
+}
+
 // The destination of a short patrol may itself be a useful exit. Never
 // run directly at the thrower. A short lateral crossing can still take
 // us back toward cover before the thrower rounds the corner.

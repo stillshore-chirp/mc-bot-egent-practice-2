@@ -30,6 +30,7 @@ import {
   escapeRoute,
   behindCover,
   patrolExit,
+  screenedTurn,
   leaveScreen,
   mealCover,
   FieldDefense,
@@ -764,6 +765,55 @@ describe("escape direction under sustained pursuit", () => {
     expect(check(witch.id, "zombie")).toBe(true);
     expect(travelContact(v, "Other")(witch.id, "witch")).toBe(true);
   });
+  it.each([-1, 1])(
+    "turns away around the open end of a screen on the way back to work (%i)",
+    (side) => {
+      const witch = enemy("witch", -4, { distance: 4 });
+      const v = view([witch]);
+      const point = { x: side * 5, y: 70, z: 0 };
+      const screen: Worksite = {
+        ...floor,
+        cell: (p) =>
+          p.x === side && p.z >= -4 && p.z < 2 && p.y >= 70
+            ? "stone"
+            : floor.cell(p),
+      };
+      expect(screenedTurn(v, screen, witch, point, allowed)).toMatchObject({
+        position: { x: 0.5, z: 2.5 },
+      });
+      expect(
+        screenedTurn(v, screen, witch, point, (p) => p.z !== 2),
+      ).toBeUndefined();
+      expect(screenedTurn(v, floor, witch, point, allowed)).toBeUndefined();
+      for (const ground of [null, "magma_block", "air"]) {
+        const gap: Worksite = {
+          ...screen,
+          cell: (p) => (p.z === 2 && p.y === 69 ? ground : screen.cell(p)),
+        };
+        expect(screenedTurn(v, gap, witch, point, allowed)).toBeUndefined();
+      }
+    },
+  );
+  it.each([-1, 1])(
+    "can reach the screened edge of a waypoint when the centre is beyond seven blocks (%i)",
+    (side) => {
+      const witch = enemy("witch", -3.4, { distance: 3.4 });
+      const v = view([witch]);
+      const point = { x: side * 7, y: 70, z: 1 };
+      const screen: Worksite = {
+        ...floor,
+        cell: (p) =>
+          Math.hypot(p.x - 0.5, p.y - 70, p.z - 0.5) > 8
+            ? null
+            : p.x === side && p.z >= -2 && p.z < 4 && p.y >= 70
+              ? "stone"
+              : floor.cell(p),
+      };
+      expect(screenedTurn(v, screen, witch, point, allowed)).toMatchObject({
+        position: { x: 0.5, z: 4.5 },
+      });
+    },
+  );
   it("allows a brief lateral return when healthy but does not rush a thrower head-on", () => {
     const witch = enemy("witch", 5, {
       position: { x: 4.5, y: 70, z: 3.5, dimension: "overworld" },
