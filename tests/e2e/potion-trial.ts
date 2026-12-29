@@ -25,6 +25,8 @@ export interface PotionEvidence {
   approachedMs?: number;
   turnMs?: number;
   returnedMs?: number;
+  longestGuardMs?: number;
+  lostCover?: number;
 }
 
 // Do not release the runtime until a real thrown potion has landed.
@@ -164,8 +166,9 @@ export async function potionTrial(
     }
     const w = await readServerPosition(r, "@e[tag=thrower,limit=1]");
     const jobs = roomSchema.parse(store.readRoom()).jobs;
-    const job = jobs[0];
-    e.patrolFinished = job?.status === "done" && job.cycles === 1;
+    e.patrolFinished =
+      jobs.length === (wall ? 2 : 1) &&
+      jobs.every((j) => j.status === "done" && j.cycles === 1);
     if (wall) {
       await r.command(
         "execute store result score #potion fixture run data get entity " +
@@ -219,11 +222,7 @@ export async function potionTrial(
         turned = true;
         e.turnMs ??= elapsed;
       }
-      const revisit =
-        turned &&
-        homeDistance <= 1.5 &&
-        jobs.length === 2 &&
-        jobs.every((j) => j.status === "done" && j.cycles === 1);
+      const revisit = turned && homeDistance <= 1.5 && e.patrolFinished;
       const wx = sign * (w.x - 0.5),
         px = sign * (p.x - 0.5);
       const crossing = p.z + ((w.z - p.z) * (-11 - px)) / (wx - px);
@@ -237,7 +236,9 @@ export async function potionTrial(
       if (e.exitThreat && returned && e.clearOfWitch) {
         stable ||= Date.now();
         e.guardMs = Date.now() - stable;
+        e.longestGuardMs = Math.max(e.longestGuardMs ?? 0, e.guardMs);
       } else {
+        if (stable) e.lostCover = (e.lostCover ?? 0) + 1;
         stable = 0;
         e.guardMs = 0;
       }

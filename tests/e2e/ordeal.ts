@@ -16378,6 +16378,8 @@ export async function verifyOrdeal(
               e.guardMs,
               e.deaths,
               e.minHealth,
+              e.longestGuardMs ?? 0,
+              e.lostCover ?? 0,
             ].join("-"),
         );
         await runtime.shutdown();
