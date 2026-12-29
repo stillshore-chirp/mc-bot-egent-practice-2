@@ -19,6 +19,232 @@ import {
 } from "./server-checks.js";
 import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
 
+// No spare equipment, saplings or surplus stone. Both ingredient stacks
+// survive the recipe, and the snowballs occupy three slots (16 + 16 + 3).
+export async function pickaxeSpaceTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 0, y: 208, z: 5 };
+  const ore = { ...home, x: -1 };
+  const count = (item: string) =>
+    readInventoryCount(r, bot, item, "#pack", "fixture");
+  const bag = async () =>
+    (await body.observe()).self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    );
+  const snowInBox = async () => {
+    await r.command("scoreboard players set #snow fixture 0");
+    await r.command(
+      "execute store result score #snow fixture run execute if items block 0 208 5 container.* minecraft:snowball",
+    );
+    return readScore(r, "#snow", "fixture");
+  };
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -4 207 -1 4 207 7 stone",
+      "setblock 0 208 5 chest",
+      "setblock 1 208 4 crafting_table",
+      "setblock 2 208 2 torch",
+      "setblock 3 208 4 red_bed[part=foot,facing=south]",
+      "setblock 3 208 5 red_bed[part=head,facing=south]",
+      "setblock -1 208 5 iron_ore",
+      "tp " + bot + " 0.5 208 2.5 0 18",
+      "clear " + bot,
+      ...[
+        "armor.head with iron_helmet",
+        "armor.chest with iron_chestplate",
+        "armor.legs with iron_leggings",
+        "armor.feet with iron_boots",
+        "weapon.offhand with shield",
+      ].map((slot) => `item replace entity ${bot} ${slot}`),
+      ...[
+        "iron_sword",
+        "iron_shovel",
+        "iron_axe",
+        "iron_hoe",
+        "bread 12",
+        "torch 128",
+        "iron_ingot 61",
+        "stick 5",
+        "spruce_log 4",
+        "spruce_planks 12",
+        "raw_iron 12",
+        "cobblestone 32",
+        "dirt 32",
+        "cobbled_deepslate 12",
+        "charcoal 16",
+        "crafting_table",
+        "saddle",
+        "leather",
+        "water_bucket",
+        "bucket",
+        "lava_bucket",
+        "bow",
+        "arrow 32",
+        "shears",
+        "flint_and_steel",
+        "ladder 12",
+        "oak_boat",
+        "compass",
+        "clock",
+        "book",
+        "cooked_beef 8",
+        "spyglass",
+        "snowball 35",
+      ].map((item) => `give ${bot} ${item}`),
+    ])
+      await r.command(cmd);
+    await delay(750);
+    const room = makeRoom(client, store);
+    room.rememberLandmarks({ home });
+    const opened = await body.execute({
+      kind: "open_window",
+      target: { kind: "block", position: home },
+    });
+    if (opened.status !== "successful")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    room.noteInspection(home, await body.observe());
+    if ((await body.execute({ kind: "window_close" })).status !== "successful")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const initial = await bag();
+    if (
+      initial.length !== 36 ||
+      !roomSchema
+        .parse(store.readRoom())
+        .storageMemory?.some(
+          (m) => key(m.position) === key(home) && (m.space.bow ?? 0) === 27,
+        ) ||
+      initial.filter((i) => i.name === "snowball").length !== 3 ||
+      initial.some((i) => i.name.endsWith("_pickaxe")) ||
+      client.survey.block(ore) !== "iron_ore" ||
+      (await count("iron_ingot")) !== 61 ||
+      (await count("stick")) !== 5 ||
+      (await count("snowball")) !== 35 ||
+      (await snowInBox()) !== 0
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("pickaxe-space-full");
+    let deposited = 0;
+    let crafted = false;
+    for (let i = 0; i < 10; i++) {
+      const view = await body.observe();
+      const step = room.provision(view, () => false);
+      const op = step?.op;
+      checkpoint("pickaxe-space-" + (op?.kind ?? "idle"));
+      if (!deposited && op?.kind !== "open_window") {
+        if (
+          room.decisions[0]?.checks.some(
+            (q) => q.blocked && q.detail === "製作後に完成品を持てる空きがない",
+          )
+        )
+          checkpoint("pickaxe-space-rejected");
+        return false;
+      }
+      if (!step || !op) return false;
+      if (op.kind === "open_window") {
+        if (op.target.kind !== "block" || key(op.target.position) !== key(home))
+          return false;
+      } else if (op.kind === "craft") {
+        if (crafted || op.item !== "iron_pickaxe") return false;
+      } else if (op.kind === "dig") {
+        if (
+          !crafted ||
+          key(op.position) !== key(ore) ||
+          view.self.equipment.hand?.name !== "iron_pickaxe"
+        )
+          return false;
+      } else if (op.kind === "move_to") {
+        const { x, y, z } = op.position;
+        checkpoint(
+          "pickaxe-space-walk-" +
+            (/羊|毛|寝床/.test(step.phase)
+              ? "bed"
+              : /牛|繁殖|群れ/.test(step.phase)
+                ? "herd"
+                : /原木|伐採/.test(step.phase)
+                  ? "wood"
+                  : "other"),
+        );
+        if (Math.hypot(x - home.x, y - home.y, z - home.z) > 5) return false;
+      } else if (op.kind !== "equip" && op.kind !== "look") return false;
+      const run: Execute = async (action, _phase, _expected, confirmDig) => {
+        if (
+          action.kind === "window_transfer" &&
+          (action.direction !== "inventory_to_window" ||
+            action.item !== "snowball")
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        const aim =
+          action.kind === "open_window" && action.target.kind === "block"
+            ? action.target.position
+            : action.kind === "dig"
+              ? action.position
+              : undefined;
+        if (aim) {
+          const look = await body.execute({
+            kind: "look",
+            target: { x: aim.x + 0.5, y: aim.y + 0.5, z: aim.z + 0.5 },
+          });
+          if (look.status !== "successful")
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        const result = await body.execute(
+          action,
+          undefined,
+          false,
+          confirmDig ? { confirmDig } : undefined,
+        );
+        if (result.status !== "successful")
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        return body.observe();
+      };
+      await room.supply(step, run, () => true);
+      await delay(350);
+      if (op.kind === "open_window") {
+        const moved = await snowInBox();
+        const used = (await bag()).length;
+        checkpoint(`pickaxe-space-deposited-${moved}-used-${used}`);
+        if (
+          moved <= deposited ||
+          moved + (await count("snowball")) !== 35 ||
+          (!crafted && used >= 36)
+        )
+          return false;
+        deposited = moved;
+      } else if (op.kind === "craft") {
+        if (
+          (await count("iron_pickaxe")) !== 1 ||
+          (await count("iron_ingot")) !== 58 ||
+          (await count("stick")) !== 3 ||
+          (await count("spruce_log")) !== 4 ||
+          (await count("spruce_planks")) !== 12
+        )
+          return false;
+        crafted = true;
+        checkpoint("pickaxe-space-crafted");
+      } else if (op.kind === "dig") {
+        await r.command("scoreboard players set #cut fixture 0");
+        await r.command(
+          `execute store success score #cut fixture run execute if block -1 208 5 air if block 1 208 4 crafting_table if block 0 208 5 chest if items entity ${bot} weapon.mainhand iron_pickaxe[damage=1]`,
+        );
+        return (
+          (await readScore(r, "#cut", "fixture")) === 1 &&
+          (await snowInBox()) === deposited &&
+          (await count("snowball")) + deposited === 35
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 // Independent precondition trial. Return the site and inventory to their
 // original state before starting the continuous dusk-to-armour scenario.
 export async function labelTrial(
