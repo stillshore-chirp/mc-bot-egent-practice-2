@@ -448,6 +448,7 @@ export async function verifyOrdeal(
       "torch-materials": () => readyPickTrial(client, body, r, bot, "torches"),
       "spare-pick": () => sparePickTrial(client, body, r, bot),
       "pickaxe-space": () => pickaxeSpaceTrial(client, body, r, bot),
+      "packed-bench": () => pickaxeSpaceTrial(client, body, r, bot, true),
       "iron-depth": () => reserveFaceTrial(client, body, r, bot, true),
       "return-progress": () => returnProgressTrial(client, body, r, bot),
       "reserve-face": () => reserveFaceTrial(client, body, r, bot),

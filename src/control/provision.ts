@@ -196,6 +196,7 @@ import type { passingCargo } from "./storage.js";
 import {
   homeReserve,
   needsPickSpace,
+  packedTorches,
   storageReach,
   stoneReserve,
   type Stores,
@@ -1837,6 +1838,24 @@ export class Provisioner {
     ) {
       const slot = prepareSlots(1, undefined, true);
       if (slot) return choose(slot, "採掘具の補充", "製作枠の確保");
+      const bench = front?.crafting_table;
+      if (
+        bench &&
+        range(bench, c.position) <= 4 &&
+        w.block(bench) === "crafting_table" &&
+        !restricted(bench)
+      ) {
+        const count = packedTorches(w, c, free);
+        if (count && canReceive(v.self.inventory, "torch", count)) {
+          const prep: Action = {
+            packedBench: bench,
+            phase: "棒を使い切って採掘具を持てるように松明を準備",
+            op: { kind: "craft", item: "torch", count },
+          };
+          if (eligible(prep))
+            return choose(prep, "採掘具の補充", "製作枠の確保");
+        }
+      }
     }
     const unloadCargoAction = unloadCargo(context, {
       tight,
@@ -4238,6 +4257,15 @@ export class Provisioner {
       op.kind === "craft" &&
       this.craftCounts.has(a) &&
       this.craftCounts.get(a) !== (before.stock[op.item] ?? 0)
+    )
+      return;
+    if (
+      a.packedBench &&
+      (op.kind !== "craft" ||
+        op.item !== "torch" ||
+        range(a.packedBench, before.position) > 4 ||
+        w.block(a.packedBench) !== "crafting_table" ||
+        packedTorches(w, before, availableStock(s, before, w)) !== op.count)
     )
       return;
     if ("road" in a)

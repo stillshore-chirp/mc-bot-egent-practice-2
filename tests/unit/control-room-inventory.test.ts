@@ -638,6 +638,183 @@ it.each([
   },
 );
 
+it.each([
+  "full relay",
+  "stick reserved",
+  "coal reserved",
+  "four sticks",
+  "excess sticks",
+  "late change",
+  "no torch space",
+  "craft locked",
+  "roomy",
+  "two sticks",
+  "three ingots",
+] as const)(
+  "makes pickaxe space with surplus sticks at a full relay (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks, add, state } = setup();
+    if (mode === "stick reserved" || mode === "coal reserved")
+      await add(
+        mode === "stick reserved"
+          ? { kind: "supply", item: "stick", count: 1 }
+          : { kind: "supply", item: "coal", count: 52 },
+        { when: "at", time: Date.now() + 60000 },
+      );
+    const s = state();
+    const work = { x: -30, y: 16, z: 3 };
+    const chest = { ...work, z: 2 };
+    const table = { ...work, z: 4 };
+    const full = { at: Date.now(), stock: { stone: 27 * 64 } };
+    s.landmarks = { home: target };
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry: { ...work, x: -31 },
+      chest,
+      crafting_table: table,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+      cache: full,
+    };
+    s.storageMemory = [
+      { ...full, dimension: "overworld", position: chest, space: { bow: 0 } },
+    ];
+    if (mode === "craft locked") s.locks.push("craft");
+    store.writeRoom(s);
+    blocks.set(key(chest), "chest");
+    blocks.set(key(table), "crafting_table");
+    const used = mode === "roomy" ? 35 : 36;
+    const stock: Record<string, number> = {
+      iron_ingot: mode === "three ingots" ? 3 : 58,
+      stick:
+        mode === "two sticks"
+          ? 2
+          : mode === "four sticks"
+            ? 4
+            : mode === "excess sticks"
+              ? 5
+              : 3,
+      coal: 52,
+      torch: mode === "no torch space" ? 190 : 134,
+      bread: 12,
+      iron_sword: 1,
+      saddle: used - 8,
+    };
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position: work,
+          stock: { ...stock },
+        }),
+        recipe: survey.recipe.bind(survey),
+        baseChests: () => [chest],
+        blockLight: () => 12,
+      },
+      agent,
+    );
+    const observe = () => {
+      const inventory = Object.entries(stock)
+        .flatMap(([name, amount]) => {
+          const stackSize = ["saddle", "iron_sword", "iron_pickaxe"].includes(
+            name,
+          )
+            ? 1
+            : 64;
+          return Array.from(
+            { length: Math.ceil(amount / stackSize) },
+            (_, i) => ({
+              name,
+              stackSize,
+              count: Math.min(stackSize, amount - i * stackSize),
+            }),
+          );
+        })
+        .map((item, i) => ({ ...item, slot: i + 9 }));
+      expect(inventory).toHaveLength(used);
+      return {
+        ...view,
+        self: {
+          ...view.self,
+          position: work,
+          inventory,
+          equipment: { "off-hand": { name: "shield" } },
+        },
+      } as unknown as PlayerBodyObservation;
+    };
+    const next = () => room.provision(observe(), () => false);
+    const first = next();
+    const pick = { kind: "craft", item: "iron_pickaxe", count: 1 };
+    if (["roomy", "two sticks", "three ingots"].includes(mode)) {
+      expect(first?.op).toMatchObject(pick);
+      return;
+    }
+    if (mode === "late change") {
+      expect(first?.op).toMatchObject({
+        kind: "craft",
+        item: "torch",
+        count: 4,
+      });
+      if (!first) throw Error("missing torch preparation");
+      stock.stick = 2;
+      const run = vi.fn();
+      await room.supply(first, run, () => true);
+      expect(run).not.toHaveBeenCalled();
+      expect(next()?.op).toMatchObject(pick);
+      return;
+    }
+    if (mode === "four sticks") {
+      expect(first?.op).toMatchObject({
+        kind: "craft",
+        item: "torch",
+        count: 8,
+      });
+      return;
+    }
+    if (mode !== "full relay") {
+      expect(first?.op ?? {}).not.toMatchObject({
+        kind: "craft",
+        item: "torch",
+      });
+      if (mode === "craft locked") expect(first?.op?.kind).not.toBe("craft");
+      return;
+    }
+    const torch = { kind: "craft", item: "torch", count: 4 };
+    for (const expected of [torch, pick]) {
+      const step = expected === torch ? first : next();
+      expect(step?.op).toMatchObject(expected);
+      if (!step) throw Error("missing craft");
+      await room.supply(
+        step,
+        async (op) => {
+          expect(op).toMatchObject(expected);
+          const recipe = survey.recipe(expected.item, stock);
+          if (!recipe || recipe.missing) throw Error("missing ingredients");
+          for (const [item, n] of Object.entries(recipe.input))
+            stock[item] = (stock[item] ?? 0) - n;
+          stock[expected.item] = (stock[expected.item] ?? 0) + recipe.count;
+          return observe();
+        },
+        () => true,
+      );
+    }
+    expect(stock).toMatchObject({
+      iron_ingot: 55,
+      coal: 51,
+      torch: 138,
+      stick: 0,
+      iron_pickaxe: 1,
+    });
+  },
+);
+
 const passingItems = [
   "dirt",
   "egg",
