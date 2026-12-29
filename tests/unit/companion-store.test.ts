@@ -1,4 +1,5 @@
 import {
+  gearItem,
   hostileEntity,
   makeNearbyHostiles,
   makeObservation,
@@ -73,14 +74,19 @@ describe("CompanionStore", () => {
         nearbyHostiles: makeNearbyHostiles([hostileEntity(id, x)]),
       });
     const before = view(88, 5);
-    const record = (id: string, after: typeof before, sameLife = true) =>
+    const record = (
+      id: string,
+      after: typeof before,
+      sameLife = true,
+      start = before,
+    ) =>
       store.recordOutcome(outcome({ operationId: id, operation: move }), {
         operationId: id,
         operation: move,
         status: "successful",
         startedAt: fixedNow(),
         completedAt: fixedNow(),
-        before,
+        before: start,
         after,
         sameLife,
         recoveryRequired: false,
@@ -98,35 +104,103 @@ describe("CompanionStore", () => {
     });
     record("other", view(99, 3));
     record("respawn", view(88, 3), false);
+    const shooters = [
+      { ...hostileEntity(91, 9), name: "stray" },
+      {
+        ...hostileEntity(92, 4),
+        name: "skeleton",
+        equipment: { mainHand: "iron_sword" },
+      },
+      { ...hostileEntity(93, 6), name: "pillager" },
+    ];
+    const rangedOnly = makeObservation({
+      nearbyHostiles: makeNearbyHostiles(shooters),
+    });
+    const mixed = makeObservation({
+      equipment: {
+        hand: null,
+        torso: gearItem("iron_chestplate", 6),
+        legs: gearItem("iron_leggings", 7),
+      },
+      nearbyHostiles: makeNearbyHostiles([hostileEntity(88, 2), ...shooters]),
+    });
+    const later = makeObservation({
+      nearbyHostiles: makeNearbyHostiles([
+        ...shooters,
+        { ...hostileEntity(94, 3), name: "skeleton" },
+      ]),
+    });
+    const clear = makeObservation({ nearbyHostiles: makeNearbyHostiles([]) });
+    record("ranged", clear, true, rangedOnly);
+    record("mixed", later, true, mixed);
+    record("appeared", later, true, clear);
+    record("death", later, false, mixed);
+    record("incomplete", before, true, {
+      ...before,
+      self: { ...before.self, equipment: {} },
+    });
     store.close();
     const db = new Database(path, { readonly: true });
     try {
       const rows = db
-        .prepare<[], { id: string; detail: string | null }>(
-          "SELECT json_extract(metadata_json, '$.outcome.operationId') id, json_extract(metadata_json, '$.melee') detail FROM companion_memories WHERE kind='episode'",
+        .prepare<[], { id: string; detail: string }>(
+          "SELECT json_extract(metadata_json, '$.outcome.operationId') id, json_remove(metadata_json, '$.outcome') detail FROM companion_memories WHERE kind='episode'",
         )
         .all();
-      const contact = (id: string) =>
+      const sight = (id: string) =>
         JSON.parse(rows.find((r) => r.id === id)?.detail ?? "null") as unknown;
-      expect(contact("toward")).toEqual({
+      const close = {
         species: "zombie",
         armor: 0,
+        armedBefore: true,
+        protectedBefore: false,
         before: 5,
-        after: 8,
-        toOrigin: 2,
+      };
+      expect(sight("toward")).toEqual({
+        melee: { ...close, after: 8, toOrigin: 2 },
       });
-      expect(contact("other")).toEqual({
-        species: "zombie",
-        armor: 0,
-        before: 5,
-        after: null,
-        toOrigin: null,
+      expect(sight("other")).toEqual({
+        melee: { ...close, after: null, toOrigin: null },
       });
-      expect(contact("respawn")).toBeNull();
+      expect(sight("respawn")).toEqual({});
+      expect(sight("death")).toEqual({});
+      const pillager = { species: "pillager", distance: 6 };
+      const skeleton = { species: "skeleton", distance: 3 };
+      expect(sight("ranged")).toEqual({
+        ranged: { before: pillager, after: null },
+      });
+      expect(sight("appeared")).toEqual({
+        ranged: { before: null, after: skeleton },
+      });
+      expect(sight("mixed")).toEqual({
+        melee: {
+          species: "zombie",
+          visibleBefore: 4,
+          distantMeleeBefore: 0,
+          armor: 4,
+          armedBefore: false,
+          protectedBefore: true,
+          before: 2,
+          after: null,
+          toOrigin: null,
+        },
+        ranged: { before: pillager, after: skeleton },
+      });
+      expect(sight("incomplete")).toEqual({
+        melee: {
+          species: "zombie",
+          armor: null,
+          armedBefore: null,
+          protectedBefore: null,
+          before: 5,
+          after: 5,
+          toOrigin: 5,
+        },
+      });
       expect(
         db
           .prepare(
-            "SELECT 1 FROM companion_journal WHERE payload_json LIKE '%toOrigin%'",
+            "SELECT 1 FROM companion_journal WHERE payload_json LIKE '%toOrigin%' OR payload_json LIKE '%armedBefore%' OR payload_json LIKE '%protectedBefore%' OR payload_json LIKE '%pillager%'",
           )
           .get(),
       ).toBeUndefined();

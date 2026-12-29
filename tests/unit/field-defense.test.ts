@@ -6,11 +6,12 @@ import { describe, expect, it } from "vitest";
 import type {
   PlayerBody,
   PlayerBodyObservation as View,
+  PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
 import type { BodyVisibleEntity as Mob } from "../../src/minecraft/player-body-observation.js";
 import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
-  meleeEvidence,
+  contactEvidence,
   closingMelee,
   circlingPack,
   digContact,
@@ -137,27 +138,30 @@ describe("burial exit", () => {
   });
 });
 
+function sightResult(before: View, after: View): PlayerOperationResult {
+  return {
+    before,
+    after,
+    sameLife: true,
+    recoveryRequired: false,
+    status: "interrupted",
+    operationId: "approach",
+    operation: { kind: "look_sweep" },
+    startedAt: "",
+    completedAt: "",
+  };
+}
+
 it("distinguishes missing armor readings, non-iron equipment and first sight at the end of an action", () => {
   const seen = view([enemy("zombie", 5)]);
   const empty = view([]);
   const compare = (before: View, after: View) =>
-    meleeEvidence(
-      {
-        before,
-        after,
-        sameLife: true,
-        recoveryRequired: false,
-        status: "interrupted",
-        operationId: "approach",
-        operation: { kind: "look_sweep" },
-        startedAt: "",
-        completedAt: "",
-      },
-      "Builder",
-    );
+    contactEvidence(sightResult(before, after), "Builder")?.melee;
   expect(compare(empty, seen)).toEqual({
     species: "zombie",
     armor: null,
+    armedBefore: false,
+    protectedBefore: null,
     before: null,
     after: 5,
     toOrigin: 5,
@@ -170,6 +174,8 @@ it("distinguishes missing armor readings, non-iron equipment and first sight at 
   expect(compare(crowd, empty)).toEqual({
     species: "zombie",
     armor: null,
+    armedBefore: false,
+    protectedBefore: null,
     before: 2,
     after: null,
     toOrigin: null,
@@ -188,6 +194,8 @@ it("distinguishes missing armor readings, non-iron equipment and first sight at 
   expect(compare(dressed, empty)).toEqual({
     species: "zombie",
     armor: 1,
+    armedBefore: null,
+    protectedBefore: false,
     before: 5,
     after: null,
     toOrigin: null,
@@ -200,6 +208,121 @@ it("distinguishes missing armor readings, non-iron equipment and first sight at 
     enemy("zombie", 3, { health: 0 }),
   ])
     expect(compare(view([excluded]), empty)).toBeUndefined();
+});
+
+it("records the weapon and both protective slots at first sight, independent of carried gear", () => {
+  const before = view([enemy("zombie", 2)], 8, null, [
+    "iron_chestplate",
+    "iron_leggings",
+    "wooden_sword",
+  ]);
+  const [torso, legs, hand] = before.self.inventory;
+  const read = () =>
+    contactEvidence(sightResult(before, view([])), "Builder")?.melee;
+  Object.assign(before.self.equipment, { torso });
+  expect(read()).toMatchObject({ armedBefore: false, protectedBefore: null });
+  Object.assign(before.self.equipment, { torso: undefined, legs, hand });
+  expect(read()).toMatchObject({ armedBefore: true, protectedBefore: null });
+  Object.assign(before.self.equipment, { torso });
+  expect(read()).toMatchObject({ armedBefore: true, protectedBefore: true });
+  Object.assign(before.self.equipment, { torso: null });
+  expect(read()).toMatchObject({ armedBefore: true, protectedBefore: false });
+});
+
+describe("ranged sight during an action", () => {
+  const shooter = enemy("pillager", 6, {
+    id: 3,
+    equipment: { mainHand: "crossbow" },
+  });
+  const melee = enemy("zombie", 1);
+  const read = (before: Mob[], after: Mob[]) =>
+    contactEvidence(sightResult(view(before), view(after)), "Builder")?.ranged;
+
+  it("records the nearest shooter in sight independently of melee and later replacements", () => {
+    const before = [enemy("skeleton", 9, { id: 4 }), melee, shooter];
+    const first = { species: "pillager", distance: 6 };
+    expect(read(before, [melee])).toEqual({ before: first, after: null });
+    expect(read(before, [shooter, enemy("stray", 4, { id: 5 })])).toEqual({
+      before: first,
+      after: { species: "stray", distance: 4 },
+    });
+  });
+
+  it.each([
+    enemy("witch", 14),
+    enemy("drowned", 9, { equipment: { mainHand: "trident" } }),
+    enemy("drowned", 8),
+    enemy("skeleton", 7),
+    enemy("bogged", 10, { equipment: { mainHand: "bow" } }),
+  ])("records a new $name in sight after the action", (mob) => {
+    expect(read([], [mob])).toEqual({
+      before: null,
+      after: { species: mob.name, distance: mob.distance },
+    });
+  });
+
+  it("omits close non-shooters and invalid sight readings at both endpoints", () => {
+    expect(read([], [])).toBeUndefined();
+    for (const mob of [
+      melee,
+      enemy("creeper", 2),
+      enemy("witch", 14.01),
+      enemy("skeleton", 2, { equipment: { mainHand: null } }),
+      enemy("pillager", 3, { equipment: { mainHand: "iron_axe" } }),
+      enemy("drowned", 2, { equipment: { mainHand: null } }),
+      enemy("skeleton", 5, { health: 0 }),
+      enemy("pillager", 4, { isPlayer: true }),
+      enemy("skeleton", 4, { username: "Builder" }),
+    ])
+      expect(read([mob], [mob])).toBeUndefined();
+  });
+
+  it("distinguishes no shooter in sight during a meal from a missing reading", () => {
+    const v = view([]);
+    const meal = {
+      ...sightResult(v, v),
+      operation: { kind: "consume", item: "bread" } as const,
+    };
+    expect(contactEvidence(meal, "Builder")?.ranged).toEqual({
+      before: null,
+      after: null,
+    });
+    for (const partial of [
+      { omittedEntityCandidates: 1 },
+      { candidateSearchMayBeTruncated: true },
+    ]) {
+      const clipped = view([]);
+      if (!clipped.perception.nearbyHostiles) throw Error();
+      Object.assign(clipped.perception.nearbyHostiles, partial);
+      expect(
+        contactEvidence({ ...meal, after: clipped }, "Builder")?.ranged,
+      ).toStrictEqual({ before: null });
+    }
+    const missing = { ...v, perception: { ...v.perception } };
+    Reflect.deleteProperty(missing.perception, "nearbyHostiles");
+    expect(
+      contactEvidence({ ...meal, before: missing }, "Builder")?.ranged,
+    ).toStrictEqual({ after: null });
+    expect(
+      contactEvidence({ ...meal, before: missing, after: missing }, "Builder")
+        ?.ranged,
+    ).toBeUndefined();
+  });
+
+  it("requires sight from the same confirmed life and dimension", () => {
+    const result = sightResult(view([shooter]), view([]));
+    for (const change of [
+      { sameLife: false, after: view([], 0) },
+      { sameLife: null },
+      { recoveryRequired: true },
+      { before: null },
+      { after: null },
+      { after: { ...view([]), dimension: "the_nether" } },
+    ])
+      expect(
+        contactEvidence({ ...result, ...change }, "Builder")?.ranged,
+      ).toBeUndefined();
+  });
 });
 
 describe("escape direction under sustained pursuit", () => {
