@@ -46,11 +46,26 @@ const drops = [
 const stackLimit = (item: string) =>
   /^(?:(?:brown|blue)_)?egg$/u.test(item) ? 16 : 64;
 
-export function passingCargo(stock: Stock, free: Stock) {
+export function passingCargo(stock: Stock, free: Stock, v: View) {
   const requests: Request[] = [];
   // Keep half a stack of dirt for access, in addition to reservations.
   // Small drops must be entirely free. Move a full stack or the last pile.
   if ((free.dirt ?? 0) >= 64 + 32) requests.push({ item: "dirt", count: 64 });
+  // The transfer takes from the first matching inventory slot. A partial
+  // transfer from a full stack can leave two partial stacks and no free slot.
+  const copper = free.raw_copper ?? 0;
+  if (copper >= processingMinimum) {
+    const count = Math.min(64, copper);
+    const first = v.self.inventory
+      .filter((i) => i.slot >= 9 && i.slot < 45 && i.name === "raw_copper")
+      .sort((a, b) => a.slot - b.slot)[0];
+    if (
+      first &&
+      first.count <= count &&
+      freesSlot(stock.raw_copper ?? 0, count)
+    )
+      requests.push({ item: "raw_copper", count });
+  }
   for (const item of drops) {
     const n = stock[item];
     if (n && n === free[item])
@@ -781,17 +796,26 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
-  stowPassing(c: Context, free: Stock): Trip | undefined {
-    for (const request of passingCargo(c.stock, free)) {
+  stowPassing(c: Context, free: Stock, v: View): Trip | undefined {
+    // An incidental deposit cannot justify entering a building. Check the
+    // chest itself (the survey reads the block one below the supplied point).
+    const inReach = (p: Point) =>
+      distance(c.position, p) <= storageReach &&
+      this.world?.visibleFloor?.({ ...p, y: p.y + 1 }) !== false;
+    for (const request of passingCargo(c.stock, free, v)) {
       let best: Stockroom | undefined,
         rank = Infinity;
       for (const box of this.accessible) {
-        if (distance(c.position, box.position) > storageReach) continue;
+        const position = inReach(box.position)
+          ? box.position
+          : this.world?.chestMate?.(box.position);
+        if (!position || (position !== box.position && !inReach(position)))
+          continue;
         const snapshot = this.snapshot(box.position);
         if (!snapshot || !fitsCargo(snapshot.space, request)) continue;
         const priority = affinity(snapshot.stock, request.item);
         if (priority < rank) {
-          best = box;
+          best = { ...box, position };
           rank = priority;
         }
         if (priority === 0) break;
@@ -1055,7 +1079,7 @@ export class Stores {
         if (
           (t.passingStore
             ? count !== deposit.count ||
-              !passingCargo(ctx.stock, free).some(
+              !passingCargo(ctx.stock, free, after).some(
                 (r) => r.item === item && r.count === count,
               ) ||
               after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
@@ -1100,6 +1124,11 @@ export class Stores {
       }
       const remaining = contents(moved.window);
       update(moved.window);
+      if (t.passingStore && item === "raw_copper") {
+        const used = (v: View) =>
+          v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
+        if (used(moved) >= used(after)) return false;
+      }
       return (
         (remaining[item] ?? 0) ===
         (before[item] ?? 0) + (deposit ? count : -count)

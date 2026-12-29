@@ -3693,9 +3693,10 @@ async function stowGearTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "gear" | "tools" | "dirt" | "drops" = "gear",
+  mode: "gear" | "tools" | "dirt" | "drops" | "copper" = "gear",
 ) {
   const wooden = mode === "tools";
+  const copper = mode === "copper";
   const drops = mode === "drops";
   const store = CompanionStore.open(":memory:");
   const p = { x: 10, y: 208, z: -18 };
@@ -3707,13 +3708,14 @@ async function stowGearTrial(
       "tp " + bot + " 10.5 208 -15.5 180 30",
       "clear " + bot,
       "item replace entity " + bot + " armor.legs with netherite_leggings",
-      ...(drops
+      ...(drops || copper
         ? [
             "item replace entity " +
               bot +
               " weapon.mainhand with netherite_pickaxe",
-            "give " + bot + " egg 2",
-            "give " + bot + " string 7",
+            ...(copper
+              ? ["give " + bot + " raw_copper 126"]
+              : ["give " + bot + " egg 2", "give " + bot + " string 7"]),
           ]
         : mode === "dirt"
           ? [
@@ -3756,16 +3758,36 @@ async function stowGearTrial(
     if (mode !== "gear") {
       const start = wooden ? 36 : 35;
       if (used(before) !== start) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (copper) {
+        await expectRconSuccess(r, "fill 9 208 -17 11 210 -17 iron_block");
+        await delay(350);
+        // A no-action preview starts the routine supply cooldown.
+        const screened = makeRoom(client, store);
+        screened.noteInspection(p, open);
+        const hidden = screened.provision(
+          await body.observe(),
+          () => false,
+          "preview",
+        );
+        if (hidden?.deposit || client.survey.visibleFloor({ ...p, y: p.y + 1 }))
+          return false;
+        checkpoint("stow-screened");
+        await expectRconSuccess(r, "fill 9 208 -17 11 210 -17 air");
+        await delay(350);
+      }
       for (const remaining of [start - 1, start - 2]) {
         const step = room.provision(await body.observe(), () => false);
         checkpoint("tools-" + (step?.op?.kind ?? "none"));
         if (
           step?.op?.kind !== "open_window" ||
-          (drops
-            ? !["egg", "string"].includes(step.deposit?.item ?? "")
-            : wooden
-              ? !step.deposit?.item.startsWith("wooden_")
-              : step.deposit?.item !== "dirt" || step.deposit.count !== 64)
+          (copper
+            ? step.deposit?.item !== "raw_copper" ||
+              step.deposit.count !== (remaining === 34 ? 64 : 62)
+            : drops
+              ? !["egg", "string"].includes(step.deposit?.item ?? "")
+              : wooden
+                ? !step.deposit?.item.startsWith("wooden_")
+                : step.deposit?.item !== "dirt" || step.deposit.count !== 64)
         )
           return false;
         await room.supply(step, dispatch, () => true);
@@ -3774,11 +3796,13 @@ async function stowGearTrial(
         checkpoint("tools-left-" + String(remaining));
       }
       await r.command(
-        drops
-          ? 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{id:"minecraft:egg",count:2},{id:"minecraft:string",count:7}]}'
-          : wooden
-            ? "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe"
-            : 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}',
+        copper
+          ? 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{id:"minecraft:raw_copper",count:64},{id:"minecraft:raw_copper",count:62}]}'
+          : drops
+            ? 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{id:"minecraft:egg",count:2},{id:"minecraft:string",count:7}]}'
+            : wooden
+              ? "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe"
+              : 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}',
       );
       if ((await readScore(r, "#kit", "fixture")) !== 1) return false;
       await r.command("setblock 11 208 -16 iron_ore");
@@ -3805,11 +3829,13 @@ async function stowGearTrial(
         (await readInventoryCount(r, bot, "raw_iron", "#kit", "fixture")) ===
           1 &&
         stock.netherite_pickaxe === 1 &&
-        (drops
-          ? !stock.egg && !stock.string
-          : wooden
-            ? stock.iron_axe === 1
-            : stock.dirt === 61) &&
+        (copper
+          ? !stock.raw_copper
+          : drops
+            ? !stock.egg && !stock.string
+            : wooden
+              ? stock.iron_axe === 1
+              : stock.dirt === 61) &&
         !stock.wooden_pickaxe &&
         !stock.wooden_axe &&
         !later?.deposit &&
@@ -16226,6 +16252,7 @@ export async function verifyOrdeal(
       stacks: () => ironStackTrial(client, body, r, bot, owner, create),
       "stow-tools": () => stowGearTrial(client, body, r, bot, "tools"),
       "stow-drops": () => stowGearTrial(client, body, r, bot, "drops"),
+      "stow-copper": () => stowGearTrial(client, body, r, bot, "copper"),
       "stow-dirt": () => stowGearTrial(client, body, r, bot, "dirt"),
       stow: () => stowGearTrial(client, body, r, bot),
       "expand-line": () =>
