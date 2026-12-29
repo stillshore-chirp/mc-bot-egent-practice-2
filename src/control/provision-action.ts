@@ -108,6 +108,7 @@ interface Travel {
   shore?: Point;
   exitGuard?: () => boolean;
   leavingWorkshop?: true;
+  replacePickAtBench?: true;
   walkOnly?: true;
   exitPick?: string;
 }
