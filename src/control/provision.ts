@@ -6052,19 +6052,43 @@ export class Provisioner {
         return substitute(site, "拠点周辺を現地調査");
       }
       if (!noFoodLead && (iron || hungry)) {
-        const fresh = this.prospect.reconsider(
-          w,
-          c,
-          home,
-          blocked,
-          s.prospect,
-          localSearch,
-          iron && !hungry,
-          checks,
-          false,
-          exp,
-        );
+        const restart = (from: Context) =>
+          this.prospect.reconsider(
+            w,
+            from,
+            home,
+            blocked,
+            s.prospect,
+            localSearch,
+            iron && !hungry,
+            checks,
+            false,
+            exp,
+          );
+        const fresh = restart(c);
         if (fresh) return substitute(fresh, "経路を再確認して探索再開");
+        // The surface flood cannot operate an iron door. Probe from the
+        // verified threshold, then replan on the real side after crossing.
+        if (
+          !front &&
+          !indoors &&
+          !threatened &&
+          !v.self.inWater &&
+          fedForWork &&
+          !hungry &&
+          s.mode === "auto"
+        ) {
+          const exit = workshopExit(s, w, c);
+          if (
+            exit &&
+            !blocked(exit.outside) &&
+            !risk(exit.outside) &&
+            w.block(exit.outside) !== "dirt" &&
+            workEligible(exit.step) &&
+            restart({ ...c, position: exit.outside })
+          )
+            return substitute(exit.step, "別方面を確認して作業場から出発");
+        }
       }
       if (range(c.position, home) > workshopRecheckRadius && !blocked(home)) {
         const back = move(home, "拠点に戻り補給と修繕を再確認", 2.8);
